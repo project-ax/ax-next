@@ -10,9 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { GrantRow } from '../GrantRow';
 import { grantLanding } from './grant-landing';
+import { expectDocumentOrder } from '@/test-utils/document-order';
+import { rowItemsThatWontShrink } from '@/test-utils/flex-shrink';
 import { connectorAccessCopy } from '@/lib/connector-access-copy';
 import { emptyCapabilities, type Connector } from '@/lib/connectors';
-import { GRANT_NOT_RESUMED, GRANT_REJECT_HINT } from '@/lib/grant-copy';
+import { GRANT_NOT_RESUMED, GRANT_NOT_RESUMED_BUSY, GRANT_REJECT_HINT } from '@/lib/grant-copy';
 import { OAUTH_MESSAGE_TYPE } from '@/lib/oauth-callback-bridge';
 import { UserProvider } from '@/lib/user-context';
 import {
@@ -192,6 +194,70 @@ describe('what it asks', () => {
   });
 });
 
+describe('how it reads', () => {
+  it('top to bottom: the question, what comes first, what a yes means, the answers, then what "Not now" means', () => {
+    show(card({ needs: 'sign-in' }));
+    expectDocumentOrder([
+      screen.getByText(TITLE),
+      screen.getByText(/^You’ll sign in to/),
+      screen.getByText(/^It can then read and change things there/),
+      screen.getByRole('button', { name: 'What to know before you add it' }),
+      screen.getByRole('button', { name: 'Add' }),
+      screen.getByRole('button', { name: 'Not now' }),
+      screen.getByText(GRANT_REJECT_HINT),
+    ]);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a refusal is the one alert, between what a yes means and the answers', async () => {
+    answers[`POST ${CONNECTORS}`] = [500, {}];
+    show();
+    add();
+    const alert = await screen.findByRole('alert');
+    expect(screen.getAllByRole('alert')).toEqual([alert]);
+    expectDocumentOrder([
+      screen.getByText(/^It can then read and change things there/),
+      alert,
+      screen.getByRole('button', { name: 'Add' }),
+    ]);
+  });
+
+  // `isRenderableGrant` lets a card through without a name, because it can
+  // still be answered. It must not ask about "undefined".
+  it('a card with no name is asked about by its id', () => {
+    show(card({ connectorId: 'ticket-desk', name: undefined as unknown as string }));
+    expect(screen.getByText('Let Juniper use Ticket desk?')).toBeInTheDocument();
+  });
+
+  it.each(['<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '**b**'])(
+    'a name of %s stays text, and is in no attribute',
+    (name) => {
+      const { grant } = show(card({ name, needs: 'key' }));
+      const li = screen.getByTestId(`grant-${grant.key}`).closest('li')!;
+      expect(li.textContent).toContain(`Let Juniper use ${name}?`);
+      expect(li.querySelector('img, script, iframe, object, embed, a, strong, b, em')).toBeNull();
+      const attributes = Array.from(li.querySelectorAll('*')).flatMap((el) => Array.from(el.attributes));
+      expect(attributes.filter((a) => a.value.includes(name))).toEqual([]);
+    },
+  );
+
+  it('a long name wraps inside the row, and is cut nowhere', () => {
+    // jsdom lays nothing out, so this pins what the wrap depends on: each box
+    // breaks a long run, no flex row holds it at full width, and nothing keeps
+    // it to one line. (A name is at most 60 characters by the time it is here.)
+    const name = 'n'.repeat(60);
+    const { grant } = show(card({ name, needs: 'key' }));
+    const li = screen.getByTestId(`grant-${grant.key}`).closest('li')!;
+    for (const el of [screen.getByText(`Let Juniper use ${name}?`), screen.getByText(/^You’ll add a key for/)]) {
+      expect(el).toHaveClass('ax-break-words');
+      expect(rowItemsThatWontShrink(el, li)).toEqual([]);
+      for (let node: Element | null = el; node !== null && node !== li; node = node.parentElement) {
+        expect(node).not.toHaveClass('ax-truncate');
+      }
+    }
+  });
+});
+
 describe('Add, when there is nothing else to do', () => {
   it('adds it to the agent once, with no key, then picks the turn up and goes', async () => {
     const { grant, onGranted, onResolved } = show();
@@ -276,6 +342,28 @@ describe('Add, when there is nothing else to do', () => {
     expect(onResolved).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
     expect(onResolved).toHaveBeenCalledWith(grant.key);
+  });
+
+  it('added while the agent was still working on a reply: it says that instead (TASK-1150)', async () => {
+    const { onResolved } = show(card(), { resume: async () => 'reply-when-done' });
+    add();
+    expect(await screen.findByText(GRANT_NOT_RESUMED_BUSY)).toBeInTheDocument();
+    expect(screen.queryByText(GRANT_NOT_RESUMED)).toBeNull();
+    expect(onResolved).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(onResolved).toHaveBeenCalledTimes(1);
+  });
+
+  it('added, and picking the turn up blew up: the sentence, never an alert, because the Add worked', async () => {
+    const { grant, onResolved } = show(card(), {
+      resume: async () => {
+        throw new Error('the resume blew up');
+      },
+    });
+    add();
+    expect(await screen.findByText(GRANT_NOT_RESUMED)).toBe(grantLanding(grant.key));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(onResolved).not.toHaveBeenCalled();
   });
 });
 

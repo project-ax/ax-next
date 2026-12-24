@@ -60,14 +60,6 @@ const initCtx: AgentContext = makeAgentContext({
   userId: 'system',
 });
 
-const skill = (skillId: string) => ({
-  kind: 'skill' as const,
-  skillId,
-  description: '',
-  hosts: [],
-  slots: [],
-});
-
 const connector = (connectorId: string) => ({
   kind: 'connector' as const,
   connectorId,
@@ -191,11 +183,11 @@ describe('GET /api/workspace/grants', () => {
   }
 
   it('returns only the caller’s own pending grants, with the conversation and agent', async () => {
-    buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+    buffer.appendPermissionCard('cnv-ann', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
-    buffer.appendPermissionCard('cnv-ann', skill('github'), {
+    buffer.appendPermissionCard('cnv-ann', connector('github'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
@@ -204,8 +196,8 @@ describe('GET /api/workspace/grants', () => {
     expect(captured.statusCode).toBe(200);
     expect(captured.body).toEqual({
       grants: [
-        { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('linear') },
-        { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('github') },
+        { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('linear') },
+        { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('github') },
       ],
     });
   });
@@ -289,24 +281,24 @@ describe('GET /api/workspace/grants', () => {
       expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [row('help-desk')] });
     });
 
-    it('costs a read with only skill cards nothing', async () => {
+    it('costs a read with nothing waiting nothing', async () => {
       const { asked } = registerConnectors();
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), ann);
-      await read({ id: 'u-ann' });
+      buffer.appendPermissionCard('cnv-bob', connector('linear'), { userId: 'u-bob', agentId: 'a-scout' });
+      expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [] });
       expect(asked).toEqual([]);
     });
   });
 
   it('a second user reading the same deployment gets their own and never the first’s', async () => {
-    // The leak this route exists to not have: a card's skill id, connector
-    // name and hostnames all belong to somebody. Scoping ran at APPEND time
+    // The leak this route exists to not have: a card's connector id and name
+    // belong to somebody. Scoping ran at APPEND time
     // against the producer's identity, so there is no parameter a caller
     // could have supplied to widen this read even if the route wanted one.
-    buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+    buffer.appendPermissionCard('cnv-ann', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
-    buffer.appendPermissionCard('cnv-bob', skill('github'), {
+    buffer.appendPermissionCard('cnv-bob', connector('github'), {
       userId: 'u-bob',
       agentId: 'a-scout',
     });
@@ -318,23 +310,23 @@ describe('GET /api/workspace/grants', () => {
     // deployment into mapping which users hold which pending grants.
     expect(captured.body).toEqual({
       grants: [
-        { conversationId: 'cnv-bob', agentId: 'a-scout', request: skill('github') },
+        { conversationId: 'cnv-bob', agentId: 'a-scout', request: connector('github') },
       ],
     });
 
     // A second card of u-bob's lands beside it, still without u-ann's.
-    buffer.appendPermissionCard('cnv-bob', skill('npm-scan'), {
+    buffer.appendPermissionCard('cnv-bob', connector('npm-scan'), {
       userId: 'u-bob',
       agentId: 'a-scout',
     });
     const again = await read({ id: 'u-bob' });
     expect(again.body).toEqual({
       grants: [
-        { conversationId: 'cnv-bob', agentId: 'a-scout', request: skill('github') },
+        { conversationId: 'cnv-bob', agentId: 'a-scout', request: connector('github') },
         {
           conversationId: 'cnv-bob',
           agentId: 'a-scout',
-          request: skill('npm-scan'),
+          request: connector('npm-scan'),
         },
       ],
     });
@@ -344,7 +336,7 @@ describe('GET /api/workspace/grants', () => {
     // Unowned: buffered with no identity (a canary probe, an ephemeral admin
     // path) — replayable on its own stream, but attributing it to whoever
     // asked is the failure mode this route must not have.
-    buffer.appendPermissionCard('cnv-x', skill('linear'));
+    buffer.appendPermissionCard('cnv-x', connector('linear'));
     // Host: turn-scoped (the wall widens the LIVE session's allowlist), so a
     // stale one would offer a control that cannot do what it says — TASK-375,
     // deliberately out of here.
@@ -359,7 +351,7 @@ describe('GET /api/workspace/grants', () => {
   });
 
   it('unauthenticated is 401', async () => {
-    buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+    buffer.appendPermissionCard('cnv-ann', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
@@ -370,24 +362,22 @@ describe('GET /api/workspace/grants', () => {
   });
 
   it('an answered grant is gone', async () => {
-    buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+    buffer.appendPermissionCard('cnv-ann', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
-    buffer.appendPermissionCard('cnv-ann', skill('github'), {
+    buffer.appendPermissionCard('cnv-ann', connector('github'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
 
-    // The grant route (permission-decision) evicts through the same callback
-    // plugin.ts wires to onCardResolved — the answer, not this route, ends a
-    // grant's life.
-    buffer.evictPermissionCard('cnv-ann', 'linear');
+    // The answer, not this route, ends a grant's life (connector-cards.ts).
+    buffer.evictConnectorCard('cnv-ann', 'linear', clock);
 
     const captured = await read({ id: 'u-ann' });
     expect(captured.body).toEqual({
       grants: [
-        { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('github') },
+        { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('github') },
       ],
     });
   });
@@ -413,7 +403,7 @@ describe('GET /api/workspace/grants', () => {
         to tell except by reloading. Decline, then re-read the source of truth.
       */
       registerStorage();
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
@@ -421,13 +411,13 @@ describe('GET /api/workspace/grants', () => {
       const before = await read({ id: 'u-ann' });
       expect(before.body).toEqual({
         grants: [
-          { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('linear') },
+          { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('linear') },
         ],
       });
 
       const posted = await decline(
         { id: 'u-ann' },
-        { agentId: 'a-quill', kind: 'skill', subjectId: 'linear' },
+        { agentId: 'a-quill', kind: 'connector', subjectId: 'linear' },
       );
       expect(posted.statusCode).toBe(200);
       expect(posted.body).toEqual({ declined: true });
@@ -441,9 +431,9 @@ describe('GET /api/workspace/grants', () => {
       const store = registerStorage();
       const ann = { userId: 'u-ann', agentId: 'a-quill' };
       buffer.appendPermissionCard('cnv-ann', connector('github'), ann);
-      // A skill of the same name is another question.
-      buffer.appendPermissionCard('cnv-ann', skill('github'), ann);
-      const skillRow = { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('github') };
+      // Another connector is another question.
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), ann);
+      const otherRow = { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('linear') };
 
       const posted = await decline(
         { id: 'u-ann' },
@@ -452,14 +442,14 @@ describe('GET /api/workspace/grants', () => {
       expect(posted.statusCode).toBe(200);
       expect(posted.body).toEqual({ declined: true });
       expect([...store.keys()]).toEqual([grantDeclineKey('u-ann', 'a-quill', 'connector', 'github')]);
-      expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [skillRow] });
+      expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [otherRow] });
 
       clock += 1;
       buffer.appendPermissionCard('cnv-ann', connector('github'), ann);
       expect((await read({ id: 'u-ann' })).body).toEqual({
         grants: [
           { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('github') },
-          skillRow,
+          otherRow,
         ],
       });
     });
@@ -468,7 +458,7 @@ describe('GET /api/workspace/grants', () => {
       const store = registerStorage();
       const oldKey = grantDeclineKey('u-ann', 'a-quill', 'connector', 'github');
       store.set(oldKey, new TextEncoder().encode(JSON.stringify({ declinedAt: 1 })));
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
@@ -476,7 +466,7 @@ describe('GET /api/workspace/grants', () => {
       const captured = await read({ id: 'u-ann' });
       expect(captured.body).toEqual({
         grants: [
-          { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('linear') },
+          { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('linear') },
         ],
       });
       expect(store.has(oldKey)).toBe(false);
@@ -484,17 +474,17 @@ describe('GET /api/workspace/grants', () => {
 
     it('the deferral is need-triggered, not time-triggered: only a fresh ask brings it back', async () => {
       registerStorage();
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
       await decline(
         { id: 'u-ann' },
-        { agentId: 'a-quill', kind: 'skill', subjectId: 'linear' },
+        { agentId: 'a-quill', kind: 'connector', subjectId: 'linear' },
       );
       expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [] });
 
-      // A week of wall-clock goes by with nothing asking for the skill. The
+      // A week of wall-clock goes by with nothing asking for the connector. The
       // grant MUST stay down — this is the assertion that there is no timer
       // and no `deferred_until` hiding anywhere in the path.
       clock += 7 * 24 * 60 * 60 * 1000;
@@ -503,36 +493,36 @@ describe('GET /api/workspace/grants', () => {
       // Now the agent genuinely needs it again and re-proposes. The card is
       // re-stamped, its `raisedAt` outranks the older decline, and the
       // question comes back — no write, no expiry, no second decision.
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
       expect((await read({ id: 'u-ann' })).body).toEqual({
         grants: [
-          { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('linear') },
+          { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('linear') },
         ],
       });
     });
 
     it('declining leaves the person’s OTHER pending grants alone', async () => {
       registerStorage();
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
-      buffer.appendPermissionCard('cnv-ann', skill('github'), {
+      buffer.appendPermissionCard('cnv-ann', connector('github'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
 
       await decline(
         { id: 'u-ann' },
-        { agentId: 'a-quill', kind: 'skill', subjectId: 'linear' },
+        { agentId: 'a-quill', kind: 'connector', subjectId: 'linear' },
       );
 
       expect((await read({ id: 'u-ann' })).body).toEqual({
         grants: [
-          { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('github') },
+          { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('github') },
         ],
       });
     });
@@ -540,23 +530,23 @@ describe('GET /api/workspace/grants', () => {
     it('a subjectId full of separators cannot suppress a different grant', async () => {
       /*
         Both of these spell the SAME storage key if the segments are pasted in
-        raw — `…:u-ann:a:skill:evil:skill:s`. Declining one would then silently
+        raw — `…:u-ann:a:connector:evil:connector:s`. Declining one would then silently
         answer the other, on a different agent, and nothing on screen would say
         so. Every id here came out of an agent-authored manifest.
       */
       registerStorage();
-      buffer.appendPermissionCard('cnv-1', skill('s'), {
+      buffer.appendPermissionCard('cnv-1', connector('s'), {
         userId: 'u-ann',
-        agentId: 'a:skill:evil',
+        agentId: 'a:connector:evil',
       });
-      buffer.appendPermissionCard('cnv-2', skill('evil:skill:s'), {
+      buffer.appendPermissionCard('cnv-2', connector('evil:connector:s'), {
         userId: 'u-ann',
         agentId: 'a',
       });
 
       await decline(
         { id: 'u-ann' },
-        { agentId: 'a:skill:evil', kind: 'skill', subjectId: 's' },
+        { agentId: 'a:connector:evil', kind: 'connector', subjectId: 's' },
       );
 
       expect((await read({ id: 'u-ann' })).body).toEqual({
@@ -564,7 +554,7 @@ describe('GET /api/workspace/grants', () => {
           {
             conversationId: 'cnv-2',
             agentId: 'a',
-            request: skill('evil:skill:s'),
+            request: connector('evil:connector:s'),
           },
         ],
       });
@@ -574,7 +564,7 @@ describe('GET /api/workspace/grants', () => {
       registerStorage();
       const captured = await decline(
         { id: 'u-ann' },
-        { agentId: 'a-quill', kind: 'skill', subjectId: 'linear' },
+        { agentId: 'a-quill', kind: 'connector', subjectId: 'linear' },
       );
       expect(captured.statusCode).toBe(404);
       expect(captured.body).toEqual({ error: 'grant-not-pending' });
@@ -587,14 +577,14 @@ describe('GET /api/workspace/grants', () => {
         takes with its empty list.
       */
       const store = registerStorage();
-      buffer.appendPermissionCard('cnv-bob', skill('linear'), {
+      buffer.appendPermissionCard('cnv-bob', connector('linear'), {
         userId: 'u-bob',
         agentId: 'a-scout',
       });
 
       const captured = await decline(
         { id: 'u-ann' },
-        { agentId: 'a-scout', kind: 'skill', subjectId: 'linear' },
+        { agentId: 'a-scout', kind: 'connector', subjectId: 'linear' },
       );
       expect(captured.statusCode).toBe(404);
       expect(captured.body).toEqual({ error: 'grant-not-pending' });
@@ -603,21 +593,21 @@ describe('GET /api/workspace/grants', () => {
       expect(store.size).toBe(0);
       expect((await read({ id: 'u-bob' })).body).toEqual({
         grants: [
-          { conversationId: 'cnv-bob', agentId: 'a-scout', request: skill('linear') },
+          { conversationId: 'cnv-bob', agentId: 'a-scout', request: connector('linear') },
         ],
       });
     });
 
     it('the agentId on the wire is checked against the pending card, not trusted', async () => {
       registerStorage();
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
 
       const captured = await decline(
         { id: 'u-ann' },
-        { agentId: 'a-someone-else', kind: 'skill', subjectId: 'linear' },
+        { agentId: 'a-someone-else', kind: 'connector', subjectId: 'linear' },
       );
       expect(captured.statusCode).toBe(404);
     });
@@ -627,32 +617,32 @@ describe('GET /api/workspace/grants', () => {
       // that will be asked again, and the person is told so now rather than
       // discovering it on the next mount.
       registerStorage({ noSet: true });
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
 
       const captured = await decline(
         { id: 'u-ann' },
-        { agentId: 'a-quill', kind: 'skill', subjectId: 'linear' },
+        { agentId: 'a-quill', kind: 'connector', subjectId: 'linear' },
       );
       expect(captured.statusCode).toBe(503);
       expect(captured.body).toEqual({ error: 'declines-unavailable' });
       expect((await read({ id: 'u-ann' })).body).toEqual({
         grants: [
-          { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('linear') },
+          { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('linear') },
         ],
       });
     });
 
     it('with no KV store at all the grants read behaves exactly as it did before', async () => {
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
       expect((await read({ id: 'u-ann' })).body).toEqual({
         grants: [
-          { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('linear') },
+          { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('linear') },
         ],
       });
     });
@@ -661,7 +651,7 @@ describe('GET /api/workspace/grants', () => {
       // Losing the grants list entirely is worse than re-asking one question:
       // the person cannot answer what they cannot see.
       registerStorage({ listThrows: true });
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
@@ -670,7 +660,7 @@ describe('GET /api/workspace/grants', () => {
       expect(captured.statusCode).toBe(200);
       expect(captured.body).toEqual({
         grants: [
-          { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('linear') },
+          { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('linear') },
         ],
       });
     });
@@ -681,24 +671,24 @@ describe('GET /api/workspace/grants', () => {
       expect((await decline({ id: 'u-ann' }, { agentId: 'a-quill' })).statusCode).toBe(
         400,
       );
-      const badKind = await decline(
-        { id: 'u-ann' },
-        { agentId: 'a-quill', kind: 'host', subjectId: 'example.org' },
-      );
-      expect(badKind.statusCode).toBe(400);
-      expect(badKind.body).toEqual({ error: 'invalid-grant' });
+      // Nothing asks for a skill any more, so there is none to turn down.
+      for (const [kind, subjectId] of [['host', 'example.org'], ['skill', 'linear']]) {
+        const badKind = await decline({ id: 'u-ann' }, { agentId: 'a-quill', kind, subjectId });
+        expect(badKind.statusCode).toBe(400);
+        expect(badKind.body).toEqual({ error: 'invalid-grant' });
+      }
     });
 
     it('unauthenticated is 401 before anything is read or written', async () => {
       const store = registerStorage();
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
 
       const captured = await decline(null, {
         agentId: 'a-quill',
-        kind: 'skill',
+        kind: 'connector',
         subjectId: 'linear',
       });
       expect(captured.statusCode).toBe(401);
@@ -724,7 +714,7 @@ describe('GET /api/workspace/grants', () => {
     async function declineOk(subjectId: string): Promise<void> {
       const res = await decline(
         { id: 'u-ann' },
-        { agentId: 'a-quill', kind: 'skill', subjectId },
+        { agentId: 'a-quill', kind: 'connector', subjectId },
       );
       expect(res.statusCode).toBe(200);
     }
@@ -739,15 +729,16 @@ describe('GET /api/workspace/grants', () => {
     */
     it('drops the marker whose card is gone and keeps the one still answering', async () => {
       const store = registerStorage();
-      buffer.appendPermissionCard('cnv-ann', skill('linear'), {
+      buffer.appendPermissionCard('cnv-ann', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
-      buffer.appendPermissionCard('cnv-ann', skill('github'), {
+      buffer.appendPermissionCard('cnv-ann', connector('github'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
 
+      const raisedAt = clock;
       clock += 1;
       await declineOk('linear');
       await declineOk('github');
@@ -755,7 +746,7 @@ describe('GET /api/workspace/grants', () => {
 
       // The person went back and granted `linear` after all: the card is
       // resolved and the buffer drops it.
-      buffer.evictPermissionCard('cnv-ann', 'linear');
+      buffer.evictConnectorCard('cnv-ann', 'linear', raisedAt);
 
       const captured = await read({ id: 'u-ann' });
       expect(captured.statusCode).toBe(200);
@@ -763,7 +754,7 @@ describe('GET /api/workspace/grants', () => {
       // answer is unchanged and only the housekeeping moved.
       expect(captured.body).toEqual({ grants: [] });
       expect(keys(store)).toEqual([
-        grantDeclineKey('u-ann', 'a-quill', 'skill', 'github'),
+        grantDeclineKey('u-ann', 'a-quill', 'connector', 'github'),
       ]);
     });
 
@@ -774,7 +765,7 @@ describe('GET /api/workspace/grants', () => {
     */
     it('shrinks the scan the next mount pays for', async () => {
       const store = registerStorage();
-      buffer.appendPermissionCard('cnv-ann', skill('github'), {
+      buffer.appendPermissionCard('cnv-ann', connector('github'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
@@ -783,7 +774,7 @@ describe('GET /api/workspace/grants', () => {
       // Nine refusals for cards that are long gone — a year of "Not now".
       for (let i = 0; i < 9; i += 1) {
         store.set(
-          grantDeclineKey('u-ann', 'a-quill', 'skill', `gone-${i}`),
+          grantDeclineKey('u-ann', 'a-quill', 'connector', `gone-${i}`),
           new TextEncoder().encode(JSON.stringify({ declinedAt: clock })),
         );
       }
@@ -794,7 +785,7 @@ describe('GET /api/workspace/grants', () => {
 
       expect(scans).toEqual([10, 1]);
       expect(keys(store)).toEqual([
-        grantDeclineKey('u-ann', 'a-quill', 'skill', 'github'),
+        grantDeclineKey('u-ann', 'a-quill', 'connector', 'github'),
       ]);
     });
 
@@ -806,13 +797,13 @@ describe('GET /api/workspace/grants', () => {
     */
     it('never reclaims another user’s marker', async () => {
       const store = registerStorage();
-      buffer.appendPermissionCard('cnv-ann', skill('github'), {
+      buffer.appendPermissionCard('cnv-ann', connector('github'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
       clock += 1;
       await declineOk('github');
-      const bobs = grantDeclineKey('u-bob', 'a-scout', 'skill', 'github');
+      const bobs = grantDeclineKey('u-bob', 'a-scout', 'connector', 'github');
       store.set(
         bobs,
         new TextEncoder().encode(JSON.stringify({ declinedAt: clock })),
@@ -832,7 +823,7 @@ describe('GET /api/workspace/grants', () => {
     it('does not scan — or prune — on a mount with nothing pending', async () => {
       const store = registerStorage();
       store.set(
-        grantDeclineKey('u-ann', 'a-quill', 'skill', 'gone'),
+        grantDeclineKey('u-ann', 'a-quill', 'connector', 'gone'),
         new TextEncoder().encode(JSON.stringify({ declinedAt: 1 })),
       );
 
@@ -856,14 +847,14 @@ describe('GET /api/workspace/grants', () => {
     */
     it('answers the read unchanged when the store cannot delete one key', async () => {
       const store = registerStorage({ noDelete: true });
-      buffer.appendPermissionCard('cnv-ann', skill('github'), {
+      buffer.appendPermissionCard('cnv-ann', connector('github'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
       clock += 1;
       await declineOk('github');
       store.set(
-        grantDeclineKey('u-ann', 'a-quill', 'skill', 'gone'),
+        grantDeclineKey('u-ann', 'a-quill', 'connector', 'gone'),
         new TextEncoder().encode(JSON.stringify({ declinedAt: clock })),
       );
 

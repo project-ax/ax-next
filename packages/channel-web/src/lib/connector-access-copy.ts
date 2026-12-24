@@ -25,10 +25,9 @@
  *     an admin may default a tool to Allow.
  *   - "could trick it" — anything the agent reads (a page, a file) is untrusted
  *     text that reaches the same model that holds the access.
- *   - NOT claimed: that the agent can or cannot see the key (`KEY_SAFETY` says
- *     its piece next to the field; this does not repeat or contradict it), that
- *     actions are logged, that they can be undone, or that anything is limited
- *     beyond what the key itself allows. If a protection ships, add it then.
+ *   - NOT claimed: that the agent can or cannot see the key, that actions are
+ *     logged, that they can be undone, or that anything is limited beyond what
+ *     the key itself allows. If a protection ships, add it then.
  *
  * FOUR KINDS, ONE SHAPE. They differ only where the moment differs:
  *   key      — a person is typing or saving an API key.

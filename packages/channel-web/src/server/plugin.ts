@@ -190,10 +190,6 @@ export function createChannelWebServerPlugin(
         'conversations:delete',
         'conversations:set-title',
         'agent:invoke',
-        // JIT (TASK-36) — the permission-decision endpoint applies a
-        // user-approved capability grant via the orchestrator. Orchestrator +
-        // channel-web always co-deploy in presets/k8s, so this is a hard dep.
-        'agent:apply-capability-grant',
         // Phase 3 — attachments & artifacts.
         'attachments:store-temp',
         'attachments:commit',
@@ -630,14 +626,6 @@ export function createChannelWebServerPlugin(
         // missing from this list. The manifest-declarations guard test now
         // keeps the list and the code in step.
         {
-          // The permission-decision route: an approved card for an agent's
-          // OWN authored skill draft is granted server-side through here.
-          // Also the My Skills early approval (no conversation).
-          hook: 'agent:apply-authored-capability-grant',
-          degradation:
-            'an approval card is only ever applied as a catalog grant (authored skill drafts cannot be approved from chat); the My Skills early-approval route answers 501 not-supported',
-        },
-        {
           // Connectors tab Add (TASK-739/761).
           hook: 'agents:attach-connector',
           degradation:
@@ -879,16 +867,15 @@ export function createChannelWebServerPlugin(
       );
 
       // Permission-card fill — stores the pending JIT approval card per
-      // conversation (skill, connector) / reqId (host) so an SSE handler that
+      // conversation (connector) / reqId (host) so an SSE handler that
       // connects AFTER the card fired replays it on connect (TASK-82). Without this, a
       // card raised during the cold-boot window (every gated turn cold-spawns a
       // runner pod, and the SSE GET races that boot) is delivered ONLY to an
       // already-attached live subscriber — and dropped otherwise. The
       // orchestrator's per-conversation dedup then suppresses re-emission, so the
-      // pending cap-skill becomes permanently un-approvable. A skill card is
-      // cleared on grant (permission-decision), a connector card once its agent
-      // has the connector (`connector-cards.ts`), both on conversation delete;
-      // host cards ride the turn boundary. The card carries only public manifest
+      // question could never be answered. A connector card is cleared once its
+      // agent has the connector (`connector-cards.ts`) and on conversation
+      // delete; host cards ride the turn boundary. The card carries only public
       // data — no secret.
       bus.subscribe<PermissionRequest & { reqId?: string }>(
         'chat:permission-request',
@@ -945,12 +932,9 @@ export function createChannelWebServerPlugin(
       // automatically by @ax/http-server's subscriber on state-changing
       // methods. See routes-chat.ts for per-endpoint details.
       //
-      // TASK-82 — pass card-eviction hooks so a resolved grant (or a deleted
-      // conversation) drops the pending approval card from the replay buffer,
-      // preventing a re-prompt on a later SSE (re)connect.
+      // TASK-82 — pass the card-eviction hook so a deleted conversation drops
+      // its pending approval cards from the replay buffer.
       const chatRouteUnregisters = await registerChatRoutes(bus, initCtx, {
-        onCardResolved: (conversationId, skillId) =>
-          localBuffer.evictPermissionCard(conversationId, skillId),
         onConversationDeleted: (conversationId) =>
           localBuffer.evictConversationCards(conversationId),
       });

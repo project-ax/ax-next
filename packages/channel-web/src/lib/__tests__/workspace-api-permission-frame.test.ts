@@ -71,17 +71,14 @@ describe('a permissionRequest frame reaches the caller', () => {
     expect(seen).toEqual([{ kind: 'host', host: 'example.org', sessionId: 's-1' }]);
   });
 
-  it('forwards a skill card verbatim, slots and all', async () => {
+  it('forwards a connector card verbatim', async () => {
     // Forwarded, not reshaped: the row renders every field, and a reader that
-    // dropped `haveExisting` would ask for a key the person already saved.
+    // dropped `needs` would leave Add with nothing to do.
     const card = {
-      kind: 'skill' as const,
-      skillId: 'linear',
-      description: 'File and read Linear issues',
-      hosts: ['api.linear.app'],
-      slots: [{ slot: 'api_key', kind: 'api-key' as const, account: 'linear', haveExisting: true }],
-      authored: true,
-      packages: { npm: ['linear-sdk'], pypi: [] },
+      kind: 'connector' as const,
+      connectorId: 'linear',
+      name: 'Linear',
+      needs: 'sign-in' as const,
     };
     const { seen } = await run([
       { reqId: 'r1', permissionRequest: card },

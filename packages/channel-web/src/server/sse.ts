@@ -406,15 +406,15 @@ export function createSseHandler(deps: SseHandlerDeps) {
 
     // 4a-ter) Replay pending JIT approval cards (TASK-82). A
     // `chat:permission-request` fires onto the live bus the instant the runner
-    // proposes a cap-bearing skill (or a blocked egress hits the wall). On a
+    // asks to use a connector (or a blocked egress hits the wall). On a
     // gated turn the runner pod is COLD-spawned, so that card routinely fires
     // BEFORE this EventSource opened and installed the live subscriber below —
     // the per-reqId stream even 404s on the boot race. The live-only path then
     // drops the card, and the orchestrator's per-conversation dedup suppresses
-    // re-emission, so the pending skill is permanently un-approvable. The
+    // re-emission, so the question could never be answered. The
     // boot-level permission-card fill subscriber buffered the card, so we replay
     // it on connect here. These frames are NON-terminal (unlike turn-error) —
-    // we replay and KEEP the stream open for the live subscribers below. Skill
+    // we replay and KEEP the stream open for the live subscribers below. Connector
     // cards key off conversationId; host cards off the connection reqId — both
     // match the live subscriber's filter posture so replay + live agree exactly.
     //
@@ -587,16 +587,15 @@ export function createSseHandler(deps: SseHandlerDeps) {
     );
 
     // 4c-ter) Attach the permission-request subscriber. @ax/skill-broker's
-    // request_capability fires `chat:permission-request` mid-turn to surface
-    // the bundled approval card (design §11.3). Match by ctx.conversationId —
+    // request_connector fires `chat:permission-request` mid-turn to surface
+    // its approval card. Match by ctx.conversationId —
     // the firing ctx is the runner-driven IPC ctx (a FRESH reqId, but the REAL
     // conversationId; see ipc-server/listener.ts), so reqId can't be the key
     // here. One active turn per conversation makes the conversation the right
     // grain. The card is NON-terminal: emit it and KEEP the stream open (unlike
     // turn-error, which closes). We stamp the connection's own reqId onto the
-    // frame envelope. The card payload carries only public manifest data — no
-    // secret ever rides this frame (the key posts straight to the credential
-    // store; §10).
+    // frame envelope. The card payload carries only public data — no secret
+    // ever rides this frame.
     deps.bus.subscribe<PermissionRequest & { reqId?: string }>(
       'chat:permission-request',
       permissionSubKey,
@@ -618,10 +617,10 @@ export function createSseHandler(deps: SseHandlerDeps) {
           });
           return undefined;
         }
-        // Skill card (TASK-35) or connector card: broker-fired, matched by
-        // conversation (the firing ctx carries the real conversationId; reqId
-        // is fresh). Any other kind is dropped.
-        const card = payload.kind === 'skill' ? payload : readConnectorCard(payload);
+        // Connector card: broker-fired, matched by conversation (the firing
+        // ctx carries the real conversationId; reqId is fresh). Any other kind
+        // is dropped.
+        const card = readConnectorCard(payload);
         if (card === null) return undefined;
         if (ctx.conversationId !== conversationId) return undefined;
         safeWrite({ reqId, permissionRequest: card });
@@ -635,7 +634,7 @@ export function createSseHandler(deps: SseHandlerDeps) {
     // hunting for it.
     //
     // Matched on the payload's OWN conversationId, not on ctx.conversationId
-    // like the skill card above. The skill card has no choice — the broker's
+    // like the connector card above. That card has no choice — the broker's
     // payload doesn't name a conversation, so the firing ctx is all there is.
     // Here the payload names it explicitly, and the explicit field is the
     // authoritative one: `tool.pre-call` runs under whatever ctx invoked the
@@ -904,15 +903,15 @@ export function createTurnErrorFillSubscriber(buffer: ChunkBuffer) {
  * Records the pending JIT approval card so an SSE handler that connects (or
  * reconnects) AFTER the card fired still replays it on connect (TASK-82). This
  * is the cold-boot delivery race: every gated turn cold-spawns a runner pod and
- * the card fires the instant the runner proposes the cap-skill — routinely
+ * the card fires the instant the runner asks to use the connector — routinely
  * before the browser's separate GET /api/chat/stream/:reqId opens and installs
  * the live subscriber, so a live-only path drops the card and the
- * orchestrator's per-conversation dedup suppresses re-emission → the pending
- * skill is permanently un-approvable. Storing the card here (rather than relying
+ * orchestrator's per-conversation dedup suppresses re-emission → the question
+ * could never be answered. Storing the card here (rather than relying
  * on the live subscriber alone) is what makes replay possible.
  *
  * Keying mirrors the live subscriber's match posture so replay and live agree:
- *   - skill and connector cards key off the firing ctx's conversationId (the
+ *   - connector cards key off the firing ctx's conversationId (the
  *     broker fires with the real conversationId; its reqId is fresh — see
  *     ipc-server/listener.ts).
  *   - host cards key off the routing reqId carried on the payload (the
@@ -928,21 +927,19 @@ export function createPermissionCardFillSubscriber(buffer: ChunkBuffer) {
     ctx: AgentContext,
     payload: PermissionRequest & { reqId?: string },
   ): Promise<undefined> {
-    // Skill and connector cards are matched by conversationId on the SSE side.
+    // Connector cards are matched by conversationId on the SSE side.
     // No conversationId → nothing the replay path can key off, so don't buffer.
-    // Any kind other than these and host is dropped.
-    if (payload.kind === 'skill' || payload.kind === 'connector') {
+    // Any kind other than this and host is dropped.
+    if (payload.kind === 'connector') {
       if (
         typeof ctx.conversationId !== 'string' ||
         ctx.conversationId.length === 0
       ) {
         return undefined;
       }
-      // Strip the optional reqId envelope (these cards don't carry one; the
-      // replay path stamps the connection reqId). A skill card is stored
-      // verbatim, a connector card field by field.
-      const { reqId: _reqId, ...fired } = payload;
-      const card = fired.kind === 'connector' ? readConnectorCard(fired) : fired;
+      // Stored field by field, so an optional reqId envelope never is (the
+      // replay path stamps the connection reqId).
+      const card = readConnectorCard(payload);
       if (card === null) return undefined;
       // Record who it belongs to (TASK-373) so the Today queue can read back
       // "grants waiting on ME" without re-deriving ownership per request. The

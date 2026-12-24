@@ -31,7 +31,6 @@
  * `decision-raised-store.ts` and `permission-card-store.ts` used.
  */
 import { useSyncExternalStore } from 'react';
-import { clearAllGrantDrafts, clearGrantDraft } from './workspace-grant-drafts';
 import type { PermissionRequest } from '../server/types';
 
 /**
@@ -61,19 +60,18 @@ export interface WorkspaceGrant {
    * in that agent's thread when the person is there reading it, and in the
    * Today queue always, by comparing it with the open route's agent id.
    *
-   * Two answers also send it, and the server trusts it in neither. A skill's
+   * Two answers also send it, and the server trusts it in neither. A connector's
    * "Not now" records the refusal against it (TASK-444), and the server checks
    * it against what is actually pending for the caller. A host's "Always for
    * this agent" names the agent to keep the site on (TASK-1212): the
    * allow-host route ignores it while the session is live (the proxy knows the
    * session's agent), and once the session has ended keeps nothing unless
-   * `agents:resolve` admits the person to that agent. A skill's Connect never
-   * sends it; that POST targets `conversationId`.
+   * `agents:resolve` admits the person to that agent.
    *
-   * Not part of a skill's or a host's `grantKey`, deliberately: identity is the
-   * subject. Two agents blocked on one skill is still one question, and keying
-   * on the pair is exactly how one grant would become two rows. A connector is
-   * the other way round: its question names the agent (see `grantKey`).
+   * Not part of a host's `grantKey`, deliberately: identity is the subject. Two
+   * agents blocked on one site is still one question, and keying on the pair is
+   * exactly how one grant would become two rows. A connector is the other way
+   * round: its question names the agent (see `grantKey`).
    */
   agentId: string;
   /**
@@ -85,11 +83,9 @@ export interface WorkspaceGrant {
    * conversation am I in?" and get a useful answer. It has to be recorded when
    * the frame arrives, by the only code that knows: the view streaming the turn.
    *
-   * `/api/chat/permission-decision` requires it, so a `skill`
-   * grant with none cannot be answered — the row disables Connect and renders
-   * `GRANT_NO_CONVERSATION` beside it, rather than posting something the server
-   * must reject or leaving a dead button unexplained. A `host` grant does not
-   * need it (`/api/chat/allow-host` routes on the session id).
+   * It is where a stopped agent is picked back up once a connector is added
+   * (`workspace-resume.ts`). A `host` grant does not need it
+   * (`/api/chat/allow-host` routes on the session id).
    */
   conversationId: string | null;
 }
@@ -113,12 +109,10 @@ export interface WorkspaceGrantState {
  * a yes to one adds nothing to the other. Both ids are slugs with no colon in
  * them, so the two can't run together.
  *
- * The `kind` prefix keeps a skill and a host that share a name apart.
+ * The `kind` prefix keeps the two apart.
  */
 export function grantKey(request: PermissionRequest, agentId: string): string {
   switch (request.kind) {
-    case 'skill':
-      return `skill:${request.skillId}`;
     case 'host':
       return `host:${request.host}`;
     case 'connector':
@@ -126,57 +120,36 @@ export function grantKey(request: PermissionRequest, agentId: string): string {
   }
 }
 
-/** The reach a `skill` declares — and ITERATES. */
-function hasIterableReach(r: Record<string, unknown>): boolean {
-  return (
-    Array.isArray(r.hosts) &&
-    r.hosts.every((h) => typeof h === 'string') &&
-    Array.isArray(r.slots) &&
-    r.slots.every(
-      (s) =>
-        typeof s === 'object' &&
-        s !== null &&
-        typeof (s as { slot?: unknown }).slot === 'string',
-    )
-  );
-}
-
 /**
  * Is this something we can actually put on screen?
  *
  * `grantKey`'s switch is exhaustive over the union, which makes TypeScript
- * happy and does nothing at runtime: a request whose `kind` is none of the
- * three falls off the end and the key comes back `undefined`. That row lands in
+ * happy and does nothing at runtime: a request whose `kind` is neither of the
+ * two falls off the end and the key comes back `undefined`. That row lands in
  * the store keyed `undefined`, `GrantRow` reaches straight for fields the shape
  * has not got, and the throw lands in the workspace `ErrorBoundary` — which
  * bounds it to the whole surface, so ONE unreadable row takes every legible
  * grant and decision down with it.
  *
  * The case is not hypothetical and not only a malformed-server case: a server
- * that adds a FOURTH `PermissionRequest` kind does exactly this to every client
+ * that adds a THIRD `PermissionRequest` kind does exactly this to every client
  * built before it. Refusing is the forward-compatible answer — this build skips
  * what it cannot render and the rest of the queue survives. The grant is not
  * lost, either: it is still open server-side, and a build that knows the kind
  * will draw it.
  *
  * WHERE THE LINE IS DRAWN, and why it is not "validate the whole type". This
- * checks the discriminant, the id that BECOMES THE KEY, and the two collections
- * without which there is no answerable row left to draw (`hosts`, `slots`).
- * `description`, `name`, `sessionId` and `packages` are required-or-optional by
- * the type and are NOT checked: none of them decides whether the question can
- * be ANSWERED, so refusing a grant over one would trade a plain-looking row for
- * a question that silently never gets asked.
+ * checks the discriminant, the id that BECOMES THE KEY, and what a connector
+ * still `needs`, without which there is no answerable row left to draw. `name`
+ * and `sessionId` are NOT checked: neither decides whether the question can be
+ * ASKED, so refusing a grant over one would trade a plain-looking row for a
+ * question that silently never gets asked.
  *
- * That trade is only honest because the RENDER SITE holds up its end, and it
- * took TWO rounds of review to make that true. First `description`: this
- * comment called it cosmetic while `GrantRow` was reading `description.length`
- * unguarded, so a missing one threw exactly as hard as a missing `hosts`
- * (`packages.npm`/`pypi` had the same hole). Then `name`: cleared on the
- * grounds that interpolation "cannot throw" — which is true and is the WRONG
- * TEST. `Connect ${undefined}` does not throw; it renders "Connect undefined"
- * over a password field, a credential prompt with no subject, which is worse
- * than a crash because it is quiet. All four now have a real fallback at the
- * render site.
+ * That trade is only honest because the RENDER SITE holds up its end. `name`
+ * was once cleared on the grounds that interpolation "cannot throw", which is
+ * true and is the WRONG TEST: `Connect ${undefined}` does not throw; it renders
+ * "Connect undefined", a question with no subject, which is worse than a crash
+ * because it is quiet. It falls back to the id at the render site.
  *
  * The rule, stated so the next person does not have to rediscover it twice:
  * **a guard may leave a field out only if the renderer is KNOWN to tolerate
@@ -197,8 +170,6 @@ export function isRenderableGrant(request: unknown): boolean {
   if (typeof request !== 'object' || request === null) return false;
   const r = request as Record<string, unknown>;
   switch (r.kind) {
-    case 'skill':
-      return typeof r.skillId === 'string' && hasIterableReach(r);
     case 'host':
       return typeof r.host === 'string';
     // `needs` decides what Add does, so without it there is nothing to ask
@@ -275,17 +246,14 @@ export const workspaceGrantActions = {
       return;
     }
     // Replace in place: same row, same position, newer payload — including a
-    // newer origin. The subject is the identity, so the same skill asked
+    // newer origin. The subject is the identity, so the same site asked
     // for by a second agent updates this row rather than adding one.
     //
     // A NOTE FOR THE NEXT PRODUCER (TASK-351 review, updated by TASK-389).
     // Replacing the origin is what lets presence re-route a row, and it has a
     // cost: a re-raise by agent B while the person is reading agent A's
-    // thread takes the card OUT of that thread. As of TASK-389 a half-typed
-    // key no longer goes with it — `GrantRow` seeds and writes through to
-    // `workspace-grant-drafts.ts`, which outlives the unmount — but the ROW
-    // still moves out of A's thread, which is presence working as designed
-    // (the question follows the agent that's asking). This transition is
+    // thread takes the card OUT of that thread, which is presence working as
+    // designed (the question follows the agent that's asking). This transition is
     // UNREACHABLE today regardless: the only live producer is the stream of
     // the agent you are looking at (which can only ever attribute a grant to
     // itself), and the mount read-back runs once. A producer that raises
@@ -300,18 +268,10 @@ export const workspaceGrantActions = {
 
   /** The grant was answered (or turned down). Drop the row. */
   resolve(key: string): void {
-    // Backstop, not the primary path (TASK-389 review) — `GrantRow` already
-    // clears its own draft at every exit it drives. This covers a grant
-    // resolved some OTHER way (a future bulk-resolve, a server push) with no
-    // `GrantRow` in the loop, unconditionally and before the early return
-    // below, so a key this store never held a row for still gets swept.
-    clearGrantDraft(key);
     const next = state.grants.filter((g) => g.key !== key);
     // Skip the notify when nothing changed. This is an optimisation, not a
     // correctness guard: React keeps each row's state across a parent re-render
-    // because the rows are keyed by `g.key`, so a spurious notify would NOT
-    // lose a half-typed key. (An earlier version of this comment claimed it
-    // would, which was wrong and would have justified the wrong fix later.)
+    // because the rows are keyed by `g.key`.
     if (next.length === state.grants.length) return;
     set({ grants: next });
   },
@@ -346,9 +306,6 @@ export const workspaceGrantActions = {
 
   /** Back to empty. Evidence that something is waiting cannot outlive its context. */
   reset(): void {
-    // Same backstop reasoning as `resolve` — nothing should still be holding
-    // typed input for a queue that no longer exists.
-    clearAllGrantDrafts();
     set(initial);
   },
 

@@ -1267,11 +1267,10 @@ describe('permission-request frame', () => {
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
         {
-          kind: 'skill',
-          skillId: 'linear',
-          description: 'Read your Linear issues',
-          hosts: ['api.linear.app'],
-          slots: [{ slot: 'api_key', kind: 'api-key' }],
+          kind: 'connector',
+          connectorId: 'linear',
+          name: 'Linear',
+          needs: 'sign-in',
         },
       );
 
@@ -1281,50 +1280,10 @@ describe('permission-request frame', () => {
       const card = frames.find((f) => 'permissionRequest' in f);
       expect(card).toMatchObject({
         reqId: 'r-test',
-        permissionRequest: {
-          skillId: 'linear',
-          hosts: ['api.linear.app'],
-          slots: [{ slot: 'api_key', kind: 'api-key' }],
-        },
+        permissionRequest: { connectorId: 'linear', name: 'Linear', needs: 'sign-in' },
       });
       // The card is NON-terminal — unlike turn-error it must not close us.
       expect(captured.streamClosed).toBe(false);
-    } finally {
-      buffer.dispose();
-    }
-  });
-
-  // JIT P2/P7.2 — the SSE forwarder relays the payload verbatim, so a slot's
-  // optional account + haveExisting fields must reach the browser frame intact.
-  it('forwards account + haveExisting on a skill card slot verbatim', async () => {
-    const { bus, initCtx, handler, buffer } = bootHandler();
-    try {
-      const { res, captured } = fakeRes();
-      await handler(fakeReq({ reqId: 'r-test' }), res);
-
-      await bus.fire(
-        'chat:permission-request',
-        ctxWithConversation(initCtx, 'cnv_test'),
-        {
-          kind: 'skill',
-          skillId: 'linear',
-          description: 'Read your Linear issues',
-          hosts: ['api.linear.app'],
-          slots: [{ slot: 'LINEAR_TOKEN', kind: 'api-key', account: 'linear', haveExisting: true }],
-        },
-      );
-
-      const frames = captured.streamWrites
-        .filter((w) => w.startsWith('data: '))
-        .map((w) => JSON.parse(w.slice(6)) as Record<string, unknown>);
-      const card = frames.find((f) => 'permissionRequest' in f);
-      const slots = (card?.permissionRequest as { slots: unknown[] }).slots;
-      expect(slots[0]).toEqual({
-        slot: 'LINEAR_TOKEN',
-        kind: 'api-key',
-        account: 'linear',
-        haveExisting: true,
-      });
     } finally {
       buffer.dispose();
     }
@@ -1339,7 +1298,7 @@ describe('permission-request frame', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_OTHER'),
-        { kind: 'skill', skillId: 'linear', description: 'd', hosts: [], slots: [] },
+        { kind: 'connector', connectorId: 'linear', name: 'Linear', needs: 'nothing' },
       );
 
       const frames = captured.streamWrites
@@ -1352,7 +1311,7 @@ describe('permission-request frame', () => {
     }
   });
 
-  // TASK-37 — the host-grant variant. Unlike the skill variant (broker-fired,
+  // TASK-37 — the host-grant variant. Unlike the connector variant (broker-fired,
   // matched by conversationId), the host variant is orchestrator-fired carrying
   // a routing reqId in the PAYLOAD and matched by payload.reqId (like
   // chat:turn-error). The routing reqId is stripped from what the browser sees.
@@ -1413,64 +1372,15 @@ describe('permission-request frame', () => {
 });
 
 // TASK-82 — the cold-boot delivery race. The headline regression: a
-// `chat:permission-request` (the JIT cap-skill approval card) fires onto the bus
+// `chat:permission-request` (a connector approval card) fires onto the bus
 // BEFORE the EventSource opens and installs the live subscriber — exactly what
 // happens on a gated turn, where the runner pod is cold-spawned and the SSE GET
 // races that boot (it even 404s). Before the fix the card was delivered ONLY to
 // an already-attached live subscriber, so the pre-connect card was lost forever
 // and the orchestrator's per-conversation dedup suppressed any re-emission,
-// leaving the pending skill permanently un-approvable. The boot-level
+// leaving the pending connector permanently un-approvable. The boot-level
 // permission-card fill subscriber + the SSE-open replay make it durable.
 describe('permission-request replay on (re)connect (TASK-82)', () => {
-  function skillCard(skillId = 'github-helper'): PermissionRequest {
-    return {
-      kind: 'skill',
-      skillId,
-      description: 'Reach the GitHub API on your behalf',
-      hosts: ['api.github.com'],
-      slots: [{ slot: 'GITHUB_TOKEN', kind: 'api-key' }],
-      authored: true,
-    };
-  }
-
-  it('replays a pending cap-skill card to a stream that opens AFTER it fired', async () => {
-    const { bus, initCtx, handler, buffer } = bootHandler();
-    try {
-      // 1) The card fires DURING cold boot — no SSE stream is open yet, so the
-      //    live subscriber doesn't exist. The fill subscriber buffers it.
-      await bus.fire(
-        'chat:permission-request',
-        ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
-      );
-
-      // 2) The browser's EventSource opens (the turn cold-spawned a pod, the
-      //    POST returned the reqId, the GET now races in).
-      const { res, captured } = fakeRes();
-      await handler(fakeReq({ reqId: 'r-test' }), res);
-
-      // 3) The card MUST surface on connect — without the replay (the bug) the
-      //    pending skill is permanently un-approvable.
-      const frames = captured.streamWrites
-        .filter((w) => w.startsWith('data: '))
-        .map((w) => JSON.parse(w.slice(6)) as Record<string, unknown>);
-      const card = frames.find((f) => 'permissionRequest' in f);
-      expect(card).toMatchObject({
-        reqId: 'r-test',
-        permissionRequest: {
-          kind: 'skill',
-          skillId: 'github-helper',
-          hosts: ['api.github.com'],
-          authored: true,
-        },
-      });
-      // Non-terminal — the replay must not close the stream.
-      expect(captured.streamClosed).toBe(false);
-    } finally {
-      buffer.dispose();
-    }
-  });
-
   /** request_connector's card (@ax/skill-broker), as it is fired. */
   const connectorCard = (over: Record<string, unknown> = {}): PermissionRequest =>
     ({
@@ -1480,6 +1390,45 @@ describe('permission-request replay on (re)connect (TASK-82)', () => {
       needs: 'sign-in',
       ...over,
     }) as unknown as PermissionRequest;
+
+  it('replays a pending connector card to a stream that opens AFTER it fired', async () => {
+    const { bus, initCtx, handler, buffer } = bootHandler();
+    try {
+      // 1) The card fires DURING cold boot — no SSE stream is open yet, so the
+      //    live subscriber doesn't exist. The fill subscriber buffers it.
+      await bus.fire(
+        'chat:permission-request',
+        ctxWithConversation(initCtx, 'cnv_test'),
+        connectorCard(),
+      );
+
+      // 2) The browser's EventSource opens (the turn cold-spawned a pod, the
+      //    POST returned the reqId, the GET now races in).
+      const { res, captured } = fakeRes();
+      await handler(fakeReq({ reqId: 'r-test' }), res);
+
+      // 3) The card MUST surface on connect — without the replay (the bug) the
+      //    pending connector is permanently un-approvable.
+      const frames = captured.streamWrites
+        .filter((w) => w.startsWith('data: '))
+        .map((w) => JSON.parse(w.slice(6)) as Record<string, unknown>);
+      const card = frames.find((f) => 'permissionRequest' in f);
+      expect(card).toMatchObject({
+        reqId: 'r-test',
+        permissionRequest: {
+          kind: 'connector',
+          connectorId: 'help-desk',
+          name: 'Help desk',
+          needs: 'sign-in',
+        },
+      });
+      // Non-terminal — the replay must not close the stream.
+      expect(captured.streamClosed).toBe(false);
+    } finally {
+      buffer.dispose();
+    }
+  });
+
   const cards = (writes: string[]): unknown[] =>
     dataFrames(writes)
       .filter((f) => 'permissionRequest' in f)
@@ -1526,24 +1475,25 @@ describe('permission-request replay on (re)connect (TASK-82)', () => {
     }
   });
 
-  it('a connector card it cannot read is dropped, on replay and live, and the skill card beside it still arrives', async () => {
+  it('a card it cannot read is dropped, on replay and live, and the connector card beside it still arrives', async () => {
     // Slice 2c's retired card had hosts and slots and no `needs`; an older peer
-    // may still fire one.
+    // may still fire one. Nothing asks for a skill any more.
     const unreadable = [
+      { kind: 'skill', skillId: 'linear', description: 'd', hosts: [], slots: [] },
       { kind: 'connector', connectorId: 'linear', name: 'Linear', hosts: [], slots: [] },
       connectorCard({ needs: 'everything' }),
       connectorCard({ connectorId: '' }),
       connectorCard({ connectorId: '../x' }),
       connectorCard({ connectorId: 7 }),
-    ] as PermissionRequest[];
+    ] as unknown as PermissionRequest[];
     const { bus, initCtx, handler, buffer } = bootHandler();
     try {
       for (const card of unreadable) await fireCard(bus, initCtx, card);
-      await fireCard(bus, initCtx, skillCard());
+      await fireCard(bus, initCtx, connectorCard());
       const { res, captured } = fakeRes();
       await handler(fakeReq({ reqId: 'r-test' }), res);
       for (const card of unreadable) await fireCard(bus, initCtx, card);
-      expect(cards(captured.streamWrites)).toEqual([skillCard()]);
+      expect(cards(captured.streamWrites)).toEqual([connectorCard()]);
       expect(captured.streamClosed).toBe(false);
     } finally {
       buffer.dispose();
@@ -1580,7 +1530,7 @@ describe('permission-request replay on (re)connect (TASK-82)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
+        connectorCard(),
       );
 
       // First connect (sees it live-or-replay), then drops.
@@ -1598,8 +1548,8 @@ describe('permission-request replay on (re)connect (TASK-82)', () => {
       expect(
         frames.some(
           (f) =>
-            (f.permissionRequest as { skillId?: string } | undefined)?.skillId ===
-            'github-helper',
+            (f.permissionRequest as { connectorId?: string } | undefined)?.connectorId ===
+            'help-desk',
         ),
       ).toBe(true);
     } finally {
@@ -1613,12 +1563,12 @@ describe('permission-request replay on (re)connect (TASK-82)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
+        connectorCard(),
       );
-      // The permission-decision route evicts the resolved card (TASK-82). We
-      // model that eviction directly here (the route wiring is exercised in
-      // routes-chat.test.ts).
-      buffer.evictPermissionCard('cnv_test', 'github-helper');
+      // The answer drops the resolved card (TASK-82; connector-cards.ts). We
+      // model that directly here.
+      const raisedAt = buffer.tailPermissionCardEntries('cnv_test')[0]!.raisedAt;
+      buffer.evictConnectorCard('cnv_test', 'help-desk', raisedAt);
 
       const { res, captured } = fakeRes();
       await handler(fakeReq({ reqId: 'r-test' }), res);
@@ -1668,7 +1618,7 @@ describe('permission-request replay on (re)connect (TASK-82)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_OTHER'),
-        skillCard(),
+        connectorCard(),
       );
 
       const { res, captured } = fakeRes();
@@ -1695,15 +1645,8 @@ describe('permission-request replay on (re)connect (TASK-82)', () => {
 // back. These tests pin the replay side of that filter; the mount read-back
 // side is pinned in routes-workspace-grants.test.ts.
 describe('declined grants are not replayed on stream open (TASK-444)', () => {
-  function skillCard(skillId = 'github-helper'): PermissionRequest {
-    return {
-      kind: 'skill',
-      skillId,
-      description: 'Reach the GitHub API on your behalf',
-      hosts: ['api.github.com'],
-      slots: [{ slot: 'GITHUB_TOKEN', kind: 'api-key' }],
-      authored: true,
-    };
+  function connectorCard(connectorId = 'github-helper'): PermissionRequest {
+    return { kind: 'connector', connectorId, name: 'GitHub', needs: 'key' };
   }
 
   /** The frames a fresh connection wrote, decoded. */
@@ -1717,14 +1660,14 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       .map((w) => JSON.parse(w.slice(6)) as Record<string, unknown>);
   }
 
-  const skillIds = (frames: Array<Record<string, unknown>>): string[] =>
+  const connectorIds = (frames: Array<Record<string, unknown>>): string[] =>
     frames
       .map(
-        (f) => (f.permissionRequest as { skillId?: string } | undefined)?.skillId,
+        (f) => (f.permissionRequest as { connectorId?: string } | undefined)?.connectorId,
       )
       .filter((id): id is string => typeof id === 'string');
 
-  it('does NOT replay a skill card the person already declined', async () => {
+  it('does NOT replay a card the person already declined', async () => {
     let clock = 1_000;
     const { bus, initCtx, handler, buffer } = bootHandler({
       storage: 'read-write',
@@ -1735,7 +1678,7 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
+        connectorCard(),
       );
 
       // The person says "Not now". The route writes the marker and leaves the
@@ -1744,7 +1687,7 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await recordGrantDecline(bus, initCtx, {
         userId: 'userA',
         agentId: 'agt_test',
-        kind: 'skill',
+        kind: 'connector',
         subjectId: 'github-helper',
         declinedAt: 2_000,
       });
@@ -1752,7 +1695,7 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       // They send one more message to the same agent: a new stream opens on
       // the same conversation. The answered question must NOT come back.
       clock = 2_500;
-      expect(skillIds(await openStream(handler))).toEqual([]);
+      expect(connectorIds(await openStream(handler))).toEqual([]);
     } finally {
       buffer.dispose();
     }
@@ -1777,12 +1720,12 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
+        connectorCard(),
       );
       await recordGrantDecline(bus, initCtx, {
         userId: 'userA',
         agentId: 'agt_test',
-        kind: 'skill',
+        kind: 'connector',
         subjectId: 'github-helper',
         declinedAt: 2_000,
       });
@@ -1791,7 +1734,7 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await recordGrantDecline(bus, initCtx, {
         userId: 'userA',
         agentId: 'agt_other',
-        kind: 'skill',
+        kind: 'connector',
         subjectId: 'linear',
         declinedAt: 2_000,
       });
@@ -1800,7 +1743,7 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
 
       clock = 2_500;
       // The filter still runs — the answered card is suppressed...
-      expect(skillIds(await openStream(handler))).toEqual([]);
+      expect(connectorIds(await openStream(handler))).toEqual([]);
       // ...and not one byte was reclaimed.
       expect(deleteCalls).toEqual([]);
       expect([...kv.keys()].sort()).toEqual(before);
@@ -1819,17 +1762,17 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
+        connectorCard(),
       );
       await recordGrantDecline(bus, initCtx, {
         userId: 'userA',
         agentId: 'agt_test',
-        kind: 'skill',
+        kind: 'connector',
         subjectId: 'github-helper',
         declinedAt: 2_000,
       });
       clock = 2_500;
-      expect(skillIds(await openStream(handler))).toEqual([]);
+      expect(connectorIds(await openStream(handler))).toEqual([]);
 
       // The agent genuinely needs it again. A re-proposal replaces the card in
       // place with a FRESH raisedAt, which outranks the older refusal — that is
@@ -1838,9 +1781,9 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
+        connectorCard(),
       );
-      expect(skillIds(await openStream(handler))).toEqual(['github-helper']);
+      expect(connectorIds(await openStream(handler))).toEqual(['github-helper']);
     } finally {
       buffer.dispose();
     }
@@ -1860,18 +1803,18 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard('linear-helper'),
+        connectorCard('linear-helper'),
       );
-      // A refusal recorded against another skill must not answer this one.
+      // A refusal recorded against another connector must not answer this one.
       await recordGrantDecline(bus, initCtx, {
         userId: 'userA',
         agentId: 'agt_test',
-        kind: 'skill',
+        kind: 'connector',
         subjectId: 'github-helper',
         declinedAt: 2_000,
       });
       clock = 2_500;
-      expect(skillIds(await openStream(handler))).toEqual(['linear-helper']);
+      expect(connectorIds(await openStream(handler))).toEqual(['linear-helper']);
     } finally {
       buffer.dispose();
     }
@@ -1892,31 +1835,31 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
+        connectorCard(),
       );
       await recordGrantDecline(bus, initCtx, {
         userId: 'userA',
         agentId: 'agt_test',
-        kind: 'skill',
+        kind: 'connector',
         subjectId: 'github-helper',
         declinedAt: 2_000,
       });
       // The refusal WAS written — there is simply no way to read it back.
       expect(kv.size).toBe(1);
       clock = 2_500;
-      expect(skillIds(await openStream(handler))).toEqual(['github-helper']);
+      expect(connectorIds(await openStream(handler))).toEqual(['github-helper']);
     } finally {
       buffer.dispose();
     }
   });
 
-  // Half red, half guard. The skill assertion fails against the unfixed code
+  // Half red, half guard. The connector assertion fails against the unfixed code
   // like the ones above; the host assertion passes either way and is there on
   // purpose — host cards were never filterable and must stay that way. They are
   // turn-scoped, never enumerated, and a later session hitting the same wall is
-  // a genuine new need, so this pins that the skill filter did not quietly grow
+  // a genuine new need, so this pins that the connector filter did not quietly grow
   // a second victim standing right beside it.
-  it('still replays the host card on a stream whose skill card was declined', async () => {
+  it('still replays the host card on a stream whose connector card was declined', async () => {
     let clock = 1_000;
     const { bus, initCtx, handler, buffer } = bootHandler({
       storage: 'read-write',
@@ -1926,7 +1869,7 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
+        connectorCard(),
       );
       await bus.fire('chat:permission-request', initCtx, {
         kind: 'host',
@@ -1937,14 +1880,14 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
       await recordGrantDecline(bus, initCtx, {
         userId: 'userA',
         agentId: 'agt_test',
-        kind: 'skill',
+        kind: 'connector',
         subjectId: 'github-helper',
         declinedAt: 2_000,
       });
 
       clock = 2_500;
       const frames = await openStream(handler);
-      expect(skillIds(frames)).toEqual([]);
+      expect(connectorIds(frames)).toEqual([]);
       expect(
         frames.find((f) => 'permissionRequest' in f)?.permissionRequest,
       ).toMatchObject({ kind: 'host', host: 'status.example.com' });
@@ -1977,15 +1920,8 @@ describe('declined grants are not replayed on stream open (TASK-444)', () => {
 // they are written at that level: the decline read is held open, the world
 // moves, and the connection is asked whether it noticed.
 describe('the SSE setup span stays synchronous (TASK-444 regression)', () => {
-  function skillCard(skillId: string): PermissionRequest {
-    return {
-      kind: 'skill',
-      skillId,
-      description: 'Reach the GitHub API on your behalf',
-      hosts: ['api.github.com'],
-      slots: [{ slot: 'GITHUB_TOKEN', kind: 'api-key' }],
-      authored: true,
-    };
+  function connectorCard(connectorId: string): PermissionRequest {
+    return { kind: 'connector', connectorId, name: 'GitHub', needs: 'key' };
   }
 
   const framesOf = (captured: CapturedResponse): Array<Record<string, unknown>> =>
@@ -2010,7 +1946,7 @@ describe('the SSE setup span stays synchronous (TASK-444 regression)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard('already-pending'),
+        connectorCard('already-pending'),
       );
 
       const { res, captured } = fakeRes();
@@ -2028,7 +1964,7 @@ describe('the SSE setup span stays synchronous (TASK-444 regression)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard('raised-mid-read'),
+        connectorCard('raised-mid-read'),
       );
 
       releaseListPrefix();
@@ -2037,7 +1973,7 @@ describe('the SSE setup span stays synchronous (TASK-444 regression)', () => {
       const written = framesOf(captured);
       const cardIds = written
         .map(
-          (f) => (f.permissionRequest as { skillId?: string } | undefined)?.skillId,
+          (f) => (f.permissionRequest as { connectorId?: string } | undefined)?.connectorId,
         )
         .filter((id): id is string => typeof id === 'string');
       // Asserted as ONE object so a regression shows both losses at once: they
@@ -2095,7 +2031,7 @@ describe('the SSE setup span stays synchronous (TASK-444 regression)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard('github-helper'),
+        connectorCard('github-helper'),
       );
       const { res } = fakeRes();
       await handler(fakeReq({ reqId: 'r-test' }), res);
@@ -2137,7 +2073,7 @@ describe('the SSE setup span stays synchronous (TASK-444 regression)', () => {
       await bus.fire(
         'chat:permission-request',
         ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard('github-helper'),
+        connectorCard('github-helper'),
       );
 
       const timersBefore = vi.getTimerCount();

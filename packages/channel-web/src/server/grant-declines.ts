@@ -26,11 +26,11 @@ import type { PermissionRequest } from './types.js';
 // 1), so that move needs no field to change.
 //
 // THE KEY IS ENCODED, AND THAT IS LOAD-BEARING. `agentId`, `kind` and
-// `subjectId` all come out of a manifest an agent authored — untrusted at every
+// `subjectId` can all come from what an agent wrote — untrusted at every
 // hop (invariant 5) — and `userId` decides whose namespace we are in. Pasted in
 // raw, an id carrying a `:` could spell itself across a segment boundary:
-// `(agent "a:skill:evil", subject "s")` and `(agent "a", subject
-// "evil:skill:s")` are two different grants that would share one marker, so
+// `(agent "a:connector:evil", subject "s")` and `(agent "a", subject
+// "evil:connector:s")` are two different grants that would share one marker, so
 // declining either would silently answer the other. `encodeURIComponent` on
 // EVERY segment removes the ambiguity rather than trusting the ids not to
 // contain a colon.
@@ -38,7 +38,7 @@ import type { PermissionRequest } from './types.js';
 
 /** The grant kinds that can be deferred. `host` cards are turn-scoped and
  *  deliberately excluded — see `ChunkBuffer.pendingGrantsForUser`. */
-export type DeclinableGrantKind = 'skill' | 'connector';
+export type DeclinableGrantKind = 'connector';
 
 const KEY_NAMESPACE = 'grant-decline';
 
@@ -53,8 +53,9 @@ export function grantDeclineUserPrefix(userId: string): string {
  *
  * `kind` is a plain string here, not `DeclinableGrantKind`, because the
  * read-back rebuilds keys for EVERY stored marker, whatever wrote it. (A
- * `connector` marker from before slice 2c is older than any card raised now,
- * so it never suppresses one and the reclaim sweeps it like any other dead
+ * `skill` marker, from when an agent could ask for one, matches no card
+ * raised now, and a `connector` marker from before slice 2c is older than any.
+ * Neither suppresses anything, and the reclaim sweeps them like any other dead
  * marker.) Writes go through `recordGrantDecline`, which takes only a
  * declinable kind.
  */
@@ -226,13 +227,12 @@ function parseDeclinedAt(value: Uint8Array | undefined): number | null {
 }
 
 /**
- * The subject a grant card is about — a skill's `skillId`, a connector's
- * `connectorId`. `null` for any other card: a host card has no durable subject
+ * The subject a grant card is about — a connector's `connectorId`. `null` for
+ * any other card: a host card has no durable subject
  * (host cards are turn-scoped and are never declined durably — see
  * `DeclinableGrantKind`).
  */
 export function grantSubjectId(card: PermissionRequest): string | null {
-  if (card.kind === 'skill') return card.skillId;
   if (card.kind === 'connector') return card.connectorId;
   return null;
 }
@@ -364,7 +364,7 @@ const RECLAIM_MAX_PER_READ = 64;
  * process's memory. So every future raise of the same `(user, agent, kind,
  * subject)` carries a `raisedAt` newer than an already-stored `declinedAt`,
  * and a marker that is not winning its comparison now can never win one again.
- * There is no agent-exists or skill-exists probe here, and there should not be
+ * There is no agent-exists or connector-exists probe here, and there should not be
  * one: a marker for a perfectly live agent whose card was re-raised is just as
  * dead as a marker for an agent that was deleted.
  *

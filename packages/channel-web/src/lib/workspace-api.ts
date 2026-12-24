@@ -1209,10 +1209,9 @@ export interface StreamHandlers {
    * NON-TERMINAL FOR THIS READER: more frames follow, and one of them is the
    * `done` that ends the turn. That is the whole of the claim, and it used to
    * say more — that the turn "is parked" and the rest of it follows once the
-   * person answers, like a decision. For a `skill` or `connector` that is not
-   * what happens: `request_capability` returns to the model, the model says it
-   * has asked, the turn ENDS, and answering the grant retires the warm session
-   * so the capability is there for the NEXT turn. Somebody has to start that
+   * person answers, like a decision. For a `connector` that is not what
+   * happens: `request_connector` returns to the model, the model says it has
+   * asked, the turn ENDS, and the connector is there for the NEXT turn. Somebody has to start that
    * turn — `lib/workspace-resume.ts` (TASK-374) is who; the deleted chat UI's
    * own `resumeActions` → `regenerate()` made the same admission over there.
    *
@@ -1222,8 +1221,8 @@ export interface StreamHandlers {
    * failed CLOSED, not open — but the person was never asked, so the turn
    * dead-ended with no path forward.
    *
-   * Carries the request verbatim. It is public manifest data by construction —
-   * hostnames, slot NAMES, an opaque sessionId — and never a secret: a key the
+   * Carries the request verbatim. It is public data by construction — a
+   * hostname, an id, a name, an opaque sessionId — and never a secret: a key the
    * person types posts straight to the host credential store and reaches
    * neither the model nor the transcript.
    */
@@ -1296,31 +1295,26 @@ function decisionPost<T>(id: string, action: string): Promise<T> {
   });
 }
 
-let warnedRetiredConnectorGrant = false;
+let warnedRetiredGrant = false;
 
 /**
- * Slice 2c removed the card that PROPOSED a connector: that goes to the
- * workspace admins. A server from before that may still answer `/grants` with
- * one: `kind:'connector'` like today's card, but with no `needs`. That shape is
- * KNOWN and retired, so the row is dropped (with one warning) rather than
- * failing the whole read; a kind this build has never heard of still fails it,
- * as before.
+ * Two cards an older server may still answer `/grants` with: the one that asked
+ * for a skill (every agent has its people's skills now), and the one that
+ * PROPOSED a connector (slice 2c), which is `kind:'connector'` like today's
+ * card but has no `needs`. Both shapes are KNOWN and retired, so the row is
+ * dropped (with one warning) rather than failing the whole read; a kind this
+ * build has never heard of still fails it, as before.
  */
-function dropRetiredConnectorGrants(body: unknown): unknown {
+function dropRetiredGrants(body: unknown): unknown {
   if (!isRecord(body) || !Array.isArray(body.grants)) return body;
-  const kept = body.grants.filter(
-    (g) =>
-      !(
-        isRecord(g) &&
-        isRecord((g as { request?: unknown }).request) &&
-        (g as { request: Record<string, unknown> }).request.kind === 'connector' &&
-        !isRenderableGrant((g as { request: unknown }).request)
-      ),
-  );
+  const retired = (request: unknown): boolean =>
+    isRecord(request) &&
+    (request.kind === 'skill' || (request.kind === 'connector' && !isRenderableGrant(request)));
+  const kept = body.grants.filter((g) => !(isRecord(g) && retired((g as { request?: unknown }).request)));
   if (kept.length === body.grants.length) return body;
-  if (!warnedRetiredConnectorGrant) {
-    warnedRetiredConnectorGrant = true;
-    console.warn('[workspace] dropping in-chat connector cards (retired in slice 2c)');
+  if (!warnedRetiredGrant) {
+    warnedRetiredGrant = true;
+    console.warn('[workspace] dropping retired skill and connector cards');
   }
   return { ...body, grants: kept };
 }
@@ -1569,7 +1563,7 @@ export const workspaceApi = {
    * per-conversation card cap and holds only PENDING grants.
    */
   grants: async () => {
-    const body = dropRetiredConnectorGrants(await req<unknown>('/grants'));
+    const body = dropRetiredGrants(await req<unknown>('/grants'));
     // Same shape guard as the queue read, at the boundary the two share: what
     // must never happen is a malformed body being mistaken for an empty list.
     // `request`, `conversationId` and `agentId` are checked because the merge
@@ -1591,7 +1585,7 @@ export const workspaceApi = {
     // (The store refuses an unknown kind as well, which is what covers the SSE
     // stream — that path has no shape guard at all. Here it is a WHOLE-page
     // failure on purpose — except for the one RETIRED card, which
-    // `dropRetiredConnectorGrants` takes out first (slice 2c): a server answering `/grants` with a row we cannot
+    // `dropRetiredGrants` takes out first (slice 2c): a server answering `/grants` with a row we cannot
     // read is news about the server, and the mount path already knows how to
     // say "I could not check" without pretending the day is empty.)
     return checkedRead<GrantsPage>(
@@ -2011,7 +2005,7 @@ export const workspaceApi = {
    * `host` grants never come here. They are turn-scoped and the server does not
    * enumerate them, so a host refusal cannot be replayed and recording one would
    * wrongly answer a later session's question in advance — hence `kind` is
-   * `skill` or `connector` rather than the full `PermissionRequest['kind']`.
+   * `connector` rather than the full `PermissionRequest['kind']`.
    *
    * No storage key and no timestamp on the wire (invariant 1): the three ids are
    * product vocabulary, and the server stamps the instant itself. The `agentId`
@@ -2023,7 +2017,7 @@ export const workspaceApi = {
    * write it. Both are worth reporting: a refusal we failed to record is one
    * the person will be asked again.
    */
-  declineGrant: (agentId: string, kind: 'skill' | 'connector', subjectId: string) =>
+  declineGrant: (agentId: string, kind: 'connector', subjectId: string) =>
     req<{ declined: boolean }>('/grants/decline', {
       method: 'POST',
       body: { agentId, kind, subjectId },
@@ -2577,14 +2571,13 @@ async function streamReply(
       The agent is asking for a capability. Non-terminal in the sense that
       matters HERE — keep reading, there are more frames — and NOT for the
       reason a decision is. A decision genuinely parks the turn and the rest of
-      it follows once the person answers; a `skill` or `connector` grant does
-      not, and the very next frames are the agent saying it has asked and the
+      it follows once the person answers; a `connector` grant does not, and the very next frames are the agent saying it has asked and the
       `done` that ends the turn. Re-issuing it is `lib/workspace-resume.ts`
       (TASK-374). See `StreamHandlers.onPermissionRequest` above.
 
       Forwarded verbatim rather than reshaped — the row renders every kind
-      (`skill`, `connector`, `host`), and a reader that understood one of them
-      would leave the other two dead-ending, which is the bug.
+      (`connector`, `host`), and a reader that understood one of them would leave
+      the other dead-ending, which is the bug.
     */
     if (onPermissionRequest && 'permissionRequest' in frame && frame.permissionRequest) {
       onPermissionRequest(frame.permissionRequest);

@@ -571,17 +571,6 @@ export function AgentConversation({
         live question that stops this agent until it is answered, and hiding it
         because the thread on screen takes its messages elsewhere is exactly
         the orphaning this card exists to prevent.
-
-        WRINKLE FIXED (TASK-389). Presence being continuous means switching
-        browser tabs (or navigating away from this thread) unmounts this
-        region, and a plain `useState` in `GrantRow` used to lose whatever was
-        half-typed when that happened. `workspace-grant-drafts.ts` now holds
-        that draft outside the component, keyed by the grant, so a value typed
-        here survives the unmount and reappears — in this thread, or in
-        Today's copy of the same row — until the grant is answered or
-        withdrawn. It is not a second copy of the GRANT (invariant 4 still
-        holds: `workspace-grant-store.ts` is the only place a grant's own
-        state lives) — only of what was typed and not yet submitted anywhere.
       */}
       {/* The consent region (TASK-427) sits OUTSIDE the `grants.length > 0` gate, so it outlives the last grant: see `ConsentRegion`. */}
       <CustomSection reason="No package part marks the box a consent answer hands focus back to: a named group that code can focus, drawn outside the gate so it outlives its rows.">

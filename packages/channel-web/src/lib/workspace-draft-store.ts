@@ -20,8 +20,7 @@
  * outside `AgentConversation` reads a draft — it is read once at mount (to
  * seed `useState`) and written on every keystroke (fire-and-forget). There is
  * no second subscriber to notify and no re-render this module needs to
- * trigger; a plain `Map` is the whole job (same reasoning as
- * `workspace-grant-drafts.ts`, TASK-389).
+ * trigger; a plain `Map` is the whole job.
  *
  * LIFETIME. A draft for an agent is written as the person types and cleared
  * the moment that agent's composer actually sends — `AgentConversation.send()`

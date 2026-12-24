@@ -1,7 +1,7 @@
 /**
  * What every grant row shares, whatever it asks for: the box its body sits in,
  * how its yes ends, and the row it leaves behind when the agent did not start
- * again. `GrantRow` (a skill, a site) and `ConnectorGrantRow` (a connector) are
+ * again. `GrantRow` (a site) and `ConnectorGrantRow` (a connector) are
  * the two readers.
  */
 import type { ReactElement, ReactNode, Ref } from 'react';

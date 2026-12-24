@@ -155,23 +155,14 @@ describe('the grants read-back (TASK-373)', () => {
     where a malformed body fails loudly instead of being applied.
   */
   /*
-    A row the product could actually DRAW. It used to stop at
-    `{ kind: 'skill', skillId: 'linear' }`, which was never a real row: `hosts`
-    and `slots` are what `GrantRow` iterates, and without them it throws. The
-    fixture passed anyway because the guard only asked whether `request` was an
-    object — so "accepts a real row" was, until TASK-351 widened the guard,
-    accepting a row that would have taken the workspace down.
+    A row the product could actually DRAW: what a connector still `needs`
+    decides what Add does, and the guard checks it. A fixture without it would
+    be accepting a row nobody could answer.
   */
   const realRow = {
     conversationId: 'cnv-1',
     agentId: 'a-quill',
-    request: {
-      kind: 'skill',
-      skillId: 'linear',
-      description: 'File and read Linear issues',
-      hosts: ['api.linear.app'],
-      slots: [{ slot: 'api_key', kind: 'api-key' }],
-    },
+    request: { kind: 'connector', connectorId: 'linear', name: 'Linear', needs: 'sign-in' },
   };
 
   it('rejects a 200 with no grants array', async () => {
@@ -190,7 +181,7 @@ describe('the grants read-back (TASK-373)', () => {
 
   it('rejects a row with no conversationId — the answer POST targets it', async () => {
     respondWith({
-      grants: [{ agentId: 'a-quill', request: { kind: 'skill', skillId: 'linear' } }],
+      grants: [{ agentId: 'a-quill', request: realRow.request }],
     });
     await expect(workspaceApi.grants()).rejects.toBeInstanceOf(
       WorkspaceShapeError,
@@ -207,7 +198,7 @@ describe('the grants read-back (TASK-373)', () => {
     */
     respondWith({
       grants: [
-        { conversationId: 'cnv-1', request: { kind: 'skill', skillId: 'linear' } },
+        { conversationId: 'cnv-1', request: realRow.request },
       ],
     });
     await expect(workspaceApi.grants()).rejects.toBeInstanceOf(
@@ -253,18 +244,11 @@ describe('the grants read-back (TASK-373)', () => {
     );
   });
 
-  it('rejects a right-kind row missing the fields the row iterates', async () => {
-    // `kind: 'skill'` is not on its own enough to draw: `GrantRow` maps over
-    // `hosts` and `slots`, so a row without them throws the same way an unknown
-    // kind does, and takes the same surface with it.
+  it('rejects a right-kind row missing the field that becomes its key', async () => {
+    // `kind: 'host'` is not on its own enough to draw: the question is about
+    // the site, and a row without one asks about nothing.
     respondWith({
-      grants: [
-        {
-          conversationId: 'cnv-1',
-          agentId: 'a-quill',
-          request: { kind: 'skill', skillId: 'linear', description: 'x' },
-        },
-      ],
+      grants: [{ conversationId: 'cnv-1', agentId: 'a-quill', request: { kind: 'host', sessionId: 's-1' } }],
     });
     await expect(workspaceApi.grants()).rejects.toBeInstanceOf(
       WorkspaceShapeError,
@@ -278,11 +262,7 @@ describe('the grants read-back (TASK-373)', () => {
       read that always throws is a worse bug than the one being fixed.
     */
     const grants = [
-      {
-        conversationId: 'cnv-1',
-        agentId: 'a-quill',
-        request: { kind: 'skill', skillId: 'linear', description: '', hosts: [], slots: [] },
-      },
+      realRow,
       {
         conversationId: 'cnv-3',
         agentId: 'a-scout',
@@ -293,32 +273,26 @@ describe('the grants read-back (TASK-373)', () => {
     await expect(workspaceApi.grants()).resolves.toEqual({ grants });
   });
 
-  it('drops a retired in-chat connector card instead of failing the whole read (slice 2c)', async () => {
+  it('drops a retired skill or connector card instead of failing the whole read', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const skillRow = {
-      conversationId: 'cnv-1',
-      agentId: 'a-quill',
-      request: { kind: 'skill', skillId: 'linear', description: '', hosts: [], slots: [] },
-    };
-    // Today's card of that kind says what adding it takes; it is read as usual.
-    const connectorRow = {
-      conversationId: 'cnv-3',
-      agentId: 'a-quill',
-      request: { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'key' },
-    };
     respondWith({
       grants: [
-        skillRow,
+        {
+          conversationId: 'cnv-2',
+          agentId: 'a-quill',
+          request: { kind: 'skill', skillId: 'linear', description: '', hosts: [], slots: [] },
+        },
         {
           conversationId: 'cnv-2',
           agentId: 'a-quill',
           request: { kind: 'connector', connectorId: 'linear', name: 'Linear', hosts: [], slots: [] },
         },
-        connectorRow,
+        // Today's connector card says what adding it takes; it is read as usual.
+        realRow,
       ],
     });
-    await expect(workspaceApi.grants()).resolves.toEqual({ grants: [skillRow, connectorRow] });
-    expect(warn).toHaveBeenCalled();
+    await expect(workspaceApi.grants()).resolves.toEqual({ grants: [realRow] });
+    expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
   });
 

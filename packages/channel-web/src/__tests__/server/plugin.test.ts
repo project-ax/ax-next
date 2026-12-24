@@ -278,20 +278,17 @@ function attachmentsMockPlugin(): Plugin {
 }
 
 /**
- * Stub for `agent:invoke` + `agent:apply-capability-grant` (TASK-36). The
- * plugin manifest declares both as hard calls; this suite doesn't drive the
- * chat-flow producer or the permission-decision endpoint, so no-op
- * registrations satisfy the bootstrap verifyCalls walk.
+ * Stub for `agent:invoke` + `proxy:add-host` (TASK-37). The plugin manifest
+ * declares both as hard calls; this suite doesn't drive the chat-flow producer
+ * or the allow-host endpoint, so no-op registrations satisfy the bootstrap
+ * verifyCalls walk.
  */
 function chatRunMockPlugin(): Plugin {
   return {
     manifest: {
       name: 'mock-chat-run',
       version: '0.0.0',
-      // agent:apply-capability-grant (TASK-36) + proxy:add-host (TASK-37) are
-      // hard calls of channel-web; no-op registrations satisfy the bootstrap
-      // verifyCalls walk for this SSE-wire-shape suite.
-      registers: ['agent:invoke', 'agent:apply-capability-grant', 'proxy:add-host'],
+      registers: ['agent:invoke', 'proxy:add-host'],
       calls: [],
       subscribes: [],
     },
@@ -299,11 +296,6 @@ function chatRunMockPlugin(): Plugin {
       bus.registerService('agent:invoke', 'mock-chat-run', async () => {
         return { kind: 'complete', messages: [] };
       });
-      bus.registerService(
-        'agent:apply-capability-grant',
-        'mock-chat-run',
-        async () => ({ attached: true }),
-      );
       bus.registerService('proxy:add-host', 'mock-chat-run', async () => {
         throw new PluginError({
           code: 'not-implemented',
@@ -762,7 +754,6 @@ describe('@ax/channel-web server plugin (integration)', () => {
         'conversations:delete',
         'conversations:set-title',
         'agent:invoke',
-        'agent:apply-capability-grant',
         'attachments:store-temp',
         'attachments:commit',
         'attachments:download',
@@ -1008,11 +999,6 @@ describe('@ax/channel-web server plugin (integration)', () => {
           hook: 'agent:interrupt',
           degradation:
             'the Stop button cannot stop a running turn; POST /api/chat/conversations/:id/interrupt answers 503 and the turn runs to completion',
-        },
-        {
-          hook: 'agent:apply-authored-capability-grant',
-          degradation:
-            'an approval card is only ever applied as a catalog grant (authored skill drafts cannot be approved from chat); the My Skills early-approval route answers 501 not-supported',
         },
         {
           hook: 'agents:attach-connector',

@@ -1219,9 +1219,9 @@ export interface GrantsResponse {
 export interface DeclineGrantRequest {
   /** The agent that asked. Validated against the pending card, never trusted. */
   agentId: string;
-  /** `skill` or `connector`. Host cards are turn-scoped and not declinable. */
+  /** `connector`. Host cards are turn-scoped and not declinable. */
   kind: DeclinableGrantKind;
-  /** The skill or connector id the card named. */
+  /** The connector id the card named. */
   subjectId: string;
 }
 
@@ -1234,7 +1234,7 @@ export interface DeclineGrantResponse {
 /**
  * Validate a decline body. Nothing here is trusted beyond its shape — the
  * handler still requires the triple to match a grant genuinely pending for the
- * caller before it writes. `kind` is checked against the two literals rather
+ * caller before it writes. `kind` is checked against the literal rather
  * than cast, so any other value (`host`, or anything invented) is a 400 and
  * not a key in a namespace nobody meant to create.
  */
@@ -1243,7 +1243,7 @@ function readDeclineBody(parsed: unknown): DeclineGrantRequest | null {
   const { agentId, kind, subjectId } = parsed as Record<string, unknown>;
   if (typeof agentId !== 'string' || agentId.length === 0) return null;
   if (typeof subjectId !== 'string' || subjectId.length === 0) return null;
-  if (kind !== 'skill' && kind !== 'connector') return null;
+  if (kind !== 'connector') return null;
   return { agentId, kind, subjectId };
 }
 

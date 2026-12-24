@@ -16,7 +16,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HookBus, PluginError, makeAgentContext } from '@ax/core';
-import { createChatRouteHandlers, type RouteRequest } from '../../server/routes-chat';
+import type { RouteRequest } from '../../server/routes-chat';
 import { createSseHandler, type RouteResponse } from '../../server/sse';
 import { createChunkBuffer } from '../../server/chunk-buffer';
 import { createMemoryEventsHandler } from '../../server/memory-events';
@@ -148,48 +148,6 @@ interface Site {
 const NOT_FOUND_CONV = { status: 404, body: { error: 'conversation-not-found' } };
 
 const SITES: Site[] = [
-  {
-    name: 'postPermissionDecision / conversations:get',
-    hook: 'conversations:get',
-    event: 'chat_permission_decision_lookup_failed',
-    run: async (bus) => {
-      const h = createChatRouteHandlers({ bus, initCtx });
-      const { res, captured } = fakeRes();
-      await h.postPermissionDecision(fakeReq({ conversationId: 'cnv1', skillId: 'gh' }, {}), res);
-      return captured;
-    },
-    codes: { 'not-found': NOT_FOUND_CONV, forbidden: NOT_FOUND_CONV },
-  },
-  {
-    name: 'postPermissionDecision / agents:resolve',
-    hook: 'agents:resolve',
-    event: 'chat_permission_decision_agent_resolve_failed',
-    run: async (bus) => {
-      const h = createChatRouteHandlers({ bus, initCtx });
-      const { res, captured } = fakeRes();
-      await h.postPermissionDecision(fakeReq({ conversationId: 'cnv1', skillId: 'gh' }, {}), res);
-      return captured;
-    },
-    codes: {
-      'not-found': { status: 404, body: { error: 'agent-not-found' } },
-      forbidden: { status: 403, body: { error: 'forbidden' } },
-    },
-  },
-  {
-    name: 'postApproveAuthoredSkill / agents:resolve',
-    hook: 'agents:resolve',
-    event: 'chat_approve_authored_skill_agent_resolve_failed',
-    run: async (bus) => {
-      const h = createChatRouteHandlers({ bus, initCtx });
-      const { res, captured } = fakeRes();
-      await h.postApproveAuthoredSkill(fakeReq({ agentId: 'agt_test', skillId: 'gh' }, {}), res);
-      return captured;
-    },
-    codes: {
-      'not-found': { status: 404, body: { error: 'agent-not-found' } },
-      forbidden: { status: 403, body: { error: 'forbidden' } },
-    },
-  },
   {
     name: 'SSE stream / conversations:get-by-req-id',
     hook: 'conversations:get-by-req-id',

@@ -98,16 +98,15 @@ const STOPPED = 'I have asked for access to Linear.';
 const ANSWER = 'Filed three issues.';
 
 /**
- * A skill grant whose key is ALREADY SAVED, so Connect is live on first render
- * and answering it is one click with nothing to type. Same fixture shape as
+ * A connector that needs nothing more, so Add is live on first render and
+ * answering it is one click with nothing to type. Same fixture as
  * `WorkspaceGrantPresence.test.tsx`, for the same reason.
  */
-const linearSkill = (): PermissionRequest => ({
-  kind: 'skill',
-  skillId: 'linear',
-  description: 'File and read Linear issues',
-  hosts: ['api.linear.app'],
-  slots: [{ slot: 'api_key', kind: 'api-key', account: 'linear', haveExisting: true }],
+const linear = (): PermissionRequest => ({
+  kind: 'connector',
+  connectorId: 'linear',
+  name: 'Linear',
+  needs: 'nothing',
 });
 
 /** The reactive egress wall, which stops nothing and must start nothing. */
@@ -168,9 +167,9 @@ function renderAt(path: string) {
   );
 }
 
-/** Answer whichever grant row is on screen. One click — the key is vaulted. */
-function connect() {
-  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+/** Say yes to the connector on screen. */
+function add() {
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 }
 
 beforeEach(() => {
@@ -200,8 +199,9 @@ beforeEach(() => {
     await script(h);
   });
 
-  // Every POST this surface makes in these tests — the decision, and any
-  // credential write — succeeds. What is under test is what happens AFTER it.
+  // The answer itself — the Add, or a site's Allow — succeeds in these tests.
+  // What is under test is what happens AFTER it.
+  vi.mocked(workspaceApi.attachConnector).mockResolvedValue({ attached: true, changed: true });
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(
     new Response(JSON.stringify({ ok: true }), { status: 200 }),
   );
@@ -231,7 +231,7 @@ async function stopATurn(request: PermissionRequest): Promise<void> {
   sendMock.mockResolvedValueOnce({ conversationId: 'cnv-1', reqId: 'req-ask' });
   scripts.set('req-ask', (h) => {
     h.onPermissionRequest?.(request);
-    // The turn ENDS here. `request_capability` returned to the model, the model
+    // The turn ENDS here. `request_connector` returned to the model, the model
     // said it had asked, and `chat:turn-end` fired. Nothing is waiting to be
     // attached to — which is the whole reason this task exists.
     threads['cnv-1'] = stoppedThread();
@@ -250,7 +250,7 @@ async function stopATurn(request: PermissionRequest): Promise<void> {
 
 describe('a grant answered in the thread', () => {
   it('re-invokes the model with the parked turn and the answer lands', async () => {
-    await stopATurn(linearSkill());
+    await stopATurn(linear());
     // The positive control for the assertion below: the answer is NOT on screen
     // before the grant is answered, so finding it afterwards means a turn ran.
     expect(screen.queryByText(ANSWER)).toBeNull();
@@ -266,7 +266,7 @@ describe('a grant answered in the thread', () => {
       h.onDone();
     });
 
-    connect();
+    add();
 
     /*
       THE RE-INVOCATION. Two facts, and the conversation id is the sharper one:
@@ -301,7 +301,7 @@ describe('a grant answered in the thread', () => {
   });
 
   it('says so, and keeps the row, when it cannot start the agent again', async () => {
-    await stopATurn(linearSkill());
+    await stopATurn(linear());
 
     // The conversation read behind the resume fails. The GRANT still landed —
     // that POST succeeded — so this is the state the person must be told about
@@ -309,7 +309,7 @@ describe('a grant answered in the thread', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     agentMock.mockRejectedValue(new Error('boom'));
 
-    connect();
+    add();
 
     expect(await screen.findByText(GRANT_NOT_RESUMED)).toBeInTheDocument();
     // Nothing was posted on a read that failed, and the row is still here to
@@ -344,7 +344,7 @@ describe('a grant answered in the thread', () => {
 });
 
 /**
- * TASK-1150 — Connect is live while the asking reply is still streaming. The
+ * TASK-1150 — Add is live while the asking reply is still streaming. The
  * resume waits for that reply to finish, then re-sends; it never re-sends into
  * the busy session (which would cut the reply off).
  */
@@ -381,7 +381,7 @@ describe('a grant answered while the asking reply is still running', () => {
       if (handlers.length === 1) {
         // From here the server reports this reply as still being written.
         liveReq = 'req-ask';
-        h.onPermissionRequest?.(linearSkill());
+        h.onPermissionRequest?.(linear());
       }
       await held;
     });
@@ -422,7 +422,7 @@ describe('a grant answered while the asking reply is still running', () => {
   it('finishes first, then the message is re-sent and its answer lands', async () => {
     const { release } = await startAskingTurn();
 
-    connect();
+    add();
     await waitFor(waitingOnAsk);
     // Nothing re-sent while the reply is still running.
     expect(sendMock).toHaveBeenCalledTimes(1);
@@ -442,7 +442,7 @@ describe('a grant answered while the asking reply is still running', () => {
   it('the person moves to Today while it finishes: the resumed turn is announced, not staged for the panel they left', async () => {
     const { release } = await startAskingTurn();
 
-    connect();
+    add();
     await waitFor(waitingOnAsk);
 
     fireEvent.click(screen.getByRole('button', { name: /^Today/ }));
@@ -514,15 +514,15 @@ describe('a grant answered on Today, for an agent nobody is looking at', () => {
     */
     grantsMock.mockResolvedValue({
       grants: [
-        { conversationId: 'cnv-2', agentId: 'a-scout', request: linearSkill() },
+        { conversationId: 'cnv-2', agentId: 'a-scout', request: linear() },
       ],
     });
     sendMock.mockResolvedValueOnce({ conversationId: 'cnv-2', reqId: 'req-scout' });
 
     renderAt('/workspace');
-    await screen.findByTestId('grant-skill:linear');
+    await screen.findByTestId('grant-connector:a-scout:linear');
 
-    connect();
+    add();
 
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));
     // Scout's conversation and Scout's own last message — read back from the
@@ -576,14 +576,14 @@ describe('a grant answered on Today, for an agent nobody is looking at', () => {
     }));
     grantsMock.mockResolvedValue({
       grants: [
-        { conversationId: 'cnv-2', agentId: 'a-scout', request: linearSkill() },
+        { conversationId: 'cnv-2', agentId: 'a-scout', request: linear() },
       ],
     });
     sendMock.mockRejectedValueOnce(new ConversationReadOnlyError('/api/chat/messages'));
 
     renderAt('/workspace');
-    await screen.findByTestId('grant-skill:linear');
-    connect();
+    await screen.findByTestId('grant-connector:a-scout:linear');
+    add();
   }
 
   it('says to reply in Slack when the grant was raised in a Slack thread', async () => {

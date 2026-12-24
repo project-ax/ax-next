@@ -1,22 +1,22 @@
 /**
  * Picking a stopped agent back up after a capability grant (TASK-374).
  *
- * WHAT ACTUALLY HAPPENS when an agent asks for a skill or a connector, because
+ * WHAT ACTUALLY HAPPENS when an agent asks for a connector, because
  * the word "parked" hides it — and the export below keeps that word only
  * because it is what the card, the board and every conversation about this call
- * it, not because it is accurate. `request_capability` fires
+ * it, not because it is accurate. `request_connector` fires
  * `chat:permission-request` and returns to the model, the model says it has
  * asked, and the TURN ENDS — a `done` frame, `chat:turn-end`, the lot. Nothing
  * is suspended server-side and nothing is waiting to be attached to. Answering
- * the grant attaches the skill and restarts the warm session, so the capability
- * is there for the next turn and there is no current turn to give it to.
+ * the grant adds the connector to the agent, so it is there for the next turn,
+ * and there is no current turn to give it to.
  *
- * "A moment after the card" is not "before Connect is live": the turn normally
- * ends a moment after the card, but Connect is enabled while it is still
+ * "A moment after the card" is not "before Add is live": the turn normally
+ * ends a moment after the card, but Add is enabled while it is still
  * running. So the resume first follows that reply to its end (up to
  * `RESUME_WAIT_MS`) and only then re-sends. A re-send into the busy session
- * would restart the session under the reply and cut it off: TASK-1127 marks
- * the session, and routing retires a marked session even mid-turn (TASK-1150).
+ * would restart the session under the reply and cut it off: routing retires a
+ * session whose agent's connectors have changed since it started (TASK-811).
  *
  * That is why this re-POSTs rather than re-attaching. The evidence was in the
  * deleted chat UI, which had both mechanisms and picked deliberately between

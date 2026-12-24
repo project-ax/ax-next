@@ -781,9 +781,8 @@ function Inner({
   const resumeAfterGrant = useCallback(
     async (grant: WorkspaceGrant, alreadyThere = false): Promise<GrantResume> => {
       /*
-        Unreachable from the shipped row — `GrantRow` disables Connect and says
-        `GRANT_NO_CONVERSATION` when there is no conversation — but the type
-        allows it and a resume needs one, so it is a refusal rather than a cast.
+        A grant raised before its conversation was known has nothing to pick back
+        up: the row says the agent had stopped, and what to do.
       */
       if (grant.conversationId === null) return false;
       const result = await resumeParkedTurn({

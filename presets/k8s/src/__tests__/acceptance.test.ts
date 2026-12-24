@@ -1610,11 +1610,10 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         manifest: {
           name: AGENT_INVOKE_STUB_NAME,
           version: '0.0.0',
-          // channel-web hard-calls agent:apply-capability-grant (TASK-36) +
-          // proxy:add-host (TASK-37); this canary boots channel-web without the
-          // orchestrator / credential-proxy, so no-op registrations satisfy
-          // bootstrap's verifyCalls walk.
-          registers: ['agent:invoke', 'agent:apply-capability-grant', 'agent:apply-authored-capability-grant', 'proxy:add-host'],
+          // channel-web hard-calls proxy:add-host (TASK-37); this canary boots
+          // channel-web without the credential-proxy, so a no-op registration
+          // satisfies bootstrap's verifyCalls walk.
+          registers: ['agent:invoke', 'proxy:add-host'],
           calls: [],
           subscribes: [],
         },
@@ -1626,16 +1625,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
               dispatchedMessages.push(input);
               return { kind: 'complete', messages: [] };
             },
-          );
-          bus.registerService(
-            'agent:apply-capability-grant',
-            AGENT_INVOKE_STUB_NAME,
-            async () => ({ attached: true }),
-          );
-          bus.registerService(
-            'agent:apply-authored-capability-grant',
-            AGENT_INVOKE_STUB_NAME,
-            async () => ({ applied: false, reason: 'not-authored' }),
           );
           bus.registerService(
             'proxy:add-host',
@@ -2136,11 +2125,10 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         manifest: {
           name: AGENT_INVOKE_STUB_NAME,
           version: '0.0.0',
-          // channel-web hard-calls agent:apply-capability-grant (TASK-36) +
-          // proxy:add-host (TASK-37); this artifact canary boots channel-web
-          // without the orchestrator / credential-proxy, so no-op registrations
-          // satisfy bootstrap's verifyCalls walk.
-          registers: ['agent:invoke', 'agent:apply-capability-grant', 'agent:apply-authored-capability-grant', 'proxy:add-host'],
+          // channel-web hard-calls proxy:add-host (TASK-37); this artifact canary
+          // boots channel-web without the credential-proxy, so a no-op
+          // registration satisfies bootstrap's verifyCalls walk.
+          registers: ['agent:invoke', 'proxy:add-host'],
           calls: [],
           subscribes: [],
         },
@@ -2149,16 +2137,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
             'agent:invoke',
             AGENT_INVOKE_STUB_NAME,
             async () => ({ kind: 'complete', messages: [] }),
-          );
-          bus.registerService(
-            'agent:apply-capability-grant',
-            AGENT_INVOKE_STUB_NAME,
-            async () => ({ attached: true }),
-          );
-          bus.registerService(
-            'agent:apply-authored-capability-grant',
-            AGENT_INVOKE_STUB_NAME,
-            async () => ({ applied: false, reason: 'not-authored' }),
           );
           bus.registerService(
             'proxy:add-host',
@@ -3241,8 +3219,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
           version: '0.0.0',
           registers: [
             'agent:invoke',
-            'agent:apply-capability-grant',
-            'agent:apply-authored-capability-grant',
             'proxy:add-host',
           ],
           calls: [],
@@ -3253,16 +3229,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
             kind: 'complete',
             messages: [],
           }));
-          bus.registerService(
-            'agent:apply-capability-grant',
-            AGENT_STUB,
-            async () => ({ attached: true }),
-          );
-          bus.registerService(
-            'agent:apply-authored-capability-grant',
-            AGENT_STUB,
-            async () => ({ applied: false, reason: 'not-authored' }),
-          );
           bus.registerService('proxy:add-host', AGENT_STUB, async () => ({
             added: true,
           }));

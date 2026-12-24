@@ -378,17 +378,11 @@ const hostGrant = {
   conversationId: 'c1',
   request: { kind: 'host' as const, host: 'example.org', sessionId: 's-1' },
 };
-const skillGrant = {
-  key: 'skill:linear',
+const connectorGrant = {
+  key: 'connector:a-quill:linear',
   agentId: 'a-quill',
   conversationId: 'c1',
-  request: {
-    kind: 'skill' as const,
-    skillId: 'linear',
-    description: '',
-    hosts: [],
-    slots: [],
-  },
+  request: { kind: 'connector' as const, connectorId: 'linear', name: 'Linear', needs: 'nothing' as const },
 };
 
 describe('the heading counts grants as well as decisions', () => {
@@ -417,7 +411,7 @@ describe('the heading counts grants as well as decisions', () => {
   it('counts both in the summary line too', () => {
     const { container } = renderToday({
       decisions: [decision()],
-      grants: [hostGrant, skillGrant],
+      grants: [hostGrant, connectorGrant],
     });
 
     expect(container.textContent).toMatch(/3 waiting on you/);

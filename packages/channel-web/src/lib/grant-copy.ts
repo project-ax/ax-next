@@ -15,29 +15,26 @@
  * So the copy lives here, React-free, and `GrantRow` imports it.
  *
  * NO JOKES IN THIS FILE. Every string here is read at the moment a person is
- * deciding whether to widen what software may do on their behalf, and two of
- * them are read while they are holding a secret. CLAUDE.md's voice guidance
- * says to drop the humour when the subject is security; this is that.
+ * deciding whether to widen what software may do on their behalf. CLAUDE.md's
+ * voice guidance says to drop the humour when the subject is security; this is
+ * that.
  *
- * THREE DERIVATION FUNCTIONS LIVE HERE TOO (TASK-390), not just constants:
- * `grantTitle` / `grantDescription` / `grantPackagesVisible`. One function per
- * answer, so a second surface that needs the same wording calls it rather than
- * hand-building a copy that drifts.
+ * DERIVED WORDS LIVE HERE TOO (TASK-390), not just constants: `hostGrantTitle`,
+ * `connectorGrantTitle`. One function per answer, so a second surface that needs
+ * the same wording calls it rather than hand-building a copy that drifts.
  */
 import { fenceLine } from './fence-line';
 import { humanizeId } from './humanize';
 import type { PermissionRequest } from '@/server/types';
 
 type ConnectorRequest = Extract<PermissionRequest, { kind: 'connector' }>;
-/** The two kinds the three functions below speak for; a connector has its own words. */
-export type SkillOrHostRequest = Exclude<PermissionRequest, ConnectorRequest>;
+type HostRequest = Extract<PermissionRequest, { kind: 'host' }>;
 
 /**
  * THE TITLE IS THE SUBJECT OF THE CONSENT (see `GrantRow.tsx`'s own note).
  */
-export function grantTitle(request: SkillOrHostRequest): string {
-  if (request.kind === 'host') return `Allow access to ${request.host}?`;
-  return `Connect ${humanizeId(request.skillId)}`;
+export function hostGrantTitle(request: HostRequest): string {
+  return `Allow access to ${request.host}?`;
 }
 
 /** The longest name a person is shown. */
@@ -67,119 +64,6 @@ export function connectorGrantTitle(agent: string, connector: string): string {
 export const CONNECTOR_ADD_LABEL = 'Add';
 
 /**
- * Skill grants only — hosts have no free-text description
- * field. Coalesced to `''` rather than validated, same reasoning as
- * `GrantRow.tsx`'s own comment: a missing description is still an answerable
- * row, just a plainer-looking one.
- */
-export function grantDescription(request: SkillOrHostRequest): string {
-  return request.kind === 'skill' && typeof request.description === 'string'
-    ? request.description
-    : '';
-}
-
-/** Whether the packages line is shown at all — host grants never show it. */
-export function grantPackagesVisible(request: SkillOrHostRequest): boolean {
-  if (request.kind === 'host') return false;
-  const packages = request.packages;
-  return (
-    packages != null &&
-    ((packages.npm?.length ?? 0) > 0 || (packages.pypi?.length ?? 0) > 0)
-  );
-}
-
-/**
- * The reassurance line on a skill grant card (`GrantRow`). The host card
- * returns before it is reached and says its own piece
- * (`HOST_WALL_EXPLANATION`), and a connector's card says what access is.
- *
- * `workspace/ApprovalCard.tsx` has said something like this for a while and it
- * is the reason that surface reads as trustworthy: it tells you what the button
- * does, that nothing has happened yet, and that the decision is reversible. The
- * grant card — the one that actually widens what an agent may do — said none of
- * it. Every clause here is true: the grant is durable, nothing is applied until
- * the click, and the skill can be detached later from the Skills tab.
- */
-export const GRANT_REASSURANCE =
-  'Connecting lets this agent do this from now on. Nothing happens until you ' +
-  'choose, and you can change it later in Settings.';
-
-/**
- * Slice 5 — a connector's key or sign-in is the agent's or the workspace's,
- * never the person answering the card, so the card asks for none. SIGNINS-7:
- * the card can't tell a connector already on the agent (only its sign-in
- * missing) from one not added yet, so one sentence covers both and points at
- * the agent's Connectors tab, which fixes either.
- */
-export function connectorSetupHint(service: string): string {
-  return `Add ${humanizeId(service)} to this agent, or sign it in, from its Connectors tab.`;
-}
-
-/**
- * The single trust moment of the product: we are asking for a secret.
- *
- * The field used to be labelled `api_key` with nothing saying where the key
- * goes. This line states the one fact a person hesitating over that field
- * actually wants, and the claim is true — the value posts straight to the host
- * credential store and never reaches the model or the transcript (§10,
- * TASK-35).
- */
-export const KEY_SAFETY =
-  'We store this key on the server. The agent never sees it, and it never ' +
-  'appears in your conversation.';
-
-/** Why the Connect button is disabled, instead of it just sitting there greyed out. */
-export const SLOT_HINT = 'Add the key above to continue';
-
-/**
- * The other reason Connect can be off, and the one a person cannot act on by
- * typing. Workspace-only: chat always has an active conversation, but a grant
- * in the Today queue can arrive before the view has resolved which conversation
- * raised it, and `/api/chat/permission-decision` cannot be posted without one.
- *
- * Without this the button was simply dead with no explanation — a control that
- * cannot work and does not say so, the same failure as the first-run dialog's
- * ✕ that silently did nothing (TASK-340 / audit B4).
- *
- * THE ADVICE HAS TO BE THE ACTION THAT WORKS. This first said "Open the agent
- * and try again", which is wrong in a way that would have wasted someone's
- * time: opening the agent sets the ref for FUTURE frames but does not heal the
- * row already sitting in the queue with no conversation on it. Only a re-sent
- * turn raises a fresh frame, which replaces the row in place with the id now
- * set. The common cause of this state is fixed at the source — `pendingReply`
- * now carries the conversation the send created — so this is the residual race,
- * and the sentence points at the one thing that resolves it.
- */
-export const GRANT_NO_CONVERSATION =
-  'We could not tell which conversation this came from. Send your message ' +
-  'again and the agent will ask a second time.';
-
-/**
- * Lead-in for the host list. A bare list of hostnames asks the reader to work
- * out why it is there; say what the list is for before showing it.
- */
-export const REACH_LEAD_IN = 'To do this, it needs to reach:';
-
-/**
- * What a package-using grant will do, without the registry hostnames.
- *
- * "Installs npm packages → reaches registry.npmjs.org" is a true sentence that
- * means nothing to most people. What they need to know is that something gets
- * downloaded; which registry it comes from is the grant's business, not theirs.
- */
-export const PACKAGES_LINE =
-  'It will download some extra software it needs from the internet to do this.';
-
-/**
- * Open-mode banner: the agent wrote this itself, just now, and the person may
- * not have been expecting that. Two nouns, one sentence shape — a shared
- * template would save nothing and read worse.
- */
-export const AUTHORED_SKILL_WARNING =
-  'Your assistant wrote this skill itself, just now. Connect it only if you ' +
-  'were expecting that.';
-
-/**
  * The reactive egress wall. Note the curly apostrophe in "isn’t" — it is the
  * typographic apostrophe used throughout the product's authored copy, and a
  * straight one here would be the only one on the surface.
@@ -189,14 +73,12 @@ export const HOST_WALL_EXPLANATION =
 
 /** Button labels. Shared so the two surfaces cannot drift into saying different things. */
 export const GRANT_REJECT_LABEL = 'Not now';
-export const GRANT_CONNECT_LABEL = 'Connect';
-export const GRANT_CONNECTING_LABEL = 'Connecting…';
 export const HOST_ALLOW_ONCE_LABEL = 'Just this once';
 export const HOST_ALLOW_ALWAYS_LABEL = 'Always for this agent';
 export const HOST_ALLOWING_LABEL = 'Allowing…';
 
 /**
- * Said (as a toast) as a host row leaves, the way a resumed skill grant is
+ * Said (as a toast) as a host row leaves, the way a resumed connector grant is
  * (`grantResumedTitle`). They carry no duration — the button already said it —
  * and never the host: it is model-chosen text.
  *
@@ -243,8 +125,8 @@ export const GRANT_REJECT_HINT = 'We’ll only ask if it’s needed again.';
  *
  * The behaviour this replaces was SILENCE: the row vanished, the capability was
  * genuinely attached, and the agent sat stopped with nothing on screen saying
- * so or saying what to do. A person who had just been told "connecting lets
- * this agent do this from now on" reasonably read that as "and now it will".
+ * so or saying what to do. A person who had just said yes reasonably read that
+ * as "and now it will".
  *
  * Three things have to be true in one sentence, and all three are load-bearing:
  * the connection WORKED (so nobody re-enters a key that is already saved), the

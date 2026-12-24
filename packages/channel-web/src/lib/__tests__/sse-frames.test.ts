@@ -362,11 +362,10 @@ describe('readSseFrames — seq dedup and gap detection (TASK-23)', () => {
     const card = {
       reqId: 'r1',
       permissionRequest: {
-        kind: 'skill' as const,
-        skillId: 'linear',
-        description: 'a skill card riding between two content frames',
-        hosts: [],
-        slots: [],
+        kind: 'connector' as const,
+        connectorId: 'linear',
+        name: 'Linear',
+        needs: 'nothing' as const,
       },
     };
     const { frames, end } = await collect([

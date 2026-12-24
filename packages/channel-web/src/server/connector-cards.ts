@@ -7,7 +7,7 @@ import type { PermissionRequest } from './types.js';
 // ---------------------------------------------------------------------------
 // The connector card: an agent asked to use a connector it doesn't have
 // (@ax/skill-broker's `request_connector`). Everything that is about this card
-// and not about a skill's lives here.
+// lives here.
 // ---------------------------------------------------------------------------
 
 export type ConnectorCard = Extract<PermissionRequest, { kind: 'connector' }>;

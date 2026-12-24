@@ -126,13 +126,6 @@ export type PhaseKind = 'sandbox-starting' | 'sandbox-ready';
  * Payload for the `chat:permission-request` subscriber hook AND the inner
  * object of the matching SSE frame. A discriminated union on `kind`:
  *
- * - `kind: 'skill'` — the JIT bundled approval card (design §11.3, TASK-35):
- *   the skill id, its description, the hosts it would reach, and the credential
- *   SLOT NAMES it declares. Fired by @ax/skill-broker, SSE-matched by
- *   ctx.conversationId. NEVER a secret value — the card's key field posts
- *   straight to the host credential store (the §10 trust path), so no
- *   credential ever rides this frame or the transcript.
- *
  * - `kind: 'host'` — the reactive egress-wall card (design §6B, TASK-37): the
  *   single host a blocked egress tried to reach, plus the opaque sessionId the
  *   browser echoes back on grant. Fired by @ax/chat-orchestrator, SSE-matched
@@ -147,48 +140,13 @@ export type PhaseKind = 'sandbox-starting' | 'sandbox-ready';
  *   the same kind slice 2c removed: that one proposed a NEW connector, which
  *   still goes to the workspace admins (Admin › Connectors › Awaiting approval).
  *
- * Backend-agnostic (Invariant I1): hostnames, slot names and the opaque
- * sessionId are all public/transport-neutral fields. Re-declared here (not
+ * Backend-agnostic (Invariant I1): hostnames, ids and the opaque sessionId are
+ * all public/transport-neutral fields. Re-declared here (not
  * imported from @ax/skill-broker / @ax/credential-proxy / @ax/connectors) —
  * same cross-plugin duplication-with-a-comment posture as StreamChunk vs
  * @ax/ipc-protocol (I2).
  */
 export type PermissionRequest =
-  | {
-      kind: 'skill';
-      skillId: string;
-      description: string;
-      hosts: string[];
-      slots: {
-        slot: string;
-        kind: 'api-key';
-        /** JIT P2 — service slug; when set, the key binds the shared vault entry. */
-        account?: string;
-        /**
-         * TASK-124 — the resolved vault-key tags the card's WRITE path uses to
-         * build `{kind:'account', service, slot?}`: `service` = the slot's account
-         * (else the connector id); `slotTag` present only for a multi-slot
-         * connector's per-slot `account:<service>:<slot>` ref. Public, no secret.
-         */
-        service?: string;
-        slotTag?: string;
-        /** JIT P2 — the user already has the matching ref; card shows "use existing". */
-        haveExisting?: boolean;
-      }[];
-      /**
-       * TASK-39 open-mode banner. When true, the skill was just AUTHORED by the
-       * agent (not a vetted catalog skill) — the card shows a warning. Optional
-       * + public (no secret); the SSE subscriber forwards it verbatim.
-       */
-      authored?: boolean;
-      /**
-       * npm/pypi packages the skill declares. Informational — shown on the card
-       * so the user sees which public registries a package-using authored skill
-       * will reach. Optional + public (no secret); forwarded verbatim. Both
-       * arrays are always present when set (never partially absent).
-       */
-      packages?: { npm: string[]; pypi: string[] };
-    }
   | { kind: 'host'; host: string; sessionId: string }
   | {
       kind: 'connector';

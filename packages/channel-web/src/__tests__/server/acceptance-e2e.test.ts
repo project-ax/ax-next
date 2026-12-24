@@ -98,11 +98,10 @@ function chatRunMockPlugin(): Plugin {
     manifest: {
       name: 'mock-chat-run',
       version: '0.0.0',
-      // channel-web hard-calls agent:apply-capability-grant (TASK-36) +
-      // proxy:add-host (TASK-37); no-op registrations satisfy bootstrap's
-      // verifyCalls walk for this suite, which boots channel-web without the
-      // orchestrator / @ax/credential-proxy.
-      registers: ['agent:invoke', 'agent:apply-capability-grant', 'proxy:add-host'],
+      // channel-web hard-calls proxy:add-host (TASK-37); a no-op registration
+      // satisfies bootstrap's verifyCalls walk for this suite, which boots
+      // channel-web without @ax/credential-proxy.
+      registers: ['agent:invoke', 'proxy:add-host'],
       calls: [],
       subscribes: [],
     },
@@ -110,11 +109,6 @@ function chatRunMockPlugin(): Plugin {
       bus.registerService('agent:invoke', 'mock-chat-run', async () => {
         return { kind: 'complete', messages: [] };
       });
-      bus.registerService(
-        'agent:apply-capability-grant',
-        'mock-chat-run',
-        async () => ({ attached: true }),
-      );
       bus.registerService('proxy:add-host', 'mock-chat-run', async () => ({
         added: true,
       }));

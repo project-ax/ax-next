@@ -9,12 +9,10 @@ import {
 } from '@ax/core';
 import type { ContentBlock } from '@ax/ipc-protocol';
 import {
-  ApproveAuthoredSkillRequest,
   RenameConversationRequest,
   extractText,
   GetConversationQuery,
   ListConversationsQuery,
-  PermissionDecisionRequest,
   PostMessageRequest,
 } from '../wire/chat.js';
 import { hideAgentsSharedWithMe } from './agent-ownership.js';
@@ -239,26 +237,6 @@ interface AgentInvokeInput {
   message: AgentMessage;
 }
 
-// --- agent:apply-authored-capability-grant (Phase 4 PR-B / Task 6) --------
-// Duck-typed I/O — I2 forbids importing from @ax/chat-orchestrator.
-// The route never trusts a client `authored` flag; the grant self-detects
-// authored-ness (D-B7) and returns not-authored for catalog skills.
-//
-// `shown?` mirrors what the client card displayed. It is forwarded unread:
-// since TASK-100 a skill declares no capabilities, so the grant only flips
-// the authored draft to active and has nothing to intersect.
-interface ApplyAuthoredGrantInput {
-  /** Optional (TASK-83): the early-approve path from My Skills has no conversation. */
-  conversationId?: string;
-  userId: string;
-  agentId: string;
-  skillId: string;
-  shown?: { hosts: string[]; slots: string[]; npm: string[]; pypi: string[] };
-}
-type ApplyAuthoredGrantOutput =
-  | { applied: true; respawned: boolean }
-  | { applied: false; reason: 'not-authored' };
-
 // --- attachments:commit (Phase 3) ----------------------------------------
 // Duck-typed payloads — I2 forbids importing `@ax/attachments` from here.
 // Drift surfaces as a test failure (the Phase-3 attachment-ref tests
@@ -388,15 +366,11 @@ export interface ChatRouteDeps {
   bus: HookBus;
   initCtx: AgentContext;
   /**
-   * TASK-82 — clear a resolved pending approval card from the replay buffer
-   * once its grant is applied, so a later SSE (re)connect doesn't re-prompt for
-   * an already-approved skill. Narrow callbacks (not the buffer itself) keep
-   * routes-chat decoupled from the chunk-buffer type. Optional: tests and
-   * presets that don't wire a buffer simply skip eviction (the only effect of
-   * skipping is a stale card could replay — harmless in those paths).
+   * TASK-82 — drop all pending cards for a deleted conversation. A narrow
+   * callback (not the buffer itself) keeps routes-chat decoupled from the
+   * chunk-buffer type. Optional: tests and presets that don't wire a buffer skip
+   * eviction.
    */
-  onCardResolved?: (conversationId: string, skillId: string) => void;
-  /** TASK-82 — drop all pending cards for a deleted conversation. */
   onConversationDeleted?: (conversationId: string) => void;
 }
 
@@ -444,7 +418,7 @@ export async function listTeamIdsForUser(
 }
 
 export function createChatRouteHandlers(deps: ChatRouteDeps) {
-  const { bus, initCtx, onCardResolved, onConversationDeleted } = deps;
+  const { bus, initCtx, onConversationDeleted } = deps;
 
   return {
     /** POST /api/chat/messages */
@@ -909,305 +883,6 @@ export function createChatRouteHandlers(deps: ChatRouteDeps) {
       res.status(202).json({ conversationId, reqId });
     },
 
-    /**
-     * POST /api/chat/permission-decision — apply a user-approved JIT
-     * capability grant (TASK-36, design §7). The card (TASK-35) already wrote
-     * the user's key to the host credential store; this endpoint attaches the
-     * catalog skill for the user, then ends the conversation's session (or,
-     * while a turn is in flight there, marks it to restart at its next turn:
-     * TASK-1127), so the next turn re-spawns and resumes with the skill present.
-     *
-     * Auth-gated, scoped to the actor's OWN conversation (agentId resolved
-     * from the row, never the body), agent-ACL'd, and CSRF-guarded by the
-     * http-server's `http:request` subscriber (same as postMessage). No secret
-     * crosses this surface — only domain ids. The grant is host-side only
-     * (channel-web → orchestrator); the agent/runner never reaches it.
-     */
-    async postPermissionDecision(
-      req: RouteRequest,
-      res: RouteResponse,
-    ): Promise<void> {
-      // 1) Auth.
-      let userId: string;
-      try {
-        const result = await bus.call<
-          AuthRequireUserInput,
-          AuthRequireUserOutput
-        >('auth:require-user', initCtx, { req });
-        userId = result.user.id;
-      } catch (err) {
-        // Only 'unauthenticated' is a 401; any other failure is a logged 500.
-        answerRequireUserFailure(initCtx, res, err, 'chat_permission_decision_require_user_failed');
-        return;
-      }
-
-      // 2) Parse + validate the body. (http-server caps the body at 1 MiB
-      // before we run.) Only `{ conversationId, skillId, shown? }` — the
-      // agentId is resolved from the conversation, never accepted from the
-      // client. `shown` is optional and forwarded unread (see ApplyAuthoredGrantInput).
-      // Use PermissionDecisionRequest (the zod schema's inferred type) so the
-      // optional `shown` field's type lines up with exactOptionalPropertyTypes.
-      let body: PermissionDecisionRequest;
-      try {
-        const raw =
-          req.body.length === 0
-            ? {}
-            : (JSON.parse(req.body.toString('utf8')) as unknown);
-        const parsed = PermissionDecisionRequest.safeParse(raw);
-        if (!parsed.success) {
-          res.status(400).json({ error: 'invalid-payload' });
-          return;
-        }
-        body = parsed.data;
-      } catch {
-        res.status(400).json({ error: 'invalid-payload' });
-        return;
-      }
-
-      // 3) Resolve the conversation → its frozen agentId (ownership check).
-      // Cross-tenant / unknown (`not-found` / `forbidden`) collapses to 404
-      // (no existence leak), same posture as getConversation. Anything else
-      // (a store crash arrives here as PluginError 'unknown', or a plain
-      // throw) is a host fault: logged, answered with a generic 500, never
-      // dressed up as "not found".
-      let agentId: string;
-      try {
-        const got = await bus.call<ConversationsGetInput, ConversationsGetOutput>(
-          'conversations:get',
-          initCtx,
-          { conversationId: body.conversationId, userId },
-        );
-        agentId = got.conversation.agentId;
-      } catch (err) {
-        if (err instanceof PluginError && (err.code === 'not-found' || err.code === 'forbidden')) {
-          res.status(404).json({ error: 'conversation-not-found' });
-          return;
-        }
-        initCtx.logger.error('chat_permission_decision_lookup_failed', {
-          hook: 'conversations:get',
-          err,
-        });
-        res.status(500).json({ error: 'internal' });
-        return;
-      }
-
-      // 4) Agent ACL gate (same posture as postMessage): forbidden → 403,
-      // not-found → 404, anything else → logged 500.
-      try {
-        await bus.call<AgentsResolveInput, AgentsResolveOutput>(
-          'agents:resolve',
-          initCtx,
-          { agentId, userId },
-        );
-      } catch (err) {
-        if (err instanceof PluginError && err.code === 'forbidden') {
-          res.status(403).json({ error: 'forbidden' });
-          return;
-        }
-        if (err instanceof PluginError && err.code === 'not-found') {
-          res.status(404).json({ error: 'agent-not-found' });
-          return;
-        }
-        initCtx.logger.error('chat_permission_decision_agent_resolve_failed', {
-          hook: 'agents:resolve',
-          err,
-        });
-        res.status(500).json({ error: 'internal' });
-        return;
-      }
-
-      // 5) Apply the grant: attach the skill, then end the conversation's
-      // session if it's idle, or mark it to restart at its next turn if a turn
-      // is in flight there (TASK-1127). On failure, surface a coarse 500 (the
-      // raw error stays on the host log).
-      const grantCtx = makeAgentContext({
-        sessionId: makeReqId(),
-        agentId,
-        userId,
-        conversationId: body.conversationId,
-        reqId: makeReqId(),
-      });
-      try {
-        const skillId = body.skillId;
-        // Authored-first (D-B7): the host-side grant is the authority on which
-        // path runs — the route never trusts a client `authored` flag. An
-        // authored draft applies here; a catalog skill returns not-authored and
-        // we fall through to the existing catalog grant.
-        //
-        // Forward `shown` (optional) for wire compatibility; the grant does
-        // not read it (see ApplyAuthoredGrantInput).
-        if (bus.hasService('agent:apply-authored-capability-grant')) {
-          const a = await bus.call<ApplyAuthoredGrantInput, ApplyAuthoredGrantOutput>(
-            'agent:apply-authored-capability-grant',
-            grantCtx,
-            {
-              conversationId: body.conversationId,
-              userId,
-              agentId,
-              skillId,
-              ...(body.shown !== undefined ? { shown: body.shown } : {}),
-            },
-          );
-          if (a.applied) {
-            // TASK-82 — the card is resolved; drop it from the replay buffer so
-            // a later SSE (re)connect doesn't re-prompt for the approved skill.
-            onCardResolved?.(body.conversationId, skillId);
-            res.status(200).json({ ok: true });
-            return;
-          }
-        }
-        const out = await bus.call<
-          {
-            conversationId: string;
-            userId: string;
-            agentId: string;
-            skillId: string;
-          },
-          { attached: boolean }
-        >('agent:apply-capability-grant', grantCtx, {
-          conversationId: body.conversationId,
-          userId,
-          agentId,
-          skillId,
-        });
-        // TASK-82 — same as the authored path: clear the resolved card.
-        onCardResolved?.(body.conversationId, skillId);
-        res.status(200).json({ ok: true, attached: out.attached });
-      } catch (err) {
-        grantCtx.logger.warn('permission_decision_grant_failed', {
-          conversationId: body.conversationId,
-          skillId: body.skillId,
-          err: err instanceof Error ? err : new Error(String(err)),
-        });
-        res.status(500).json({ error: 'grant-failed' });
-      }
-    },
-
-    /**
-     * POST /api/chat/approve-authored-skill — approve a PENDING agent-authored
-     * cap-skill EARLY, from the "My Skills" panel, before the agent's first use
-     * (TASK-83 / JIT discoverability). The twin of postPermissionDecision, minus
-     * the conversation: the user supplies the `agentId` (it owns the listing),
-     * the server ACL-checks it, then fires the SAME authored grant with NO
-     * conversationId — so it writes the approval rows + flips the skill active,
-     * and the user's next turn cold-spawns with the skill already approved.
-     *
-     * Security (I5): the grant target is host-authoritative. The agentId IS
-     * accepted from the body (there's no conversation to resolve it from), but
-     * it is then ACL'd via `agents:resolve` (forbidden → 403, not-found → 404),
-     * so a user can never approve caps onto an agent they don't own. The grant
-     * itself re-resolves the skill as one of THIS agent's authored drafts
-     * (D-B7) — a catalog skill returns not-authored (409, not a silent attach),
-     * because early-approval is only for the agent's own pending drafts. No
-     * secret crosses this wire: the key was already POSTed to the credential
-     * store by the panel. `shown` is forwarded unread, as on the card route.
-     */
-    async postApproveAuthoredSkill(
-      req: RouteRequest,
-      res: RouteResponse,
-    ): Promise<void> {
-      // 1) Auth.
-      let userId: string;
-      try {
-        const result = await bus.call<
-          AuthRequireUserInput,
-          AuthRequireUserOutput
-        >('auth:require-user', initCtx, { req });
-        userId = result.user.id;
-      } catch (err) {
-        // Only 'unauthenticated' is a 401; any other failure is a logged 500.
-        answerRequireUserFailure(initCtx, res, err, 'chat_approve_authored_skill_require_user_failed');
-        return;
-      }
-
-      // 2) Parse + validate the body ({ agentId, skillId, shown? }).
-      let body: ApproveAuthoredSkillRequest;
-      try {
-        const raw =
-          req.body.length === 0
-            ? {}
-            : (JSON.parse(req.body.toString('utf8')) as unknown);
-        const parsed = ApproveAuthoredSkillRequest.safeParse(raw);
-        if (!parsed.success) {
-          res.status(400).json({ error: 'invalid-payload' });
-          return;
-        }
-        body = parsed.data;
-      } catch {
-        res.status(400).json({ error: 'invalid-payload' });
-        return;
-      }
-
-      // 3) Agent ACL gate (same posture as postMessage / postPermissionDecision):
-      // forbidden → 403, not-found → 404, anything else → logged 500. This is
-      // the ownership check — a user can only ever approve caps onto an agent
-      // they can reach.
-      try {
-        await bus.call<AgentsResolveInput, AgentsResolveOutput>(
-          'agents:resolve',
-          initCtx,
-          { agentId: body.agentId, userId },
-        );
-      } catch (err) {
-        if (err instanceof PluginError && err.code === 'forbidden') {
-          res.status(403).json({ error: 'forbidden' });
-          return;
-        }
-        if (err instanceof PluginError && err.code === 'not-found') {
-          res.status(404).json({ error: 'agent-not-found' });
-          return;
-        }
-        initCtx.logger.error('chat_approve_authored_skill_agent_resolve_failed', {
-          hook: 'agents:resolve',
-          err,
-        });
-        res.status(500).json({ error: 'internal' });
-        return;
-      }
-
-      // 4) The authored grant must be wired (it's the only path here — there is
-      // no catalog fallback for early approval: My Skills lists the agent's OWN
-      // authored drafts, never catalog skills).
-      if (!bus.hasService('agent:apply-authored-capability-grant')) {
-        res.status(501).json({ error: 'not-supported' });
-        return;
-      }
-
-      // 5) Fire the authored grant with NO conversationId (early approval).
-      const grantCtx = makeAgentContext({
-        sessionId: makeReqId(),
-        agentId: body.agentId,
-        userId,
-        reqId: makeReqId(),
-      });
-      try {
-        const a = await bus.call<ApplyAuthoredGrantInput, ApplyAuthoredGrantOutput>(
-          'agent:apply-authored-capability-grant',
-          grantCtx,
-          {
-            userId,
-            agentId: body.agentId,
-            skillId: body.skillId,
-            ...(body.shown !== undefined ? { shown: body.shown } : {}),
-          },
-        );
-        if (a.applied) {
-          res.status(200).json({ ok: true });
-          return;
-        }
-        // not-authored: the skillId isn't one of this agent's pending drafts.
-        // Early approval only applies to the agent's own authored drafts.
-        res.status(409).json({ error: 'not-authored' });
-      } catch (err) {
-        grantCtx.logger.warn('approve_authored_skill_grant_failed', {
-          agentId: body.agentId,
-          skillId: body.skillId,
-          err: err instanceof Error ? err : new Error(String(err)),
-        });
-        res.status(500).json({ error: 'grant-failed' });
-      }
-    },
-
     /** GET /api/chat/conversations — list user's conversations. */
     async listConversations(
       req: RouteRequest,
@@ -1552,16 +1227,12 @@ export async function registerChatRoutes(
   bus: HookBus,
   initCtx: AgentContext,
   cardHooks?: {
-    onCardResolved?: (conversationId: string, skillId: string) => void;
     onConversationDeleted?: (conversationId: string) => void;
   },
 ): Promise<Array<() => void>> {
   const handlers = createChatRouteHandlers({
     bus,
     initCtx,
-    ...(cardHooks?.onCardResolved !== undefined
-      ? { onCardResolved: cardHooks.onCardResolved }
-      : {}),
     ...(cardHooks?.onConversationDeleted !== undefined
       ? { onConversationDeleted: cardHooks.onConversationDeleted }
       : {}),
@@ -1580,16 +1251,6 @@ export async function registerChatRoutes(
       method: 'POST',
       path: '/api/chat/messages',
       handler: handlers.postMessage as unknown as RouteHandler,
-    },
-    {
-      method: 'POST',
-      path: '/api/chat/permission-decision',
-      handler: handlers.postPermissionDecision as unknown as RouteHandler,
-    },
-    {
-      method: 'POST',
-      path: '/api/chat/approve-authored-skill',
-      handler: handlers.postApproveAuthoredSkill as unknown as RouteHandler,
     },
     {
       method: 'GET',

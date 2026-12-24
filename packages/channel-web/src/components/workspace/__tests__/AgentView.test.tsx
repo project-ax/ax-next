@@ -937,11 +937,10 @@ describe('a grant raised on a pending reply', () => {
         h: { onPermissionRequest?: (r: PermissionRequest) => void },
       ) => {
         h.onPermissionRequest?.({
-          kind: 'skill',
-          skillId: 'linear',
-          description: '',
-          hosts: [],
-          slots: [],
+          kind: 'connector',
+          connectorId: 'linear',
+          name: 'Linear',
+          needs: 'nothing',
         });
       },
     );
