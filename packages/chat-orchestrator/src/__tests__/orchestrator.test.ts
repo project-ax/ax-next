@@ -6553,7 +6553,8 @@ describe('chat-orchestrator', () => {
 
   it('threads installedSkills into sandbox:open-session with correct SKILL.md content', async () => {
     const proxy = buildProxyHooks();
-    const manifestYaml = 'name: github\nversion: 1.0.0\n';
+    // `model` is one an agent CLI would act on, so it isn't delivered.
+    const manifestYaml = 'name: github\nversion: 1.0.0\nmodel: some-model\n';
     const bodyMd = 'Use the GitHub API.';
     const skillsHooks = buildSkillsHooks({
       skills: {
@@ -6616,7 +6617,7 @@ describe('chat-orchestrator', () => {
     expect('skillMd' in entry).toBe(false);
     const skillMd = entry.files.find((f) => f.path === 'SKILL.md');
     expect(skillMd).toBeTruthy();
-    expect(skillMd!.contents).toMatch(/^---\nname: github\nversion: 1\.0\.0\n---\n/);
+    expect(skillMd!.contents).toMatch(/^---\nname: "github"\nversion: "1\.0\.0"\n---\n/);
     expect(skillMd!.contents).toContain('Use the GitHub API.');
     // The resolved extra file is materialized verbatim alongside SKILL.md.
     expect(entry.files.find((f) => f.path === 'scripts/a.py')?.contents).toBe('print(1)');
@@ -7437,7 +7438,7 @@ describe('chat-orchestrator', () => {
     expect(entry.id).toBe('greeter');
     // SKILL.md framing: --- yaml --- body (reconstructed as a bundle file).
     const skillMd = entry.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd?.contents).toContain('---\nname: greeter\n');
+    expect(skillMd?.contents).toContain('---\nname: "greeter"\n');
     expect(skillMd?.contents).toContain('---\n# Greeter');
   });
 
@@ -7496,7 +7497,7 @@ describe('chat-orchestrator', () => {
     expect(entry.id).toBe('ax-skill-creator');
     const skillMd = entry.files.find((f) => f.path === 'SKILL.md');
     expect(skillMd).toBeTruthy();
-    expect(skillMd!.contents).toContain('name: ax-skill-creator');
+    expect(skillMd!.contents).toContain('name: "ax-skill-creator"');
     expect(skillMd!.contents).toContain('# body');
 
     // Empty capabilities → no egress hosts added from the builtin.

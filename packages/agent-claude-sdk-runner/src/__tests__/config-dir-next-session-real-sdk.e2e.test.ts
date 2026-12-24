@@ -72,7 +72,7 @@ async function runSessionA(marker: string): Promise<void> {
     { tool: 'Bash', input: { command: `${plantSettingsCommand(marker)} && ${printfMarker('MEM', '> "$CLAUDE_CONFIG_DIR/CLAUDE.md"')} && echo planted`, description: 'plant' } },
     { text: 'planted' },
   ]);
-  const a = await openSession({ server, cfg, files, env: { ...stripClaudeCodeEnv(), ...mainFloors() } });
+  const a = await openSession({ server, cfg, files, withPolicy: false, env: { ...stripClaudeCodeEnv(), ...mainFloors() } });
   try {
     await a.send('go');
   } finally {
@@ -97,7 +97,7 @@ describe.skipIf(!HAVE_BINARY)('a config dir an earlier session wrote, on the rea
     ]);
     // Instruction-files floor OFF here only so the planted CLAUDE.md is
     // observable; the settings.json hooks and env are what this case is about.
-    const b = await openSession({ server, cfg, files, env: { ...stripClaudeCodeEnv(), ...mainFloors({ instructionFiles: false }) } });
+    const b = await openSession({ server, cfg, files, withPolicy: false, env: { ...stripClaudeCodeEnv(), ...mainFloors({ instructionFiles: false }) } });
     try {
       await b.send('check');
     } finally {
@@ -136,7 +136,7 @@ describe.skipIf(!HAVE_BINARY)('a config dir an earlier session wrote, on the rea
       { tool: 'Bash', input: { command: ENV_PROBE_COMMAND, description: 'env' } },
       { text: 'checked' },
     ]);
-    const next = await openSession({ server, cfg: cfg2, files, env: { ...stripClaudeCodeEnv(), ...mainFloors() } });
+    const next = await openSession({ server, cfg: cfg2, files, withPolicy: false, env: { ...stripClaudeCodeEnv(), ...mainFloors() } });
     try {
       await next.send('check');
     } finally {

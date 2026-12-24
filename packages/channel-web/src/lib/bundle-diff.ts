@@ -1,6 +1,6 @@
 /** A skill's stored manifest and body as one text, exactly as they are stored, for
- * people to review. Agents get `buildSkillMd` (@ax/skills-parser), which rewrites a
- * manifest that would end its own frontmatter early. */
+ * people to review. Agents get `buildSkillMd` (@ax/skills-parser), which leaves out
+ * every key an agent could act on. */
 export function reconstructSkillMd(manifestYaml: string, bodyMd: string): string {
   return (
     '---\n' +

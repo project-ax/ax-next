@@ -949,9 +949,9 @@ describe('connector SKILL.md names its dev services (TASK-1243)', () => {
     expect(md.endsWith('\nUse the db for tests.\n\nIts dev services run beside this sandbox: postgres at postgres:5432.')).toBe(true);
   });
 
-  it('a connector without services keeps today’s stub, byte for byte', () => {
+  it('a connector without services gets the plain stub', () => {
     expect(skillMd(fold([{ id: 'bare', capabilities: CAPS() }]), 'bare')).toBe(
-      `---\nname: ${connectorSandboxDirId('bare')}\ndescription: Connector bare\n---\n` +
+      `---\nname: "${connectorSandboxDirId('bare')}"\ndescription: "Connector bare"\n---\n` +
         'Connector "bare" is available. Its access (network reach, credentials, MCP servers) is wired into this session.',
     );
   });

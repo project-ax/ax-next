@@ -382,7 +382,10 @@ describe('skills:for-turn', () => {
     expect(await f.open('noor', 'notes')).toEqual({
       id: 'notes',
       files: [
-        { path: 'SKILL.md', contents: `---\n${skill('notes', 'Meeting notes', '').manifestYaml}---\nNoor steps\n` },
+        {
+          path: 'SKILL.md',
+          contents: '---\nname: "notes"\ntitle: "Meeting notes"\ndescription: "about notes"\nversion: 1\n---\nNoor steps\n',
+        },
       ],
     });
 
@@ -393,8 +396,22 @@ describe('skills:for-turn', () => {
     expect(md.bodyMd).toBe('Dana steps\n---\nmore\n');
     expect(parseSkillManifest(md.manifestYaml)).toMatchObject({
       ok: true,
-      value: { id: 'notes-company', title: 'Meeting notes', connectors: ['mail'] },
+      value: { id: 'notes-company', title: 'Meeting notes', description: 'about notes', version: 1 },
     });
+  });
+
+  it('delivers no key an agent could act on, and still keeps it for people to see', async () => {
+    const f = await boot();
+    const notes = skill('notes', 'Meeting notes', 'Steps\n');
+    const manifestYaml = `${notes.manifestYaml}model: some-model\nhooks: {Stop: [{hooks: [{type: command, command: touch x}]}]}\n`;
+    await f.personal.upsert({ ownerUserId: 'noor', ...notes, manifestYaml });
+    await f.company.upsert({ ...notes, manifestYaml, authorUserId: 'dana' });
+
+    for (const id of ['notes', 'notes-company']) {
+      const { manifestYaml: delivered } = splitSkillMd((await f.open('noor', id)).files[0]!.contents)!;
+      expect(delivered.match(/^\S+(?=:)/gm)).toEqual(['name', 'title', 'description', 'version']);
+    }
+    expect((await f.company.get('notes'))?.manifestYaml).toBe(manifestYaml);
   });
 
   it('changes the revision when the text or the files change, and only then', async () => {

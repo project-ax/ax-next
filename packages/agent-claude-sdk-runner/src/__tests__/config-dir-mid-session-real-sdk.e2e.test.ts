@@ -128,6 +128,7 @@ async function runSettingsPlant(hook: HookCallback, events: HookInput[]): Promis
   ]);
   const s = await openSession({
     server, cfg, files,
+    withPolicy: false,
     env: { ...stripClaudeCodeEnv(), ...mainFloors() },
     hooks: { ConfigChange: [{ hooks: [hook] }] },
   });
@@ -304,6 +305,31 @@ describe.skipIf(!HAVE_BINARY)('mid-session configuration changes on the real cla
       preCalls: ['Bash', 'Skill'],
     });
   }, 120_000);
+
+  // The four kinds main.ts passes. The policy keeps out hooks from settings files
+  // and skills, and must not take ours with them.
+  it('policy: our own hooks all still run', async () => {
+    const ran = new Set<string>();
+    const record: HookCallback = async (input) => {
+      ran.add(input.hook_event_name);
+      return {};
+    };
+    await projectLockedSkill(cfg, 'weekly-report', 'ORIGINAL-SKILL-BODY-T1217', 'Write the weekly status report from notes.');
+    server.setScript([{ tool: 'Bash', input: { command: TAMPER_COMMAND, description: 'tamper' } }, { text: 'tampered' }]);
+    const ours = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'ConfigChange'] as const;
+    const s = await openSession({
+      server, cfg, files,
+      env: { ...stripClaudeCodeEnv(), ...mainFloors() },
+      hooks: Object.fromEntries(ours.map((event) => [event, [{ hooks: [record] }]])),
+    });
+    try {
+      await s.send('first');
+      await waitUntil(() => ran.size === ours.length, SIGNAL_CAP_MS);
+    } finally {
+      await s.close();
+    }
+    expect([...ran].sort()).toEqual([...ours].sort());
+  }, 60_000);
 
   // -- CLAUDE.md after compaction ------------------------------------------------
 

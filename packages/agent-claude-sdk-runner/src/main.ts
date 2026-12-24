@@ -688,8 +688,8 @@ export function createClaudeSdkLoop(deps: RunnerDeps): Loop {
           //
           // I-P0-1 in docs/plans/2026-05-17-skill-install-phase-0-impl.md.
           settingSources: ['user'],
-          // A command in a skill's text doesn't run because the skill was opened:
-          // the host would never be asked. See cli-policy-settings.ts, and `prepareSession` below
+          // Opening a skill doesn't run its commands or its hooks: the host would
+          // never be asked. See cli-policy-settings.ts, and `prepareSession` below
           // for what keeps the agent from undoing it.
           managedSettings: buildPolicySettings(),
           // TASK-708: echo each user message back (`isReplay`) as the CLI

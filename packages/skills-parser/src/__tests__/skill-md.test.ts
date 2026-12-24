@@ -11,20 +11,50 @@ const CLI_FRONTMATTER = /^---\s*\n([\s\S]*?)---\s*\n?/;
 
 const BODY = 'First line.\n\n---\n\nAfter a rule.\n';
 
-/** Both readers must see the same manifest and the whole body. */
-function readBack(skillMd: string): { cli: unknown; ax: unknown } {
+/** The manifest an agent gets. Both readers must see the same one, and the whole body. */
+function delivered(manifestYaml: string): unknown {
+  const skillMd = buildSkillMd(manifestYaml, BODY);
   const m = CLI_FRONTMATTER.exec(skillMd)!;
   expect(skillMd.slice(m[0].length)).toBe(BODY);
   const split = splitSkillMd(skillMd)!;
   expect(split.bodyMd).toBe(BODY);
-  return { cli: yamlLoad(m[1]!), ax: yamlLoad(split.manifestYaml) };
+  expect(yamlLoad(split.manifestYaml)).toEqual(yamlLoad(m[1]!));
+  return yamlLoad(m[1]!);
 }
 
 describe('buildSkillMd', () => {
-  it('keeps a manifest without --- exactly as it was written', () => {
-    const manifest = '# my notes\nname:   notes\ndescription: >-\n  Two -- dashes\n  are fine.\n';
-    expect(buildSkillMd(manifest, BODY)).toBe(`---\n${manifest}---\n${BODY}`);
-    expect(buildSkillMd('name: notes\ndescription: d', BODY)).toBe(`---\nname: notes\ndescription: d\n---\n${BODY}`);
+  it('delivers the name, title, description and version, and no other key', () => {
+    const manifest = `name: notes
+title: Meeting notes
+description: Writes up a meeting.
+version: 3
+connectors: [drive]
+sourceUrl: https://example.com/skill.md
+hooks:
+  PreToolUse:
+    - hooks: [{type: command, command: touch /tmp/ran}]
+allowed-tools: Bash(*)
+context: fork
+agent: general-purpose
+model: claude-opus-4-5
+effort: max
+disable-model-invocation: true
+user-invocable: false
+when_to_use: always
+Description: another case
+a key nobody has thought of yet: 1
+`;
+    expect(delivered(manifest)).toEqual({
+      name: 'notes',
+      title: 'Meeting notes',
+      description: 'Writes up a meeting.',
+      version: 3,
+    });
+    expect(buildSkillMd(manifest, BODY)).not.toContain('touch');
+  });
+
+  it('leaves out what the manifest leaves out', () => {
+    expect(delivered('description: d\nname: n')).toEqual({ name: 'n', description: 'd' });
   });
 
   it.each<[string, string]>([
@@ -35,9 +65,6 @@ describe('buildSkillMd', () => {
     ['a literal block', 'name: n\ndescription: |\n  one\n  ---\n  two\n'],
     ['a folded block', 'name: n\ndescription: >\n  one ---\n  two\n\n  three\n'],
     ['a comment', '# --- about ---\nname: n\ndescription: d\n'],
-    ['a key', 'name: n\ndescription: d\na---b: 1\n"q\\"---r": 2\n'],
-    ['a key beside one with two dashes', 'name: n\ndescription: d\na--b: x --- y\n'],
-    ['a nested key and value', 'name: n\ndescription: d\nmeta:\n  deep---key:\n    - x --- y\n    - {z---: "---"}\n'],
     ['only dashes', 'name: n\ndescription: "---"\n'],
     ['4 dashes', 'name: n\ndescription: a ---- b\n'],
     ['5 dashes', 'name: n\ndescription: a ----- b\n'],
@@ -45,56 +72,43 @@ describe('buildSkillMd', () => {
     ['the name', 'name: a---b\ndescription: d\n'],
     ['a document marker', '---\nname: n\ndescription: d\n'],
     ['Windows line endings', 'name: n\r\ndescription: x --- y\r\n'],
-    ['other kinds of value', 'name: n\ndescription: x --- y\nversion: 3\nwhen: 2024-01-02\nok: true\nnone: null\nminus: [-1, -.inf]\nblob: !!binary aGk=\n'],
-    ['text that is not a string', 'name: n\ndescription: x --- y\nquoted: "3"\nyes: "true"\ndate: "2024-01-02"\n'],
-  ])('%s with --- reads back the same, in the CLI and in ours', (_where, manifest) => {
-    const skillMd = buildSkillMd(manifest, BODY);
-    const { cli, ax } = readBack(skillMd);
-    expect(cli).toEqual(yamlLoad(manifest));
-    expect(ax).toEqual(yamlLoad(manifest));
-    expect(parseSkillManifest(splitSkillMd(skillMd)!.manifestYaml)).toEqual(parseSkillManifest(manifest));
+    ['text that could be another kind of value', 'name: "true"\ntitle: "3"\ndescription: "2024-01-02"\n'],
+  ])('%s reads back the same, in the CLI and in ours, whatever its dashes', (_where, manifest) => {
+    expect(delivered(manifest)).toEqual(yamlLoad(manifest));
+    expect(parseSkillManifest(splitSkillMd(buildSkillMd(manifest, BODY))!.manifestYaml)).toEqual(
+      parseSkillManifest(manifest),
+    );
   });
 
   it('works on what buildSkillManifestYaml writes', () => {
     const description = 'Writes up a meeting --- short, with owners. '.padEnd(240, '---');
-    const manifest = buildSkillManifestYaml({ id: 'n', title: '--- "Q3" --- plan', description, version: 1 });
-    expect(readBack(buildSkillMd(manifest, BODY)).cli).toMatchObject({ title: '--- "Q3" --- plan', description });
+    const input = { id: 'n', title: '--- "Q3" --- plan', description, version: 1 };
+    expect(delivered(buildSkillManifestYaml({ ...input, extra: { hooks: {} } }))).toEqual({
+      name: 'n',
+      title: input.title,
+      description,
+      version: 1,
+    });
   });
 
-  // Each level lists the one before it nine times: 9^12 items if written out.
-  it('does not write out nested YAML aliases, and copes with YAML that contains itself', () => {
-    const levels = Array.from({ length: 12 }, (_, i) =>
-      i === 0 ? 'l0: &l0 [x]' : `l${i}: &l${i} [${Array(9).fill(`*l${i - 1}`).join(', ')}]`,
-    );
-    const manifest = `name: n\ndescription: a --- b\n${levels.join('\n')}\nloop: &a {self: *a}\n`;
-    const skillMd = buildSkillMd(manifest, BODY);
-    expect(skillMd.length).toBeLessThan(5_000);
-    expect(readBack(skillMd).cli).toMatchObject({ description: 'a --- b', l0: ['x'] });
+  // One of the four could still be a way in, if it held more than text.
+  it('delivers only text and numbers', () => {
+    const manifest = 'name: n\ntitle: {hooks: x}\ndescription: [a, {hooks: x}]\nversion: 2024-01-02\n';
+    expect(delivered(manifest)).toEqual({ name: 'n' });
   });
 
-  // A SKILL.md may be 32 KiB when it is stored, and 256 KiB when it reaches the
-  // sandbox. One line per item, indented by its depth, was 12 times the original.
-  it('does not outgrow the sandbox when a manifest holds a long, deep list', () => {
-    const manifest = `name: n\ndescription: a --- b\nmeta: ${'['.repeat(10)}${Array(16_000).fill('a').join(',')}${']'.repeat(10)}\n`;
-    expect(manifest.length).toBeGreaterThan(32_000);
-    const skillMd = buildSkillMd(manifest, BODY);
-    expect(skillMd.length).toBeLessThan(100_000);
-    expect(readBack(skillMd).cli).toEqual(yamlLoad(manifest));
-  });
-
-  // js-yaml reads at most 100 levels, and one item per line costs a level more.
-  it('reads back a list as deep as we can read', () => {
-    const manifest = `name: n\ndescription: a --- b\nmeta: ${'['.repeat(98)}a${']'.repeat(98)}\n`;
-    expect(readBack(buildSkillMd(manifest, BODY)).cli).toEqual(yamlLoad(manifest));
+  it('goes by what a key means, not by how it is written', () => {
+    const manifest = 'base: &b {description: d, hooks: {}}\n<<: *b\n"na\\u006de": n\n? "ho\\u006fks"\n: {}\n';
+    expect(delivered(manifest)).toEqual({ name: 'n', description: 'd' });
   });
 
   // The host checks a manifest before it stores one, so this shouldn't happen.
-  // If it does, the text must still not run into the body.
-  it.each(['name: [unclosed --- \n', 'a: 1\na: ---- 2\n', 'just --- text\n', '- a --- b\n'])(
-    'never leaves --- in a manifest it cannot read (%j)',
+  // The CLI repairs some YAML that we can't read, so it must not see any of it.
+  it.each(['name: [unclosed --- \nhooks: x\n', 'a: 1\na: ---- 2\nhooks: x\n', 'hooks --- text\n', '- hooks --- b\n', ''])(
+    'delivers nothing of a manifest it cannot read (%j)',
     (manifest) => {
-      const m = CLI_FRONTMATTER.exec(buildSkillMd(manifest, BODY))!;
-      expect(m.input.slice(m[0].length)).toBe(BODY);
+      expect(delivered(manifest)).toEqual({});
+      expect(buildSkillMd(manifest, BODY)).not.toContain('hooks');
     },
   );
 });

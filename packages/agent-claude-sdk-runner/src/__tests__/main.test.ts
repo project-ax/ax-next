@@ -656,10 +656,13 @@ describe('main()', () => {
     // home, which the agent writes freely — skills there would bypass the host
     // projection and its quarantine gate.
     expect(queryArg.options.settingSources).toEqual(['user']);
-    // Opening a skill must not run a command in its text: the host would never
-    // see it. The pin is what stops the agent's shell undoing that, so it has to
+    // Opening a skill must not run a command in its text or a hook in its
+    // frontmatter: the host would never see it. The pin is what stops the agent's shell undoing that, so it has to
     // be there before the CLI starts.
-    expect(queryArg.options.managedSettings).toEqual({ disableSkillShellExecution: true });
+    expect(queryArg.options.managedSettings).toEqual({
+      disableSkillShellExecution: true,
+      strictPluginOnlyCustomization: ['hooks'],
+    });
     expect(remoteSettingsAtStart).toBe('{}');
     // TASK-142: the composed system prompt is always a plain STRING now (the
     // SDK-preset / string-fallback path was removed). With no identity in the

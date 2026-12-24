@@ -166,6 +166,11 @@ export type SessionOptions = {
   env: Record<string, string | undefined>;
   hooks?: QueryOptions['hooks'];
   /**
+   * `false` leaves out main.ts's policy settings. They keep out every hook but
+   * ours, so a test of what else keeps a planted hook out runs without them.
+   */
+  withPolicy?: boolean;
+  /**
    * Run with Anthropic's own address, like production, and `server` as the proxy.
    * Only then does the CLI look for settings from its organization
    * (`remote-settings.json`). Its request for them fails here.
@@ -231,7 +236,7 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
         ANTHROPIC_API_KEY: 'sk-ant-fake-for-a-local-scripted-server',
         DISABLE_AUTOUPDATER: '1',
       },
-      managedSettings: buildPolicySettings(),
+      ...(opts.withPolicy !== false ? { managedSettings: buildPolicySettings() } : {}),
       tools: [...ALLOWED_SDK_BUILTINS],
       disallowedTools: [...DENIED_SDK_BUILTINS],
       allowedTools: ['Skill'],

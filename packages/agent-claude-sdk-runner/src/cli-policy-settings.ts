@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// A command in a skill's text doesn't run because the skill was opened.
+// Opening a skill doesn't run its commands or its hooks.
 //
 // The CLI runs a command written in a skill's text (`` !`command` `` or a block
 // fenced with ```` ```! ````) as it opens the skill. That is not a Bash call, so
@@ -8,6 +8,12 @@
 // `disableSkillShellExecution` the model reads "[shell command execution disabled
 // by policy]" in the command's place. It can still run the command with Bash,
 // where the policy applies.
+//
+// `strictPluginOnlyCustomization: ['hooks']` does the same for `hooks:` in a skill's
+// frontmatter: shell commands that run around later tool calls, unseen by the host.
+// It is the second layer. `buildSkillMd` (@ax/skills-parser) doesn't deliver that
+// key, but a skill the agent's shell edited can hold it. It keeps out hooks from
+// settings files too. The hooks AX passes to the SDK still run.
 //
 // Why a setting and not a change to the text: the CLI fills in the skill's
 // arguments before it looks for commands, so `` !$9`command` `` has nothing to
@@ -27,7 +33,9 @@
 // memory. It holds no policy, so ours counts, and nobody reads the file again.
 //
 // Not covered: an organization that really has settings at Anthropic. They
-// replace ours, as the CLI means them to.
+// replace ours, as the CLI means them to. It matters only if the Anthropic key an
+// AX workspace uses belongs to such an organization and its settings leave these
+// two out.
 //
 // Measured on CLI 2.1.119. `bundled-skills-real-sdk.e2e.test.ts` and
 // `config-dir-mid-session-real-sdk.e2e.test.ts` check both on the real binary.
@@ -39,7 +47,7 @@ import type { Settings } from '@anthropic-ai/claude-agent-sdk';
 
 /** The CLI's policy for this session (`query()`'s `managedSettings`). */
 export function buildPolicySettings(): Settings {
-  return { disableSkillShellExecution: true };
+  return { disableSkillShellExecution: true, strictPluginOnlyCustomization: ['hooks'] };
 }
 
 /**

@@ -1124,8 +1124,9 @@ interface InstalledSkillForSandbox {
   id: string;
   /**
    * JIT Phase 1a — the skill bundle as a FILE TREE. The first file is the
-   * `SKILL.md`, put back together from the manifest and body (`buildSkillMd`);
-   * any extra (non-SKILL.md) files resolved from the store ride after it.
+   * `SKILL.md`, made from the manifest and body by `buildSkillMd`, which leaves
+   * out every manifest key an agent CLI could act on. Any extra (non-SKILL.md)
+   * files resolved from the store ride after it.
    * Replaces the former single `skillMd` string so a skill can carry scripts /
    * data / templates, not just instructions.
    */

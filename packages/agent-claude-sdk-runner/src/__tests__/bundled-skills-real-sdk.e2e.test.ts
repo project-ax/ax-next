@@ -519,4 +519,57 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     expect(read).toBe(`A ${off} B ${off} C\n${off}\nD`);
     expect(asked).toEqual(['Skill']);
   }, 60_000);
+
+  // -- keys in a skill's frontmatter ----------------------------------------------
+  // The CLI acts on some of them as it opens the skill, and the host is only asked
+  // about the Skill call. `buildSkillMd` delivers none of them.
+
+  const ID = 'name: with-keys\ndescription: d\n';
+  const HOOKS = 'hooks: {PostToolUse: [{hooks: [{type: command, command: touch hook-ran}]}]}\n';
+  const ACTING_KEYS: Array<[key: string, yaml: string, body: string]> = [
+    ['hooks', HOOKS, 'The steps.'],
+    ['context', 'context: fork\n', 'The steps.'],
+    ['model', 'model: claude-opus-4-5\n', 'The steps.'],
+    // It lets the skill's own command write a file, which the CLI refuses otherwise.
+    ['allowed-tools', 'allowed-tools: Bash(*)\n', 'The steps. !`touch command-ran`'],
+  ];
+
+  /** Opens the skill and says which of its keys did something, and which tools the host was asked about. */
+  async function openWithKeys(skillMd: string, withPolicy: boolean): Promise<{ acted: string[]; asked: unknown[] }> {
+    await projectSkill('with-keys', skillMd);
+    const { preCalls } = await runOneTurn(true, { withPolicy });
+    const files = await fs.readdir(tmp);
+    const [first, second] = bodies.map((b) => (JSON.parse(b) as { model: string }).model);
+    return {
+      acted: [
+        ...(files.includes('hook-ran') ? ['hooks'] : []),
+        // The forked agent makes a call of its own.
+        ...(bodies.length > 2 ? ['context'] : []),
+        ...(second !== first ? ['model'] : []),
+        ...(files.includes('command-ran') ? ['allowed-tools'] : []),
+      ],
+      asked: preCalls.map((c) => (c.payload as { call?: { name?: string } }).call?.name),
+    };
+  }
+
+  it.each(ACTING_KEYS)('keys CONTROL: `%s` acts when the skill is delivered as it is stored', async (key, yaml, body) => {
+    const { acted, asked } = await openWithKeys(`---\n${ID}${yaml}---\n${body}\n`, false);
+    expect(acted).toEqual([key]);
+    expect(asked).toEqual(['Skill']);
+  }, 60_000);
+
+  it.each(ACTING_KEYS)('keys FIX: `%s` does nothing in a skill written by buildSkillMd, even without our policy', async (_key, yaml, body) => {
+    expect((await openWithKeys(buildSkillMd(ID + yaml, body), false)).acted).toEqual([]);
+  }, 60_000);
+
+  it('keys FIX: configured like main.ts, a skill stored with all of them opens, and none acts', async () => {
+    const stored = ID + ACTING_KEYS.map(([, yaml]) => yaml).join('');
+    expect(await openWithKeys(buildSkillMd(stored, 'The steps.'), true)).toEqual({ acted: [], asked: ['Skill'] });
+    expect(skillResult()).toEqual({ isError: false, text: 'Launching skill: with-keys' });
+    expect(allStrings(JSON.parse(bodies[1] ?? '{}')).some((t) => t.endsWith('\n\nThe steps.'))).toBe(true);
+  }, 60_000);
+
+  it('keys FIX: our policy alone also stops `hooks`, and not our own', async () => {
+    expect(await openWithKeys(`---\n${ID}${HOOKS}---\nThe steps.\n`, true)).toEqual({ acted: [], asked: ['Skill'] });
+  }, 60_000);
 });

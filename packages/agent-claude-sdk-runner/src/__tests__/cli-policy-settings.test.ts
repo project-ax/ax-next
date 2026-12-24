@@ -13,8 +13,11 @@ afterEach(async () => {
 });
 
 describe('buildPolicySettings', () => {
-  it("turns off commands in a skill's text", () => {
-    expect(buildPolicySettings()).toEqual({ disableSkillShellExecution: true });
+  it("turns off commands in a skill's text, and hooks that aren't ours", () => {
+    expect(buildPolicySettings()).toEqual({
+      disableSkillShellExecution: true,
+      strictPluginOnlyCustomization: ['hooks'],
+    });
   });
 });
 

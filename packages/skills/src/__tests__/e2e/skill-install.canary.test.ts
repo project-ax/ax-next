@@ -413,7 +413,7 @@ describe('skill-install canary: install → attach → invoke (real plugins)', (
     const gh = installed.find((s) => s.id === 'github')!;
     expect('skillMd' in gh).toBe(false);
     const skillMd = gh.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd?.contents).toContain('name: github');
+    expect(skillMd?.contents).toContain('name: "github"');
     // Single-file (SKILL.md-only) skill materializes EXACTLY one file — the
     // byte-identical-behavior guarantee for pre-bundle skills.
     expect(gh.files.map((f) => f.path)).toEqual(['SKILL.md']);
@@ -460,7 +460,7 @@ describe('skill-install canary: install → attach → invoke (real plugins)', (
     const installed = fakes.sandboxOpenInputs[0]!.installedSkills ?? [];
     const gh = installed.find((s) => s.id === 'github')!;
     // SKILL.md (reconstructed) + the resolved extra file, both present.
-    expect(gh.files.find((f) => f.path === 'SKILL.md')?.contents).toContain('name: github');
+    expect(gh.files.find((f) => f.path === 'SKILL.md')?.contents).toContain('name: "github"');
     expect(gh.files.find((f) => f.path === 'scripts/run.py')?.contents).toBe('print("hi")');
 
     // TASK-40: the extra file is backed by the content-addressed git bundle
@@ -593,12 +593,12 @@ describe('skill-install canary: per-user attachment union (TASK-33, real plugins
     const gh = installed.find((s) => s.id === 'gh');
     expect(gh).toBeDefined();
     const ghSkillMd = gh!.files.find((f) => f.path === 'SKILL.md')?.contents ?? '';
-    expect(ghSkillMd).toContain('name: gh');
+    expect(ghSkillMd).toContain('name: "gh"');
     expect(ghSkillMd).toContain('USER BODY');
     expect(ghSkillMd).not.toContain('GLOBAL BODY');
-    // The user-scoped manifest references user-connector (the precedence winner).
-    expect(ghSkillMd).toContain('user-connector');
-    expect(ghSkillMd).not.toContain('global-connector');
+    // And the user-scoped manifest (the precedence winner).
+    expect(ghSkillMd).toContain('alice gh');
+    expect(ghSkillMd).not.toContain('global gh');
   }, 60_000);
 });
 
@@ -1056,7 +1056,7 @@ describe('skill-install canary: share-to-catalog promotion (§6D, real plugins)'
     const installed = fakes.sandboxOpenInputs.at(-1)!.installedSkills ?? [];
     const gh = installed.filter((s) => s.id === 'github');
     expect(gh.length).toBe(1); // exactly one — no project/user duplicate-id collision
-    expect(gh[0]!.files.find((f) => f.path === 'SKILL.md')?.contents).toContain('name: github');
+    expect(gh[0]!.files.find((f) => f.path === 'SKILL.md')?.contents).toContain('name: "github"');
     expect(gh[0]!.files.find((f) => f.path === 'scripts/run.py')?.contents).toBe('print("hi")');
   }, 60_000);
 });
