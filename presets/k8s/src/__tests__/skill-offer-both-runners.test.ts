@@ -1,0 +1,156 @@
+import { randomBytes } from 'node:crypto';
+import { promises as fs, readFileSync } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { bootstrap, HookBus, makeAgentContext, type AgentOutcome, type KernelHandle, type Plugin } from '@ax/core';
+import { createIpcServerPlugin } from '@ax/ipc-server';
+import { createSandboxSubprocessPlugin } from '@ax/sandbox-subprocess';
+import type { Offer, SkillsAnswerOfferOutput } from '@ax/skills';
+import { startTestContainer, stopPostgresContainer } from '@ax/test-harness';
+import { createWorkspaceLocaldirPlugin } from '@ax/workspace-localdir';
+import {
+  HAVE_BINARY,
+  KEY_PLACEHOLDER,
+  startScriptedServer,
+  type ScriptedServer,
+} from '../../../../packages/agent-claude-sdk-runner/src/__tests__/scripted-model.js';
+import { createK8sPlugins } from '../index.js';
+
+// An agent offers a skill, its person says yes, and the next message has it: the
+// whole preset, and each real runner in a process of its own. Only the cluster and
+// the model are stand-ins. skill-offers.test.ts has what the person sees on the way.
+
+let container: StartedPostgreSqlContainer;
+let model: ScriptedServer;
+let tmp: string;
+let kernel: KernelHandle | undefined;
+
+beforeAll(async () => {
+  container = await startTestContainer(new PostgreSqlContainer('postgres:16-alpine'));
+}, 180_000);
+
+beforeEach(async () => {
+  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ax-offer-runners-')));
+  model = await startScriptedServer();
+  vi.stubEnv('AX_CREDENTIALS_KEY', '42'.repeat(32));
+});
+
+afterEach(async () => {
+  await kernel?.shutdown();
+  kernel = undefined;
+  await model.close();
+  vi.unstubAllEnvs();
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+afterAll(async () => {
+  if (container) await stopPostgresContainer(container);
+});
+
+/** Stands in for the credential proxy: every sandbox reaches the scripted model, and nothing else. */
+function scriptedProxy(real: Plugin): Plugin {
+  const { name, registers } = real.manifest;
+  return {
+    manifest: { name, version: '0.0.0', registers, calls: [], subscribes: [] },
+    init({ bus }) {
+      for (const hook of registers) {
+        bus.registerService(hook, name, async () => {
+          if (hook !== 'proxy:open-session') return { hosts: [], blocked: [] };
+          return {
+            proxyEndpoint: model.proxyUrl.replace('http://', 'tcp://'),
+            caCertPem: readFileSync(model.caFile, 'utf8'),
+            envMap: { ANTHROPIC_API_KEY: KEY_PLACEHOLDER },
+            proxyAuthToken: randomBytes(16).toString('hex'),
+          };
+        });
+      }
+    },
+  };
+}
+
+async function boot(): Promise<HookBus> {
+  const connectionString = container.getConnectionUri();
+  const plugins = createK8sPlugins({
+    database: { connectionString },
+    eventbus: { connectionString },
+    session: { connectionString },
+    blob: { backend: 'fs', root: path.join(tmp, 'blobs') },
+    sandbox: { namespace: 'ax-next', image: 'ax-next/agent:stub' },
+    ipc: { host: '127.0.0.1', port: 0, hostIpcUrl: 'http://127.0.0.1:80' },
+    chat: { chatTimeoutMs: 60_000 },
+    http: { host: '127.0.0.1', port: 0, cookieKey: randomBytes(32).toString('hex'), allowedOrigins: [] },
+    onboarding: { publicBaseUrl: 'http://127.0.0.1:0' },
+    allowUserInstalledSkills: true,
+  });
+  const inACluster = new Set(['@ax/sandbox-k8s', '@ax/ipc-http']);
+  const bus = new HookBus();
+  kernel = await bootstrap({
+    bus,
+    config: {},
+    plugins: [
+      ...plugins
+        .filter((p) => !inACluster.has(p.manifest.name))
+        .map((p) => (p.manifest.name === '@ax/credential-proxy' ? scriptedProxy(p) : p)),
+      createSandboxSubprocessPlugin(),
+      createWorkspaceLocaldirPlugin({ root: path.join(tmp, 'homes') }),
+      createIpcServerPlugin(),
+    ],
+  });
+  return bus;
+}
+
+const TOLD = 'Writes up the weekly call.';
+const STEPS = '1. Open with what the harbour crew agreed.';
+
+it.for([
+  { runner: 'claude-sdk', propose: 'mcp__ax-sandbox-tools__skill_propose', input: { skill: 'weekly-call' } },
+  { runner: 'aisdk', propose: 'skill_propose', input: { name: 'weekly-call' } },
+])('a skill offered in a chat works in its next message, on $runner', { timeout: 120_000 }, async ({ runner, propose, input }, { skip }) => {
+  if (runner === 'claude-sdk' && !HAVE_BINARY) skip('the claude binary is not installed');
+  const bus = await boot();
+  const ownerUserId = `dana-${runner}`;
+  const setup = makeAgentContext({ sessionId: 'setup', agentId: 'setup', userId: ownerUserId });
+  const { agent } = await bus.call<unknown, { agent: { id: string } }>('agents:create', setup, {
+    actor: { userId: ownerUserId, isAdmin: false },
+    input: { displayName: 'Fern', allowedTools: [], mcpConfigIds: [], model: 'anthropic/claude-opus-4-7', runner, visibility: 'personal' },
+  });
+  const chat = async () =>
+    (await bus.call<unknown, { conversationId: string }>('conversations:create', setup, { userId: ownerUserId, agentId: agent.id, origin: 'web' })).conversationId;
+  let messages = 0;
+  /** One message of Dana's. Gives back every request the agent then made of the model. */
+  const say = async (conversationId: string, content: string, script: Parameters<ScriptedServer['setScript']>[0]): Promise<string[]> => {
+    const before = model.agentCalls().length;
+    model.setScript(script);
+    const ctx = makeAgentContext({ sessionId: `${runner}-${(messages += 1)}`, agentId: agent.id, userId: ownerUserId, conversationId, source: 'user' });
+    const outcome = await bus.call<unknown, AgentOutcome>('agent:invoke', ctx, { message: { role: 'user', content } });
+    expect(outcome).toMatchObject({ kind: 'complete' });
+    return model.agentCalls().slice(before).map((call) => call.body);
+  };
+  const useIt = [{ tool: 'Skill', input }, { text: 'Done.' }];
+
+  const draft = path.join(tmp, 'homes', agent.id, '.skill-draft', 'weekly-call');
+  await fs.mkdir(draft, { recursive: true });
+  await fs.writeFile(path.join(draft, 'SKILL.md'), `---\ntitle: Weekly call\ndescription: ${TOLD}\n---\n${STEPS}\n`);
+  const open = await chat();
+  await say(open, 'make that a skill', [{ tool: propose, input: { path: draft, asked: true } }, { text: 'The card is there.' }]);
+  const { offers } = await bus.call<unknown, { offers: Offer[] }>('skills:offers', setup, { ownerUserId });
+  expect(offers).toMatchObject([{ title: 'Weekly call', steps: `${STEPS}\n` }]);
+
+  // Before the yes, asking for it by name gets the agent nothing.
+  const early = await say(open, 'write up the call', useIt);
+  expect(early).toHaveLength(2);
+  expect(early.join()).not.toContain(STEPS);
+
+  expect(
+    await bus.call<unknown, SkillsAnswerOfferOutput>('skills:answer-offer', setup, { ownerUserId, offerId: offers[0]!.offerId, answer: 'save' }),
+  ).toEqual({ status: 'saved', skillId: 'weekly-call' });
+
+  const next = await say(open, 'now write it up', useIt);
+  expect(next.at(-1)).toContain(STEPS);
+  // The claude CLI lists skills once per chat, so there an open chat can use the
+  // new skill but isn't told of it. A new chat is, on both.
+  if (runner === 'aisdk') expect(next[0]).toContain(TOLD);
+  expect((await say(await chat(), 'hello', [{ text: 'Hi.' }]))[0]).toContain(TOLD);
+});
