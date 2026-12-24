@@ -2340,6 +2340,77 @@ describe('decisionRaised frame', () => {
   });
 });
 
+// The `skillOffer` frame: an agent offered its person a skill (`skills:offered`),
+// and the browser goes and reads it. The chat may be one that other people can
+// open, and the offer is one person's, so nobody else's stream says anything.
+describe('skillOffer frame', () => {
+  const offered = (over: Record<string, unknown> = {}) => ({
+    offerId: '2f1c5a52-6d0f-4c55-9d1b-0a3a5f6f7f10',
+    ownerUserId: 'userA',
+    agentId: 'agt_test',
+    conversationId: 'cnv_test',
+    kind: 'asked',
+    ...over,
+  });
+
+  /** Everything the browser of `userA`, in `cnv_test`, was sent when `payloads` were fired. */
+  async function sent(payloads: unknown[], opts: BootOpts = {}) {
+    const { bus, initCtx, handler, buffer } = bootHandler(opts);
+    try {
+      const { res, captured } = fakeRes();
+      await handler(fakeReq({ reqId: 'r-test' }), res);
+      for (const payload of payloads) await bus.fire('skills:offered', initCtx, payload);
+      return {
+        closed: captured.streamClosed,
+        frames: captured.streamWrites
+          .filter((w) => w.startsWith('data: '))
+          .map((w) => JSON.parse(w.slice(6)) as Record<string, unknown>),
+      };
+    } finally {
+      buffer.dispose();
+    }
+  }
+
+  it('gives the owner’s browser the id and nothing else, and the reply goes on', async () => {
+    const said = await sent([offered({ title: 'PRIVATE', steps: 'PRIVATE' })]);
+    expect(said.frames).toEqual([
+      { reqId: 'r-test', skillOffer: { offerId: '2f1c5a52-6d0f-4c55-9d1b-0a3a5f6f7f10' } },
+    ]);
+    expect(said.closed).toBe(false);
+  });
+
+  it('tells nobody else with the same chat open', async () => {
+    const said = await sent([offered()], { authUser: { id: 'userB', isAdmin: true } });
+    expect(said.frames).toEqual([]);
+  });
+
+  it('says nothing about another chat’s, or one it can’t tell whose it is', async () => {
+    const said = await sent([
+      offered({ conversationId: 'cnv_other' }),
+      offered({ conversationId: null }),
+      offered({ ownerUserId: undefined }),
+      offered({ offerId: undefined }),
+      offered({ offerId: '' }),
+    ]);
+    expect(said.frames).toEqual([]);
+  });
+
+  it('stops listening when the browser goes away', async () => {
+    const { bus, initCtx, handler, buffer } = bootHandler();
+    try {
+      const { res, captured } = fakeRes();
+      await handler(fakeReq({ reqId: 'r-test' }), res);
+      const unsubscribed = vi.spyOn(bus, 'unsubscribe');
+      captured.fireClientClose();
+      expect(unsubscribed.mock.calls.map((c) => c[0])).toContain('skills:offered');
+      await bus.fire('skills:offered', initCtx, offered());
+      expect(captured.streamWrites.join('')).not.toContain('skillOffer');
+    } finally {
+      buffer.dispose();
+    }
+  });
+});
+
 describe('buffer-fill tool-use activityPhrase (TASK-271)', () => {
   it('passes a string phrase into the buffered chunk', async () => {
     const buffer = createChunkBuffer();

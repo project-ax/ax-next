@@ -106,6 +106,10 @@ export type PhaseKind = 'sandbox-starting' | 'sandbox-ready';
  *                                                   person (AW-11). The stream
  *                                                   stays open: the turn is
  *                                                   still running.
+ *   - offer frame: `{ reqId, skillOffer }`         — NON-terminal; an agent
+ *                                                   offered this person a skill.
+ *                                                   Only the id: the browser
+ *                                                   reads it over HTTP.
  *
  * The `error` frame closes the stream when a turn ends WITHOUT a normal
  * `chat:turn-end` (the runner died mid-turn or wedged past the chat
@@ -195,7 +199,8 @@ export type SseFrame =
   // text by the client. Omitted for ordinary errors.
   | { reqId: string; error: string; detail?: string }
   | { reqId: string; permissionRequest: PermissionRequest }
-  | { reqId: string; decisionRaised: DecisionRaised };
+  | { reqId: string; decisionRaised: DecisionRaised }
+  | { reqId: string; skillOffer: { offerId: string } };
 
 /**
  * Payload for the `chat:phase` subscriber hook. Matches the SSE phase

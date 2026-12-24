@@ -791,6 +791,7 @@ export function createChannelWebServerPlugin(
         'chat:turn-error',
         'chat:permission-request',
         'memory:conversation-activity',
+        'skills:offered',
       ],
     },
 

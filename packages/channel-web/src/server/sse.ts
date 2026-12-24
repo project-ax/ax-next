@@ -226,7 +226,7 @@ export function createSseHandler(deps: SseHandlerDeps) {
     // reintroduce the bug this placement fixes.
     //
     // WHY. Everything from `res.status(200).stream()` below to the last
-    // `subscribe()` call in step 4c-quater is ONE synchronous span, and step 4a
+    // `subscribe()` call in step 4c-quinquies is ONE synchronous span, and step 4a
     // spells out what depends on that: the buffer drain and the live-subscriber
     // attach must not be separated by an `await`. A frame fired inside such a
     // gap is appended to the buffer AFTER the drain and handed to a subscriber
@@ -283,7 +283,7 @@ export function createSseHandler(deps: SseHandlerDeps) {
     // failures and exceptions degrade to a quiet close.
     //
     // NOTHING BELOW THIS LINE MAY `await` until the last `subscribe()` call in
-    // step 4c-quater. See step 3a and step 4a.
+    // step 4c-quinquies. See step 3a and step 4a.
     const stream = res.status(200).stream({
       contentType: 'text/event-stream; charset=utf-8',
     });
@@ -304,6 +304,7 @@ export function createSseHandler(deps: SseHandlerDeps) {
     const turnErrorSubKey = `${PLUGIN_NAME}/sse-turn-error/${subscriberSuffix}`;
     const permissionSubKey = `${PLUGIN_NAME}/sse-permission/${subscriberSuffix}`;
     const decisionSubKey = `${PLUGIN_NAME}/sse-decision/${subscriberSuffix}`;
+    const skillOfferSubKey = `${PLUGIN_NAME}/sse-skill-offer/${subscriberSuffix}`;
 
     const cleanup = (): void => {
       if (closed) return;
@@ -320,6 +321,7 @@ export function createSseHandler(deps: SseHandlerDeps) {
       deps.bus.unsubscribe('chat:turn-error', turnErrorSubKey);
       deps.bus.unsubscribe('chat:permission-request', permissionSubKey);
       deps.bus.unsubscribe('decisions:raised', decisionSubKey);
+      deps.bus.unsubscribe('skills:offered', skillOfferSubKey);
     };
 
     stream.onClose(() => {
@@ -350,7 +352,7 @@ export function createSseHandler(deps: SseHandlerDeps) {
     // and bus.fire() can't interleave with the same async tick (it
     // awaits each subscriber). That sentence is a claim about this
     // code, and it is only true while no `await` sits between here
-    // and step 4c-quater — one did, briefly (TASK-444), and the
+    // and step 4c-quinquies — one did, briefly (TASK-444), and the
     // regression tests in sse.test.ts hold it. The narrow window where a chunk lands
     // in the buffer DURING the drain is harmless because we re-snapshot
     // a copy via `tail()`, so any concurrent appends are visible to
@@ -680,6 +682,23 @@ export function createSseHandler(deps: SseHandlerDeps) {
       });
       return undefined;
     });
+
+    // 4c-quinquies) A skill this person's agent offered them. The chat may be one
+    // that other people can open, and an offer is one person's: nobody else hears
+    // of it, not even that there is one. So the owner is matched too, and only the
+    // id goes out. The browser reads the offer over HTTP, which checks the owner
+    // again. One made while nobody was listening isn't kept: the browser reads its
+    // offers whenever it opens a chat and whenever a reply ends.
+    deps.bus.subscribe<{ offerId?: unknown; ownerUserId?: unknown; conversationId?: unknown }>(
+      'skills:offered',
+      skillOfferSubKey,
+      async (_ctx, { offerId, ownerUserId, conversationId: offeredIn }) => {
+        if (ownerUserId !== userId || offeredIn !== conversationId) return undefined;
+        if (typeof offerId !== 'string' || offerId === '') return undefined;
+        safeWrite({ reqId, skillOffer: { offerId } });
+        return undefined;
+      },
+    );
 
     // 4d) Keepalive. The SSE comment ":\n\n" is silently dropped by
     // EventSource but keeps proxies (and the http-server's idle
