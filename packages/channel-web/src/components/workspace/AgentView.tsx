@@ -68,6 +68,7 @@ import {
 import { isOpenDecision } from '@/lib/workspace-types';
 import { connectorNamesFromRows } from '@/lib/connector-tool-label';
 import { fenceLine } from '@/lib/fence-line';
+import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { appendLiveCall, appendLiveText, liveReplyMessages, type LiveSegment } from '@/lib/live-segments';
 import { continuationActions } from '@/lib/continuation-actions';
 import type { SendableAttachment } from '@/lib/workspace-attachments';
@@ -278,6 +279,9 @@ const LOAD_COPY: Record<ReadOutcome, string> = {
     'We could not load this agent just now. Nothing was lost — its work and its memory are safe.',
 };
 
+/** A re-read of the chat on screen that failed: what is there may be behind, and nothing else is wrong with it. */
+const STALE_COPY = 'We couldn’t refresh this chat just now.';
+
 const TURN_COPY: Record<ReadOutcome, string> = {
   expired: HTTP_SESSION_ENDED,
   gone: 'That reply didn’t finish, and this conversation is no longer available. It may have been removed, or is no longer yours.',
@@ -404,6 +408,8 @@ export function AgentView({
   // One per failed agent read, so a retry that fails the same way still counts as news.
   const [loadFailures, setLoadFailures] = useState(0);
   const loadErrorTitleRef = useRef<HTMLHeadingElement>(null);
+  /** The last re-read of the chat on screen failed, so there may be something newer. */
+  const [stale, setStale] = useState(false);
   // The conversation's h1, and whether "Back to {agent}" from settings asked for it (R15 b).
   const chatTitleRef = useRef<HTMLHeadingElement>(null);
   const focusChatTitle = useRef(false);
@@ -800,6 +806,35 @@ export function AgentView({
   */
   const [failedTurns, setFailedTurns] = useState(0);
 
+  // What is on screen, for `load` and the stream's callbacks. A ref for the reason `decisionsRef` is one.
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
+  /*
+    The in-flight turn, once it is over. `endLiveTurn` stops what is moving,
+    for the stream's `done` AND for the Stop fallback, and leaves the words:
+    the durable thread that has them takes a read, and a read can fail. The
+    read that lands (`load`) puts it in their place and drops every transient
+    piece in one go, and so does whatever starts the next turn first.
+  */
+  const turnOverRef = useRef(false);
+  const endLiveTurn = useCallback(() => {
+    turnOverRef.current = true;
+    setStreaming(false);
+    setPhase(null);
+  }, []);
+  const resetLiveTurn = useCallback(() => {
+    turnOverRef.current = false;
+    setLiveVisuals(null);
+    setStreaming(false);
+    setSent(null);
+    setLiveCalls([]);
+    setLiveSegments([]);
+    setLiveIntents(new Map());
+    setWitnessed(new Set());
+    setStreamConversation(null);
+    setPhase(null);
+  }, []);
+
   const load = useCallback(async () => {
     const seq = ++loadSeqRef.current;
     try {
@@ -865,16 +900,29 @@ export function AgentView({
       aimAt(next.conversationId);
       setThreadReads((n) => n + 1);
       setLoadError(null);
+      setStale(false);
+      if (turnOverRef.current) resetLiveTurn();
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
-      setDetail(null);
       // The operator's half goes to the console; the reader's half is chosen
       // from the kind, not carried out of the error as a string.
       logRequestFailure(e, 'workspace-agent');
-      setLoadError(toReadOutcome(e));
+      const outcome = toReadOutcome(e);
+      /*
+        A blip says nothing about the thread that is on screen, and there may
+        be something half typed in it: an answer in Edit, a reply still coming
+        in. So it stays, under a note. An agent that is gone, or a session that
+        ran out, is an answer, and the page says it.
+      */
+      if (outcome === 'failed' && detailRef.current?.agent.id === agentId) {
+        setStale(true);
+        return;
+      }
+      setDetail(null);
+      setLoadError(outcome);
       setLoadFailures((n) => n + 1);
     }
-  }, [agentId, aimAt]);
+  }, [agentId, aimAt, resetLiveTurn]);
 
   useEffect(() => {
     void load();
@@ -995,7 +1043,7 @@ export function AgentView({
   const leaveChat = () => {
     setSwitchError(null);
     setTurnError(null);
-    setLiveVisuals(null);
+    setStale(false);
     const left = streamingReqRef.current;
     if (left !== null) {
       attachedReqIds.current.delete(left);
@@ -1081,23 +1129,6 @@ export function AgentView({
     setStopping(false);
   }, []);
 
-  /*
-    The in-flight turn is over: every transient piece of it goes. One list,
-    used by the stream's `done` AND by the Stop fallback, so the two cannot
-    disagree about what "the turn ended" clears. The durable thread (`load`) is
-    what replaces it.
-  */
-  const resetLiveTurn = useCallback(() => {
-    setStreaming(false);
-    setSent(null);
-    setLiveCalls([]);
-    setLiveSegments([]);
-    setLiveIntents(new Map());
-    setWitnessed(new Set());
-    setStreamConversation(null);
-    setPhase(null);
-  }, []);
-
   useEffect(() => {
     setSent(null);
     setLiveCalls([]);
@@ -1151,6 +1182,7 @@ export function AgentView({
 
   const streamFrom = useCallback(
     async (reqId: string, opts: { resume?: boolean } = {}) => {
+      if (turnOverRef.current) resetLiveTurn();
       attachedReqIds.current.add(reqId);
       streamingReqRef.current = reqId;
       abortRef.current?.abort();
@@ -1276,7 +1308,7 @@ export function AgentView({
           }
           // "Couldn’t stop it — may still be running" is no longer true.
           setTurnError((prev) => (prev?.source === 'stop' ? null : prev));
-          resetLiveTurn();
+          endLiveTurn();
           setTurnsEnded((n) => n + 1);
           if (stoppedIn !== null) setStopNotice(stoppedIn);
           // The durable thread is the source of truth — re-read it rather than
@@ -1284,11 +1316,7 @@ export function AgentView({
           // gap until it lands (TASK-689): `load` settles after BOTH of its
           // outcomes have written state, so `finally` is the honest "landed".
           setRereading(true);
-          const turn = visualsTurnRef.current;
-          void load().finally(() => {
-            setRereading(false);
-            if (visualsTurnRef.current === turn) setLiveVisuals(null);
-          });
+          void load().finally(() => setRereading(false));
           onChanged();
         },
         onError: (message, fix) => {
@@ -1379,12 +1407,12 @@ export function AgentView({
         },
         /*
           The agent offered this person a skill. The frame is only a reason to
-          read the list of offers again. The thread is read again too, because
-          the first reply of a new chat doesn't know the chat's own id yet, and
-          the card is drawn by it.
+          read the list of offers again. A new chat on its first reply doesn't
+          know its own id yet, and the card is drawn by it, so there the thread
+          is read too.
         */
         onSkillOffer: () => {
-          void load();
+          if ((detailRef.current?.conversationId ?? null) === null) void load();
           void refreshSkillOffers();
         },
       }));
@@ -1445,13 +1473,10 @@ export function AgentView({
         if (stopRef.current !== mine) return;
         stopRef.current = null;
         abortRef.current?.abort();
-        resetLiveTurn();
+        endLiveTurn();
         setStopping(false);
         setStopNotice(conversationId);
-        const turn = visualsTurnRef.current;
-        void load().finally(() => {
-          if (visualsTurnRef.current === turn) setLiveVisuals(null);
-        });
+        void load();
         onChanged();
       }, STOP_FALLBACK_MS);
     } catch (e) {
@@ -1529,6 +1554,7 @@ export function AgentView({
       cheaper and more certain than re-deriving it (TASK-350 review).
     */
     aimAt(pendingReply.conversationId);
+    if (turnOverRef.current) resetLiveTurn();
     /*
       The shell only mints a `pendingReply` AFTER its own POST resolved, so
       anything it attached is already committed into that turn and these ids
@@ -1566,6 +1592,7 @@ export function AgentView({
   const send = useCallback(
     async (text: string, attachments?: readonly SendableAttachment[]) => {
       const files = attachments ?? [];
+      if (turnOverRef.current) resetLiveTurn();
       setSent({ text, attachments: files, resendable: true });
       setTurnError(null);
       // The last turn's "you stopped this" is history the moment they say more.
@@ -2102,7 +2129,7 @@ export function AgentView({
         />
   ) : null;
   /*
-    The band above the conversation: up to three notes, spaced by one Stack.
+    The band above the conversation: up to four notes, spaced by one Stack.
     Left out entirely when none of them shows, so no empty band sits under the
     header.
 
@@ -2111,7 +2138,7 @@ export function AgentView({
     `skippedConnectors` above).
   */
   const top =
-    skippedConnectors !== null || turnError !== null || switchError !== null ? (
+    skippedConnectors !== null || turnError !== null || switchError !== null || stale ? (
       <Stack gap="sm">
         <SkippedConnectorsNotice
           skipped={skippedConnectors}
@@ -2240,6 +2267,22 @@ export function AgentView({
               : {})}
           >
             {SWITCH_COPY[switchError.outcome]}
+          </Notice>
+        )}
+        {stale && (
+          // Quiet: everything on screen still works, and the next reply or change reads it again too. A retry that works
+          // takes the button away, so the keyboard goes to the chat's title, where the refreshed chat starts.
+          <Notice
+            tone="info"
+            action={{
+              label: 'Try again',
+              onClick: () => {
+                focusAfterRemoval(() => chatTitleRef.current);
+                void load();
+              },
+            }}
+          >
+            {STALE_COPY}
           </Notice>
         )}
       </Stack>

@@ -416,6 +416,112 @@ describe('the agent will not load', () => {
 });
 
 /*
+  The chat is read again and again while it is open: after a reply, after an approval, when something else changed. One
+  of those reads failing says nothing about what is on screen, and what is on screen may be half typed.
+*/
+describe('a chat that is open and can’t be read again', () => {
+  const NOTICE = 'We couldn’t refresh this chat just now.';
+  const FAILS = () => agentMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill', 500));
+
+  it('stays as it was, says so, and tries again', async () => {
+    agentMock.mockResolvedValue(detail());
+    const { rerender } = renderView();
+    await screen.findByText('what is on today');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Quill' }), { target: { value: 'half a thought' } });
+
+    FAILS();
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    const said = (await screen.findByText(NOTICE)).closest('[role="status"]');
+    expect(said).not.toBeNull();
+    expect(screen.getByText('what is on today')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Message Quill' })).toHaveValue('half a thought');
+    expect(screen.queryByText(/could not load this agent/)).toBeNull();
+
+    // Again without luck: the button is still there, and still has the keyboard.
+    const retry = within(said as HTMLElement).getByRole('button', { name: 'Try again' });
+    retry.focus();
+    const reads = agentMock.mock.calls.length;
+    fireEvent.click(retry);
+    await waitFor(() => expect(agentMock.mock.calls.length).toBe(reads + 1));
+    expect(retry).toHaveFocus();
+
+    agentMock.mockResolvedValue(detail({ thread: [{ kind: 'user', id: 't2', text: 'and tomorrow' }] }));
+    fireEvent.click(retry);
+    expect(await screen.findByText('and tomorrow')).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Quill' })).toHaveFocus());
+  });
+
+  it('keeps a reply that is coming in, and one that has just ended', async () => {
+    agentMock.mockResolvedValue(detail());
+    sendMock.mockResolvedValue({ conversationId: 'c-now', reqId: 'r1' });
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation(async (_reqId, h) => {
+      stream = h;
+    });
+    const { rerender } = renderView();
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    fireEvent.change(field, { target: { value: 'compare these' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(streamMock).toHaveBeenCalled());
+    act(() => stream.onText('Here is the table'));
+
+    FAILS();
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    await screen.findByText(NOTICE);
+    expect(screen.getByText('Here is the table')).toBeInTheDocument();
+    act(() => stream.onText(', with totals'));
+    expect(screen.getByText('Here is the table, with totals')).toBeInTheDocument();
+
+    const reads = agentMock.mock.calls.length;
+    await act(async () => stream.onDone());
+    await waitFor(() => expect(agentMock.mock.calls.length).toBeGreaterThan(reads));
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(screen.getByText('compare these')).toBeInTheDocument();
+    expect(screen.getByText('Here is the table, with totals')).toBeInTheDocument();
+    // It has ended all the same: nothing to stop.
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+
+    // The server's copy takes its place, and isn't drawn beside it.
+    agentMock.mockResolvedValue(
+      detail({
+        thread: [
+          { kind: 'user', id: 't2', text: 'compare these' },
+          { kind: 'agent', id: 't3', text: 'Here is the table, with totals', at: '2026-12-24T10:00:00.000Z' },
+        ],
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+    expect(screen.getAllByText('compare these')).toHaveLength(1);
+    expect(screen.getAllByText('Here is the table, with totals')).toHaveLength(1);
+  });
+
+  it('forgets about it once another chat is on screen', async () => {
+    withPast();
+    const { rerender } = renderView();
+    await screen.findByText('what is on today');
+    FAILS();
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    await screen.findByText(NOTICE);
+    withPast();
+    fireEvent.click(screen.getByRole('button', { name: 'March' }));
+    await screen.findByText('the March question');
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it('makes way when the agent is gone', async () => {
+    agentMock.mockResolvedValue(detail());
+    const { rerender } = renderView();
+    await screen.findByText('what is on today');
+    agentMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill', 404));
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    expect(await screen.findByText(/may have been removed/)).toBeInTheDocument();
+    expect(screen.queryByText('what is on today')).toBeNull();
+  });
+});
+
+/*
   A chat picked from the sidebar that will not open.
 
   Its one sentence must not claim a deletion on every failure mode, and it
