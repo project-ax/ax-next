@@ -145,9 +145,9 @@ import type { PermissionIn, SkillReach } from './turn-registry.js';
  *
  *       1. and 2. the skill's two: `agents:resolve` at the gate, then the
  *          prompt's conversation read back as its user's.
- *       3. `connectors:get { userId, connectorId }`: it still exists and they
- *          can still see it (a prompt lives a day). What adding it takes is
- *          the card's word (`needs`), never worked out again here.
+ *       3. `connectors:get { userId, connectorId }`: they can still see it,
+ *          and it still takes nothing but a yes. A prompt lives a day, and
+ *          the connector may have been edited since.
  *       4. `agents:attach-connector { actor, agentId, connectorId }`, joined.
  *          It checks again that this person may change this agent's
  *          connectors, and never as an admin, which the tool didn't count
@@ -156,7 +156,7 @@ import type { PermissionIn, SkillReach } from './turn-registry.js';
  *
  *       added, or already there                   → connectorAllowed
  *       may not change this agent's connectors    → connectorNotAllowed (logged by code)
- *       not theirs, gone, unreadable,
+ *       not theirs, gone, changed, unreadable,
  *       a hook not on the bus                     → connectorFailed (logged by code)
  *       anything else                             → thrown to the gate: "try again"
  *
@@ -442,6 +442,26 @@ export function connectorPromptFor(
   };
 }
 
+/**
+ * connectors:get's answer, as far as it says whether adding the connector
+ * takes a sign-in or a key; null when it can't be read. The rule the card's
+ * `needs` was worked out by (@ax/skill-broker) and the web's Add goes by
+ * (@ax/channel-web): the admin's OAuth client secret, kept beside a header, is
+ * never the person's to type.
+ */
+function takesMoreThanAYes(read: unknown): boolean | null {
+  const connector = isRecord(read) ? read['connector'] : undefined;
+  const capabilities = isRecord(connector) ? connector['capabilities'] : undefined;
+  const credentials = isRecord(capabilities) ? capabilities['credentials'] : undefined;
+  if (!isRecord(connector) || !Array.isArray(credentials)) return null;
+  // On a shared key, only a sign-in is still the person's to do.
+  const sharedKey = connector['keyMode'] === 'workspace';
+  return credentials.some((c) => {
+    if (!isRecord(c) || c['kind'] === 'oauth') return true;
+    return !sharedKey && !(c['slot'] === 'OAUTH_CLIENT_SECRET' && Boolean(c['headerName']));
+  });
+}
+
 export function createConnectorAnswer(d: { bus: HookBus; publicOrigin: string }): SubjectAnswer {
   const todayLink = `${d.publicOrigin}/workspace`;
 
@@ -471,7 +491,7 @@ export function createConnectorAnswer(d: { bus: HookBus; publicOrigin: string })
     const refused = await ownershipRefusal(d.bus, ctx, prompt);
     if (refused !== null) return failed('ownership', refused);
 
-    // The attach takes any well-formed id: whether it exists and is theirs to see is asked here, and nothing else.
+    // The attach takes any well-formed id: whether it exists, is theirs to see, and still takes only a yes is asked here.
     let read: unknown;
     try {
       read = await d.bus.call<{ userId: string; connectorId: string }, unknown>(CONNECTOR_GET, ctx, {
@@ -482,7 +502,8 @@ export function createConnectorAnswer(d: { bus: HookBus; publicOrigin: string })
       if (err instanceof PluginError && err.code === 'not-found') return failed('connector', err.code);
       throw err;
     }
-    if (!isRecord(read) || !isRecord(read['connector'])) return failed('connector', 'bad-response');
+    const more = takesMoreThanAYes(read);
+    if (more !== false) return failed('connector', more === null ? 'bad-response' : 'needs-changed');
 
     let out: unknown;
     try {

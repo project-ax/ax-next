@@ -185,7 +185,7 @@ describe('request_connector', () => {
     });
 
     // The rows @ax/connectors' plan writes, minus the admin's own OAuth client
-    // secret. The same table as channel-web's refs contract test.
+    // secret. channel-web's refs contract test holds this rule to the other copies of it.
     it.each<[string, Slot[], string[]]>([
       ['one key', ONE, ['account:help-desk']],
       ['a lone slot named like the client secret', [{ slot: 'OAUTH_CLIENT_SECRET', kind: 'api-key' }], ['account:help-desk']],

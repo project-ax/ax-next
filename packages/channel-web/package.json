@@ -52,6 +52,7 @@
     "@ax/database-postgres": "workspace:*",
     "@ax/decisions": "workspace:*",
     "@ax/routines-admin-routes": "workspace:*",
+    "@ax/skill-broker": "workspace:*",
     "@ax/test-harness": "workspace:*",
     "@ax/tool-policy": "workspace:*",
     "@axe-core/playwright": "4.14.0",

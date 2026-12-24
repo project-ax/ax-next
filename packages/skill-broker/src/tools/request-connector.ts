@@ -121,8 +121,9 @@ function needsFor(connector: ConnectorsGetOutput['connector']): ConnectorPermiss
  * @ax/connectors' `deriveCredentialPlan` writes, minus the admin's own OAuth
  * client secret. That is the same set channel-web's attach gate checks
  * (`sharedKeyGate`), so a card is raised only for an Add that gate would allow.
+ * connector-credential-refs-contract.test.ts (@ax/channel-web) holds them together.
  */
-function sharedKeyRefs(connectorId: string, connector: ConnectorsGetOutput['connector']): string[] {
+export function sharedKeyRefs(connectorId: string, connector: ConnectorsGetOutput['connector']): string[] {
   const slots = connector.capabilities?.credentials ?? [];
   const ownRow = (s: (typeof slots)[number]): boolean => s.kind === 'api-key' && Boolean(s.headerName);
   const several = slots.filter((s) => !ownRow(s)).length >= 2;

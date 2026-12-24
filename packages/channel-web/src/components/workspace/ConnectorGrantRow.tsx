@@ -14,9 +14,11 @@
  *     own list says whether it worked.
  *
  * SECURITY: the names are outside text, so each is cleaned to one plain line
- * before it is used. The title, the refusals and the two steps (`sharedSignInConsent`,
- * `AddKeyDialog`) are strings built from that line; only "You'll sign in to …"
- * and "You'll add a key for …" also set the connector's name apart in a `<bdi>`.
+ * before it is used. The title, the refusals and the word before a shared sign-in
+ * (`sharedSignInConsent`) are strings built from that line. The key form reads the
+ * connector's stored name for itself and cleans it the same way (`AddKeyDialog`).
+ * Only "You'll sign in to …" and "You'll add a key for …" also set the
+ * connector's name apart in a `<bdi>`.
  * Refusals are our sentences, never the server's.
  *
  * THE CARD IS SHORT: a question, what comes first, one line on what a yes

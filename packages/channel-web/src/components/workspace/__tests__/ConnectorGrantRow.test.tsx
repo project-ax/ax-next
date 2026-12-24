@@ -297,6 +297,15 @@ describe('Add, when it takes a key', () => {
     expect(onGranted).toHaveBeenCalledTimes(1);
   });
 
+  it('the form cleans the stored name it reads, like the card does its own', async () => {
+    answers['GET /settings/connectors/help-desk'] = [200, { connector: { ...HELP_DESK, name: 'Help\u202E\ndesk' } }];
+    show(card({ needs: 'key' }));
+    add();
+    await field();
+    const dialog = screen.getByRole('dialog', { name: 'Add Help desk' });
+    expect(dialog.textContent).not.toContain('\u202E');
+  });
+
   it('a refused key keeps the form and what was typed; nothing is picked up', async () => {
     answers[`POST ${CONNECTORS}`] = [500, {}];
     const { onGranted } = show(card({ needs: 'key' }));

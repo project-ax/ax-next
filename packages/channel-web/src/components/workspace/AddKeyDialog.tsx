@@ -22,7 +22,9 @@
  *
  * DISCLOSURE (TASK-700): the fields sit under `ConnectorAccessNotice kind="key"`.
  * SECURITY: password fields; the keys never leave this component except in
- * `onSave`, and are never rendered or logged.
+ * `onSave`, and are never rendered or logged. The connector's stored name is
+ * outside text (nothing checks what is in it), so it is cleaned here to one
+ * plain line, whoever the caller is.
  * Package `FormDialog` (invariant #6): Cancel + Add/Save, which stays named
  * while it works (busy), with the fields locked.
  */
@@ -32,6 +34,7 @@ import { ApiKeyField } from '@/components/credentials/ApiKeyField';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { agentKeyEntries } from '@/lib/add-connector';
 import type { Connector } from '@/lib/connectors';
+import { connectorDisplayName } from '@/lib/grant-copy';
 import { humanizeSlotLabel } from '@/lib/humanize';
 import type { AgentConnectorKey } from '@/lib/workspace-api';
 
@@ -72,7 +75,10 @@ export function AddKeyDialog({
   onSave,
 }: AddKeyDialogProps) {
   const entries = connector === null ? [] : agentKeyEntries(connector);
-  const name = connector?.name ?? connectorName ?? '';
+  const name = connectorDisplayName({
+    connectorId: connector?.id ?? '',
+    name: connector?.name ?? connectorName ?? '',
+  });
   const adding = purpose === 'add';
   // Both callers mount this per opening, so no key outlives the dialog.
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});

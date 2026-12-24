@@ -44,8 +44,8 @@ export function grantTitle(request: SkillOrHostRequest): string {
 const NAME_MAX_CHARS = 60;
 
 /** A connector's name as one plain line, or its id when nothing legible is left. */
-export function connectorDisplayName(request: ConnectorRequest): string {
-  return fenceLine(request.name, NAME_MAX_CHARS) ?? humanizeId(request.connectorId);
+export function connectorDisplayName(connector: Pick<ConnectorRequest, 'connectorId' | 'name'>): string {
+  return fenceLine(connector.name, NAME_MAX_CHARS) ?? humanizeId(connector.connectorId);
 }
 
 /** The agent's name as one plain line. `null` (not known here) says "this agent". */

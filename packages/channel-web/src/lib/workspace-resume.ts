@@ -44,7 +44,7 @@
  * have been a change to the chat wire that neither card owns.
  */
 import { ConversationReadOnlyError } from './conversation-read-only';
-import { workspaceApi, type ThreadMessage } from './workspace-api';
+import { workspaceApi, type AgentDetail, type ThreadMessage } from './workspace-api';
 import type { WorkspaceGrant } from './workspace-grant-store';
 
 /**
@@ -205,9 +205,11 @@ function waitForTurnEnd(reqId: string, timeoutMs: number): Promise<TurnEnd> {
 }
 
 /**
- * After a wait, is a reply still live in the conversation? Any live reply
- * counts, not only the one we followed: a re-send would retire its session just
- * the same. A failed read cannot rule one out, so it counts.
+ * After a wait, why not to re-send, or `null`: read again, because the wait can
+ * be a minute long. The person may have said something in it (`movedOn`), or a
+ * reply may be live in the conversation. Any live reply counts, not only the one
+ * we followed: a re-send would retire its session just the same. A failed read
+ * cannot rule one out, so it counts.
  *
  * `followed` is the reply we waited on and saw end. Its binding may not be
  * cleared yet when we re-read, so it alone does not count; a continuation
@@ -215,19 +217,38 @@ function waitForTurnEnd(reqId: string, timeoutMs: number): Promise<TurnEnd> {
  * `unproven` wait nothing proved the followed reply over, so `followed` is
  * left out and any live reqId counts, the followed one included.)
  */
-async function replyStillLive(
-  agentId: string,
-  conversationId: string,
+async function changedDuringWait(
+  { agentId, conversationId, alreadyHad }: ResumeTarget,
   followed?: string,
-): Promise<boolean> {
+): Promise<ResumeFailure | null> {
   try {
     const detail = await workspaceApi.agent(agentId, conversationId);
     const live = detail.liveReqId;
-    return typeof live === 'string' && live.length > 0 && live !== followed;
+    const running = typeof live === 'string' && live.length > 0 && live !== followed;
+    return movedOn(detail, alreadyHad) ?? (running ? 'still-running' : null);
   } catch (e) {
-    console.warn('[workspace] could not re-check for a running reply', e);
-    return true;
+    console.warn('[workspace] could not re-check the conversation after waiting', e);
+    return 'still-running';
   }
+}
+
+interface ResumeTarget {
+  agentId: string;
+  conversationId: string;
+  /** The connector the agent turned out to have already: see `resumeParkedTurn`. */
+  alreadyHad?: string;
+}
+
+/**
+ * For a connector the agent already had: why its ask isn't there to pick up any
+ * more, or `null` when nothing has been said since. No record of the ask means
+ * we can't tell.
+ */
+function movedOn(detail: AgentDetail, alreadyHad: string | undefined): ResumeFailure | null {
+  if (alreadyHad === undefined) return null;
+  const ask = detail.connectorAsks?.find((a) => a.connectorId === alreadyHad);
+  if (ask === undefined) return 'thread-unreadable';
+  return ask.followed ? 'moved-on' : null;
 }
 
 /**
@@ -245,8 +266,9 @@ async function replyStillLive(
  * said yes. A card can outlive its answer: the connector was added in another
  * tab, on the Connectors page or in Slack, and this page never heard. What the
  * thread ends on is then not necessarily what the agent stopped on, so it is
- * re-sent only if nothing was said since the ask. When the host can't tell us
- * that, it isn't: a request run twice is worse than one the person repeats.
+ * re-sent only if nothing was said since the ask, looked at again after any
+ * wait. When the host can't tell us that, it isn't: a request run twice is
+ * worse than one the person repeats.
  *
  * NEVER THROWS. Every caller is a click handler on a row whose grant has
  * ALREADY been applied by the time we get here — the capability landed, and the
@@ -254,23 +276,15 @@ async function replyStillLive(
  * would read to the caller as "the grant failed", which is the one thing it
  * did not do. So each failure comes back as a reason the row can say out loud.
  */
-export async function resumeParkedTurn(target: {
-  agentId: string;
-  conversationId: string;
-  alreadyHad?: string;
-}): Promise<ResumeResult> {
+export async function resumeParkedTurn(target: ResumeTarget): Promise<ResumeResult> {
   const { agentId, conversationId, alreadyHad } = target;
   let text: string | null;
   let origin: string | null | undefined;
   let liveReqId: string | null | undefined;
   try {
     const detail = await workspaceApi.agent(agentId, conversationId);
-    if (alreadyHad !== undefined) {
-      const ask = detail.connectorAsks?.find((a) => a.connectorId === alreadyHad);
-      if (ask?.followed !== false) {
-        return { resumed: false, reason: ask === undefined ? 'thread-unreadable' : 'moved-on' };
-      }
-    }
+    const reason = movedOn(detail, alreadyHad);
+    if (reason !== null) return { resumed: false, reason };
     text = lastUserText(detail.thread);
     origin = detail.origin;
     liveReqId = detail.liveReqId;
@@ -291,9 +305,8 @@ export async function resumeParkedTurn(target: {
     // `done`: only a reqId other than the one we followed counts there. A failed
     // read withholds on both, for the same reason: stopping never loses a reply.
     const followed = end === 'ended' ? liveReqId : undefined;
-    if (await replyStillLive(agentId, conversationId, followed)) {
-      return { resumed: false, reason: 'still-running' };
-    }
+    const reason = await changedDuringWait(target, followed);
+    if (reason !== null) return { resumed: false, reason };
   }
   try {
     const { reqId, conversationId: landed } = await workspaceApi.sendMessage({

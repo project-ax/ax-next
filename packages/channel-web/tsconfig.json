@@ -27,6 +27,7 @@
     { "path": "../chat-orchestrator" },
     { "path": "../connectors" },
     { "path": "../credentials-admin-routes" },
+    { "path": "../skill-broker" },
     { "path": "../skills" },
     { "path": "../skills-parser" },
     { "path": "../frame-guard" },

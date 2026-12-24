@@ -760,6 +760,9 @@ importers:
       '@ax/routines-admin-routes':
         specifier: workspace:*
         version: link:../routines-admin-routes
+      '@ax/skill-broker':
+        specifier: workspace:*
+        version: link:../skill-broker
       '@ax/test-harness':
         specifier: workspace:*
         version: link:../test-harness

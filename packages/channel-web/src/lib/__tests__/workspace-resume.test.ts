@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { workspaceApi, type StreamHandlers, type ThreadMessage } from '@/lib/workspace-api';
+import { workspaceApi, type AgentDetail, type StreamHandlers, type ThreadMessage } from '@/lib/workspace-api';
 import { ConversationReadOnlyError } from '@/lib/conversation-read-only';
 import {
   grantResumeFor,
@@ -282,6 +282,41 @@ describe('the agent already had the connector when the yes was given', () => {
     await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'thread-unreadable' });
     expect(send).not.toHaveBeenCalled();
     expect(grantResumeFor('thread-unreadable')).toBe(false);
+  });
+
+  describe('after waiting for a reply that was still being written', () => {
+    const asks = (followed: boolean) => ({ connectorAsks: [{ connectorId: 'help-desk', followed }] });
+    /** The first read, the wait, then what the second read finds. */
+    const thenRead = (second: Partial<AgentDetail>) => {
+      vi.spyOn(workspaceApi, 'agent')
+        .mockResolvedValueOnce({ ...detail(askedThread, 'req-ask'), ...asks(false) })
+        .mockResolvedValueOnce({ ...detail(askedThread, null), ...second });
+      vi.spyOn(workspaceApi, 'streamReply').mockImplementation(async (_reqId, handlers) => handlers.onDone());
+    };
+
+    it.each<[string, Partial<AgentDetail>]>([
+      ['answered already', { thread: movedOn, ...asks(true) }],
+      ['still being answered', { thread: movedOn, ...asks(true), liveReqId: 'req-weather' }],
+    ])('sends nothing when they said something during the wait (%s)', async (_name, second) => {
+      thenRead(second);
+      const send = sendOk();
+      await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'moved-on' });
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing when the second read can’t tell', async () => {
+      thenRead({ connectorAsks: [] });
+      const send = sendOk();
+      await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'thread-unreadable' });
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('re-sends when nothing was said during it either', async () => {
+      thenRead(asks(false));
+      const send = sendOk();
+      await expect(resumeParkedTurn(target)).resolves.toMatchObject({ resumed: true, text: 'file my open Linear issues' });
+      expect(send).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('a yes that did change something picks the turn up as ever', async () => {
