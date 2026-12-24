@@ -233,6 +233,7 @@ export async function registerSkillsRoutes(
     { method: 'PUT', path: '/api/skills/:id', handler: handlers.save, maxBodyBytes: SKILL_BODY_MAX_BYTES },
     { method: 'DELETE', path: '/api/skills/:id', handler: handlers.destroy },
     { method: 'GET', path: '/api/skill-offers', handler: offers.list },
+    { method: 'GET', path: '/api/skill-offers/:offerId/files', handler: offers.files },
     { method: 'POST', path: '/api/skill-offers/:offerId', handler: offers.answer, maxBodyBytes: SKILL_BODY_MAX_BYTES },
   ];
   const unregisters: Array<() => void> = [];

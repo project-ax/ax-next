@@ -8,7 +8,7 @@
 import { sql, type Kysely, type Selectable, type Transaction } from 'kysely';
 import type { OfferRow, SkillsDatabase } from './migrations.js';
 import { titleKey } from './turn-list.js';
-import type { OfferKind } from './types.js';
+import type { OfferFile, OfferKind } from './types.js';
 import { lockPersonsSkills } from './user-store.js';
 
 /** How many offers may wait in one chat. `asked` is only the agent's word, so it counts too. */
@@ -23,7 +23,7 @@ export const stillWaiting = sql<boolean>`(
 )`;
 
 /** The text and files go once an offer stops waiting. The title stays, as in the row's own comment. */
-const DROP_CONTENT = { description: '', body_md: '', file_names: [], bundle_tree_sha: null };
+const DROP_CONTENT = { description: '', body_md: '', files: '[]', bundle_tree_sha: null };
 
 export interface NewOffer {
   offerId: string;
@@ -34,8 +34,8 @@ export interface NewOffer {
   title: string;
   description: string;
   steps: string;
-  /** The names of all the files the skill will have. */
-  files: string[];
+  /** All the files the skill will have, by path. */
+  files: OfferFile[];
   /** Where they are stored, or null for none. */
   filesRef: string | null;
   /** The skill it changes, and the version of it (`StoredSkill.contentKey`). Null for a new one. */
@@ -144,7 +144,7 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
             title: offer.title,
             description: offer.description,
             body_md: offer.steps,
-            file_names: offer.files,
+            files: JSON.stringify(offer.files),
             bundle_tree_sha: offer.filesRef,
             replaces_id: offer.replaces?.skillId ?? null,
             replaces_key: offer.replaces?.contentKey ?? null,
@@ -198,7 +198,7 @@ function toOffer(row: Selectable<OfferRow>): WaitingOffer {
     title: row.title,
     description: row.description,
     steps: row.body_md,
-    files: row.file_names,
+    files: row.files,
     filesRef: row.bundle_tree_sha,
     replaces:
       row.replaces_id === null || row.replaces_key === null

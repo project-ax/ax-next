@@ -655,12 +655,12 @@ export const SkillsApprovedCapsRevokeOutputSchema = z.object({
 // ---- Offers ---------------------------------------------------------------
 //
 // An agent can't save a skill. It offers one (`skills:propose`), its person
-// reads the whole of it (`skills:offers`) and says yes or no
-// (`skills:answer-offer`). Alternate impl: the same three over any inbox that
-// keeps an item for one person until they answer it.
+// reads the whole of it (`skills:offers`, and its files over HTTP) and says yes
+// or no (`skills:answer-offer`). Alternate impl: the same three over any inbox
+// that keeps an item for one person until they answer it.
 //
-// An offer's title, description, steps and file names are untrusted: a web page
-// may have talked the agent into them. Show them as text, and never log them.
+// An offer's title, description, steps and files are untrusted: a web page may
+// have talked the agent into them. Show them as text, and never log them.
 
 /** `asked`: the agent says the person asked for it, which proves nothing. `suggested`: a routine made it. */
 export type OfferKind = 'asked' | 'offered' | 'suggested';
@@ -685,6 +685,13 @@ export interface SkillsProposeOutput {
   reason?: string;
 }
 
+/** One extra file the skill will have, next to what the skill it changes has now. */
+export interface OfferFile {
+  path: string;
+  /** `new` for every file of a new skill. `same` for one that stays as it is. */
+  change: 'new' | 'changed' | 'same';
+}
+
 /** What an agent offers one person, for as long as it waits for their answer. */
 export interface Offer {
   offerId: string;
@@ -695,8 +702,11 @@ export interface Offer {
   title: string;
   description: string;
   steps: string;
-  /** The names of the extra files the skill will have, with those it has already. */
-  files: string[];
+  /**
+   * Every extra file the skill will have, by path. What is in them is at
+   * GET /api/skill-offers/:offerId/files, and in no list, event or log.
+   */
+  files: OfferFile[];
   /** The id of the skill it changes, or null for a new one. */
   replaces: string | null;
   createdAt: string;
@@ -778,7 +788,7 @@ export const SkillsOffersOutputSchema = z.object({
       title: z.string(),
       description: z.string(),
       steps: z.string(),
-      files: z.array(z.string()),
+      files: z.array(z.object({ path: z.string(), change: z.enum(['new', 'changed', 'same']) })),
       replaces: z.string().nullable(),
       createdAt: z.string(),
     }),

@@ -279,11 +279,12 @@ describe('skills return schemas', () => {
       title: 'Compare quotes',
       description: 'Compare supplier quotes.',
       steps: '1. Read them.',
-      files: ['table.py'],
+      files: [{ path: 'table.py', change: 'new' }],
       replaces: 'quotes',
       createdAt: '2026-12-24T00:00:00.000Z',
     };
-    expect(SkillsOffersOutputSchema.parse({ offers: [{ ...offer, filesRef: 'a'.repeat(64) }] })).toEqual({ offers: [offer] });
+    const more = { ...offer, filesRef: 'a'.repeat(64), files: [{ ...offer.files[0], contents: 'print(1)' }] };
+    expect(SkillsOffersOutputSchema.parse({ offers: [more] })).toEqual({ offers: [offer] });
   });
 
   it.each<SkillsAnswerOfferOutput>([

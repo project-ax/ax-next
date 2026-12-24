@@ -1,5 +1,5 @@
-import { sql, type Generated, type Kysely } from 'kysely';
-import type { OfferKind } from './types.js';
+import { sql, type ColumnType, type Generated, type Kysely } from 'kysely';
+import type { OfferFile, OfferKind } from './types.js';
 
 /**
  * Per-plugin migration. @ax/skills owns tables under the `skills_v1_`
@@ -296,7 +296,8 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // text and files are dropped and the row stays, because an agent may offer
   // only one skill of its own accord in a chat, answered or not.
   //
-  // `bundle_tree_sha` holds every extra file the skill will have. `replaces_id`
+  // `files` is the card's list (`OfferFile[]`), and `bundle_tree_sha` holds every
+  // extra file the skill will have, which is what a yes saves. `replaces_id`
   // is the skill of theirs it changes, and `replaces_key` the version of that
   // skill it was made against (`StoredSkill.contentKey`).
   //
@@ -313,7 +314,7 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
       title           TEXT NOT NULL,
       description     TEXT NOT NULL,
       body_md         TEXT NOT NULL,
-      file_names      TEXT[] NOT NULL DEFAULT '{}',
+      files           JSONB NOT NULL DEFAULT '[]',
       bundle_tree_sha TEXT NULL,
       replaces_id     TEXT NULL,
       replaces_key    TEXT NULL,
@@ -505,7 +506,7 @@ export interface OfferRow {
   title: string;
   description: string;
   body_md: string;
-  file_names: string[];
+  files: ColumnType<OfferFile[], string, string>;
   bundle_tree_sha: string | null;
   /** Both set, or neither. */
   replaces_id: string | null;

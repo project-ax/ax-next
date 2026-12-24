@@ -79,7 +79,7 @@ The folder can hold up to 16 small text files that the steps use, such as a
 template or a script. Up to 256 KiB each and 512 KiB together. Names use lowercase
 letters, digits, dots, dashes and underscores, and can be in folders, like
 `templates/summary.md`. Tell the agent in the steps when to open each one. The
-card lists their names, so name them for what they are.
+person can read them before they answer, so name them for what they are.
 
 ## 3. Offer it
 

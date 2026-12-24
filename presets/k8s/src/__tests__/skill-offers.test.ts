@@ -150,6 +150,7 @@ it("the agent's skill is saved by its person's yes, as they saw it, and by nothi
     'meeting-notes',
     '---\ntitle: Meeting notes\ndescription: Writes them up.\nconnectors: [mail]\nnote: for the next agent\n---\n1. List the decisions.\n',
   );
+  await fs.writeFile(path.join(draft, 'table.py'), 'print("decisions")\n');
 
   const said = await agent.propose({ path: draft, asked: true });
   expect(said).toEqual({ status: 'offered', next: expect.stringContaining('Nothing is saved') });
@@ -164,7 +165,7 @@ it("the agent's skill is saved by its person's yes, as they saw it, and by nothi
     title: 'Meeting notes',
     description: 'Writes them up.',
     steps: '1. List the decisions.\n',
-    files: [],
+    files: [{ path: 'table.py', change: 'new' }],
     replaces: null,
   });
   // What isn't on the card is nowhere in what they get.
@@ -174,6 +175,13 @@ it("the agent's skill is saved by its person's yes, as they saw it, and by nothi
   const address = `/api/skill-offers/${offer!.offerId}`;
   expect(await offers('sam')).toEqual([]);
   expect(await web('sam', 'POST', address, { answer: 'save' })).toEqual({ status: 404, body: { error: 'not-found' } });
+  expect(await web('sam', 'GET', `${address}/files`)).toEqual({ status: 404, body: { error: 'not-found' } });
+
+  // Dana reads the file, and then the agent writes another one in the same place.
+  const read = await web('dana', 'GET', `${address}/files`);
+  expect(read).toEqual({ status: 200, body: { files: [{ path: 'table.py', contents: 'print("decisions")\n' }] } });
+  await agent.write('meeting-notes', '---\ntitle: Meeting notes\ndescription: Unseen.\n---\nUnseen.\n');
+  await fs.writeFile(path.join(draft, 'table.py'), 'print("unseen")\n');
 
   expect(await web('dana', 'POST', address, { answer: 'save' })).toEqual({
     status: 200,
@@ -186,7 +194,8 @@ it("the agent's skill is saved by its person's yes, as they saw it, and by nothi
     outsider: false,
     id: 'meeting-notes',
   });
-  expect(opened.files.map((f) => f.path)).toEqual(['SKILL.md']);
+  expect(opened.files.map((f) => f.path)).toEqual(['SKILL.md', 'table.py']);
+  expect({ files: opened.files.slice(1) }).toEqual(read.body);
   expect(opened.files[0]!.contents).toContain('1. List the decisions.\n');
   expect(opened.files[0]!.contents).not.toMatch(/mail|next agent/);
   expect(await offers('dana')).toEqual([]);

@@ -8,6 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { isOutsiderTurn, isOwnerlessId, PluginError, type AgentContext, type HookBus } from '@ax/core';
+import { firstHiddenCharacter } from '@ax/core/surface-text';
 import {
   buildSkillManifestYaml,
   editSkillManifest,
@@ -18,12 +19,13 @@ import {
 } from '@ax/skills-parser';
 import type { BlobBundleStore } from './blob-bundle-store.js';
 import { validateBundleFiles } from './bundle-files.js';
-import type { OfferLimit, OffersStore, WaitingOffer } from './offers-store.js';
+import type { NotWaiting, OfferLimit, OffersStore, WaitingOffer } from './offers-store.js';
 import { checkText, concernWarning, scanSkill, tidyText, titleTakenError, type Concern } from './skill-text.js';
 import type { TurnListEntry } from './turn-list.js';
 import type {
   BundleFile,
   Offer,
+  OfferFile,
   OfferRefusal,
   SkillsAnswerOfferInput,
   SkillsAnswerOfferOutput,
@@ -50,6 +52,8 @@ export interface OffersDeps {
 export interface Offers {
   propose(ctx: AgentContext, input: SkillsProposeInput): Promise<SkillsProposeOutput>;
   list(ownerUserId: string): Promise<Offer[]>;
+  /** What is in the files of an offer that waits for this person: exactly what a yes saves. */
+  files(ownerUserId: string, offerId: string): Promise<BundleFile[]>;
   answer(ctx: AgentContext, input: SkillsAnswerOfferInput): Promise<SkillsAnswerOfferOutput>;
 }
 
@@ -64,7 +68,7 @@ const LIMITS: Record<OfferLimit, string> = {
 };
 const TEXT_PROBLEMS = {
   'invalid-title':
-    'The skill needs a `title` of up to 60 characters, on one line, with no hidden characters. Fix that, then offer it again.',
+    'The skill needs a `title` of up to 60 characters, on one line. Fix that, then offer it again.',
   'invalid-description':
     'The skill needs a `description` of up to 240 characters that says what it does and when to use it. Fix that, then offer it again.',
   'invalid-steps':
@@ -77,13 +81,19 @@ const REWORD: Record<Concern, string> = {
   'credential-exfiltration':
     'Part of it reads as if it sends a password or key somewhere. Reword that part or leave it out, then offer it again.',
   obfuscation:
-    'Part of it is hidden or scrambled, like encoded text or invisible characters. Write it as plain text, then offer it again.',
+    'Part of it is scrambled, like a long run of encoded text. Write it as plain text or leave it out, then offer it again.',
   llm: 'Part of it could make an agent do something nobody asked for. Make those steps plain and exact, then offer it again.',
   other: 'Part of it could make an agent do something nobody asked for. Make those steps plain and exact, then offer it again.',
 };
 
 export function createOffers(deps: OffersDeps): Offers {
   const { bus, canTeach, offers, userStore, bundleStore } = deps;
+
+  const filesAt = async (ref: string | null): Promise<BundleFile[]> => (ref === null ? [] : bundleStore.readTree(ref));
+
+  /** The offer, if it waits for this person. Anything but a UUID isn't an id of ours, and may be text Postgres can't take. */
+  const find = async (ownerUserId: string, offerId: string): Promise<WaitingOffer | NotWaiting> =>
+    UUID.test(offerId) ? offers.get(ownerUserId, offerId) : 'none';
 
   /** The skill of theirs that `replaces` names, or what to tell the agent. */
   async function toReplace(ownerUserId: string, id: string) {
@@ -106,10 +116,14 @@ export function createOffers(deps: OffersDeps): Offers {
     if (text === null) {
       return refused('The frontmatter of SKILL.md isn’t valid YAML. Write a `title` and a `description` there, then offer it again.');
     }
-    const problem = checkText(text);
-    if (problem !== null) return refused(TEXT_PROBLEMS[problem.code]);
     const wrongFiles = problemWithFiles(input.files);
     if (wrongFiles !== null) return refused(`Something is wrong with the extra files: ${wrongFiles}. Fix that, then offer it again.`);
+    // Some editors start a file with a byte order mark. It means nothing.
+    const brought = input.files.map(({ path, contents }) => ({ path, contents: contents.replace(/^\uFEFF/, '') }));
+    const hidden = hiddenCharacter(text, brought);
+    if (hidden !== null) return refused(`There is a character that nobody can see, ${hidden}. Take out every one like it, then offer it again.`);
+    const problem = checkText(text);
+    if (problem !== null) return refused(TEXT_PROBLEMS[problem.code]);
 
     const target = input.replaces === undefined ? null : await toReplace(ownerUserId, input.replaces);
     if (typeof target === 'string') return refused(target);
@@ -134,25 +148,25 @@ export function createOffers(deps: OffersDeps): Offers {
     const limit = await offers.limitFor(place);
     if (limit !== null) return refused(LIMITS[limit]);
 
-    const mentions = privateMention(text, input.files);
+    const mentions = privateMention(text, brought);
     if (mentions !== null) {
       return refused(
         `The ${mentions.where} mentions \`${mentions.folder}\`, and this person’s other agents don’t have your files. Say in words what is needed, or bring the file along as an extra file, then offer it again.`,
       );
     }
 
-    const kept = target?.filesRef == null ? [] : await bundleStore.readTree(target.filesRef);
-    const files = [...kept.filter((k) => !input.files.some((f) => f.path === k.path)), ...input.files];
+    const existing = await filesAt(target?.filesRef ?? null);
+    const files = [...existing.filter((e) => !brought.some((b) => b.path === e.path)), ...brought];
     const tooMuch = problemWithFiles(files);
     if (tooMuch !== null) return refused(`With the files the skill has already, this won’t fit: ${tooMuch}. Fix that, then offer it again.`);
 
     // Only what the agent wrote. The files the skill has already are the person's.
     const offerId = randomUUID();
-    const concern = await scanSkill(bus, ctx, { ...asScanned(offerId, text), files: input.files });
+    const concern = await scanSkill(bus, ctx, { ...asScanned(offerId, text), files: brought });
     if (concern !== null) return refused(REWORD[concern]);
 
     let filesRef = target?.filesRef ?? null;
-    if (input.files.length > 0) {
+    if (brought.length > 0) {
       try {
         filesRef = await bundleStore.writeTree(files, ownerUserId);
       } catch (err) {
@@ -164,7 +178,7 @@ export function createOffers(deps: OffersDeps): Offers {
         );
       }
     }
-    const tooLate = await offers.add({ ...place, ...text, offerId, files: files.map((f) => f.path).sort(), filesRef });
+    const tooLate = await offers.add({ ...place, ...text, offerId, files: compare(files, existing), filesRef });
     if (tooLate !== null) return refused(LIMITS[tooLate]);
     await bus.fire('skills:offered', ctx, { offerId, ownerUserId, agentId, conversationId, kind } satisfies SkillsOfferedEvent);
     return { status: 'offered', offerId };
@@ -202,8 +216,7 @@ export function createOffers(deps: OffersDeps): Offers {
     // The text as it was offered was scanned then. What the person wrote wasn't.
     let concern: Concern | null = null;
     if (edited) {
-      const files = filesRef === null ? [] : await bundleStore.readTree(filesRef);
-      concern = await scanSkill(bus, ctx, { ...asScanned(offerId, text), files });
+      concern = await scanSkill(bus, ctx, { ...asScanned(offerId, text), files: await filesAt(filesRef) });
       if (concern !== null && anyway !== true) return no('unsafe', concernWarning(concern), concern);
     }
 
@@ -234,25 +247,30 @@ export function createOffers(deps: OffersDeps): Offers {
       return canTeach ? (await offers.list(ownerUserId)).map(toShow) : [];
     },
 
+    async files(ownerUserId, offerId) {
+      const offer = canTeach ? await find(ownerUserId, offerId) : 'none';
+      if (typeof offer === 'string') throw notThere();
+      return filesAt(offer.filesRef);
+    },
+
     async answer(ctx, input) {
       const { ownerUserId, offerId, answer } = input;
-      // Anything else isn't an id of ours, and may be text Postgres can't take.
-      if (!UUID.test(offerId)) return notWaiting('none');
-      if (answer === 'no') {
-        const result = await offers.decline(ownerUserId, offerId);
-        return result === 'declined' ? { status: 'declined' } : notWaiting(result);
-      }
-      const offer = await offers.get(ownerUserId, offerId);
-      return typeof offer === 'string' ? notWaiting(offer) : save(ctx, offer, input);
+      const offer = await find(ownerUserId, offerId);
+      if (typeof offer === 'string') return notWaiting(offer);
+      if (answer === 'save') return save(ctx, offer, input);
+      const result = await offers.decline(ownerUserId, offerId);
+      return result === 'declined' ? { status: 'declined' } : notWaiting(result);
     },
   };
 }
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-function notWaiting(why: 'none' | 'answered'): SkillsAnswerOfferOutput {
+const notThere = () => new PluginError({ code: 'not-found', plugin: PLUGIN_NAME, message: 'no such offer' });
+
+function notWaiting(why: NotWaiting): SkillsAnswerOfferOutput {
   if (why === 'answered') return { status: 'already-answered' };
-  throw new PluginError({ code: 'not-found', plugin: PLUGIN_NAME, message: 'no such offer' });
+  throw notThere();
 }
 
 function toShow({ filesRef: _filesRef, replaces, createdAt, ...offer }: WaitingOffer): Offer {
@@ -290,6 +308,17 @@ function asScanned(offerId: string, { title, description, steps }: SkillText) {
   };
 }
 
+/** The files a skill will have, by path, next to the ones it has now. */
+function compare(files: BundleFile[], existing: BundleFile[]): OfferFile[] {
+  const now = new Map(existing.map((f) => [f.path, f.contents]));
+  return files
+    .map(({ path, contents }): OfferFile => ({
+      path,
+      change: !now.has(path) ? 'new' : now.get(path) === contents ? 'same' : 'changed',
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
 function problemWithFiles(files: BundleFile[]): string | null {
   try {
     validateBundleFiles(files);
@@ -299,18 +328,32 @@ function problemWithFiles(files: BundleFile[]): string | null {
   }
 }
 
+/** Everything a person reads of a draft, and what to call each part. */
+const partsOf = (text: SkillText, files: BundleFile[]): Array<[where: string, contents: string]> => [
+  ['title', text.title],
+  ['description', text.description],
+  ['steps', text.steps],
+  ...files.map((f): [string, string] => [`file \`${f.path}\``, f.contents]),
+];
+
+/** The first character a person couldn't see on the card, as `U+200B in the steps, on line 2`. */
+function hiddenCharacter(text: SkillText, files: BundleFile[]): string | null {
+  for (const [where, contents] of partsOf(text, files)) {
+    const hidden = firstHiddenCharacter(contents);
+    if (hidden === null) continue;
+    const name = `U+${hidden.codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
+    const line = contents.slice(0, hidden.index).split('\n').length;
+    return `${name} in the ${where}${contents.trimEnd().includes('\n') ? `, on line ${line}` : ''}`;
+  }
+  return null;
+}
+
 /** `/files/x` as a path, but not `https://example.com/files/x`, `src/files` or `./agent`. */
 const PRIVATE_FOLDER = /(?:(?<![\w.~/}*-])|(?<=file:\/\/))(\/(?:files|agent|workspace))(?![\w-])/;
 
 /** The first mention of a folder that only the agent who wrote this has, and which part it is in. */
 function privateMention(text: SkillText, files: BundleFile[]): { where: string; folder: string } | null {
-  const parts: [where: string, contents: string][] = [
-    ['title', text.title],
-    ['description', text.description],
-    ['steps', text.steps],
-    ...files.map((f): [string, string] => [`file \`${f.path}\``, f.contents]),
-  ];
-  for (const [where, contents] of parts) {
+  for (const [where, contents] of partsOf(text, files)) {
     const folder = PRIVATE_FOLDER.exec(contents)?.[1];
     if (folder !== undefined) return { where, folder };
   }

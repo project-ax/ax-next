@@ -43,6 +43,7 @@ export type {
   SkillsProposeInput,
   SkillsProposeOutput,
   Offer,
+  OfferFile,
   OfferKind,
   OfferRefusal,
   SkillText,
