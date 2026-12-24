@@ -281,18 +281,22 @@ describe('ListRow', () => {
         />
       </List>,
     );
-    const words = screen.getByRole('button', { name: 'GitHub' }).parentElement!;
     const trailing = container.querySelector('[data-part="trailing"]')!;
-    expect(words.nextElementSibling).toBe(trailing);
-    expect(classes(words)).toEqual(expect.arrayContaining(['ax-basis-row-words', 'ax-grow', 'ax-min-w-none']));
-    expect(classes(words.parentElement)).toEqual(expect.arrayContaining(['ax-flex-wrap', 'ax-justify-end', 'ax-min-w-none']));
-    expect(css).toMatch(/\.ax-basis-row-words \{\s*flex-basis: 128px\s*\}/);
+    // The leading part and the words are one item of the line, so they stay level when the controls go under them.
+    const head = trailing.previousElementSibling!;
+    expect(head.contains(screen.getByRole('button', { name: 'GitHub' }))).toBe(true);
+    expect(head.contains(screen.getByText('G'))).toBe(true);
+    expect(classes(head)).toEqual(expect.arrayContaining(['ax-basis-row-led', 'ax-grow', 'ax-min-w-none']));
+    expect(classes(head)).not.toContain('ax-basis-row-words');
+    expect(classes(head.parentElement)).toEqual(expect.arrayContaining(['ax-flex-wrap', 'ax-justify-end', 'ax-min-w-none']));
+    expect(css).toMatch(/\.ax-basis-row-words \{\s*flex-basis: 144px\s*\}/);
+    expect(css).toMatch(/\.ax-basis-row-led \{\s*flex-basis: 192px\s*\}/);
     // Too wide even for a line of their own, the controls wrap among themselves instead of pushing the row wide.
     expect(classes(trailing)).toContain('ax-flex-wrap');
     expect(classes(trailing)).not.toContain('ax-shrink-0');
     // The chevron keeps its place at the end of the row, outside the part that wraps.
     const chevron = container.querySelector('[data-part="indicator"]')!;
-    expect(words.parentElement!.contains(chevron)).toBe(false);
+    expect(head.parentElement!.contains(chevron)).toBe(false);
     expect(trailing.compareDocumentPosition(chevron) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -452,7 +456,7 @@ describe('ListRow', () => {
     expect(classes(plain)).not.toContain('ax-truncate');
     // The text column can shrink below its content width (flex items default to min-width:auto).
     const column = button.parentElement;
-    expect(classes(column)).toEqual(expect.arrayContaining(['ax-min-w-none', 'ax-grow']));
+    expect(classes(column)).toEqual(expect.arrayContaining(['ax-min-w-none', 'ax-flex-1']));
     expect(classes(container.querySelector('[data-part="meta"]'))).toContain('ax-truncate');
     expect(classes(container.querySelector('[data-part="description"]'))).toEqual(
       expect.arrayContaining(['ax-line-clamp-2', 'ax-break-words']),

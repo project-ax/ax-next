@@ -82,8 +82,8 @@ type ListRowAction =
  *
  * - `meta`, `description` and `leading` sit under that layer on actionable rows: give them no interactive content
  *   (a link there can't be clicked, and a `Timestamp`'s hover title is covered). Controls go in `trailing`.
- * - `trailing` sits beside the title. When the row is too narrow to leave the title 128px, it goes under the title and
- *   meta, at the end of the row, so wide buttons do that on a phone and an icon button or a badge stays put.
+ * - `trailing` sits beside the title. When the row is too narrow to leave the title 144px, it goes under the title and
+ *   meta, at the end of the row. On a phone wide buttons do that, and so can a badge with a menu; an icon button stays put.
  * - `onOpen` receives the click event (`currentTarget` is the title button), e.g. to return focus to it later.
  * - The title control is described by the row's `meta` and `description` (aria-describedby), so rows whose titles
  *   match are told apart by what is under them. A plain-text title (no action, no `expandable`) wraps; a control's
@@ -102,16 +102,21 @@ const ROW: Record<ListDensity, string> = {
   compact: 'ax-min-h-touch md:ax-min-h-none ax-gap-sm ax-py-xs',
 };
 
-// The words and the trailing controls share a line while the words can have their 128px (`row-words`), and grow into
+// The words and the trailing controls share a line while the words can have their 144px (`row-words`), and grow into
 // what is left. Otherwise the controls wrap to a line of their own, at the end. It is the flex line that breaks, so it
 // follows the row's own width with no container query, and no caller has to say how wide its controls are. The basis is
-// one width, not the title's own, so rows with the same controls break alike whatever their names. The leading part and
-// the chevron stay outside, at the two ends of the row.
+// one width, not the title's own, so rows with the same controls break alike whatever their names. The leading part
+// belongs to the words' line, so it stays level with them; `row-led` adds room for the largest (an lg Avatar and the
+// gap). The chevron stays outside, at the end of the row.
 const LINES: Record<ListDensity, string> = {
   comfortable: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-wrap ax-items-center ax-justify-end ax-gap-x-md ax-gap-y-sm',
   compact: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-wrap ax-items-center ax-justify-end ax-gap-x-sm ax-gap-y-xs',
 };
-const WORDS = 'ax-flex ax-min-w-none ax-grow ax-basis-row-words ax-flex-col';
+const HEAD: Record<ListDensity, string> = {
+  comfortable: 'ax-flex ax-min-w-none ax-grow ax-items-center ax-gap-md',
+  compact: 'ax-flex ax-min-w-none ax-grow ax-items-center ax-gap-sm',
+};
+const WORDS = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col';
 
 const TITLE_TEXT: Record<ListDensity, string> = {
   comfortable: 'ax-text-body-strong',
@@ -226,20 +231,22 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
 
   const row = (
     <div className={cx('ax-relative ax-isolate ax-box-border ax-flex ax-items-center ax-px-sm', ROW[density])}>
-      {leading ? <div className="ax-flex ax-shrink-0 ax-items-center">{leading}</div> : null}
       <div className={LINES[density]}>
-        <div className={WORDS}>
-          {titleNode}
-          {meta ? (
-            <div id={metaId} data-part="meta" className="ax-truncate ax-text-meta ax-text-fg-muted">
-              {meta}
-            </div>
-          ) : null}
-          {description ? (
-            <p id={descriptionId} data-part="description" className="ax-m-none ax-line-clamp-2 ax-break-words ax-text-meta ax-text-fg-muted">
-              {description}
-            </p>
-          ) : null}
+        <div className={cx(HEAD[density], leading ? 'ax-basis-row-led' : 'ax-basis-row-words')}>
+          {leading ? <div className="ax-flex ax-shrink-0 ax-items-center">{leading}</div> : null}
+          <div className={WORDS}>
+            {titleNode}
+            {meta ? (
+              <div id={metaId} data-part="meta" className="ax-truncate ax-text-meta ax-text-fg-muted">
+                {meta}
+              </div>
+            ) : null}
+            {description ? (
+              <p id={descriptionId} data-part="description" className="ax-m-none ax-line-clamp-2 ax-break-words ax-text-meta ax-text-fg-muted">
+                {description}
+              </p>
+            ) : null}
+          </div>
         </div>
         {trailing ? (
           <div data-part="trailing" className={TRAILING}>

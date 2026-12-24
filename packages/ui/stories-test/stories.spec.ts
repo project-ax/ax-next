@@ -94,7 +94,9 @@ test('components-list: controls that leave the name no room go under it, small o
         rows: [...box.querySelectorAll('li')].map((li) => {
           const trailing = li.querySelector('[data-part="trailing"]')!;
           const t = trailing.getBoundingClientRect();
-          const words = trailing.previousElementSibling!.getBoundingClientRect();
+          const column = li.querySelector('[title], span.ax-block')!.parentElement!;
+          const words = column.getBoundingClientRect();
+          const leading = column.previousElementSibling?.getBoundingClientRect();
           const button = [...trailing.children].at(-1)!.getBoundingClientRect();
           const chevron = li.querySelector('[data-part="indicator"]')?.parentElement;
           return {
@@ -102,16 +104,20 @@ test('components-list: controls that leave the name no room go under it, small o
             // How far the last control ends from the row's own end padding (or its chevron), and how much width the words have.
             fromEnd: Math.round((chevron ? chevron.getBoundingClientRect().left - 12 : li.getBoundingClientRect().right - 8) - button.right),
             words: Math.round(words.width),
+            // The leading part is level with the words, not with the words and the controls under them.
+            drift: leading ? Math.abs(Math.round(leading.top + leading.height / 2 - (words.top + words.height / 2))) : 0,
           };
         }),
       };
     }, width);
   };
-  for (const width of [280, 320, 390]) {
+  // At 400px the name would get about 136px: not enough for a long one, as in the Apps list on a 440px phone.
+  for (const width of [280, 320, 390, 400]) {
     const { sideways, rows } = await look('long-title-wide-trailing', 'Wide controls', width);
     expect.soft(sideways, `wide controls at ${width}`).toBeLessThanOrEqual(0);
     expect.soft(rows.map((r) => r.place), `wide controls at ${width}`).toEqual(['below', 'below', 'below', 'below']);
     expect.soft(rows.map((r) => r.fromEnd), `wide controls at ${width}`).toEqual([0, 0, 0, 0]);
+    expect.soft(rows.map((r) => r.drift), `wide controls at ${width}`).toEqual([0, 0, 0, 0]);
   }
   for (const width of [560, 640, 800, 1100]) {
     const { sideways, rows } = await look('long-title-wide-trailing', 'Wide controls', width);
@@ -122,8 +128,12 @@ test('components-list: controls that leave the name no room go under it, small o
     const { sideways, rows } = await look('long-title-small-trailing', 'Small controls', width);
     expect.soft(sideways, `small controls at ${width}`).toBeLessThanOrEqual(0);
     expect.soft(rows.map((r) => r.place), `small controls at ${width}`).toEqual(['beside', 'beside', 'beside']);
-    for (const r of rows) expect.soft(r.words, `small controls at ${width}`).toBeGreaterThanOrEqual(128);
+    for (const r of rows) expect.soft(r.words, `small controls at ${width}`).toBeGreaterThanOrEqual(144);
   }
+  // A card on a 390px phone: an avatar and a badge together no longer leave the name its room.
+  const card = await look('long-title-small-trailing', 'Small controls', 326);
+  expect.soft(card.sideways).toBeLessThanOrEqual(0);
+  expect.soft(card.rows.map((r) => r.place)).toEqual(['beside', 'below', 'beside']);
 });
 
 // What a row holds under its words starts where the words do.

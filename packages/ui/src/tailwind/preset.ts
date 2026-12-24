@@ -275,8 +275,9 @@ export const axPreset: Config = {
         trigger: 'var(--radix-dropdown-menu-trigger-width)',
         'popover-trigger': 'var(--radix-popover-trigger-width)',
       },
-      // The room a ListRow's words keep beside its trailing controls; with less, the controls go under them.
-      flexBasis: { 'row-words': '128px' },
+      // The room a ListRow's words keep beside its trailing controls; with less, the controls go under them. `row-led` is
+      // the same for words that follow a leading part: 48px more, an lg Avatar and the gap after it.
+      flexBasis: { 'row-words': '144px', 'row-led': '192px' },
       maxHeight: {
         menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))',
         popover: 'min(50vh, var(--radix-popover-content-available-height))',

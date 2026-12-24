@@ -185,7 +185,7 @@ export const LongTitleWideTrailing: Story = {
   ),
 };
 
-// An icon button, a badge or one short button leaves the name room, so it stays beside it.
+// An icon button, a badge or one short button leaves the name room at this width, so it stays beside it.
 export const LongTitleSmallTrailing: Story = {
   decorators: [phoneWidth],
   render: () => (

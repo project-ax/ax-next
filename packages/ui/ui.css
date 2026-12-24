@@ -347,8 +347,11 @@
 .ax-basis-full {
     flex-basis: 100%
 }
+.ax-basis-row-led {
+    flex-basis: 192px
+}
 .ax-basis-row-words {
-    flex-basis: 128px
+    flex-basis: 144px
 }
 .ax-border-collapse {
     border-collapse: collapse
