@@ -3,7 +3,7 @@ import { promises as fsp } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { createIpcClient } from '../ipc-client.js';
+import { createIpcClient, type IpcClient } from '../ipc-client.js';
 import {
   HostUnavailableError,
   IpcRequestError,
@@ -584,6 +584,35 @@ describe('createIpcClient', () => {
       expect(err).toBeInstanceOf(HostUnavailableError);
       expect((err as HostUnavailableError).message).toContain('cap');
       expect(attempts).toBe(1); // non-retryable → exactly one attempt
+    });
+
+    // The same rule on the real transport. Destroying the response used to raise
+    // the error on the request first, which reads as a dropped connection, so the
+    // client downloaded the same oversized answer again until its budget ran out.
+    it.each([
+      ['call', (c: IpcClient) => c.call('skill.open', { id: 'big' })],
+      ['callBinaryUpload', (c: IpcClient) => c.callBinaryUpload('blob.put', Buffer.from('x'))],
+    ] as const)('%s: an answer over the cap is asked for once', async (_name, ask) => {
+      const server = await startFakeServer();
+      servers.push(server);
+      server.setHandler((_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(Buffer.alloc(4 * 1024 * 1024 + 1, 'a'));
+      });
+      const client = createIpcClient({
+        runnerEndpoint: `unix://${server.socketPath}`,
+        token: 'tok-abc',
+        maxRetries: 3,
+        retryBackoff: () => 0,
+      });
+      const err = await ask(client).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(HostUnavailableError);
+      expect((err as HostUnavailableError).message).toBe('response body exceeded cap');
+      expect((err as HostUnavailableError).retryable).toBe(false);
+      expect(server.callCount()).toBe(1);
     });
 
     it('a HostUnavailableError that IS retryable still retries (connection-level default)', async () => {

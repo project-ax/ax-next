@@ -9,6 +9,7 @@ import type { IpcClient } from '@ax/ipc-protocol';
 import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
 import { buildBundledSkillsEnv } from '../bundled-skills-env.js';
 import { buildInstructionFilesEnv } from '../instruction-files-env.js';
+import { buildSkillListingEnv } from '../skill-listing-env.js';
 import { createInterruptProcesses } from '../interrupt-processes.js';
 import { buildTelemetryEnv } from '../telemetry-env.js';
 import { ALLOWED_SDK_BUILTINS, DENIED_SDK_BUILTINS } from '../tool-names.js';
@@ -139,6 +140,7 @@ export function mainFloors(
   return {
     ...buildTelemetryEnv(),
     ...buildBundledSkillsEnv(),
+    ...buildSkillListingEnv(),
     ...(instructionFiles ? buildInstructionFilesEnv() : {}),
     ...(backgroundTasks ? buildBackgroundTasksEnv() : {}),
   };

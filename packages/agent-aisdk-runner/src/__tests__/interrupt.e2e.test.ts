@@ -254,6 +254,8 @@ beforeEach(async () => {
           return { hosts: [] };
         case 'proxy.drain-allowed-hosts':
           return { hosts: [] };
+        case 'skill.list':
+          return { skills: [] };
         case 'conversation.store-runner-session':
           return {};
         default:

@@ -798,6 +798,53 @@ export const SkillProposeResponseSchema = z.object({
 });
 export type SkillProposeResponse = z.infer<typeof SkillProposeResponseSchema>;
 
+// ---------------------------------------------------------------------------
+// skill.list and skill.open: the runner fetches its turn's skills at startup.
+//
+// Skill text used to reach a sandbox in one startup variable, so enough of it
+// stopped the sandbox starting. Now the runner asks for the list, then for each
+// skill's files. Connectors and AX's own two skills still use the variable.
+//
+// SECURITY: neither body says who is asking. The host reads the person, and
+// whether an outsider asked, from the session behind the bearer token, so any
+// other key is a 400. A skill that isn't on that session's own list is a 404,
+// worded the same whether it is someone else's or doesn't exist.
+//
+// Titles, descriptions and file contents were written by people or models, so
+// they are untrusted. The runner checks every id and path again before it
+// writes a file. The answers carry no length limits here: one skill that broke
+// a limit would lose the whole list, and the JSON frame cap bounds the total.
+// ---------------------------------------------------------------------------
+
+export const SkillListRequestSchema = z.object({}).strict();
+export type SkillListRequest = z.infer<typeof SkillListRequestSchema>;
+
+export const SkillListResponseSchema = z.object({
+  skills: z.array(
+    z.object({
+      id: z.string(),
+      /** What people call it. */
+      title: z.string(),
+      description: z.string(),
+      /** Opaque: changes when the skill's text or files do. */
+      revision: z.string(),
+    }),
+  ),
+});
+export type SkillListResponse = z.infer<typeof SkillListResponseSchema>;
+
+export const SkillOpenRequestSchema = z
+  .object({ id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/) })
+  .strict();
+export type SkillOpenRequest = z.infer<typeof SkillOpenRequestSchema>;
+
+export const SkillOpenResponseSchema = z.object({
+  id: z.string(),
+  /** `SKILL.md` and the skill's other text files. */
+  files: z.array(z.object({ path: z.string(), contents: z.string() })),
+});
+export type SkillOpenResponse = z.infer<typeof SkillOpenResponseSchema>;
+
 // `reqId` on `user-message` is the server-minted request identifier (J9)
 // that the host stamped onto the message when it called
 // `session:queue-work`. The runner caches it locally and uses it to label

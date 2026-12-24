@@ -1,22 +1,24 @@
 // ---------------------------------------------------------------------------
 // Skill discovery — the last mile the Anthropic SDK used to do for us.
 //
-// Everything UPSTREAM of this file already works and is runner-agnostic:
-// `materializeInstalledSkillsFromEnv` (k8s, `@ax/agent-runner-core`) and
-// sandbox-subprocess's `open-session` (subprocess) both write each installed
-// skill bundle to `$CLAUDE_CONFIG_DIR/skills/<id>/`, re-validate every path at
-// the extract boundary, chmod files to 0444 and the tree to 0555, and — when
-// the skill's connectors resolved to MCP servers — drop a `.mcp.json` next to
-// `SKILL.md`.
+// Everything UPSTREAM of this file already works and is runner-agnostic.
+// Connectors and AX's built-in skills are written by
+// `materializeInstalledSkillsFromEnv` (k8s, `@ax/agent-runner-core`) or
+// sandbox-subprocess's `open-session` (subprocess); a person's and the
+// company's own skills are fetched from the host at startup by
+// `materializeFetchedSkills` (`@ax/agent-runner-core`). All of them write each
+// skill to `$CLAUDE_CONFIG_DIR/skills/<id>/`, re-validate every path at the
+// extract boundary, and chmod files to 0444 and the tree to 0555. When a
+// connector resolved to MCP servers there is a `.mcp.json` next to `SKILL.md`.
 //
 // Only the last mile was SDK-specific: `settingSources: ['user']` (discovery)
 // and the built-in `Skill` tool (progressive load). `ai@7` has neither, so this
 // module is the discovery half and `tools/skill-tool.ts` is the load half.
 //
 // WHY WE WALK A DIRECTORY, NOT `AX_INSTALLED_SKILLS_JSON`
-// The env var is only the k8s transport. The subprocess sandbox writes the same
-// tree directly and never sets it. The projection on disk is what both paths
-// agree on, so the projection is what we read.
+// The env var is only the k8s transport, and only for connectors and built-ins.
+// The subprocess sandbox writes the same tree directly and never sets it. The
+// projection on disk is what every path agrees on, so it is what we read.
 //
 // I₃ — SECURITY, the constraint that outranks everything else here:
 // `$CLAUDE_CONFIG_DIR/skills/` is the SOLE discovery path. We never read
@@ -168,10 +170,9 @@ async function loadSkill(
     // "authored-skill-not-found" symptom turned out to be an *invalid*
     // SKILL.md (a description over 240 chars, or a non-slug name), not a
     // missing file — and the silence around it cost real debugging time. Say
-    // which skill and say which rule it broke.
-    log(
-      `skipping '${id}': invalid ${SKILL_MANIFEST_FILE} [${parsed.code}] ${parsed.message}`,
-    );
+    // which skill and say which rule it broke. Not the message: it quotes the
+    // skill, which is somebody's private text.
+    log(`skipping '${id}': invalid ${SKILL_MANIFEST_FILE} [${parsed.code}]`);
     return undefined;
   }
 

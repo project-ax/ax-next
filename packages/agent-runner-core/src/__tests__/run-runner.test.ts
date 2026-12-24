@@ -8,6 +8,7 @@ import {
 import type { RunnerEnv } from '../env.js';
 import type { EndTurnInput, Loop, LoopContext, RunnerDeps, RunnerSeams, TranscriptSource } from '../index.js';
 import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -217,6 +218,8 @@ beforeEach(() => {
       // Each person's message drains the hosts allowed since the last turn
       // (TASK-1199). None by default, so no "now allowed" line.
       if (action === 'proxy.drain-allowed-hosts') return { hosts: [] };
+      // Every boot fetches the person's skills. None by default.
+      if (action === 'skill.list') return { skills: [] };
       throw new Error(`unexpected call: ${action}`);
     }),
     callGet: vi.fn(),
@@ -226,6 +229,106 @@ beforeEach(() => {
     event: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
   } as unknown as FakeClient;
+});
+
+describe('runRunner — fetched skills', () => {
+  const SKILLS = path.join(CONFIG_DIR, 'skills');
+  const SKILL_MD = '---\nname: meeting-notes\ndescription: Writes them up.\n---\nKeep it short.\n';
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    const kind = await fs.stat(SKILLS).catch(() => null);
+    if (kind?.isDirectory()) {
+      await fs.chmod(SKILLS, 0o755);
+      for (const name of await fs.readdir(SKILLS)) await fs.chmod(path.join(SKILLS, name), 0o755);
+    }
+    await fs.rm(SKILLS, { recursive: true, force: true });
+  });
+
+  /** Answers these actions this way, and everything else as before. */
+  function answer(answers: Record<string, () => Promise<unknown> | unknown>): void {
+    const original = fakeClient.call.getMockImplementation()!;
+    fakeClient.call.mockImplementation(async (action: string, ...args: unknown[]) =>
+      answers[action] !== undefined ? answers[action]() : original(action, ...args));
+  }
+  const oneSkill = {
+    'skill.list': () => ({
+      skills: [{ id: 'meeting-notes', title: 'Meeting notes', description: 'Writes them up.', revision: 'r1' }],
+    }),
+    'skill.open': () => ({ id: 'meeting-notes', files: [{ path: 'SKILL.md', contents: SKILL_MD }] }),
+  };
+  const calls = (): string[] => fakeClient.call.mock.calls.map((c) => c[0] as string);
+
+  it('are on disk, in a locked folder, before the loop is made', async () => {
+    answer(oneSkill);
+    let seen: { text: string; mode: number } | undefined;
+    const code = await runRunner(() => {
+      seen = {
+        text: readFileSync(path.join(SKILLS, 'meeting-notes', 'SKILL.md'), 'utf8'),
+        mode: statSync(SKILLS).mode & 0o777,
+      };
+      return { run: async () => 0 };
+    }, seams(fakeEnv));
+    expect(code).toBe(0);
+    expect(seen).toEqual({ text: SKILL_MD, mode: 0o555 });
+  });
+
+  it('are fetched while the rest of the start-up goes on, not after it', async () => {
+    let uploadsAsked = (): void => undefined;
+    const uploads = new Promise<void>((resolve) => (uploadsAsked = resolve));
+    const original = fakeClient.call.getMockImplementation()!;
+    answer({
+      ...oneSkill,
+      'session.get-config': async () => ({ ...await original('session.get-config'), conversationId: 'c1' }),
+      'attachments.list': () => {
+        uploadsAsked();
+        return { files: [] };
+      },
+      // Answers only once the uploads step is under way.
+      'skill.list': async () => {
+        await uploads;
+        return oneSkill['skill.list']();
+      },
+    });
+    expect(await runRunner(() => ({ run: async () => 0 }), seams(fakeEnv))).toBe(0);
+    expect(await fs.readdir(SKILLS)).toEqual(['meeting-notes']);
+  });
+
+  it('a host that cannot answer does not stop the chat', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    answer({
+      'skill.list': () => {
+        throw new IpcRequestError('NOT_FOUND', 404, 'unknown action');
+      },
+    });
+    const run = vi.fn(async () => 0);
+    expect(await runRunner(() => ({ run }), seams(fakeEnv))).toBe(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(stderr.mock.calls.map(([line]) => String(line)).join('')).toContain('"event":"skill_list_failed"');
+  });
+
+  it('are never asked for by a runner that has no session to work for', async () => {
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    answer({
+      'session.get-config': () => {
+        throw new IpcRequestError('SESSION_INVALID', 401, 'no session');
+      },
+    });
+    expect(await runRunner(() => ({ run: async () => 0 }), seams(fakeEnv))).toBe(2);
+    expect(calls()).not.toContain('skill.list');
+  });
+
+  it('a skills folder that cannot be used is fatal, like the connectors in it', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    answer(oneSkill);
+    const makeLoop = vi.fn(() => ({ run: async () => 0 }));
+    // After the boot's own check of the config folder, which would refuse this.
+    const prepareSession = () => fs.writeFile(SKILLS, 'not a folder');
+    expect(await runRunner(makeLoop, { ...seams(fakeEnv), prepareSession })).toBe(2);
+    expect(makeLoop).not.toHaveBeenCalled();
+    expect(fakeClient.close).toHaveBeenCalledTimes(1);
+    expect(stderr.mock.calls.map(([line]) => String(line)).join('')).toContain('"event":"skills_folder_failed","code":"ENOTDIR"');
+  });
 });
 
 /** The auto-attach notes a tool turn-end can carry (generated-files.ts). */
@@ -2333,12 +2436,13 @@ describe('runRunner — no workspace tier (TASK-995)', () => {
     expect(await oneTurn()).toBe(0);
     expect(actions.filter((a) => a.startsWith('workspace.'))).toEqual([]);
     expect(actions).not.toContain('conversation.drain-save-refusals');
-    // Not vacuous: the run went the whole way — boot, the uploads copy, the
-    // person's message (which drains the hosts allowed since the last turn,
+    // Not vacuous: the run went the whole way — boot, the skills list, the uploads
+    // copy, the person's message (which drains the hosts allowed since the last turn,
     // TASK-1199), the transcript ship and the bind, both turn-ends, the final
     // ship and the one chat-end.
     expect(actions).toEqual([
       'session.get-config',
+      'skill.list',
       'attachments.list',
       'tool.list',
       'proxy.drain-allowed-hosts',

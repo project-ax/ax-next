@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { ChatEndHistory } from './chat-end-history.js';
+import { faultLogFields } from '@ax/core';
 import {
   createIpcClient,
   IpcRequestError,
@@ -25,6 +26,7 @@ import { decisionResolvedTurn } from './decision-turn.js';
 import { composeHostNoteMessage } from './host-note-turn.js';
 import { buildEgressAllowedNote } from './egress-note.js';
 import { createInboxLoop, type InboxLoopEntry } from './inbox-loop.js';
+import { materializeFetchedSkills } from './fetched-skills.js';
 import { materializeInstalledSkillsFromEnv } from './installed-skills.js';
 import { createLocalDispatcher, type LocalDispatcher } from './local-dispatcher.js';
 import { materializeUploads, scratchUploadsDir, type MaterializedUpload } from './materialize-uploads.js';
@@ -66,7 +68,8 @@ import {
 // Exit codes (the spawning host branches on these):
 //   0 — chat completed normally (inbox returned cancel; loop drained).
 //   1 — terminated abnormally (loop threw, IPC errored after retries, etc.).
-//   2 — fatal during bootstrap (missing env, initial tool.list failure).
+//   2 — fatal during bootstrap (missing env, initial tool.list failure, a
+//       skills folder that can't be used).
 //
 // Boot-failure paths (return 2 before the IPC client is built, or before the
 // loop starts) exit WITHOUT firing `event.chat-end`. That's fine — the
@@ -578,6 +581,18 @@ async function runRunnerInner(
     return 2;
   }
 
+  // The person's own skills and the company's, beside the connectors and
+  // built-ins already on disk. Started here, once the session is known to be
+  // readable, so a runner that waited for a person asks as that person's
+  // session. It runs alongside the Python environment and the uploads below, and
+  // is awaited before anything looks in the skills folder. A skill that won't
+  // load never fails the chat. A folder that can't be used does, as it would for
+  // the connectors in it.
+  const skillsFetched = materializeFetchedSkills(client, env.claudeConfigDir).then(
+    () => undefined,
+    (err: unknown) => ({ err }),
+  );
+
   // Create a session-scoped Python venv in the scratch root so the agent's
   // `pip install` + `import` Just Work. The image bakes a relocatable, pre-
   // seeded venv template; scaffoldPythonVenv copies it into the scratch root
@@ -664,6 +679,15 @@ async function runRunnerInner(
     return run;
   };
   await materializeUploadsForConversation();
+
+  const folderFault = await skillsFetched;
+  if (folderFault !== undefined) {
+    process.stderr.write(
+      `${JSON.stringify({ event: 'skills_folder_failed', ...faultLogFields(folderFault.err) })}\n`,
+    );
+    await client.close();
+    return 2;
+  }
 
   // Transcript session id used to LOCATE the transcript for the loop's
   // durability wait AND for the turn-end turnId reads. Starts as the resume id

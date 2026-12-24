@@ -60,6 +60,8 @@ let preCallVerdicts: Record<string, { verdict: 'allow' | 'reject'; reason?: stri
 let egressBlockedHosts: string[];
 /** Hosts `proxy.drain-allowed-hosts` reports (TASK-1199). */
 let allowedHosts: string[];
+/** What `skill.list` reports, and each skill's `SKILL.md` for `skill.open`. */
+let fetchableSkills: Map<string, { description: string; skillMd: string }>;
 /** What `attachments.list` reports, and the bytes `blob.get` serves for each. */
 let uploadedFiles: AttachmentsListResponse['files'];
 let blobBytes: Map<string, Buffer>;
@@ -272,6 +274,7 @@ beforeEach(async () => {
   preCallVerdicts = {};
   egressBlockedHosts = [];
   allowedHosts = [];
+  fetchableSkills = new Map();
   uploadedFiles = [];
   blobBytes = new Map();
   sentPrompts = [];
@@ -335,6 +338,18 @@ beforeEach(async () => {
           return { hosts: egressBlockedHosts };
         case 'proxy.drain-allowed-hosts':
           return { hosts: allowedHosts };
+        case 'skill.list':
+          return {
+            skills: [...fetchableSkills].map(([id, { description }]) => ({
+              id, title: `Title of ${id}`, description, revision: 'r1',
+            })),
+          };
+        case 'skill.open': {
+          const { id } = payload as { id: string };
+          const skillMd = fetchableSkills.get(id)!.skillMd;
+          if (skillMd === '') throw new Error('this one will not open');
+          return { id, files: [{ path: 'SKILL.md', contents: skillMd }] };
+        }
         case 'conversation.store-runner-session':
           return {};
         default:
@@ -383,6 +398,11 @@ beforeEach(async () => {
 afterEach(async () => {
   process.env = ORIGINAL_ENV;
   vi.clearAllMocks();
+  // The runner leaves the skills it fetched read-only.
+  const skills = path.join(configDir, 'skills');
+  const names = await fs.readdir(skills).catch(() => []);
+  if (names.length > 0) await fs.chmod(skills, 0o755);
+  for (const name of names) await fs.chmod(path.join(skills, name), 0o755);
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
@@ -881,6 +901,43 @@ describe('aisdk runner — parity', () => {
 
     const toolResult = shippedEntries().find((e) => e.role === 'tool');
     expect(JSON.stringify(toolResult)).toContain('Step 1. Write the note.');
+  });
+
+  it('puts all 100 descriptions in the prompt when a person has 100 skills, 300 KiB in all', async () => {
+    for (let i = 0; i < 100; i += 1) {
+      const id = `skill-${String(i).padStart(3, '0')}`;
+      const description = `Use this for number ${i}. `.padEnd(232, 'and more ').concat(` END-${id.slice(-3)}`);
+      expect(description).toHaveLength(240);
+      fetchableSkills.set(id, {
+        description,
+        skillMd: `---\nname: ${id}\ndescription: ${JSON.stringify(description)}\n---\n${'Step. '.repeat(480)}\n`,
+      });
+    }
+    const all = [...fetchableSkills.values()];
+    expect(all.reduce((n, s) => n + s.skillMd.length, 0)).toBeGreaterThan(300 * 1024);
+    scriptedModel.mockReturnValue(modelReplaying([textStep('ok')]));
+    inboxEntries = [userMessage('hi')];
+
+    await expect(main()).resolves.toBe(0);
+
+    const [system] = sentPrompts[0] as Array<{ role: string; content: string }>;
+    expect(system!.role).toBe('system');
+    expect(all.filter((s) => !system!.content.includes(s.description))).toEqual([]);
+  });
+
+  it('a skill that would not load is still listed, and says so when it is opened', async () => {
+    fetchableSkills.set('meeting-notes', { description: 'Writes up a meeting.', skillMd: '' });
+    scriptedModel.mockReturnValue(
+      modelReplaying([toolStep('Skill', { name: 'meeting-notes' }), textStep('ok')]),
+    );
+    inboxEntries = [userMessage('write up the meeting')];
+
+    await expect(main()).resolves.toBe(0);
+
+    expect(JSON.stringify(sentPrompts[0])).toContain('meeting-notes — Writes up a meeting.');
+    expect(JSON.stringify(shippedEntries().find((e) => e.role === 'tool'))).toContain(
+      "We couldn't load this skill just now. Tell the person, and carry on without it.",
+    );
   });
 
   // TASK-826 — connectors on this runner. The real main(): projection →

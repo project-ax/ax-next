@@ -146,6 +146,18 @@ export const DISPATCHER_DEPENDENCIES: DispatcherDependencies = {
         'POST /skill.propose returns 500 — the runner cannot propose an authored skill; unreachable in deployments without a skills store.',
     },
     {
+      // Reached by every runner at startup, so the handlers check hasService
+      // first: the single-session CLI has no skills store.
+      hook: 'skills:for-turn',
+      degradation:
+        'POST /skill.list returns { skills: [] } without calling the hook, and the runner starts with no skills beyond the ones the sandbox was started with.',
+    },
+    {
+      hook: 'skills:open',
+      degradation:
+        'POST /skill.open returns 404 without calling the hook. The list is empty in the same deployments, so no runner asks.',
+    },
+    {
       // Agent-visible egress-block note. Reached on /proxy.drain-egress-blocks,
       // but only when @ax/credential-proxy is loaded (the k8s preset). The
       // single-session CLI has no egress proxy / allowlist gate, so the handler

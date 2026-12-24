@@ -36,6 +36,7 @@ import { HELD_TOOL_RESULT_TEXT } from './held-calls.js';
 import { buildBackgroundTasksEnv } from './background-tasks-env.js';
 import { buildBundledSkillsEnv } from './bundled-skills-env.js';
 import { buildInstructionFilesEnv } from './instruction-files-env.js';
+import { buildSkillListingEnv } from './skill-listing-env.js';
 import { buildTelemetryEnv } from './telemetry-env.js';
 import { createPostToolUseHook } from './post-tool-use.js';
 import { createPreToolUseHook } from './pre-tool-use.js';
@@ -462,6 +463,9 @@ export function createClaudeSdkLoop(deps: RunnerDeps): Loop {
             // otherwise run prompts planted in `<cwd>/.claude/scheduled_tasks.json`
             // with no user turn. Same floor as telemetry; see bundled-skills-env.ts.
             ...buildBundledSkillsEnv(),
+            // Room in the CLI's skill listing for 100 skills with full
+            // descriptions. Same floor; see skill-listing-env.ts.
+            ...buildSkillListingEnv(),
             // TASK-1217: never load CLAUDE.md, rules/*.md or auto-memory MEMORY.md
             // from CLAUDE_CONFIG_DIR, which the agent's shell can write (the CLI
             // re-reads them after compaction). Same floor; see instruction-files-env.ts.

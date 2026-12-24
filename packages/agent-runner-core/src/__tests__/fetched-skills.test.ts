@@ -1,0 +1,333 @@
+import { promises as fs } from 'node:fs';
+import * as http from 'node:http';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import {
+  createIpcClient,
+  IpcRequestError,
+  type IpcClient,
+  type SkillListResponse,
+  type SkillOpenResponse,
+} from '@ax/ipc-protocol';
+import { parseSkillManifest, splitSkillMd } from '@ax/skills-parser';
+import { materializeFetchedSkills } from '../fetched-skills.js';
+import { materializeInstalledSkillsFromEnv } from '../installed-skills.js';
+
+type Listed = SkillListResponse['skills'][number];
+type Files = SkillOpenResponse['files'];
+
+const STUB_TEXT = "We couldn't load this skill just now. Tell the person, and carry on without it.";
+
+let root: string;
+let stderr: MockInstance<typeof process.stderr.write>;
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'fetched-skills-'));
+  stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  await unlock(root);
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+async function unlock(dir: string): Promise<void> {
+  await fs.chmod(dir, 0o755);
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) await unlock(path.join(dir, entry.name));
+  }
+}
+
+const listed = (id: string, over: Partial<Listed> = {}): Listed => ({
+  id,
+  title: `Title of ${id}`,
+  description: `Does ${id}.`,
+  revision: 'r1',
+  ...over,
+});
+const skillMd = (id: string): string => `---\nname: ${id}\ndescription: Does ${id}.\n---\nBody of ${id}.\n`;
+const textOnly = (id: string): Files => [{ path: 'SKILL.md', contents: skillMd(id) }];
+
+/** The host, as this module sees it: a list, and what opening each id does. */
+function host(
+  skills: Listed[],
+  open: (id: string) => Promise<unknown> | unknown = (id) => ({ id, files: textOnly(id) }),
+): { client: IpcClient; opened: string[] } {
+  const opened: string[] = [];
+  const client = {
+    call: async (action: string, payload: { id: string }) => {
+      if (action === 'skill.list') return { skills };
+      if (action !== 'skill.open') throw new Error(`unexpected call: ${action}`);
+      opened.push(payload.id);
+      return open(payload.id);
+    },
+  } as unknown as IpcClient;
+  return { client, opened };
+}
+
+/** Every folder and file under `dir`: its mode, and a file's text. */
+async function tree(dir: string, base = dir): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const mode = ((await fs.stat(full)).mode & 0o777).toString(8);
+    const key = path.relative(base, full);
+    if (entry.isDirectory()) {
+      out[`${key}/`] = mode;
+      Object.assign(out, await tree(full, base));
+    } else {
+      out[key] = `${mode} ${await fs.readFile(full, 'utf8')}`;
+    }
+  }
+  return out;
+}
+
+const modeOf = async (p: string): Promise<number> => (await fs.stat(p)).mode & 0o777;
+const skillText = (id: string): Promise<string> =>
+  fs.readFile(path.join(root, 'skills', id, 'SKILL.md'), 'utf8');
+const logs = (): Array<Record<string, unknown>> =>
+  stderr.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
+
+async function expectStub(id: string): Promise<void> {
+  expect(Object.keys(await tree(path.join(root, 'skills', id)))).toEqual(['SKILL.md']);
+  expect(await skillText(id)).toContain(STUB_TEXT);
+}
+
+/** Puts a skill on disk the way connectors and built-ins arrive, which locks the folder. */
+async function fromEnvironment(configDir: string, skills: Array<{ id: string; files: Files }>): Promise<void> {
+  vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+  vi.stubEnv('AX_INSTALLED_SKILLS_JSON', JSON.stringify(skills));
+  await materializeInstalledSkillsFromEnv();
+}
+
+describe('materializeFetchedSkills', () => {
+  it('writes exactly what the startup variable would have written', async () => {
+    const files: Files = [
+      ...textOnly('meeting-notes'),
+      { path: 'references/style.md', contents: 'Short.' },
+      { path: 'scripts/deep/run.py', contents: 'print(1)' },
+    ];
+    const viaEnv = path.join(root, 'env');
+    const viaAx = path.join(root, 'ax');
+    await fromEnvironment(viaEnv, [{ id: 'meeting-notes', files }]);
+
+    const { client } = host([listed('meeting-notes')], (id) => ({ id, files }));
+    expect(await materializeFetchedSkills(client, viaAx)).toEqual({ loaded: 1, failed: [] });
+
+    expect(await tree(viaAx)).toEqual(await tree(viaEnv));
+    expect((await tree(viaAx))['skills/']).toBe('555');
+  });
+
+  it('adds skills beside connectors and built-ins, and locks the folder again', async () => {
+    await fromEnvironment(root, [{ id: 'mail', files: textOnly('mail') }]);
+
+    const { client } = host([listed('meeting-notes')]);
+    await materializeFetchedSkills(client, root);
+
+    expect((await fs.readdir(path.join(root, 'skills'))).sort()).toEqual(['mail', 'meeting-notes']);
+    expect(await modeOf(path.join(root, 'skills'))).toBe(0o555);
+    expect(await modeOf(path.join(root, 'skills', 'mail'))).toBe(0o555);
+  });
+
+  it('never asks for, or overwrites, an id that is already on disk', async () => {
+    await fromEnvironment(root, [{ id: 'mail', files: textOnly('mail') }]);
+
+    const { client, opened } = host([listed('mail'), listed('meeting-notes')], (id) => ({
+      id,
+      files: [{ path: 'SKILL.md', contents: 'not the connector' }],
+    }));
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 1, failed: [] });
+
+    expect(opened).toEqual(['meeting-notes']);
+    expect(await skillText('mail')).toBe(skillMd('mail'));
+  });
+
+  it('opens at most 8 skills at a time, and all of them', async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `skill-${i}`);
+    let open = 0;
+    let most = 0;
+    const { client } = host(ids.map((id) => listed(id)), async (id) => {
+      most = Math.max(most, (open += 1));
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      open -= 1;
+      return { id, files: textOnly(id) };
+    });
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 30, failed: [] });
+    expect(most).toBe(8);
+    expect(await fs.readdir(path.join(root, 'skills'))).toHaveLength(30);
+  });
+
+  it('leaves the folder alone when there is nothing to fetch', async () => {
+    expect(await materializeFetchedSkills(host([]).client, root)).toEqual({ loaded: 0, failed: [] });
+    expect(await fs.readdir(root)).toEqual([]);
+  });
+});
+
+describe('a skill that cannot be loaded', () => {
+  it('leaves a note in its place, with its real name and description, and the others load', async () => {
+    const title = 'Pay: "review" #1';
+    const description = "Who's paid what: 'yes', --- and {all}\nof it";
+    const { client } = host([listed('salary-review', { title, description }), listed('meeting-notes')], (id) => {
+      if (id === 'salary-review') throw new IpcRequestError('INTERNAL', 500, `SECRET ${title}`);
+      return { id, files: textOnly(id) };
+    });
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 1, failed: ['salary-review'] });
+
+    const { manifestYaml, bodyMd } = splitSkillMd(await skillText('salary-review'))!;
+    expect(parseSkillManifest(manifestYaml)).toMatchObject({
+      ok: true,
+      value: { id: 'salary-review', title, description },
+    });
+    expect(bodyMd.trim()).toBe(STUB_TEXT);
+    expect(await modeOf(path.join(root, 'skills', 'salary-review'))).toBe(0o555);
+    expect(await modeOf(path.join(root, 'skills', 'salary-review', 'SKILL.md'))).toBe(0o444);
+    expect(await skillText('meeting-notes')).toBe(skillMd('meeting-notes'));
+
+    expect(logs()).toEqual([
+      { event: 'skill_open_failed', skillId: 'salary-review', code: 'INTERNAL', name: 'IpcRequestError' },
+    ]);
+  });
+
+  it.each<[string, unknown]>([
+    ['an answer for another skill', { id: 'other', files: textOnly('other') }],
+    ['no SKILL.md', { id: 'odd', files: [{ path: 'notes.md', contents: 'x' }] }],
+    ['no files', { id: 'odd', files: [] }],
+    ['files that are not a list', { id: 'odd', files: 'SKILL.md' }],
+    ['a path out of the folder', { id: 'odd', files: [...textOnly('odd'), { path: '../../escaped.md', contents: 'x' }] }],
+    ['an absolute path', { id: 'odd', files: [...textOnly('odd'), { path: '/tmp/escaped.md', contents: 'x' }] }],
+    ['a connector file', { id: 'odd', files: [...textOnly('odd'), { path: '.mcp.json', contents: '{}' }] }],
+    ['contents that are not text', { id: 'odd', files: [...textOnly('odd'), { path: 'a.md', contents: 1 }] }],
+    // Both paths pass the checks; the second can't be written, because `a` is a file.
+    ['a write that fails half-way', { id: 'odd', files: [...textOnly('odd'), { path: 'a', contents: 'x' }, { path: 'a/b', contents: 'x' }] }],
+    ['no answer at all', null],
+  ])('%s leaves the note, not half a skill', async (_what, answer) => {
+    const { client } = host([listed('odd')], () => answer);
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: ['odd'] });
+
+    await expectStub('odd');
+    expect((await fs.readdir(root))).toEqual(['skills']);
+    expect(await modeOf(path.join(root, 'skills'))).toBe(0o555);
+    expect(logs()).toEqual([expect.objectContaining({ event: 'skill_open_failed', skillId: 'odd' })]);
+  });
+
+  it('ignores a list entry whose id is not a skill id, and a repeated one', async () => {
+    const { client, opened } = host([
+      listed('../escaped'),
+      listed('.mcp.json'),
+      listed('Upper'),
+      listed('meeting-notes'),
+      listed('meeting-notes'),
+    ]);
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 1, failed: [] });
+    expect(opened).toEqual(['meeting-notes']);
+    expect(await fs.readdir(root)).toEqual(['skills']);
+    expect(await fs.readdir(path.join(root, 'skills'))).toEqual(['meeting-notes']);
+  });
+
+  it('never replaces a folder that turned up while it was fetching, and still locks', async () => {
+    const { client } = host([listed('meeting-notes')], async (id) => {
+      await fs.mkdir(path.join(root, 'skills', id));
+      await fs.writeFile(path.join(root, 'skills', id, 'SKILL.md'), 'already here');
+      return { id, files: textOnly(id) };
+    });
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: ['meeting-notes'] });
+    expect(await skillText('meeting-notes')).toBe('already here');
+    expect(await modeOf(path.join(root, 'skills'))).toBe(0o555);
+  });
+
+  // 512 KiB of files is the most a skill can carry. Escaped as JSON that is
+  // usually well under the client's 4 MiB cap, but nothing limits SKILL.md or
+  // stops a file being all control characters, which JSON writes as six bytes.
+  it('an answer over the size cap fails that one skill, on the real client', async () => {
+    const huge = 'a\u0001'.repeat(700_000);
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const { id } = JSON.parse(Buffer.concat(chunks).toString()) as { id?: string };
+        const answer =
+          req.url === '/skill.list'
+            ? { skills: [listed('huge'), listed('meeting-notes')] }
+            : { id, files: id === 'huge' ? [{ path: 'SKILL.md', contents: huge }] : textOnly(id!) };
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(answer));
+      });
+    });
+    const socketPath = path.join(root, 'ipc.sock');
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    const client = createIpcClient({ runnerEndpoint: `unix://${socketPath}`, token: 'tok' });
+    try {
+      expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 1, failed: ['huge'] });
+    } finally {
+      await client.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+    await expectStub('huge');
+    expect(await skillText('meeting-notes')).toBe(skillMd('meeting-notes'));
+    expect(logs()).toEqual([
+      { event: 'skill_open_failed', skillId: 'huge', name: 'HostUnavailableError' },
+    ]);
+  });
+});
+
+describe('a host that is failing or slow', () => {
+  it('a failed list means no fetched skills, and says so', async () => {
+    await fromEnvironment(root, [{ id: 'mail', files: textOnly('mail') }]);
+    const client = {
+      call: async () => {
+        throw new IpcRequestError('INTERNAL', 0, 'SECRET description');
+      },
+    } as unknown as IpcClient;
+
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: [] });
+    expect(await fs.readdir(path.join(root, 'skills'))).toEqual(['mail']);
+    expect(await modeOf(path.join(root, 'skills'))).toBe(0o555);
+    expect(logs()).toEqual([{ event: 'skill_list_failed', code: 'INTERNAL', name: 'IpcRequestError' }]);
+  });
+
+  it('a list that never answers holds the chat for 10 seconds at most', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const client = { call: () => new Promise(() => undefined) } as unknown as IpcClient;
+    const done = materializeFetchedSkills(client, root);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await done).toEqual({ loaded: 0, failed: [] });
+    expect(logs()).toEqual([expect.objectContaining({ event: 'skill_list_failed', code: 'timeout' })]);
+  });
+
+  it('keeps what arrived in 10 seconds, leaves notes for the rest, and asks for nothing more', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const ids = Array.from({ length: 20 }, (_, i) => `skill-${i}`);
+    let allBusy = (): void => undefined;
+    const busy = new Promise<void>((resolve) => (allBusy = resolve));
+    const late: Array<() => void> = [];
+    const { client, opened } = host(ids.map((id) => listed(id)), (id) => {
+      if (id === 'skill-0') return { id, files: textOnly(id) };
+      return new Promise((resolve) => {
+        late.push(() => resolve({ id, files: textOnly(id) }));
+        if (late.length === 8) allBusy();
+      });
+    });
+    const done = materializeFetchedSkills(client, root);
+    await busy;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await done).toEqual({ loaded: 1, failed: ids.slice(1) });
+
+    expect(opened).toHaveLength(9);
+    expect(await skillText('skill-0')).toBe(skillMd('skill-0'));
+    // An answer that comes in afterwards changes nothing.
+    for (const answer of late) answer();
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const id of ids.slice(1)) await expectStub(id);
+    expect(await modeOf(path.join(root, 'skills'))).toBe(0o555);
+  });
+
+  it('leaves no timer behind', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await materializeFetchedSkills(host([listed('meeting-notes')]).client, root);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

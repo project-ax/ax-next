@@ -12,6 +12,7 @@ import { buildInstructionFilesEnv } from '../instruction-files-env.js';
 import { createInterruptProcesses } from '../interrupt-processes.js';
 import { createPreToolUseHook } from '../pre-tool-use.js';
 import { CLI_COMMAND_NAMES, readProjectedSkills } from '../projected-skills.js';
+import { buildSkillListingEnv } from '../skill-listing-env.js';
 import { buildTelemetryEnv } from '../telemetry-env.js';
 import { ALLOWED_SDK_BUILTINS, DENIED_SDK_BUILTINS } from '../tool-names.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
@@ -168,8 +169,12 @@ function stubClient(): { client: IpcClient; calls: Array<{ action: string; paylo
  * projection. Without it the CLI runs with its defaults (the control).
  * `withHook: false` keeps the likeMain env but leaves the hook out (the
  * collision CONTROL: the TASK-1207 known hole, re-pinned).
+ * `withListingRoom: false` leaves out only main.ts's room for the skill listing.
  */
-async function runOneTurn(likeMain: boolean, { withHook = likeMain }: { withHook?: boolean } = {}): Promise<{
+async function runOneTurn(
+  likeMain: boolean,
+  { withHook = likeMain, withListingRoom = likeMain }: { withHook?: boolean; withListingRoom?: boolean } = {},
+): Promise<{
   seen: SDKMessage[];
   preCalls: Array<{ action: string; payload: unknown }>;
 }> {
@@ -200,6 +205,7 @@ async function runOneTurn(likeMain: boolean, { withHook = likeMain }: { withHook
         ...(likeMain
           ? { ...buildBundledSkillsEnv(), ...buildInstructionFilesEnv(), ...buildBackgroundTasksEnv() }
           : {}),
+        ...(withListingRoom ? buildSkillListingEnv() : {}),
       },
       tools: [...ALLOWED_SDK_BUILTINS],
       disallowedTools: [...DENIED_SDK_BUILTINS],
@@ -266,13 +272,17 @@ function allStrings(node: unknown, out: string[] = []): string[] {
   return out;
 }
 
-/** The skill names in the model-facing listing of one request body. */
-function listedSkillNames(body: string): string[] {
+/** The model-facing skill listing of one request body. */
+function skillListing(body: string): string {
   const marker = 'The following skills are available for use with the Skill tool';
   const text = allStrings(JSON.parse(body)).find((t) => t.includes(marker));
   expect(text, 'the request carried no skill listing').toBeDefined();
-  const listing = text!.slice(text!.indexOf(marker)).split('</system-reminder>')[0] ?? '';
-  return [...listing.matchAll(/^- ([a-z0-9:-]+):/gm)].map((m) => m[1] as string);
+  return text!.slice(text!.indexOf(marker)).split('</system-reminder>')[0] ?? '';
+}
+
+/** The skill names in it. */
+function listedSkillNames(body: string): string[] {
+  return [...skillListing(body).matchAll(/^- ([a-z0-9:-]+):/gm)].map((m) => m[1] as string);
 }
 
 /** The `Skill` tool_result the CLI sent back to the model, read from the follow-up call. */
@@ -394,5 +404,38 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     expect(preCalls).toEqual([]);
     expect(bodies[1] ?? '').not.toContain('AX-SIMPLIFY-T1217');
     expect(bodies[1] ?? '').not.toContain('Launch Three Review Agents in Parallel');
+  }, 60_000);
+
+  // -- 100 skills with full descriptions --------------------------------------
+
+  /** 100 skills, 3 KiB each, whose 240-character descriptions all end differently. */
+  async function project100Skills(): Promise<string[]> {
+    const descriptions: string[] = [];
+    for (let i = 0; i < 100; i += 1) {
+      const id = `skill-${String(i).padStart(3, '0')}`;
+      const description = `Use this when the person asks for number ${i}. `.padEnd(232, 'and more ').concat(` END-${String(i).padStart(3, '0')}`);
+      expect(description).toHaveLength(240);
+      descriptions.push(description);
+      await fs.mkdir(path.join(cfg, 'skills', id));
+      await fs.writeFile(
+        path.join(cfg, 'skills', id, 'SKILL.md'),
+        `---\nname: ${id}\ntitle: "Skill number ${i}"\ndescription: ${JSON.stringify(description)}\nversion: 0\n---\n${'Step by step. '.repeat(220)}\n`,
+      );
+    }
+    return descriptions;
+  }
+
+  it('listing CONTROL: with the default room, some of 100 descriptions never reach the model', async () => {
+    const descriptions = await project100Skills();
+    await runOneTurn(true, { withListingRoom: false });
+    const listing = skillListing(bodies[0] ?? '{}');
+    expect(descriptions.filter((d) => !listing.includes(d)).length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it('listing FIX: configured like main.ts, all 100 descriptions reach the model in full', async () => {
+    const descriptions = await project100Skills();
+    await runOneTurn(true);
+    const listing = skillListing(bodies[0] ?? '{}');
+    expect(descriptions.filter((d) => !listing.includes(d))).toEqual([]);
   }, 60_000);
 });

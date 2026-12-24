@@ -81,7 +81,13 @@ vi.mock('@ax/ipc-protocol', async (importOriginal) => {
     ...actual,
     createIpcClient: (opts: IpcClientOptions): IpcClient => {
       createIpcClientMock(opts);
-      return fakeClient;
+      // Every boot asks for the person's skills. None here: fetching them has its
+      // own tests in @ax/agent-runner-core.
+      return {
+        ...fakeClient,
+        call: async (action, ...rest) =>
+          action === 'skill.list' ? { skills: [] } : fakeClient.call(action, ...rest),
+      };
     },
   };
 });
@@ -742,6 +748,10 @@ describe('main()', () => {
     // either spread reopens that path.
     expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1');
     expect(queryArg.options.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe('1');
+
+    // Room in the skill listing for 100 skills with full descriptions. With the
+    // CLI's own, smaller default the model sees some skills by name only.
+    expect(queryArg.options.env.SLASH_COMMAND_TOOL_CHAR_BUDGET).toBe('40000');
 
     expect(fakeClient.close).toHaveBeenCalledTimes(1);
   });
@@ -3997,6 +4007,9 @@ describe('main()', () => {
         ...COMPLETE_ENV,
         CLAUDE_CODE_DISABLE_CRON: 'ax-cred:00000000000000000000000000000001',
         CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL: 'ax-cred:00000000000000000000000000000002',
+        // Not a CLAUDE* name, so this one does reach providerEnv: only the order
+        // of the spreads keeps the skill listing its room.
+        SLASH_COMMAND_TOOL_CHAR_BUDGET: 'ax-cred:00000000000000000000000000000003',
       });
       fakeClient = buildFakeClient();
       fakeClient.call.mockImplementation(async (action: string) => {
@@ -4043,11 +4056,13 @@ describe('main()', () => {
           env: {
             CLAUDE_CODE_DISABLE_CRON?: string;
             CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL?: string;
+            SLASH_COMMAND_TOOL_CHAR_BUDGET?: string;
           };
         };
       };
       expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CRON).toBe('1');
       expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL).toBe('1');
+      expect(queryArg.options.env.SLASH_COMMAND_TOOL_CHAR_BUDGET).toBe('40000');
     });
 
     // TASK-1217: the instruction-files and background-tasks switches are the

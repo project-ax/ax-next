@@ -279,6 +279,9 @@ importers:
       '@ax/sandbox-protocol':
         specifier: workspace:*
         version: link:../sandbox-protocol
+      '@ax/skills-parser':
+        specifier: workspace:*
+        version: link:../skills-parser
       '@ax/tool-artifact-publish':
         specifier: workspace:*
         version: link:../tool-artifact-publish

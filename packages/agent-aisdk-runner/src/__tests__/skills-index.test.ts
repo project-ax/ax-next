@@ -172,6 +172,18 @@ describe('discoverInstalledSkills', () => {
     expect(logged).not.toContain('good-one');
   });
 
+  it('logs only the id and the code: a parse error quotes the skill, and its text is private', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await plantSkill('salary-review', { description: 'x: SECRET-SKILL-TEXT: [' });
+
+    await expect(discoverInstalledSkills({ configDir })).resolves.toEqual([]);
+
+    const logged = stderr.mock.calls.map((c) => String(c[0])).join('');
+    expect(logged).toContain("'salary-review'");
+    expect(logged).toContain('[invalid-yaml]');
+    expect(logged).not.toContain('SECRET-SKILL-TEXT');
+  });
+
   it('returns [] and does not throw when the config dir or skills dir is missing', async () => {
     await expect(
       discoverInstalledSkills({ configDir: path.join(tmpRoot, 'nope') }),

@@ -14,6 +14,8 @@ import {
   ProxyDrainAllowedHostsResponseSchema,
   ProxyDrainEgressBlocksResponseSchema,
   SessionGetDisplayHistoryResponseSchema,
+  SkillListResponseSchema,
+  SkillOpenResponseSchema,
   SkillProposeResponseSchema,
   SessionAppendTranscriptResponseSchema,
   SessionReplaceTranscriptResponseSchema,
@@ -64,7 +66,8 @@ import {
 // Retry and timeout policy lives in this file:
 //   - Connection errors → retry with exponential backoff until the wall-clock
 //     budget runs out: `maxElapsedMs` (default 2 min), or a fixed 3 s for
-//     tool.execute-host / tool.pre-call / tool.list / proxy.drain-allowed-hosts.
+//     tool.execute-host / tool.pre-call / tool.list / proxy.drain-allowed-hosts /
+//     skill.list / skill.open.
 //   - 5xx → at most MAX_5XX_RETRIES (3) retries on the same backoff, never the
 //     wall-clock window.
 //   - `event()` → one attempt with a 10 s timeout, never retried. A non-2xx or
@@ -127,6 +130,9 @@ const RESPONSE_SCHEMAS: Partial<Record<IpcActionName, z.ZodTypeAny>> = {
   // TASK-74 (out-of-git Part D): skill.propose's small JSON response
   // `{ skillId, status, reason? }`. Ordinary JSON `call()` action.
   'skill.propose': SkillProposeResponseSchema,
+  // The runner's skills at startup: the list, then each one's text files.
+  'skill.list': SkillListResponseSchema,
+  'skill.open': SkillOpenResponseSchema,
   // Agent-visible egress-block note: small JSON response `{ hosts: string[] }`.
   'proxy.drain-egress-blocks': ProxyDrainEgressBlocksResponseSchema,
   // TASK-1199 "now allowed" line: small JSON response `{ hosts: string[] }`.
@@ -168,8 +174,8 @@ export interface IpcClientOptions {
    * 30 s/attempt) until the next wait would pass this much real time since the
    * first attempt, then the last error is rethrown. Only connection-level
    * errors use this window: a 5xx gets at most MAX_5XX_RETRIES (3) retries,
-   * tool.execute-host / tool.pre-call / tool.list / proxy.drain-allowed-hosts
-   * have a fixed 3 s budget, and
+   * tool.execute-host / tool.pre-call / tool.list / proxy.drain-allowed-hosts /
+   * skill.list / skill.open have a fixed 3 s budget, and
    * `event()` never retries. This is the knob that lets the runner survive a
    * host OOMKill → reschedule → boot instead of giving up after the old ~3 s /
    * 6-attempt budget and dropping the turn's transcript ship or crashing
@@ -305,6 +311,17 @@ const DEFAULT_MAX_ELAPSED_MS = 120_000;
  *  on a persistent app error). */
 const MAX_5XX_RETRIES = 3;
 
+/**
+ * An answer over MAX_RESPONSE_BYTES. Asking again gets the same bytes, so it is
+ * not retryable. Reject with this BEFORE destroying the response: destroying it
+ * raises an error on the request too, and whichever settles first wins. That one
+ * reads as a dropped connection, and the client would download the answer again
+ * until its budget ran out.
+ */
+function responseOverCap(): HostUnavailableError {
+  return new HostUnavailableError('response body exceeded cap', undefined, { retryable: false });
+}
+
 interface RawResponse {
   status: number;
   body: Buffer;
@@ -370,43 +387,23 @@ function requestOnce(
       (res) => {
         const chunks: Buffer[] = [];
         let total = 0;
-        let overflowed = false;
         res.on('data', (chunk: Buffer) => {
+          if (settled) return;
           total += chunk.length;
           if (total > MAX_RESPONSE_BYTES) {
-            if (!overflowed) {
-              overflowed = true;
-              // Destroying the response ends the stream; we'll surface a
-              // HostUnavailableError on 'error' (NOT 'end' — res.destroy(err)
-              // emits 'error' and 'close', not 'end').
-              res.destroy(new Error('response body too large'));
-            }
+            settle(() => reject(responseOverCap()));
+            res.destroy();
             return;
           }
           chunks.push(chunk);
         });
         res.on('end', () => {
-          // By the time 'end' fires, no destroy has run — resolve normally.
           settle(() =>
             resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }),
           );
         });
         res.on('error', (err) => {
-          // Overflow path funnels through here (res.destroy was called with
-          // a 'response body too large' error). Translate to a specific
-          // HostUnavailableError message so callers see the real reason
-          // instead of a generic "stream error."
-          const message = overflowed
-            ? 'response body exceeded cap'
-            : 'response stream error';
-          // An over-cap response is DETERMINISTIC — retrying re-fetches the
-          // same too-large bytes and fails identically, so mark it
-          // non-retryable. Otherwise the 2-min retry deadline would stall the
-          // runner re-transferring an over-cap JSON body for the full window
-          // (Codex). A bare stream error stays retryable (could be transient).
-          settle(() =>
-            reject(new HostUnavailableError(message, err, { retryable: !overflowed })),
-          );
+          settle(() => reject(new HostUnavailableError('response stream error', err)));
         });
       },
     );
@@ -708,14 +705,12 @@ function requestOnceUploadBinary(opts: {
     const req = http.request(requestOptions, (res) => {
       const chunks: Buffer[] = [];
       let total = 0;
-      let overflowed = false;
       res.on('data', (chunk: Buffer) => {
+        if (settled) return;
         total += chunk.length;
         if (total > MAX_RESPONSE_BYTES) {
-          if (!overflowed) {
-            overflowed = true;
-            res.destroy(new Error('response body too large'));
-          }
+          settle(() => reject(responseOverCap()));
+          res.destroy();
           return;
         }
         chunks.push(chunk);
@@ -726,12 +721,7 @@ function requestOnceUploadBinary(opts: {
         );
       });
       res.on('error', (err) => {
-        const message = overflowed
-          ? 'response body exceeded cap'
-          : 'response stream error';
-        settle(() =>
-          reject(new HostUnavailableError(message, err, { retryable: !overflowed })),
-        );
+        settle(() => reject(new HostUnavailableError('response stream error', err)));
       });
     });
 
@@ -851,11 +841,15 @@ export function createIpcClient(opts: IpcClientOptions): IpcClient {
   // `proxy.drain-allowed-hosts` (TASK-1199) is short too: it runs at the start
   // of every person's turn, so a long wait stalls the turn, and a surface-once
   // drain gains nothing from a 2-minute replay (the runner skips the line).
+  // `skill.list` / `skill.open` run while a person waits for a chat to start,
+  // and the runner starts without them.
   const SHORT_BUDGET_ACTIONS: ReadonlySet<IpcActionName> = new Set<IpcActionName>([
     'tool.execute-host',
     'tool.pre-call',
     'tool.list',
     'proxy.drain-allowed-hosts',
+    'skill.list',
+    'skill.open',
   ]);
   const SHORT_ELAPSED_BUDGET_MS = 3_000;
   const elapsedBudgetFor = (action: IpcActionName): number =>
