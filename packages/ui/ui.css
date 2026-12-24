@@ -299,6 +299,12 @@
 .ax-min-w-popover-trigger {
     min-width: var(--radix-popover-trigger-width)
 }
+.ax-min-w-row-led {
+    min-width: 192px
+}
+.ax-min-w-row-words {
+    min-width: 144px
+}
 .ax-min-w-touch {
     min-width: 44px
 }

@@ -83,7 +83,8 @@ type ListRowAction =
  * - `meta`, `description` and `leading` sit under that layer on actionable rows: give them no interactive content
  *   (a link there can't be clicked, and a `Timestamp`'s hover title is covered). Controls go in `trailing`.
  * - `trailing` sits beside the title. When the row is too narrow to leave the title 144px, it goes under the title and
- *   meta, at the end of the row. On a phone wide buttons do that, and so can a badge with a menu; an icon button stays put.
+ *   meta, at the end of the row. A `leading` part raises that to 192px for the two together. On a phone wide buttons go
+ *   under, and so can a badge with a menu; a lone icon button nearly always stays.
  * - `onOpen` receives the click event (`currentTarget` is the title button), e.g. to return focus to it later.
  * - The title control is described by the row's `meta` and `description` (aria-describedby), so rows whose titles
  *   match are told apart by what is under them. A plain-text title (no action, no `expandable`) wraps; a control's
@@ -107,14 +108,16 @@ const ROW: Record<ListDensity, string> = {
 // follows the row's own width with no container query, and no caller has to say how wide its controls are. The basis is
 // one width, not the title's own, so rows with the same controls break alike whatever their names. The leading part
 // belongs to the words' line, so it stays level with them; `row-led` adds room for the largest (an lg Avatar and the
-// gap). The chevron stays outside, at the end of the row.
+// gap), so words beside a smaller one ask for a little more than 144px. The chevron stays outside, at the end of the row.
+// The minimum repeats the basis because a browser ignores a flex-basis when it sizes a box by its content: without it, a
+// list in such a box (a popover, an aligned Stack) gets no room for the basis, and even a short name loses its controls.
 const LINES: Record<ListDensity, string> = {
   comfortable: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-wrap ax-items-center ax-justify-end ax-gap-x-md ax-gap-y-sm',
   compact: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-wrap ax-items-center ax-justify-end ax-gap-x-sm ax-gap-y-xs',
 };
 const HEAD: Record<ListDensity, string> = {
-  comfortable: 'ax-flex ax-min-w-none ax-grow ax-items-center ax-gap-md',
-  compact: 'ax-flex ax-min-w-none ax-grow ax-items-center ax-gap-sm',
+  comfortable: 'ax-flex ax-grow ax-items-center ax-gap-md',
+  compact: 'ax-flex ax-grow ax-items-center ax-gap-sm',
 };
 const WORDS = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col';
 
@@ -232,7 +235,7 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
   const row = (
     <div className={cx('ax-relative ax-isolate ax-box-border ax-flex ax-items-center ax-px-sm', ROW[density])}>
       <div className={LINES[density]}>
-        <div className={cx(HEAD[density], leading ? 'ax-basis-row-led' : 'ax-basis-row-words')}>
+        <div className={cx(HEAD[density], leading ? 'ax-min-w-row-led ax-basis-row-led' : 'ax-min-w-row-words ax-basis-row-words')}>
           {leading ? <div className="ax-flex ax-shrink-0 ax-items-center">{leading}</div> : null}
           <div className={WORDS}>
             {titleNode}

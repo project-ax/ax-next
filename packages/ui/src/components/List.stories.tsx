@@ -197,6 +197,21 @@ export const LongTitleSmallTrailing: Story = {
   ),
 };
 
+// A list as wide as its content: a short name keeps its controls beside it.
+export const ContentSized: Story = {
+  render: () => (
+    <Stack gap="md" align="start">
+      <List label="Content-sized">
+        <ListRow title="Mail" trailing={<IconButton label="Remove Mail" icon={Trash2} />} />
+        <ListRow leading={<Avatar name="Fern" size="lg" />} title="Fern" trailing={<IconButton label="Remove Fern" icon={Trash2} />} />
+      </List>
+      <List label="Content-sized, compact" density="compact">
+        <ListRow title="Mail" trailing={<IconButton label="Remove compact Mail" icon={Trash2} />} />
+      </List>
+    </Stack>
+  ),
+};
+
 export const WithBelowNotice: Story = {
   render: () => (
     <List label="Requests">

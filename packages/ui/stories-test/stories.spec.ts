@@ -96,7 +96,8 @@ test('components-list: controls that leave the name no room go under it, small o
           const t = trailing.getBoundingClientRect();
           const column = li.querySelector('[title], span.ax-block')!.parentElement!;
           const words = column.getBoundingClientRect();
-          const leading = column.previousElementSibling?.getBoundingClientRect();
+          // The avatar's own tile, wherever the row puts it.
+          const leading = li.querySelector('span[aria-hidden="true"]')?.getBoundingClientRect();
           const button = [...trailing.children].at(-1)!.getBoundingClientRect();
           const chevron = li.querySelector('[data-part="indicator"]')?.parentElement;
           return {
@@ -105,7 +106,7 @@ test('components-list: controls that leave the name no room go under it, small o
             fromEnd: Math.round((chevron ? chevron.getBoundingClientRect().left - 12 : li.getBoundingClientRect().right - 8) - button.right),
             words: Math.round(words.width),
             // The leading part is level with the words, not with the words and the controls under them.
-            drift: leading ? Math.abs(Math.round(leading.top + leading.height / 2 - (words.top + words.height / 2))) : 0,
+            drift: leading ? Math.abs(Math.round(leading.top + leading.height / 2 - (words.top + words.height / 2))) : null,
           };
         }),
       };
@@ -117,7 +118,7 @@ test('components-list: controls that leave the name no room go under it, small o
     expect.soft(sideways, `wide controls at ${width}`).toBeLessThanOrEqual(0);
     expect.soft(rows.map((r) => r.place), `wide controls at ${width}`).toEqual(['below', 'below', 'below', 'below']);
     expect.soft(rows.map((r) => r.fromEnd), `wide controls at ${width}`).toEqual([0, 0, 0, 0]);
-    expect.soft(rows.map((r) => r.drift), `wide controls at ${width}`).toEqual([0, 0, 0, 0]);
+    expect.soft(rows.map((r) => r.drift), `wide controls at ${width}`).toEqual([null, 0, null, null]);
   }
   for (const width of [560, 640, 800, 1100]) {
     const { sideways, rows } = await look('long-title-wide-trailing', 'Wide controls', width);
@@ -134,6 +135,17 @@ test('components-list: controls that leave the name no room go under it, small o
   const card = await look('long-title-small-trailing', 'Small controls', 326);
   expect.soft(card.sideways).toBeLessThanOrEqual(0);
   expect.soft(card.rows.map((r) => r.place)).toEqual(['beside', 'below', 'beside']);
+});
+
+// A box sized by its content ignores a flex-basis, so it could give a short name no room and send its controls below.
+test('components-list--content-sized keeps controls beside short names', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await page.goto('/iframe.html?id=components-list--content-sized&viewMode=story');
+  await page.getByRole('list', { name: 'Content-sized, compact' }).waitFor();
+  const beside = await page.locator('#storybook-root [data-part="trailing"]').evaluateAll((all) =>
+    all.map((t) => t.getBoundingClientRect().left >= t.previousElementSibling!.getBoundingClientRect().right),
+  );
+  expect(beside).toEqual([true, true, true]);
 });
 
 // What a row holds under its words starts where the words do.

@@ -286,7 +286,7 @@ describe('ListRow', () => {
     const head = trailing.previousElementSibling!;
     expect(head.contains(screen.getByRole('button', { name: 'GitHub' }))).toBe(true);
     expect(head.contains(screen.getByText('G'))).toBe(true);
-    expect(classes(head)).toEqual(expect.arrayContaining(['ax-basis-row-led', 'ax-grow', 'ax-min-w-none']));
+    expect(classes(head)).toEqual(expect.arrayContaining(['ax-basis-row-led', 'ax-min-w-row-led', 'ax-grow']));
     expect(classes(head)).not.toContain('ax-basis-row-words');
     expect(classes(head.parentElement)).toEqual(expect.arrayContaining(['ax-flex-wrap', 'ax-justify-end', 'ax-min-w-none']));
     expect(css).toMatch(/\.ax-basis-row-words \{\s*flex-basis: 144px\s*\}/);
