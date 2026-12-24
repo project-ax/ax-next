@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, promises as fs } from 'node:fs';
+import { mkdirSync, mkdtempSync, promises as fs, readFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
 import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -499,8 +499,10 @@ describe('main()', () => {
     });
     fakeInbox = buildFakeInbox([userEntry('please summarize'), cancelEntry]);
 
+    let remoteSettingsAtStart: string | undefined;
     queryMock.mockImplementation(
       ({ prompt }: { prompt: AsyncIterable<SDKUserMessage> }) => {
+        remoteSettingsAtStart = readFileSync(nodePath.join(CONFIG_DIR, 'remote-settings.json'), 'utf8');
         // Consume one user message from the inbox-driven prompt generator
         // so the happy path actually exercises userMessages(). The cancel
         // entry then terminates the generator; we synthesize one
@@ -601,6 +603,7 @@ describe('main()', () => {
         tools: string[];
         mcpServers: Record<string, unknown>;
         settingSources: string[];
+        managedSettings?: Record<string, unknown>;
         systemPrompt: string;
         env: {
           ANTHROPIC_BASE_URL?: string;
@@ -653,6 +656,11 @@ describe('main()', () => {
     // home, which the agent writes freely — skills there would bypass the host
     // projection and its quarantine gate.
     expect(queryArg.options.settingSources).toEqual(['user']);
+    // Opening a skill must not run a command in its text: the host would never
+    // see it. The pin is what stops the agent's shell undoing that, so it has to
+    // be there before the CLI starts.
+    expect(queryArg.options.managedSettings).toEqual({ disableSkillShellExecution: true });
+    expect(remoteSettingsAtStart).toBe('{}');
     // TASK-142: the composed system prompt is always a plain STRING now (the
     // SDK-preset / string-fallback path was removed). With no identity in the
     // session config, the runner composes normal mode with the displayName fallback

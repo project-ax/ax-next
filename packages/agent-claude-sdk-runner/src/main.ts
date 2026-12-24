@@ -13,6 +13,7 @@ import type {
 } from '@ax/ipc-protocol';
 import { createInterruptProcesses, ToolTerminationError } from './interrupt-processes.js';
 import { createCanUseTool } from './can-use-tool.js';
+import { buildPolicySettings, pinRemoteSettings } from './cli-policy-settings.js';
 import { createConfigChangeHook } from './config-change.js';
 import { createHostMcpServer } from './host-mcp-server.js';
 import {
@@ -687,6 +688,10 @@ export function createClaudeSdkLoop(deps: RunnerDeps): Loop {
           //
           // I-P0-1 in docs/plans/2026-05-17-skill-install-phase-0-impl.md.
           settingSources: ['user'],
+          // A command in a skill's text doesn't run because the skill was opened:
+          // the host would never be asked. See cli-policy-settings.ts, and `prepareSession` below
+          // for what keeps the agent from undoing it.
+          managedSettings: buildPolicySettings(),
           // TASK-708: echo each user message back (`isReplay`) as the CLI
           // consumes it. That echo is the ONLY observable sign that a message
           // which arrived mid-turn was folded into the running turn (the CLI's
@@ -1126,6 +1131,7 @@ export async function main(): Promise<number> {
     // literal above.
     prepareSession: async (env) => {
       await prepareTranscriptDir(env);
+      await pinRemoteSettings(env.claudeConfigDir);
     },
     // Phase 2: feature-detect whether the pinned claude-agent-sdk supports
     // `document` content blocks. The SDK exposes its accepted block types via

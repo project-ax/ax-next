@@ -9,6 +9,7 @@ import type { IpcClient } from '@ax/ipc-protocol';
 import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
 import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
 import { buildBundledSkillsEnv } from '../bundled-skills-env.js';
+import { buildPolicySettings } from '../cli-policy-settings.js';
 import { buildInstructionFilesEnv } from '../instruction-files-env.js';
 import { createInterruptProcesses } from '../interrupt-processes.js';
 import { createPreToolUseHook } from '../pre-tool-use.js';
@@ -171,10 +172,15 @@ function stubClient(): { client: IpcClient; calls: Array<{ action: string; paylo
  * `withHook: false` keeps the likeMain env but leaves the hook out (the
  * collision CONTROL: the TASK-1207 known hole, re-pinned).
  * `withListingRoom: false` leaves out only main.ts's room for the skill listing.
+ * `withPolicy: false` leaves out only main.ts's policy settings.
  */
 async function runOneTurn(
   likeMain: boolean,
-  { withHook = likeMain, withListingRoom = likeMain }: { withHook?: boolean; withListingRoom?: boolean } = {},
+  {
+    withHook = likeMain,
+    withListingRoom = likeMain,
+    withPolicy = likeMain,
+  }: { withHook?: boolean; withListingRoom?: boolean; withPolicy?: boolean } = {},
 ): Promise<{
   seen: SDKMessage[];
   preCalls: Array<{ action: string; payload: unknown }>;
@@ -208,6 +214,7 @@ async function runOneTurn(
           : {}),
         ...(withListingRoom ? buildSkillListingEnv() : {}),
       },
+      ...(withPolicy ? { managedSettings: buildPolicySettings() } : {}),
       tools: [...ALLOWED_SDK_BUILTINS],
       disallowedTools: [...DENIED_SDK_BUILTINS],
       allowedTools: ['Skill'],
@@ -454,7 +461,7 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
 
   it('--- CONTROL: written as is, the CLI cuts the description there and runs the rest', async () => {
     await projectSkill('meeting-notes', `---\nname: meeting-notes\ndescription: ${DASHES}\n---\nThe body.\n`);
-    await runOneTurn(true);
+    await runOneTurn(true, { withPolicy: false });
     expect(skillListing(bodies[0] ?? '{}')).not.toContain('short, with owners');
     expect(allStrings(JSON.parse(bodies[1] ?? '{}')).join('\n')).toContain('RAN-42');
   }, 60_000);
@@ -472,7 +479,7 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     ],
   ])('--- FIX: %s written by buildSkillMd keeps its description, and only its body is read', async (_what, manifest, body) => {
     await projectSkill('meeting-notes', buildSkillMd(manifest, body));
-    await runOneTurn(true);
+    await runOneTurn(true, { withPolicy: false });
 
     expect(skillListing(bodies[0] ?? '{}')).toContain(DASHES);
     const next = allStrings(JSON.parse(bodies[1] ?? '{}'));
@@ -480,5 +487,36 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     // The CLI puts one line, naming the folder, in front of the body.
     const read = next.find((t) => t.startsWith('Base directory for this skill:'));
     expect(read?.split('\n').slice(1).join('\n').trim()).toBe(body.trim());
+  }, 60_000);
+
+  // -- a command in a skill's text ----------------------------------------------
+  // The CLI has two forms, and runs both itself as it opens the skill: no Bash
+  // call, so nothing asks the host. `$9` is an argument nobody passed. The CLI
+  // drops it before it looks for commands, so a check of the text would miss it.
+
+  const COMMANDS = 'A !`echo INLINE-$((6*7))` B !$9`echo HIDDEN-$((6*7))` C\n```!\necho FENCED-$((6*7))\n```\nD';
+
+  /** What the model reads of the skill, and the tools the host was asked about. */
+  async function openWithCommands(withPolicy: boolean): Promise<{ read: string; asked: unknown[] }> {
+    await projectSkill('with-commands', buildSkillMd('name: with-commands\ndescription: d\n', COMMANDS));
+    const { preCalls } = await runOneTurn(true, { withPolicy });
+    const read = allStrings(JSON.parse(bodies[1] ?? '{}')).find((t) => t.startsWith('Base directory for this skill:'));
+    return {
+      read: read?.split('\n').slice(1).join('\n').trim() ?? '',
+      asked: preCalls.map((c) => (c.payload as { call?: { name?: string } }).call?.name),
+    };
+  }
+
+  it('commands CONTROL: without our policy the CLI runs them, and the host is only asked about the Skill call', async () => {
+    const { read, asked } = await openWithCommands(false);
+    for (const output of ['INLINE-42', 'HIDDEN-42', 'FENCED-42']) expect(read).toContain(output);
+    expect(asked).toEqual(['Skill']);
+  }, 60_000);
+
+  it('commands FIX: configured like main.ts none of them runs, and the model reads that they were turned off', async () => {
+    const { read, asked } = await openWithCommands(true);
+    const off = '[shell command execution disabled by policy]';
+    expect(read).toBe(`A ${off} B ${off} C\n${off}\nD`);
+    expect(asked).toEqual(['Skill']);
   }, 60_000);
 });

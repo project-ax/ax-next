@@ -28,8 +28,10 @@
 // skills watcher off, and bare mode drops AX's skills too), so blocking the
 // reload is the control.
 //
-// `policy_settings` changes can't be blocked, by the CLI's design. Those files
-// are root-owned and outside the sandbox, so the agent can't write them.
+// `policy_settings` changes can't be blocked, by the CLI's design. The machine's
+// policy files are root-owned, so the agent can't write them. It can write the
+// CLI's copy of its organization's policy, `remote-settings.json`; the CLI doesn't
+// even report a change to that one. cli-policy-settings.ts deals with it.
 //
 // The runner's name allowlist (projected-skills.ts) stays: it stops a planted
 // folder from launching even if this hook ever regressed.

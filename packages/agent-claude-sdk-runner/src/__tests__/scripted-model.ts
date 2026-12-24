@@ -8,6 +8,7 @@ import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claud
 import type { IpcClient } from '@ax/ipc-protocol';
 import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
 import { buildBundledSkillsEnv } from '../bundled-skills-env.js';
+import { buildPolicySettings } from '../cli-policy-settings.js';
 import { buildInstructionFilesEnv } from '../instruction-files-env.js';
 import { buildSkillListingEnv } from '../skill-listing-env.js';
 import { createInterruptProcesses } from '../interrupt-processes.js';
@@ -78,7 +79,9 @@ export async function startScriptedServer(): Promise<ScriptedServer> {
     let body = '';
     req.on('data', (c: Buffer) => (body += c.toString('utf8')));
     req.on('end', () => {
-      if (!req.url?.startsWith('/v1/messages') || req.url.includes('count_tokens')) {
+      // A request sent through this server as a proxy names the whole URL.
+      const { pathname } = new URL(req.url ?? '/', 'http://localhost');
+      if (!pathname.startsWith('/v1/messages') || pathname.includes('count_tokens')) {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ input_tokens: 10 }));
         return;
@@ -120,6 +123,11 @@ export async function startScriptedServer(): Promise<ScriptedServer> {
       res.end();
     });
   });
+  // As a proxy it opens no tunnel, so nothing over https gets out.
+  server.on('connect', (_req, socket) => {
+    socket.on('error', () => {}); // the CLI hangs up first
+    socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+  });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return {
     baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
@@ -157,6 +165,12 @@ export type SessionOptions = {
   /** The caller's base env: `{ ...stripClaudeCodeEnv(), ...mainFloors(...) }`. */
   env: Record<string, string | undefined>;
   hooks?: QueryOptions['hooks'];
+  /**
+   * Run with Anthropic's own address, like production, and `server` as the proxy.
+   * Only then does the CLI look for settings from its organization
+   * (`remote-settings.json`). Its request for them fails here.
+   */
+  anthropicAddress?: boolean;
 };
 
 export type TurnResult = {
@@ -170,14 +184,16 @@ export type Session = {
   messages: Array<{ t: number; m: SDKMessage }>;
   /** Send one turn and resolve on its `result` (hard cap `timeoutMs`). */
   send(content: unknown, timeoutMs?: number): Promise<TurnResult>;
+  /** Make the CLI read all its settings again, as its hourly check can. */
+  rereadSettings(): Promise<void>;
   /** The `system/init` messages seen so far. */
   inits(): Array<Record<string, unknown>>;
   close(): Promise<void>;
 };
 
 /**
- * Open a session like main.ts does (`settingSources: ['user']`, the tool
- * lists, `Skill` allowed, replayed user messages, HOME = cwd = the agent
+ * Open a session like main.ts does (`settingSources: ['user']`, the policy
+ * settings, the tool lists, `Skill` allowed, replayed user messages, HOME = cwd = the agent
  * home) and wait for the CLI to answer `initialize`.
  */
 export async function openSession(opts: SessionOptions): Promise<Session> {
@@ -209,10 +225,13 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
         ...opts.env,
         HOME: opts.files,
         CLAUDE_CONFIG_DIR: opts.cfg,
-        ANTHROPIC_BASE_URL: opts.server.baseUrl,
+        ...(opts.anthropicAddress === true
+          ? { ANTHROPIC_BASE_URL: 'http://api.anthropic.com', HTTP_PROXY: opts.server.baseUrl, HTTPS_PROXY: opts.server.baseUrl, NO_PROXY: '' }
+          : { ANTHROPIC_BASE_URL: opts.server.baseUrl }),
         ANTHROPIC_API_KEY: 'sk-ant-fake-for-a-local-scripted-server',
         DISABLE_AUTOUPDATER: '1',
       },
+      managedSettings: buildPolicySettings(),
       tools: [...ALLOWED_SDK_BUILTINS],
       disallowedTools: [...DENIED_SDK_BUILTINS],
       allowedTools: ['Skill'],
@@ -259,6 +278,7 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
         pending.push(content);
         wake?.();
       }),
+    rereadSettings: () => q.applyFlagSettings({ cleanupPeriodDays: 29 }),
     inits: () =>
       messages
         .map(({ m }) => m)
