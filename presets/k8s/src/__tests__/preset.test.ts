@@ -1405,6 +1405,8 @@ describe('@ax/preset-k8s wiring', () => {
       'chat:turn-error',
       // A card asking the person's OK (a blocked host, a skill): Slack turns hear them too (TASK-1095).
       'chat:permission-request',
+      // A skill the agent offered the person who wrote: they get a link to it.
+      'skills:offered',
     ]);
     // Every hard call has a producer in this preset, and so do the optional ones.
     const registered = new Set(plugins.flatMap((p) => p.manifest.registers));

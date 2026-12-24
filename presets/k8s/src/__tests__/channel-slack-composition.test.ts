@@ -71,6 +71,8 @@ import { createK8sPlugins, type K8sPresetConfig } from '../index.js';
 // says yes) and `connectors:get` (one connector that needs nothing but a yes). A website's
 // Allow then keeps the host on the agent's list through the REAL @ax/host-grants, and a
 // connector's Allow adds it through the REAL @ax/agents (both only need the database).
+//
+// A skill an agent offers is put on its person's list, and announced, by the REAL @ax/skills.
 // ---------------------------------------------------------------------------
 
 const SLACK_PLUGIN = '@ax/channel-slack';
@@ -85,6 +87,7 @@ const KEEP = new Set<string>([
   '@ax/decisions',
   '@ax/tool-policy',
   '@ax/host-grants',
+  '@ax/skills',
   SLACK_PLUGIN,
 ]);
 
@@ -229,6 +232,9 @@ function createStubsPlugin(): Plugin {
         // is NOT stubbed: the real @ax/host-grants and @ax/agents run.
         'proxy:add-host',
         'connectors:get',
+        // Only a skill with extra files needs them, and no skill here has any.
+        'blob:put',
+        'blob:get',
       ],
       calls: [],
       subscribes: [],
@@ -304,6 +310,11 @@ function createStubsPlugin(): Plugin {
       bus.registerService<unknown, unknown>('connectors:get', name, async () => ({
         connector: { keyMode: 'workspace', capabilities: { credentials: [] } },
       }));
+      for (const hook of ['blob:put', 'blob:get']) {
+        bus.registerService(hook, name, async () => {
+          throw new Error(`${hook}: no skill here has extra files`);
+        });
+      }
     },
   };
 }
@@ -692,6 +703,8 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
       // Only an https public origin can connect a workspace.
       auth: { baseURL: PUBLIC_ORIGIN },
       channelSlack: { fetchImpl },
+      // People have skills of their own here, so an agent can offer one.
+      allowUserInstalledSkills: true,
     };
   }
 
@@ -1605,6 +1618,63 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
       expect(addHostCalls).toHaveLength(1);
       // C2: the outsider's turn added nothing: the agent's list is exactly Mel's one site.
       expect(await agentSites()).toEqual(['api.example.com']);
+    } finally {
+      invokeScript = null;
+      await dropAgent(agentId);
+    }
+  });
+
+  it("a skill offered in a channel: the person who asked gets a link only they see, to an offer that is theirs; an outsider's turn can't offer one", async () => {
+    const { botId, agentId } = await supportBot();
+    invokes.length = 0;
+    const proposed: Array<{ status: string; offerId?: string }> = [];
+    invokeScript = async (ctx) => {
+      proposed.push(
+        await theBus!.call('skills:propose', ctx, {
+          manifestYaml: 'title: Compare quotes\ndescription: Puts supplier quotes side by side.',
+          bodyMd: '1. Read each quote.\n2. Put the prices in one table.',
+          files: [],
+          asked: true,
+        }),
+      );
+      await turnFiring(() => [])(ctx);
+    };
+    const offersOf = async (userId: string) =>
+      (
+        await theBus!.call<unknown, { offers: Array<{ offerId: string; title: string }> }>(
+          'skills:offers',
+          makeAgentContext({ sessionId: 'test', agentId: '', userId }),
+          { ownerUserId: userId },
+        )
+      ).offers.map(({ offerId, title }) => ({ offerId, title }));
+    try {
+      const melTs = nextTs();
+      let mark = slackCalls.length;
+      expect((await deliverToOwnBot(botId, botMention(MEL, melTs, 'make that a skill'))).status).toBe(200);
+      await invokedTurn(1);
+      const calls = await slackCallsUntil(mark, 'chat.stopStream', 'chat.postEphemeral', 'reactions.remove');
+      const { offerId } = proposed[0]!;
+      expect(proposed[0]).toMatchObject({ status: 'offered' });
+      const link = callOf(calls, 'chat.postEphemeral').body;
+      expect(link).toMatchObject({ channel: SUPPORT_CHANNEL, thread_ts: melTs, user: MEL.slackId });
+      expect(String(link['text'])).toContain(`${PUBLIC_ORIGIN}/workspace/skill-offers/${offerId}`);
+      // It leads to an offer of hers, and to nobody else's.
+      expect(await offersOf('usr_mel')).toEqual([{ offerId, title: 'Compare quotes' }]);
+      expect(await offersOf('usr_ada')).toEqual([]);
+      // What the whole channel can read says nothing of it.
+      const seen = calls.filter((c) => c.method !== 'chat.postEphemeral').map((c) => JSON.stringify(c.body)).join('');
+      expect(seen).not.toMatch(/skill|Compare quotes/i);
+
+      // Carol is no member: her turn runs as Ada, who gets no offer out of it, and nobody is told anything.
+      mark = slackCalls.length;
+      expect((await deliverToOwnBot(botId, botMention(CAROL, nextTs(), 'make that a skill'))).status).toBe(200);
+      const external = await invokedTurn(2);
+      expect(external.ctx).toMatchObject({ userId: 'usr_ada', source: 'external' });
+      await channelTurnCalls(mark);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(proposed[1]).toMatchObject({ status: 'refused' });
+      expect(await offersOf('usr_ada')).toEqual([]);
+      expect(JSON.stringify(slackCalls.slice(mark).map((c) => c.body))).not.toContain('skill-offers');
     } finally {
       invokeScript = null;
       await dropAgent(agentId);
