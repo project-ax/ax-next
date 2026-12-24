@@ -47,15 +47,27 @@ export interface GivenSkill {
   description?: string;
 }
 
-/** The CLI's own skills that it lists beside ours, even beside one of ours with the same name. */
-export const CLI_SKILLS: ReadonlySet<string> = new Set([
-  'fewer-permission-prompts',
-  'init',
-  'keybindings-help',
-  'review',
-  'security-review',
-  'simplify',
-  'update-config',
+/**
+ * The CLI's own skills that it lists beside ours, even beside one of ours with the same
+ * name, and what it says about each (2.1.119). The test on the real CLI compares them.
+ */
+export const CLI_SKILLS: ReadonlyMap<string, string> = new Map([
+  [
+    'fewer-permission-prompts',
+    'Scan your transcripts for common read-only Bash and MCP tool calls, then add a prioritized allowlist to project .claude/settings.json to reduce permission prompts.',
+  ],
+  ['init', 'Initialize a new CLAUDE.md file with codebase documentation'],
+  [
+    'keybindings-help',
+    'Use when the user wants to customize keyboard shortcuts, rebind keys, add chord bindings, or modify ~/.claude/keybindings.json. Examples: "rebind ctrl+s", "add a chord shortcut", "change the submit key", "customize keybindings".',
+  ],
+  ['review', 'Review a pull request'],
+  ['security-review', 'Complete a security review of the pending changes on the current branch'],
+  ['simplify', 'Review changed code for reuse, quality, and efficiency, then fix any issues found.'],
+  [
+    'update-config',
+    'Use this skill to configure the Claude Code harness via settings.json. Automated behaviors ("from now on when X", "each time X", "whenever X", "before/after X") require hooks configured in settings.json - the harness executes these, not Claude, so memory/preferences cannot fulfill them. Also use for: permissions ("allow X", "add permission", "move permission to"), env vars ("set X=Y"), hook troubleshooting, or any changes to settings.json/settings.local.json files. Examples: "allow npm commands", "add bq permission to global settings", "move permission to user settings", "set DEBUG=true", "when claude stops show X". For simple settings like theme/model, suggest the /config command.',
+  ],
 ]);
 
 /** Why no list could be taken out. */
@@ -229,9 +241,15 @@ export function withoutOldLists(bytes: Buffer, skills: readonly GivenSkill[], st
     if (entries === undefined) return 'unknown-list';
     const current = upToDate(entries, given, strict);
     told.set(line, current.map((e) => e.name));
-    const others = entries.filter((e) => !current.includes(e)).map((e) => e.name);
-    // One entry of each of these names is the CLI's own. A second one was ours.
-    isOld ||= others.some((name, i) => !CLI_SKILLS.has(name) || others.indexOf(name) !== i);
+    const others = entries.filter((e) => !current.includes(e));
+    // One entry of each of the CLI's names is its own, and a second one was ours. But a
+    // later list can have ours alone, so with `strict` it also has to say what the CLI says.
+    isOld ||= others.some(
+      ({ name, text }, i) =>
+        !CLI_SKILLS.has(name) ||
+        others.findIndex((o) => o.name === name) !== i ||
+        (strict && text !== CLI_SKILLS.get(name)),
+    );
   }
   // An entry written again after a summary has the id it had. The later one counts, as it does for the CLI.
   const byId = new Map(lines.flatMap((l) => (l.id === undefined ? [] : [[l.id, l] as const])));
@@ -307,7 +325,7 @@ function whatTheModelSees(lines: Line[], byId: Map<string, Line>): Set<Line> | D
 
 interface ListEntry {
   name: string;
-  /** What it says about the skill. Undefined when the CLI had room for the name only. */
+  /** What it says about the skill. Undefined when there is only the name. */
   text: string | undefined;
 }
 
@@ -318,8 +336,9 @@ const REST_OF_ENTRY = /^[^\n]*(?:\n(?!- \S+?(?:: |\n|$))[^\n]*)*/;
  * A list's entries, or undefined if it isn't in the form we know.
  *
  * A line of a description can look like the next entry. So one of ours is taken as a
- * whole where it stands as it is today. An older one may come out in parts, or with
- * too much: either way it says something else than today's, which is what counts.
+ * whole where it stands as it is today. An older one may come out with too much, or in
+ * parts. A part can be the bare name of a skill of today, or an entry with something
+ * after its name that isn't a description: `upToDate` has to tell those from today's.
  */
 function entriesIn(list: unknown, skills: readonly GivenSkill[]): ListEntry[] | undefined {
   if (typeof list !== 'string') return undefined;
@@ -331,8 +350,9 @@ function entriesIn(list: unknown, skills: readonly GivenSkill[]): ListEntry[] | 
     if (start === undefined || name === undefined) return undefined;
     // Today's description can be the first lines of the older one. Then more follows here.
     const length = start.length + REST_OF_ENTRY.exec(rest.slice(start.length))![0].length;
-    const text = rest.slice(`- ${name}: `.length, length);
-    entries.push({ name, text: length === `- ${name}`.length ? undefined : text });
+    const after = rest.slice(`- ${name}`.length, length);
+    // Without `: ` it starts with a line break, which no description does.
+    entries.push({ name, text: after === '' ? undefined : after.replace(/^: /, '') });
     rest = rest.slice(length + 1);
   }
   return entries;
@@ -344,8 +364,9 @@ function shown({ description }: GivenSkill): string | undefined {
 }
 
 /**
- * The CLI cuts descriptions shorter when the list is too long for its room. It counts in
- * columns, of which a character takes two at most, so it never cuts a list of this length.
+ * The CLI cuts descriptions shorter, or leaves them out, when the list is too long for its
+ * room. It counts in columns, of which a character takes two at most, so it never does
+ * that to a list of this length.
  */
 const NEVER_CUT = Number(buildSkillListingEnv()['SLASH_COMMAND_TOOL_CHAR_BUDGET']) / 2;
 
@@ -356,9 +377,10 @@ function upToDate(entries: ListEntry[], given: Map<string, GivenSkill>, strict: 
   return entries.filter(({ name, text }) => {
     if (!given.has(name)) return false;
     const description = now(name);
-    if (text === undefined || text === description) return true;
     if (description === undefined) return !strict;
-    return length > NEVER_CUT && text.endsWith('…') && description.startsWith(text.slice(0, -1));
+    if (text === description) return true;
+    if (length <= NEVER_CUT) return false;
+    return text === undefined || (text.endsWith('…') && description.startsWith(text.slice(0, -1)));
   });
 }
 

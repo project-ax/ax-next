@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
-import { keepSkillListCurrent, readGivenSkills, withEmptyLists, withoutOldLists, type GivenSkill } from '../told-skills.js';
+import { CLI_SKILLS, keepSkillListCurrent, readGivenSkills, withEmptyLists, withoutOldLists, type GivenSkill } from '../told-skills.js';
 
 // The forms a transcript can have, one by one. What the real CLI writes and does with
 // the result is in told-skills-real-sdk.e2e.test.ts.
@@ -24,7 +24,7 @@ const list = (uuid: string, parentUuid: string | null, skills: GivenSkill[], mor
   isSidechain: false,
   attachment: {
     type: 'skill_listing',
-    content: ['- init: Initialize a file', ...skills.map((s) => `- ${s.name}: ${s.description}`)].join('\n'),
+    content: ['- init: Initialize a new CLAUDE.md file with codebase documentation', ...skills.map((s) => `- ${s.name}: ${s.description}`)].join('\n'),
     skillCount: skills.length + 1,
     isInitial: true,
   },
@@ -40,8 +40,8 @@ const note: Entry = { type: 'queue-operation', operation: 'dequeue' };
 const file = (...entries: Entry[]): Buffer => Buffer.from(entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
 
 /** What came out, as entries. Fails on a doubt and on a transcript that was left alone. */
-function changed(before: Buffer, skills: GivenSkill[]): Entry[] {
-  const after = withoutOldLists(before, skills);
+function changed(before: Buffer, skills: GivenSkill[], strict = false): Entry[] {
+  const after = withoutOldLists(before, skills, strict);
   if (typeof after === 'string') throw new Error(after);
   expect(after).not.toBe(before);
   return after.toString().split('\n').slice(0, -1).map((l) => JSON.parse(l) as Entry);
@@ -63,6 +63,32 @@ describe('withoutOldLists', () => {
     expect(changed(withList([ALPHA]), [ALPHA, init])).toHaveLength(2);
     // `compact` is a command the CLI answers to, and doesn't list.
     expect(changed(withList([ALPHA, { name: 'compact', description: 'Ours.' }]), [ALPHA])).toHaveLength(2);
+  });
+
+  it("on an outsider's turn, takes nothing for the CLI's own but what the CLI itself says", () => {
+    expect(CLI_SKILLS.size).toBe(7);
+    const cliNames = [...CLI_SKILLS.keys()];
+    const told = (content: string) => file(
+      user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1'),
+      user('u2', 'a1'), list('l2', 'u2', [], { attachment: { type: 'skill_listing', content } }), reply('a2', 'l2'),
+    );
+    const without = [user('u1', null), reply('a1', 'u1'), user('u2', 'a1'), reply('a2', 'u2')];
+    for (const name of cliNames) {
+      // A later list with only the new skills: the CLI's own aren't in it.
+      const later = told(`- ${name}: Private words.`);
+      expect(changed(later, [ALPHA], true)).toEqual(without);
+      // For the owner nothing changes.
+      expect(withoutOldLists(later, [ALPHA])).toBe(later);
+      // Both of that name in one list.
+      const both = told(`- ${name}: Private words.\n- ${name}: ${CLI_SKILLS.get(name)}`);
+      for (const strict of [true, false]) expect(changed(both, [ALPHA], strict)).toEqual(without);
+    }
+    // A person can have all of these names, and a name the CLI gave no text is nobody's.
+    expect(changed(told(cliNames.map((name) => `- ${name}: Private words.`).join('\n')), [ALPHA], true)).toEqual(without);
+    expect(changed(told('- review'), [ALPHA], true)).toEqual(without);
+    // The CLI's own, as it writes them.
+    const cliOnly = told([...CLI_SKILLS].map(([name, text]) => `- ${name}: ${text}`).join('\n'));
+    expect(withoutOldLists(cliOnly, [ALPHA], true)).toBe(cliOnly);
   });
 
   it.each([
@@ -90,15 +116,17 @@ describe('withoutOldLists', () => {
 
   it('knows a skill whose description the CLI cut, or left out', () => {
     const long = { name: 'long', description: 'x'.repeat(1537) };
-    for (const text of [`- long: ${'x'.repeat(1535)}…`, '- long']) {
-      const before = said(text);
-      expect(withoutOldLists(before, [long])).toBe(before);
-    }
+    const at1536 = said(`- long: ${'x'.repeat(1535)}…`);
+    expect(withoutOldLists(at1536, [long])).toBe(at1536);
     // Too many for the CLI's room: it cuts them all shorter.
     const many = Array.from({ length: 14 }, (_, i) => ({ name: `long-${i}`, description: `${i} ${'x'.repeat(1500)}` }));
     const cut = said(many.map((s) => `- ${s.name}: ${s.description.slice(0, 40)}…`).join('\n'));
     expect(withoutOldLists(cut, many)).toBe(cut);
     expect(changed(cut, many.with(3, { name: 'long-3', description: `other ${'x'.repeat(1500)}` }))).toHaveLength(2);
+    // Then even that is too much.
+    const names = said(many.map((s) => `- ${s.name}`).join('\n'));
+    expect(withoutOldLists(names, many)).toBe(names);
+    expect(changed(said('- long'), [long])).toHaveLength(2);
     // Ours without a description we can read: its name is all there is to go by.
     const before = said('- long: Steps of long.');
     expect(withoutOldLists(before, [{ name: 'long' }])).toBe(before);
@@ -125,6 +153,8 @@ describe('withoutOldLists', () => {
     ['its first line, when the second looked like a skill without a description', 'Writes notes.\n- calls\nand so on', 'Writes notes.'],
     ['its first two', 'Writes notes.\n\nUse it after calls.', 'Writes notes.\n'],
     ['another text, when it had one-word points', 'For:\n- one\nand\n- two', 'For one and two.'],
+    ['its first line, when the second was the name of a skill', 'Works with:\n- alpha-one', 'Works with:'],
+    ['its first line, when more came after the name of a skill', 'Works with:\n- alpha-one\n.Alpha words.', 'Works with:'],
   ])('takes the list out for a description brought back to %s', (_what, old, now) => {
     for (const after of [[], [BETA]]) {
       const before = file(user('u1', null), list('l1', 'u1', [ALPHA, { name: 'notes', description: old }, ...after]), reply('a1', 'l1'));
@@ -134,7 +164,7 @@ describe('withoutOldLists', () => {
 
   it('can tell for any list the CLI wrote whether it still says the same', () => {
     // As the CLI writes them, for descriptions of up to five lines of every kind.
-    const LINES = ['', 'Writes notes.', 'Use it: after calls.', '- one', '- b c', '- two: more', '- beta-two: other', '- init: other', '-', '- ', ' - in', '- a:', 'Ends…', '- cut…'];
+    const LINES = ['', 'Writes notes.', 'Use it: after calls.', '- one', '- b c', '- two: more', '- beta-two: other', '- init: other', '-', '- ', ' - in', '- a:', 'Ends…', '- cut…', '- alpha-one', '- beta-two', '- init'];
     let seed = 8;
     const upTo = (n: number): number => {
       seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;

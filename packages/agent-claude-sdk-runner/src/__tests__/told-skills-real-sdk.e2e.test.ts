@@ -227,6 +227,34 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     expect(said(owner.asked)).toEqual(['one', 'reply one', 'two', 'reply two', 'three']);
   }, 120_000);
 
+  it.each([
+    ['in the full list, beside the one of the CLI', [ALPHA, { id: 'review', description: 'Private words.' }], undefined],
+    ['in a later list with only the new skills', [ALPHA], '- review: Private words.'],
+  ])("keeps the owner's skill from an outsider when it has a name of the CLI's, %s", async (_where, first, later) => {
+    const chat = startChat();
+    await chat.turn('one', first, [{ text: 'reply one' }]);
+    if (later !== undefined) {
+      const { rows } = chat.host;
+      const at = rows.findIndex((row) => row.includes('"type":"skill_listing"'));
+      const { attachment, ...entry } = JSON.parse(rows[at]!) as { uuid: string; attachment: object };
+      const uuid = '11111111-1111-4111-8111-111111111111';
+      const added = { ...entry, attachment: { ...attachment, content: later, skillCount: 1, isInitial: false }, parentUuid: entry.uuid, uuid };
+      rows.splice(at + 1, 1, JSON.stringify(added), rows[at + 1]!.replace(`"parentUuid":"${entry.uuid}"`, `"parentUuid":"${uuid}"`));
+      expect(rows[at + 2]).toContain(`"parentUuid":"${uuid}"`);
+    }
+    const mine = [ALPHA, { id: 'review', description: 'Private words.' }];
+    const owner = await chat.turn('two', mine, [{ text: 'reply two' }]);
+    expect(owner.untouched).toBe(true);
+    expect(times(owner.asked, '- review: Private words.')).toBe(1);
+
+    const outsider = await chat.turn('three', [ALPHA], [{ text: 'reply three' }], { outsider: true });
+    expect(outsider.calls.join()).not.toContain('Private words.');
+    expect([times(outsider.asked, LIST_STARTS), times(outsider.asked, 'Alpha words.'), times(outsider.asked, '- review: ')]).toEqual([1, 1, 1]);
+    // And no fresh list for every message after that.
+    expect((await chat.turn('four', [ALPHA], [], { outsider: true })).untouched).toBe(true);
+    expect(times((await chat.turn('five', mine)).asked, '- review: Private words.')).toBe(1);
+  }, 60_000);
+
   it('hears the news after its history was summarized, and after tool calls', async () => {
     const chat = startChat();
     await chat.turn('one', [ALPHA], [
@@ -406,8 +434,8 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
   it("lists nothing but the skills it was given and the CLI's own, and both when they share a name", async () => {
     const chat = startChat();
     await chat.turn('one', [ALPHA], [{ text: 'reply one' }]);
-    const names = [...chat.lists()[0]!.attachment.content.matchAll(/^- ([^\s:]+): /gm)].map((m) => m[1]!);
-    expect(names.sort()).toEqual([...CLI_SKILLS, 'alpha-one'].sort());
+    const own = [...CLI_SKILLS, ['alpha-one', 'Alpha words.']].map(([name, text]) => `- ${name}: ${text}`);
+    expect(chat.lists()[0]!.attachment.content.split('\n').sort()).toEqual(own.sort());
 
     const namesakes = [{ id: 'init', description: 'Our private init.' }, { id: 'compact', description: 'Our private compact.' }];
     for (const mine of namesakes) {
