@@ -82,7 +82,7 @@ export function takeResolutionFocus(el: HTMLElement | null | undefined): void {
  * a marked consent region or a conversation's `Thread`, so a marked region inside
  * a thread wins over the thread around it.
  */
-export function consentRegionOf(from: HTMLElement | null | undefined): HTMLElement | null {
+export function consentRegionOf(from: Element | null | undefined): HTMLElement | null {
   return from?.closest<HTMLElement>(`[${CONSENT_REGION_ATTR}], [${THREAD_ATTR}]`) ?? null;
 }
 

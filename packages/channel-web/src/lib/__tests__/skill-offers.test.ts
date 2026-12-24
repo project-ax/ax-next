@@ -6,6 +6,7 @@ import {
   refreshSkillOffers,
   resetSkillOffers,
   settleSkillOffer,
+  useNewSkillOffer,
   useSkillOfferReads,
   useSkillOffers,
 } from '../skill-offers';
@@ -97,6 +98,72 @@ describe('the offers that wait', () => {
     act(() => letGoOfSkillOffer(TWO.offerId));
     expect(titles(now.current.shown)).toEqual(['One']);
   });
+
+  it('is the same list after a read that found nothing new, so nothing is drawn again', async () => {
+    let drawn = 0;
+    const now = renderHook(() => {
+      drawn += 1;
+      return useSkillOffers();
+    }).result;
+    answer(TWO, ONE);
+    await act(refreshSkillOffers);
+    const before = { list: now.current, drawn };
+    answer(TWO, ONE);
+    await act(refreshSkillOffers);
+    expect(now.current).toBe(before.list);
+    expect(drawn).toBe(before.drawn);
+    // The skill it would change was deleted: the same offer, and something new to say.
+    answer({ ...TWO, replaces: 'notes', replacesTitle: null }, ONE);
+    await act(refreshSkillOffers);
+    expect(now.current.waiting[0]!.replaces).toBe('notes');
+  });
+});
+
+describe('useNewSkillOffer', () => {
+  const inChat = (o: typeof ONE, conversationId: string | null) => ({ ...o, conversationId });
+  const news = (conversationId: string | null) =>
+    renderHook((p: { chat: string | null }) => useNewSkillOffer(p.chat)?.title ?? null, { initialProps: { chat: conversationId } });
+  const list = async (...offers: unknown[]) => {
+    answer(...offers);
+    await act(refreshSkillOffers);
+  };
+
+  it('is the one that came in while the chat was open, until it has its answer', async () => {
+    const { result } = news('c1');
+    await list(inChat(ONE, 'c1'));
+    expect(result.current).toBeNull();
+    await list(inChat(TWO, 'c1'), inChat(ONE, 'c1'));
+    expect(result.current).toBe('Two');
+    await list(inChat(TWO, 'c1'), inChat(ONE, 'c1'));
+    expect(result.current).toBe('Two');
+    act(() => settleSkillOffer(TWO.offerId));
+    expect(result.current).toBeNull();
+  });
+
+  it('is nothing for another chat, nor for what was there when this one was opened', async () => {
+    const { result, rerender } = news('c1');
+    await list();
+    await list(inChat(ONE, 'c2'));
+    expect(result.current).toBeNull();
+    rerender({ chat: 'c2' });
+    expect(result.current).toBeNull();
+  });
+
+  it('is there when a new chat gets its id with its first offer', async () => {
+    const { result, rerender } = news(null);
+    await list();
+    await list(inChat(ONE, 'c9'));
+    rerender({ chat: 'c9' });
+    expect(result.current).toBe('One');
+  });
+
+  it('doesn’t take an old one for news when the first read failed', async () => {
+    const { result } = news('c1');
+    fetchMock.mockImplementationOnce(async () => new Response(null, { status: 500 }));
+    await act(refreshSkillOffers);
+    await list(inChat(ONE, 'c1'));
+    expect(result.current).toBeNull();
+  });
 });
 
 describe('useSkillOfferReads', () => {
@@ -121,11 +188,21 @@ describe('useSkillOfferReads', () => {
     expect(reads()).toBe(3);
   });
 
-  it('keeps asking while a chat is on screen, and only then', () => {
+  it('waits for an answer before it asks again', async () => {
+    const slow = later();
+    renderHook(() => useSkillOfferReads({ place: 'chat-1', inChat: true, visible: true }));
+    vi.advanceTimersByTime(30_000);
+    expect(reads()).toBe(1);
+    slow();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads()).toBe(2);
+  });
+
+  it('keeps asking while a chat is on screen, and only then', async () => {
     const { rerender, unmount } = renderHook((p: { visible: boolean }) => useSkillOfferReads({ ...p, place: 'chat-1', inChat: true }), {
       initialProps: { visible: true },
     });
-    vi.advanceTimersByTime(30_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(reads()).toBe(4);
     rerender({ visible: false });
     vi.advanceTimersByTime(30_000);
