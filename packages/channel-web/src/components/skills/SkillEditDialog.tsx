@@ -21,6 +21,12 @@ const FIELD: Partial<Record<SkillRefusal, Field>> = {
   'invalid-steps': 'steps',
 };
 
+/**
+ * A double-click on `Save`, or Enter held down, reaches `Save anyway` before anyone has read the warning. A press this
+ * soon is ignored, and the wait starts again.
+ */
+const TOO_SOON_MS = 500;
+
 interface Props {
   skill: SkillPageData;
   /** The skill is no longer the one the page read. */
@@ -31,15 +37,15 @@ interface Props {
 export function SkillEditDialog({ skill, onStale, onClose }: Props) {
   const [draft, setDraft] = useState({ title: skill.title, description: skill.description, steps: skill.steps });
   const [refused, setRefused] = useState<{ field: Field; message: string } | null>(null);
-  // They've read the warning about exactly this text.
-  const [warned, setWarned] = useState(false);
+  // The warning about exactly this text, and when it came up.
+  const [warning, setWarning] = useState<{ refusal: SkillRefused; at: number } | null>(null);
   const guard = useLeaveGuard((['title', 'description', 'steps'] as const).some((name) => draft[name] !== skill[name]));
   const field = (name: Field) => ({
     value: draft[name],
     onChange: (value: string) => {
       setDraft((d) => ({ ...d, [name]: value }));
       setRefused((r) => (r?.field === name ? null : r));
-      setWarned(false);
+      setWarning(null);
     },
     error: refused?.field === name ? refused.message : undefined,
   });
@@ -47,9 +53,10 @@ export function SkillEditDialog({ skill, onStale, onClose }: Props) {
   async function save() {
     setRefused(null);
     try {
-      await saveSkill(skill.id, { ...draft, revision: skill.revision, ...(warned ? { anyway: true } : {}) });
+      if (warning !== null && performance.now() - warning.at < TOO_SOON_MS) throw warning.refusal;
+      await saveSkill(skill.id, { ...draft, revision: skill.revision, ...(warning !== null ? { anyway: true } : {}) });
     } catch (e) {
-      setWarned(e instanceof SkillRefused && e.code === 'unsafe');
+      setWarning(e instanceof SkillRefused && e.code === 'unsafe' ? { refusal: e, at: performance.now() } : null);
       const about = e instanceof SkillRefused ? FIELD[e.code] : undefined;
       if (about !== undefined) {
         setRefused({ field: about, message: (e as SkillRefused).message });
@@ -69,7 +76,7 @@ export function SkillEditDialog({ skill, onStale, onClose }: Props) {
       size="lg"
       open
       onOpenChange={() => leaveThen(onClose)}
-      submitLabel={warned ? 'Save anyway' : 'Save'}
+      submitLabel={warning !== null ? 'Save anyway' : 'Save'}
       submitDisabled={Object.values(draft).some((text) => text.trim() === '')}
       onSubmit={save}
       errorMessage={saveFailure}

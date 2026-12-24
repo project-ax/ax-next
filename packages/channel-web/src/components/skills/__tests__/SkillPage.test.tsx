@@ -1,6 +1,6 @@
 /** One skill's page and its Edit dialog, through the real client, with only the server stood in for. */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast, ToastRegion } from '@project-ax/ui';
 import { LeaveGuardHost } from '@/lib/leave-guard';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
@@ -323,9 +323,37 @@ describe('editing', () => {
       expect(await form.dialog.findByText(WARNING)).toBeInTheDocument();
       return { server, form, buttons: () => form.dialog.getAllByRole('button').map((b) => b.textContent) };
     }
+    const later = (ms: number) => {
+      const now = performance.now.bind(performance);
+      clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + ms);
+    };
+    let clock: MockInstance | null = null;
+    afterEach(() => {
+      clock?.mockRestore();
+    });
+    const SAVES_ANYWAY = [
+      ['a click', (form: Awaited<ReturnType<typeof edit>>) => fireEvent.click(form.dialog.getByRole('button', { name: 'Save anyway' }))],
+      ['Enter in a field', (form: Awaited<ReturnType<typeof edit>>) => fireEvent.submit(form.name().closest('form')!)],
+    ] as const;
+
+    it.each(SAVES_ANYWAY)('ignores %s that comes before anyone could have read it', async (_how, saveAnyway) => {
+      const { server, form, buttons } = await warned();
+      saveAnyway(form);
+      await act(async () => {});
+      expect(server.saves).toHaveLength(1);
+      expect(server.skills[0]!.steps).toBe(NOTES().steps);
+      expect(form.dialog.getByText(WARNING)).toBeInTheDocument();
+      expect(buttons()).toEqual(['Cancel', 'Save anyway']);
+      later(500);
+      saveAnyway(form);
+      await closed();
+      expect(server.saves).toHaveLength(2);
+      expect(server.saves[1]).toHaveProperty('anyway', true);
+    });
 
     it('keeps what was typed, and saves the same again when they say so', async () => {
       const { server, form, buttons } = await warned();
+      later(500);
       expect(form.steps()).toHaveValue('Send the customer a password reset link.');
       expect(server.skills[0]!.steps).toBe(NOTES().steps);
       expect(buttons()).toEqual(['Cancel', 'Save anyway']);
@@ -350,6 +378,7 @@ describe('editing', () => {
 
     it('doesn’t offer to save over anything else', async () => {
       const { server, form, buttons } = await warned();
+      later(500);
       Object.assign(server.skills[0]!, { revision: 'r2' });
       fireEvent.click(form.dialog.getByRole('button', { name: 'Save anyway' }));
       expect(await form.dialog.findByText('It changed.')).toBeInTheDocument();
