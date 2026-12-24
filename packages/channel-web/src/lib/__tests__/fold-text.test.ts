@@ -50,7 +50,8 @@ describe('foldText', () => {
       'if a:',
       `${' '.repeat(300)}b = 1${' '.repeat(120)}# as wide as they like`,
       `| Name${' '.repeat(90)}| Price${' '.repeat(90)}|`,
-      `${' '.repeat(200)}`,
+      `Total${' '.repeat(90)}\t# with tax`,
+      ...Array<string>(3).fill(' '.repeat(200)),
       `\t\t${' '.repeat(100)}c`,
       'Read the quotes.',
     ].join('\n');
