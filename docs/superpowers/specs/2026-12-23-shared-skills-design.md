@@ -28,6 +28,8 @@ The screens are the approved prototype: Storybook, "Simpler AX / 9 Lifted with o
   "Friday client update", or "Ticket triage, from Noor", that opens the skill.
 - **Share.** A skill you own has **Share**. An admin sees it on Today, steps included, and says yes or no.
 - **Skills page.** Yours first, then "From your team". Nothing to install, attach, switch on or browse.
+- **Long lists.** Past eight skills, the Skills page and "Use a skill" get a search field, over names, descriptions and
+  authors. Both are in A to Z order, yours first, and picking never moves a row.
 - **One skill.** Its steps, **Use it**, **Share**, "Works with Mail". Edit, Stop sharing and Delete are in its menu.
 
 One difference from the prototype: there, an agent's own offer ("Do it this way every time?") saved the skill without
