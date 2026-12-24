@@ -152,7 +152,8 @@ export interface Agent {
    * derives from keyMode→scope, TASK-96). Written only via
    * agents:attach-connector / agents:detach-connector (one id per call), never
    * agents:create / agents:update. Empty/absent ⟹ no attached connectors.
-   * The orchestrator resolves each via connectors:resolve into sandbox reach.
+   * The orchestrator turns the list into sandbox reach through
+   * connectors:list-effective.
    */
   connectorAttachments: string[];
   /**

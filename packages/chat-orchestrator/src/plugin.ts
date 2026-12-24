@@ -367,7 +367,7 @@ export function createChatOrchestratorPlugin(
         },
       );
 
-      bus.subscribe<{ reason?: string; reqId?: string; foldedReqIds?: unknown }>(
+      bus.subscribe<{ reason?: string; reqId?: string; foldedReqIds?: unknown; role?: unknown }>(
         'chat:turn-end',
         PLUGIN_NAME,
         async (ctx, payload) => {
@@ -496,9 +496,11 @@ export function createChatOrchestratorPlugin(
       // the default priority, and a refusal ends the fire before this
       // subscriber runs, so a resume that never ran is never recorded. A gate
       // skipped at its bound lets the delivery go on, so this still records
-      // that one. Only a streamed resume (the payload's `streamed`) is
-      // recorded: a dark one's reqId is a stand-in that no caller follows, so
-      // telling it would only leave an error in the thread.
+      // that one. A failed restart tells only a streamed resume (the payload's
+      // `streamed`): a dark one's reqId is a stand-in that no caller follows,
+      // so telling it would only leave an error in the thread. A dark one is
+      // recorded apart, and only so that a changed skill list doesn't close the
+      // sandbox while the agent still writes that reply.
       const CHAT_RESUME_RECORD_PRIORITY = 100;
       bus.subscribe<unknown>(
         'chat:resume',

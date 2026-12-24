@@ -713,9 +713,9 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
       //
       // QUARANTINE is the row's `status === 'quarantined'` (set by the
       // skills:propose gate when skills:scan flagged it) — a quarantined skill is
-      // OMITTED so the model never sees its name/description. `pending` / `active`
-      // both project; a `pending` skill's bytes are withheld by the orchestrator
-      // until it flips to `active`. skills:list-authored is a soft dep
+      // OMITTED. `pending` / `active` both project. Nothing here reaches a
+      // sandbox: the one caller is the skill grant, which asks whether an id is
+      // one of the agent's drafts. skills:list-authored is a soft dep
       // (hasService-guarded): a preset without the skills store yields no authored
       // skills — the safe default.
       bus.registerService<AgentsResolveAuthoredSkillsInput, AgentsResolveAuthoredSkillsOutput>(
@@ -746,7 +746,7 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
 
           const skills: AuthoredResolvedSkill[] = [];
           for (const b of rows) {
-            if (b.status === 'quarantined') continue; // omit — model never sees it
+            if (b.status === 'quarantined') continue; // omit
 
             const proj = projectAuthoredBundle(b.manifestYaml);
             if (proj === null) continue; // unparseable — skip (defensive)
@@ -758,10 +758,8 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
               bodyMd: b.bodyMd,
               manifestYaml: proj.manifestYaml,
               files: b.files,
-              // TASK-76 (§D3): forward the gate verdict so the orchestrator
-              // materializes only `active` skills' bytes into the spawn; a
-              // `pending` skill projects nothing until a human approves. The row
-              // is `active` | `pending` here (quarantined was `continue`d above).
+              // TASK-76 (§D3): the gate verdict. The row is `active` | `pending`
+              // here (quarantined was `continue`d above).
               status: b.status === 'active' ? 'active' : 'pending',
             });
           }

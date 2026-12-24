@@ -61,6 +61,8 @@ interface SetupOptions {
   /** False: a preset without @ax/skills. */
   skillsLoaded?: boolean;
   attachments?: string[];
+  /** The agent's own turn limit. Without one it has the host's (`chatTimeoutMs` below). */
+  turnLimitMinutes?: number;
   /** Every place a skill used to reach a session from names this connector. */
   oldSourcesName?: string;
 }
@@ -73,13 +75,18 @@ async function setup(opts: SetupOptions = {}) {
     /** The next read waits for this, then answers with the list as it is by then. */
     holdNext: null as Promise<void> | null,
   };
+  /** How long an answer takes: `session:is-alive` for these requests, and closing a proxy session. */
+  const takesMs = { isAlive: new Map<string, number>(), proxyClose: 0 };
+  const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
   const asked: Array<{ userId: string; outsider: boolean }> = [];
   const agentRow = {
     ...AGENT,
     connectorAttachments: [...(opts.attachments ?? [])],
+    ...(opts.turnLimitMinutes !== undefined ? { turnLimitMinutes: opts.turnLimitMinutes } : {}),
     ...(opts.oldSourcesName !== undefined ? { skillAttachments: [{ skillId: 'old', credentialBindings: {} }] } : {}),
   };
-  const row = { activeSessionId: null as string | null };
+  /** Conversation → the sandbox its row names. */
+  const activeSession = new Map<string, string>();
   const live = new Set<string>();
   const exits: Array<() => void> = [];
   const opened: Opened[] = [];
@@ -105,19 +112,29 @@ async function setup(opts: SetupOptions = {}) {
       if (entry.type === 'user-message') queued.push({ sessionId, reqId: entry.reqId });
       return { cursor: 0 };
     },
-    'session:terminate': async (_c, input) => {
+    'session:terminate': async (c, input) => {
       const { sessionId } = input as { sessionId: string };
       terminated.push(sessionId);
       live.delete(sessionId);
+      // As both session stores do: it is how a reply still running there ends.
+      await h.bus.fire('session:terminate', c, { sessionId });
       return {};
     },
-    'session:is-alive': async (_c, input) => ({ alive: live.has((input as { sessionId: string }).sessionId) }),
-    'conversations:get': async (_c, input) => ({
-      conversation: { ...(input as object), agentId: AGENT.id, activeSessionId: row.activeSessionId, activeReqId: null },
-    }),
+    'session:is-alive': async (c, input) => {
+      const alive = live.has((input as { sessionId: string }).sessionId);
+      const ms = takesMs.isAlive.get(c.reqId) ?? 0;
+      if (ms > 0) await sleep(ms);
+      return { alive };
+    },
+    'conversations:get': async (_c, input) => {
+      const { conversationId } = input as { conversationId: string };
+      const activeSessionId = activeSession.get(conversationId) ?? null;
+      return { conversation: { ...(input as object), agentId: AGENT.id, activeSessionId, activeReqId: null } };
+    },
     'conversations:bind-session': async (_c, input) => {
-      row.activeSessionId = (input as { sessionId: string }).sessionId;
-      live.add(row.activeSessionId);
+      const { conversationId, sessionId } = input as { conversationId: string; sessionId: string };
+      activeSession.set(conversationId, sessionId);
+      live.add(sessionId);
       return undefined;
     },
     'proxy:open-session': async (_c, input) => {
@@ -128,7 +145,10 @@ async function setup(opts: SetupOptions = {}) {
       });
       return { proxyEndpoint: 'tcp://127.0.0.1:1', caCertPem: 'CA', envMap: {}, proxyAuthToken: 'a'.repeat(32) };
     },
-    'proxy:close-session': async () => ({}),
+    'proxy:close-session': async () => {
+      if (takesMs.proxyClose > 0) await sleep(takesMs.proxyClose);
+      return {};
+    },
     'sandbox:open-session': async (_c, input) => {
       const i = input as { installedSkills?: Opened['installed']; services?: unknown };
       const last = opened.at(-1)!;
@@ -172,7 +192,8 @@ async function setup(opts: SetupOptions = {}) {
     return undefined;
   });
 
-  const ctxFor = (o: { sessionId: string; reqId: string; source?: AgentContextSource; userId?: string }) =>
+  interface Sender { source?: AgentContextSource; userId?: string; conversationId?: string }
+  const ctxFor = (o: Sender & { sessionId: string; reqId: string }) =>
     makeAgentContext({
       agentId: AGENT.id, userId: AGENT.ownerId, conversationId: 'conv-1', ...o,
       logger: createLogger({
@@ -182,12 +203,34 @@ async function setup(opts: SetupOptions = {}) {
     });
   const endTurn = (sessionId: string, reqId: string) =>
     h.bus.fire('chat:turn-end', ctxFor({ sessionId, reqId: 'ipc' }), { reason: 'user-message-wait', reqId });
+  /** What the runner sends for a turn no request follows: it names none. A turn that used a tool ends in two. */
+  const endUnnamedTurn = (
+    sessionId: string,
+    { role = 'assistant', conversationId = 'conv-1' }: { role?: 'tool' | 'assistant'; conversationId?: string } = {},
+  ) =>
+    h.bus.fire('chat:turn-end', ctxFor({ sessionId, reqId: 'ipc', conversationId }), { reason: 'user-message-wait', role });
+  let decisions = 0;
+  /**
+   * What @ax/decisions fires before a person's answer wakes the agent. Only an
+   * approval can have a request that follows the reply (`streamed`); a No never
+   * has one. Returns the reply's request id, which means nothing for a No.
+   */
+  const answerDecision = async (outcome: 'approved' | 'dismissed', conversationId = 'conv-1'): Promise<string> => {
+    decisions += 1;
+    const reqId = `cont-${decisions}`;
+    await h.bus.fire(
+      'chat:resume',
+      ctxFor({ sessionId: `decision-${decisions}`, reqId, conversationId, source: 'routine' }),
+      { decisionId: `dec-${decisions}`, outcome, streamed: outcome === 'approved' },
+    );
+    return reqId;
+  };
 
   let n = 0;
   return {
-    list, asked, agentRow, opened, queued, terminated, resolvedConnectors, turnErrors, logs, endTurn, h,
+    list, takesMs, asked, agentRow, opened, queued, terminated, resolvedConnectors, turnErrors, logs, endTurn, endUnnamedTurn, answerDecision, h,
     /** Send the next message. It would open a sandbox called `s-<n>`, and its request is `req-<n>`. */
-    send(o: { source?: AgentContextSource; userId?: string } = {}) {
+    send(o: Sender = {}) {
       n += 1;
       const reqId = `req-${n}`;
       const outcome = h.bus.call<unknown, AgentOutcome>(
@@ -204,7 +247,7 @@ async function setup(opts: SetupOptions = {}) {
       });
     },
     /** Send a message, let the runner answer it, and say which sandbox did. */
-    async turn(o: { source?: AgentContextSource; userId?: string } = {}): Promise<string> {
+    async turn(o: Sender = {}): Promise<string> {
       const { reqId, outcome } = this.send(o);
       const sessionId = await this.sandboxOf(reqId);
       await endTurn(sessionId, reqId);
@@ -268,22 +311,160 @@ describe("a changed skill list reaches the agent at its next message", () => {
   it('a change made while the agent carries on after an approval does not cut that reply either', async () => {
     const t = await setup();
     await t.turn();
-    await t.h.bus.fire(
-      'chat:resume',
-      makeAgentContext({
-        sessionId: 'decision-1', agentId: AGENT.id, userId: AGENT.ownerId, conversationId: 'conv-1',
-        reqId: 'cont-1', source: 'routine',
-      }),
-      { decisionId: 'dec-1', outcome: 'approved', streamed: true },
-    );
+    const reply = await t.answerDecision('approved');
     t.list.skills = [skill('a', 'a2')];
     const joins = t.send();
     expect(await t.sandboxOf(joins.reqId)).toBe('s-1');
     expect(t.terminated).toEqual([]);
-    await t.endTurn('s-1', 'cont-1');
+    await t.endTurn('s-1', reply);
     await t.endTurn('s-1', joins.reqId);
     await joins.outcome;
     expect(await t.turn()).toBe('s-3');
+    t.close();
+  });
+
+  // A No wakes the agent too. Nobody streams that reply, so its turn-end names
+  // no request, and its text is saved only then: cut, it is lost.
+  it('a change made while the agent answers a No does not cut that reply either', async () => {
+    const t = await setup();
+    await t.turn();
+    await t.answerDecision('dismissed');
+    t.list.skills = [skill('a', 'a2')];
+    const joins = t.send(); // saying No, then typing a correction
+    expect(await t.sandboxOf(joins.reqId)).toBe('s-1');
+    expect(t.terminated).toEqual([]);
+    await t.endUnnamedTurn('s-1');
+    await t.endTurn('s-1', joins.reqId);
+    expect(await joins.outcome).toEqual({ kind: 'complete', messages: [] });
+    expect(await t.turn()).toBe('s-3');
+    t.close();
+  });
+
+  it('a reply to a No that used a tool ends in two parts, and only the second is the end', async () => {
+    const t = await setup();
+    await t.turn();
+    await t.answerDecision('dismissed');
+    t.list.skills = [skill('a', 'a2')];
+    await t.endUnnamedTurn('s-1', { role: 'tool' });
+    const joins = t.send();
+    expect(await t.sandboxOf(joins.reqId)).toBe('s-1');
+    await t.endUnnamedTurn('s-1');
+    await t.endTurn('s-1', joins.reqId);
+    await joins.outcome;
+    expect(await t.turn()).toBe('s-3');
+    t.close();
+  });
+
+  it('after two Nos, the end of the first reply is not taken for the end of both', async () => {
+    const t = await setup();
+    await t.turn();
+    await t.answerDecision('dismissed');
+    await t.answerDecision('dismissed');
+    t.list.skills = [skill('a', 'a2')];
+    await t.endUnnamedTurn('s-1');
+    const joins = t.send();
+    expect(await t.sandboxOf(joins.reqId)).toBe('s-1');
+    await t.endUnnamedTurn('s-1');
+    await t.endTurn('s-1', joins.reqId);
+    await joins.outcome;
+    expect(await t.turn()).toBe('s-3');
+    t.close();
+  });
+
+  it('a No said while the agent is still writing is answered after that, and the end of the first reply is not the end of both', async () => {
+    const t = await setup();
+    await t.turn();
+    const running = t.send();
+    expect(await t.sandboxOf(running.reqId)).toBe('s-1');
+    await t.answerDecision('dismissed');
+    await t.endTurn('s-1', running.reqId);
+    await running.outcome;
+    t.list.skills = [skill('a', 'a2')];
+    expect(await t.turn()).toBe('s-1');
+    await t.endUnnamedTurn('s-1');
+    expect(await t.turn()).toBe('s-4');
+    t.close();
+  });
+
+  it('what runs in another conversation holds nothing back here, and what ends there ends nothing here', async () => {
+    const t = await setup();
+    const there = { conversationId: 'conv-2' };
+    expect(await t.turn(there)).toBe('s-1');
+    expect(await t.turn()).toBe('s-2');
+    const running = t.send(there);
+    expect(await t.sandboxOf(running.reqId)).toBe('s-1');
+    await t.answerDecision('dismissed', 'conv-2');
+    t.list.skills = [skill('a', 'a2')];
+    expect(await t.turn()).toBe('s-4');
+    await t.endTurn('s-1', running.reqId);
+    await running.outcome;
+    await t.endUnnamedTurn('s-1', there);
+
+    await t.answerDecision('dismissed');
+    await t.answerDecision('dismissed', 'conv-2');
+    await t.endUnnamedTurn('s-1', there);
+    t.list.skills = [skill('a', 'a3')];
+    expect(await t.turn()).toBe('s-4');
+    await t.endUnnamedTurn('s-4');
+    expect(await t.turn()).toBe('s-6');
+    t.close();
+  });
+
+  it("a No whose reply went down with its sandbox does not stand in for the next one's", async () => {
+    const t = await setup();
+    await t.turn();
+    await t.answerDecision('dismissed');
+    t.agentRow.connectorAttachments = ['linear']; // this one does not wait for a reply
+    expect(await t.turn()).toBe('s-2');
+    await t.answerDecision('dismissed');
+    await t.endUnnamedTurn('s-2');
+    t.list.skills = [skill('a', 'a2')];
+    expect(await t.turn()).toBe('s-3');
+    t.close();
+  });
+
+  // The entry was recorded, then the delivery failed. No turn-end will ever
+  // say so. No reply can run for longer than the agent's turn limit.
+  it.each(['approved', 'dismissed'] as const)(
+    'a decision (%s) whose reply never ran stops holding the old skills after the agent\'s turn limit',
+    async (outcome) => {
+      const t = await setup({ turnLimitMinutes: 10 });
+      await t.turn();
+      await t.answerDecision(outcome);
+      t.list.skills = [skill('a', 'a2')];
+      const realNow = performance.now.bind(performance);
+      let laterMs = 9 * 60_000;
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => realNow() + laterMs);
+      try {
+        expect(await t.turn()).toBe('s-1');
+        laterMs = 11 * 60_000;
+        expect(await t.turn()).toBe('s-3');
+      } finally {
+        clock.mockRestore();
+      }
+      t.close();
+    },
+  );
+
+  // Both find the old sandbox on the conversation. If the first closed it, the
+  // second would be sent there anyway, and lost.
+  it.each([
+    ['in step', 0],
+    ['with the second a little behind', 5],
+  ])('two messages sent at once after a change (%s) are both answered, and the next one gets the fresh sandbox', async (_how, behindMs) => {
+    const t = await setup();
+    await t.turn();
+    t.list.skills = [skill('a', 'a2')];
+    const both = [t.send(), t.send()];
+    t.takesMs.isAlive.set(both[1]!.reqId, behindMs);
+    t.takesMs.proxyClose = 30;
+    const sandboxes = await Promise.all(both.map((m) => t.sandboxOf(m.reqId)));
+    for (const [i, m] of both.entries()) await t.endTurn(sandboxes[i]!, m.reqId);
+    const complete = { kind: 'complete', messages: [] };
+    expect(await Promise.all(both.map((m) => m.outcome))).toEqual([complete, complete]);
+    expect(t.turnErrors).toEqual([]);
+    expect(sandboxes).toEqual(['s-1', 's-1']);
+    expect(await t.turn()).toBe('s-4');
     t.close();
   });
 

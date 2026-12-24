@@ -1077,35 +1077,31 @@ interface InstalledSkillForSandbox {
    */
   files: { path: string; contents: string }[];
   /**
-   * Phase B (capabilities.mcpServers) — bundled MCP servers declared by the
-   * skill's manifest. Sandbox plugins materialize one `.mcp.json` per skill
-   * alongside SKILL.md so the SDK auto-discovers bundled MCP servers via
-   * its `'project'` setting source. Empty array when the manifest omits
-   * `capabilities.mcpServers` — every entry stays grouped per-skill (no
-   * cross-skill union; the `.mcp.json` shape is per-directory).
+   * The MCP servers a connector's entry brings. A skill's entry has none
+   * (TASK-1391). The sandbox writes them to a `.mcp.json` next to that entry's
+   * SKILL.md, and the runner loads them from there itself
+   * (agent-runner-core/projected-mcp-servers.ts).
    */
   mcpServers: McpServerSpecForOrch[];
   /**
-   * TASK-14 (CLI-1 part 2) — the skill's top-level `capabilities.allowedHosts`
-   * + `capabilities.credentials` slots, forwarded so the runner can wire
-   * skill-declared credentials into `git`'s HTTP Basic auth (a host-scoped
+   * TASK-14 (CLI-1 part 2) — the connector's `capabilities.allowedHosts` +
+   * `capabilities.credentials` slots, forwarded so the runner can wire its
+   * credentials into `git`'s HTTP Basic auth (a host-scoped
    * `url.<base>.insteadOf` rewrite carrying the `ax-cred:<hex>` placeholder for
    * each credentialed host). Without this, `git clone https://<host>/...` over
    * the proxy bails with "could not read Username" because git — unlike the
    * model's explicit `$SLOT` curl usage — never sends the placeholder. Only the
    * opaque placeholder is wired (real secrets stay host-side, I1); the rewrite
-   * is scoped to the declared hosts only (I5). Only a connector's entry has
-   * any; threading them avoids re-parsing the SKILL.md YAML at the runner's
-   * trust boundary.
+   * is scoped to the declared hosts only (I5). A skill's entry has none.
    */
   allowedHosts: string[];
   /**
-   * TASK-86 — `slot` is the BARE env-var name the skill reads (e.g.
-   * `LINEAR_API_KEY`); `placeholder` is the skill's OWN resolved
-   * `ax-cred:<hex>` token, threaded so git HTTP-Basic wiring uses the skill's
-   * own credential even when another skill won the flat-env stamp for the same
-   * bare name. Optional + back-compat: when absent, git wiring falls back to
-   * `envMap[slot]` (the pre-TASK-86 path).
+   * TASK-86 — `slot` is the BARE env-var name (e.g. `LINEAR_API_KEY`);
+   * `placeholder` is the connector's OWN resolved `ax-cred:<hex>` token,
+   * threaded so git HTTP-Basic wiring uses its own credential even when another
+   * connector won the flat-env stamp for the same bare name. Optional +
+   * back-compat: when absent, git wiring falls back to `envMap[slot]` (the
+   * pre-TASK-86 path).
    */
   credentials: Array<{ slot: string; kind: 'api-key'; placeholder?: string | undefined }>;
 }
@@ -1982,7 +1978,7 @@ export function createOrchestrator(
 ): {
   runAgentInvoke(ctx: AgentContext, input: AgentInvokeInput): Promise<AgentOutcome>;
   onChatEnd(ctx: AgentContext, payload: { outcome: AgentOutcome }): Promise<void>;
-  onTurnEnd(ctx: AgentContext, payload?: { reqId?: string; foldedReqIds?: unknown }): void;
+  onTurnEnd(ctx: AgentContext, payload?: { reqId?: string; foldedReqIds?: unknown; role?: unknown }): void;
   onSessionTerminate(ctx: AgentContext, payload: { sessionId?: string }): Promise<void>;
   applyCapabilityGrant(
     ctx: AgentContext,
@@ -2068,12 +2064,14 @@ export function createOrchestrator(
   // that the session-level signals can't see yet: one still being assembled
   // or cold-spawning (no waiter before registerWaiter), and one routed into
   // the session but not yet bound to the conversation (no active_req_id
-  // before its bind). Bounded by the wrapper's finally, like the two sets
-  // above, and in-memory + single-replica like them.
+  // before its bind). A changed skill list asks it for the same reason, about
+  // the conversation's OTHER requests (`replyRunning`). Bounded by the
+  // wrapper's finally, like the two sets above, and in-memory +
+  // single-replica like them.
   const invokeConversationByReqId = new Map<string, string>();
-  function invokeInFlightFor(conversationId: string): boolean {
-    for (const inFlight of invokeConversationByReqId.values()) {
-      if (inFlight === conversationId) return true;
+  function invokeInFlightFor(conversationId: string | undefined, exceptReqId?: string): boolean {
+    for (const [reqId, inFlight] of invokeConversationByReqId) {
+      if (inFlight === conversationId && reqId !== exceptReqId) return true;
     }
     return false;
   }
@@ -3157,20 +3155,29 @@ export function createOrchestrator(
   }
 
   /**
-   * True while a reply is being written in this session: one of our requests
-   * waits for it (`sessionBusy`), or the agent carries on after an approval,
-   * which no request waits for (`resumedContinuations`). An approval whose
-   * reply never ran here keeps this true until the session closes, which only
-   * means that a changed skill waits that long.
+   * True while this session may be writing a reply, or be about to.
+   *
+   * One of the conversation's other messages is being answered, or is on its
+   * way here. On its way counts: it may have read the conversation already, and
+   * would still come to this session after we closed it. So of two messages
+   * sent at once, neither closes it, and the one after them does.
+   *
+   * Or the agent carries on after a decision, which no message of ours waits
+   * for: an approval (`resumedContinuations`) or a No (`unfollowedResumes`).
+   * We hear when such a reply ends, but not when it never ran. A reply may run
+   * for as long as the agent's turn limit, so one resumed before that no longer
+   * counts.
    */
-  function replyRunning(ctx: AgentContext, sessionId: string, openedAtResumeSeq: number): boolean {
-    if (sessionBusy(sessionId)) return true;
-    for (const c of resumedContinuations.values()) {
-      if (c.conversationId === ctx.conversationId && c.agentId === ctx.agentId && c.seq > openedAtResumeSeq) {
-        return true;
-      }
-    }
-    return false;
+  function replyRunning(ctx: AgentContext, openedAtResumeSeq: number, turnMs: number): boolean {
+    if (invokeInFlightFor(ctx.conversationId, ctx.reqId)) return true;
+    const oldest = performance.now() - turnMs;
+    return [...resumedContinuations.values(), ...unfollowedResumes].some(
+      (r) =>
+        r.conversationId === ctx.conversationId &&
+        r.agentId === ctx.agentId &&
+        r.seq > openedAtResumeSeq &&
+        r.at > oldest,
+    );
   }
 
   /**
@@ -3183,15 +3190,15 @@ export function createOrchestrator(
    * sandbox with the key this returns, so that happens once, not at every
    * message.
    *
-   * We never cut a reply for this. The message then queues behind it, and the
-   * one after compares again. Asked after the read, because a reply can start
-   * while we read.
+   * We never cut a reply for this. The message then joins it here, with this
+   * session's skills, and the one after compares again. Asked after the read,
+   * because a reply can start while we read.
    */
-  async function changedTurnSkillsKey(ctx: AgentContext, sessionId: string): Promise<string | null> {
+  async function changedTurnSkillsKey(ctx: AgentContext, sessionId: string, turnMs: number): Promise<string | null> {
     const opened = turnSkillsBySession.get(sessionId);
     if (opened === undefined) return null;
     const key = await readTurnSkillsKey(ctx);
-    if (key === null || key === opened.key || replyRunning(ctx, sessionId, opened.resumeSeq)) return null;
+    if (key === null || key === opened.key || replyRunning(ctx, opened.resumeSeq, turnMs)) return null;
     return key;
   }
 
@@ -3566,7 +3573,7 @@ export function createOrchestrator(
   // (forgetEndedContinuations): that request has ended; or once a swap claims
   // it, so two restarts whose runners both name it never both tell it.
   //
-  // What this records is a resume that a caller follows and that every gate
+  // What this map holds is a resume that a caller follows and that every gate
   // let through (TASK-1263). A resume whose payload isn't `streamed` runs
   // dark: its reqId is a stand-in that no caller follows and no turn-end
   // names, so a turn-error for it would only leave an error in the thread.
@@ -3588,24 +3595,43 @@ export function createOrchestrator(
   // Each entry also carries `seq`, the order it was recorded in (a repeat
   // resume gets the next one), so a swap can find the continuations resumed
   // while the restarting request ran and before its swap began, which the
-  // runner didn't fold (resumedBetween, TASK-1263).
+  // runner didn't fold (resumedBetween, TASK-1263). And `at`, when it was
+  // recorded (performance.now()), for replyRunning.
+  interface ResumedReply {
+    conversationId: string;
+    agentId: string;
+    seq: number;
+    at: number;
+  }
   const RESUMED_CONTINUATIONS_MAX = 256;
-  const resumedContinuations = new Map<string, { conversationId: string; agentId: string; seq: number }>();
+  const resumedContinuations = new Map<string, ResumedReply>();
   let resumeSeq = 0;
+  // The resumes that run dark (above), oldest first. A No always is one. The
+  // agent still writes a reply, and its text is saved only when the turn ends,
+  // so a changed skill list must not close the sandbox under it. That is all
+  // this is for: only replyRunning reads it, never a services restart. Same
+  // limit as the map. An entry goes when a turn that names no request ends
+  // (forgetEndedContinuations).
+  const unfollowedResumes: ResumedReply[] = [];
   // The last `seq` recorded when each agent:invoke started (runAgentInvoke),
   // by reqId: where the resumes its swap tells once the old runner is cut
   // off begin. Dropped when the invoke ends.
   const resumeSeqAtInvokeStart = new Map<string, number>();
   // `chat:resume`: observation only (usage-limits is the gate), so it never vetoes.
   function onChatResume(ctx: AgentContext, payload: unknown): void {
-    // Only a streamed resume (above). A producer that doesn't say is taken as dark.
     if (typeof payload !== 'object' || payload === null) return;
-    if ((payload as { streamed?: unknown }).streamed !== true) return;
     const { reqId, conversationId, agentId } = ctx;
-    if (typeof reqId !== 'string' || reqId.length === 0) return;
     if (typeof conversationId !== 'string' || conversationId.length === 0) return;
+    const resumed: ResumedReply = { conversationId, agentId, seq: ++resumeSeq, at: performance.now() };
+    // A producer that doesn't say is taken as dark.
+    if ((payload as { streamed?: unknown }).streamed !== true) {
+      unfollowedResumes.push(resumed);
+      if (unfollowedResumes.length > RESUMED_CONTINUATIONS_MAX) unfollowedResumes.shift();
+      return;
+    }
+    if (typeof reqId !== 'string' || reqId.length === 0) return;
     resumedContinuations.delete(reqId);
-    resumedContinuations.set(reqId, { conversationId, agentId, seq: ++resumeSeq });
+    resumedContinuations.set(reqId, resumed);
     while (resumedContinuations.size > RESUMED_CONTINUATIONS_MAX) {
       const oldest = resumedContinuations.keys().next();
       if (oldest.done === true) break;
@@ -3615,8 +3641,22 @@ export function createOrchestrator(
   // A chat:turn-end ends its own request and every one it names as folded.
   // Both lists are the runner's, so only an entry of the turn's own
   // conversation (host-stamped on its ctx) goes.
-  function forgetEndedContinuations(ctx: AgentContext, payload?: { reqId?: string; foldedReqIds?: unknown }): void {
-    if (resumedContinuations.size === 0 || ctx.conversationId === undefined) return;
+  //
+  // One that names no request ends a dark resume: the oldest that this session
+  // can be running, which is one recorded after it opened. Not the turn-end
+  // with the tool results (role `tool`): the reply's own always follows it.
+  function forgetEndedContinuations(
+    ctx: AgentContext,
+    payload?: { reqId?: string; foldedReqIds?: unknown; role?: unknown },
+  ): void {
+    if (ctx.conversationId === undefined) return;
+    const opened = turnSkillsBySession.get(ctx.sessionId);
+    if (payload?.reqId === undefined && payload?.role !== 'tool' && opened !== undefined) {
+      const oldest = unfollowedResumes.findIndex(
+        (r) => r.conversationId === ctx.conversationId && r.seq > opened.resumeSeq,
+      );
+      if (oldest !== -1) unfollowedResumes.splice(oldest, 1);
+    }
     const folded = payload?.foldedReqIds;
     const ended = [payload?.reqId, ...(Array.isArray(folded) ? folded : [])].filter(
       (id): id is string => typeof id === 'string',
@@ -4908,7 +4948,7 @@ export function createOrchestrator(
             // The turn's skills aren't the ones this session opened with. Also a
             // store read, so asked only of a session that is staying so far.
             if (!alreadyRetired && !connectorsChanged) {
-              changedSkillsKey = await changedTurnSkillsKey(ctx, candidate);
+              changedSkillsKey = await changedTurnSkillsKey(ctx, candidate, limits.turnMs);
             }
             const skillListChanged = changedSkillsKey !== null;
             const connectorSignedIn =
@@ -6900,7 +6940,7 @@ export function createOrchestrator(
 
   function onTurnEnd(
     ctx: AgentContext,
-    payload?: { reqId?: string; foldedReqIds?: unknown },
+    payload?: { reqId?: string; foldedReqIds?: unknown; role?: unknown },
   ): void {
     // I10 — rotate proxy credentials BEFORE the one-shot cancel, so that any
     // tool-call follow-ups inside the same turn (model→tool→model) pick up
@@ -6916,7 +6956,8 @@ export function createOrchestrator(
     // sign-in as `connector-needs-reconnect` naming the connector, rather than
     // the turn failing later at the provider with a bare 401.
     rotateSessionCredentials(ctx, ctx.sessionId);
-    // TASK-1257 — a continuation this turn-end ends needs no turn-error later.
+    // TASK-1257 — a continuation this turn-end ends needs no turn-error later,
+    // and no longer holds a changed skill list back.
     forgetEndedContinuations(ctx, payload);
 
     if (keepAlive) {

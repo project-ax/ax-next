@@ -401,8 +401,9 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     //
     // The `'user'` root (CLAUDE_CONFIG_DIR) is private to the session and
     // outside the agent's home, but the agent's shell (same user) can write
-    // it; the runner refuses to start otherwise (TASK-994), and TASK-1217's
-    // boot guard, ConfigChange block and instruction-files floor keep that inert.
+    // it. The runner refuses to start with a root inside that home (TASK-994).
+    // SECURITY.md says which writes to it are held off, and which still get
+    // through (TASK-1217).
     //
     // I-P0-1 in docs/plans/2026-05-17-skill-install-phase-0-impl.md.
     settingSources: ['user'],

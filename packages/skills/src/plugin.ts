@@ -547,9 +547,9 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
             // skill being attached to some agent would otherwise produce a
             // cross-scope false-positive denial (alice couldn't delete her
             // private `github` because someone's agent has the global one).
-            // Skipping is safe: the orchestrator already drops deleted-still-
-            // attached skills silently (orchestrator.ts "deleted-skill-still-
-            // attached — drop silently"). Scoping the agents hook would require
+            // Skipping is safe: an attachment brings no skill to a session
+            // (that list is skills:for-turn), so one left behind does nothing.
+            // Scoping the agents hook would require
             // adding scope to attachments — out of scope for Phase D.
             await userStore.delete(ownerUserId, input.skillId);
             // NOTE: credential purge is intentionally SKIPPED for user-scoped skills.

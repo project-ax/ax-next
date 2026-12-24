@@ -49,8 +49,9 @@ export const SESSION_QUEUE_HOOK = 'session:queue-work';
  * continuation id the entry carries, which the woken turn emits under. False
  * when the turn runs dark (no id, or a malformed one): the ctx then carries a
  * stand-in reqId that `makeAgentContext` minted and that no turn-end ever
- * names. @ax/chat-orchestrator records only streamed resumes, so a services
- * restart can tell a caller that its reply won't come (TASK-1263).
+ * names. A services restart tells only a streamed resume's caller that its
+ * reply won't come (TASK-1263); @ax/chat-orchestrator counts a dark one too,
+ * so that a changed skill list doesn't close the sandbox under its reply.
  */
 export const CHAT_RESUME_HOOK = 'chat:resume';
 
