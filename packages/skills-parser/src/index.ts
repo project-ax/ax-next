@@ -16,9 +16,17 @@ export {
   ALWAYS_ON_SERVICES_MAX,
 } from './capabilities.js';
 export { isDigestPinnedImage } from './service-descriptor.js';
-export { buildSkillManifestYaml } from './build.js';
+export { buildSkillManifestYaml, renameSkillManifest } from './build.js';
 export { MANIFEST_CODES, parseSkillManifest } from './manifest.js';
 export type { ManifestCode, ParsedManifest, ParseResult } from './manifest.js';
+export {
+  isUsableTitle,
+  RESERVED_SKILL_IDS,
+  SKILL_TITLE_MAX,
+  skillIdFromTitle,
+  suffixedSkillId,
+  titleOf,
+} from './skill-names.js';
 export { splitSkillMd } from './split.js';
 export {
   translateComposeToServices,

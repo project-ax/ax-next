@@ -317,7 +317,7 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     union.delete('weekly-report');
     expect(
       [...union].sort(),
-      "the CLI's command names changed — update CLI_COMMAND_NAMES and re-check Task 5's refusal (projected-skills.ts)",
+      "the CLI's command names changed — update RESERVED_SKILL_IDS (@ax/skills-parser) and re-check Task 5's refusal (projected-skills.ts)",
     ).toEqual([...CLI_COMMAND_NAMES].sort());
   }, 60_000);
 

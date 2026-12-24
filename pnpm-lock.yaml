@@ -211,6 +211,9 @@ importers:
       '@ax/ipc-protocol':
         specifier: workspace:*
         version: link:../ipc-protocol
+      '@ax/skills-parser':
+        specifier: workspace:*
+        version: link:../skills-parser
       '@ax/tool-artifact-publish':
         specifier: workspace:*
         version: link:../tool-artifact-publish
@@ -2396,6 +2399,9 @@ importers:
 
   packages/skills-parser:
     dependencies:
+      '@ax/core':
+        specifier: workspace:*
+        version: link:../core
       js-yaml:
         specifier: ^4.3.2
         version: 4.3.2

@@ -1,0 +1,457 @@
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import {
+  createTestHarness,
+  type TestHarness,
+  startTestContainer,
+  stopPostgresContainer,
+} from '@ax/test-harness';
+import { createDatabasePostgresPlugin } from '@ax/database-postgres';
+import {
+  PostgreSqlContainer,
+  type StartedPostgreSqlContainer,
+} from '@testcontainers/postgresql';
+import type { ServiceHandler } from '@ax/core';
+import { isUsableTitle, parseSkillManifest, splitSkillMd } from '@ax/skills-parser';
+import type { Kysely } from 'kysely';
+import { createSkillsPlugin } from '../plugin.js';
+import { createBlobBundleStore } from '../blob-bundle-store.js';
+import type { SkillsDatabase } from '../migrations.js';
+import { createSkillsStore, type SkillsStore } from '../store.js';
+import { createUserSkillsStore, type UserSkillsStore } from '../user-store.js';
+import { buildTurnList, type StoredSkill } from '../turn-list.js';
+import type {
+  BundleFile,
+  SkillsForTurnInput,
+  SkillsForTurnOutput,
+  SkillsOpenInput,
+  SkillsOpenOutput,
+  TurnSkill,
+} from '../types.js';
+import { blobStoreFakeServices } from './_blob-fake.js';
+
+// ---------------------------------------------------------------------------
+// buildTurnList: the rule on its own.
+// ---------------------------------------------------------------------------
+
+describe('buildTurnList', () => {
+  const viewer = { userId: 'noor', outsider: false };
+  const NAMES = new Map<string, string | null>([['dana', 'Dana']]);
+
+  function stored(id: string, over: Partial<StoredSkill> = {}): StoredSkill {
+    return {
+      id,
+      title: id,
+      description: `about ${id}`,
+      connectors: [],
+      contentKey: `content of ${id}`,
+      ...over,
+    };
+  }
+  const list = (
+    personal: StoredSkill[],
+    company: StoredSkill[],
+    names: ReadonlyMap<string, string | null> = NAMES,
+  ): TurnSkill[] => buildTurnList(personal, company, viewer, names).map((e) => e.skill);
+
+  it('ignores personal skills for an outsider, even when it is handed some', () => {
+    const entries = buildTurnList([stored('mine')], [stored('ours')], { userId: 'noor', outsider: true }, NAMES);
+    expect(entries.map((e) => e.skill.id)).toEqual(['ours']);
+  });
+
+  it('gives an outsider the company version under its own name, whoever they are', () => {
+    const entries = buildTurnList(
+      [stored('notes')],
+      [stored('notes', { authorUserId: 'noor' })],
+      { userId: 'noor', outsider: true },
+      new Map([['noor', 'Noor']]),
+    );
+    expect(entries.map((e) => [e.skill.id, e.skill.from])).toEqual([['notes', 'company']]);
+  });
+
+  it('orders by title, yours first', () => {
+    const skills = list(
+      [stored('p1', { title: 'zebra' }), stored('p2', { title: 'Apple' })],
+      [stored('c1', { title: 'Mango' }), stored('c2', { title: 'banana' })],
+    );
+    expect(skills.map((s) => s.title)).toEqual(['Apple', 'zebra', 'banana', 'Mango']);
+  });
+
+  it('numbers a clashing id until it is free of every id on the list', () => {
+    const skills = list(
+      [stored('notes'), stored('notes-company')],
+      [stored('notes', { authorUserId: 'dana' }), stored('notes-company-2')],
+    );
+    expect(skills.filter((s) => s.from === 'company').map((s) => s.id).sort()).toEqual([
+      'notes-company-2',
+      'notes-company-3',
+    ]);
+  });
+
+  it('gives the same skill the same id whatever order the rows come in', () => {
+    // Both shorten to the same 56 characters before "-company".
+    const a = `${'a'.repeat(56)}-one`;
+    const b = `${'a'.repeat(56)}-two`;
+    const personal = [stored(a), stored(b)];
+    const ids = (company: StoredSkill[]) =>
+      Object.fromEntries(buildTurnList(personal, company, viewer, NAMES)
+        .filter((e) => e.skill.from === 'company')
+        .map((e) => [e.storedId, e.skill.id]));
+    const first = ids([stored(a), stored(b)]);
+    expect(ids([stored(b), stored(a)])).toEqual(first);
+    expect(new Set(Object.values(first)).size).toBe(2);
+    for (const id of Object.values(first)) expect(id).toMatch(/^[a-z][a-z0-9-]{0,63}$/);
+  });
+
+  describe('a clashing title', () => {
+    const titled = (title: string, name: string) =>
+      list(
+        [stored('notes')],
+        [stored('notes', { title, authorUserId: 'dana' })],
+        new Map([['dana', name]]),
+      ).find((s) => s.from === 'company')!.title;
+
+    it('names the author', () => {
+      expect(titled('Meeting notes', 'Dana')).toBe('Meeting notes (Dana)');
+    });
+
+    it("shortens the skill's part, not the name, to stay within 60 characters", () => {
+      const title = titled('M'.repeat(60), 'Dana Okonkwo');
+      expect(title).toBe(`${'M'.repeat(44)}… (Dana Okonkwo)`);
+      expect(title).toHaveLength(60);
+      // A name that just fits is left alone.
+      const long = 'N'.repeat(47);
+      expect(titled('M'.repeat(60), long)).toBe(`${'M'.repeat(9)}… (${long})`);
+    });
+
+    it('shortens the name only when it is too long by itself', () => {
+      const title = titled('Meeting notes', 'N'.repeat(200));
+      expect(title).toBe(`Meeting n… (${'N'.repeat(46)}…)`);
+      expect(isUsableTitle(title)).toBe(true);
+    });
+
+    it('says "company" when there is no author, or no name to give', () => {
+      const names = new Map<string, string | null>([['gone', null]]);
+      for (const over of [{}, { authorUserId: 'gone' }, { authorUserId: 'unknown' }]) {
+        const [, company] = list([stored('notes')], [stored('notes', { title: 'Meeting notes', ...over })], names);
+        expect(company!.title).toBe('Meeting notes (company)');
+      }
+    });
+  });
+
+  it('changes the revision with the content and with the id it is listed under', () => {
+    const [plain] = list([], [stored('notes')]);
+    const [edited] = list([], [stored('notes', { contentKey: 'edited' })]);
+    const clashing = list([stored('notes', { contentKey: 'x' })], [stored('notes')])[1];
+    expect(list([], [stored('notes')])[0]!.revision).toBe(plain!.revision);
+    expect(new Set([plain!.revision, edited!.revision, clashing!.revision]).size).toBe(3);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// skills:for-turn and skills:open, on a real database.
+// ---------------------------------------------------------------------------
+
+let container: StartedPostgreSqlContainer;
+let connectionString: string;
+const harnesses: TestHarness[] = [];
+
+beforeAll(async () => {
+  container = await startTestContainer(new PostgreSqlContainer('postgres:16-alpine'));
+  connectionString = container.getConnectionUri();
+}, 120_000);
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  while (harnesses.length > 0) {
+    const h = harnesses.pop()!;
+    const { db } = await database(h);
+    await db.deleteFrom('skills_v1_skills').execute();
+    await db.deleteFrom('skills_v1_user_skills').execute();
+    await h.close({ onError: () => {} });
+  }
+});
+
+afterAll(async () => {
+  if (container) await stopPostgresContainer(container);
+});
+
+const database = (h: TestHarness) =>
+  h.bus.call<unknown, { db: Kysely<SkillsDatabase> }>('database:get-instance', h.ctx(), {});
+
+const PEOPLE: Record<string, { displayName: string | null }> = {
+  dana: { displayName: 'Dana' },
+  noor: { displayName: 'Noor' },
+};
+const getUser = (people: Record<string, unknown> = PEOPLE): ServiceHandler =>
+  vi.fn(async (_ctx: unknown, input: unknown) => people[(input as { userId: string }).userId] ?? null);
+
+interface Fixture {
+  h: TestHarness;
+  company: SkillsStore;
+  personal: UserSkillsStore;
+  forTurn(userId: string, outsider?: boolean): Promise<TurnSkill[]>;
+  open(userId: string, id: string, outsider?: boolean): Promise<SkillsOpenOutput>;
+}
+
+async function boot(services: Record<string, ServiceHandler> = { 'auth:get-user': getUser() }): Promise<Fixture> {
+  const h = await createTestHarness({
+    services: {
+      ...blobStoreFakeServices(),
+      'http:register-route': async () => ({ unregister: () => {} }),
+      'auth:require-user': async () => ({ user: { id: 'admin', isAdmin: true } }),
+      ...services,
+    },
+    plugins: [createDatabasePostgresPlugin({ connectionString }), createSkillsPlugin()],
+  });
+  harnesses.push(h);
+  const { db } = await database(h);
+  const files = createBlobBundleStore(h.bus, h.ctx());
+  return {
+    h,
+    company: createSkillsStore(db, files),
+    personal: createUserSkillsStore(db, files),
+    forTurn: async (userId, outsider = false) =>
+      (await h.bus.call<SkillsForTurnInput, SkillsForTurnOutput>('skills:for-turn', h.ctx(), {
+        userId,
+        outsider,
+      })).skills,
+    open: (userId, id, outsider = false) =>
+      h.bus.call<SkillsOpenInput, SkillsOpenOutput>('skills:open', h.ctx(), { userId, outsider, id }),
+  };
+}
+
+function skill(id: string, title: string | null, body: string, files?: BundleFile[]) {
+  return {
+    id,
+    description: `about ${id}`,
+    manifestYaml:
+      `name: ${id}\n${title === null ? '' : `title: ${title}\n`}description: about ${id}\nversion: 1\n` +
+      'connectors:\n  - mail\n',
+    bodyMd: body,
+    version: 1,
+    ...(files !== undefined ? { files } : {}),
+  };
+}
+
+const ids = (skills: TurnSkill[]) => skills.map((s) => s.id);
+
+describe('skills:for-turn', () => {
+  it("gives a person their own and the company's, never another person's", async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('ticket-triage', 'Ticket triage', 'noor') });
+    await f.personal.upsert({ ownerUserId: 'dana', ...skill('salary-review', 'Salary review', 'dana') });
+    await f.company.upsert({ ...skill('weekly-report', null, 'company'), authorUserId: 'dana' });
+
+    expect(await f.forTurn('noor')).toEqual([
+      {
+        id: 'ticket-triage',
+        title: 'Ticket triage',
+        description: 'about ticket-triage',
+        from: 'person',
+        connectors: ['mail'],
+        revision: expect.any(String),
+      },
+      {
+        id: 'weekly-report',
+        title: 'Weekly report',
+        description: 'about weekly-report',
+        from: 'company',
+        authorUserId: 'dana',
+        connectors: ['mail'],
+        revision: expect.any(String),
+      },
+    ]);
+    await expect(f.open('noor', 'salary-review')).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it("gives an outsider the company's only, and won't open a private one", async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('ticket-triage', 'Ticket triage', 'noor') });
+    await f.company.upsert(skill('weekly-report', null, 'company'));
+
+    expect(ids(await f.forTurn('noor', true))).toEqual(['weekly-report']);
+    await expect(f.open('noor', 'ticket-triage', true)).rejects.toMatchObject({ code: 'not-found' });
+    expect((await f.open('noor', 'weekly-report', true)).id).toBe('weekly-report');
+  });
+
+  it('refuses a call that does not say whether an outsider asked', async () => {
+    const f = await boot();
+    for (const hook of ['skills:for-turn', 'skills:open']) {
+      await expect(f.h.bus.call(hook, f.h.ctx(), { userId: 'noor', id: 'x' })).rejects.toMatchObject({
+        code: 'invalid-payload',
+      });
+    }
+  });
+
+  it('shows the author of a shared skill their own version, and everyone else the company one', async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'dana', ...skill('notes', 'Meeting notes', 'newer') });
+    await f.company.upsert({ ...skill('notes', 'Meeting notes', 'approved'), authorUserId: 'dana' });
+
+    const mine = await f.forTurn('dana');
+    expect(mine).toMatchObject([{ id: 'notes', title: 'Meeting notes', from: 'person' }]);
+    expect((await f.open('dana', 'notes')).files[0]!.contents).toContain('newer');
+
+    expect(await f.forTurn('noor')).toMatchObject([{ id: 'notes', from: 'company', authorUserId: 'dana' }]);
+    expect((await f.open('noor', 'notes')).files[0]!.contents).toContain('approved');
+
+    // Once the author deletes theirs, they get the company's like everyone else.
+    await f.personal.delete('dana', 'notes');
+    expect(await f.forTurn('dana')).toMatchObject([{ id: 'notes', from: 'company' }]);
+  });
+
+  it('lists both when the same id has different authors, and opens each as itself', async () => {
+    const f = await boot();
+    const templates = [
+      { path: 'templates/b.md', contents: 'B' },
+      { path: 'templates/a.md', contents: 'A' },
+    ];
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes', 'Meeting notes', 'Noor steps\n') });
+    await f.company.upsert({
+      ...skill('notes', 'Meeting notes', 'Dana steps\n---\nmore\n', templates),
+      authorUserId: 'dana',
+    });
+
+    expect((await f.forTurn('noor')).map((s) => [s.id, s.title])).toEqual([
+      ['notes', 'Meeting notes'],
+      ['notes-company', 'Meeting notes (Dana)'],
+    ]);
+
+    expect(await f.open('noor', 'notes')).toEqual({
+      id: 'notes',
+      files: [
+        { path: 'SKILL.md', contents: `---\n${skill('notes', 'Meeting notes', '').manifestYaml}---\nNoor steps\n` },
+      ],
+    });
+
+    const theirs = await f.open('noor', 'notes-company');
+    expect(theirs.id).toBe('notes-company');
+    expect(theirs.files.map((x) => x.path)).toEqual(['SKILL.md', 'templates/a.md', 'templates/b.md']);
+    const md = splitSkillMd(theirs.files[0]!.contents)!;
+    expect(md.bodyMd).toBe('Dana steps\n---\nmore\n');
+    expect(parseSkillManifest(md.manifestYaml)).toMatchObject({
+      ok: true,
+      value: { id: 'notes-company', title: 'Meeting notes', connectors: ['mail'] },
+    });
+  });
+
+  it('changes the revision when the text or the files change, and only then', async () => {
+    const f = await boot();
+    const base = skill('notes', 'Meeting notes', 'one', [{ path: 'a.md', contents: 'A' }]);
+    const revision = async () => (await f.forTurn('noor'))[0]!.revision;
+
+    await f.company.upsert(base);
+    const seen = [await revision()];
+    await f.company.upsert(base);
+    expect(await revision()).toBe(seen[0]);
+
+    for (const change of [
+      { bodyMd: 'two' },
+      { manifestYaml: `${base.manifestYaml}license: MIT\n` },
+      { files: [{ path: 'a.md', contents: 'changed' }] },
+    ]) {
+      await f.company.upsert({ ...base, ...change });
+      seen.push(await revision());
+    }
+    expect(new Set(seen).size).toBe(4);
+  });
+
+  it('leaves out a skill whose manifest is corrupt, and logs its id but none of its text', async () => {
+    const f = await boot();
+    await f.company.upsert(skill('broken', null, 'x'));
+    await f.company.upsert(skill('weekly-report', null, 'x'));
+    const { db } = await database(f.h);
+    await db
+      .updateTable('skills_v1_skills')
+      .set({ manifest_yaml: 'name: Private Words\ndescription: d\n' })
+      .where('skill_id', '=', 'broken')
+      .execute();
+    const log = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+
+    expect(ids(await f.forTurn('noor'))).toEqual(['weekly-report']);
+    const lines = log.mock.calls.map(([line]) => String(line)).join('');
+    expect(lines).toContain('skillId="broken"');
+    expect(lines).toContain('code=invalid-name');
+    expect(lines).not.toContain('Private Words');
+    await expect(f.open('noor', 'broken')).rejects.toMatchObject({ code: 'not-found' });
+  });
+});
+
+describe("a company skill's author", () => {
+  /** Noor has her own "notes"; the company's three clash or not. */
+  async function clash(services: Record<string, ServiceHandler>) {
+    const f = await boot(services);
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes', 'Meeting notes', 'mine') });
+    await f.company.upsert({ ...skill('notes', 'Meeting notes', 'theirs'), authorUserId: 'dana' });
+    await f.company.upsert({ ...skill('report', 'Report', 'theirs'), authorUserId: 'dana' });
+    return (await f.forTurn('noor')).filter((s) => s.from === 'company');
+  }
+
+  it('is looked up once, however many skills they wrote', async () => {
+    const lookup = getUser();
+    await clash({ 'auth:get-user': lookup });
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('is kept, but not named, when we cannot ask', async () => {
+    const expected = [
+      { title: 'Meeting notes (company)', authorUserId: 'dana' },
+      { title: 'Report', authorUserId: 'dana' },
+    ];
+    expect(await clash({})).toMatchObject(expected);
+    const failing = async () => {
+      throw new Error('auth is down');
+    };
+    expect(await clash({ 'auth:get-user': failing })).toMatchObject(expected);
+  });
+
+  it('is dropped once they are gone', async () => {
+    const skills = await clash({ 'auth:get-user': getUser({}) });
+    expect(skills.map((s) => s.title)).toEqual(['Meeting notes (company)', 'Report']);
+    for (const s of skills) expect(s).not.toHaveProperty('authorUserId');
+  });
+
+  it('has their name cleaned before it is shown', async () => {
+    const title = async (displayName: unknown) =>
+      (await clash({ 'auth:get-user': getUser({ dana: { displayName } }) }))[0]!.title;
+    expect(await title('  Dana\u202E\n Okonkwo ')).toBe('Meeting notes (Dana Okonkwo)');
+    expect(await title('\u200B')).toBe('Meeting notes (company)');
+    expect(await title(null)).toBe('Meeting notes (company)');
+  });
+
+  it('is left alone by an upsert that does not mention one', async () => {
+    const f = await boot();
+    await f.company.upsert({ ...skill('report', null, 'one'), authorUserId: 'dana' });
+    await f.company.upsert(skill('report', null, 'two'));
+    expect((await f.forTurn('noor'))[0]!.authorUserId).toBe('dana');
+    await f.company.upsert({ ...skill('report', null, 'three'), authorUserId: 'noor' });
+    expect((await f.forTurn('noor'))[0]!.authorUserId).toBe('noor');
+  });
+});
+
+describe('skills:open', () => {
+  it('does not say whether a skill it refuses exists', async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'dana', ...skill('salary-review', null, 'dana') });
+    const refusal = async (id: string) => {
+      const err = await f.open('noor', id).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'not-found' });
+      return (err as Error).message;
+    };
+    expect(await refusal('salary-review')).toBe(await refusal('no-such-skill'));
+  });
+
+  it('fails, rather than saying not-found, when the files cannot be read', async () => {
+    const blobs = blobStoreFakeServices();
+    const f = await boot({
+      ...blobs,
+      'blob:get': async () => ({ found: false }),
+    });
+    await f.company.upsert(skill('report', null, 'x', [{ path: 'a.md', contents: 'A' }]));
+    expect(ids(await f.forTurn('noor'))).toEqual(['report']);
+    const err = await f.open('noor', 'report').catch((e: unknown) => e as { code: string; message: string });
+    expect(err).toMatchObject({ code: 'skill-unavailable' });
+    // The store's own pointer to the files stays out of the message.
+    expect((err as { message: string }).message).not.toMatch(/[0-9a-f]{64}/);
+  });
+});

@@ -9,7 +9,11 @@
  *
  * DO NOT import this file from outside the @ax/skills package.
  */
+import { createHash } from 'node:crypto';
+import { titleOf } from '@ax/skills-parser';
+import { sql } from 'kysely';
 import { parseSkillManifest } from './manifest.js';
+import type { StoredSkill } from './turn-list.js';
 import type {
   BundleFile,
   ResolvedSkill,
@@ -55,6 +59,51 @@ export interface BaseSkillRow {
   default_attached: boolean;
   source_url: string | null;
   updated_at: Date;
+}
+
+// ---------------------------------------------------------------------------
+// Turn-list mapper — the same for both scopes
+// ---------------------------------------------------------------------------
+
+/**
+ * A digest of the body, worked out by the database. The list is built on every
+ * turn, and again each time a skill is opened, and needs to know only whether a
+ * body changed, so the bodies themselves stay put.
+ */
+export const bodyDigest = sql<string>`encode(sha256(convert_to(body_md, 'UTF8')), 'hex')`.as('body_digest');
+
+export interface TurnSkillRow {
+  skill_id: string;
+  manifest_yaml: string;
+  body_digest: string;
+  bundle_tree_sha: string | null;
+  author_user_id?: string | null;
+}
+
+/**
+ * The rows a turn can use. One with a corrupt manifest is left out and logged,
+ * by id and code only: the parser's message can quote the skill's text.
+ */
+export function rowsToStoredSkills(rows: readonly TurnSkillRow[]): StoredSkill[] {
+  return rows.flatMap((row) => {
+    const parsed = parseSkillManifest(row.manifest_yaml);
+    if (!parsed.ok) {
+      process.stderr.write(
+        `[@ax/skills/store] corrupt_manifest skillId=${JSON.stringify(row.skill_id)} code=${parsed.code}\n`,
+      );
+      return [];
+    }
+    return [{
+      id: row.skill_id,
+      title: titleOf({ ...parsed.value, id: row.skill_id }),
+      description: parsed.value.description,
+      connectors: parsed.value.connectors,
+      contentKey: createHash('sha256')
+        .update(JSON.stringify([row.manifest_yaml, row.body_digest, row.bundle_tree_sha]))
+        .digest('hex'),
+      ...(row.author_user_id != null ? { authorUserId: row.author_user_id } : {}),
+    }];
+  });
 }
 
 // ---------------------------------------------------------------------------

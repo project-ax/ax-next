@@ -216,6 +216,38 @@ describe('parseSkillManifest', () => {
     });
   });
 
+  describe('title', () => {
+    const withTitle = (line: string) =>
+      parseSkillManifest(`name: weekly-report\ndescription: d\n${line}\n`);
+
+    it('is optional, and trimmed', () => {
+      const none = withTitle('version: 1');
+      expect(none.ok && 'title' in none.value).toBe(false);
+      const r = withTitle('title: "  Friday client update "');
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.value.title).toBe('Friday client update');
+      expect(r.value.extra).toEqual({});
+    });
+
+    // Skills imported before titles existed may carry a `title:` nobody checked.
+    it('leaves an unusable one where it was, and the skill still parses', () => {
+      for (const [line, raw] of [
+        ['title: 2024', 2024],
+        ['title: ""', ''],
+        [`title: ${'x'.repeat(61)}`, 'x'.repeat(61)],
+        ['title: "a\\u202Eb"', 'a\u202Eb'],
+        ['title: [a, b]', ['a', 'b']],
+      ] as const) {
+        const r = withTitle(line);
+        expect(r.ok, line).toBe(true);
+        if (!r.ok) continue;
+        expect('title' in r.value, line).toBe(false);
+        expect(r.value.extra, line).toEqual({ title: raw });
+      }
+    });
+  });
+
   // ---- TASK-133: unknown frontmatter keys are PRESERVED in `extra` --------
   // The form-first editor round-trips through the parser as the single
   // authority; any frontmatter key the parser doesn't model must survive so a

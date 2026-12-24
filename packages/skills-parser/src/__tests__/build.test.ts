@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildSkillManifestYaml } from '../build.js';
+import { load as yamlLoad } from 'js-yaml';
+import { buildSkillManifestYaml, renameSkillManifest } from '../build.js';
 import { parseSkillManifest } from '../manifest.js';
 
 describe('buildSkillManifestYaml', () => {
@@ -73,6 +74,24 @@ describe('buildSkillManifestYaml', () => {
     if (parsed.ok) expect(parsed.value.connectors).toEqual([]);
   });
 
+  describe('title', () => {
+    const base = { id: 'weekly-report', description: 'd', version: 1 };
+
+    it('round-trips', () => {
+      const parsed = parseSkillManifest(buildSkillManifestYaml({ ...base, title: 'Friday client update' }));
+      expect(parsed.ok && parsed.value.title).toBe('Friday client update');
+      expect(buildSkillManifestYaml(base)).not.toContain('title');
+    });
+
+    it('wins over a leftover one in extra, which is kept when there is no other', () => {
+      const extra = { title: 2024 };
+      expect(yamlLoad(buildSkillManifestYaml({ ...base, title: 'Yearly', extra }))).toMatchObject({
+        title: 'Yearly',
+      });
+      expect(yamlLoad(buildSkillManifestYaml({ ...base, extra }))).toMatchObject({ title: 2024 });
+    });
+  });
+
   // ---- TASK-133: unknown-key round-trip (form ⇄ raw must not drop them) ----
   describe('extra (unknown-key) round-trip', () => {
     it('emits extra keys so a full parse→build→parse round-trip preserves them', () => {
@@ -121,5 +140,44 @@ describe('buildSkillManifestYaml', () => {
       expect(parsed.ok).toBe(true);
       if (parsed.ok) expect(parsed.value.extra).toEqual({});
     });
+  });
+});
+
+describe('renameSkillManifest', () => {
+  const SRC =
+    'name: notes\ntitle: Meeting notes\ndescription: d\nversion: 3\n' +
+    'sourceUrl: https://example.com/SKILL.md\nconnectors:\n  - mail\nlicense: MIT\n';
+
+  it('changes the name and nothing else', () => {
+    const renamed = renameSkillManifest(SRC, 'notes-company');
+    expect(yamlLoad(renamed)).toEqual({ ...(yamlLoad(SRC) as object), name: 'notes-company' });
+  });
+
+  it('returns the same text when the name already matches', () => {
+    const src = `# kept\n${SRC}`;
+    expect(renameSkillManifest(src, 'notes')).toBe(src);
+  });
+
+  it('finds the name however it is written', () => {
+    for (const src of ['{description: "name: x", name: "notes"}', '"name": >-\n  notes\ndescription: d\n']) {
+      expect(parseSkillManifest(renameSkillManifest(src, 'other'))).toMatchObject({
+        ok: true,
+        value: { id: 'other' },
+      });
+    }
+  });
+
+  // Each level lists the one before it nine times: 9^12 items if written out.
+  it('does not write out nested YAML aliases, which would exhaust memory', () => {
+    const levels = Array.from({ length: 12 }, (_, i) =>
+      i === 0 ? 'l0: &l0 [x]' : `l${i}: &l${i} [${Array(9).fill(`*l${i - 1}`).join(', ')}]`,
+    );
+    const renamed = renameSkillManifest(`name: notes\ndescription: d\n${levels.join('\n')}\n`, 'other');
+    expect(renamed.length).toBeLessThan(5_000);
+  });
+
+  it('copes with YAML that contains itself', () => {
+    const renamed = renameSkillManifest('name: notes\ndescription: d\nloop: &a {self: *a}\n', 'other');
+    expect(renamed).toContain('name: other');
   });
 });

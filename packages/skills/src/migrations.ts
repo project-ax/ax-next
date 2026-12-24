@@ -62,6 +62,14 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
       ADD COLUMN IF NOT EXISTS bundle_tree_sha TEXT NULL
   `.execute(db);
 
+  // Who shared this company skill. NULL = nobody in particular: an admin added
+  // it, or it predates sharing. An opaque user id with no foreign key (those
+  // can't cross plugins), so it can outlive the person.
+  await sql`
+    ALTER TABLE skills_v1_skills
+      ADD COLUMN IF NOT EXISTS author_user_id TEXT NULL
+  `.execute(db);
+
   await sql`
     CREATE TABLE IF NOT EXISTS skills_v1_user_skills (
       owner_user_id TEXT NOT NULL,
@@ -301,6 +309,8 @@ export interface SkillsRow {
   source_url: string | null;
   /** Root git tree SHA of the bundle's EXTRA (non-SKILL.md) files. NULL = single-file skill. */
   bundle_tree_sha: string | null;
+  /** Who shared it. NULL = no author (added by an admin). */
+  author_user_id: string | null;
   created_at: Date;
   updated_at: Date;
 }

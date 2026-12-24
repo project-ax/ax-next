@@ -39,6 +39,7 @@
 
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { RESERVED_SKILL_IDS } from '@ax/skills-parser';
 
 /**
  * The skills AX installed for this session, as read at boot.
@@ -99,25 +100,19 @@ const ECHOABLE_SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$/;
 const SCHEDULING_SKILL_NAMES: ReadonlySet<string> = new Set(['loop', 'schedule', 'cron']);
 
 /**
- * Every name the pinned CLI (2.1.119) answers to in the runner's configuration:
- * the model's skill listing ∪ `system/init` `skills` ∪ `system/init`
- * `slash_commands`, measured with no AX skill installed. An AX skill with one
- * of these names never runs: the CLI resolves the name to its own command
- * first. `bundled-skills-real-sdk.e2e.test.ts` (DRIFT) pins this list on every
- * CLI bump.
+ * Every name the pinned CLI answers to itself. An AX skill with one of these
+ * names never runs. The list lives in @ax/skills-parser (`RESERVED_SKILL_IDS`),
+ * so that saving a skill avoids the same names this file refuses;
+ * `bundled-skills-real-sdk.e2e.test.ts` (DRIFT) checks it on every CLI bump.
  *
  * Aliases of the CLI's built-in local commands (`/clear`'s, for one) are in
- * none of those lists. A `Skill` call by an alias resolves to the local
+ * none of the CLI's own lists. A `Skill` call by an alias resolves to the local
  * command, and the CLI refuses it itself ("… is a built-in CLI command, not a
  * skill"), so nothing runs in the skill's place; and a person can't type one
  * as a command either, because a turn's text never reaches the CLI as a
  * command (slash-text.ts).
  */
-export const CLI_COMMAND_NAMES: ReadonlySet<string> = new Set([
-  'batch', 'clear', 'compact', 'context', 'debug', 'fewer-permission-prompts',
-  'heapdump', 'init', 'insights', 'keybindings-help', 'review',
-  'security-review', 'simplify', 'team-onboarding', 'update-config', 'usage',
-]);
+export const CLI_COMMAND_NAMES: ReadonlySet<string> = RESERVED_SKILL_IDS;
 
 /**
  * Why a `Skill` call is refused, or `undefined` when it names a skill AX

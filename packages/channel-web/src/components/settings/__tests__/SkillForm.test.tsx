@@ -283,8 +283,9 @@ describe('SkillForm (form-first)', () => {
     expect(screen.getByRole('button', { name: 'Create skill' }).hasAttribute('disabled')).toBe(true);
   });
 
-  it('round-trips UNKNOWN frontmatter keys through the form (TASK-133)', async () => {
-    // A stored skill with a custom `license:` key the form does not surface.
+  it('round-trips the title and UNKNOWN frontmatter keys through the form (TASK-133)', async () => {
+    // A stored skill with a title and a custom `license:` key, neither of which
+    // the form surfaces.
     mockGetSkill.mockResolvedValueOnce({
       ...DETAIL,
       manifestYaml: [
@@ -293,6 +294,7 @@ describe('SkillForm (form-first)', () => {
         'version: 1',
         'connectors:',
         '  - github',
+        'title: GitHub helper',
         'license: MIT',
       ].join('\n'),
     });
@@ -317,6 +319,7 @@ describe('SkillForm (form-first)', () => {
     expect(skillMd).toContain('description: Updated description.');
     // The unknown key was preserved by the form's structured round-trip.
     expect(skillMd).toContain('license: MIT');
+    expect(skillMd).toContain('title: GitHub helper');
   });
 
   it('surfaces a server-side error in the alert', async () => {

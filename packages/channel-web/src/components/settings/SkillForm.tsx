@@ -103,7 +103,7 @@ interface SkillFormState {
   /**
    * Server-managed version + any unknown frontmatter keys the form doesn't
    * surface. Carried through so the form ⇄ raw round-trip preserves them
-   * (TASK-133). `sourceUrl`, when present, is folded in here too.
+   * (TASK-133). `sourceUrl` and `title`, when present, are folded in here too.
    */
   version: number;
   extra: Record<string, unknown>;
@@ -120,16 +120,17 @@ const EMPTY_FORM: SkillFormState = {
 
 /**
  * Fold a parsed manifest into the editor's structured form state. `sourceUrl`
- * (a modeled parse field) is tucked back into `extra` so a later
- * `buildSkillManifestYaml({ ...extra })` re-emits it — the form has no control
- * for it, but it must survive the round-trip.
+ * and `title` (modeled parse fields) are tucked back into `extra` so a later
+ * `buildSkillManifestYaml({ ...extra })` re-emits them — the form has no control
+ * for either, but they must survive the round-trip.
  */
 function formFromParsed(
-  parsed: { id: string; description: string; version: number; connectors: string[]; sourceUrl?: string; extra: Record<string, unknown> },
+  parsed: { id: string; title?: string; description: string; version: number; connectors: string[]; sourceUrl?: string; extra: Record<string, unknown> },
   body: string,
 ): SkillFormState {
   const extra: Record<string, unknown> = { ...parsed.extra };
   if (parsed.sourceUrl !== undefined) extra.sourceUrl = parsed.sourceUrl;
+  if (parsed.title !== undefined) extra.title = parsed.title;
   return {
     name: parsed.id,
     description: parsed.description,

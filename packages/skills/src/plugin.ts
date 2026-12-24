@@ -6,6 +6,7 @@ import {
   type HookBus,
   type Plugin,
 } from '@ax/core';
+import { renameSkillManifest } from '@ax/skills-parser';
 import type { Kysely } from 'kysely';
 import { collectBundleRefs } from './blob-refs-store.js';
 import { checkForUpdates } from './check-updates.js';
@@ -26,6 +27,8 @@ import { createAgentPurgeStore } from './agent-purge-store.js';
 import { classifyProposal } from './propose-gate.js';
 import { validateAttachmentBindings } from './attachment-validation.js';
 import { mergeUserWins, compareById } from './_merge.js';
+import { lookUpAuthors } from './author-names.js';
+import { buildTurnList, type TurnListEntry } from './turn-list.js';
 import { registerAdminSkillsRoutes } from './admin-routes.js';
 import { registerSettingsSkillsRoutes } from './settings-routes.js';
 import { registerCatalogRoutes } from './catalog-routes.js';
@@ -34,6 +37,8 @@ import {
   SkillsDeleteOutputSchema,
   SkillsGetOutputSchema,
   SkillsListDefaultsOutputSchema,
+  SkillsForTurnOutputSchema,
+  SkillsOpenOutputSchema,
   SkillsListOutputSchema,
   SkillsResolveOutputSchema,
   SkillsUpsertOutputSchema,
@@ -65,6 +70,10 @@ import type {
   SkillsGetOutput,
   SkillsListDefaultsInput,
   SkillsListDefaultsOutput,
+  SkillsForTurnInput,
+  SkillsForTurnOutput,
+  SkillsOpenInput,
+  SkillsOpenOutput,
   SkillsListInput,
   SkillsListOutput,
   SkillsResolveInput,
@@ -105,6 +114,7 @@ import type {
   SkillsScanOutput,
   SkillsProposedEvent,
   AuthoredSkillProjection,
+  SkillDetail,
   SkillsAuthoredActivateInput,
   SkillsAuthoredActivateOutput,
   SkillsAdoptAuthoredInput,
@@ -129,6 +139,21 @@ function requireOwner(ownerUserId: string | undefined): string {
     });
   }
   return ownerUserId;
+}
+
+/**
+ * A caller that doesn't say who is asking, or whether they are an outsider, gets
+ * an error rather than a guess: guessing wrong hands out private skills.
+ */
+function requireViewer(input: SkillsForTurnInput): SkillsForTurnInput {
+  if (typeof input.userId !== 'string' || typeof input.outsider !== 'boolean') {
+    throw new PluginError({
+      code: 'invalid-payload',
+      plugin: PLUGIN_NAME,
+      message: 'userId (string) and outsider (boolean) are required',
+    });
+  }
+  return { userId: input.userId, outsider: input.outsider };
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +229,8 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
         'skills:delete',
         'skills:resolve',
         'skills:list-defaults',
+        'skills:for-turn',
+        'skills:open',
         'skills:check-for-updates',
         'skills:attach-for-user',
         'skills:list-user-attachments',
@@ -249,6 +276,13 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
         // these only for multi-file catalog/authored skills.
         'blob:put',
         'blob:get',
+      ],
+      optionalCalls: [
+        {
+          hook: 'auth:get-user',
+          degradation:
+            "a company skill that shares a name with one of yours reads '(company)' instead of its author's name, and an author who is gone is still listed as one",
+        },
       ],
       // TASK-718 — `@ax/agents` fires `agents:deleted` after the agent row is
       // gone. The four agent-keyed tables have no FK to it, so this plugin
@@ -604,6 +638,81 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
         },
         { returns: SkillsListDefaultsOutputSchema },
       );
+
+      // -----------------------------------------------------------------------
+      // skills:for-turn / skills:open: the skills a turn has, and the text of
+      // one of them. turn-list.ts has the rule.
+      // -----------------------------------------------------------------------
+      const loadForTurn = async ({ userId, outsider }: SkillsForTurnInput) => {
+        const [personal, company] = await Promise.all([
+          outsider ? [] : userStore.listForTurn(userId),
+          store.listForTurn(),
+        ]);
+        return { personal, company };
+      };
+
+      bus.registerService<SkillsForTurnInput, SkillsForTurnOutput>(
+        'skills:for-turn',
+        PLUGIN_NAME,
+        async (ctx, input) => {
+          const viewer = requireViewer(input);
+          const { personal, company } = await loadForTurn(viewer);
+          const authors = new Set(company.flatMap((s) => s.authorUserId ?? []));
+          const names = await lookUpAuthors(bus, ctx, authors);
+          return { skills: buildTurnList(personal, company, viewer, names).map((e) => e.skill) };
+        },
+        { returns: SkillsForTurnOutputSchema },
+      );
+
+      bus.registerService<SkillsOpenInput, SkillsOpenOutput>(
+        'skills:open',
+        PLUGIN_NAME,
+        async (_ctx, input) => {
+          const viewer = requireViewer(input);
+          const { personal, company } = await loadForTurn(viewer);
+          // Names only label titles, so there is nobody to look up here.
+          const entry = buildTurnList(personal, company, viewer, new Map()).find(
+            (e) => e.skill.id === input.id,
+          );
+          const detail = entry === undefined ? null : await readSkill(entry, viewer.userId);
+          if (entry === undefined || detail === null) {
+            // The same words whether it is someone else's or doesn't exist.
+            throw new PluginError({
+              code: 'not-found',
+              plugin: PLUGIN_NAME,
+              message: 'no such skill on this list',
+            });
+          }
+          const manifestYaml = renameSkillManifest(detail.manifestYaml, entry.skill.id);
+          return {
+            id: entry.skill.id,
+            files: [
+              {
+                path: 'SKILL.md',
+                contents: `---\n${manifestYaml}${manifestYaml.endsWith('\n') ? '' : '\n'}---\n${detail.bodyMd}`,
+              },
+              ...detail.files,
+            ],
+          };
+        },
+        { returns: SkillsOpenOutputSchema },
+      );
+
+      /** Null when it was deleted a moment ago. Any other trouble is an error, never "not found". */
+      async function readSkill(entry: TurnListEntry, userId: string): Promise<SkillDetail | null> {
+        try {
+          return entry.skill.from === 'person'
+            ? await userStore.get(userId, entry.storedId)
+            : await store.get(entry.storedId);
+        } catch (err) {
+          throw new PluginError({
+            code: 'skill-unavailable',
+            plugin: PLUGIN_NAME,
+            message: 'the skill could not be read',
+            cause: err,
+          });
+        }
+      }
 
       bus.registerService<SkillsCheckForUpdatesInput, SkillsCheckForUpdatesOutput>(
         'skills:check-for-updates',

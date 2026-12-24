@@ -144,6 +144,8 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         'skills:delete',
         'skills:resolve',
         'skills:list-defaults',
+        'skills:for-turn',
+        'skills:open',
         'skills:check-for-updates',
         'skills:attach-for-user',
         'skills:list-user-attachments',
@@ -171,6 +173,7 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         'blob:put',
         'blob:get',
       ],
+      optionalCalls: [{ hook: 'auth:get-user', degradation: expect.any(String) }],
       // TASK-718 — a deleted agent's skills rows go with it. TASK-776 — four of
       // our tables store blob shas, so we answer blob:collect-refs.
       subscribes: ['agents:deleted', 'blob:collect-refs'],

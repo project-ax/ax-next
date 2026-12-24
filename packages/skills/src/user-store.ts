@@ -15,10 +15,13 @@ import {
   type BlobBundleStore,
 } from './blob-bundle-store.js';
 import {
+  bodyDigest,
+  rowsToStoredSkills,
   rowToUserDetail,
   rowToUserResolved,
   rowToUserSummary,
 } from './_row-mappers.js';
+import type { StoredSkill } from './turn-list.js';
 import type { BundleFile, ResolvedSkill, SkillDetail, SkillSummary } from './types.js';
 
 export interface UpsertUserSkillInput {
@@ -37,6 +40,8 @@ export interface UpsertUserSkillInput {
 export interface UserSkillsStore {
   /** List all skills for the given user. Each summary has scope:'user', ownerUserId set. */
   list(ownerUserId: string): Promise<SkillSummary[]>;
+  /** Every skill of theirs with a readable manifest, as `buildTurnList` takes them. */
+  listForTurn(ownerUserId: string): Promise<StoredSkill[]>;
   /** Get a single skill for the given user, or null if not found. */
   get(ownerUserId: string, skillId: string): Promise<SkillDetail | null>;
   /** Upsert a user-scoped skill. Returns { created: true } on insert, false on update. */
@@ -73,6 +78,16 @@ export function createUserSkillsStore(
         .execute();
 
       return rows.map((row) => rowToUserSummary(row, ownerUserId));
+    },
+
+    async listForTurn(ownerUserId) {
+      return rowsToStoredSkills(
+        await db
+          .selectFrom('skills_v1_user_skills')
+          .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', bodyDigest])
+          .where('owner_user_id', '=', ownerUserId)
+          .execute(),
+      );
     },
 
     async get(ownerUserId, skillId) {

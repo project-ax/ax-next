@@ -1,4 +1,5 @@
 import { load as yamlLoad, YAMLException } from 'js-yaml';
+import { isUsableTitle } from './skill-names.js';
 
 /**
  * Every code `parseSkillManifest` can fail with — the one list (TASK-1018).
@@ -25,6 +26,13 @@ export type ManifestCode = (typeof MANIFEST_CODES)[number];
 
 export interface ParsedManifest {
   id: string;
+  /**
+   * The name people see ({@link isUsableTitle}), trimmed. Unset when the
+   * manifest has none, or one we can't use: that one stays in `extra` and never
+   * fails the skill, because a skill imported before titles existed may carry a
+   * `title:` nobody checked. `titleOf` gives the name to show either way.
+   */
+  title?: string;
   description: string;
   version: number;
   sourceUrl?: string;       // optional metadata pointer for refresh
@@ -43,7 +51,8 @@ export interface ParsedManifest {
   connectors: string[];
   /**
    * Unknown frontmatter keys — every top-level key the parser does NOT model
-   * (i.e. everything except name/description/version/sourceUrl/connectors).
+   * (i.e. everything except name/title/description/version/sourceUrl/connectors;
+   * a `title` we can't use stays here).
    * Always present; `{}` when there are none (TASK-133).
    *
    * Why: the form-first skill editor round-trips a manifest through this parser
@@ -61,7 +70,8 @@ export interface ParsedManifest {
 }
 
 // Top-level keys the parser models directly. Anything outside this set is
-// collected into `extra` for round-trip preservation.
+// collected into `extra` for round-trip preservation. `title` is modeled only
+// when it is usable (Step 8).
 const MODELED_KEYS = new Set(['name', 'description', 'version', 'sourceUrl', 'connectors']);
 
 export type ParseResult =
@@ -284,15 +294,20 @@ export function parseSkillManifest(yaml: string): ParseResult {
   // parser doesn't surface as a typed field. The forbidden capability keys and
   // inline-secret keys were already hard-rejected above, so `extra` is reach-free
   // and secret-free by construction.
+  // A usable `title` is the exception: it is surfaced, trimmed, as its own field.
+  const rawTitle = doc['title'];
+  const title = isUsableTitle(rawTitle) ? rawTitle.trim() : undefined;
   const extra: Record<string, unknown> = {};
   for (const k of Object.keys(doc)) {
-    if (!MODELED_KEYS.has(k)) extra[k] = doc[k];
+    if (MODELED_KEYS.has(k) || (k === 'title' && title !== undefined)) continue;
+    extra[k] = doc[k];
   }
 
   return {
     ok: true,
     value: {
       id: name,
+      ...(title !== undefined ? { title } : {}),
       description,
       version,
       ...(sourceUrl !== undefined ? { sourceUrl } : {}),

@@ -132,6 +132,45 @@ export interface SkillsListDefaultsOutput {
   skills: ResolvedSkill[];
 }
 
+// ---------------------------------------------------------------------------
+// The skills a turn has. The caller says who the turn runs for and whether an
+// outsider asked (`isOutsiderTurn`, worked out by the host); this plugin
+// decides what that means, so no caller can hand out a private skill by
+// mistake. Alternate impl: skills kept in a company's own document store.
+// ---------------------------------------------------------------------------
+export interface SkillsForTurnInput {
+  userId: string;
+  outsider: boolean;
+}
+/** One skill on a turn's list. Its text and names are untrusted. */
+export interface TurnSkill {
+  /** Unique on this list. Pass it to `skills:open`; it can differ between people. */
+  id: string;
+  /** What people call it, at most 60 characters. */
+  title: string;
+  description: string;
+  from: 'person' | 'company';
+  /** Who shared a company skill. Absent when nobody did, or when they are gone. */
+  authorUserId?: string;
+  /** Ids of the connectors it works with. Information, not access. */
+  connectors: string[];
+  /** Opaque: changes when the skill's text or files do. Compare it, never parse it. */
+  revision: string;
+}
+export interface SkillsForTurnOutput {
+  skills: TurnSkill[];
+}
+
+export interface SkillsOpenInput extends SkillsForTurnInput {
+  /** An id from `skills:for-turn` for the same person. */
+  id: string;
+}
+export interface SkillsOpenOutput {
+  id: string;
+  /** `SKILL.md` first, under the name the skill is listed by, then the rest by path. */
+  files: BundleFile[];
+}
+
 // Phase C — version-aware refresh hook surface. Storage-agnostic and
 // alternate-impl-friendly: a future "skill registry index" plugin can
 // implement this same hook against an internal catalog instead of the
@@ -303,6 +342,25 @@ export const SkillsResolveOutputSchema = z.object({
 export const SkillsListDefaultsOutputSchema = z.object({
   skills: z.array(ResolvedSkillSchema),
 }) as unknown as ZodType<SkillsListDefaultsOutput>;
+
+export const SkillsForTurnOutputSchema = z.object({
+  skills: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      description: z.string(),
+      from: z.union([z.literal('person'), z.literal('company')]),
+      authorUserId: z.string().optional(),
+      connectors: z.array(z.string()),
+      revision: z.string(),
+    }),
+  ),
+}) as unknown as ZodType<SkillsForTurnOutput>;
+
+export const SkillsOpenOutputSchema = z.object({
+  id: z.string(),
+  files: z.array(BundleFileSchema),
+}) as unknown as ZodType<SkillsOpenOutput>;
 
 export const SkillsCheckForUpdatesOutputSchema = z.object({
   available: z.boolean(),

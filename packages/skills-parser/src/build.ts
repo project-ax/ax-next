@@ -1,4 +1,4 @@
-import { dump as yamlDump } from 'js-yaml';
+import { dump as yamlDump, load as yamlLoad } from 'js-yaml';
 
 /**
  * Serialize a skill manifest (the YAML that goes BETWEEN the --- fences).
@@ -17,6 +17,8 @@ import { dump as yamlDump } from 'js-yaml';
  */
 export function buildSkillManifestYaml(input: {
   id: string;
+  /** The name people see. When given, it wins over a leftover `extra.title`. */
+  title?: string;
   description: string;
   version: number;
   /** Soft-dependency connector-id reference list (defaults to none). */
@@ -30,6 +32,7 @@ export function buildSkillManifestYaml(input: {
   // source of truth and always wins, so a crafted `extra.name` can't shadow it.
   const doc: Record<string, unknown> = {
     name: input.id,
+    ...(input.title !== undefined ? { title: input.title } : {}),
     description: input.description,
     version: input.version,
   };
@@ -42,8 +45,21 @@ export function buildSkillManifestYaml(input: {
   // round-trips it THROUGH `extra` (parseSkillManifest surfaces it as the typed
   // `sourceUrl`, the editor folds it back into `extra` before rebuilding).
   const canonical = new Set(['name', 'description', 'version', 'connectors']);
+  if (input.title !== undefined) canonical.add('title');
   for (const [k, v] of Object.entries(input.extra ?? {})) {
     if (!canonical.has(k)) doc[k] = v;
   }
   return yamlDump(doc, { noRefs: true });
+}
+
+/**
+ * The same manifest under another `name:`. Every other key is kept, whether we
+ * model it or not. The text comes back untouched when the name already matches.
+ *
+ * YAML aliases stay aliases (no `noRefs`, unlike above). Skill text is
+ * untrusted, and written out in full a few nested aliases are gigabytes.
+ */
+export function renameSkillManifest(manifestYaml: string, id: string): string {
+  const doc = yamlLoad(manifestYaml) as Record<string, unknown>;
+  return doc['name'] === id ? manifestYaml : yamlDump({ ...doc, name: id });
 }

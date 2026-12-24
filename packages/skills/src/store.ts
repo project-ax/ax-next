@@ -5,10 +5,13 @@ import {
   type BlobBundleStore,
 } from './blob-bundle-store.js';
 import {
+  bodyDigest,
+  rowsToStoredSkills,
   rowToGlobalDetail,
   rowToGlobalResolved,
   rowToGlobalSummary,
 } from './_row-mappers.js';
+import type { StoredSkill } from './turn-list.js';
 import type {
   BundleFile,
   ResolvedSkill,
@@ -43,10 +46,14 @@ export interface UpsertInput {
   sourceUrl?: string | null;
   /** Extra (non-SKILL.md) bundle files. Absent/empty = single-file skill. */
   files?: BundleFile[];
+  /** Who shared it. Absent = leave the author as it is (none, on a new skill). */
+  authorUserId?: string;
 }
 
 export interface SkillsStore {
   list(): Promise<SkillSummary[]>;
+  /** Every company skill with a readable manifest, as `buildTurnList` takes them. */
+  listForTurn(): Promise<StoredSkill[]>;
   get(skillId: string): Promise<SkillDetail | null>;
   upsert(input: UpsertInput): Promise<{ created: boolean }>;
   delete(skillId: string): Promise<void>;
@@ -102,6 +109,15 @@ export function createSkillsStore(
       return rows.map(rowToGlobalSummary);
     },
 
+    async listForTurn() {
+      return rowsToStoredSkills(
+        await db
+          .selectFrom('skills_v1_skills')
+          .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', 'author_user_id', bodyDigest])
+          .execute(),
+      );
+    },
+
     async get(skillId) {
       const row = await db
         .selectFrom('skills_v1_skills')
@@ -148,6 +164,7 @@ export function createSkillsStore(
             source_url: input.sourceUrl ?? null,
             // null when no files provided on create (single-file skill).
             bundle_tree_sha: treeSha,
+            author_user_id: input.authorUserId ?? null,
             created_at: now,
             updated_at: now,
           })
@@ -165,6 +182,7 @@ export function createSkillsStore(
             // Only touch bundle_tree_sha when `files` was explicitly provided —
             // a metadata-only edit must NOT wipe the bundle (§6D).
             ...(filesProvided ? { bundle_tree_sha: treeSha } : {}),
+            ...(input.authorUserId !== undefined ? { author_user_id: input.authorUserId } : {}),
             updated_at: new Date(),
           })
           .where('skill_id', '=', input.id)
