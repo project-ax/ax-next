@@ -9,7 +9,7 @@ import { sql, type Kysely, type Selectable, type Transaction } from 'kysely';
 import type { OfferRow, SkillsDatabase } from './migrations.js';
 import { titleKey } from './turn-list.js';
 import type { OfferFile, OfferKind } from './types.js';
-import { lockPersonsSkills } from './user-store.js';
+import { lockPersonsSkills, readPersonsSkills } from './user-store.js';
 
 /** How many offers may wait in one chat. `asked` is only the agent's word, so it counts too. */
 const WAITING_MAX = 5;
@@ -46,15 +46,26 @@ export interface WaitingOffer extends NewOffer {
   createdAt: Date;
 }
 
-/** `once`: this chat has had its one offer of the agent's own accord. `full`: too many are waiting in it. */
-export type OfferLimit = 'once' | 'full';
+/**
+ * `once`: this chat has had its one offer of the agent's own accord. `full`: too
+ * many are waiting in it. `crossed`: it adds a skill, but would take the place of
+ * a card that changes one ({@link OffersStore.changedByCard}).
+ */
+export type OfferLimit = 'once' | 'full' | 'crossed';
+
+type Place = Pick<NewOffer, 'ownerUserId' | 'agentId' | 'conversationId' | 'title'>;
 
 /** Why there is nothing to answer. `none` also stands for one that ran out or was replaced. */
 export type NotWaiting = 'none' | 'answered';
 
 export interface OffersStore {
+  /**
+   * The skill of theirs that a waiting card with this title changes, or null. The
+   * next version of that card changes it too, though the agent may not say so.
+   */
+  changedByCard(place: Place): Promise<string | null>;
   /** Whether there is room for it. {@link add} looks again, with the lock. */
-  limitFor(offer: Pick<NewOffer, 'ownerUserId' | 'agentId' | 'conversationId' | 'kind' | 'title' | 'replaces'>): Promise<OfferLimit | null>;
+  limitFor(offer: Place & Pick<NewOffer, 'kind' | 'replaces'>): Promise<OfferLimit | null>;
   /**
    * Make it wait, in the place of an older version if there is one. A card the
    * person asked for stays one, so `kind` is what this offer became.
@@ -76,26 +87,40 @@ export interface OffersStore {
 }
 
 export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
-  /** The waiting offers this one takes the place of, or the limit it would pass. */
-  async function room(
-    q: Kysely<SkillsDatabase>,
-    { ownerUserId, agentId, conversationId, kind, title, replaces }: Parameters<OffersStore['limitFor']>[0],
-  ): Promise<{ limit: OfferLimit } | { limit: null; takesPlaceOf: string[]; kind: OfferKind }> {
-    // One person's and one agent's, so that nobody learns what a colleague was offered.
-    const inChat = await q
+  /** One person's and one agent's, so that nobody learns what a colleague was offered. */
+  const inChat = (q: Kysely<SkillsDatabase>, { ownerUserId, agentId, conversationId }: Omit<Place, 'title'>) =>
+    q
       .selectFrom('skills_v1_offers')
       .select(['offer_id', 'title', 'replaces_id', 'kind', stillWaiting.as('waiting')])
       .where('owner_user_id', '=', ownerUserId)
       .where('agent_id', '=', agentId)
       .where(sql<boolean>`conversation_id IS NOT DISTINCT FROM ${conversationId}`)
       .execute();
-    const waiting = inChat.filter((o) => o.waiting);
+
+  async function changedByCard(q: Kysely<SkillsDatabase>, place: Place): Promise<string | null> {
+    const changes = (await inChat(q, place)).find(
+      (o) => o.waiting && o.replaces_id !== null && titleKey(o.title) === titleKey(place.title),
+    )?.replaces_id;
+    // It may be gone since. Then there is nothing to change, and the next version adds a skill.
+    const there = changes != null && (await readPersonsSkills(q, place.ownerUserId)).some((s) => s.id === changes);
+    return there ? changes : null;
+  }
+
+  /** The waiting offers this one takes the place of, or the limit it would pass. */
+  async function room(
+    q: Kysely<SkillsDatabase>,
+    offer: Parameters<OffersStore['limitFor']>[0],
+  ): Promise<{ limit: OfferLimit } | { limit: null; takesPlaceOf: string[]; kind: OfferKind }> {
+    const { kind, title, replaces } = offer;
+    if (replaces === null && (await changedByCard(q, offer)) !== null) return { limit: 'crossed' };
+    const all = await inChat(q, offer);
+    const waiting = all.filter((o) => o.waiting);
     const same = waiting.filter(
       (o) => titleKey(o.title) === titleKey(title) || (replaces !== null && o.replaces_id === replaces.skillId),
     );
     // One that takes another's place adds no card, so neither limit is about it.
     if (same.length === 0) {
-      if (kind === 'offered' && inChat.some((o) => o.kind === 'offered')) return { limit: 'once' };
+      if (kind === 'offered' && all.some((o) => o.kind === 'offered')) return { limit: 'once' };
       if (waiting.length >= WAITING_MAX) return { limit: 'full' };
     }
     return {
@@ -135,6 +160,8 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
   }
 
   return {
+    changedByCard: (place) => changedByCard(db, place),
+
     async limitFor(offer) {
       return (await room(db, offer)).limit;
     },

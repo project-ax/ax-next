@@ -37,6 +37,8 @@ describe('the skill_propose descriptor', () => {
   it('says how to change a card that is waiting, and when to leave it', () => {
     expect(description).toMatch(/if they say no, or say nothing, leave it/i);
     expect(description).toMatch(/want it different.*same title.*place of the card/i);
+    // Without it, a card that changes a saved skill would become one that adds a second.
+    expect(description).toMatch(/same title, and the same `replaces` if it had one/i);
     expect(properties['replaces']?.description).toMatch(/they have saved/i);
   });
 

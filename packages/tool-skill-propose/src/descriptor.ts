@@ -22,7 +22,7 @@ export const SKILL_PROPOSE_DESCRIPTOR: ToolDescriptor = {
     'When:',
     '- They ask for a skill, or want to teach you one. Write down what they told you and what this chat shows, and ask about anything that is missing. Don’t do the job just to write it down: it may send or change something.',
     '- It is your own idea. Only after you did the job well here, if they will want it again, and only once in a chat.',
-    'If they say no, or say nothing, leave it. If they want it different, write the draft again and offer it with the same title, without `replaces`. It takes the place of the card.',
+    'If they say no, or say nothing, leave it. If they want it different, write the draft again and offer it with the same title, and the same `replaces` if it had one. It takes the place of the card.',
     '',
     'First write the draft, .skill-draft/<id>/SKILL.md (the full path is in your operating notes):',
     '---',

@@ -373,6 +373,37 @@ describe('the same skill offered again in the same chat', () => {
     expect((await f.offers()).map((o) => o.title).sort()).toEqual(['Better notes', 'Four', 'ONE', 'Three', 'Two']);
   });
 
+  // An agent can leave `replaces` out. The card would then add a second skill instead of changing the one.
+  it.each(['Better notes', 'Meeting notes'])('still changes the skill that the waiting card changes, when the agent leaves that out (%s)', async (title) => {
+    const f = await boot();
+    await f.personal.upsert({ ...mine('notes', 'Meeting notes'), files: [{ path: 'keep.md', contents: 'keep' }] });
+    await f.offered({ title, replaces: 'notes', steps: 'old', files: [{ path: 'a.md', contents: 'a' }] });
+    const offerId = await f.offered({ title, steps: 'new' });
+    expect(await f.offers()).toMatchObject([{ offerId, replaces: 'notes', steps: 'new', files: [{ path: 'keep.md', change: 'same' }] }]);
+    expect(await f.answer(offerId, 'save')).toEqual({ status: 'saved', skillId: 'notes' });
+    expect(await f.titles()).toEqual([title]);
+    expect(await f.personal.get('noor', 'notes')).toMatchObject({ bodyMd: 'new', files: [{ path: 'keep.md', contents: 'keep' }] });
+  });
+
+  it('is a new skill when the one the waiting card changes is gone', async () => {
+    const f = await boot();
+    await f.personal.upsert(mine('notes', 'Meeting notes'));
+    await f.offered({ title: 'Better notes', replaces: 'notes' });
+    await f.personal.delete('noor', 'notes');
+    const offerId = await f.offered({ title: 'Better notes' });
+    expect(await f.offers()).toMatchObject([{ offerId, replaces: null }]);
+    expect(await f.answer(offerId, 'save')).toMatchObject({ status: 'saved', skillId: 'better-notes' });
+  });
+
+  it('follows what the agent says, when that is another skill', async () => {
+    const f = await boot();
+    await f.personal.upsert(mine('notes', 'Meeting notes'));
+    await f.personal.upsert(mine('report', 'Weekly report'));
+    await f.offered({ title: 'Better notes', replaces: 'notes' });
+    await f.offered({ title: 'Better notes', replaces: 'report' });
+    expect(await f.offers()).toMatchObject([{ replaces: 'report' }]);
+  });
+
   it('but not in another chat, or one already answered', async () => {
     const f = await boot();
     const here = await f.offered();

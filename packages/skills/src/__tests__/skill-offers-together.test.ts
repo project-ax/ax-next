@@ -15,24 +15,32 @@ describe('two at once', () => {
    * Start `jobs` while another connection holds Noor's lock, wait until every one
    * of them is queued for it, and let go. So each has passed whatever it checks
    * before the lock, and only what it does under the lock can keep them apart.
+   * `inOrder` starts each one once the one before it is in the queue.
    */
-  async function together<T>(jobs: Array<() => Promise<T>>): Promise<T[]> {
+  async function together<T>(jobs: Array<() => Promise<T>>, { inOrder = false } = {}): Promise<T[]> {
     const other = new pg.Client({ connectionString: connectionString() });
     await other.connect();
     try {
       await other.query('BEGIN');
       await other.query(`SELECT pg_advisory_xact_lock(hashtextextended('skills_v1_user_skills:noor', 0))`);
-      const running = Promise.all(jobs.map((job) => job()));
-      running.catch(() => {});
-      await vi.waitFor(
-        async () => {
-          const { rows } = await other.query(`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`);
-          expect(rows).toHaveLength(jobs.length);
-        },
-        { timeout: 10_000, interval: 20 },
-      );
+      const queued = (count: number) =>
+        vi.waitFor(
+          async () => {
+            const { rows } = await other.query(`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`);
+            expect(rows).toHaveLength(count);
+          },
+          { timeout: 10_000, interval: 20 },
+        );
+      const started: Array<Promise<T>> = [];
+      for (const job of jobs) {
+        const running = job();
+        running.catch(() => {});
+        started.push(running);
+        if (inOrder) await queued(started.length);
+      }
+      await queued(jobs.length);
       await other.query('COMMIT');
-      return await running;
+      return await Promise.all(started);
     } finally {
       await other.end();
     }
@@ -151,6 +159,23 @@ describe('two at once', () => {
     const outs = await together([() => f.propose(), () => f.propose()]);
     expect(outs.map((o) => o.status)).toEqual(['offered', 'offered']);
     expect(await f.offers()).toHaveLength(1);
+  });
+
+  it.each([
+    ['first', 1],
+    ['second', 0],
+  ])('a card that changes a skill, offered %s, and one with its name that doesn’t say so: one card, and it changes the skill', async (_when, other) => {
+    const f = await boot();
+    await f.personal.upsert(mine('notes', 'Meeting notes'));
+    const jobs = [() => f.propose({ title: 'Better notes', replaces: 'notes' })];
+    jobs.splice(other, 0, () => f.propose({ title: 'Better notes' }));
+    const outs = await together(jobs, { inOrder: true });
+    expect(outs[1 - other]).toMatchObject({ status: 'offered' });
+    expect(await f.offers()).toMatchObject([{ replaces: 'notes' }]);
+    // The one that came second heard to offer it again, and that works.
+    if (other === 1) expect(outs[1]).toEqual({ status: 'refused', reason: 'Another version of this skill was offered just now. Offer yours again.' });
+    const offerId = await f.offered({ title: 'Better notes' });
+    expect(await f.answer(offerId, 'save')).toEqual({ status: 'saved', skillId: 'notes' });
   });
 
   it('an answer and a newer version: never the text the person didn’t see', async () => {

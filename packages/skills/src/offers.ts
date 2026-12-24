@@ -73,6 +73,7 @@ const CANT_TEACH = 'People can’t add skills here. Carry on without offering on
 const LIMITS: Record<OfferLimit, string> = {
   once: 'You already offered a skill in this chat.',
   full: 'Five skills are already waiting for an answer in this chat.',
+  crossed: 'Another version of this skill was offered just now. Offer yours again.',
 };
 const TEXT_PROBLEMS = {
   'invalid-title':
@@ -133,7 +134,15 @@ export function createOffers(deps: OffersDeps): Offers {
     const problem = checkText(text);
     if (problem !== null) return refused(TEXT_PROBLEMS[problem.code]);
 
-    const target = input.replaces === undefined ? null : await toReplace(ownerUserId, input.replaces);
+    const conversationId = ctx.conversationId ?? null;
+    let target: Awaited<ReturnType<typeof toReplace>> | null;
+    if (input.replaces !== undefined) {
+      target = await toReplace(ownerUserId, input.replaces);
+    } else {
+      // It may be the next version of a card that changes a skill, with nothing said about that.
+      const id = await offers.changedByCard({ ownerUserId, agentId, conversationId, title: text.title });
+      target = id === null ? null : await userStore.getForChange(ownerUserId, id);
+    }
     if (typeof target === 'string') return refused(target);
     if (text.title !== target?.skill.title) {
       if (isReservedTitle(text.title)) {
@@ -147,7 +156,6 @@ export function createOffers(deps: OffersDeps): Offers {
       }
     }
 
-    const conversationId = ctx.conversationId ?? null;
     // Whether a routine is running is the host's to say. `asked` is only the agent's word.
     const kind = ctx.source === 'routine' ? 'suggested' : input.asked ? 'asked' : 'offered';
     const replaces = target === null ? null : { skillId: target.skill.id, contentKey: target.skill.contentKey };
