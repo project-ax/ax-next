@@ -7,7 +7,8 @@ import {
   type TestHarness,
 } from '@ax/test-harness';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
-import { PluginError, type ServiceHandler } from '@ax/core';
+import { PluginError, type Plugin, type ServiceHandler } from '@ax/core';
+import { createValidatorSkillPlugin } from '@ax/validator-skill';
 import type { Kysely } from 'kysely';
 import { createBlobBundleStore } from '../blob-bundle-store.js';
 import type { SkillsDatabase } from '../migrations.js';
@@ -77,17 +78,21 @@ interface Fixture {
 interface BootOptions {
   allowUserInstalledSkills?: boolean;
   services?: Record<string, ServiceHandler>;
+  plugins?: Plugin[];
 }
 
-async function boot({ allowUserInstalledSkills = true, services = {} }: BootOptions = {}): Promise<Fixture> {
-  const routes = new Map<string, Handler>();
+/** What the web server reads for a route that doesn't say (`MAX_BODY_BYTES` in @ax/http-server). */
+const DEFAULT_BODY_MAX = 1024 * 1024;
+
+async function boot({ allowUserInstalledSkills = true, services = {}, plugins = [] }: BootOptions = {}): Promise<Fixture> {
+  const routes = new Map<string, { handler: Handler; maxBodyBytes?: number }>();
   let signedIn: string | null = null;
   const h = await createTestHarness({
     services: {
       ...blobStoreFakeServices(),
       'http:register-route': async (_ctx: unknown, input: unknown) => {
-        const route = input as { method: string; path: string; handler: Handler };
-        routes.set(`${route.method} ${route.path}`, route.handler);
+        const route = input as { method: string; path: string; handler: Handler; maxBodyBytes?: number };
+        routes.set(`${route.method} ${route.path}`, route);
         return { unregister: () => {} };
       },
       'auth:require-user': async () => {
@@ -103,6 +108,7 @@ async function boot({ allowUserInstalledSkills = true, services = {} }: BootOpti
     plugins: [
       createDatabasePostgresPlugin({ connectionString }),
       createSkillsPlugin({ allowUserInstalledSkills }),
+      ...plugins,
     ],
   });
   harnesses.push(h);
@@ -111,8 +117,11 @@ async function boot({ allowUserInstalledSkills = true, services = {} }: BootOpti
 
   const as: Fixture['as'] = async (who, method, id, body) => {
     signedIn = who;
-    const handler = routes.get(`${method} /api/skills${id === undefined ? '' : '/:id'}`);
-    if (handler === undefined) throw new Error('no such route');
+    const route = routes.get(`${method} /api/skills${id === undefined ? '' : '/:id'}`);
+    if (route === undefined) throw new Error('no such route');
+    const sent = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
+    // The web server turns these away itself, and the route never hears of them.
+    if (sent.length > (route.maxBodyBytes ?? DEFAULT_BODY_MAX)) return TOO_LARGE;
     const answer: Answer = { status: 200, body: undefined };
     const res: RouteResponse = {
       status: (n) => ((answer.status = n), res),
@@ -120,10 +129,10 @@ async function boot({ allowUserInstalledSkills = true, services = {} }: BootOpti
       text: (v) => void (answer.body = v),
       end: () => {},
     };
-    await handler(
+    await route.handler(
       {
         headers: {},
-        body: body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body)),
+        body: sent,
         cookies: {},
         query: {},
         params: id === undefined ? {} : { id },
@@ -157,6 +166,7 @@ function skill(id: string, bodyMd = `Steps for ${id}\n`, extra = '') {
 }
 
 const NOT_FOUND = { status: 404, body: { error: 'not-found' } };
+const TOO_LARGE = { status: 413, body: { error: 'body-too-large' } };
 
 /** What the page sends: everything it showed, with the changes. */
 async function edited(f: Fixture, who: string, id: string, changes: Partial<SkillPageData>) {
@@ -245,6 +255,20 @@ describe('who gets what', () => {
     expect((await f.as('noor', 'PUT', 'report', save)).status).toBe(403);
     expect((await f.as('noor', 'DELETE', 'report')).status).toBe(403);
     expect((await f.company.get('report'))?.bodyMd).toBe('Steps for report\n');
+  });
+
+  it("won't do it to one listed under another id either, and leaves your own with its stored id alone", async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes', 'Noor') });
+    await f.company.upsert({ ...skill('notes', 'Dana'), authorUserId: 'dana' });
+    const save = await edited(f, 'noor', 'notes-company', { steps: 'mine now' });
+    const own = await f.personal.get('noor', 'notes');
+
+    expect((await f.as('noor', 'PUT', 'notes-company', save)).status).toBe(403);
+    expect((await f.as('noor', 'PUT', 'notes-company', { ...save, anyway: true })).status).toBe(403);
+    expect((await f.as('noor', 'DELETE', 'notes-company')).status).toBe(403);
+    expect(await f.personal.get('noor', 'notes')).toEqual(own);
+    expect((await f.company.get('notes'))?.bodyMd).toBe('Dana');
   });
 
   it.each(['.', '..', '', '%E0%A4%A', '../offers', 'notes/', 'NOTES', '__proto__', 'notes\0'])(
@@ -392,6 +416,31 @@ describe('saving', () => {
     expect((await f.as('noor', 'PUT', 'triage', teams)).status).toBe(204);
   });
 
+  it('looks for the title among your others only when you change it', async () => {
+    const f = await boot();
+    const twin = (id: string) => ({ ...skill(id), manifestYaml: `name: ${id}\ntitle: Meeting notes\ndescription: About ${id}\n` });
+    await f.personal.upsert({ ownerUserId: 'noor', ...twin('notes') });
+    await f.personal.upsert({ ownerUserId: 'noor', ...twin('triage') });
+
+    const fixed = await edited(f, 'noor', 'triage', { steps: 'better', description: 'Better' });
+    expect(await f.as('noor', 'PUT', 'triage', fixed)).toEqual({ status: 204, body: undefined });
+    expect(await f.open('noor', 'triage')).toMatchObject({ title: 'Meeting notes', description: 'Better', steps: 'better' });
+
+    const changed = await edited(f, 'noor', 'triage', { title: 'Meeting Notes' });
+    expect(await f.as('noor', 'PUT', 'triage', changed)).toMatchObject({ status: 409, body: { code: 'title-taken' } });
+  });
+
+  // Three bytes a character: Chinese, Hindi, Thai and most others. An emoji is four bytes for two.
+  it.each(['語', 'ह', '\n', '"', '😀'])('takes the longest steps in any script (%j)', async (character) => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes') });
+    const steps = `${character.repeat((512 * 1024 - 2) / character.length)}ok`;
+    const longest = { title: '語'.repeat(60), description: '語'.repeat(240), steps };
+    const save = await edited(f, 'noor', 'notes', longest);
+    expect(await f.as('noor', 'PUT', 'notes', save)).toEqual({ status: 204, body: undefined });
+    expect((await f.open('noor', 'notes')).steps === steps).toBe(true);
+  });
+
   it('refuses what a skill can’t have, with the reason, and changes nothing', async () => {
     const f = await boot();
     await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes') });
@@ -406,6 +455,7 @@ describe('saving', () => {
       [{ steps: ' \n' }, 'invalid-steps'],
       [{ steps: 'a\0b' }, 'invalid-steps'],
       [{ steps: 'x'.repeat(512 * 1024 + 1) }, 'invalid-steps'],
+      [{ steps: '語'.repeat(512 * 1024 + 1) }, 'invalid-steps'],
       [{ title: 7 }, 'invalid-payload'],
       [{ revision: undefined }, 'invalid-payload'],
     ];
@@ -421,27 +471,94 @@ describe('saving', () => {
       bodyMd: 'Steps for notes\n',
     });
   });
+});
 
-  it('is refused by the safety scan, with its reason, and changes nothing', async () => {
+describe('the safety check', () => {
+  const PASSWORD = 'Check this before you save. It seems to send a password or key somewhere.';
+
+  // Ordinary steps that the real scanner flags.
+  it.each(['Send the customer a password reset link.', 'Post the meeting notes. Never include a password.'])(
+    'warns about %j and saves nothing, then saves it when they say so',
+    async (steps) => {
+      const f = await boot({ plugins: [createValidatorSkillPlugin()] });
+      await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes') });
+      const save = await edited(f, 'noor', 'notes', { title: 'Notes', steps });
+      const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+      try {
+        expect(await f.as('noor', 'PUT', 'notes', save)).toEqual({ status: 422, body: { error: PASSWORD, code: 'unsafe' } });
+        expect(await f.open('noor', 'notes')).toMatchObject({ title: 'Meeting notes', steps: 'Steps for notes\n' });
+        out.mockClear();
+
+        expect(await f.as('noor', 'PUT', 'notes', { ...save, anyway: true })).toEqual({ status: 204, body: undefined });
+        const logged = out.mock.calls.map((c) => String(c[0]));
+        const line = logged.find((l) => l.includes('skills_saved_after_warning'));
+        expect(JSON.parse(line!)).toMatchObject({ skillId: 'notes', category: 'credential-exfiltration' });
+        expect(logged.join('')).not.toContain('assword');
+      } finally {
+        out.mockRestore();
+      }
+      expect(await f.open('noor', 'notes')).toMatchObject({ title: 'Notes', steps });
+    },
+  );
+
+  it.each([
+    ['instruction-override', 'It seems to tell your agent to ignore its rules.'],
+    ['credential-exfiltration', 'It seems to send a password or key somewhere.'],
+    ['obfuscation', 'Part of it is hidden or scrambled.'],
+    ['llm', 'It could make your agent do something you didn’t mean.'],
+    ['SECRET-KIND', 'It could make your agent do something you didn’t mean.'],
+    ['constructor', 'It could make your agent do something you didn’t mean.'],
+    [undefined, 'It could make your agent do something you didn’t mean.'],
+  ])('says in plain words what a hit of kind %s means, and never the scanner’s reason', async (category, words) => {
     const scan = vi.fn(
-      async (_ctx: unknown, _input: unknown): Promise<SkillsScanOutput> => ({ verdict: 'hit', reason: 'it sends passwords away' }),
+      async (_ctx: unknown, _input: unknown): Promise<SkillsScanOutput> => ({
+        verdict: 'hit',
+        reason: 'SECRET-REASON',
+        ...(category === undefined ? {} : { category }),
+      }),
     );
     const f = await boot({ services: { 'skills:scan': scan } });
     const files = [{ path: 'a.md', contents: 'A' }];
     await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes'), files });
+    const save = await edited(f, 'noor', 'notes', { title: 'Notes', steps: 'new' });
+    const answer = await f.as('noor', 'PUT', 'notes', save);
+    expect(answer).toEqual({ status: 422, body: { error: `Check this before you save. ${words}`, code: 'unsafe' } });
 
-    const answer = await f.as('noor', 'PUT', 'notes', await edited(f, 'noor', 'notes', { title: 'Notes', steps: 'bad' }));
-    expect(answer).toEqual({
-      status: 422,
-      body: { error: expect.stringContaining('it sends passwords away'), code: 'unsafe' },
+    // Checked again, on the same text, when they go ahead. A kind we don't know could be anything, so it isn't logged.
+    const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    try {
+      expect((await f.as('noor', 'PUT', 'notes', { ...save, anyway: true })).status).toBe(204);
+      expect(out.mock.calls.map((c) => String(c[0])).join('')).not.toContain('SECRET');
+    } finally {
+      out.mockRestore();
+    }
+    const input = { skillId: 'notes', manifestYaml: expect.stringContaining('title: Notes\n'), bodyMd: 'new', files };
+    expect(scan.mock.calls.map((c) => c[1])).toEqual([input, input]);
+  });
+
+  it('lets nothing else through with it', async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes') });
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('triage') });
+    await f.personal.upsert({ ownerUserId: 'dana', ...skill('plan') });
+    await f.company.upsert({ ...skill('report'), authorUserId: 'dana' });
+    const anyway = async (id: string, changes: Partial<SkillPageData>, by = 'noor') =>
+      f.as('noor', 'PUT', id, { ...(await edited(f, by, id, changes)), anyway: true });
+
+    expect(await anyway('plan', { steps: 'taken over' }, 'dana')).toEqual(NOT_FOUND);
+    expect((await anyway('report', { steps: 'mine now' })).status).toBe(403);
+    expect(await anyway('notes', { title: 'Ticket triage' })).toMatchObject({ status: 409, body: { code: 'title-taken' } });
+    expect(await anyway('notes', { revision: 'old' })).toMatchObject({ status: 409, body: { code: 'changed' } });
+    expect(await anyway('notes', { steps: ' ' })).toMatchObject({ status: 400, body: { code: 'invalid-steps' } });
+    expect(await f.as('noor', 'PUT', 'notes', { ...(await edited(f, 'noor', 'notes', {})), anyway: 'yes' })).toMatchObject({
+      status: 400,
+      body: { code: 'invalid-payload' },
     });
-    expect(scan.mock.calls[0]![1]).toEqual({
-      skillId: 'notes',
-      manifestYaml: expect.stringContaining('title: Notes\n'),
-      bodyMd: 'bad',
-      files,
-    });
-    expect(await f.open('noor', 'notes')).toMatchObject({ title: 'Meeting notes', steps: 'Steps for notes\n' });
+
+    const off = await boot({ allowUserInstalledSkills: false });
+    await off.personal.upsert({ ownerUserId: 'noor', ...skill('notes') });
+    const save = await edited(off, 'noor', 'notes', { steps: 'new' });
+    expect((await off.as('noor', 'PUT', 'notes', { ...save, anyway: true })).status).toBe(403);
   });
 
   it('goes through when the scan itself is down, and logs none of the text', async () => {

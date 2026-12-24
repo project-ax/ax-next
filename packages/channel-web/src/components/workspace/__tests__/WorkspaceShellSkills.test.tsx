@@ -1,7 +1,8 @@
 /** Skills, from the shell's side: its two addresses, its sidebar row, and what Teach a skill starts. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { shared, skill, skillsServer, type SkillsServer } from '@/components/skills/__tests__/skills-server';
+import { LeaveGuardHost } from '@/lib/leave-guard';
 import { UserProvider } from '@/lib/user-context';
 import { workspaceApi } from '@/lib/workspace-api';
 import { resetDraftsForTest, setDraft } from '@/lib/workspace-draft-store';
@@ -51,6 +52,7 @@ function renderAt(path: string) {
   return render(
     <UserProvider value={{ id: 'u1', email: 'u@example.com', name: 'Uma', role: 'user' }}>
       <WorkspaceShell />
+      <LeaveGuardHost />
     </UserProvider>,
   );
 }
@@ -98,6 +100,30 @@ describe('the Skills addresses', () => {
     });
     await title('Ticket triage');
     expect(screen.queryByText('Steps for notes')).toBeNull();
+  });
+
+  it('ask before Back loses what was typed in the Edit dialog', async () => {
+    const answer = async (button: string) => {
+      const question = within(await screen.findByRole('dialog', { name: 'Discard unsaved changes?' }));
+      expect(window.location.pathname).toBe('/workspace/skills/notes');
+      fireEvent.click(question.getByRole('button', { name: button }));
+    };
+    renderAt('/workspace/skills');
+    fireEvent.click(await screen.findByRole('link', { name: 'Meeting notes' }));
+    await title('Meeting notes');
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    const steps = () => screen.findByRole('textbox', { name: 'How to do it' });
+    fireEvent.change(await steps(), { target: { value: 'My long rewrite' } });
+    act(() => window.history.back());
+    await answer('Cancel');
+    expect(await steps()).toHaveValue('My long rewrite');
+    act(() => window.history.back());
+    await answer('Discard');
+    await title('Skills');
+    expect(window.location.pathname).toBe('/workspace/skills');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(server.saves).toEqual([]);
   });
 
   it('leave no way Back to a skill that was deleted', async () => {

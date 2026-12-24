@@ -3,8 +3,8 @@
 // scan (TASK-74). Skill authoring runs through the `skill_propose`
 // chokepoint, and @ax/skills' `skills:propose` calls this scan there, on the
 // whole bundle's text. Accept-but-annotate: it returns a verdict
-// (clean | hit{reason}); the gate quarantines on a hit, and the validator
-// NEVER refuses on content.
+// (clean | hit{reason, category}); the gate quarantines on a hit, a person
+// editing their own skill is warned, and the validator NEVER refuses on content.
 //
 // Until TASK-995 it also had a veto on the git workspace's pre-apply event,
 // refusing agent writes to the Claude Agent SDK's setting-source paths
@@ -21,7 +21,7 @@
 // ---------------------------------------------------------------------------
 
 import type { Plugin } from '@ax/core';
-import { regexScan, llmScan } from './skill-safety-scan.js';
+import { regexScan, llmScan, type ScanCategory } from './skill-safety-scan.js';
 
 const PLUGIN_NAME = '@ax/validator-skill';
 
@@ -37,6 +37,7 @@ interface SkillsScanInput {
 interface SkillsScanOutput {
   verdict: 'clean' | 'hit';
   reason?: string;
+  category?: ScanCategory;
 }
 
 export interface ValidatorSkillConfig {
@@ -78,7 +79,7 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
       // regex is clean AND the soft-dep llm:call:anthropic is loaded. Scans the
       // full bundle TEXT (SKILL.md frontmatter + body + extra-file contents) so
       // an injection hidden in a helper file is caught too. NEVER throws on a
-      // hit — returns { verdict: 'hit', reason } and the gate quarantines. A
+      // hit — returns { verdict: 'hit', reason, category } and the gate quarantines. A
       // scanner error/timeout degrades to the (clean) Layer-1 verdict; the scan
       // never blocks authoring.
       bus.registerService<SkillsScanInput, SkillsScanOutput>(
@@ -113,7 +114,7 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
               skillId: input.skillId,
               category: scanHit.category,
             });
-            return { verdict: 'hit', reason: scanHit.reason };
+            return { verdict: 'hit', reason: scanHit.reason, category: scanHit.category };
           }
           return { verdict: 'clean' };
         },

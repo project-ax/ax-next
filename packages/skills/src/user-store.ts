@@ -38,7 +38,7 @@ export interface UpsertUserSkillInput {
   files?: BundleFile[];
 }
 
-/** `taken`: another skill of theirs has this title. `gone` and `changed` happened since they opened it. */
+/** `taken`: another skill of theirs has the new title. `gone` and `changed` happened since they opened it. */
 export type EditResult =
   | { status: 'saved' | 'gone' | 'changed' }
   | { status: 'taken'; title: string };
@@ -206,7 +206,7 @@ export function createUserSkillsStore(
         const current = theirs.find((s) => s.id === skillId);
         if (current === undefined) return { status: 'gone' };
         if (current.contentKey !== contentKey) return { status: 'changed' };
-        const taken = findTitle(theirs, title, skillId);
+        const taken = title === current.title ? undefined : findTitle(theirs, title, skillId);
         if (taken !== undefined) return { status: 'taken', title: taken };
         await tx
           .updateTable('skills_v1_user_skills')

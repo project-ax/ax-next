@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast, ToastRegion } from '@project-ax/ui';
+import { LeaveGuardHost } from '@/lib/leave-guard';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { SkillPage } from '../SkillPage';
 import { refusal, shared, skill, skillsServer } from './skills-server';
@@ -23,6 +24,7 @@ function open(id = 'notes') {
   render(
     <>
       <SkillPage id={id} onNavigate={onNavigate} />
+      <LeaveGuardHost />
       <ToastRegion />
     </>,
   );
@@ -54,6 +56,12 @@ const type = (field: HTMLElement, value: string) => fireEvent.change(field, { ta
 const expectToast = (text: string) =>
   waitFor(() => expect(screen.getByRole('region', { name: 'Notifications' })).toHaveTextContent(text));
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+const question = () => screen.queryByRole('dialog', { name: 'Discard unsaved changes?' });
+const answer = async (button: 'Cancel' | 'Discard') => {
+  await waitFor(() => expect(question()).not.toBeNull());
+  fireEvent.click(within(question()!).getByRole('button', { name: button }));
+  await waitFor(() => expect(question()).toBeNull());
+};
 
 describe('a skill’s page', () => {
   it('shows how it’s done, what it works with, and the way back', async () => {
@@ -178,6 +186,60 @@ describe('editing', () => {
     }
   });
 
+  describe('leaving it', () => {
+    const WAYS: [string, () => void][] = [
+      ['Escape', () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' })],
+      ['a click outside', () => fireEvent.pointerDown(screen.getByRole('dialog', { name: 'Edit skill' }).parentElement!)],
+      ['Cancel', () => fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit skill' })).getByRole('button', { name: 'Cancel' }))],
+    ];
+
+    it.each(WAYS)('by %s asks first when something was typed', async (_way, leave) => {
+      const server = skillsServer([NOTES()]);
+      open();
+      await title('Meeting notes');
+      const form = await edit();
+      await waitFor(() => expect(form.name()).toHaveFocus());
+      type(form.steps(), 'My long rewrite');
+      leave();
+      await answer('Cancel');
+      expect(form.steps()).toHaveValue('My long rewrite');
+      leave();
+      await answer('Discard');
+      await closed();
+      await waitFor(() => expect(menuButton()).toHaveFocus());
+      expect(server.saves).toEqual([]);
+      expect((await edit()).steps()).toHaveValue(NOTES().steps);
+    });
+
+    it.each(WAYS)('by %s just closes it when nothing was typed, or it was put back', async (_way, leave) => {
+      skillsServer([NOTES()]);
+      open();
+      await title('Meeting notes');
+      for (const typed of [false, true]) {
+        const form = await edit();
+        await waitFor(() => expect(form.name()).toHaveFocus());
+        if (typed) for (const value of ['Call notes', 'Meeting notes']) type(form.name(), value);
+        leave();
+        expect(question()).toBeNull();
+        await closed();
+      }
+    });
+
+    it('by a reload gets the browser’s own question, until it’s saved', async () => {
+      const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+      skillsServer([NOTES()]);
+      open();
+      await title('Meeting notes');
+      const form = await edit();
+      expect(asks()).toBe(false);
+      type(form.name(), 'Call notes');
+      expect(asks()).toBe(true);
+      form.save();
+      await closed();
+      expect(asks()).toBe(false);
+    });
+  });
+
   it('can’t save without a name, a purpose or steps', async () => {
     skillsServer([NOTES()]);
     open();
@@ -227,6 +289,7 @@ describe('editing', () => {
     expect(server.skills[0]!.steps).toBe('Somebody else’s steps');
     await waitFor(() => expect(form.dialog.getByRole('button', { name: 'Cancel' })).toBeEnabled());
     fireEvent.click(form.dialog.getByRole('button', { name: 'Cancel' }));
+    await answer('Discard');
     await closed();
     expect((await edit()).steps()).toHaveValue('Somebody else’s steps');
   });
@@ -242,19 +305,78 @@ describe('editing', () => {
     expect(await form.dialog.findByText('This skill was deleted. Copy what you wrote if you want to keep it.')).toBeInTheDocument();
     expect(form.steps()).toHaveValue('My long rewrite');
     fireEvent.click(form.dialog.getByRole('button', { name: 'Cancel' }));
+    await answer('Discard');
     expect(await screen.findByText('We couldn’t find this skill. It may have been deleted.')).toBeInTheDocument();
   });
 
-  it('says why the safety check stopped a save, and changes nothing', async () => {
+  describe('a warning from the safety check', () => {
+    const WARNING = 'Check this before you save. It seems to send a password or key somewhere.';
+    /** Warns about steps with a password in them, as the server does, unless told to save anyway. */
+    async function warned() {
+      const server = skillsServer([NOTES()]);
+      server.flags = (save) => (save.steps.includes('password') ? WARNING : null);
+      open();
+      await title('Meeting notes');
+      const form = await edit();
+      type(form.steps(), 'Send the customer a password reset link.');
+      form.save();
+      expect(await form.dialog.findByText(WARNING)).toBeInTheDocument();
+      return { server, form, buttons: () => form.dialog.getAllByRole('button').map((b) => b.textContent) };
+    }
+
+    it('keeps what was typed, and saves the same again when they say so', async () => {
+      const { server, form, buttons } = await warned();
+      expect(form.steps()).toHaveValue('Send the customer a password reset link.');
+      expect(server.skills[0]!.steps).toBe(NOTES().steps);
+      expect(buttons()).toEqual(['Cancel', 'Save anyway']);
+      fireEvent.click(form.dialog.getByRole('button', { name: 'Save anyway' }));
+      await closed();
+      const [first, second] = server.saves;
+      expect(first).not.toHaveProperty('anyway');
+      expect(second).toEqual({ ...first, anyway: true });
+      expect(await screen.findByText('Send the customer a password reset link.')).toBeInTheDocument();
+      await expectToast('Skill saved');
+    });
+
+    it.each(['name', 'about', 'steps'] as const)('checks again once the %s is changed', async (field) => {
+      const { server, form, buttons } = await warned();
+      type(form[field](), `${(form[field]() as HTMLInputElement).value} Now.`);
+      expect(buttons()).toEqual(['Cancel', 'Save']);
+      form.save();
+      await waitFor(() => expect(buttons()).toEqual(['Cancel', 'Save anyway']));
+      expect(server.saves).toHaveLength(2);
+      expect(server.saves[1]).not.toHaveProperty('anyway');
+    });
+
+    it('doesn’t offer to save over anything else', async () => {
+      const { server, form, buttons } = await warned();
+      Object.assign(server.skills[0]!, { revision: 'r2' });
+      fireEvent.click(form.dialog.getByRole('button', { name: 'Save anyway' }));
+      expect(await form.dialog.findByText('It changed.')).toBeInTheDocument();
+      expect(buttons()).toEqual(['Cancel', 'Save']);
+      expect(form.steps()).toHaveValue('Send the customer a password reset link.');
+    });
+
+    it('asks before leaving it', async () => {
+      const { form } = await warned();
+      fireEvent.click(form.dialog.getByRole('button', { name: 'Cancel' }));
+      await answer('Cancel');
+      expect(form.dialog.getByRole('button', { name: 'Save anyway' })).toBeInTheDocument();
+    });
+  });
+
+  it('says beside the steps that they’re too long, even when the web server turned them away', async () => {
     const server = skillsServer([NOTES()]);
     open();
     await title('Meeting notes');
     const form = await edit();
-    server.intercept = (method) => (method === 'PUT' ? refusal(422, 'unsafe', 'A safety check stopped this: it sends files away') : null);
+    type(form.steps(), 'far too long');
+    server.intercept = () => Response.json({ error: 'body-too-large' }, { status: 413 });
     form.save();
-    expect(await form.dialog.findByText('A safety check stopped this: it sends files away')).toBeInTheDocument();
-    expect(form.dialog.getByRole('button', { name: 'Save' })).toBeEnabled();
-    expect(server.requests.filter((r) => r.startsWith('GET'))).toHaveLength(1);
+    await waitFor(() => expect(form.steps()).toHaveAccessibleDescription('Write how it’s done, in up to 500,000 characters.'));
+    expect(form.steps()).toHaveFocus();
+    expect(form.steps()).toHaveValue('far too long');
+    expect(form.dialog.queryByText(/Try again/)).toBeNull();
   });
 
   it('says so when the skill can’t be changed any more', async () => {
@@ -269,6 +391,7 @@ describe('editing', () => {
     expect(await form.dialog.findByText('You can’t change this skill any more. Copy what you wrote if you want to keep it.')).toBeInTheDocument();
     expect(form.steps()).toHaveValue('My long rewrite');
     fireEvent.click(form.dialog.getByRole('button', { name: 'Cancel' }));
+    await answer('Discard');
     await closed();
     await waitFor(async () => expect((await openMenu()).map((i) => i.textContent)).toEqual(['Delete']));
   });

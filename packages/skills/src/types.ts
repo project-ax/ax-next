@@ -205,6 +205,8 @@ export interface SkillSaveInput {
   description: string;
   steps: string;
   revision: string;
+  /** Save it even if the safety check has a warning (`unsafe`). The person has seen the warning. */
+  anyway?: boolean;
 }
 
 // Phase C — version-aware refresh hook surface. Storage-agnostic and
@@ -862,11 +864,17 @@ export interface SkillsScanOutput {
   /** 'clean' = no safety concern; 'hit' = quarantine with `reason`. */
   verdict: 'clean' | 'hit';
   reason?: string;
+  /**
+   * The kind of concern, for a caller with words of its own. Ours says `instruction-override`,
+   * `credential-exfiltration`, `obfuscation` or `llm`. Expect others, and none.
+   */
+  category?: string;
 }
 
 export const SkillsScanOutputSchema = z.object({
   verdict: z.union([z.literal('clean'), z.literal('hit')]),
   reason: z.string().optional(),
+  category: z.string().optional(),
 }) as unknown as ZodType<SkillsScanOutput>;
 
 // `skills:proposed` — fire-and-forget notify the host emits AFTER a successful

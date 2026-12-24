@@ -40,6 +40,8 @@ export function skillsServer(skills: StoredSkill[], { canTeach = true }: { canTe
     /** What was asked for: `GET /api/skills`. */
     requests: [] as string[],
     saves: [] as SkillSaveInput[],
+    /** The safety check: what it says about a save, or null. */
+    flags: null as ((save: SkillSaveInput) => string | null) | null,
     /** Answers the next request itself, or passes when it returns null. */
     intercept: null as ((method: string, path: string) => Reply | null) | null,
   };
@@ -62,9 +64,12 @@ export function skillsServer(skills: StoredSkill[], { canTeach = true }: { canTe
       server.skills = server.skills.filter((s) => s !== found);
       return new Response(null, { status: 204 });
     }
-    const { revision, ...changes } = JSON.parse(String(init?.body)) as SkillSaveInput;
-    server.saves.push({ revision, ...changes });
+    const save = JSON.parse(String(init?.body)) as SkillSaveInput;
+    server.saves.push(save);
+    const { revision, anyway, ...changes } = save;
     if (revision !== found.revision) return refusal(409, 'changed', 'It changed.');
+    const warning = server.flags?.(save) ?? null;
+    if (warning !== null && anyway !== true) return refusal(422, 'unsafe', warning);
     Object.assign(found, changes, { revision: `${revision}+` });
     return new Response(null, { status: 204 });
   };

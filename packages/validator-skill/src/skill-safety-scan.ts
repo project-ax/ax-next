@@ -11,7 +11,7 @@
 import type { AgentContext, HookBus } from '@ax/core';
 import { HIDDEN_FORMAT_CHARS } from '@ax/core/surface-text';
 
-type ScanCategory = 'instruction-override' | 'credential-exfiltration' | 'obfuscation' | 'llm';
+export type ScanCategory = 'instruction-override' | 'credential-exfiltration' | 'obfuscation' | 'llm';
 
 export interface ScanHit {
   /** 'instruction-override' | 'credential-exfiltration' | 'obfuscation' | 'llm' */

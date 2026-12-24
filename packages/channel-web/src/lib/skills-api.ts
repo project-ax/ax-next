@@ -19,8 +19,11 @@ const SKILLS = '/api/skills';
 const SKILL_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const CSRF = { 'x-requested-with': 'ax-admin' } as const;
 
+/** As the route says it. */
+const STEPS_TOO_LONG = 'Write how it’s done, in up to 500,000 characters.';
+
 const REFUSALS = [
-  'title-taken', 'invalid-title', 'invalid-description', 'invalid-steps', 'body-too-large', 'changed', 'unsafe',
+  'title-taken', 'invalid-title', 'invalid-description', 'invalid-steps', 'changed', 'unsafe',
 ] as const;
 export type SkillRefusal = (typeof REFUSALS)[number];
 
@@ -64,13 +67,23 @@ export async function readSkill(id: string): Promise<SkillPageData> {
   return readJson(skillPath(id));
 }
 
-/** Refused (`SkillRefused`, `changed`) when the skill isn't the one `revision` was read from. */
+/**
+ * Refused (`SkillRefused`) with `changed` when the skill isn't the one `revision` was read from, and with `unsafe` when
+ * the safety check has a warning. Send the same again with `anyway` to save it after that.
+ */
 export async function saveSkill(id: string, input: SkillSaveInput): Promise<void> {
-  await request(skillPath(id), {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json', ...CSRF },
-    body: JSON.stringify(input),
-  });
+  const path = skillPath(id);
+  try {
+    await request(path, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', ...CSRF },
+      body: JSON.stringify(input),
+    });
+  } catch (e) {
+    // The web server turns a very large save away before the route can say why. Only the steps can be that long.
+    if (e instanceof HttpError && e.status === 413) throw new SkillRefused(path, 413, 'invalid-steps', STEPS_TOO_LONG);
+    throw e;
+  }
 }
 
 export async function deleteSkill(id: string): Promise<void> {

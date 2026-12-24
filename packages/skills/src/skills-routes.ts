@@ -56,12 +56,32 @@ export interface SkillsRouteDeps {
 const DESCRIPTION_MAX = 240;
 /** As long as the steps an agent may write (`skill.propose`). */
 const STEPS_MAX = 512 * 1024;
-/** What the web server lets through. */
-const BODY_MAX_BYTES = 1024 * 1024;
+/**
+ * Room for the longest steps in any script: no character takes more than three
+ * bytes for each unit of `length`, and JSON writes a quote or a new line in two.
+ * The rest is for the title, the description and the keys. The web server turns
+ * away anything longer before we see it.
+ */
+const BODY_MAX_BYTES = 3 * STEPS_MAX + 4096;
 
 const saveBodySchema = z
-  .object({ title: z.string(), description: z.string(), steps: z.string(), revision: z.string() })
+  .object({
+    title: z.string(),
+    description: z.string(),
+    steps: z.string(),
+    revision: z.string(),
+    anyway: z.boolean().optional(),
+  })
   .strict();
+
+const OTHER_CONCERN = 'It could make your agent do something you didn’t mean.';
+/** What a hit means, in words for the person. The scanner's own reason is never shown. */
+const CONCERNS: ReadonlyMap<string | undefined, string> = new Map([
+  ['instruction-override', 'It seems to tell your agent to ignore its rules.'],
+  ['credential-exfiltration', 'It seems to send a password or key somewhere.'],
+  ['obfuscation', 'Part of it is hidden or scrambled.'],
+  ['llm', OTHER_CONCERN],
+]);
 
 type Handler = (req: RouteRequest, res: RouteResponse) => Promise<void>;
 
@@ -96,12 +116,12 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): { list: Handler; ge
     }
   }
 
-  /** Why the skill can't be saved, or null. A scanner that is missing or down lets it through, as in `skills:propose`. */
-  async function scan(ctx: AgentContext, input: SkillsScanInput): Promise<string | null> {
+  /** What the scanner found, or null. One that is missing or down finds nothing, as in `skills:propose`. */
+  async function scan(ctx: AgentContext, input: SkillsScanInput): Promise<{ category: string | undefined } | null> {
     if (!bus.hasService('skills:scan')) return null;
     try {
-      const { verdict, reason } = await bus.call<SkillsScanInput, SkillsScanOutput>('skills:scan', ctx, input);
-      return verdict === 'hit' ? (reason ?? 'it looks unsafe') : null;
+      const { verdict, category } = await bus.call<SkillsScanInput, SkillsScanOutput>('skills:scan', ctx, input);
+      return verdict === 'hit' ? { category } : null;
     } catch (err) {
       ctx.logger.warn('skills_scan_failed', { skillId: input.skillId, ...faultLogFields(err) });
       return null;
@@ -170,7 +190,7 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): { list: Handler; ge
       const detail = await deps.readSkill(entry, who.userId);
       if (stored === undefined || detail === null) return notFound(res);
       if (revision !== entry.skill.revision) return changed(res);
-      const taken = findTitle(skills.personal, title, storedId);
+      const taken = title === stored.title ? undefined : findTitle(skills.personal, title, storedId);
       if (taken !== undefined) return titleTaken(res, taken);
 
       const manifestYaml = editSkillManifest(detail.manifestYaml, {
@@ -181,8 +201,12 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): { list: Handler; ge
       if (!parseSkillManifest(manifestYaml).ok) {
         return refuse(res, 400, 'invalid-payload', 'We couldn’t save this. Please try again.');
       }
-      const reason = await scan(who.ctx, { skillId: storedId, manifestYaml, bodyMd: steps, files: detail.files });
-      if (reason !== null) return refuse(res, 422, 'unsafe', `A safety check stopped this: ${reason}`);
+      // A warning, not a wall: the scanner flags ordinary steps too, and this is
+      // the person's own skill, which only their own agents use.
+      const hit = await scan(who.ctx, { skillId: storedId, manifestYaml, bodyMd: steps, files: detail.files });
+      if (hit !== null && input.data.anyway !== true) {
+        return refuse(res, 422, 'unsafe', `Check this before you save. ${CONCERNS.get(hit.category) ?? OTHER_CONCERN}`);
+      }
 
       // Looks again, now with the skill locked: the scan can take seconds.
       const result = await userStore.edit({
@@ -197,6 +221,11 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): { list: Handler; ge
       if (result.status === 'gone') return notFound(res);
       if (result.status === 'changed') return changed(res);
       if (result.status === 'taken') return titleTaken(res, result.title);
+      if (hit !== null) {
+        // Only a category we know: anything else is text from another plugin.
+        const category = CONCERNS.has(hit.category) ? hit.category : 'other';
+        who.ctx.logger.warn('skills_saved_after_warning', { skillId: storedId, category });
+      }
       res.status(204).end();
     },
 
@@ -269,7 +298,7 @@ export async function registerSkillsRoutes(
   const routes = [
     { method: 'GET', path: '/api/skills', handler: handlers.list },
     { method: 'GET', path: '/api/skills/:id', handler: handlers.get },
-    { method: 'PUT', path: '/api/skills/:id', handler: handlers.save },
+    { method: 'PUT', path: '/api/skills/:id', handler: handlers.save, maxBodyBytes: BODY_MAX_BYTES },
     { method: 'DELETE', path: '/api/skills/:id', handler: handlers.destroy },
   ];
   const unregisters: Array<() => void> = [];

@@ -54,6 +54,13 @@ describe('the skills requests', () => {
     expect(e).toMatchObject({ status: 409, code: 'title-taken', message: error });
   });
 
+  it('says what is wrong with a save the web server found too large', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ error: 'body-too-large' }, { status: 413 }));
+    const e = await failure(saveSkill('meeting-notes', SAVE));
+    expect(e).toBeInstanceOf(SkillRefused);
+    expect(e).toMatchObject({ status: 413, code: 'invalid-steps', message: 'Write how it’s done, in up to 500,000 characters.' });
+  });
+
   it.each([
     ['a code we don’t know', () => Response.json({ error: 'boom at line 3', code: 'nope' }, { status: 500 })],
     ['no code', () => Response.json({ error: 'not-found' }, { status: 404 })],

@@ -1,11 +1,15 @@
 /**
  * Edit one of your own skills: its name, what it's for and how it's done. It works on the copy it was opened with, so
  * nothing that happens to the skill meanwhile changes what's typed here, and a save over a newer version is refused.
+ * Every way out asks first while something typed isn't saved.
+ *
+ * The safety check warns and leaves it to them: it flags ordinary steps too ("send a password reset link").
  */
 import { useState } from 'react';
 import type { SkillPageData } from '@ax/skills';
 import { FormDialog, TextArea, TextField, toast, type DialogFailure } from '@project-ax/ui';
 import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
+import { leaveThen, useLeaveGuard } from '@/lib/leave-guard';
 import { saveSkill, SkillRefused, type SkillRefusal } from '@/lib/skills-api';
 
 type Field = 'title' | 'description' | 'steps';
@@ -27,11 +31,15 @@ interface Props {
 export function SkillEditDialog({ skill, onStale, onClose }: Props) {
   const [draft, setDraft] = useState({ title: skill.title, description: skill.description, steps: skill.steps });
   const [refused, setRefused] = useState<{ field: Field; message: string } | null>(null);
+  // They've read the warning about exactly this text.
+  const [warned, setWarned] = useState(false);
+  const guard = useLeaveGuard((['title', 'description', 'steps'] as const).some((name) => draft[name] !== skill[name]));
   const field = (name: Field) => ({
     value: draft[name],
     onChange: (value: string) => {
       setDraft((d) => ({ ...d, [name]: value }));
       setRefused((r) => (r?.field === name ? null : r));
+      setWarned(false);
     },
     error: refused?.field === name ? refused.message : undefined,
   });
@@ -39,8 +47,9 @@ export function SkillEditDialog({ skill, onStale, onClose }: Props) {
   async function save() {
     setRefused(null);
     try {
-      await saveSkill(skill.id, { ...draft, revision: skill.revision });
+      await saveSkill(skill.id, { ...draft, revision: skill.revision, ...(warned ? { anyway: true } : {}) });
     } catch (e) {
+      setWarned(e instanceof SkillRefused && e.code === 'unsafe');
       const about = e instanceof SkillRefused ? FIELD[e.code] : undefined;
       if (about !== undefined) {
         setRefused({ field: about, message: (e as SkillRefused).message });
@@ -49,6 +58,7 @@ export function SkillEditDialog({ skill, onStale, onClose }: Props) {
       if (e instanceof HttpError && [403, 404, 409].includes(e.status)) void onStale();
       throw e;
     }
+    guard.release();
     toast.show({ title: 'Skill saved' });
     await onStale();
   }
@@ -58,8 +68,8 @@ export function SkillEditDialog({ skill, onStale, onClose }: Props) {
       title="Edit skill"
       size="lg"
       open
-      onOpenChange={onClose}
-      submitLabel="Save"
+      onOpenChange={() => leaveThen(onClose)}
+      submitLabel={warned ? 'Save anyway' : 'Save'}
       submitDisabled={Object.values(draft).some((text) => text.trim() === '')}
       onSubmit={save}
       errorMessage={saveFailure}

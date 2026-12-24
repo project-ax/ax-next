@@ -26,7 +26,7 @@ const titles = () => screen.queryAllByRole('listitem').map((row) => within(row).
 const buttons = () => screen.queryAllByRole('button').map((b) => b.textContent);
 const oneTitle = () => expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
 
-/** Nine, in the server's order, which isn't A to Z. */
+/** Nine. The server sends them A to Z; here they're out of order, so a page that sorted them itself would show. */
 const NINE: StoredSkill[] = [
   skill('w', { title: 'Weekly update' }),
   skill('b', { title: 'Brand voice', description: 'How we write to customers' }),

@@ -1,5 +1,5 @@
 import type { SkillItem, SkillPageData, SkillsPageData } from '@ax/skills';
-import type { Answers } from '../lib/answers';
+import { status, type Answers } from '../lib/answers';
 
 const NOOR = 'Noor Haddad';
 const DANA = 'Dana Kim';
@@ -25,23 +25,24 @@ const triage = from(NOOR, 'ticket-triage', 'Ticket triage', 'Urgent tickets firs
   worksWith: [{ id: 'help-desk', name: 'Help desk' }, { id: 'mail', name: 'Mail' }],
 });
 
-const skills: SkillItem[] = [
-  friday,
-  own('meeting-notes', 'Meeting notes', 'Decisions, owners and dates from a transcript.', { sharing: 'shared' }),
-  from(DANA, 'brand-voice', 'Brand voice', 'Short sentences, plain words.'),
-  triage,
-];
+const notes = own('meeting-notes', 'Meeting notes', 'Decisions, owners and dates from a transcript.', { sharing: 'shared' });
+const voice = from(DANA, 'brand-voice', 'Brand voice', 'Short sentences, plain words.');
 
+const skills: SkillItem[] = [friday, notes, voice, triage];
+
+// As the server sends them: yours A to Z, then your team's.
 const manySkills: SkillItem[] = [
   own('bug-report', 'Bug report', 'What happened, what should have, and how to see it again.'),
   own('expense-summary', 'Expense summary', 'The month’s receipts, by project.'),
-  ...skills.slice(0, 2),
+  friday,
+  notes,
   own('quarterly-review', 'Quarterly review for the leadership team and the board', 'Pull the numbers from the finance sheet, compare them with last quarter and the same quarter last year, and write one page that says what changed, why it changed and what we’ll do about it next.'),
   own('weekly-plan', 'Weekly plan', 'What matters this week, and what can wait.'),
-  ...skills.slice(2),
+  voice,
   from('Alexandria Konstantinopoulos-Featherstonehaugh', 'contract-summary', 'Contract summary', 'Dates, money and anything unusual.'),
   from(null, 'help-page', 'Help page', 'One question, one short answer.'),
   from(NOOR, 'shift-handover', 'Shift handover', 'Open tickets, and who is waiting on us.'),
+  triage,
 ];
 
 const list = (items: SkillItem[]): Answers => ({ 'GET /api/skills': { canTeach: true, skills: items } satisfies SkillsPageData });
@@ -85,6 +86,15 @@ Thanks for flagging this. We can see the bookings that didn’t sync, and we’l
 \`\`\`
 `,
   ),
+};
+
+/** The safety check has a warning about the save. */
+export const warningAnswers: Answers = {
+  ...skillsAnswers,
+  'PUT /api/skills/friday-client-update': status(422, {
+    error: 'Check this before you save. It seems to send a password or key somewhere.',
+    code: 'unsafe',
+  }),
 };
 
 export const firstDayAnswers = list([]);

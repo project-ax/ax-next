@@ -2381,6 +2381,9 @@ importers:
       '@ax/test-harness':
         specifier: workspace:*
         version: link:../test-harness
+      '@ax/validator-skill':
+        specifier: workspace:*
+        version: link:../validator-skill
       '@testcontainers/postgresql':
         specifier: 11.14.0
         version: 11.14.0
