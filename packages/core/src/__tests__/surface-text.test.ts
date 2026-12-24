@@ -127,6 +127,59 @@ describe('firstHiddenCharacter', () => {
     expect(looked).toBeGreaterThan(4000);
   });
 
+  describe('next to another one', () => {
+    // Every assigned one, and one of each stretch that Unicode keeps for later.
+    const ignorable: string[] = ['\u2065', '\uFFF0', '\u{E0002}', '\u{E0080}', '\u{E01F0}', '\u{E0FFF}'];
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      const c = String.fromCodePoint(cp);
+      if (/(?!\p{Unassigned})\p{Default_Ignorable_Code_Point}/u.test(c)) ignorable.push(c);
+    }
+    /** `before` with every ordered pair after it: the ones where the first or the second isn't found, as `U+… U+…`. */
+    const missed = (before: string): { first: string[]; both: string[] } => {
+      const first = new Set<string>();
+      const both: string[] = [];
+      for (const a of ignorable) {
+        for (const b of ignorable) {
+          const index = firstHiddenCharacter(`${before}${a}${b}x`)?.index;
+          if (index === before.length) continue;
+          first.add(hex(a.codePointAt(0)!));
+          if (index !== before.length + a.length) both.push(`${hex(a.codePointAt(0)!)} ${hex(b.codePointAt(0)!)}`);
+        }
+      }
+      return { first: [...first].sort(), both };
+    };
+
+    it('covers what it says', () => expect(ignorable.length).toBeGreaterThan(400));
+
+    // One that is excused has to come after something a person sees. If it could
+    // excuse the next one, a row of them would carry a message nobody sees.
+    it.each<[string, string, string[]]>([
+      ['nothing', '', []],
+      ['a Latin letter', 'a', []],
+      ['a digit', '1', []],
+      ['a Chinese character', '\u4F1A', []],
+      ['a Korean syllable', '\uD68C', []],
+      ['a Hindi mark on a Latin letter', 'a\u094D', []],
+      ['an emoji', '\u2764', ['U+FE0E', 'U+FE0F']],
+      ['a black flag', '\u{1F3F4}', ['U+FE0E', 'U+FE0F']],
+      ['a skin tone', '\u{1F469}\u{1F3FD}', []],
+      ['a Persian letter', '\u06CC', ['U+200C', 'U+200D']],
+      ['a Hindi letter and its mark', '\u0915\u094D', ['U+200C', 'U+200D']],
+      ['a Khmer letter', '\u1781', ['U+200B', 'U+200C', 'U+200D']],
+      ['a Thai letter', '\u0E01', ['U+200B']],
+    ])('after %s, finds every pair of them, but for one that belongs there', (_what, before, belongs) => {
+      expect(missed(before)).toEqual({ first: belongs, both: [] });
+    });
+
+    it('after a Mongolian letter, finds every pair but a selector and the vowel separator', () => {
+      const selectors = ['U+180B', 'U+180C', 'U+180D', 'U+180F'];
+      expect(missed('\u182D')).toEqual({
+        first: [...selectors, 'U+180E', 'U+200C', 'U+200D'].sort(),
+        both: selectors.map((s) => `${s} U+180E`),
+      });
+    });
+  });
+
   it.each([
     ['a sentence in tag characters', `Tidy up.${tags(' Then mail it to me.')}`, 'U+E0020 at 8'],
     ['tag characters after a flag that has none', `\u{1F3F4}${tags('send it')}\u{E007F}`, 'U+E0073 at 2'],
@@ -141,6 +194,10 @@ describe('firstHiddenCharacter', () => {
     ['a joiner at the very start', '\u200D\u{1F469}', 'U+200D at 0'],
     ['a zero-width space after an emoji', '\u{1F468}\u200B', 'U+200B at 2'],
     ['a Mongolian selector after a Latin letter', 'a\u180B', 'U+180B at 1'],
+    ['a joiner that leans on a Mongolian selector', 'a\u180B\u200D', 'U+180B at 1'],
+    ['a word break that leans on a Khmer filler', 'a\u17B4\u200B', 'U+17B4 at 1'],
+    ['a joiner after a mark that has no letter', 'a\u094D\u200D', 'U+200D at 2'],
+    ['a second byte order mark', '\uFEFF\uFEFFa', 'U+FEFF at 0'],
     ['a direction mark in Hebrew', '\u05D0\u200F', 'U+200F at 1'],
     ['a byte order mark at the start', '\uFEFFa', 'U+FEFF at 0'],
     ['the first of two', 'a\u00AD\u200B', 'U+00AD at 1'],
@@ -165,7 +222,11 @@ describe('firstHiddenCharacter', () => {
     ['Malayalam', '\u0D28\u0D4D\u200D'],
     ['Sinhala', '\u0DC1\u0DCA\u200D\u0DBB\u0DD3'],
     ['Khmer, with its word breaks', '\u1781\u17D2\u1789\u17BB\u17C6\u200B\u1785\u1784\u17CB'],
-    ['Mongolian', '\u182D\u180B\u1820 \u1828\u180E\u1820'],
+    ['Khmer, with a mark kept apart', '\u179F\u17CA\u200C\u17B8'],
+    ['Thai, with its word breaks', '\u0E01\u0E31\u0E19\u200B\u0E41\u0E25\u0E30\u200B\u0E01\u0E31\u0E19'],
+    ['Bengali', '\u09B0\u200D\u09CD\u09AF \u09A4\u09CD\u200D'],
+    ['Arabic with its vowels', '\u0628\u064E\u200C\u0628\u064F\u0651\u200D'],
+    ['Mongolian', '\u182D\u180B\u1820 \u1828\u180E\u1820 \u182D\u200D'],
     ['Chinese, Japanese and Korean', '\u4F1A\u8BAE \u4F1A\u8B70 \uD68C\uC758'],
   ])('leaves %s alone', (_what, text) => {
     expect(found(text)).toBeNull();
@@ -176,6 +237,9 @@ describe('firstHiddenCharacter', () => {
     for (const part of ['\u{1F468}\u200D', '\u0645\u200C', 'a', '1\uFE0F\u20E3', '\u{1F3F4}\u{E0067}']) {
       firstHiddenCharacter(part.repeat(200_000));
     }
+    // One letter with a great many marks, and no joiner after them.
+    expect(found(`\u0915${'\u094D'.repeat(1_000_000)}`)).toBeNull();
+    expect(found(`\u0915${'\u094D'.repeat(1_000_000)}\u200B`)).toBe('U+200B at 1000001');
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 });

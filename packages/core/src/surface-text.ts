@@ -114,12 +114,26 @@ const JOINING_SCRIPTS = [
 ];
 /** The ones written without spaces, where U+200B marks the end of a word. */
 const UNSPACED_SCRIPTS = ['Khmr', 'Thai', 'Laoo', 'Mymr'];
-const letterOf = (scripts: readonly string[]): string =>
-  `(?=[\\p{L}\\p{M}])[${scripts.map((s) => `\\p{Script_Extensions=${s}}`).join('')}]`;
+/**
+ * A letter of one of `scripts` with its marks. Never one that draws as nothing
+ * itself, as a Mongolian selector or a Khmer filler does: two of those could
+ * each excuse the other, and a row of them would say something nobody sees.
+ */
+const letterOf = (scripts: readonly string[]): string => {
+  const inScript = `[${scripts.map((s) => `\\p{Script_Extensions=${s}}`).join('')}]`;
+  const seen = (kind: string): string => `(?!\\p{Default_Ignorable_Code_Point})(?=\\p{${kind}})${inScript}`;
+  return `${seen('L')}(?:${seen('M')})*`;
+};
 
 const EMOJI = '\\p{Extended_Pictographic}[\\uFE0E\\uFE0F]?\\p{Emoji_Modifier}?';
 
-/** Where real writing has one of {@link UNSEEN}: always after what it changes, and only one. */
+/**
+ * Where real writing has one of {@link UNSEEN}. Each of these starts with
+ * something a person sees, and has no more hidden characters than it needs. So
+ * none can lean on another, and no row of them gets through. What can still be
+ * hidden is a choice or two for each emoji or letter on the page: whether it has
+ * a selector, or a joiner after it. No model reads that as words.
+ */
 const WRITTEN = [
   // England, Scotland and Wales. No other flag is made of tag characters.
   '\\u{1F3F4}\\u{E0067}\\u{E0062}(?:\\u{E0065}\\u{E006E}\\u{E0067}|\\u{E0073}\\u{E0063}\\u{E0074}|\\u{E0077}\\u{E006C}\\u{E0073})\\u{E007F}',
