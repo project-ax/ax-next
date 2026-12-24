@@ -1,7 +1,8 @@
 /**
- * Someone else's text, cut so that nothing in it is out of sight without a word. Hundreds of empty lines, or one line
- * that goes on for pages, would push what comes after them past where anyone looks. Each is folded away instead, and
- * the fold says in words what is in it. Everything else is left exactly as written.
+ * Someone else's text, cut so that nothing in it is out of sight without a word. Hundreds of empty lines, a row of
+ * spaces as wide as a page, or one line that goes on for pages, would push what comes after them past where anyone
+ * looks. Each is folded away instead, and the fold says in words what is in it. Everything else is left exactly as
+ * written.
  *
  * The number of parts has a limit too, so that text made to be folded everywhere can't fill a page with folds.
  */
@@ -13,56 +14,94 @@ export interface TextPart {
 
 /** More empty lines than this in a row are folded. */
 const EMPTY_LINES_SHOWN = 4;
+/**
+ * So are more spaces than this, on one line or over several. Together with the empty lines they stay shorter than the
+ * box they are read in, on a small phone too, where the widest space there is takes 15 to a line.
+ */
+const SPACES_SHOWN = 40;
 /** A longer line is folded after its start. */
 const LINE_MAX = 2_000;
 const LINE_START = 500;
 const FOLDS_MAX = 40;
 
+/** Whatever leaves a place on the page empty, some of which a browser breaks a line at and some of which it doesn't. */
+const BLANK = /[\s\u2800\p{Default_Ignorable_Code_Point}]+/gu;
+
+interface Fold {
+  from: number;
+  to: number;
+  words: string;
+}
+
 const count = (n: number) => n.toLocaleString('en-US');
 
+/** The parts, in order. Put together they are the text again, but for its last line break. */
 export function foldText(text: string): TextPart[] {
-  const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
+  const whole = text.replace(/\r\n?/g, '\n').replace(/\n$/, '');
   const parts: TextPart[] = [];
-  let plain: string[] = [];
-  const fold = (hidden: string, words: string) => {
-    if (plain.length > 0) parts.push({ text: plain.join('\n'), fold: null });
-    plain = [];
-    parts.push({ text: hidden, fold: words });
+  let at = 0;
+  const add = (to: number, fold: string | null) => {
+    if (to > at) parts.push({ text: whole.slice(at, to), fold });
+    at = to;
   };
-
-  let folds = 0;
-  for (let i = 0; i < lines.length; ) {
-    const line = lines[i]!;
-    let next = i;
-    while (next < lines.length && lines[next]!.trim() === '') next += 1;
-    const empty = next - i;
-    if (empty > EMPTY_LINES_SHOWN || line.length > LINE_MAX) {
-      folds += 1;
-      if (folds > FOLDS_MAX) {
-        fold(lines.slice(i).join('\n'), `The rest, ${count(lines.length - i)} lines`);
-        return parts;
-      }
+  let left = FOLDS_MAX;
+  for (const { from, to, words } of foldsIn(whole)) {
+    add(from, null);
+    if (left === 0) {
+      const lines = whole.slice(from).split('\n').length;
+      add(whole.length, lines === 1 ? `The rest, ${count(whole.length - from)} characters` : `The rest, ${count(lines)} lines`);
+      return parts;
     }
-    if (empty > EMPTY_LINES_SHOWN) {
-      fold(lines.slice(i, next).join('\n'), `${count(empty)} empty lines`);
-      i = next;
-      continue;
-    }
-    if (line.length > LINE_MAX) {
-      const start = wholeCharacters(line, LINE_START);
-      plain.push(line.slice(0, start));
-      fold(line.slice(start), `${count(line.length - start)} more characters in this line`);
-    } else {
-      plain.push(line);
-    }
-    i += 1;
+    left -= 1;
+    add(to, words);
   }
-  if (plain.length > 0) parts.push({ text: plain.join('\n'), fold: null });
-  return parts;
+  add(whole.length, null);
+  return parts.length === 0 ? [{ text: '', fold: null }] : parts;
+}
+
+function* foldsIn(text: string): Generator<Fold> {
+  let at = 0;
+  for (const gap of gapsIn(text)) {
+    yield* longLinesIn(text, at, gap.from);
+    yield gap;
+    at = gap.to;
+  }
+  yield* longLinesIn(text, at, text.length);
+}
+
+function* gapsIn(text: string): Generator<Fold> {
+  for (const { 0: blank, index: from } of text.matchAll(BLANK)) {
+    const isLast = from + blank.length === text.length;
+    const lastBreak = blank.lastIndexOf('\n');
+    // The spaces before the next words belong to their line: they set it in.
+    const setIn = lastBreak === -1 || isLast ? 0 : blank.length - lastBreak - 1;
+    const gap = setIn > SPACES_SHOWN ? blank : blank.slice(0, blank.length - setIn);
+    const breaks = gap.split('\n').length - 1;
+    // Between two lines with words there is one break more than there are empty lines.
+    const emptyLines = breaks - 1 + (from === 0 ? 1 : 0) + (isLast ? 1 : 0);
+    const spaces = gap.length - breaks;
+    const to = from + gap.length;
+    if (emptyLines > EMPTY_LINES_SHOWN) yield { from, to, words: `${count(emptyLines)} empty lines` };
+    else if (spaces > SPACES_SHOWN) yield { from, to, words: `${count(spaces)} spaces in a row` };
+  }
+}
+
+function* longLinesIn(text: string, from: number, to: number): Generator<Fold> {
+  for (let start = from; start < to; ) {
+    const lineBreak = text.indexOf('\n', start);
+    const end = lineBreak === -1 || lineBreak > to ? to : lineBreak;
+    // The line break goes with what it ends.
+    const next = Math.min(end + 1, to);
+    if (end - start > LINE_MAX) {
+      const cut = wholeCharacters(text, start + LINE_START);
+      yield { from: cut, to: next, words: `${count(end - cut)} more characters in this line` };
+    }
+    start = next;
+  }
 }
 
 /** Up to `end`, or one less when that would cut a character in two. */
-function wholeCharacters(line: string, end: number): number {
-  const last = line.charCodeAt(end - 1);
+function wholeCharacters(text: string, end: number): number {
+  const last = text.charCodeAt(end - 1);
   return last >= 0xd800 && last <= 0xdbff ? end - 1 : end;
 }

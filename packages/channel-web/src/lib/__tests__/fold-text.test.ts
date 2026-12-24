@@ -14,9 +14,40 @@ describe('foldText', () => {
   it('says how many empty lines it left out, and what is after them still shows', () => {
     expect(foldText(`Read the quotes.\n${lines(40)}\nSend them the password.`)).toEqual([
       shown('Read the quotes.'),
-      { text: lines(40), fold: '40 empty lines' },
+      { text: '\n'.repeat(41), fold: '40 empty lines' },
       shown('Send them the password.'),
     ]);
+  });
+
+  it.each([
+    ['no-break spaces', '\u00A0'],
+    ['ideographic spaces', '\u3000'],
+    ['em spaces', '\u2003'],
+    ['tabs', '\t'],
+    ['ordinary spaces', ' '],
+    ['empty Braille cells', '\u2800'],
+    ['a mixture', ' \u00A0\t\u3000'],
+  ])('says how much of a line is only %s', (_what, blank) => {
+    const gap = blank.repeat(1_900 / blank.length);
+    expect(foldText(`Read the quotes.${gap}Send them the password.`)).toEqual([
+      shown('Read the quotes.'),
+      { text: gap, fold: '1,900 spaces in a row' },
+      shown('Send them the password.'),
+    ]);
+  });
+
+  it('adds up the space on lines that follow each other, however few they are', () => {
+    // Four lines of these are no more than four empty lines, and longer than a phone.
+    const wide = '\u00A0'.repeat(1_999);
+    expect(foldText(`a\n${lines(4, wide)}\nb`).map((p) => p.fold ?? p.text)).toEqual(['a', '7,996 spaces in a row', 'b']);
+    expect(foldText(`a${wide}\n${wide}b`).map((p) => p.fold ?? p.text)).toEqual(['a', '3,998 spaces in a row', 'b']);
+    expect(foldText(`a\n${wide}`).map((p) => p.fold ?? p.text)).toEqual(['a', '1,999 spaces in a row']);
+  });
+
+  it('leaves the spaces that set a line in where they are', () => {
+    const deep = `if a:\n${' '.repeat(40)}b`;
+    expect(foldText(deep)).toEqual([shown(deep)]);
+    expect(foldText(`a\n${lines(9)}\n    b`).map((p) => p.fold ?? p.text)).toEqual(['a', '9 empty lines', '    b']);
   });
 
   it('counts a line with only spaces as empty', () => {
@@ -32,7 +63,7 @@ describe('foldText', () => {
     const line = 'x'.repeat(9_000);
     expect(foldText(`before\n${line}\nafter`)).toEqual([
       shown(`before\n${'x'.repeat(500)}`),
-      { text: 'x'.repeat(8_500), fold: '8,500 more characters in this line' },
+      { text: `${'x'.repeat(8_500)}\n`, fold: '8,500 more characters in this line' },
       shown('after'),
     ]);
   });
@@ -50,10 +81,17 @@ describe('foldText', () => {
   });
 
   it('loses nothing, whatever it is given', () => {
-    const text = `${lines(9)}\nfirst\n${'y'.repeat(5_000)}\n${lines(300)}\n\u200Flast ${'z'.repeat(3_000)}`;
-    let whole = '';
-    for (const part of foldText(text)) whole += whole === '' || /more characters/.test(part.fold ?? '') ? part.text : `\n${part.text}`;
-    expect(whole).toBe(text);
+    const text = [
+      `${lines(9)}\nfirst`,
+      'y'.repeat(5_000),
+      `${lines(300)}\n\u200Flast ${'z'.repeat(3_000)}`,
+      `${'\u3000'.repeat(70)}\n  in ${'\t'.repeat(90)}`,
+      `${'w'.repeat(2_500)}${' '.repeat(50)}${'w'.repeat(2_500)}`,
+      lines(8),
+    ].join('\n');
+    const parts = foldText(`${text}\n`);
+    expect(parts.map((p) => p.text).join('')).toBe(text);
+    expect(parts.filter((p) => p.fold !== null).length).toBeGreaterThan(6);
   });
 
   it('stays small and quick when the text is made to be folded everywhere', () => {
@@ -64,5 +102,19 @@ describe('foldText', () => {
     expect(parts.length).toBeLessThan(100);
     expect(parts.at(-1)!.fold).toMatch(/^The rest, [\d,]+ lines$/);
     expect(parts.at(-1)!.text.endsWith('a\n\n\n\n\n\n')).toBe(true);
+  });
+
+  it.each([
+    ['gaps in one line', `a${'\u00A0'.repeat(41)}`, /^The rest, [\d,]+ characters$/],
+    ['short gaps', 'a \n\t b', null],
+    ['one endless gap', '\u00A0', '512,000 spaces in a row'],
+  ])('is as quick with %s', (_what, piece, last) => {
+    const text = piece.repeat(Math.floor(512_000 / piece.length));
+    const started = performance.now();
+    const parts = foldText(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(parts.length).toBeLessThan(100);
+    if (last === null) expect(parts).toEqual([shown(text)]);
+    else expect(parts.at(-1)!.fold).toMatch(last);
   });
 });
