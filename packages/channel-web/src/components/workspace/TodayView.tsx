@@ -48,6 +48,7 @@ import {
 } from '@/lib/workspace-types';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import type { SkillOffers } from '@/lib/skill-offers';
+import { useStrayPressGuard } from '@/lib/stray-press';
 import { todayQueue, waitingOnYou } from '@/lib/today-queue';
 import type { TasksReadError } from '@/lib/workspace-tasks';
 import { useTaskReplyPoll } from '@/lib/use-task-poll';
@@ -288,6 +289,17 @@ export function TodayView({
   const waiting = waitingOnYou({ decisions: readDecisions, grants, tasks, offers: skillOffers.waiting });
   const askedFor = skillOffers.shown.filter((o) => o.kind === 'asked');
   const ideas = skillOffers.shown.filter((o) => o.kind !== 'asked');
+  useStrayPressGuard([
+    ...(filter === 'needs'
+      ? [
+          ...grants.map((g) => g.key),
+          ...groups.flatMap((g) => [g.key, ...g.decisions.map((d) => [d.id, isOpenDecision(d)] as const)]),
+          ...loose.map((d) => [d.id, isOpenDecision(d)] as const),
+          ...askedFor.map((o) => [o.offerId, skillOffers.waiting.includes(o)] as const),
+        ]
+      : []),
+    ...ideas.map((o) => [o.offerId, skillOffers.waiting.includes(o)] as const),
+  ]);
   // Once there has been one, its place stays: that is where the keyboard goes when the last one does.
   const [hadIdeas, setHadIdeas] = useState(false);
   if (ideas.length > 0 && !hadIdeas) setHadIdeas(true);

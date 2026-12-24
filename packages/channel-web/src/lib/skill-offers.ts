@@ -6,7 +6,6 @@
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Offer } from '@ax/skills';
-import { consentRegionOf } from './consent-focus';
 import { logRequestFailure } from './http';
 import { toReadOutcome } from './read-register';
 import { readSkillOffers } from './skills-api';
@@ -23,8 +22,6 @@ export interface SkillOffers {
 const NONE: SkillOffers = { waiting: [], shown: [], read: 'loading' };
 /** While a chat is on screen, as often as its approvals are read. */
 const IN_CHAT_MS = 10_000;
-/** How long after a card came, went or closed up a press may still be meant for what was there before. */
-const STRAY_PRESS_MS = 500;
 
 let state = NONE;
 let held: ReadonlyMap<string, Offer> = new Map();
@@ -33,8 +30,6 @@ const settled = new Set<string>();
 let newestRead = 0;
 /** The newest read that was answered. Another than the newest: one is under way. */
 let answeredRead = 0;
-/** When the cards last moved (`performance.now()`). */
-let movedAt = -Infinity;
 const listeners = new Set<() => void>();
 
 function update(waiting: readonly Offer[], read: SkillOffers['read']): void {
@@ -43,25 +38,8 @@ function update(waiting: readonly Offer[], read: SkillOffers['read']): void {
   const shown = only.length === 0 ? still : [...still, ...only].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   const next: SkillOffers = { waiting: still, shown, read };
   if (JSON.stringify(next) === JSON.stringify(state)) return;
-  if (placesOf(next) !== placesOf(state)) movedAt = performance.now();
   state = next;
   for (const listener of listeners) listener();
-}
-
-/** Which cards there are and which of them still ask, in order. One that has its answer closes up to a line. */
-const placesOf = ({ waiting, shown }: SkillOffers) => JSON.stringify([waiting, shown].map((list) => list.map((o) => o.offerId)));
-
-/**
- * A card that comes, goes or closes up moves what is under it, right under the pointer: the second click of a double
- * click on No would answer the next card, or an approval that slid into its place. So for half a second a press does
- * nothing in a region that asks for an answer. The keyboard stays on the button it is on, wherever that moves, and a
- * click it makes (`detail` 0) goes through.
- */
-function ignoreStrayPress(e: MouseEvent): void {
-  if (e.detail === 0 || performance.now() - movedAt >= STRAY_PRESS_MS) return;
-  if (!(e.target instanceof Element) || consentRegionOf(e.target) === null) return;
-  e.preventDefault();
-  e.stopPropagation();
 }
 
 /** Read the list again. The newest read wins, whichever answers last. */
@@ -108,16 +86,11 @@ export function resetSkillOffers(): void {
   settled.clear();
   held = new Map();
   update([], 'loading');
-  movedAt = -Infinity;
 }
 
 function subscribe(listener: () => void): () => void {
-  if (listeners.size === 0) document.addEventListener('click', ignoreStrayPress, true);
   listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) document.removeEventListener('click', ignoreStrayPress, true);
-  };
+  return () => void listeners.delete(listener);
 }
 
 export function useSkillOffers(): SkillOffers {

@@ -12,6 +12,7 @@ import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { readNoticeTone } from '@/lib/read-register';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
 import { refreshSkillOffers, useSkillOffers } from '@/lib/skill-offers';
+import { useStrayPressGuard } from '@/lib/stray-press';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import type { WorkspaceAgent } from '@/lib/workspace-types';
 import { SkillOfferCard } from './SkillOfferCard';
@@ -23,8 +24,9 @@ interface Props {
 }
 
 export function SkillOfferPage({ offerId, agents, onNavigate }: Props) {
-  const { shown, read } = useSkillOffers();
+  const { shown, waiting, read } = useSkillOffers();
   const offer = shown.find((o) => o.offerId === offerId);
+  useStrayPressGuard(offer === undefined ? [] : [[offerId, waiting.includes(offer)]]);
   const [wasHere, setWasHere] = useState(false);
   if (offer !== undefined && !wasHere) setWasHere(true);
 

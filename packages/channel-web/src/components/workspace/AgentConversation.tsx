@@ -20,6 +20,7 @@ import type { Offer } from '@ax/skills';
 import { questionOf, SkillOfferCard } from '@/components/skills/SkillOfferCard';
 import { groupReplies, type ReplyGroup, type ThreadItem } from '@/lib/reply-groups';
 import { useNewSkillOffer, useSkillOffers } from '@/lib/skill-offers';
+import { useStrayPressGuard } from '@/lib/stray-press';
 import {
   Fragment,
   lazy,
@@ -551,7 +552,13 @@ export function AgentConversation({
     `Thread`'s own `ResizeObserver` on its column, which is why this key does
     not chase `decisions`.
   */
-  const offers = useSkillOffers().shown.filter((o) => o.conversationId !== null && o.conversationId === conversationId);
+  const { shown, waiting } = useSkillOffers();
+  const offers = shown.filter((o) => o.conversationId !== null && o.conversationId === conversationId);
+  useStrayPressGuard([
+    ...thread.flatMap((m) => (m.kind === 'approval' ? decisions.filter((d) => d.id === m.decisionId) : [])).map((d) => [d.id, isOpenDecision(d)] as const),
+    ...offers.map((o) => [o.offerId, waiting.includes(o)] as const),
+    ...grants.map((g) => g.key),
+  ]);
   const contentKey = `${approvalRead}#${threadGrowthKey(thread)}#${offers.map((o) => o.offerId).join()}`;
 
   const welcome = thread.length === 0 && offers.length === 0 && !readOnly && !settling && !failureStripShown && grants.length === 0;
