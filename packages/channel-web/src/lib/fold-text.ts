@@ -28,7 +28,7 @@ const LINE_START = 500;
 const FOLDS_MAX = 40;
 
 /** Whatever leaves a place on the page empty, in one browser or another. */
-const BLANK = /[\s\u2800\uFFF9-\uFFFB\p{Cc}\p{Default_Ignorable_Code_Point}]+/gu;
+const BLANK = /[\s\u0B82\u2800\uFFF9-\uFFFB\p{Cc}\p{Default_Ignorable_Code_Point}]+/gu;
 
 interface Fold {
   from: number;

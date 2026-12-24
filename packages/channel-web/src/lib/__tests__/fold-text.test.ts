@@ -27,6 +27,7 @@ describe('foldText', () => {
     ['empty Braille cells', '\u2800'],
     ['control characters', '\u0081'],
     ['marks for notes', '\uFFF9'],
+    ['a letter that Firefox draws as nothing', '\u0B82'],
     ['a mixture', ' \u00A0\t\u3000'],
   ])('says how much of a line is only %s', (_what, blank) => {
     const gap = blank.repeat(1_900 / blank.length);
