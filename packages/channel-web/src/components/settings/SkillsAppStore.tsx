@@ -411,6 +411,15 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
     </>
   );
 
+  // Which agent wrote a draft, after its skill id. One agent's own settings don't repeat it, and while the agent list is
+  // still loading, or didn't load, we don't know the name, so nothing is said. People write agent names: a text node in
+  // a <bdi>, never a label.
+  const authorOf = (id: string): ReactNode => {
+    if (fixedAgentId || agents.length === 0) return null;
+    const author = agents.find((agent) => agent.agentId === id);
+    return <> · {author ? <bdi>{author.displayName}</bdi> : 'Unknown agent'}</>;
+  };
+
   function renderAuthored(rows: AuthoredSkillListing[]) {
     return rows.length > 0 && (
             <Section
@@ -427,7 +436,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                     <ListRow
                       key={key}
                       title={a.description || a.skillId}
-                      meta={fixedAgentId ? `${a.skillId} · ${a.agentId}` : `${a.skillId} · ${a.agentId} · ${a.status === 'active' ? 'Active' : 'Pending review'}`}
+                      meta={<>{a.skillId}{authorOf(a.agentId)}</>}
                       trailing={<>
                         <StatusBadge tone={a.status === 'active' ? 'success' : 'neutral'} dot>
                           {a.status === 'active' ? 'active' : 'pending review'}

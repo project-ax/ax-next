@@ -170,7 +170,6 @@ describe('AgentView heading outline', () => {
         'h1: Quill',
         'h2: Conversation',
         'h2: Files',
-        'h3: Files',
       ]),
     );
     localStorage.clear();
@@ -298,7 +297,9 @@ describe('AgentView heading outline', () => {
       .filter((h) => h.textContent === 'Files panel');
     expect(named).toHaveLength(1);
     expect(named[0]?.tagName).toBe('H2');
-    expect(screen.getAllByRole('heading', { level: 2, name: 'Files' })).toHaveLength(1);
+    // One "Files" title at any level: the panel's. The list under it adds none of its own.
+    const files = screen.getAllByRole('heading', { name: 'Files' });
+    expect(files.map((h) => h.tagName)).toEqual(['H2']);
     expect(headingOutlineProblems()).toEqual([]);
   });
 });

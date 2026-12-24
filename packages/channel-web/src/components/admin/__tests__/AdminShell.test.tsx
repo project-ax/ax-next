@@ -259,10 +259,10 @@ describe('AdminShell', () => {
     ).toBeNull();
   });
 
-  it('clicking ← chat calls onClose', () => {
+  it('clicking the back link in the sidebar calls onClose', () => {
     const onClose = vi.fn();
     renderShell(onClose);
-    fireEvent.click(screen.getByRole('button', { name: /chat/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -493,7 +493,7 @@ it('on a phone, Cancel on the leave question after a drawer pick puts focus on "
     const [route, setRoute] = useState<SettingsRoute>({ kind: 'settings', tab: 'teams' });
     return (
       <UserProvider value={fakeUser}>
-        <ControlledShell isAdmin onClose={vi.fn()} backLabel="chat" route={route} onNavigate={(next) => leaveThen(() => setRoute(next))} />
+        <ControlledShell isAdmin onClose={vi.fn()} route={route} onNavigate={(next) => leaveThen(() => setRoute(next))} />
         <Unsaved />
         <LeaveGuardHost />
       </UserProvider>
@@ -515,8 +515,8 @@ it('on a phone, Cancel on the leave question after a drawer pick puts focus on "
 });
 
 /*
-  SETTINGS ON A PHONE (S5b Review Focus 4). The exit names the caller's
-  destination and closes Settings. On desktop the sidebar's own back is the
+  SETTINGS ON A PHONE (S5b Review Focus 4). The exit names where
+  it goes (Workspace) and closes Settings. On desktop the sidebar's own back is the
   exit (it carries the same name), so the page itself shows none.
 */
 describe('AdminShell — the way back out', () => {
@@ -529,28 +529,32 @@ describe('AdminShell — the way back out', () => {
   function renderOn(initialTab: AdminTabId, onClose = vi.fn()) {
     render(
       <UserProvider value={fakeUser}>
-        <AdminShell isAdmin onClose={onClose} backLabel="chat" initialTab={initialTab} />
+        <AdminShell isAdmin onClose={onClose} initialTab={initialTab} />
       </UserProvider>,
     );
     return onClose;
   }
 
-  it('on a phone, the page offers Back to chat and it closes Settings', () => {
+  it('on a phone, the page offers Back to Workspace and it closes Settings', () => {
     stubCompact(true);
     try {
       const onClose = renderOn('teams');
       // The sidebar sits in a closed drawer, so the page carries its opener too.
       expect(within(screen.getByRole('main')).getByRole('button', { name: 'Open settings navigation' })).toBeInTheDocument();
-      fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Back to chat' }));
+      const back = within(screen.getByRole('main')).getByRole('button', { name: 'Back to Workspace' });
+      // Capitalised, as every other back link is ("Settings", "Tasks").
+      expect(back).toHaveTextContent(/^Workspace$/);
+      fireEvent.click(back);
       expect(onClose).toHaveBeenCalledTimes(1);
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it('on desktop, the page shows no back of its own', () => {
+  it('on desktop, the sidebar has the back link, in the same words, and the page shows none', () => {
     stubCompact(false);
     try {
       renderOn('teams');
-      expect(within(screen.getByRole('main')).queryByRole('button', { name: 'Back to chat' })).toBeNull();
+      expect(within(screen.getByRole('main')).queryByRole('button', { name: /^Back to/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Back to Workspace' })).toHaveTextContent(/^Workspace$/);
     } finally { vi.unstubAllGlobals(); }
   });
 });
