@@ -14,10 +14,8 @@ import type { Transaction } from 'kysely';
  * bindings. `credentialBindings` maps each slot name declared by the skill
  * to the credential ref (opaque string) the agent uses to satisfy it.
  *
- * Written exclusively via PATCH /admin/agents/:id/skill-attachments — never
- * via agents:create or agents:update. Validated at attach-time by
- * validateNewAttachments (missing/orphan bindings + malformed-slot rejection;
- * two skills sharing a slot name coexist via per-skill credential namespacing).
+ * Kept from when a skill had to be attached. Every agent has every skill now;
+ * the one-time move to shared skills is what still reads these.
  */
 export interface SkillAttachment {
   skillId: string;
@@ -901,21 +899,18 @@ export interface AgentsDeletedEvent {
 // --- agents:list-authored-skills ---------------------------------------------
 
 /**
- * An agent-authored skill, returned by `agents:list-authored-skills` for the
- * human-reviewed promote UI.
+ * An agent-authored skill, returned by `agents:list-authored-skills`.
  *
  * TASK-100 — a skill manifest can no longer declare capabilities: the parser
  * REJECTS any capabilities block, so a cap-bearing draft never parses and is
- * skipped. `hasForbiddenCapabilities` is therefore always `false` (kept for the
- * promote UI's gate, which can no longer trip). The `connectors` it references
- * are carried here so a promoted skill preserves them.
+ * skipped. `hasForbiddenCapabilities` is therefore always `false`.
  */
 export interface AuthoredSkillSummary {
   id: string;
   description: string;
   version: number;
   bodyMd: string;
-  /** The connector ids this skill references (TASK-92). Preserved on promote. */
+  /** The connector ids this skill references (TASK-92). */
   connectors: string[];
   /** @deprecated TASK-100 — always false (a skill can't declare capabilities). */
   hasForbiddenCapabilities: boolean;

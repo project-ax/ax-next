@@ -686,8 +686,8 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         },
       );
 
-      // Read-side hook for the "promote authored skill" Phase E flow. Reads the
-      // agent's self-authored skill drafts from the @ax/skills DB store
+      // Nothing calls this any more (the "promote" page did). Reads the agent's
+      // self-authored skill drafts from the @ax/skills DB store
       // (skills:list-authored, a hasService-guarded soft dep). Personal agents
       // only: a team agent has no single owner to look its drafts up under
       // (deferred). A preset without @ax/skills degrades to no authored skills.

@@ -7,12 +7,12 @@ import { z } from 'zod';
 //
 // This file is MODULE-PRIVATE to the @ax/skills package — NOT part of the
 // public index.ts surface. It exists solely to avoid duplicating guards,
-// body parsing, and schema definitions across admin-routes.ts and
-// settings-routes.ts (Invariant I4: one source of truth per concept).
+// body parsing, and schema definitions across admin-routes.ts, catalog-routes.ts
+// and skills-routes.ts (Invariant I4: one source of truth per concept).
 //
 // Copied from @ax/credentials-admin-routes/shared.ts per Invariant I2 (no
 // cross-plugin imports). If the shared surface needs to change, change it
-// here; both route modules import from here.
+// here; every route module imports from here.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
@@ -102,20 +102,18 @@ export function parseRequestBody(body: Buffer, maxBytes = ADMIN_BODY_MAX_BYTES):
  */
 export const SKILLS_OWN_BAD_REQUEST_CODES = [
   'invalid-payload',
-  // admin-routes: a default-attached skill must be credential-free (I-S2).
-  'default-attached-requires-no-credentials',
   'cold-start-not-promotable',
   'invalid-bundle-file',
 ] as const;
 
 /**
  * PluginError codes that map to 400. Every manifest-parser code is in here by
- * construction — `skills:upsert` re-runs the parser, so a user-scoped write or
- * an adopted authored draft that fails it (an inline secret, a leftover
- * `capabilities:` block, a malformed connector reference) gets a clean client
- * error instead of a 500. Derived from the parser's own list (TASK-1018): the
- * hand-kept copy this replaced still carried six codes the parser stopped
- * emitting when capabilities moved onto connectors (TASK-100).
+ * construction — `skills:upsert` re-runs the parser, so a write that fails it
+ * (an inline secret, a leftover `capabilities:` block, a malformed connector
+ * reference) gets a clean client error instead of a 500. Derived from the
+ * parser's own list (TASK-1018): the hand-kept copy this replaced still carried
+ * six codes the parser stopped emitting when capabilities moved onto connectors
+ * (TASK-100).
  */
 export const BAD_REQUEST_CODES: ReadonlySet<string> = new Set<string>([
   ...MANIFEST_CODES,
@@ -126,10 +124,6 @@ export function writeServiceError(res: RouteResponse, err: unknown): boolean {
   if (err instanceof PluginError) {
     if (err.code === 'skill-not-found') {
       res.status(404).json({ error: err.message });
-      return true;
-    }
-    if (err.code === 'skill-in-use') {
-      res.status(409).json({ error: err.message, code: 'skill-in-use' });
       return true;
     }
     if (err.code === 'request-not-found') {
@@ -146,17 +140,6 @@ export function writeServiceError(res: RouteResponse, err: unknown): boolean {
     }
     if (err.code === 'request-already-decided') {
       res.status(409).json({ error: err.message, code: 'request-already-decided' });
-      return true;
-    }
-    // TASK-134 (adopt-&-edit): the named draft isn't a draft of this agent at
-    // all (404), or it exists but isn't in a user-facing adoptable state —
-    // quarantined / already adopted (409, like other lifecycle-conflict codes).
-    if (err.code === 'not-authored') {
-      res.status(404).json({ error: err.message, code: 'not-authored' });
-      return true;
-    }
-    if (err.code === 'not-adoptable') {
-      res.status(409).json({ error: err.message, code: 'not-adoptable' });
       return true;
     }
     if (BAD_REQUEST_CODES.has(err.code)) {
@@ -196,18 +179,12 @@ export const bundleFilesSchema = z
 // `files` is OPTIONAL and the absence is load-bearing: an absent `files` key
 // means "leave the current bundle unchanged" (skills:upsert only rewrites the
 // tree when `files !== undefined`). A present array — even `[]` — REPLACES the
-// bundle. The metadata-only callers (PATCH default-attached, refresh-from-source)
-// send no `files`; the multi-file editor sends the full intended set.
+// bundle: the multi-file editor sends the full intended set.
 export const upsertBodySchema = z
   .object({
     skillMd: z.string().min(1).max(SKILL_MD_MAX),
-    defaultAttached: z.boolean().optional(),
     files: bundleFilesSchema.optional(),
   })
-  .strict();
-
-export const patchDefaultBodySchema = z
-  .object({ defaultAttached: z.boolean() })
   .strict();
 
 // ---------------------------------------------------------------------------

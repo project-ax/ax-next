@@ -74,9 +74,8 @@ export interface AuthoredSkillsStore {
    * an already-`adopted` row is a no-op. Idempotent — a duplicate adopt flips
    * zero rows the second time. Returns whether THIS call flipped a row.
    *
-   * `adopted` drops the draft from the `/settings/skills/authored` projection
-   * (it lists only `active` + `pending`), so the original stops being presented
-   * as a pending/approve-only item — the user now owns an editable copy.
+   * `adopted` drops the draft from `skills:list-authored` (it lists only
+   * `active` + `pending`): the person now owns an editable copy.
    */
   markAdopted(input: {
     ownerUserId: string;

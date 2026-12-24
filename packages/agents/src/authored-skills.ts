@@ -37,14 +37,13 @@ async function listAuthoredRows(
 }
 
 /**
- * Parse one authored skill's manifest into a promote-UI summary, or null when
- * it's malformed.
+ * Parse one authored skill's manifest into a summary, or null when it's
+ * malformed.
  *
  * TASK-100 — a skill manifest can no longer declare capabilities: the parser
  * REJECTS any capabilities block, so a cap-bearing draft fails to parse and is
  * skipped here (returns null). A skill that DOES parse is by construction
- * cap-free, so `hasForbiddenCapabilities` is always `false`. The field is kept
- * (the promote UI still reads it) but is now structurally always false.
+ * cap-free, so `hasForbiddenCapabilities` is always `false`.
  */
 function summarizeAuthoredSkill(
   skillId: string,
@@ -58,11 +57,9 @@ function summarizeAuthoredSkill(
 }
 
 /**
- * List an agent's authored skills for the human-reviewed promote UI
- * (`agents:list-authored-skills`). Reads the DB store via `skills:list-authored`
- * (TASK-74) — quarantined rows are still surfaced here (the admin needs to see a
- * flagged draft to act on it), unlike the orchestrator projection which omits
- * them. A malformed manifest is silently skipped. Sorted by id for determinism.
+ * List an agent's authored skills (`agents:list-authored-skills`). Reads the DB store via `skills:list-authored`
+ * (TASK-74) — quarantined rows are still listed here, unlike the orchestrator
+ * projection which omits them. A malformed manifest is silently skipped. Sorted by id for determinism.
  */
 export async function listAuthoredSkills(
   bus: HookBus,

@@ -1194,8 +1194,6 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // chat-orchestrator (loaded above, soft-coupled) reads it to start a fresh
   // sandbox when it changes.
   //
-  // skills:delete soft-couples to agents:any-attached-to-skill (registered
-  // by @ax/agents above) so a delete that would orphan an attachment 409s.
   // Bundle EXTRA-file bytes now live in the shared blob store (out-of-git Part
   // D2 — the TASK-40 git-tree backing + AX_SKILLS_BUNDLE_ROOT are retired), so
   // the plugin takes no byte-store config: it hard-deps blob:put/blob:get,

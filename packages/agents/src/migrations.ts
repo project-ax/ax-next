@@ -80,9 +80,8 @@ export async function runAgentsMigration<DB>(db: Kysely<DB>): Promise<void> {
 
   // Phase 1.4: skill attachments — which installed skills this agent uses
   // and how their credential slots are bound to specific credential refs.
-  // NOT NULL DEFAULT '[]' so existing rows are safe; the column is owned
-  // exclusively by PATCH /admin/agents/:id/skill-attachments (never the
-  // generic update path).
+  // NOT NULL DEFAULT '[]' so existing rows are safe. Every agent has every
+  // skill now: only the one-time move to shared skills still reads this.
   await sql`
     ALTER TABLE agents_v1_agents
       ADD COLUMN IF NOT EXISTS skill_attachments JSONB NOT NULL DEFAULT '[]'

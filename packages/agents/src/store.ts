@@ -740,14 +740,13 @@ export interface AgentStore {
   /**
    * Returns true if at least one agent row has an entry in
    * skill_attachments[] whose skillId matches the given skillId.
-   * Used by the skill-delete-guard in @ax/skills to prevent removing
-   * a skill that an agent is currently relying on.
+   * Nothing asks any more: every agent has every skill, so an entry left here
+   * holds nothing in place.
    */
   anyAttachedToSkill(skillId: string): Promise<boolean>;
   /**
-   * Replace the skill_attachments array wholesale for an agent. The caller
-   * (agents:set-skill-attachments) is responsible for pre-validating the
-   * attachments with validateNewAttachments before calling this method.
+   * Replace the skill_attachments array wholesale for an agent. The entries are
+   * stored as given.
    * Throws PluginError(not-found) when the agent row doesn't exist.
    */
   setSkillAttachments(agentId: string, attachments: SkillAttachment[]): Promise<Agent>;

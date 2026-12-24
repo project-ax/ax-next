@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { makeAgentContext, type HookBus } from '@ax/core';
 import { registerAdminSkillsRoutes } from '../admin-routes.js';
-import { registerSettingsSkillsRoutes } from '../settings-routes.js';
+import { registerSkillsRoutes, type SkillsRouteDeps } from '../skills-routes.js';
 
 // ---------------------------------------------------------------------------
 // Partial-registration unwind for the route registrars (TASK-58).
 //
-// registerAdminSkillsRoutes + registerSettingsSkillsRoutes register their
+// registerAdminSkillsRoutes + registerSkillsRoutes register their
 // routes one-by-one against `http:register-route`. If a LATER route fails to
 // register (e.g. a duplicate path on re-init), the already-registered routes
 // must be unwound (their `unregister` called) before the error is rethrown —
@@ -56,14 +56,14 @@ describe('registerAdminSkillsRoutes partial-registration unwind', () => {
   });
 });
 
-describe('registerSettingsSkillsRoutes partial-registration unwind', () => {
+describe('registerSkillsRoutes partial-registration unwind', () => {
   it('unwinds already-registered routes if a later one fails', async () => {
     const { bus, unregistered } = makeFailingBus(2);
 
-    await expect(registerSettingsSkillsRoutes(bus, ctx)).rejects.toThrow(
+    await expect(registerSkillsRoutes(bus, ctx, {} as SkillsRouteDeps)).rejects.toThrow(
       'duplicate route',
     );
     // The first route registered before the failure must have been torn down.
-    expect(unregistered).toEqual(['/settings/skills']);
+    expect(unregistered).toEqual(['/api/skills']);
   });
 });

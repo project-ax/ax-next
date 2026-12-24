@@ -15,9 +15,8 @@
  *
  * Why these are TEST-only imports of @ax/agents + @ax/chat-orchestrator:
  * they're devDependencies, imported only in this file. eslint's
- * no-restricted-imports cross-plugin guard does not apply under __tests__/
- * (the @ax/agents promote-authored-skills test imports @ax/skills the same
- * way). We are NOT establishing a runtime cross-plugin dep — the production
+ * no-restricted-imports cross-plugin guard does not apply under __tests__/.
+ * We are NOT establishing a runtime cross-plugin dep — the production
  * coupling is the hook bus, exercised here through real plugins.
  *
  * Stub set the orchestrator needs:
@@ -61,9 +60,8 @@ import {
 import { createAgentsPlugin } from '@ax/agents';
 import { createChatOrchestratorPlugin } from '@ax/chat-orchestrator';
 import { createSkillsPlugin } from '../../plugin.js';
-import { createAdminSkillsHandlers } from '../../admin-routes.js';
-import type { RouteRequest, RouteResponse } from '../../admin-routes.js';
 import type {
+  SkillsCheckForUpdatesOutput,
   SkillsUpsertInput,
   SkillsUpsertOutput,
   SkillsListInput,
@@ -280,45 +278,6 @@ async function openSkill(h: TestHarness, userId: string, id: string): Promise<Ma
   return new Map(out.files.map((f) => [f.path, f.contents]));
 }
 
-// mkReq / mkRes for the refresh admin handler (Case 3). Same pattern as
-// skills' admin-routes.test.ts.
-function mkRes(): {
-  res: RouteResponse;
-  statusOf: () => number;
-  bodyOf: () => unknown;
-} {
-  let _status = 200;
-  let _body: unknown = undefined;
-  const res: RouteResponse = {
-    status(n: number) {
-      _status = n;
-      return res;
-    },
-    json(v: unknown) {
-      _body = v;
-    },
-    text(s: string) {
-      _body = s;
-    },
-    end() {},
-  };
-  return { res, statusOf: () => _status, bodyOf: () => _body };
-}
-
-function mkReq(opts: { body?: unknown; params?: Record<string, string> }): RouteRequest {
-  return {
-    headers: {},
-    body:
-      opts.body === undefined
-        ? Buffer.alloc(0)
-        : Buffer.from(JSON.stringify(opts.body)),
-    cookies: {},
-    query: {},
-    params: opts.params ?? {},
-    signedCookie: () => null,
-  };
-}
-
 // A GitHub skill manifest. It names a connector, and that is only text: the
 // agent below doesn't have one, so it gets none (TASK-1391).
 const GITHUB_MANIFEST = `name: github
@@ -449,20 +408,12 @@ describe('skill-install canary: user-scope isolation (real store)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Case 3 — refresh-from-source through the real plugin (mocked fetch)
-//
-// Mocked the remote with `vi.spyOn(globalThis, 'fetch')` (no msw): the spy
-// returns a higher-version SKILL.md for the skill's sourceUrl. We exercise the
-// THROUGH-THE-PLUGIN path — createAdminSkillsHandlers({ bus }).refresh, which
-// calls skills:check-for-updates (→ checkForUpdates with the real
-// globalThis.fetch the spy now owns) and then the implied skills:upsert.
-// Asserts the stored row's version + body updated to the remote's.
+// Case 3 — skills:check-for-updates through the real plugin (mocked fetch).
+// `checkForUpdates` calls the real globalThis.fetch, which the spy owns here.
 // ---------------------------------------------------------------------------
 
-describe('skill-install canary: refresh-from-source (mocked fetch, through the plugin)', () => {
-  it('a higher-version remote manifest updates the stored skill via /refresh-from-source', async () => {
-    // No orchestrator here — Case 3 exercises only the real skills refresh
-    // path (admin handler → skills:check-for-updates → skills:upsert).
+describe('skill-install canary: check-for-updates (mocked fetch, through the plugin)', () => {
+  it('finds a higher-version remote manifest, and changes nothing itself', async () => {
     const h = await createTestHarness({
       services: {
         'http:register-route': httpRegisterRouteStub,
@@ -511,23 +462,31 @@ new body from remote
       },
     );
 
-    // 3. Drive the real refresh admin handler.
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-    const { res, statusOf, bodyOf } = mkRes();
-    await handlers.refresh(mkReq({ params: { id: 'refreshable' } }), res);
-
-    expect(fetchSpy).toHaveBeenCalled();
-    expect(statusOf()).toBe(200);
-    expect(bodyOf()).toMatchObject({ updated: true, newVersion: 2 });
-
-    // 4. The stored row now reflects the remote: version 2 + new body.
+    // 3. It says so, with the text, and leaves the stored skill alone.
+    const check = (skillId: string) =>
+      h.bus.call<{ skillId: string }, SkillsCheckForUpdatesOutput>(
+        'skills:check-for-updates',
+        h.ctx(),
+        { skillId },
+      );
+    expect(await check('refreshable')).toMatchObject({
+      available: true,
+      currentVersion: 1,
+      latestVersion: 2,
+      latestSkillMd: REMOTE_SKILL_MD,
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
     const detail = await h.bus.call<SkillsGetInput, SkillsGetOutput>(
       'skills:get',
       h.ctx(),
       { skillId: 'refreshable' },
     );
-    expect(detail.version).toBe(2);
-    expect(detail.bodyMd).toContain('new body from remote');
+    expect(detail.version).toBe(1);
+    expect(detail.bodyMd).toContain('old body');
+
+    // A skill nobody has is an error, not "nothing new".
+    await expect(check('missing')).rejects.toMatchObject({ code: 'skill-not-found' });
+    fetchSpy.mockRestore();
   });
 });
 

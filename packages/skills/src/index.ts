@@ -45,8 +45,6 @@ export type {
   SkillsListAuthoredInput,
   SkillsListAuthoredOutput,
   AuthoredSkillProjection,
-  AuthoredSkillListing,
-  SettingsAuthoredSkillsOutput,
   SkillsMoveToSharedInput,
   SkillsMoveToSharedOutput,
   SkillsScanInput,

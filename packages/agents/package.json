@@ -30,7 +30,6 @@
     "@ax/auth-better": "workspace:*",
     "@ax/database-postgres": "workspace:*",
     "@ax/http-server": "workspace:*",
-    "@ax/skills": "workspace:*",
     "@ax/teams": "workspace:*",
     "@ax/test-harness": "workspace:*",
     "@ax/tool-policy": "workspace:*",

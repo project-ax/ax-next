@@ -32,7 +32,6 @@ import { lookUpAuthors } from './author-names.js';
 import { buildTurnList, type TurnListEntry } from './turn-list.js';
 import { applyMove, planMove, planSkills } from './move-to-shared.js';
 import { registerAdminSkillsRoutes } from './admin-routes.js';
-import { registerSettingsSkillsRoutes } from './settings-routes.js';
 import { registerCatalogRoutes } from './catalog-routes.js';
 import { registerSkillsRoutes, type PersonSkills } from './skills-routes.js';
 import {
@@ -189,20 +188,15 @@ function resolveApprovedCapSubject(input: {
 // ---------------------------------------------------------------------------
 // @ax/skills plugin
 //
-// Registers the five `skills:*` service hooks backed by skills_v1_skills,
-// plus the five /admin/skills* HTTP routes.
+// Registers the `skills:*` service hooks and three sets of HTTP routes:
+// /api/skills* (a person's own), /admin/skills* (the company's) and
+// /admin/catalog/* (old requests to share).
 //
 // Manifest decisions:
 //   - `calls: ['database:get-instance', 'http:register-route', 'auth:require-user']`
-//     are the hard deps. We DO NOT declare `agents:any-attached-to-skill`
-//     (delete-path in-use guard) or `agents:list-for-user` (TASK-85, the
-//     /settings/skills/authored aggregation) because @ax/agents already declares
-//     `optionalCalls: skills:list-authored` — declaring the reverse edge here
-//     (even as optionalCalls) would form a skills↔agents call-graph CYCLE that
-//     boot's cycle detection rejects. Both are `bus.hasService`-guarded and
-//     degrade gracefully (no in-use check / no authored listing) when @ax/agents
-//     is absent. (TASK-100 removed the `credentials:list` / `credentials:delete`
-//     soft-dep usage — a skill no longer owns credential rows to purge.)
+//     are the hard deps. We call no `agents:*` hook: @ax/agents already declares
+//     `optionalCalls: skills:list-authored`, so an edge back would be a call
+//     cycle that boot rejects.
 // ---------------------------------------------------------------------------
 
 // TASK-100 — the skill credential-purge helper was removed: a skill manifest no
@@ -257,14 +251,10 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         // approves its caps (called by the orchestrator's authored-grant flow).
         'skills:authored-activate',
         // TASK-134 (design card 11): copy an agent-authored draft into the
-        // caller's own editable user-scoped skill, then mark the draft adopted
-        // (the user-facing "adopt-&-edit" of authored work; called by the
-        // /settings/skills/authored/:agentId/:skillId/adopt route).
+        // caller's own editable user-scoped skill, then mark the draft adopted.
         'skills:adopt-authored',
-        // Hard-delete an agent-authored draft (the user-facing "remove this
-        // draft"; the authored shelf's Delete button). Symmetric with the
-        // user-scope skills:delete — called by the DELETE
-        // /settings/skills/authored/:agentId/:skillId route.
+        // Hard-delete an agent-authored draft. Symmetric with the user-scope
+        // skills:delete.
         'skills:delete-authored',
         // The one-time move to shared skills. Host-only.
         'skills:move-to-shared',
@@ -488,6 +478,8 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           // assignable to the optional `files?` field, and (more importantly)
           // the store treats "key absent" as "leave files unchanged".
           const filesPatch = files !== undefined ? { files } : {};
+          const defaultPatch =
+            input.defaultAttached !== undefined ? { defaultAttached: input.defaultAttached } : {};
 
           const scope = input.scope ?? 'global';
 
@@ -501,7 +493,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
               manifestYaml: input.manifestYaml,
               bodyMd: input.bodyMd,
               version: parsed.value.version,
-              defaultAttached: input.defaultAttached ?? false,
+              ...defaultPatch,
               sourceUrl: parsed.value.sourceUrl ?? null,
               ...filesPatch,
             });
@@ -528,7 +520,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
             manifestYaml: input.manifestYaml,
             bodyMd: input.bodyMd,
             version: parsed.value.version,
-            defaultAttached: input.defaultAttached ?? false,
+            ...defaultPatch,
             // sourceUrl: undefined and null both clear the column on update;
             // an actual string persists. Threaded straight from the parsed
             // manifest so the column is the source of truth, kept in sync
@@ -545,21 +537,11 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       bus.registerService<SkillsDeleteInput, SkillsDeleteOutput>(
         'skills:delete',
         PLUGIN_NAME,
-        async (ctx, input) => {
+        async (_ctx, input) => {
           const scope = input.scope ?? 'global';
 
           if (scope === 'user') {
             const ownerUserId = requireOwner(input.ownerUserId);
-            // NOTE: the `agents:any-attached-to-skill` in-use guard is
-            // INTENTIONALLY skipped for user-scope deletes. Attachments match
-            // purely on skillId and carry NO scope/owner, so a same-id GLOBAL
-            // skill being attached to some agent would otherwise produce a
-            // cross-scope false-positive denial (alice couldn't delete her
-            // private `github` because someone's agent has the global one).
-            // Skipping is safe: an attachment brings no skill to a session
-            // (that list is skills:for-turn), so one left behind does nothing.
-            // Scoping the agents hook would require
-            // adding scope to attachments — out of scope for Phase D.
             await userStore.delete(ownerUserId, input.skillId);
             // NOTE: credential purge is intentionally SKIPPED for user-scoped skills.
             // The `skill:<id>:<slot>` ref scheme is global-namespaced. Running purge
@@ -569,26 +551,9 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
             return {};
           }
 
-          // scope === 'global' — existing path UNCHANGED (incl. credential purge).
-
-          // I-P1-6: refuse delete when any agent has the skill attached.
-          // Global-only because attachments carry no scope (see the user-scope
-          // branch above for the cross-scope false-positive this avoids).
-          // Structural hasService check so this plugin doesn't form a hard dep
-          // on @ax/agents — useful for stripped presets.
-          if (bus.hasService('agents:any-attached-to-skill')) {
-            const { attached } = await bus.call<
-              { skillId: string },
-              { attached: boolean }
-            >('agents:any-attached-to-skill', ctx, { skillId: input.skillId });
-            if (attached) {
-              throw new PluginError({
-                code: 'skill-in-use',
-                plugin: PLUGIN_NAME,
-                message: `skill '${input.skillId}' is attached to one or more agents — detach first`,
-              });
-            }
-          }
+          // scope === 'global'. An attachment left on an agent doesn't hold a
+          // skill in place: it brings nothing to a session (that list is
+          // skills:for-turn), and no screen can take it off any more.
 
           // TASK-100 — a skill no longer declares credential slots (its reach is
           // its connectors), so deleting a skill never leaves orphan skill-keyed
@@ -1297,9 +1262,8 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       // -----------------------------------------------------------------------
       // skills:adopt-authored (TASK-134, design card 11) — copy an agent-authored
       // draft into the caller's OWN editable user-scoped skill, then mark the
-      // draft adopted. The user-facing "adopt-&-edit" of authored work: the user
-      // takes a copy they own (manifest + body + extra files) and then edits it
-      // in the form-first editor. Replaces the admin-only "promote" affordance.
+      // draft adopted. Nothing calls it any more; the skill-writing path that
+      // replaces drafts retires it.
       //
       // Order matters: COPY FIRST (it can throw — a draft whose frontmatter still
       // declares a capability block fails the parse gate inside skills:upsert),
@@ -1311,7 +1275,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       // FULL parseSkillManifest + validateBundleFiles gate on the untrusted draft
       // content. The user-owned copy therefore can never carry self-granted reach
       // (a cap-bearing manifest hard-fails); reach lives only on the connectors it
-      // references. `ownerUserId` is host-forced at the route — never a client
+      // references. `ownerUserId` is host-forced by the caller — never a client
       // field — and the store mark is status-guarded (only a user-facing
       // active/pending draft of THIS owner+agent flips; idempotent on re-adopt).
       // -----------------------------------------------------------------------
@@ -1374,18 +1338,14 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       );
 
       // -----------------------------------------------------------------------
-      // skills:delete-authored — hard-delete an agent-authored draft (the
-      // user-facing "remove this draft"; the authored shelf's Delete button).
-      // Symmetric with the user-scope skills:delete: the row is dropped outright.
-      // No tombstone — if the agent re-authors the same id later (via the
-      // skills:propose chokepoint, a user-driven event), a fresh draft re-appears
-      // and can be deleted again.
+      // skills:delete-authored — hard-delete an agent-authored draft. Symmetric
+      // with the user-scope skills:delete: the row is dropped outright, with no
+      // tombstone — if the agent writes the same id again (via skills:propose), a
+      // fresh draft appears. Nothing calls it any more, like adopt above.
       //
-      // Security (I5): `ownerUserId` is host-forced at the route (never a client
-      // field) and the store delete is scoped to (owner, agent, skillId), so a
-      // caller can only ever remove THEIR OWN draft. The route additionally
-      // ACL-checks that the agent is one the caller owns (mirrors adoptAuthored).
-      // Idempotent — deleting an already-gone draft returns { deleted: false }.
+      // Security (I5): the store delete is scoped to (owner, agent, skillId), so a
+      // caller can only ever remove the owner's own draft. Idempotent — deleting
+      // an already-gone draft returns { deleted: false }.
       // -----------------------------------------------------------------------
       bus.registerService<SkillsDeleteAuthoredInput, SkillsDeleteAuthoredOutput>(
         'skills:delete-authored',
@@ -1419,16 +1379,14 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         { returns: SkillsMoveToSharedOutputSchema, timeoutMs: Infinity },
       );
 
-      // Register admin + settings HTTP routes. Both batches are pushed into
-      // the same routeUnregisters array inside one atomic try/catch: if any
+      // Register the HTTP routes. Every batch is pushed into the same
+      // routeUnregisters array inside one atomic try/catch: if any
       // registration fails after earlier ones succeeded, all earlier ones are
       // unwound before rethrowing (bootstrap marks the plugin failed and won't
       // call shutdown, so the unwind must happen here).
       try {
-        const adminUnregisters = await registerAdminSkillsRoutes(bus, initCtx, store);
+        const adminUnregisters = await registerAdminSkillsRoutes(bus, initCtx);
         routeUnregisters.push(...adminUnregisters);
-        const settingsUnregisters = await registerSettingsSkillsRoutes(bus, initCtx);
-        routeUnregisters.push(...settingsUnregisters);
         const catalogUnregisters = await registerCatalogRoutes(bus, initCtx);
         routeUnregisters.push(...catalogUnregisters);
         const skillsUnregisters = await registerSkillsRoutes(bus, initCtx, {

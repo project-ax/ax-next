@@ -93,6 +93,7 @@ export interface SkillsUpsertInput {
    * (validateBundleFiles) before the store writes them.
    */
   files?: BundleFile[];
+  /** Absent = leave it as it is (off, on a new skill). */
   defaultAttached?: boolean;
   /** 'global' (default) = admin-managed table; 'user' = user-private table. */
   scope?: 'global' | 'user';
@@ -728,47 +729,6 @@ export const SkillsListAuthoredOutputSchema = z.object({
   ),
 }) as unknown as ZodType<SkillsListAuthoredOutput>;
 
-// `GET /settings/skills/authored` listing (TASK-85). The user-facing "My Skills"
-// panel surfaces the caller's agent-authored skills (across their personal
-// agents) alongside their catalog skills. This is a SUMMARY surface — no manifest
-// /body bytes — so the listing carries only the display fields + the owning
-// agent + the lifecycle status. Quarantined drafts are excluded by the route
-// (not user-facing "installed" skills); only `active` + `pending` are listed.
-export interface AuthoredSkillListing {
-  skillId: string;
-  /** The personal agent this skill was authored for. */
-  agentId: string;
-  description: string;
-  /** Lifecycle status: `active` (live) or `pending` (awaiting human approval). */
-  status: 'active' | 'pending';
-  /**
-   * JIT discoverability (TASK-83). A SUMMARY of the capabilities a `pending`
-   * cap-bearing skill is waiting on a human to approve — the same hosts/slots/
-   * packages the just-in-time approval card would show on first use. Present
-   * ONLY for a `pending` skill whose manifest declares at least one of these
-   * (hosts, credential slots, or package egress); omitted for an inert pending
-   * skill (nothing to approve) and for every `active` skill (already approved).
-   *
-   * This is public manifest data only — hostnames + slot NAMES, NEVER a secret
-   * (the secret posts straight to the host credential store, never crossing
-   * this read surface). It drives the "approve early" affordance in My Skills so
-   * a user can approve + enter a key BEFORE the agent's first use, instead of
-   * waiting for the JIT card to fire on the first `request_capability`.
-   *
-   * `slots[].account` (JIT P2) tags a slot to the user's shared service vault;
-   * `slots[].haveExisting` is true when that vault entry already exists, so the
-   * affordance offers "use your existing key" with no re-entry.
-   */
-  pendingCapabilities?: {
-    hosts: string[];
-    slots: Array<{ slot: string; kind: 'api-key'; account?: string; haveExisting?: boolean }>;
-    packages: { npm: string[]; pypi: string[] };
-  };
-}
-export interface SettingsAuthoredSkillsOutput {
-  skills: AuthoredSkillListing[];
-}
-
 // `skills:move-to-shared` — the one-time move from skills an agent had to skills
 // people and the company have. Host-only: @ax/agents calls it after its start,
 // with what only it knows about each agent. Alternate impl: the same move into a
@@ -912,10 +872,8 @@ export const SkillsAuthoredActivateOutputSchema = z.object({
 
 // `skills:adopt-authored` — copy an agent-authored draft into the caller's OWN
 // editable user-scoped skill, then mark the draft adopted (TASK-134, adopt-&-edit;
-// design card 11). This replaces the admin-only "promote with admin-chosen grants"
-// affordance for the user's own authored work: the user takes a copy they own and
-// edits it in the form-first editor. The whole transaction is one hook so the
-// copy + the mark are atomic.
+// design card 11). The whole transaction is one hook so the copy + the mark are
+// atomic. Nothing calls it any more.
 //
 // Reach posture (security): the adopted copy is upserted through `skills:upsert`
 // scope:'user', which runs the FULL `parseSkillManifest` gate — a draft whose
@@ -926,7 +884,7 @@ export const SkillsAuthoredActivateOutputSchema = z.object({
 //
 // Idempotent on the draft mark (status-guarded in the store) but NOT on the copy
 // (a re-adopt re-upserts the same user skill, last-write-wins). `ownerUserId` is
-// host-forced from the session at the route; never a client field. Ids only —
+// host-forced by the caller; never a client field. Ids only —
 // storage-agnostic (no row/blob/git vocab on the wire).
 export interface SkillsAdoptAuthoredInput {
   ownerUserId: string;
@@ -949,12 +907,12 @@ export const SkillsAdoptAuthoredOutputSchema = z.object({
 }) as unknown as ZodType<SkillsAdoptAuthoredOutput>;
 
 // `skills:delete-authored` — hard-delete an agent-authored draft (the user-facing
-// "remove this draft"; the authored shelf's Delete button). Symmetric with the
+// "remove this draft"). Symmetric with the
 // user-scope `skills:delete`: the draft row is dropped outright. There is NO
 // tombstone — if the agent re-authors a skill with the same id on a future run
 // (a user-driven event, via the `skills:propose` chokepoint), a fresh draft
-// re-appears and can be deleted again. `ownerUserId` is host-forced from the
-// session at the route — never a client field — and the store delete is scoped to
+// re-appears and can be deleted again. `ownerUserId` is host-forced by the
+// caller — never a client field — and the store delete is scoped to
 // `(ownerUserId, agentId, skillId)`, so a caller can only ever remove THEIR OWN
 // draft. Ids only — storage-agnostic (no row/blob/git vocab on the wire).
 // `deleted` reports whether THIS call removed a row (false = no such draft for

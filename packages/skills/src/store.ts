@@ -43,6 +43,7 @@ export interface UpsertInput {
   manifestYaml: string;
   bodyMd: string;
   version: number;
+  /** Absent = leave it as it is (off, on a new skill). */
   defaultAttached?: boolean;
   sourceUrl?: string | null;
   /** Extra (non-SKILL.md) bundle files. Absent/empty = single-file skill. */
@@ -60,27 +61,6 @@ export interface SkillsStore {
   delete(skillId: string): Promise<void>;
   resolve(skillIds: string[]): Promise<ResolvedSkill[]>;
   getDefaults(): Promise<ResolvedSkill[]>;
-  /**
-   * Atomic partial-update: flip ONLY the `default_attached` flag (plus
-   * `updated_at`) for an existing skill — never re-writing manifest/body/bundle.
-   * This is the race-safe replacement for the PATCH route's old
-   * read-full-detail + re-upsert-the-whole-bundle dance: a concurrent SKILL.md
-   * edit can no longer be clobbered, because the SELECT … FOR UPDATE + flag-only
-   * UPDATE run inside one transaction and we touch only the flag column.
-   *
-   * When flipping to `true`, the I-S2 constraint is enforced INSIDE the locked
-   * transaction (default-attached skills must be instruction-only): the locked
-   * row's manifest is re-parsed and a credential-bearing skill throws
-   * `Error('default-attached-requires-no-credentials: …')` — the plugin layer
-   * re-wraps it as the matching `PluginError`.
-   *
-   * Returns `{ found, defaultAttached }`: `found:false` (no row) lets the caller
-   * 404 without a separate read.
-   */
-  setDefaultAttached(
-    skillId: string,
-    defaultAttached: boolean,
-  ): Promise<{ found: boolean; defaultAttached: boolean }>;
 }
 
 export function createSkillsStore(
@@ -134,7 +114,7 @@ export function createSkillsStore(
     async upsert(input) {
       // Write the extra-file tree FIRST (only when `files` is explicitly
       // provided). `undefined` = leave the current bundle unchanged (the
-      // metadata-only admin/settings/refresh routes send no `files`; treating
+      // admin route sends none for a text-only edit; treating
       // that as [] would wipe a multi-file bundle on a body edit — the §6D
       // data-loss bug). An explicit `[]` → null SHA → cleared bundle.
       const filesProvided = input.files !== undefined;
@@ -177,7 +157,7 @@ export function createSkillsStore(
             manifest_yaml: input.manifestYaml,
             body_md: input.bodyMd,
             ...manifestColumns(input),
-            default_attached: input.defaultAttached ?? false,
+            ...(input.defaultAttached !== undefined ? { default_attached: input.defaultAttached } : {}),
             // Only touch bundle_tree_sha when `files` was explicitly provided —
             // a metadata-only edit must NOT wipe the bundle (§6D).
             ...(filesProvided ? { bundle_tree_sha: treeSha } : {}),
@@ -217,43 +197,6 @@ export function createSkillsStore(
         out.push(rowToGlobalResolved(r, await loadFiles(r.bundle_tree_sha)));
       }
       return out;
-    },
-
-    async setDefaultAttached(skillId, defaultAttached) {
-      // Single transaction with a row-level lock (FOR UPDATE) so the
-      // read-the-manifest / enforce-I-S2 / flip-the-flag sequence is atomic.
-      // A concurrent SKILL.md edit (skills:upsert) either commits before our
-      // SELECT (we then read its manifest) or blocks on the lock until we
-      // commit — and because we only UPDATE the flag column, we can never
-      // clobber a manifest/body edit (the old get+upsert PATCH race).
-      // Mirrors @ax/onboarding store.resetToPending's txn + .forUpdate() shape.
-      return db.transaction().execute(async (tx) => {
-        const row = await tx
-          .selectFrom('skills_v1_skills')
-          .select(['skill_id', 'manifest_yaml'])
-          .where('skill_id', '=', skillId)
-          .forUpdate()
-          .executeTakeFirst();
-
-        if (row === undefined) {
-          return { found: false, defaultAttached };
-        }
-
-        // TASK-100 — a skill manifest can no longer declare credential slots
-        // (reach lives only on the connectors it references), so the old
-        // "default-attached skills must be instruction-only (no credentials)"
-        // guard is trivially satisfied and has been removed. A default-attached
-        // skill simply names connectors; the connector's reach-by-attachment is
-        // its own gated path.
-
-        await tx
-          .updateTable('skills_v1_skills')
-          .set({ default_attached: defaultAttached, updated_at: new Date() })
-          .where('skill_id', '=', skillId)
-          .execute();
-
-        return { found: true, defaultAttached };
-      });
     },
 
     async resolve(skillIds) {

@@ -179,7 +179,7 @@ export function createUserSkillsStore(
             manifest_yaml: input.manifestYaml,
             body_md: input.bodyMd,
             ...manifestColumns(input),
-            default_attached: input.defaultAttached ?? false,
+            ...(input.defaultAttached !== undefined ? { default_attached: input.defaultAttached } : {}),
             // Only touch bundle_tree_sha when `files` was explicitly provided (§6D).
             ...(filesProvided ? { bundle_tree_sha: treeSha } : {}),
             updated_at: new Date(),

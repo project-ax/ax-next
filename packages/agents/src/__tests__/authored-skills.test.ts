@@ -4,7 +4,7 @@
  * The source of truth is now the @ax/skills DB store (the `skills:list-authored`
  * hook) — the `.ax/draft-skills` git WORKSPACE projection is RETIRED. These
  * tests register a mock `skills:list-authored` and exercise:
- *   - agents:list-authored-skills (the admin promote-UI reader)
+ *   - agents:list-authored-skills (nothing calls it any more)
  *   - agents:resolve-authored-skills (the orchestrator projection)
  * The quarantine signal is now the row's `status === 'quarantined'`.
  */
@@ -133,7 +133,7 @@ afterAll(async () => {
   if (container) await stopPostgresContainer(container);
 });
 
-describe('agents:list-authored-skills (DB-backed promote reader)', () => {
+describe('agents:list-authored-skills (DB-backed)', () => {
   it('returns summaries for each authored row; hasForbiddenCapabilities is always false (TASK-100)', async () => {
     const userId = 'u1';
     // A cap-bearing manifest is rejected by the parser and never appears here, so

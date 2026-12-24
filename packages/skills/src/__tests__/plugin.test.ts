@@ -410,46 +410,6 @@ describe('@ax/skills service hooks (round-trip)', () => {
   // parser rejects a capabilities block), so the old "skills:upsert rejects
   // defaultAttached=true on a credentialed manifest" reject is obsolete and was
   // removed; a default-attached skill is always instruction-only by construction.
-
-  it('skills:delete is blocked when agents:any-attached-to-skill returns { attached: true }', async () => {
-    // Bootstrap a harness with a stub agents:any-attached-to-skill that
-    // reports the skill is in use. The stub is registered BEFORE the
-    // skills plugin boots so bus.hasService returns true during init and
-    // the delete path checks it.
-    const h = await createTestHarness({
-      services: {
-        ...blobStoreFakeServices(),
-        'http:register-route': httpRegisterRouteStub,
-        'auth:require-user': authRequireUserStub,
-        'agents:any-attached-to-skill': async () => ({ attached: true }),
-      },
-      plugins: [
-        createDatabasePostgresPlugin({ connectionString }),
-        createSkillsPlugin(),
-      ],
-    });
-    harnesses.push(h);
-
-    // Install the skill first.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
-      'skills:upsert',
-      h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY },
-    );
-
-    let caught: unknown;
-    try {
-      await h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>(
-        'skills:delete',
-        h.ctx(),
-        { skillId: 'github' },
-      );
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught).toBeInstanceOf(PluginError);
-    expect((caught as PluginError).code).toBe('skill-in-use');
-  });
 });
 
 
@@ -773,97 +733,32 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
     expect(githubSkill.bodyMd).toBe('user github default body');
   });
 
-  // -------------------------------------------------------------------------
-  // I-2 (scope-blind in-use guard regression): a user-scope delete must NOT
-  // be refused by agents:any-attached-to-skill, because attachments match
-  // purely on skillId (no scope) — a same-id GLOBAL skill being in-use would
-  // otherwise produce a cross-scope false-positive denial. A GLOBAL-scope
-  // delete of an in-use skill must STILL throw skill-in-use.
-  // -------------------------------------------------------------------------
-
-  it('user-scope delete succeeds even when a same-id global skill is reported in-use', async () => {
-    // Bootstrap a harness whose agents:any-attached-to-skill stub always
-    // reports the skill as in-use (registered BEFORE skills boots so
-    // bus.hasService is true during init).
-    const h = await createTestHarness({
-      services: {
-        ...blobStoreFakeServices(),
-        'http:register-route': httpRegisterRouteStub,
-        'auth:require-user': authRequireUserStub,
-        'agents:any-attached-to-skill': async () => ({ attached: true }),
-      },
-      plugins: [
-        createDatabasePostgresPlugin({ connectionString }),
-        createSkillsPlugin(),
-      ],
+  // An agent may still have a skill attached from before every agent had them
+  // all, and no screen can take it off any more. If that held a skill in place,
+  // an admin could never remove it.
+  it.each([
+    { whose: "the company's", where: { scope: 'global' as const } },
+    { whose: "a person's own", where: { scope: 'user' as const, ownerUserId: 'alice' } },
+  ])('deletes $whose skill even when an agent still has it attached', async ({ where }) => {
+    const h = await makeHarness({
+      services: { 'agents:any-attached-to-skill': async () => ({ attached: true }) },
     });
-    harnesses.push(h);
-
-    // Install a user-scope skill for alice.
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
       manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'alice body',
-      scope: 'user',
-      ownerUserId: 'alice',
+      bodyMd: 'body',
+      ...where,
     });
 
-    // User-scope delete must SUCCEED despite the in-use stub (cross-scope
-    // false-positive avoided — guard is global-only now).
     await expect(
       h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>('skills:delete', h.ctx(), {
         skillId: 'github',
-        scope: 'user',
-        ownerUserId: 'alice',
+        ...where,
       }),
     ).resolves.toEqual({});
 
-    // The user row is gone.
-    let caught: unknown;
-    try {
-      await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-        skillId: 'github',
-        scope: 'user',
-        ownerUserId: 'alice',
-      });
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught).toBeInstanceOf(PluginError);
-    expect((caught as PluginError).code).toBe('skill-not-found');
-  });
-
-  it('global-scope delete still throws skill-in-use when reported in-use', async () => {
-    const h = await createTestHarness({
-      services: {
-        ...blobStoreFakeServices(),
-        'http:register-route': httpRegisterRouteStub,
-        'auth:require-user': authRequireUserStub,
-        'agents:any-attached-to-skill': async () => ({ attached: true }),
-      },
-      plugins: [
-        createDatabasePostgresPlugin({ connectionString }),
-        createSkillsPlugin(),
-      ],
-    });
-    harnesses.push(h);
-
-    // Install a GLOBAL skill.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'global body',
-    });
-
-    let caught: unknown;
-    try {
-      await h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>('skills:delete', h.ctx(), {
-        skillId: 'github',
-        scope: 'global',
-      });
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught).toBeInstanceOf(PluginError);
-    expect((caught as PluginError).code).toBe('skill-in-use');
+    await expect(
+      h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), { skillId: 'github', ...where }),
+    ).rejects.toMatchObject({ code: 'skill-not-found' });
   });
 });
 

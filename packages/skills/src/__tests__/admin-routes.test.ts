@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
@@ -11,13 +11,10 @@ import {
 } from '@ax/test-harness';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { PluginError } from '@ax/core';
-import type { Kysely } from 'kysely';
 import { createSkillsPlugin } from '../plugin.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
 import { createAdminSkillsHandlers, writeServiceError } from '../admin-routes.js';
 import type { RouteRequest, RouteResponse } from '../admin-routes.js';
-import { createSkillsStore, type SkillsStore } from '../store.js';
-import type { SkillsDatabase } from '../migrations.js';
 
 // ---------------------------------------------------------------------------
 // /admin/skills* CRUD handler tests.
@@ -89,7 +86,6 @@ function mkRes(): {
 function mkReq(opts: {
   body?: unknown;
   params?: Record<string, string>;
-  query?: Record<string, string>;
 }): RouteRequest {
   return {
     headers: {},
@@ -98,7 +94,7 @@ function mkReq(opts: {
         ? Buffer.alloc(0)
         : Buffer.from(JSON.stringify(opts.body)),
     cookies: {},
-    query: opts.query ?? {},
+    query: {},
     params: opts.params ?? {},
     signedCookie: () => null,
   };
@@ -128,19 +124,6 @@ async function makeHarness(opts: {
   });
   harnesses.push(h);
   return h;
-}
-
-// Build a real global store backed by the SAME db the booted plugin uses, so
-// the store-injected PATCH path (TASK-57) can be exercised at the route layer.
-// The store shares the plugin's tables (just a different ephemeral bundle repo,
-// which is irrelevant for the flag-only toggle).
-async function storeFor(h: TestHarness): Promise<SkillsStore> {
-  const { db } = await h.bus.call<unknown, { db: Kysely<SkillsDatabase> }>(
-    'database:get-instance',
-    h.ctx(),
-    {},
-  );
-  return createSkillsStore(db);
 }
 
 beforeAll(async () => {
@@ -438,45 +421,8 @@ describe('/admin/skills handlers', () => {
     expect(statusOf()).toBe(404);
   });
 
-  // 9b. GET /admin/skills/nonexistent?missingOk=1 → 200 { skill: null }
-  // The Admit-queue diff probe asks "is there a current catalog version?" for a
-  // net-new share request. Without ?missingOk=1 the route 404s (correct REST),
-  // and the browser auto-logs that expected 404 as a console error. With the
-  // opt-in param the missing case is a clean 200 so the probe makes no noise.
-  it('GET /admin/skills/nonexistent?missingOk=1 returns 200 { skill: null }', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-    const { res, statusOf, bodyOf } = mkRes();
-    await handlers.get(
-      mkReq({ params: { id: 'nonexistent' }, query: { missingok: '1' } }),
-      res,
-    );
-    expect(statusOf()).toBe(200);
-    expect(bodyOf()).toEqual({ skill: null });
-  });
-
-  // 9c. GET /admin/skills/:id?missingOk=1 on an EXISTING skill → 200 { skill: <detail> }
-  it('GET /admin/skills/:id?missingOk=1 wraps an existing skill as { skill: detail }', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-
-    const { res: r1 } = mkRes();
-    await handlers.create(mkReq({ body: { skillMd: SAMPLE_SKILL_MD } }), r1);
-
-    const { res, statusOf, bodyOf } = mkRes();
-    await handlers.get(
-      mkReq({ params: { id: 'github' }, query: { missingok: '1' } }),
-      res,
-    );
-    expect(statusOf()).toBe(200);
-    const body = bodyOf() as { skill: { id: string; bodyMd: string } | null };
-    expect(body.skill).not.toBeNull();
-    expect(body.skill?.id).toBe('github');
-    expect(body.skill?.bodyMd).toContain('GitHub skill body');
-  });
-
-  // 10. DELETE /admin/skills/:id (no attachments) → 204
-  it('DELETE /admin/skills/:id with no attachments returns 204', async () => {
+  // 10. DELETE /admin/skills/:id → 204, whatever is still attached (plugin.test.ts)
+  it('DELETE /admin/skills/:id returns 204', async () => {
     const h = await makeHarness();
     const handlers = createAdminSkillsHandlers({ bus: h.bus });
 
@@ -486,34 +432,6 @@ describe('/admin/skills handlers', () => {
     const { res, statusOf } = mkRes();
     await handlers.destroy(mkReq({ params: { id: 'github' } }), res);
     expect(statusOf()).toBe(204);
-  });
-
-  // 11. DELETE with agents:any-attached-to-skill returning attached: true → 409
-  it('DELETE /admin/skills/:id with attached agents returns 409 skill-in-use', async () => {
-    const h = await createTestHarness({
-      services: {
-        ...blobStoreFakeServices(),
-        'http:register-route': httpRegisterRouteStub,
-        'auth:require-user': async () => ({ user: { id: 'admin', isAdmin: true } }),
-        'agents:any-attached-to-skill': async () => ({ attached: true }),
-      },
-      plugins: [
-        createDatabasePostgresPlugin({ connectionString }),
-        createSkillsPlugin(),
-      ],
-    });
-    harnesses.push(h);
-
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-
-    // Seed the skill
-    const { res: r1 } = mkRes();
-    await handlers.create(mkReq({ body: { skillMd: SAMPLE_SKILL_MD } }), r1);
-
-    const { res, statusOf, bodyOf } = mkRes();
-    await handlers.destroy(mkReq({ params: { id: 'github' } }), res);
-    expect(statusOf()).toBe(409);
-    expect((bodyOf() as { code: string }).code).toBe('skill-in-use');
   });
 
   // 12. Body over 64 KiB → 413
@@ -612,72 +530,17 @@ describe('/admin/skills handlers', () => {
     expect((bodyOf() as { error: string }).error).toBe('missing frontmatter fence');
   });
 
-  // 18. POST with defaultAttached: true on credential-free manifest persists the flag
-  it('POST /admin/skills with defaultAttached: true persists the flag', async () => {
+  // 18. Every agent has every company skill, so there is no "on by default" to set.
+  it('refuses defaultAttached, on a new skill and on an edit', async () => {
     const h = await makeHarness();
     const handlers = createAdminSkillsHandlers({ bus: h.bus });
-    const INSTRUCTION_ONLY = `---
-name: greeter
-description: Greets every agent at session start.
-version: 1
----
-# Greeter
-
-When asked, say hi.
-`;
-    const { res, statusOf, bodyOf } = mkRes();
-    await handlers.create(
-      mkReq({ body: { skillMd: INSTRUCTION_ONLY, defaultAttached: true } }),
-      res,
-    );
-    expect(statusOf()).toBe(201);
-    expect(bodyOf()).toMatchObject({ skillId: 'greeter', created: true });
-
-    // Confirm via the list-defaults hook that the flag is persisted.
-    const { skills } = await h.bus.call<
-      Record<string, never>,
-      { skills: Array<{ id: string }> }
-    >('skills:list-defaults', h.ctx(), {});
-    expect(skills.map((s) => s.id)).toEqual(['greeter']);
-  });
-
-  // 19. TASK-100 — a skill manifest can no longer declare credentials, so a
-  // default-attached skill is always instruction-only by construction; the old
-  // `default-attached-requires-no-credentials` reject was removed. We still
-  // assert that a default-attached skill (always cap-free now) persists its flag.
-  it('PUT /admin/skills/:id with defaultAttached: true persists the flag', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-    const INSTRUCTION_ONLY = `---
-name: greeter
-description: Greets every agent at session start.
-version: 1
----
-# Greeter
-`;
-
-    // Seed: create the skill first (no default flag).
-    const { res: createRes, statusOf: createStatus } = mkRes();
-    await handlers.create(mkReq({ body: { skillMd: INSTRUCTION_ONLY } }), createRes);
-    expect(createStatus()).toBe(201);
-
-    // Update with defaultAttached: true.
-    const { res: updateRes, statusOf: updateStatus } = mkRes();
-    await handlers.update(
-      mkReq({
-        params: { id: 'greeter' },
-        body: { skillMd: INSTRUCTION_ONLY, defaultAttached: true },
-      }),
-      updateRes,
-    );
-    expect(updateStatus()).toBe(200);
-
-    // skills:list-defaults should now report the skill.
-    const out = await h.bus.call<
-      Record<string, never>,
-      { skills: Array<{ id: string }> }
-    >('skills:list-defaults', h.ctx(), {});
-    expect(out.skills.map((s) => s.id)).toEqual(['greeter']);
+    const body = { skillMd: SAMPLE_SKILL_MD, defaultAttached: true };
+    const created = mkRes();
+    await handlers.create(mkReq({ body }), created.res);
+    expect(created.statusOf()).toBe(400);
+    const updated = mkRes();
+    await handlers.update(mkReq({ params: { id: 'github' }, body }), updated.res);
+    expect(updated.statusOf()).toBe(400);
   });
 
   it('POST /admin/skills with sourceUrl persists it and reflects it on GET', async () => {
@@ -712,294 +575,6 @@ version: 1
     await handlers.get(mkReq({ params: { id: 'src2' } }), r3);
     const detail = b3() as { sourceUrl?: string };
     expect(detail.sourceUrl).toBeUndefined();
-  });
-
-  it('POST /admin/skills/:id/check-update returns the hook output (no sourceUrl → available:false)', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-
-    // Create a skill with NO sourceUrl
-    const skillMd = `---\nname: nosrc\ndescription: nosrc\nversion: 1\n---\nbody`;
-    await handlers.create(mkReq({ body: { skillMd } }), mkRes().res);
-
-    const { res, statusOf, bodyOf } = mkRes();
-    await handlers.checkUpdate(mkReq({ params: { id: 'nosrc' } }), res);
-    expect(statusOf()).toBe(200);
-    const body = bodyOf() as { available: boolean; currentVersion: number };
-    expect(body.available).toBe(false);
-    expect(body.currentVersion).toBe(1);
-  });
-
-  it('POST /admin/skills/:id/check-update returns 404 when skill does not exist', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-    const { res, statusOf } = mkRes();
-    await handlers.checkUpdate(mkReq({ params: { id: 'missing' } }), res);
-    expect(statusOf()).toBe(404);
-  });
-
-  it('POST /admin/skills/:id/refresh-from-source returns updated:false when sourceUrl is not set', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-
-    const skillMd = `---\nname: nosrc2\ndescription: nosrc\nversion: 1\n---\nbody`;
-    await handlers.create(mkReq({ body: { skillMd } }), mkRes().res);
-
-    const { res, statusOf, bodyOf } = mkRes();
-    await handlers.refresh(mkReq({ params: { id: 'nosrc2' } }), res);
-    expect(statusOf()).toBe(200);
-    const body = bodyOf() as { updated: boolean; currentVersion: number };
-    expect(body.updated).toBe(false);
-    expect(body.currentVersion).toBe(1);
-  });
-
-  it('POST /admin/skills/:id/check-update reports an upgrade when remote version > current', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-
-    // Create a skill with a sourceUrl
-    const skillMd = `---\nname: src3\ndescription: d\nversion: 1\nsourceUrl: https://example.com/src3.md\n---\nbody`;
-    await handlers.create(mkReq({ body: { skillMd } }), mkRes().res);
-
-    const remoteBody = `---\nname: src3\ndescription: d\nversion: 5\n---\nnew body`;
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(remoteBody, { status: 200 }),
-    );
-    try {
-      const { res, statusOf, bodyOf } = mkRes();
-      await handlers.checkUpdate(mkReq({ params: { id: 'src3' } }), res);
-      expect(statusOf()).toBe(200);
-      const body = bodyOf() as { available: boolean; latestVersion?: number };
-      expect(body.available).toBe(true);
-      expect(body.latestVersion).toBe(5);
-    } finally {
-      fetchSpy.mockRestore();
-    }
-  });
-
-  it('POST /admin/skills/:id/refresh-from-source upserts when available', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-
-    const skillMd = `---\nname: src4\ndescription: d\nversion: 1\nsourceUrl: https://example.com/src4.md\n---\nbody v1`;
-    await handlers.create(mkReq({ body: { skillMd } }), mkRes().res);
-
-    const remoteBody = `---\nname: src4\ndescription: d\nversion: 2\nsourceUrl: https://example.com/src4.md\n---\nbody v2`;
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(remoteBody, { status: 200 }),
-    );
-    try {
-      const { res, statusOf, bodyOf } = mkRes();
-      await handlers.refresh(mkReq({ params: { id: 'src4' } }), res);
-      expect(statusOf()).toBe(200);
-      expect((bodyOf() as { updated: boolean }).updated).toBe(true);
-
-      // GET reflects the new body + version
-      const { res: r2, bodyOf: b2 } = mkRes();
-      await handlers.get(mkReq({ params: { id: 'src4' } }), r2);
-      const detail = b2() as { version: number; bodyMd: string };
-      expect(detail.version).toBe(2);
-      expect(detail.bodyMd).toContain('body v2');
-    } finally {
-      fetchSpy.mockRestore();
-    }
-  });
-
-  // -------------------------------------------------------------------------
-  // TASK-45: derived tier, bundle-preserving PATCH, PUT file preservation.
-  // -------------------------------------------------------------------------
-
-  it("list annotates each skill with its tier (always 'inert' — a skill declares no caps)", async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-
-    // TASK-100 — a skill carries no capability block; it references connectors.
-    await h.bus.call('skills:upsert', h.ctx(), {
-      manifestYaml: 'name: gh\ndescription: GitHub know-how.\nversion: 1\nconnectors:\n  - github\n',
-      bodyMd: '# gh\n',
-      scope: 'global',
-    });
-
-    const { res, statusOf, bodyOf } = mkRes();
-    await handlers.list(mkReq({}), res);
-    expect(statusOf()).toBe(200);
-    const body = bodyOf() as { skills: Array<{ id: string; tier: string }> };
-    expect(body.skills.find((s) => s.id === 'gh')?.tier).toBe('inert');
-  });
-
-  it('PATCH flips defaultAttached and preserves the bundle extra files', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-
-    // Seed a bundled skill (extra file) with defaultAttached false. Bundles
-    // can't be created via the POST route (SKILL.md-only), so seed via the bus.
-    await h.bus.call('skills:upsert', h.ctx(), {
-      manifestYaml: 'name: helper\ndescription: A helper.\nversion: 1\n',
-      bodyMd: '# helper\n',
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-      scope: 'global',
-    });
-
-    const { res, statusOf } = mkRes();
-    await handlers.setDefaultAttached(
-      mkReq({ params: { id: 'helper' }, body: { defaultAttached: true } }),
-      res,
-    );
-    expect(statusOf()).toBe(200);
-
-    const detail = await h.bus.call<
-      { skillId: string; scope: 'global' },
-      { defaultAttached: boolean; files: Array<{ path: string; contents: string }> }
-    >('skills:get', h.ctx(), { skillId: 'helper', scope: 'global' });
-    expect(detail.defaultAttached).toBe(true);
-    expect(detail.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-  });
-
-  // TASK-100 — a skill can no longer declare credentials (upsert hard-rejects a
-  // `capabilities:` block), so the old "PATCH on a credential-bearing skill is
-  // rejected 400" test is obsolete and was removed; a default-attached skill is
-  // always instruction-only by construction.
-
-  it('PATCH on an unknown id is 404', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus });
-    const { res, statusOf } = mkRes();
-    await handlers.setDefaultAttached(
-      mkReq({ params: { id: 'nope' }, body: { defaultAttached: true } }),
-      res,
-    );
-    expect(statusOf()).toBe(404);
-  });
-
-  // -------------------------------------------------------------------------
-  // TASK-57: PATCH via the injected store's ATOMIC partial-update.
-  // -------------------------------------------------------------------------
-  it('PATCH (store path) flips defaultAttached and preserves the bundle extra files', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus, store: await storeFor(h) });
-
-    await h.bus.call('skills:upsert', h.ctx(), {
-      manifestYaml: 'name: helper\ndescription: A helper.\nversion: 1\n',
-      bodyMd: '# helper\n',
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-      scope: 'global',
-    });
-
-    const { res, statusOf, bodyOf } = mkRes();
-    await handlers.setDefaultAttached(
-      mkReq({ params: { id: 'helper' }, body: { defaultAttached: true } }),
-      res,
-    );
-    expect(statusOf()).toBe(200);
-    expect(bodyOf()).toMatchObject({ skillId: 'helper', defaultAttached: true });
-
-    const detail = await h.bus.call<
-      { skillId: string; scope: 'global' },
-      { defaultAttached: boolean; files: Array<{ path: string; contents: string }> }
-    >('skills:get', h.ctx(), { skillId: 'helper', scope: 'global' });
-    expect(detail.defaultAttached).toBe(true);
-    expect(detail.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-  });
-
-  it('PATCH (store path) does not clobber a concurrent SKILL.md edit (the race the card fixes)', async () => {
-    const h = await makeHarness();
-    const store = await storeFor(h);
-    const handlers = createAdminSkillsHandlers({ bus: h.bus, store });
-
-    // Seed an instruction-only skill.
-    await h.bus.call('skills:upsert', h.ctx(), {
-      manifestYaml: 'name: helper\ndescription: original.\nversion: 1\n',
-      bodyMd: '# original body\n',
-      scope: 'global',
-    });
-
-    // A SKILL.md edit lands (new body + bumped version). The OLD read-then-write
-    // PATCH path would, on a stale read, re-write the body back to the original.
-    await h.bus.call('skills:upsert', h.ctx(), {
-      manifestYaml: 'name: helper\ndescription: edited.\nversion: 2\n',
-      bodyMd: '# EDITED body\n',
-      scope: 'global',
-    });
-
-    // Now flip the default flag. The atomic primitive touches only the flag.
-    const { res, statusOf } = mkRes();
-    await handlers.setDefaultAttached(
-      mkReq({ params: { id: 'helper' }, body: { defaultAttached: true } }),
-      res,
-    );
-    expect(statusOf()).toBe(200);
-
-    const detail = await h.bus.call<
-      { skillId: string; scope: 'global' },
-      { defaultAttached: boolean; bodyMd: string; version: number }
-    >('skills:get', h.ctx(), { skillId: 'helper', scope: 'global' });
-    expect(detail.defaultAttached).toBe(true);
-    expect(detail.bodyMd).toBe('# EDITED body\n'); // edit survived
-    expect(detail.version).toBe(2);
-  });
-
-  // TASK-100 — see above: a skill cannot declare credentials, so the store-path
-  // credential-bearing reject test is obsolete and was removed.
-
-  it('PATCH (store path) on an unknown id is 404', async () => {
-    const h = await makeHarness();
-    const handlers = createAdminSkillsHandlers({ bus: h.bus, store: await storeFor(h) });
-    const { res, statusOf } = mkRes();
-    await handlers.setDefaultAttached(
-      mkReq({ params: { id: 'nope' }, body: { defaultAttached: true } }),
-      res,
-    );
-    expect(statusOf()).toBe(404);
-  });
-
-  it('PATCH (store path) via the booted plugin route uses the atomic primitive end to end', async () => {
-    // The production wiring (plugin.ts → registerAdminSkillsRoutes(bus, ctx,
-    // store)) injects the store. Capture the handler the route registers and
-    // confirm it flips the flag without a body round-trip clobber.
-    const captured: Array<{
-      handler: (req: RouteRequest, res: RouteResponse) => Promise<void>;
-      method: string;
-      path: string;
-    }> = [];
-    const h = await createTestHarness({
-      services: {
-        ...blobStoreFakeServices(),
-        'http:register-route': async (_ctx, input) => {
-          const route = input as {
-            method: string;
-            path: string;
-            handler: (req: RouteRequest, res: RouteResponse) => Promise<void>;
-          };
-          captured.push(route);
-          return { unregister: () => {} };
-        },
-        'auth:require-user': async () => ({ user: { id: 'admin', isAdmin: true } }),
-      },
-      plugins: [createDatabasePostgresPlugin({ connectionString }), createSkillsPlugin()],
-    });
-    harnesses.push(h);
-
-    await h.bus.call('skills:upsert', h.ctx(), {
-      manifestYaml: 'name: helper\ndescription: d.\nversion: 1\n',
-      bodyMd: '# body\n',
-      scope: 'global',
-    });
-
-    const patch = captured.find((r) => r.method === 'PATCH' && r.path === '/admin/skills/:id');
-    expect(patch).toBeDefined();
-
-    const { res, statusOf } = mkRes();
-    await patch!.handler(
-      mkReq({ params: { id: 'helper' }, body: { defaultAttached: true } }),
-      res,
-    );
-    expect(statusOf()).toBe(200);
-
-    const detail = await h.bus.call<
-      { skillId: string; scope: 'global' },
-      { defaultAttached: boolean }
-    >('skills:get', h.ctx(), { skillId: 'helper', scope: 'global' });
-    expect(detail.defaultAttached).toBe(true);
   });
 
   it("PUT preserves a bundle's extra files when only SKILL.md is edited", async () => {

@@ -639,7 +639,7 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
   );
 
   // Stub plugin that satisfies @ax/skills' hard dependency on http:register-route.
-  // Skills registers several admin/settings/catalog HTTP routes during init;
+  // Skills registers several HTTP routes during init;
   // this no-op stands in so bootstrap's verifyCalls passes. The routes are
   // never actually accessed in the injection canary — we only call quarantine
   // services directly via the bus.
@@ -1522,10 +1522,9 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         manifest: {
           name: AGENTS_STUB_NAME,
           version: '0.0.0',
-          // Channel-web declares the Settings Connections skills hooks (TASK-42)
-          // as hard calls; the real preset loads @ax/skills, but this canary
-          // boots a stub set, so register no-op producers here to satisfy the
-          // bootstrap verifyCalls walk.
+          // Channel-web hard-requires these. The real preset loads @ax/agents,
+          // but this canary boots a stub set, so register producers here to
+          // satisfy the bootstrap verifyCalls walk.
           registers: [
             'agents:resolve',
             'agents:list-for-user',
@@ -1534,10 +1533,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
             // @ax/agents; this canary boots a stub set, so a no-op producer
             // satisfies the bootstrap verifyCalls walk.
             'agents:create',
-            'skills:list',
-            'skills:list-user-attachments',
-            'skills:detach-for-user',
-            'skills:attach-for-user',
           ],
           calls: [],
           subscribes: [],
@@ -1580,20 +1575,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
           );
           bus.registerService('agents:create', AGENTS_STUB_NAME, async () => ({
             agent: { id: 'phase-3-agent-new', displayName: 'New', visibility: 'personal' as const },
-          }));
-          bus.registerService('skills:list', AGENTS_STUB_NAME, async () => ({
-            skills: [] as Array<unknown>,
-          }));
-          bus.registerService(
-            'skills:list-user-attachments',
-            AGENTS_STUB_NAME,
-            async () => ({ attachments: [] as Array<unknown> }),
-          );
-          bus.registerService('skills:detach-for-user', AGENTS_STUB_NAME, async () => ({
-            removed: false,
-          }));
-          bus.registerService('skills:attach-for-user', AGENTS_STUB_NAME, async () => ({
-            created: false,
           }));
         },
       };
@@ -2031,10 +2012,9 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         manifest: {
           name: AGENTS_STUB_NAME,
           version: '0.0.0',
-          // Channel-web declares the Settings Connections skills hooks (TASK-42)
-          // as hard calls; the real preset loads @ax/skills, but this canary
-          // boots a stub set, so register no-op producers here to satisfy the
-          // bootstrap verifyCalls walk.
+          // Channel-web hard-requires these. The real preset loads @ax/agents,
+          // but this canary boots a stub set, so register producers here to
+          // satisfy the bootstrap verifyCalls walk.
           registers: [
             'agents:resolve',
             'agents:list-for-user',
@@ -2043,10 +2023,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
             // @ax/agents; this canary boots a stub set, so a no-op producer
             // satisfies the bootstrap verifyCalls walk.
             'agents:create',
-            'skills:list',
-            'skills:list-user-attachments',
-            'skills:detach-for-user',
-            'skills:attach-for-user',
           ],
           calls: [],
           subscribes: [],
@@ -2101,20 +2077,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
               displayName: 'New',
               visibility: 'personal' as const,
             },
-          }));
-          bus.registerService('skills:list', AGENTS_STUB_NAME, async () => ({
-            skills: [] as Array<unknown>,
-          }));
-          bus.registerService(
-            'skills:list-user-attachments',
-            AGENTS_STUB_NAME,
-            async () => ({ attachments: [] as Array<unknown> }),
-          );
-          bus.registerService('skills:detach-for-user', AGENTS_STUB_NAME, async () => ({
-            removed: false,
-          }));
-          bus.registerService('skills:attach-for-user', AGENTS_STUB_NAME, async () => ({
-            created: false,
           }));
         },
       };
@@ -3142,10 +3104,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
             'agents:resolve',
             'agents:list-for-user',
             'agents:create',
-            'skills:list',
-            'skills:list-user-attachments',
-            'skills:detach-for-user',
-            'skills:attach-for-user',
           ],
           calls: [],
           subscribes: [],
@@ -3194,20 +3152,6 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
           }));
           bus.registerService('agents:create', AGENTS_STUB, async () => ({
             agent: { id: 'f4-new', displayName: 'New', visibility: 'personal' as const },
-          }));
-          bus.registerService('skills:list', AGENTS_STUB, async () => ({
-            skills: [] as Array<unknown>,
-          }));
-          bus.registerService(
-            'skills:list-user-attachments',
-            AGENTS_STUB,
-            async () => ({ attachments: [] as Array<unknown> }),
-          );
-          bus.registerService('skills:detach-for-user', AGENTS_STUB, async () => ({
-            removed: false,
-          }));
-          bus.registerService('skills:attach-for-user', AGENTS_STUB, async () => ({
-            created: false,
           }));
         },
       };

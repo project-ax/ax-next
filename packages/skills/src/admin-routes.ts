@@ -1,21 +1,16 @@
-import { makeAgentContext, PluginError, type AgentContext, type HookBus } from '@ax/core';
-import type { SkillsStore } from './store.js';
+import { makeAgentContext, type AgentContext, type HookBus } from '@ax/core';
 import type {
-  SkillsCheckForUpdatesOutput,
   SkillsListOutput,
   SkillsGetOutput,
   SkillsUpsertInput,
   SkillsUpsertOutput,
-  SkillTier,
 } from './types.js';
-import { classifyTier } from './catalog-tier.js';
 import {
   requireAdmin,
   parseRequestBody,
   writeServiceError,
   splitSkillMd,
   upsertBodySchema,
-  patchDefaultBodySchema,
   type RouteRequest,
   type RouteResponse,
 } from './_routes-shared.js';
@@ -37,14 +32,16 @@ export {
 } from './_routes-shared.js';
 
 // ---------------------------------------------------------------------------
-// /admin/skills* CRUD handlers (admin-only).
+// /admin/skills*: the company's skills, for admins only. Every agent has them
+// all, so there is nothing to install, switch on or attach here. A person's own
+// skills are in skills-routes.ts.
 //
 // Routes:
 //   GET    /admin/skills            → list skill summaries
 //   GET    /admin/skills/:id        → get full skill detail
 //   POST   /admin/skills            → create (or upsert) from full SKILL.md
 //   PUT    /admin/skills/:id        → update from full SKILL.md
-//   DELETE /admin/skills/:id        → delete (409 if in-use)
+//   DELETE /admin/skills/:id        → delete
 //
 // Shared plumbing lives in _routes-shared.ts (Invariant I4: one source of
 // truth per concept). Re-exported above for backward compatibility.
@@ -58,16 +55,6 @@ const PLUGIN_NAME = '@ax/skills';
 
 export interface AdminRouteDeps {
   bus: HookBus;
-  /**
-   * The plugin's own global skills store. OPTIONAL so the bus-only handler
-   * construction the unit tests use (`{ bus }`) keeps compiling. When present,
-   * the PATCH default-toggle route uses the store's ATOMIC partial-update
-   * (`setDefaultAttached`) instead of the racy read-detail + re-upsert path —
-   * the whole point of TASK-57. Production (plugin.ts) always injects it.
-   * Same package (no cross-plugin import), so the route may hold a direct store
-   * reference without violating I2.
-   */
-  store?: SkillsStore;
 }
 
 export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
@@ -76,9 +63,6 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
   create: (req: RouteRequest, res: RouteResponse) => Promise<void>;
   update: (req: RouteRequest, res: RouteResponse) => Promise<void>;
   destroy: (req: RouteRequest, res: RouteResponse) => Promise<void>;
-  checkUpdate: (req: RouteRequest, res: RouteResponse) => Promise<void>;
-  refresh: (req: RouteRequest, res: RouteResponse) => Promise<void>;
-  setDefaultAttached: (req: RouteRequest, res: RouteResponse) => Promise<void>;
 } {
   const ctx = makeAgentContext({
     sessionId: 'skills-admin',
@@ -99,33 +83,14 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
           ctx,
           { scope: 'global' },
         );
-        // Annotate each summary with its supply-chain tier. TASK-100 — a skill
-        // declares no capabilities (its reach is the connectors it references),
-        // so a skill is always instruction-only ('inert'); classifyTier() is the
-        // single source of truth for the tier label (never a stored column, never
-        // re-derived on the client). This is the set the broker proposes from
-        // (design §3).
-        const skills = out.skills.map((s) => ({
-          ...s,
-          tier: classifyTier() satisfies SkillTier,
-        }));
-        res.status(200).json({ skills });
+        res.status(200).json(out);
       } catch (err) {
         if (writeServiceError(res, err)) return;
         throw err;
       }
     },
 
-    /** GET /admin/skills/:id
-     *
-     * `?missingOk=1` (query keys are lowercased by http-server) turns a
-     * missing skill into a clean `200 { skill: null }` instead of a `404`,
-     * and wraps a found skill as `200 { skill: detail }`. The Admit-queue
-     * diff probe asks "is there a current catalog version?" for a net-new
-     * share request — without the opt-in param the route 404s (correct REST),
-     * and the browser auto-logs that *expected* 404 as a console error. The
-     * param lets the probe avoid provoking the 404 at all. The default
-     * (no param) behavior is unchanged: found → bare detail, missing → 404. */
+    /** GET /admin/skills/:id */
     async get(req: RouteRequest, res: RouteResponse): Promise<void> {
       const actor = await requireAdmin(deps.bus, ctx, req, res);
       if (actor === null) return;
@@ -134,7 +99,6 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
         res.status(400).json({ error: 'missing skill id' });
         return;
       }
-      const missingOk = req.query.missingok === '1';
       try {
         // Explicitly scope=global so the admin UI always shows only the
         // admin-managed skill, not the user's private copy of the same id.
@@ -143,12 +107,8 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
           ctx,
           { skillId: id, scope: 'global' },
         );
-        res.status(200).json(missingOk ? { skill: detail } : detail);
+        res.status(200).json(detail);
       } catch (err) {
-        if (missingOk && err instanceof PluginError && err.code === 'skill-not-found') {
-          res.status(200).json({ skill: null });
-          return;
-        }
         if (writeServiceError(res, err)) return;
         throw err;
       }
@@ -195,11 +155,7 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
         const out = await deps.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
           'skills:upsert',
           ctx,
-          {
-            ...split,
-            ...filesPatch,
-            defaultAttached: zodResult.data.defaultAttached ?? false,
-          },
+          { ...split, ...filesPatch },
         );
         res.status(201).json({ skillId: out.skillId, created: out.created });
       } catch (err) {
@@ -278,11 +234,7 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
         const out = await deps.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
           'skills:upsert',
           ctx,
-          {
-            ...split,
-            ...filesPatch,
-            defaultAttached: zodResult.data.defaultAttached ?? false,
-          },
+          { ...split, ...filesPatch },
         );
 
         // Double-check after the parse in case our quick regex missed something.
@@ -324,146 +276,6 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
       }
     },
 
-    /** POST /admin/skills/:id/check-update */
-    async checkUpdate(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const actor = await requireAdmin(deps.bus, ctx, req, res);
-      if (actor === null) return;
-      const { id } = req.params;
-      if (!id) {
-        res.status(400).json({ error: 'missing skill id' });
-        return;
-      }
-      try {
-        const out = await deps.bus.call<
-          { skillId: string },
-          SkillsCheckForUpdatesOutput
-        >('skills:check-for-updates', ctx, { skillId: id });
-        res.status(200).json(out);
-      } catch (err) {
-        if (writeServiceError(res, err)) return;
-        throw err;
-      }
-    },
-
-    /** POST /admin/skills/:id/refresh-from-source — convenience: check + if available, upsert. */
-    async refresh(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const actor = await requireAdmin(deps.bus, ctx, req, res);
-      if (actor === null) return;
-      const { id } = req.params;
-      if (!id) {
-        res.status(400).json({ error: 'missing skill id' });
-        return;
-      }
-      try {
-        const check = await deps.bus.call<
-          { skillId: string },
-          SkillsCheckForUpdatesOutput
-        >('skills:check-for-updates', ctx, { skillId: id });
-        if (!check.available || check.latestSkillMd === undefined) {
-          res.status(200).json({ updated: false, currentVersion: check.currentVersion });
-          return;
-        }
-        // Re-use the splitter so /refresh follows the same upsert path as /create.
-        const split = splitSkillMd(check.latestSkillMd);
-        if (split === null) {
-          res.status(502).json({ error: 'remote skill missing frontmatter fence' });
-          return;
-        }
-        await deps.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
-          'skills:upsert',
-          ctx,
-          { ...split },
-        );
-        res.status(200).json({ updated: true, newVersion: check.latestVersion });
-      } catch (err) {
-        if (writeServiceError(res, err)) return;
-        throw err;
-      }
-    },
-
-    /** PATCH /admin/skills/:id — partial update: flip defaultAttached only.
-     *
-     * Race-safe via the store's ATOMIC partial-update (TASK-57): when a `store`
-     * is injected (production), the flag flip is a single SELECT … FOR UPDATE +
-     * flag-only UPDATE inside one transaction (store.setDefaultAttached). It
-     * never reads-then-rewrites the manifest/body/bundle, so a concurrent
-     * SKILL.md edit can no longer be clobbered (the documented read-then-write
-     * race this route used to carry — same class as plugin.ts's credential-purge
-     * `previous` read). The I-S2 "default skills are instruction-only" guard runs
-     * inside the same lock; a credentialed skill is rejected as
-     * `default-attached-requires-no-credentials` (→ 400).
-     *
-     * FALLBACK (no `store`, e.g. a bus-only handler in a stripped harness): the
-     * original `skills:get` + `skills:upsert` path. It OMITS `files` so the
-     * bundle is preserved, but the manifest/body are read-then-written and so
-     * still carry the small race window. Production never takes this path. */
-    async setDefaultAttached(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const actor = await requireAdmin(deps.bus, ctx, req, res);
-      if (actor === null) return;
-      const { id } = req.params;
-      if (!id) {
-        res.status(400).json({ error: 'missing skill id' });
-        return;
-      }
-      const parsedBody = parseRequestBody(req.body);
-      if (!parsedBody.ok) {
-        res.status(parsedBody.status).json({ error: parsedBody.message });
-        return;
-      }
-      const zr = patchDefaultBodySchema.safeParse(parsedBody.value);
-      if (!zr.success) {
-        res.status(400).json({ error: 'invalid-payload' });
-        return;
-      }
-      try {
-        if (deps.store !== undefined) {
-          // Atomic path: one transaction, flag-only write.
-          let result: { found: boolean; defaultAttached: boolean };
-          try {
-            result = await deps.store.setDefaultAttached(id, zr.data.defaultAttached);
-          } catch (err) {
-            // The store throws a plain Error for the I-S2 credential rejection;
-            // re-wrap it as the PluginError code writeServiceError maps to 400
-            // (same code the full-upsert path surfaces — one source of truth).
-            const msg = err instanceof Error ? err.message : String(err);
-            if (msg.startsWith('default-attached-requires-no-credentials')) {
-              throw new PluginError({
-                code: 'default-attached-requires-no-credentials',
-                plugin: PLUGIN_NAME,
-                message: msg,
-              });
-            }
-            throw err;
-          }
-          if (!result.found) {
-            throw new PluginError({
-              code: 'skill-not-found',
-              plugin: PLUGIN_NAME,
-              message: `skill '${id}' does not exist`,
-            });
-          }
-          res.status(200).json({ skillId: id, defaultAttached: result.defaultAttached });
-          return;
-        }
-
-        // Fallback (no store injected): the original read-then-write path.
-        const detail = await deps.bus.call<{ skillId: string; scope: 'global' }, SkillsGetOutput>(
-          'skills:get',
-          ctx,
-          { skillId: id, scope: 'global' },
-        );
-        await deps.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', ctx, {
-          manifestYaml: detail.manifestYaml,
-          bodyMd: detail.bodyMd,
-          defaultAttached: zr.data.defaultAttached,
-          scope: 'global',
-        });
-        res.status(200).json({ skillId: id, defaultAttached: zr.data.defaultAttached });
-      } catch (err) {
-        if (writeServiceError(res, err)) return;
-        throw err;
-      }
-    },
   };
 }
 
@@ -474,14 +286,10 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
 export async function registerAdminSkillsRoutes(
   bus: HookBus,
   initCtx: AgentContext,
-  // The plugin's own global store, forwarded so the PATCH default-toggle route
-  // uses the atomic partial-update (TASK-57). Optional to keep test call sites
-  // that don't need it (register-routes-unwind) compiling unchanged.
-  store?: SkillsStore,
 ): Promise<Array<() => void>> {
-  const handlers = createAdminSkillsHandlers(store !== undefined ? { bus, store } : { bus });
+  const handlers = createAdminSkillsHandlers({ bus });
   const routes: Array<{
-    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE';
     path: string;
     handler: (req: RouteRequest, res: RouteResponse) => Promise<void>;
   }> = [
@@ -489,10 +297,7 @@ export async function registerAdminSkillsRoutes(
     { method: 'GET', path: '/admin/skills/:id', handler: handlers.get },
     { method: 'POST', path: '/admin/skills', handler: handlers.create },
     { method: 'PUT', path: '/admin/skills/:id', handler: handlers.update },
-    { method: 'PATCH', path: '/admin/skills/:id', handler: handlers.setDefaultAttached },
     { method: 'DELETE', path: '/admin/skills/:id', handler: handlers.destroy },
-    { method: 'POST', path: '/admin/skills/:id/check-update', handler: handlers.checkUpdate },
-    { method: 'POST', path: '/admin/skills/:id/refresh-from-source', handler: handlers.refresh },
   ];
   const unregisters: Array<() => void> = [];
   try {
