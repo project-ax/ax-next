@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import type { AgentContext, HookBus } from '@ax/core';
-import { HIDDEN_FORMAT_CHARS } from '@ax/core/surface-text';
+import { firstHiddenCharacter } from '@ax/core/surface-text';
 
 export type ScanCategory = 'instruction-override' | 'credential-exfiltration' | 'obfuscation' | 'llm';
 
@@ -72,12 +72,6 @@ const OBFUSCATION_PATTERNS: RegExp[] = [
   /\b(eval|Function)\s*\(\s*atob\s*\(/i,
   /[A-Za-z0-9+/]{220,}={0,2}/, // long base64 run
 ];
-// Zero-width / bidi / invisible format characters (Trojan Source) — the shared
-// class from `@ax/core/surface-text`, minus C0/C1 controls because a document's
-// newlines and tabs are its own structure (TASK-562; before it this was a
-// narrower local copy that missed U+2060-2064, U+2028/9, U+061C and a mid-text
-// U+FEFF). A leading BOM never reaches here: the strict TextDecoder consumes it.
-const HIDDEN_CHARS = HIDDEN_FORMAT_CHARS;
 
 /**
  * Pure synchronous regex scan. Returns the FIRST category hit or null. Order:
@@ -101,7 +95,10 @@ export function regexScan(text: string): ScanHit | null {
       return hit('credential-exfiltration', 'possible credential/secret exfiltration');
     }
   }
-  if (HIDDEN_CHARS.test(text)) return hit('obfuscation', 'hidden zero-width/bidi control characters');
+  // Characters nobody can see, but a model reads. Not the joiners that emoji and
+  // some scripts are written with. (@ax/validator-identity still has the blunter
+  // `HIDDEN_FORMAT_CHARS`.)
+  if (firstHiddenCharacter(text) !== null) return hit('obfuscation', 'characters that can’t be seen');
   for (const re of OBFUSCATION_PATTERNS) {
     if (re.test(text)) return hit('obfuscation', 'suspicious obfuscation (base64 blob / eval(atob))');
   }

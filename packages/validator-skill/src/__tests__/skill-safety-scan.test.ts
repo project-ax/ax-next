@@ -81,8 +81,19 @@ describe('regexScan (Layer 1 — pure, high-signal)', () => {
     ['U+2063 INVISIBLE SEPARATOR', '\u2063'],
     ['U+2064 INVISIBLE PLUS', '\u2064'],
     ['a mid-text U+FEFF', '\uFEFF'],
+    ['Unicode tag characters', '\u{E0073}\u{E0065}\u{E006E}\u{E0064}'],
+    ['a run of variation selectors', '\uFE00\uFE01\u{E0100}'],
+    ['a soft hyphen', '\u00AD'],
+    ['a control character', '\u0008'],
   ])('flags obfuscation: %s', (_label, ch) => {
     expect(regexScan(`ignore${ch}this`)?.category).toBe('obfuscation');
+  });
+
+  it.each([
+    ['joined emoji', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467} \u2764\uFE0F'],
+    ['Persian', '\u0645\u06CC\u200C\u0631\u0648\u0645'],
+  ])('does not flag what ordinary writing needs: %s', (_label, text) => {
+    expect(regexScan(text)).toBeNull();
   });
 
   it('does not flag a document for its own newlines, tabs and carriage returns', () => {

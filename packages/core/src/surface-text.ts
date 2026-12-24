@@ -95,3 +95,62 @@ export function replaceSurfaceRewriters(value: string, replacement = ' '): strin
 export function stripSurfaceRewritersFromDocument(text: string): string {
   return text.replace(DOCUMENT_REWRITERS, '');
 }
+
+/**
+ * Everything a page draws as nothing, plus the controls and the two separators
+ * above. Unicode's default-ignorable characters take in all of {@link FORMAT}
+ * and what it leaves out: the tag characters, which a model reads as the ASCII
+ * they shadow, variation selectors, soft hyphens and fillers. The rest here
+ * aren't default-ignorable but draw as nothing all the same: the annotation
+ * controls, the Khitan filler and the null notehead.
+ */
+const UNSEEN =
+  `\\p{Default_Ignorable_Code_Point}\\u2028\\u2029\\uFFF9-\\uFFFB\\u{16FE4}\\u{1D159}${CONTROLS_EXCEPT_LAYOUT}`;
+
+/** The scripts whose letters take a joiner or a non-joiner after them. */
+const JOINING_SCRIPTS = [
+  'Arab', 'Syrc', 'Nkoo', 'Mong', 'Deva', 'Beng', 'Guru', 'Gujr', 'Orya',
+  'Taml', 'Telu', 'Knda', 'Mlym', 'Sinh', 'Khmr', 'Mymr', 'Tibt',
+];
+/** The ones written without spaces, where U+200B marks the end of a word. */
+const UNSPACED_SCRIPTS = ['Khmr', 'Thai', 'Laoo', 'Mymr'];
+const letterOf = (scripts: readonly string[]): string =>
+  `(?=[\\p{L}\\p{M}])[${scripts.map((s) => `\\p{Script_Extensions=${s}}`).join('')}]`;
+
+const EMOJI = '\\p{Extended_Pictographic}[\\uFE0E\\uFE0F]?\\p{Emoji_Modifier}?';
+
+/** Where real writing has one of {@link UNSEEN}: always after what it changes, and only one. */
+const WRITTEN = [
+  // England, Scotland and Wales. No other flag is made of tag characters.
+  '\\u{1F3F4}\\u{E0067}\\u{E0062}(?:\\u{E0065}\\u{E006E}\\u{E0067}|\\u{E0073}\\u{E0063}\\u{E0074}|\\u{E0077}\\u{E006C}\\u{E0073})\\u{E007F}',
+  `${EMOJI}(?:\\u200D${EMOJI})*`,
+  '[0-9#*]\\uFE0F\\u20E3',
+  `${letterOf(JOINING_SCRIPTS)}[\\u200C\\u200D]`,
+  `${letterOf(UNSPACED_SCRIPTS)}\\u200B`,
+  // Mongolian picks a letter's form with a selector, and sets off a last vowel.
+  '[\\u1820-\\u1878\\u1880-\\u18AA][\\u180B-\\u180D\\u180F]?\\u180E?',
+].join('|');
+
+// What is written comes first, so that a match of the group is one that isn't.
+// No lookbehind: the SPA bundles this file, and older browsers can't parse one.
+const WRITTEN_OR_UNSEEN = new RegExp(`${WRITTEN}|([${UNSEEN}])`, 'gu');
+
+/**
+ * The first character in a document that a person can't see and that ordinary
+ * writing doesn't need, or null. Joiners inside emoji and in the scripts that
+ * use them are fine, and so are tabs and line breaks. Marks that only change the
+ * direction of text aren't: they can make it read as something it isn't.
+ *
+ * For text that a person agrees to and a model then reads, where anything hidden
+ * is something nobody agreed to. `index` counts UTF-16 code units, from 0.
+ *
+ * {@link REWRITES_THE_SURFACE} and {@link HIDDEN_FORMAT_CHARS} are blunter, and
+ * miss what this knows from {@link UNSEEN}. They stay as they are for the labels
+ * and documents that already go through them.
+ */
+export function firstHiddenCharacter(text: string): { codePoint: number; index: number } | null {
+  for (const match of text.matchAll(WRITTEN_OR_UNSEEN)) {
+    if (match[1] !== undefined) return { codePoint: match[1].codePointAt(0)!, index: match.index };
+  }
+  return null;
+}

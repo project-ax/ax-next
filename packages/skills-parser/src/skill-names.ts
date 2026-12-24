@@ -1,5 +1,5 @@
 import { humanizeId } from '@ax/core/humanize';
-import { REWRITES_THE_SURFACE } from '@ax/core/surface-text';
+import { firstHiddenCharacter } from '@ax/core/surface-text';
 
 /** The longest name people see for a skill, in UTF-16 code units, like every other length here. */
 export const SKILL_TITLE_MAX = 60;
@@ -30,7 +30,8 @@ export const RESERVED_SKILL_IDS: ReadonlySet<string> = new Set([
 export function isUsableTitle(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const title = value.trim();
-  return title.length > 0 && title.length <= SKILL_TITLE_MAX && !REWRITES_THE_SURFACE.test(title);
+  if (title.length === 0 || title.length > SKILL_TITLE_MAX) return false;
+  return !/[\t\n\r]/.test(title) && firstHiddenCharacter(title) === null;
 }
 
 /** What people call a skill: its title, else its id in words (`weekly-report` → "Weekly report"). */
