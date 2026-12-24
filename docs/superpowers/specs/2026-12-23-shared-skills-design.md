@@ -23,7 +23,8 @@ The screens are the approved prototype: Storybook, "Simpler AX / 9 Lifted with o
 
 - **Teach.** You show an agent how you like something done, or press **Teach a skill**. A card shows the name and the
   steps: **Save as a skill · Edit · No**.
-- **Use.** Just ask; the agent picks the skill. Or choose **+ › Use a skill**. The reply shows a small line,
+- **Use.** Just ask; the agent picks the skill. Or choose **+ › Use a skill**, as many as you like for one
+  message: each shows as a tag you can take off again. The reply shows a small line,
   "Friday client update", or "Ticket triage, from Noor", that opens the skill.
 - **Share.** A skill you own has **Share**. An admin sees it on Today, steps included, and says yes or no.
 - **Skills page.** Yours first, then "From your team". Nothing to install, attach, switch on or browse.
