@@ -81,7 +81,8 @@ const MAX_BYTES = 50 * 1024 * 1024;
 
 /**
  * `bytes`, ready for the CLI to resume: without its lists of skills if they are
- * out of date. Never throws.
+ * out of date. Only throws on an outsider's turn, and only if nothing else keeps an
+ * old list from their model: the turn then starts without a history.
  */
 export async function keepSkillListCurrent(
   bytes: Buffer,
@@ -102,13 +103,15 @@ export async function keepSkillListCurrent(
     log('old_skill_list_kept', doubt);
     return { transcript: bytes };
   }
-  let standIn: Buffer | null = null;
+  let standIn: Buffer;
   try {
     standIn = withEmptyLists(bytes);
   } catch {
-    // Then without a history. Never with the bytes as they are.
+    log('old_transcript_held_back', doubt);
+    // Never the bytes as they are. The error that got us here can quote them, so it stays here.
+    throw new Error('No transcript without the old lists of skills.');
   }
-  log(standIn === null ? 'old_transcript_held_back' : 'old_skill_list_blanked', doubt);
+  log('old_skill_list_blanked', doubt);
   return { standIn };
 }
 

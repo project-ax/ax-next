@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { restoreTranscriptForResume, shipTranscriptDelta } from '@ax/agent-runner-core';
@@ -121,31 +121,29 @@ describe('createJsonlTranscriptSource', () => {
       expect(c.sent).not.toContain('session.replace-transcript');
     });
 
-    it('sends nothing when the file no longer starts with the stand-in', async () => {
+    it('sends nothing when the file no longer starts with the stand-in, and says so once', async () => {
+      const log = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      onTestFinished(() => log.mockRestore());
       const c = await chat(async () => ({ standIn: Buffer.from('{}\n{"n":2}\n') }));
       const { state } = await c.resume();
-      expect((await c.end('sess-1', '{}\n{"n":3}\n', state)).outcome).toBe('no-transcript');
-      expect(c.stored()).toBe(RECORD);
-    });
-
-    it('sends nothing of a session that started without it', async () => {
-      const c = await chat(async () => ({ standIn: null }));
-      expect(await c.resume()).toEqual({ written: false, state: { sentOffset: 0, sentSeq: 0 } });
-      expect((await c.end('sess-2', '{"n":9}\n')).outcome).toBe('no-transcript');
+      for (const text of ['{}\n{"n":3}\n', '{}\n{"n":3}\n{"n":4}\n']) {
+        expect((await c.end('sess-1', text, state)).outcome).toBe('no-transcript');
+      }
       expect([c.stored(), c.sent]).toEqual([RECORD, []]);
+      expect(log.mock.calls).toEqual([['{"event":"transcript_not_sent","code":"stand-in-changed"}\n']]);
     });
 
-    it.each<[string, Restored]>([
-      ['a stand-in', { standIn: Buffer.from('{}\n') }],
-      ['a transcript', { transcript: Buffer.from('{"n":2}\n') }],
-    ])('sends nothing when %s could not be written', async (_what, restored) => {
-      const c = await chat(async () => restored);
-      // A file where the folder should go.
-      await writeFile(c.transcripts, '');
-      await expect(c.resume()).rejects.toThrow();
-      await rm(c.transcripts);
-      expect((await c.end('sess-2', '{"n":9}\n')).outcome).toBe('no-transcript');
-      expect(c.stored()).toBe(RECORD);
+    // The shell sends nothing at all then: "a conversation whose history could not be put
+    // back" in @ax/agent-runner-core's run-runner.test.ts.
+    it('fails, rather than let the SDK start without it, when it cannot be made or written', async () => {
+      const unmade = await chat(() => Promise.reject(new Error('No.')));
+      await expect(unmade.resume()).rejects.toThrow('No.');
+      for (const restored of [{ standIn: Buffer.from('{}\n') }, { transcript: Buffer.from('{"n":2}\n') }]) {
+        const c = await chat(async () => restored);
+        // A file where the folder should go.
+        await writeFile(c.transcripts, '');
+        await expect(c.resume()).rejects.toThrow();
+      }
     });
   });
 

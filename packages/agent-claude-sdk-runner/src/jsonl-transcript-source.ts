@@ -133,11 +133,9 @@ export function isForeignRunnerTranscript(bytes: Buffer): boolean {
  *   the next ship finds that the file no longer starts with the host's lines, and
  *   replaces them all (`shipTranscriptDelta`), as it does when the SDK rewrites one.
  * - `standIn`: for this sandbox only. The host keeps the record as it is and is sent
- *   what the SDK adds. Null when there is nothing we can hand over: the SDK then
- *   starts without a history, and nothing of this sandbox's session is sent, because
- *   a session that starts afresh would replace the record.
+ *   what the SDK adds.
  */
-export type Restored = { transcript: Buffer } | { standIn: Buffer | null };
+export type Restored = { transcript: Buffer } | { standIn: Buffer };
 
 async function writeJsonl(
   transcriptDir: string,
@@ -167,14 +165,17 @@ async function writeJsonl(
  * SDK subprocess runs in (what `write` slugs).
  *
  * `restored` may change a transcript of our own on its way to that file: `Restored`.
+ * If it throws, so does `write`, as it does when the file can't be written. The SDK
+ * then starts without a history, and run-runner sends the host nothing of it.
  */
 export function createJsonlTranscriptSource(
   transcriptDir: string,
   sdkCwd: string,
   restored: (bytes: Buffer) => Promise<Restored> = async (transcript) => ({ transcript }),
 ): TranscriptSource {
-  /** What the SDK's file starts with instead of the record. Null: with neither. */
-  let standIn: { file: Buffer | null; record: Buffer } | undefined;
+  /** What the SDK's file starts with instead of the record. */
+  let standIn: { file: Buffer; record: Buffer } | undefined;
+  let isReported = false;
   return {
     // The seam is BYTES, not a path (see TranscriptSource in
     // @ax/agent-runner-core): locate the jsonl, then read it. A missing file is
@@ -186,7 +187,13 @@ export function createJsonlTranscriptSource(
       if (standIn === undefined) return bytes;
       const { file, record } = standIn;
       // Rather nothing of this turn in the record than the stand-in in its place.
-      if (file === null || !bytes.subarray(0, file.length).equals(file)) return null;
+      if (!bytes.subarray(0, file.length).equals(file)) {
+        if (!isReported) {
+          process.stderr.write(`${JSON.stringify({ event: 'transcript_not_sent', code: 'stand-in-changed' })}\n`);
+        }
+        isReported = true;
+        return null;
+      }
       return Buffer.concat([record, bytes.subarray(file.length)]);
     },
     write: async (sessionId: string, bytes: Buffer): Promise<TranscriptWriteOutcome> => {
@@ -201,12 +208,8 @@ export function createJsonlTranscriptSource(
         return 'unusable';
       }
       const next = await restored(bytes);
-      const file = 'transcript' in next ? next.transcript : next.standIn;
-      // Until the file is there. If it can't be written, the SDK starts afresh as well.
-      standIn = { file: null, record: bytes };
-      if (file === null) return 'unusable';
-      await writeJsonl(transcriptDir, sdkCwd, sessionId, file);
-      standIn = 'transcript' in next ? undefined : { file, record: bytes };
+      await writeJsonl(transcriptDir, sdkCwd, sessionId, 'standIn' in next ? next.standIn : next.transcript);
+      standIn = 'standIn' in next ? { file: next.standIn, record: bytes } : undefined;
       return 'accepted';
     },
   };

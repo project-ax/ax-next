@@ -387,11 +387,13 @@ describe('the skills of a turn', () => {
     });
   });
 
-  it('hands an outsider nothing when the lists cannot be emptied either', async () => {
+  it('fails on an outsider\'s turn when the lists cannot be emptied either, without a word of them', async () => {
     vi.spyOn(Buffer, 'concat').mockImplementation(() => {
       throw new Error('Alpha words.');
     });
-    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: true })).toEqual({ standIn: null });
+    const held = await keepSkillListCurrent(before, { configDir: cfg, outsider: true }).catch((err: unknown) => err);
+    expect(held).toEqual(new Error('No transcript without the old lists of skills.'));
+    expect(held).not.toHaveProperty('cause');
     expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toEqual({ transcript: before });
     expect(written).toEqual([
       '{"event":"old_transcript_held_back","code":"failed"}\n',

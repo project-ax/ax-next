@@ -125,14 +125,17 @@ function startChat() {
     const before = bytes();
     let state = { sentOffset: 0, sentSeq: 0 };
     let restored: Buffer | null = null;
-    // The same as run-runner: without a transcript, the turn starts a session of its own.
+    // The same as run-runner: without a transcript, the turn starts a session of its own, and
+    // sends nothing of it if the host has one that couldn't be put back.
     let resume = sessionId;
+    let notRestored = false;
     if (sessionId !== undefined) {
-      const answer = await restoreTranscriptForResume({ client, source, sessionId });
-      state = answer.state;
-      if (!answer.written) resume = undefined;
+      const answer = await restoreTranscriptForResume({ client, source, sessionId }).catch(() => undefined);
+      notRestored = answer === undefined;
+      if (answer !== undefined) state = answer.state;
+      if (answer?.written !== true) resume = undefined;
       const jsonl = await locateJsonl(path.join(cfg, 'projects'), sessionId);
-      expect(jsonl !== null).toBe(answer.written);
+      expect(jsonl !== null).toBe(answer?.written === true);
       if (jsonl !== null) restored = await fs.readFile(jsonl);
     }
     const callsBefore = server.agentCalls().length;
@@ -153,9 +156,11 @@ function startChat() {
     }
     // The host ties a chat to its first session for good.
     sessionId ??= current;
-    const { outcome } = await shipTranscriptDelta({ client, source, sessionId: current, state });
+    const { outcome } = notRestored
+      ? { outcome: 'not-restored' as const }
+      : await shipTranscriptDelta({ client, source, sessionId: current, state });
     // The host now has what the source has, whichever way it got there.
-    if (outcome !== 'no-transcript') expect((await source.read(current))!.equals(bytes())).toBe(true);
+    if (!notRestored) expect((await source.read(current))!.equals(bytes())).toBe(true);
     const calls = server.agentCalls().slice(callsBefore).map((c) => c.body);
     return { asked: calls[0]!, calls, outcome, untouched: restored?.equals(before) };
   };
@@ -360,6 +365,25 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     expect(said(owner.asked)).toEqual(['one', 'reply one', 'two', 'reply two', 'three']);
   }, 60_000);
 
+  it('has everything again for the owner after an outsider had several messages answered and summarized', async () => {
+    const [, , damage] = DOUBTS.find(([code]) => code === 'unknown-list')!;
+    const chat = await doubtfulChat(damage);
+    const outsider = await chat.turn(['two', 'three', '/compact'], [ALPHA], [{ text: 'reply two' }, { text: 'reply three' }], { outsider: true });
+    expect(chat.log()).toEqual(['{"event":"old_skill_list_blanked","code":"unknown-list"}\n']);
+    expect(outsider.calls.join()).not.toMatch(/severance|Private words/);
+    expect(outsider.calls.length).toBeGreaterThanOrEqual(3);
+    // The record is what it was, and then all that the outsider's sandbox wrote.
+    expect(outsider.outcome).toBe('appended');
+    expect(chat.host.rows.slice(0, chat.record.length)).toEqual(chat.record);
+    const added = chat.host.rows.slice(chat.record.length).join('\n');
+    for (const part of ['reply two', 'reply three', 'compact_boundary']) expect(added).toContain(part);
+
+    const owner = await chat.turn('four', [ALPHA, SECRET], [{ text: 'reply four' }]);
+    expect(owner.asked).toContain('This session is being continued from a previous conversation');
+    expect(times(owner.asked, 'Private words.')).toBe(1);
+    expect(said(owner.asked).at(-1)).toBe('four');
+  }, 120_000);
+
   it('answers an outsider without the history when all else fails, and the owner with it', async () => {
     const chat = await doubtfulChat();
     const outsider = await chat.turn('two', [ALPHA], [{ text: 'reply two' }], { outsider: true, failures: Infinity });
@@ -367,7 +391,7 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     expect(chat.log()).toContain('{"event":"old_transcript_held_back","code":"failed"}\n');
     expect(said(outsider.asked)).toEqual(['two']);
     expect(times(outsider.asked, 'Alpha words.')).toBe(1);
-    expect(outsider.outcome).toBe('no-transcript');
+    expect(outsider.outcome).toBe('not-restored');
     expect(chat.host.rows).toEqual(chat.record);
 
     const owner = await chat.turn('three', [ALPHA, SECRET], [{ text: 'reply three' }]);
