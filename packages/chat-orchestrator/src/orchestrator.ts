@@ -1722,7 +1722,7 @@ const ALWAYS_ON_BROKER_TOOLS = [
   'search_catalog',
   'request_capability',
   // Mirror of the broker's REQUEST_CONNECTOR_DESCRIPTOR.name. Also in
-  // PROPOSAL_TOOLS, below; the executor refuses an outsider's turn itself.
+  // PROPOSAL_TOOLS, below.
   'request_connector',
   'skill_propose',
   'connector_propose',
@@ -1735,20 +1735,23 @@ const ALWAYS_ON_BROKER_TOOLS = [
 // could otherwise file one on the owner's Today). An EXTERNAL turn (a person
 // with no access to the agent is present) is offered none of them:
 // withBrokerDefaults leaves them out of a listed scope and outsiderToolScope
-// hides them from the rest. The host refuses all three from such a turn anyway
-// (the `skill.propose` IPC handler and the `connector_propose` and
-// `request_connector` executors); this is catalog hygiene. A routine keeps
-// them: the skill-reflection routine's whole job is proposing skills.
+// hides them from the rest. For the two proposals this is catalog hygiene: the
+// host refuses them from such a turn anyway (the `skill.propose` IPC handler and
+// the `connector_propose` executor). For `request_connector` hiding is what keeps
+// it off the owner's Today: a call on an unattended turn is held before its
+// executor runs, so the executor's own refusal only covers a call that skips the
+// hold. A routine keeps them: the skill-reflection routine's whole job is
+// proposing skills.
 const PROPOSAL_TOOLS: readonly string[] = ['skill_propose', 'connector_propose', 'request_connector'];
 
 // TASK-1122 — everything an outsider's turn is offered no use for: the
 // proposal tools plus the writes that persist for the agent's people, a routine
-// create/update/delete/fire and a published artifact or visual. Each is refused
-// host-side from an outsider's turn (the `@ax/routines` pre-call/execute gate,
-// the `artifact.publish` handler); hiding them here is catalog hygiene, never
-// the gate. A routine run and an attended turn (including a member's channel
-// turn) keep all of them. The routine names are a local mirror (I2: no import
-// from @ax/routines-contract), like ROUTINE_RUN_TOOLS.
+// create/update/delete/fire and a published artifact or visual. Each of those
+// writes is refused host-side from an outsider's turn (the `@ax/routines`
+// pre-call/execute gate, the `artifact.publish` handler); hiding them here is
+// catalog hygiene, never the gate. A routine run and an attended turn (including
+// a member's channel turn) keep all of them. The routine names are a local
+// mirror (I2: no import from @ax/routines-contract), like ROUTINE_RUN_TOOLS.
 const OUTSIDER_REFUSED_TOOLS: readonly string[] = [
   ...PROPOSAL_TOOLS,
   'routine_create',

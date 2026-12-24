@@ -10,13 +10,14 @@ const AVAILABLE_MAX = 50;
 // The slot an admin's own OAuth client secret is kept in. Nobody is asked for it.
 const OAUTH_CLIENT_SECRET_SLOT = 'OAUTH_CLIENT_SECRET';
 const SOME_OWNER = "the agent's owner";
+const TEAM_ADMIN = "an admin of this agent's team";
 
 export const REQUEST_CONNECTOR_DESCRIPTOR: ToolDescriptor = {
   name: 'request_connector',
   description:
     'Ask to add an existing connector (a link to an outside service) to this agent. Use it when ' +
     "a skill or a request needs a connector this agent doesn't have. Pass the connector's id; if " +
-    'you are not sure of it, a "not-found" result lists the connectors that can be added. ' +
+    'you are not sure of it, a "not-found" result lists the connectors that exist. ' +
     'It adds nothing by itself: the user is shown a card and decides. After asking, end your ' +
     'turn with one short sentence, and follow the message in the result.',
   activityPhrase: 'Asking to use a connector',
@@ -43,7 +44,8 @@ const ALREADY_ADDED_MESSAGE =
   'This agent already has that connector, so nobody was asked. If its tools are not here yet, they arrive with the next message.';
 const NOT_FOUND_MESSAGE =
   'There is no connector with that id, and nobody was asked. "available" lists connectors that exist (ids and names). ' +
-  'If one of them fits, ask again with its id.';
+  'If one of them fits, ask again with its id. If none does and you have connector_propose, it asks an admin to set one up.';
+const LIST_CUT_NOTE = ` There are more: only the first ${AVAILABLE_MAX} are listed.`;
 
 interface RequestConnectorResult {
   status: 'requested' | 'already-added' | 'not-allowed' | 'not-found';
@@ -108,23 +110,21 @@ function needsFor(connector: ConnectorsGetOutput['connector']): ConnectorPermiss
   const slots = connector.capabilities?.credentials ?? [];
   if (slots.some((s) => s.kind === 'oauth')) return 'sign-in';
   if (connector.keyMode === 'workspace') return 'nothing';
-  // The OAuth client secret is only told apart where each slot has its own key:
-  // two or more header-less slots, or a header slot (deriveCredentialPlan).
-  const isMulti = slots.filter((s) => s.kind !== 'api-key' || !s.headerName).length >= 2;
   const typed = slots.some(
-    (s) => s.kind === 'api-key' && !(s.slot === OAUTH_CLIENT_SECRET_SLOT && (isMulti || Boolean(s.headerName))),
+    (s) => s.kind === 'api-key' && !(s.slot === OAUTH_CLIENT_SECRET_SLOT && Boolean(s.headerName)),
   );
   return typed ? 'key' : 'nothing';
 }
 
-/** A display name for whoever owns the agent. Never an email or an id. */
-async function ownerName(
+/** Who can change this agent's connectors, in words. Never an email or an id. */
+async function whoCanAdd(
   bus: HookBus,
   ctx: AgentContext,
   agent: AgentsResolveOutput['agent'],
 ): Promise<string> {
   // A team agent's owner id names a team, not a person.
-  if (agent.ownerType === 'team' || !bus.hasService('auth:get-user')) return SOME_OWNER;
+  if (agent.ownerType === 'team') return TEAM_ADMIN;
+  if (!bus.hasService('auth:get-user')) return SOME_OWNER;
   try {
     const user = await bus.call<{ userId: string }, { displayName?: string | null } | null>(
       'auth:get-user',
@@ -188,15 +188,19 @@ export async function registerRequestConnector(bus: HookBus): Promise<void> {
         userId,
       });
       const found = CONNECTOR_ID_RE.test(asked) ? listed.connectors.find((c) => c.id === asked) : undefined;
-      const notFound = (): RequestConnectorResult => ({
-        status: 'not-found',
-        connectorId,
-        message: NOT_FOUND_MESSAGE,
-        available: listed.connectors
-          .map((c) => ({ id: c.id, name: cleanName(c.name) || c.id }))
-          .sort((a, b) => a.name.localeCompare(b.name))
-          .slice(0, AVAILABLE_MAX),
-      });
+      const notFound = (): RequestConnectorResult => {
+        // Never the id just asked for: listed or not, it isn't there.
+        const others = listed.connectors.filter((c) => c.id !== asked);
+        return {
+          status: 'not-found',
+          connectorId,
+          message: others.length > AVAILABLE_MAX ? NOT_FOUND_MESSAGE + LIST_CUT_NOTE : NOT_FOUND_MESSAGE,
+          available: others
+            .map((c) => ({ id: c.id, name: cleanName(c.name) || c.id }))
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .slice(0, AVAILABLE_MAX),
+        };
+      };
       if (found === undefined) return notFound();
       const name = cleanName(found.name) || found.id;
 
@@ -220,7 +224,7 @@ export async function registerRequestConnector(bus: HookBus): Promise<void> {
         { allowed: boolean }
       >('agents:can-manage-connectors', toolCtx, { actor: { userId, isAdmin: false }, agentId });
       if (allowed !== true) {
-        const who = await ownerName(bus, toolCtx, agent);
+        const who = await whoCanAdd(bus, toolCtx, agent);
         const agentName = cleanName(agent.displayName) || 'this agent';
         return {
           status: 'not-allowed',

@@ -18,6 +18,9 @@ interface Opts {
   allowed?: boolean;
   agent?: Record<string, unknown>;
   ownerName?: string | null;
+  /** Still in the list, gone by the time it is read. */
+  deletedMeanwhile?: string[];
+  getFails?: boolean;
 }
 
 const HELPDESK: Conn = { id: 'help-desk', name: 'Help desk' };
@@ -71,7 +74,8 @@ async function setup(opts: Opts = {}) {
   bus.registerService('connectors:get', 'connectors', async (_c, input: unknown) => {
     record('get', input);
     const id = (input as { connectorId: string }).connectorId;
-    const found = connectors.find((c) => c.id === id);
+    if (opts.getFails) throw new Error('store down');
+    const found = opts.deletedMeanwhile?.includes(id) ? undefined : connectors.find((c) => c.id === id);
     if (!found) throw new PluginError({ code: 'not-found', plugin: 'connectors', message: 'no' });
     return {
       connector: {
@@ -142,7 +146,7 @@ describe('request_connector', () => {
     ['no credential', { credentials: [] }, 'nothing'],
     ['a lone slot named like the client secret', { credentials: [{ slot: 'OAUTH_CLIENT_SECRET', kind: 'api-key' }] }, 'key'],
     [
-      'only the admin OAuth client secret beside a header-less pair',
+      'only the admin OAuth client secret, sent in a header of its own',
       { credentials: [{ slot: 'OAUTH_CLIENT_SECRET', kind: 'api-key', headerName: 'x-s' }] },
       'nothing',
     ],
@@ -178,13 +182,17 @@ describe('request_connector', () => {
     expect(h.cards).toEqual([]);
   });
 
-  it.each([
-    ['the owner has no name', { ownerName: null }],
-    ['the owner is a team', { agent: { ownerType: 'team', ownerId: 'team_1' } }],
-  ])('not allowed and %s: says "the agent\'s owner"', async (_label, opts) => {
-    const h = await setup({ allowed: false, ...(opts as Opts) });
+  it('not allowed and the owner has no name: says "the agent\'s owner"', async () => {
+    const h = await setup({ allowed: false, ownerName: null });
     const out = await h.call('help-desk');
     expect(out.message).toContain("the agent's owner can add Help desk to Fern.");
+  });
+
+  it("not allowed on a team agent: says an admin of its team, and looks nobody up", async () => {
+    const h = await setup({ allowed: false, agent: { ownerType: 'team', ownerId: 'team_1' } });
+    const out = await h.call('help-desk');
+    expect(out.message).toContain("an admin of this agent's team can add Help desk to Fern.");
+    expect(h.asks['get-user']).toBeUndefined();
   });
 
   it('cleans outside names before the model or the card sees them', async () => {
@@ -207,6 +215,44 @@ describe('request_connector', () => {
     const available = out.available as unknown[];
     expect(available).toHaveLength(50);
     expect(available[0]).toEqual({ id: 'c0', name: 'Conn 00' });
+    expect(out.message).toContain('only the first 50 are listed');
+    expect(h.cards).toEqual([]);
+  });
+
+  it('a list that is whole does not claim to be cut', async () => {
+    const h = await setup({
+      connectors: Array.from({ length: 50 }, (_, i) => ({ id: `c${i}`, name: `Conn ${i}` })),
+    });
+    const out = await h.call('nope');
+    expect(out.available).toHaveLength(50);
+    expect(out.message).not.toContain('only the first');
+  });
+
+  it("not-found says how to ask for one the company doesn't have", async () => {
+    const h = await setup();
+    const out = await h.call('nope');
+    expect(out.message).toContain('connector_propose');
+    expect(out.message).toContain('an admin');
+  });
+
+  it("the tool description does not promise that every listed connector can still be added", () => {
+    expect(REQUEST_CONNECTOR_DESCRIPTOR.description).not.toContain('can be added');
+  });
+
+  it('a connector deleted during the call: not-found, no card, and its id is not offered again', async () => {
+    const h = await setup({
+      connectors: [HELPDESK, { id: 'mail', name: 'Mail' }],
+      deletedMeanwhile: ['help-desk'],
+    });
+    const out = await h.call('help-desk');
+    expect(out.status).toBe('not-found');
+    expect(out.available).toEqual([{ id: 'mail', name: 'Mail' }]);
+    expect(h.cards).toEqual([]);
+  });
+
+  it('a failed connector read is a tool error, not a not-found', async () => {
+    const h = await setup({ getFails: true });
+    await expect(h.call('help-desk')).rejects.toMatchObject({ code: 'unknown' });
     expect(h.cards).toEqual([]);
   });
 
