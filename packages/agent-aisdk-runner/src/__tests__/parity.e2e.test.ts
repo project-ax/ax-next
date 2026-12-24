@@ -398,13 +398,18 @@ beforeEach(async () => {
 afterEach(async () => {
   process.env = ORIGINAL_ENV;
   vi.clearAllMocks();
-  // The runner leaves the skills it fetched read-only.
+  await emptySkills();
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+/** Takes the skills out of the sandbox. The runner leaves the ones it fetched read-only. */
+async function emptySkills(): Promise<void> {
   const skills = path.join(configDir, 'skills');
   const names = await fs.readdir(skills).catch(() => []);
   if (names.length > 0) await fs.chmod(skills, 0o755);
   for (const name of names) await fs.chmod(path.join(skills, name), 0o755);
-  await fs.rm(tmp, { recursive: true, force: true });
-});
+  await fs.rm(skills, { recursive: true, force: true });
+}
 
 /** Install a skill into the read-only projection the runner discovers. */
 async function installSkill(
@@ -923,6 +928,43 @@ describe('aisdk runner — parity', () => {
     const [system] = sentPrompts[0] as Array<{ role: string; content: string }>;
     expect(system!.role).toBe('system');
     expect(all.filter((s) => !system!.content.includes(s.description))).toEqual([]);
+  });
+
+  it('tells an open chat about the skills of each turn, once, and keeps none of it in the transcript', async () => {
+    const turn = async (said: string, skills: Record<string, string>): Promise<{ system: string; heard: string }> => {
+      await emptySkills();
+      fetchableSkills = new Map(
+        Object.entries(skills).map(([id, description]) => [
+          id,
+          { description, skillMd: `---\nname: ${id}\ndescription: ${JSON.stringify(description)}\n---\nSteps.\n` },
+        ]),
+      );
+      scriptedModel.mockReturnValue(modelReplaying([textStep(`reply ${said}`)]));
+      inboxEntries = [userMessage(said)];
+      const before = Buffer.concat(shippedTranscript);
+      storedTranscript = before;
+      await expect(main()).resolves.toBe(0);
+      sessionConfig.runnerSessionId = 'sess-1';
+      // The host's copy only grows: nothing in it had to change.
+      expect(Buffer.concat(shippedTranscript).subarray(0, before.length).equals(before)).toBe(true);
+      const [system, ...messages] = sentPrompts.at(-1) as Array<{ content: unknown }>;
+      return { system: String(system!.content), heard: JSON.stringify(messages.map((m) => m.content)) };
+    };
+    const times = (text: string, part: string): number => text.split(part).length - 1;
+
+    const first = await turn('one', { 'house-style': 'Company words.', 'severance-letters': 'Private words.' });
+    expect([times(first.system, 'Company words.'), times(first.system, 'Private words.')]).toEqual([1, 1]);
+    const changed = await turn('two', { 'house-style': 'Better words.', 'severance-letters': 'Private words.', 'weekly-call': 'New words.' });
+    expect(changed.system).not.toContain('Company words.');
+    expect(['Better words.', 'Private words.', 'New words.'].map((w) => times(changed.system, w))).toEqual([1, 1, 1]);
+    // Somebody without access asks next, and then the owner again.
+    const outsider = await turn('three', { 'house-style': 'Better words.' });
+    expect(JSON.stringify(sentPrompts.at(-1))).not.toMatch(/severance|Private words|weekly-call|New words/);
+    expect(times(outsider.system, 'Better words.')).toBe(1);
+    const owner = await turn('four', { 'house-style': 'Better words.', 'severance-letters': 'Private words.' });
+    expect(times(owner.system, 'Private words.')).toBe(1);
+    expect(owner.heard.match(/(reply )?(one|two|three|four)/g)).toEqual(['one', 'reply one', 'two', 'reply two', 'three', 'reply three', 'four']);
+    expect(Buffer.concat(shippedTranscript).toString()).not.toMatch(/words/);
   });
 
   it('a skill that would not load is still listed, and says so when it is opened', async () => {
