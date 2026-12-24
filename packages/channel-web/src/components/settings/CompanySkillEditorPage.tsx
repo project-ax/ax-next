@@ -26,8 +26,9 @@ function Editor({ route }: { route: CompanySkillEditorRoute }) {
 export function CompanySkillEditorPage({ route }: { route: CompanySkillEditorRoute }) {
   return (
     <EditorPage
-      title={route.kind === 'workspace-skill-new' ? 'Add a skill' : `Edit skill: ${route.skillId}`}
-      description="Every agent will know it."
+      {...(route.kind === 'workspace-skill-new'
+        ? { title: 'Add a skill', description: 'Every agent will know it.' }
+        : { title: `Edit skill: ${route.skillId}` })}
       fallback={SKILLS}
     >
       <Editor route={route} />

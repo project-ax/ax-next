@@ -11,7 +11,10 @@ import {
   editSkillManifest,
   splitSkillMd,
 } from '@ax/skills/manifest';
-import { getSkill, upsertSkill, updateSkill } from '@/lib/skills';
+import { HTTP_SESSION_ENDED, HttpError, isSessionEnded, logRequestFailure } from '@/lib/http';
+import { humanizeId } from '@/lib/humanize';
+import { readNoticeTone, toReadOutcome, type ReadOutcome } from '@/lib/read-register';
+import { addSkill, CompanySkillRefused, getSkill, updateSkill } from '@/lib/skills';
 import { listConnectors } from '@/lib/connectors';
 import { useLeaveGuard } from '@/lib/leave-guard';
 import {
@@ -35,6 +38,7 @@ import {
   Text,
   TextArea,
   TextField,
+  type NoticeTone,
 } from '@project-ax/ui';
 import type { BundleFile, SkillDetail } from '@ax/skills';
 
@@ -178,6 +182,26 @@ function draftFromDetail(detail: SkillDetail): SkillDraft {
   };
 }
 
+const LOAD_COPY: Record<ReadOutcome, string> = {
+  expired: HTTP_SESSION_ENDED,
+  gone: 'We couldn’t find this skill. It may have been removed.',
+  failed: 'We couldn’t load this skill just now. Nothing was lost.',
+};
+
+function saveFailure(e: unknown): { message: string; tone: NoticeTone } {
+  logRequestFailure(e, 'company-skill-save');
+  if (isSessionEnded(e)) return { message: HTTP_SESSION_ENDED, tone: 'info' };
+  if (e instanceof CompanySkillRefused) return { message: e.message, tone: 'danger' };
+  const status = e instanceof HttpError ? e.status : 0;
+  if (status === 403) {
+    return { message: 'You can’t change the company’s skills any more. Copy what you wrote if you want to keep it.', tone: 'danger' };
+  }
+  if (status === 413) {
+    return { message: 'This skill is too big to save. Shorten the instructions or the extra files.', tone: 'danger' };
+  }
+  return { message: 'We couldn’t save this skill just now. Try again.', tone: 'danger' };
+}
+
 export function SkillForm(props: SkillFormProps) {
   // A different skill/mode owns a different draft, including pending requests.
   return <SkillFormBody key={props.skillId ?? 'new'} {...props} />;
@@ -189,12 +213,15 @@ function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
   const [form, setForm] = useState<SkillFormState>(EMPTY_FORM);
   const [files, setFiles] = useState<BundleFile[]>([]);
   const [loading, setLoading] = useState<boolean>(skillId !== undefined);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ReadOutcome | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   // Set the moment a save starts: a second press (or Enter) before `saving` renders sends nothing.
   const inFlight = useRef(false);
-  const [serverError, setServerError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<ReturnType<typeof saveFailure> | null>(null);
+  // The name an add was refused for: another of the company's skills has it.
+  const [takenName, setTakenName] = useState<string | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
   // Advanced raw-markdown escape hatch. `advanced` toggles the raw textarea;
   // `rawText` is its buffer (authoritative only while advanced is on).
@@ -250,7 +277,8 @@ function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
         show(draft);
       } catch (err) {
         if (cancelled) return;
-        setLoadError(err instanceof Error ? err.message : String(err));
+        logRequestFailure(err, 'company-skill');
+        setLoadError(toReadOutcome(err));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -349,6 +377,11 @@ function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
   // error, so a simple typo read "invalid-frontmatter: ...". The code is for us;
   // the message is already the part a person can act on.
   const liveError = !parsedResult.ok ? parsedResult.message : null;
+  const nameTaken = parsedResult.ok && parsedResult.value.id === takenName
+    ? `There is already a skill called “${humanizeId(takenName)}”.`
+    : undefined;
+  // What the parser says about a name that has been typed goes beside it, not under the form as well.
+  const nameRefused = !parsedResult.ok && parsedResult.code === 'invalid-name' && form.name !== '';
 
   const saveBlocked =
     liveError !== null ||
@@ -362,19 +395,26 @@ function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
     inFlight.current = true;
     setSaving(true);
     setServerError(null);
+    setTakenName(null);
     const filesPayload = filesPayloadOf(files);
     // Save from whichever surface is active. Both flow through the same parser
     // on the server, which re-validates the manifest + the bundle.
     const skillMd = activeSkillMd;
     try {
       if (skillId === undefined) {
-        await upsertSkill(skillMd, { files: filesPayload });
+        await addSkill(skillMd, { files: filesPayload });
       } else {
         await updateSkill(skillId, skillMd, { files: filesPayload });
       }
       onSaved();
     } catch (err) {
-      setServerError(err instanceof Error ? err.message : String(err));
+      if (parsedResult.ok && err instanceof CompanySkillRefused && err.code === 'skill-exists') {
+        setTakenName(parsedResult.value.id);
+        // The name is a long way above the button on a phone. (In the raw editor there is no such field.)
+        nameRef.current?.focus();
+      } else {
+        setServerError(saveFailure(err));
+      }
     } finally {
       inFlight.current = false;
       setSaving(false);
@@ -388,9 +428,16 @@ function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
   // A skill that didn't load has no form: saving over it would write a blank skill.
   if (loadError !== null) {
     return (
-      <Notice tone="danger" action={{ label: 'Try again', onClick: () => setLoadAttempt((n) => n + 1) }}>
-        {loadError}
-      </Notice>
+      <AsyncState
+        status="error"
+        skeleton="lines"
+        loadingLabel="Loading skill"
+        error={{
+          message: LOAD_COPY[loadError],
+          tone: readNoticeTone(loadError),
+          ...(loadError === 'failed' ? { onRetry: () => setLoadAttempt((n) => n + 1) } : {}),
+        }}
+      />
     );
   }
 
@@ -410,7 +457,9 @@ function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
           connectorSuggestions={connectorSuggestions}
           addConnector={addConnector}
           removeConnector={removeConnector}
-          liveError={form.name.trim() || form.description.trim() ? liveError : null}
+          nameRef={nameRef}
+          nameError={nameRefused ? liveError ?? undefined : nameTaken}
+          liveError={!nameRefused && (form.name.trim() || form.description.trim()) ? liveError : null}
         />
       )}
 
@@ -487,9 +536,8 @@ function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
         </Stack>
       </Disclosure>
 
-      {serverError && (
-        <Notice tone="danger">{serverError}</Notice>
-      )}
+      {serverError !== null && <Notice tone={serverError.tone}>{serverError.message}</Notice>}
+      {advanced && nameTaken !== undefined && <Notice tone="danger">{nameTaken}</Notice>}
 
       {skillId === undefined ? (
         <FormActions submitLabel="Create skill" busy={saving} disabled={saveBlocked} onCancel={onCancel} />
@@ -518,6 +566,8 @@ interface FormFieldsProps {
   connectorSuggestions: string[];
   addConnector: (id: string) => void;
   removeConnector: (id: string) => void;
+  nameRef: React.Ref<HTMLInputElement>;
+  nameError: string | undefined;
   liveError: string | null;
 }
 
@@ -528,6 +578,8 @@ function FormFields({
   connectorSuggestions,
   addConnector,
   removeConnector,
+  nameRef,
+  nameError,
   liveError,
 }: FormFieldsProps) {
   return (
@@ -538,7 +590,8 @@ function FormFields({
         placeholder="my-skill"
         value={form.name}
         readOnly={readOnlyName}
-        invalid={!/^[a-z0-9][a-z0-9-]*$/.test(form.name) && form.name.length > 0}
+        ref={nameRef}
+        error={nameError}
         description={readOnlyName ? 'The name identifies this skill and cannot be changed.' : 'Lowercase letters, numbers, and dashes.'}
         onChange={(v) => setForm((f) => ({ ...f, name: v }))}
       />

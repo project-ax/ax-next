@@ -17,7 +17,7 @@ vi.mock('@/lib/skills', () => ({
     bodyMd: 'Body.',
     files: [],
   })),
-  upsertSkill: vi.fn(),
+  addSkill: vi.fn(),
   updateSkill: vi.fn(),
 }));
 

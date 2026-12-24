@@ -164,7 +164,7 @@ function parseConnectors(raw: unknown): ConnectorsResult {
       return { ok: false, code: 'invalid-connector', message: `Each "connectors" entry must be a 1-${CONNECTOR_ID_LEN_MAX} char connector id string, got: ${JSON.stringify(entry)}` };
     }
     if (!CONNECTOR_ID_RE.test(entry)) {
-      return { ok: false, code: 'invalid-connector', message: `"connectors" entry must match ${CONNECTOR_ID_RE.source} (lowercase slug), got: ${JSON.stringify(entry)}` };
+      return { ok: false, code: 'invalid-connector', message: `${JSON.stringify(entry)} can’t be a connector id. They use only lowercase letters, numbers, dashes and underscores.` };
     }
     out.push(entry);
   }
@@ -222,7 +222,10 @@ export function parseSkillManifest(yaml: string): ParseResult {
   // Step 4: name
   const rawName = doc['name'];
   if (typeof rawName !== 'string' || !NAME_RE.test(rawName)) {
-    return err('invalid-name', `"name" must match /^[a-z][a-z0-9-]{0,63}$/, got: ${JSON.stringify(rawName)}`);
+    return err(
+      'invalid-name',
+      'A skill needs a name that starts with a letter and uses only lowercase letters, numbers and dashes, 64 characters at most.',
+    );
   }
   const name = rawName;
 

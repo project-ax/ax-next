@@ -4,9 +4,10 @@ import { SkillForm } from '../SkillForm';
 import type { SkillDetail } from '@ax/skills';
 
 // Mock the wire clients.
-vi.mock('@/lib/skills', () => ({
+vi.mock('@/lib/skills', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/skills')>()),
   getSkill: vi.fn(),
-  upsertSkill: vi.fn(),
+  addSkill: vi.fn(),
   updateSkill: vi.fn(),
 }));
 // The connectors multi-select pulls owned-connector suggestions. Default to a
@@ -15,11 +16,12 @@ vi.mock('@/lib/connectors', () => ({
   listConnectors: vi.fn(),
 }));
 
-import { getSkill, upsertSkill, updateSkill } from '@/lib/skills';
+import { HttpError } from '@/lib/http';
+import { addSkill, CompanySkillRefused, getSkill, updateSkill } from '@/lib/skills';
 import { listConnectors } from '@/lib/connectors';
 
 const mockGetSkill = vi.mocked(getSkill);
-const mockUpsertSkill = vi.mocked(upsertSkill);
+const mockAddSkill = vi.mocked(addSkill);
 const mockUpdateSkill = vi.mocked(updateSkill);
 const mockListConnectors = vi.mocked(listConnectors);
 
@@ -44,8 +46,9 @@ const DETAIL: SkillDetail = {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mockUpsertSkill.mockResolvedValue({ skillId: 'my-skill', created: true });
-  mockUpdateSkill.mockResolvedValue({ skillId: 'github-api', created: false });
+  mockAddSkill.mockResolvedValue(undefined);
+  mockUpdateSkill.mockResolvedValue(undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   // A connector summary only needs `id` for the suggestions; cast through unknown
   // so the test fixture stays terse.
   mockListConnectors.mockResolvedValue([
@@ -105,7 +108,7 @@ describe('SkillForm (form-first)', () => {
     });
   });
 
-  it('assembles a SKILL.md from the form and calls upsertSkill', async () => {
+  it('assembles a SKILL.md from the form and calls addSkill', async () => {
     const onSaved = vi.fn();
     render(<SkillForm onSaved={onSaved} onCancel={vi.fn()} />);
     await fillValidForm();
@@ -121,9 +124,9 @@ describe('SkillForm (form-first)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
 
     await waitFor(() => {
-      expect(mockUpsertSkill).toHaveBeenCalledTimes(1);
+      expect(mockAddSkill).toHaveBeenCalledTimes(1);
     });
-    const [skillMd, opts] = mockUpsertSkill.mock.calls[0]!;
+    const [skillMd, opts] = mockAddSkill.mock.calls[0]!;
     expect(skillMd).toContain('name: my-skill');
     expect(skillMd).toContain('description: Does something useful.');
     expect(skillMd).toContain('Do the thing.');
@@ -132,8 +135,8 @@ describe('SkillForm (form-first)', () => {
   });
 
   it('while it saves, Create skill keeps its name and says it is busy, and Cancel waits', async () => {
-    let finish!: (value: { skillId: string; created: boolean }) => void;
-    mockUpsertSkill.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    let finish!: () => void;
+    mockAddSkill.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     const onSaved = vi.fn();
     render(<SkillForm onSaved={onSaved} onCancel={vi.fn()} />);
     await fillValidForm();
@@ -141,7 +144,7 @@ describe('SkillForm (form-first)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create skill' })).toHaveAttribute('aria-busy', 'true'));
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-    finish({ skillId: 'my-skill', created: true });
+    finish();
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });
 
@@ -173,8 +176,8 @@ describe('SkillForm (form-first)', () => {
     expect(await screen.findByLabelText('Remove connector salesforce')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
-    await waitFor(() => expect(mockUpsertSkill).toHaveBeenCalled());
-    const [skillMd] = mockUpsertSkill.mock.calls[0]!;
+    await waitFor(() => expect(mockAddSkill).toHaveBeenCalled());
+    const [skillMd] = mockAddSkill.mock.calls[0]!;
     expect(skillMd).toContain('connectors:');
     expect(skillMd).toContain('salesforce');
   });
@@ -338,16 +341,77 @@ describe('SkillForm (form-first)', () => {
     await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalledWith('github-api', written, { files: [] }));
   });
 
-  it('surfaces a server-side error in the alert', async () => {
-    mockUpsertSkill.mockRejectedValueOnce(new Error('name mismatch'));
+  const taken = () => new CompanySkillRefused('/admin/skills', 409, 'skill-exists', "the company already has a skill 'ticket-triage'");
+  const create = () => fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
+
+  it('a name that is taken is said beside the name, until it changes', async () => {
+    mockAddSkill.mockRejectedValueOnce(taken());
+    const onSaved = vi.fn();
+    render(<SkillForm onSaved={onSaved} onCancel={vi.fn()} />);
+    await fillValidForm('ticket-triage');
+    create();
+    const name = screen.getByLabelText('Name');
+    await waitFor(() => expect(name).toBeInvalid());
+    expect(name).toHaveAccessibleDescription(expect.stringContaining('There is already a skill called “Ticket triage”.'));
+    // The button is a long way below the name on a phone, so the person is taken back up to it.
+    expect(name).toHaveFocus();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(onSaved).not.toHaveBeenCalled();
+
+    fireEvent.change(name, { target: { value: 'ticket-triage-2' } });
+    expect(name).toBeValid();
+    expect(screen.queryByText(/There is already a skill/)).toBeNull();
+    create();
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  });
+
+  it('a name that is taken is said in the raw editor too', async () => {
+    mockAddSkill.mockRejectedValueOnce(taken());
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
+    await fillValidForm('ticket-triage');
+    await openOptions();
+    fireEvent.click(screen.getByLabelText(/Advanced — edit raw/i));
+    create();
+    expect(await screen.findByText('There is already a skill called “Ticket triage”.')).toBeVisible();
+  });
+
+  it('a name the server would refuse is refused as it is typed, in words and once', async () => {
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
+    await fillValidForm('1password-help');
+    const name = screen.getByLabelText('Name');
+    expect(name).toBeInvalid();
+    expect(name).toHaveAccessibleDescription(expect.stringContaining('starts with a letter'));
+    expect(screen.getAllByText(/starts with a letter/)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Create skill' })).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'password-help' } });
+    expect(name).toBeValid();
+    expect(screen.getByRole('button', { name: 'Create skill' })).toBeEnabled();
+  });
+
+  it.each([
+    ['anything unexpected', new HttpError('/admin/skills', 500), 'We couldn’t save this skill just now. Try again.'],
+    ['no answer', new TypeError('Failed to fetch'), 'We couldn’t save this skill just now. Try again.'],
+    ['too much text', new HttpError('/admin/skills', 413), 'This skill is too big to save. Shorten the instructions or the extra files.'],
+    ['no longer an admin', new HttpError('/admin/skills', 403), 'You can’t change the company’s skills any more. Copy what you wrote if you want to keep it.'],
+    ['an ended session', new HttpError('/admin/skills', 401), 'Your session has ended. Sign in again to pick up where you left off.'],
+    ['a reason we can act on', new CompanySkillRefused('/admin/skills', 413, 'storage-full', 'There’s no room left.'), 'There’s no room left.'],
+  ])('a save that fails says so plainly: %s', async (_what, failure, sentence) => {
+    mockAddSkill.mockRejectedValueOnce(failure);
     render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
+    create();
+    expect(await screen.findByText(sentence)).toBeVisible();
+    expect(screen.getByLabelText('Instructions')).toHaveValue('Do useful work.');
+  });
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Create skill' }).hasAttribute('disabled')).toBe(false),
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
-    await waitFor(() => expect(screen.getByText('name mismatch')).toBeTruthy());
+  it.each([
+    [500, 'We couldn’t load this skill just now. Nothing was lost.', true],
+    [404, 'We couldn’t find this skill. It may have been removed.', false],
+  ])('a skill that doesn’t load says so plainly: %s', async (status, sentence, retry) => {
+    mockGetSkill.mockRejectedValueOnce(new HttpError('/admin/skills/github-api', status));
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    expect(await screen.findByText(sentence)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try again' }) !== null).toBe(retry);
   });
 
   // ── Additional files (preserved behaviour) ───────────────────────────────
@@ -375,7 +439,7 @@ describe('SkillForm (form-first)', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull();
   });
 
-  it('adds an additional file and forwards it through upsertSkill', async () => {
+  it('adds an additional file and forwards it through addSkill', async () => {
     render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
 
@@ -393,8 +457,8 @@ describe('SkillForm (form-first)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
 
-    await waitFor(() => expect(mockUpsertSkill).toHaveBeenCalled());
-    const [, opts] = mockUpsertSkill.mock.calls[0]!;
+    await waitFor(() => expect(mockAddSkill).toHaveBeenCalled());
+    const [, opts] = mockAddSkill.mock.calls[0]!;
     expect(opts).toEqual({
       files: [{ path: 'scripts/run.py', contents: 'print(1)\n' }],
     });
@@ -515,7 +579,7 @@ describe('SkillForm (form-first)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(handlers.onCancel).toHaveBeenCalledOnce();
     expect(mockUpdateSkill).not.toHaveBeenCalled();
-    expect(mockUpsertSkill).not.toHaveBeenCalled();
+    expect(mockAddSkill).not.toHaveBeenCalled();
   });
 
   it('blocks a raw edit from changing the existing skill identity', async () => {

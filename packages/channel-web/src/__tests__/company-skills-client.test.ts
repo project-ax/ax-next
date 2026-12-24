@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deleteSkill, getSkill, listSkills, updateSkill, upsertSkill } from '../lib/skills';
+import { HttpError } from '../lib/http';
+import { getSessionExpired, sessionExpiredActions } from '../lib/session-expired-store';
+import { addSkill, CompanySkillRefused, deleteSkill, getSkill, listSkills, updateSkill } from '../lib/skills';
 
 const reply = (body: unknown, status = 200) =>
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -28,7 +30,7 @@ describe('the company’s skills wire client', () => {
 
   it('adds and edits with the CSRF header, and sends the text and its files and nothing else', async () => {
     const add = reply({ skillId: 'gh', created: true }, 201);
-    expect(await upsertSkill(SKILL_MD, { files: FILES })).toEqual({ skillId: 'gh', created: true });
+    await addSkill(SKILL_MD, { files: FILES });
     expect(add).toHaveBeenCalledWith('/admin/skills', { method: 'POST', ...WRITE });
     const edit = reply({ skillId: 'gh', created: false });
     await updateSkill('gh', SKILL_MD, { files: FILES });
@@ -45,8 +47,25 @@ describe('the company’s skills wire client', () => {
     });
   });
 
-  it('throws with the status when the server refuses', async () => {
-    reply({ error: 'boom' }, 500);
-    await expect(getSkill('gh')).rejects.toThrow(/skills API 500/);
+  it('a refusal with a code keeps the server’s reason; anything else is only a status', async () => {
+    reply({ error: '"version" must be a number', code: 'invalid-version' }, 400);
+    await expect(updateSkill('gh', SKILL_MD, { files: [] })).rejects.toMatchObject({
+      name: 'CompanySkillRefused', status: 400, code: 'invalid-version', message: '"version" must be a number',
+    });
+    for (const [status, body] of [[500, { error: 'boom', code: 'x' }], [413, { error: 'body-too-large' }], [400, { error: 'invalid-json' }]] as const) {
+      reply(body, status);
+      const failure = await getSkill('gh').catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(HttpError);
+      expect(failure).not.toBeInstanceOf(CompanySkillRefused);
+      expect(failure).toMatchObject({ status, message: expect.not.stringContaining(body.error) });
+    }
+  });
+
+  it('an ended session is noticed', async () => {
+    sessionExpiredActions.reset();
+    reply({ error: 'unauthenticated' }, 401);
+    await expect(listSkills()).rejects.toMatchObject({ status: 401 });
+    expect(getSessionExpired()).toBe(true);
+    sessionExpiredActions.reset();
   });
 });

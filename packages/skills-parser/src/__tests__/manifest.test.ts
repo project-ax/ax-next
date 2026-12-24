@@ -38,6 +38,17 @@ describe('parseSkillManifest', () => {
     }
   });
 
+  it('says what a name or a connector id may be in words, not as a pattern', () => {
+    const NAME = 'A skill needs a name that starts with a letter and uses only lowercase letters, numbers and dashes, 64 characters at most.';
+    for (const bad of ['name: 0github\n', 'name: Weekly report\n', "name: ''\n", '']) {
+      expect(parseSkillManifest(`${bad}description: x`)).toMatchObject({ code: 'invalid-name', message: NAME });
+    }
+    expect(parseSkillManifest('name: x\ndescription: x\nconnectors: [Help Desk]')).toMatchObject({
+      code: 'invalid-connector',
+      message: '"Help Desk" can’t be a connector id. They use only lowercase letters, numbers, dashes and underscores.',
+    });
+  });
+
   it('rejects description over 240 chars', () => {
     const r = parseSkillManifest(`name: ok\ndescription: ${'x'.repeat(241)}`);
     expect(r.ok).toBe(false);

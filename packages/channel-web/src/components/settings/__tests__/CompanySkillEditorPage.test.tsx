@@ -12,7 +12,8 @@ import { App } from '@/App';
 import { getSession, type AuthSession } from '@/lib/auth';
 import { workspaceApi } from '@/lib/workspace-api';
 import { rail as railFixture } from '@/components/workspace/__tests__/rail-fixture';
-import { getSkill, listSkills, updateSkill, upsertSkill } from '@/lib/skills';
+import { HttpError } from '@/lib/http';
+import { addSkill, getSkill, listSkills, updateSkill } from '@/lib/skills';
 import type { SkillDetail, SkillSummary } from '@ax/skills';
 
 vi.mock('@/lib/bootstrap-status', () => ({ fetchBootstrapStatus: vi.fn(async () => 'completed') }));
@@ -42,7 +43,7 @@ vi.mock('@/lib/skills', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   listSkills: vi.fn(),
   getSkill: vi.fn(),
-  upsertSkill: vi.fn(),
+  addSkill: vi.fn(),
   updateSkill: vi.fn(),
 }));
 vi.mock('@/lib/connectors', async (importOriginal) => ({
@@ -91,8 +92,8 @@ beforeEach(() => {
   } as unknown as Awaited<ReturnType<typeof workspaceApi.connectors>>);
   vi.mocked(listSkills).mockResolvedValue([HELPER]);
   vi.mocked(getSkill).mockImplementation(async (id: string) => detail(id, 'A company helper.'));
-  vi.mocked(upsertSkill).mockResolvedValue({ skillId: 'my-skill', created: true });
-  vi.mocked(updateSkill).mockResolvedValue({ skillId: 'my-helper', created: false });
+  vi.mocked(addSkill).mockResolvedValue(undefined);
+  vi.mocked(updateSkill).mockResolvedValue(undefined);
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString();
     const body = url.includes('/api/chat/agents') ? [{ agentId: 'a1', displayName: 'Scout', visibility: 'personal' }] : url.endsWith('/api/skills') ? { skills: [], canTeach: false } : {};
@@ -139,7 +140,7 @@ describe('the company skill editor on a page', () => {
     fireEvent.click(create);
     fireEvent.click(create);
     await heading('Skills');
-    expect(upsertSkill).toHaveBeenCalledTimes(1);
+    expect(addSkill).toHaveBeenCalledTimes(1);
     expect(window.location.pathname).toBe(LIST);
     expect(question()).toBeNull();
     const popped = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
@@ -152,6 +153,8 @@ describe('the company skill editor on a page', () => {
     await editFromList();
     expect(window.location.pathname).toBe(EDIT);
     expect(getSkill).toHaveBeenCalledWith('my-helper');
+    // Every agent knows it already.
+    expect(screen.queryByText('Every agent will know it.')).toBeNull();
     // The name identifies the skill: read-only, as in the dialog.
     expect(screen.getByLabelText('Name')).toHaveAttribute('readonly');
     expect(screen.queryByText('Unsaved changes')).toBeNull();
@@ -206,17 +209,18 @@ describe('the company skill editor on a page', () => {
   });
 
   it('Discard after a failed save clears the save\'s error', async () => {
-    vi.mocked(updateSkill).mockRejectedValueOnce(new Error('update skill: 500'));
+    const failed = 'We couldn’t save this skill just now. Try again.';
+    vi.mocked(updateSkill).mockRejectedValueOnce(new HttpError('/admin/skills/my-helper', 500));
     await editFromList();
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Sharper helper.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('update skill: 500')).toBeVisible();
+    expect(await screen.findByText(failed)).toBeVisible();
     expect(window.location.pathname).toBe(EDIT);
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.getByLabelText('Description')).toHaveValue('A company helper.');
     expect(screen.queryByText('Unsaved changes')).toBeNull();
     // A clean form shows no error from a save it no longer holds.
-    expect(screen.queryByText('update skill: 500')).toBeNull();
+    expect(screen.queryByText(failed)).toBeNull();
   });
 
   it('Discard after switching to raw and editing puts the form back as loaded', async () => {
@@ -262,11 +266,11 @@ describe('the company skill editor on a page', () => {
     expect(screen.getByRole('link', { name: 'Back to Skills' })).toHaveAttribute('href', LIST);
     unmount();
 
-    vi.mocked(getSkill).mockRejectedValueOnce(new Error('skill not found'));
+    vi.mocked(getSkill).mockRejectedValueOnce(new HttpError('/admin/skills/missing', 500));
     window.history.replaceState(null, '', `${LIST}/workspace/missing/edit`);
     render(<App />);
     await heading('Edit skill: missing');
-    expect(await screen.findByText('skill not found')).toBeVisible();
+    expect(await screen.findByText('We couldn’t load this skill just now. Nothing was lost.')).toBeVisible();
     // No form to save a blank skill over the one that didn't load.
     expect(screen.queryByLabelText('Description')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

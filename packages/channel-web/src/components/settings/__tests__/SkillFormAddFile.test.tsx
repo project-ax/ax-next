@@ -9,7 +9,7 @@ import type { SkillDetail } from '@ax/skills';
 import { SkillForm } from '../SkillForm';
 
 vi.mock('@/lib/connectors', () => ({ listConnectors: vi.fn(async () => []) }));
-vi.mock('@/lib/skills', () => ({ getSkill: vi.fn(), upsertSkill: vi.fn(), updateSkill: vi.fn() }));
+vi.mock('@/lib/skills', () => ({ getSkill: vi.fn(), addSkill: vi.fn(), updateSkill: vi.fn() }));
 
 async function addFileButton(n: number): Promise<HTMLElement> {
   vi.mocked(getSkill).mockResolvedValue({
