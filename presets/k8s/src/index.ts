@@ -1205,21 +1205,17 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   );
 
   // ----- 8a'. skill broker ----------------------------------------------
-  // @ax/skill-broker — always-on host tools (search_catalog +
-  // request_capability) that surface catalog skills to the agent (JIT
-  // surfacing spine, design §6A/§11 #1). Hard-depends on the tool-dispatcher
-  // (tool:register) + @ax/skills (skills:search-catalog / skills:get); both
-  // are loaded above. Pushed unconditionally — it needs no API key (unlike
-  // @ax/web-tools), and consumes only untrusted intent text in-memory.
+  // @ax/skill-broker — the always-on host tool `request_connector`, which asks
+  // for a connector the agent doesn't have. Hard-depends on the tool-dispatcher
+  // (tool:register), loaded above; the connector, agent and vault reads are
+  // optional. Pushed unconditionally — it needs no API key (unlike
+  // @ax/web-tools).
   //
-  // TASK-228 (AW-7): it also registers the FRESHNESS PAIR for
-  // `request_capability` — the AW-3 rule table holds that call when nobody is
-  // there to answer its card (a routine's own run, an outsider's turn: since
-  // TASK-1135 an attended one runs, and its card is the question), and the host
-  // replays it verbatim on approval, so a human can approve at 1pm a catalog
-  // entry they were shown at 7am. The predicate is one `skills:get` read, which
-  // is why this is the cheap-and-obvious half of AW-7's pair. Its absence would
-  // not fail a boot (see @ax/decisions below), so preset.test.ts asserts it.
+  // The AW-3 rule table holds the call when nobody is there to answer its card
+  // (a routine's own run, an outsider's turn: since TASK-1135 an attended one
+  // runs, and its card is the question), and the host replays it verbatim on
+  // approval. It has no freshness pair: a replay raises the card again, and the
+  // card reads the connector as it is then.
   plugins.push(createSkillBrokerPlugin());
 
   // ----- 8a''. host grants ----------------------------------------------
@@ -1292,7 +1288,7 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // decision owner's access first. A call with neither, such as a tool that
   // runs in the sandbox, cannot be replayed after the turn ended, so it
   // resolves to `approved-pending-agent` and goes ahead only if a later run
-  // makes exactly the same request. @ax/skill-broker's `request_capability`
+  // makes exactly the same request. @ax/skill-broker's `request_connector`
   // (pushed unconditionally above) is the host-executed case the canary
   // exercises, on the unattended path: an attended one is no longer held
   // (TASK-1135).
@@ -1327,16 +1323,13 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // `tool:execute:<name>`, @ax/decisions can declare nothing about them in its
   // manifest, not even an `optionalCalls` entry. That means a producer quietly
   // disappearing from this preset would silently unguard every decision for
-  // that tool with nothing failing. `preset.test.ts` asserts the producer
-  // AW-7 ships is loaded here and that neither ever ships as a half-pair;
-  // that assertion IS the safety net.
+  // that tool with nothing failing. `preset.test.ts` asserts that none ever
+  // ships as a half-pair; add the pair to that test when a tool gets one.
   //
-  // The producers themselves live with their tools, above and below:
-  // `request_capability` in @ax/skill-broker (unconditional). `connector_propose`
-  // has none: a replay only files an admin request. Every
-  // other tool produces no predicate and its decisions execute unguarded on
-  // approval — right for a call with nothing meaningful to re-check, and the
-  // open question AW-7 carries forward for the rest of the catalog.
+  // No tool here has a pair today. `request_connector` raises its card again on
+  // replay, and `connector_propose` only files an admin request. Decisions for
+  // the rest execute unguarded on approval — right for a call with nothing
+  // meaningful to re-check, and the open question AW-7 carries forward.
   //
   // ORDER NOTE: @ax/tool-connector-propose is pushed AFTER this plugin, so its
   // pair is not on the bus when @ax/decisions inits. That is why the plugin's
@@ -1502,7 +1495,7 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   }
 
   // Registers the `connector_propose` HOST-executed tool (mirror of
-  // @ax/skill-broker's request_capability — pure-JSON args, no sandbox
+  // @ax/skill-broker's request_connector — pure-JSON args, no sandbox
   // executor). It calls the `connectors:install-authored` hook (registered by
   // @ax/connectors above), which files a PENDING request for a workspace admin
   // to set up in Admin > Connectors. Gated on the SAME open-mode flag as the

@@ -23,8 +23,7 @@ export interface ToolArea {
 /**
  * Tools the orchestrator adds itself at session open, so picking one changes
  * nothing. From packages/chat-orchestrator/src/orchestrator.ts:
- * `ALWAYS_ON_BROKER_TOOLS` (search_catalog, request_capability, request_connector,
- * skill_propose, connector_propose), `identityToolScope` (update_identity, complete_bootstrap)
+ * `ALWAYS_ON_BROKER_TOOLS` (request_connector, skill_propose, connector_propose), `identityToolScope` (update_identity, complete_bootstrap)
  * and `ROUTINE_RUN_TOOLS` (routine_report, routine_read_update), and
  * `serviceToolScope` in packages/chat-orchestrator/src/service-tools.ts
  * (restart_with_services, stop_services: offered when the agent has a service
@@ -34,8 +33,6 @@ export interface ToolArea {
  * orchestrator's own.
  */
 export const AUTOMATIC_TOOLS: ReadonlySet<string> = new Set([
-  'search_catalog',
-  'request_capability',
   'request_connector',
   'skill_propose',
   'connector_propose',

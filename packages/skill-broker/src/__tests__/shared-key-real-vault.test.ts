@@ -1,14 +1,11 @@
 /**
- * request_capability's `haveExisting` against the REAL vault (agent-owned
- * sign-ins, slice 5).
+ * request_connector's "has an admin saved the shared key?" against the REAL vault.
  *
- * The approval card offers "use your existing key" when the session can
- * already resolve the connector's `account:` ref. Since slice 5 that means
- * the session's AGENT holds it (or a shared global key) — a person-level
- * row is never read for an `account:` ref, so it must not light up the card
- * either. A user-scope `credentials:list` would still list such a row until
- * the boot purge removes it, which is why the broker asks `credentials:has`
- * under the session ctx instead.
+ * A connector that runs on one shared key gets a card only when the session can resolve its
+ * `account:` ref: the session's agent holds it, or it is saved for everyone. A person-level row is
+ * never read for an `account:` ref, so it must not count here either. A user-scope
+ * `credentials:list` would still list such a row until the boot purge removes it, which is why the
+ * broker asks `credentials:has` under the session ctx instead.
  *
  * Test-only peer imports (@ax/credentials, @ax/credentials-store-db) are how
  * this file reaches the real vault; the plugin itself talks to it over the bus.
@@ -68,40 +65,27 @@ function authzAllow(hook: string) {
   };
 }
 
-/** The catalog + connector stubs the broker reads to build the card. */
-function catalogStubs() {
-  return {
-    manifest: {
-      name: 'catalog-stubs',
-      version: '0.0.0',
-      registers: ['tool:register', 'skills:search-catalog', 'skills:get', 'connectors:resolve'],
-      calls: [],
-      subscribes: [],
+/** A shared-key connector this person may add, and the agent they'd add it to. */
+function connectorStubs() {
+  const answers: Record<string, unknown> = {
+    'tool:register': { ok: true },
+    'agents:resolve': { agent: { ownerId: 'bob', ownerType: 'user', displayName: 'Fern' } },
+    'agents:can-manage-connectors': { allowed: true },
+    'connectors:list': { connectors: [{ id: 'linear', name: 'Linear' }] },
+    'connectors:list-effective': { connectors: [] },
+    'connectors:get': {
+      connector: { keyMode: 'workspace', capabilities: { credentials: [{ slot: 'LINEAR_TOKEN', kind: 'api-key' }] } },
     },
+  };
+  return {
+    manifest: { name: 'connector-stubs', version: '0.0.0', registers: Object.keys(answers), calls: [], subscribes: [] },
     async init({ bus }: { bus: HookBus }) {
-      bus.registerService('tool:register', 'catalog-stubs', async () => ({ ok: true }));
-      bus.registerService('skills:search-catalog', 'catalog-stubs', async () => ({ skills: [] }));
-      bus.registerService('skills:get', 'catalog-stubs', async () => ({
-        id: 'linear',
-        description: 'Read your Linear issues',
-        version: 1,
-        connectors: ['linear'],
-      }));
-      bus.registerService('connectors:resolve', 'catalog-stubs', async () => ({
-        id: 'linear',
-        keyMode: 'personal',
-        capabilities: {
-          allowedHosts: ['api.linear.app'],
-          credentials: [{ slot: 'LINEAR_TOKEN', kind: 'api-key' }],
-          mcpServers: [],
-          packages: { npm: [], pypi: [] },
-        },
-      }));
+      for (const [hook, answer] of Object.entries(answers)) bus.registerService(hook, 'connector-stubs', async () => answer);
     },
   };
 }
 
-describe('request_capability haveExisting — the real vault', () => {
+describe('request_connector and a shared key — the real vault', () => {
   let savedKey: string | undefined;
   beforeEach(() => {
     savedKey = process.env.AX_CREDENTIALS_KEY;
@@ -122,7 +106,7 @@ describe('request_capability haveExisting — the real vault', () => {
         authzAllow('credentials:authorize-agent:account'),
         authzAllow('credentials:authorize-global:account'),
         createCredentialsPlugin(),
-        catalogStubs(),
+        connectorStubs(),
         createSkillBrokerPlugin(),
       ],
       config: {},
@@ -134,21 +118,21 @@ describe('request_capability haveExisting — the real vault', () => {
   const sessionCtx = (): AgentContext =>
     makeAgentContext({ sessionId: 's', agentId: 'agent-1', userId: 'bob', conversationId: 'cnv_1' });
 
-  async function haveExisting(bus: HookBus): Promise<unknown> {
-    const cards: Array<{ slots: Array<{ haveExisting?: boolean }> }> = [];
+  /** Whether asking for the connector put a card in front of the person. */
+  async function asked(bus: HookBus): Promise<boolean> {
+    const cards: unknown[] = [];
     bus.subscribe('chat:permission-request', 'test/capture', async (_c, p) => {
-      cards.push(p as never);
+      cards.push(p);
       return undefined;
     });
-    await bus.call('tool:execute:request_capability', sessionCtx(), {
-      name: 'request_capability',
-      input: { skillId: 'linear' },
+    const out = await bus.call<unknown, { status: string }>('tool:execute:request_connector', sessionCtx(), {
+      input: { connectorId: 'linear' },
     });
-    expect(cards).toHaveLength(1);
-    return cards[0]!.slots[0]!.haveExisting;
+    expect(out.status).toBe(cards.length === 1 ? 'requested' : 'not-allowed');
+    return cards.length === 1;
   }
 
-  it('is true when the session\'s agent has the key', async () => {
+  it('asks when the session\'s agent has the key', async () => {
     const bus = await boot();
     await bus.call('credentials:set', adminCtx(), {
       scope: 'agent',
@@ -157,10 +141,22 @@ describe('request_capability haveExisting — the real vault', () => {
       kind: 'api-key',
       payload: enc('AGENT-KEY'),
     });
-    expect(await haveExisting(bus)).toBe(true);
+    expect(await asked(bus)).toBe(true);
   });
 
-  it('is false when only a person-level row exists (it is never read for an account: ref)', async () => {
+  it('asks when an admin saved it for everyone', async () => {
+    const bus = await boot();
+    await bus.call('credentials:set', adminCtx(), {
+      scope: 'global',
+      ownerId: null,
+      ref: REF,
+      kind: 'api-key',
+      payload: enc('SHARED-KEY'),
+    });
+    expect(await asked(bus)).toBe(true);
+  });
+
+  it('does not ask when only a person-level row exists (it is never read for an account: ref)', async () => {
     const bus = await boot();
     // Plant bob's old person-level row the way a pre-slice-5 vault holds it:
     // `credentials:set` refuses the write now, so copy a valid sealed blob
@@ -187,14 +183,14 @@ describe('request_capability haveExisting — the real vault', () => {
       { scope: 'user', ownerId: 'bob' },
     );
     expect(listed.credentials.map((c) => c.ref)).toContain(REF);
-    // ...but it does not count: the agent has no key, so the card prompts.
-    expect(await haveExisting(bus)).toBe(false);
+    // ...but it does not count: there is no key this session can use.
+    expect(await asked(bus)).toBe(false);
   });
 
   // SIGNINS-7 — another agent's key is that agent's alone. The authz stub
   // allows every agent here, so the only thing keeping it out is the vault
   // reading the SESSION's agent row and no other.
-  it("is false when only another agent has the key", async () => {
+  it('does not ask when only another agent has the key', async () => {
     const bus = await boot();
     await bus.call('credentials:set', adminCtx(), {
       scope: 'agent',
@@ -203,11 +199,11 @@ describe('request_capability haveExisting — the real vault', () => {
       kind: 'api-key',
       payload: enc('OTHER-AGENT-KEY'),
     });
-    expect(await haveExisting(bus)).toBe(false);
+    expect(await asked(bus)).toBe(false);
   });
 
-  it('is false with an empty vault', async () => {
+  it('does not ask with an empty vault', async () => {
     const bus = await boot();
-    expect(await haveExisting(bus)).toBe(false);
+    expect(await asked(bus)).toBe(false);
   });
 });

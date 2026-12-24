@@ -297,7 +297,7 @@ describe('toTurnBlocks (outbound)', () => {
         {
           type: 'tool-result' as const,
           toolCallId,
-          toolName: 'request_capability',
+          toolName: 'request_connector',
           output: { type: 'text', value },
         },
       ],

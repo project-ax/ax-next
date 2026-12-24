@@ -178,11 +178,11 @@ function liveChannels(): Record<string, Channel> {
 
 /**
  * The rule `HOLD_RULE` and `IRREVERSIBLE_RULES` are built from: the first hold
- * in the table that holds WHOEVER is there. `skills.request-capability` comes
+ * in the table that holds WHOEVER is there. `connectors.request` comes
  * first, but since TASK-1135 it holds only when nobody is there to answer its
  * own card (`holdsOnlyUnattended`), and most tests here hold on the attended
  * path. Its own block, over the real table, is
- * `request_capability over the real rule table (TASK-1135)` below.
+ * `request_connector over the real rule table (TASK-1135)` below.
  */
 const holdsWhoeverIsThere = (r: PolicyRule): boolean =>
   r.verdict === 'hold' && r.holdsOnlyUnattended !== true;
@@ -2241,15 +2241,15 @@ describe('decisions canary — whose yes it is (TASK-1095)', () => {
 
 /**
  * TASK-1135, over the real rule table and the real attendance read rather than
- * an injected answer. `request_capability` does nothing but fire its own skill
- * card, and Allow on that card is what grants, so `skills.request-capability`
- * holds only when nobody is there to answer the card. A member's own turn, on
+ * an injected answer. `request_connector` does nothing but fire its own
+ * card, and Add on that card is what grants, so `connectors.request` holds
+ * only when nobody is there to answer the card. A member's own turn, on
  * the web or in Slack, runs it, and the card is the one question. A turn
  * nobody is there for is held as before: an outsider's waits for its user in
  * Today, and a routine's own run is made by the host once its owner says yes.
  */
-describe('decisions canary — request_capability over the real rule table (TASK-1135)', () => {
-  const CAP_CALL = { id: 'c-cap', name: 'request_capability', input: { skillId: 'walk-weather-report' } };
+describe('decisions canary — request_connector over the real rule table (TASK-1135)', () => {
+  const CAP_CALL = { id: 'c-cap', name: 'request_connector', input: { connectorId: 'walk-weather' } };
 
   /** Every `decisions:raised` heard on `h` from now on, as the SSE subscriber hears it. */
   function raisedOn(h: TestHarness): DecisionRaisedPayload[] {
@@ -2294,7 +2294,7 @@ describe('decisions canary — request_capability over the real rule table (TASK
     const id = await holdAndId(h, slackCtx(h, 'external'), CAP_CALL);
     expect(await readDecision(h, userCtx(h), id)).toMatchObject({
       attendance: 'unattended',
-      ruleId: 'skills.request-capability',
+      ruleId: 'connectors.request',
       status: 'pending',
       call: CAP_CALL,
     });
@@ -2303,10 +2303,10 @@ describe('decisions canary — request_capability over the real rule table (TASK
 
   it("a routine's own run is still held, and its owner's yes has the host make it exactly once", async () => {
     const h = await boot({}, undefined, slackChannels());
-    const executor = recordExecutor(h, 'request_capability');
+    const executor = recordExecutor(h, 'request_connector');
     const id = await holdAndId(h, routineCtx(h), CAP_CALL);
     const stored = await readDecision(h, userCtx(h), id);
-    expect(stored).toMatchObject({ attendance: 'unattended', ruleId: 'skills.request-capability' });
+    expect(stored).toMatchObject({ attendance: 'unattended', ruleId: 'connectors.request' });
 
     const out = await approve(h, userCtx(h), id);
     expect(out.path).toBe('host-replays');
@@ -2358,6 +2358,75 @@ function freshnessProducer(h: TestHarness, toolName: string, world: FreshWorld):
     },
   );
 }
+
+/**
+ * A QUESTION ASKED BEFORE THE RELEASE THAT RETIRED ITS TOOL.
+ *
+ * `request_capability` asked to install a skill. Nothing is installed any more, so no agent is
+ * offered it, no rule names it, and nothing registers it or its freshness pair. A row it left
+ * behind still belongs to somebody. The names below are the old ones on purpose: they are what
+ * the database holds. Everything the card says is stored on the row, so it draws without the rule.
+ */
+describe('decisions canary — a stored question whose tool is gone', () => {
+  const OLD_TOOL = 'request_capability';
+  const OLD_CALL = { id: 'c-old', name: OLD_TOOL, input: { skillId: 'walk-weather-report' } };
+  const OLD_RULE: PolicyRule = {
+    id: 'skills.request-capability',
+    match: { tool: OLD_TOOL },
+    providedBy: 'host',
+    verdict: 'hold',
+    capability: 'gain access to a new service or key',
+    subject: 'agent',
+    provenance: 'rule',
+    holdsOnlyUnattended: true,
+  };
+
+  /** The old build holds the call, then this build starts on the same database. */
+  async function storedByTheOldBuild(): Promise<{ h: TestHarness; id: string }> {
+    const old = await boot({}, { rules: [OLD_RULE] });
+    freshnessProducer(old, OLD_TOOL, { value: 'walk-weather-report@d1' });
+    const id = await holdAndId(old, routineCtx(old), OLD_CALL);
+    harnesses.splice(harnesses.indexOf(old), 1);
+    await old.close({ onError: () => {} });
+    return { h: await boot(), id };
+  }
+
+  async function open(h: TestHarness): Promise<Decision[]> {
+    const { decisions } = await h.bus.call<unknown, DecisionsListOutput>('decisions:list', userCtx(h), { userId: 'u1' });
+    return decisions;
+  }
+
+  it('is still listed, with everything its card says', async () => {
+    const { h, id } = await storedByTheOldBuild();
+    expect(await open(h)).toEqual([
+      expect.objectContaining({
+        id,
+        status: 'pending',
+        ruleId: 'skills.request-capability',
+        call: OLD_CALL,
+        summary: 'Wants to gain access to a new service or key',
+      }),
+    ]);
+  });
+
+  it('can be dismissed, and then it is gone from the list', async () => {
+    const { h, id } = await storedByTheOldBuild();
+    await h.bus.call<unknown, DecisionsDismissOutput>('decisions:dismiss', userCtx(h), { decisionId: id, userId: 'u1' });
+    expect((await readDecision(h, userCtx(h), id)).status).toBe('dismissed');
+    expect(await open(h)).toEqual([]);
+  });
+
+  it('can be answered yes: it says once that it could not re-check, then takes the yes, and nothing runs', async () => {
+    const { h, id } = await storedByTheOldBuild();
+    const first = await approve(h, userCtx(h), id);
+    expect(first).toMatchObject({ executed: false, decision: { status: 'stale' } });
+    expect(first.decision!.staleReason).toMatch(/could not re-check/i);
+
+    const second = await approve(h, userCtx(h), id);
+    expect(second).toMatchObject({ executed: false, decision: { status: 'approved-pending-agent' } });
+    expect(await open(h)).toEqual([]);
+  });
+});
 
 describe('decisions canary — the attended undo window (TASK-574)', () => {
   /** The questions still waiting on this person — what the queue shows. */

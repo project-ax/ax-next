@@ -278,14 +278,10 @@ export const PROMPT_MAX = 1_000;
 export const PROMPT_REFUSALS_MAX = 20;
 /**
  * The longest prompt subject shown (a decision's summary, a host, or a
- * skill's id, reach and description), in UTF-16 code units (format.ts
- * `cleanPromptSubject`). A skill's is the longest: its sentence (about 25),
- * a 64-character id, a colon and a 240-character description come to 337,
- * and the hosts it reaches come on top. They come before the description
- * (`COPY.skillSubject`), so this cap can only ever cut the description; a
- * skill whose id and reach alone don't fit whole gets the web app's link
- * instead of Allow (permission-prompts.ts `skillPromptFor`), never a cut
- * host list. Slack's cap on a section's text is 3,000.
+ * connector's name), in UTF-16 code units (format.ts `cleanPromptSubject`).
+ * A host's is the longest we write ourselves: 253 characters and its two
+ * sentences come to about 305, so a host is never cut. Slack's cap on a
+ * section's text is 3,000.
  */
 export const PROMPT_SUBJECT_MAX = 400;
 /**
@@ -294,12 +290,12 @@ export const PROMPT_SUBJECT_MAX = 400;
  */
 export const PROMPT_HOST_MAX = 253;
 /**
- * The most permission prompts (a host the sandbox was refused, a skill or a
- * connector the agent asked to use, or its link to the web app) one reply
+ * The most permission prompts (a host the sandbox was refused, a connector
+ * the agent asked to use, or its link to the web app) one reply
  * posts after it. Each is a message in the thread, and Slack takes about one
  * a second per channel; anything past this is counted in the log
- * (`slack_permission_skipped`). Skills and connectors past it get one line
- * after the prompts, counting them and pointing at Today, where they wait
+ * (`slack_permission_skipped`). Connectors past it get one line after the
+ * prompts, counting them and pointing at Today, where they wait
  * (TASK-1155); a host past it is asked about again when the agent needs it.
  */
 export const PERMISSION_PROMPTS_PER_TURN_MAX = 3;

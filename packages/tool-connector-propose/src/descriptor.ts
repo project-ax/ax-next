@@ -12,7 +12,7 @@ export const CONNECTOR_PROPOSE_TOOL_NAME = 'connector_propose' as const;
  * person then adds it to the agent from the Connectors tab. There is no in-chat
  * approval card.
  *
- * Host-executed (`executesIn: 'host'`, mirror of `request_capability`): the
+ * Host-executed (`executesIn: 'host'`, like `request_connector`): the
  * connector's declared surface is structured JSON the model produces inline, so
  * no sandbox executor + IPC action is needed. The host hook is the authoritative
  * validator of the (untrusted, model-authored) proposal; this descriptor only

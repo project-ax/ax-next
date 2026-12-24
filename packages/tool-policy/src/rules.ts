@@ -189,13 +189,13 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
   // THE "TURN-SCOPED CARD" PREMISE ABOVE IS STALE. Since TASK-66
   // `@ax/conversations` has persisted every permission card raised in a
   // conversation as a `permission-card` event (`persistPermissionCard`), so
-  // the card comes back with its thread. That premise is what made the
-  // `request_capability` hold look necessary when someone is there to answer
-  // the card. It isn't, and since TASK-1135 that hold applies only when
-  // nobody is there (`holdsOnlyUnattended`, on the rule below).
+  // the card comes back with its thread. That premise is what made a hold on a
+  // tool that only raises a card look necessary when someone is there to answer
+  // it. It isn't, and since TASK-1135 that hold applies only when nobody is
+  // there (`holdsOnlyUnattended`, on the rule below).
   //
-  // None is marked `irreversible`: approving `request_capability` grants reach
-  // that is revocable, `connector_propose` files a zero-reach request for an admin,
+  // None is marked `irreversible`: a connector `request_connector` led to can be
+  // removed again, `connector_propose` files a zero-reach request for an admin,
   // and an installed skill can be uninstalled. A future rule whose approval
   // cannot be taken back must set `irreversible: true`. That is what makes AW-5
   // defer an unattended replay by the undo window, so the Undo button still
@@ -203,34 +203,18 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
   // (This line used to say the flag stops AW-5 offering undo, which is
   // backwards. See TASK-384 and TASK-409.)
   {
-    // ATTENDED CALLS RUN (TASK-1135). The call grants nothing itself: it
-    // reads the catalog, raises the skill card, and (for an id the catalog
-    // doesn't have) files a cold-start request for an admin, which
-    // `search_catalog`, an `allow`, already does with freer text. Allow on the
-    // card is what grants, so when someone is there to answer it, the card is
-    // the question. This hold is for a turn nobody is there to answer (a
-    // routine's own run, an outsider's turn), where the durable Decision row
-    // is how the owner gets asked.
+    // ATTENDED CALLS RUN (TASK-1135). The call grants nothing itself: it reads
+    // the connector list and raises the connector card, and the person's Add on
+    // that card is what attaches. So when someone is there to answer it, the
+    // card is the question. This hold is for a turn nobody is there to answer (a
+    // routine's own run, an outsider's turn), where the durable Decision row is
+    // how the owner gets asked.
     //
     // @ax/skill-broker is pushed UNCONDITIONALLY into the k8s preset, so
-    // `request_capability` is always in the catalog, and it is host-executed
+    // `request_connector` is always in the catalog, and it is host-executed
     // and therefore replayable by AW-5 on that unattended path. AW-4's canary
-    // takes the first hold rule WITHOUT the flag, since this one no longer
-    // holds an attended turn.
-    id: 'skills.request-capability',
-    match: { tool: 'request_capability' },
-    providedBy: 'host',
-    verdict: 'hold',
-    capability: 'gain access to a new service or key',
-    subject: 'agent',
-    provenance: 'rule',
-    holdsOnlyUnattended: true,
-  },
-  {
-    // Same shape as `skills.request-capability`: the call adds nothing, it only
-    // raises the connector card, and the person's Add on that card is what
-    // attaches. So an attended turn runs it, and the hold is for a turn nobody
-    // is there to answer.
+    // takes the first hold rule WITHOUT the flag, since this one doesn't hold
+    // an attended turn.
     id: 'connectors.request',
     match: { tool: 'request_connector' },
     providedBy: 'host',
@@ -372,15 +356,6 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
     providedBy: 'host',
     verdict: 'allow',
     capability: 'identify the remembered facts supporting its answer',
-    subject: 'agent',
-    provenance: 'catalog',
-  },
-  {
-    id: 'skills.search-catalog',
-    match: { tool: 'search_catalog' },
-    providedBy: 'host',
-    verdict: 'allow',
-    capability: 'look through the skill catalog',
     subject: 'agent',
     provenance: 'catalog',
   },

@@ -60,8 +60,6 @@ import {
 } from '@ax/core';
 import { createAgentsPlugin } from '@ax/agents';
 import { createChatOrchestratorPlugin } from '@ax/chat-orchestrator';
-import { createToolDispatcherPlugin } from '@ax/mcp-client';
-import { createSkillBrokerPlugin } from '@ax/skill-broker';
 import { createSkillsPlugin } from '../../plugin.js';
 import { createAdminSkillsHandlers } from '../../admin-routes.js';
 import type { RouteRequest, RouteResponse } from '../../admin-routes.js';
@@ -80,8 +78,6 @@ import type {
   CatalogSubmitOutput,
   CatalogAdmitInput,
   CatalogAdmitOutput,
-  CatalogListRequestsInput,
-  CatalogListRequestsOutput,
 } from '../../types.js';
 
 // ---------------------------------------------------------------------------
@@ -536,156 +532,19 @@ new body from remote
 });
 
 // ---------------------------------------------------------------------------
-// Case 3 (TASK-34) — the model-brokered surfacing spine reaches the real
-// catalog end-to-end. Boots the REAL @ax/skills (Postgres), the real
-// tool-dispatcher (tool:register), and the real @ax/skill-broker, then walks
-// the model→host-tool→hook path: search_catalog → skills:search-catalog and
-// request_capability → skills:get. Closes invariant #3 (no half-wired plugin)
-// for the search_catalog path: the broker is reachable from the canary.
-// ---------------------------------------------------------------------------
-describe('skill-broker canary: search_catalog + request_capability reach the real catalog', () => {
-  it('search_catalog returns the candidate (inert, no hosts/slots) and request_capability validates against the catalog', async () => {
-    const h = await createTestHarness({
-      services: {
-        // @ax/skills mounts admin + settings HTTP routes at init; we don't boot
-        // http-server/auth here, so stub the two calls it declares.
-        'http:register-route': httpRegisterRouteStub,
-        'auth:require-user': authRequireUserStub,
-        ...blobStoreFakeServices(),
-      },
-      plugins: [
-        createDatabasePostgresPlugin({ connectionString }),
-        createToolDispatcherPlugin(),
-        createSkillsPlugin(),
-        createSkillBrokerPlugin(),
-      ],
-    });
-    harnesses.push(h);
-
-    // Install a GitHub skill into the global catalog. TASK-100 — a skill declares
-    // no caps, so its tier is 'inert' and it surfaces no hosts/slots of its own.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      manifestYaml: GITHUB_MANIFEST,
-      bodyMd: 'Body.',
-    });
-
-    // search_catalog (model → host tool → skills:search-catalog).
-    const search = await h.bus.call('tool:execute:search_catalog', h.ctx(), {
-      name: 'search_catalog',
-      input: { intent: 'work with my github issues' },
-    });
-    const hit = (search as { skills: Array<{ id: string; tier: string; hosts: string[]; slots: string[] }> }).skills.find(
-      (s) => s.id === 'github',
-    );
-    expect(hit?.tier).toBe('inert');
-    expect(hit?.hosts).toEqual([]);
-    expect(hit?.slots).toEqual([]);
-
-    // request_capability for a real catalog skill → structured ack (the skill
-    // references a connector that isn't resolvable here, so no card fires, but
-    // the ack is still 'requested').
-    const ok = await h.bus.call('tool:execute:request_capability', h.ctx(), {
-      name: 'request_capability',
-      input: { skillId: 'github' },
-    });
-    expect(ok).toEqual({ status: 'requested', skillId: 'github' });
-
-    // request_capability for an unknown skill → not-found (not an error).
-    const miss = await h.bus.call('tool:execute:request_capability', h.ctx(), {
-      name: 'request_capability',
-      input: { skillId: 'does-not-exist' },
-    });
-    expect(miss).toEqual({ status: 'not-found', skillId: 'does-not-exist' });
-
-    // TASK-53 (design §13) — the miss filed a cold-start admit-queue request to
-    // the REAL @ax/skills catalog so the unmet need reaches the admin. Closes
-    // invariant #3 (no half-wired): the broker's cold-start trigger is reachable
-    // from the canary, end-to-end over the real queue.
-    const pending = await h.bus.call<CatalogListRequestsInput, CatalogListRequestsOutput>(
-      'catalog:list-requests',
-      h.ctx(),
-      {},
-    );
-    const coldStart = pending.requests.find((r) => r.skillId === 'does-not-exist');
-    expect(coldStart).toBeDefined();
-    expect(coldStart?.kind).toBe('cold-start');
-    expect(coldStart?.status).toBe('pending');
-    // requestedByUserId is the authenticated caller (harness default), never
-    // model input; a cold-start carries no bundle snapshot.
-    expect(coldStart?.requestedByUserId).toBe('test-user');
-    expect(coldStart?.manifestYaml).toBeNull();
-    expect(coldStart?.files).toEqual([]);
-  }, 60_000);
-
-  it('request_capability fires NO card for a skill whose referenced connector is not resolvable (TASK-100)', async () => {
-    // TASK-100 — a skill's approval card is built ENTIRELY from the connectors it
-    // references (resolved via connectors:resolve). Here @ax/connectors is NOT
-    // loaded, so the referenced connector resolves to no reach → the card surface
-    // is empty → NO card fires (request_capability is a no-op approval surface).
-    // The connector-derived card is exercised in the @ax/connectors + broker
-    // tests where connectors:resolve is live.
-    const h = await createTestHarness({
-      services: {
-        'http:register-route': httpRegisterRouteStub,
-        'auth:require-user': authRequireUserStub,
-        ...blobStoreFakeServices(),
-      },
-      plugins: [
-        createDatabasePostgresPlugin({ connectionString }),
-        createToolDispatcherPlugin(),
-        createSkillsPlugin(),
-        createSkillBrokerPlugin(),
-      ],
-    });
-    harnesses.push(h);
-
-    // A skill referencing the github connector (no caps of its own).
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      manifestYaml: GITHUB_MANIFEST,
-      bodyMd: 'Body.',
-    });
-
-    const cards: unknown[] = [];
-    h.bus.subscribe('chat:permission-request', 'canary/card-capture', async (_c, p) => {
-      cards.push(p);
-      return undefined;
-    });
-
-    const convCtx = h.ctx({ conversationId: 'cnv_canary' });
-    const ack = await h.bus.call('tool:execute:request_capability', convCtx, {
-      name: 'request_capability',
-      input: { skillId: 'github' },
-    });
-    // The ack is 'requested' (the skill exists), but no card fires (no reach).
-    expect(ack).toEqual({ status: 'requested', skillId: 'github' });
-    expect(cards).toHaveLength(0);
-
-    // A not-found request also raises no card.
-    const noCard = await h.bus.call('tool:execute:request_capability', convCtx, {
-      name: 'request_capability',
-      input: { skillId: 'does-not-exist' },
-    });
-    expect(noCard).toEqual({ status: 'not-found', skillId: 'does-not-exist' });
-    expect(cards).toHaveLength(0);
-  }, 60_000);
-});
-
-// ---------------------------------------------------------------------------
-// TASK-36 — approving a skill card writes the approval to the real store:
-// request_capability (broker) → agent:apply-capability-grant (orchestrator) →
-// the per-user attach store. No chat reads that store: a turn's skills are the
+// TASK-36 — a grant writes to the real per-user attach store:
+// agent:apply-capability-grant (orchestrator) → skills:attach-for-user. Nothing
+// asks for one any more, and no chat reads that store: a turn's skills are the
 // ones `skills:for-turn` lists.
 // ---------------------------------------------------------------------------
-describe('skill-install canary: approve → apply-capability-grant', () => {
-  it('request_capability acks; the grant attaches over the real store', async () => {
+describe('skill-install canary: apply-capability-grant', () => {
+  it('the grant attaches over the real store', async () => {
     const h = await createTestHarness({
       services: buildCaptureFakes().services,
       plugins: [
         createDatabasePostgresPlugin({ connectionString }),
         createAgentsPlugin(),
         createSkillsPlugin(),
-        createToolDispatcherPlugin(),
-        createSkillBrokerPlugin(),
         createChatOrchestratorPlugin({
           runnerBinaries: { 'claude-sdk': '/irrelevant' },
           oneShot: true,
@@ -701,28 +560,11 @@ describe('skill-install canary: approve → apply-capability-grant', () => {
       bodyMd: 'Body.',
     });
 
-    // 2. alice's agent. No agent-global attachment — the grant is purely
-    //    per-user (the self-serve JIT path).
+    // 2. alice's agent. No agent-global attachment — the grant is purely per-user.
     const agentId = await createPersonalAgent(h, 'alice');
     const convCtx = ctxFor(agentId, 'alice', 'jit-walk');
 
-    // 3. (TASK-34/35) request_capability validates the id + acks. TASK-100 — the
-    //    skill references a connector that isn't resolvable in this harness (no
-    //    @ax/connectors), so NO card fires (the connector-derived card is tested
-    //    where connectors:resolve is live).
-    const cards: Array<{ skillId: string; hosts: string[]; slots: unknown[] }> = [];
-    h.bus.subscribe('chat:permission-request', 'canary/grant-card', async (_c, p) => {
-      cards.push(p as never);
-      return undefined;
-    });
-    const ack = await h.bus.call('tool:execute:request_capability', convCtx, {
-      name: 'request_capability',
-      input: { skillId: 'linear' },
-    });
-    expect(ack).toEqual({ status: 'requested', skillId: 'linear' });
-    expect(cards).toHaveLength(0);
-
-    // 4. (TASK-36) apply the grant over the REAL per-user attach store. TASK-100
+    // 3. (TASK-36) apply the grant over the REAL per-user attach store. TASK-100
     //    — a skill declares no credential slots, so the attachment carries no
     //    bindings ("granting" a skill = attaching its instruction body).
     const grant = await h.bus.call('agent:apply-capability-grant', convCtx, {

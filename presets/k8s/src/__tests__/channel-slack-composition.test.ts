@@ -52,11 +52,11 @@ import { createK8sPlugins, type K8sPresetConfig } from '../index.js';
 // prompt in the thread. The click comes back on the interactions route, signed
 // like a real one, and the real @ax/decisions answers it.
 //
-// TASK-1095 (permission cards): a host the sandbox was refused, and a catalog skill the
+// TASK-1095 (permission cards): a host the sandbox was refused, and a connector the
 // agent asked to use, fire `chat:permission-request` on the bus as the orchestrator and
-// the skill broker would; a DM or attended turn asks in the thread after its reply, an
-// outsider's turn asks nothing, and Allow reaches `proxy:add-host` and
-// `agent:apply-capability-grant` only for the person who asked. A website's Allow also
+// the broker would; a DM or attended turn asks in the thread after its reply, an
+// outsider's turn asks nothing, and Allow reaches `proxy:add-host` and the real
+// `agents:attach-connector` only for the person who asked. A website's Allow also
 // lands in the real @ax/host-grants store, on the channel's agent's list, so everyone who
 // uses the agent has it (TASK-1212).
 //
@@ -66,10 +66,11 @@ import { createK8sPlugins, type K8sPresetConfig } from '../index.js';
 // nobody else), `auth:is-approved-email` (APPROVED_DOMAINS), `auth:list-admins`
 // (nobody: no bot request here DMs anyone, TASK-1170), `agent:invoke`
 // (records the turn, then streams one line and ends it on the bus, the way
-// the orchestrator does), `branding:get`, and the two services a permission
-// prompt's Allow calls (`proxy:add-host`, `agent:apply-capability-grant`: they
-// need a sandbox, so they record the call and say yes). A website's Allow then keeps the
-// host on the agent's list through the REAL @ax/host-grants (it only needs the database).
+// the orchestrator does), `branding:get`, and two services a permission
+// prompt's Allow calls: `proxy:add-host` (it needs a sandbox, so this records the call and
+// says yes) and `connectors:get` (one connector that needs nothing but a yes). A website's
+// Allow then keeps the host on the agent's list through the REAL @ax/host-grants, and a
+// connector's Allow adds it through the REAL @ax/agents (both only need the database).
 // ---------------------------------------------------------------------------
 
 const SLACK_PLUGIN = '@ax/channel-slack';
@@ -204,9 +205,8 @@ const invokes: Array<{ ctx: AgentContext; input: unknown; note: unknown }> = [];
 /** When set, a turn runs this in place of the stub's one line of text; it ends the turn itself. */
 let invokeScript: ((ctx: AgentContext) => Promise<void>) | null = null;
 let theBus: HookBus | null = null;
-/** What the two permission-card actions (TASK-1095) were called with: the ctx's user, and the input. */
+/** What a website's Allow (TASK-1095) was called with: the ctx's user, and the input. */
 const addHostCalls: Array<{ userId: string | undefined; input: unknown }> = [];
-const grantCalls: Array<{ userId: string | undefined; input: unknown }> = [];
 
 function createStubsPlugin(): Plugin {
   const name = '@ax/preset-k8s/test/channel-slack-stubs';
@@ -223,11 +223,12 @@ function createStubsPlugin(): Plugin {
         'auth:list-admins',
         'agent:invoke',
         'branding:get',
-        // Two of the services a permission prompt's Allow calls. Their real producers (the egress
-        // proxy, the orchestrator) need a sandbox, so these record the call and say yes. The
-        // keep step (`host-grants:grant`) is NOT stubbed: the real @ax/host-grants runs.
+        // Two of the services a permission prompt's Allow calls. The egress proxy needs a sandbox,
+        // so its stub records the call and says yes; the connector read answers one that needs
+        // nothing but a yes. What keeps the answer (`host-grants:grant`, `agents:attach-connector`)
+        // is NOT stubbed: the real @ax/host-grants and @ax/agents run.
         'proxy:add-host',
-        'agent:apply-capability-grant',
+        'connectors:get',
       ],
       calls: [],
       subscribes: [],
@@ -300,10 +301,9 @@ function createStubsPlugin(): Plugin {
         addHostCalls.push({ userId: ctx.userId, input });
         return { added: true };
       });
-      bus.registerService<unknown, unknown>('agent:apply-capability-grant', name, async (ctx, input) => {
-        grantCalls.push({ userId: ctx.userId, input });
-        return { attached: true };
-      });
+      bus.registerService<unknown, unknown>('connectors:get', name, async () => ({
+        connector: { keyMode: 'workspace', capabilities: { credentials: [] } },
+      }));
     },
   };
 }
@@ -1347,7 +1347,7 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
     };
     invokeScript = async (ctx) => {
       // The runner's pre-call, on the real policy: connector_propose is held for whoever is there
-      // (an attended request_capability no longer is: its own card asks, TASK-1135). Then the held
+      // (an attended request_connector isn't: its own card asks, TASK-1135). Then the held
       // result and the turn's end, the way the runners send them.
       const call = { id: `toolu_held_${invokes.length}`, name: 'connector_propose', input: { connectorId: 'calendar' } };
       holds.push(await theBus!.fire('tool:pre-call', ctx, call));
@@ -1424,8 +1424,8 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
     const { botId, agentId } = await supportBot();
     invokes.length = 0;
     invokeScript = async (ctx) => {
-      // connector_propose and not request_capability: an attended request_capability is no
-      // longer held, since its own card asks (TASK-1135).
+      // connector_propose and not request_connector: an attended request_connector is
+      // not held, since its own card asks (TASK-1135).
       const call = { id: `toolu_held_${invokes.length}`, name: 'connector_propose', input: { connectorId: invokes.length > 1 ? 'drive' : 'calendar' } };
       await theBus!.fire('tool:pre-call', ctx, call);
       await theBus!.fire('chat:stream-chunk', ctx, {
@@ -1541,7 +1541,6 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
     const { botId, agentId } = await supportBot();
     invokes.length = 0;
     addHostCalls.length = 0;
-    grantCalls.length = 0;
     invokeScript = turnFiring((ctx) => [
       { kind: 'host', reqId: ctx.reqId, host: 'api.example.com', sessionId: 'sess_compose_host' },
     ]);
@@ -1612,78 +1611,58 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
     }
   });
 
-  it("a skill that needs only a yes: the prompt follows the reply, a bystander's click is refused, and Mel's Allow attaches it after the real conversation agrees; an outsider's turn gets none (TASK-1095)", async () => {
+  /** The connectors the real @ax/agents has on this agent. */
+  const connectorsOn = async (agentId: string): Promise<unknown> =>
+    (await query('SELECT connector_attachments FROM agents_v1_agents WHERE agent_id = $1', [agentId]))[0]!['connector_attachments'];
+
+  it("a connector that needs only a yes: the prompt follows the reply, a bystander's click is refused, and Ada's Allow adds it after the real conversation agrees; an outsider's turn gets none (TASK-1095)", async () => {
     const { botId, agentId } = await supportBot();
     invokes.length = 0;
-    addHostCalls.length = 0;
-    grantCalls.length = 0;
-    // `request_capability`'s card, fired from inside the turn with the turn's own ctx, in the broker's
-    // shape: without `hosts` and `packages` Slack can't name its reach, and sends Mel to the web app (TASK-1135).
-    invokeScript = turnFiring(() => [
-      {
-        kind: 'skill',
-        skillId: 'calendar-booking',
-        description: 'Books meetings for you.',
-        hosts: [],
-        slots: [],
-        packages: { npm: [], pypi: [] },
-      },
-    ]);
+    // `request_connector`'s card, fired from inside the turn with the turn's own ctx, in the broker's shape.
+    invokeScript = turnFiring(() => [{ kind: 'connector', connectorId: 'calendar-booking', name: 'Calendar', needs: 'nothing' }]);
     try {
-      const melTs = nextTs();
+      const adaTs = nextTs();
       let mark = slackCalls.length;
-      expect((await deliverToOwnBot(botId, botMention(MEL, melTs, 'book it'))).status).toBe(200);
-      const attended = await invokedTurn(1);
+      expect((await deliverToOwnBot(botId, botMention(ADA, adaTs, 'book it'))).status).toBe(200);
+      await invokedTurn(1);
       let calls = await promptTurnCalls(mark);
       const [prompt] = promptsIn(calls);
-      expect(prompt).toMatchObject({ channel: SUPPORT_CHANNEL, threadTs: melTs });
+      expect(prompt).toMatchObject({ channel: SUPPORT_CHANNEL, threadTs: adaTs });
       expect(promptsIn(calls)).toHaveLength(1);
-      expect(JSON.stringify(prompt!.blocks)).toContain('Books meetings for you.');
+      expect(JSON.stringify(prompt!.blocks)).toContain('Wants to use Calendar.');
       expect(promptAt(calls)).toBeGreaterThan(calls.map((c) => c.method).indexOf('chat.stopStream'));
 
-      // Ada is not who asked: refused, nothing attached.
-      mark = slackCalls.length;
-      expect((await click(botId, ADA, prompt!, 'allow')).status).toBe(200);
-      calls = await slackCallsUntil(mark, 'chat.postEphemeral');
-      expect(String(callOf(calls, 'chat.postEphemeral').body['text'])).toBe('Only the person who asked can answer this.');
-      expect(grantCalls).toEqual([]);
-
-      // Mel's Allow: the real conversations:get agreed the conversation is hers on this agent,
-      // then the grant hears the prompt's four ids, as her.
+      // Mel is not who asked: refused, nothing added.
       mark = slackCalls.length;
       expect((await click(botId, MEL, prompt!, 'allow')).status).toBe(200);
-      calls = await slackCallsUntil(mark, 'chat.update');
-      expect(String(callOf(calls, 'chat.update').body['text'])).toBe("Connected. Send your message again and I'll use it.");
-      expect(grantCalls).toEqual([
-        {
-          userId: 'usr_mel',
-          input: {
-            conversationId: attended.ctx.conversationId,
-            userId: 'usr_mel',
-            agentId,
-            skillId: 'calendar-booking',
-          },
-        },
-      ]);
+      calls = await slackCallsUntil(mark, 'chat.postEphemeral');
+      expect(String(callOf(calls, 'chat.postEphemeral').body['text'])).toBe('Only the person who asked can answer this.');
+      expect(await connectorsOn(agentId)).toEqual([]);
 
-      // Carol's turn runs as Ada: no prompt, no grant.
+      // Ada's Allow: the real conversations:get agreed the conversation is hers on this agent,
+      // and she manages it, so the real agents:attach-connector adds it.
+      mark = slackCalls.length;
+      expect((await click(botId, ADA, prompt!, 'allow')).status).toBe(200);
+      calls = await slackCallsUntil(mark, 'chat.update');
+      expect(String(callOf(calls, 'chat.update').body['text'])).toBe("Added. Send your message again and I'll use it.");
+      expect(await connectorsOn(agentId)).toEqual(['calendar-booking']);
+
+      // Carol's turn runs as Ada: no prompt, for all that Ada could have said yes.
       mark = slackCalls.length;
       expect((await deliverToOwnBot(botId, botMention(CAROL, nextTs(), 'book it'))).status).toBe(200);
       await invokedTurn(2);
       await channelTurnCalls(mark);
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(promptsIn(slackCalls.slice(mark))).toEqual([]);
-      expect(grantCalls).toHaveLength(1);
     } finally {
       invokeScript = null;
       await dropAgent(agentId);
     }
   });
 
-  it("a skill that reaches a connector: a member's request isn't held, its card is the one prompt and names the host, and Allow attaches it; an outsider's is still held for the owner's Today (TASK-1135)", async () => {
+  it("a member's request for a connector isn't held, its card is the one prompt, and the real agent takes no yes from someone who doesn't manage it; an outsider's is still held for the owner's Today (TASK-1135)", async () => {
     const { botId, agentId } = await supportBot();
     invokes.length = 0;
-    grantCalls.length = 0;
     const verdicts: unknown[] = [];
     // The `n`th turn's pre-call verdict, once it has one (the turn reaches agent:invoke before the
     // real gate, which reads Postgres, has answered).
@@ -1691,10 +1670,10 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
       await vi.waitFor(() => expect(verdicts).toHaveLength(n), { timeout: 10_000 });
       return verdicts[n - 1];
     };
-    // `request_capability` on the real tool-policy and decisions. The broker isn't in this preset's
+    // `request_connector` on the real tool-policy and decisions. The broker isn't in this preset's
     // KEEP, so the script fires its card the way the broker does, once the call wasn't held.
     invokeScript = async (ctx) => {
-      const call = { id: `toolu_skill_${invokes.length}`, name: 'request_capability', input: { skillId: 'walk-weather-report' } };
+      const call = { id: `toolu_connector_${invokes.length}`, name: 'request_connector', input: { connectorId: 'weather' } };
       const verdict = await theBus!.fire('tool:pre-call', ctx, call);
       verdicts.push(verdict);
       if (isHold(verdict)) {
@@ -1707,14 +1686,7 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
         });
       } else {
         await theBus!.fire('chat:stream-chunk', ctx, { reqId: ctx.reqId, kind: 'text', text: 'Working on it.' });
-        await theBus!.fire('chat:permission-request', ctx, {
-          kind: 'skill',
-          skillId: 'walk-weather-report',
-          description: 'Gets the current weather for a city.',
-          hosts: ['api.open-meteo.com'],
-          slots: [],
-          packages: { npm: [], pypi: [] },
-        });
+        await theBus!.fire('chat:permission-request', ctx, { kind: 'connector', connectorId: 'weather', name: 'Weather', needs: 'nothing' });
       }
       await theBus!.fire('chat:turn-end', ctx, { reqId: ctx.reqId, reason: 'user-message-wait' });
     };
@@ -1722,7 +1694,7 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
       // Mel is there to answer: the call runs, nothing is held, and the card is the one question.
       const melTs = nextTs();
       let mark = slackCalls.length;
-      expect((await deliverToOwnBot(botId, botMention(MEL, melTs, 'use the weather skill'))).status).toBe(200);
+      expect((await deliverToOwnBot(botId, botMention(MEL, melTs, 'use the weather connector'))).status).toBe(200);
       const attended = await invokedTurn(1);
       expect(attended.ctx).toMatchObject({ userId: 'usr_mel', source: 'user' });
       expect(isHold(await verdictOf(1))).toBe(false);
@@ -1731,24 +1703,20 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
       const asked = promptsIn(calls);
       expect(asked).toHaveLength(1);
       expect(asked[0]).toMatchObject({ channel: SUPPORT_CHANNEL, threadTs: melTs });
-      expect(JSON.stringify(asked[0]!.blocks)).toContain('api.open-meteo.com');
       expect(sentText(calls)).not.toContain('I need your OK');
 
-      // Mel's Allow attaches it: one grant, as her.
+      // The broker doesn't fire this card for someone who can't manage the agent. If one ever
+      // came through, her Allow is still refused by the agent itself, and she's told why.
       mark = slackCalls.length;
       expect((await click(botId, MEL, asked[0]!, 'allow')).status).toBe(200);
       calls = await slackCallsUntil(mark, 'chat.update');
-      expect(String(callOf(calls, 'chat.update').body['text'])).toBe("Connected. Send your message again and I'll use it.");
-      expect(grantCalls).toHaveLength(1);
-      expect(grantCalls[0]).toMatchObject({
-        userId: 'usr_mel',
-        input: { conversationId: attended.ctx.conversationId, userId: 'usr_mel', agentId, skillId: 'walk-weather-report' },
-      });
+      expect(String(callOf(calls, 'chat.update').body['text'])).toBe('Only someone who manages me can add it, so nothing changed.');
+      expect(await connectorsOn(agentId)).toEqual([]);
 
       // Carol is no member: her turn runs as Ada with nobody there, so the call is still held, the
       // row waits in Ada's Today, and no prompt goes into the thread.
       mark = slackCalls.length;
-      expect((await deliverToOwnBot(botId, botMention(CAROL, nextTs(), 'use the weather skill'))).status).toBe(200);
+      expect((await deliverToOwnBot(botId, botMention(CAROL, nextTs(), 'use the weather connector'))).status).toBe(200);
       const external = await invokedTurn(2);
       expect(external.ctx).toMatchObject({ userId: 'usr_ada', source: 'external' });
       expect(isHold(await verdictOf(2))).toBe(true);
@@ -1756,9 +1724,9 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       const adaRows = await listDecisions('usr_ada');
       expect(adaRows).toHaveLength(1);
-      expect(adaRows[0]).toMatchObject({ ruleId: 'skills.request-capability', status: 'pending', ownerUserId: 'usr_ada' });
+      expect(adaRows[0]).toMatchObject({ ruleId: 'connectors.request', status: 'pending', ownerUserId: 'usr_ada' });
       expect(promptsIn(slackCalls.slice(mark))).toEqual([]);
-      expect(grantCalls).toHaveLength(1);
+      expect(await connectorsOn(agentId)).toEqual([]);
     } finally {
       invokeScript = null;
       await dropAgent(agentId);

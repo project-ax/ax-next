@@ -20,7 +20,7 @@ import { SlackApiError, type SlackApi } from './slack-api.js';
  *     registry, a field it won't keep) counts the same: nothing is posted.
  *     Logged as `slack_reply_failed` with stage `prompt` and a code. False,
  *     and what happens instead is the caller's: a request that waits in
- *     Today (a held call, a skill) gets the Today line instead; a host
+ *     Today (a held call, a connector) gets the Today line instead; a host
  *     prompt has nothing to fall back to (no Today item exists for it).
  *   - `ratelimited`: sent again after Slack's Retry-After, up to
  *     REPLY_RATE_LIMIT_RETRIES times, as a reply's own posts are
@@ -34,7 +34,7 @@ import { SlackApiError, type SlackApi } from './slack-api.js';
  * cleaned: both draws, the prompt and its answered redraw (answers.ts), clean
  * it themselves, and cleaned text cleaned again reads differently (blocks.ts).
  *
- * A request Slack can't take at all (a skill that needs a key) is posted with
+ * A request Slack can't take at all (a connector that needs a key) is posted with
  * `postLinkOnly` instead: its subject and a line sending the person to the
  * web app (blocks.ts `linkOnlyBlocks`), nothing to click, and nothing opened.
  *

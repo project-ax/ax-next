@@ -164,10 +164,11 @@ export const AUTHORISING_STATUSES: readonly DecisionStatus[] = [
  * stale (design §3.4). A producer with nothing legible to say may also send
  * null — the predicate still guards, it just has no sentence.
  *
- * `request_capability` (@ax/skill-broker) is the producer today. Every other tool
- * produces no predicate and its decisions are unguarded — correct for a call
- * with nothing meaningful to re-check, and the open question this task carries
- * forward for the rest of the catalog.
+ * NO TOOL PRODUCES ONE TODAY. The one that did asked to install a catalog
+ * skill, and skills are no longer installed. A decision whose tool produces none
+ * is unguarded — correct for a call with nothing meaningful to re-check. A row
+ * stored while there was a producer still carries its predicate, and approving
+ * it fails closed: nobody can say whether what it was checked against moved.
  */
 export interface FreshnessPredicate {
   kind: string;

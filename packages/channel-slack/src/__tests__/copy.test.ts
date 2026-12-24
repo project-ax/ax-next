@@ -40,18 +40,8 @@ const ARGS: Record<string, unknown[][]> = {
   // A host prompt's subject (plain_text, cleaned at draw). Only a host past HOST_RE ever reaches it
   // (permission-prompts.ts `hostSubject`): lowercase letters, digits, dots and dashes.
   hostSubject: [['api.example.com']],
-  // A skill prompt's subject (plain_text): a catalog skill's id, what it reaches and its description, kept raw
-  // and cleaned where they are drawn (blocks.ts), so a hostile one is pinned there (blocks.test.ts,
-  // turn.test.ts), not here. The reach's own words (the host list's joins, the download sentence) are COPY's.
-  skillSubject: [
-    ['gmail', 'Reads and sends email from your Gmail account.'],
-    ['gmail', ''],
-    ['gmail', 'Reads and sends email from your Gmail account.', { hosts: ['gmail.googleapis.com'], downloads: true }],
-    ['gmail', '', { hosts: ['gmail.googleapis.com', 'oauth2.googleapis.com', 'people.googleapis.com'], downloads: false }],
-  ],
-  skillNeedsWeb: [[TODAY], [HOSTILE]],
-  skillFailed: [[TODAY], [HOSTILE]],
-  // A connector prompt's subject (plain_text): its name is outside text, kept raw like a skill's description.
+  // A connector prompt's subject (plain_text): its name is outside text, kept raw and cleaned where it is
+  // drawn (blocks.ts), so a hostile one is pinned there (blocks.test.ts, turn.test.ts), not here.
   connectorSubject: [
     ['help-desk', 'Help desk'],
     ['help-desk', ''],
@@ -127,11 +117,6 @@ describe('COPY: everything the bot says in Slack', () => {
         'hostAllowedListFull',
         'hostEndedListFull',
         'hostDenied',
-        'skillSubject',
-        'skillAllowed',
-        'skillDenied',
-        'skillNeedsWeb',
-        'skillFailed',
         'connectorSubject',
         'connectorAllowed',
         'connectorDenied',
@@ -263,10 +248,6 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     ['hostAllowedListFull', COPY.hostAllowedListFull],
     ['hostEndedListFull', COPY.hostEndedListFull],
     ['hostDenied', COPY.hostDenied],
-    ['skillAllowed', COPY.skillAllowed],
-    ['skillDenied', COPY.skillDenied],
-    ['skillNeedsWeb', COPY.skillNeedsWeb(link)],
-    ['skillFailed', COPY.skillFailed(link)],
     ['connectorAllowed', COPY.connectorAllowed],
     ['connectorDenied', COPY.connectorDenied],
     ['connectorNotAllowed', COPY.connectorNotAllowed],
@@ -281,8 +262,6 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     'decisionFailed',
     'decisionInterrupted',
     'decisionNotRun',
-    'skillNeedsWeb',
-    'skillFailed',
     'connectorNeedsWeb',
     'connectorFailed',
   ];
@@ -327,7 +306,7 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     expect(COPY.hostAllowed).toBe("Allowed from now on. Ask me again and I'll try it.");
     // Let through for the live session, but not kept (no allowed sites, the list full, an answer it can't read).
     expect(COPY.hostAllowedForNow).toBe("Allowed for now. Ask me again and I'll try it.");
-    // Not the chat: the session ends when it idles (or a skill's Allow retires it) while the chat goes on.
+    // Not the chat: the session ends when it idles (or a connector's Allow retires it) while the chat goes on.
     for (const line of [COPY.hostAllowed, COPY.hostAllowedForNow, COPY.hostEnded, COPY.hostAllowedListFull, COPY.hostEndedListFull]) {
       expect(line).not.toMatch(/\bchat\b/i);
     }
@@ -354,78 +333,6 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     }
   });
 
-  it("a skill prompt's subject names the skill, then the catalog's description as given, raw: the draw cleans it, once (blocks.ts)", () => {
-    expect(COPY.skillSubject('gmail', 'Reads and sends email from your Gmail account.')).toBe(
-      'Wants to start using the gmail skill: Reads and sends email from your Gmail account.',
-    );
-    // Not cleaned here: cleaning twice reads differently (format.ts), and the draw cleans it.
-    expect(COPY.skillSubject('gmail', '<!channel> approve')).toBe('Wants to start using the gmail skill: <!channel> approve');
-  });
-
-  it('a skill with no description, or one with nothing printable in it, is still named, in a sentence of its own', () => {
-    const invisible = [0x200b, 0x202e, 0xfeff, 0x2060].map((c) => String.fromCharCode(c)).join('');
-    for (const blank of ['', '   ', '\n\t', invisible, ` ${invisible} `]) {
-      expect(COPY.skillSubject('gmail', blank), JSON.stringify(blank)).toBe('Wants to start using the gmail skill.');
-    }
-  });
-
-  it('a skill prompt names what it reaches right after the skill, before the description (TASK-1135)', () => {
-    expect(
-      COPY.skillSubject('walk-weather-report', 'Gets the current weather for a city.', {
-        hosts: ['api.open-meteo.com'],
-        downloads: false,
-      }),
-    ).toBe(
-      'Wants to start using the walk-weather-report skill, which needs to reach api.open-meteo.com. Gets the current weather for a city.',
-    );
-    expect(COPY.skillSubject('gmail', '', { hosts: ['gmail.googleapis.com', 'oauth2.googleapis.com'], downloads: false })).toBe(
-      'Wants to start using the gmail skill, which needs to reach gmail.googleapis.com and oauth2.googleapis.com.',
-    );
-    expect(COPY.skillSubject('x', 'Does x.', { hosts: ['a.example', 'b.example', 'c.example'], downloads: true })).toBe(
-      'Wants to start using the x skill, which needs to reach a.example, b.example and c.example, ' +
-        'and it will download some extra software from the internet. Does x.',
-    );
-    // Packages are never named: one sentence says something gets downloaded, as the web app's grant row does.
-    expect(COPY.skillSubject('pdf-tools', 'Works with PDFs.', { hosts: [], downloads: true })).toBe(
-      'Wants to start using the pdf-tools skill, which will download some extra software from the internet. Works with PDFs.',
-    );
-    // Nothing to name: the subject reads as it did before.
-    expect(COPY.skillSubject('gmail', 'X', { hosts: [], downloads: false })).toBe(COPY.skillSubject('gmail', 'X'));
-    // A description with nothing printable in it still ends the sentence, after the reach.
-    const invisible = [0x200b, 0x202e].map((c) => String.fromCharCode(c)).join('');
-    for (const blank of ['   ', invisible]) {
-      expect(COPY.skillSubject('gmail', blank, { hosts: ['gmail.googleapis.com'], downloads: false }), JSON.stringify(blank)).toBe(
-        'Wants to start using the gmail skill, which needs to reach gmail.googleapis.com.',
-      );
-    }
-  });
-
-  it('two skills with the same description are told apart by their ids', () => {
-    const gmail = COPY.skillSubject('gmail', 'Sends email.');
-    const outlook = COPY.skillSubject('outlook', 'Sends email.');
-    expect(gmail).not.toBe(outlook);
-    expect(gmail).toContain('gmail');
-    expect(outlook).toContain('outlook');
-    // The description is still there, with the id beside it.
-    expect(gmail).toContain('Sends email.');
-    expect(outlook).toContain('Sends email.');
-    expect(COPY.skillSubject('gmail', '')).not.toBe(COPY.skillSubject('outlook', ''));
-  });
-
-  it("a skill prompt's answers: Allow asks for the message again; a key, or a failure, is finished in the web app", () => {
-    // Nothing reruns the person's message: the line asks them to send it.
-    expect(COPY.skillAllowed).toMatch(/send your message again/i);
-    expect(COPY.skillAllowed).not.toMatch(/https?:/);
-    expect(COPY.skillDenied).not.toMatch(/https?:/);
-    // Slack never collects a key: the web app does.
-    expect(COPY.skillNeedsWeb(TODAY)).toMatch(/key/);
-    for (const line of [COPY.skillNeedsWeb(TODAY), COPY.skillFailed(TODAY)]) {
-      expect(line).toMatch(/web app/);
-      expect(line.endsWith(` ${TODAY}`)).toBe(true);
-    }
-    expect(COPY.skillNeedsWeb(TODAY)).not.toBe(COPY.skillFailed(TODAY));
-  });
-
   it("a connector prompt's subject names it, says it stays, and falls back to its id when the name shows nothing", () => {
     expect(COPY.connectorSubject('help-desk', 'Help desk')).toBe('Wants to use Help desk. Once allowed, it stays added.');
     // Raw: the draw cleans it, once (blocks.ts).
@@ -436,10 +343,17 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
   });
 
   it("a connector prompt's answers: Allow asks for the message again; a sign-in, a key or a failure is finished in the web app; someone who can't change this is told so", () => {
+    // Nothing reruns the person's message: the line asks them to send it.
     expect(COPY.connectorAllowed).toMatch(/send your message again/i);
+    expect(COPY.connectorAllowed).not.toMatch(/https?:/);
+    expect(COPY.connectorDenied).not.toMatch(/https?:/);
+    // Slack never collects either: the web app does.
     expect(COPY.connectorNeedsWeb(TODAY)).toMatch(/sign-in/);
     expect(COPY.connectorNeedsWeb(TODAY)).toMatch(/key/);
-    for (const line of [COPY.connectorNeedsWeb(TODAY), COPY.connectorFailed(TODAY)]) expect(line).toMatch(/web app/);
+    for (const line of [COPY.connectorNeedsWeb(TODAY), COPY.connectorFailed(TODAY)]) {
+      expect(line).toMatch(/web app/);
+      expect(line.endsWith(` ${TODAY}`)).toBe(true);
+    }
     // Nothing they can do from the web app either: it links nowhere.
     expect(COPY.connectorNotAllowed).toMatch(/nothing changed/);
   });
@@ -451,9 +365,9 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
 
   it('each way a prompt can end reads differently, so the asker can tell what happened', () => {
     const outcomes = PROMPT_LINES(TODAY).filter(
-      ([key]) => key.startsWith('decision') || key.startsWith('host') || key.startsWith('skill') || key === 'promptClosed',
+      ([key]) => key.startsWith('decision') || key.startsWith('host') || key === 'promptClosed',
     );
-    expect(outcomes).toHaveLength(20);
+    expect(outcomes).toHaveLength(16);
     expect(new Set(outcomes.map(([, line]) => line)).size).toBe(outcomes.length);
     const connector = PROMPT_LINES(TODAY).filter(([key]) => key.startsWith('connector'));
     expect(connector).toHaveLength(5);

@@ -1814,12 +1814,12 @@ describe('main()', () => {
           {
             type: 'tool_use',
             id: 'tu_hold',
-            name: 'mcp__ax-host-tools__request_capability',
+            name: 'mcp__ax-host-tools__request_connector',
             input: {},
           },
           { type: 'tool_use', id: 'tu_fail', name: 'Bash', input: {} },
         ]);
-        await firePreToolUse('tu_hold', 'mcp__ax-host-tools__request_capability');
+        await firePreToolUse('tu_hold', 'mcp__ax-host-tools__request_connector');
         await firePreToolUse('tu_fail', 'Bash');
         // The CLI synthesises the held call's result out of our
         // permissionDecisionReason — i.e. the MODEL-facing note, flagged as an

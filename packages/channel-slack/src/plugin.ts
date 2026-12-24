@@ -54,7 +54,7 @@ import { logCode } from './log-code.js';
 import { createMentionNames } from './mention-names.js';
 import { runMigrations, type ChannelSlackDatabase } from './migrations.js';
 import { createMutex } from './mutex.js';
-import { createConnectorAnswer, createHostAnswer, createSkillAnswer } from './permission-prompts.js';
+import { createConnectorAnswer, createHostAnswer } from './permission-prompts.js';
 import { createPromptRegistry } from './prompts.js';
 import { systemClock } from './reply-stream.js';
 import { createEventRouter } from './router.js';
@@ -205,12 +205,12 @@ import { followContinuation, type TurnDeps } from './turn.js';
 // the agent's allowed sites (added by the asker; on a team agent it covers
 // every member and an outsider's turn), even once that session has ended
 // (permission-prompts.ts: `proxy:add-host`, then `host-grants:grant`,
-// TASK-1208, TASK-1212). So does a catalog skill the
-// agent asked to use (request_capability's card): its Allow reads the
-// conversation back as the asker and checks its agent, as the web app's
-// `/api/chat/permission-decision` does, then attaches the skill
-// (`conversations:get`, then `agent:apply-capability-grant`). A skill that
-// needs a key gets a link to the web app instead: Slack never collects one.
+// TASK-1208, TASK-1212). So does a connector the
+// agent asked to use (request_connector's card): its Allow reads the
+// conversation back as the asker and checks its agent, then the connector's
+// own, then adds it (`conversations:get`, `connectors:get`,
+// `agents:attach-connector`). A connector that needs a sign-in or a key gets a
+// link to the web app instead: Slack never collects one.
 // ---------------------------------------------------------------------------
 
 export const PLUGIN_NAME = '@ax/channel-slack';
@@ -242,7 +242,6 @@ const RESET_CLEANUP_KEY = `${PLUGIN_NAME}/bootstrap-reset-cleanup`;
 export const TURN_EVENTS_KEY = `${PLUGIN_NAME}/turns`;
 
 const HELD_DEGRADATION = 'a call held in a Slack turn links to Today instead of showing Allow and Deny buttons';
-const SKILL_DEGRADATION = 'a skill request in a Slack turn links to the web app instead of showing buttons';
 const CONNECTOR_DEGRADATION = 'a connector request in a Slack turn links to the web app instead of showing buttons';
 
 const RESET_LEFT_APP_HINT =
@@ -342,20 +341,18 @@ export function createChannelSlackPlugin(config: ChannelSlackConfig): Plugin {
           hook: 'host-grants:grant',
           degradation: 'a website allowed from Slack is let through for the live session only, not kept for the agent',
         },
-        // Allow on a skill prompt: the conversation read back (its owner and
-        // agent), then the grant (permission-prompts.ts). Without either, a
-        // skill card gets a link to the web app instead (skillPromptFor).
-        { hook: 'agent:apply-capability-grant', degradation: SKILL_DEGRADATION },
-        { hook: 'conversations:get', degradation: SKILL_DEGRADATION },
-        // Allow on a connector prompt: after the same read back, the
-        // connector's own, then the add. Without either, a link as well.
+        // Allow on a connector prompt: the conversation read back (its owner and
+        // agent), the connector's own, then the add (permission-prompts.ts).
+        // Without any of them the card gets a link to the web app instead
+        // (connectorPromptFor).
+        { hook: 'conversations:get', degradation: CONNECTOR_DEGRADATION },
         { hook: 'connectors:get', degradation: CONNECTOR_DEGRADATION },
         { hook: 'agents:attach-connector', degradation: CONNECTOR_DEGRADATION },
         // An Allow binds the continuation it woke to the conversation, as the web app does (decision-answer.ts).
         {
           hook: 'conversations:bind-session',
           degradation:
-            "an Allow's continuation isn't bound to its conversation, so a skill Allow or the idle reaper can end it, and the 15-minute cap can't stop it",
+            "an Allow's continuation isn't bound to its conversation, so the idle reaper can end it, and the 15-minute cap can't stop it",
         },
       ],
       subscribes: [RESET_CLEANUP, AGENTS_DELETED, MEMORY_PRE_CAPTURE_HOOK, ...TURN_EVENT_HOOKS],
@@ -586,7 +583,6 @@ export function createChannelSlackPlugin(config: ChannelSlackConfig): Plugin {
                     follow: (c) => void followContinuation(turnDeps, c),
                   }),
                   host: createHostAnswer({ bus }),
-                  skill: createSkillAnswer({ bus, publicOrigin }),
                   connector: createConnectorAnswer({ bus, publicOrigin }),
                 },
               }),

@@ -1,14 +1,12 @@
 import { PluginError, type AgentContext, type HookBus } from '@ax/core';
 import type { Answer, SubjectAnswer } from './answers.js';
 import { COPY } from './copy.js';
-import { cleanPromptSubject } from './format.js';
 import type { Prompt } from './prompts.js';
-import type { PermissionIn, SkillReach } from './turn-registry.js';
+import type { PermissionIn } from './turn-registry.js';
 
 /**
  * The `chat:permission-request` cards, asked about in Slack (TASK-1095): a
- * host the sandbox was refused, and a catalog skill or a connector the agent
- * asked to use.
+ * host the sandbox was refused, and a connector the agent asked to use.
  *
  * A HOST. The egress proxy lets a session reach only the hosts on its
  * allowlist; when the sandbox tries another, chat-orchestrator fires the
@@ -79,56 +77,6 @@ import type { PermissionIn, SkillReach } from './turn-registry.js';
  * a personal agent only its owners add one, and on a shared personal agent
  * anyone who can use it does, as on a team agent (TASK-1248).
  *
- * A SKILL: a catalog skill the agent asked to use (`request_capability`'s
- * card, kind `skill`), asked about in a DM or an attended turn after its
- * reply. The card comes in the turn itself: tool-policy holds
- * `request_capability` only when nobody is there to answer its card
- * (TASK-1135). Its subject names the skill's id, what it reaches (the card's
- * hosts, and one sentence when it downloads packages, never which), then the
- * catalog skill's description (`COPY.skillSubject`). The description is text
- * its author wrote; the hosts come from the skill's admin-approved
- * connectors, but they are outside text all the same. All of it is shown
- * only as the prompt's plain_text subject (cleaned there), never in mrkdwn,
- * a notification or a log. The card waits in Today too
- * (channel-web keeps it there), so its prompt links Today. Allow is offered
- * only on a reach the subject names whole: every host one the egress proxy
- * would take (HOST_RE), and the id and reach unchanged by the subject's
- * cleaning and cap. Anything else (a card without the broker's `hosts` and
- * `packages`, a host the proxy would refuse, more than the subject can hold)
- * gets a link to the web app, whose subject leaves the reach out rather than
- * show part of it. Slack never collects a key: a card that needs one, or a
- * bus without the two hooks Allow needs, gets that link too, instead of
- * buttons (`skillPromptFor`), and nothing is opened for it.
- *
- *   - Allow does what the web app's `/api/chat/permission-decision` does
- *     (channel-web routes-chat.ts `postPermissionDecision`), as the
- *     prompt's user, every check before the grant:
- *
- *       1. `agents:resolve`, for the prompt's user and agent: the click gate
- *          already asked it (answers.ts step 7).
- *       2. `conversations:get { conversationId, userId }`, the prompt's: the
- *          conversation is theirs (@ax/conversations refuses anyone else's,
- *          and re-checks the agent), and its frozen agent is the prompt's.
- *       3. `agent:apply-capability-grant { conversationId, userId, agentId,
- *          skillId }`, all four the prompt's, never the click's or the
- *          card's: it attaches the skill for that person on that agent, and
- *          retires the conversation's warm session so their next message
- *          starts with it. It checks nothing itself, so the two checks above
- *          are the only ones. Never the authored-skill grant:
- *          `request_capability` fires cards for catalog skills only.
- *
- *       attached (true, or false: already there)  → skillAllowed
- *       not theirs, another agent's, gone, an
- *       answer it can't read, the skill gone
- *       from the catalog, a hook not on the bus   → skillFailed (logged by code)
- *       anything else                             → thrown to the gate: "try again"
- *
- *     Every line settles the prompt; attaching twice changes nothing. The
- *     grant is called JOINED, as the host's add is; the read is a plain call
- *     (past its deadline it has changed nothing).
- *   - Deny: nothing is called (the web app's "Not now" is its own record).
- *     skillDenied.
- *
  * A CONNECTOR the agent asked to use (`request_connector`'s card, kind
  * `connector`). The tool fires it only for someone who may change this
  * agent's connectors, never for one whose shared key nobody has saved, and
@@ -136,15 +84,19 @@ import type { PermissionIn, SkillReach } from './turn-registry.js';
  * Allow and Deny. A sign-in or a key, or a bus without the three hooks Allow
  * calls: a link to the web app, and nothing is opened (`connectorPromptFor`).
  * Its name is whatever the person who made it typed: shown only as the
- * prompt's plain_text subject, like a skill's description. The card waits in
- * Today too.
+ * prompt's plain_text subject (cleaned there), never in mrkdwn, a
+ * notification or a log. The card waits in Today too (channel-web keeps it
+ * there), so its prompt links Today.
  *
  *   - Allow does what the web app's own Add does (channel-web
  *     routes-workspace.ts `attachConnector`), as the prompt's user, every
  *     check before the add:
  *
- *       1. and 2. the skill's two: `agents:resolve` at the gate, then the
- *          prompt's conversation read back as its user's.
+ *       1. `agents:resolve`, for the prompt's user and agent: the click gate
+ *          already asked it (answers.ts step 7).
+ *       2. `conversations:get { conversationId, userId }`, the prompt's: the
+ *          conversation is theirs (@ax/conversations refuses anyone else's,
+ *          and re-checks the agent), and its frozen agent is the prompt's.
  *       3. `connectors:get { userId, connectorId }`: they can still see it,
  *          and it still takes nothing but a yes. A prompt lives a day, and
  *          the connector may have been edited since.
@@ -163,8 +115,8 @@ import type { PermissionIn, SkillReach } from './turn-registry.js';
  *   - Deny: nothing is called. connectorDenied.
  *
  * Logs (`slack_prompt_failed`) name the install, the kind, a stage and a
- * code: never the host, the session, the skill, its description, the
- * connector, its name, an id or a token.
+ * code: never the host, the session, the connector, its name, an id or a
+ * token.
  */
 
 /**
@@ -275,74 +227,17 @@ export function createHostAnswer(d: { bus: HookBus }): SubjectAnswer {
   };
 }
 
-// ── A catalog skill ─────────────────────────────────────────────────────────
+// ── A connector ─────────────────────────────────────────────────────────────
 
-/** What Allow on a skill prompt calls (chat-orchestrator). Optional: without it, a skill card links to the web app. */
-export const APPLY_GRANT = 'agent:apply-capability-grant';
-/** The ownership read Allow on a skill or a connector makes first (@ax/conversations). Optional: without it, both link too. */
+/** The ownership read Allow on a connector makes first (@ax/conversations). Optional: without it, a link. */
 export const CONVERSATION_GET = 'conversations:get';
 
-/** A skill card, as the turn registry hands it on (turn-registry.ts). */
-export type SkillCard = Extract<PermissionIn, { kind: 'skill' }>;
-
-/**
- * The card's reach when a prompt can name it whole, else null:
- *
- *   - null when the card didn't carry it in the broker's shape;
- *   - the reach itself when there is nothing in it to name;
- *   - null when any host is one the egress proxy would refuse (HOST_RE);
- *   - null unless the subject up to its description (the id and the reach)
- *     reads exactly the same once cleaned (`cleanPromptSubject`): nothing in
- *     it cut by the cap, marked or changed.
- *
- * The description comes after the reach (`COPY.skillSubject`), the head
- * ends in a full stop, and nothing after a full stop changes how the text
- * before it is cleaned (format.ts `cleanLine`: no rule that marks or merges
- * reads past one). So a subject whose head passes keeps every host,
- * unchanged, wherever it is drawn: the prompt (after prompt-post.ts cuts it
- * to the same cap), its answered redraw, and the web link.
- */
-function nameableReach(p: SkillCard): SkillReach | null {
-  const reach = p.reach;
-  if (reach === null) return null;
-  if (reach.hosts.length === 0 && !reach.downloads) return reach;
-  if (!reach.hosts.every((host) => HOST_RE.test(host))) return null;
-  const head = COPY.skillSubject(p.skillId, '', reach);
-  return cleanPromptSubject(head) === head ? reach : null;
-}
-
-/**
- * How a skill card is asked about in Slack, and with what subject
- * (`COPY.skillSubject`: its id, what it reaches and its description, raw:
- * the draw cleans it):
- *
- *   - `buttons`: Allow and Deny. Only a card that needs nothing but a yes,
- *     whose reach the subject names whole (`nameableReach`), on a bus with
- *     both hooks Allow calls.
- *   - `web`: its subject and a link to the web app, nothing to click. A card
- *     that needs a key (Slack never collects one), a reach the subject can't
- *     name whole (the subject then leaves the reach out: a host is never
- *     shown cut or altered; the web app shows it whole), or a bus without
- *     the grant or the ownership read that must come before it.
- */
-export function skillPromptFor(
-  p: SkillCard,
-  bus: Pick<HookBus, 'hasService'>,
-): { kind: 'buttons'; subjectText: string } | { kind: 'web'; subjectText: string } {
-  const reach = nameableReach(p);
-  const subjectText = COPY.skillSubject(p.skillId, p.description, reach ?? undefined);
-  if (reach === null || p.needsKey || !bus.hasService(APPLY_GRANT) || !bus.hasService(CONVERSATION_GET)) {
-    return { kind: 'web', subjectText };
-  }
-  return { kind: 'buttons', subjectText };
-}
-
-/** conversations:get's refusals: not the person's (or gone), or its agent out of their reach. The web route's 404. */
+/** conversations:get's refusals: not the person's (or gone), or its agent out of their reach. */
 const NOT_THEIRS: ReadonlySet<string> = new Set(['not-found', 'forbidden']);
 
 /**
- * The web route's ownership check: the prompt's conversation is its user's,
- * and its frozen agent is the prompt's. `null` when it holds, else the code
+ * The ownership check: the prompt's conversation is its user's, and its
+ * frozen agent is the prompt's. `null` when it holds, else the code
  * to log. A read: past the bus's deadline it acted on nothing, so a plain
  * call. Any other failure is thrown to the gate.
  */
@@ -361,62 +256,6 @@ async function ownershipRefusal(bus: HookBus, ctx: AgentContext, prompt: Prompt)
   if (!isRecord(conversation)) return 'bad-response';
   return conversation['agentId'] === prompt.agentId ? null : 'other-agent';
 }
-
-/** The grant's one refusal: the skill left the catalog after it was asked for. Trying again can't help. */
-const GRANT_REFUSALS: ReadonlySet<string> = new Set(['skill-not-found']);
-
-export function createSkillAnswer(d: { bus: HookBus; publicOrigin: string }): SubjectAnswer {
-  // Today: the web app's workspace root (channel-web `WORKSPACE_ROOT_PATH`), where the card waits too.
-  const todayLink = `${d.publicOrigin}/workspace`;
-
-  return async (ctx, prompt, action, extra) => {
-    const subject = prompt.subject;
-    const closed: Answer = { line: COPY.promptClosed, settle: true };
-    // The gate hands this answer skill prompts only.
-    if (subject.kind !== 'skill') return closed;
-    if (action === 'deny') return { line: COPY.skillDenied, settle: true };
-    // No other button exists (blocks.ts `actionOf`); one this build doesn't know does nothing.
-    if (action !== 'allow') return closed;
-
-    /** Not connected from here, for a reason trying again can't change: logged by code, then the web app. */
-    const failed = (stage: 'ownership' | 'grant', code: string): Answer => {
-      try {
-        ctx.logger.warn('slack_prompt_failed', { installId: extra.install.installId, kind: 'skill', stage, code });
-      } catch {
-        // A log line never changes an answer.
-      }
-      return { line: COPY.skillFailed(todayLink), settle: true };
-    };
-    if (!d.bus.hasService(CONVERSATION_GET) || !d.bus.hasService(APPLY_GRANT)) return failed('grant', 'unavailable');
-
-    // 2. The web route's ownership check.
-    const refused = await ownershipRefusal(d.bus, ctx, prompt);
-    if (refused !== null) return failed('ownership', refused);
-
-    // 3. The grant, which checks nothing itself: everything in it is the prompt's.
-    let out: unknown;
-    try {
-      out = await d.bus.callJoined<
-        { conversationId: string; userId: string; agentId: string; skillId: string },
-        unknown
-      >(APPLY_GRANT, ctx, {
-        conversationId: prompt.conversationId,
-        userId: prompt.userId,
-        agentId: prompt.agentId,
-        skillId: subject.skillId,
-      });
-    } catch (err) {
-      if (err instanceof PluginError && GRANT_REFUSALS.has(err.code)) return failed('grant', err.code);
-      throw err;
-    }
-    // `attached: false` is a skill already attached: connected all the same, as the web app reads it.
-    if (isRecord(out) && typeof out['attached'] === 'boolean') return { line: COPY.skillAllowed, settle: true };
-    // It may have attached: the web app, not "try again".
-    return failed('grant', 'bad-response');
-  };
-}
-
-// ── A connector ─────────────────────────────────────────────────────────────
 
 /** What Allow on a connector prompt calls, after CONVERSATION_GET (@ax/connectors, @ax/agents). Optional: without either, a link. */
 export const CONNECTOR_GET = 'connectors:get';

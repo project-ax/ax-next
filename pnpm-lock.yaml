@@ -2369,15 +2369,9 @@ importers:
       '@ax/database-postgres':
         specifier: workspace:*
         version: link:../database-postgres
-      '@ax/mcp-client':
-        specifier: workspace:*
-        version: link:../mcp-client
       '@ax/routines':
         specifier: workspace:*
         version: link:../routines
-      '@ax/skill-broker':
-        specifier: workspace:*
-        version: link:../skill-broker
       '@ax/test-harness':
         specifier: workspace:*
         version: link:../test-harness

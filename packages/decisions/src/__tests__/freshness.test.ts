@@ -20,8 +20,8 @@ import {
 } from '../freshness.js';
 import type { FreshnessPredicate } from '../types.js';
 
-const TOOL = 'request_capability';
-const CALL = { id: 'call-1', name: TOOL, input: { skillId: 'linear' } };
+const TOOL = 'request_connector';
+const CALL = { id: 'call-1', name: TOOL, input: { connectorId: 'linear' } };
 
 /** A context whose log lines are captured instead of printed. */
 function ctxWithLog(): { ctx: AgentContext; lines: Record<string, unknown>[] } {
@@ -346,7 +346,7 @@ describe('auditFreshnessPairs', () => {
 
   it('ignores every other service on the bus', async () => {
     const bus = busWith({
-      'tool:execute:request_capability': async () => ({ ok: true }),
+      'tool:execute:request_connector': async () => ({ ok: true }),
       'tool-policy:evaluate': async () => ({ verdict: 'allow' }),
     });
     const { ctx } = ctxWithLog();

@@ -1,7 +1,7 @@
 import { SERVICE_RESTART_ALLOWED_TOOLS } from '@ax/chat-orchestrator';
 import { HookBus, makeAgentContext, type ToolDescriptor } from '@ax/core';
 import { DISPATCHER_DEPENDENCIES } from '@ax/ipc-core';
-import { REQUEST_CAPABILITY_DESCRIPTOR, SEARCH_CATALOG_DESCRIPTOR } from '@ax/skill-broker';
+import { REQUEST_CONNECTOR_DESCRIPTOR } from '@ax/skill-broker';
 import { ARTIFACT_PUBLISH_DESCRIPTOR, SHOW_VISUAL_DESCRIPTOR } from '@ax/tool-artifact-publish';
 import { CONNECTOR_PROPOSE_DESCRIPTOR } from '@ax/tool-connector-propose';
 // Derived, not copied: the assertions below check that the preset applies THE
@@ -596,7 +596,7 @@ describe('@ax/preset-k8s wiring', () => {
     // — the hook name depends on the recorded call, so no manifest can name it
     // — exactly as `tool.execute-host` does.
     expect(d!.manifest.calls).toEqual(['database:get-instance', 'tool-policy:evaluate']);
-    expect(d!.manifest.calls).not.toContain('tool:execute:request_capability');
+    expect(d!.manifest.calls).not.toContain('tool:execute:request_connector');
     // `agents:deleted` (TASK-718): a deleted agent's decisions go with it. The
     // gate is still the only `tool:pre-call` subscriber.
     expect(d!.manifest.subscribes).toEqual(['tool:pre-call', 'agents:deleted']);
@@ -651,7 +651,7 @@ describe('@ax/preset-k8s wiring', () => {
     expect(registered.has('conversations:bind-session')).toBe(true);
   });
 
-  it('loads the freshness producers the guard has nothing to guard without (TASK-228)', () => {
+  it('no tool ships half of a freshness pair, and none ships one today (TASK-228)', () => {
     // THE REASON THIS TEST EXISTS. `tool-freshness:capture:<tool>` /
     // `tool-freshness:check:<tool>` are reached through the dynamic-hook
     // exception, so @ax/decisions can declare NOTHING about them — not a
@@ -659,22 +659,20 @@ describe('@ax/preset-k8s wiring', () => {
     // write. Nothing fails when a producer disappears: every decision for that
     // tool silently becomes unguarded and the surface looks completely fine.
     //
-    // This assertion is the whole of that safety net.
+    // This assertion is the whole of that safety net. A tool that gets a pair
+    // is named here on purpose, so losing it again fails.
     const plugins = createK8sPlugins({ ...stubConfig, allowUserInstalledSkills: true });
-    const registered = new Set(plugins.flatMap((p) => p.manifest.registers));
+    const pairs = plugins.flatMap((p) => p.manifest.registers).filter((hook) => hook.startsWith('tool-freshness:'));
+    expect(pairs).toEqual([]);
+  });
 
-    // The cheap-and-obvious producer: one catalog read, always loaded because
-    // @ax/skill-broker is pushed unconditionally.
-    expect(registered.has('tool-freshness:capture:request_capability')).toBe(true);
-    expect(registered.has('tool-freshness:check:request_capability')).toBe(true);
-
-    // `connector_propose` has no freshness pair: a replayed call only files a
-    // request for an admin and cannot replace a live connector.
-    expect(registered.has('tool-freshness:capture:connector_propose')).toBe(false);
-    expect(registered.has('tool-freshness:check:connector_propose')).toBe(false);
-
-    // And the world the producer reads.
-    expect(registered.has('skills:get')).toBe(true);
+  // Every agent has its skills already: nothing here lets one look for a skill or ask for it.
+  it('registers no tool for finding or asking for a skill', () => {
+    const plugins = createK8sPlugins({ ...stubConfig, allowUserInstalledSkills: true });
+    const tools = plugins.flatMap((p) => p.manifest.registers).filter((hook) => hook.startsWith('tool:execute:'));
+    expect(tools).toContain('tool:execute:request_connector');
+    expect(tools).not.toContain('tool:execute:request_capability');
+    expect(tools).not.toContain('tool:execute:search_catalog');
   });
 
   it('loads the connector tool inventory and the producers it calls (TASK-735)', () => {
@@ -815,8 +813,7 @@ describe('@ax/preset-k8s wiring', () => {
   // from a third party, so they get no phrase and fall to T0 by design.
   // -------------------------------------------------------------------------
   const BUILTIN_TOOL_DESCRIPTORS: ToolDescriptor[] = [
-    SEARCH_CATALOG_DESCRIPTOR,
-    REQUEST_CAPABILITY_DESCRIPTOR,
+    REQUEST_CONNECTOR_DESCRIPTOR,
     WEB_SEARCH_DESCRIPTOR,
     WEB_EXTRACT_DESCRIPTOR,
     ARTIFACT_PUBLISH_DESCRIPTOR,
@@ -1384,21 +1381,16 @@ describe('@ax/preset-k8s wiring', () => {
         hook: 'host-grants:grant',
         degradation: 'a website allowed from Slack is let through for the live session only, not kept for the agent',
       },
-      // A catalog skill the agent asked to use gets Allow and Deny too: its conversation is read back
-      // (@ax/conversations), then the skill is attached (@ax/chat-orchestrator), as the web app does.
-      ...['agent:apply-capability-grant', 'conversations:get'].map((hook) => ({
-        hook,
-        degradation: 'a skill request in a Slack turn links to the web app instead of showing buttons',
-      })),
-      // A connector the agent asked to use: read back, then added from Slack.
-      ...['connectors:get', 'agents:attach-connector'].map((hook) => ({
+      // A connector the agent asked to use gets Allow and Deny too: its conversation and the
+      // connector are read back, then it is added to the agent, as the web app does.
+      ...['conversations:get', 'connectors:get', 'agents:attach-connector'].map((hook) => ({
         hook,
         degradation: 'a connector request in a Slack turn links to the web app instead of showing buttons',
       })),
       // A continuation an Allow woke is bound to its conversation, as the web app binds it (TASK-1150).
       {
         hook: 'conversations:bind-session',
-        degradation: "an Allow's continuation isn't bound to its conversation, so a skill Allow or the idle reaper can end it, and the 15-minute cap can't stop it",
+        degradation: "an Allow's continuation isn't bound to its conversation, so the idle reaper can end it, and the 15-minute cap can't stop it",
       },
     ]);
     expect(slack!.manifest.subscribes).toEqual([

@@ -68,12 +68,13 @@ describe('JIT capability-handoff note', () => {
     expect(note).toContain('continue automatically');
   });
 
-  // TASK-56 (design §13): a needed-capability cold-start narrates "I've asked
-  // your admin to add it" (approval-pending), NOT an error.
-  it('narrates cold-start as an admin request, not an error', () => {
+  // Nothing files a request on the agent's behalf any more, so it must not say one was filed.
+  it('is about connectors, and never claims an admin was asked', () => {
     const note = capabilityHandoffNote().toLowerCase();
-    expect(note).toContain('asked your admin');
-    expect(note).toContain('not an error');
+    expect(note).toContain('connector');
+    expect(note).not.toContain('asked your admin');
+    expect(note).not.toContain('administrator');
+    expect(note).not.toContain('catalog');
   });
 });
 

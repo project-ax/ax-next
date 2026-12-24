@@ -124,7 +124,7 @@ describe('evaluate — layered verdicts through the bus', () => {
     };
     const h = await boot({ verdictStore: store });
     expect(await verdictOf(h, 'Read')).toBe('allow');
-    expect(await verdictOf(h, 'request_capability')).toBe('hold');
+    expect(await verdictOf(h, 'request_connector')).toBe('hold');
     expect(reads).toBe(0);
     await verdictOf(h, 'Bash');
     expect(reads).toBe(1);
@@ -276,7 +276,7 @@ describe('set-agent-override — tighten-only', () => {
 
   it('refuses keys outside the closed list and malformed input', async () => {
     const h = await boot();
-    for (const k of ['Task', 'request_capability', 'connector_propose', 'skill_propose', 'Read', 'mcp..x']) {
+    for (const k of ['Task', 'request_connector', 'connector_propose', 'skill_propose', 'Read', 'mcp..x']) {
       expect(await setOverride(h, k, 'deny')).toEqual({ ok: false, reason: 'invalid-key' });
     }
     expect(await setOverride(h, 'Bash', 'maybe' as PolicyVerdict)).toEqual({ ok: false, reason: 'invalid-verdict' });

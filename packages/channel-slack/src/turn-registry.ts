@@ -23,10 +23,10 @@ import type { TurnMode } from './turn.js';
  *
  *   - `chat:permission-request` (a card asking the person's OK): a `host` card
  *     names its turn by the payload's `reqId` (the firing ctx is the egress
- *     proxy's, not the turn's); a `skill` or `connector` card is matched by
- *     the firing ctx's conversation (the broker fires it from the runner's IPC
- *     ctx: a fresh reqId, the real conversation), to every sink in it. Any
- *     other `kind` is dropped. channel-web's `sse.ts` does the same.
+ *     proxy's, not the turn's); a `connector` card is matched by the firing
+ *     ctx's conversation (the broker fires it from the runner's IPC ctx: a
+ *     fresh reqId, the real conversation), to every sink in it. Any other
+ *     `kind` is dropped. channel-web's `sse.ts` does the same.
  *
  * That last condition is ours, not channel-web's. A dark turn-end before a
  * turn has begun is another turn's: a warm agent's reaction to a Deny runs
@@ -56,33 +56,15 @@ export const TURN_EVENT_HOOKS = [
 ] as const;
 
 /**
- * What a skill card says the skill will reach, the same two fields the web
- * app's grant row draws: the hosts it needs, and whether it downloads any
- * packages (never which: the web app doesn't name them either).
- */
-export interface SkillReach {
-  readonly hosts: readonly string[];
-  readonly downloads: boolean;
-}
-
-/**
  * A `chat:permission-request` card as channel-slack reads it: only the fields
  * it needs, each checked with typeof. Strings pass through untouched
- * (a `host` is whatever the sandbox tried to reach, and a skill's hosts are
- * outside text too: validating them is the prompt's job, not the
- * registry's). `needsKey` is true unless the card has a `slots` array whose
- * every slot is an object with `haveExisting === true`: Slack never collects
- * a key, so anything not provably key-free needs the web. `reach` is null
- * when the card's `hosts` or `packages` isn't the broker's shape (an array of
- * strings; a record whose `npm` and `pypi` are arrays): the card is still
- * kept, and its prompt sends the person to the web app, since Slack offers
- * Allow only on a reach it can show (permission-prompts.ts). A connector's
- * `needs` is what adding it takes besides a yes; a card that doesn't say is
- * dropped.
+ * (a `host` is whatever the sandbox tried to reach: validating it is the
+ * prompt's job, not the registry's). A connector's `needs` is what adding it
+ * takes besides a yes; a card that doesn't say is dropped, and so is a card
+ * of any other kind.
  */
 export type PermissionIn =
   | { kind: 'host'; host: string; sessionId: string }
-  | { kind: 'skill'; skillId: string; description: string; needsKey: boolean; reach: SkillReach | null }
   | { kind: 'connector'; connectorId: string; name: string; needs: 'nothing' | 'sign-in' | 'key' };
 
 /**
@@ -125,7 +107,7 @@ export interface TurnSink {
   end(): void;
   /** The turn's `chat:turn-error`, with only its string `reason` and `detail`. */
   error(e: TurnErrorIn): void;
-  /** A card asking for the person's OK, for this turn (host) or conversation (skill, connector). */
+  /** A card asking for the person's OK, for this turn (host) or conversation (connector). */
   permission?(p: PermissionIn): void;
 }
 
@@ -166,47 +148,11 @@ function nonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-function keyFree(slots: unknown): boolean {
-  return Array.isArray(slots) && slots.every((s) => isRecord(s) && s['haveExisting'] === true);
-}
-
-function isString(value: unknown): value is string {
-  return typeof value === 'string';
-}
-
-/**
- * A skill card's reach (SkillReach), or null unless `hosts` is an array of
- * strings and `packages` a record whose `npm` and `pypi` are arrays. The
- * hosts are copied before they are checked, so what is checked is what is
- * kept; only the packages' count is read, never their names.
- */
-function reachOf(hosts: unknown, packages: unknown): SkillReach | null {
-  if (!Array.isArray(hosts) || !isRecord(packages)) return null;
-  const kept: unknown[] = [...hosts];
-  if (!kept.every(isString)) return null;
-  const { npm, pypi } = packages;
-  if (!Array.isArray(npm) || !Array.isArray(pypi)) return null;
-  return { hosts: kept, downloads: npm.length + pypi.length > 0 };
-}
-
 /** The card's own fields, or null for any other kind or a field of the wrong type. */
 function narrowPermission(payload: Record<string, unknown>): PermissionIn | null {
   if (payload['kind'] === 'host') {
     const { host, sessionId } = payload;
     return nonEmptyString(host) && nonEmptyString(sessionId) ? { kind: 'host', host, sessionId } : null;
-  }
-  if (payload['kind'] === 'skill') {
-    const { skillId, description } = payload;
-    if (!nonEmptyString(skillId)) return null;
-    if (description !== undefined && typeof description !== 'string') return null;
-    return {
-      kind: 'skill',
-      skillId,
-      description: description ?? '',
-      needsKey: !keyFree(payload['slots']),
-      // A reach it can't read keeps the card: its prompt goes to the web app instead (PermissionIn).
-      reach: reachOf(payload['hosts'], payload['packages']),
-    };
   }
   if (payload['kind'] === 'connector') {
     const { connectorId, name, needs } = payload;

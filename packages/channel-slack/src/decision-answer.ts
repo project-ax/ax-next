@@ -27,8 +27,7 @@ import type { ContinuationRequest } from './turn.js';
  *     Then it binds that id to the conversation's live session
  *     (`conversations:bind-session`, the session read off
  *     `conversations:get`), as channel-web's approve route does (TASK-1150).
- *     That binding is how the host sees the turn running: a skill Allow
- *     during it marks the session instead of ending it, the idle reaper
+ *     That binding is how the host sees the turn running: the idle reaper
  *     holds off, and the cap's stop reaches it. @ax/conversations clears it
  *     when the turn ends. The bind is a compare-and-set over the session it
  *     read (TASK-1256): if the row no longer names that session by then (a

@@ -164,8 +164,8 @@ export function cleanStatusTitle(text: string): string {
 
 /**
  * An approval prompt's subject (blocks.ts): words from outside COPY (a
- * decision's host-authored summary, which can name a tool; a host; a skill's
- * description) made fit for the prompt's `plain_text` section by the status
+ * decision's host-authored summary, which can name a tool; a host; a
+ * connector's name) made fit for the prompt's `plain_text` section by the status
  * title's recipe, `cleanLine`, at PROMPT_SUBJECT_MAX. Whether `plain_text`
  * would read a reference or a broadcast at all is unmeasured (TASK-1097's
  * walk), so the marks are defense in depth. Empty when nothing printable is

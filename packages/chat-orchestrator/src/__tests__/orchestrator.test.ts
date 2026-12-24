@@ -1406,8 +1406,6 @@ describe('chat-orchestrator', () => {
       allowedTools: [
         'file.read',
         'bash.exec',
-        'search_catalog',
-        'request_capability',
         'request_connector',
         'skill_propose',
         'connector_propose',
@@ -1708,8 +1706,8 @@ describe('chat-orchestrator', () => {
   });
 
   // -------------------------------------------------------------------------
-  // TASK-51 (JIT §P4) — the always-on broker tools (search_catalog +
-  // request_capability) are locked into every MULTI-TENANT (non-wildcard)
+  // TASK-51 (JIT §P4) — the always-on broker tools (request_connector and the
+  // two proposal tools) are locked into every MULTI-TENANT (non-wildcard)
   // agent's effective allowedTools at session-open, while the empty-empty
   // wildcard sentinel is preserved. We assert on the frozen agentConfig that
   // flows into sandbox:open-session (lastSandboxInput.owner.agentConfig).
@@ -1775,8 +1773,6 @@ describe('chat-orchestrator', () => {
     // Agent's own tool first, broker tools appended (order-stable).
     expect(getConfig().allowedTools).toEqual([
       'file.read',
-      'search_catalog',
-      'request_capability',
       'request_connector',
       'skill_propose',
       'connector_propose',
@@ -1829,8 +1825,6 @@ describe('chat-orchestrator', () => {
     // Non-wildcard via mcpConfigIds → allowedTools was [] but gets the broker
     // tools (the agent's mcp tools still come through the mcpConfigIds path).
     expect(getConfig().allowedTools).toEqual([
-      'search_catalog',
-      'request_capability',
       'request_connector',
       'skill_propose',
       'connector_propose',
@@ -1844,7 +1838,7 @@ describe('chat-orchestrator', () => {
         agent: {
           ...TEST_AGENT,
           id: 'a-resolved',
-          allowedTools: ['search_catalog', 'file.read'],
+          allowedTools: ['request_connector', 'file.read'],
           mcpConfigIds: [],
         },
       }),
@@ -1862,13 +1856,11 @@ describe('chat-orchestrator', () => {
       { message: { role: 'user', content: 'hi' } },
     );
     expect(outcome.kind).toBe('complete');
-    // search_catalog already present → not duplicated; request_capability +
-    // skill_propose + connector_propose appended (TASK-76 / TASK-95).
+    // request_connector already present → not duplicated; skill_propose +
+    // connector_propose appended (TASK-76 / TASK-95).
     expect(getConfig().allowedTools).toEqual([
-      'search_catalog',
-      'file.read',
-      'request_capability',
       'request_connector',
+      'file.read',
       'skill_propose',
       'connector_propose',
     ]);
@@ -1930,8 +1922,6 @@ describe('chat-orchestrator', () => {
     );
     expect(allowedTools).toEqual([
       'file.read',
-      'search_catalog',
-      'request_capability',
       'request_connector',
       'skill_propose',
       'connector_propose',
@@ -1957,8 +1947,6 @@ describe('chat-orchestrator', () => {
     );
     expect(allowedTools).toEqual([
       'file.read',
-      'search_catalog',
-      'request_capability',
       'request_connector',
       'skill_propose',
       'connector_propose',
@@ -1973,7 +1961,7 @@ describe('chat-orchestrator', () => {
       { allowedTools: ['file.read'], mcpConfigIds: [] },
       sourcedCtx('s4', 'external'),
     );
-    expect(allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability']);
+    expect(allowedTools).toEqual(['file.read']);
   });
 
   // TASK-1091 — skill_propose and connector_propose act for the agent's people
@@ -2027,7 +2015,7 @@ describe('chat-orchestrator', () => {
       sourcedCtx('s7', 'external'),
     );
     // Never by shrinking allowedTools (that could empty it into the wildcard).
-    expect(scope.allowedTools).toEqual(['file.read', 'skill_propose', 'search_catalog', 'request_capability']);
+    expect(scope.allowedTools).toEqual(['file.read', 'skill_propose']);
     expect(scope.disallowedTools).toEqual(['skill_propose']);
   });
 
@@ -2038,7 +2026,7 @@ describe('chat-orchestrator', () => {
       { allowedTools: ['file.read'], mcpConfigIds: [] },
       sourcedCtx('s10', 'bogus' as never),
     );
-    expect(listed.allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability']);
+    expect(listed.allowedTools).toEqual(['file.read']);
     expect('disallowedTools' in listed).toBe(false);
 
     const wildcard = await invokeAndReadToolScope(
@@ -6166,7 +6154,7 @@ describe('withBrokerDefaults', () => {
   // TASK-76 — skill_propose joins the always-on set so a non-wildcard tenant
   // agent can author skills too. TASK-95 — connector_propose joins for the same
   // reason (connector authoring), kept last in the append order.
-  const BROKER = ['search_catalog', 'request_capability', 'request_connector', 'skill_propose', 'connector_propose'];
+  const BROKER = ['request_connector', 'skill_propose', 'connector_propose'];
 
   it('returns the empty-empty wildcard unchanged', () => {
     expect(withBrokerDefaults([], [])).toEqual([]);
@@ -6189,9 +6177,7 @@ describe('withBrokerDefaults', () => {
   });
 
   it('dedups a broker tool the agent already lists', () => {
-    expect(withBrokerDefaults(['request_capability'], [])).toEqual([
-      'request_capability',
-      'search_catalog',
+    expect(withBrokerDefaults(['request_connector'], [])).toEqual([
       'request_connector',
       'skill_propose',
       'connector_propose',
@@ -6201,8 +6187,6 @@ describe('withBrokerDefaults', () => {
   it('dedups skill_propose the agent already lists', () => {
     expect(withBrokerDefaults(['skill_propose'], [])).toEqual([
       'skill_propose',
-      'search_catalog',
-      'request_capability',
       'request_connector',
       'connector_propose',
     ]);
@@ -6280,17 +6264,11 @@ describe('withBrokerDefaults', () => {
   });
 
   // TASK-1091 — an external turn (a person with no access to the agent is
-  // present) gets the read-only broker tools but neither proposal tool.
+  // present) gets none of the broker tools: every one acts for the agent's people.
   it('an external turn of a non-wildcard agent gets no skill_propose, connector_propose or request_connector', () => {
-    expect(withBrokerDefaults(['file.read'], [], { external: true })).toEqual([
-      'file.read',
-      'search_catalog',
-      'request_capability',
-    ]);
-    expect(withBrokerDefaults([], ['mcp-1'], { external: true })).toEqual([
-      'search_catalog',
-      'request_capability',
-    ]);
+    expect(withBrokerDefaults(['file.read'], [], { external: true })).toEqual(['file.read']);
+    // Still not the wildcard: `filterByAgentScope` needs mcpConfigIds empty too (scope.test.ts, @ax/mcp-client).
+    expect(withBrokerDefaults([], ['mcp-1'], { external: true })).toEqual([]);
   });
 
   it('an external turn of a wildcard agent is unchanged (outsiderToolScope hides them there)', () => {
@@ -6298,11 +6276,7 @@ describe('withBrokerDefaults', () => {
   });
 
   it('an external turn keeps a proposal tool the agent lists itself (it is hidden, never removed)', () => {
-    expect(withBrokerDefaults(['skill_propose'], [], { external: true })).toEqual([
-      'skill_propose',
-      'search_catalog',
-      'request_capability',
-    ]);
+    expect(withBrokerDefaults(['skill_propose'], [], { external: true })).toEqual(['skill_propose']);
   });
 
   it('external: false, and a routine run, keep the proposal tools and request_connector', () => {
@@ -6359,7 +6333,7 @@ describe('outsiderToolScope (TASK-1091, TASK-1122)', () => {
 
   it('an external turn of a listed agent that names neither needs nothing hidden', () => {
     expect(
-      outsiderToolScope(BASH_ONLY, ['Bash', 'search_catalog', 'request_capability'], undefined, EXTERNAL),
+      outsiderToolScope(BASH_ONLY, ['Bash', 'web_search'], undefined, EXTERNAL),
     ).toBeUndefined();
   });
 
@@ -6392,7 +6366,7 @@ describe('outsiderToolScope (TASK-1091, TASK-1122)', () => {
 
   it('treats an mcpConfigIds-only agent as non-wildcard', () => {
     const agent = { allowedTools: [] as string[], mcpConfigIds: ['mcp-1'] };
-    expect(outsiderToolScope(agent, ['search_catalog'], undefined, EXTERNAL)).toBeUndefined();
+    expect(outsiderToolScope(agent, [], undefined, EXTERNAL)).toBeUndefined();
   });
 
   it('does not mutate its inputs', () => {
@@ -6531,8 +6505,8 @@ describe('identityToolScope (TASK-989)', () => {
 
   it('treats an mcpConfigIds-only agent as non-wildcard', () => {
     const agent = { allowedTools: [] as string[], mcpConfigIds: ['mcp-1'] };
-    const scoped = identityToolScope(agent, ['search_catalog'], undefined, ATTENDED_NORMAL);
-    expect(scoped.allowedTools).toEqual(['search_catalog', 'update_identity']);
+    const scoped = identityToolScope(agent, ['request_connector'], undefined, ATTENDED_NORMAL);
+    expect(scoped.allowedTools).toEqual(['request_connector', 'update_identity']);
     expect(scoped.disallowedTools).toBeUndefined();
   });
 

@@ -9,7 +9,7 @@ import type { SlackBlock } from './slack-api.js';
  *
  * Three parts, each trusted differently:
  *   - The SUBJECT is words from outside COPY (a decision's host-authored
- *     summary, which can name a tool; a host; a skill's description). It is
+ *     summary, which can name a tool; a host; a connector's name). It is
  *     cleaned (`cleanPromptSubject`) and shown only as `plain_text`, which
  *     Slack doesn't format: never mrkdwn, never the notification text.
  *   - The BUTTONS carry nothing but the prompt's id, an opaque value the host
@@ -24,7 +24,7 @@ import type { SlackBlock } from './slack-api.js';
  *     keeps those out of it) gets no Today line, since it would send the
  *     person nowhere.
  *
- * A request Slack can't take at all (a skill that needs a key) is drawn
+ * A request Slack can't take at all (a connector that needs a key) is drawn
  * with `linkOnlyBlocks`: its subject, and a line sending the person to the
  * web app, with no buttons.
  *
@@ -122,8 +122,8 @@ export function outcomeBlocks(i: { subject: string; line: string }): { text: str
 }
 
 /**
- * A request that can't be answered in Slack (a skill that needs a key
- * first): the same section as a prompt's, then `line` (a COPY line sending
+ * A request that can't be answered in Slack (a connector that needs a
+ * key first): the same section as a prompt's, then `line` (a COPY line sending
  * the person to the web app), and nothing to click. Nothing is opened for
  * it either, so no id goes anywhere. `text` is the notification, as a
  * prompt's is: the generic ask, never the subject.

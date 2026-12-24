@@ -135,6 +135,31 @@ describe('request_connector', () => {
     }
   });
 
+  // Skills aren't looked up, asked for or installed: every agent has them already.
+  it('is all this plugin offers, and it needs nothing about skills', async () => {
+    const h = await setup();
+    expect(h.registered).toEqual(['request_connector']);
+    const { registers, calls, optionalCalls } = createSkillBrokerPlugin().manifest;
+    expect(registers).toEqual(['tool:execute:request_connector']);
+    expect(calls).toEqual(['tool:register']);
+    expect((optionalCalls ?? []).filter((c) => /^(skills|catalog):/.test(c.hook))).toEqual([]);
+  });
+
+  it('says what it is doing in a phrase short enough for the activity line', () => {
+    expect(REQUEST_CONNECTOR_DESCRIPTOR.activityPhrase).toBeTruthy();
+    expect(REQUEST_CONNECTOR_DESCRIPTOR.activityPhrase!.length).toBeLessThanOrEqual(40);
+  });
+
+  it('after a card, the answer says nothing is added yet and to stop there, and names no tool', () => {
+    const said = CONNECTOR_REQUESTED_MESSAGE.toLowerCase();
+    expect(said).toContain('not added yet');
+    expect(said).toContain('end your turn');
+    expect(said).toContain("don't try to do the same thing another way");
+    // Naming a tool in a "don't" primes the model toward it: no snake_case word, nor a one-word tool.
+    expect(CONNECTOR_REQUESTED_MESSAGE).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+    expect(CONNECTOR_REQUESTED_MESSAGE).not.toMatch(/\b(curl|bash|wget|fetch)\b/i);
+  });
+
   it('fires one card under the tool ctx for a connector the agent lacks', async () => {
     const h = await setup();
     const out = await h.call('help-desk');

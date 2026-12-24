@@ -1483,7 +1483,7 @@ export const CHAT_START_SUBSCRIBER_TIMEOUT_MS = 60_000;
  * turn to settle instead of reading on return (the TASK-514 trap).
  *
  * WHAT IS NOT BOUNDED, on purpose, because something else already bounds it:
- * @ax/skill-broker's request_capability card (inside a tool with a 30 s
+ * @ax/skill-broker's request_connector card (inside a tool with a 30 s
  * service timeout) and @ax/channel-web's dispatch-failed turn-error
  * (fire-and-forget; nobody awaits it).
  *
@@ -1634,19 +1634,15 @@ function resolveRunnerBinary(
 // ---------------------------------------------------------------------------
 // JIT smart-defaults (Part II §P4, TASK-51) — the always-on broker host-tools.
 //
-// `search_catalog` (read-only catalog search) + `request_capability`
-// (shape-validated, human-in-the-loop capability request) ship in
-// `@ax/skill-broker` (TASK-34/35) and are wired into presets/k8s. To make
-// just-in-time capability acquisition a real DEFAULT, we lock them into every
-// MULTI-TENANT agent's effective `allowedTools` at session-open below.
+// `request_connector` ships in `@ax/skill-broker` and is wired into
+// presets/k8s. Asking for a connector it lacks is something every agent can do,
+// so we lock it into every MULTI-TENANT agent's effective `allowedTools` at
+// session-open below.
 //
 // I2 (no cross-plugin imports): the orchestrator deps are only `@ax/core` +
 // `@ax/sandbox-protocol`, so these are a LOCAL mirror of the broker's
-// `SEARCH_CATALOG_DESCRIPTOR.name` / `REQUEST_CAPABILITY_DESCRIPTOR.name` and
-// @ax/tool-skill-propose's `SKILL_PROPOSE_TOOL_NAME` (the sources of truth) —
-// duplicated structurally with this comment, the same posture TASK-34 used to
-// mirror the candidate shape. `install_authored_skill` (the broker's open-mode
-// 3rd tool, gated behind allow_user_installed_skills) is intentionally EXCLUDED.
+// `REQUEST_CONNECTOR_DESCRIPTOR.name` and @ax/tool-skill-propose's
+// `SKILL_PROPOSE_TOOL_NAME` (the sources of truth).
 //
 // TASK-76: `skill_propose` is added here so a NON-WILDCARD tenant agent can
 // author skills too. The descriptor is registered host-side via tool:register;
@@ -1662,15 +1658,7 @@ function resolveRunnerBinary(
 // (persists a PENDING draft for the admins' queue, zero reach) is the real
 // boundary; tool visibility isn't a grant. Mirror of the skill_propose addition.
 // Mirrored in packages/channel-web/src/lib/agent-tool-areas.ts AUTOMATIC_TOOLS (hidden from the agent form's picker because the orchestrator adds them).
-const ALWAYS_ON_BROKER_TOOLS = [
-  'search_catalog',
-  'request_capability',
-  // Mirror of the broker's REQUEST_CONNECTOR_DESCRIPTOR.name. Also in
-  // PROPOSAL_TOOLS, below.
-  'request_connector',
-  'skill_propose',
-  'connector_propose',
-] as const;
+const ALWAYS_ON_BROKER_TOOLS = ['request_connector', 'skill_propose', 'connector_propose'] as const;
 
 // TASK-1091 — the broker tools that act for the agent's people: a clean
 // authored skill goes live with no human, a connector request lands in the
@@ -1751,7 +1739,7 @@ const ROUTINE_RUN_TOOLS = ['routine_report', 'routine_read_update'] as const;
  * the tool-dispatcher scope filter (`@ax/mcp-client` `filterByAgentScope`)
  * already reads as "expose the entire catalog" (incl. the broker tools). For
  * a wildcard agent we return `allowedTools` UNCHANGED — injecting the names
- * would flip "see everything" into "see only the two broker tools", shrinking
+ * would flip "see everything" into "see only the broker tools", shrinking
  * the dev/single-tenant loop's reachable catalog (a regression).
  *
  * So: inject iff the scope is already non-wildcard. That is exactly the gap —
@@ -1770,9 +1758,11 @@ const ROUTINE_RUN_TOOLS = ['routine_report', 'routine_read_update'] as const;
  *
  * `opts.external` (TASK-1091) is true only for an outsider's turn: the call
  * site passes `isOutsiderTurn(ctx)` (external, or a source this build doesn't
- * know). It leaves PROPOSAL_TOOLS out of the union. A proposal tool the agent
- * lists itself stays listed (removing it could empty the list into the
- * wildcard); outsiderToolScope hides it.
+ * know). It leaves PROPOSAL_TOOLS out of the union, which is all of today's
+ * broker tools. An agent scoped by mcpConfigIds alone keeps an empty list
+ * then, which the scope filter still reads as "no native tools", never as the
+ * wildcard. A proposal tool the agent lists itself stays listed (removing it
+ * could empty the list into the wildcard); outsiderToolScope hides it.
  */
 export function withBrokerDefaults(
   allowedTools: readonly string[],

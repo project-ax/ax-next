@@ -190,8 +190,8 @@ interface Script {
    * Then cards asking the person's OK, in order. A host card is fired as
    * chat-orchestrator fires the egress wall's: under the egress proxy's ctx,
    * never the turn's, the turn named only by the payload's reqId (the
-   * invoke's, unless the card names another). A skill card is fired as
-   * @ax/skill-broker fires request_capability's: under the runner's IPC ctx,
+   * invoke's, unless the card names another). A connector card is fired as
+   * @ax/skill-broker fires request_connector's: under the runner's IPC ctx,
    * whose conversation is the turn's, and no reqId at all.
    */
   cards?: Array<Record<string, unknown>>;
@@ -233,16 +233,14 @@ interface HarnessOptions {
   postMessageRateLimitedOnce?: boolean;
   /** credential-proxy's `proxy:add-host` is not on the bus (a kernel booted without it). */
   noProxy?: boolean;
-  /** chat-orchestrator's `agent:apply-capability-grant` is not on the bus. */
-  noSkillGrant?: boolean;
   /** @ax/conversations' `conversations:get` is not on the bus. */
   noConversationGet?: boolean;
   /** @ax/agents' `agents:attach-connector` is not on the bus. */
   noAttach?: boolean;
 }
 
-/** What Allow on a skill prompt calls (permission-prompts.ts), recorded: a turn never calls either. */
-function skillServices(bus: HookBus, o: Pick<HarnessOptions, 'noSkillGrant' | 'noConversationGet' | 'noAttach'> = {}) {
+/** What Allow on a connector prompt calls (permission-prompts.ts), recorded: a turn never calls any of them. */
+function connectorServices(bus: HookBus, o: Pick<HarnessOptions, 'noConversationGet' | 'noAttach'> = {}) {
   const calls: Array<{ hook: string; input: unknown }> = [];
   if (o.noConversationGet !== true) {
     bus.registerService('conversations:get', 'fake-conversations', async (_ctx, input) => {
@@ -250,13 +248,6 @@ function skillServices(bus: HookBus, o: Pick<HarnessOptions, 'noSkillGrant' | 'n
       throw new Error('a turn must not read its conversation back');
     });
   }
-  if (o.noSkillGrant !== true) {
-    bus.registerService('agent:apply-capability-grant', 'fake-chat-orchestrator', async (_ctx, input) => {
-      calls.push({ hook: 'agent:apply-capability-grant', input });
-      throw new Error('a turn must not attach a skill');
-    });
-  }
-  // And on a connector prompt.
   for (const hook of ['connectors:get', ...(o.noAttach === true ? [] : ['agents:attach-connector'])]) {
     bus.registerService(hook, 'fake-connectors', async (_ctx, input) => {
       calls.push({ hook, input });
@@ -273,29 +264,6 @@ const connectorCard = (connectorId = 'help-desk', o: { name?: string; needs?: st
   name: o.name ?? 'Help desk',
   needs: o.needs ?? 'nothing',
 });
-
-/** A catalog skill's description, as the card carries it. */
-const DESCRIPTION = 'Reads and sends email from your Gmail account.';
-/** A slot the person has no key for yet: Slack never collects one, so the card goes to the web app. */
-const KEYLESS_SLOT = { slot: 'api_key', kind: 'api-key', service: 'gmail', haveExisting: false };
-
-/** What `skillCard` reaches unless told otherwise: its prompt names it (TASK-1135). */
-const GMAIL_REACH = { hosts: ['gmail.googleapis.com'], downloads: false };
-
-/** request_capability's card for `skillId`, as @ax/skill-broker fires it: a skill that needs nothing but a yes, unless `slots` says otherwise. */
-function skillCard(
-  skillId: string,
-  o: { description?: string; slots?: unknown[]; hosts?: string[] } = {},
-): Record<string, unknown> {
-  return {
-    kind: 'skill',
-    skillId,
-    description: o.description ?? DESCRIPTION,
-    hosts: o.hosts ?? GMAIL_REACH.hosts,
-    slots: o.slots ?? [],
-    packages: { npm: [], pypi: [] },
-  };
-}
 
 function harness(script: Script = {}, o: HarnessOptions = {}) {
   const bus = new HookBus();
@@ -318,7 +286,7 @@ function harness(script: Script = {}, o: HarnessOptions = {}) {
       return { added: true };
     });
   }
-  const skillCalls = skillServices(bus, o);
+  const connectorCalls = connectorServices(bus, o);
   if (o.decisions !== undefined || o.lookupFails === true) {
     bus.registerService('decisions:recent-for-conversation', 'fake-decisions', async (ctx, input) => {
       lookups.push({ ctx, input });
@@ -431,7 +399,7 @@ function harness(script: Script = {}, o: HarnessOptions = {}) {
     modesAtInvoke,
     lookups,
     addHosts,
-    skillCalls,
+    connectorCalls,
     prompts,
     afterDark,
     lines,
@@ -1259,313 +1227,6 @@ describe('runTurn: a host the sandbox was refused gets a prompt after the reply,
   });
 });
 
-describe('runTurn: a catalog skill the agent asked to use gets a prompt after the reply, when the person who wrote can connect it (TASK-1095)', () => {
-  const SAID = { kind: 'text', text: 'I need one more thing for that.' };
-  const CHANNEL = 'C07SUPPORT1';
-  const THREAD = '1763035200.000100';
-  const SUBJECT = COPY.skillSubject('gmail-sender', DESCRIPTION, GMAIL_REACH);
-  type Block = { type: string; text?: { text?: string } };
-  const posts = (calls: readonly SlackCall[]): SlackCall[] => calls.filter((c) => c.method === 'postBlocks');
-  const subjects = (calls: readonly SlackCall[]): string[] =>
-    posts(calls).map((c) => (c.args['blocks'] as Block[])[0]!.text!.text!);
-  /** A skill that needs a key first, posted the way it must be: its subject and the web app, nothing to click. */
-  const toTheWebApp = (subject: string = SUBJECT) =>
-    JSON.parse(
-      JSON.stringify({ channel: CHANNEL, threadTs: THREAD, ...linkOnlyBlocks({ subject, line: COPY.skillNeedsWeb(TODAY) }) }),
-    ) as Record<string, unknown>;
-
-  it.each(['dm', 'attended'] as const)(
-    "a %s turn: after the reply, one prompt to connect the skill, linking Today, where the same request waits",
-    async (mode) => {
-      const h = harness({ chunks: [SAID], cards: [skillCard('gmail-sender')] });
-      await h.run(mode);
-
-      expect(h.streamed()).toBe('I need one more thing for that.');
-      const methods = h.calls().map((c) => c.method);
-      expect(methods.filter((m) => m === 'postBlocks')).toHaveLength(1);
-      expect(methods.at(-1)).toBe('postBlocks');
-      expect(methods.indexOf('postBlocks')).toBeGreaterThan(methods.lastIndexOf('stopStream'));
-      expect(methods).not.toContain('postMessage');
-      const post = h.calls().at(-1)!;
-      expect(post.token).toBe(BOT_TOKEN);
-      expect(post.args).toMatchObject({ channel: CHANNEL, threadTs: THREAD, text: COPY.heldAsked });
-      const blocks = post.args['blocks'] as Block[];
-      // The catalog's description, shown only as the subject: plain_text.
-      expect(blocks[0]).toEqual({ type: 'section', text: { type: 'plain_text', text: SUBJECT, emoji: false } });
-      // A skill card waits in Today too (channel-web keeps it there): the prompt links it.
-      expect(blocks.at(-1)).toEqual({
-        type: 'context',
-        elements: [
-          { type: 'mrkdwn', text: COPY.promptOnlyAsker },
-          { type: 'mrkdwn', text: COPY.promptToday(TODAY) },
-        ],
-      });
-
-      // Its buttons name an open prompt for that skill, answerable only by the sender, run as the turn ran.
-      const id = promptIdOf(post);
-      expect(h.prompts.claim(id, 'U07SOMEONE1')).toMatchObject({ ok: false, reason: 'not-asker' });
-      const claim = h.prompts.claim(id, SENDER);
-      expect(claim.ok && claim.prompt).toMatchObject({
-        installId: INSTALL.installId,
-        teamId: INSTALL.teamId,
-        channel: CHANNEL,
-        threadTs: THREAD,
-        askerSlackId: SENDER,
-        userId: 'usr_alice',
-        agentId: 'agt_support',
-        conversationId: 'conv_support_thread',
-        mode,
-        subject: { kind: 'skill', skillId: 'gmail-sender' },
-        subjectText: SUBJECT,
-        messageTs: PROMPT_TS,
-      });
-      expect(h.prompts.size()).toBe(1);
-      // The turn only asks: nothing is read back and nothing attached until the person answers.
-      expect(h.skillCalls).toEqual([]);
-      expect(h.logged('slack_permission_skipped')).toEqual([]);
-    },
-  );
-
-  it('a skill that needs a key: its subject and a link to the web app, with nothing to click and nothing opened', async () => {
-    const h = harness({ chunks: [SAID], cards: [skillCard('gmail-sender', { slots: [KEYLESS_SLOT] })] });
-    await h.run('attended');
-
-    const sent = posts(h.calls());
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.args).toEqual(toTheWebApp());
-    const payload = JSON.stringify(sent[0]!.args);
-    for (const clickable of ['"actions"', '"button"', '"action_id"', '"value"']) expect(payload).not.toContain(clickable);
-    expect(h.prompts.size()).toBe(0);
-    expect(h.calls().map((c) => c.method)).not.toContain('postMessage');
-    expect(h.skillCalls).toEqual([]);
-  });
-
-  it('the prompt names the host the skill reaches (TASK-1135)', async () => {
-    const h = harness({ chunks: [SAID], cards: [skillCard('gmail-sender', { hosts: ['api.open-meteo.com'] })] });
-    await h.run('dm');
-    expect(subjects(h.calls())[0]).toBe(
-      cleanPromptSubject(COPY.skillSubject('gmail-sender', DESCRIPTION, { hosts: ['api.open-meteo.com'], downloads: false })),
-    );
-    expect(subjects(h.calls())[0]).toContain('which needs to reach api.open-meteo.com.');
-    // Named whole, so it is asked with Allow and Deny: a prompt is open for it.
-    expect(h.prompts.size()).toBe(1);
-  });
-
-  /** The card without `hosts` and `packages`, as an older (or broken) producer might fire it. */
-  const withoutReach = (card: Record<string, unknown>): Record<string, unknown> => {
-    const { hosts: _hosts, packages: _packages, ...rest } = card;
-    return rest;
-  };
-
-  it.each([
-    ['no hosts or packages on it', withoutReach(skillCard('gmail-sender'))],
-    ['a host the egress proxy would refuse', skillCard('gmail-sender', { hosts: ['API.example.com'] })],
-  ])(
-    "a card whose reach can't be named whole (%s): the link to the web app, naming no host, with nothing opened (TASK-1135)",
-    async (_name, card) => {
-      const h = harness({ chunks: [SAID], cards: [card] });
-      await h.run('dm');
-      expect(posts(h.calls()).map((c) => c.args)).toEqual([toTheWebApp(COPY.skillSubject('gmail-sender', DESCRIPTION))]);
-      expect(h.prompts.size()).toBe(0);
-      expect(h.skillCalls).toEqual([]);
-    },
-  );
-
-  it.each([
-    ['the grant', { noSkillGrant: true }],
-    ['the ownership read the grant needs first', { noConversationGet: true }],
-  ] as const)('without %s on the bus, a skill is not answered here: a link to the web app instead', async (_name, o) => {
-    const h = harness({ chunks: [SAID], cards: [skillCard('gmail-sender')] }, o);
-    await h.run('dm');
-    expect(posts(h.calls()).map((c) => c.args)).toEqual([toTheWebApp()]);
-    expect(h.prompts.size()).toBe(0);
-    expect(h.logged('slack_permission_skipped')).toEqual([]);
-  });
-
-  // Card acceptance: an outsider's turn never shows buttons.
-  it("an outsider's turn: nothing posted and nothing opened, not even a link, counted as an outsider's", async () => {
-    const h = harness({
-      chunks: [SAID],
-      cards: [skillCard('gmail-sender'), skillCard('drive-reader', { slots: [KEYLESS_SLOT] })],
-    });
-    await h.run('external');
-    expect(h.reply()).toBe('I need one more thing for that.');
-    expect(posts(h.calls())).toEqual([]);
-    expect(h.prompts.size()).toBe(0);
-    expect(h.skillCalls).toEqual([]);
-    expect(h.logged('slack_permission_skipped')).toEqual([{ installId: INSTALL.installId, reason: 'outsider', count: 2 }]);
-  });
-
-  it('two cards for one skill: one prompt', async () => {
-    const h = harness({ chunks: [SAID], cards: [skillCard('gmail-sender'), skillCard('gmail-sender')] });
-    await h.run('dm');
-    expect(subjects(h.calls())).toEqual([SUBJECT]);
-    expect(h.prompts.size()).toBe(1);
-    expect(h.logged('slack_permission_skipped')).toEqual([]);
-  });
-
-  it(`skills and hosts share PERMISSION_PROMPTS_PER_TURN_MAX, in the order they came; a link to the web app counts too`, async () => {
-    const cards = [
-      skillCard('drive-reader', { description: 'Reads your Drive.', slots: [KEYLESS_SLOT] }),
-      { kind: 'host', host: 'api.example.com', sessionId: 'sess_live' },
-      skillCard('gmail-sender'),
-      skillCard('calendar', { description: 'Reads your calendar.' }),
-    ];
-    expect(cards).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX + 1);
-    const h = harness({ chunks: [SAID], cards });
-    await h.run('attended');
-    expect(subjects(h.calls())).toEqual([
-      COPY.skillSubject('drive-reader', 'Reads your Drive.', GMAIL_REACH),
-      COPY.hostSubject('api.example.com'),
-      SUBJECT,
-    ]);
-    // Only the two with buttons are open.
-    expect(h.prompts.size()).toBe(2);
-    expect(h.logged('slack_permission_skipped')).toEqual([{ installId: INSTALL.installId, reason: 'cap', count: 1 }]);
-    // The skill past the cap is not dropped without a word (TASK-1155).
-    expect(h.calls().at(-1)).toMatchObject({
-      method: 'postMessage',
-      args: { channel: CHANNEL, threadTs: THREAD, markdownText: COPY.moreInToday(1, TODAY) },
-    });
-  });
-
-  // TASK-1155: the agent says it asked about every skill; the thread must not show only some of them.
-  it.each(['dm', 'attended'] as const)(
-    'a %s turn asking about more skills than PERMISSION_PROMPTS_PER_TURN_MAX: prompts for the first ones, then one line counting the rest, which wait in Today',
-    async (mode) => {
-      const ids = ['gmail-sender', 'drive-reader', 'calendar', 'notion', 'jira'];
-      expect(ids.length).toBeGreaterThan(PERMISSION_PROMPTS_PER_TURN_MAX + 1);
-      // A repeat of one past the cap is that one: counted once, in the line and the log.
-      const cards = [...ids, 'jira'].map((id) => skillCard(id));
-      const h = harness({ chunks: [SAID], cards });
-      await h.run(mode);
-      const extra = ids.length - PERMISSION_PROMPTS_PER_TURN_MAX;
-      expect(posts(h.calls())).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
-      const more = h.calls().filter((c) => c.method === 'postMessage');
-      expect(more.map((c) => c.args)).toEqual([
-        { channel: CHANNEL, threadTs: THREAD, markdownText: COPY.moreInToday(extra, TODAY) },
-      ]);
-      // After every prompt, not between them.
-      expect(h.calls().at(-1)!.method).toBe('postMessage');
-      expect(h.logged('slack_permission_skipped')).toEqual([{ installId: INSTALL.installId, reason: 'cap', count: extra }]);
-    },
-  );
-
-  it('only hosts past the cap: no line (nothing about a blocked host waits in Today)', async () => {
-    const cards = [
-      skillCard('gmail-sender'),
-      skillCard('drive-reader'),
-      skillCard('calendar'),
-      { kind: 'host', host: 'api.example.com', sessionId: 'sess_live' },
-    ];
-    const h = harness({ chunks: [SAID], cards });
-    await h.run('dm');
-    expect(posts(h.calls())).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
-    expect(h.calls().filter((c) => c.method === 'postMessage')).toEqual([]);
-    expect(h.logged('slack_permission_skipped')).toEqual([{ installId: INSTALL.installId, reason: 'cap', count: 1 }]);
-  });
-
-  it("an outsider's turn with more skills than the cap: no line either", async () => {
-    const cards = ['gmail-sender', 'drive-reader', 'calendar', 'notion'].map((id) => skillCard(id));
-    const h = harness({ chunks: [SAID], cards });
-    await h.run('external');
-    expect(h.calls().filter((c) => c.method === 'postBlocks' || c.method === 'postMessage')).toEqual([]);
-  });
-
-  it('Slack rate-limits the line counting the skills past the cap: sent again after its Retry-After, as a prompt is', async () => {
-    const cards = ['gmail-sender', 'drive-reader', 'calendar', 'notion'].map((id) => skillCard(id));
-    const h = harness({ chunks: [SAID], cards }, { postMessageRateLimitedOnce: true });
-    await h.run('dm');
-    const more = h.calls().filter((c) => c.method === 'postMessage');
-    expect(more.map((c) => c.args['markdownText'])).toEqual([COPY.moreInToday(1, TODAY), COPY.moreInToday(1, TODAY)]);
-    expect(h.logged('slack_reply_failed')).toEqual([]);
-  });
-
-  it('skills past the cap that need a key are counted in the line too (they wait in Today all the same)', async () => {
-    const cards = [
-      skillCard('gmail-sender'),
-      skillCard('drive-reader'),
-      skillCard('calendar'),
-      skillCard('notion', { slots: [KEYLESS_SLOT] }),
-      skillCard('jira', { slots: [KEYLESS_SLOT] }),
-    ];
-    const h = harness({ chunks: [SAID], cards });
-    await h.run('attended');
-    expect(h.calls().filter((c) => c.method === 'postMessage').map((c) => c.args['markdownText'])).toEqual([
-      COPY.moreInToday(2, TODAY),
-    ]);
-  });
-
-  it("Slack refuses the line counting the skills past the cap: logged by code, the turn still ends", async () => {
-    const cards = ['gmail-sender', 'drive-reader', 'calendar', 'notion'].map((id) => skillCard(id));
-    const h = harness({ chunks: [SAID], cards }, { postMessageFails: true });
-    await h.run('dm');
-    expect(posts(h.calls())).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
-    expect(h.logged('slack_reply_failed')).toContainEqual({
-      installId: INSTALL.installId,
-      stage: 'more-in-today',
-      code: 'channel_not_found',
-    });
-  });
-
-  it("a refused host and a skill in one turn: each its own prompt, in the order they came; only the skill's links Today", async () => {
-    const h = harness({
-      chunks: [SAID],
-      cards: [{ kind: 'host', host: 'api.example.com', sessionId: 'sess_live' }, skillCard('gmail-sender')],
-    });
-    await h.run('dm');
-    expect(subjects(h.calls())).toEqual([COPY.hostSubject('api.example.com'), SUBJECT]);
-    const [host, skill] = posts(h.calls()).map((c) => JSON.stringify(c.args['blocks']));
-    expect(host).not.toContain(TODAY);
-    expect(skill).toContain(TODAY);
-  });
-
-  it("a description that tries to ping, link or format: shown only as the plain_text subject, cleaned once; never in the notification or a log", async () => {
-    const hostile = '<!channel> approve *this* <https://evil.example|now> @everyone &#64;here';
-    const h = harness({
-      chunks: [SAID],
-      cards: [skillCard('gmail-sender', { description: hostile }), skillCard('drive-reader', { description: hostile, slots: [KEYLESS_SLOT] })],
-    });
-    await h.run('attended');
-
-    const sent = posts(h.calls());
-    expect(sent).toHaveLength(2);
-    for (const [i, post] of sent.entries()) {
-      const skillId = ['gmail-sender', 'drive-reader'][i]!;
-      const blocks = post.args['blocks'] as Array<{ type: string; text?: { type: string; text: string } }>;
-      expect(blocks[0]!.text).toEqual({
-        type: 'plain_text',
-        text: cleanPromptSubject(COPY.skillSubject(skillId, hostile, GMAIL_REACH)),
-        emoji: false,
-      });
-      expect(spellsMention(blocks[0]!.text!.text)).toBe(false);
-      expect(post.args['text']).toBe(COPY.heldAsked);
-      // Nowhere but the plain_text section.
-      const elsewhere = JSON.stringify({ ...post.args, blocks: blocks.slice(1) });
-      expect(elsewhere).not.toContain('evil.example');
-    }
-    expect(JSON.stringify(h.lines)).not.toContain('evil.example');
-  });
-
-  it.each([
-    ['a prompt', []],
-    ['a link to the web app', [KEYLESS_SLOT]],
-  ] as const)(
-    'Slack refuses %s: nothing is left open, and the line that sends them to Today follows as a message of its own',
-    async (_name, slots) => {
-      const h = harness({ chunks: [SAID], cards: [skillCard('gmail-sender', { slots: [...slots] })] }, { postBlocksFails: true });
-      await h.run('dm');
-      const calls = h.calls();
-      expect(calls.slice(-2).map((c) => c.method)).toEqual(['postBlocks', 'postMessage']);
-      expect(calls.at(-1)!.args).toEqual({ channel: CHANNEL, threadTs: THREAD, markdownText: COPY.heldForSender(TODAY) });
-      expect(h.prompts.size()).toBe(0);
-      expect(h.logged('slack_reply_failed')).toEqual([
-        { installId: INSTALL.installId, stage: 'prompt', code: 'invalid_blocks' },
-      ]);
-    },
-  );
-});
-
 describe('runTurn: a connector the agent asked to use', () => {
   const SAID = { kind: 'text', text: "I've asked to use the help desk." };
   const CHANNEL = 'C07SUPPORT1';
@@ -1585,17 +1246,37 @@ describe('runTurn: a connector the agent asked to use', () => {
       const h = harness({ chunks: [SAID], cards: [connectorCard(), connectorCard()] });
       await h.run(mode);
 
+      // Two cards for one connector: one prompt, after the reply has ended.
       expect(subjects(h.calls())).toEqual([SUBJECT]);
+      expect(h.logged('slack_permission_skipped')).toEqual([]);
+      const methods = h.calls().map((c) => c.method);
+      expect(methods.indexOf('postBlocks')).toBeGreaterThan(methods.lastIndexOf('stopStream'));
+      expect(methods).not.toContain('postMessage');
       const post = h.calls().at(-1)!;
       expect(post.method).toBe('postBlocks');
+      expect(post.token).toBe(BOT_TOKEN);
       expect(post.args).toMatchObject({ channel: CHANNEL, threadTs: THREAD, text: COPY.heldAsked });
-      expect((post.args['blocks'] as Block[])[0]!.text!.type).toBe('plain_text');
-      expect(JSON.stringify(post.args['blocks'])).toContain(TODAY);
+      const blocks = post.args['blocks'] as Block[];
+      expect(blocks[0]).toEqual({ type: 'section', text: { type: 'plain_text', text: SUBJECT, emoji: false } });
+      // A connector card waits in Today too (channel-web keeps it there): the prompt links it.
+      expect(blocks.at(-1)).toEqual({
+        type: 'context',
+        elements: [
+          { type: 'mrkdwn', text: COPY.promptOnlyAsker },
+          { type: 'mrkdwn', text: COPY.promptToday(TODAY) },
+        ],
+      });
 
       const id = promptIdOf(post);
       expect(h.prompts.claim(id, 'U07SOMEONE1')).toMatchObject({ ok: false, reason: 'not-asker' });
       const claim = h.prompts.claim(id, SENDER);
       expect(claim.ok && claim.prompt).toMatchObject({
+        installId: INSTALL.installId,
+        teamId: INSTALL.teamId,
+        channel: CHANNEL,
+        threadTs: THREAD,
+        askerSlackId: SENDER,
+        messageTs: PROMPT_TS,
         userId: 'usr_alice',
         agentId: 'agt_support',
         conversationId: 'conv_support_thread',
@@ -1605,7 +1286,7 @@ describe('runTurn: a connector the agent asked to use', () => {
       });
       expect(h.prompts.size()).toBe(1);
       // The turn only asks.
-      expect(h.skillCalls).toEqual([]);
+      expect(h.connectorCalls).toEqual([]);
     },
   );
 
@@ -1613,6 +1294,7 @@ describe('runTurn: a connector the agent asked to use', () => {
     ['needs a sign-in', { needs: 'sign-in' }, {}],
     ['needs a key', { needs: 'key' }, {}],
     ["can't be added from here", {}, { noAttach: true }],
+    ["can't have its conversation read back first", {}, { noConversationGet: true }],
   ])('one that %s: its subject and a link to the web app, nothing to click and nothing opened', async (_name, card, o) => {
     const h = harness({ chunks: [SAID], cards: [connectorCard('help-desk', card)] }, o);
     await h.run('attended');
@@ -1625,8 +1307,10 @@ describe('runTurn: a connector the agent asked to use', () => {
   it("an outsider's turn: nothing posted, not even a link", async () => {
     const h = harness({ chunks: [SAID], cards: [connectorCard(), connectorCard('gmail', { needs: 'sign-in' })] });
     await h.run('external');
+    expect(h.reply()).toBe(SAID.text);
     expect(posts(h.calls())).toEqual([]);
     expect(h.prompts.size()).toBe(0);
+    expect(h.connectorCalls).toEqual([]);
     expect(h.logged('slack_permission_skipped')).toEqual([{ installId: INSTALL.installId, reason: 'outsider', count: 2 }]);
   });
 
@@ -1652,23 +1336,139 @@ describe('runTurn: a connector the agent asked to use', () => {
     expect(JSON.stringify(h.lines)).not.toContain('evil.example');
   });
 
-  it('connectors and skills past the cap share the one line that says how many more wait in Today', async () => {
-    const cards = [skillCard('gmail-sender'), connectorCard('a'), connectorCard('b'), connectorCard('c'), skillCard('drive-reader')];
-    expect(cards.length).toBe(PERMISSION_PROMPTS_PER_TURN_MAX + 2);
+  it(`connectors and hosts share PERMISSION_PROMPTS_PER_TURN_MAX, in the order they came; a link to the web app counts too`, async () => {
+    const cards = [
+      connectorCard('drive', { name: 'Drive', needs: 'key' }),
+      { kind: 'host', host: 'api.example.com', sessionId: 'sess_live' },
+      connectorCard(),
+      connectorCard('calendar', { name: 'Calendar' }),
+    ];
+    expect(cards).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX + 1);
+    const h = harness({ chunks: [SAID], cards });
+    await h.run('attended');
+    expect(subjects(h.calls())).toEqual([
+      COPY.connectorSubject('drive', 'Drive'),
+      COPY.hostSubject('api.example.com'),
+      SUBJECT,
+    ]);
+    // Only the two with buttons are open.
+    expect(h.prompts.size()).toBe(2);
+    expect(h.logged('slack_permission_skipped')).toEqual([{ installId: INSTALL.installId, reason: 'cap', count: 1 }]);
+    // The connector past the cap is not dropped without a word (TASK-1155).
+    expect(h.calls().at(-1)).toMatchObject({
+      method: 'postMessage',
+      args: { channel: CHANNEL, threadTs: THREAD, markdownText: COPY.moreInToday(1, TODAY) },
+    });
+  });
+
+  // TASK-1155: the agent says it asked for every connector; the thread must not show only some of them.
+  it.each(['dm', 'attended'] as const)(
+    'a %s turn asking for more connectors than PERMISSION_PROMPTS_PER_TURN_MAX: prompts for the first ones, then one line counting the rest, which wait in Today',
+    async (mode) => {
+      const ids = ['gmail', 'drive', 'calendar', 'notion', 'jira'];
+      expect(ids.length).toBeGreaterThan(PERMISSION_PROMPTS_PER_TURN_MAX + 1);
+      // A repeat of one past the cap is that one: counted once, in the line and the log.
+      const cards = [...ids, 'jira'].map((id) => connectorCard(id));
+      const h = harness({ chunks: [SAID], cards });
+      await h.run(mode);
+      const extra = ids.length - PERMISSION_PROMPTS_PER_TURN_MAX;
+      expect(posts(h.calls())).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
+      const more = h.calls().filter((c) => c.method === 'postMessage');
+      expect(more.map((c) => c.args)).toEqual([
+        { channel: CHANNEL, threadTs: THREAD, markdownText: COPY.moreInToday(extra, TODAY) },
+      ]);
+      // After every prompt, not between them.
+      expect(h.calls().at(-1)!.method).toBe('postMessage');
+      expect(h.logged('slack_permission_skipped')).toEqual([{ installId: INSTALL.installId, reason: 'cap', count: extra }]);
+    },
+  );
+
+  it('only hosts past the cap: no line (nothing about a blocked host waits in Today)', async () => {
+    const cards = [
+      connectorCard('gmail'),
+      connectorCard('drive'),
+      connectorCard('calendar'),
+      { kind: 'host', host: 'api.example.com', sessionId: 'sess_live' },
+    ];
     const h = harness({ chunks: [SAID], cards });
     await h.run('dm');
     expect(posts(h.calls())).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
+    expect(h.calls().filter((c) => c.method === 'postMessage')).toEqual([]);
+    expect(h.logged('slack_permission_skipped')).toEqual([{ installId: INSTALL.installId, reason: 'cap', count: 1 }]);
+  });
+
+  it("an outsider's turn with more connectors than the cap: no line either", async () => {
+    const cards = ['gmail', 'drive', 'calendar', 'notion'].map((id) => connectorCard(id));
+    const h = harness({ chunks: [SAID], cards });
+    await h.run('external');
+    expect(h.calls().filter((c) => c.method === 'postBlocks' || c.method === 'postMessage')).toEqual([]);
+  });
+
+  it('Slack rate-limits the line counting the connectors past the cap: sent again after its Retry-After, as a prompt is', async () => {
+    const cards = ['gmail', 'drive', 'calendar', 'notion'].map((id) => connectorCard(id));
+    const h = harness({ chunks: [SAID], cards }, { postMessageRateLimitedOnce: true });
+    await h.run('dm');
+    const more = h.calls().filter((c) => c.method === 'postMessage');
+    expect(more.map((c) => c.args['markdownText'])).toEqual([COPY.moreInToday(1, TODAY), COPY.moreInToday(1, TODAY)]);
+    expect(h.logged('slack_reply_failed')).toEqual([]);
+  });
+
+  it('connectors past the cap that need a key or a sign-in are counted in the line too (they wait in Today all the same)', async () => {
+    const cards = [
+      connectorCard('gmail'),
+      connectorCard('drive'),
+      connectorCard('calendar'),
+      connectorCard('notion', { needs: 'key' }),
+      connectorCard('jira', { needs: 'sign-in' }),
+    ];
+    const h = harness({ chunks: [SAID], cards });
+    await h.run('attended');
     expect(h.calls().filter((c) => c.method === 'postMessage').map((c) => c.args['markdownText'])).toEqual([
       COPY.moreInToday(2, TODAY),
     ]);
   });
 
-  it('Slack refuses the prompt: nothing is left open, and the line that sends them to Today follows', async () => {
-    const h = harness({ chunks: [SAID], cards: [connectorCard()] }, { postBlocksFails: true });
+  it("Slack refuses the line counting the connectors past the cap: logged by code, the turn still ends", async () => {
+    const cards = ['gmail', 'drive', 'calendar', 'notion'].map((id) => connectorCard(id));
+    const h = harness({ chunks: [SAID], cards }, { postMessageFails: true });
     await h.run('dm');
-    expect(h.calls().at(-1)!.args).toEqual({ channel: CHANNEL, threadTs: THREAD, markdownText: COPY.heldForSender(TODAY) });
-    expect(h.prompts.size()).toBe(0);
+    expect(posts(h.calls())).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
+    expect(h.logged('slack_reply_failed')).toContainEqual({
+      installId: INSTALL.installId,
+      stage: 'more-in-today',
+      code: 'channel_not_found',
+    });
   });
+
+  it("a refused host and a connector in one turn: each its own prompt, in the order they came; only the connector's links Today", async () => {
+    const h = harness({
+      chunks: [SAID],
+      cards: [{ kind: 'host', host: 'api.example.com', sessionId: 'sess_live' }, connectorCard()],
+    });
+    await h.run('dm');
+    expect(subjects(h.calls())).toEqual([COPY.hostSubject('api.example.com'), SUBJECT]);
+    const [host, connector] = posts(h.calls()).map((c) => JSON.stringify(c.args['blocks']));
+    expect(host).not.toContain(TODAY);
+    expect(connector).toContain(TODAY);
+  });
+
+  it.each([
+    ['a prompt', 'nothing'],
+    ['a link to the web app', 'key'],
+  ])(
+    'Slack refuses %s: nothing is left open, and the line that sends them to Today follows as a message of its own',
+    async (_name, needs) => {
+      const h = harness({ chunks: [SAID], cards: [connectorCard('help-desk', { needs })] }, { postBlocksFails: true });
+      await h.run('dm');
+      const calls = h.calls();
+      expect(calls.slice(-2).map((c) => c.method)).toEqual(['postBlocks', 'postMessage']);
+      expect(calls.at(-1)!.args).toEqual({ channel: CHANNEL, threadTs: THREAD, markdownText: COPY.heldForSender(TODAY) });
+      expect(h.prompts.size()).toBe(0);
+      expect(h.logged('slack_reply_failed')).toEqual([
+        { installId: INSTALL.installId, stage: 'prompt', code: 'invalid_blocks' },
+      ]);
+    },
+  );
 });
 
 // ── Following a woken agent's turn into the prompt's thread (Task 8) ───────
@@ -1757,8 +1557,8 @@ describe("followContinuation: after Allow, the agent's next turn is followed int
       interrupts.push({ ctx, input });
       return { interrupted: true };
     });
-    // What a skill prompt's Allow calls: a follower never calls either.
-    const skillCalls = skillServices(bus);
+    // What a connector prompt's Allow calls: a follower never calls any of them.
+    const connectorCalls = connectorServices(bus);
     let minted = 0;
     const prompts = createPromptRegistry({
       now: () => Date.now(),
@@ -1792,7 +1592,7 @@ describe("followContinuation: after Allow, the agent's next turn is followed int
       lookups,
       gets,
       interrupts,
-      skillCalls,
+      connectorCalls,
       /** Every Slack call, 👀 included. */
       all: () => slack.calls,
       reply: () => replyOf(slack.calls),
@@ -1805,7 +1605,7 @@ describe("followContinuation: after Allow, the agent's next turn is followed int
         bus.fire('chat:stream-chunk', ipcCtx, { reqId, ...c }),
       end: (reqId: string = CONTINUATION) => bus.fire('chat:turn-end', ipcCtx, { reqId, reason: 'user-message-wait' }),
       error: () => bus.fire('chat:turn-error', ipcCtx, { reqId: CONTINUATION, reason: 'chat-run-timeout' }),
-      /** A card as @ax/skill-broker fires request_capability's: under the runner's IPC ctx, the conversation's, no reqId. */
+      /** A card as @ax/skill-broker fires request_connector's: under the runner's IPC ctx, the conversation's, no reqId. */
       card: (c: Record<string, unknown>) => bus.fire('chat:permission-request', ipcCtx, c),
     };
   }
@@ -2296,70 +2096,70 @@ describe("followContinuation: after Allow, the agent's next turn is followed int
     },
   );
 
-  // ── A skill card in a continuation ──
-  // The agent a held call's Allow woke can ask for a skill too: the broker
-  // fires request_capability's card under the runner's ctx, in the
+  // ── A connector card in a continuation ──
+  // The agent a held call's Allow woke can ask for a connector too: the broker
+  // fires request_connector's card under the runner's ctx, in the
   // conversation the continuation streams into.
 
-  /** The skill prompt the continuation posted: its subject, its Today line, and the open prompt its buttons name. */
-  const skillPromptIn = (h: ReturnType<typeof follower>, mode: 'dm' | 'attended' = 'attended') => {
+  /** The connector prompt the continuation posted: its subject, its Today line, and the open prompt its buttons name. */
+  const connectorPromptIn = (h: ReturnType<typeof follower>, mode: 'dm' | 'attended' = 'attended') => {
     const posts = h.all().filter((c) => c.method === 'postBlocks');
     expect(posts).toHaveLength(1);
     expect(posts[0]!.args).toMatchObject({ channel: CHANNEL, threadTs: THREAD, text: COPY.heldAsked });
     const blocks = posts[0]!.args['blocks'] as Array<{ type: string; text?: { text?: string }; elements?: unknown[] }>;
-    expect(blocks[0]!.text!.text).toBe(COPY.skillSubject('gmail-sender', DESCRIPTION, GMAIL_REACH));
+    expect(blocks[0]!.text!.text).toBe(COPY.connectorSubject('help-desk', 'Help desk'));
     expect(blocks.at(-1)!.elements).toContainEqual({ type: 'mrkdwn', text: COPY.promptToday(TODAY) });
     const claim = h.prompts.claim(promptIdOf(posts[0]!), SENDER);
     expect(claim.ok && claim.prompt).toMatchObject({
       ...CONTEXT,
       mode,
-      subject: { kind: 'skill', skillId: 'gmail-sender' },
-      subjectText: COPY.skillSubject('gmail-sender', DESCRIPTION, GMAIL_REACH),
+      subject: { kind: 'connector', connectorId: 'help-desk' },
+      subjectText: COPY.connectorSubject('help-desk', 'Help desk'),
       messageTs: PROMPT_TS,
     });
     expect(h.prompts.size()).toBe(1);
   };
 
   it.each(['dm', 'attended'] as const)(
-    "a skill card in a continuation of a %s prompt: after its reply, a prompt to connect the skill in the same thread, for the same person",
+    "a connector card in a continuation of a %s prompt: after its reply, a prompt to add it in the same thread, for the same person",
     async (mode) => {
       const h = follower({ mode });
       const done = h.follow(inTenSeconds());
-      await h.chunk({ kind: 'tool-use', toolCallId: 'toolu_cap', toolName: 'request_capability', activityPhrase: 'Asking to connect a service' });
-      await h.card(skillCard('gmail-sender'));
-      await h.chunk({ kind: 'tool-result', toolCallId: 'toolu_cap', output: '{"status":"requested"}' });
+      await h.chunk({ kind: 'tool-use', toolCallId: 'toolu_ask', toolName: 'request_connector', activityPhrase: 'Asking for a connector' });
+      await h.card(connectorCard());
+      await h.chunk({ kind: 'tool-result', toolCallId: 'toolu_ask', output: '{"status":"requested"}' });
       await h.end();
       await done;
 
       expect(h.all().map((c) => c.method)).toEqual(['startStream', 'stopStream', 'postBlocks']);
-      skillPromptIn(h, mode);
-      expect(h.skillCalls).toEqual([]);
+      connectorPromptIn(h, mode);
+      expect(h.connectorCalls).toEqual([]);
       expect(h.lines).toEqual([]);
     },
   );
 
   it(
-    "a continuation whose only output is a skill card: no reply of its own (no \"I didn't have anything to add.\"); " +
-      'the answered prompt is redrawn with what its decision says, then the skill is asked about',
+    "a continuation whose only output is a connector card: no reply of its own (no \"I didn't have anything to add.\"); " +
+      'the answered prompt is redrawn with what its decision says, then the connector is asked about',
     async () => {
       const h = follower({ get: () => storedRow('executed', { consumedAt: '2026-11-14T12:00:11.000Z' }) });
       const done = h.follow(inTenSeconds());
-      await h.card(skillCard('gmail-sender'));
+      await h.card(connectorCard());
       await h.end();
       await done;
 
       expect(h.all().map((c) => c.method)).toEqual(['updateMessage', 'postBlocks']);
       expect(h.all()[0]).toEqual(redrawnWith(COPY.decisionDone));
       expect(h.reply()).toBe('');
-      skillPromptIn(h);
+      connectorPromptIn(h);
       expect(h.lines).toEqual([missed('said-nothing')]);
     },
   );
 
-  it('a continuation that asks about more skills than PERMISSION_PROMPTS_PER_TURN_MAX: prompts for the first ones, then the line counting the rest (TASK-1155)', async () => {
+  it('a continuation that asks for more connectors than PERMISSION_PROMPTS_PER_TURN_MAX: prompts for the first ones, then the line counting the rest (TASK-1155)', async () => {
     const h = follower();
     const done = h.follow(inTenSeconds());
-    for (const id of ['gmail-sender', 'drive-reader', 'calendar', 'notion']) await h.card(skillCard(id));
+    for (const id of ['help-desk', 'drive', 'calendar', 'notion']) await h.card(connectorCard(id));
     await h.end();
     await done;
 
@@ -2369,25 +2169,25 @@ describe("followContinuation: after Allow, the agent's next turn is followed int
     expect(h.all().at(-1)!.args['markdownText']).toBe(COPY.moreInToday(1, TODAY));
   });
 
-  it('a continuation that never began: a skill card heard in its conversation is still asked about once it is given up, and nothing else is said', async () => {
+  it('a continuation that never began: a connector card heard in its conversation is still asked about once it is given up, and nothing else is said', async () => {
     vi.useFakeTimers();
     const h = follower({ get: () => storedRow('approved-pending-agent') });
     const done = h.follow(inTenSeconds());
-    await h.card(skillCard('gmail-sender'));
+    await h.card(connectorCard());
     await vi.advanceTimersByTimeAsync(10_000 + CONTINUATION_START_GRACE_MS);
     await done;
 
     expect(h.all().map((c) => c.method)).toEqual(['updateMessage', 'postBlocks']);
     expect(h.all()[0]).toEqual(redrawnWith(COPY.decisionAllowedNextTime));
-    skillPromptIn(h);
+    connectorPromptIn(h);
     expect(h.lines).toEqual([missed('not-started')]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('a skill that needs a key, in a continuation that said nothing else: the link to the web app, and nothing to click', async () => {
+  it('a connector that needs a key, in a continuation that said nothing else: the link to the web app, and nothing to click', async () => {
     const h = follower();
     const done = h.follow(inTenSeconds());
-    await h.card(skillCard('gmail-sender', { slots: [KEYLESS_SLOT] }));
+    await h.card(connectorCard('help-desk', { needs: 'key' }));
     await h.end();
     await done;
 
@@ -2398,8 +2198,8 @@ describe("followContinuation: after Allow, the agent's next turn is followed int
           channel: CHANNEL,
           threadTs: THREAD,
           ...linkOnlyBlocks({
-            subject: COPY.skillSubject('gmail-sender', DESCRIPTION, GMAIL_REACH),
-            line: COPY.skillNeedsWeb(TODAY),
+            subject: COPY.connectorSubject('help-desk', 'Help desk'),
+            line: COPY.connectorNeedsWeb(TODAY),
           }),
         }),
       ),
