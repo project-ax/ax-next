@@ -22,6 +22,9 @@
 //     same list. With a custom string system prompt (session-options.ts always passes
 //     one) the CLI adds no auto-memory section of its own, so
 //     CLAUDE_CODE_DISABLE_AUTO_MEMORY is not needed as well.
+//   - It does not cover a rule with `paths:` in its frontmatter: one written
+//     mid-session reaches the model on the next Read of a matching file. A known
+//     gap (SECURITY.md, TASK-1217).
 //
 // AX composes its own system prompt and writes no CLAUDE.md, rules or
 // MEMORY.md, so this removes nothing AX uses.

@@ -211,13 +211,17 @@ describe.skipIf(!HAVE_BINARY)("the CLI's organization settings, on the real clau
         await s.close();
       }
       const [first, second] = server.agentCalls();
-      const { messages: _, metadata: __, system, ...request } = JSON.parse(first?.body.replaceAll(tmp, '') ?? '{}') as
-        Record<string, unknown> & { system: Array<{ text: string }> };
+      // `metadata` holds ids that are new in every session.
+      const { messages, metadata: _, system, ...request } = JSON.parse(first?.body.replaceAll(tmp, '') ?? '{}') as
+        Record<string, unknown> & { system: Array<{ text: string }>; messages: Array<{ content: Array<{ text: string }> }> };
+      const listed = 'The following skills are available for use with the Skill tool';
+      const texts = messages.flatMap((m) => m.content);
       const { 'user-agent': userAgent, ...headers } = first?.headers ?? {};
       for (const own of ['content-length', 'x-claude-code-session-id', 'x-client-request-id']) delete headers[own];
       const [clientLine, ...prompt] = system;
       return {
-        request: { ...request, prompt },
+        request: { ...request, prompt, messages: texts.filter((t) => !t.text.includes(listed)) },
+        skills: [...(texts.find((t) => t.text.includes(listed))?.text ?? '').matchAll(/^- ([\w-]+):/gm)].map((m) => m[1]),
         headers,
         bash: toolResultsIn(second?.body ?? '{}'),
         client: [userAgent, clientLine?.text].map((t) => /sdk-ts|local-agent/.exec(t ?? '')?.[0]),
@@ -225,10 +229,14 @@ describe.skipIf(!HAVE_BINARY)("the CLI's organization settings, on the real clau
     });
   }
 
-  it('the model gets the same request and Bash the same credentials; only the name of the client differs', async () => {
+  it("the model gets the same request and Bash the same credentials; only the client's name and four of the CLI's own skills differ", async () => {
     const [without, withIt] = await Promise.all([whatGoesOut(WITHOUT), whatGoesOut({})]);
-    expect(withIt).toEqual({ ...without, client: ['local-agent', 'local-agent'] });
-    expect(without['client']).toEqual(['sdk-ts', 'sdk-ts']);
+    const left = ['init', 'review', 'security-review'];
+    expect(withIt).toEqual({ ...without, client: ['local-agent', 'local-agent'], skills: left });
+    expect(without).toMatchObject({
+      client: ['sdk-ts', 'sdk-ts'],
+      skills: ['update-config', 'keybindings-help', 'simplify', 'fewer-permission-prompts', ...left],
+    });
 
     // The comparison isn't of two empty things.
     const key = `ax-cred:${'0'.repeat(32)}`;
@@ -236,6 +244,7 @@ describe.skipIf(!HAVE_BINARY)("the CLI's organization settings, on the real clau
     expect(withIt['headers']).toMatchObject({ 'x-api-key': key, 'anthropic-beta': expect.stringContaining('prompt-caching') });
     expect(withIt['request']).toMatchObject({
       model: 'claude-sonnet-4-5',
+      messages: expect.arrayContaining([expect.objectContaining({ text: 'hello' })]),
       prompt: expect.arrayContaining([expect.objectContaining({ text: 'You are an AX agent.', cache_control: { type: 'ephemeral' } })]),
     });
   }, 60_000);

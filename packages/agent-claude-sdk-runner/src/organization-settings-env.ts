@@ -30,9 +30,12 @@
 //     same for MCP servers the CLI starts itself; AX has none of those.
 //   - The CLI's bundled skills (`update-config`, `simplify`, …) are gone. AX refuses
 //     them anyway (projected-skills.ts).
+//   - The CLI also registers its `claude-code-guide` agent. That does nothing here,
+//     because the Agent tool isn't loaded.
 //   - Anthropic sees `local-agent` in place of `sdk-ts`, in the user agent and in
 //     the first line of the system prompt.
-//   - Requests are otherwise the same: model, betas, tools, prompt caching, API key.
+//   - Requests are otherwise the same: model, messages, betas, tools, prompt caching,
+//     API key.
 //
 // An organization that did set settings at Anthropic no longer reaches AX's agents
 // with them. AX's own policy decides.
