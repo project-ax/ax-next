@@ -32,6 +32,27 @@ function fakeRoot({ gitFile = false, marker = false } = {}) {
   return root;
 }
 
+/**
+ * A worktree of its own that lints with THIS repo's config, rules and frozen
+ * list. Files to lint go here and never into the real tree: other tests list
+ * every source file under packages/ and then read them, and one that is gone by
+ * then fails them.
+ */
+function worktreeWithOurRules() {
+  const root = fakeRoot({ gitFile: true });
+  for (const f of ['node_modules', 'package.json', 'eslint.config.mjs', 'eslint-suppressions.json']) {
+    symlinkSync(path.join(REPO, f), path.join(root, f));
+  }
+  mkdirSync(path.join(root, 'packages/channel-web/src/components'), { recursive: true });
+  return root;
+}
+/** A page in {@link worktreeWithOurRules} with this in it. */
+function pageWith(source) {
+  const file = path.join(worktreeWithOurRules(), 'packages/channel-web/src/components/Page.tsx');
+  writeFileSync(file, source);
+  return file;
+}
+
 describe('guard-ds-writes', () => {
   it('blocks packages/ui without marker', () => {
     const root = fakeRoot();
@@ -103,25 +124,19 @@ describe('guard-ds-writes', () => {
 });
 
 describe('lint-ui-file', () => {
-  const tmpFile = path.join(REPO, `packages/channel-web/src/components/__HookTmp-${process.pid}-${Date.now()}.tsx`);
-  afterEach(() => rmSync(tmpFile, { force: true }));
-
   it('reports a new arbitrary value', () => {
-    writeFileSync(tmpFile, 'export const A = () => <div className="p-[3px]" />;\n');
-    const r = run(LINT, edit(tmpFile));
+    const r = run(LINT, edit(pageWith('export const A = () => <div className="p-[3px]" />;\n')));
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('ax-ui/no-arbitrary-values');
   }, 60_000);
   it('reports className and raw elements (R15: both rules are on)', () => {
-    writeFileSync(tmpFile, 'export const A = () => <div className="flex gap-2" />;\n');
-    const r = run(LINT, edit(tmpFile));
+    const r = run(LINT, edit(pageWith('export const A = () => <div className="flex gap-2" />;\n')));
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('ax-ui/no-classname');
     expect(r.stderr).toContain('ax-ui/no-raw-elements');
   }, 60_000);
   it('passes a clean file', () => {
-    writeFileSync(tmpFile, 'export const A = () => null;\n');
-    expect(run(LINT, edit(tmpFile)).status).toBe(0);
+    expect(run(LINT, edit(pageWith('export const A = () => null;\n'))).status).toBe(0);
   }, 60_000);
   it('ignores frozen violations', () => {
     const f = path.join(REPO, 'packages/channel-web/src/components/Toast.tsx');
@@ -196,19 +211,14 @@ describe('lint hook: worktree of the edited file', () => {
 
   it('lints a file in another worktree than the hook copy lives in', () => {
     // Simulate $CLAUDE_PROJECT_DIR being a different checkout: run a COPY of
-    // the hook from a temp dir against a new violating file in this repo.
+    // the hook from a temp dir against a violating file in another worktree.
     const elsewhere = realpathSync(mkdtempSync(path.join(tmpdir(), 'ax-hookcopy-')));
     cleanup.push(elsewhere);
     mkdirSync(path.join(elsewhere, 'scripts/hooks'), { recursive: true });
     for (const f of ['lint-ui-file.mjs', 'worktree-root.mjs']) {
       copyFileSync(path.join(REPO, 'scripts/hooks', f), path.join(elsewhere, 'scripts/hooks', f));
     }
-    const file = path.join(
-      REPO,
-      `packages/channel-web/src/components/__HookWt-${process.pid}-${Date.now()}.tsx`,
-    );
-    cleanup.push(file);
-    writeFileSync(file, 'export const A = () => <p style={{ margin: 0 }} />;\n');
+    const file = pageWith('export const A = () => <p style={{ margin: 0 }} />;\n');
     const r = spawnSync('node', [path.join(elsewhere, 'scripts/hooks/lint-ui-file.mjs')], {
       input: JSON.stringify(edit(file)),
       encoding: 'utf8',
