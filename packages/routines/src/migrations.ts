@@ -2,11 +2,17 @@ import { retireAuthoredRoutines } from './retirement-migration.js';
 import { sql, type Kysely, type Generated, type ColumnType } from 'kysely';
 import type { CheckInMiss, RoutineKind, RoutineReportStatus } from '@ax/routines-contract';
 import {
+  SKILL_REFLECTION_DESCRIPTION,
+  SKILL_REFLECTION_EVERY,
   SKILL_REFLECTION_PROMPT,
   SKILL_REFLECTION_ROUTINE_NAME,
+  SKILL_REFLECTION_SECONDS,
   SKILL_REFLECTION_SEED_HASH,
 } from './reflection-prompt.js';
 import {
+  SKILL_REFLECTION_DAILY_DESCRIPTION,
+  SKILL_REFLECTION_DAILY_PROMPT,
+  SKILL_REFLECTION_DAILY_SEED_HASH,
   SKILL_REFLECTION_MARKER_PROMPT,
   SKILL_REFLECTION_MARKER_SEED_HASH,
 } from './reflection-prompt-history.js';
@@ -416,6 +422,10 @@ export async function runRoutinesMigration(db: Kysely<RoutinesDatabase>): Promis
       await refreshReflectionSeed(trx);
       await sql`INSERT INTO routines_schema_versions(version) VALUES(21)`.execute(trx);
     }
+    if (!await done(22)) {
+      await turnOnReflectionSeed(trx);
+      await sql`INSERT INTO routines_schema_versions(version) VALUES(22)`.execute(trx);
+    }
   });
 }
 
@@ -434,12 +444,36 @@ export async function runRoutinesMigration(db: Kysely<RoutinesDatabase>): Promis
 async function refreshReflectionSeed(db: Kysely<RoutinesDatabase>): Promise<void> {
   await sql`
     UPDATE default_routines_v1
-       SET prompt_body = ${SKILL_REFLECTION_PROMPT},
-           spec_hash = CASE WHEN spec_hash = ${SKILL_REFLECTION_MARKER_SEED_HASH} THEN ${SKILL_REFLECTION_SEED_HASH} ELSE spec_hash END,
+       SET prompt_body = ${SKILL_REFLECTION_DAILY_PROMPT},
+           spec_hash = CASE WHEN spec_hash = ${SKILL_REFLECTION_MARKER_SEED_HASH} THEN ${SKILL_REFLECTION_DAILY_SEED_HASH} ELSE spec_hash END,
            updated_at = now()
      WHERE name = ${SKILL_REFLECTION_ROUTINE_NAME} AND prompt_body = ${SKILL_REFLECTION_MARKER_PROMPT}
   `.execute(db);
 }
+
+/** Version 22. The look-back is on for everyone, once a week, with words that
+ * only ever suggest. A row that still carries our seed hash is the one we seeded,
+ * so it becomes the new seed. An admin who saved the row has their own hash: their
+ * switch and their rhythm stay, and only words they never edited are ours to
+ * change (version 21's rule). A prompt of their own is left alone, whole row.
+ * `updated_at` moves, so `refreshStale` copies the result to every agent. An
+ * agent's own "off" is in another table, and stays.
+ */
+async function turnOnReflectionSeed(db: Kysely<RoutinesDatabase>): Promise<void> {
+  const ours = sql<boolean>`spec_hash = ${SKILL_REFLECTION_DAILY_SEED_HASH}`;
+  await sql`
+    UPDATE default_routines_v1
+       SET prompt_body = ${SKILL_REFLECTION_PROMPT},
+           description = CASE WHEN description = ${SKILL_REFLECTION_DAILY_DESCRIPTION} THEN ${SKILL_REFLECTION_DESCRIPTION} ELSE description END,
+           enabled = enabled OR ${ours},
+           trigger_spec = CASE WHEN ${ours} THEN ${REFLECTION_TRIGGER}::jsonb ELSE trigger_spec END,
+           interval_seconds = CASE WHEN ${ours} THEN ${SKILL_REFLECTION_SECONDS} ELSE interval_seconds END,
+           spec_hash = CASE WHEN ${ours} THEN ${SKILL_REFLECTION_SEED_HASH} ELSE spec_hash END,
+           updated_at = now()
+     WHERE name = ${SKILL_REFLECTION_ROUTINE_NAME} AND prompt_body = ${SKILL_REFLECTION_DAILY_PROMPT}
+  `.execute(db);
+}
+const REFLECTION_TRIGGER = JSON.stringify({ kind: 'interval', every: SKILL_REFLECTION_EVERY });
 
 /** Version 16 (TASK-919). A run's accepted kind never follows its mutable
  * definition. Older rows remain unknown unless settled dispatch receipts
@@ -1013,11 +1047,11 @@ async function createFreshSchema(db: Kysely<RoutinesDatabase>): Promise<void> {
        conversation, prompt_body, enabled)
     VALUES
       (${SKILL_REFLECTION_ROUTINE_NAME}, ${SKILL_REFLECTION_ROUTINE_NAME},
-       'Autonomously graduate recurring procedures from memory into durable skills.',
+       ${SKILL_REFLECTION_DESCRIPTION},
        ${SKILL_REFLECTION_SEED_HASH},
-       'interval', ${'{"kind":"interval","every":"24h"}'}::jsonb, 86400,
+       'interval', ${REFLECTION_TRIGGER}::jsonb, ${SKILL_REFLECTION_SECONDS},
        'REFLECTION_DONE', 4000, 'per-fire',
-       ${SKILL_REFLECTION_PROMPT}, false)
+       ${SKILL_REFLECTION_PROMPT}, true)
     ON CONFLICT (name) DO NOTHING
   `.execute(db);
 

@@ -5,6 +5,7 @@ import type { RoutinesStore } from './store.js';
 import type { AcceptedDispatch, FireRow, OpenCheckInLookup, ReportRefusal, StoredReading, StoredRoutine, UnreadableRoutine } from './types.js';
 import { credentialRef, editableDefinition, deleteRequestHash, updateRequestHashes, inputHash, isStopOnlyPatch, parseStoredRoutine, validationError } from './definition.js';
 import { drainRoutineCleanup } from './cleanup.js';
+import { isLookBack, onlyTheirs, personalAgents } from './look-back.js';
 import { advanceToNextActiveWindow } from './active-hours.js';
 import { fullTaskEventPayload, readRepeatUpdateContent, readTaskEventContent } from './task-event-content.js';
 
@@ -363,6 +364,8 @@ export function registerRoutineServices({ bus, store, now, dispatch, admitDispat
     const row = await store.findOne(input);
     if (row) {
       requireAllowed(routinePermissions(row, ctx.userId, a.allowed, a.stopOthers).fire);
+      // The tick's own rule for the look-back, so nothing else can start one either.
+      if (isLookBack(row)) requireAllowed(onlyTheirs(await personalAgents(bus, ctx)).includes(row.agentId));
       // Revision conflicts are distinct from the effective-enabled rejection.
       // Matching accepted receipts are checked transactionally by acceptDispatch.
     }

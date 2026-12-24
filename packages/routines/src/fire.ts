@@ -5,6 +5,7 @@ import { renderLastCompletedRun, renderTemplate, usesLastCompletedRun, usesPaylo
 import { createRoutineLifetime, type RoutineLifetime } from './lifetime.js';
 import { RUN_CLOSED, type RoutinesStore } from './store.js';
 import { briefRunError, briefRunMiss, isTaskRun } from './brief.js';
+import { isLookBack, LOOK_BACK_LABEL } from './look-back.js';
 import { CHECK_IN_REPLIES, CHECK_IN_REPORTS, renderCheckInMessage } from './checkin-message.js';
 import { readTaskEventContent, renderTaskEvents, repeatUpdateNotice, taskEventPreview } from './task-event-content.js';
 import {
@@ -358,7 +359,7 @@ export function createFireRoutine(deps: FireDeps) {
       // routine a turn belongs to. The dispatch row records this run's
       // conversation before the invoke (TASK-907), but only routine_report
       // reads that. A display label only; nothing may key off it (design §13).
-      triggerLabel: row.name,
+      triggerLabel: isLookBack(row) ? LOOK_BACK_LABEL : row.name,
     });
 
     let prompt: string;

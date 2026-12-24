@@ -27,6 +27,7 @@ import {
   BRIEF_UNCONFIRMED, briefLandedVeto, checkInBrief, isTaskRun, refuseCheckIn, ROUTINES_AUGMENT_PROVIDER,
 } from './brief.js';
 import { taskCaptureVeto } from './capture.js';
+import { anythingNew, personalAgents } from './look-back.js';
 
 const PLUGIN_NAME = '@ax/routines';
 
@@ -79,6 +80,7 @@ export function createRoutinesPlugin(
       optionalCalls: [
         { hook: 'sandbox:session-status', degradation: 'retain expired execution slots when the runner cannot be observed' },
         { hook: 'session:terminate', degradation: 'retain expired execution slots when a stopped runner cannot be fenced' },
+        { hook: 'conversations:list', degradation: 'the weekly look-back starts even when its person has said nothing since the last one' },
       ],
       subscribes: [
         'blob:collect-refs',
@@ -349,26 +351,23 @@ export function createRoutinesPlugin(
       // Adapt agents:list-personal-owners → getAgents callback so
       // tick.ts stays free of HookBus imports. The owner id is what
       // fire.ts passes to agents:resolve's ACL gate, and the tick now
-      // uses this list for TWO things: stamping newly materialized
-      // default rows, and (TASK-397) re-asserting the owner on EVERY
+      // uses this list for THREE things: stamping newly materialized
+      // default rows, (TASK-397) re-asserting the owner on EVERY
       // routine of a user-owned agent via store.reconcileOwners — so
       // this callback is also what makes routine ownership follow the
-      // agent instead of the last person to edit the file.
+      // agent instead of the last person to edit the file — and
+      // starting the weekly look-back only for agents nobody else can
+      // use (look-back.ts).
       // Failures inside the bus call
       // surface as a thrown promise inside runTickOnce, where the
       // I-R10 try/catch logs and continues (workspace claims still
       // fire).
-      const getAgents = async (): Promise<Array<{ agentId: string; ownerUserId: string }>> => {
-        const r = await bus.callJoined<
-          Record<string, never>,
-          { agents: Array<{ agentId: string; ownerUserId: string }> }
-        >('agents:list-personal-owners', initCtx, {});
-        return r.agents;
-      };
+      const getAgents = () => personalAgents(bus, initCtx);
 
       abortCtl = new AbortController();
       tickLoop = runTickLoop({
         db: localDb, fire: fireRoutine, getAgents, clock, executorId,
+        anythingNew: row => anythingNew({ bus, store: localStore, ctx: initCtx }, row),
         logger: initCtx.logger,
         cleanup: async () => {
           await drainRoutineCleanup({ bus, store: localStore });

@@ -18,6 +18,7 @@ import { copiedSteps, duplicateName } from './duplicate.js';
 import { createWebhookHealthStore } from './webhook-health.js';
 import { createWebhookAddressStore, unreadableWebhookRoutine, type UnreadableWebhookRoutine } from './webhook-address.js';
 import { createRepeatUpdateStore } from './repeat-updates.js';
+import { SKILL_REFLECTION_ROUTINE_NAME } from './reflection-prompt.js';
 
 type DB = Kysely<RoutinesDatabase>;
 type Actor = { actorUserId: string };
@@ -253,8 +254,15 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
    * window from now (an authored row's next run) or after its interval (a
    * default's last run, its due time's base). Every other row in the batch is
    * returned.
+   *
+   * The seeded look-back is due only for the agents in `lookBackAgentIds`, the
+   * ones nobody but their owner can use right now (look-back.ts); without it,
+   * for none. Any other agent's isn't claimed at all, so it stays due and
+   * leaves nothing behind. Its first run after it was seeded or changed is at a
+   * point in its interval worked out from the agent's id, so that a release
+   * doesn't start every agent's at once.
    */
-  claimDue(input: { now: Date; limit: number; claimWindowMinutes: number }): Promise<StoredRoutine[]>;
+  claimDue(input: { now: Date; limit: number; claimWindowMinutes: number; lookBackAgentIds?: readonly string[] }): Promise<StoredRoutine[]>;
   /**
    * A routine's runs, newest first; `limit` is clamped to 1-200. TASK-936: a
    * live routine's runs only when they ran as its current owner, so after a
@@ -311,6 +319,8 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
    * `routines_v1_fires_by_routine`.
    */
   lastCompletedRun(input: RoutineKey & Actor): Promise<Date | null>;
+  /** Whether this person answered any of the agent's tasks at or after `since`; null is ever. */
+  repliedSince(input: { agentId: string; authorUserId: string; since: Date | null }): Promise<boolean>;
   /**
    * TASK-908. Whether `conversationId` is a task check-in's conversation on
    * `agentId`: some run of that agent, open or finished, is bound to it, and
@@ -1812,8 +1822,15 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
              AND d.trigger_kind = 'interval'
              AND r.definition_updated_at IS NOT NULL
              AND r.definition_updated_at >= d.updated_at
-             AND COALESCE(r.last_run_at, r.created_at)
-                 + (d.interval_seconds || ' seconds')::interval <= ${input.now}
+             AND (d.name <> ${SKILL_REFLECTION_ROUTINE_NAME} OR r.agent_id = ANY(${[...input.lookBackAgentIds ?? []]}::text[]))
+             AND CASE
+                   -- The look-back's first run since it was seeded or changed: some way into the interval, by agent.
+                   WHEN d.name = ${SKILL_REFLECTION_ROUTINE_NAME}
+                    AND (r.last_run_at IS NULL OR r.last_run_at < GREATEST(r.created_at, r.definition_updated_at))
+                     THEN GREATEST(r.created_at, r.definition_updated_at)
+                          + (('x' || substr(md5(r.agent_id), 1, 12))::bit(48)::bigint % d.interval_seconds || ' seconds')::interval
+                   ELSE COALESCE(r.last_run_at, r.created_at) + (d.interval_seconds || ' seconds')::interval
+                 END <= ${input.now}
              AND NOT EXISTS (
                SELECT 1 FROM routines_v1_definitions w
                 WHERE w.agent_id = r.agent_id
@@ -1925,6 +1942,13 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
         .limit(1)
         .executeTakeFirst();
       return row?.fired_at ?? null;
+    },
+
+    async repliedSince(input) {
+      let q = db.selectFrom('routines_v1_replies').select('reply_id')
+        .where('agent_id', '=', input.agentId).where('author_user_id', '=', input.authorUserId);
+      if (input.since !== null) q = q.where('created_at', '>=', input.since);
+      return await q.limit(1).executeTakeFirst() !== undefined;
     },
 
     async recentReplies(input) {

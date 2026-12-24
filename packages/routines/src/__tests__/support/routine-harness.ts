@@ -70,6 +70,8 @@ export async function moveAgentToOwner(db: Kysely<RoutinesDatabase>, agentId: st
 export async function createRoutineHarness(options: { clock?: Clock; authenticatedUserId?: string; shutdownTimeoutMs?: number; onShutdownError?: (name: string, error: unknown) => void; credentialTimeoutMs?: number; invokeTimeoutMs?: number; dispatch?: boolean;
   /** Stands in for agent:invoke. `input` is what the caller sent: fire.ts sends the run's user message (TASK-908). */
   invoke?: (ctx: AgentContext, bus: HookBus, input: unknown) => Promise<unknown>;
+  /** Answers `conversations:list`. Without it the hook has no producer. */
+  conversations?: () => unknown[];
   reuse?: { connectionString: string; agentId: string; teamAgentId: string; clock: number; secrets?: Map<string, Uint8Array>; blobs?: Map<string, Uint8Array> } } = {}): Promise<RoutineHarness> {
   const connectionString = options.reuse?.connectionString ?? await server.database();
   let clock = options.reuse?.clock ?? Date.parse('2026-10-09T12:00:00Z');
@@ -124,6 +126,7 @@ export async function createRoutineHarness(options: { clock?: Clock; authenticat
       'conversations:create': async () => ({ conversationId: 'conversation' }),
       'conversations:drop-turn': async () => undefined,
       'conversations:hide': async () => undefined,
+      ...(options.conversations === undefined ? {} : { 'conversations:list': async () => options.conversations!() }),
       'credentials:get': async (_ctx, raw) => {
         const value = secrets.get((raw as { ref: string }).ref);
         if (value) return Buffer.from(value).toString('utf8');
