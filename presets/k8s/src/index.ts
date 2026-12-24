@@ -570,8 +570,9 @@ export interface K8sPresetConfig {
   credentialsAdmin?: boolean;
   /**
    * JIT open-mode gate (design decision #5, §10). When `true`, the deployment
-   * loads the built-in starter skills into the chat orchestrator. OFF by
-   * default — opt-in per deployment.
+   * loads the built-in starter skills into the chat orchestrator, and people can
+   * teach and edit skills on the Skills page. OFF by default — opt-in per
+   * deployment.
    *
    * Set by `loadK8sConfigFromEnv` from `AX_ALLOW_USER_INSTALLED_SKILLS`
    * (the chart's `skills.allowUserInstalled=true`).
@@ -1188,9 +1189,10 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // ----- 8a. skills ------------------------------------------------------
   // @ax/skills registers skills:* service hooks (list/get/upsert/delete/
   // resolve) backed by the skills_v1_skills table + mounts /admin/skills*
-  // HTTP CRUD. `skills:for-turn` is the list of skills a turn has: the runner
-  // reads it over IPC, and the chat-orchestrator (loaded above, soft-coupled)
-  // reads it to start a fresh sandbox when it changes.
+  // HTTP CRUD and the Skills page's /api/skills*. `skills:for-turn` is the list
+  // of skills a turn has: the runner reads it over IPC, and the
+  // chat-orchestrator (loaded above, soft-coupled) reads it to start a fresh
+  // sandbox when it changes.
   //
   // skills:delete soft-couples to agents:any-attached-to-skill (registered
   // by @ax/agents above) so a delete that would orphan an attachment 409s.
@@ -1198,7 +1200,9 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // D2 — the TASK-40 git-tree backing + AX_SKILLS_BUNDLE_ROOT are retired), so
   // the plugin takes no byte-store config: it hard-deps blob:put/blob:get,
   // which the blob backend (loaded above) registers.
-  plugins.push(createSkillsPlugin());
+  plugins.push(
+    createSkillsPlugin({ allowUserInstalledSkills: config.allowUserInstalledSkills === true }),
+  );
 
   // ----- 8a'. skill broker ----------------------------------------------
   // @ax/skill-broker — always-on host tools (search_catalog +

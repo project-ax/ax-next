@@ -169,6 +169,44 @@ export interface SkillsOpenOutput {
   files: BundleFile[];
 }
 
+// ---------------------------------------------------------------------------
+// The Skills page (skills-routes.ts): what /api/skills answers. Titles,
+// descriptions, names and steps are other people's text.
+// ---------------------------------------------------------------------------
+export interface SkillItem {
+  /** As the agents have it, which may not be the id it is stored under. */
+  id: string;
+  title: string;
+  description: string;
+  mine: boolean;
+  /** Who shared it. Null for your own, and when there is nobody to name. */
+  author: string | null;
+  sharing: 'private' | 'shared';
+  /** The connectors it uses, of those this person has. */
+  worksWith: { id: string; name: string }[];
+}
+/** GET /api/skills. In the order of the agents' own list: yours, then the company's. */
+export interface SkillsPageData {
+  /** Whether people may teach and edit skills here. Deleting your own is always allowed. */
+  canTeach: boolean;
+  skills: SkillItem[];
+}
+/** GET /api/skills/:id */
+export interface SkillPageData extends SkillItem {
+  canTeach: boolean;
+  /** The SKILL.md below its frontmatter, byte for byte. */
+  steps: string;
+  /** Send it back with a save, which is refused if the skill has changed since. Opaque. */
+  revision: string;
+}
+/** PUT /api/skills/:id */
+export interface SkillSaveInput {
+  title: string;
+  description: string;
+  steps: string;
+  revision: string;
+}
+
 // Phase C — version-aware refresh hook surface. Storage-agnostic and
 // alternate-impl-friendly: a future "skill registry index" plugin can
 // implement this same hook against an internal catalog instead of the

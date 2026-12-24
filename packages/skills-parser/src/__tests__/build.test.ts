@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { load as yamlLoad } from 'js-yaml';
-import { buildSkillManifestYaml, renameSkillManifest } from '../build.js';
+import { buildSkillManifestYaml, editSkillManifest, renameSkillManifest } from '../build.js';
 import { parseSkillManifest } from '../manifest.js';
 
 describe('buildSkillManifestYaml', () => {
@@ -191,5 +191,26 @@ describe('renameSkillManifest', () => {
   it('copes with YAML that contains itself', () => {
     const renamed = renameSkillManifest('name: notes\ndescription: d\nloop: &a {self: *a}\n', 'other');
     expect(renamed).toContain('name: other');
+  });
+});
+
+describe('editSkillManifest', () => {
+  const SRC =
+    'name: notes\ntitle: Meeting notes\ndescription: d\nversion: 3\n' +
+    'connectors:\n  - mail\nlicense: MIT\nshared: &s {a: 1}\nagain: *s\n';
+
+  it('changes only the keys it is given', () => {
+    const src = yamlLoad(SRC) as object;
+    expect(yamlLoad(editSkillManifest(SRC, { description: 'e: "f" --- #g\nh' }))).toEqual({
+      ...src,
+      description: 'e: "f" --- #g\nh',
+    });
+    expect(yamlLoad(editSkillManifest(SRC, { title: 'Notes' }))).toEqual({ ...src, title: 'Notes' });
+  });
+
+  it('returns the same text, comments and all, when nothing changes', () => {
+    const src = `# kept\n${SRC}`;
+    expect(editSkillManifest(src, {})).toBe(src);
+    expect(editSkillManifest(src, { title: 'Meeting notes', description: 'd' })).toBe(src);
   });
 });

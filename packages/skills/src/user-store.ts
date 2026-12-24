@@ -22,7 +22,7 @@ import {
   rowToUserResolved,
   rowToUserSummary,
 } from './_row-mappers.js';
-import type { StoredSkill } from './turn-list.js';
+import { titleKey, type StoredSkill } from './turn-list.js';
 import type { BundleFile, ResolvedSkill, SkillDetail, SkillSummary } from './types.js';
 
 export interface UpsertUserSkillInput {
@@ -38,6 +38,11 @@ export interface UpsertUserSkillInput {
   files?: BundleFile[];
 }
 
+/** `taken`: another skill of theirs has this title. `gone` and `changed` happened since they opened it. */
+export type EditResult =
+  | { status: 'saved' | 'gone' | 'changed' }
+  | { status: 'taken'; title: string };
+
 export interface UserSkillsStore {
   /** List all skills for the given user. Each summary has scope:'user', ownerUserId set. */
   list(ownerUserId: string): Promise<SkillSummary[]>;
@@ -47,12 +52,33 @@ export interface UserSkillsStore {
   get(ownerUserId: string, skillId: string): Promise<SkillDetail | null>;
   /** Upsert a user-scoped skill. Returns { created: true } on insert, false on update. */
   upsert(input: UpsertUserSkillInput): Promise<{ created: boolean }>;
+  /**
+   * Save one person's edit of one of their skills, all in one step. Only the text
+   * changes: the id, the files and the flags stay. `contentKey` is the version the
+   * edit was made to (from `listForTurn`); if the skill has moved on, nothing is saved.
+   */
+  edit(input: {
+    ownerUserId: string;
+    skillId: string;
+    contentKey: string;
+    title: string;
+    description: string;
+    manifestYaml: string;
+    bodyMd: string;
+  }): Promise<EditResult>;
   /** Delete a user-scoped skill. Silent if the row doesn't exist. */
   delete(ownerUserId: string, skillId: string): Promise<void>;
+  /** {@link delete}, along with the company's copy if this person shared it. */
+  deleteWithShared(ownerUserId: string, skillId: string): Promise<void>;
   /** Resolve a list of skill IDs for the given user (preserves input order, drops unknowns). */
   resolve(ownerUserId: string, skillIds: string[]): Promise<ResolvedSkill[]>;
   /** Return all skills for the given user that have default_attached === true. */
   getDefaults(ownerUserId: string): Promise<ResolvedSkill[]>;
+}
+
+/** How another of these skills writes this title, if one has it. */
+export function findTitle(skills: readonly StoredSkill[], title: string, exceptId: string): string | undefined {
+  return skills.find((s) => s.id !== exceptId && titleKey(s.title) === titleKey(title))?.title;
 }
 
 export function createUserSkillsStore(
@@ -165,6 +191,33 @@ export function createUserSkillsStore(
       return { created };
     },
 
+    async edit({ ownerUserId, skillId, contentKey, title, description, manifestYaml, bodyMd }) {
+      return db.transaction().execute(async (tx): Promise<EditResult> => {
+        // All of theirs, not only this one, so that two saves can't both take a title.
+        const theirs = rowsToStoredSkills(
+          await tx
+            .selectFrom('skills_v1_user_skills')
+            .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', bodyDigest])
+            .where('owner_user_id', '=', ownerUserId)
+            .orderBy('skill_id')
+            .forUpdate()
+            .execute(),
+        );
+        const current = theirs.find((s) => s.id === skillId);
+        if (current === undefined) return { status: 'gone' };
+        if (current.contentKey !== contentKey) return { status: 'changed' };
+        const taken = findTitle(theirs, title, skillId);
+        if (taken !== undefined) return { status: 'taken', title: taken };
+        await tx
+          .updateTable('skills_v1_user_skills')
+          .set({ description, manifest_yaml: manifestYaml, body_md: bodyMd, updated_at: new Date() })
+          .where('owner_user_id', '=', ownerUserId)
+          .where('skill_id', '=', skillId)
+          .execute();
+        return { status: 'saved' };
+      });
+    },
+
     async delete(ownerUserId, skillId) {
       // Silent if the row doesn't exist — the plugin layer adds the not-found
       // error when needed. The store is the dumb persistence layer. Just delete
@@ -174,6 +227,21 @@ export function createUserSkillsStore(
         .where('owner_user_id', '=', ownerUserId)
         .where('skill_id', '=', skillId)
         .execute();
+    },
+
+    async deleteWithShared(ownerUserId, skillId) {
+      await db.transaction().execute(async (tx) => {
+        await tx
+          .deleteFrom('skills_v1_user_skills')
+          .where('owner_user_id', '=', ownerUserId)
+          .where('skill_id', '=', skillId)
+          .execute();
+        await tx
+          .deleteFrom('skills_v1_skills')
+          .where('author_user_id', '=', ownerUserId)
+          .where('skill_id', '=', skillId)
+          .execute();
+      });
     },
 
     async getDefaults(ownerUserId) {

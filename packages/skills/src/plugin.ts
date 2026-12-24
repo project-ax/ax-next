@@ -3,6 +3,7 @@ import {
   answerBlobCollectRefs,
   makeAgentContext,
   PluginError,
+  type AgentContext,
   type HookBus,
   type Plugin,
 } from '@ax/core';
@@ -33,6 +34,7 @@ import { applyMove, planMove, planSkills } from './move-to-shared.js';
 import { registerAdminSkillsRoutes } from './admin-routes.js';
 import { registerSettingsSkillsRoutes } from './settings-routes.js';
 import { registerCatalogRoutes } from './catalog-routes.js';
+import { registerSkillsRoutes, type PersonSkills } from './skills-routes.js';
 import {
   SkillsCheckForUpdatesOutputSchema,
   SkillsDeleteOutputSchema,
@@ -209,15 +211,12 @@ function resolveApprovedCapSubject(input: {
 // purge. A connector's credential lifecycle is owned by @ax/connectors /
 // @ax/credentials, not the skill store.
 
-// SkillsPluginConfig is intentionally empty: the bundle byte-store is now the
-// shared content-addressed `blob:*` store (out-of-git Part D2 — the TASK-40
-// git-tree backing and its `bundleStore.repoRoot` are retired). Durability,
-// dedup, and the GC story all come from the blob store; nothing here to
-// configure. Kept as a named type so existing `createSkillsPlugin(config.skills)`
-// call sites and the preset's `config.skills` slot stay type-stable.
-export type SkillsPluginConfig = Record<string, never>;
+export interface SkillsPluginConfig {
+  /** Whether people may teach and edit skills themselves. Off unless set. */
+  allowUserInstalledSkills?: boolean;
+}
 
-export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
+export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
   let db: Kysely<SkillsDatabase> | undefined;
   let _busRef: HookBus | undefined;
   const routeUnregisters: Array<() => void> = [];
@@ -288,6 +287,10 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
           hook: 'auth:get-user',
           degradation:
             "a company skill that shares a name with one of yours reads '(company)' instead of its author's name, and an author who is gone is still listed as one",
+        },
+        {
+          hook: 'connectors:list',
+          degradation: "the Skills page doesn't say which connectors a skill works with",
         },
       ],
       // TASK-718 — `@ax/agents` fires `agents:deleted` after the agent row is
@@ -657,15 +660,19 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
         return { personal, company };
       };
 
+      /** The list itself, for a turn and for the Skills page, so the two can't disagree. */
+      const listFor = async (ctx: AgentContext, viewer: SkillsForTurnInput): Promise<PersonSkills> => {
+        const { personal, company } = await loadForTurn(viewer);
+        const names = await lookUpAuthors(bus, ctx, new Set(company.flatMap((s) => s.authorUserId ?? [])));
+        return { entries: buildTurnList(personal, company, viewer, names), personal, company, names };
+      };
+
       bus.registerService<SkillsForTurnInput, SkillsForTurnOutput>(
         'skills:for-turn',
         PLUGIN_NAME,
         async (ctx, input) => {
-          const viewer = requireViewer(input);
-          const { personal, company } = await loadForTurn(viewer);
-          const authors = new Set(company.flatMap((s) => s.authorUserId ?? []));
-          const names = await lookUpAuthors(bus, ctx, authors);
-          return { skills: buildTurnList(personal, company, viewer, names).map((e) => e.skill) };
+          const { entries } = await listFor(ctx, requireViewer(input));
+          return { skills: entries.map((e) => e.skill) };
         },
         { returns: SkillsForTurnOutputSchema },
       );
@@ -1424,6 +1431,13 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
         routeUnregisters.push(...settingsUnregisters);
         const catalogUnregisters = await registerCatalogRoutes(bus, initCtx);
         routeUnregisters.push(...catalogUnregisters);
+        const skillsUnregisters = await registerSkillsRoutes(bus, initCtx, {
+          canTeach: config.allowUserInstalledSkills === true,
+          skillsOf: (ctx, userId) => listFor(ctx, { userId, outsider: false }),
+          readSkill,
+          userStore,
+        });
+        routeUnregisters.push(...skillsUnregisters);
       } catch (err) {
         while (routeUnregisters.length > 0) {
           const fn = routeUnregisters.pop();
