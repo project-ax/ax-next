@@ -122,7 +122,8 @@ yes covers a folder name, not the text, so nobody sees what they are agreeing to
    name, and no mention of files that only this agent has. If a check fails, the agent is told why and can fix it.
    Nobody sees a card for a skill that can't be saved.
 2. The card appears in the chat. Asking does not pause the agent.
-3. **Save** stores exactly the text on the card, as yours. It works in every chat from the next message.
+3. **Save** stores exactly the text on the card, as yours. It works in every chat from the next message. Extra files are
+   part of it: each can be opened and read before you answer. A draft with characters nobody can see is sent back.
 4. **No** drops the draft.
 
 If you don't answer:
@@ -245,7 +246,9 @@ marked below.
    working, and that person can read, edit or delete them on the Skills page. Ones the safety scan stopped are left
    behind.
 5. **Share requests waiting for an admin** carry over.
-6. **An old "install a skill it wrote" question** still open leads to the new card if someone says yes.
+6. **An old "install a skill it wrote" question** still open saves nothing if someone says yes. If the agent is still
+   there, it offers the skill again and the card appears. If not, the row says to ask the agent again. These questions
+   end by themselves within two days.
 7. **Same name, same text:** kept once. **Same name, different text:** both kept, the second as
    "Meeting notes (Fern)", after the agent it came from.
 8. Old tables stay in place, unread, following the additive-only migration rule.
