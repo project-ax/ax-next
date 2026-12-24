@@ -1973,7 +1973,7 @@ describe('chat-orchestrator', () => {
       { allowedTools: ['file.read'], mcpConfigIds: [] },
       sourcedCtx('s4', 'external'),
     );
-    expect(allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability', 'request_connector']);
+    expect(allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability']);
   });
 
   // TASK-1091 — skill_propose and connector_propose act for the agent's people
@@ -1990,6 +1990,7 @@ describe('chat-orchestrator', () => {
     );
     expect(scope.allowedTools).not.toContain('skill_propose');
     expect(scope.allowedTools).not.toContain('connector_propose');
+    expect(scope.allowedTools).not.toContain('request_connector');
     expect('disallowedTools' in scope).toBe(false);
   });
 
@@ -2026,7 +2027,7 @@ describe('chat-orchestrator', () => {
       sourcedCtx('s7', 'external'),
     );
     // Never by shrinking allowedTools (that could empty it into the wildcard).
-    expect(scope.allowedTools).toEqual(['file.read', 'skill_propose', 'search_catalog', 'request_capability', 'request_connector']);
+    expect(scope.allowedTools).toEqual(['file.read', 'skill_propose', 'search_catalog', 'request_capability']);
     expect(scope.disallowedTools).toEqual(['skill_propose']);
   });
 
@@ -2037,7 +2038,7 @@ describe('chat-orchestrator', () => {
       { allowedTools: ['file.read'], mcpConfigIds: [] },
       sourcedCtx('s10', 'bogus' as never),
     );
-    expect(listed.allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability', 'request_connector']);
+    expect(listed.allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability']);
     expect('disallowedTools' in listed).toBe(false);
 
     const wildcard = await invokeAndReadToolScope(
@@ -7890,17 +7891,15 @@ describe('withBrokerDefaults', () => {
 
   // TASK-1091 — an external turn (a person with no access to the agent is
   // present) gets the read-only broker tools but neither proposal tool.
-  it('an external turn of a non-wildcard agent gets no skill_propose or connector_propose', () => {
+  it('an external turn of a non-wildcard agent gets no skill_propose, connector_propose or request_connector', () => {
     expect(withBrokerDefaults(['file.read'], [], { external: true })).toEqual([
       'file.read',
       'search_catalog',
       'request_capability',
-      'request_connector',
     ]);
     expect(withBrokerDefaults([], ['mcp-1'], { external: true })).toEqual([
       'search_catalog',
       'request_capability',
-      'request_connector',
     ]);
   });
 
@@ -7913,11 +7912,10 @@ describe('withBrokerDefaults', () => {
       'skill_propose',
       'search_catalog',
       'request_capability',
-      'request_connector',
     ]);
   });
 
-  it('external: false, and a routine run, keep both proposal tools', () => {
+  it('external: false, and a routine run, keep the proposal tools and request_connector', () => {
     expect(withBrokerDefaults(['file.read'], [], { external: false })).toEqual(['file.read', ...BROKER]);
     expect(withBrokerDefaults(['file.read'], [], { routineRun: true, external: false })).toEqual([
       'file.read',
@@ -7932,6 +7930,7 @@ describe('withBrokerDefaults', () => {
 const OUTSIDER_HIDDEN = [
   'skill_propose',
   'connector_propose',
+  'request_connector',
   'routine_create',
   'routine_update',
   'routine_delete',
@@ -7953,7 +7952,7 @@ describe('outsiderToolScope (TASK-1091, TASK-1122)', () => {
   const EXTERNAL = { external: true };
   const NOT_EXTERNAL = { external: false };
 
-  it('an external turn of a wildcard agent hides all eight', () => {
+  it('an external turn of a wildcard agent hides all nine', () => {
     expect(outsiderToolScope(WILDCARD, [], undefined, EXTERNAL)).toEqual(OUTSIDER_HIDDEN);
   });
 
@@ -7970,8 +7969,15 @@ describe('outsiderToolScope (TASK-1091, TASK-1122)', () => {
 
   it('an external turn of a listed agent that names neither needs nothing hidden', () => {
     expect(
-      outsiderToolScope(BASH_ONLY, ['Bash', 'search_catalog', 'request_capability', 'request_connector'], undefined, EXTERNAL),
+      outsiderToolScope(BASH_ONLY, ['Bash', 'search_catalog', 'request_capability'], undefined, EXTERNAL),
     ).toBeUndefined();
+  });
+
+  it('an external turn hides request_connector when the agent lists it itself', () => {
+    const agent = { allowedTools: ['Bash', 'request_connector'], mcpConfigIds: [] as string[] };
+    expect(outsiderToolScope(agent, ['Bash', 'request_connector'], undefined, EXTERNAL)).toEqual([
+      'request_connector',
+    ]);
   });
 
   it('an external turn hides a proposal tool the agent lists itself', () => {

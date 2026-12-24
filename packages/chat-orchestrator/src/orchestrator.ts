@@ -1721,24 +1721,27 @@ function resolveRunnerBinary(
 const ALWAYS_ON_BROKER_TOOLS = [
   'search_catalog',
   'request_capability',
-  // Mirror of the broker's REQUEST_CONNECTOR_DESCRIPTOR.name. The executor
-  // refuses an outsider's turn itself.
+  // Mirror of the broker's REQUEST_CONNECTOR_DESCRIPTOR.name. Also in
+  // PROPOSAL_TOOLS, below; the executor refuses an outsider's turn itself.
   'request_connector',
   'skill_propose',
   'connector_propose',
 ] as const;
 
-// TASK-1091 — the two broker tools that act for the agent's people: a clean
-// authored skill goes live with no human, and a connector request lands in the
-// admins' queue in the owner's name. An EXTERNAL turn (a person with no access
-// to the agent is present) is offered neither: withBrokerDefaults leaves them
-// out of a listed scope and outsiderToolScope hides them from the rest. The
-// host refuses both from such a turn anyway (the `skill.propose` IPC handler
-// and the `connector_propose` executor); this is catalog hygiene. A routine
-// keeps both: the skill-reflection routine's whole job is proposing skills.
-const PROPOSAL_TOOLS: readonly string[] = ['skill_propose', 'connector_propose'];
+// TASK-1091 — the broker tools that act for the agent's people: a clean
+// authored skill goes live with no human, a connector request lands in the
+// admins' queue in the owner's name, and `request_connector` puts a question in
+// front of the owner (its call is held on an unattended turn, so an outsider
+// could otherwise file one on the owner's Today). An EXTERNAL turn (a person
+// with no access to the agent is present) is offered none of them:
+// withBrokerDefaults leaves them out of a listed scope and outsiderToolScope
+// hides them from the rest. The host refuses all three from such a turn anyway
+// (the `skill.propose` IPC handler and the `connector_propose` and
+// `request_connector` executors); this is catalog hygiene. A routine keeps
+// them: the skill-reflection routine's whole job is proposing skills.
+const PROPOSAL_TOOLS: readonly string[] = ['skill_propose', 'connector_propose', 'request_connector'];
 
-// TASK-1122 — everything an outsider's turn is offered no use for: the two
+// TASK-1122 — everything an outsider's turn is offered no use for: the
 // proposal tools plus the writes that persist for the agent's people, a routine
 // create/update/delete/fire and a published artifact or visual. Each is refused
 // host-side from an outsider's turn (the `@ax/routines` pre-call/execute gate,
