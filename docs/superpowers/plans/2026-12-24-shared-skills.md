@@ -245,12 +245,32 @@ for wording and flow, not for code or styling).
   - pending requests from the old queue show up and can be answered.
 - [ ] **Step 2–4:** Fail, implement, pass. Copy: dialog `Share with everyone?` / `Every agent at Example Co will know it, once an admin says yes.`; Today `Share Noor's “Ticket triage” with everyone?` with the steps and `Agents also use this when someone without access to them asks, such as in Slack.` Remove `catalog:*` hooks and routes. Commit `feat(skills): share a skill with everyone, with an admin's yes`.
 
-### Task 12: Use one on purpose, and see when one was used
+### Task 12: Use one on purpose
 
-**Files:** Modify `HomeComposer.tsx`, `AgentConversation.tsx`, the message list, `lib/skills-api.ts`; create `components/skills/{SkillPicker,SkillsUsed}.tsx`, tests, stories.
+**Files:** Modify `HomeComposer.tsx`, `AgentConversation.tsx`, the message list, `lib/skills-api.ts`; create `components/skills/SkillPicker.tsx`, tests, stories.
 
-- [ ] **Step 1: Failing tests:** `+` holds `Upload a file` and `Use a skill`; **several skills can be picked for one message** (Vinay, 2026-12-24): `Use a skill` opens a small dialog (`FormDialog`, one `Done` button) of tick boxes, `Yours` then `From your team`, A to Z, with a search field past eight skills; a tick adds a removable tag at once, in the order ticked, and clearing it takes the tag off; it stays open until `Done` or Escape, then focus is in the message box and typed text is still there; `Nothing called “zebra”.` when a search finds none; tags wrap on a phone; sending puts `Use the skill “Compare quotes”.`, or `Use the skills “Compare quotes”, “Brand voice” and “Ticket triage”.`, on its own line above the text, and works with no other text; two skills with the same title are told apart by their author, in the menu, the tags and that line; the sent message shows only what the person typed, live and after a reload, or that line itself when they typed nothing; a skill deleted while it is picked is left out, and we say so; a skill button under the message box adds to the picks and never replaces them; **Use it** on a skill's page opens a new chat with the tag set; a finished reply that opened a skill has one quiet `IconButton` under it (Vinay, 2026-12-24), named `Skills used`, which opens a `Menu` under the same title: each skill once, in the order used, as `Ticket triage, from Noor` (no author for your own), and choosing one opens it; the same after a reload; no icon when none was used or while the reply is being written; nothing about skills shows above a message or a reply; built-in skills and connectors never show there; a deleted skill's entry is disabled.
-- [ ] **Step 2–4:** Fail, implement, pass. Commit `feat(skills): use a skill by name, and see which ones were used`.
+- [ ] **Step 1: Failing tests:** `+` holds `Upload a file` and `Use a skill`; **several skills can be picked for one message** (Vinay, 2026-12-24): `Use a skill` opens a small dialog (`FormDialog`, one `Done` button) of tick boxes, `Yours` then `From your team`, A to Z, with a search field past eight skills; a tick adds a removable tag at once, in the order ticked, and clearing it takes the tag off; it stays open until `Done` or Escape, then focus is in the message box and typed text is still there; `Nothing called “zebra”.` when a search finds none; tags wrap on a phone; sending puts `Use the skill “Compare quotes”.`, or `Use the skills “Compare quotes”, “Brand voice” and “Ticket triage”.`, on its own line above the text, and works with no other text; two skills with the same title are told apart by their author, in the menu, the tags and that line; the sent message shows only what the person typed, live and after a reload, or that line itself when they typed nothing; a skill deleted while it is picked is left out, and we say so; a skill button under the message box adds to the picks and never replaces them; **Use it** on a skill's page opens a new chat with the tag set; nothing about skills shows above the person's own message.
+- [ ] **Step 2–4:** Fail, implement, pass. Commit `feat(skills): use skills by name`.
+
+### Task 12b: The steps line counts skills and memories
+
+Vinay, 2026-12-24: skills and memories belong in the expandable line above a reply, each folded into one row that opens to its list. No icon under the reply, no separate memory line.
+
+**Files:** Modify `packages/channel-web/src/lib/workspace-steps.ts`, `lib/reply-groups.ts`, `composites/ActivitySteps.tsx`, `components/workspace/{AgentConversation,MemoryUsedChip}.tsx`, `memory-copy.ts`, tests, stories.
+
+**Interfaces:** Consumes the skill list from Task 7's `/api/skills`, and `r.memoryUsed` as it is. `ActivitySteps` stays a composite and takes the memory list as a slot; it imports nothing from `components/`.
+
+- [ ] **Step 1: Failing tests:**
+  - closed title: `Used 2 skills and 2 memories, ran 3 commands`; one of each reads `Used a skill and a memory`; skills, then memories, then the rest as today; a hold still adds `, 1 waiting for you`.
+  - opened: `Used 2 skills` and `Used 2 memories` are the first rows, both closed; the other rows keep their order and their folding. A row for one reads `Used a skill` and opens the same way.
+  - opened skills: each once, in the order used, as `Ticket triage, from Noor` (no author for your own), linking to its page. One the reader can't open, or that was deleted, is plain text.
+  - opened memories: today's list with `Fix`, its receipt, undo and focus returns, unchanged; closing and reopening either level loses no receipt that is still running.
+  - live: `Using Friday client update…`; the agent's own words still win when it gives some.
+  - a refused, failed or held skill call isn't counted as used and keeps its own marked row.
+  - a reply in several stretches: a skill counts in the stretch that opened it; memories go in the reply's last line; memories with no steps line get a line of their own.
+  - `memory_use` never has a row; `memory_recall` keeps its row only when nothing was used. `PLUMBING_TOOL_NAMES` doesn't change (channel-slack has a twin).
+  - live and after a reload read the same. A skill's name is a text child only, fenced like other step words.
+- [ ] **Step 2–4:** Fail, implement, pass. Remove what only the old memory line used. Commit `feat(channel-web): the steps line counts the skills and memories a reply used`.
 
 ### Task 13: Clear out and prove it end to end
 
@@ -259,4 +279,4 @@ for wording and flow, not for code or styling).
 - [ ] **Step 1:** Remove each hook and column writer nothing calls. Keep the old tables and `skills:move-to-shared`.
 - [ ] **Step 2:** Acceptance test, booted preset, both runners: teach through agent A, save, and agent B's sandbox receives exactly that text; an outsider's session doesn't; 100 skills over 96 KiB start.
 - [ ] **Step 3:** Run every package's tests with `--no-bail`, `test:eslint-rules`, `test:scripts`, `pnpm build`, `pnpm lint`; rerun Docker packages one at a time if slots run out. Commit.
-- [ ] **Step 4:** Run the ten walks in the spec's "How we'll know it works" against the local kind cluster, on both runners, always with `--context kind-ax-next-dev`. Record results in `deploy/MANUAL-ACCEPTANCE.md`.
+- [ ] **Step 4:** Run the eleven walks in the spec's "How we'll know it works" against the local kind cluster, on both runners, always with `--context kind-ax-next-dev`. Record results in `deploy/MANUAL-ACCEPTANCE.md`.
