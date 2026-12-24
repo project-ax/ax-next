@@ -39,7 +39,7 @@ export {
 // Routes:
 //   GET    /admin/skills            → list skill summaries
 //   GET    /admin/skills/:id        → get full skill detail
-//   POST   /admin/skills            → create (or upsert) from full SKILL.md
+//   POST   /admin/skills            → add from full SKILL.md; 409 `skill-exists` when the name is taken
 //   PUT    /admin/skills/:id        → update from full SKILL.md
 //   DELETE /admin/skills/:id        → delete
 //
@@ -133,6 +133,7 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
             first?.message !== undefined && first.message.length > 0
               ? first.message
               : 'invalid-payload',
+          code: 'invalid-payload',
         });
         return;
       }
@@ -143,11 +144,8 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
         return;
       }
 
-      // Forward `files` ONLY when the caller supplied the key. Omitting it
-      // tells skills:upsert to leave the current bundle unchanged (store.upsert
-      // rewrites the tree only when `files !== undefined`); a present array —
-      // even `[]` — replaces it. The host gate (validateBundleFiles) is the
-      // source of truth and surfaces invalid-bundle-file as a 400 below.
+      // The host gate (validateBundleFiles) is the source of truth for `files`
+      // and surfaces invalid-bundle-file as a 400 below.
       const filesPatch =
         zodResult.data.files !== undefined ? { files: zodResult.data.files } : {};
 
@@ -155,7 +153,7 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
         const out = await deps.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
           'skills:upsert',
           ctx,
-          { ...split, ...filesPatch },
+          { ...split, ...filesPatch, onlyIfNew: true },
         );
         res.status(201).json({ skillId: out.skillId, created: out.created });
       } catch (err) {
@@ -189,6 +187,7 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
             first?.message !== undefined && first.message.length > 0
               ? first.message
               : 'invalid-payload',
+          code: 'invalid-payload',
         });
         return;
       }

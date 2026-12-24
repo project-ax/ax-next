@@ -99,6 +99,8 @@ export interface SkillsUpsertInput {
   scope?: 'global' | 'user';
   /** Required when scope === 'user'. */
   ownerUserId?: string;
+  /** Refuse with `skill-exists`, and change nothing, when the company has a skill with this id. Global scope only. */
+  onlyIfNew?: boolean;
 }
 export interface SkillsUpsertOutput {
   skillId: string;

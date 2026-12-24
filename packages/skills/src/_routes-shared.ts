@@ -138,8 +138,8 @@ export function writeServiceError(res: RouteResponse, err: unknown): boolean {
       res.status(413).json({ error: err.message, code: 'storage-full' });
       return true;
     }
-    if (err.code === 'request-already-decided') {
-      res.status(409).json({ error: err.message, code: 'request-already-decided' });
+    if (err.code === 'request-already-decided' || err.code === 'skill-exists') {
+      res.status(409).json({ error: err.message, code: err.code });
       return true;
     }
     if (BAD_REQUEST_CODES.has(err.code)) {
@@ -182,7 +182,10 @@ export const bundleFilesSchema = z
 // bundle: the multi-file editor sends the full intended set.
 export const upsertBodySchema = z
   .object({
-    skillMd: z.string().min(1).max(SKILL_MD_MAX),
+    skillMd: z
+      .string()
+      .min(1)
+      .max(SKILL_MD_MAX, 'This skill has too much text. Keep it under 32,000 characters, or move some of it to an extra file.'),
     files: bundleFilesSchema.optional(),
   })
   .strict();

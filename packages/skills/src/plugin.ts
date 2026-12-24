@@ -486,6 +486,13 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           if (scope === 'user') {
             const ownerUserId = requireOwner(input.ownerUserId);
             const skillId = parsed.value.id;
+            if (input.onlyIfNew === true) {
+              throw new PluginError({
+                code: 'invalid-payload',
+                plugin: PLUGIN_NAME,
+                message: 'onlyIfNew is for company skills',
+              });
+            }
             const r = await userStore.upsert({
               ownerUserId,
               id: skillId,
@@ -527,7 +534,15 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
             // with the manifest_yaml on every upsert.
             sourceUrl: parsed.value.sourceUrl ?? null,
             ...filesPatch,
+            ...(input.onlyIfNew === true ? { onlyIfNew: true } : {}),
           });
+          if (input.onlyIfNew === true && !r.created) {
+            throw new PluginError({
+              code: 'skill-exists',
+              plugin: PLUGIN_NAME,
+              message: `the company already has a skill '${skillId}'`,
+            });
+          }
 
           return { skillId, created: r.created };
         },
@@ -995,7 +1010,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
             manifestYaml: request.manifestYaml,
             bodyMd: request.bodyMd,
             version: parsed.value.version,
-            defaultAttached: false,
             sourceUrl: parsed.value.sourceUrl ?? null,
             files: request.files,
           });

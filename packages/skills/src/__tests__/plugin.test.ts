@@ -221,6 +221,15 @@ describe('@ax/skills service hooks (round-trip)', () => {
     expect(detail.bodyMd).toBe(updatedBody);
   });
 
+  it('onlyIfNew is for company skills: with a personal one it is refused, not ignored', async () => {
+    const h = await makeHarness();
+    const mine = { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'mine', scope: 'user' as const, ownerUserId: 'alice' };
+    await expect(h.bus.call('skills:upsert', h.ctx(), { ...mine, onlyIfNew: true })).rejects.toMatchObject({
+      code: 'invalid-payload',
+    });
+    expect(await h.bus.call('skills:list', h.ctx(), { scope: 'user', ownerUserId: 'alice' })).toEqual({ skills: [] });
+  });
+
   it('skills:upsert + skills:resolve round-trip a bundle via the blob store', async () => {
     const h = await makeHarness();
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
@@ -1189,6 +1198,20 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
       {},
     );
     expect(requests.length).toBe(0);
+  });
+
+  it('catalog:admit over a company skill that was on by default leaves it on by default', async () => {
+    const h = await makeHarness();
+    const skill = { manifestYaml: DEFAULT_MANIFEST, bodyMd: SAMPLE_BODY };
+    await h.bus.call('skills:upsert', h.ctx(), { ...skill, defaultAttached: true });
+    await h.bus.call('skills:upsert', h.ctx(), { ...skill, bodyMd: 'Newer.', scope: 'user', ownerUserId: 'alice' });
+    const { requestId } = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
+      kind: 'share', skillId: 'github', requestedByUserId: 'alice', description: 'share',
+    });
+    await h.bus.call('catalog:admit', h.ctx(), { requestId, decision: 'admit', decidedByUserId: 'admin' });
+    expect(
+      await h.bus.call('skills:get', h.ctx(), { skillId: 'github', scope: 'global' }),
+    ).toMatchObject({ bodyMd: 'Newer.', defaultAttached: true });
   });
 
   it('catalog:admit reject closes the request without promoting', async () => {

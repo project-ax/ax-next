@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
@@ -9,12 +9,14 @@ import {
   stopPostgresContainer,
   startTestContainer,
 } from '@ax/test-harness';
+import type { Kysely } from 'kysely';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { PluginError } from '@ax/core';
 import { createSkillsPlugin } from '../plugin.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
 import { createAdminSkillsHandlers, writeServiceError } from '../admin-routes.js';
 import type { RouteRequest, RouteResponse } from '../admin-routes.js';
+import type { SkillsDatabase } from '../migrations.js';
 
 // ---------------------------------------------------------------------------
 // /admin/skills* CRUD handler tests.
@@ -332,6 +334,60 @@ describe('/admin/skills handlers', () => {
     expect((b3() as { files: unknown[] }).files).toEqual([]);
   });
 
+  const skillsDb = async (h: TestHarness) =>
+    (await h.bus.call<unknown, { db: Kysely<SkillsDatabase> }>('database:get-instance', h.ctx(), {})).db;
+  /** The stored `github`, every column of it. */
+  const storedRow = async (h: TestHarness) =>
+    (await skillsDb(h)).selectFrom('skills_v1_skills').selectAll().where('skill_id', '=', 'github').executeTakeFirst();
+
+  it('POST /admin/skills refuses a name that is taken, and the skill that has it keeps every column', async () => {
+    const h = await makeHarness();
+    const handlers = createAdminSkillsHandlers({ bus: h.bus });
+    await handlers.create(
+      mkReq({ body: { skillMd: SAMPLE_SKILL_MD, files: [{ path: 'helper.md', contents: 'help\n' }] } }),
+      mkRes().res,
+    );
+    await (await skillsDb(h)).updateTable('skills_v1_skills').set({ author_user_id: 'ada', default_attached: true }).execute();
+    const before = await storedRow(h);
+    expect(before).toMatchObject({ skill_id: 'github', author_user_id: 'ada', bundle_tree_sha: expect.any(String) });
+
+    const { res, statusOf, bodyOf } = mkRes();
+    const mine = '---\nname: github\ndescription: Mine.\n---\nMy steps.';
+    await handlers.create(mkReq({ body: { skillMd: mine, files: [{ path: 'mine.md', contents: 'mine\n' }] } }), res);
+    expect({ status: statusOf(), body: bodyOf() }).toMatchObject({ status: 409, body: { code: 'skill-exists' } });
+    expect(await storedRow(h)).toEqual(before);
+  });
+
+  it('of two adds of one name at the same moment, one lands and the other is refused', async () => {
+    const h = await makeHarness();
+    const handlers = createAdminSkillsHandlers({ bus: h.bus });
+    const add = async (steps: string) => {
+      const { res, statusOf } = mkRes();
+      await handlers.create(mkReq({ body: { skillMd: SAMPLE_SKILL_MD.replace('GitHub skill body.', steps) } }), res);
+      return { steps, status: statusOf() };
+    };
+    // Reads go through and writes wait, so both adds have found out all they can before either writes.
+    const gate = new (await import('pg')).default.Client({ connectionString });
+    await gate.connect();
+    try {
+      await gate.query('BEGIN');
+      await gate.query('LOCK TABLE skills_v1_skills IN SHARE MODE');
+      const adds = Promise.all([add('First.'), add('Second.')]);
+      await vi.waitFor(async () => {
+        const waiting = await gate.query(
+          "SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation = 'skills_v1_skills'::regclass",
+        );
+        expect(waiting.rows[0].n).toBe(2);
+      }, 10_000);
+      await gate.query('COMMIT');
+      const [landed, refused] = (await adds).sort((a, b) => a.status - b.status);
+      expect([landed!.status, refused!.status]).toEqual([201, 409]);
+      expect(await storedRow(h)).toMatchObject({ body_md: expect.stringContaining(landed!.steps) });
+    } finally {
+      await gate.end().catch(() => {});
+    }
+  });
+
   // 5e. A malformed `files` shape 400s at the body schema (before the hook).
   it('POST /admin/skills with malformed files shape returns 400', async () => {
     const h = await makeHarness();
@@ -363,6 +419,21 @@ describe('/admin/skills handlers', () => {
     );
     expect(statusOf()).toBe(400);
     expect((bodyOf() as { code?: string }).code).toBe('invalid-bundle-file');
+  });
+
+  it('a skill with too much text is refused with a reason an admin can act on, added or edited', async () => {
+    const h = await makeHarness();
+    const handlers = createAdminSkillsHandlers({ bus: h.bus });
+    const body = { skillMd: `${SAMPLE_SKILL_MD}${'x'.repeat(33_000)}` };
+    for (const write of [handlers.create, handlers.update]) {
+      const { res, statusOf, bodyOf } = mkRes();
+      await write(mkReq({ body, params: { id: 'github' } }), res);
+      expect(statusOf()).toBe(400);
+      expect(bodyOf()).toEqual({
+        error: 'This skill has too much text. Keep it under 32,000 characters, or move some of it to an extra file.',
+        code: 'invalid-payload',
+      });
+    }
   });
 
   // 6. PUT where path id != manifest name → 400
