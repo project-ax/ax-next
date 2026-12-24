@@ -1483,6 +1483,8 @@ describe('@ax/preset-k8s wiring', () => {
   it.each([
     'agent:apply-authored-capability-grant',
     'skills:proposed',
+    'agents:list-authored-skills',
+    'agents:resolve-authored-skills',
   ])('%s is gone', (hook) => {
     for (const { manifest } of createK8sPlugins(stubConfig)) {
       const named = [

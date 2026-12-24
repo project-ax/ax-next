@@ -17,8 +17,6 @@ import {
 import { convertLegacyConnectorDefaults } from './legacy-default-conversion.js';
 import { createMoveStore } from './moves/store.js';
 import { startSharedSkillsMove, type SharedSkillsMove } from './shared-skills-move.js';
-import { listAuthoredSkills } from './authored-skills.js';
-import { projectAuthoredBundle } from './authored-caps.js';
 import { registerAdminAgentRoutes } from './admin-routes.js';
 import { runAgentsMigration, type AgentsDatabase } from './migrations.js';
 import {
@@ -46,7 +44,6 @@ import {
   CanManageRoutinesOutputSchema,
   CanManageWebhookTokenInputSchema,
   CanManageWebhookTokenOutputSchema,
-  AgentsResolveAuthoredSkillsOutputSchema,
   IdentityCompleteBootstrapOutputSchema,
   IdentityGetOutputSchema,
   IdentitySelfChangesForUserOutputSchema,
@@ -59,15 +56,10 @@ import type {
   AgentsConfig,
   AgentsCreatedEvent,
   AgentsDeletedEvent,
-  AgentsListAuthoredSkillsInput,
-  AgentsListAuthoredSkillsOutput,
-  AgentsResolveAuthoredSkillsInput,
-  AgentsResolveAuthoredSkillsOutput,
   AgentsResolvedEvent,
   AgentsWebhookTokenRotatedEvent,
   AttachConnectorInput,
   AttachConnectorOutput,
-  AuthoredResolvedSkill,
   AgentIdentityRecord,
   CanManageConnectorsInput,
   CanManageConnectorsOutput,
@@ -176,8 +168,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         'agents:list-ids',
         'agents:get-display-name',
         'agents:list-personal-owners',
-        'agents:list-authored-skills',
-        'agents:resolve-authored-skills',
         // TASK-989 — identity, soul, Instructions and onboarding state, and
         // the agent's own two host tools (identity/tools.ts).
         'agents:identity:get',
@@ -195,11 +185,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
       // (handled inside checkAccess via try/catch) and intentionally NOT
       // declared.
       calls: ['database:get-instance', 'http:register-route', 'auth:require-user'],
-      // Soft deps used via hasService by the authored-skill discovery hooks
-      // (agents:list-authored-skills + agents:resolve-authored-skills). TASK-74:
-      // these read the @ax/skills DB store (skills:list-authored), the one
-      // place authored skills live. A preset that strips @ax/skills degrades
-      // to no authored skills (the safe default).
       optionalCalls: [
         {
           // GET /admin/agents surfaces team agents the user belongs to by
@@ -209,10 +194,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
           hook: 'teams:list-for-user',
           degradation:
             'team agents the user belongs to are omitted from GET /admin/agents (personal agents only)',
-        },
-        {
-          hook: 'skills:list-authored',
-          degradation: 'authored-skill discovery is skipped (no skills store)',
         },
         {
           // The one-time move to shared skills (shared-skills-move.ts).
@@ -684,97 +665,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
           }
           return { allowed: await sharedCredentialSetAllowed(existing, bus, ctx, input.actor) };
         },
-      );
-
-      // Nothing calls this any more (the "promote" page did). Reads the agent's
-      // self-authored skill drafts from the @ax/skills DB store
-      // (skills:list-authored, a hasService-guarded soft dep). Personal agents
-      // only: a team agent has no single owner to look its drafts up under
-      // (deferred). A preset without @ax/skills degrades to no authored skills.
-      bus.registerService<AgentsListAuthoredSkillsInput, AgentsListAuthoredSkillsOutput>(
-        'agents:list-authored-skills',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const agent = await localStore.getById(input.agentId);
-          // Personal agents only: skills:list-authored is keyed by the owning
-          // user, and a team-owned agent has no single canonical owner userId
-          // to pass it. Return [] until that policy lands.
-          if (agent === null || agent.ownerType !== 'user') {
-            return { skills: [] };
-          }
-          return {
-            skills: await listAuthoredSkills(bus, agent.ownerId, input.agentId),
-          };
-        },
-      );
-
-      // Authored-skill discovery projection (TASK-74 re-backing). The source is
-      // the @ax/skills DB store (skills:list-authored).
-      //
-      // TASK-100 — a skill manifest carries NO capability block. It can name
-      // `connectors`, but a name brings nothing with it: an agent's connectors
-      // are its own (TASK-1391), and a connector exists only
-      // once an admin creates it — an agent's request is a held tool call that
-      // an admin approves by creating the connector. So there is no per-skill
-      // capability proposal to intersect with an approved set, no
-      // proposalDelta, and no per-skill capability approval card — we project
-      // the skill's connector references verbatim.
-      //
-      // QUARANTINE is the row's `status === 'quarantined'` (set by the
-      // skills:propose gate when skills:scan flagged it) — a quarantined skill is
-      // OMITTED. `pending` / `active` both project. Nothing here reaches a
-      // sandbox: the one caller is the skill grant, which asks whether an id is
-      // one of the agent's drafts. skills:list-authored is a soft dep
-      // (hasService-guarded): a preset without the skills store yields no authored
-      // skills — the safe default.
-      bus.registerService<AgentsResolveAuthoredSkillsInput, AgentsResolveAuthoredSkillsOutput>(
-        'agents:resolve-authored-skills',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          if (!bus.hasService('skills:list-authored')) {
-            return { skills: [] };
-          }
-          // Structural mirror of @ax/skills' SkillsListAuthoredOutput (I2 — no
-          // @ax/skills import).
-          interface AuthoredRow {
-            skillId: string;
-            description: string;
-            manifestYaml: string;
-            bodyMd: string;
-            files: Array<{ path: string; contents: string }>;
-            status: 'active' | 'pending' | 'quarantined';
-            reason?: string;
-          }
-          const { skills: rows } = await bus.call<
-            { ownerUserId: string; agentId: string },
-            { skills: AuthoredRow[] }
-          >('skills:list-authored', _ctx, {
-            ownerUserId: input.ownerUserId,
-            agentId: input.agentId,
-          });
-
-          const skills: AuthoredResolvedSkill[] = [];
-          for (const b of rows) {
-            if (b.status === 'quarantined') continue; // omit
-
-            const proj = projectAuthoredBundle(b.manifestYaml);
-            if (proj === null) continue; // unparseable — skip (defensive)
-
-            skills.push({
-              id: b.skillId,
-              description: proj.description,
-              connectors: proj.connectors,
-              bodyMd: b.bodyMd,
-              manifestYaml: proj.manifestYaml,
-              files: b.files,
-              // TASK-76 (§D3): the gate verdict. The row is `active` | `pending`
-              // here (quarantined was `continue`d above).
-              status: b.status === 'active' ? 'active' : 'pending',
-            });
-          }
-          return { skills };
-        },
-        { returns: AgentsResolveAuthoredSkillsOutputSchema },
       );
 
       // TASK-989 — identity, soul, people's Instructions and onboarding state.

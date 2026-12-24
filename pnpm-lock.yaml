@@ -313,9 +313,6 @@ importers:
       '@ax/core':
         specifier: workspace:*
         version: link:../core
-      '@ax/skills-parser':
-        specifier: workspace:*
-        version: link:../skills-parser
       kysely:
         specifier: 0.28.17
         version: 0.28.17

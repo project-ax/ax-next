@@ -149,8 +149,6 @@ describe('@ax/agents plugin manifest + lifecycle', () => {
         'agents:list-ids',
         'agents:get-display-name',
         'agents:list-personal-owners',
-        'agents:list-authored-skills',
-        'agents:resolve-authored-skills',
         // TASK-989 — identity, soul, Instructions and onboarding state, and
         // the agent's own two host tools.
         'agents:identity:get',
@@ -165,18 +163,11 @@ describe('@ax/agents plugin manifest + lifecycle', () => {
       // hard. teams:is-member is graceful (handled inside checkAccess via
       // try/catch) and intentionally NOT declared in calls.
       calls: ['database:get-instance', 'http:register-route', 'auth:require-user'],
-      // Soft deps for the authored-skill discovery hooks (TASK-74): they read
-      // the @ax/skills DB store (skills:list-authored) — the .ax/draft-skills
-      // workspace scan is retired, so workspace:list/read are no longer deps.
       optionalCalls: [
         {
           hook: 'teams:list-for-user',
           degradation:
             'team agents the user belongs to are omitted from GET /admin/agents (personal agents only)',
-        },
-        {
-          hook: 'skills:list-authored',
-          degradation: 'authored-skill discovery is skipped (no skills store)',
         },
         {
           // The one-time move to shared skills (shared-skills-move.ts).
