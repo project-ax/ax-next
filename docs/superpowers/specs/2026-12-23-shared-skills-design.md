@@ -25,12 +25,12 @@ The screens are the approved prototype: Storybook, "Simpler AX / 9 Lifted with o
   steps: **Save as a skill · Edit · No**.
 - **Use.** Just ask; the agent picks the skill. Or choose **+ › Use a skill**, as many as you like for one
   message: each shows as a tag you can take off again.
-- **See what was used.** The line above a reply that says what the agent did now counts skills and memories too:
-  "Used 2 skills and 2 memories, ran 3 commands". It starts closed. Opened, each skill has its own
-  row where it was used, "Used Ticket triage, from Noor", and its name opens its page. Memories stay folded in one row
-  that opens to the list, each with its **Fix**. While the agent works, the line says what it's doing,
-  such as "Using Friday client update…". This replaces today's separate "Used 2 memories" line.
-  A reply that used nothing has no line, and neither does one that only searched memory and used none of it.
+- **See which skills were used.** Open the grey line above a reply ("Ran 3 commands"): each skill has its own row where
+  it was used, "Used Ticket triage, from Noor", and its name opens its page. The closed line never mentions skills or
+  memories. If a reply only used skills, it says "1 step". While the agent works, it says what it's doing, such as
+  "Using Friday client update…". A reply that did nothing has no line.
+- **Under a reply.** A quiet row of small icons once it's finished: **Copy**, and a brain when it used memories. The brain
+  opens the list, each memory with its **Fix**. This replaces today's "Used 2 memories" line.
 - **Share.** A skill you own has **Share**. An admin sees it on Today, steps included, and says yes or no.
 - **Skills page.** Yours first, then "From your team". Nothing to install, attach, switch on or browse.
 - **Long lists.** Past eight skills, the Skills page and "Use a skill" get a search field, over names, descriptions and
@@ -281,7 +281,7 @@ in the step that replaces what it shows.
    Skills pages.
 3. **Ask before saving.** The card with the steps, changing a skill, and suggestions.
 4. **Sharing** through an admin's Today.
-5. **Using one on purpose.** "Use a skill", and the skills and memories a reply used, in its steps line.
+5. **Using one on purpose.** "Use a skill", the skills a reply used in its steps, and the icons under a reply.
 
 This replaces or settles TASK-1391, TASK-834, TASK-893, TASK-1137, TASK-867, TASK-613, TASK-173 and TASK-1311. Each is
 checked against the board before it is closed.
@@ -302,8 +302,9 @@ Walked in a real browser, on both runners:
 9. After the move, every agent reaches the connectors it reached before.
 10. With "Always use the Brand voice skill" in its Instructions, an agent uses it in a new chat, a task and Slack, five
     times out of five in each.
-11. A reply that used two skills and two memories says so in its steps line. Opened, each skill has a row that opens its
-    page, the memories row opens to its list, and Fix works on a memory. It reads the same after a reload.
+11. A reply that used two skills, two memories and three commands says "Ran 3 commands". Opened, each skill has a row
+    that opens its page. The brain under the reply lists the memories, Fix works there, and Copy copies the reply.
+    It reads the same after a reload.
 
 ## Calls I made
 

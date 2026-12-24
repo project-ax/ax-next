@@ -252,26 +252,37 @@ for wording and flow, not for code or styling).
 - [ ] **Step 1: Failing tests:** `+` holds `Upload a file` and `Use a skill`; **several skills can be picked for one message** (Vinay, 2026-12-24): `Use a skill` opens a small dialog (`FormDialog`, one `Done` button) of tick boxes, `Yours` then `From your team`, A to Z, with a search field past eight skills; a tick adds a removable tag at once, in the order ticked, and clearing it takes the tag off; it stays open until `Done` or Escape, then focus is in the message box and typed text is still there; `Nothing called “zebra”.` when a search finds none; tags wrap on a phone; sending puts `Use the skill “Compare quotes”.`, or `Use the skills “Compare quotes”, “Brand voice” and “Ticket triage”.`, on its own line above the text, and works with no other text; two skills with the same title are told apart by their author, in the menu, the tags and that line; the sent message shows only what the person typed, live and after a reload, or that line itself when they typed nothing; a skill deleted while it is picked is left out, and we say so; a skill button under the message box adds to the picks and never replaces them; **Use it** on a skill's page opens a new chat with the tag set; nothing about skills shows above the person's own message.
 - [ ] **Step 2–4:** Fail, implement, pass. Commit `feat(skills): use skills by name`.
 
-### Task 12b: The steps line counts skills and memories
+### Task 12b: Skills in the steps above a reply
 
-Vinay, 2026-12-24: skills and memories belong in the expandable line above a reply, each skill on a row of its own and the memories folded into one row that opens to its list. No icon under the reply, no separate memory line.
+Vinay, 2026-12-24: each skill has its own row in the opened steps. The closed line never says "Used 2 skills". Memories leave the steps (Task 12c shows them).
 
-**Files:** Modify `packages/channel-web/src/lib/workspace-steps.ts`, `lib/reply-groups.ts`, `composites/ActivitySteps.tsx`, `components/workspace/{AgentConversation,MemoryUsedChip}.tsx`, `memory-copy.ts`, tests, stories.
+**Files:** Modify `packages/channel-web/src/lib/workspace-steps.ts`, `lib/reply-groups.ts`, `composites/ActivitySteps.tsx`, `components/workspace/AgentConversation.tsx`, tests, stories.
 
-**Interfaces:** Consumes the skill list from Task 7's `/api/skills`, and `r.memoryUsed` as it is. `ActivitySteps` stays a composite and takes the memory list as a slot; it imports nothing from `components/`.
+**Interfaces:** Consumes the skill list from Task 7's `/api/skills`. `ActivitySteps` stays a composite and imports nothing from `components/`.
 
 - [ ] **Step 1: Failing tests:**
-  - closed title: `Used 2 skills and 2 memories, ran 3 commands`; one of each reads `Used a skill and a memory`; skills, then memories, then the rest as today; a hold still adds `, 1 waiting for you`.
-  - opened, skills: one row each, `Used Ticket triage, from Noor` (no author for your own), in the place it was first used, never folded into a run or into the agent's own summary row. The name links to its page; one the reader can't open, or that was deleted, is plain text.
-  - opened, memories: one closed row, `Used 2 memories` or `Used a memory`, in the place of the last `memory_use` step. Every other row keeps its order and its folding.
-  - the memories row, opened: today's list with `Fix`, its receipt, undo and focus returns, unchanged; closing and reopening either level loses no receipt that is still running.
-  - live: `Using Friday client update…`; the agent's own words still win when it gives some.
-  - a refused, failed or held skill call isn't counted as used and keeps its own marked row.
-  - a reply in several stretches: a skill counts in the stretch that opened it; memories count in the stretch with the last `memory_use` step; memories with no steps line get a line of their own.
-  - a finished reply with no steps has no line, and nor does one whose only steps were memory searches that led to nothing used; while it searches, the live line still says so.
-  - `memory_use` never has a row; `memory_recall` keeps its row only when nothing was used and the reply did something else too. `PLUMBING_TOOL_NAMES` doesn't change (channel-slack has a twin).
+  - closed title: as today for everything else, with no word about skills or memory: `Ran 3 commands`. Only skills: `1 step`, `2 steps`. A hold still adds `, 1 waiting for you`.
+  - opened: one row per skill, `Used Ticket triage, from Noor` (no author for your own), in the place it was first used, never folded into a run or into the agent's own summary row. The name links to its page; one the reader can't open, or that was deleted, is plain text. Every other row keeps its order and its folding.
+  - live: `Using Friday client update…` and `Searching memory…`; the agent's own words still win when it gives some.
+  - a refused, failed or held skill call isn't "used": it keeps its own marked row.
+  - finished memory steps (`memory_recall`, `memory_use`) have no row and no count, unless one failed or is held. A reply whose only steps were those has no line. `PLUMBING_TOOL_NAMES` doesn't change (channel-slack has a twin).
+  - a reply in several stretches: a skill shows in the stretch that opened it.
   - live and after a reload read the same. A skill's name is a text child only, fenced like other step words.
-- [ ] **Step 2–4:** Fail, implement, pass. Remove what only the old memory line used. Commit `feat(channel-web): the steps line counts the skills and memories a reply used`.
+- [ ] **Step 2–4:** Fail, implement, pass. Commit `feat(channel-web): the steps above a reply name the skills it used`.
+
+### Task 12c: Copy and memories, as icons under a reply
+
+Vinay, 2026-12-24: a row of small icons under a finished reply, with Copy and a brain for the memories it used. The "Used 2 memories" line goes.
+
+**Files:** Create `packages/channel-web/src/components/workspace/ReplyActions.tsx` and its test. Modify `AgentConversation.tsx`, `MemoryUsedChip.tsx` (rename it to what it becomes), `memory-copy.ts`, stories. No change to `packages/ui`: leave out `Message`'s `time` and draw the clock at the end of this row, so the time and the icons share one line.
+
+- [ ] **Step 1: Failing tests:**
+  - the row shows once a reply is finished, never while it is being written, and is the same after a reload. Order: `Copy`, `Memories used`, the time.
+  - `Copy` copies the words of the whole reply as written (its Markdown), not steps, cards or files; the icon becomes a tick named `Copied` for a moment, and a screen reader hears it once. Refused by the browser: `We couldn’t copy that. Select the text and copy it instead.` A reply with no words has no `Copy`.
+  - the brain shows only when the reply used memories. It opens a `Popover` titled `Memories used` with today's list: `Fix`, its receipt, undo, focus returns and the shared fix ledger all work as they do now. The popover stays open while the Fix dialog is open and while a receipt can still be undone; Escape closes one layer at a time, checked in a real browser.
+  - a long list scrolls inside the popover; at 320 and 390 px nothing is cut off or touches the screen's edge.
+  - icons are quiet `IconButton`s with 44 px targets on touch, visible without hover, reachable by keyboard.
+- [ ] **Step 2–4:** Fail, implement, pass. Remove what only the old memory line used. Commit `feat(channel-web): copy a reply, and see the memories it used, from icons under it`.
 
 ### Task 13: Clear out and prove it end to end
 
