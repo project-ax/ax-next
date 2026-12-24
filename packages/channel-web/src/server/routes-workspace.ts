@@ -2940,6 +2940,8 @@ export function toWireDecision(stored: StoredDecision, eligible = false, checkIn
     routineOutcome: stored.routineOutcome ?? null,
     routineOperation: ROUTINE_DECISION_OPERATIONS.find(name => name === stored.call?.name) ?? null,
     toolRetired: RETIRED_TOOLS.has(stored.call?.name ?? ''),
+    // The tool isn't held any more, so every question that names it is an old one.
+    oldSkillQuestion: stored.call?.name === 'skill_propose',
     // A predicate with no readable label is not a claim we can put in front of
     // anyone, so the whole predicate goes rather than half of it. `kind` and
     // `value` are opaque tokens the UI never parses or prints — see

@@ -3080,6 +3080,7 @@ describe('channel-web agent-workspace BFF', () => {
     const WIRE_KEYS = [
       'approvalScopes', 'approvalScope', 'consentDeliveryState', 'consentGranted', 'routineOperation', 'routineOutcome',
       'toolRetired',
+      'oldSkillQuestion',
       'id',
       'agentId',
       'conversationId',
@@ -4374,6 +4375,11 @@ describe('channel-web agent-workspace BFF', () => {
       it('says so when the call names a tool we no longer have', () => {
         const retired = (name: string) => toWireDecision(stored(decision({ id: 'd1', call: { id: 'c1', name, input: {} } }))).toolRetired;
         expect([retired('request_capability'), retired('search_catalog'), retired('gmail_send')]).toEqual([true, true, false]);
+      });
+
+      it('says so when the question is from when a skill was saved by a yes to the call', () => {
+        const old = (name: string) => toWireDecision(stored(decision({ id: 'd1', call: { id: 'c1', name, input: {} } }))).oldSkillQuestion;
+        expect([old('skill_propose'), old('connector_propose'), old('request_capability')]).toEqual([true, false, false]);
       });
 
       it('is undoable for a freshly-approved row', () => {

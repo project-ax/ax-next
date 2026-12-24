@@ -2441,8 +2441,9 @@ describe('decisions canary — a stored question whose tool is gone', () => {
  *
  * `skill_propose` used to be held as "Wants to install a skill it wrote for itself". Now it runs
  * without a question, because it only puts a card in front of the person with the skill to read.
- * So a yes to an old question saves nothing by itself. The agent calls the tool again, and what
- * happens then (a card, and nothing saved) is the k8s preset's `skill-offers` test.
+ * So a yes to an old question saves nothing by itself. An agent that is still there calls the tool
+ * again. When it isn't, nothing more happens until the person asks for the skill again, as the
+ * k8s preset's `skill-offers` test shows.
  */
 describe('decisions canary — a stored question about a skill the agent wrote', () => {
   /** As the old build stored it: only a path. */

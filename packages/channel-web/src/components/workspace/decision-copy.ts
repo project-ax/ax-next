@@ -145,6 +145,9 @@ export const DECISION_PENDING_AGENT_NOTE =
 /** The same yes, to a question asked before we took its tool out (`Decision.toolRetired`): no run can ever make that call. */
 export const DECISION_TOOL_RETIRED = 'This kind of request is gone, so nothing changed.';
 
+/** The same yes, to a question about a skill from before agents offered them on a card (`Decision.oldSkillQuestion`). */
+export const DECISION_ASK_FOR_SKILL_AGAIN = 'Ask your agent for this skill again. You’ll get to read it first.';
+
 /**
  * Approved, irreversible, and the grace period has not run out yet.
  *
@@ -427,6 +430,7 @@ export function decisionOutcome(
         : { line: d.approvedText, note: null, tone: 'done' };
     case 'approved-pending-agent':
       if (d.toolRetired === true) return { line: DECISION_TOOL_RETIRED, note: null, tone: 'quiet' };
+      if (d.oldSkillQuestion === true) return { line: DECISION_ASK_FOR_SKILL_AGAIN, note: null, tone: 'quiet' };
       return {
         line: DECISION_PENDING_AGENT,
         note: DECISION_PENDING_AGENT_NOTE,

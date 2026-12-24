@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import pg from 'pg';
 import { createSkillProposeExecutor } from '@ax/agent-claude-sdk-runner';
-import { isHold, PluginError, type AgentContext, type Hold } from '@ax/core';
+import { isHold, PluginError, type AgentContext, type Hold, type ServiceHandler } from '@ax/core';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { createDecisionsPlugin } from '@ax/decisions';
 import { createHttpServerPlugin } from '@ax/http-server';
@@ -22,6 +22,7 @@ import {
   type TestHarness,
 } from '@ax/test-harness';
 import { createToolPolicyPlugin, type PolicyRule } from '@ax/tool-policy';
+import { createToolSkillProposePlugin } from '@ax/tool-skill-propose';
 import { createValidatorSkillPlugin } from '@ax/validator-skill';
 
 // An agent offers a skill, and only its person's yes saves it, with every real part
@@ -61,7 +62,7 @@ afterAll(async () => {
   if (container) await stopPostgresContainer(container);
 });
 
-async function boot(rules?: PolicyRule[]) {
+async function boot(rules?: PolicyRule[], services: Record<string, ServiceHandler> = {}) {
   const http = createHttpServerPlugin({ host: '127.0.0.1', port: 0, cookieKey: randomBytes(32), allowedOrigins: [] });
   const h = await createTestHarness({
     services: {
@@ -71,6 +72,8 @@ async function boot(rules?: PolicyRule[]) {
         if (who === undefined) throw new PluginError({ code: 'unauthenticated', plugin: 'test', message: 'no session' });
         return { user: { id: who, isAdmin: false } };
       },
+      'tool:register': async () => ({ ok: true }),
+      ...services,
     } as never,
     plugins: [
       createDatabasePostgresPlugin({ connectionString }),
@@ -79,6 +82,7 @@ async function boot(rules?: PolicyRule[]) {
       createDecisionsPlugin({ sweepIntervalMs: 0 }),
       createValidatorSkillPlugin(),
       createSkillsPlugin({ allowUserInstalledSkills: true }),
+      createToolSkillProposePlugin(),
     ],
   });
   harnesses.push(h);
@@ -137,6 +141,21 @@ async function agentOf(h: TestHarness, userId: string) {
       expect(await h.bus.fire('tool:pre-call', ctx, call)).toMatchObject({ rejected: false });
       return execute(call);
     },
+  };
+}
+
+/** Omar's chat, with a session of the agent's running in it or not, and what the host tells that session. */
+function chatWith(activeSessionId: string | null) {
+  const told: unknown[] = [];
+  return {
+    told,
+    services: {
+      'conversations:get-metadata': async () => ({ origin: 'web', activeSessionId }),
+      'session:queue-work': async (_ctx: unknown, input: unknown) => {
+        told.push(input);
+        return { cursor: 0 };
+      },
+    } as Record<string, ServiceHandler>,
   };
 }
 
@@ -220,9 +239,11 @@ it('the real safety scan stops a draft before anybody sees a card, and the agent
 
 /**
  * Until this release the tool was held, and the yes saved the draft. A question from
- * then can still be open, with only a folder's name in it.
+ * then can still be open, with only a folder's name in it. With no session of the
+ * agent's still running, nothing tells the agent about the yes, so no card comes. The
+ * row says to ask for the skill again (`decisionOutcome` in channel-web), and that works.
  */
-it('a yes to a question from before saves nothing: the agent calls again, and the card appears', async () => {
+it('a yes to a question from before saves nothing and brings no card. Asking again brings one', async () => {
   const old = await boot([
     {
       id: 'skills.propose',
@@ -233,7 +254,7 @@ it('a yes to a question from before saves nothing: the agent calls again, and th
       subject: 'agent',
       provenance: 'rule',
     },
-  ]);
+  ], chatWith('omar-s1').services);
   const before = await agentOf(old.h, 'omar');
   const draft = await before.write(
     'weekly-digest',
@@ -244,18 +265,22 @@ it('a yes to a question from before saves nothing: the agent calls again, and th
   const { decisionId } = (held as unknown as Hold).hold;
   await harnesses.pop()!.close();
 
-  const { h, web, offers, skills } = await boot();
+  // By now the session has gone, as it does soon after a turn.
+  const chat = chatWith(null);
+  const { h, web, offers, skills } = await boot(undefined, chat.services);
   const answer = await h.bus.call('decisions:approve', h.ctx({ userId: 'omar' }), { decisionId, userId: 'omar' });
-  expect(answer).toMatchObject({ executed: false, decision: { status: 'approved-pending-agent' } });
-  expect([await offers('omar'), await skills('omar'), await draftRows()]).toEqual([[], [], 0]);
+  expect(answer).toMatchObject({ executed: false, path: null, decision: { status: 'approved-pending-agent', attendance: 'attended', call: { name: 'skill_propose' } } });
+  const nothing = async () => expect([await offers('omar'), await skills('omar'), await draftRows()]).toEqual([[], [], 0]);
+  await nothing();
+  expect(chat.told).toEqual([]);
 
-  // The same call as before. The agent's draft is still in its files.
+  // Omar asks again. The policy lets the call through, and the card appears.
   const agent = await agentOf(h, 'omar');
-  expect(await agent.propose({ path: draft })).toMatchObject({ status: 'offered' });
+  expect(await agent.propose({ path: draft, asked: true })).toMatchObject({ status: 'offered' });
   const [offer] = await offers('omar');
-  expect(offer).toMatchObject({ kind: 'offered', title: 'Weekly digest', steps: 'List what changed.\n' });
+  expect(offer).toMatchObject({ kind: 'asked', title: 'Weekly digest', steps: 'List what changed.\n' });
   expect([await skills('omar'), await draftRows()]).toEqual([[], 0]);
 
   await web('omar', 'POST', `/api/skill-offers/${offer!.offerId}`, { answer: 'no' });
-  expect([await offers('omar'), await skills('omar'), await draftRows()]).toEqual([[], [], 0]);
+  await nothing();
 });

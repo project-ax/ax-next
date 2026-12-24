@@ -202,6 +202,8 @@ export interface Decision {
   routineOperation?: RoutineDecisionOperation | null;
   /** Server-derived: the call names a tool we no longer have, so a yes changes nothing. */
   toolRetired?: boolean;
+  /** Server-derived: about saving a skill, from before agents put skills on a card to read. A yes to it saves nothing. */
+  oldSkillQuestion?: boolean;
   approvalScopes: ('once' | 'agent-routines')[];
   approvalScope?: 'once' | 'agent-routines';
   consentDeliveryState?: 'none' | 'pending' | 'delivered' | 'failed';
