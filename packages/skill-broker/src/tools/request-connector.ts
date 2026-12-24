@@ -1,0 +1,259 @@
+import { isOutsiderTurn, makeAgentContext, PluginError, type AgentContext, type HookBus, type ToolDescriptor } from '@ax/core';
+import { replaceSurfaceRewriters } from '@ax/core/surface-text';
+
+const PLUGIN_NAME = '@ax/skill-broker';
+const HOOK_NAME = 'tool:execute:request_connector';
+// Mirrors @ax/connectors' id rule, re-checked at this trust boundary.
+const CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9_-]{0,127}$/;
+const NAME_MAX_CHARS = 60;
+const AVAILABLE_MAX = 50;
+// The slot an admin's own OAuth client secret is kept in. Nobody is asked for it.
+const OAUTH_CLIENT_SECRET_SLOT = 'OAUTH_CLIENT_SECRET';
+const SOME_OWNER = "the agent's owner";
+
+export const REQUEST_CONNECTOR_DESCRIPTOR: ToolDescriptor = {
+  name: 'request_connector',
+  description:
+    'Ask to add an existing connector (a link to an outside service) to this agent. Use it when ' +
+    "a skill or a request needs a connector this agent doesn't have. Pass the connector's id; if " +
+    'you are not sure of it, a "not-found" result lists the connectors that can be added. ' +
+    'It adds nothing by itself: the user is shown a card and decides. After asking, end your ' +
+    'turn with one short sentence, and follow the message in the result.',
+  activityPhrase: 'Asking to use a connector',
+  executesIn: 'host',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      connectorId: { type: 'string', description: 'The id of the connector to add.' },
+    },
+    required: ['connectorId'],
+  },
+};
+
+// What the model reads. Host-written; the only outside text in any of them is a
+// cleaned, capped name. channel-slack's turn note keys on "has been asked to
+// approve": keep the two in step if this is reworded.
+export const CONNECTOR_REQUESTED_MESSAGE: string =
+  "Not added yet. The user has been asked to approve this connector, and it can't be used until they do. " +
+  "Tell them in one short sentence that you've asked, then end your turn. " +
+  "Don't try to do the same thing another way in the meantime, with another tool or otherwise: wait for their answer.";
+export const CONNECTOR_OUTSIDER_MESSAGE: string =
+  "Not added. Connectors can't be requested in this conversation, because someone here doesn't have access to this agent.";
+const ALREADY_ADDED_MESSAGE =
+  'This agent already has that connector, so nobody was asked. If its tools are not here yet, they arrive with the next message.';
+const NOT_FOUND_MESSAGE =
+  'There is no connector with that id, and nobody was asked. "available" lists connectors that exist (ids and names). ' +
+  'If one of them fits, ask again with its id.';
+
+interface RequestConnectorResult {
+  status: 'requested' | 'already-added' | 'not-allowed' | 'not-found';
+  connectorId: string;
+  message: string;
+  available?: { id: string; name: string }[];
+}
+
+/** The `chat:permission-request` variant this tool fires. */
+interface ConnectorPermissionRequest {
+  kind: 'connector';
+  connectorId: string;
+  name: string;
+  needs: 'nothing' | 'sign-in' | 'key';
+}
+
+// Local structural mirrors of the hooks read here (no cross-plugin imports).
+interface AgentsResolveOutput {
+  agent: {
+    ownerId: string;
+    ownerType?: 'user' | 'team';
+    displayName?: string;
+    connectorAttachments?: string[];
+    connectorExclusions?: string[];
+  };
+}
+interface ConnectorsListOutput {
+  connectors: { id: string; name: string }[];
+}
+interface ConnectorsListEffectiveOutput {
+  connectors: { summary: { id: string } }[];
+}
+interface ConnectorsGetOutput {
+  connector: {
+    keyMode?: 'personal' | 'workspace';
+    capabilities?: { credentials?: { slot: string; kind: string; headerName?: string }[] };
+  };
+}
+
+const REQUIRED_HOOKS = [
+  'agents:resolve',
+  'agents:can-manage-connectors',
+  'connectors:list',
+  'connectors:get',
+  'connectors:list-effective',
+] as const;
+
+/** One plain line of at most {@link NAME_MAX_CHARS} code points, or '' if nothing is left. */
+function cleanName(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const line = replaceSurfaceRewriters(value).replace(/\s+/g, ' ').trim();
+  return [...line].slice(0, NAME_MAX_CHARS).join('').trim();
+}
+
+/**
+ * What a person would have to do to add it. The same answer channel-web's
+ * `credentialChecks` + `keyMode` handling gives: a sign-in slot means signing
+ * in; a per-agent key connector with an api-key slot means typing a key; a
+ * shared key, or no slot, means neither.
+ */
+function needsFor(connector: ConnectorsGetOutput['connector']): ConnectorPermissionRequest['needs'] {
+  const slots = connector.capabilities?.credentials ?? [];
+  if (slots.some((s) => s.kind === 'oauth')) return 'sign-in';
+  if (connector.keyMode === 'workspace') return 'nothing';
+  // The OAuth client secret is only told apart where each slot has its own key:
+  // two or more header-less slots, or a header slot (deriveCredentialPlan).
+  const isMulti = slots.filter((s) => s.kind !== 'api-key' || !s.headerName).length >= 2;
+  const typed = slots.some(
+    (s) => s.kind === 'api-key' && !(s.slot === OAUTH_CLIENT_SECRET_SLOT && (isMulti || Boolean(s.headerName))),
+  );
+  return typed ? 'key' : 'nothing';
+}
+
+/** A display name for whoever owns the agent. Never an email or an id. */
+async function ownerName(
+  bus: HookBus,
+  ctx: AgentContext,
+  agent: AgentsResolveOutput['agent'],
+): Promise<string> {
+  // A team agent's owner id names a team, not a person.
+  if (agent.ownerType === 'team' || !bus.hasService('auth:get-user')) return SOME_OWNER;
+  try {
+    const user = await bus.call<{ userId: string }, { displayName?: string | null } | null>(
+      'auth:get-user',
+      ctx,
+      { userId: agent.ownerId },
+    );
+    return cleanName(user?.displayName) || SOME_OWNER;
+  } catch (err) {
+    ctx.logger.warn('request_connector_owner_lookup_failed', {
+      plugin: PLUGIN_NAME,
+      code: err instanceof PluginError ? err.code : 'unknown',
+    });
+    return SOME_OWNER;
+  }
+}
+
+export async function registerRequestConnector(bus: HookBus): Promise<void> {
+  const initCtx = makeAgentContext({ sessionId: 'init', agentId: PLUGIN_NAME, userId: 'system' });
+  await bus.call('tool:register', initCtx, REQUEST_CONNECTOR_DESCRIPTOR);
+
+  bus.registerService<{ input?: unknown }, RequestConnectorResult>(
+    HOOK_NAME,
+    PLUGIN_NAME,
+    async (toolCtx, call) => {
+      const input = (call?.input ?? {}) as { connectorId?: unknown };
+      const asked = typeof input.connectorId === 'string' ? input.connectorId.trim() : '';
+      if (asked.length === 0) {
+        throw new PluginError({
+          code: 'invalid-payload',
+          plugin: PLUGIN_NAME,
+          hookName: HOOK_NAME,
+          message: 'request_connector requires a "connectorId"',
+        });
+      }
+      const connectorId = asked.slice(0, 128);
+
+      // Someone without access to this agent is present: nothing is read for
+      // them, not even which connectors exist. `source` is host-stamped.
+      if (isOutsiderTurn(toolCtx)) {
+        return { status: 'not-allowed', connectorId, message: CONNECTOR_OUTSIDER_MESSAGE };
+      }
+
+      if (!REQUIRED_HOOKS.every((hook) => bus.hasService(hook))) {
+        throw new PluginError({
+          code: 'unavailable',
+          plugin: PLUGIN_NAME,
+          hookName: HOOK_NAME,
+          message: 'connectors are not available here',
+        });
+      }
+
+      const { userId, agentId } = toolCtx;
+      const { agent } = await bus.call<{ agentId: string; userId: string }, AgentsResolveOutput>(
+        'agents:resolve',
+        toolCtx,
+        { agentId, userId },
+      );
+
+      // The same list the web app's Add picker offers this person.
+      const listed = await bus.call<{ userId: string }, ConnectorsListOutput>('connectors:list', toolCtx, {
+        userId,
+      });
+      const found = CONNECTOR_ID_RE.test(asked) ? listed.connectors.find((c) => c.id === asked) : undefined;
+      const notFound = (): RequestConnectorResult => ({
+        status: 'not-found',
+        connectorId,
+        message: NOT_FOUND_MESSAGE,
+        available: listed.connectors
+          .map((c) => ({ id: c.id, name: cleanName(c.name) || c.id }))
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .slice(0, AVAILABLE_MAX),
+      });
+      if (found === undefined) return notFound();
+      const name = cleanName(found.name) || found.id;
+
+      const effective = await bus.call<
+        { userId: string; attachmentIds: string[]; exclusions: string[] },
+        ConnectorsListEffectiveOutput
+      >('connectors:list-effective', toolCtx, {
+        userId,
+        attachmentIds: [...(agent.connectorAttachments ?? [])],
+        exclusions: [...(agent.connectorExclusions ?? [])],
+      });
+      if (effective.connectors.some((c) => c.summary.id === found.id)) {
+        return { status: 'already-added', connectorId, message: ALREADY_ADDED_MESSAGE };
+      }
+
+      // `isAdmin: false` on purpose: the card is only for someone who can also
+      // sign in or add a key on this agent, which a workspace admin who is not
+      // one of its owners (or its team's admins) cannot.
+      const { allowed } = await bus.call<
+        { actor: { userId: string; isAdmin: boolean }; agentId: string },
+        { allowed: boolean }
+      >('agents:can-manage-connectors', toolCtx, { actor: { userId, isAdmin: false }, agentId });
+      if (allowed !== true) {
+        const who = await ownerName(bus, toolCtx, agent);
+        const agentName = cleanName(agent.displayName) || 'this agent';
+        return {
+          status: 'not-allowed',
+          connectorId,
+          message:
+            "Not added, and nobody was asked: this user can't change this agent's connectors. " +
+            `Tell them in one short sentence that ${who} can add ${name} to ${agentName}.`,
+        };
+      }
+
+      let got: ConnectorsGetOutput;
+      try {
+        got = await bus.call<{ userId: string; connectorId: string }, ConnectorsGetOutput>(
+          'connectors:get',
+          toolCtx,
+          { userId, connectorId: found.id },
+        );
+      } catch (err) {
+        // Deleted between the list and the read.
+        if (err instanceof PluginError && err.code === 'not-found') return notFound();
+        throw err;
+      }
+
+      const card: ConnectorPermissionRequest = {
+        kind: 'connector',
+        connectorId: found.id,
+        name,
+        needs: needsFor(got.connector),
+      };
+      // Under the tool's own ctx, so it reaches this conversation.
+      await bus.fire('chat:permission-request', toolCtx, card);
+      return { status: 'requested', connectorId, message: CONNECTOR_REQUESTED_MESSAGE };
+    },
+    { timeoutMs: 30_000 },
+  );
+}

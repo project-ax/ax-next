@@ -1,6 +1,7 @@
 import type { Plugin } from '@ax/core';
 import { registerSearchCatalog } from './tools/search-catalog.js';
 import { registerRequestCapability } from './tools/request-capability.js';
+import { registerRequestConnector } from './tools/request-connector.js';
 import {
   registerCapabilityFreshness,
   CAPABILITY_CAPTURE_HOOK,
@@ -33,6 +34,7 @@ export function createSkillBrokerPlugin(_config: SkillBrokerConfig = {}): Plugin
       registers: [
         'tool:execute:search_catalog',
         'tool:execute:request_capability',
+        'tool:execute:request_connector',
         // AW-7's freshness pair for `request_capability`. Unlike the CONSUMER
         // side in @ax/decisions — where the hook name is built from a recorded
         // call and no manifest can name it — a PRODUCER's two hook names are
@@ -52,6 +54,22 @@ export function createSkillBrokerPlugin(_config: SkillBrokerConfig = {}): Plugin
       // credential-less preset degrades to always-prompt — optional, not a hard
       // boot dep.
       optionalCalls: [
+        // request_connector's reads. It asks for nothing at boot, and a call on a
+        // preset without them is a tool error, never a made-up answer.
+        ...[
+          'agents:resolve',
+          'agents:can-manage-connectors',
+          'connectors:list',
+          'connectors:get',
+          'connectors:list-effective',
+        ].map((hook) => ({
+          hook,
+          degradation: 'request_connector fails with "connectors are not available here" and raises no card',
+        })),
+        {
+          hook: 'auth:get-user',
+          degradation: 'a refused request_connector says "the agent\'s owner" instead of their name',
+        },
         {
           hook: 'credentials:has',
           degradation:
@@ -88,6 +106,7 @@ export function createSkillBrokerPlugin(_config: SkillBrokerConfig = {}): Plugin
     async init({ bus }) {
       await registerSearchCatalog(bus);
       await registerRequestCapability(bus);
+      await registerRequestConnector(bus);
       // AW-7 — `request_capability` is held by the AW-3 rule table when nobody
       // is there to answer its card (a routine's own run, an outsider's turn:
       // TASK-1135), replayed host-side on approval, and therefore approvable

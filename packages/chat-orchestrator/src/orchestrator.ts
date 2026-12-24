@@ -1721,6 +1721,9 @@ function resolveRunnerBinary(
 const ALWAYS_ON_BROKER_TOOLS = [
   'search_catalog',
   'request_capability',
+  // Mirror of the broker's REQUEST_CONNECTOR_DESCRIPTOR.name. The executor
+  // refuses an outsider's turn itself.
+  'request_connector',
   'skill_propose',
   'connector_propose',
 ] as const;

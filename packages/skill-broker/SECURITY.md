@@ -39,6 +39,19 @@ The candidate summaries `search_catalog` returns (descriptions, hosts, slots) co
 **admin-vetted** catalog skills, and the human is the ultimate backstop at the approval
 step. We don't let the model self-approve anything.
 
+## `request_connector`
+
+The third tool asks to add an existing connector to the agent. It adds nothing: it raises
+a card, and the person's Add on that card is what attaches.
+
+- The model learns connector ids and names, and only the ones the person already sees in
+  the Add list (at most 50). Never hosts, URLs, slot names or anything about keys.
+- Connector, agent and owner names are outside text. We strip control and invisible
+  characters and cap them at 60 before the model or the card sees them.
+- An outsider's turn gets one fixed sentence, and nothing is read for them.
+- Someone who can't change the agent's connectors gets no card. The message names the
+  owner by display name, never by email.
+
 ## Supply chain
 
 `@ax/skill-broker` has **no** third-party dependency — its only runtime dependency is

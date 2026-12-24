@@ -227,6 +227,20 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
     holdsOnlyUnattended: true,
   },
   {
+    // Same shape as `skills.request-capability`: the call adds nothing, it only
+    // raises the connector card, and the person's Add on that card is what
+    // attaches. So an attended turn runs it, and the hold is for a turn nobody
+    // is there to answer.
+    id: 'connectors.request',
+    match: { tool: 'request_connector' },
+    providedBy: 'host',
+    verdict: 'hold',
+    capability: 'use a connector it doesn\'t have yet',
+    subject: 'agent',
+    provenance: 'rule',
+    holdsOnlyUnattended: true,
+  },
+  {
     // `connector_propose` and `skill_propose` are registered only when
     // AX_ALLOW_USER_INSTALLED_SKILLS=true. Inert otherwise — do not build a
     // canary that needs either in a live deployment's catalog. A canary that

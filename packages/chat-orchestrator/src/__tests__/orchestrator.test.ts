@@ -1408,6 +1408,7 @@ describe('chat-orchestrator', () => {
         'bash.exec',
         'search_catalog',
         'request_capability',
+        'request_connector',
         'skill_propose',
         'connector_propose',
       ],
@@ -1776,6 +1777,7 @@ describe('chat-orchestrator', () => {
       'file.read',
       'search_catalog',
       'request_capability',
+      'request_connector',
       'skill_propose',
       'connector_propose',
     ]);
@@ -1829,6 +1831,7 @@ describe('chat-orchestrator', () => {
     expect(getConfig().allowedTools).toEqual([
       'search_catalog',
       'request_capability',
+      'request_connector',
       'skill_propose',
       'connector_propose',
     ]);
@@ -1865,6 +1868,7 @@ describe('chat-orchestrator', () => {
       'search_catalog',
       'file.read',
       'request_capability',
+      'request_connector',
       'skill_propose',
       'connector_propose',
     ]);
@@ -1928,6 +1932,7 @@ describe('chat-orchestrator', () => {
       'file.read',
       'search_catalog',
       'request_capability',
+      'request_connector',
       'skill_propose',
       'connector_propose',
       'routine_report',
@@ -1954,6 +1959,7 @@ describe('chat-orchestrator', () => {
       'file.read',
       'search_catalog',
       'request_capability',
+      'request_connector',
       'skill_propose',
       'connector_propose',
     ]);
@@ -1967,7 +1973,7 @@ describe('chat-orchestrator', () => {
       { allowedTools: ['file.read'], mcpConfigIds: [] },
       sourcedCtx('s4', 'external'),
     );
-    expect(allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability']);
+    expect(allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability', 'request_connector']);
   });
 
   // TASK-1091 — skill_propose and connector_propose act for the agent's people
@@ -2020,7 +2026,7 @@ describe('chat-orchestrator', () => {
       sourcedCtx('s7', 'external'),
     );
     // Never by shrinking allowedTools (that could empty it into the wildcard).
-    expect(scope.allowedTools).toEqual(['file.read', 'skill_propose', 'search_catalog', 'request_capability']);
+    expect(scope.allowedTools).toEqual(['file.read', 'skill_propose', 'search_catalog', 'request_capability', 'request_connector']);
     expect(scope.disallowedTools).toEqual(['skill_propose']);
   });
 
@@ -2031,7 +2037,7 @@ describe('chat-orchestrator', () => {
       { allowedTools: ['file.read'], mcpConfigIds: [] },
       sourcedCtx('s10', 'bogus' as never),
     );
-    expect(listed.allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability']);
+    expect(listed.allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability', 'request_connector']);
     expect('disallowedTools' in listed).toBe(false);
 
     const wildcard = await invokeAndReadToolScope(
@@ -7769,7 +7775,7 @@ describe('withBrokerDefaults', () => {
   // TASK-76 — skill_propose joins the always-on set so a non-wildcard tenant
   // agent can author skills too. TASK-95 — connector_propose joins for the same
   // reason (connector authoring), kept last in the append order.
-  const BROKER = ['search_catalog', 'request_capability', 'skill_propose', 'connector_propose'];
+  const BROKER = ['search_catalog', 'request_capability', 'request_connector', 'skill_propose', 'connector_propose'];
 
   it('returns the empty-empty wildcard unchanged', () => {
     expect(withBrokerDefaults([], [])).toEqual([]);
@@ -7795,6 +7801,7 @@ describe('withBrokerDefaults', () => {
     expect(withBrokerDefaults(['request_capability'], [])).toEqual([
       'request_capability',
       'search_catalog',
+      'request_connector',
       'skill_propose',
       'connector_propose',
     ]);
@@ -7805,6 +7812,7 @@ describe('withBrokerDefaults', () => {
       'skill_propose',
       'search_catalog',
       'request_capability',
+      'request_connector',
       'connector_propose',
     ]);
   });
@@ -7887,10 +7895,12 @@ describe('withBrokerDefaults', () => {
       'file.read',
       'search_catalog',
       'request_capability',
+      'request_connector',
     ]);
     expect(withBrokerDefaults([], ['mcp-1'], { external: true })).toEqual([
       'search_catalog',
       'request_capability',
+      'request_connector',
     ]);
   });
 
@@ -7903,6 +7913,7 @@ describe('withBrokerDefaults', () => {
       'skill_propose',
       'search_catalog',
       'request_capability',
+      'request_connector',
     ]);
   });
 
@@ -7959,7 +7970,7 @@ describe('outsiderToolScope (TASK-1091, TASK-1122)', () => {
 
   it('an external turn of a listed agent that names neither needs nothing hidden', () => {
     expect(
-      outsiderToolScope(BASH_ONLY, ['Bash', 'search_catalog', 'request_capability'], undefined, EXTERNAL),
+      outsiderToolScope(BASH_ONLY, ['Bash', 'search_catalog', 'request_capability', 'request_connector'], undefined, EXTERNAL),
     ).toBeUndefined();
   });
 

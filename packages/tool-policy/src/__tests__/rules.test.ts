@@ -51,12 +51,23 @@ describe('BUILTIN_RULES', () => {
     expect(rule!.holdsOnlyUnattended).toBe(true);
   });
 
-  it('holdsOnlyUnattended is on skills.request-capability alone, and only a hold may carry it', () => {
+  it('holds request_connector only when nobody is there to answer its card', () => {
+    const rule = BUILTIN_RULES.find((r) => r.match.tool === 'request_connector');
+    expect(rule).toMatchObject({
+      id: 'connectors.request',
+      providedBy: 'host',
+      verdict: 'hold',
+      capability: 'use a connector it doesn\'t have yet',
+      holdsOnlyUnattended: true,
+    });
+  });
+
+  it('holdsOnlyUnattended is on the two card-raising requests alone, and only a hold may carry it', () => {
     // The flag RELAXES a hold, so the list of rules carrying it is pinned
     // exactly. A new entry is a new tool whose hold an attended turn skips,
     // and that needs a reviewed change here, not a quiet one-line flag.
     const flagged = BUILTIN_RULES.filter((r) => r.holdsOnlyUnattended === true);
-    expect(flagged.map((r) => r.id)).toEqual(['skills.request-capability']);
+    expect(flagged.map((r) => r.id)).toEqual(['skills.request-capability', 'connectors.request']);
     for (const rule of flagged) {
       expect(rule.verdict, rule.id).toBe('hold');
     }
@@ -328,6 +339,7 @@ describe('BUILTIN_RULES', () => {
         'memory_recall',
         'memory_use',
         'request_capability',
+        'request_connector',
         'search_catalog',
         'show_visual',
         'skill_propose',
