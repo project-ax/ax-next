@@ -195,6 +195,8 @@ export interface SkillPageData extends SkillItem {
   canTeach: boolean;
   /** The SKILL.md below its frontmatter, byte for byte. */
   steps: string;
+  /** The names of its extra files, by path. What is in them is at GET /api/skills/:id/files. */
+  files: string[];
   /** Send it back with a save, which is refused if the skill has changed since. Opaque. */
   revision: string;
 }
@@ -650,6 +652,11 @@ export interface Offer {
   files: OfferFile[];
   /** The id of the skill it changes, or null for a new one. */
   replaces: string | null;
+  /**
+   * What that skill is called now. An offer can also rename it, so its own title
+   * doesn't say which skill a yes changes. Null for a new one, and once it is gone.
+   */
+  replacesTitle: string | null;
   createdAt: string;
 }
 
@@ -733,6 +740,7 @@ export const SkillsOffersOutputSchema = z.object({
       steps: z.string(),
       files: z.array(z.object({ path: z.string(), change: z.enum(['new', 'changed', 'same']) })),
       replaces: z.string().nullable(),
+      replacesTitle: z.string().nullable(),
       createdAt: z.string(),
     }),
   ),

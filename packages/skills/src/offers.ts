@@ -258,7 +258,11 @@ export function createOffers(deps: OffersDeps): Offers {
 
     async list(ownerUserId) {
       // One nobody can say yes to isn't worth showing.
-      return canTeach ? (await offers.list(ownerUserId)).map(toShow) : [];
+      if (!canTeach) return [];
+      const waiting = await offers.list(ownerUserId);
+      const theirs = waiting.some((o) => o.replaces !== null) ? await userStore.listForTurn(ownerUserId) : [];
+      const titles = new Map(theirs.map((s) => [s.id, s.title]));
+      return waiting.map((offer) => toShow(offer, titles));
     },
 
     async files(ownerUserId, offerId) {
@@ -287,8 +291,14 @@ function notWaiting(why: NotWaiting): SkillsAnswerOfferOutput {
   throw notThere();
 }
 
-function toShow({ filesRef: _filesRef, replaces, createdAt, ...offer }: WaitingOffer): Offer {
-  return { ...offer, replaces: replaces?.skillId ?? null, createdAt: createdAt.toISOString() };
+function toShow({ filesRef: _filesRef, replaces, createdAt, ...offer }: WaitingOffer, titles: ReadonlyMap<string, string>): Offer {
+  const id = replaces?.skillId ?? null;
+  return {
+    ...offer,
+    replaces: id,
+    replacesTitle: id === null ? null : (titles.get(id) ?? null),
+    createdAt: createdAt.toISOString(),
+  };
 }
 
 /**

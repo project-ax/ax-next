@@ -66,6 +66,8 @@ interface Fixture {
   personal: PersonSkills;
   /** One request, signed in as `who` (null = signed out). */
   as(who: string | null, method: Method, id?: string, body?: unknown): Promise<Answer>;
+  /** GET /api/skills/:id/files */
+  files(who: string | null, id: string): Promise<Answer>;
   list(who: string): Promise<SkillsPageData>;
   open(who: string, id: string): Promise<SkillPageData>;
 }
@@ -104,6 +106,7 @@ async function boot({ allowUserInstalledSkills = true, services = {}, plugins = 
     company: createSkillsStore(db, files),
     personal: personSkills(db, files),
     as,
+    files: (who, id) => web.send(who, 'GET', `/api/skills/${encodeURIComponent(id)}/files`),
     list: async (who) => (await as(who, 'GET')).body as SkillsPageData,
     open: async (who, id) => (await as(who, 'GET', id)).body as SkillPageData,
   };
@@ -237,6 +240,48 @@ describe('who gets what', () => {
       expect(await f.as('noor', 'DELETE', id)).toEqual(NOT_FOUND);
     },
   );
+});
+
+describe('the files of a skill', () => {
+  const FILES = [
+    { path: 'a.md', contents: 'A = 1\n' },
+    { path: 'scripts/b.py', contents: 'print("é")\n' },
+  ];
+
+  it('are named on its page, and can be read in full by whoever can read the skill', async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes'), files: FILES });
+    await f.company.upsert({ ...skill('report'), authorUserId: 'dana', files: FILES.slice(1) });
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('triage') });
+
+    expect((await f.open('noor', 'notes')).files).toEqual(['a.md', 'scripts/b.py']);
+    expect(await f.files('noor', 'notes')).toEqual({ status: 200, body: { files: FILES } });
+    expect((await f.open('noor', 'report')).files).toEqual(['scripts/b.py']);
+    expect(await f.files('noor', 'report')).toEqual({ status: 200, body: { files: FILES.slice(1) } });
+    expect((await f.open('noor', 'triage')).files).toEqual([]);
+    expect(await f.files('noor', 'triage')).toEqual({ status: 200, body: { files: [] } });
+  });
+
+  it('are the ones of the skill it lists, even when that is stored under another id', async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes'), files: [{ path: 'mine.md', contents: 'mine' }] });
+    await f.company.upsert({ ...skill('notes'), authorUserId: 'dana', files: [{ path: 'hers.md', contents: 'hers' }] });
+    expect((await f.files('noor', 'notes')).body).toEqual({ files: [{ path: 'mine.md', contents: 'mine' }] });
+    expect((await f.files('noor', 'notes-company')).body).toEqual({ files: [{ path: 'hers.md', contents: 'hers' }] });
+  });
+
+  it('are a 404 wherever the skill is one, and need someone signed in', async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'dana', ...skill('notes'), files: FILES });
+    expect((await f.files(null, 'notes')).status).toBe(401);
+    for (const id of ['notes', 'nothing', '..', '__proto__', 'notes\0']) expect(await f.files('noor', id)).toEqual(NOT_FOUND);
+  });
+
+  it('stay readable where people may not teach skills', async () => {
+    const f = await boot({ allowUserInstalledSkills: false });
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes'), files: FILES });
+    expect(await f.files('noor', 'notes')).toEqual({ status: 200, body: { files: FILES } });
+  });
 });
 
 describe('when people may not teach skills', () => {

@@ -34,10 +34,11 @@ import { findByTitle, type UserSkillsStore } from './user-store.js';
 // ---------------------------------------------------------------------------
 // The routes behind the Skills page, for anyone signed in.
 //
-//   GET    /api/skills       every skill your agents have
-//   GET    /api/skills/:id   one of them, with its steps
-//   PUT    /api/skills/:id   change one of your own
-//   DELETE /api/skills/:id   delete one of your own, and the company's copy if you shared it
+//   GET    /api/skills             every skill your agents have
+//   GET    /api/skills/:id         one of them, with its steps and the names of its files
+//   GET    /api/skills/:id/files   what is in those files
+//   PUT    /api/skills/:id         change one of your own
+//   DELETE /api/skills/:id         delete one of your own, and the company's copy if you shared it
 //
 // With them go the ones for the skills an agent offered you (offer-routes.ts).
 //
@@ -74,7 +75,7 @@ const saveBodySchema = z
   })
   .strict();
 
-export function createSkillsHandlers(deps: SkillsRouteDeps): { list: Handler; get: Handler; save: Handler; destroy: Handler } {
+export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'get' | 'files' | 'save' | 'destroy', Handler> {
   const { bus, userStore } = deps;
 
   async function find(ctx: AgentContext, userId: string, id: string | undefined) {
@@ -122,12 +123,22 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): { list: Handler; ge
       const body: SkillPageData = {
         ...toItem(entry, who.userId, skills, await connectorNames(who.ctx, who.userId)),
         steps: detail.bodyMd,
+        files: detail.files.map((f) => f.path),
         // Read before the steps were. If the skill changed in between, a save from
         // this page is refused rather than put on top of text nobody saw.
         revision: entry.skill.revision,
         canTeach: deps.canTeach,
       };
       res.status(200).json(body);
+    },
+
+    async files(req, res) {
+      const who = await signedIn(bus, req, res);
+      if (who === null) return;
+      const { entry } = await find(who.ctx, who.userId, req.params['id']);
+      const detail = entry === undefined ? null : await deps.readSkill(entry, who.userId);
+      if (detail === null) return notFound(res);
+      res.status(200).json({ files: detail.files });
     },
 
     async save(req, res) {
@@ -230,6 +241,7 @@ export async function registerSkillsRoutes(
   const routes = [
     { method: 'GET', path: '/api/skills', handler: handlers.list },
     { method: 'GET', path: '/api/skills/:id', handler: handlers.get },
+    { method: 'GET', path: '/api/skills/:id/files', handler: handlers.files },
     { method: 'PUT', path: '/api/skills/:id', handler: handlers.save, maxBodyBytes: SKILL_BODY_MAX_BYTES },
     { method: 'DELETE', path: '/api/skills/:id', handler: handlers.destroy },
     { method: 'GET', path: '/api/skill-offers', handler: offers.list },

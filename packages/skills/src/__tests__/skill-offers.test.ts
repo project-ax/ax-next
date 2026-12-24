@@ -60,6 +60,7 @@ describe('an offer', () => {
         steps: '1. Read each quote.\n2. Make a table.\n',
         files: [{ path: 'a.md', change: 'new' }, { path: 'b.md', change: 'new' }],
         replaces: null,
+        replacesTitle: null,
         createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
       },
     ]);
@@ -488,8 +489,20 @@ describe('changing a skill', () => {
     await f.personal.upsert(mine('report', 'Weekly report'));
     expect((await f.propose({ title: 'weekly report', replaces: 'notes' })).reason).toContain('“Weekly report”');
     const offerId = await f.offered({ title: 'Better notes', replaces: 'notes' });
+    // The card has to say which skill a yes changes, and the new name alone doesn't.
+    expect(await f.offers()).toMatchObject([{ title: 'Better notes', replaces: 'notes', replacesTitle: 'Meeting notes' }]);
     expect(await f.answer(offerId, 'save')).toEqual({ status: 'saved', skillId: 'notes' });
     expect(await f.titles()).toEqual(['Better notes', 'Weekly report']);
+  });
+
+  it('names the skill as it is called now, and names nothing once it is gone', async () => {
+    const f = await boot();
+    await f.personal.upsert(mine('notes', 'Meeting notes'));
+    await f.offered({ title: 'Better notes', replaces: 'notes' });
+    await f.personal.upsert(mine('notes', 'Minutes'));
+    expect(await f.offers()).toMatchObject([{ replaces: 'notes', replacesTitle: 'Minutes' }]);
+    await f.personal.delete('noor', 'notes');
+    expect(await f.offers()).toMatchObject([{ replaces: 'notes', replacesTitle: null }]);
   });
 
   it('is only for a skill of their own: not one that is a colleague’s, the company’s or nobody’s', async () => {

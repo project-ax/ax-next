@@ -277,6 +277,7 @@ describe('skills return schemas', () => {
       steps: '1. Read them.',
       files: [{ path: 'table.py', change: 'new' }],
       replaces: 'quotes',
+      replacesTitle: 'Quotes',
       createdAt: '2026-12-24T00:00:00.000Z',
     };
     const more = { ...offer, filesRef: 'a'.repeat(64), files: [{ ...offer.files[0], contents: 'print(1)' }] };
