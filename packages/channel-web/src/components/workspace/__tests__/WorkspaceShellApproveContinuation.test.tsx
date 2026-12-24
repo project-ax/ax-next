@@ -30,6 +30,7 @@ import { rail as railFixture } from './rail-fixture';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
 import { cardLanding } from './decision-landing';
 
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
   return {

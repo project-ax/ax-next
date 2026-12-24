@@ -28,6 +28,7 @@ vi.mock('@/lib/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth')>();
   return { ...actual, getSession: vi.fn(async () => null) };
 });
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

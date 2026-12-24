@@ -95,6 +95,14 @@ describe('parseWorkspaceRoute', () => {
     expect(parseWorkspaceRoute('/workspace/skills/meeting-notes/x')).toEqual({ kind: 'skill', id: 'meeting-notes' });
   });
 
+  it('reads the link to an offer, and anything that isn’t one as Today', () => {
+    const id = '2f1c5a52-6d0f-4c55-9d1b-0a3a5f6f7f10';
+    expect(parseWorkspaceRoute(`/workspace/skill-offers/${id}`)).toEqual({ kind: 'skill-offer', offerId: id });
+    for (const rest of ['', '/', '/x', '/..', `/${id.toUpperCase()}`]) {
+      expect(parseWorkspaceRoute(`/workspace/skill-offers${rest}`)).toEqual({ kind: 'today' });
+    }
+  });
+
   it.each(['..', '.', '%2E%2E', '%2e', '%E0%A4%A'])('reads %s for a skill’s id as the list', (segment) => {
     expect(parseWorkspaceRoute(`/workspace/skills/${segment}`)).toEqual({ kind: 'skills' });
   });
@@ -290,6 +298,7 @@ describe('the two halves agree', () => {
     { kind: 'skills' },
     { kind: 'skill', id: 'meeting-notes' },
     { kind: 'skill', id: 'a/1' },
+    { kind: 'skill-offer', offerId: '2f1c5a52-6d0f-4c55-9d1b-0a3a5f6f7f10' },
     { kind: 'task', agentId: 'a/1', routineId: 't 1' },
     { kind: 'task-checkin', agentId: 'a/1', routineId: 't 1', conversationId: 'c/1' },
     { kind: 'task-new' },

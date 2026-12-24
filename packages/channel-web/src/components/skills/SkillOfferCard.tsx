@@ -1,0 +1,274 @@
+/**
+ * A skill an agent wrote for a person, and the question whether to keep it: in the chat, on Today and on its own page.
+ *
+ * SECURITY: a web page may have talked the agent into this, and a yes puts it in front of every agent the person has.
+ * So all of it is here to read, as plain text, exactly as it will be saved: the name, what it's for, the steps and each
+ * file. What was folded away or scrolled out of sight says so.
+ *
+ * It takes its own answer. Another place may have answered first: then it says so, or goes away the next time the list
+ * is read. While it's being answered or edited, and while it says how that went, the list keeps it (`holdSkillOffer`).
+ */
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Offer } from '@ax/skills';
+import { Button, CustomSection, Inline, ListRow, Notice, Stack, Text } from '@project-ax/ui';
+import { ReadingBox } from '@/composites/ReadingBox';
+import { pushPath } from '@/lib/app-history';
+import { consentRegionOf, returnFocusToConsentRegion, useResolutionFocus } from '@/lib/consent-focus';
+import { focusAfterRemoval } from '@/lib/focus-after-removal';
+import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
+import { leaveThen } from '@/lib/leave-guard';
+import { linkOf, routeLinkProps } from '@/lib/route-link';
+import { holdSkillOffer, letGoOfSkillOffer, settleSkillOffer } from '@/lib/skill-offers';
+import { declineOffer, readOfferFiles, saveOffer, SkillRefused } from '@/lib/skills-api';
+import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
+import { PlainText } from './PlainText';
+import { COPY_IT, SkillEditDialog } from './SkillEditDialog';
+import { SkillFiles } from './SkillFiles';
+
+const ELSEWHERE = 'This was answered somewhere else.';
+const DELETED = 'This skill was deleted after your agent wrote this.';
+const CANT_ADD = 'You can’t add skills here any more.';
+
+interface Props {
+  offer: Offer;
+  /** Whose idea it was, where nothing around the card says so. */
+  agentName?: string | null | undefined;
+  /** Instead of the question: a line that opens onto the card. */
+  line?: string | undefined;
+}
+
+/** How it ended, for as long as the card is on screen. */
+type Outcome = { kind: 'saved'; skillId: string } | { kind: 'elsewhere' };
+
+/** An answer that didn't work, with the question still open. */
+interface Trouble {
+  message: string;
+  tone?: 'info';
+}
+
+function questionOf({ kind, title, replaces, replacesTitle }: Offer): string {
+  if (replaces !== null) return `Change “${replacesTitle ?? title}”?`;
+  return kind === 'asked' ? `Save “${title}” as a skill?` : 'Do it this way every time?';
+}
+
+export function SkillOfferCard({ offer, agentName, line }: Props) {
+  const { offerId, replaces, replacesTitle } = offer;
+  const [doing, setDoing] = useState<'save' | 'no' | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  /** The server's word that the skill it would change isn't the one the agent read any more. */
+  const [changed, setChanged] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState<Trouble | null>(null);
+  /** The server has no such offer any more. */
+  const gone = useRef(false);
+  const deleted = replaces !== null && replacesTitle === null;
+  /** Why a yes can't work any more. */
+  const stale = deleted ? DELETED : changed;
+  const row = useRef<HTMLElement | null>(null);
+  const landing = useRef<HTMLElement | null>(null);
+  const { answerRef, armForResolution } = useResolutionFocus(outcome?.kind ?? stale ?? trouble?.message ?? null);
+  const land = (node: HTMLElement | null) => {
+    landing.current = node;
+    answerRef(node);
+  };
+
+  const busy = doing !== null || editing || outcome !== null;
+  useEffect(() => {
+    if (!busy) return;
+    holdSkillOffer(offer);
+    return () => letGoOfSkillOffer(offer.offerId);
+  }, [busy, offer]);
+
+  // Whatever takes the card away, the keyboard stays where the card was. React runs this while it is still there.
+  useLayoutEffect(
+    () => () => {
+      if (row.current?.closest('li')?.contains(document.activeElement)) returnFocusToConsentRegion(row.current);
+    },
+    [],
+  );
+
+  function leave(): void {
+    letGoOfSkillOffer(offerId);
+    settleSkillOffer(offerId);
+  }
+
+  function end(how: Outcome): void {
+    settleSkillOffer(offerId);
+    setOutcome(how);
+  }
+
+  /** What a refusal says about the offer itself, whichever way it was answered. True when that is all there is to say. */
+  function learnFrom(e: unknown): boolean {
+    if (e instanceof SkillRefused && e.code === 'already-answered') end({ kind: 'elsewhere' });
+    else if (e instanceof SkillRefused && e.code === 'changed') setChanged(e.message);
+    else if (e instanceof HttpError && e.status === 404) gone.current = true;
+    else return false;
+    return true;
+  }
+
+  async function answer(yes: boolean): Promise<void> {
+    armForResolution();
+    setDoing(yes ? 'save' : 'no');
+    setTrouble(null);
+    try {
+      if (yes) end({ kind: 'saved', skillId: await saveOffer(offerId) });
+      else {
+        await declineOffer(offerId);
+        gone.current = true;
+      }
+    } catch (e) {
+      logRequestFailure(e, 'skill-offer');
+      if (!learnFrom(e)) setTrouble(troubleFrom(e, yes));
+    }
+    if (gone.current) leave();
+    else setDoing(null);
+  }
+
+  function closeEditor(): void {
+    const region = consentRegionOf(row.current);
+    setEditing(false);
+    if (gone.current) leave();
+    // Edit, which opened it, may have gone with the buttons, or the card with it.
+    focusAfterRemoval(() => landing.current, () => region);
+  }
+
+  const open = (route: WorkspaceRoute) => linkOf(routeLinkProps(route, (to) => leaveThen(() => pushPath(workspaceRoutePath(to)))));
+  const yesLabel = replaces === null ? 'Save as a skill' : 'Save the change';
+  // The question names it, unless it is about something else: a line that may be cut short, or an idea without a name.
+  const named = line === undefined && (replaces !== null || offer.kind === 'asked');
+  const files = offer.files.length;
+
+  const body = (
+    <Stack gap="md">
+      <Stack gap="xs">
+        {!named && (
+          <Text role="body-strong" wrap="words">
+            {offer.title}
+          </Text>
+        )}
+        {replacesTitle !== null && replacesTitle !== offer.title && (
+          <Text role="meta" wrap="words">
+            {`It will be called “${offer.title}”.`}
+          </Text>
+        )}
+        <Text role="meta" wrap="words">
+          <bdi>{offer.description}</bdi>
+        </Text>
+      </Stack>
+      <CustomSection reason="No package part holds text to read in a box that scrolls, that the keyboard can scroll, and that says when there is more.">
+        <ReadingBox
+          label="How to do it"
+          more={files === 0 ? 'Scroll to read all of it.' : `Scroll to read all of it. ${files === 1 ? '1 file comes' : `${files} files come`} with it.`}
+        >
+          <Stack gap="md">
+            <PlainText text={offer.steps} />
+            {files > 0 && (
+              <SkillFiles
+                files={offer.files}
+                read={() => readOfferFiles(offerId)}
+                onGone={leave}
+              />
+            )}
+          </Stack>
+        </ReadingBox>
+      </CustomSection>
+      {stale !== null && (
+        <Notice tone="info" tabIndex={-1} ref={land}>
+          {stale}
+        </Notice>
+      )}
+      {trouble !== null && (
+        <Notice tone={trouble.tone ?? 'danger'} tabIndex={-1} ref={land}>
+          {trouble.message}
+        </Notice>
+      )}
+      <Inline gap="sm" wrap>
+        {stale === null && (
+          <>
+            <Button intent="primary" size="sm" busy={doing === 'save'} disabled={doing === 'no'} onClick={() => void answer(true)}>
+              {yesLabel}
+            </Button>
+            <Button size="sm" disabled={doing !== null} onClick={() => setEditing(true)}>
+              Edit
+            </Button>
+          </>
+        )}
+        <Button intent="quiet" size="sm" busy={doing === 'no'} disabled={doing === 'save'} onClick={() => void answer(false)}>
+          No
+        </Button>
+        {changed !== null && replaces !== null && !deleted && (
+          <Button intent="quiet" size="sm" {...open({ kind: 'skill', id: replaces })}>
+            Open the skill
+          </Button>
+        )}
+      </Inline>
+    </Stack>
+  );
+
+  const meta = agentName ? <bdi>{agentName}</bdi> : undefined;
+  let card: ReactNode;
+  if (outcome !== null) {
+    card = (
+      <ListRow
+        title={offer.title}
+        titleRef={row}
+        meta={meta}
+        below={
+          <Text role="meta" landing ref={land}>
+            {outcome.kind === 'elsewhere' ? (
+              ELSEWHERE
+            ) : (
+              <Button intent="quiet" size="sm" {...open({ kind: 'skill', id: outcome.skillId })}>
+                Saved. All your agents know it.
+              </Button>
+            )}
+          </Text>
+        }
+      />
+    );
+  } else if (line !== undefined) {
+    card = <ListRow title={line} titleRef={row} meta={meta} expandable={{ content: body }} />;
+  } else {
+    card = <ListRow title={questionOf(offer)} titleRef={row} meta={meta} below={body} />;
+  }
+
+  return (
+    <>
+      {card}
+      {editing && (
+        <SkillEditDialog
+          text={offer}
+          submitLabel={yesLabel}
+          save={async (edit, more) => {
+            try {
+              end({ kind: 'saved', skillId: await saveOffer(offerId, { edit, ...more }) });
+            } catch (e) {
+              learnFrom(e);
+              throw e;
+            }
+          }}
+          onSaved={() => undefined}
+          failure={editFailure}
+          onClose={closeEditor}
+        />
+      )}
+    </>
+  );
+}
+
+function troubleFrom(e: unknown, yes: boolean): Trouble {
+  if (isSessionEnded(e)) return { message: HTTP_SESSION_ENDED, tone: 'info' };
+  if (e instanceof SkillRefused) {
+    return { message: e.code === 'title-taken' ? `${e.message} Choose Edit to give this one another name.` : e.message };
+  }
+  if (e instanceof HttpError && e.status === 403) return { message: CANT_ADD };
+  return { message: yes ? 'We couldn’t save this just now. Try again.' : 'We couldn’t send your answer just now. Try again.' };
+}
+
+/** What was typed is still in the dialog, and can't be saved from there any more. */
+function editFailure(e: unknown): string | null {
+  if (e instanceof SkillRefused) return e.code === 'already-answered' || e.code === 'changed' ? `${e.message} ${COPY_IT}` : null;
+  if (e instanceof HttpError && e.status === 404) return `This isn’t waiting for an answer any more. ${COPY_IT}`;
+  if (e instanceof HttpError && e.status === 403) return `${CANT_ADD} ${COPY_IT}`;
+  return null;
+}

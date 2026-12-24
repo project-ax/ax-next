@@ -123,6 +123,28 @@ describe('signInWithGoogle(callbackPath) — where sign-in comes back to', () =>
     expect(sentCallback()).toBe('/');
   });
 
+  it('the link to a skill an agent offered comes back after sign-in, and nothing that only looks like one', async () => {
+    const link = '/workspace/skill-offers/2f1c5a52-6d0f-4c55-9d1b-0a3a5f6f7f10';
+    fetchMock.mockImplementation(async () => socialOk('https://accounts.google.com/o/oauth2/auth?x=6'));
+    await signInWithGoogle(link);
+    expect(sentCallback()).toBe(link);
+    for (const junk of [
+      '/workspace/skill-offers/x',
+      `${link}/`,
+      `${link}/files`,
+      `${link}?next=https://evil.example`,
+      `${link}#x`,
+      `/${link}`,
+      `//evil.example${link}`,
+      `https://evil.example${link}`,
+      `${link}\n`,
+    ]) {
+      fetchMock.mockClear();
+      await signInWithGoogle(junk);
+      expect(sentCallback()).toBe('/');
+    }
+  });
+
   it('an approve page path comes back after sign-in; anything else still lands on /', async () => {
     const approve = '/apps/approve/canopy/app_01JDZ8M5Q4X7RT3VKF0N2C9H6B/linear';
     fetchMock.mockResolvedValueOnce(socialOk('https://accounts.google.com/o/oauth2/auth?x=5'));

@@ -36,6 +36,7 @@ import {
 import { useDecisionQueue } from '@/lib/workspace-decisions';
 import { tasksForToday, useTasks } from '@/lib/workspace-tasks';
 import { useSelfChanges } from '@/lib/workspace-self-changes';
+import { refreshSkillOffers, useSkillOfferReads, useSkillOffers } from '@/lib/skill-offers';
 import { waitingOnYou } from '@/lib/today-queue';
 import { continuationActions } from '@/lib/continuation-actions';
 import { grantResumeFor, resumeParkedTurn, type GrantResume } from '@/lib/workspace-resume';
@@ -64,6 +65,7 @@ import {
   workspaceRoutePath,
   type WorkspaceRoute,
 } from '@/lib/workspace-route';
+import { SkillOfferPage } from '../skills/SkillOfferPage';
 import { SkillPage } from '../skills/SkillPage';
 import { SkillsPage } from '../skills/SkillsPage';
 import { TaskCheckinPage } from './TaskCheckinPage';
@@ -427,6 +429,9 @@ function Inner({
     site drops it from both.
   */
   const visible = useDocumentVisible();
+  // The skills agents offered this person: read here, drawn by the chat, Today and an offer's own page.
+  const skillOffers = useSkillOffers();
+  useSkillOfferReads({ place: activeScope?.conversationId ?? route.kind, inChat: activeScope !== null, visible });
   const grantsInThread = threadGrants(grants.grants, { route, visible });
   /**
    * How the mount read-back went. `null` = read fine (or not attempted);
@@ -906,7 +911,7 @@ function Inner({
   /*
     The sidebar badge and the "Needs you" tab count the same queue Today's
     headline counts, with the same function, `waitingOnYou`: open decisions,
-    open grants and tasks that need you (TASK-933), each once. Grants used to be
+    open grants, tasks that need you (TASK-933) and skills you asked for, each once. Grants used to be
     missing here, which put two "waiting on you" numbers on one screen that
     could disagree the moment a grant was open — the headline counted it, the
     badge did not. Same honesty rule as the headline: a failed read (queue,
@@ -924,6 +929,7 @@ function Inner({
     decisions: queue.decisions,
     grants: grants.grants,
     tasks: tasksOnToday.tasks,
+    offers: skillOffers.waiting,
   });
   const workingCount = board.agents.filter((a) => a.state === 'working').length;
 
@@ -944,7 +950,7 @@ function Inner({
             route.kind === 'task-new' ||
             route.kind === 'task-edit'
           ? 'tasks'
-          : route.kind === 'skill'
+          : route.kind === 'skill' || route.kind === 'skill-offer'
             ? 'skills'
             : route.kind,
     selectedAgentId,
@@ -1038,6 +1044,8 @@ function Inner({
           onReplied={taskRead.reload}
           onPollTasks={taskRead.retry}
           selfChanges={selfChanges}
+          skillOffers={skillOffers}
+          onRetrySkillOffers={() => void refreshSkillOffers()}
           onReviewSelfChange={
             onOpenAdminSettings === undefined
               ? undefined
@@ -1125,6 +1133,9 @@ function Inner({
         />
       )}
       {route.kind === 'skill' && <SkillPage key={route.id} id={route.id} onNavigate={navigate} />}
+      {route.kind === 'skill-offer' && (
+        <SkillOfferPage key={route.offerId} offerId={route.offerId} agents={board.agents} onNavigate={navigate} />
+      )}
 
       {(route.kind === 'agent' || route.kind === 'agent-settings') && (
         <AgentView
@@ -1197,7 +1208,7 @@ function Inner({
           onChatCommandConsumed={onChatCommandConsumed}
           settingsStartOnList={settingsFromMenu}
           onChanged={async () => {
-            await Promise.all([refresh(), queue.refresh()]);
+            await Promise.all([refresh(), queue.refresh(), refreshSkillOffers()]);
             bump();
           }}
         />

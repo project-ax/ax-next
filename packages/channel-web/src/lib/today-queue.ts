@@ -4,14 +4,15 @@
  * Two jobs, kept in one place so the screens can't disagree:
  *
  *  - `waitingOnYou` is THE count of what's waiting on a person: open
- *    decisions, grants and tasks that need them, each once. The sidebar badge,
- *    the Needs you tab and Today's headline all read it.
+ *    decisions, grants, tasks that need them and skills they asked for, each
+ *    once. The sidebar badge, the Needs you tab and Today's headline all read it.
  *  - `todayQueue` arranges Today: a block per task (the tasks that need a
  *    person, then tasks that are there only for the approvals raised in their
  *    check-ins), and everything else loose, in queue order.
  *
  * No React, no I/O, no mutation of what it is given.
  */
+import type { Offer } from '@ax/skills';
 import { todayTaskReason, todayTasks, type TodayTaskReason } from './task-groups.js';
 import {
   isJustResolved,
@@ -21,18 +22,25 @@ import {
 } from './workspace-types.js';
 
 /**
- * THE one count of what's waiting on you (TASK-933): open decisions, grants and
- * tasks that need you (`todayTasks`), each once. The sidebar badge, the Needs
- * you tab and Today's headline all read this, so they can't disagree. An
- * approval under a task counts as itself; a task there only for its approvals
- * adds nothing.
+ * THE one count of what's waiting on you (TASK-933): open decisions, grants,
+ * tasks that need you (`todayTasks`) and skills you asked for, each once. The
+ * sidebar badge, the Needs you tab and Today's headline all read this, so they
+ * can't disagree. An approval under a task counts as itself; a task there only
+ * for its approvals adds nothing, and neither does a skill an agent offered
+ * without being asked: that one is only an idea.
  */
 export function waitingOnYou(q: {
   decisions: readonly Decision[];
   grants: readonly unknown[];
   tasks: readonly TaskRow[];
+  offers: readonly Pick<Offer, 'kind'>[];
 }): number {
-  return q.decisions.filter(isOpenDecision).length + q.grants.length + todayTasks(q.tasks).length;
+  return (
+    q.decisions.filter(isOpenDecision).length +
+    q.grants.length +
+    todayTasks(q.tasks).length +
+    q.offers.filter((o) => o.kind === 'asked').length
+  );
 }
 
 /** One task's block on Today. A task that needs you always has its row; a block there only for its approvals may not. */

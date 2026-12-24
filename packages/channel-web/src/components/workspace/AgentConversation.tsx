@@ -16,7 +16,10 @@ import { NoteBox } from '@/composites/NoteBox';
 import { StillWorking } from '@/composites/StillWorking';
 import { ThreadGrants } from '@/composites/ThreadGrants';
 import { TurnAnchor } from '@/composites/TurnAnchor';
-import { groupReplies, type ReplyGroup } from '@/lib/reply-groups';
+import type { Offer } from '@ax/skills';
+import { SkillOfferCard } from '@/components/skills/SkillOfferCard';
+import { groupReplies, type ReplyGroup, type ThreadItem } from '@/lib/reply-groups';
+import { useSkillOffers } from '@/lib/skill-offers';
 import {
   Fragment,
   lazy,
@@ -28,7 +31,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
-import { Announcer, AsyncState, Button, Composer, CustomSection, Divider, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
+import { Announcer, AsyncState, Button, Card, Composer, CustomSection, Divider, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
@@ -540,9 +543,10 @@ export function AgentConversation({
     `Thread`'s own `ResizeObserver` on its column, which is why this key does
     not chase `decisions`.
   */
-  const contentKey = `${approvalRead}#${threadGrowthKey(thread)}`;
+  const offers = useSkillOffers().shown.filter((o) => o.conversationId !== null && o.conversationId === conversationId);
+  const contentKey = `${approvalRead}#${threadGrowthKey(thread)}#${offers.map((o) => o.offerId).join()}`;
 
-  const welcome = thread.length === 0 && !readOnly && !settling && !failureStripShown && grants.length === 0;
+  const welcome = thread.length === 0 && offers.length === 0 && !readOnly && !settling && !failureStripShown && grants.length === 0;
 
   /*
     Under the transcript and in its column (`Thread`'s footer), so none of it
@@ -776,7 +780,20 @@ export function AgentConversation({
       centered={welcome}
       footer={footer}
     >
-      {groupReplies(thread).map((item, i) => {
+      {withOffers(groupReplies(thread), offers).map((row) => {
+        if ('offer' in row) {
+          const { offer } = row;
+          return (
+            <Message key={`offer:${offer.offerId}`} from="agent" author={agent.name}>
+              <Card flush>
+                <List label="A skill for you">
+                  <SkillOfferCard offer={offer} />
+                </List>
+              </Card>
+            </Message>
+          );
+        }
+        const { item, i } = row;
         /*
           A reply that ran tools arrives as several stored turns; it is
           drawn as one — steps above, answer, then what it made. See
@@ -934,6 +951,24 @@ export function AgentConversation({
       )}
     </Thread>
   );
+}
+
+/**
+ * The thread's rows, each with its place, and the skills offered in this chat, each under the reply that raised it: the
+ * first one that ended after the offer was made. A reply that is still coming in has no end yet, so it is the last one.
+ */
+function withOffers(items: ThreadItem[], offers: readonly Offer[]): Array<{ item: ThreadItem; i: number } | { offer: Offer }> {
+  // The newest comes first in the list, and last in the chat.
+  const left = [...offers].reverse();
+  const rows: ReturnType<typeof withOffers> = [];
+  items.forEach((item, i) => {
+    rows.push({ item, i });
+    const said = item.kind === 'reply' ? item : item.message;
+    if (said.kind !== 'reply' && said.kind !== 'agent' && said.kind !== 'steps') return;
+    const ended = Date.parse(said.at);
+    while (left[0] !== undefined && Date.parse(left[0].createdAt) <= ended) rows.push({ offer: left.shift()! });
+  });
+  return [...rows, ...left.map((offer) => ({ offer }))];
 }
 
 /**

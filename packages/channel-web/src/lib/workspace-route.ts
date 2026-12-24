@@ -60,6 +60,8 @@ export type WorkspaceRoute =
   | { kind: 'tasks' }
   | { kind: 'skills' }
   | { kind: 'skill'; id: string }
+  // A skill an agent offered: where the link in Slack leads.
+  | { kind: 'skill-offer'; offerId: string }
   | { kind: 'task'; agentId: string; routineId: string }
   // S6b-3a: the task editor on a page, for a new task and for one that's saved.
   | { kind: 'task-new' }
@@ -118,6 +120,19 @@ export function parseIdSegment(segment: string): string | null {
   return id;
 }
 
+export function isSkillOfferId(id: string): boolean {
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
+}
+
+/**
+ * Whether a path is exactly the link to an offer. The sign-in return (`lib/auth.ts`) trusts this and nothing else, so
+ * it takes no trailing slash, query or escape.
+ */
+export function isSkillOfferPath(pathname: string): boolean {
+  const start = `${WORKSPACE_ROOT_PATH}/skill-offers/`;
+  return pathname.startsWith(start) && isSkillOfferId(pathname.slice(start.length));
+}
+
 /** Read a browser pathname as a workspace route. Never throws. */
 export function parseWorkspaceRoute(pathname: string): WorkspaceRoute {
   const segments = pathname.split('/').filter((s) => s.length > 0);
@@ -155,6 +170,9 @@ export function parseWorkspaceRoute(pathname: string): WorkspaceRoute {
   if (section === 'skills') {
     const id = third === undefined ? null : parseIdSegment(third);
     return id === null ? { kind: 'skills' } : { kind: 'skill', id };
+  }
+  if (section === 'skill-offers') {
+    return third !== undefined && isSkillOfferId(third) ? { kind: 'skill-offer', offerId: third } : TODAY;
   }
   // `App` draws Settings itself. It leaves us only the old skill addresses (`moved-to-skills`).
   if (section === 'settings') return { kind: 'skills' };
@@ -197,6 +215,8 @@ export function workspaceRoutePath(route: WorkspaceRoute): string {
       return `${WORKSPACE_ROOT_PATH}/skills`;
     case 'skill':
       return `${WORKSPACE_ROOT_PATH}/skills/${encodeURIComponent(route.id)}`;
+    case 'skill-offer':
+      return `${WORKSPACE_ROOT_PATH}/skill-offers/${route.offerId}`;
     case 'task':
       return `${WORKSPACE_ROOT_PATH}/tasks/${encodeURIComponent(route.agentId)}/${encodeURIComponent(route.routineId)}`;
     case 'task-new':

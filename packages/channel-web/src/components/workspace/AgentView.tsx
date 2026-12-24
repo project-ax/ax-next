@@ -98,6 +98,7 @@ import {
   workspaceGrantActions,
   type WorkspaceGrant,
 } from '@/lib/workspace-grant-store';
+import { refreshSkillOffers } from '@/lib/skill-offers';
 import type { ResumeGrant } from '@/lib/workspace-resume';
 import {
   DEFAULT_SETTINGS_SECTION,
@@ -1375,6 +1376,16 @@ export function AgentView({
             conversationId: turnConversation,
             agentId,
           });
+        },
+        /*
+          The agent offered this person a skill. The frame is only a reason to
+          read the list of offers again. The thread is read again too, because
+          the first reply of a new chat doesn't know the chat's own id yet, and
+          the card is drawn by it.
+        */
+        onSkillOffer: () => {
+          void load();
+          void refreshSkillOffers();
         },
       }));
     },

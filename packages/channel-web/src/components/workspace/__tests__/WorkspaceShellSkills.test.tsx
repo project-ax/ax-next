@@ -1,8 +1,9 @@
 /** Skills, from the shell's side: its two addresses, its sidebar row, and what Teach a skill starts. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { shared, skill, skillsServer, type SkillsServer } from '@/components/skills/__tests__/skills-server';
+import { offer, shared, skill, skillsServer, type SkillsServer } from '@/components/skills/__tests__/skills-server';
 import { LeaveGuardHost } from '@/lib/leave-guard';
+import { resetSkillOffers } from '@/lib/skill-offers';
 import { UserProvider } from '@/lib/user-context';
 import { workspaceApi } from '@/lib/workspace-api';
 import { resetDraftsForTest, setDraft } from '@/lib/workspace-draft-store';
@@ -15,6 +16,7 @@ vi.mock('@/lib/workspace-api', async () => ({
     board: vi.fn(),
     agent: vi.fn(),
     sendMessage: vi.fn(),
+    streamReply: vi.fn(),
     decisions: vi.fn(async () => ({ decisions: [] })),
     conversationDecisions: vi.fn(async () => ({ decisions: [] })),
     tasks: vi.fn(async () => ({ tasks: [], unavailableAgents: [] })),
@@ -33,6 +35,7 @@ const TERN = agent('a-tern', 'Tern');
 let server: SkillsServer;
 beforeEach(() => {
   resetDraftsForTest();
+  resetSkillOffers();
   window.history.replaceState(null, '', '/');
   server = skillsServer([skill('notes', { title: 'Meeting notes' }), shared('triage', 'Noor', { title: 'Ticket triage' })]);
   vi.mocked(workspaceApi.board).mockResolvedValue({ agents: [QUILL, TERN] });
@@ -170,6 +173,108 @@ describe('Teach a skill', () => {
     renderAt('/workspace/skills');
     await screen.findByRole('link', { name: 'Meeting notes' });
     expect(screen.queryByRole('button', { name: 'Teach a skill' })).toBeNull();
-    expect(server.requests).toEqual(['GET /api/skills']);
+    // The shell reads the offers for its badge, wherever it is.
+    expect(server.requests.filter((r) => !r.endsWith('/skill-offers'))).toEqual(['GET /api/skills']);
+  });
+});
+
+describe('a skill an agent offered', () => {
+  const OFFER = offer({ agentId: QUILL.id, conversationId: 'c-now' });
+  const QUESTION = 'Save “Compare quotes” as a skill?';
+
+  it('counts on Today and in the sidebar until it’s answered', async () => {
+    server.offers = [OFFER];
+    renderAt('/workspace');
+    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
+    expect(inSidebar(/^Today/)).toHaveTextContent('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
+    await screen.findByRole('link', { name: 'Saved. All your agents know it.' });
+    expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
+    expect(inSidebar(/^Today/)).not.toHaveTextContent('1');
+  });
+
+  it('is settled in the chat by an answer on Today, and the other way round', async () => {
+    server.offers = [OFFER, offer({ offerId: '00000000-0000-4000-8000-000000000002', agentId: QUILL.id, conversationId: 'c-now', title: 'Weekly numbers' })];
+    renderAt('/workspace');
+    await screen.findByText(QUESTION);
+    fireEvent.click(screen.getAllByRole('button', { name: 'No' })[0]!);
+    await waitFor(() => expect(screen.queryByText(QUESTION)).toBeNull());
+    act(() => {
+      window.history.pushState(null, '', '/workspace/agents/a-quill');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(await screen.findByText('Save “Weekly numbers” as a skill?')).toBeInTheDocument();
+    expect(screen.queryByText(QUESTION)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    await waitFor(() => expect(screen.queryByText('Save “Weekly numbers” as a skill?')).toBeNull());
+    fireEvent.click(inSidebar(/^Today/));
+    expect(await screen.findByText('Nothing is waiting on you.')).toBeInTheDocument();
+  });
+
+  it('goes from an open chat after an answer in another tab, without a reload', async () => {
+    server.offers = [OFFER];
+    renderAt('/workspace/agents/a-quill');
+    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    server.offers = [];
+    const seen = vi.spyOn(document, 'visibilityState', 'get');
+    for (const state of ['hidden', 'visible'] as const) {
+      seen.mockReturnValue(state);
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+    await waitFor(() => expect(screen.queryByText(QUESTION)).toBeNull());
+    seen.mockRestore();
+  });
+
+  it('shows up while the reply is still coming in, when the stream says so', async () => {
+    let handlers!: Parameters<typeof workspaceApi.streamReply>[1];
+    vi.mocked(workspaceApi.sendMessage).mockResolvedValue({ conversationId: 'c-now', reqId: 'r1' });
+    vi.mocked(workspaceApi.streamReply).mockImplementation(async (_reqId, h) => {
+      handlers = h;
+      await new Promise(() => {});
+    });
+    renderAt('/workspace/agents/a-quill');
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    fireEvent.change(field, { target: { value: 'Compare these' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(workspaceApi.streamReply).toHaveBeenCalled());
+    act(() => handlers.onText('Here is the table'));
+    server.offers = [OFFER];
+    act(() => handlers.onSkillOffer!(OFFER.offerId));
+    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    expect(screen.getByText('Here is the table')).toBeInTheDocument();
+  });
+
+  it('shows up when the reply ends, if the stream never said so', async () => {
+    let handlers!: Parameters<typeof workspaceApi.streamReply>[1];
+    vi.mocked(workspaceApi.sendMessage).mockResolvedValue({ conversationId: 'c-now', reqId: 'r1' });
+    vi.mocked(workspaceApi.streamReply).mockImplementation(async (_reqId, h) => {
+      handlers = h;
+    });
+    renderAt('/workspace/agents/a-quill');
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    fireEvent.change(field, { target: { value: 'Compare these' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(workspaceApi.streamReply).toHaveBeenCalled());
+    server.offers = [OFFER];
+    act(() => handlers.onDone());
+    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+  });
+
+  it('opens at its own address, with Skills current, and after a reload', async () => {
+    server.offers = [OFFER];
+    const path = `/workspace/skill-offers/${OFFER.offerId}`;
+    for (const _load of ['first', 'reload']) {
+      resetSkillOffers();
+      const { unmount } = renderAt(path);
+      await title('New skill');
+      expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+      expect(screen.getByText('Quill', { selector: 'bdi' })).toBeInTheDocument();
+      expectSkillsCurrent();
+      expect(window.location.pathname).toBe(path);
+      unmount();
+    }
   });
 });

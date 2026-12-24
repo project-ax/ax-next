@@ -25,6 +25,7 @@ import { rail as railFixture } from './rail-fixture';
 import { clearViewport, setViewport } from './viewport';
 import { openAgentOptions, pickAgent, switcherTrigger } from './sidebar-helpers';
 
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     '@/lib/workspace-api',

@@ -1,0 +1,117 @@
+/** The card for a skill an agent wrote, in the chat where it wrote it: under that reply, and only for its person. */
+import type { ComponentProps } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { offer, skillsServer, type StoredOffer } from '@/components/skills/__tests__/skills-server';
+import { refreshSkillOffers, resetSkillOffers } from '@/lib/skill-offers';
+import type { ThreadMessage } from '@/lib/workspace-types';
+import { AgentConversation } from '../AgentConversation';
+
+let warn: MockInstance;
+beforeEach(() => {
+  resetSkillOffers();
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+  warn.mockRestore();
+  vi.unstubAllGlobals();
+});
+
+const AGENT = { id: 'juniper', name: 'Juniper', state: 'resting' as const, now: null, counter: null, startedAt: null, stoppedReason: null };
+const said = (id: string, text: string, at: string): ThreadMessage => ({ kind: 'agent', id, text, at });
+const asked = (id: string, text: string): ThreadMessage => ({ kind: 'user', id, text });
+const at = (time: string) => `2026-12-24T${time}.000Z`;
+
+function view(over: Partial<ComponentProps<typeof AgentConversation>> = {}) {
+  return (
+    <AgentConversation
+      agent={AGENT}
+      thread={[]}
+      conversationId="chat-1"
+      decisions={[]}
+      readOnly={false}
+      onSend={vi.fn()}
+      onApprove={vi.fn()}
+      onDismiss={vi.fn()}
+      onUndo={vi.fn()}
+      approvalRead="ok"
+      onRetryApprovals={vi.fn()}
+      grants={[]}
+      onGrantResolved={vi.fn()}
+      onGranted={vi.fn(async () => true)}
+      {...over}
+    />
+  );
+}
+async function show(offers: StoredOffer[], over: Partial<ComponentProps<typeof AgentConversation>> = {}) {
+  const server = skillsServer([], { offers });
+  const drawn = render(view(over));
+  await act(refreshSkillOffers);
+  return { server, ...drawn };
+}
+/** What the chat says, top to bottom, out of the words given. */
+const order = (...words: string[]) => {
+  const text = screen.getByRole('region', { name: 'Conversation with Juniper' }).textContent;
+  return words.map((w) => [text.indexOf(w), w] as const).sort(([a], [b]) => a - b).map(([i, w]) => (i < 0 ? `no ${w}` : w));
+};
+const QUESTION = 'Save “Compare quotes” as a skill?';
+
+describe('a skill offered in this chat', () => {
+  const THREAD = [
+    asked('u1', 'Hello'),
+    said('a1', 'Hi there', at('09:00:00')),
+    asked('u2', 'Compare these'),
+    said('a2', 'Here is the table', at('10:00:05')),
+    asked('u3', 'Thanks'),
+    said('a3', 'Any time', at('10:05:00')),
+  ];
+
+  it('sits under the reply that raised it', async () => {
+    await show([offer()], { thread: THREAD });
+    expect(order('Any time', QUESTION, 'Here is the table', 'Thanks')).toEqual(['Here is the table', QUESTION, 'Thanks', 'Any time']);
+  });
+
+  it('is there while the reply is still coming in, and stays the same card once it has', async () => {
+    const live = [...THREAD.slice(0, 3), said('live', 'Here is', '')];
+    const { rerender } = await show([offer()], { thread: live, busy: true });
+    expect(order(QUESTION, 'Here is')).toEqual(['Here is', QUESTION]);
+    const edit = screen.getByRole('button', { name: 'Edit' });
+    edit.focus();
+    rerender(view({ thread: THREAD }));
+    expect(order('Any time', QUESTION, 'Here is the table', 'Thanks')).toEqual(['Here is the table', QUESTION, 'Thanks', 'Any time']);
+    expect(edit).toHaveFocus();
+  });
+
+  it('is there when the chat has nothing else in it', async () => {
+    await show([offer()]);
+    expect(screen.getByText(QUESTION)).toBeInTheDocument();
+    expect(screen.queryByText('Nothing here yet')).toBeNull();
+  });
+
+  it('is not in another chat, nor in one that has no id yet', async () => {
+    const { rerender } = await show([offer(), offer({ offerId: '00000000-0000-4000-8000-000000000002', conversationId: null })], { conversationId: 'chat-2' });
+    expect(screen.queryByText(QUESTION)).toBeNull();
+    rerender(view({ conversationId: null }));
+    expect(screen.queryByText(QUESTION)).toBeNull();
+  });
+
+  it('is only there for its person: the server lists nobody else’s, and the chat says nothing of it', async () => {
+    await show([], { thread: THREAD });
+    expect(screen.getByRole('region', { name: 'Conversation with Juniper' })).not.toHaveTextContent(/skill/i);
+  });
+
+  it('can be answered in a chat that is only read here', async () => {
+    const { server } = await show([offer()], { thread: THREAD, readOnly: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
+    expect(await screen.findByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+    expect(server.answers).toHaveLength(1);
+  });
+
+  it('leaves the keyboard in the chat when it goes', async () => {
+    await show([offer()], { thread: THREAD });
+    screen.getByRole('button', { name: 'No' }).focus();
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    await waitFor(() => expect(screen.queryByText(QUESTION)).toBeNull());
+    expect(screen.getByRole('region', { name: 'Conversation with Juniper' })).toHaveFocus();
+  });
+});

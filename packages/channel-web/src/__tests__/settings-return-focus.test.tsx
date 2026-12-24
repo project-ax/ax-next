@@ -50,6 +50,7 @@ vi.mock('../lib/auth', async (importOriginal) => {
 // The REAL `WorkspaceShell` mounts here — unlike `workspace-gate.test.tsx`,
 // which stubs it. The whole subject is the user-menu trigger the real sidebar
 // renders, so a stub would test nothing. Its data layer is mocked instead.
+vi.mock('../lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('../lib/workspace-api', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

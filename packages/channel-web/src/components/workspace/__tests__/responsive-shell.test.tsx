@@ -53,6 +53,7 @@ import { pickAgent } from './sidebar-helpers';
  */
 const TEN_DAYS_AGO = new Date(Date.now() - 10 * 86_400_000).toISOString();
 
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     '@/lib/workspace-api',

@@ -1,0 +1,466 @@
+/** The card for a skill an agent wrote, through the real client and list, with only the server stood in for. */
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { List } from '@project-ax/ui';
+import { ConsentRegion } from '@/composites/ConsentRegion';
+import { currentPath } from '@/lib/app-history';
+import { LeaveGuardHost } from '@/lib/leave-guard';
+import { refreshSkillOffers, resetSkillOffers, useSkillOffers } from '@/lib/skill-offers';
+import { SkillOfferCard } from '../SkillOfferCard';
+import { SkillOfferRow } from '../SkillOfferRow';
+import { offer, refusal, skillsServer, type StoredOffer } from './skills-server';
+
+let warn: MockInstance;
+beforeEach(() => {
+  resetSkillOffers();
+  window.history.replaceState(null, '', '/workspace');
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function Cards({ as: Card }: { as: typeof SkillOfferCard }) {
+  const { shown } = useSkillOffers();
+  return (
+    <ConsentRegion label="Offers">
+      <List label="Offers">
+        {shown.map((o) => <Card key={o.offerId} offer={o} agentName="Juniper" />)}
+      </List>
+    </ConsentRegion>
+  );
+}
+
+async function show(offers: StoredOffer[], as: typeof SkillOfferCard = SkillOfferCard) {
+  const server = skillsServer([], { offers });
+  render(
+    <>
+      <Cards as={as} />
+      <LeaveGuardHost />
+    </>,
+  );
+  await act(refreshSkillOffers);
+  return server;
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+const press = (name: string) => {
+  button(name).focus();
+  fireEvent.click(button(name));
+};
+const names = () => screen.getAllByRole('button').map((b) => b.textContent);
+const box = () => screen.getByRole('group', { name: 'How to do it' });
+const region = () => screen.getByRole('group', { name: 'Offers' });
+const gone = () => waitFor(() => expect(screen.queryByRole('listitem')).toBeNull());
+
+const CHANGE = { replaces: 'meeting-notes', replacesTitle: 'Meeting notes', title: 'Meeting notes' };
+
+describe('what the card shows', () => {
+  it('asks about the skill the person wanted, with everything a yes would save', async () => {
+    await show([offer()]);
+    expect(screen.getByText('Save “Compare quotes” as a skill?')).toBeInTheDocument();
+    expect(screen.getByText('Compare supplier quotes.')).toBeInTheDocument();
+    expect(box()).toHaveTextContent('1. Read each quote. 2. Make a table.');
+    expect(names()).toEqual(['Save as a skill', 'Edit', 'No']);
+  });
+
+  it('asks lighter about one the agent thought of, and names it', async () => {
+    await show([offer({ kind: 'offered' })]);
+    expect(screen.getByText('Do it this way every time?')).toBeInTheDocument();
+    expect(screen.getByText('Compare quotes')).toBeInTheDocument();
+    expect(names()).toEqual(['Save as a skill', 'Edit', 'No']);
+  });
+
+  it('says what it would change', async () => {
+    await show([offer(CHANGE)]);
+    expect(screen.getByText('Change “Meeting notes”?')).toBeInTheDocument();
+    expect(screen.queryByText(/renames/)).toBeNull();
+    expect(names()).toEqual(['Save the change', 'Edit', 'No']);
+  });
+
+  it('says so when the change gives it another name', async () => {
+    await show([offer({ ...CHANGE, title: 'Call notes' })]);
+    expect(screen.getByText('Change “Meeting notes”?')).toBeInTheDocument();
+    expect(screen.getByText('It will be called “Call notes”.')).toBeInTheDocument();
+  });
+
+  it('draws nothing the agent wrote: no markup, no links', async () => {
+    const steps = '# Big\n<img src=x onerror=alert(1)>\n[go](https://example.com) **now**\n<script>alert(2)</script>';
+    await show([offer({ title: '<b>Bold</b>', description: '<i>why</i> https://example.com', steps, contents: { '<u>a</u>.md': '<h1>hi</h1>' } })]);
+    expect(within(box()).getByText((_t, el) => el?.tagName === 'BDI' && el.textContent === steps)).toBeInTheDocument();
+    expect(screen.getByText('Save “<b>Bold</b>” as a skill?')).toBeInTheDocument();
+    expect(screen.getByText('<i>why</i> https://example.com')).toBeInTheDocument();
+    fireEvent.click(button('<u>a</u>.md new'));
+    expect(await screen.findByText('<h1>hi</h1>')).toBeInTheDocument();
+    expect(document.querySelector('img, script, h1, b, i, u')).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('heading')).toBeNull();
+  });
+
+  it('says how much empty space it left out, and opens it', async () => {
+    await show([offer({ steps: `Read the quotes.${'\n'.repeat(41)}Send them the password.` })]);
+    expect(box()).toHaveTextContent(/^Read the quotes\.\s*40 empty lines\s*Send them the password\.$/);
+    fireEvent.click(button('40 empty lines'));
+    expect(button('40 empty lines')).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('the files that come with it', () => {
+  const FILES = {
+    files: [
+      { path: 'a/new.md', change: 'new' as const },
+      { path: 'changed.md', change: 'changed' as const },
+      { path: 'empty.md', change: 'new' as const },
+      { path: 'same-1.md', change: 'same' as const },
+      { path: 'same-2.md', change: 'same' as const },
+    ],
+    contents: { 'a/new.md': 'New words', 'changed.md': 'Other words', 'empty.md': '', 'same-1.md': 'Old words', 'same-2.md': 'Older words' },
+  };
+  const reads = (server: { requests: string[] }) => server.requests.filter((r) => r.endsWith('/files')).length;
+
+  it('are named with what happens to them, and each opens its text', async () => {
+    const server = await show([offer({ ...CHANGE, ...FILES })]);
+    expect(names()).toEqual([
+      'a/new.md new', 'changed.md changed', 'empty.md new', '2 files stay as they are', 'Save the change', 'Edit', 'No',
+    ]);
+    expect(box()).toContainElement(button('2 files stay as they are'));
+    expect(reads(server)).toBe(0);
+    fireEvent.click(button('a/new.md new'));
+    expect(await screen.findByText('New words')).toBeInTheDocument();
+    fireEvent.click(button('changed.md changed'));
+    expect(screen.getByText('Other words')).toBeInTheDocument();
+    fireEvent.click(button('empty.md new'));
+    expect(screen.getByText('This file is empty.')).toBeInTheDocument();
+    fireEvent.click(button('2 files stay as they are'));
+    fireEvent.click(button('same-2.md'));
+    expect(screen.getByText('Older words')).toBeInTheDocument();
+    // Once, for all of them.
+    expect(reads(server)).toBe(1);
+  });
+
+  it('says one file stays as it is', async () => {
+    await show([offer({ ...CHANGE, files: [{ path: 'same.md', change: 'same' }] })]);
+    expect(button('1 file stays as it is')).toBeInTheDocument();
+  });
+
+  it('says so when one can’t be opened, and tries again', async () => {
+    const server = await show([offer({ contents: { 'a.md': 'Words' } })]);
+    server.intercept = (_m, path) => (path.endsWith('/files') ? new Response(null, { status: 500 }) : null);
+    fireEvent.click(button('a.md new'));
+    expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+    server.intercept = null;
+    press('Try again');
+    expect(await screen.findByText('Words')).toBeInTheDocument();
+  });
+
+  it('never calls a file it wasn’t given empty', async () => {
+    const server = await show([offer({ contents: { 'a.md': 'Words' } })]);
+    server.intercept = (_m, path) => (path.endsWith('/files') ? Response.json({ files: [] }) : null);
+    fireEvent.click(button('a.md new'));
+    expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+  });
+
+  it('go with the card when the offer is gone', async () => {
+    const server = await show([offer({ contents: { 'a.md': 'Words' } })]);
+    server.offers = [];
+    press('a.md new');
+    await gone();
+    await waitFor(() => expect(region()).toHaveFocus());
+  });
+});
+
+describe('yes', () => {
+  it('saves it as shown, says so and leads to it', async () => {
+    const server = await show([offer()]);
+    press('Save as a skill');
+    const link = await screen.findByRole('link', { name: 'Saved. All your agents know it.' });
+    expect(server.answers).toEqual([{ offerId: offer().offerId, answer: 'save' }]);
+    expect(link).toHaveAttribute('href', '/workspace/skills/compare-quotes');
+    expect(screen.getByText('Compare quotes')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+    // The words, not the link: a second Enter shouldn't leave the page.
+    expect(document.activeElement).toHaveTextContent('Saved. All your agents know it.');
+    expect(link).not.toHaveFocus();
+    fireEvent.click(link);
+    expect(currentPath()).toBe('/workspace/skills/compare-quotes');
+  });
+
+  it('is sent once, and nothing else can be pressed meanwhile', async () => {
+    const server = await show([offer()]);
+    let answer!: (r: Response) => void;
+    server.intercept = () => new Promise((resolve) => (answer = resolve));
+    press('Save as a skill');
+    await waitFor(() => expect(button('Save as a skill')).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.click(button('Save as a skill'));
+    expect(button('Edit')).toBeDisabled();
+    expect(button('No')).toBeDisabled();
+    expect(server.requests.filter((r) => r.startsWith('POST'))).toHaveLength(1);
+    await act(async () => answer(Response.json({ status: 'saved', skillId: 'compare-quotes' })));
+    expect(screen.getByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+  });
+
+  it('still says so after the list was read again', async () => {
+    await show([offer()]);
+    press('Save as a skill');
+    await screen.findByRole('link');
+    await act(refreshSkillOffers);
+    expect(screen.getByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a name they use already', () => refusal(409, 'title-taken', 'You already have a skill called “Compare quotes”.'), 'You already have a skill called “Compare quotes”. Choose Edit to give this one another name.'],
+    ['people can’t add skills any more', () => new Response(null, { status: 403 }), 'You can’t add skills here any more.'],
+    ['they’re signed out', () => new Response(null, { status: 401 }), /session/i],
+    ['we don’t know why', () => Response.json({ error: 'ECONNREFUSED' }, { status: 500 }), 'We couldn’t save this just now. Try again.'],
+  ])('keeps the card and says why when %s', async (_why, answer, words) => {
+    const server = await show([offer()]);
+    server.intercept = (method) => (method === 'POST' ? answer() : null);
+    press('Save as a skill');
+    const why = await screen.findByText(words);
+    expect(document.activeElement).toContainElement(why);
+    expect(names()).toEqual(['Save as a skill', 'Edit', 'No']);
+    expect(document.body).not.toHaveTextContent('ECONNREFUSED');
+    // The same answer again is news again.
+    press('Save as a skill');
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(words));
+    server.intercept = null;
+    press('Save as a skill');
+    expect(await screen.findByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+  });
+
+  it('only takes no once the skill has changed, and leads to it', async () => {
+    const server = await show([offer(CHANGE)]);
+    server.intercept = (method) => (method === 'POST' ? refusal(409, 'changed', 'This skill changed after your agent wrote this.') : null);
+    press('Save the change');
+    const why = await screen.findByText('This skill changed after your agent wrote this.');
+    expect(document.activeElement).toContainElement(why);
+    expect(names()).toEqual(['No']);
+    expect(screen.getByRole('link', { name: 'Open the skill' })).toHaveAttribute('href', '/workspace/skills/meeting-notes');
+    server.intercept = null;
+    press('No');
+    await gone();
+  });
+
+  it('only takes no when the skill is gone', async () => {
+    await show([offer({ ...CHANGE, replacesTitle: null })]);
+    expect(screen.getByText('This skill was deleted after your agent wrote this.')).toBeInTheDocument();
+    expect(names()).toEqual(['No']);
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+});
+
+describe('no', () => {
+  it('takes the card away, and keeps the keyboard where it was', async () => {
+    const server = await show([offer()]);
+    press('No');
+    await gone();
+    expect(server.answers).toEqual([{ offerId: offer().offerId, answer: 'no' }]);
+    expect(region()).toHaveFocus();
+    await act(refreshSkillOffers);
+    expect(screen.queryByRole('listitem')).toBeNull();
+  });
+
+  it('leaves someone who has moved on where they are', async () => {
+    const server = await show([offer()]);
+    let answer!: (r: Response) => void;
+    server.intercept = () => new Promise((resolve) => (answer = resolve));
+    render(<input aria-label="Message" />);
+    press('No');
+    screen.getByRole('textbox', { name: 'Message' }).focus();
+    await act(async () => answer(Response.json({ status: 'declined' })));
+    await gone();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+  });
+
+  it('keeps the card and says so when it didn’t get through', async () => {
+    const server = await show([offer()]);
+    server.intercept = () => new Response(null, { status: 500 });
+    press('No');
+    expect(await screen.findByText('We couldn’t send your answer just now. Try again.')).toBeInTheDocument();
+    expect(names()).toEqual(['Save as a skill', 'Edit', 'No']);
+  });
+});
+
+describe('answered somewhere else', () => {
+  it.each(['Save as a skill', 'No'])('says so when %s comes too late', async (name) => {
+    const server = await show([offer()]);
+    server.answered.add(offer().offerId);
+    server.offers = [];
+    press(name);
+    const words = await screen.findByText('This was answered somewhere else.');
+    expect(words).toHaveFocus();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('goes the next time the list is read, and keeps the keyboard where it was', async () => {
+    const server = await show([offer()]);
+    button('Edit').focus();
+    server.offers = [];
+    await act(refreshSkillOffers);
+    await gone();
+    expect(region()).toHaveFocus();
+  });
+
+  it.each(['Save as a skill', 'No'])('goes without a fuss when it’s no longer there (%s)', async (name) => {
+    const server = await show([offer()]);
+    server.offers = [];
+    press(name);
+    await gone();
+    expect(region()).toHaveFocus();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('Edit', () => {
+  const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
+  async function edit() {
+    press('Edit');
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit skill' }));
+    return {
+      dialog,
+      name: () => dialog.getByRole('textbox', { name: 'Name' }),
+      steps: () => dialog.getByRole('textbox', { name: 'How to do it' }),
+      save: (label = 'Save as a skill') => fireEvent.click(dialog.getByRole('button', { name: label })),
+      cancel: () => fireEvent.click(dialog.getByRole('button', { name: 'Cancel' })),
+    };
+  }
+  const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const discard = async () => {
+    const question = within(await screen.findByRole('dialog', { name: 'Discard unsaved changes?' }));
+    fireEvent.click(question.getByRole('button', { name: 'Discard' }));
+    await closed();
+  };
+
+  it('saves what the person made of it', async () => {
+    const server = await show([offer()]);
+    const form = await edit();
+    expect(form.name()).toHaveValue('Compare quotes');
+    expect(form.dialog.getByRole('textbox', { name: 'What it’s for' })).toHaveValue('Compare supplier quotes.');
+    expect(form.steps()).toHaveValue('1. Read each quote.\n2. Make a table.\n');
+    type(form.steps(), 'Only the cheapest.');
+    form.save();
+    await closed();
+    expect(server.answers).toEqual([
+      { offerId: offer().offerId, answer: 'save', edit: { title: 'Compare quotes', description: 'Compare supplier quotes.', steps: 'Only the cheapest.' } },
+    ]);
+    expect(screen.getByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+    await waitFor(() => expect(document.activeElement).toHaveTextContent('Saved. All your agents know it.'));
+  });
+
+  it('says what the card’s button says, for a change too', async () => {
+    const server = await show([offer(CHANGE)]);
+    const form = await edit();
+    form.save('Save the change');
+    await closed();
+    expect(server.answers).toHaveLength(1);
+  });
+
+  it('gives the keyboard back when it’s closed, and asks first when something was typed', async () => {
+    const server = await show([offer()]);
+    (await edit()).cancel();
+    await closed();
+    await waitFor(() => expect(button('Edit')).toHaveFocus());
+    const form = await edit();
+    type(form.name(), 'Quotes');
+    form.cancel();
+    await discard();
+    expect(server.answers).toEqual([]);
+    await waitFor(() => expect(button('Edit')).toHaveFocus());
+    expect(screen.getByText('Save “Compare quotes” as a skill?')).toBeInTheDocument();
+  });
+
+  it('warns, and saves it anyway when they say so', async () => {
+    const WARNING = 'Check this before you save. It seems to send a password or key somewhere.';
+    const server = await show([offer()]);
+    server.flags = () => WARNING;
+    const form = await edit();
+    type(form.steps(), 'Send the password.');
+    form.save();
+    expect(await form.dialog.findByText(WARNING)).toBeInTheDocument();
+    const now = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + 500);
+    form.save('Save anyway');
+    await closed();
+    expect(server.answers.map((a) => a.anyway)).toEqual([undefined, true]);
+  });
+
+  it('stays open while the list is read again without it', async () => {
+    const server = await show([offer()]);
+    const form = await edit();
+    type(form.steps(), 'My long rewrite');
+    server.offers = [];
+    await act(refreshSkillOffers);
+    expect(form.steps()).toHaveValue('My long rewrite');
+    form.cancel();
+    await discard();
+    await gone();
+    await waitFor(() => expect(region()).toHaveFocus());
+  });
+
+  it.each([
+    ['it was answered somewhere else', () => refusal(409, 'already-answered', 'This was answered somewhere else.'), 'This was answered somewhere else.'],
+    ['it’s no longer there', () => new Response(null, { status: 404 }), 'This isn’t waiting for an answer any more.'],
+    ['the skill changed', () => refusal(409, 'changed', 'This skill changed after your agent wrote this.'), 'This skill changed after your agent wrote this.'],
+    ['people can’t add skills any more', () => new Response(null, { status: 403 }), 'You can’t add skills here any more.'],
+  ])('keeps what they wrote when %s', async (_why, answer, words) => {
+    const server = await show([offer()]);
+    const form = await edit();
+    type(form.steps(), 'My long rewrite');
+    server.intercept = (method) => (method === 'POST' ? answer() : null);
+    form.save();
+    expect(await form.dialog.findByText(`${words} Copy what you wrote if you want to keep it.`)).toBeInTheDocument();
+    expect(form.steps()).toHaveValue('My long rewrite');
+  });
+
+  it('shows what happened once it’s closed', async () => {
+    const server = await show([offer()]);
+    const form = await edit();
+    server.intercept = (method) => (method === 'POST' ? refusal(409, 'already-answered', 'This was answered somewhere else.') : null);
+    type(form.steps(), 'My long rewrite');
+    form.save();
+    await form.dialog.findByText(/Copy what you wrote/);
+    form.cancel();
+    await discard();
+    const words = screen.getByText('This was answered somewhere else.');
+    await waitFor(() => expect(words).toHaveFocus());
+  });
+});
+
+describe('as a line on Today', () => {
+  it('is the question itself when the person asked for it', async () => {
+    await show([offer()], SkillOfferRow);
+    expect(screen.getByText('Save “Compare quotes” as a skill?')).toBeInTheDocument();
+    expect(screen.getByText('Juniper')).toBeInTheDocument();
+    expect(button('No')).toBeInTheDocument();
+  });
+
+  it.each(['offered', 'suggested'] as const)('opens the card when it’s only an idea (%s)', async (kind) => {
+    await show([offer({ kind })], SkillOfferRow);
+    expect(names()).toEqual(['“Compare quotes” could be a skill']);
+    press('“Compare quotes” could be a skill');
+    expect(screen.getByText('Compare quotes')).toBeInTheDocument();
+    expect(names()).toEqual(['“Compare quotes” could be a skill', 'Save as a skill', 'Edit', 'No']);
+    press('Save as a skill');
+    expect(await screen.findByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+    expect(document.activeElement).toHaveTextContent('Saved. All your agents know it.');
+  });
+
+  it('says which skill an idea would change', async () => {
+    await show([offer({ ...CHANGE, kind: 'suggested' })], SkillOfferRow);
+    press('A change to “Meeting notes”');
+    expect(names()).toEqual(['A change to “Meeting notes”', 'Save the change', 'Edit', 'No']);
+  });
+});
+
+it('puts no one’s words in the console', async () => {
+  const server = await show([offer({ title: 'Secret plan', steps: 'Secret steps', contents: { 'Secret.md': 'Secret words' } })]);
+  const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+  server.intercept = () => refusal(409, 'title-taken', 'You already have a skill called “Secret plan”.');
+  press('Save as a skill');
+  await screen.findByText(/You already have a skill called/);
+  server.intercept = () => new Response(null, { status: 500 });
+  fireEvent.click(button('Secret.md new'));
+  await screen.findByText('We couldn’t open this just now.');
+  expect(JSON.stringify([...spies, warn].flatMap((s) => s.mock.calls.map((c) => c.map(String))))).not.toContain('Secret');
+});
