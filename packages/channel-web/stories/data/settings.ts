@@ -162,7 +162,7 @@ const routineAnswers = (byAgent: Record<string, Routine[]>, defaults: DefaultRou
   'GET /settings/routines/:agentId': (req: SampleRequest) =>
     ({ routines: byAgent[lastSegment(req)] ?? [], unreadable: [] }) satisfies RoutineListPage,
   'GET /settings/routines/:agentId/defaults': {
-    defaults: defaults.map((d) => ({ defaultRoutineId: d.defaultRoutineId, name: d.name, enabled: d.enabled })) satisfies AgentDefaultState[],
+    defaults: defaults.map((d) => ({ defaultRoutineId: d.defaultRoutineId, name: d.name, enabled: true, workspaceEnabled: d.enabled, available: true })) satisfies AgentDefaultState[],
   },
   'GET /admin/routines/defaults': { defaults },
 });
@@ -171,8 +171,8 @@ export const manyRoutines = routineAnswers(routinesByAgent, [
   {
     defaultRoutineId: 'skill-reflection',
     name: 'skill-reflection',
-    description: 'Review recent work and write a skill for anything repeated.',
-    trigger: { kind: 'interval', every: '24h' },
+    description: 'Once a week, each agent that only one person uses looks back at repeated work and may suggest a skill to them.',
+    trigger: { kind: 'interval', every: '7d' },
     enabled: true,
     updatedAt: ago(12 * DAY),
   },

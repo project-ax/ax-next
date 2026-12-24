@@ -446,7 +446,12 @@ export function registerRoutineServices({ bus, store, now, dispatch, admitDispat
   register('list-agent-defaults', C.RoutineListAgentDefaultsInputSchema, C.RoutineListAgentDefaultsOutputSchema, async (ctx, input) => {
     await access(ctx, input.agentId);
     const disabled = new Set(await store.disabledDefaultIdsForAgent(input.agentId));
-    return { defaults: (await store.listDefaults()).map(row => ({ defaultRoutineId: row.defaultRoutineId, name: row.name, enabled: !disabled.has(row.defaultRoutineId) })) };
+    const mayLookBack = onlyTheirs(await personalAgents(bus, ctx)).includes(input.agentId);
+    return { defaults: (await store.listDefaults()).map(row => ({
+      defaultRoutineId: row.defaultRoutineId, name: row.name,
+      enabled: !disabled.has(row.defaultRoutineId), workspaceEnabled: row.enabled,
+      available: mayLookBack || !isLookBack({ definitionId: row.defaultRoutineId, name: row.name }),
+    })) };
   });
   // A full update is readable only in the open run it was given to: a task check-in's assigned
   // update, or the app update that started a repeat run (TASK-1050).

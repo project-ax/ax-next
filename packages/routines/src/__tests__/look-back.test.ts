@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import { makeAgentContext, type AgentContext } from '@ax/core';
+import type { RoutineListAgentDefaultsOutput } from '@ax/routines-contract';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Clock } from '../clock.js';
 import { anythingNew, type PersonalAgent } from '../look-back.js';
@@ -270,6 +271,25 @@ describe('the weekly look-back through the running plugin', () => {
       // What the page says the agent is doing, in words a person knows.
       expect(ran.filter(label => label !== 'heartbeat')).toEqual(['Looking back at recent work']);
       await expect(h.bus.call('routines:fire-now', h.owner, { ...now, requestId: 'again' })).resolves.toEqual({ status: 'ok' });
+    } finally { await h.close(); }
+  });
+
+  it('the agent’s own settings hear whether it is on for the workspace, and whether it is for this agent at all', async () => {
+    const h = await createRoutineHarness();
+    try {
+      const lists = async () => {
+        const { defaults } = await h.bus.call<unknown, RoutineListAgentDefaultsOutput>('routines:list-agent-defaults', h.owner, { agentId: h.agentId });
+        return Object.fromEntries(defaults.map(({ name, enabled, workspaceEnabled, available }) => [name, { enabled, workspaceEnabled, available }]));
+      };
+      const ON = { enabled: true, workspaceEnabled: true, available: true };
+      expect(await lists()).toEqual({ heartbeat: ON, 'skill-reflection': ON });
+
+      // An admin's switch leaves the owner's own as it was.
+      await sql`UPDATE default_routines_v1 SET enabled=false WHERE name='skill-reflection'`.execute(h.db);
+      expect(await lists()).toEqual({ heartbeat: ON, 'skill-reflection': { ...ON, workspaceEnabled: false } });
+
+      await audience(h, 'everyone');
+      expect(await lists()).toEqual({ heartbeat: ON, 'skill-reflection': { enabled: true, workspaceEnabled: false, available: false } });
     } finally { await h.close(); }
   });
 });

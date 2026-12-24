@@ -300,13 +300,12 @@ describe('AdminShell heading outline', () => {
 
     await waitFor(() => expect(headingOutline()[0]).toBe('h1: Routines'));
     // Every Tabs panel stays mounted, so the defaults panel's Section (and its scope marker) is in the DOM, just not
-    // visible until its tab opens. The self-improvement panel is mounted too, so the outline (which counts every DOM
-    // heading, shown or not) has its h2 beside the defaults one.
+    // visible until its tab opens.
     expect(screen.getByText(SCOPE_MARKER)).not.toBeVisible();
 
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Workspace defaults' }));
     await waitFor(() =>
-      expect(headingOutline()).toEqual(['h1: Routines', 'h2: Skill self-improvement', 'h2: Default routines']),
+      expect(headingOutline()).toEqual(['h1: Routines', 'h2: Default routines']),
     );
     expect(headingOutlineProblems()).toEqual([]);
     expect(screen.getAllByText(SCOPE_MARKER)).toHaveLength(1);
@@ -323,7 +322,9 @@ describe('AdminShell heading outline', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Routines' }));
 
     await waitFor(() => expect(headingOutline()[0]).toBe('h1: Routines'));
-    expect(screen.queryByRole('tab', { name: 'Workspace defaults' })).toBeNull();
+    // With one category left there is nothing to choose between.
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.getByText('Work that runs when its trigger fires.')).toBeVisible();
     expect(screen.queryByText(SCOPE_MARKER)).toBeNull();
   });
 

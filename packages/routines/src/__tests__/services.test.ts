@@ -102,7 +102,7 @@ describe('registered routine services with real agents', () => {
     await expect(h.bus.call('routines:get-default', h.teamAdmin, { defaultRoutineId: saved.defaultRoutineId })).resolves.toMatchObject(defaultFields);
     await expect(h.bus.call('routines:list-defaults', h.teamAdmin, {})).resolves.toHaveProperty('defaults');
     await expect(h.bus.call('routines:set-agent-default-enabled', h.owner, { agentId: h.agentId, defaultRoutineId: saved.defaultRoutineId, enabled: false })).resolves.toEqual({});
-    await expect(h.bus.call('routines:list-agent-defaults', h.owner, { agentId: h.agentId })).resolves.toMatchObject({ defaults: expect.arrayContaining([{ defaultRoutineId: saved.defaultRoutineId, name: definition.name, enabled: false }]) });
+    await expect(h.bus.call('routines:list-agent-defaults', h.owner, { agentId: h.agentId })).resolves.toMatchObject({ defaults: expect.arrayContaining([{ defaultRoutineId: saved.defaultRoutineId, name: definition.name, enabled: false, workspaceEnabled: true, available: true }]) });
     await expect(h.bus.call('routines:delete-default', h.teamAdmin, { defaultRoutineId: saved.defaultRoutineId })).resolves.toEqual({});
   });
 });

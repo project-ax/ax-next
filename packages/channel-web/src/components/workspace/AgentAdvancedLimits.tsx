@@ -1,6 +1,7 @@
 /**
- * "Advanced" on an agent's settings: how long a reply may run, how long the
- * workspace stays ready afterwards, and how big a machine the agent gets.
+ * "Advanced" on an agent's settings: whether it suggests skills
+ * (`SuggestSkills`, which saves at once), how long a reply may run, how long
+ * the workspace stays ready afterwards, and how big a machine the agent gets.
  *
  * Empty means "use the default" and saves `null`. Typing more than your admin
  * allows is fine: it saves, and the agent runs at the admin's limit. The host
@@ -13,6 +14,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AsyncState, Disclosure, Notice, SaveBar, Section, Stack, Text, TextField, toast } from '@project-ax/ui';
 import { getAdminAgent, patchAgent, type RunnerSize } from '@/lib/admin';
+import { SuggestSkills } from './SuggestSkills';
 
 type Key = 'turn' | 'idle' | 'cpu' | 'mem';
 type Form = Record<Key, string>;
@@ -57,7 +59,10 @@ function size(raw: string, per: number, what: string): Parsed<{ request: number;
 export function AgentAdvancedLimits({ agentId, agentName }: { agentId: string; agentName: string }) {
   return (
     <Disclosure summary="Advanced">
-      <Limits agentId={agentId} agentName={agentName} />
+      <Stack gap="lg">
+        <SuggestSkills agentId={agentId} agentName={agentName} />
+        <Limits agentId={agentId} agentName={agentName} />
+      </Stack>
     </Disclosure>
   );
 }

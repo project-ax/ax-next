@@ -33,11 +33,8 @@ const TABLE: [path: string, route: SettingsRoute, canonical: string][] = [
   // Routines and its categories; `scheduled` is the default and is left off
   ['/workspace/settings/routines', ROUTINES, '/workspace/settings/routines'],
   ['/workspace/settings/routines/scheduled', ROUTINES, '/workspace/settings/routines'],
-  [
-    '/workspace/settings/routines/self-improvement',
-    { kind: 'settings', tab: 'routines', category: 'self-improvement' },
-    '/workspace/settings/routines/self-improvement',
-  ],
+  // A category there used to be: each agent has its own switch for that now
+  ['/workspace/settings/routines/self-improvement', ROUTINES, '/workspace/settings/routines'],
   [
     '/workspace/settings/routines/defaults',
     { kind: 'settings', tab: 'routines', category: 'defaults' },
@@ -268,7 +265,7 @@ describe('allowedSettingsRoute', () => {
   it('leaves a non-admin’s own pages alone', () => {
     const own: SettingsRoute[] = [
       { kind: 'settings', tab: 'storage' },
-      { kind: 'settings', tab: 'routines', category: 'self-improvement' },
+      { kind: 'settings', tab: 'routines' },
       { kind: 'routine-new', agentId: 'a1' },
       { kind: 'routine-edit', agentId: 'a1', routineId: 'r1' },
     ];

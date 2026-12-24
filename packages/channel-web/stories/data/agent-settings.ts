@@ -12,7 +12,7 @@ import type {
 } from '@/lib/workspace-types';
 import type { Answers } from '../lib/answers';
 import { ago, DAY, HOUR } from '../lib/clock';
-import { JUNIPER, PEOPLE, quietAgent } from './base';
+import { HAZEL, JUNIPER, PEOPLE, quietAgent } from './base';
 
 const juniper: AdminAgent = {
   id: JUNIPER,
@@ -214,14 +214,37 @@ export const memoryAnswers: Answers = {
   } satisfies FactMemoryPage,
 };
 
+const provided = (defaultRoutineId: string, name: string, state: Partial<AgentDefaultState> = {}): AgentDefaultState => ({
+  defaultRoutineId,
+  name,
+  enabled: true,
+  workspaceEnabled: true,
+  available: true,
+  ...state,
+});
+const agentDefaults = (state: Partial<AgentDefaultState> = {}) => [provided('skill-reflection', 'skill-reflection', state)];
+
+/** Hazel is Sam’s alone, so it may suggest skills. */
+const advanced = (state: Partial<AgentDefaultState> = {}): Answers => ({
+  [`GET /settings/routines/${HAZEL}/consent`]: { enabled: true, revision: 'revision-1' } satisfies RoutineConsent,
+  [`GET /settings/routines/${HAZEL}/defaults`]: { defaults: [...agentDefaults(state), provided('tidy-files', 'Tidy up old files')] },
+  [`GET /settings/routines/${HAZEL}`]: { routines: [], unreadable: [] } satisfies RoutineListPage,
+  [`GET /admin/agents/${HAZEL}`]: {
+    agent: { ...juniper, id: HAZEL, displayName: 'Hazel', shared: false, sharing: { audience: { kind: 'just-me' }, owners: juniper.sharing!.owners.slice(0, 1) } } satisfies AdminAgent,
+  },
+});
+export const advancedAnswers = advanced();
+export const suggestionsOffForAll = advanced({ workspaceEnabled: false });
+
 export const housekeepingAnswers: Answers = {
   [`GET /settings/routines/${JUNIPER}/consent`]: { enabled: true, revision: 'revision-2' } satisfies RoutineConsent,
   [`GET /settings/routines/${JUNIPER}/defaults`]: {
     defaults: [
-      { defaultRoutineId: 'skill-reflection', name: 'Skill self-improvement', enabled: true },
-      { defaultRoutineId: 'tidy-files', name: 'Tidy up old files', enabled: true },
-      { defaultRoutineId: 'weekly-look-back', name: 'Look back over the week and note anything worth remembering', enabled: false },
-    ] satisfies AgentDefaultState[],
+      // `skill-reflection` is the look-back behind `Suggest skills`: this page doesn't list it.
+      ...agentDefaults({ available: false }),
+      provided('tidy-files', 'Tidy up old files'),
+      provided('weekly-notes', 'Look back over the week and note anything worth remembering', { enabled: false }),
+    ],
   },
   [`GET /settings/routines/${JUNIPER}`]: {
     routines: [

@@ -2293,7 +2293,7 @@ describe('@ax/channel-web GET /api/chat/agents', () => {
   // with the caller (`isOwner: false`). This route lists the agents the caller
   // MANAGES, and that is the permanent rule (TASK-1247): every client reader
   // takes "listed and personal" as "mine" (the onboarding gate, Sites, Skills,
-  // Routines, self-improvement), so they stay off it. Only the workspace
+  // Routines), so they stay off it. Only the workspace
   // roster (`GET /api/workspace/state`) lists them. Team agents stay, owned
   // ones stay, and so does a row with no `isOwner` at all. The wire shape is
   // unchanged: no `isOwner` on it.

@@ -79,7 +79,7 @@ export function ownsPersonalAgent(agent: OwnershipFields): boolean {
  * This is permanent, not a stopgap (TASK-1247). Its readers:
  *   - `GET /api/chat/agents` (routes-chat.ts), whose client readers all take
  *     "listed and personal" as "mine": the onboarding gate's count, Sites,
- *     Routines and self-improvement;
+ *     and Routines;
  *   - `listAgents` in routes-workspace.ts, behind `POST /api/workspace/route`
  *     (a structural pick must never spend someone else's agent),
  *     `GET /api/workspace/tasks` and `GET /api/workspace/tasks/agents`

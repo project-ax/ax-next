@@ -37,7 +37,7 @@ import { FIRST_SETTINGS_TAB, type AdminTabId } from '@/components/admin/AdminSid
 import { ADMIN_ONLY_TABS, ADMIN_PAGES } from '@/components/admin/admin-page';
 import { parseIdSegment, parseWorkspaceRoute, workspaceRoutePath } from './workspace-route';
 
-export type RoutineCategory = 'scheduled' | 'self-improvement' | 'defaults';
+export type RoutineCategory = 'scheduled' | 'defaults';
 
 export type SettingsRoute =
   | { kind: 'settings'; tab: AdminTabId; category?: RoutineCategory }
@@ -87,8 +87,7 @@ function parseRoutines(rest: readonly (string | undefined)[]): SettingsRoute {
     const id = second === undefined || third !== 'edit' ? null : parseIdSegment(second);
     return id === null ? DEFAULTS : { kind: 'default-routine-edit', id };
   }
-  if (first === 'self-improvement') return { kind: 'settings', tab: 'routines', category: 'self-improvement' };
-  // `scheduled`, nothing, or a category we don't know: the default, spelled without one.
+  // `scheduled`, nothing, or a category we don't know (or no longer have): the default, spelled without one.
   return ROUTINES;
 }
 

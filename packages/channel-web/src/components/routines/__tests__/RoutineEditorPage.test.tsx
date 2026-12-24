@@ -48,11 +48,8 @@ vi.mock('@/lib/routines', async (original) => ({
     getReceiverAccess: vi.fn(), getReceiver: vi.fn(), getConsent: vi.fn(),
   },
 }));
-// The other two categories aren't under test.
-vi.mock('../AgentSelfImprovementSection', () => ({
-  AgentSelfImprovementSection: () => null,
-  AgentDefaultControls: () => null,
-}));
+// The agent's own switches and the other category aren't under test.
+vi.mock('../AgentDefaultControls', () => ({ AgentDefaultControls: () => null }));
 vi.mock('@/components/admin/DefaultRoutinesSection', () => ({ DefaultRoutinesSection: () => null }));
 // Settings opens on Sites, whose lists have their own data layer and tests: only its body is stubbed.
 vi.mock('@/components/settings/SitesTab', async () => {

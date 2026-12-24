@@ -47,11 +47,8 @@ import { RoutinesTab } from '@/components/routines/RoutinesTab';
 import { useAgentRail } from '@/lib/workspace-rail';
 import { SHARING_COPY } from '@/lib/sharing-copy';
 import type { AgentDetail } from '@/lib/workspace-api';
-import { pushPath } from '@/lib/app-history';
-import { leaveThen } from '@/lib/leave-guard';
 import {
   AGENT_SETTINGS_SECTIONS,
-  workspaceRoutePath,
   type AgentSettingsSection,
 } from '@/lib/workspace-route';
 import { useGrantRevoke } from './AgentRail';
@@ -121,7 +118,7 @@ export const SETTINGS_SECTIONS: Record<AgentSettingsSection, SectionCopy> = {
     label: 'Housekeeping',
     Icon: Clock,
     description: () => null,
-    summary: () => 'Built-in maintenance and self-improvement',
+    summary: () => 'Built-in maintenance',
   },
 };
 
@@ -276,7 +273,6 @@ function SectionBody({ agent, section, busy, instructions, memory, onSection }: 
             isAdmin={isAdmin}
             agentId={agent.id}
             agentName={agent.name}
-            onViewSkills={() => leaveThen(() => pushPath(workspaceRoutePath({ kind: 'skills' })))}
           />
           <AgentAdvancedLimits key={`limits-${agent.id}`} agentId={agent.id} agentName={agent.name} />
         </>

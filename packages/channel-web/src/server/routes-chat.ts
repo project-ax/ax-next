@@ -1152,7 +1152,7 @@ export function createChatRouteHandlers(deps: ChatRouteDeps) {
       // TASK-1246 — the list also carries personal agents merely shared with
       // the user. Every client reader of this route takes "listed and
       // personal" as "mine" (the onboarding gate's count, Sites, Skills'
-      // install target, Routines, self-improvement), so they stay off it, and
+      // install target, Routines), so they stay off it, and
       // that is the permanent rule here (TASK-1247), not a stopgap. The user's
       // own agents and their teams' stay, as before.
       //

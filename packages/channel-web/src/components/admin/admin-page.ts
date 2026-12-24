@@ -26,7 +26,7 @@ export const ADMIN_PAGES: Record<AdminTabId, { title: string; description: strin
   },
   routines: {
     title: 'Routines',
-    description: 'Schedule work for your agents, configure self-improvement, and manage workspace defaults.',
+    description: 'Schedule work for your agents. Admins can manage the workspace’s defaults here.',
   },
   storage: {
     title: 'Storage',
