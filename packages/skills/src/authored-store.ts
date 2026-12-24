@@ -19,8 +19,7 @@ import {
 } from './blob-bundle-store.js';
 import type { BundleFile } from './types.js';
 
-/** `moved`: it is its person's skill now, and only the move itself still reads the row (move-to-shared.ts). */
-export type AuthoredStatus = 'active' | 'pending' | 'quarantined' | 'adopted' | 'moved';
+export type AuthoredStatus = 'active' | 'pending' | 'quarantined' | 'adopted';
 export type AuthoredOrigin = 'authored' | 'imported' | 'attached';
 
 export interface AuthoredSkill {
@@ -53,7 +52,7 @@ export interface UpsertAuthoredInput {
 export interface AuthoredSkillsStore {
   /** Insert or replace one authored skill row (last-write-wins per draft). */
   upsert(input: UpsertAuthoredInput): Promise<{ created: boolean }>;
-  /** List the agent's authored skills (any status but `moved`), sorted by skill_id. The
+  /** List the agent's authored skills (any status), sorted by skill_id. The
    * projection caller filters by status; quarantined rows are returned so a
    * reason can be surfaced, but the projection omits them. */
   list(ownerUserId: string, agentId: string): Promise<AuthoredSkill[]>;
@@ -197,8 +196,6 @@ export function createAuthoredSkillsStore(
         .selectAll()
         .where('owner_user_id', '=', ownerUserId)
         .where('agent_id', '=', agentId)
-        // Its files may be gone: only the skill it became holds them.
-        .where('status', '!=', 'moved')
         .orderBy('skill_id', 'asc')
         .execute();
       const out: AuthoredSkill[] = [];

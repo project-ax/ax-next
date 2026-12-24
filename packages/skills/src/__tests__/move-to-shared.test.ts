@@ -210,18 +210,23 @@ function agent(agentId: string, over: Partial<Agent> = {}): Agent {
 
 const ctx = (): AgentContext => ({ ...h.ctx(), logger });
 
-const move = (agents: Agent[]) =>
-  h.bus.call<SkillsMoveToSharedInput, SkillsMoveToSharedOutput>('skills:move-to-shared', ctx(), {
-    agents,
-  });
+const call = (input: SkillsMoveToSharedInput) =>
+  h.bus.call<SkillsMoveToSharedInput, SkillsMoveToSharedOutput>('skills:move-to-shared', ctx(), input);
+
+const move = (agents: Agent[]) => call({ agents });
+const plan = (agents: Agent[]) => call({ agents, planOnly: true });
 
 /** The connectors one agent gets. */
 async function connectorsFor(one: Agent): Promise<string[]> {
-  return (await move([one])).connectors.map((c) => {
+  return (await plan([one])).connectors.map((c) => {
     expect(c.agentId).toBe(one.agentId);
     return c.connectorId;
   });
 }
+
+/** The ones it doesn't get, as `connector: reason`. */
+const leftOut = async (one: Agent) =>
+  (await plan([one])).leftOut.map((c) => `${c.connectorId}: ${c.reason}`);
 
 const personalRows = (owner: string) =>
   db
@@ -278,16 +283,27 @@ describe('connectors that came with a skill', () => {
     await company('triage', { connectors: ['help-desk', 'mail'] });
     await company('updates', { connectors: ['mail', 'calendar'], onByDefault: true });
     await company('elsewhere', { connectors: ['crm'] });
-    const out = await move([
+    const out = await plan([
       agent('fern', { skillIds: ['triage', 'long-gone'] }),
       agent('team', { ownerUserId: null, usedByOthers: true }),
     ]);
-    expect(out.connectors).toEqual([
-      { agentId: 'fern', connectorId: 'calendar' },
-      { agentId: 'fern', connectorId: 'help-desk' },
-      { agentId: 'fern', connectorId: 'mail' },
-      { agentId: 'team', connectorId: 'calendar' },
-      { agentId: 'team', connectorId: 'mail' },
+    expect(out.connectors.map((c) => [c.agentId, c.connectorId])).toEqual([
+      ['fern', 'calendar'],
+      ['fern', 'help-desk'],
+      ['fern', 'mail'],
+      ['team', 'calendar'],
+      ['team', 'mail'],
+    ]);
+    expect(out.leftOut).toEqual([]);
+  });
+
+  it("say when only a draft names them, so nobody but the agent asked for them", async () => {
+    await company('triage', { connectors: ['mail'], onByDefault: true });
+    await draft('dana', 'fern', 'notes', { connectors: ['mail', 'crm'] });
+    await draft('dana', 'fern', 'other', { connectors: ['crm'] });
+    expect((await plan([agent('fern')])).connectors).toEqual([
+      { agentId: 'fern', connectorId: 'crm', onlyFromDraft: true },
+      { agentId: 'fern', connectorId: 'mail', onlyFromDraft: false },
     ]);
   });
 
@@ -316,15 +332,37 @@ describe('connectors that came with a skill', () => {
     });
   });
 
-  it("never come from one person's skills on an agent other people use", async () => {
-    await personal('dana', 'mine', { connectors: ['mail'], onByDefault: true });
+  it("never come from one person's skills on an agent other people use, which is said", async () => {
+    await company('triage', { connectors: ['wiki'], onByDefault: true });
+    await personal('dana', 'mine', { connectors: ['mail', 'wiki'], onByDefault: true });
     await personal('dana', 'attached', { connectors: ['crm'] });
     await draft('dana', 'fern', 'live', { connectors: ['bank'] });
     await attachForPerson('dana', 'fern', 'attached');
-    expect(await connectorsFor(agent('fern', { usedByOthers: true, skillIds: ['attached'] }))).toEqual([]);
+    const shared = agent('fern', { usedByOthers: true, skillIds: ['attached'] });
+    expect(await connectorsFor(shared)).toEqual(['wiki']);
+    expect(await leftOut(shared)).toEqual([
+      'bank: others-use-agent',
+      'crm: others-use-agent',
+      'mail: others-use-agent',
+    ]);
     // Anything but a clear "nobody else" counts as other people.
-    const unclear = { ...agent('fern', { skillIds: ['attached'] }), usedByOthers: undefined } as never;
-    expect(await connectorsFor(unclear)).toEqual([]);
+    const unclear = { ...shared, usedByOthers: undefined } as never;
+    expect(await connectorsFor(unclear)).toEqual(['wiki']);
+  });
+
+  it("never come from the draft or attachment of someone who isn't the owner, which is said", async () => {
+    await company('triage', { connectors: ['help-desk'] });
+    await draft('noor', 'fern', 'live', { connectors: ['calendar', 'mail'] });
+    await draft('dana', 'fern', 'live', { connectors: ['mail'] });
+    await attachForPerson('noor', 'fern', 'triage');
+    expect(await connectorsFor(agent('fern'))).toEqual(['mail']);
+    expect(await leftOut(agent('fern'))).toEqual(['calendar: another-person', 'help-desk: another-person']);
+    const team = agent('fern', { ownerUserId: null, usedByOthers: true });
+    expect(await leftOut(team)).toEqual([
+      'calendar: another-person',
+      'help-desk: another-person',
+      'mail: another-person',
+    ]);
   });
 
   describe('when several skills have the same id, come from the one a turn used', () => {
@@ -372,7 +410,7 @@ describe('a live draft', () => {
       version: 3,
       default_attached: false,
     });
-    expect(await statuses()).toEqual({ 'fern/notes': 'moved' });
+    expect(await statuses()).toEqual({ 'fern/notes': 'adopted' });
 
     // On any agent of Dana's now, and only in her turns.
     const forTurn = async (userId: string) =>
@@ -418,10 +456,34 @@ describe('a live draft', () => {
     await draft('dana', 'fern', 'broken', { manifest: 'name: broken\ncapabilities: {}\n' });
     await draft('dana', 'fern', 'fine');
     expect(await move([agent('fern')])).toMatchObject({ skillsMoved: 1, skipped: 1, failed: 0 });
-    expect(await statuses()).toEqual({ 'fern/broken': 'active', 'fern/fine': 'moved' });
+    expect(await statuses()).toEqual({ 'fern/broken': 'active', 'fern/fine': 'adopted' });
   });
 
-  describe('with an id its person already uses', () => {
+  describe('with a name its person already uses', () => {
+    it('is told apart by title too, when the ids differ', async () => {
+      await personal('dana', 'notes', { title: 'Meeting notes', body: 'zero' });
+      await draft('dana', 'fern', 'call-notes', { title: 'meeting notes', body: 'one' });
+      await draft('dana', 'juniper', 'more-notes', { title: 'Meeting notes', body: 'two' });
+      await draft('dana', 'willow', 'copied-notes', { title: 'Meeting notes', body: 'zero' });
+      await move([agent('fern'), agent('juniper'), agent('willow')]);
+      expect(await skillsOf('dana')).toEqual([
+        ['call-notes', 'meeting notes (Fern)', 'one'],
+        ['copied-notes', 'Meeting notes (Willow)', 'zero'],
+        ['more-notes', 'Meeting notes (Juniper)', 'two'],
+        ['notes', 'Meeting notes', 'zero'],
+      ]);
+    });
+
+    it('is kept once when the title and the text are the same, whatever the id', async () => {
+      const text = (id: string) =>
+        ({ manifest: `name: ${id}\ntitle: Meeting notes\ndescription: Write up a call.\n`, body: 'one' });
+      await personal('dana', 'notes', text('notes'));
+      await draft('dana', 'fern', 'call-notes', text('call-notes'));
+      expect(await move([agent('fern')])).toMatchObject({ skillsMoved: 1 });
+      expect(await skillsOf('dana')).toEqual([['notes', 'Meeting notes', 'one']]);
+      expect(await statuses()).toEqual({ 'fern/call-notes': 'adopted' });
+    });
+
     it('is kept once when the text is the same, whatever it is called', async () => {
       await personal('dana', 'notes', { title: 'Notes', connectors: ['mail'], extra: 'license: MIT', files: FILES });
       await draft('dana', 'fern', 'notes', {
@@ -430,7 +492,7 @@ describe('a live draft', () => {
       });
       expect((await move([agent('fern')])).skillsMoved).toBe(1);
       expect(await skillsOf('dana')).toEqual([['notes', 'Notes', '# notes']]);
-      expect(await statuses()).toEqual({ 'fern/notes': 'moved' });
+      expect(await statuses()).toEqual({ 'fern/notes': 'adopted' });
     });
 
     it.each<[string, SkillText]>([
@@ -521,17 +583,21 @@ describe('a moved draft', () => {
     await move([agent('fern')]);
     expect(await listed()).toEqual([['waiting', 'pending']]);
     const key = { ownerUserId: 'dana', agentId: 'fern', skillId: 'notes' };
-    await expect(h.bus.call('skills:adopt-authored', ctx(), key)).rejects.toMatchObject({ code: 'not-authored' });
+    await expect(h.bus.call('skills:adopt-authored', ctx(), key)).rejects.toMatchObject({ code: 'not-adoptable' });
     expect(await h.bus.call('skills:authored-activate', ctx(), key)).toEqual({ activated: false });
   });
 
-  it('holds no files: once the skill is deleted, nothing charges its person for them', async () => {
+  // As for any draft a person took: the row still points at them.
+  it('still counts its files for its person, until its agent is deleted', async () => {
     await draft('dana', 'fern', 'notes', { files: [{ path: 'a.md', contents: 'a' }] });
     const sha = (await db.selectFrom('skills_v1_authored').select('bundle_tree_sha').executeTakeFirstOrThrow())
       .bundle_tree_sha!;
     await move([agent('fern')]);
-    expect(await collectBundleRefs(db, [sha])).toEqual([{ sha256: sha, userIds: ['dana'] }]);
+    const held = { sha256: sha, userIds: ['dana'] };
+    expect(await collectBundleRefs(db, [sha])).toEqual([held, held]);
     await h.bus.call('skills:delete', ctx(), { skillId: 'notes', scope: 'user', ownerUserId: 'dana' });
+    expect(await collectBundleRefs(db, [sha])).toEqual([held]);
+    await h.bus.fire('agents:deleted', ctx(), { agentId: 'fern' });
     expect(await collectBundleRefs(db, [sha])).toEqual([]);
   });
 
@@ -570,14 +636,6 @@ describe('a stored skill whose id AX keeps for itself', () => {
     expect(await files.readTree(rows[2]!.bundle_tree_sha!)).toEqual([{ path: 'a.md', contents: 'a' }]);
     expect(await skillsOf('dana')).toEqual([['mail', 'Cx mail', 'Hers']]);
     expect(await skillsOf('noor')).toEqual([['mail', undefined, 'Untouched']]);
-  });
-
-  it('still brings its connectors to agents that knew it by the old one, before and after', async () => {
-    await company('review', { connectors: ['help-desk'] });
-    await personal('dana', 'debug', { connectors: ['mail'] });
-    const fern = agent('fern', { skillIds: ['review', 'debug'] });
-    expect(await connectorsFor(fern)).toEqual(['help-desk', 'mail']);
-    expect(await connectorsFor(fern)).toEqual(['help-desk', 'mail']);
   });
 
   it('is renamed for a draft too, and matched to one renamed before', async () => {
@@ -622,39 +680,19 @@ it('leaves a share request alone, whatever its id', async () => {
 });
 
 describe('running it again', () => {
-  /** A bit of everything, with ids that mean different skills on different agents. */
   async function seed(): Promise<Agent[]> {
-    await company('notes', { connectors: ['wiki'] });
-    await company('review', { connectors: ['help-desk'], onByDefault: true });
-    await personal('dana', 'debug', { connectors: ['calendar'] });
-    await draft('dana', 'fern', 'notes', { connectors: ['mail'] });
-    await draft('dana', 'juniper', 'triage', { connectors: ['crm'], body: 'one' });
-    await draft('dana', 'fern', 'triage', { connectors: ['bank'], body: 'two' });
-    // Juniper has the company's `notes`: Fern's draft must not stand in for it.
-    return [
-      agent('fern', { skillIds: ['debug'] }),
-      agent('juniper', { skillIds: ['notes'] }),
-      agent('team', { ownerUserId: null, usedByOthers: true, skillIds: ['notes'] }),
-    ];
+    await company('review');
+    await draft('dana', 'fern', 'notes', { title: 'Meeting notes' });
+    await draft('dana', 'juniper', 'triage', { body: 'one' });
+    await draft('dana', 'fern', 'triage', { body: 'two' });
+    return [agent('fern'), agent('juniper')];
   }
 
-  const EXPECTED = [
-    { agentId: 'fern', connectorId: 'bank' },
-    { agentId: 'fern', connectorId: 'calendar' },
-    { agentId: 'fern', connectorId: 'help-desk' },
-    { agentId: 'fern', connectorId: 'mail' },
-    { agentId: 'juniper', connectorId: 'crm' },
-    { agentId: 'juniper', connectorId: 'help-desk' },
-    { agentId: 'juniper', connectorId: 'wiki' },
-    { agentId: 'team', connectorId: 'help-desk' },
-    { agentId: 'team', connectorId: 'wiki' },
-  ];
-
-  it('gives the same connectors and changes nothing', async () => {
+  it('changes nothing', async () => {
     const agents = await seed();
-    expect(await move(agents)).toEqual({ connectors: EXPECTED, skillsMoved: 3, skipped: 0, failed: 0 });
+    expect(await move(agents)).toEqual({ connectors: [], leftOut: [], skillsMoved: 3, skipped: 0, failed: 0 });
     const after = await everything();
-    expect(await move(agents)).toEqual({ connectors: EXPECTED, skillsMoved: 0, skipped: 0, failed: 0 });
+    expect(await move(agents)).toEqual({ connectors: [], leftOut: [], skillsMoved: 0, skipped: 0, failed: 0 });
     expect(await everything()).toEqual(after);
   });
 
@@ -663,37 +701,60 @@ describe('running it again', () => {
     async (table) => {
       const agents = await seed();
       await breakWrites(table, 'triage');
-      const first = await move(agents);
-      expect(first.failed).toBeGreaterThan(0);
-      expect(first.connectors).toEqual(EXPECTED);
+      expect((await move(agents)).failed).toBeGreaterThan(0);
       // Never a skill without its draft marked, nor a marked draft without its skill.
-      const marked = Object.entries(await statuses()).filter(([, s]) => s === 'moved').length;
-      const { count } = await db
-        .selectFrom('skills_v1_user_skills')
-        .select((eb) => eb.fn.countAll<string>().as('count'))
-        .where('from_draft', '=', true)
-        .executeTakeFirstOrThrow();
-      expect(Number(count)).toBe(marked);
+      const marked = Object.values(await statuses()).filter((s) => s === 'adopted');
+      expect(await skillsOf('dana')).toHaveLength(marked.length);
 
       await repair(table);
-      expect(await move(agents)).toMatchObject({ connectors: EXPECTED, failed: 0 });
-      expect((await skillsOf('dana')).map(([id, , body]) => [id, body])).toHaveLength(4);
-      expect(new Set(Object.values(await statuses()))).toEqual(new Set(['moved']));
+      expect(await move(agents)).toMatchObject({ failed: 0 });
+      expect((await skillsOf('dana')).map(([, , body]) => body).sort()).toEqual(['# notes', 'one', 'two']);
+      expect(new Set(Object.values(await statuses()))).toEqual(new Set(['adopted']));
     },
   );
 
-  it('matches a draft that comes later to the skill an earlier one with that id became', async () => {
-    await draft('dana', 'fern', 'review', { title: 'Review' });
+  // What `renamed_from` is for: by then neither its id nor its title says so.
+  it('matches a draft left over to the skill its twin became under another name', async () => {
+    await personal('dana', 'notes', { body: 'zero' });
+    await draft('dana', 'fern', 'notes', { body: 'one' });
+    await draft('dana', 'juniper', 'notes', { body: 'one' });
+    const plan = await planMove(db, [agent('fern'), agent('juniper')]);
+    await applyMove(db, logger, { ...plan, drafts: plan.drafts.slice(0, 1) });
+    expect(await statuses()).toEqual({ 'fern/notes': 'adopted', 'juniper/notes': 'active' });
     await move([agent('fern'), agent('juniper')]);
-    await draft('dana', 'juniper', 'review', { title: 'Review' });
-    await move([agent('fern'), agent('juniper')]);
-    expect((await skillsOf('dana')).map(([id]) => id)).toEqual(['review-2']);
-    expect(await statuses()).toEqual({ 'fern/review': 'moved', 'juniper/review': 'moved' });
+    expect(await skillsOf('dana')).toEqual([
+      ['notes', undefined, 'zero'],
+      ['notes-fern', 'Notes (Fern)', 'one'],
+    ]);
+    expect(await statuses()).toEqual({ 'fern/notes': 'adopted', 'juniper/notes': 'adopted' });
+  });
+
+  it('matches a draft left over to the skill of that id, when only that one was renamed so far', async () => {
+    await personal('dana', 'review', { title: 'Check my work', body: 'same' });
+    await draft('dana', 'fern', 'review', { title: 'Look it over', body: 'same' });
+    const plan = await planMove(db, [agent('fern')]);
+    await applyMove(db, logger, { ...plan, drafts: [] });
+    expect(await statuses()).toEqual({ 'fern/review': 'active' });
+    await move([agent('fern')]);
+    expect(await skillsOf('dana')).toEqual([['check-my-work', 'Check my work', 'same']]);
+    expect(await statuses()).toEqual({ 'fern/review': 'adopted' });
+  });
+
+  it('stops between two writes when told to, and goes on from there', async () => {
+    const agents = await seed();
+    // Aborted once the rename and the first draft are written.
+    let asked = 0;
+    const signal = { get aborted() { return ++asked > 2; } } as AbortSignal;
+    expect(await call({ agents, signal })).toMatchObject({ skillsMoved: 1, failed: 0 });
+    expect(Object.values(await statuses()).filter((s) => s === 'adopted')).toHaveLength(1);
+    expect(await move(agents)).toMatchObject({ skillsMoved: 2, failed: 0 });
+    expect(await skillsOf('dana')).toHaveLength(3);
   });
 
   it.each([
     ['body', { body_md: 'new' }],
     ['manifest', { manifest_yaml: manifest('notes', { title: 'New' }) }],
+    ['files', { bundle_tree_sha: 'new' }],
   ])('never marks a draft whose %s changed after the plan was made', async (_what, edit) => {
     await draft('dana', 'fern', 'notes', { title: 'Old', body: 'old' });
     const plan = await planMove(db, [agent('fern')]);
@@ -704,6 +765,16 @@ describe('running it again', () => {
     await move([agent('fern')]);
     const [moved] = await db.selectFrom('skills_v1_user_skills').selectAll().execute();
     expect(moved).toMatchObject(edit);
+  });
+
+  it.each(['adopted', 'quarantined'])('never moves a draft that was %s after the plan was made', async (status) => {
+    await draft('dana', 'fern', 'notes');
+    const plan = await planMove(db, [agent('fern')]);
+    await db.updateTable('skills_v1_authored').set({ status }).execute();
+    expect(await applyMove(db, logger, plan)).toEqual({ skillsMoved: 0, failed: 1 });
+    expect(await skillsOf('dana')).toEqual([]);
+    expect(await statuses()).toEqual({ 'fern/notes': status });
+    expect(await move([agent('fern')])).toMatchObject({ skillsMoved: 0, failed: 0 });
   });
 
   it('never renames over an edit made after the plan', async () => {
@@ -720,11 +791,15 @@ describe('running it again', () => {
     expect(await skillsOf('dana')).toEqual([['new', 'New', expect.anything()]]);
   });
 
-  it('never folds a draft into a skill that has gone or changed since', async () => {
+  it.each([
+    ['body', { body_md: 'edited' }],
+    ['files', { bundle_tree_sha: 'edited' }],
+    ['manifest', { manifest_yaml: manifest('notes', { title: 'Edited' }) }],
+  ])('never folds a draft into a skill whose %s changed since', async (_what, edit) => {
     await personal('dana', 'notes', { body: 'same' });
     await draft('dana', 'fern', 'notes', { body: 'same' });
     const plan = await planMove(db, [agent('fern')]);
-    await db.updateTable('skills_v1_user_skills').set({ body_md: 'edited' }).execute();
+    await db.updateTable('skills_v1_user_skills').set(edit).execute();
     expect(await applyMove(db, logger, plan)).toEqual({ skillsMoved: 0, failed: 1 });
     expect(await statuses()).toEqual({ 'fern/notes': 'active' });
   });
@@ -736,14 +811,16 @@ it('can be planned without changing anything', async () => {
   await draft('dana', 'fern', 'notes', { body: 'two' });
   await draft('dana', 'fern', 'broken', { manifest: 'name: [' });
   const before = await everything();
-  const plan = await planMove(db, [agent('fern')]);
-  expect(await everything()).toEqual(before);
-  expect(plan).toMatchObject({
-    connectors: [{ agentId: 'fern', connectorId: 'help-desk' }],
+  const connectors = [{ agentId: 'fern', connectorId: 'help-desk', onlyFromDraft: false }];
+  // The hook says how many would move, the function which ones.
+  expect(await plan([agent('fern')])).toEqual({ connectors, leftOut: [], skillsMoved: 1, skipped: 1, failed: 0 });
+  expect(await planMove(db, [agent('fern')])).toMatchObject({
+    connectors,
     renames: [{ ownerUserId: null, skillId: 'review', newSkillId: 'review-2' }],
     drafts: [{ ownerUserId: 'dana', agentId: 'fern', skillId: 'notes', newSkillId: 'notes-fern' }],
     skipped: [{ ownerUserId: 'dana', agentId: 'fern', skillId: 'broken', code: 'invalid-yaml' }],
   });
+  expect(await everything()).toEqual(before);
 });
 
 it('logs ids and counts, never a name or any text', async () => {

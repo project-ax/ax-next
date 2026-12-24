@@ -262,7 +262,7 @@ function validateMcpConfigIds(value: unknown): string[] {
 // — it simply never resolves at session open).
 const CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
 const CONNECTOR_ID_MAX = 128;
-const CONNECTOR_ATTACHMENTS_MAX = 50;
+export const CONNECTOR_ATTACHMENTS_MAX = 50;
 // TASK-739 — exclusions hide legacy-owned connectors (TASK-808 retired connector
 // defaults; an old exclusion of one is kept and simply matches nothing — the
 // boot-time conversion skips an agent that excluded the default). Bounded so a
@@ -714,7 +714,8 @@ export interface AgentStore {
   /**
    * Idempotent — no row → returns false. ONE transaction: the agent row is
    * locked first, then its sharing rows (owners and list members, TASK-1246),
-   * its identity row (TASK-989) and the agent row are deleted together.
+   * its identity row (TASK-989), what a one-time move has open for it, and the
+   * agent row are deleted together.
    */
   deleteById(agentId: string): Promise<boolean>;
   /**
@@ -762,28 +763,6 @@ export interface AgentStore {
    */
   attachConnector(agentId: string, connectorId: string): Promise<ConnectorEditResult>;
   /**
-   * `attachConnector` for a one-time move ({@link runMove}), which leaves alone
-   * what people decided: nothing marked as removed on this agent (`excluded`),
-   * and nothing removed since an earlier try of the same move (`removed`). Same
-   * lock, same errors.
-   */
-  attachConnectorInMove(
-    move: string,
-    agentId: string,
-    connectorId: string,
-  ): Promise<'attached' | 'present' | 'excluded' | 'removed'>;
-  /**
-   * Run a one-time move of old data, unless it is done or another host is at it.
-   * `run` answers whether it finished: only then is it marked done. The lock is
-   * tried, never waited for, so a second host starts without delay. It is there
-   * to save work, not for safety: a lost connection drops it mid-move, so every
-   * step `run` takes must stand being repeated.
-   */
-  runMove(
-    move: string,
-    run: () => Promise<boolean>,
-  ): Promise<'finished' | 'unfinished' | 'done-before' | 'running-elsewhere'>;
-  /**
    * TASK-739 — detach ONE connector: drop it from connector_attachments; when
    * `exclude`, also add it to connector_exclusions if absent (max 100 →
    * invalid-payload). Same row-locked transaction + `changed` semantics as
@@ -819,9 +798,10 @@ export interface AgentStore {
   /**
    * Full hydration of EVERY agent row. A background, no-ACL enumeration (same
    * trust posture as listAllIds — the caller is a boot-time loop, not a user
-   * request).
+   * request). A row that no longer validates throws `corrupt-row`, or is left
+   * out and told to `onSkip` when there is one.
    */
-  listAll(): Promise<Agent[]>;
+  listAll(onSkip?: (agentId: string, err: PluginError) => void): Promise<Agent[]>;
   /**
    * Personal-agent (owner_type='user') ids paired with their owner user
    * ids. Backs `agents:list-personal-owners` — same trust posture as
@@ -1016,6 +996,7 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
           .execute();
         await trx.deleteFrom('agents_v1_owners').where('agent_id', '=', agentId).execute();
         await trx.deleteFrom('agents_v1_identity').where('agent_id', '=', agentId).execute();
+        await trx.deleteFrom('agents_v1_moves').where('agent_id', '=', agentId).execute();
         const result = await trx
           .deleteFrom('agents_v1_agents')
           .where('agent_id', '=', agentId)
@@ -1106,13 +1087,21 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
       return rows.map((r) => r.agent_id);
     },
 
-    async listAll() {
+    async listAll(onSkip) {
       const rows = await db
         .selectFrom('agents_v1_agents')
         .selectAll('agents_v1_agents')
         .orderBy('agent_id')
         .execute();
-      return rows.map(rowToAgent);
+      return rows.flatMap((row) => {
+        try {
+          return [rowToAgent(row)];
+        } catch (err) {
+          if (onSkip === undefined || !(err instanceof PluginError)) throw err;
+          onSkip(row.agent_id, err);
+          return [];
+        }
+      });
     },
 
     async countByModel(models) {
@@ -1178,73 +1167,32 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
     },
 
     async attachConnector(agentId, connectorId) {
-      return editConnectorLists(db, agentId, (attachments, exclusions) => ({
-        attachments: withConnector(attachments, connectorId),
-        exclusions: exclusions.filter((id) => id !== connectorId),
-      }));
-    },
-
-    async attachConnectorInMove(move, agentId, connectorId) {
-      const note = `${move}:${agentId}:${connectorId}`;
-      let outcome: 'attached' | 'present' | 'excluded' | 'removed' = 'attached';
-      await editConnectorLists(db, agentId, async (attachments, exclusions, trx) => {
-        const unchanged = { attachments, exclusions };
-        if (exclusions.includes(connectorId)) {
-          outcome = 'excluded';
-          return unchanged;
+      return editConnectorLists(db, agentId, (attachments, exclusions) => {
+        const nextAttachments = attachments.includes(connectorId)
+          ? attachments
+          : [...attachments, connectorId];
+        if (nextAttachments.length > CONNECTOR_ATTACHMENTS_MAX) {
+          throw invalid(
+            `connectorAttachments must have at most ${CONNECTOR_ATTACHMENTS_MAX} entries`,
+          );
         }
-        const { numInsertedOrUpdatedRows } = await trx
-          .insertInto('agents_v1_moves')
-          .values({ name: note, done_at: new Date() })
-          .onConflict((oc) => oc.column('name').doNothing())
-          .executeTakeFirstOrThrow();
-        if (attachments.includes(connectorId)) {
-          outcome = 'present';
-          return unchanged;
-        }
-        if (numInsertedOrUpdatedRows !== 1n) {
-          outcome = 'removed';
-          return unchanged;
-        }
-        return { attachments: withConnector(attachments, connectorId), exclusions };
-      });
-      return outcome;
-    },
-
-    async runMove(move, run) {
-      // The lock belongs to one connection, so take and release it on the same
-      // one. What `run` does goes through the pool as usual.
-      return db.connection().execute(async (conn) => {
-        const key = sql`hashtext(${`ax:agents:move:${move}`})`;
-        const { rows } = await sql<{ locked: boolean }>`
-          SELECT pg_try_advisory_lock(${key}) AS locked
-        `.execute(conn);
-        if (rows[0]?.locked !== true) return 'running-elsewhere';
-        try {
-          const done = await conn
-            .selectFrom('agents_v1_moves')
-            .select('name')
-            .where('name', '=', move)
-            .executeTakeFirst();
-          if (done !== undefined) return 'done-before';
-          if (!(await run())) return 'unfinished';
-          await conn.transaction().execute(async (trx) => {
-            await trx.insertInto('agents_v1_moves').values({ name: move, done_at: new Date() }).execute();
-            // The notes attachConnectorInMove made have done their work.
-            await trx
-              .deleteFrom('agents_v1_moves')
-              .where(sql<boolean>`starts_with(name, ${`${move}:`})`)
-              .execute();
-          });
-          return 'finished';
-        } finally {
-          await sql`SELECT pg_advisory_unlock(${key})`.execute(conn);
-        }
+        return {
+          attachments: nextAttachments,
+          exclusions: exclusions.filter((id) => id !== connectorId),
+        };
       });
     },
 
     async detachConnector(agentId, connectorId, exclude) {
-      return editConnectorLists(db, agentId, (attachments, exclusions) => {
+      return editConnectorLists(db, agentId, async (attachments, exclusions, trx) => {
+        // A one-time move that has yet to add it, no longer should.
+        await trx
+          .updateTable('agents_v1_moves')
+          .set({ done_at: new Date() })
+          .where('agent_id', '=', agentId)
+          .where('connector_id', '=', connectorId)
+          .where('done_at', 'is', null)
+          .execute();
         const nextExclusions =
           exclude && !exclusions.includes(connectorId)
             ? [...exclusions, connectorId]
@@ -1268,14 +1216,6 @@ interface ConnectorLists {
   exclusions: string[];
 }
 
-function withConnector(attachments: string[], connectorId: string): string[] {
-  if (attachments.includes(connectorId)) return attachments;
-  if (attachments.length >= CONNECTOR_ATTACHMENTS_MAX) {
-    throw invalid(`connectorAttachments must have at most ${CONNECTOR_ATTACHMENTS_MAX} entries`);
-  }
-  return [...attachments, connectorId];
-}
-
 /**
  * TASK-739 — the one read-modify-write path for the two connector id lists.
  * `SELECT … FOR UPDATE` inside a transaction holds the row lock until commit,
@@ -1283,7 +1223,7 @@ function withConnector(attachments: string[], connectorId: string): string[] {
  * (no lost update). The next arrays are computed in JS by `compute`; the row is
  * only written when something changed.
  */
-async function editConnectorLists(
+export async function editConnectorLists(
   db: Kysely<AgentsDatabase>,
   agentId: string,
   compute: (

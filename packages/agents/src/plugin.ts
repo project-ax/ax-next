@@ -15,7 +15,8 @@ import {
   makeConnectorDeletedHandler,
 } from './connector-cleanup.js';
 import { convertLegacyConnectorDefaults } from './legacy-default-conversion.js';
-import { runSharedSkillsMove } from './shared-skills-move.js';
+import { createMoveStore } from './moves/store.js';
+import { startSharedSkillsMove, type SharedSkillsMove } from './shared-skills-move.js';
 import { listAuthoredSkills } from './authored-skills.js';
 import { projectAuthoredBundle } from './authored-caps.js';
 import { registerAdminAgentRoutes } from './admin-routes.js';
@@ -144,6 +145,7 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
   // doesn't flag it; re-init reassigns it via init().
   let _store: AgentStore | undefined;
   let busRef: HookBus | undefined;
+  let sharedSkillsMove: SharedSkillsMove | undefined;
   const allowedModels = resolveAllowedModels(config.allowedModels);
   const bootPolicy = builtinPolicy(allowedModels);
   const deletedSubscriberTimeoutMs =
@@ -217,12 +219,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
           hook: 'skills:move-to-shared',
           degradation:
             'skills and connectors from before shared skills are not moved (nothing to move without @ax/skills)',
-        },
-        {
-          // Asked only during that move, before it adds a shared-key connector.
-          hook: 'credentials:has',
-          degradation:
-            'without a credential store there are no shared keys, so an agent is not given a shared-key connector a skill brought it',
         },
         {
           hook: 'connectors:resolve',
@@ -882,13 +878,19 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
       }
 
       // The one-time move to shared skills. After the conversion above, whose
-      // connectors the agents then have already. Never throws.
-      await runSharedSkillsMove({
-        bus,
-        store: localStore,
-        listOwners: sharing.listOwners,
-        logger: initCtx.logger,
-      });
+      // connectors the agents then have already. Never throws, and stops being
+      // waited for after a while.
+      sharedSkillsMove = startSharedSkillsMove(
+        {
+          bus,
+          agents: localStore,
+          owners: sharing,
+          moves: createMoveStore(localDb),
+          logger: initCtx.logger,
+        },
+        config.sharedSkillsMove,
+      );
+      await sharedSkillsMove.started;
 
       // Slice 2b — boot sweep for ids whose `connectors:deleted` was missed.
       // After the two above (which may attach). Never throws.
@@ -901,6 +903,9 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
     },
 
     async shutdown() {
+      // While its database is still there.
+      await sharedSkillsMove?.stop();
+      sharedSkillsMove = undefined;
       // Drop admin routes first so a subsequent re-init can re-register
       // without colliding. unregister is idempotent (http-server's
       // contract); we still wrap in try/catch so a transport error

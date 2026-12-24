@@ -29,7 +29,7 @@ import { validateAttachmentBindings } from './attachment-validation.js';
 import { mergeUserWins, compareById } from './_merge.js';
 import { lookUpAuthors } from './author-names.js';
 import { buildTurnList, type TurnListEntry } from './turn-list.js';
-import { applyMove, planMove } from './move-to-shared.js';
+import { applyMove, planMove, planSkills } from './move-to-shared.js';
 import { registerAdminSkillsRoutes } from './admin-routes.js';
 import { registerSettingsSkillsRoutes } from './settings-routes.js';
 import { registerCatalogRoutes } from './catalog-routes.js';
@@ -1248,10 +1248,9 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
             // runtime (nor to the user-facing authored listing): drop it here.
             // This narrows the row's wide AuthoredStatus to the projection's
             // three-value `status` union for the rows that remain.
-            // (The store leaves out `moved` ones.)
             .filter(
               (r): r is typeof r & { status: AuthoredSkillProjection['status'] } =>
-                r.status !== 'adopted' && r.status !== 'moved',
+                r.status !== 'adopted',
             )
             .map((r) => ({
               skillId: r.skillId,
@@ -1397,14 +1396,20 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
       bus.registerService<SkillsMoveToSharedInput, SkillsMoveToSharedOutput>(
         'skills:move-to-shared',
         PLUGIN_NAME,
-        async (ctx, input) => {
-          const plan = await planMove(movable, input.agents);
-          const { skillsMoved, failed } = await applyMove(movable, ctx.logger, plan);
+        async (ctx, { agents, planOnly, signal }) => {
+          if (planOnly === true) {
+            const { connectors, leftOut, drafts, skipped } = await planMove(movable, agents);
+            return { connectors, leftOut, skillsMoved: drafts.length, skipped: skipped.length, failed: 0 };
+          }
+          const plan = await planSkills(movable, agents);
+          const { skillsMoved, failed } = await applyMove(movable, ctx.logger, plan, signal);
           const counts = { skillsMoved, skipped: plan.skipped.length, failed };
           ctx.logger.info('skills_move_done', { ...counts, renamed: plan.renames.length });
-          return { connectors: plan.connectors, ...counts };
+          return { connectors: [], leftOut: [], ...counts };
         },
-        { returns: SkillsMoveToSharedOutputSchema },
+        // No timeout: one would report a failure while the writes carry on. Each
+        // statement has its own limit, and the caller can stop it.
+        { returns: SkillsMoveToSharedOutputSchema, timeoutMs: Infinity },
       );
 
       // Register admin + settings HTTP routes. Both batches are pushed into

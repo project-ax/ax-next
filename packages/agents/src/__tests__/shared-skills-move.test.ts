@@ -16,33 +16,40 @@ import { createAgentsPlugin } from '../plugin.js';
 import type { CreateInput, CreateOutput } from '../types.js';
 
 /**
- * The one-time move to shared skills, as @ax/agents drives it at the end of its
- * start: the real plugin on Postgres, with the skills, connectors, credentials
- * and tool-policy sides stubbed on the bus. Rebooting is a second harness on the
- * same database.
+ * The one-time move to shared skills, as @ax/agents drives it after its start:
+ * the real plugin on Postgres, with the skills, connectors and tool-policy sides
+ * stubbed on the bus. Rebooting is a second harness on the same database.
  */
 
 interface Connector {
   /** `sign-in`, `key` (each agent's own), or `shared-key`. Nothing when it needs none. */
   needs?: 'sign-in' | 'key' | 'shared-key';
-  sharedKeySaved?: boolean;
+}
+
+interface Pair {
+  agentId: string;
+  connectorId: string;
+  onlyFromDraft?: boolean;
 }
 
 interface World {
-  skills: 'present' | 'absent' | 'throws';
-  /** What `skills:move-to-shared` answers. */
-  connectors: Array<{ agentId: string; connectorId: string }>;
+  /** What `skills:move-to-shared` answers to `planOnly`. */
+  connectors: Pair[];
+  leftOut: Array<{ agentId: string; connectorId: string; reason: string }>;
+  /** What it answers when it moves the skills. */
   failed: number;
+  onPlan: () => Promise<void>;
+  onMove: (signal: AbortSignal) => Promise<void>;
   registry: Record<string, Connector>;
-  /** Whether keys can be stored at all. */
-  keyStore: boolean;
-  /** Connector ids whose lookup, or whose copy of settings, throws. */
-  lookupThrows: Set<string>;
+  /** What looking up these connectors, or copying their settings, throws. */
+  lookupThrows: Record<string, Error>;
   copyThrows: Set<string>;
-  onMove: () => Promise<void>;
-  moveCalls: Array<Array<Record<string, unknown>>>;
-  copies: Array<{ userId: string; input: Record<string, unknown> }>;
-  resolvedAs: string[];
+  onCopy: () => Promise<void>;
+  // What happened since the last start:
+  plans: Array<Array<Record<string, unknown>>>;
+  moves: Array<Array<Record<string, unknown>>>;
+  copies: Array<{ userId: string; input: Record<string, unknown>; onAgentAlready: boolean }>;
+  lookups: Array<{ userId: string; connectorId: string }>;
 }
 
 let container: StartedPostgreSqlContainer;
@@ -62,17 +69,19 @@ beforeAll(async () => {
 
 beforeEach(() => {
   world = {
-    skills: 'absent',
     connectors: [],
+    leftOut: [],
     failed: 0,
-    registry: { mail: {}, crm: {}, wiki: {} },
-    keyStore: true,
-    lookupThrows: new Set(),
-    copyThrows: new Set(),
+    onPlan: async () => {},
     onMove: async () => {},
-    moveCalls: [],
+    registry: { mail: {}, crm: {}, wiki: {} },
+    lookupThrows: {},
+    copyThrows: new Set(),
+    onCopy: async () => {},
+    plans: [],
+    moves: [],
     copies: [],
-    resolvedAs: [],
+    lookups: [],
   };
   logLines = [];
   const original = process.stdout.write.bind(process.stdout);
@@ -112,58 +121,78 @@ function credentials(id: string, { needs }: Connector) {
   };
 }
 
-async function boot(skills: World['skills']): Promise<TestHarness> {
-  world.skills = skills;
+interface Boot {
+  /** Whether @ax/skills is there. Not when an older release seeds the data. */
+  skills?: boolean;
+  waitMs?: number;
+  retryMs?: number;
+}
+
+async function boot({ skills = true, ...timing }: Boot = {}): Promise<TestHarness> {
   const services: Record<string, (ctx: AgentContext, input: never) => Promise<unknown>> = {
     'http:register-route': async () => ({ unregister: () => {} }),
     'auth:require-user': async () => {
       throw new Error('not used');
     },
     'teams:is-member': async () => ({ member: true, role: 'admin' }),
-    'connectors:resolve': async (_ctx, { userId, connectorId }: { userId: string; connectorId: string }) => {
-      world.resolvedAs.push(userId);
-      if (world.lookupThrows.has(connectorId)) throw new Error('Secret connectors down');
+    'connectors:resolve': async (_ctx, input: { userId: string; connectorId: string }) => {
+      const { connectorId } = input;
+      world.lookups.push(input);
+      if (connectorId in world.lookupThrows) throw world.lookupThrows[connectorId];
       const connector = world.registry[connectorId];
-      if (connector === undefined) {
-        throw new PluginError({ code: 'not-found', plugin: '@ax/connectors', message: 'Secret gone' });
-      }
+      if (connector === undefined) throw pluginError('not-found');
       return {
         ...credentials(connectorId, connector),
         toolNamespaces: [{ server: connectorId, toolNamespace: `ns_${connectorId}` }],
       };
     },
-    'credentials:has': async (_ctx, { ref }: { ref: string }) => ({
-      present: world.registry[ref.replace('account:', '')]?.sharedKeySaved === true,
-    }),
-    'tool-policy:snapshot-connector-for-agent': async (ctx, input: Record<string, unknown>) => {
-      world.copies.push({ userId: ctx.userId, input });
-      if (world.copyThrows.has(input['connectorId'] as string)) throw new Error('Secret policy down');
+    'tool-policy:snapshot-connector-for-agent': async (ctx, input: Record<string, string>) => {
+      const now = (await lists(input['agentId']!)) as Awaited<ReturnType<typeof lists>> | undefined;
+      const onAgentAlready = now?.attached.includes(input['connectorId']!) ?? false;
+      world.copies.push({ userId: ctx.userId, input, onAgentAlready });
+      await world.onCopy();
+      if (world.copyThrows.has(input['connectorId']!)) throw new Error('Secret policy down');
       return { copied: 0 };
     },
   };
-  if (!world.keyStore) delete services['credentials:has'];
-  if (skills !== 'absent') {
-    services['skills:move-to-shared'] = async (_ctx, { agents }: { agents: Array<Record<string, unknown>> }) => {
-      world.moveCalls.push(agents);
-      if (world.skills === 'throws') throw new Error('Secret skills down');
-      await world.onMove();
-      return { connectors: world.connectors, skillsMoved: 0, skipped: 0, failed: world.failed };
+  if (skills) {
+    services['skills:move-to-shared'] = async (
+      _ctx,
+      { agents, planOnly, signal }: { agents: Array<Record<string, unknown>>; planOnly?: boolean; signal: AbortSignal },
+    ) => {
+      const none = { connectors: [], leftOut: [], skillsMoved: 0, skipped: 0, failed: 0 };
+      if (planOnly === true) {
+        world.plans.push(agents);
+        await world.onPlan();
+        const connectors = world.connectors.map((c) => ({ onlyFromDraft: false, ...c }));
+        return { ...none, connectors, leftOut: world.leftOut };
+      }
+      world.moves.push(agents);
+      await world.onMove(signal);
+      return { ...none, failed: world.failed };
     };
   }
   const h = await createTestHarness({
     services: services as never,
-    plugins: [createDatabasePostgresPlugin({ connectionString }), createAgentsPlugin()],
+    plugins: [
+      createDatabasePostgresPlugin({ connectionString }),
+      createAgentsPlugin({ sharedSkillsMove: timing }),
+    ],
   });
   harnesses.push(h);
   return h;
 }
 
-/** Start again on the same database, by default with skills there to move. */
-async function reboot(skills: World['skills'] = 'present'): Promise<TestHarness> {
+const pluginError = (code: string) => new PluginError({ code, plugin: '@ax/other', message: 'Secret message' });
+
+/** Start again on the same database. */
+async function reboot(options?: Boot): Promise<TestHarness> {
   await closeAll();
-  world.moveCalls = [];
+  world.plans = [];
+  world.moves = [];
   world.copies = [];
-  return boot(skills);
+  world.lookups = [];
+  return boot(options);
 }
 
 async function newAgent(
@@ -186,7 +215,7 @@ async function newAgent(
 
 /** An agent of Dana's from before the release, whose skills name `connectorIds`. */
 async function oldAgent(...connectorIds: string[]): Promise<string> {
-  const id = await newAgent(await boot('absent'));
+  const id = await newAgent(await boot({ skills: false }));
   world.connectors = connectorIds.map((connectorId) => ({ agentId: id, connectorId }));
   return id;
 }
@@ -206,16 +235,51 @@ const setList = (agentId: string, column: 'attachments' | 'exclusions', ids: str
     JSON.stringify(ids),
   ]);
 
-const markers = async (): Promise<string[]> =>
-  (await client.query<{ name: string }>('SELECT name FROM agents_v1_moves')).rows.map((r) => r.name);
-
-const DONE = ['shared-skills-1'];
+/** `done`, or what is still open. Null before the plan is saved. */
+async function progress(): Promise<'done' | string[] | null> {
+  const { rows } = await client.query<{ name: string; connector_id: string | null; done: boolean }>(
+    'SELECT name, connector_id, done_at IS NOT NULL AS done FROM agents_v1_moves ORDER BY name',
+  );
+  if (rows.length === 0) return null;
+  const [move, ...pairs] = rows;
+  expect(move).toMatchObject({ name: 'shared-skills-1', connector_id: null });
+  if (!move!.done) return pairs.filter((p) => !p.done).map((p) => p.connector_id!);
+  // Done leaves nothing but the mark.
+  expect(pairs).toEqual([]);
+  return 'done';
+}
 
 const logs = (msg: string) => logLines.filter((l) => l['msg'] === `agents_shared_skills_move_${msg}`);
 
+/** `connector: reason`, for each one that was left out. */
+const leftOut = () => logs('left_out').map((l) => `${l['connectorId']}: ${l['reason']}`);
+
+const removeByHand = (h: TestHarness, agentId: string, connectorId: string) =>
+  h.bus.call('agents:detach-connector', h.ctx({ userId: 'dana' }), {
+    actor: { userId: 'dana', isAdmin: false },
+    agentId,
+    connectorId,
+  });
+
+const addByHand = (h: TestHarness, agentId: string, connectorId: string) =>
+  h.bus.call('agents:attach-connector', h.ctx({ userId: 'dana' }), {
+    actor: { userId: 'dana', isAdmin: false },
+    agentId,
+    connectorId,
+  });
+
+/** Something a test lets happen when it wants. */
+function gate(): { reached: Promise<void>; reach: () => void; opened: Promise<void>; open: () => void } {
+  let reach = (): void => {};
+  let open = (): void => {};
+  const reached = new Promise<void>((r) => (reach = r));
+  const opened = new Promise<void>((r) => (open = r));
+  return { reached, reach, opened, open };
+}
+
 describe('what it tells @ax/skills about each agent', () => {
   it('says who owns it, whether anyone else uses it, and which skills it has', async () => {
-    const h = await boot('absent');
+    const h = await boot({ skills: false });
     const mine = await newAgent(h, { name: 'Mine' });
     const everyones = await newAgent(h, { name: 'Everyones' });
     const listed = await newAgent(h, { name: 'Listed' });
@@ -234,7 +298,7 @@ describe('what it tells @ax/skills about each agent', () => {
     ]);
     await reboot();
 
-    const [agents] = world.moveCalls;
+    const [agents] = world.plans;
     const facts = (id: string) => {
       const { ownerUserId, usedByOthers, displayName, skillIds } = agents!.find((a) => a['agentId'] === id)!;
       return [displayName, ownerUserId, usedByOthers, skillIds];
@@ -248,96 +312,165 @@ describe('what it tells @ax/skills about each agent', () => {
     expect(facts(team)).toEqual(['Team', null, true, []]);
     // Start-up gives an agent without owners its creator back, so this one isn't unclear.
     expect(facts(orphan)).toEqual(['Orphan', 'dana', false, []]);
+    // The same again when the skills move, for the names they may need.
+    expect(world.moves).toEqual([agents]);
+  });
+
+  it('leaves out an agent whose row nobody can read, and goes on with the others', async () => {
+    const h = await boot({ skills: false });
+    const broken = await newAgent(h);
+    const fine = await newAgent(h);
+    world.connectors = [{ agentId: fine, connectorId: 'mail' }];
+    await client.query(`UPDATE agents_v1_agents SET runner = 'nope' WHERE agent_id = $1`, [broken]);
+    await reboot();
+    expect(world.plans[0]!.map((a) => a['agentId'])).toEqual([fine]);
+    expect((await lists(fine)).attached).toEqual(['mail']);
+    expect(logs('agent_skipped')).toEqual([expect.objectContaining({ agentId: broken, code: 'corrupt-row' })]);
+    expect(await progress()).toBe('done');
   });
 });
 
-describe('connectors the skills answer with', () => {
-  it('are added to the agent, with their settings copied as its owner', async () => {
+describe('a connector only a skill brought', () => {
+  it('is added to the agent, after its settings are copied as its owner', async () => {
     const id = await oldAgent('mail', 'crm');
     await setList(id, 'attachments', ['wiki']);
     await reboot();
-    expect(await lists(id)).toEqual({ attached: ['wiki', 'mail', 'crm'], excluded: [] });
+    expect(await lists(id)).toEqual({ attached: ['wiki', 'crm', 'mail'], excluded: [] });
     expect(world.copies).toEqual(
-      ['mail', 'crm'].map((connectorId) => ({
+      ['crm', 'mail'].map((connectorId) => ({
         userId: 'dana',
         input: { agentId: id, connectorId, toolNamespaces: [`ns_${connectorId}`], onlyIfNotCopied: true },
+        onAgentAlready: false,
       })),
     );
-    expect(await markers()).toEqual(DONE);
+    expect(await progress()).toBe('done');
     expect(logs('done')).toEqual([
-      expect.objectContaining({ level: 'info', agents: 1, connectorsAdded: 2, connectorsSkipped: 0, failed: 0 }),
+      expect.objectContaining({ level: 'info', agents: 1, connectorsAdded: 2, connectorsLeftOut: 0, failed: 0 }),
     ]);
   });
 
-  it("are looked up as nobody in particular for a team's agent", async () => {
-    const team = await newAgent(await boot('absent'), { teamId: 't1' });
+  it('is listed with whether only a draft names it, and so is each one left out, with why', async () => {
+    const id = await oldAgent();
+    await setList(id, 'exclusions', ['wiki']);
+    world.connectors = [
+      { agentId: id, connectorId: 'crm', onlyFromDraft: true },
+      { agentId: id, connectorId: 'mail' },
+      { agentId: id, connectorId: 'wiki' },
+    ];
+    world.leftOut = [
+      { agentId: id, connectorId: 'bank', reason: 'others-use-agent' },
+      { agentId: id, connectorId: 'calendar', reason: 'another-person' },
+    ];
+    await reboot();
+    expect(logs('planned').map((l) => [l['agentId'], l['connectorId'], l['onlyFromDraft']])).toEqual([
+      [id, 'crm', true],
+      [id, 'mail', false],
+    ]);
+    expect(leftOut()).toEqual(['bank: others-use-agent', 'calendar: another-person', 'wiki: excluded']);
+    expect(logs('plan')).toEqual([
+      expect.objectContaining({ agents: 1, connectors: 2, onlyFromDrafts: 1, leftOut: 3 }),
+    ]);
+  });
+
+  it("is looked up as nobody in particular for a team's agent", async () => {
+    const team = await newAgent(await boot({ skills: false }), { teamId: 't1' });
     world.connectors = [{ agentId: team, connectorId: 'mail' }];
     await reboot();
     expect((await lists(team)).attached).toEqual(['mail']);
-    expect(world.resolvedAs).toEqual(['system']);
+    expect(world.lookups).toEqual([{ userId: 'system', connectorId: 'mail' }]);
   });
 
-  it('are left off when marked as removed there', async () => {
-    const id = await oldAgent('mail', 'crm');
-    await setList(id, 'exclusions', ['mail']);
+  it('is looked up once for all the agents of one owner', async () => {
+    const h = await boot({ skills: false });
+    const agents = [await newAgent(h), await newAgent(h), await newAgent(h, { owner: 'noor' })];
+    world.connectors = agents.map((agentId) => ({ agentId, connectorId: 'mail' }));
     await reboot();
-    expect(await lists(id)).toEqual({ attached: ['crm'], excluded: ['mail'] });
-    expect(await markers()).toEqual(DONE);
+    for (const id of agents) expect((await lists(id)).attached).toEqual(['mail']);
+    expect(world.lookups.map((l) => l.userId).sort()).toEqual(['dana', 'noor']);
   });
 
-  it('are left off when marked as removed a moment before', async () => {
+  it('is left alone where the agent has it already', async () => {
+    const id = await oldAgent('mail');
+    await setList(id, 'attachments', ['mail']);
+    await reboot();
+    expect(await lists(id)).toEqual({ attached: ['mail'], excluded: [] });
+    expect(world.copies).toEqual([]);
+    expect(leftOut()).toEqual([]);
+  });
+
+  it("is not listed as left out where the agent has it, whoever else's skill names it", async () => {
+    const id = await oldAgent();
+    await setList(id, 'attachments', ['mail']);
+    world.leftOut = [{ agentId: id, connectorId: 'mail', reason: 'another-person' }];
+    await reboot();
+    expect(leftOut()).toEqual([]);
+    expect(logs('plan')).toEqual([expect.objectContaining({ leftOut: 0 })]);
+  });
+
+  it('is left out when a person removes it while the host is adding it', async () => {
+    const id = await oldAgent('mail');
+    const move = gate();
+    world.onMove = () => move.opened;
+    world.onCopy = async () => void (await removeByHand(h, id, 'mail'));
+    const h: TestHarness = await reboot({ waitMs: 20 });
+    move.open();
+    await vi.waitFor(async () => expect(await progress()).toBe('done'));
+    expect(await lists(id)).toEqual({ attached: [], excluded: [] });
+    expect(leftOut()).toEqual(['mail: removed']);
+  });
+
+  it('is left out when it was marked as removed a moment before', async () => {
     const id = await oldAgent('mail');
     world.onMove = async () => void (await setList(id, 'exclusions', ['mail']));
     await reboot();
     expect(await lists(id)).toEqual({ attached: [], excluded: ['mail'] });
+    expect(leftOut()).toEqual(['mail: excluded']);
+    expect(await progress()).toBe('done');
   });
 
-  it("are left off when the agent's owner couldn't add them today, which doesn't hold the move up", async () => {
-    world.registry = {
-      'signs-in': { needs: 'sign-in' },
-      'own-key': { needs: 'key' },
-      'no-shared-key': { needs: 'shared-key' },
-      'shared-key': { needs: 'shared-key', sharedKeySaved: true },
-    };
-    const id = await oldAgent('gone', 'signs-in', 'own-key', 'no-shared-key', 'shared-key');
+  it("is left out when the agent's owner couldn't add it today, which doesn't hold the move up", async () => {
+    world.registry = { 'own-key': { needs: 'key' }, 'signs-in': { needs: 'sign-in' }, mail: {} };
+    world.lookupThrows = { broken: pluginError('corrupt-row') };
+    const id = await oldAgent('gone', 'signs-in', 'own-key', 'broken', 'mail');
     await reboot();
-    expect((await lists(id)).attached).toEqual(['shared-key']);
-    expect(world.copies.map((c) => c.input['connectorId'])).toEqual(['shared-key']);
-    expect(logs('skipped').map((l) => [l['connectorId'], l['reason']])).toEqual([
-      ['gone', 'connector-gone'],
-      ['signs-in', 'needs-sign-in'],
-      ['own-key', 'needs-key'],
-      ['no-shared-key', 'needs-shared-key'],
+    expect((await lists(id)).attached).toEqual(['mail']);
+    expect(world.copies.map((c) => c.input['connectorId'])).toEqual(['mail']);
+    expect(leftOut()).toEqual([
+      'broken: connector-corrupt',
+      'gone: connector-gone',
+      'own-key: needs-key',
+      'signs-in: needs-sign-in',
     ]);
-    expect(await markers()).toEqual(DONE);
+    expect(await progress()).toBe('done');
   });
 
-  it('are left off when they need a shared key and there is nowhere to keep one', async () => {
-    world.registry = { 'shared-key': { needs: 'shared-key', sharedKeySaved: true } };
-    world.keyStore = false;
-    const id = await oldAgent('shared-key');
+  it('is added when it needs a shared key, saved or not, as adding it by hand does', async () => {
+    world.registry = { crm: { needs: 'shared-key' } };
+    const id = await oldAgent('crm');
     await reboot();
-    expect((await lists(id)).attached).toEqual([]);
-    expect(logs('skipped').map((l) => l['reason'])).toEqual(['needs-shared-key']);
-    expect(await markers()).toEqual(DONE);
+    expect((await lists(id)).attached).toEqual(['crm']);
+    expect(await progress()).toBe('done');
   });
 
-  it('are left off when the agent is full', async () => {
+  it('is left out when the agent is full', async () => {
     const id = await oldAgent('mail', 'crm');
     const full = Array.from({ length: 49 }, (_, i) => `c${i}`);
     await setList(id, 'attachments', full);
     await reboot();
-    expect((await lists(id)).attached).toEqual([...full, 'mail']);
-    expect(logs('skipped').map((l) => [l['connectorId'], l['reason']])).toEqual([['crm', 'attachment-cap']]);
-    expect(await markers()).toEqual(DONE);
+    expect((await lists(id)).attached).toEqual([...full, 'crm']);
+    expect(leftOut()).toEqual(['mail: attachment-cap']);
+    expect(await progress()).toBe('done');
   });
 
-  it('are left off an agent deleted a moment before', async () => {
+  it.each(['the agent', 'every agent'])('is left out when %s was deleted a moment before', async (which) => {
     const id = await oldAgent('mail');
-    world.onMove = async () => void (await client.query('DELETE FROM agents_v1_agents'));
+    world.onMove = async () => {
+      if (which === 'every agent') await client.query('TRUNCATE agents_v1_agents CASCADE');
+      else await client.query('DELETE FROM agents_v1_agents WHERE agent_id = $1', [id]);
+    };
     await reboot();
-    expect(logs('skipped').map((l) => [l['agentId'], l['reason']])).toEqual([[id, 'agent-gone']]);
-    expect(await markers()).toEqual(DONE);
+    expect(leftOut()).toEqual(['mail: agent-gone']);
+    expect(await progress()).toBe('done');
   });
 });
 
@@ -346,29 +479,25 @@ describe('it runs once', () => {
     const id = await oldAgent('mail');
     await reboot();
     const h = await reboot();
-    expect(world.moveCalls).toEqual([]);
-    await h.bus.call('agents:detach-connector', h.ctx({ userId: 'dana' }), {
-      actor: { userId: 'dana', isAdmin: false },
-      agentId: id,
-      connectorId: 'mail',
-    });
+    expect([world.plans, world.moves]).toEqual([[], []]);
+    await removeByHand(h, id, 'mail');
     await reboot();
     expect(await lists(id)).toEqual({ attached: [], excluded: [] });
-    expect(await markers()).toEqual(DONE);
+    expect(await progress()).toBe('done');
   });
 
   it('also on a system with nothing to move', async () => {
-    await boot('present');
-    expect(world.moveCalls).toEqual([[]]);
-    expect(await markers()).toEqual(DONE);
+    await boot();
+    expect([world.plans, world.moves]).toEqual([[[]], [[]]]);
+    expect(await progress()).toBe('done');
     await reboot();
-    expect(world.moveCalls).toEqual([]);
+    expect([world.plans, world.moves]).toEqual([[], []]);
   });
 
   it('but not until there are skills to ask', async () => {
     const id = await oldAgent('mail');
-    await reboot('absent');
-    expect(await markers()).toEqual([]);
+    await reboot({ skills: false });
+    expect(await progress()).toBeNull();
     await reboot();
     expect((await lists(id)).attached).toEqual(['mail']);
   });
@@ -376,45 +505,153 @@ describe('it runs once', () => {
   it('when two hosts start together, and the second one does not wait', async () => {
     const id = await oldAgent('mail');
     await closeAll();
-    let started = (): void => {};
-    let finish = (): void => {};
-    const running = new Promise<void>((r) => (started = r));
-    const held = new Promise<void>((r) => (finish = r));
+    const move = gate();
     world.onMove = async () => {
-      started();
-      await held;
+      move.reach();
+      await move.opened;
     };
-    const first = boot('present');
-    await running;
-    await boot('present');
+    const first = boot();
+    await move.reached;
+    await boot();
     expect(logs('running_elsewhere')).toHaveLength(1);
-    expect(await markers()).toEqual([]);
-    finish();
+    expect(await progress()).toEqual(['mail']);
+    move.open();
     await first;
-    expect(world.moveCalls).toHaveLength(1);
+    expect(world.moves).toHaveLength(1);
     expect((await lists(id)).attached).toEqual(['mail']);
-    expect(await markers()).toEqual(DONE);
+    expect(await progress()).toBe('done');
   });
 
   it('and resetting the workspace does not start it over', async () => {
-    const h = await boot('present');
+    const h = await boot();
     await h.bus.fire('bootstrap:reset-cleanup', h.ctx(), {});
     await reboot();
-    expect(world.moveCalls).toEqual([]);
+    expect(world.plans).toEqual([]);
+  });
+});
+
+describe('connectors are worked out once, before anything moves', () => {
+  it('so a later agent, skill or draft adds none', async () => {
+    const id = await oldAgent('crm', 'mail');
+    world.lookupThrows = { crm: new Error('Secret connectors down') };
+    const h = await reboot();
+    expect((await lists(id)).attached).toEqual(['mail']);
+    expect(await progress()).toEqual(['crm']);
+
+    const later = await newAgent(h);
+    world.connectors = [id, later].flatMap((agentId) =>
+      ['crm', 'mail', 'wiki'].map((connectorId) => ({ agentId, connectorId })),
+    );
+    world.lookupThrows = {};
+    await reboot();
+    expect(world.plans).toEqual([]);
+    expect((await lists(id)).attached).toEqual(['mail', 'crm']);
+    expect((await lists(later)).attached).toEqual([]);
+    expect(await progress()).toBe('done');
+  });
+
+  it('and the first plan counts, should two hosts make one after all', async () => {
+    const id = await oldAgent('mail');
+    // The lock goes with its connection, so another host can get in between.
+    world.onPlan = async () => {
+      await client.query(
+        `INSERT INTO agents_v1_moves (name, agent_id, connector_id)
+         VALUES ('shared-skills-1', NULL, NULL), ('shared-skills-1:' || $1 || ':crm', $1, 'crm')`,
+        [id],
+      );
+    };
+    await reboot();
+    expect((await lists(id)).attached).toEqual(['crm']);
+    expect(await progress()).toBe('done');
+  });
+
+  it("and not at all while it isn't clear who uses each agent", async () => {
+    const id = await oldAgent('mail');
+    // Only the read fails: start-up writes its own rows to this table first.
+    await client.query('ALTER TABLE agents_v1_owners RENAME COLUMN created_at TO created');
+    await reboot();
+    expect([world.plans, world.moves]).toEqual([[], []]);
+    expect(await progress()).toBeNull();
+    await client.query('ALTER TABLE agents_v1_owners RENAME COLUMN created TO created_at');
+    await reboot();
+    expect(world.plans[0]![0]).toMatchObject({ usedByOthers: false });
+    expect((await lists(id)).attached).toEqual(['mail']);
+    expect(await progress()).toBe('done');
+  });
+
+  it('and one saved for an agent whose row nobody can read since is left out', async () => {
+    const id = await oldAgent('mail');
+    world.lookupThrows = { mail: new Error('Secret connectors down') };
+    await reboot();
+    await client.query(`UPDATE agents_v1_agents SET runner = 'nope'`);
+    await reboot();
+    expect(leftOut()).toEqual(['mail: agent-corrupt']);
+    expect(logs('agent_skipped')).toEqual([expect.objectContaining({ agentId: id })]);
+    expect(await progress()).toBe('done');
+  });
+
+  it("and a deleted agent's go with it", async () => {
+    const id = await oldAgent('mail');
+    world.lookupThrows = { mail: new Error('Secret connectors down') };
+    const h = await reboot();
+    expect(await progress()).toEqual(['mail']);
+    await h.bus.call('agents:delete', h.ctx({ userId: 'dana' }), {
+      actor: { userId: 'dana', isAdmin: false },
+      agentId: id,
+    });
+    expect(await progress()).toEqual([]);
   });
 });
 
 describe('when something fails, the host still starts and the next start finishes', () => {
-  it('the skills side as a whole', async () => {
+  it('asking @ax/skills for the plan: nothing has moved', async () => {
     const id = await oldAgent('mail');
-    const h = await reboot('throws');
+    world.onPlan = async () => {
+      throw new Error('Secret skills down');
+    };
+    const h = await reboot();
     expect(h.bus.hasService('agents:resolve')).toBe(true);
-    expect((await lists(id)).attached).toEqual([]);
-    expect(await markers()).toEqual([]);
+    expect(world.moves).toEqual([]);
+    expect(await progress()).toBeNull();
     expect(logs('failed')).toHaveLength(1);
+    world.onPlan = async () => {};
     await reboot();
     expect((await lists(id)).attached).toEqual(['mail']);
-    expect(await markers()).toEqual(DONE);
+    expect(await progress()).toBe('done');
+  });
+
+  // A host that dies there leaves the same.
+  it('after the plan is saved, before any skill has moved', async () => {
+    const id = await oldAgent('mail');
+    world.onMove = async () => {
+      throw new Error('Secret skills down');
+    };
+    await reboot();
+    expect((await lists(id)).attached).toEqual([]);
+    expect(await progress()).toEqual(['mail']);
+    // By now the skills would answer something else.
+    world.connectors = [];
+    world.onMove = async () => {};
+    await reboot();
+    expect([world.plans.length, world.moves.length]).toEqual([0, 1]);
+    expect((await lists(id)).attached).toEqual(['mail']);
+    expect(await progress()).toBe('done');
+  });
+
+  it('after the skills have moved, before any connector is added', async () => {
+    const id = await oldAgent('crm', 'mail');
+    const down = new Error('Secret connectors down');
+    world.lookupThrows = { crm: down, mail: down };
+    await reboot();
+    expect(world.moves).toHaveLength(1);
+    expect((await lists(id)).attached).toEqual([]);
+    expect(await progress()).toEqual(['crm', 'mail']);
+    world.connectors = [];
+    world.lookupThrows = {};
+    await reboot();
+    expect((await lists(id)).attached).toEqual(['crm', 'mail']);
+    expect(world.copies).toHaveLength(2);
+    expect(await progress()).toBe('done');
   });
 
   it("one person's skill: every agent still gets its connectors", async () => {
@@ -422,71 +659,131 @@ describe('when something fails, the host still starts and the next start finishe
     world.failed = 1;
     await reboot();
     expect((await lists(id)).attached).toEqual(['mail']);
-    expect(await markers()).not.toContain(DONE[0]);
+    expect(await progress()).toEqual([]);
     world.failed = 0;
     await reboot();
-    expect(await markers()).toEqual(DONE);
+    expect(world.copies).toEqual([]);
+    expect(await progress()).toBe('done');
   });
 
-  it('one connector: the others are added, and one removed in between stays removed', async () => {
-    const id = await oldAgent('mail', 'crm', 'wiki');
+  it('one connector: the next start does only that one, and what a person removed stays removed', async () => {
+    const id = await oldAgent('bank', 'crm', 'mail', 'wiki');
+    world.registry['bank'] = {};
     await setList(id, 'attachments', ['wiki']);
-    world.lookupThrows.add('crm');
+    const down = new Error('Secret connectors down');
+    world.lookupThrows = { bank: down, crm: down };
     const h = await reboot();
     expect((await lists(id)).attached).toEqual(['wiki', 'mail']);
-    expect(await markers()).not.toContain(DONE[0]);
 
-    for (const connectorId of ['mail', 'wiki']) {
-      await h.bus.call('agents:detach-connector', h.ctx({ userId: 'dana' }), {
-        actor: { userId: 'dana', isAdmin: false },
-        agentId: id,
-        connectorId,
-      });
-    }
-    world.lookupThrows.clear();
+    await removeByHand(h, id, 'mail'); // added by the move
+    await removeByHand(h, id, 'wiki'); // there before it
+    await addByHand(h, id, 'bank'); // added by a person who missed it,
+    await removeByHand(h, id, 'bank'); // and changed their mind
+    world.lookupThrows = {};
     await reboot();
+    expect(world.lookups).toEqual([{ userId: 'dana', connectorId: 'crm' }]);
     expect((await lists(id)).attached).toEqual(['crm']);
-    expect(await markers()).toEqual(DONE);
+    expect(await progress()).toBe('done');
   });
 
-  it('the copy of its settings: made the next time', async () => {
-    const id = await oldAgent('mail');
+  it('the copy of its settings: it is not added without them', async () => {
+    const id = await oldAgent('crm', 'mail');
     world.copyThrows.add('mail');
     await reboot();
-    expect((await lists(id)).attached).toEqual(['mail']);
-    expect(await markers()).not.toContain(DONE[0]);
+    expect((await lists(id)).attached).toEqual(['crm']);
+    expect(await progress()).toEqual(['mail']);
     world.copyThrows.clear();
     await reboot();
-    expect(world.copies.map((c) => c.input)).toEqual([
-      { agentId: id, connectorId: 'mail', toolNamespaces: ['ns_mail'], onlyIfNotCopied: true },
-    ]);
-    expect(await markers()).toEqual(DONE);
+    expect((await lists(id)).attached).toEqual(['crm', 'mail']);
+    expect(await progress()).toBe('done');
   });
 
-  it('knowing who uses an agent: others do, for now', async () => {
-    await oldAgent('mail');
-    // Only the read fails: start-up writes its own rows to this table first.
-    await client.query(`ALTER TABLE agents_v1_owners RENAME COLUMN created_at TO created`);
-    await client.query(`CREATE INDEX IF NOT EXISTS agents_v1_owners_user ON agents_v1_owners (user_id)`);
-    await reboot();
-    expect(world.moveCalls[0]![0]).toMatchObject({ usedByOthers: true });
-    expect(await markers()).not.toContain(DONE[0]);
-    await client.query(`ALTER TABLE agents_v1_owners RENAME COLUMN created TO created_at`);
-    await reboot();
-    expect(world.moveCalls[0]![0]).toMatchObject({ usedByOthers: false });
-    expect(await markers()).toEqual(DONE);
+  it('or on the same start a little later', async () => {
+    const id = await oldAgent('mail');
+    world.failed = 1;
+    world.onMove = async () => void (world.failed = world.moves.length < 3 ? 1 : 0);
+    await reboot({ retryMs: 10 });
+    await vi.waitFor(async () => expect(await progress()).toBe('done'));
+    expect(world.moves).toHaveLength(3);
+    expect((await lists(id)).attached).toEqual(['mail']);
+  });
+
+  it('or not, after five more tries', async () => {
+    world.failed = 1;
+    await boot({ retryMs: 10 });
+    await vi.waitFor(() => expect(logs('given_up')).toHaveLength(1));
+    expect(world.moves).toHaveLength(6);
+    expect(await progress()).toEqual([]);
   });
 
   it('logging ids and codes, never a name or a message', async () => {
-    const id = await oldAgent('mail', 'crm', 'gone');
+    const id = await oldAgent('crm', 'gone', 'mail');
     await client.query(`UPDATE agents_v1_agents SET display_name = 'Secret name'`);
-    world.lookupThrows.add('mail');
-    world.copyThrows.add('crm');
+    world.lookupThrows = { crm: new Error('Secret connectors down') };
+    world.copyThrows.add('mail');
     await reboot();
-    await reboot('throws');
+    world.onMove = async () => {
+      throw new Error('Secret skills down');
+    };
+    await reboot();
     const mine = logLines.filter((l) => String(l['msg']).startsWith('agents_shared_skills_move_'));
     expect(mine.length).toBeGreaterThanOrEqual(5);
     expect(JSON.stringify(mine)).not.toContain('Secret');
-    expect(logs('failed')[0]).toMatchObject({ agentId: id, connectorId: 'mail' });
+    expect(logs('failed')[0]).toMatchObject({ agentId: id, connectorId: 'crm' });
+  });
+});
+
+describe('a move that takes long', () => {
+  it('lets the host start after a while and finishes behind it, still the only one', async () => {
+    const id = await oldAgent('mail');
+    const move = gate();
+    world.onMove = () => move.opened;
+    const h = await reboot({ waitMs: 50 });
+    expect(h.bus.hasService('agents:resolve')).toBe(true);
+    expect(logs('continues')).toHaveLength(1);
+    expect(await progress()).toEqual(['mail']);
+
+    await boot();
+    expect(logs('running_elsewhere')).toHaveLength(1);
+    expect(world.moves).toHaveLength(1);
+
+    move.open();
+    await vi.waitFor(async () => expect(await progress()).toBe('done'));
+    expect((await lists(id)).attached).toEqual(['mail']);
+  });
+
+  it('stops when the host does, and the next start picks it up', async () => {
+    const id = await oldAgent('mail');
+    let finishedItsWrite = false;
+    world.onMove = async (signal) => {
+      await new Promise<void>((stopped) => signal.addEventListener('abort', () => stopped()));
+      // The write it was in the middle of still needs the database.
+      await new Promise((r) => setTimeout(r, 100));
+      await h.bus.call('agents:list-ids', h.ctx(), {});
+      finishedItsWrite = true;
+    };
+    const h: TestHarness = await reboot({ waitMs: 50 });
+    const errors: unknown[] = [];
+    const started = Date.now();
+    await h.close({ onError: (...e: unknown[]) => errors.push(e) });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(errors).toEqual([]);
+    expect(finishedItsWrite).toBe(true);
+    expect(logs('failed')).toEqual([]);
+    expect(await progress()).toEqual(['mail']);
+    expect((await lists(id)).attached).toEqual([]);
+
+    world.onMove = async () => {};
+    await reboot();
+    expect((await lists(id)).attached).toEqual(['mail']);
+    expect(await progress()).toBe('done');
+  });
+
+  it('is not tried again by a host that has stopped', async () => {
+    world.failed = 1;
+    const h = await boot({ retryMs: 50 });
+    await h.close();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(world.moves).toHaveLength(1);
   });
 });

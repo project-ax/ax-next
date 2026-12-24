@@ -254,10 +254,10 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // next spawn) | 'pending' (awaits the approval card) | 'quarantined' (scan hit,
   // omitted from the projection) | 'adopted' (TASK-134: the user copied this draft
   // into their own editable user-scoped skill, so it's no longer presented as a
-  // pending/approve-only item — also omitted from the projection) | 'moved' (it is
-  // its person's skill now, and only the move itself still reads the row, see
-  // move-to-shared.ts). The column is a plain TEXT with no CHECK constraint, so a
-  // new value needs no schema change. `scan_verdict` is the validator's reason text,
+  // pending/approve-only item — also omitted from the projection; the one-time
+  // move to shared skills leaves a draft like that too, move-to-shared.ts). The
+  // column is a plain TEXT with no CHECK constraint, so the new 'adopted' value
+  // needs no schema change. `scan_verdict` is the validator's reason text,
   // NULL when clean. The hybrid materialization gate (design §D3) writes exactly
   // ONE of these per skill at propose time. Additive-only.
   await sql`
@@ -278,19 +278,13 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
     )
   `.execute(db);
 
-  // What the one-time move to shared skills did to a row (move-to-shared.ts), so
-  // that running it again decides the same. `renamed_from`: the id agents knew
-  // the skill by before it got this one. `from_draft`: it was an agent's draft,
-  // so no agent had it attached under this id.
-  for (const table of ['skills_v1_skills', 'skills_v1_user_skills']) {
-    await sql`
-      ALTER TABLE ${sql.table(table)}
-        ADD COLUMN IF NOT EXISTS renamed_from TEXT NULL
-    `.execute(db);
-  }
+  // The id this skill had, as a draft or before AX kept that id for itself, when
+  // the one-time move to shared skills gave it another (move-to-shared.ts). If the
+  // move has to be run again, a second draft with the old id and the same text is
+  // recognised by it, instead of becoming a second copy.
   await sql`
     ALTER TABLE skills_v1_user_skills
-      ADD COLUMN IF NOT EXISTS from_draft BOOLEAN NOT NULL DEFAULT false
+      ADD COLUMN IF NOT EXISTS renamed_from TEXT NULL
   `.execute(db);
 
   // TASK-776 (blob-gc design D7): this plugin answers `blob:collect-refs` with
@@ -327,8 +321,6 @@ export interface SkillsRow {
   bundle_tree_sha: string | null;
   /** Who shared it. NULL = no author (added by an admin). */
   author_user_id: string | null;
-  /** The id it had before the move to shared skills gave it this one. */
-  renamed_from: Generated<string | null>;
   created_at: Date;
   updated_at: Date;
 }
@@ -351,8 +343,6 @@ export interface UserSkillsRow {
   bundle_tree_sha: string | null;
   /** The id it had before the move to shared skills gave it this one. */
   renamed_from: Generated<string | null>;
-  /** It was an agent's draft until that move. */
-  from_draft: Generated<boolean>;
   created_at: Date;
   updated_at: Date;
 }
@@ -459,7 +449,7 @@ export interface AuthoredSkillRow {
   body_md: string;
   bundle_tree_sha: string | null;
   origin: string; // 'authored' | 'imported' | 'attached'
-  status: string; // 'active' | 'pending' | 'quarantined' | 'adopted' | 'moved'
+  status: string; // 'active' | 'pending' | 'quarantined' | 'adopted'
   scan_verdict: string | null;
   created_at: Date;
   updated_at: Date;

@@ -17,7 +17,7 @@ import { sql, type Generated, type Kysely } from 'kysely';
  *   agents_v1_owners    — a personal agent's owners, creator first (TASK-1246).
  *   agents_v1_audience_members
  *                       — the people a `list` audience names (TASK-1246).
- *   agents_v1_moves     — which one-time moves of old data are done.
+ *   agents_v1_moves     — how far each one-time move of old data is.
  *
  * No FK to auth_better_v1_users / teams_v1_teams. Cross-plugin FKs would
  * require shared schema migrations, which violates I4 (no shared rows).
@@ -319,15 +319,17 @@ export async function runAgentsMigration<DB>(db: Kysely<DB>): Promise<void> {
     ON CONFLICT DO NOTHING
   `.execute(db);
 
-  // One row per finished one-time move (AgentStore.runMove). While a move is
-  // unfinished it also has a row per connector it saw or put on an agent, named
-  // `<move>:<agent>:<connector>`, so that trying again brings back nothing a
-  // person removed. `bootstrap:reset-cleanup` leaves this table alone: a move is
-  // for data older than a release, and a reset doesn't make any.
+  // How far each one-time move of old data is (moves/store.ts). One row for the
+  // move, there once its plan is saved. Until it is done, also a row for each
+  // connector it is to give an agent. `done_at` is null until each is dealt with.
+  // `bootstrap:reset-cleanup` leaves this table alone: a move is for data older
+  // than a release, and a reset doesn't make any.
   await sql`
     CREATE TABLE IF NOT EXISTS agents_v1_moves (
-      name    TEXT PRIMARY KEY,
-      done_at TIMESTAMPTZ NOT NULL
+      name         TEXT PRIMARY KEY,
+      agent_id     TEXT NULL,
+      connector_id TEXT NULL,
+      done_at      TIMESTAMPTZ NULL
     )
   `.execute(db);
 }
@@ -404,7 +406,9 @@ export interface AgentsAudienceMemberRow {
 /** `agents_v1_moves` row: see the migration. */
 export interface AgentsMoveRow {
   name: string;
-  done_at: Date;
+  agent_id: Generated<string | null>;
+  connector_id: Generated<string | null>;
+  done_at: Generated<Date | null>;
 }
 
 export interface AgentsDatabase {

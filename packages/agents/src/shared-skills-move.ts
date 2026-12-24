@@ -1,22 +1,30 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { faultLogFields, makeAgentContext, PluginError, type HookBus, type Logger } from '@ax/core';
+import type { MovePair, MoveStore } from './moves/store.js';
 import type { SharingStore } from './sharing/store.js';
 import type { AgentStore } from './store.js';
 import type { Agent } from './types.js';
 
 // ---------------------------------------------------------------------------
-// The one-time move to shared skills, run at the end of this plugin's start.
+// The one-time move to shared skills, begun at the end of this plugin's start.
 //
-// @ax/skills moves the skills (`skills:move-to-shared`) and answers with the
-// connectors each agent had only because a skill of its names them. A skill
-// brings none any more, so those are added to the agent's own list here, the way
-// its owner would add them: not one marked as removed there, not one its owner
-// couldn't add today, and with its per-tool settings copied, so nothing that
-// asked first stops asking.
+// @ax/skills moves the skills (`skills:move-to-shared`). A skill brings no
+// connector any more, so the ones an agent had only because a skill of its names
+// them are added to the agent's own list here.
 //
-// One host at a time, and once: the lock and the marker are `store.runMove`'s.
-// The marker is written last, and only when nothing failed that could work the
-// next time. Until then every start does it again, which adds nothing twice and
-// brings back nothing a person removed in between.
+//   1. Work out those (agent, connector) pairs, and save them all together.
+//      Nothing has moved yet, and from here on only the saved pairs count: not a
+//      later agent, an edited skill, or a draft an agent writes in between.
+//   2. Have the skills moved.
+//   3. Add the connectors, agent by agent, the way the agent's owner would: not
+//      one marked as removed there, not one that asks for a sign-in or a key
+//      first, and only after its per-tool settings are copied, so nothing that
+//      asked first stops asking. A pair is closed in the transaction that adds
+//      it, so one that a person removes afterwards stays removed.
+//   4. Mark the move done, if nothing failed that could work the next time.
+//
+// It can stop anywhere, and the next try does what is left. A failed try is
+// repeated a few times, then left to the next start. One host at a time.
 //
 // Never throws: a failure is logged and the host starts. Ids and codes only.
 //
@@ -26,19 +34,28 @@ import type { Agent } from './types.js';
 const PLUGIN_NAME = '@ax/agents';
 const MOVE = 'shared-skills-1';
 const EVENT = 'agents_shared_skills_move_';
+/** Well below what the host's liveness probe allows: it answers only once every plugin has started. */
+const WAIT_MS = 20_000;
+const RETRY_MS = 60_000;
+const RETRIES = 5;
+
+interface MovingAgent {
+  agentId: string;
+  ownerUserId: string | null;
+  usedByOthers: boolean;
+  displayName: string;
+  skillIds: string[];
+}
 
 interface MoveToSharedInput {
-  agents: Array<{
-    agentId: string;
-    ownerUserId: string | null;
-    usedByOthers: boolean;
-    displayName: string;
-    skillIds: string[];
-  }>;
+  agents: MovingAgent[];
+  planOnly?: boolean;
+  signal?: AbortSignal;
 }
 
 interface MoveToSharedOutput {
-  connectors: Array<{ agentId: string; connectorId: string }>;
+  connectors: Array<MovePair & { onlyFromDraft: boolean }>;
+  leftOut: Array<MovePair & { reason: string }>;
   skillsMoved: number;
   skipped: number;
   failed: number;
@@ -46,171 +63,308 @@ interface MoveToSharedOutput {
 
 interface ResolvedConnector {
   capabilities: { credentials: Array<{ kind: string }> };
-  credentialPlan: Array<{ scope: string; ref: string }>;
+  credentialPlan: Array<{ scope: string }>;
   toolNamespaces: Array<{ toolNamespace: string }>;
 }
 
 export interface SharedSkillsMoveDeps {
   bus: HookBus;
-  store: Pick<AgentStore, 'listAll' | 'runMove' | 'attachConnectorInMove'>;
-  listOwners: SharingStore['listOwners'];
+  agents: Pick<AgentStore, 'listAll'>;
+  owners: Pick<SharingStore, 'listAllOwners'>;
+  moves: MoveStore;
   logger: Logger;
 }
 
-/** `ran`: this start finished the move and marked it done. */
-export async function runSharedSkillsMove(
-  deps: SharedSkillsMoveDeps,
-): Promise<{ ran: boolean; connectorsAdded: number }> {
-  const { bus, store, logger } = deps;
-  let connectorsAdded = 0;
-  // Without @ax/skills there is nothing to move, and nothing to mark as done.
-  if (!bus.hasService('skills:move-to-shared')) return { ran: false, connectorsAdded };
-  try {
-    const outcome = await store.runMove(MOVE, async () => {
-      const moved = await moveOnce(deps);
-      connectorsAdded = moved.connectorsAdded;
-      return moved.failed === 0;
-    });
-    if (outcome === 'running-elsewhere') logger.info(`${EVENT}running_elsewhere`);
-    return { ran: outcome === 'finished', connectorsAdded };
-  } catch (err) {
-    logger.error(`${EVENT}failed`, { ...faultLogFields(err) });
-    return { ran: false, connectorsAdded };
-  }
+export interface SharedSkillsMove {
+  /** The first try is over, or has taken long enough and goes on by itself. */
+  started: Promise<void>;
+  /** Stop at the next safe point, and answer once nothing runs any more. */
+  stop(): Promise<void>;
 }
 
-async function moveOnce(deps: SharedSkillsMoveDeps): Promise<{ connectorsAdded: number; failed: number }> {
-  const { bus, store, logger } = deps;
-  let connectorsAdded = 0;
-  let connectorsSkipped = 0;
-  let failed = 0;
-  const fail = (ids: Record<string, string>, err: unknown): void => {
-    failed += 1;
-    logger.error(`${EVENT}failed`, { ...ids, ...faultLogFields(err) });
-  };
-
-  const agents = await store.listAll();
-  const facts: MoveToSharedInput['agents'] = [];
-  for (const agent of agents) {
-    // Unsure counts as yes: then nothing of one person's reaches the others.
-    let usedByOthers = true;
-    try {
-      usedByOthers = await isUsedByOthers(agent, deps.listOwners);
-    } catch (err) {
-      fail({ agentId: agent.id }, err);
-    }
-    facts.push({
-      agentId: agent.id,
-      ownerUserId: agent.ownerType === 'user' ? agent.ownerId : null,
-      usedByOthers,
-      displayName: agent.displayName,
-      skillIds: agent.skillAttachments.map((a) => a.skillId),
-    });
+export function startSharedSkillsMove(
+  deps: SharedSkillsMoveDeps,
+  { waitMs = WAIT_MS, retryMs = RETRY_MS }: { waitMs?: number; retryMs?: number } = {},
+): SharedSkillsMove {
+  const { bus, logger } = deps;
+  // Without @ax/skills there is nothing to move, and nothing to mark as done.
+  if (!bus.hasService('skills:move-to-shared')) {
+    return { started: Promise.resolve(), stop: async () => {} };
   }
+  const stopping = new AbortController();
+  const { signal } = stopping;
+  const first = tryMove(deps, signal);
+  const over = (async () => {
+    let done = await first;
+    for (let i = 0; i < RETRIES && !done && !signal.aborted; i++) {
+      await pause(retryMs, signal);
+      if (!signal.aborted) done = await tryMove(deps, signal);
+    }
+    if (!done && !signal.aborted) logger.error(`${EVENT}given_up`, { tries: 1 + RETRIES });
+  })();
 
-  const moved = await bus.call<MoveToSharedInput, MoveToSharedOutput>(
+  const firstOver = new AbortController();
+  const started = Promise.race([
+    first.then(() => firstOver.abort()),
+    pause(waitMs, firstOver.signal).then(() => {
+      if (!firstOver.signal.aborted) logger.info(`${EVENT}continues`);
+    }),
+  ]);
+  return {
+    started,
+    stop: async () => {
+      stopping.abort();
+      await over;
+    },
+  };
+}
+
+const pause = (ms: number, signal: AbortSignal): Promise<void> =>
+  delay(ms, undefined, { signal, ref: false }).catch(() => {});
+
+/** Whether the move is done, by this try or before it. */
+async function tryMove(deps: SharedSkillsMoveDeps, signal: AbortSignal): Promise<boolean> {
+  const { moves, logger } = deps;
+  let done = false;
+  try {
+    const alone = await moves.underLock(MOVE, async () => {
+      done = await moveOn(deps, signal);
+    });
+    if (!alone) logger.info(`${EVENT}running_elsewhere`);
+  } catch (err) {
+    if (!signal.aborted) logger.error(`${EVENT}failed`, { ...faultLogFields(err) });
+  }
+  return done;
+}
+
+/** Do what is left of the move. */
+async function moveOn(deps: SharedSkillsMoveDeps, signal: AbortSignal): Promise<boolean> {
+  const { bus, moves, logger } = deps;
+  const state = await moves.state(MOVE);
+  if (state === 'done') return true;
+
+  const { agents, unreadable } = await readAgents(deps);
+  if (state === 'new') {
+    await moves.savePlan(MOVE, await planConnectors(deps, agents));
+  }
+  const skills = await bus.call<MoveToSharedInput, MoveToSharedOutput>(
     'skills:move-to-shared',
     contextFor('system', logger),
-    { agents: facts },
+    { agents: agents.map((a) => a.facts), signal },
   );
-  // @ax/skills has logged each of these.
-  failed += moved.failed;
+  const connectors = await addConnectors(deps, agents, unreadable, signal);
 
-  const owners = new Map(facts.map((a) => [a.agentId, a.ownerUserId]));
-  for (const { agentId, connectorId } of moved.connectors) {
-    const ids = { agentId, connectorId };
-    try {
-      const outcome = await addConnector(deps, agentId, owners.get(agentId) ?? 'system', connectorId);
-      if (outcome === 'attached') connectorsAdded += 1;
-      else if (outcome !== 'present') {
-        connectorsSkipped += 1;
-        logger.warn(`${EVENT}skipped`, { ...ids, reason: outcome });
-      }
-    } catch (err) {
-      fail(ids, err);
-    }
-  }
-  logger.info(`${EVENT}done`, {
+  // @ax/skills has logged each of its own.
+  const failed = skills.failed + connectors.failed;
+  const done = failed === 0 && !signal.aborted;
+  if (done) await moves.finish(MOVE);
+  logger.info(`${EVENT}${done ? 'done' : 'unfinished'}`, {
     agents: agents.length,
-    connectorsAdded,
-    connectorsSkipped,
-    skillsMoved: moved.skillsMoved,
-    skillsSkipped: moved.skipped,
+    connectorsAdded: connectors.added,
+    connectorsLeftOut: connectors.leftOut,
+    skillsMoved: skills.skillsMoved,
+    skillsSkipped: skills.skipped,
     failed,
   });
-  return { connectorsAdded, failed };
+  return done;
 }
 
-async function isUsedByOthers(agent: Agent, listOwners: SharingStore['listOwners']): Promise<boolean> {
-  if (agent.shared) return true;
-  const owners = await listOwners(agent.id);
-  return owners.length !== 1 || owners[0] !== agent.ownerId;
+interface ReadAgent {
+  agent: Agent;
+  facts: MovingAgent;
 }
 
 /**
- * Add one connector as `userId`, the agent's owner (or as nobody in particular,
- * for a team's agent). Answers why not when it would be the same the next time,
- * and throws when it might not be.
+ * Every agent whose row can be read, and who uses it. A read that fails throws:
+ * guessing who uses an agent could give it a connector it never had.
  */
-async function addConnector(
-  { bus, store, logger }: SharedSkillsMoveDeps,
-  agentId: string,
-  userId: string,
-  connectorId: string,
-): Promise<string> {
-  const ctx = contextFor(userId, logger);
-  let connector: ResolvedConnector;
-  try {
-    connector = await bus.call<{ userId: string; connectorId: string }, ResolvedConnector>(
-      'connectors:resolve',
-      ctx,
-      { userId, connectorId },
-    );
-  } catch (err) {
-    if (err instanceof PluginError && (err.code === 'not-found' || err.code === 'no-service')) {
-      return 'connector-gone';
+async function readAgents({
+  agents,
+  owners,
+  logger,
+}: SharedSkillsMoveDeps): Promise<{ agents: ReadAgent[]; unreadable: Set<string> }> {
+  const ownersOf = await owners.listAllOwners();
+  const unreadable = new Set<string>();
+  const all = await agents.listAll((agentId, err) => {
+    unreadable.add(agentId);
+    logger.warn(`${EVENT}agent_skipped`, { agentId, ...faultLogFields(err) });
+  });
+  const read = all.map((agent) => {
+    const itsOwners = ownersOf.get(agent.id) ?? [];
+    return {
+      agent,
+      facts: {
+        agentId: agent.id,
+        ownerUserId: agent.ownerType === 'user' ? agent.ownerId : null,
+        usedByOthers: agent.shared || itsOwners.length !== 1 || itsOwners[0] !== agent.ownerId,
+        displayName: agent.displayName,
+        skillIds: agent.skillAttachments.map((a) => a.skillId),
+      },
+    };
+  });
+  return { agents: read, unreadable };
+}
+
+/**
+ * The connectors to add, before anything moves. Changes nothing. Every one is
+ * logged with whether only a draft names it, and every one left out with why.
+ */
+async function planConnectors(
+  { bus, logger }: SharedSkillsMoveDeps,
+  agents: readonly ReadAgent[],
+): Promise<MovePair[]> {
+  const plan = await bus.call<MoveToSharedInput, MoveToSharedOutput>(
+    'skills:move-to-shared',
+    contextFor('system', logger),
+    { agents: agents.map((a) => a.facts), planOnly: true },
+  );
+  const agentOf = new Map(agents.map((a) => [a.agent.id, a.agent]));
+  // One the agent has already is its own: nothing to do, now or if it is removed.
+  const isMissing = (c: MovePair) =>
+    agentOf.get(c.agentId)?.connectorAttachments.includes(c.connectorId) === false;
+  const isExcluded = (c: MovePair) => agentOf.get(c.agentId)!.connectorExclusions.includes(c.connectorId);
+  const missing = plan.connectors.filter(isMissing);
+  const pairs = missing.filter((c) => !isExcluded(c));
+  const leftOut = [
+    ...plan.leftOut.filter(isMissing),
+    ...missing.filter(isExcluded).map((c) => ({ ...c, reason: 'excluded' })),
+  ];
+
+  for (const { agentId, connectorId, onlyFromDraft } of pairs) {
+    logger.info(`${EVENT}planned`, { agentId, connectorId, onlyFromDraft });
+  }
+  for (const { agentId, connectorId, reason } of leftOut) logLeftOut(logger, { agentId, connectorId }, reason);
+  logger.info(`${EVENT}plan`, {
+    agents: agents.length,
+    connectors: pairs.length,
+    onlyFromDrafts: pairs.filter((p) => p.onlyFromDraft).length,
+    leftOut: leftOut.length,
+  });
+  return pairs;
+}
+
+const logLeftOut = (logger: Logger, pair: MovePair, reason: string): void =>
+  logger.warn(`${EVENT}left_out`, { ...pair, reason });
+
+/** Work off the saved pairs that are still open. */
+async function addConnectors(
+  deps: SharedSkillsMoveDeps,
+  agents: readonly ReadAgent[],
+  unreadable: ReadonlySet<string>,
+  signal: AbortSignal,
+): Promise<{ added: number; leftOut: number; failed: number }> {
+  const { moves, logger } = deps;
+  const count = { added: 0, leftOut: 0, failed: 0 };
+  const failOn = (ids: { agentId: string; connectorId?: string }, err: unknown): void => {
+    count.failed += 1;
+    logger.error(`${EVENT}failed`, { ...ids, ...faultLogFields(err) });
+  };
+  const leaveOut = (agentId: string, connectorId: string, reason: string): void => {
+    count.leftOut += 1;
+    logLeftOut(logger, { agentId, connectorId }, reason);
+  };
+  const lookUp = connectorReader(deps);
+
+  /** The ones that can be added, with their settings copied. The others are closed, or stay open when that failed. */
+  const prepare = async (agentId: string, owner: string, connectorIds: string[]): Promise<string[]> => {
+    const ready: string[] = [];
+    for (const connectorId of connectorIds) {
+      try {
+        const connector = await lookUp(owner, connectorId);
+        if (typeof connector === 'string') {
+          await moves.closePairs(MOVE, agentId, [connectorId]);
+          leaveOut(agentId, connectorId, connector);
+        } else {
+          await copySettings(deps, owner, agentId, connectorId, connector);
+          ready.push(connectorId);
+        }
+      } catch (err) {
+        failOn({ agentId, connectorId }, err);
+      }
     }
-    throw err;
-  }
+    return ready;
+  };
 
-  // What Add on the Connectors page asks for first. A skill never got an agent
-  // past these either: a sign-in or key kept on the agent can't be used until
-  // the connector is on its list, and adding it here would wake up an old one.
-  if (connector.capabilities.credentials.some((c) => c.kind === 'oauth')) return 'needs-sign-in';
-  for (const { scope, ref } of connector.credentialPlan) {
-    if (scope !== 'global') return 'needs-key';
-    // Nowhere to keep a shared key, so there is none.
-    if (!bus.hasService('credentials:has')) return 'needs-shared-key';
-    const { present } = await bus.call<{ ref: string; userId: string }, { present: boolean }>(
-      'credentials:has',
-      ctx,
-      { ref, userId },
-    );
-    if (!present) return 'needs-shared-key';
+  const ownerOf = new Map(agents.map((a) => [a.agent.id, a.facts.ownerUserId]));
+  const byAgent = new Map<string, string[]>();
+  for (const { agentId, connectorId } of await moves.openPairs(MOVE)) {
+    byAgent.set(agentId, [...(byAgent.get(agentId) ?? []), connectorId]);
   }
-
-  let outcome;
-  try {
-    outcome = await store.attachConnectorInMove(MOVE, agentId, connectorId);
-  } catch (err) {
-    if (err instanceof PluginError && err.code === 'invalid-payload') return 'attachment-cap';
-    if (err instanceof PluginError && err.code === 'not-found') return 'agent-gone';
-    throw err;
+  for (const [agentId, connectorIds] of byAgent) {
+    if (signal.aborted) break;
+    try {
+      const owner = ownerOf.get(agentId);
+      if (owner === undefined) {
+        await moves.closePairs(MOVE, agentId, connectorIds);
+        for (const id of connectorIds) leaveOut(agentId, id, unreadable.has(agentId) ? 'agent-corrupt' : 'agent-gone');
+        continue;
+      }
+      // As nobody in particular, for a team's agent.
+      const ready = await prepare(agentId, owner ?? 'system', connectorIds);
+      for (const [connectorId, outcome] of await moves.addConnectors(MOVE, agentId, ready)) {
+        if (outcome === 'attached') count.added += 1;
+        else if (outcome !== 'present') leaveOut(agentId, connectorId, outcome);
+      }
+    } catch (err) {
+      failOn({ agentId }, err);
+    }
   }
-  if (outcome === 'excluded' || outcome === 'removed') return outcome;
+  return count;
+}
 
-  // Also when it was there already: a start that died right after adding it is
-  // healed here. `onlyIfNotCopied` keeps the settings the agent has.
+/**
+ * Looks a connector up as the agent's owner, once per owner. Answers why it
+ * can't be added when that would be the same the next time, and throws when it
+ * might not be.
+ */
+function connectorReader({ bus, logger }: SharedSkillsMoveDeps) {
+  const read = async (userId: string, connectorId: string): Promise<ResolvedConnector | string> => {
+    try {
+      const connector = await bus.call<{ userId: string; connectorId: string }, ResolvedConnector>(
+        'connectors:resolve',
+        contextFor(userId, logger),
+        { userId, connectorId },
+      );
+      // What Add on the Connectors page asks for first. A skill never got an
+      // agent past these either: a sign-in or key kept on the agent can't be
+      // used until the connector is on its list, and adding it here would wake
+      // up an old one. A shared key is for an admin to save, with or without
+      // the connector on the agent.
+      if (connector.capabilities.credentials.some((c) => c.kind === 'oauth')) return 'needs-sign-in';
+      if (connector.credentialPlan.some((c) => c.scope !== 'global')) return 'needs-key';
+      return connector;
+    } catch (err) {
+      const code = err instanceof PluginError ? err.code : undefined;
+      if (code === 'not-found' || code === 'no-service') return 'connector-gone';
+      if (code === 'corrupt-row') return 'connector-corrupt';
+      throw err;
+    }
+  };
+  const known = new Map<string, ReturnType<typeof read>>();
+  return (userId: string, connectorId: string): ReturnType<typeof read> => {
+    const key = JSON.stringify([userId, connectorId]);
+    const answer = known.get(key) ?? read(userId, connectorId);
+    known.set(key, answer);
+    return answer;
+  };
+}
+
+/** `onlyIfNotCopied` keeps the settings the agent has, from an earlier try or from a person. */
+async function copySettings(
+  { bus, logger }: SharedSkillsMoveDeps,
+  owner: string,
+  agentId: string,
+  connectorId: string,
+  connector: ResolvedConnector,
+): Promise<void> {
   const toolNamespaces = connector.toolNamespaces.map((n) => n.toolNamespace);
-  if (toolNamespaces.length > 0 && bus.hasService('tool-policy:snapshot-connector-for-agent')) {
-    await bus.call('tool-policy:snapshot-connector-for-agent', ctx, {
-      agentId,
-      connectorId,
-      toolNamespaces,
-      onlyIfNotCopied: true,
-    });
-  }
-  return outcome;
+  if (toolNamespaces.length === 0 || !bus.hasService('tool-policy:snapshot-connector-for-agent')) return;
+  await bus.call('tool-policy:snapshot-connector-for-agent', contextFor(owner, logger), {
+    agentId,
+    connectorId,
+    toolNamespaces,
+    onlyIfNotCopied: true,
+  });
 }
 
 const contextFor = (userId: string, logger: Logger) =>

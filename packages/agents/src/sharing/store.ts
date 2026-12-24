@@ -26,6 +26,8 @@ export interface SharingStore {
   callerFacts(agentId: string, userId: string): Promise<CallerFacts>;
   /** The owners' user ids, oldest row first (so the creator leads), then by id. */
   listOwners(agentId: string): Promise<string[]>;
+  /** `listOwners` for every agent that has any, in one query. For background work, not requests. */
+  listAllOwners(): Promise<Map<string, string[]>>;
   /** The people a list names, oldest row first, then by id. Group rows are left out. */
   listMembers(agentId: string): Promise<AudienceMember[]>;
   /**
@@ -112,6 +114,18 @@ export function createSharingStore(db: Kysely<AgentsDatabase>): SharingStore {
         .orderBy('user_id')
         .execute();
       return rows.map((r) => r.user_id);
+    },
+
+    async listAllOwners() {
+      const rows = await db
+        .selectFrom('agents_v1_owners')
+        .select(['agent_id', 'user_id'])
+        .orderBy('created_at')
+        .orderBy('user_id')
+        .execute();
+      const owners = new Map<string, string[]>();
+      for (const { agent_id, user_id } of rows) owners.set(agent_id, [...(owners.get(agent_id) ?? []), user_id]);
+      return owners;
     },
 
     async listMembers(agentId) {

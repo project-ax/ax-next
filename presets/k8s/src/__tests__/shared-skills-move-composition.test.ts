@@ -157,7 +157,8 @@ it("a person's agent keeps its connectors and settings, and its draft becomes th
     'SELECT connector_attachments AS ids FROM agents_v1_agents WHERE agent_id = $1',
     [agentId],
   );
-  expect(rows).toEqual([{ ids: ['open', 'shared-key'] }]);
+  // A shared key nobody has saved yet is no reason to leave a connector out.
+  expect(rows).toEqual([{ ids: ['no-shared-key', 'open', 'shared-key'] }]);
   const copied = await client.query(
     'SELECT tool_key, verdict FROM tool_policy_v1_agent_overrides WHERE agent_id = $1',
     [agentId],
@@ -175,5 +176,7 @@ it("a person's agent keeps its connectors and settings, and its draft becomes th
     { userId: 'dana', outsider: false, id: 'notes' },
   );
   expect(JSON.stringify(opened)).toContain('template.md');
-  expect((await client.query('SELECT name FROM agents_v1_moves')).rows).toEqual([{ name: 'shared-skills-1' }]);
+  expect((await client.query('SELECT name, done_at IS NOT NULL AS done FROM agents_v1_moves')).rows).toEqual([
+    { name: 'shared-skills-1', done: true },
+  ]);
 });

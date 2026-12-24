@@ -1003,6 +1003,12 @@ export interface AgentsConfig {
    * it; production has no reason to.
    */
   deletedSubscriberTimeoutMs?: number;
+  /**
+   * The one-time move to shared skills: how long a start waits for it before it
+   * goes on beside it (20 s), and how long until a failed try is repeated (a
+   * minute). Tests shrink them; production has no reason to.
+   */
+  sharedSkillsMove?: { waitMs?: number; retryMs?: number };
 }
 
 /** HOST-ONLY: any agent's display name, no ACL. Never an IPC action or HTTP route. */

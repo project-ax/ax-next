@@ -730,9 +730,12 @@ export interface SettingsAuthoredSkillsOutput {
 }
 
 // `skills:move-to-shared` — the one-time move from skills an agent had to skills
-// people and the company have. Host-only: @ax/agents calls it at the end of its
-// start, with what only it knows about each agent. Alternate impl: the same move
-// into a company's own document store.
+// people and the company have. Host-only: @ax/agents calls it after its start,
+// with what only it knows about each agent. Alternate impl: the same move into a
+// company's own document store.
+//
+// Ask with `planOnly` first and keep the connectors. A skill brings none any
+// more, and once drafts have moved nobody can tell which agent had them.
 export interface SkillsMoveToSharedInput {
   agents: Array<{
     agentId: string;
@@ -740,25 +743,53 @@ export interface SkillsMoveToSharedInput {
     ownerUserId: string | null;
     /** Anyone but that person can use it. Only a clear `false` means nobody else can. */
     usedByOthers: boolean;
-    /** Told apart by this when one person has two different skills with the same name. */
+    /** Tells two different skills of one person apart when they have the same name. */
     displayName: string;
     /** The skills attached to the agent itself. */
     skillIds: string[];
   }>;
+  /** Change nothing, and say what would happen. */
+  planOnly?: boolean;
+  /** Once aborted, it stops between two writes. The rest waits for the next call. */
+  signal?: AbortSignal;
 }
 export interface SkillsMoveToSharedOutput {
-  /** The connectors each agent had only because a skill of its names them. Running it again gives the same ones. */
-  connectors: Array<{ agentId: string; connectorId: string }>;
-  /** Drafts that became their person's skill this time. */
+  /** With `planOnly`, the connectors each agent has only because a skill of its names them. */
+  connectors: Array<{
+    agentId: string;
+    connectorId: string;
+    /** No person or admin wrote a skill that names it, only an agent. */
+    onlyFromDraft: boolean;
+  }>;
+  /**
+   * With `planOnly`, the ones a person had there through skills of their own,
+   * and the agent doesn't get: because others use it (`others-use-agent`), or
+   * because it isn't that person's agent (`another-person`).
+   */
+  leftOut: Array<{
+    agentId: string;
+    connectorId: string;
+    reason: 'others-use-agent' | 'another-person';
+  }>;
+  /** Drafts that became their person's skill, or would. */
   skillsMoved: number;
   /** Skills that can't be moved or renamed, now or later: nobody can read their manifest. */
   skipped: number;
-  /** Writes that failed. Not done until a run says 0. */
+  /** Writes that failed. Call again until it says 0. */
   failed: number;
 }
 
 export const SkillsMoveToSharedOutputSchema = z.object({
-  connectors: z.array(z.object({ agentId: z.string(), connectorId: z.string() })),
+  connectors: z.array(
+    z.object({ agentId: z.string(), connectorId: z.string(), onlyFromDraft: z.boolean() }),
+  ),
+  leftOut: z.array(
+    z.object({
+      agentId: z.string(),
+      connectorId: z.string(),
+      reason: z.enum(['others-use-agent', 'another-person']),
+    }),
+  ),
   skillsMoved: z.number(),
   skipped: z.number(),
   failed: z.number(),
