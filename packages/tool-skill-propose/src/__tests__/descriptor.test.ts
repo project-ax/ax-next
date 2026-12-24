@@ -19,11 +19,25 @@ describe('the skill_propose descriptor', () => {
 
   it('says that nothing is saved until the person says yes, and what to do meanwhile', () => {
     expect(description).toMatch(/nothing is saved unless they say yes/i);
-    expect(description).toMatch(/do the job .*first/i);
-    expect(description).toMatch(/offer .*once/i);
     expect(description).toMatch(/the card is there/i);
     expect(description).toMatch(/carry on/i);
     expect(description).toMatch(/never say .*saved/i);
+  });
+
+  // Someone who wants to teach a job hasn't asked for it to be done: it may send an email.
+  it('writes down what the person asks for without doing it, and offers its own idea only after doing it well', () => {
+    expect(description).toMatch(/they ask for a skill, or want to teach you one/i);
+    expect(description).toMatch(/what they told you/i);
+    expect(description).toMatch(/ask about .*missing/i);
+    expect(description).toMatch(/don’t do the job just to write it down/i);
+    expect(description).toMatch(/your own idea.*only after you did the job well.*once/i);
+    expect(everyWord).not.toMatch(/job .*first/i);
+  });
+
+  it('says how to change a card that is waiting, and when to leave it', () => {
+    expect(description).toMatch(/if they say no, or say nothing, leave it/i);
+    expect(description).toMatch(/want it different.*same title.*place of the card/i);
+    expect(properties['replaces']?.description).toMatch(/they have saved/i);
   });
 
   it('shows how a draft looks: a title, a description and the steps, and nothing else', () => {

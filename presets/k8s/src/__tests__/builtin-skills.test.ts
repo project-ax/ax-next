@@ -66,6 +66,12 @@ it('ax-connector-creator drives the connector_propose authoring loop', () => {
   expect(s!.bodyMd).not.toMatch(/approval card|approves? (one|the) card/i);
 });
 
+it('ax-connector-creator says how a skill and a connector meet: the skill names the service', () => {
+  const { bodyMd } = loadBuiltinSkills().find((x) => x.id === 'ax-connector-creator')!;
+  expect(bodyMd).toMatch(/names\s+the\s+service\s+in\s+words/);
+  expect(bodyMd).not.toMatch(/references\s+this\s+connector|by\s+id\. Connector/);
+});
+
 describe('ax-skill-creator', () => {
   const body = () => loadBuiltinSkills().find((x) => x.id === 'ax-skill-creator')!.bodyMd;
 
@@ -78,6 +84,22 @@ describe('ax-skill-creator', () => {
   it('never teaches the agent that a skill is saved, or ready, before the person said yes', () => {
     expect(body()).toMatch(/nothing is saved\s+(until|unless)/i);
     expect(body()).not.toMatch(/next\s+turn|ready\s+on\s+their\s+next|becomes\s+available/i);
+  });
+
+  // **Teach a skill** opens a chat with "I want to teach you a skill." An agent that
+  // did the job then would send the email it was only told about.
+  it('writes down a job it is taught without doing it', () => {
+    const skill = loadBuiltinSkills().find((x) => x.id === 'ax-skill-creator')!;
+    expect(skill.manifestYaml).toContain('teach you a skill');
+    expect(body()).toMatch(/use what they told you/i);
+    expect(body()).toMatch(/don't do\s+the\s+job\s+just\s+to\s+write\s+it\s+down/i);
+    expect(body()).toMatch(/your\s+own\s+idea[^.]*only\s+after/i);
+    expect(body()).not.toMatch(/do it first/i);
+  });
+
+  it('leaves how to change a waiting card to the tool, and forbids it nowhere', () => {
+    expect(body()).not.toMatch(/offer it once/i);
+    expect(SKILL_PROPOSE_DESCRIPTOR.description).toMatch(/same title/);
   });
 
   // The frontmatter an agent writes is a title and a description. The rest isn't on the card, so it isn't saved.

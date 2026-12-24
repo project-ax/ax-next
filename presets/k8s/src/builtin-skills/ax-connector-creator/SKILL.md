@@ -200,8 +200,9 @@ connector_propose({
 
 Don't put workflow know-how in a connector — keep it lean (just the access). If
 the user also wants the assistant to *know how* to drive the service for their
-workflows, that's a skill (built with `ax-skill-creator`) that references this
-connector by id. Connector = access; skill = know-how.
+workflows, that's a skill (built with `ax-skill-creator`). A skill names the
+service in words, like "look it up in Google Drive", never by a connector's id.
+Connector = access; skill = know-how.
 
 ## Principle of lack of surprise
 

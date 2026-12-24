@@ -19,7 +19,10 @@ export const SKILL_PROPOSE_DESCRIPTOR: ToolDescriptor = {
   description: [
     'Offer this person a skill: how a job is done, written down so that all their agents can do it the same way. They get a card with the skill to read, and nothing is saved unless they say yes there.',
     '',
-    'When: they asked for a skill, or you did a job well that they will want again. Do the job itself first. Offer a skill once. If they say no, or say nothing, leave it.',
+    'When:',
+    '- They ask for a skill, or want to teach you one. Write down what they told you and what this chat shows, and ask about anything that is missing. Don’t do the job just to write it down: it may send or change something.',
+    '- It is your own idea. Only after you did the job well here, if they will want it again, and only once in a chat.',
+    'If they say no, or say nothing, leave it. If they want it different, write the draft again and offer it with the same title, without `replaces`. It takes the place of the card.',
     '',
     'First write the draft, .skill-draft/<id>/SKILL.md (the full path is in your operating notes):',
     '---',
@@ -55,7 +58,7 @@ export const SKILL_PROPOSE_DESCRIPTOR: ToolDescriptor = {
       },
       replaces: {
         type: 'string',
-        description: 'To change one of their skills: its id in your list of skills. Files you don’t include stay. Leave it out for a new skill.',
+        description: 'To change a skill they have saved: its id in your list of skills. Files you don’t include stay. Leave it out for a new skill.',
       },
     },
     required: ['path', 'asked'],

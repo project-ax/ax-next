@@ -2,8 +2,8 @@
 name: ax-skill-creator
 description: >-
   Use when someone wants to make or change a skill, such as "make a skill for
-  this", "turn this into a skill" or "remember how to do this for next time".
-  Writes the steps down and offers the skill to them.
+  this", "I want to teach you a skill" or "remember how to do this for next
+  time". Writes the steps down and offers the skill to them.
 ---
 
 # Making a skill
@@ -14,9 +14,13 @@ until they say yes there.
 
 ## 1. Know the job
 
-Often the job was just done in this chat. Take the steps from there: their order,
-what the person corrected, and what the result looked like. Ask only for what you
-can't find.
+If the job was just done in this chat, take the steps from there: their order,
+what the person corrected, and what the result looked like. If they want to teach
+you a job that wasn't, use what they told you. Either way, ask only about what is
+missing.
+
+Don't do the job just to write it down. "Email the client update every Friday" is
+something to write, and nobody asked you to send an email now.
 
 You need to know:
 
@@ -27,8 +31,8 @@ You need to know:
 If your list of skills already has one for this job, change that one instead of
 adding another. See "Changing a skill" below.
 
-If the job hasn't been done yet, do it first. A skill written before that is a
-guess.
+If the skill is your own idea, offer it only after you did the job here and it went
+well. A skill written before that is a guess.
 
 ## 2. Write the draft
 
@@ -96,12 +100,13 @@ idea.
 - **refused**: nobody saw a card. `reason` says what to change. Fix the draft,
   which is still there, and offer it again.
 
-Offer it once. If they say no, or don't answer, leave it.
+If they say no, or don't answer, leave it.
 
 ## Changing a skill
 
-Write a draft with the whole new text, not only the part that is different. Then
-set `replaces` to the skill's id, as your list of skills shows it:
+This is for a skill they have saved. Write a draft with the whole new text, not
+only the part that is different. Then set `replaces` to the skill's id, as your
+list of skills shows it:
 
 ```
 skill_propose({ path: '/files/.skill-draft/meeting-notes', asked: true, replaces: 'meeting-notes' })

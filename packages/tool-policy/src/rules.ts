@@ -173,18 +173,13 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
   // -------------------------------------------------------------------------
   // Holds — NEW POLICY, not a codification.
   //
-  // None of these three is held today: all three execute and raise their
-  // approval afterwards, on the row or card they produced (AW-1 E19/E20).
-  // Promoting them to `hold` moves the gate earlier and gives it a durable
-  // Decision row instead of a turn-scoped card. Two consequences AW-4/AW-5 own:
-  //
-  //   1. A `hold` at pre-call means the tool never runs, so the pending
-  //      row/card it would have created never exists. The Decision row carries
-  //      the REPLAY, not a pointer at a draft.
-  //   2. `skill_propose` is `executesIn: 'sandbox'`, so the host cannot replay
-  //      it. A hold on it is executable only on the attended path, by the
-  //      still-warm agent re-issuing the call — the first real case of "a hold
-  //      the host cannot replay".
+  // Neither of these two was held before. Both ran and raised their approval
+  // afterwards, on the row or card they produced (AW-1 E19/E20). Holding moves
+  // the gate earlier and gives it a durable Decision row instead of a
+  // turn-scoped card. AW-4/AW-5 own the consequence: a `hold` at pre-call means
+  // the tool never runs, so the pending row/card it would have created never
+  // exists. The Decision row carries the REPLAY, not a pointer at a draft. Both
+  // run on the host, so it can replay them.
   //
   // THE "TURN-SCOPED CARD" PREMISE ABOVE IS STALE. Since TASK-66
   // `@ax/conversations` has persisted every permission card raised in a
@@ -194,14 +189,13 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
   // it. It isn't, and since TASK-1135 that hold applies only when nobody is
   // there (`holdsOnlyUnattended`, on the rule below).
   //
-  // None is marked `irreversible`: a connector `request_connector` led to can be
-  // removed again, `connector_propose` files a zero-reach request for an admin,
-  // and an installed skill can be uninstalled. A future rule whose approval
-  // cannot be taken back must set `irreversible: true`. That is what makes AW-5
-  // defer an unattended replay by the undo window, so the Undo button still
-  // has something to stop (design H1). Without it, the host replays at once.
-  // (This line used to say the flag stops AW-5 offering undo, which is
-  // backwards. See TASK-384 and TASK-409.)
+  // Neither is marked `irreversible`: a connector `request_connector` led to can
+  // be removed again, and `connector_propose` files a zero-reach request for an
+  // admin. A future rule whose approval cannot be taken back must set
+  // `irreversible: true`. That is what makes AW-5 defer an unattended replay by
+  // the undo window, so the Undo button still has something to stop (design H1).
+  // Without it, the host replays at once. (This line used to say the flag stops
+  // AW-5 offering undo, which is backwards. See TASK-384 and TASK-409.)
   {
     // ATTENDED CALLS RUN (TASK-1135). The call grants nothing itself: it reads
     // the connector list and raises the connector card, and the person's Add on
@@ -225,10 +219,10 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
     holdsOnlyUnattended: true,
   },
   {
-    // `connector_propose` and `skill_propose` (below) are registered only when
+    // `connector_propose` is registered only when
     // AX_ALLOW_USER_INSTALLED_SKILLS=true. Inert otherwise — do not build a
-    // canary that needs either in a live deployment's catalog. A canary that
-    // fires `tool:pre-call` itself, as AW-4's does, may use either.
+    // canary that needs it in a live deployment's catalog. A canary that
+    // fires `tool:pre-call` itself, as AW-4's does, may use it.
     id: 'connectors.propose',
     match: { tool: 'connector_propose' },
     providedBy: 'host',
@@ -237,10 +231,15 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
     subject: 'agent',
     provenance: 'rule',
   },
+
+  // -------------------------------------------------------------------------
+  // An allow that somebody decided on, unlike the catalog facts below: the
+  // question comes after the call.
   {
     // It saves nothing. It puts a card in front of the person with the skill to
     // read, and only their yes there saves it. A hold would ask twice, the first
-    // time without showing the text.
+    // time without showing the text. Registered only when
+    // AX_ALLOW_USER_INSTALLED_SKILLS=true, like `connector_propose`.
     id: 'skills.propose',
     match: { tool: 'skill_propose' },
     providedBy: 'host',

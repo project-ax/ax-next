@@ -285,8 +285,10 @@ export function skillPrecedenceNote(): string {
  */
 export function skillOfferNote(home: string): string {
   return [
-    `Offering a skill: when they ask for one, or when you did a job well that they will want again,`,
-    `write it to \`${draftPrefix(home)}<id>/SKILL.md\` and call \`skill_propose\`. Do the job first, and offer once.`,
+    `Offering a skill: when they ask for one or want to teach you one, write down what they told you and ask`,
+    `about what is missing. Don't do the job just to write it down. When it is your own idea, offer one only after`,
+    `you did a job well that they will want again, and only once.`,
+    `Write it to \`${draftPrefix(home)}<id>/SKILL.md\` and call \`skill_propose\`.`,
     `They get a card with the skill to read, and it is saved only if they say yes there.`,
     `So say that the card is there and carry on. Never say that the skill is saved, and don't try to use it in this turn.`,
   ].join(' ');

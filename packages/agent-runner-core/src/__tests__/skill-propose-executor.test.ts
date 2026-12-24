@@ -48,6 +48,8 @@ describe('skill_propose', () => {
     expect(said.status).toBe('offered');
     expect(said.next).toMatch(/card/);
     expect(said.next).toMatch(/[Nn]othing is saved/);
+    // The tool's description says how a card that is waiting is changed. This must not forbid it.
+    expect(said.next).toMatch(/don’t offer it again unless they want it different/i);
     expect(call.mock.calls).toEqual([
       [
         'skill.propose',

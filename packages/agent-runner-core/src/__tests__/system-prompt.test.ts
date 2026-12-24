@@ -84,11 +84,18 @@ describe('skill-offer note', () => {
     expect(note).toContain('`skill_propose`');
     expect(note).toMatch(/they ask/);
     expect(note).toMatch(/did a job well/);
-    expect(note).toMatch(/once/);
+    expect(note).toMatch(/only once/);
     expect(note).toMatch(/card/);
     expect(note).toMatch(/carry on/);
     expect(note).toMatch(/saved only if they say yes/);
     expect(note).toMatch(/never say .*saved/i);
+  });
+
+  it('never has a job done just to write it down', () => {
+    const note = skillOfferNote(HOME);
+    expect(note).toMatch(/what they told you/);
+    expect(note).toMatch(/don't do the job just to write it down/i);
+    expect(note).not.toMatch(/job first/i);
   });
 
   it('gives the path of a draft under the home', () => {

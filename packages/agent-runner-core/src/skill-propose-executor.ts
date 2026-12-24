@@ -36,7 +36,7 @@ const RESERVED = ['.mcp.json', '.claude', '.git'];
 
 /** What the agent reads after an offer. It must not say, or think, that the skill is saved. */
 const OFFERED_NEXT =
-  'The person has a card with the skill in full. Nothing is saved unless they say yes there. Say in one sentence that the card is there, then carry on. Don’t wait for the answer, don’t offer it again, and don’t say the skill is saved.';
+  'The person has a card with the skill in full. Nothing is saved unless they say yes there. Say in one sentence that the card is there, then carry on. Don’t wait for the answer, don’t offer it again unless they want it different, and don’t say the skill is saved.';
 
 export interface CreateSkillProposeExecutorOptions {
   /** The agent's home (`AX_USERFILES_ROOT`). Drafts are read from `.skill-draft/` in it, and from nowhere else. */
