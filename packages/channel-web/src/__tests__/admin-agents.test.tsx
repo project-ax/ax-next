@@ -17,7 +17,7 @@
  * `…/settings/agents/new` and `…/settings/agents/<id>/edit`), so the form
  * tests render the shell at the agents list and open it from there, as a
  * person does. AdminShell (wrapped in UserProvider) is also used for the
- * "Back to chat" shell-behavior test.
+ * "Back to Workspace" shell-behavior test.
  *
  *   1. AgentForm lists existing agents from `/admin/agents` and renders
  *      their displayName.
@@ -578,7 +578,7 @@ describe('AdminSettings — agents tab', () => {
     confirmSpy.mockRestore();
   });
 
-  it('clicking Back to chat calls onClose', async () => {
+  it('clicking Back to Workspace calls onClose', async () => {
     fetchMock.mockReset();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     // ProvidersPanel (default tab) hits /admin/credentials → { credentials: [] }.
@@ -604,8 +604,7 @@ describe('AdminSettings — agents tab', () => {
         <AdminShell isAdmin onClose={onClose} />
       </UserProvider>,
     );
-    // AdminSidebar's back button has text "chat" (with a ChevronLeft icon).
-    fireEvent.click(screen.getByRole('button', { name: /^Back to chat$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
     expect(onClose).toHaveBeenCalled();
   });
 });

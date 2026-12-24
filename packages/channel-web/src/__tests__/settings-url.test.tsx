@@ -174,7 +174,7 @@ describe('Settings URLs (S6b-3a)', () => {
     render(<App />);
     await openSettingsFromWorkspace();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
 
     await waitFor(() => expect(window.location.pathname).toBe('/workspace/tasks'));
     await expectFocusOnOpener();
@@ -189,7 +189,7 @@ describe('Settings URLs (S6b-3a)', () => {
     await heading('Sites');
     fireEvent.click(screen.getByRole('button', { name: /^Storage$/ }));
     await heading('Storage');
-    fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
 
     await waitFor(() => expect(window.location.pathname).toBe('/workspace/tasks'));
     await expectFocusOnOpener();
@@ -200,7 +200,7 @@ describe('Settings URLs (S6b-3a)', () => {
     render(<App />);
     await heading('Sites');
 
-    fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
 
     await waitFor(() => expect(window.location.pathname).toBe('/workspace'));
     await waitFor(userMenuTrigger);

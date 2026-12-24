@@ -670,7 +670,6 @@ const AppContent = ({
             route={settingsRoute}
             onNavigate={navigateSettings}
             onClose={closeSettings}
-            backLabel="workspace"
           />
         ) : (
           <WorkspaceShell

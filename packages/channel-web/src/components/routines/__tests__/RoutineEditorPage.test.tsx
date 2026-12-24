@@ -169,7 +169,7 @@ describe('the Settings routine editor on a page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(routineApi.update).toHaveBeenCalledTimes(1));
     // Mid-save, the person leaves for the workspace and chooses Discard.
-    fireEvent.click(screen.getByRole('button', { name: 'Back to workspace' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: DISCARD_TITLE })).getByRole('button', { name: 'Discard' }));
     await heading('Today');
     const where = window.location.pathname;
@@ -347,7 +347,7 @@ describe('closing Settings after an editor', () => {
     await openRoutinesFromTasks();
     fireEvent.click(screen.getByRole('link', { name: 'Back to Routines' }));
     await heading('Routines');
-    fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
     await heading('Tasks');
     expect(currentPath()).toBe('/workspace/tasks');
   });
@@ -356,14 +356,14 @@ describe('closing Settings after an editor', () => {
     await openRoutinesFromTasks();
     fireEvent.click(screen.getByRole('button', { name: /^Skills$/ }));
     await heading('Skills');
-    fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
     await heading('Tasks');
     expect(currentPath()).toBe('/workspace/tasks');
   });
 
   it('closed straight from the editor: back on Tasks', async () => {
     await openRoutinesFromTasks();
-    fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
     await heading('Tasks');
     expect(currentPath()).toBe('/workspace/tasks');
   });
