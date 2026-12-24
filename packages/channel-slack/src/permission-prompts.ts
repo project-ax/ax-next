@@ -1,12 +1,14 @@
-import { PluginError, type HookBus } from '@ax/core';
+import { PluginError, type AgentContext, type HookBus } from '@ax/core';
 import type { Answer, SubjectAnswer } from './answers.js';
 import { COPY } from './copy.js';
 import { cleanPromptSubject } from './format.js';
+import type { Prompt } from './prompts.js';
 import type { PermissionIn, SkillReach } from './turn-registry.js';
 
 /**
- * The two `chat:permission-request` cards, asked about in Slack (TASK-1095):
- * a host the sandbox was refused, and a catalog skill the agent asked to use.
+ * The `chat:permission-request` cards, asked about in Slack (TASK-1095): a
+ * host the sandbox was refused, and a catalog skill or a connector the agent
+ * asked to use.
  *
  * A HOST. The egress proxy lets a session reach only the hosts on its
  * allowlist; when the sandbox tries another, chat-orchestrator fires the
@@ -127,9 +129,44 @@ import type { PermissionIn, SkillReach } from './turn-registry.js';
  *   - Deny: nothing is called (the web app's "Not now" is its own record).
  *     skillDenied.
  *
+ * A CONNECTOR the agent asked to use (`request_connector`'s card, kind
+ * `connector`). The tool fires it only for someone who may change this
+ * agent's connectors, and says what adding it takes besides a yes. Nothing:
+ * Allow and Deny. A sign-in or a key, or a bus without the three hooks Allow
+ * calls: a link to the web app, and nothing is opened (`connectorPromptFor`).
+ * Its name is whatever the person who made it typed: shown only as the
+ * prompt's plain_text subject, like a skill's description. The card waits in
+ * Today too.
+ *
+ *   - Allow does what the web app's own Add does (channel-web
+ *     routes-workspace.ts `attachConnector`), as the prompt's user, every
+ *     check before the add:
+ *
+ *       1. and 2. the skill's two: `agents:resolve` at the gate, then the
+ *          prompt's conversation read back as its user's.
+ *       3. `connectors:get { userId, connectorId }`: they can still see it,
+ *          and it still takes nothing but a yes. A prompt lives a day.
+ *       4. `agents:attach-connector { actor, agentId, connectorId }`, joined.
+ *          It checks again that this person may change this agent's
+ *          connectors, and never as an admin, which the tool didn't count
+ *          either. The orchestrator then restarts the conversation's session
+ *          at their next message.
+ *
+ *       added, or already there                   → connectorAllowed
+ *       may not change this agent's connectors    → connectorNotAllowed (logged by code)
+ *       not theirs, gone, changed, unreadable,
+ *       a hook not on the bus                     → connectorFailed (logged by code)
+ *       anything else                             → thrown to the gate: "try again"
+ *
+ *   - Deny: nothing is called. connectorDenied.
+ *
+ * Known gap: a connector on a shared key that nobody has saved yet is added
+ * from here, where the web app refuses it: that check reads the vault, which
+ * isn't this plugin's to do for a connector.
+ *
  * Logs (`slack_prompt_failed`) name the install, the kind, a stage and a
- * code: never the host, the session, the skill, its description, an id or a
- * token.
+ * code: never the host, the session, the skill, its description, the
+ * connector, its name, an id or a token.
  */
 
 /**
@@ -244,7 +281,7 @@ export function createHostAnswer(d: { bus: HookBus }): SubjectAnswer {
 
 /** What Allow on a skill prompt calls (chat-orchestrator). Optional: without it, a skill card links to the web app. */
 export const APPLY_GRANT = 'agent:apply-capability-grant';
-/** The ownership read Allow makes first (@ax/conversations). Optional, as the grant is: one without the other links too. */
+/** The ownership read Allow on a skill or a connector makes first (@ax/conversations). Optional: without it, both link too. */
 export const CONVERSATION_GET = 'conversations:get';
 
 /** A skill card, as the turn registry hands it on (turn-registry.ts). */
@@ -304,6 +341,29 @@ export function skillPromptFor(
 
 /** conversations:get's refusals: not the person's (or gone), or its agent out of their reach. The web route's 404. */
 const NOT_THEIRS: ReadonlySet<string> = new Set(['not-found', 'forbidden']);
+
+/**
+ * The web route's ownership check: the prompt's conversation is its user's,
+ * and its frozen agent is the prompt's. `null` when it holds, else the code
+ * to log. A read: past the bus's deadline it acted on nothing, so a plain
+ * call. Any other failure is thrown to the gate.
+ */
+async function ownershipRefusal(bus: HookBus, ctx: AgentContext, prompt: Prompt): Promise<string | null> {
+  let read: unknown;
+  try {
+    read = await bus.call<{ conversationId: string; userId: string }, unknown>(CONVERSATION_GET, ctx, {
+      conversationId: prompt.conversationId,
+      userId: prompt.userId,
+    });
+  } catch (err) {
+    if (err instanceof PluginError && NOT_THEIRS.has(err.code)) return err.code;
+    throw err;
+  }
+  const conversation = isRecord(read) ? read['conversation'] : undefined;
+  if (!isRecord(conversation)) return 'bad-response';
+  return conversation['agentId'] === prompt.agentId ? null : 'other-agent';
+}
+
 /** The grant's one refusal: the skill left the catalog after it was asked for. Trying again can't help. */
 const GRANT_REFUSALS: ReadonlySet<string> = new Set(['skill-not-found']);
 
@@ -331,22 +391,9 @@ export function createSkillAnswer(d: { bus: HookBus; publicOrigin: string }): Su
     };
     if (!d.bus.hasService(CONVERSATION_GET) || !d.bus.hasService(APPLY_GRANT)) return failed('grant', 'unavailable');
 
-    // 2. The web route's ownership check: the prompt's conversation is its
-    // user's, and its frozen agent is the prompt's. A read: past the bus's
-    // deadline it acted on nothing, so a plain call.
-    let read: unknown;
-    try {
-      read = await d.bus.call<{ conversationId: string; userId: string }, unknown>(CONVERSATION_GET, ctx, {
-        conversationId: prompt.conversationId,
-        userId: prompt.userId,
-      });
-    } catch (err) {
-      if (err instanceof PluginError && NOT_THEIRS.has(err.code)) return failed('ownership', err.code);
-      throw err;
-    }
-    const conversation = isRecord(read) ? read['conversation'] : undefined;
-    if (!isRecord(conversation)) return failed('ownership', 'bad-response');
-    if (conversation['agentId'] !== prompt.agentId) return failed('ownership', 'other-agent');
+    // 2. The web route's ownership check.
+    const refused = await ownershipRefusal(d.bus, ctx, prompt);
+    if (refused !== null) return failed('ownership', refused);
 
     // 3. The grant, which checks nothing itself: everything in it is the prompt's.
     let out: unknown;
@@ -368,5 +415,108 @@ export function createSkillAnswer(d: { bus: HookBus; publicOrigin: string }): Su
     if (isRecord(out) && typeof out['attached'] === 'boolean') return { line: COPY.skillAllowed, settle: true };
     // It may have attached: the web app, not "try again".
     return failed('grant', 'bad-response');
+  };
+}
+
+// ── A connector ─────────────────────────────────────────────────────────────
+
+/** What Allow on a connector prompt calls, after CONVERSATION_GET (@ax/connectors, @ax/agents). Optional: without either, a link. */
+export const CONNECTOR_GET = 'connectors:get';
+export const ATTACH_CONNECTOR = 'agents:attach-connector';
+
+/** Every hook Allow on a connector prompt calls is on the bus. */
+function canAddConnector(bus: Pick<HookBus, 'hasService'>): boolean {
+  return [CONVERSATION_GET, CONNECTOR_GET, ATTACH_CONNECTOR].every((hook) => bus.hasService(hook));
+}
+
+/**
+ * How a connector card is asked about in Slack: `buttons` when adding it takes
+ * nothing but a yes and all of Allow's hooks are on the bus, else `web`, a
+ * link with nothing to click. The subject is raw either way: the draw cleans it.
+ */
+export function connectorPromptFor(
+  p: Extract<PermissionIn, { kind: 'connector' }>,
+  bus: Pick<HookBus, 'hasService'>,
+): { kind: 'buttons' | 'web'; subjectText: string } {
+  return {
+    kind: p.needs === 'nothing' && canAddConnector(bus) ? 'buttons' : 'web',
+    subjectText: COPY.connectorSubject(p.connectorId, p.name),
+  };
+}
+
+/** connectors:get's answer, as far as it says whether adding the connector takes a sign-in or a key; null when it can't be read. */
+function takesMoreThanAYes(read: unknown): boolean | null {
+  const connector = isRecord(read) ? read['connector'] : undefined;
+  const capabilities = isRecord(connector) ? connector['capabilities'] : undefined;
+  const credentials = isRecord(capabilities) ? capabilities['credentials'] : undefined;
+  if (!isRecord(connector) || !Array.isArray(credentials)) return null;
+  // On a shared key, only a sign-in is still the person's to do.
+  if (connector['keyMode'] === 'workspace') return credentials.some((c) => !isRecord(c) || c['kind'] === 'oauth');
+  return credentials.length > 0;
+}
+
+export function createConnectorAnswer(d: { bus: HookBus; publicOrigin: string }): SubjectAnswer {
+  const todayLink = `${d.publicOrigin}/workspace`;
+
+  return async (ctx, prompt, action, extra) => {
+    const subject = prompt.subject;
+    const closed: Answer = { line: COPY.promptClosed, settle: true };
+    // The gate hands this answer connector prompts only.
+    if (subject.kind !== 'connector') return closed;
+    if (action === 'deny') return { line: COPY.connectorDenied, settle: true };
+    if (action !== 'allow') return closed;
+
+    /** Not added, for a reason trying again can't change: logged by code. */
+    const failed = (
+      stage: 'ownership' | 'connector' | 'attach',
+      code: string,
+      line: string = COPY.connectorFailed(todayLink),
+    ): Answer => {
+      try {
+        ctx.logger.warn('slack_prompt_failed', { installId: extra.install.installId, kind: 'connector', stage, code });
+      } catch {
+        // A log line never changes an answer.
+      }
+      return { line, settle: true };
+    };
+    if (!canAddConnector(d.bus)) return failed('attach', 'unavailable');
+
+    const refused = await ownershipRefusal(d.bus, ctx, prompt);
+    if (refused !== null) return failed('ownership', refused);
+
+    // The attach takes any well-formed id: whether it exists, is theirs to see, and still takes only a yes is asked here.
+    let read: unknown;
+    try {
+      read = await d.bus.call<{ userId: string; connectorId: string }, unknown>(CONNECTOR_GET, ctx, {
+        userId: prompt.userId,
+        connectorId: subject.connectorId,
+      });
+    } catch (err) {
+      if (err instanceof PluginError && err.code === 'not-found') return failed('connector', err.code);
+      throw err;
+    }
+    const more = takesMoreThanAYes(read);
+    if (more !== false) return failed('connector', more === null ? 'bad-response' : 'needs-changed');
+
+    let out: unknown;
+    try {
+      out = await d.bus.callJoined<
+        { actor: { userId: string; isAdmin: boolean }; agentId: string; connectorId: string },
+        unknown
+      >(ATTACH_CONNECTOR, ctx, {
+        actor: { userId: prompt.userId, isAdmin: false },
+        agentId: prompt.agentId,
+        connectorId: subject.connectorId,
+      });
+    } catch (err) {
+      if (!(err instanceof PluginError)) throw err;
+      if (err.code === 'forbidden') return failed('attach', err.code, COPY.connectorNotAllowed);
+      if (err.code === 'not-found') return failed('attach', err.code);
+      throw err;
+    }
+    // `changed: false` is a connector the agent already had: added all the same.
+    if (isRecord(out) && typeof out['changed'] === 'boolean') return { line: COPY.connectorAllowed, settle: true };
+    // It may have added it: the web app, not "try again".
+    return failed('attach', 'bad-response');
   };
 }

@@ -68,16 +68,12 @@ const skill = (skillId: string) => ({
   slots: [],
 });
 
-// Slice 2c — the in-chat connector card is gone. A pre-upgrade one is cast
-// through `unknown`: the wire type no longer has to admit it.
-const oldConnectorCard = (connectorId: string) =>
-  ({
-    kind: 'connector',
-    connectorId,
-    name: connectorId,
-    hosts: [],
-    slots: [],
-  }) as unknown as Parameters<ChunkBuffer['appendPermissionCard']>[1];
+const connector = (connectorId: string) => ({
+  kind: 'connector' as const,
+  connectorId,
+  name: 'Help desk',
+  needs: 'nothing' as const,
+});
 
 describe('GET /api/workspace/grants', () => {
   let bus: HookBus;
@@ -214,22 +210,74 @@ describe('GET /api/workspace/grants', () => {
     });
   });
 
-  it('never lists an old connector card (slice 2c)', async () => {
-    buffer.appendPermissionCard('cnv-ann', oldConnectorCard('github'), {
-      userId: 'u-ann',
+  describe('a connector card', () => {
+    /** The agents this person can use, each with what is attached and turned off. */
+    function registerConnectors(o: { attached?: string[]; resolveFails?: boolean; listFails?: boolean } = {}) {
+      const asked: unknown[] = [];
+      const attached = o.attached ?? [];
+      bus.registerService('agents:resolve', 'agents', async (_ctx, input) => {
+        if (o.resolveFails === true) throw new Error('agents is having a day');
+        const { agentId, userId } = input as { agentId: string; userId: string };
+        asked.push({ agentId, userId });
+        return {
+          agent: { id: agentId, ownerId: userId, connectorAttachments: attached, connectorExclusions: ['off'] },
+        };
+      });
+      bus.registerService('connectors:list-effective', 'connectors', async (_ctx, input) => {
+        if (o.listFails === true) throw new Error('connectors is having a day');
+        asked.push(input);
+        const { attachmentIds } = input as { attachmentIds: string[] };
+        return { connectors: attachmentIds.map((id) => ({ summary: { id, name: id }, source: 'attached' })) };
+      });
+      return { asked, attached };
+    }
+    const ann = { userId: 'u-ann', agentId: 'a-quill' };
+    const row = (connectorId: string, conversationId = 'cnv-ann') => ({
+      conversationId,
       agentId: 'a-quill',
-    });
-    buffer.appendPermissionCard('cnv-ann', skill('linear'), {
-      userId: 'u-ann',
-      agentId: 'a-quill',
+      request: connector(connectorId),
     });
 
-    const captured = await read({ id: 'u-ann' });
-    expect(captured.statusCode).toBe(200);
-    expect(captured.body).toEqual({
-      grants: [
-        { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('linear') },
-      ],
+    it('is still waiting after a reload, and gone for good once the agent has the connector', async () => {
+      const { asked, attached } = registerConnectors();
+      buffer.appendPermissionCard('cnv-ann', connector('help-desk'), ann);
+      buffer.appendPermissionCard('cnv-ann', connector('calendar'), ann);
+      expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [row('help-desk'), row('calendar')] });
+
+      // Added: by this route, by a sign-in's callback, from Slack or from the
+      // agent's settings. Nothing tells this process, so the read looks.
+      attached.push('help-desk');
+      expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [row('calendar')] });
+      expect(asked.at(-1)).toEqual({ userId: 'u-ann', attachmentIds: ['help-desk'], exclusions: ['off'] });
+
+      // Removed again later: the old question must not come back by itself.
+      attached.pop();
+      expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [row('calendar')] });
+    });
+
+    it('one answer settles it wherever that agent asked', async () => {
+      registerConnectors({ attached: ['help-desk'] });
+      buffer.appendPermissionCard('cnv-ann', connector('help-desk'), ann);
+      buffer.appendPermissionCard('cnv-two', connector('help-desk'), ann);
+      expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [] });
+    });
+
+    it.each([
+      ['the agent read fails', { resolveFails: true }],
+      ['the connector read fails', { listFails: true }],
+    ])('is kept when %s: a question asked twice beats one nobody sees', async (_name, o) => {
+      registerConnectors(o);
+      buffer.appendPermissionCard('cnv-ann', connector('help-desk'), ann);
+      const captured = await read({ id: 'u-ann' });
+      expect(captured.statusCode).toBe(200);
+      expect(captured.body).toEqual({ grants: [row('help-desk')] });
+    });
+
+    it('costs a read with only skill cards nothing', async () => {
+      const { asked } = registerConnectors();
+      buffer.appendPermissionCard('cnv-ann', skill('linear'), ann);
+      await read({ id: 'u-ann' });
+      expect(asked).toEqual([]);
     });
   });
 
@@ -373,20 +421,31 @@ describe('GET /api/workspace/grants', () => {
       expect(after.body).toEqual({ grants: [] });
     });
 
-    it('a connector decline is refused and writes nothing (slice 2c)', async () => {
+    it('a declined connector stays down on a reload, and comes back only when the agent asks again', async () => {
       const store = registerStorage();
-      buffer.appendPermissionCard('cnv-ann', oldConnectorCard('github'), {
-        userId: 'u-ann',
-        agentId: 'a-quill',
-      });
+      const ann = { userId: 'u-ann', agentId: 'a-quill' };
+      buffer.appendPermissionCard('cnv-ann', connector('github'), ann);
+      // A skill of the same name is another question.
+      buffer.appendPermissionCard('cnv-ann', skill('github'), ann);
+      const skillRow = { conversationId: 'cnv-ann', agentId: 'a-quill', request: skill('github') };
 
       const posted = await decline(
         { id: 'u-ann' },
         { agentId: 'a-quill', kind: 'connector', subjectId: 'github' },
       );
-      expect(posted.statusCode).toBe(400);
-      expect(posted.body).toEqual({ error: 'invalid-grant' });
-      expect(store.size).toBe(0);
+      expect(posted.statusCode).toBe(200);
+      expect(posted.body).toEqual({ declined: true });
+      expect([...store.keys()]).toEqual([grantDeclineKey('u-ann', 'a-quill', 'connector', 'github')]);
+      expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [skillRow] });
+
+      clock += 1;
+      buffer.appendPermissionCard('cnv-ann', connector('github'), ann);
+      expect((await read({ id: 'u-ann' })).body).toEqual({
+        grants: [
+          { conversationId: 'cnv-ann', agentId: 'a-quill', request: connector('github') },
+          skillRow,
+        ],
+      });
     });
 
     it('an old connector "Not now" marker is swept like any dead marker (slice 2c)', async () => {

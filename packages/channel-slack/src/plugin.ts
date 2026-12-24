@@ -54,7 +54,7 @@ import { logCode } from './log-code.js';
 import { createMentionNames } from './mention-names.js';
 import { runMigrations, type ChannelSlackDatabase } from './migrations.js';
 import { createMutex } from './mutex.js';
-import { createHostAnswer, createSkillAnswer } from './permission-prompts.js';
+import { createConnectorAnswer, createHostAnswer, createSkillAnswer } from './permission-prompts.js';
 import { createPromptRegistry } from './prompts.js';
 import { systemClock } from './reply-stream.js';
 import { createEventRouter } from './router.js';
@@ -243,6 +243,7 @@ export const TURN_EVENTS_KEY = `${PLUGIN_NAME}/turns`;
 
 const HELD_DEGRADATION = 'a call held in a Slack turn links to Today instead of showing Allow and Deny buttons';
 const SKILL_DEGRADATION = 'a skill request in a Slack turn links to the web app instead of showing buttons';
+const CONNECTOR_DEGRADATION = 'a connector request in a Slack turn links to the web app instead of showing buttons';
 
 const RESET_LEFT_APP_HINT =
   'The reset removed this install from AX, not from Slack. Delete the app at ' +
@@ -346,6 +347,10 @@ export function createChannelSlackPlugin(config: ChannelSlackConfig): Plugin {
         // skill card gets a link to the web app instead (skillPromptFor).
         { hook: 'agent:apply-capability-grant', degradation: SKILL_DEGRADATION },
         { hook: 'conversations:get', degradation: SKILL_DEGRADATION },
+        // Allow on a connector prompt: after the same read back, the
+        // connector's own, then the add. Without either, a link as well.
+        { hook: 'connectors:get', degradation: CONNECTOR_DEGRADATION },
+        { hook: 'agents:attach-connector', degradation: CONNECTOR_DEGRADATION },
         // An Allow binds the continuation it woke to the conversation, as the web app does (decision-answer.ts).
         {
           hook: 'conversations:bind-session',
@@ -582,6 +587,7 @@ export function createChannelSlackPlugin(config: ChannelSlackConfig): Plugin {
                   }),
                   host: createHostAnswer({ bus }),
                   skill: createSkillAnswer({ bus, publicOrigin }),
+                  connector: createConnectorAnswer({ bus, publicOrigin }),
                 },
               }),
               // Decline in a bot request's DM (TASK-1170): the clicker re-proved

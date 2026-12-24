@@ -35,8 +35,8 @@ import {
  *     for Slack's ids, AGENT_ID_MAX for AX's), and the ids that say who may
  *     answer and who the answer runs as (install, asker, user, agent,
  *     conversation) aren't empty. A subject is of a kind something here
- *     answers (a decision, a host, a skill), each of its fields a non-empty
- *     string no longer than its cap (AGENT_ID_MAX for AX's ids and a skill's,
+ *     answers (a decision, a host, a skill, a connector), each of its fields a
+ *     non-empty string no longer than its cap (AGENT_ID_MAX for an id,
  *     PROMPT_HOST_MAX for a host), and the subject text a string no longer
  *     than a Slack message (EVENT_TEXT_MAX). Else `add` throws. A cheap
  *     backstop: the caller bounds what it hands in, and this registry bounds
@@ -78,7 +78,9 @@ export type PromptSubject =
   // then kept on the agent's allowed sites, added by the asker (permission-prompts.ts).
   | { readonly kind: 'host'; readonly host: string; readonly sessionId: string }
   // A catalog skill the agent asked to use, attached for the asker on Allow (permission-prompts.ts).
-  | { readonly kind: 'skill'; readonly skillId: string };
+  | { readonly kind: 'skill'; readonly skillId: string }
+  // A connector the agent asked to use, added to it as the asker on Allow (permission-prompts.ts).
+  | { readonly kind: 'connector'; readonly connectorId: string };
 
 /** The turn a prompt belongs to: who may answer it, and who the answer runs as. */
 export interface PromptContext {
@@ -215,6 +217,8 @@ function subjectOf(s: PromptSubject): PromptSubject {
       });
     case 'skill':
       return Object.freeze({ kind: 'skill', skillId: field(s.skillId, AGENT_ID_MAX) });
+    case 'connector':
+      return Object.freeze({ kind: 'connector', connectorId: field(s.connectorId, AGENT_ID_MAX) });
     default:
       // The type names every kind. A cast mustn't get one nothing here answers past it.
       throw new PromptRegistryError('prompt-subject-unknown');

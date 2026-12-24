@@ -574,6 +574,7 @@ export function TodayView({
                           <GrantRow
                             key={g.key}
                             grant={g}
+                            agentName={agentFor(g.agentId)?.name ?? null}
                             onResolved={onGrantResolved}
                             onGranted={onGranted}
                           />

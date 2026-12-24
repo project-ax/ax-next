@@ -31,7 +31,7 @@ const lead = [
 ].join('\n');
 
 const RESEND =
-  "When you ask to connect a capability and the result says they've been asked to approve it, tell them to send their message again once they've allowed it: " +
+  "When you ask to connect a capability, such as a skill or a connector, and the result says they've been asked to approve it, tell them to send their message again once they've allowed it: " +
   "allowing it doesn't pick this conversation back up on its own, whatever a tool's description or what you're told about connecting capabilities says.";
 const DM_LINE = `This is a private Slack DM with your owner. They can approve anything that needs approval. ${RESEND}`;
 const MEMBER_LINE = `This is a Slack channel, and the person writing is one of your people. They can approve anything that needs approval. ${RESEND}`;

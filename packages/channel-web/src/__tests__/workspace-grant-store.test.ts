@@ -29,7 +29,14 @@ const skill = (skillId = 'linear'): PermissionRequest => ({
   slots: [{ slot: 'api_key', kind: 'api-key' }],
 });
 
-/** An in-chat connector card from before slice 2c — no longer a kind. */
+const connector = (connectorId = 'help-desk'): PermissionRequest => ({
+  kind: 'connector',
+  connectorId,
+  name: 'Help desk',
+  needs: 'nothing',
+});
+
+/** The connector card slice 2c retired: no `needs`, so nothing to ask with. */
 const oldConnectorCard = (connectorId = 'linear'): unknown => ({
   kind: 'connector',
   connectorId,
@@ -64,22 +71,28 @@ beforeEach(() => {
 
 describe('grantKey — identity per kind', () => {
   test('a grant is identified by its subject, not by the frame that carried it', () => {
-    expect(grantKey(skill('linear'))).toBe('skill:linear');
-    expect(grantKey(host('example.org'))).toBe('host:example.org');
+    expect(grantKey(skill('linear'), 'a-quill')).toBe('skill:linear');
+    expect(grantKey(host('example.org'), 'a-quill')).toBe('host:example.org');
   });
 
-  test('the two kinds cannot collide on one subject name', () => {
-    // A skill and a host can share a name — they are still two grants.
-    const keys = new Set([grantKey(skill('linear')), grantKey(host('linear'))]);
-    expect(keys.size).toBe(2);
+  test('the kinds cannot collide on one subject name', () => {
+    // A skill, a host and a connector can share a name — they are still three grants.
+    const keys = new Set(
+      [skill('linear'), host('linear'), connector('linear')].map((r) => grantKey(r, 'a-quill')),
+    );
+    expect(keys.size).toBe(3);
+  });
+
+  test("a connector's key holds the agent too: the question names it", () => {
+    expect(grantKey(connector(), 'a-quill')).not.toBe(grantKey(connector(), 'a-scout'));
   });
 
   test("a host's key ignores the session it was raised on", () => {
     // The person is answering a question about a SITE. Two sessions blocked on
     // the same host is still one question; the newer session id wins for the
     // POST, which `raise` handles by replacing in place.
-    expect(grantKey(host('example.org', 's-1'))).toBe(
-      grantKey(host('example.org', 's-2')),
+    expect(grantKey(host('example.org', 's-1'), 'a-quill')).toBe(
+      grantKey(host('example.org', 's-2'), 'a-quill'),
     );
   });
 });
@@ -136,6 +149,17 @@ describe('raise — the origin rides along (TASK-351)', () => {
     const grants = getWorkspaceGrantSnapshot().grants;
     expect(grants).toHaveLength(1);
     expect(grants[0]?.agentId).toBe('a-scout');
+  });
+
+  test('two agents asking for one connector is two rows: a yes to one is not a yes to the other', () => {
+    workspaceGrantActions.raise(connector(), from('a-quill'));
+    workspaceGrantActions.raise(connector(), from('a-scout'));
+    workspaceGrantActions.raise(connector(), from('a-quill'));
+    const grants = getWorkspaceGrantSnapshot().grants;
+    expect(grants.map((g) => g.agentId)).toEqual(['a-quill', 'a-scout']);
+
+    workspaceGrantActions.resolve(grants[0]!.key);
+    expect(getWorkspaceGrantSnapshot().grants.map((g) => g.agentId)).toEqual(['a-scout']);
   });
 
   test('a re-raise cannot silently keep a stale origin', () => {

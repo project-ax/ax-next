@@ -128,10 +128,10 @@ const ShownCapsSchema = z.object({
   pypi: z.array(z.string()).max(SHOWN_LIST_MAX),
 });
 
-// The decision names a skill. Slice 2c removed the in-chat connector card (an
-// agent-proposed connector now goes to the workspace admins), so a body naming a
-// `connectorId` — or any other unknown key — is refused by `.strict()` with a
-// 400 rather than silently read as something else. The server stays
+// The decision names a skill. A connector card's Add goes to the agent's own
+// connectors route instead, so a body naming a `connectorId` — or any other
+// unknown key — is refused by `.strict()` with a 400 rather than silently read
+// as something else. The server stays
 // authoritative: the subject id is only an identifier matched host-side, never
 // a capability.
 export const PermissionDecisionRequest = z

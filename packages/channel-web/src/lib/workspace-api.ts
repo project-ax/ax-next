@@ -1292,11 +1292,12 @@ function decisionPost<T>(id: string, action: string): Promise<T> {
 let warnedRetiredConnectorGrant = false;
 
 /**
- * Slice 2c removed the in-chat connector card: an agent-proposed connector
- * goes to the workspace admins. A server from before that may still answer
- * `/grants` with a `kind:'connector'` row. That kind is KNOWN and retired, so
- * the row is dropped (with one warning) rather than failing the whole read;
- * a kind this build has never heard of still fails it, as before.
+ * Slice 2c removed the card that PROPOSED a connector: that goes to the
+ * workspace admins. A server from before that may still answer `/grants` with
+ * one: `kind:'connector'` like today's card, but with no `needs`. That shape is
+ * KNOWN and retired, so the row is dropped (with one warning) rather than
+ * failing the whole read; a kind this build has never heard of still fails it,
+ * as before.
  */
 function dropRetiredConnectorGrants(body: unknown): unknown {
   if (!isRecord(body) || !Array.isArray(body.grants)) return body;
@@ -1305,7 +1306,8 @@ function dropRetiredConnectorGrants(body: unknown): unknown {
       !(
         isRecord(g) &&
         isRecord((g as { request?: unknown }).request) &&
-        ((g as { request: Record<string, unknown> }).request.kind === 'connector')
+        (g as { request: Record<string, unknown> }).request.kind === 'connector' &&
+        !isRenderableGrant((g as { request: unknown }).request)
       ),
   );
   if (kept.length === body.grants.length) return body;
@@ -1581,7 +1583,7 @@ export const workspaceApi = {
     //
     // (The store refuses an unknown kind as well, which is what covers the SSE
     // stream — that path has no shape guard at all. Here it is a WHOLE-page
-    // failure on purpose — except for the one RETIRED kind, `connector`, which
+    // failure on purpose — except for the one RETIRED card, which
     // `dropRetiredConnectorGrants` takes out first (slice 2c): a server answering `/grants` with a row we cannot
     // read is news about the server, and the mount path already knows how to
     // say "I could not check" without pretending the day is empty.)
@@ -2001,9 +2003,8 @@ export const workspaceApi = {
    *
    * `host` grants never come here. They are turn-scoped and the server does not
    * enumerate them, so a host refusal cannot be replayed and recording one would
-   * wrongly answer a later session's question in advance — hence `kind` is only
-   * `skill` rather than the full `PermissionRequest['kind']` (slice 2c removed the
-   * in-chat connector card).
+   * wrongly answer a later session's question in advance — hence `kind` is
+   * `skill` or `connector` rather than the full `PermissionRequest['kind']`.
    *
    * No storage key and no timestamp on the wire (invariant 1): the three ids are
    * product vocabulary, and the server stamps the instant itself. The `agentId`
@@ -2015,7 +2016,7 @@ export const workspaceApi = {
    * write it. Both are worth reporting: a refusal we failed to record is one
    * the person will be asked again.
    */
-  declineGrant: (agentId: string, kind: 'skill', subjectId: string) =>
+  declineGrant: (agentId: string, kind: 'skill' | 'connector', subjectId: string) =>
     req<{ declined: boolean }>('/grants/decline', {
       method: 'POST',
       body: { agentId, kind, subjectId },

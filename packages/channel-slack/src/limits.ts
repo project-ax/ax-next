@@ -294,13 +294,13 @@ export const PROMPT_SUBJECT_MAX = 400;
  */
 export const PROMPT_HOST_MAX = 253;
 /**
- * The most permission prompts (a host the sandbox was refused, a skill the
- * agent asked to use, a skill's link to the web app) one reply posts after
- * it. Each is a message in the thread, and Slack takes about one a second
- * per channel; anything past this is counted in the log
- * (`slack_permission_skipped`). Skills past it get one line after the
- * prompts, counting them and pointing at Today, where they wait (TASK-1155);
- * a host past it is asked about again when the agent needs it.
+ * The most permission prompts (a host the sandbox was refused, a skill or a
+ * connector the agent asked to use, or its link to the web app) one reply
+ * posts after it. Each is a message in the thread, and Slack takes about one
+ * a second per channel; anything past this is counted in the log
+ * (`slack_permission_skipped`). Skills and connectors past it get one line
+ * after the prompts, counting them and pointing at Today, where they wait
+ * (TASK-1155); a host past it is asked about again when the agent needs it.
  */
 export const PERMISSION_PROMPTS_PER_TURN_MAX = 3;
 /**

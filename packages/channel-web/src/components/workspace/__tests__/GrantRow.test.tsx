@@ -51,6 +51,7 @@ import {
   SLOT_HINT,
   connectorSetupHint,
   grantTitle,
+  type SkillOrHostRequest,
 } from '@/lib/grant-copy';
 import { connectorAccessCopy } from '@/lib/connector-access-copy';
 import { humanizeId, humanizeSlotLabel } from '@/lib/humanize';
@@ -72,7 +73,8 @@ function row(
   const onResolved = vi.fn();
   const { unmount } = render(
     <GrantRow
-      grant={{ key: grantKey(request), request, conversationId, agentId: 'a-quill' }}
+      agentName={null}
+      grant={{ key: grantKey(request, 'a-quill'), request, conversationId, agentId: 'a-quill' }}
       onResolved={onResolved}
       onGranted={onGranted}
     />,
@@ -113,7 +115,7 @@ const hostReq: PermissionRequest = {
  * and a connector key the agent doesn't have yet (`linear_token`). "Linear" is in the title, the saved account and the
  * connector hint, which is why the order pins below compare elements, not words.
  */
-const fullSkillReq: PermissionRequest = {
+const fullSkillReq: SkillOrHostRequest = {
   kind: 'skill', skillId: 'linear-issues', description: 'File and read Linear issues', authored: true,
   hosts: ['api.linear.app', 'uploads.linear.app'],
   slots: [
@@ -168,7 +170,7 @@ function heldFetch(body: unknown) {
 }
 
 /** The row's own scope, `grant-<key>`: everything under its title. */
-const scopeOf = (request: PermissionRequest): HTMLElement => screen.getByTestId(`grant-${grantKey(request)}`);
+const scopeOf = (request: PermissionRequest): HTMLElement => screen.getByTestId(`grant-${grantKey(request, 'a-quill')}`);
 
 /** The names of the buttons in a scope, in document order. */
 const buttonNames = (scope: HTMLElement): Array<string | null> =>
@@ -622,7 +624,7 @@ describe('turning a grant down (TASK-444)', () => {
     // used to be cleared: `workspace-grant-drafts.ts` outlives the component
     // (TASK-389), and `values` is what THIS render is painting. A row that
     // clears the draft and goes on showing the secret has withdrawn nothing.
-    expect(getGrantDraft(grantKey(skillReq))).toEqual({});
+    expect(getGrantDraft(grantKey(skillReq, 'a-quill'))).toEqual({});
     expect(screen.getByLabelText('API key')).toHaveValue('');
     await waitFor(() => expect(onResolved).toHaveBeenCalled());
   });
@@ -639,7 +641,7 @@ describe('turning a grant down (TASK-444)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: GRANT_REJECT_LABEL }));
 
-    expect(getGrantDraft(grantKey(skillReq))).toEqual({});
+    expect(getGrantDraft(grantKey(skillReq, 'a-quill'))).toEqual({});
     expect(screen.getByLabelText('API key')).toHaveValue('');
     expect(await screen.findByText(HTTP_UNAVAILABLE)).toBeInTheDocument();
   });
@@ -766,7 +768,8 @@ describe('a half-typed value surviving the row leaving and re-entering the threa
   test('a partially-typed key survives unmount and remount', () => {
     const { unmount } = render(
       <GrantRow
-        grant={{ key: grantKey(skillReq), request: skillReq, conversationId: 'cnv-1', agentId: 'a-quill' }}
+        agentName={null}
+        grant={{ key: grantKey(skillReq, 'a-quill'), request: skillReq, conversationId: 'cnv-1', agentId: 'a-quill' }}
         onResolved={vi.fn()}
         onGranted={vi.fn(async () => true)}
       />,
@@ -781,7 +784,8 @@ describe('a half-typed value surviving the row leaving and re-entering the threa
 
     render(
       <GrantRow
-        grant={{ key: grantKey(skillReq), request: skillReq, conversationId: 'cnv-1', agentId: 'a-quill' }}
+        agentName={null}
+        grant={{ key: grantKey(skillReq, 'a-quill'), request: skillReq, conversationId: 'cnv-1', agentId: 'a-quill' }}
         onResolved={vi.fn()}
         onGranted={vi.fn(async () => true)}
       />,
@@ -803,7 +807,7 @@ describe('a half-typed value surviving the row leaving and re-entering the threa
     // credential write `okFetch` also satisfies — wait on the draft itself
     // rather than an intermediate fetch call, so this doesn't depend on
     // exactly which microtask ordering resolves first.
-    await waitFor(() => expect(getGrantDraft(grantKey(skillReq))).toEqual({}));
+    await waitFor(() => expect(getGrantDraft(grantKey(skillReq, 'a-quill'))).toEqual({}));
   });
 
   test('turning the grant down clears the draft too', async () => {
@@ -819,7 +823,7 @@ describe('a half-typed value surviving the row leaving and re-entering the threa
     });
     fireEvent.click(screen.getByRole('button', { name: /not now/i }));
 
-    expect(getGrantDraft(grantKey(skillReq))).toEqual({});
+    expect(getGrantDraft(grantKey(skillReq, 'a-quill'))).toEqual({});
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });
 });
@@ -885,7 +889,7 @@ describe('access disclosure (TASK-700)', () => {
     row(saved, 'cnv-1', vi.fn(async () => false));
     expect(screen.getByTestId(NOTICE)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
-    const line = await waitFor(() => grantLanding(grantKey(saved)));
+    const line = await waitFor(() => grantLanding(grantKey(saved, 'a-quill')));
     expect(line.textContent).toBe(GRANT_NOT_RESUMED);
     expect(screen.queryByTestId(NOTICE)).toBeNull();
   });
@@ -959,7 +963,7 @@ describe('a grant that needs a connector key', () => {
 
   test('Connect writes no connector key — not even one left in a draft — and posts the decision', async () => {
     const fetchMock = okFetch();
-    const key = grantKey(connectorSlotReq);
+    const key = grantKey(connectorSlotReq, 'a-quill');
     setGrantDraftValue(key, 'api_key', 'lin_left_over');
     const { onResolved } = row(connectorSlotReq);
     fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
@@ -1158,7 +1162,7 @@ describe('S7b-4: each arm keeps its order, gating and busy state', () => {
       fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_test_123' } });
       fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
 
-      await waitFor(() => grantLanding(grantKey(fullSkillReq)));
+      await waitFor(() => grantLanding(grantKey(fullSkillReq, 'a-quill')));
       const scope = scopeOf(fullSkillReq);
       expect(scope.textContent).toBe(GRANT_NOT_RESUMED + GRANT_NOT_RESUMED_DISMISS);
       expectDocumentOrder([screen.getByText(grantTitle(fullSkillReq)), scope]);
@@ -1182,7 +1186,7 @@ describe('S7b-4: each arm keeps its order, gating and busy state', () => {
       fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_test_123' } });
       fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
 
-      await waitFor(() => grantLanding(grantKey(fullSkillReq)));
+      await waitFor(() => grantLanding(grantKey(fullSkillReq, 'a-quill')));
       expect(buttonNames(scopeOf(fullSkillReq))).toEqual([GRANT_NOT_RESUMED_DISMISS]);
     });
   });
@@ -1316,13 +1320,13 @@ describe('S7b-4: each arm keeps its order, gating and busy state', () => {
       );
 
       fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_test_123' } });
-      expect(getGrantDraft(grantKey(skillReq))).toEqual({ api_key: 'lin_test_123' });
+      expect(getGrantDraft(grantKey(skillReq, 'a-quill'))).toEqual({ api_key: 'lin_test_123' });
       fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
 
-      const line = await waitFor(() => grantLanding(grantKey(skillReq)));
+      const line = await waitFor(() => grantLanding(grantKey(skillReq, 'a-quill')));
       expect(line.textContent).toBe(GRANT_NOT_RESUMED);
       expect(screen.queryByRole('alert')).toBeNull();
-      expect(getGrantDraft(grantKey(skillReq))).toEqual({});
+      expect(getGrantDraft(grantKey(skillReq, 'a-quill'))).toEqual({});
       expect(onResolved).not.toHaveBeenCalled();
     });
   });
@@ -1481,7 +1485,7 @@ describe('S7b-4: the host arm on package parts', () => {
 
     fireEvent.click(screen.getByRole('button', { name: answer }));
 
-    const landing = await waitFor(() => grantLanding(grantKey(request)));
+    const landing = await waitFor(() => grantLanding(grantKey(request, 'a-quill')));
     // Focus lands on the words that say what went wrong, not on a box around them.
     expect(landing.getAttribute('role')).toBe('alert');
     // The same node, not one that looks like it: `toEqual` would compare the two structurally.

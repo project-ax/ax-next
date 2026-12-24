@@ -1,4 +1,4 @@
-import type { BoardState, DecisionsPage } from '@/lib/workspace-api';
+import type { BoardState, DecisionsPage, GrantsPage } from '@/lib/workspace-api';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-types';
 import type { Answers } from '../lib/answers';
 import { ago, DAY } from '../lib/clock';
@@ -63,4 +63,26 @@ export const busyToday: Answers = {
       },
     ],
   } satisfies DecisionsPage,
+};
+
+const wants = (agentId: string, connectorId: string, name: string, needs: 'nothing' | 'sign-in' | 'key'): GrantsPage['grants'][number] => ({
+  agentId,
+  conversationId: `chat-${connectorId}`,
+  request: { kind: 'connector', connectorId, name, needs },
+});
+
+/** Juniper asks for a connector that takes nothing but a yes. */
+export const connectorAsked: Answers = {
+  'GET /api/workspace/grants': { grants: [wants(JUNIPER, 'help-desk', 'Help desk', 'nothing')] } satisfies GrantsPage,
+};
+
+/** One card for each thing adding a connector can take. */
+export const connectorsAsked: Answers = {
+  'GET /api/workspace/grants': {
+    grants: [
+      wants(JUNIPER, 'help-desk', 'Help desk', 'nothing'),
+      wants(FERN, 'calendar', 'Team calendar', 'sign-in'),
+      wants(JUNIPER, 'shipping', 'Parcel tracking', 'key'),
+    ],
+  } satisfies GrantsPage,
 };

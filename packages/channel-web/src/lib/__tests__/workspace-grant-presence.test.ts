@@ -30,7 +30,7 @@ const skill = (skillId = 'linear'): PermissionRequest => ({
 });
 
 const grant = (agentId = 'a-quill', request = skill()): WorkspaceGrant => ({
-  key: grantKey(request),
+  key: grantKey(request, agentId),
   request,
   agentId,
   conversationId: 'cnv-1',
@@ -81,6 +81,24 @@ describe('the thread is the exception', () => {
         visible: false,
       }),
     ).toBe(false);
+  });
+});
+
+describe('a connector grant stays put behind another tab', () => {
+  // Its answer is given in more than one place: a sign-in opens over (or in
+  // front of) this tab, and a key is copied out of another one. Dropping the
+  // row then would drop the sign-in we are waiting for, or the open form.
+  const connector: PermissionRequest = {
+    kind: 'connector',
+    connectorId: 'help-desk',
+    name: 'Help desk',
+    needs: 'sign-in',
+  };
+
+  test('hidden or not, its own agent’s thread keeps it', () => {
+    const at = (id: string) => ({ route: { kind: 'agent', id, tab: 'chat' } as WorkspaceRoute, visible: false });
+    expect(grantBelongsInThread(grant('a-quill', connector), at('a-quill'))).toBe(true);
+    expect(grantBelongsInThread(grant('a-quill', connector), at('a-scout'))).toBe(false);
   });
 });
 

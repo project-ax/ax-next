@@ -23,10 +23,10 @@ import type { TurnMode } from './turn.js';
  *
  *   - `chat:permission-request` (a card asking the person's OK): a `host` card
  *     names its turn by the payload's `reqId` (the firing ctx is the egress
- *     proxy's, not the turn's); a `skill` card is matched by the firing ctx's
- *     conversation (the broker fires it from the runner's IPC ctx: a fresh
- *     reqId, the real conversation), to every sink in it. Any other `kind` is
- *     dropped. channel-web `sse.ts:590-619` does the same.
+ *     proxy's, not the turn's); a `skill` or `connector` card is matched by
+ *     the firing ctx's conversation (the broker fires it from the runner's IPC
+ *     ctx: a fresh reqId, the real conversation), to every sink in it. Any
+ *     other `kind` is dropped. channel-web's `sse.ts` does the same.
  *
  * That last condition is ours, not channel-web's. A dark turn-end before a
  * turn has begun is another turn's: a warm agent's reaction to a Deny runs
@@ -76,11 +76,14 @@ export interface SkillReach {
  * when the card's `hosts` or `packages` isn't the broker's shape (an array of
  * strings; a record whose `npm` and `pypi` are arrays): the card is still
  * kept, and its prompt sends the person to the web app, since Slack offers
- * Allow only on a reach it can show (permission-prompts.ts).
+ * Allow only on a reach it can show (permission-prompts.ts). A connector's
+ * `needs` is what adding it takes besides a yes; a card that doesn't say is
+ * dropped.
  */
 export type PermissionIn =
   | { kind: 'host'; host: string; sessionId: string }
-  | { kind: 'skill'; skillId: string; description: string; needsKey: boolean; reach: SkillReach | null };
+  | { kind: 'skill'; skillId: string; description: string; needsKey: boolean; reach: SkillReach | null }
+  | { kind: 'connector'; connectorId: string; name: string; needs: 'nothing' | 'sign-in' | 'key' };
 
 /**
  * A `chat:stream-chunk` payload as channel-slack reads it: a structural
@@ -122,7 +125,7 @@ export interface TurnSink {
   end(): void;
   /** The turn's `chat:turn-error`, with only its string `reason` and `detail`. */
   error(e: TurnErrorIn): void;
-  /** A card asking for the person's OK, for this turn (host) or conversation (skill). */
+  /** A card asking for the person's OK, for this turn (host) or conversation (skill, connector). */
   permission?(p: PermissionIn): void;
 }
 
@@ -204,6 +207,12 @@ function narrowPermission(payload: Record<string, unknown>): PermissionIn | null
       // A reach it can't read keeps the card: its prompt goes to the web app instead (PermissionIn).
       reach: reachOf(payload['hosts'], payload['packages']),
     };
+  }
+  if (payload['kind'] === 'connector') {
+    const { connectorId, name, needs } = payload;
+    if (!nonEmptyString(connectorId) || typeof name !== 'string') return null;
+    if (needs !== 'nothing' && needs !== 'sign-in' && needs !== 'key') return null;
+    return { kind: 'connector', connectorId, name, needs };
   }
   return null;
 }

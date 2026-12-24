@@ -378,6 +378,7 @@ import {
   withoutDeclinedGrants,
   type DeclinableGrantKind,
 } from './grant-declines.js';
+import { dropAnsweredConnectorCards } from './connector-cards.js';
 import type { PermissionRequest } from './types.js';
 import { listTeamIdsForUser, type RouteRequest, type RouteResponse } from './routes-chat.js';
 // TASK-1014 — a download streams the whole file, a range at a time, through
@@ -1216,10 +1217,9 @@ export interface GrantsResponse {
 export interface DeclineGrantRequest {
   /** The agent that asked. Validated against the pending card, never trusted. */
   agentId: string;
-  /** `skill`. Host cards are turn-scoped and not declinable, and slice 2c
-   *  removed the in-chat connector card. */
+  /** `skill` or `connector`. Host cards are turn-scoped and not declinable. */
   kind: DeclinableGrantKind;
-  /** The skill id the card named. */
+  /** The skill or connector id the card named. */
   subjectId: string;
 }
 
@@ -1232,16 +1232,16 @@ export interface DeclineGrantResponse {
 /**
  * Validate a decline body. Nothing here is trusted beyond its shape — the
  * handler still requires the triple to match a grant genuinely pending for the
- * caller before it writes. `kind` is checked against the one literal rather
- * than cast, so any other value (`host`, a pre-2c `connector`, or anything
- * invented) is a 400 and not a key in a namespace nobody meant to create.
+ * caller before it writes. `kind` is checked against the two literals rather
+ * than cast, so any other value (`host`, or anything invented) is a 400 and
+ * not a key in a namespace nobody meant to create.
  */
 function readDeclineBody(parsed: unknown): DeclineGrantRequest | null {
   if (typeof parsed !== 'object' || parsed === null) return null;
   const { agentId, kind, subjectId } = parsed as Record<string, unknown>;
   if (typeof agentId !== 'string' || agentId.length === 0) return null;
   if (typeof subjectId !== 'string' || subjectId.length === 0) return null;
-  if (kind !== 'skill') return null;
+  if (kind !== 'skill' && kind !== 'connector') return null;
   return { agentId, kind, subjectId };
 }
 
@@ -7397,6 +7397,15 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       const userId = await authOr401(bus, initCtx, req, res);
       if (userId === null) return;
 
+      if (buffer !== undefined) {
+        // A connector card is answered once its agent has the connector,
+        // wherever that was done, so those go before anything is read out.
+        await dropAnsweredConnectorCards(
+          { bus, initCtx, buffer },
+          userId,
+          buffer.pendingGrantsForUser(userId),
+        );
+      }
       const rows = buffer?.pendingGrantsForUser(userId) ?? [];
       res.status(200).json({
         // The filter is SHARED with the SSE replay (grant-declines.ts) — two
@@ -7548,8 +7557,8 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       // Every segment of the marker is authoritative by now: `userId` is the
       // authenticated caller, `agentId` comes off the matched card, and the
       // match above required `kind` and `subjectId` to EQUAL that card's own
-      // (`card.kind`, `card.skillId`) — so the body's
-      // copies are the card's values, checked rather than taken on trust.
+      // (`grantSubjectId`) — so the body's copies are the card's values,
+      // checked rather than taken on trust.
       await recordGrantDecline(bus, initCtx, {
         userId,
         agentId: pending.agentId,

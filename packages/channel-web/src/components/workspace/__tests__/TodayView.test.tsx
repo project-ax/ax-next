@@ -432,6 +432,21 @@ describe('a grant in the queue', () => {
     expect(screen.getByRole('button', { name: /just this once/i })).toBeTruthy();
   });
 
+  it('a connector is asked about by the name of the agent that wants it', () => {
+    renderToday({
+      agents: [agent(), agent({ id: 'a-juniper', name: 'Juniper' })],
+      grants: [
+        {
+          key: 'connector:a-juniper:help-desk',
+          agentId: 'a-juniper',
+          conversationId: 'c2',
+          request: { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'nothing' },
+        },
+      ],
+    });
+    expect(screen.getByText('Let Juniper use Help desk?')).toBeTruthy();
+  });
+
   it('suppresses the empty state — the list is not empty', () => {
     // "When an agent hits something it wants your OK on, it'll wait for you
     // here" printed UNDER the thing waiting for you here is the same class of

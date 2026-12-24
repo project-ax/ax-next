@@ -830,8 +830,9 @@ describe('the host grant turned down (site 4)', () => {
         <Decoys />
         <ConsentRegion label="Your queue">
           <GrantRow
+            agentName={null}
             grant={{
-              key: grantKey(hostReq),
+              key: grantKey(hostReq, 'scheduler'),
               request: hostReq,
               conversationId: 'c1',
               agentId: 'scheduler',
@@ -874,7 +875,7 @@ describe('the host grant turned down (site 4)', () => {
     function TodayHarness() {
       const [grants, setGrants] = useState([
         {
-          key: grantKey(hostReq),
+          key: grantKey(hostReq, 'scheduler'),
           request: hostReq,
           conversationId: 'c1',
           agentId: 'scheduler',
@@ -937,7 +938,7 @@ describe('the host grant turned down (site 4)', () => {
     function ThreadGrantHarness() {
       const [grants, setGrants] = useState([
         {
-          key: grantKey(hostReq),
+          key: grantKey(hostReq, 'scheduler'),
           request: hostReq,
           conversationId: 'c1',
           agentId: 'scheduler',
@@ -992,8 +993,9 @@ describe('the host grant turned down (site 4)', () => {
         <Decoys />
         <ConsentRegion label="Your queue">
           <GrantRow
+            agentName={null}
             grant={{
-              key: grantKey(hostReq),
+              key: grantKey(hostReq, 'scheduler'),
               request: hostReq,
               conversationId: 'c1',
               agentId: 'scheduler',
@@ -1047,8 +1049,9 @@ describe('the host grant turned down (site 4)', () => {
         <Decoys />
         <ConsentRegion label="Your queue">
           <GrantRow
+            agentName={null}
             grant={{
-              key: grantKey(skillReq),
+              key: grantKey(skillReq, 'scheduler'),
               request: skillReq,
               conversationId: 'c1',
               agentId: 'scheduler',
@@ -1065,7 +1068,7 @@ describe('the host grant turned down (site 4)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
 
-    const line = await waitFor(() => grantLanding(grantKey(skillReq)));
+    const line = await waitFor(() => grantLanding(grantKey(skillReq, 'scheduler')));
     expect(line.textContent).toBe(GRANT_NOT_RESUMED);
     expect(document.activeElement).toBe(line);
     expect(document.activeElement).not.toBe(document.body);
@@ -1106,8 +1109,9 @@ describe('the host grant turned down (site 4)', () => {
         <Decoys />
         <ConsentRegion label="Your queue">
           <GrantRow
+            agentName={null}
             grant={{
-              key: grantKey(skillReq),
+              key: grantKey(skillReq, 'scheduler'),
               request: skillReq,
               conversationId: 'c1',
               agentId: 'scheduler',
@@ -1187,7 +1191,8 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
         <ConsentRegion label="Your queue">
           {open ? (
             <GrantRow
-              grant={{ key: grantKey(request), request, conversationId: 'c1', agentId: 'scheduler' }}
+              agentName={null}
+              grant={{ key: grantKey(request, 'scheduler'), request, conversationId: 'c1', agentId: 'scheduler' }}
               onResolved={() => setOpen(false)}
               onGranted={onGranted}
             />
@@ -1210,7 +1215,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
 
   /** The row went, and focus is on the region that outlived it. */
   async function expectLandsOnRegion(request: PermissionRequest): Promise<void> {
-    await waitFor(() => expect(screen.queryByTestId(`grant-${grantKey(request)}`)).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId(`grant-${grantKey(request, 'scheduler')}`)).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Your queue' }));
   }
 
@@ -1219,7 +1224,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole('alert').closest('[tabindex="-1"]'));
     });
-    expect(document.activeElement).toBe(grantLanding(grantKey(request)));
+    expect(document.activeElement).toBe(grantLanding(grantKey(request, 'scheduler')));
   }
 
   /** Every request answers `status`, with a fresh JSON body per call (a body reads once). */
@@ -1243,7 +1248,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
   }
 
   describe('a host grant', () => {
-    const key = grantKey(hostReq);
+    const key = grantKey(hostReq, 'scheduler');
 
     it('"Just this once" lands on the region', async () => {
       answerAll(200, { added: true });
@@ -1296,7 +1301,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
   });
 
   describe('a skill grant', () => {
-    const key = grantKey(skillReq);
+    const key = grantKey(skillReq, 'scheduler');
 
     it('Connect lands on the region when the agent starts again', async () => {
       answerAll(200);

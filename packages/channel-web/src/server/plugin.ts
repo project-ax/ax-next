@@ -879,15 +879,17 @@ export function createChannelWebServerPlugin(
       );
 
       // Permission-card fill — stores the pending JIT approval card per
-      // conversation (skill) / reqId (host) so an SSE handler that connects
-      // AFTER the card fired replays it on connect (TASK-82). Without this, a
+      // conversation (skill, connector) / reqId (host) so an SSE handler that
+      // connects AFTER the card fired replays it on connect (TASK-82). Without this, a
       // card raised during the cold-boot window (every gated turn cold-spawns a
       // runner pod, and the SSE GET races that boot) is delivered ONLY to an
       // already-attached live subscriber — and dropped otherwise. The
       // orchestrator's per-conversation dedup then suppresses re-emission, so the
-      // pending cap-skill becomes permanently un-approvable. The card is cleared
-      // on grant (permission-decision) / conversation delete; host cards ride the
-      // turn boundary. The card carries only public manifest data — no secret.
+      // pending cap-skill becomes permanently un-approvable. A skill card is
+      // cleared on grant (permission-decision), a connector card once its agent
+      // has the connector (`connector-cards.ts`), both on conversation delete;
+      // host cards ride the turn boundary. The card carries only public manifest
+      // data — no secret.
       bus.subscribe<PermissionRequest & { reqId?: string }>(
         'chat:permission-request',
         `${PLUGIN_NAME}/permission-card-fill`,

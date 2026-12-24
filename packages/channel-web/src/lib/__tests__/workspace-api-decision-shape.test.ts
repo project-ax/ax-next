@@ -300,6 +300,12 @@ describe('the grants read-back (TASK-373)', () => {
       agentId: 'a-quill',
       request: { kind: 'skill', skillId: 'linear', description: '', hosts: [], slots: [] },
     };
+    // Today's card of that kind says what adding it takes; it is read as usual.
+    const connectorRow = {
+      conversationId: 'cnv-3',
+      agentId: 'a-quill',
+      request: { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'key' },
+    };
     respondWith({
       grants: [
         skillRow,
@@ -308,9 +314,10 @@ describe('the grants read-back (TASK-373)', () => {
           agentId: 'a-quill',
           request: { kind: 'connector', connectorId: 'linear', name: 'Linear', hosts: [], slots: [] },
         },
+        connectorRow,
       ],
     });
-    await expect(workspaceApi.grants()).resolves.toEqual({ grants: [skillRow] });
+    await expect(workspaceApi.grants()).resolves.toEqual({ grants: [skillRow, connectorRow] });
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });

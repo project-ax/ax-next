@@ -81,18 +81,20 @@ export const SLACK_NOTE_LEAD = [
  * skill card's Allow attaches the skill and nothing reruns the message
  * (copy.ts `skillAllowed`: "Send your message again and I'll use it"), and a
  * card finished in the web app (`skillNeedsWeb`, `skillFailed`) doesn't wake
- * the thread either. Both texts are static and shared by every session, so
- * this overrides them for a Slack session by topic, as the outsider line
- * does. Scoped to connecting a capability: a held call's Allow is a
- * different path (`decisionAllowed` does pick it up). It opens with the
- * condition the broker's REQUESTED_MESSAGE states (the person was asked), so
- * it doesn't override the description's "nobody was asked" guard (TASK-1135)
- * for a result with no card, nor a not-found that goes to the admin. Not in
- * the lead: an outsider can't allow anything, and their line already says
- * nothing continues. Fixed text, nothing interpolated.
+ * the thread either. A connector card (`request_connector`) works the same
+ * way. Both texts are static and shared by every session, so this overrides
+ * them for a Slack session by topic, as the outsider line does. Scoped to
+ * connecting a capability: a held call's Allow is a different path
+ * (`decisionAllowed` does pick it up). It opens with the condition the
+ * broker's REQUESTED_MESSAGE and CONNECTOR_REQUESTED_MESSAGE state (the
+ * person was asked), so it doesn't override the description's "nobody was
+ * asked" guard (TASK-1135) for a result with no card, nor a not-found that
+ * goes to the admin. Not in the lead: an outsider can't allow anything, and
+ * their line already says nothing continues. Fixed text, nothing
+ * interpolated.
  */
 export const SLACK_NOTE_CAPABILITY_RESEND =
-  "When you ask to connect a capability and the result says they've been asked to approve it, tell them to send their message again once they've allowed it: " +
+  "When you ask to connect a capability, such as a skill or a connector, and the result says they've been asked to approve it, tell them to send their message again once they've allowed it: " +
   "allowing it doesn't pick this conversation back up on its own, whatever a tool's description or what you're told about connecting capabilities says.";
 
 /** `dm`: the owner, alone with their own personal agent. */

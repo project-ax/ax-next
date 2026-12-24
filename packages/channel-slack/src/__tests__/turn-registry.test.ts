@@ -350,6 +350,20 @@ describe('createTurnRegistry', () => {
       expect(needsKeyFor([{ slot: 'a', haveExisting: true }, { slot: 'b', haveExisting: true }])).toBe(false);
     });
 
+    it('a connector card is routed like a skill card, with only what a prompt needs', () => {
+      const r = createTurnRegistry({ logger: QUIET });
+      const a = recordingSink();
+      const elsewhere = recordingSink({ reqId: 'req-cccccccccccc', conversationId: 'conv_other' });
+      r.register(a.sink);
+      r.register(elsewhere.sink);
+      const card = { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'nothing' };
+      r.onPermissionRequest(ctxFor('conv_nobody'), { ...card, reqId: REQ });
+      r.onPermissionRequest(ctxFor(CONVERSATION), { ...card, extra: 1 });
+      for (const needs of ['sign-in', 'key']) r.onPermissionRequest(ctxFor(CONVERSATION), { ...card, needs });
+      expect(a.permissions).toEqual([card, { ...card, needs: 'sign-in' }, { ...card, needs: 'key' }]);
+      expect(elsewhere.permissions).toEqual([]);
+    });
+
     it("a skill card's absent description is the empty string", () => {
       const r = createTurnRegistry({ logger: QUIET });
       const { sink, permissions } = recordingSink();
@@ -425,7 +439,13 @@ describe('createTurnRegistry', () => {
         'x',
         [],
         {},
-        { kind: 'connector', reqId: REQ, host: 'h', sessionId: 's', skillId: 'k' },
+        { kind: 'device', reqId: REQ, host: 'h', sessionId: 's', skillId: 'k' },
+        { kind: 'connector', connectorId: '', name: 'Help desk', needs: 'nothing' },
+        { kind: 'connector', connectorId: 7, name: 'Help desk', needs: 'nothing' },
+        { kind: 'connector', connectorId: 'help-desk', name: 7, needs: 'nothing' },
+        // What adding it takes decides what is asked: a card that doesn't say can't be.
+        { kind: 'connector', connectorId: 'help-desk', name: 'Help desk' },
+        { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'approval' },
         { kind: 'host', reqId: REQ, host: '', sessionId: 'sess_1' },
         { kind: 'host', reqId: REQ, host: 'api.example.com', sessionId: '' },
         { kind: 'host', reqId: REQ, host: 42, sessionId: 'sess_1' },

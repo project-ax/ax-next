@@ -832,6 +832,11 @@ describe('@ax/channel-slack plugin', () => {
           hook,
           degradation: 'a skill request in a Slack turn links to the web app instead of showing buttons',
         })),
+        // A connector the agent asked to use: read back, then added from Slack.
+        ...['connectors:get', 'agents:attach-connector'].map((hook) => ({
+          hook,
+          degradation: 'a connector request in a Slack turn links to the web app instead of showing buttons',
+        })),
         // A continuation an Allow woke is bound to its conversation, as the web app binds it (TASK-1150).
         {
           hook: 'conversations:bind-session',
@@ -1412,6 +1417,72 @@ describe('@ax/channel-slack plugin', () => {
     ]);
     const update = slack.calls.slice(mark).find((c) => c.method === 'chat.update')!;
     expect(update.body['text']).toBe(COPY.skillAllowed);
+  });
+
+  it('an Allow on a connector prompt adds the connector to her agent, as her, through the plugin wiring', async () => {
+    // The connector answer (`createConnectorAnswer`) is plugin.ts's to wire:
+    // without it the click closes the prompt, and nothing is added.
+    const slack = fakeSlackFetch();
+    const { s, harness, call } = await boot({ fetchImpl: slack.fetchImpl });
+    await insertActiveInstall();
+    s.vault.set(secretRef(INSTALL_ID, 'signing-secret'), SIGNING_SECRET);
+    s.vault.set(secretRef(INSTALL_ID, 'bot-token'), BOT_TOKEN);
+    s.turnScript = async (b, ctx) => {
+      // request_connector fires its card under the runner's ctx: her conversation, and no reqId of hers.
+      const runner = makeAgentContext({ sessionId: 'sess_live', agentId: ctx.agentId, userId: ctx.userId, conversationId: ctx.conversationId! });
+      await b.fire('chat:stream-chunk', ctx, { reqId: ctx.reqId, kind: 'text', text: "I've asked." });
+      await b.fire('chat:permission-request', runner, { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'nothing' });
+      await b.fire('chat:turn-end', ctx, { reqId: ctx.reqId, reason: 'user-message-wait' });
+    };
+    const attached: Array<{ userId: string; input: unknown }> = [];
+    const answers: Record<string, unknown> = {
+      'conversations:get': { conversation: { agentId: 'agt_alice' } },
+      'connectors:get': { connector: { keyMode: 'workspace', capabilities: { credentials: [] } } },
+    };
+    for (const [hook, answer] of Object.entries(answers)) harness.bus.registerService(hook, 'fake', async () => answer);
+    harness.bus.registerService('agents:attach-connector', 'fake-agents', async (ctx, input) => {
+      attached.push({ userId: ctx.userId, input });
+      return { changed: true };
+    });
+
+    const dmBody = eventBody('message', 'Any open tickets?');
+    await call(
+      'POST',
+      '/slack/events/:installId',
+      request('POST', `/slack/events/${INSTALL_ID}`, { params: { installId: INSTALL_ID }, body: dmBody, headers: signed(dmBody) }),
+    );
+    await vi.waitFor(() => expect(slack.calls.map((c) => c.method)).toContain('chat.postMessage'));
+    const blocks = slack.calls.find((c) => c.method === 'chat.postMessage')!.body['blocks'] as Array<Record<string, unknown>>;
+    expect(blocks[0]).toMatchObject({ text: { type: 'plain_text', text: 'Wants to use Help desk. Once allowed, it stays added.' } });
+    const actions = blocks.find((b) => b['type'] === 'actions')!;
+    expect(attached).toEqual([]);
+
+    const promptTs = '1763039999.000002';
+    const payload = {
+      type: 'block_actions',
+      api_app_id: APP_ID,
+      team: { id: TEAM_ID },
+      user: { id: ALICE },
+      channel: { id: DM_CHANNEL },
+      container: { type: 'message', message_ts: promptTs, channel_id: DM_CHANNEL },
+      message: { ts: promptTs, thread_ts: DM_TS },
+      actions: [{ type: 'button', action_id: 'ax_prompt_allow', value: (actions['elements'] as Array<{ value: string }>)[0]!.value }],
+    };
+    const clickBody = Buffer.from(new URLSearchParams({ payload: JSON.stringify(payload) }).toString());
+    await call(
+      'POST',
+      '/slack/interactions/:installId',
+      request('POST', `/slack/interactions/${INSTALL_ID}`, {
+        params: { installId: INSTALL_ID },
+        body: clickBody,
+        headers: { ...signed(clickBody), 'content-type': 'application/x-www-form-urlencoded' },
+      }),
+    );
+    await vi.waitFor(() => expect(slack.calls.map((c) => c.method)).toContain('chat.update'));
+    expect(attached).toEqual([
+      { userId: 'usr_alice', input: { actor: { userId: 'usr_alice', isAdmin: false }, agentId: 'agt_alice', connectorId: 'help-desk' } },
+    ]);
+    expect(slack.calls.find((c) => c.method === 'chat.update')!.body['text']).toBe(COPY.connectorAllowed);
   });
 
   /**

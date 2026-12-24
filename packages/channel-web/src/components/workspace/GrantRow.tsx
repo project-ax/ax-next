@@ -35,7 +35,6 @@
  */
 import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
-import { GrantScope } from '@/composites/GrantScope';
 import { returnFocusToConsentRegion, useResolutionFocus } from '@/lib/consent-focus';
 import {
   grantHost,
@@ -48,10 +47,6 @@ import {
   GRANT_CONNECTING_LABEL,
   GRANT_REASSURANCE,
   GRANT_NO_CONVERSATION,
-  GRANT_NOT_RESUMED,
-  GRANT_NOT_RESUMED_BUSY,
-  GRANT_NOT_RESUMED_DISMISS,
-  GRANT_NOT_RESUMED_ELSEWHERE,
   GRANT_REJECT_HINT,
   GRANT_REJECT_LABEL,
   HOST_ALLOW_ALWAYS_LABEL,
@@ -73,6 +68,7 @@ import {
   grantDescription,
   grantPackagesVisible,
   grantTitle,
+  type SkillOrHostRequest,
 } from '@/lib/grant-copy';
 import { accountOrSkillDestination, connectorServiceOf } from '@/lib/grant-destinations';
 import { slotAccount } from '@/lib/grant-shape';
@@ -80,7 +76,6 @@ import { humanizeId, humanizeSlotLabel } from '@/lib/humanize';
 import { HttpError, httpFetch, userFacingMessage } from '@/lib/http';
 import {
   Button,
-  CustomSection,
   Inline,
   ListRow,
   Notice,
@@ -97,9 +92,16 @@ import {
   getGrantDraft,
   setGrantDraftValue,
 } from '@/lib/workspace-grant-drafts';
+import { ConnectorGrantRow } from './ConnectorGrantRow';
+import { GrantBody, StalledGrantRow, pickTurnUp, type GrantStall } from './GrantRowParts';
 
 interface Props {
   grant: WorkspaceGrant;
+  /**
+   * The agent that raised it, by name. `null` when the surface doesn't know it.
+   * A connector's question says it; the other two kinds don't name the agent.
+   */
+  agentName: string | null;
   /** The grant is answered or turned down: drop the row. */
   onResolved: (key: string) => void;
   /**
@@ -123,10 +125,10 @@ interface Props {
    *
    * REQUIRED, and not optional-with-a-no-op default. A missing resume is
    * exactly the silence this task is about, and a default would let the next
-   * render site reintroduce it without writing a line of code. Fires only for
-   * `skill`: a `host` grant widens the LIVE session allowlist and holds
-   * nothing, so there is nothing to resume. The person asks again, and the
-   * runner opens that turn by telling the agent the host is now allowed
+   * render site reintroduce it without writing a line of code. Fires for a
+   * `skill` and a `connector`: a `host` grant widens the LIVE session allowlist
+   * and holds nothing, so there is nothing to resume. The person asks again, and
+   * the runner opens that turn by telling the agent the host is now allowed
    * (TASK-1199).
    */
   onGranted: (grant: WorkspaceGrant) => Promise<GrantResume>;
@@ -176,14 +178,30 @@ function hostAllowToast(
   return outcome.added ? { title: HOST_FOR_NOW_TITLE, description: HOST_NOT_KEPT_DETAIL } : ended;
 }
 
-export function GrantRow({
+export function GrantRow({ grant, agentName, onResolved, onGranted }: Props): ReactElement {
+  const { request } = grant;
+  return request.kind === 'connector' ? (
+    <ConnectorGrantRow
+      grant={grant}
+      request={request}
+      agentName={agentName}
+      onResolved={onResolved}
+      onGranted={onGranted}
+    />
+  ) : (
+    <SkillOrHostGrantRow grant={grant} request={request} onResolved={onResolved} onGranted={onGranted} />
+  );
+}
+
+function SkillOrHostGrantRow({
   grant,
+  request,
   onResolved,
   onGranted,
-}: Props): ReactElement {
+}: Omit<Props, 'agentName'> & { request: SkillOrHostRequest }): ReactElement {
   // The conversation is recorded on the grant when the frame arrives: Today can
   // hold grants from several agents, so the row cannot work it out from context.
-  const { request, conversationId } = grant;
+  const { conversationId } = grant;
   /**
    * Seeded from the durable draft (TASK-389), not blank — a half-typed key must
    * survive this component unmounting and a fresh instance taking its place,
@@ -208,7 +226,7 @@ export function GrantRow({
    */
   // Set when the grant landed and the agent did not pick up again; which
   // sentence the row says depends on where the conversation takes messages.
-  const [stalled, setStalled] = useState<false | 'here' | 'elsewhere' | 'busy'>(false);
+  const [stalled, setStalled] = useState<GrantStall | null>(null);
   /*
     The row's own node, read while it is still mounted so `closest` can find
     the consent region above it. Every branch below hangs it on its root.
@@ -218,7 +236,7 @@ export function GrantRow({
   // Keyed on the text so a SECOND failure after a retry lands too, rather than
   // only the first — see `useResolutionFocus`.
   const { answerRef, armForResolution } = useResolutionFocus(
-    stalled ? 'stalled' : error !== null ? `error:${error}` : null,
+    stalled !== null ? 'stalled' : error !== null ? `error:${error}` : null,
   );
 
   /**
@@ -349,31 +367,13 @@ export function GrantRow({
         THE GRANT IS APPLIED FROM HERE DOWN, and nothing below may report
         otherwise. The skill is attached, and the session restarts with it (now if
         idle, at its next turn if a reply is running); the only
-        open question is whether the agent picked up again.
-
-        `onGranted` must not reject (its own doc says so) and this catches
-        anyway — because the alternative is that a bug in the resume path falls
-        into the `catch` below and tells the person their connection failed when
-        it is the one thing that definitely worked, sending them back to
-        re-enter a key that is already saved.
+        open question is whether the agent picked up again. `pickTurnUp` never
+        throws, so a bug in the resume path can't land in the `catch` below and
+        send the person back to re-enter a key that is already saved.
       */
-      let resumed: GrantResume = false;
-      try {
-        resumed = await onGranted(grant);
-      } catch (e) {
-        console.warn('[workspace] the resume after a grant threw', e);
-      }
-      if (resumed === true) {
-        resolveAndReturnFocus();
-        return;
-      }
-      setStalled(
-        resumed === 'reply-elsewhere'
-          ? 'elsewhere'
-          : resumed === 'reply-when-done'
-            ? 'busy'
-            : 'here',
-      );
+      const stall = await pickTurnUp(grant, onGranted);
+      if (stall === null) resolveAndReturnFocus();
+      else setStalled(stall);
     } catch (err) {
       // Never the status, never the path — those go to the console.
       setError(userFacingMessage(err, 'grant-row'));
@@ -422,19 +422,10 @@ export function GrantRow({
       </Notice>
     );
 
-  /*
-    EVERY ARM'S BODY SITS IN THE ROW'S SCOPE, drawn here once for all three: the
-    `grant-<key>` handle tests find a row by, and the node (`rowRef`) an answer
-    that removes the row hands focus up from. One `CustomSection`, so its reason
-    is written once. (The lint reads that reason as plain text, so a shared
-    constant can't stand in for it.)
-  */
   const inScope = (body: ReactNode): ReactElement => (
-    <CustomSection reason="No package part gives a row's body a test id or a ref: tests find a grant by the id, and an answer that removes the row hands focus up from the ref.">
-      <GrantScope testId={`grant-${grant.key}`} scopeRef={rowRef}>
-        {body}
-      </GrantScope>
-    </CustomSection>
+    <GrantBody grantKey={grant.key} scopeRef={rowRef}>
+      {body}
+    </GrantBody>
   );
 
   if (request.kind === 'host') {
@@ -535,47 +526,17 @@ export function GrantRow({
   const description = grantDescription(request);
   const showPackagesLine = grantPackagesVisible(request);
 
-  /*
-    THE GRANT LANDED AND THE AGENT DID NOT (TASK-374).
-
-    The row STAYS, wearing one sentence and one way out, because the thing it
-    has to report is invisible everywhere else: the capability is attached
-    (nothing on screen would contradict a row that simply vanished) and the
-    agent is stopped (which looks exactly like an agent that is thinking). The
-    old behaviour was for the row to disappear on both counts, which told the
-    person the opposite of what had happened in the only place they were
-    looking.
-
-    It keeps the title so it is still legible as the answer to the question
-    that was here a moment ago, and drops everything else — the reach hosts,
-    the key field, the reassurance line. Those are for DECIDING, and the
-    decision is made.
-
-    Unreachable on a `host` grant: that arm returns above, and `onGranted` is
-    never called there because a host grant holds nothing to resume.
-  */
-  if (stalled) {
+  // Unreachable on a `host` grant: that arm returns above, and `onGranted` is
+  // never called there because a host grant holds nothing to resume.
+  if (stalled !== null) {
     return (
-      <ListRow
+      <StalledGrantRow
         title={title}
-        below={inScope(
-          <Stack gap="md">
-            {/* The landing: focusable by code, never a Tab stop. */}
-            <Text role="meta" wrap="words" landing ref={answerRef}>
-              {stalled === 'elsewhere'
-                ? GRANT_NOT_RESUMED_ELSEWHERE
-                : stalled === 'busy'
-                  ? GRANT_NOT_RESUMED_BUSY
-                  : GRANT_NOT_RESUMED}
-            </Text>
-            {/* Its own row, so the button keeps its own width instead of stretching across the column. */}
-            <Inline>
-              <Button intent="secondary" size="sm" onClick={resolveAndReturnFocus}>
-                {GRANT_NOT_RESUMED_DISMISS}
-              </Button>
-            </Inline>
-          </Stack>,
-        )}
+        stall={stalled}
+        grantKey={grant.key}
+        scopeRef={rowRef}
+        answerRef={answerRef}
+        onDismiss={resolveAndReturnFocus}
       />
     );
   }

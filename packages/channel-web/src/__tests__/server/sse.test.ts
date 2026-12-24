@@ -1471,89 +1471,104 @@ describe('permission-request replay on (re)connect (TASK-82)', () => {
     }
   });
 
-  // Slice 2c — the in-chat connector card is gone. A `kind:'connector'` card
-  // from before the upgrade (or an older peer) must never render and never
-  // crash the stream: dropped on fill, on replay and live.
-  const oldConnectorCard = (): PermissionRequest =>
+  /** request_connector's card (@ax/skill-broker), as it is fired. */
+  const connectorCard = (over: Record<string, unknown> = {}): PermissionRequest =>
     ({
       kind: 'connector',
-      connectorId: 'linear',
-      name: 'Linear',
-      hosts: ['api.linear.app'],
-      slots: [{ slot: 'LINEAR_API_KEY', kind: 'api-key' }],
-      authored: true,
-      packages: { npm: [], pypi: [] },
+      connectorId: 'help-desk',
+      name: 'Help desk',
+      needs: 'sign-in',
+      ...over,
     }) as unknown as PermissionRequest;
-  const kinds = (writes: string[]): unknown[] =>
+  const cards = (writes: string[]): unknown[] =>
     dataFrames(writes)
       .filter((f) => 'permissionRequest' in f)
-      .map((f) => (f.permissionRequest as { kind?: unknown }).kind);
+      .map((f) => f.permissionRequest);
+  const fireCard = (bus: HookBus, ctx: AgentContext, card: PermissionRequest) =>
+    bus.fire('chat:permission-request', ctxWithConversation(ctx, 'cnv_test'), card);
 
-  it('drops an old connector card fired before connect; the skill card beside it still replays', async () => {
+  it('a connector card is replayed on connect and forwarded live, with only its own four fields', async () => {
     const { bus, initCtx, handler, buffer } = bootHandler();
     try {
-      await bus.fire(
-        'chat:permission-request',
-        ctxWithConversation(initCtx, 'cnv_test'),
-        oldConnectorCard(),
-      );
-      await bus.fire(
-        'chat:permission-request',
-        ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
-      );
+      await fireCard(bus, initCtx, connectorCard({ hosts: ['h.example'], extra: 1 }));
       const { res, captured } = fakeRes();
       await handler(fakeReq({ reqId: 'r-test' }), res);
-      expect(kinds(captured.streamWrites)).toEqual(['skill']);
+      await fireCard(bus, initCtx, connectorCard({ connectorId: 'calendar', needs: 'nothing', extra: 1 }));
+      // Another conversation's card is not this stream's.
+      await bus.fire(
+        'chat:permission-request',
+        ctxWithConversation(initCtx, 'cnv_other'),
+        connectorCard({ connectorId: 'elsewhere' }),
+      );
+      expect(cards(captured.streamWrites)).toEqual([
+        { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'sign-in' },
+        { kind: 'connector', connectorId: 'calendar', name: 'Help desk', needs: 'nothing' },
+      ]);
       expect(captured.streamClosed).toBe(false);
     } finally {
       buffer.dispose();
     }
   });
 
-  it('drops an old connector card already sitting in the buffer on replay, without crashing', async () => {
-    const booted = bootHandler();
+  it("a connector's name goes out as one plain line of at most 60 characters, or its id when nothing is left", async () => {
+    const { bus, initCtx, handler, buffer } = bootHandler();
     try {
-      // A buffer that still holds a pre-upgrade connector card next to a skill
-      // card — the shape the replay must survive even if a store ever kept one.
-      const stale = {
-        ...booted.buffer,
-        tailPermissionCardEntries: () => [
-          { card: oldConnectorCard(), raisedAt: 1 },
-          { card: skillCard(), raisedAt: 2 },
-        ],
-      };
-      const handler = createSseHandler({
-        bus: booted.bus,
-        initCtx: booted.initCtx,
-        buffer: stale,
-      });
+      await fireCard(bus, initCtx, connectorCard({ name: 'Help\n\u202Edesk' }));
+      await fireCard(bus, initCtx, connectorCard({ connectorId: 'long', name: 'x'.repeat(80) }));
+      await fireCard(bus, initCtx, connectorCard({ connectorId: 'blank', name: '\u200B' }));
+      await fireCard(bus, initCtx, connectorCard({ connectorId: 'none', name: undefined }));
       const { res, captured } = fakeRes();
       await handler(fakeReq({ reqId: 'r-test' }), res);
-      expect(kinds(captured.streamWrites)).toEqual(['skill']);
-      expect(captured.streamClosed).toBe(false);
+      const names = cards(captured.streamWrites).map((c) => (c as { name: string }).name);
+      expect(names).toEqual(['Help desk', `${'x'.repeat(59)}…`, 'blank', 'none']);
     } finally {
-      booted.buffer.dispose();
+      buffer.dispose();
     }
   });
 
-  it('never forwards a connector card fired live while the stream is open', async () => {
+  it('a connector card it cannot read is dropped, on replay and live, and the skill card beside it still arrives', async () => {
+    // Slice 2c's retired card had hosts and slots and no `needs`; an older peer
+    // may still fire one.
+    const unreadable = [
+      { kind: 'connector', connectorId: 'linear', name: 'Linear', hosts: [], slots: [] },
+      connectorCard({ needs: 'everything' }),
+      connectorCard({ connectorId: '' }),
+      connectorCard({ connectorId: '../x' }),
+      connectorCard({ connectorId: 7 }),
+    ] as PermissionRequest[];
     const { bus, initCtx, handler, buffer } = bootHandler();
     try {
+      for (const card of unreadable) await fireCard(bus, initCtx, card);
+      await fireCard(bus, initCtx, skillCard());
       const { res, captured } = fakeRes();
       await handler(fakeReq({ reqId: 'r-test' }), res);
-      await bus.fire(
-        'chat:permission-request',
-        ctxWithConversation(initCtx, 'cnv_test'),
-        oldConnectorCard(),
-      );
-      await bus.fire(
-        'chat:permission-request',
-        ctxWithConversation(initCtx, 'cnv_test'),
-        skillCard(),
-      );
-      expect(kinds(captured.streamWrites)).toEqual(['skill']);
+      for (const card of unreadable) await fireCard(bus, initCtx, card);
+      expect(cards(captured.streamWrites)).toEqual([skillCard()]);
       expect(captured.streamClosed).toBe(false);
+    } finally {
+      buffer.dispose();
+    }
+  });
+
+  it('a connector the agent has since been given is not asked about again on the next stream', async () => {
+    // The sign-in's callback adds the connector in another plugin, so nothing
+    // tells this one: the stream reads the agent's list before it replays.
+    const { bus, initCtx, handler, buffer } = bootHandler();
+    try {
+      const asked: unknown[] = [];
+      bus.registerService('connectors:list-effective', 'fake-connectors', async (_ctx, input) => {
+        asked.push(input);
+        return { connectors: [{ summary: { id: 'help-desk', name: 'Help desk' }, source: 'attached' }] };
+      });
+      await fireCard(bus, initCtx, connectorCard());
+      await fireCard(bus, initCtx, connectorCard({ connectorId: 'calendar' }));
+      const { res, captured } = fakeRes();
+      await handler(fakeReq({ reqId: 'r-test' }), res);
+      expect(cards(captured.streamWrites)).toEqual([connectorCard({ connectorId: 'calendar' })]);
+      expect(asked).toEqual([{ userId: 'userA', attachmentIds: [], exclusions: [] }]);
+      expect(buffer.tailPermissionCardEntries('cnv_test').map((e) => e.card)).toEqual([
+        connectorCard({ connectorId: 'calendar' }),
+      ]);
     } finally {
       buffer.dispose();
     }

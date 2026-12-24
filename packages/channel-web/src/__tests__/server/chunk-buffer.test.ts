@@ -605,44 +605,61 @@ describe('@ax/channel-web ChunkBuffer', () => {
       }
     });
 
-    // Slice 2c — the in-chat connector card is gone (an agent-proposed connector
-    // goes to the workspace admins). A `kind:'connector'` card from an older
-    // peer, or one raised just before the upgrade, must be dropped: never
-    // stored, never replayed, never enumerated, and never a crash. Cast through
-    // `unknown` because the wire type no longer has to admit this shape.
-    const oldConnectorCard = (connectorId: string) =>
-      ({
-        kind: 'connector',
-        connectorId,
-        name: connectorId,
-        hosts: ['api.example.com'],
-        slots: [{ slot: 'KEY', kind: 'api-key' }],
-        authored: true,
-        packages: { npm: [], pypi: [] },
-      }) as unknown as PermissionRequest;
+    const connector = (connectorId: string, needs: 'nothing' | 'sign-in' | 'key' = 'nothing') => ({
+      kind: 'connector' as const,
+      connectorId,
+      name: 'Help desk',
+      needs,
+    });
 
-    it('drops an old connector card: not replayed, not enumerated, skill cards untouched', () => {
+    it('keeps a connector card beside a skill card of the same name, one per connector, newest ask last raised', () => {
+      let clock = 100;
+      const buf = createChunkBuffer({ now: () => clock });
+      try {
+        const owner = { userId: 'u1', agentId: 'a1' };
+        buf.appendPermissionCard('cnv1', skill('help-desk'), owner);
+        buf.appendPermissionCard('cnv1', connector('help-desk', 'key'), owner);
+        clock = 200;
+        // Asked again: one card, with what it needs now and a fresh instant.
+        buf.appendPermissionCard('cnv1', connector('help-desk'), owner);
+        expect(buf.tailPermissionCardEntries('cnv1')).toEqual([
+          { card: skill('help-desk'), raisedAt: 100 },
+          { card: connector('help-desk'), raisedAt: 200 },
+        ]);
+        expect(buf.pendingGrantsForUser('u1')).toEqual([
+          { conversationId: 'cnv1', agentId: 'a1', card: skill('help-desk'), raisedAt: 100 },
+          { conversationId: 'cnv1', agentId: 'a1', card: connector('help-desk'), raisedAt: 200 },
+        ]);
+      } finally {
+        buf.dispose();
+      }
+    });
+
+    it('evictConnectorCard drops that connector only, never a skill of the same name', () => {
       const buf = createChunkBuffer();
       try {
-        buf.appendPermissionCard('cnv1', skill('s1'), { userId: 'u1', agentId: 'a1' });
-        expect(() =>
-          buf.appendPermissionCard('cnv1', oldConnectorCard('linear'), {
-            userId: 'u1',
-            agentId: 'a1',
-          }),
-        ).not.toThrow();
-        buf.appendPermissionCard('cnv2', oldConnectorCard('github'), {
-          userId: 'u1',
-          agentId: 'a1',
-        });
-        expect(buf.tailPermissionCardEntries('cnv1').map((e) => e.card)).toEqual([skill('s1')]);
-        expect(buf.tailPermissionCardEntries('cnv2')).toEqual([]);
-        expect(buf.pendingGrantsForUser('u1').map((g) => g.card.kind)).toEqual(['skill']);
-        // Nor does it land in the reqId-keyed host list.
-        expect(buf.tailHostCards('cnv2')).toEqual([]);
-        // Evicting by the connector's id is a harmless no-op.
-        buf.evictPermissionCard('cnv1', 'linear');
-        expect(buf.tailPermissionCardEntries('cnv1').map((e) => e.card)).toEqual([skill('s1')]);
+        const owner = { userId: 'u1', agentId: 'a1' };
+        buf.appendPermissionCard('cnv1', skill('help-desk'), owner);
+        buf.appendPermissionCard('cnv1', connector('help-desk'), owner);
+        buf.appendPermissionCard('cnv1', connector('calendar'), owner);
+        buf.evictConnectorCard('cnv1', 'help-desk');
+        expect(buf.tailPermissionCardEntries('cnv1').map((e) => e.card)).toEqual([
+          skill('help-desk'),
+          connector('calendar'),
+        ]);
+        // And the other way round.
+        buf.appendPermissionCard('cnv1', connector('help-desk'), owner);
+        buf.evictPermissionCard('cnv1', 'help-desk');
+        expect(buf.tailPermissionCardEntries('cnv1').map((e) => e.card)).toEqual([
+          connector('calendar'),
+          connector('help-desk'),
+        ]);
+        buf.evictConnectorCard('cnv1', 'calendar');
+        buf.evictConnectorCard('cnv1', 'help-desk');
+        expect(buf.pendingGrantsForUser('u1')).toEqual([]);
+        // The owner went with the last card: an ownerless one now is nobody's.
+        buf.appendPermissionCard('cnv1', connector('calendar'));
+        expect(buf.pendingGrantsForUser('u1')).toEqual([]);
       } finally {
         buf.dispose();
       }

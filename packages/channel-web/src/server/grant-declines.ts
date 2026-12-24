@@ -37,10 +37,8 @@ import type { PermissionRequest } from './types.js';
 // ---------------------------------------------------------------------------
 
 /** The grant kinds that can be deferred. `host` cards are turn-scoped and
- *  deliberately excluded — see `ChunkBuffer.pendingGrantsForUser`. Slice 2c
- *  removed the in-chat connector card, so `connector` is no longer one: an
- *  agent-proposed connector goes to the workspace admins instead. */
-export type DeclinableGrantKind = 'skill';
+ *  deliberately excluded — see `ChunkBuffer.pendingGrantsForUser`. */
+export type DeclinableGrantKind = 'skill' | 'connector';
 
 const KEY_NAMESPACE = 'grant-decline';
 
@@ -54,10 +52,10 @@ export function grantDeclineUserPrefix(userId: string): string {
  * `grant-decline:<enc(userId)>:<enc(agentId)>:<enc(kind)>:<enc(subjectId)>`.
  *
  * `kind` is a plain string here, not `DeclinableGrantKind`, because the
- * read-back rebuilds keys for EVERY stored marker — including a pre-slice-2c
- * `connector` "Not now". Such a marker can never match a pending card again,
- * so it never suppresses anything and the reclaim sweeps it like any other
- * dead marker. Writes go through `recordGrantDecline`, which takes only a
+ * read-back rebuilds keys for EVERY stored marker, whatever wrote it. (A
+ * `connector` marker from before slice 2c is older than any card raised now,
+ * so it never suppresses one and the reclaim sweeps it like any other dead
+ * marker.) Writes go through `recordGrantDecline`, which takes only a
  * declinable kind.
  */
 export function grantDeclineKey(
@@ -228,12 +226,14 @@ function parseDeclinedAt(value: Uint8Array | undefined): number | null {
 }
 
 /**
- * The subject a grant card is about — a skill's `skillId`. `null` for any
- * other card: a host card has no durable subject (host cards are turn-scoped
- * and are never declined durably — see `DeclinableGrantKind`).
+ * The subject a grant card is about — a skill's `skillId`, a connector's
+ * `connectorId`. `null` for any other card: a host card has no durable subject
+ * (host cards are turn-scoped and are never declined durably — see
+ * `DeclinableGrantKind`).
  */
 export function grantSubjectId(card: PermissionRequest): string | null {
   if (card.kind === 'skill') return card.skillId;
+  if (card.kind === 'connector') return card.connectorId;
   return null;
 }
 

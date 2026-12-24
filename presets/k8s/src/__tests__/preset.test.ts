@@ -1386,6 +1386,11 @@ describe('@ax/preset-k8s wiring', () => {
         hook,
         degradation: 'a skill request in a Slack turn links to the web app instead of showing buttons',
       })),
+      // A connector the agent asked to use: read back, then added from Slack.
+      ...['connectors:get', 'agents:attach-connector'].map((hook) => ({
+        hook,
+        degradation: 'a connector request in a Slack turn links to the web app instead of showing buttons',
+      })),
       // A continuation an Allow woke is bound to its conversation, as the web app binds it (TASK-1150).
       {
         hook: 'conversations:bind-session',

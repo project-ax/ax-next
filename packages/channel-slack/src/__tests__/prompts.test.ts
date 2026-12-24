@@ -237,6 +237,11 @@ describe('createPromptRegistry: add', () => {
     const keptSkill = prompts.add(MEL, skill, COPY.skillSubject('gmail-sender', 'Sends email')).subject;
     expect(keptSkill).toEqual({ kind: 'skill', skillId: 'gmail-sender' });
     expect(Object.isFrozen(keptSkill)).toBe(true);
+    // A connector the agent asked to use: its id only, like a skill.
+    const connector = { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', extra: 1 } as PromptSubject;
+    const keptConnector = prompts.add(MEL, connector, COPY.connectorSubject('help-desk', 'Help desk')).subject;
+    expect(keptConnector).toEqual({ kind: 'connector', connectorId: 'help-desk' });
+    expect(Object.isFrozen(keptConnector)).toBe(true);
   });
 
   it('reads the mode once: a mode that changes between reads keeps the value it was checked as', () => {
@@ -300,6 +305,7 @@ describe('createPromptRegistry: add', () => {
       { subject: { kind: 'host', host: 'api.example.com', sessionId: 'ses_0001' }, field: 'sessionId', cap: AGENT_ID_MAX },
       // The catalog's own bound on a skill id (skill-broker SKILL_ID_RE, channel-web's skillId max) is 128.
       { subject: { kind: 'skill', skillId: 'gmail-sender' }, field: 'skillId', cap: AGENT_ID_MAX },
+      { subject: { kind: 'connector', connectorId: 'help-desk' }, field: 'connectorId', cap: AGENT_ID_MAX },
     ];
     // Every catalog skill id fits: a prompt never refuses one the catalog has.
     expect(AGENT_ID_MAX).toBeGreaterThanOrEqual(128);

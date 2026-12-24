@@ -237,10 +237,12 @@ interface HarnessOptions {
   noSkillGrant?: boolean;
   /** @ax/conversations' `conversations:get` is not on the bus. */
   noConversationGet?: boolean;
+  /** @ax/agents' `agents:attach-connector` is not on the bus. */
+  noAttach?: boolean;
 }
 
 /** What Allow on a skill prompt calls (permission-prompts.ts), recorded: a turn never calls either. */
-function skillServices(bus: HookBus, o: Pick<HarnessOptions, 'noSkillGrant' | 'noConversationGet'> = {}) {
+function skillServices(bus: HookBus, o: Pick<HarnessOptions, 'noSkillGrant' | 'noConversationGet' | 'noAttach'> = {}) {
   const calls: Array<{ hook: string; input: unknown }> = [];
   if (o.noConversationGet !== true) {
     bus.registerService('conversations:get', 'fake-conversations', async (_ctx, input) => {
@@ -254,8 +256,23 @@ function skillServices(bus: HookBus, o: Pick<HarnessOptions, 'noSkillGrant' | 'n
       throw new Error('a turn must not attach a skill');
     });
   }
+  // And on a connector prompt.
+  for (const hook of ['connectors:get', ...(o.noAttach === true ? [] : ['agents:attach-connector'])]) {
+    bus.registerService(hook, 'fake-connectors', async (_ctx, input) => {
+      calls.push({ hook, input });
+      throw new Error('a turn must not read or attach a connector');
+    });
+  }
   return calls;
 }
+
+/** request_connector's card, as @ax/skill-broker fires it: a connector that needs nothing but a yes, unless told otherwise. */
+const connectorCard = (connectorId = 'help-desk', o: { name?: string; needs?: string } = {}): Record<string, unknown> => ({
+  kind: 'connector',
+  connectorId,
+  name: o.name ?? 'Help desk',
+  needs: o.needs ?? 'nothing',
+});
 
 /** A catalog skill's description, as the card carries it. */
 const DESCRIPTION = 'Reads and sends email from your Gmail account.';
@@ -357,7 +374,7 @@ function harness(script: Script = {}, o: HarnessOptions = {}) {
         await bus.fire('chat:stream-chunk', ipcCtx, { reqId: ctx.reqId, ...chunk });
       }
       for (const card of script.cards ?? []) {
-        if (card['kind'] === 'skill') await bus.fire('chat:permission-request', ipcCtx, card);
+        if (card['kind'] !== 'host') await bus.fire('chat:permission-request', ipcCtx, card);
         else await bus.fire('chat:permission-request', egressCtx, { reqId: ctx.reqId, ...card });
       }
       if (script.end === 'turn-error') {
@@ -1408,7 +1425,7 @@ describe('runTurn: a catalog skill the agent asked to use gets a prompt after th
     // The skill past the cap is not dropped without a word (TASK-1155).
     expect(h.calls().at(-1)).toMatchObject({
       method: 'postMessage',
-      args: { channel: CHANNEL, threadTs: THREAD, markdownText: COPY.moreSkillsInToday(1, TODAY) },
+      args: { channel: CHANNEL, threadTs: THREAD, markdownText: COPY.moreInToday(1, TODAY) },
     });
   });
 
@@ -1426,7 +1443,7 @@ describe('runTurn: a catalog skill the agent asked to use gets a prompt after th
       expect(posts(h.calls())).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
       const more = h.calls().filter((c) => c.method === 'postMessage');
       expect(more.map((c) => c.args)).toEqual([
-        { channel: CHANNEL, threadTs: THREAD, markdownText: COPY.moreSkillsInToday(extra, TODAY) },
+        { channel: CHANNEL, threadTs: THREAD, markdownText: COPY.moreInToday(extra, TODAY) },
       ]);
       // After every prompt, not between them.
       expect(h.calls().at(-1)!.method).toBe('postMessage');
@@ -1460,7 +1477,7 @@ describe('runTurn: a catalog skill the agent asked to use gets a prompt after th
     const h = harness({ chunks: [SAID], cards }, { postMessageRateLimitedOnce: true });
     await h.run('dm');
     const more = h.calls().filter((c) => c.method === 'postMessage');
-    expect(more.map((c) => c.args['markdownText'])).toEqual([COPY.moreSkillsInToday(1, TODAY), COPY.moreSkillsInToday(1, TODAY)]);
+    expect(more.map((c) => c.args['markdownText'])).toEqual([COPY.moreInToday(1, TODAY), COPY.moreInToday(1, TODAY)]);
     expect(h.logged('slack_reply_failed')).toEqual([]);
   });
 
@@ -1475,7 +1492,7 @@ describe('runTurn: a catalog skill the agent asked to use gets a prompt after th
     const h = harness({ chunks: [SAID], cards });
     await h.run('attended');
     expect(h.calls().filter((c) => c.method === 'postMessage').map((c) => c.args['markdownText'])).toEqual([
-      COPY.moreSkillsInToday(2, TODAY),
+      COPY.moreInToday(2, TODAY),
     ]);
   });
 
@@ -1486,7 +1503,7 @@ describe('runTurn: a catalog skill the agent asked to use gets a prompt after th
     expect(posts(h.calls())).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
     expect(h.logged('slack_reply_failed')).toContainEqual({
       installId: INSTALL.installId,
-      stage: 'more-skills',
+      stage: 'more-in-today',
       code: 'channel_not_found',
     });
   });
@@ -1547,6 +1564,111 @@ describe('runTurn: a catalog skill the agent asked to use gets a prompt after th
       ]);
     },
   );
+});
+
+describe('runTurn: a connector the agent asked to use', () => {
+  const SAID = { kind: 'text', text: "I've asked to use the help desk." };
+  const CHANNEL = 'C07SUPPORT1';
+  const THREAD = '1763035200.000100';
+  const SUBJECT = 'Wants to use Help desk. Once allowed, it stays added.';
+  type Block = { type: string; text?: { type?: string; text?: string } };
+  const posts = (calls: readonly SlackCall[]): SlackCall[] => calls.filter((c) => c.method === 'postBlocks');
+  const subjects = (calls: readonly SlackCall[]): string[] =>
+    posts(calls).map((c) => (c.args['blocks'] as Block[])[0]!.text!.text!);
+  const toTheWebApp = JSON.parse(
+    JSON.stringify({ channel: CHANNEL, threadTs: THREAD, ...linkOnlyBlocks({ subject: SUBJECT, line: COPY.connectorNeedsWeb(TODAY) }) }),
+  ) as Record<string, unknown>;
+
+  it.each(['dm', 'attended'] as const)(
+    'a %s turn: after the reply, one prompt with Allow and Deny, only the sender can answer, linking Today',
+    async (mode) => {
+      const h = harness({ chunks: [SAID], cards: [connectorCard(), connectorCard()] });
+      await h.run(mode);
+
+      expect(subjects(h.calls())).toEqual([SUBJECT]);
+      const post = h.calls().at(-1)!;
+      expect(post.method).toBe('postBlocks');
+      expect(post.args).toMatchObject({ channel: CHANNEL, threadTs: THREAD, text: COPY.heldAsked });
+      expect((post.args['blocks'] as Block[])[0]!.text!.type).toBe('plain_text');
+      expect(JSON.stringify(post.args['blocks'])).toContain(TODAY);
+
+      const id = promptIdOf(post);
+      expect(h.prompts.claim(id, 'U07SOMEONE1')).toMatchObject({ ok: false, reason: 'not-asker' });
+      const claim = h.prompts.claim(id, SENDER);
+      expect(claim.ok && claim.prompt).toMatchObject({
+        userId: 'usr_alice',
+        agentId: 'agt_support',
+        conversationId: 'conv_support_thread',
+        mode,
+        subject: { kind: 'connector', connectorId: 'help-desk' },
+        subjectText: SUBJECT,
+      });
+      expect(h.prompts.size()).toBe(1);
+      // The turn only asks.
+      expect(h.skillCalls).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['needs a sign-in', { needs: 'sign-in' }, {}],
+    ['needs a key', { needs: 'key' }, {}],
+    ["can't be added from here", {}, { noAttach: true }],
+  ])('one that %s: its subject and a link to the web app, nothing to click and nothing opened', async (_name, card, o) => {
+    const h = harness({ chunks: [SAID], cards: [connectorCard('help-desk', card)] }, o);
+    await h.run('attended');
+    expect(posts(h.calls()).map((c) => c.args)).toEqual([toTheWebApp]);
+    expect(JSON.stringify(toTheWebApp)).not.toMatch(/"actions"|"button"|"action_id"/);
+    expect(h.prompts.size()).toBe(0);
+    expect(h.calls().map((c) => c.method)).not.toContain('postMessage');
+  });
+
+  it("an outsider's turn: nothing posted, not even a link", async () => {
+    const h = harness({ chunks: [SAID], cards: [connectorCard(), connectorCard('gmail', { needs: 'sign-in' })] });
+    await h.run('external');
+    expect(posts(h.calls())).toEqual([]);
+    expect(h.prompts.size()).toBe(0);
+    expect(h.logged('slack_permission_skipped')).toEqual([{ installId: INSTALL.installId, reason: 'outsider', count: 2 }]);
+  });
+
+  it('a name that tries to ping, link or format: shown only as the plain_text subject, cleaned; never in the notification or a log', async () => {
+    const hostile = '<!channel> *yes* <https://evil.example|now> @here';
+    const h = harness({
+      chunks: [SAID],
+      cards: [connectorCard('one', { name: hostile }), connectorCard('two', { name: hostile, needs: 'key' })],
+    });
+    await h.run('attended');
+    const sent = posts(h.calls());
+    expect(sent).toHaveLength(2);
+    for (const [i, post] of sent.entries()) {
+      const blocks = post.args['blocks'] as Array<{ type: string; text?: { type: string; text: string } }>;
+      expect(blocks[0]!.text).toEqual({
+        type: 'plain_text',
+        text: cleanPromptSubject(COPY.connectorSubject(['one', 'two'][i]!, hostile)),
+        emoji: false,
+      });
+      expect(spellsMention(blocks[0]!.text!.text)).toBe(false);
+      expect(JSON.stringify({ ...post.args, blocks: blocks.slice(1) })).not.toContain('evil.example');
+    }
+    expect(JSON.stringify(h.lines)).not.toContain('evil.example');
+  });
+
+  it('connectors and skills past the cap share the one line that says how many more wait in Today', async () => {
+    const cards = [skillCard('gmail-sender'), connectorCard('a'), connectorCard('b'), connectorCard('c'), skillCard('drive-reader')];
+    expect(cards.length).toBe(PERMISSION_PROMPTS_PER_TURN_MAX + 2);
+    const h = harness({ chunks: [SAID], cards });
+    await h.run('dm');
+    expect(posts(h.calls())).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
+    expect(h.calls().filter((c) => c.method === 'postMessage').map((c) => c.args['markdownText'])).toEqual([
+      COPY.moreInToday(2, TODAY),
+    ]);
+  });
+
+  it('Slack refuses the prompt: nothing is left open, and the line that sends them to Today follows', async () => {
+    const h = harness({ chunks: [SAID], cards: [connectorCard()] }, { postBlocksFails: true });
+    await h.run('dm');
+    expect(h.calls().at(-1)!.args).toEqual({ channel: CHANNEL, threadTs: THREAD, markdownText: COPY.heldForSender(TODAY) });
+    expect(h.prompts.size()).toBe(0);
+  });
 });
 
 // ── Following a woken agent's turn into the prompt's thread (Task 8) ───────
@@ -2244,7 +2366,7 @@ describe("followContinuation: after Allow, the agent's next turn is followed int
     const methods = h.all().map((c) => c.method);
     expect(methods.filter((m) => m === 'postBlocks')).toHaveLength(PERMISSION_PROMPTS_PER_TURN_MAX);
     expect(methods.at(-1)).toBe('postMessage');
-    expect(h.all().at(-1)!.args['markdownText']).toBe(COPY.moreSkillsInToday(1, TODAY));
+    expect(h.all().at(-1)!.args['markdownText']).toBe(COPY.moreInToday(1, TODAY));
   });
 
   it('a continuation that never began: a skill card heard in its conversation is still asked about once it is given up, and nothing else is said', async () => {

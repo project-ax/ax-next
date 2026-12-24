@@ -135,10 +135,10 @@ describe('TASK-82 — card eviction wiring', () => {
     expect(resolved).toEqual([]);
   });
 
-  // Slice 2c — the in-chat connector card is gone (an agent-proposed connector
-  // goes to the workspace admins). Every decision shape that names a connector
-  // is refused with a 400 and reaches no grant and no create, and no card is
-  // evicted.
+  // Slice 2c — an agent-proposed connector goes to the workspace admins, and
+  // today's connector card adds through the agent's connectors route, not this
+  // one. Every decision shape that names a connector is refused with a 400 and
+  // reaches no grant and no create, and no card is evicted.
   it.each([
     ['a connectorId alone', { conversationId: 'cnv1', connectorId: 'linear' }],
     [

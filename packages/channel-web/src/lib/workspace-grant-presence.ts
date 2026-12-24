@@ -52,7 +52,10 @@ export function grantBelongsInThread(
   grant: WorkspaceGrant,
   { route, visible }: GrantPresence,
 ): boolean {
-  if (!visible) return false;
+  // A connector's row stays while the tab is hidden: its sign-in opens in
+  // front of this tab and its key is copied out of another one, and the row
+  // holds both the sign-in it waits for and the open form.
+  if (!visible && grant.request.kind !== 'connector') return false;
   if (route.kind !== 'agent') return false;
   // The conversation remains visible beside every detail tab.
   return route.id === grant.agentId;

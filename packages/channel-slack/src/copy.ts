@@ -253,17 +253,43 @@ export const COPY = {
   skillNeedsWeb: (todayLink: string) =>
     `This one needs a key or a closer look first. Finish it in the web app: ${shown(todayLink)}`,
   skillFailed: (todayLink: string) => `I couldn't connect it from here. Finish it in the web app: ${shown(todayLink)}`,
+
+  // ── A connector the agent asked to use (permission-prompts.ts) ─────────────
   /*
-    After a turn's prompts, when it asked to use more skills than one reply
-    posts prompts for (PERMISSION_PROMPTS_PER_TURN_MAX; TASK-1155): how many
-    weren't shown, and that they wait in Today. Posted as markdown_text, so
-    Today is a Markdown link, as in `heldForSender`. Names no skill: it's a
-    count and the host-built link, so no outside text reaches it.
+    `connectorSubject` is the prompt's subject, plain_text: the connector's
+    name, or its id when nothing in the name can be printed. The name is
+    whatever the person who made the connector typed, so it is raw here and
+    cleaned where it is drawn. An added connector stays on the agent, for
+    everyone who uses it, so the subject says that it stays. The answers
+    follow the skill's: nothing reruns the message, and the card waits in
+    Today too. `connectorNeedsWeb` stands where the buttons would be when
+    adding it takes a sign-in or a key, neither of which Slack collects, or
+    when this deployment can't add one from Slack.
+    `connectorNotAllowed` is for an asker who can't change this agent's
+    connectors any more: the web app would refuse them too, so it links
+    nowhere.
   */
-  moreSkillsInToday: (count: number, todayLink: string) =>
+  connectorSubject: (connectorId: string, name: string) =>
+    `Wants to use ${cleanPromptSubject(name) === '' ? connectorId : name}. Once allowed, it stays added.`,
+  connectorAllowed: "Added. Send your message again and I'll use it.",
+  connectorDenied: "Okay. I won't use it.",
+  connectorNotAllowed: 'Only someone who manages me can add it, so nothing changed.',
+  connectorNeedsWeb: (todayLink: string) =>
+    `This one needs a sign-in, a key or a closer look first. Finish it in the web app: ${shown(todayLink)}`,
+  connectorFailed: (todayLink: string) => `I couldn't add it from here. Finish it in the web app: ${shown(todayLink)}`,
+
+  /*
+    After a turn's prompts, when it asked for more skills and connectors than
+    one reply posts prompts for (PERMISSION_PROMPTS_PER_TURN_MAX; TASK-1155):
+    how many weren't shown, and that they wait in Today. Posted as
+    markdown_text, so Today is a Markdown link, as in `heldForSender`. Names
+    none of them: it's a count and the host-built link, so no outside text
+    reaches it.
+  */
+  moreInToday: (count: number, todayLink: string) =>
     count === 1
-      ? `I also asked to use one more skill that I couldn't show here. It's waiting for you in [Today](${todayLink}).`
-      : `I also asked to use ${count} more skills that I couldn't show here. They're waiting for you in [Today](${todayLink}).`,
+      ? `I also asked for one more thing that I couldn't show here. It's waiting for you in [Today](${todayLink}).`
+      : `I also asked for ${count} more things that I couldn't show here. They're waiting for you in [Today](${todayLink}).`,
 
   // ── A channel mention's private lines (mrkdwn, shown only to its sender) ──
   /*

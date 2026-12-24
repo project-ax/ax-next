@@ -14,6 +14,7 @@ import type { ChunkBuffer } from './chunk-buffer.js';
 // the stream opens (step 3a), the filter after (step 4a-ter).
 import { filterDeclinedGrants, readGrantDeclines } from './grant-declines.js';
 import type { StoredDecline } from './grant-declines.js';
+import { dropAnsweredConnectorCards, readConnectorCard } from './connector-cards.js';
 import type { PermissionRequest, PhaseEvent, SseFrame, StreamChunk } from './types.js';
 import { STEP_INTENT_MAX_CHARS } from '../lib/workspace-steps.js';
 
@@ -255,6 +256,14 @@ export function createSseHandler(deps: SseHandlerDeps) {
     // happens, and the replay still re-reads the buffer, so a card that lands
     // DURING the read is filtered against the complete map rather than missed.
     const pendingAtOpen = deps.buffer.tailPermissionCardEntries(conversationId);
+    // Same placement, same reason: a connector card whose agent has the
+    // connector by now is answered, and finding that out takes a read. Without
+    // it, the turn a person's own Add restarted would replay the card at them.
+    await dropAnsweredConnectorCards(
+      deps,
+      userId,
+      pendingAtOpen.map((e) => ({ conversationId, agentId, card: e.card })),
+    );
     let grantDeclines: ReadonlyMap<string, StoredDecline> = new Map();
     if (pendingAtOpen.length > 0 && deps.bus.hasService('storage:list-prefix')) {
       try {
@@ -435,9 +444,6 @@ export function createSseHandler(deps: SseHandlerDeps) {
         .map((e) => ({ agentId, card: e.card, raisedAt: e.raisedAt })),
     );
     for (const { card } of pendingCards) {
-      // Only skill cards replay. Slice 2c removed the in-chat connector card,
-      // so anything else in the conversation list is dropped, never written.
-      if (card.kind !== 'skill') continue;
       safeWrite({ reqId, permissionRequest: card });
     }
     // HOST CARDS ARE NOT FILTERED, and must not be. They are turn-scoped and
@@ -612,12 +618,13 @@ export function createSseHandler(deps: SseHandlerDeps) {
           });
           return undefined;
         }
-        // Skill card (TASK-35): broker-fired, matched by conversation (the
-        // firing ctx carries the real conversationId; reqId is fresh). Any
-        // other kind is dropped: slice 2c removed the in-chat connector card.
-        if (payload.kind !== 'skill') return undefined;
+        // Skill card (TASK-35) or connector card: broker-fired, matched by
+        // conversation (the firing ctx carries the real conversationId; reqId
+        // is fresh). Any other kind is dropped.
+        const card = payload.kind === 'skill' ? payload : readConnectorCard(payload);
+        if (card === null) return undefined;
         if (ctx.conversationId !== conversationId) return undefined;
-        safeWrite({ reqId, permissionRequest: payload });
+        safeWrite({ reqId, permissionRequest: card });
         return undefined;
       },
     );
@@ -905,8 +912,9 @@ export function createTurnErrorFillSubscriber(buffer: ChunkBuffer) {
  * on the live subscriber alone) is what makes replay possible.
  *
  * Keying mirrors the live subscriber's match posture so replay and live agree:
- *   - skill cards key off the firing ctx's conversationId (the broker fires with
- *     the real conversationId; its reqId is fresh — see ipc-server/listener.ts).
+ *   - skill and connector cards key off the firing ctx's conversationId (the
+ *     broker fires with the real conversationId; its reqId is fresh — see
+ *     ipc-server/listener.ts).
  *   - host cards key off the routing reqId carried on the payload (the
  *     orchestrator fires with its synthetic egress ctx, NOT the turn's).
  *
@@ -920,11 +928,10 @@ export function createPermissionCardFillSubscriber(buffer: ChunkBuffer) {
     ctx: AgentContext,
     payload: PermissionRequest & { reqId?: string },
   ): Promise<undefined> {
-    // Skill cards are matched by conversationId on the SSE side. No
-    // conversationId → nothing the replay path can key off, so don't buffer.
-    // Any kind other than skill/host is dropped: slice 2c removed the in-chat
-    // connector card.
-    if (payload.kind === 'skill') {
+    // Skill and connector cards are matched by conversationId on the SSE side.
+    // No conversationId → nothing the replay path can key off, so don't buffer.
+    // Any kind other than these and host is dropped.
+    if (payload.kind === 'skill' || payload.kind === 'connector') {
       if (
         typeof ctx.conversationId !== 'string' ||
         ctx.conversationId.length === 0
@@ -932,12 +939,15 @@ export function createPermissionCardFillSubscriber(buffer: ChunkBuffer) {
         return undefined;
       }
       // Strip the optional reqId envelope (these cards don't carry one; the
-      // replay path stamps the connection reqId). Store the card verbatim.
-      const { reqId: _reqId, ...card } = payload;
+      // replay path stamps the connection reqId). A skill card is stored
+      // verbatim, a connector card field by field.
+      const { reqId: _reqId, ...fired } = payload;
+      const card = fired.kind === 'connector' ? readConnectorCard(fired) : fired;
+      if (card === null) return undefined;
       // Record who it belongs to (TASK-373) so the Today queue can read back
       // "grants waiting on ME" without re-deriving ownership per request. The
       // ctx is the host's own, never the browser's.
-      buffer.appendPermissionCard(ctx.conversationId, card as PermissionRequest, {
+      buffer.appendPermissionCard(ctx.conversationId, card, {
         userId: ctx.userId,
         agentId: ctx.agentId,
       });

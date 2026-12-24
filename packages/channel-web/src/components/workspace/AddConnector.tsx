@@ -55,9 +55,12 @@ import {
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import {
   addActionFor,
+  addRefusalCopy,
   availableConnectors,
   matchesQuery,
+  sharedSignInConsent,
   type AddAction,
+  type AddProblem,
 } from '@/lib/add-connector';
 import {
   getConnector,
@@ -65,11 +68,10 @@ import {
   type Connector,
   type ConnectorSummary,
 } from '@/lib/connectors';
-import { HttpError, logRequestFailure } from '@/lib/http';
-import { beginRefusalMessage } from '@/lib/oauth-failure';
+import { logRequestFailure } from '@/lib/http';
 import { useOAuthPopup } from '@/lib/use-oauth-popup';
 import { useUser } from '@/lib/user-context';
-import { AttachConnectorError, workspaceApi, type AgentConnectorKey } from '@/lib/workspace-api';
+import { workspaceApi, type AgentConnectorKey } from '@/lib/workspace-api';
 import { AddKeyDialog } from './AddKeyDialog';
 
 interface Props {
@@ -85,12 +87,6 @@ interface Props {
 /** `checking` until the connector's details load; `unloaded` if they didn't. */
 type RowAction = AddAction | 'checking' | 'unloaded';
 
-interface RowProblem {
-  text: string;
-  /** Offer a plain Retry of the same Add (a network or server hiccup only). */
-  retry: boolean;
-}
-
 /** A sign-in / key row on a team agent this person may not put an account on. */
 const ASK_OWNER_SIGN_IN = 'Ask the agent’s owner to sign in';
 const ASK_OWNER_KEY = 'Ask the agent’s owner to add its key';
@@ -98,67 +94,8 @@ const ASK_OWNER_KEY = 'Ask the agent’s owner to add its key';
 /** A fresh read that the connector's details couldn't load. */
 const UNLOADED = 'Couldn’t load it';
 
-/**
- * Fixed copy for a refused Add. Only the status and a known code are read —
- * never the server's text. `null` code: anything we don't word specially.
- */
-function refusalCopy(
-  e: unknown,
-  c: ConnectorSummary,
-  agentName: string,
-  opts: { isAdmin: boolean; withKeys: boolean },
-): RowProblem {
-  const status = e instanceof HttpError ? e.status : -1;
-  const code = e instanceof AttachConnectorError ? e.code : undefined;
-  if (code === 'already-attached') {
-    return {
-      text: `${c.name} is already on ${agentName}. To change its key, remove it and add it again.`,
-      retry: false,
-    };
-  }
-  if (code === 'connector-needs-sign-in') {
-    return { text: `${c.name} is added by signing in. Go back and open Add again.`, retry: false };
-  }
-  if (code === 'keys-not-accepted') {
-    // Its definition changed since the list was read: it no longer takes a
-    // key of the agent's own.
-    return { text: `${c.name} doesn’t take a key any more. Go back and open Add again.`, retry: false };
-  }
-  if (code === 'connector-needs-key') {
-    return {
-      text: opts.withKeys
-        ? `${c.name} needs every key filled in before it can be added.`
-        : `${c.name} needs a key first. Go back and open Add again.`,
-      retry: false,
-    };
-  }
-  if (code === 'agent-store-refused') {
-    // The workspace refused to store a key for this connector. An admin
-    // fixes that; trying again won't.
-    return { text: beginRefusalMessage('agent-store-refused'), retry: false };
-  }
-  if (code === 'connector-needs-shared-key') {
-    // TASK-827 — the shared key is the workspace's. No Retry: it would meet
-    // the same refusal until an admin adds the key.
-    return {
-      text: opts.isAdmin
-        ? `${c.name} doesn’t have its shared key yet. Add it in Admin › Connectors, then try again.`
-        : `${c.name} doesn’t have its shared key yet. Ask a workspace admin to add it.`,
-      retry: false,
-    };
-  }
-  if (status === 403) {
-    return opts.withKeys
-      ? { text: `You can’t add keys to ${agentName}. Ask the agent’s owner.`, retry: false }
-      : { text: `Only a workspace admin can add ${c.name} to ${agentName}.`, retry: false };
-  }
-  // A network failure (status 0), a server error, or a refusal we don't word:
-  // nothing was saved, and trying the same Add again is safe.
-  return {
-    text: `We couldn’t add ${c.name} to ${agentName} just now. Nothing was saved — please try again.`,
-    retry: status === 0 || status >= 500,
-  };
-}
+/** Where to start over when this view is behind the connector's definition. */
+const ADD_AGAIN = 'Go back and open Add again.';
 
 export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
   const isAdmin = useUser()?.role === 'admin';
@@ -168,7 +105,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
   const [actions, setActions] = useState<Record<string, RowAction>>({});
   // Each row's full record, once loaded: the key form needs its slots.
   const [details, setDetails] = useState<Record<string, Connector>>({});
-  const [problems, setProblems] = useState<Record<string, RowProblem>>({});
+  const [problems, setProblems] = useState<Record<string, AddProblem>>({});
   const [attaching, setAttaching] = useState<ReadonlySet<string>>(new Set());
   const [keying, setKeying] = useState<Connector | null>(null);
   // Until the read lands no row is drawn, so this default is never shown;
@@ -257,7 +194,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
     [agentId, onAttached],
   );
 
-  const setProblem = (id: string, problem: RowProblem | null) =>
+  const setProblem = (id: string, problem: AddProblem | null) =>
     setProblems((prev) => {
       const next = { ...prev };
       if (problem === null) delete next[id];
@@ -275,7 +212,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
         onAttached();
       } catch (e) {
         logRequestFailure(e, 'add-connector');
-        setProblem(c.id, refusalCopy(e, c, name, { isAdmin, withKeys: false }));
+        setProblem(c.id, addRefusalCopy(e, c.name, name, { isAdmin, withKeys: false, startOver: ADD_AGAIN }));
       } finally {
         setAttaching((prev) => {
           const next = new Set(prev);
@@ -294,7 +231,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
         await workspaceApi.attachConnector(agentId, c.id, keys);
       } catch (e) {
         logRequestFailure(e, 'add-connector');
-        throw new Error(refusalCopy(e, c, name, { isAdmin, withKeys: true }).text);
+        throw new Error(addRefusalCopy(e, c.name, name, { isAdmin, withKeys: true, startOver: ADD_AGAIN }).text);
       }
       setKeying(null);
       onAttached();
@@ -436,7 +373,7 @@ function AvailableRow({
   agentName: string;
   action: RowAction;
   attaching: boolean;
-  problem: RowProblem | null;
+  problem: AddProblem | null;
   teamAgent: boolean;
   /** TASK-813 — false: a team agent this person may not put a sign-in or key on. */
   canSetCredential: boolean;
@@ -543,7 +480,7 @@ function AvailableRow({
               }}
               onDismiss={() => setConsenting(false)}
             >
-              {`Signing in here lets ${agentName} use your ${connector.name} account for everyone who uses this agent. Only people already on it are affected.`}
+              {sharedSignInConsent(agentName, connector.name)}
             </Notice>
           )}
           {message !== null && <Notice tone="danger">{message}</Notice>}

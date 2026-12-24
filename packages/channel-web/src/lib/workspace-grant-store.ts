@@ -70,9 +70,10 @@ export interface WorkspaceGrant {
    * `agents:resolve` admits the person to that agent. A skill's Connect never
    * sends it; that POST targets `conversationId`.
    *
-   * Not part of `grantKey`, deliberately: identity is the subject. Two agents
-   * blocked on one skill is still one question, and keying on the pair is
-   * exactly how one grant would become two rows.
+   * Not part of a skill's or a host's `grantKey`, deliberately: identity is the
+   * subject. Two agents blocked on one skill is still one question, and keying
+   * on the pair is exactly how one grant would become two rows. A connector is
+   * the other way round: its question names the agent (see `grantKey`).
    */
   agentId: string;
   /**
@@ -107,14 +108,21 @@ export interface WorkspaceGrantState {
  * question. The session id still matters for the POST, which is why `raise`
  * replaces in place rather than ignoring the repeat — the newer session wins.
  *
+ * A connector's key holds the agent as well, because its question does: "Let
+ * Juniper use Help desk?" and "Let Fern use Help desk?" are two questions, and
+ * a yes to one adds nothing to the other. Both ids are slugs with no colon in
+ * them, so the two can't run together.
+ *
  * The `kind` prefix keeps a skill and a host that share a name apart.
  */
-export function grantKey(request: PermissionRequest): string {
+export function grantKey(request: PermissionRequest, agentId: string): string {
   switch (request.kind) {
     case 'skill':
       return `skill:${request.skillId}`;
     case 'host':
       return `host:${request.host}`;
+    case 'connector':
+      return `connector:${agentId}:${request.connectorId}`;
   }
 }
 
@@ -191,10 +199,17 @@ export function isRenderableGrant(request: unknown): boolean {
   switch (r.kind) {
     case 'skill':
       return typeof r.skillId === 'string' && hasIterableReach(r);
-    // Slice 2c removed the in-chat `connector` card; an older peer's falls
-    // through to `default` and is dropped.
     case 'host':
       return typeof r.host === 'string';
+    // `needs` decides what Add does, so without it there is nothing to ask
+    // with. That also drops the card of this kind slice 2c retired, which an
+    // older server may still send. A missing `name` falls back to the id.
+    case 'connector':
+      return (
+        typeof r.connectorId === 'string' &&
+        r.connectorId.length > 0 &&
+        (r.needs === 'nothing' || r.needs === 'sign-in' || r.needs === 'key')
+      );
     default:
       return false;
   }
@@ -250,7 +265,7 @@ export const workspaceGrantActions = {
       });
       return;
     }
-    const key = grantKey(request);
+    const key = grantKey(request, origin.agentId);
     const row: WorkspaceGrant = { key, request, ...origin };
     const at = state.grants.findIndex((g) => g.key === key);
     if (at === -1) {

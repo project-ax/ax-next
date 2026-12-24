@@ -51,7 +51,14 @@ const ARGS: Record<string, unknown[][]> = {
   ],
   skillNeedsWeb: [[TODAY], [HOSTILE]],
   skillFailed: [[TODAY], [HOSTILE]],
-  moreSkillsInToday: [[1, TODAY], [2, TODAY]],
+  // A connector prompt's subject (plain_text): its name is outside text, kept raw like a skill's description.
+  connectorSubject: [
+    ['help-desk', 'Help desk'],
+    ['help-desk', ''],
+  ],
+  connectorNeedsWeb: [[TODAY], [HOSTILE]],
+  connectorFailed: [[TODAY], [HOSTILE]],
+  moreInToday: [[1, TODAY], [2, TODAY]],
   // A bot request's DMs (TASK-1170). The subject is plain_text: benign args only (its hostile case is in blocks.test.ts).
   botRequestSubject: [
     [{ requester: 'Sam', botName: 'Support Bot', agentName: 'Support' }],
@@ -125,7 +132,13 @@ describe('COPY: everything the bot says in Slack', () => {
         'skillDenied',
         'skillNeedsWeb',
         'skillFailed',
-        'moreSkillsInToday',
+        'connectorSubject',
+        'connectorAllowed',
+        'connectorDenied',
+        'connectorNotAllowed',
+        'connectorNeedsWeb',
+        'connectorFailed',
+        'moreInToday',
         'noAgent',
         'agentsShared',
         'notMapped',
@@ -194,12 +207,12 @@ describe('COPY: everything the bot says in Slack', () => {
     expect(COPY.heldForOwner).not.toBe(COPY.heldForSender(TODAY));
   });
 
-  it("the line for skills past the cap links Today as Markdown, as heldForSender does, and names only a count (TASK-1155)", () => {
-    expect(COPY.moreSkillsInToday(1, TODAY)).toContain(`[Today](${TODAY})`);
-    expect(COPY.moreSkillsInToday(2, TODAY)).toContain(`[Today](${TODAY})`);
-    expect(COPY.moreSkillsInToday(2, TODAY)).toContain('2 more skills');
-    expect(COPY.moreSkillsInToday(1, TODAY)).not.toBe(COPY.moreSkillsInToday(2, TODAY));
-    expect(COPY.moreSkillsInToday).toHaveLength(2);
+  it("the line for requests past the cap links Today as Markdown, as heldForSender does, and names only a count (TASK-1155)", () => {
+    expect(COPY.moreInToday(1, TODAY)).toContain(`[Today](${TODAY})`);
+    expect(COPY.moreInToday(2, TODAY)).toContain(`[Today](${TODAY})`);
+    expect(COPY.moreInToday(2, TODAY)).toContain('2 more things');
+    expect(COPY.moreInToday(1, TODAY)).not.toBe(COPY.moreInToday(2, TODAY));
+    expect(COPY.moreInToday).toHaveLength(2);
   });
 
   it("a held call's lines can't name the tool, its connector or the owner: they take nothing but Today's link", () => {
@@ -254,6 +267,11 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     ['skillDenied', COPY.skillDenied],
     ['skillNeedsWeb', COPY.skillNeedsWeb(link)],
     ['skillFailed', COPY.skillFailed(link)],
+    ['connectorAllowed', COPY.connectorAllowed],
+    ['connectorDenied', COPY.connectorDenied],
+    ['connectorNotAllowed', COPY.connectorNotAllowed],
+    ['connectorNeedsWeb', COPY.connectorNeedsWeb(link)],
+    ['connectorFailed', COPY.connectorFailed(link)],
   ];
   /** The lines that point at Today. */
   const LINKED = [
@@ -265,6 +283,8 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     'decisionNotRun',
     'skillNeedsWeb',
     'skillFailed',
+    'connectorNeedsWeb',
+    'connectorFailed',
   ];
 
   it('are plain mrkdwn text: no < or >, no Markdown link, even around a hostile link', () => {
@@ -406,6 +426,24 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     expect(COPY.skillNeedsWeb(TODAY)).not.toBe(COPY.skillFailed(TODAY));
   });
 
+  it("a connector prompt's subject names it, says it stays, and falls back to its id when the name shows nothing", () => {
+    expect(COPY.connectorSubject('help-desk', 'Help desk')).toBe('Wants to use Help desk. Once allowed, it stays added.');
+    // Raw: the draw cleans it, once (blocks.ts).
+    expect(COPY.connectorSubject('help-desk', '<!channel>')).toBe('Wants to use <!channel>. Once allowed, it stays added.');
+    for (const blank of ['', '   ', '\u202E']) {
+      expect(COPY.connectorSubject('help-desk', blank), JSON.stringify(blank)).toContain('Wants to use help-desk.');
+    }
+  });
+
+  it("a connector prompt's answers: Allow asks for the message again; a sign-in, a key or a failure is finished in the web app; someone who can't change this is told so", () => {
+    expect(COPY.connectorAllowed).toMatch(/send your message again/i);
+    expect(COPY.connectorNeedsWeb(TODAY)).toMatch(/sign-in/);
+    expect(COPY.connectorNeedsWeb(TODAY)).toMatch(/key/);
+    for (const line of [COPY.connectorNeedsWeb(TODAY), COPY.connectorFailed(TODAY)]) expect(line).toMatch(/web app/);
+    // Nothing they can do from the web app either: it links nowhere.
+    expect(COPY.connectorNotAllowed).toMatch(/nothing changed/);
+  });
+
   it('the buttons say Allow and Deny', () => {
     expect(COPY.promptAllow).toBe('Allow');
     expect(COPY.promptDeny).toBe('Deny');
@@ -417,6 +455,9 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     );
     expect(outcomes).toHaveLength(20);
     expect(new Set(outcomes.map(([, line]) => line)).size).toBe(outcomes.length);
+    const connector = PROMPT_LINES(TODAY).filter(([key]) => key.startsWith('connector'));
+    expect(connector).toHaveLength(5);
+    expect(new Set(connector.map(([, line]) => line)).size).toBe(connector.length);
   });
 });
 

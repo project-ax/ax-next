@@ -594,6 +594,7 @@ export function AgentConversation({
                     <GrantRow
                       key={g.key}
                       grant={g}
+                      agentName={agent.name}
                       onResolved={onGrantResolved}
                       onGranted={onGranted}
                     />

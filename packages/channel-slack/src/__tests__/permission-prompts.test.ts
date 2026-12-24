@@ -9,6 +9,8 @@ import { cleanPromptSubject } from '../format.js';
 import { AGENT_ID_MAX, PROMPT_MAX, PROMPT_SUBJECT_MAX, PROMPT_TTL_MS } from '../limits.js';
 import {
   HOST_RE,
+  connectorPromptFor,
+  createConnectorAnswer,
   createHostAnswer,
   createSkillAnswer,
   hostSubject,
@@ -37,6 +39,12 @@ import { fakeBotToken } from './fake-slack-tokens.js';
   the conversation back (`conversations:get`, which owns it to that user and
   re-checks the agent) and checks it is the prompt's agent's, BEFORE
   `agent:apply-capability-grant`, which checks nothing itself.
+
+  And a connector the agent asked to use (request_connector's card). Allow
+  and Deny only when adding it takes nothing else; a sign-in or a key goes to
+  the web app. Allow makes the same ownership checks as a skill's, reads the
+  connector back, and adds it as the prompt's own user, who must still be
+  someone who may change that agent's connectors.
 */
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
@@ -1173,5 +1181,191 @@ describe("createSkillAnswer: Allow and Deny on a skill prompt, the way the web a
     for (const leak of [SKILL_ID, DESCRIPTION, 'usr_mel', 'agt_mel', 'agt_other', 'conv_mel_dm', BOT_TOKEN, prompt.id]) {
       expect(all, leak).not.toContain(leak);
     }
+  });
+});
+
+// ── A connector the agent asked to use (request_connector's card) ──────────
+
+const CONNECTOR_ID = 'help-desk';
+const CONNECTOR_PROMPT: PromptSubject = { kind: 'connector', connectorId: CONNECTOR_ID };
+const CONNECTOR_SUBJECT = COPY.connectorSubject(CONNECTOR_ID, 'Help desk');
+const CONNECTOR_GET = 'connectors:get';
+const ATTACH = 'agents:attach-connector';
+const ADD_HOOKS = [CONVERSATION_GET, CONNECTOR_GET, ATTACH] as const;
+
+interface ConnectorOptions {
+  /** One hook's answer, instead of the plugin's own: this, or this throw. */
+  conversation?: () => unknown;
+  connector?: () => unknown;
+  attach?: () => unknown;
+  /** One of the three services is not on the bus. */
+  absent?: (typeof ADD_HOOKS)[number];
+}
+
+/**
+ * A connector answer on a bus that answers as the plugins do: Mel's own DM
+ * conversation (anyone else's is `not-found`), a connector shared with
+ * everyone that needs no key, and an attach that says whether it changed
+ * anything. Each records its call, in order.
+ */
+function connectorWorld(o: ConnectorOptions = {}) {
+  const lines: Line[] = [];
+  const at = (level: string) => (msg: string, fields?: Record<string, unknown>) => {
+    lines.push({ level, msg, fields: { ...fields } });
+  };
+  const logger: Logger = { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error'), child: () => logger };
+  const bus = new HookBus({ stallWarnMs: Number.POSITIVE_INFINITY });
+  const calls: Array<{ hook: string; ctx: AgentContext; input: unknown }> = [];
+  const service = (hook: (typeof ADD_HOOKS)[number], fixed: (() => unknown) | undefined, answer: (input: never) => unknown) => {
+    if (o.absent === hook) return;
+    bus.registerService(hook, 'fake', async (ctx, input) => {
+      calls.push({ hook, ctx, input: JSON.parse(JSON.stringify(input)) as unknown });
+      return fixed !== undefined ? fixed() : answer(input as never);
+    });
+  };
+  service(CONVERSATION_GET, o.conversation, ({ conversationId, userId }: { conversationId: string; userId: string }) => {
+    if (conversationId !== 'conv_mel_dm' || userId !== 'usr_mel') throw refusal('not-found');
+    return { conversation: { conversationId, userId, agentId: 'agt_mel', title: null }, turns: [] };
+  });
+  service(CONNECTOR_GET, o.connector, ({ connectorId }: { connectorId: string }) => ({
+    connector: { id: connectorId, name: 'Help desk', keyMode: 'workspace', capabilities: { credentials: [{ slot: 'token', kind: 'api-key' }] } },
+    ownerUserId: 'usr_admin',
+  }));
+  service(ATTACH, o.attach, () => ({ agent: { id: 'agt_mel' }, changed: true }));
+
+  const prompts = createPromptRegistry({
+    now: () => Date.parse('2026-11-14T12:00:00.000Z'),
+    randomBytes: (size) => Buffer.alloc(size, 1),
+    ttlMs: PROMPT_TTL_MS,
+    max: PROMPT_MAX,
+  });
+  const answer = createConnectorAnswer({ bus, publicOrigin: PUBLIC_ORIGIN });
+  return {
+    calls,
+    lines,
+    hooks: (): string[] => calls.map((c) => c.hook),
+    /** Open a prompt and click it, as the gate runs an answer: the prompt's user, agent and conversation. */
+    async click(action: PromptAction = 'allow', c: PromptContext = MEL_DM, subject = CONNECTOR_PROMPT): Promise<Answer> {
+      const prompt = prompts.add(c, subject, CONNECTOR_SUBJECT);
+      prompts.posted(prompt.id, PROMPT_TS);
+      const ctx = makeAgentContext({
+        sessionId: 'channel-slack',
+        agentId: prompt.agentId,
+        userId: prompt.userId,
+        conversationId: prompt.conversationId,
+        logger,
+      });
+      return answer(ctx, prompt, action, { install: INSTALL, botToken: BOT_TOKEN, messageTs: PROMPT_TS });
+    },
+  };
+}
+
+const refusal = (code: string): PluginError => new PluginError({ code, plugin: 'fake', message: `refused ${CONNECTOR_ID}` });
+const throwing = (err: unknown) => () => {
+  throw err;
+};
+
+describe('connectorPromptFor: how a connector card is asked about in Slack', () => {
+  const card = (needs: 'nothing' | 'sign-in' | 'key') =>
+    ({ kind: 'connector', connectorId: CONNECTOR_ID, name: 'Help desk', needs }) as const;
+
+  it('one that needs nothing else: Allow and Deny', () => {
+    expect(connectorPromptFor(card('nothing'), busWith(...ADD_HOOKS))).toEqual({ kind: 'buttons', subjectText: CONNECTOR_SUBJECT });
+  });
+
+  it.each(['sign-in', 'key'] as const)('one that needs a %s: a link to the web app, never buttons', (needs) => {
+    expect(connectorPromptFor(card(needs), busWith(...ADD_HOOKS))).toEqual({ kind: 'web', subjectText: CONNECTOR_SUBJECT });
+  });
+
+  it.each(ADD_HOOKS)('without %s on the bus: a link, not a button that fails', (absent) => {
+    const bus = busWith(...ADD_HOOKS.filter((h) => h !== absent));
+    expect(connectorPromptFor(card('nothing'), bus).kind).toBe('web');
+  });
+});
+
+describe('createConnectorAnswer: Allow and Deny on a connector prompt', () => {
+  it("Allow: the prompt's conversation and the connector are read back, then it is added as the prompt's own user, never as an admin", async () => {
+    const w = connectorWorld();
+    expect(await w.click()).toEqual({ line: COPY.connectorAllowed, settle: true });
+    expect(w.calls.map(({ hook, input }) => ({ hook, input }))).toEqual([
+      { hook: CONVERSATION_GET, input: { conversationId: 'conv_mel_dm', userId: 'usr_mel' } },
+      { hook: CONNECTOR_GET, input: { userId: 'usr_mel', connectorId: CONNECTOR_ID } },
+      { hook: ATTACH, input: { actor: { userId: 'usr_mel', isAdmin: false }, agentId: 'agt_mel', connectorId: CONNECTOR_ID } },
+    ]);
+    expect(w.calls[2]!.ctx.userId).toBe('usr_mel');
+    expect(w.lines).toEqual([]);
+  });
+
+  it('already on the agent (`changed: false`): added all the same', async () => {
+    const w = connectorWorld({ attach: () => ({ changed: false }) });
+    expect(await w.click()).toEqual({ line: COPY.connectorAllowed, settle: true });
+  });
+
+  it("someone who may no longer change this agent's connectors is told so, and nothing changes", async () => {
+    const w = connectorWorld({ attach: throwing(refusal('forbidden')) });
+    expect(await w.click()).toEqual({ line: COPY.connectorNotAllowed, settle: true });
+    expect(w.lines.map((l) => l.fields)).toEqual([
+      { installId: INSTALL_ID, kind: 'connector', stage: 'attach', code: 'forbidden' },
+    ]);
+  });
+
+  /** Each way it can't be added from here: what is called before it stops, and the stage and code it logs. */
+  const stopped: Array<[string, ConnectorOptions, string[], string, string]> = [
+    ["the conversation isn't theirs", { conversation: throwing(refusal('not-found')) }, [CONVERSATION_GET], 'ownership', 'not-found'],
+    ['the agent is out of their reach', { conversation: throwing(refusal('forbidden')) }, [CONVERSATION_GET], 'ownership', 'forbidden'],
+    ["the conversation is another agent's", { conversation: () => ({ conversation: { agentId: 'agt_other' } }) }, [CONVERSATION_GET], 'ownership', 'other-agent'],
+    ["the conversation can't be read", { conversation: () => null }, [CONVERSATION_GET], 'ownership', 'bad-response'],
+    ['the connector is gone', { connector: throwing(refusal('not-found')) }, [CONVERSATION_GET, CONNECTOR_GET], 'connector', 'not-found'],
+    ["the connector can't be read", { connector: () => ({}) }, [CONVERSATION_GET, CONNECTOR_GET], 'connector', 'bad-response'],
+    [
+      'it needs a sign-in now',
+      { connector: () => ({ connector: { keyMode: 'workspace', capabilities: { credentials: [{ slot: 'login', kind: 'oauth' }] } } }) },
+      [CONVERSATION_GET, CONNECTOR_GET],
+      'connector',
+      'needs-changed',
+    ],
+    [
+      "it needs a key of the agent's own now",
+      { connector: () => ({ connector: { keyMode: 'personal', capabilities: { credentials: [{ slot: 'token', kind: 'api-key' }] } } }) },
+      [CONVERSATION_GET, CONNECTOR_GET],
+      'connector',
+      'needs-changed',
+    ],
+    ['the agent is gone', { attach: throwing(refusal('not-found')) }, [...ADD_HOOKS], 'attach', 'not-found'],
+    ["the attach's answer can't be read", { attach: () => ({ changed: 'yes' }) }, [...ADD_HOOKS], 'attach', 'bad-response'],
+    ['the attach left the bus', { absent: ATTACH }, [], 'attach', 'unavailable'],
+  ];
+  it.each(stopped)('%s: the web app finishes it, logged by code', async (_name, o, hooks, stage, code) => {
+    const w = connectorWorld(o);
+    expect(await w.click()).toEqual({ line: COPY.connectorFailed(TODAY), settle: true });
+    expect(w.hooks()).toEqual(hooks);
+    expect(w.lines).toEqual([
+      { level: 'warn', msg: 'slack_prompt_failed', fields: { installId: INSTALL_ID, kind: 'connector', stage, code } },
+    ]);
+    // Never the connector, a person, the agent, the conversation or a token.
+    expect(JSON.stringify(w.lines)).not.toMatch(/help-desk|Help desk|usr_|agt_|conv_|xoxb/);
+  });
+
+  it("a prompt whose user doesn't own the conversation adds nothing", async () => {
+    const w = connectorWorld();
+    expect(await w.click('allow', { ...MEL_DM, userId: 'usr_ada' })).toEqual({ line: COPY.connectorFailed(TODAY), settle: true });
+    expect(w.hooks()).toEqual([CONVERSATION_GET]);
+  });
+
+  it("any other failure is the gate's, thrown as it is: the asker can try again", async () => {
+    const down = refusal('store-unavailable');
+    for (const o of [{ conversation: throwing(down) }, { connector: throwing(down) }, { attach: throwing(down) }]) {
+      await expect(connectorWorld(o).click()).rejects.toBe(down);
+    }
+  });
+
+  it("Deny calls nothing; a button it doesn't know, or another kind of prompt, closes", async () => {
+    const w = connectorWorld();
+    expect(await w.click('deny')).toEqual({ line: COPY.connectorDenied, settle: true });
+    const other = connectorWorld();
+    expect(await other.click('maybe' as PromptAction)).toEqual({ line: COPY.promptClosed, settle: true });
+    const skill = connectorWorld();
+    expect(await skill.click('allow', MEL_DM, SKILL_PROMPT)).toEqual({ line: COPY.promptClosed, settle: true });
+    expect([...w.calls, ...other.calls, ...skill.calls]).toEqual([]);
   });
 });

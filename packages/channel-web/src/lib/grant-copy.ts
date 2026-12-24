@@ -24,16 +24,47 @@
  * answer, so a second surface that needs the same wording calls it rather than
  * hand-building a copy that drifts.
  */
+import { fenceLine } from './fence-line';
 import { humanizeId } from './humanize';
 import type { PermissionRequest } from '@/server/types';
+
+type ConnectorRequest = Extract<PermissionRequest, { kind: 'connector' }>;
+/** The two kinds the three functions below speak for; a connector has its own words. */
+export type SkillOrHostRequest = Exclude<PermissionRequest, ConnectorRequest>;
 
 /**
  * THE TITLE IS THE SUBJECT OF THE CONSENT (see `GrantRow.tsx`'s own note).
  */
-export function grantTitle(request: PermissionRequest): string {
+export function grantTitle(request: SkillOrHostRequest): string {
   if (request.kind === 'host') return `Allow access to ${request.host}?`;
   return `Connect ${humanizeId(request.skillId)}`;
 }
+
+/** The longest name a person is shown. */
+const NAME_MAX_CHARS = 60;
+
+/** A connector's name as one plain line, or its id when nothing legible is left. */
+export function connectorDisplayName(request: ConnectorRequest): string {
+  return fenceLine(request.name, NAME_MAX_CHARS) ?? humanizeId(request.connectorId);
+}
+
+/** The agent's name as one plain line. `null` (not known here) says "this agent". */
+export function grantAgentName(agentName: string | null): string {
+  return fenceLine(agentName, NAME_MAX_CHARS) ?? 'this agent';
+}
+
+/**
+ * The connector card's question. Both names are outside text and a list row's
+ * title is one string, so neither can sit in a `<bdi>` here. Pass what
+ * `grantAgentName` and `connectorDisplayName` answer: nothing left in those can
+ * reorder the words around them.
+ */
+export function connectorGrantTitle(agent: string, connector: string): string {
+  return `Let ${agent} use ${connector}?`;
+}
+
+/** The connector card's yes. Its no is `GRANT_REJECT_LABEL`, like every grant's. */
+export const CONNECTOR_ADD_LABEL = 'Add';
 
 /**
  * Skill grants only — hosts have no free-text description
@@ -41,14 +72,14 @@ export function grantTitle(request: PermissionRequest): string {
  * `GrantRow.tsx`'s own comment: a missing description is still an answerable
  * row, just a plainer-looking one.
  */
-export function grantDescription(request: PermissionRequest): string {
+export function grantDescription(request: SkillOrHostRequest): string {
   return request.kind === 'skill' && typeof request.description === 'string'
     ? request.description
     : '';
 }
 
 /** Whether the packages line is shown at all — host grants never show it. */
-export function grantPackagesVisible(request: PermissionRequest): boolean {
+export function grantPackagesVisible(request: SkillOrHostRequest): boolean {
   if (request.kind === 'host') return false;
   const packages = request.packages;
   return (
@@ -60,8 +91,7 @@ export function grantPackagesVisible(request: PermissionRequest): boolean {
 /**
  * The reassurance line on a skill grant card (`GrantRow`). The host card
  * returns before it is reached and says its own piece
- * (`HOST_WALL_EXPLANATION`); the in-chat connector card was removed in
- * slice 2c.
+ * (`HOST_WALL_EXPLANATION`), and a connector's card says what access is.
  *
  * `workspace/ApprovalCard.tsx` has said something like this for a while and it
  * is the reason that surface reads as trustworthy: it tells you what the button

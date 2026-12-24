@@ -92,9 +92,9 @@ describe('a permissionRequest frame reaches the caller', () => {
   });
 
   it('an older server’s connector card reaches the store, which drops it (slice 2c)', async () => {
-    // The frame reader forwards what arrives; drawing is the store's call. The
-    // in-chat connector card is gone, so a card from an older server must not
-    // become a row with a dead Connect button.
+    // The frame reader forwards what arrives; drawing is the store's call. A
+    // card from before `needs` can't say what adding it takes, so one from an
+    // older server must not become a row with a dead button.
     const card = {
       kind: 'connector',
       connectorId: 'linear',

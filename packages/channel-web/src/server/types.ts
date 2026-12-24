@@ -140,8 +140,12 @@ export type PhaseKind = 'sandbox-starting' | 'sandbox-ready';
  *   browser sees it). Carries no secret; the grant route re-validates session
  *   ownership host-side.
  *
- * Slice 2c removed the `kind: 'connector'` card: an agent-proposed connector
- * goes to the workspace admins (Admin › Connectors › Awaiting approval).
+ * - `kind: 'connector'` — an existing connector the agent asked to use: its id,
+ *   its display name (outside text), and what adding it takes. Fired by
+ *   @ax/skill-broker's `request_connector`, SSE-matched by ctx.conversationId.
+ *   Read only through `readConnectorCard` (connector-cards.ts). Not the card of
+ *   the same kind slice 2c removed: that one proposed a NEW connector, which
+ *   still goes to the workspace admins (Admin › Connectors › Awaiting approval).
  *
  * Backend-agnostic (Invariant I1): hostnames, slot names and the opaque
  * sessionId are all public/transport-neutral fields. Re-declared here (not
@@ -185,7 +189,14 @@ export type PermissionRequest =
        */
       packages?: { npm: string[]; pypi: string[] };
     }
-  | { kind: 'host'; host: string; sessionId: string };
+  | { kind: 'host'; host: string; sessionId: string }
+  | {
+      kind: 'connector';
+      connectorId: string;
+      name: string;
+      /** What the person has to do to add it, when the agent asked. */
+      needs: 'nothing' | 'sign-in' | 'key';
+    };
 
 /**
  * Inner object of the `decisionRaised` SSE frame (AW-11) — the moment
