@@ -69,15 +69,13 @@ The baseline contract: a user message always gets a completed assistant turn.
 
 ## 3. npx command (must REALLY download + run)  → leaves a tool-call for #8
 
-- **Prereq — npm egress is skill-gated (verify/grant in Phase 0):** the agent under test
-  must have a skill in its union (explicit attachment OR default-attached) whose manifest
-  declares `capabilities.packages.npm: [...]`. That, and *only* that, makes
-  `chat-orchestrator` add `registry.npmjs.org` to the turn's egress allowlist
-  (`packages/chat-orchestrator/src/orchestrator.ts` ~L1121-1133 — host-granular, so one npm
-  entry opens the whole registry; `pypi` → `pypi.org` + `files.pythonhosted.org`). A bare
-  agent with no such skill **403s on registry.npmjs.org by design** — that's the egress lock
-  working, NOT a bug. `allowedHosts` is not a persisted agent column, so the *only* lever is
-  the skill. Phase 0 grants it before this scenario runs.
+- **Prereq — npm egress is connector-gated (verify/grant in Phase 0):** one of the agent's
+  connectors must list an npm package (`capabilities.packages.npm: [...]`). That, and *only*
+  that, makes `chat-orchestrator` add `registry.npmjs.org` to the turn's egress allowlist
+  (`packages/chat-orchestrator/src/orchestrator.ts`, `needsNpmRegistry`; host-granular, so one
+  npm entry opens the whole registry; `pypi` → `pypi.org` + `files.pythonhosted.org`). An
+  agent with no such connector **403s on registry.npmjs.org by design** — that's the egress
+  lock working, NOT a bug. Phase 0 grants it before this scenario runs.
 - **Steps:** prompt ``run exactly this and show me the raw output: npx --yes cowsay@latest "QA<nnnn>"``
   (unique marker).
 - **PASS (genuine execution, not model-faked):** a tool-use block renders the bash command
@@ -95,19 +93,17 @@ The baseline contract: a user message always gets a completed assistant turn.
   *unless* you demand the npm side-channel noise above. Also: tool block missing (model
   declined / tool unregistered — check host `tool:execute` logs); output garbled; exit code
   swallowed.
-- **Negative check (optional):** a bare agent (no npm-capable skill, and no cluster
-  default-attached npm skill) should still 403 — the egress lock. NOTE: if Phase 0 granted
-  npm via a *default-attached* skill, every agent now has it and this negative baseline no
-  longer exists without a deliberately opted-out agent — say so rather than asserting it.
+- **Negative check (optional):** an agent with no such connector should still 403 — the egress
+  lock.
 - **Do this in the session you will reload in #8** (note its id).
 
 ## 4. Use a skill (standalone)
 
-- **Prereq:** the agent under test has ≥1 skill attached (confirmed in Phase 0).
-- **Steps:** send a message that should invoke the attached skill.
+- **Prereq:** the Skills page lists ≥1 skill, yours or the company's (confirmed in Phase 0).
+- **Steps:** send a message that should make the agent use that skill.
 - **PASS:** the agent demonstrably uses the skill (output reflects it, not a generic
   answer).
-- **Watch for:** skill silently not discovered; generic answer as if no skill attached.
+- **Watch for:** skill silently not discovered; generic answer as if there were no skill.
 
 ## 5. Upload attachment  → leaves an attachment for #8 (same session as #3)
 

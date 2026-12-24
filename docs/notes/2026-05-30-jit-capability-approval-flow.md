@@ -1,5 +1,10 @@
 # JIT capability-approval flow — when the card fires, and how to approve early (2026-05-30)
 
+> **History only (2026-12-24).** Skills belong to people and to the company now, and every
+> agent has them. There is no card that asks for a skill, no "My Skills" panel and no
+> `request_capability`. What still asks, asks for a **connector**: `request_connector`. The design
+> is `docs/superpowers/specs/2026-12-23-shared-skills-design.md`.
+
 **Audience:** anyone wiring, testing, or supporting agent-authored skills that need a
 host or a key. **Scope:** the just-in-time (JIT) approval surface for *agent-authored*
 cap-bearing skills (the open-mode path). Design: `docs/plans/2026-05-26-just-in-time-capabilities-design.md`.
