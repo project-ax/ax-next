@@ -196,7 +196,7 @@ for wording and flow, not for code or styling).
   - `skills:propose` → `{ status: 'offered' | 'refused'; offerId?: string; reason?: string }`. It fires `skills:offered { offerId, ownerUserId, agentId, conversationId, kind }`.
   - `Offer = { offerId, ownerUserId, agentId, conversationId: string | null, kind: 'asked' | 'offered' | 'suggested', title, description, steps, files: string[], replaces: string | null, createdAt }`.
   - `skills:offers { ownerUserId }` → `{ offers: Offer[] }`; `skills:answer-offer { ownerUserId, offerId, answer: 'save' | 'no', edit?: { title, description, steps } }` → `{ status: 'saved' | 'declined' | 'already-answered' | 'refused'; skillId?; reason? }`.
-  - HTTP `GET /api/skills/offers`, `POST /api/skills/offers/:offerId`. Event `skills:changed { ownerUserId: string | null }` after any change to a skill; `null` means everyone's.
+  - HTTP `GET /api/skill-offers`, `POST /api/skill-offers/:offerId`. Event `skills:changed { ownerUserId: string | null }` after any change to a skill; `null` means everyone's.
 
 - [ ] **Step 1: Failing tests:**
   - propose saves nothing: `skills:for-turn` is unchanged until `save`, and then holds exactly the offered bytes and files. Changing the draft file afterwards changes nothing.
@@ -233,7 +233,7 @@ for wording and flow, not for code or styling).
 
 **Files:** Create `packages/skills/src/sharing.ts`, channel-web `components/skills/{ShareSkillDialog,ShareRequestRow}.tsx`, tests, stories. Modify `catalog-requests-store.ts`, `skills-routes.ts`, `plugin.ts`, `SkillPage.tsx`, `TodayView.tsx`.
 
-**Interfaces:** `skills:share { userId, isAdmin, skillId }` → `{ status: 'waiting' | 'shared' | 'name-taken'; takenBy?: string }`; `skills:stop-sharing { userId, isAdmin, skillId }`; `skills:share-requests {}` → `{ requests: { requestId, title, author, description, steps, files, replacesSteps: string | null }[] }`; `skills:answer-share { requestId, adminUserId, answer: 'yes' | 'no' }` → `{ status: 'shared' | 'declined' | 'already-answered' }`. HTTP: `POST` and `DELETE /api/skills/:id/share`; `GET /api/skills/share-requests` and `POST /api/skills/share-requests/:requestId`, admins only.
+**Interfaces:** `skills:share { userId, isAdmin, skillId }` → `{ status: 'waiting' | 'shared' | 'name-taken'; takenBy?: string }`; `skills:stop-sharing { userId, isAdmin, skillId }`; `skills:share-requests {}` → `{ requests: { requestId, title, author, description, steps, files, replacesSteps: string | null }[] }`; `skills:answer-share { requestId, adminUserId, answer: 'yes' | 'no' }` → `{ status: 'shared' | 'declined' | 'already-answered' }`. HTTP: `POST` and `DELETE /api/skills/:id/share`; `GET /api/skill-share-requests` and `POST /api/skill-share-requests/:requestId`, admins only.
 
 - [ ] **Step 1: Failing tests:**
   - yes publishes the exact snapshot with its author; the author's later edit reaches the author at once, others only after another yes, and replaces an earlier waiting request.
