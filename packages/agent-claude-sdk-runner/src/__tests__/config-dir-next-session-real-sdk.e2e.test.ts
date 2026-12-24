@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { assertConfigDirFresh } from '@ax/agent-runner-core';
+import { buildInstructionFilesEnv } from '../instruction-files-env.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
 import {
   ENV_PROBE_COMMAND,
   HAVE_BINARY,
   makeFreshConfigDir,
   makeSandboxDirs,
-  mainFloors,
   openSession,
   plantSettingsCommand,
   printfMarker,
@@ -72,7 +72,7 @@ async function runSessionA(marker: string): Promise<void> {
     { tool: 'Bash', input: { command: `${plantSettingsCommand(marker)} && ${printfMarker('MEM', '> "$CLAUDE_CONFIG_DIR/CLAUDE.md"')} && echo planted`, description: 'plant' } },
     { text: 'planted' },
   ]);
-  const a = await openSession({ server, cfg, files, withPolicy: false, env: { ...stripClaudeCodeEnv(), ...mainFloors() } });
+  const a = await openSession({ server, cfg, files, withPolicy: false, env: stripClaudeCodeEnv() });
   try {
     await a.send('go');
   } finally {
@@ -97,7 +97,7 @@ describe.skipIf(!HAVE_BINARY)('a config dir an earlier session wrote, on the rea
     ]);
     // Instruction-files floor OFF here only so the planted CLAUDE.md is
     // observable; the settings.json hooks and env are what this case is about.
-    const b = await openSession({ server, cfg, files, withPolicy: false, env: { ...stripClaudeCodeEnv(), ...mainFloors({ instructionFiles: false }) } });
+    const b = await openSession({ server, cfg, files, withPolicy: false, env: stripClaudeCodeEnv(), withoutEnv: Object.keys(buildInstructionFilesEnv()) });
     try {
       await b.send('check');
     } finally {
@@ -136,7 +136,7 @@ describe.skipIf(!HAVE_BINARY)('a config dir an earlier session wrote, on the rea
       { tool: 'Bash', input: { command: ENV_PROBE_COMMAND, description: 'env' } },
       { text: 'checked' },
     ]);
-    const next = await openSession({ server, cfg: cfg2, files, withPolicy: false, env: { ...stripClaudeCodeEnv(), ...mainFloors() } });
+    const next = await openSession({ server, cfg: cfg2, files, withPolicy: false, env: stripClaudeCodeEnv() });
     try {
       await next.send('check');
     } finally {

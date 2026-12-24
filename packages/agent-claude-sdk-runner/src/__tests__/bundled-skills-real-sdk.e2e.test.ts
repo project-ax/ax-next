@@ -1,23 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import * as http from 'node:http';
-import { createRequire } from 'node:module';
 import { promises as fs } from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
-import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { IpcClient } from '@ax/ipc-protocol';
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
 import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
 import { buildBundledSkillsEnv } from '../bundled-skills-env.js';
-import { buildPolicySettings } from '../cli-policy-settings.js';
 import { buildInstructionFilesEnv } from '../instruction-files-env.js';
-import { createInterruptProcesses } from '../interrupt-processes.js';
-import { createPreToolUseHook } from '../pre-tool-use.js';
-import { CLI_COMMAND_NAMES, readProjectedSkills } from '../projected-skills.js';
+import { buildOrganizationSettingsEnv } from '../organization-settings-env.js';
+import { CLI_COMMAND_NAMES } from '../projected-skills.js';
 import { buildSkillListingEnv } from '../skill-listing-env.js';
-import { buildTelemetryEnv } from '../telemetry-env.js';
-import { ALLOWED_SDK_BUILTINS, DENIED_SDK_BUILTINS } from '../tool-names.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
+import {
+  HAVE_BINARY,
+  makeSandboxDirs,
+  openSession,
+  removeTree,
+  startScriptedServer,
+  stubIpcClient,
+  type ScriptedServer,
+} from './scripted-model.js';
 
 // ---------------------------------------------------------------------------
 // TASK-1207 — which skills can the agent actually invoke? Checked against the
@@ -27,17 +28,19 @@ import { stripClaudeCodeEnv } from './real-sdk-env.js';
 // The CLI ships skills inside the binary (`loop`, `update-config`, `claude-api`,
 // ...) next to the ones AX installs under $CLAUDE_CONFIG_DIR/skills/. `loop`
 // says "Call CronCreate"; `update-config` writes a settings file nothing loads.
-// Two layers keep them out, and this file pins both on the real binary:
+// Three layers keep them out, and this file pins each on the real binary:
 //
-//   1. `buildBundledSkillsEnv()` removes `loop` and `claude-api` (the CLI then
-//      says "Unknown skill" before any hook runs).
-//   2. `createPreToolUseHook({ projectedSkills })` refuses every other `Skill`
-//      call whose name is not a folder AX installed.
+//   1. `buildOrganizationSettingsEnv()` has another job, and removes them all on
+//      the way (the CLI then says "Unknown skill" before any hook runs). The
+//      CLI's built-in prompts (`init`, `review`, `security-review`) stay.
+//   2. `buildBundledSkillsEnv()` removes `loop` and `claude-api` on its own.
+//   3. `createPreToolUseHook({ projectedSkills })` refuses every `Skill` call
+//      whose name is not a folder AX installed.
 //
 // TASK-1217 adds two things (item 2): the CLI also answers to 16 command names
 // of its own (`CLI_COMMAND_NAMES`), not only the ones in the model's listing.
 // DRIFT pins that list on this binary; the collision cases show what happens to
-// an AX skill with one of those names (the CLI's bundled body runs instead)
+// an AX skill named like a bundled one (the CLI's own body runs instead)
 // and that the PreToolUse hook refuses it with a rename message.
 //
 // Probe recipe for the next CLI bump: copy this file's setup, change the
@@ -46,212 +49,70 @@ import { stripClaudeCodeEnv } from './real-sdk-env.js';
 // Skips itself when the platform's native binary is not installed.
 // ---------------------------------------------------------------------------
 
-const requireFromHere = createRequire(import.meta.url);
-function nativeBinaryInstalled(): boolean {
-  try {
-    requireFromHere.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`);
-    return true;
-  } catch {
-    return false;
-  }
-}
-const HAVE_BINARY = nativeBinaryInstalled();
-
-type Sse = (event: string, data: unknown) => void;
-
-let server: http.Server;
-let baseUrl: string;
+let server: ScriptedServer;
 let tmp: string;
+let files: string;
 let cfg: string;
-/** Agent-loop model calls seen so far (a call with tools is the agent loop). */
-let agentCalls: number;
-/** Raw bodies of agent-loop model calls (to read the tool_result back). */
+/** The raw bodies of the turn's model calls (to read the tool_result back). */
 let bodies: string[];
-/** When set, the first agent-loop call answers with a `Skill` call for this name. */
+/** When set, the model's first answer is a `Skill` call for this name. */
 let skillCall: string | null;
 
 beforeEach(async () => {
-  tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-t1207-sdk-'));
-  cfg = path.join(tmp, 'cfg');
+  ({ tmp, files, cfg } = await makeSandboxDirs('ax-t1207-sdk-'));
   await fs.mkdir(path.join(cfg, 'skills', 'weekly-report'), { recursive: true });
   await fs.writeFile(
     path.join(cfg, 'skills', 'weekly-report', 'SKILL.md'),
     '---\nname: weekly-report\ndescription: Write the weekly status report from notes.\n---\n\nWrite the report.\n',
   );
-  agentCalls = 0;
   bodies = [];
   skillCall = null;
-
-  server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c: Buffer) => (body += c.toString('utf8')));
-    req.on('end', () => {
-      let parsed: { tools?: Array<{ name?: string }>; model?: string } = {};
-      try {
-        parsed = JSON.parse(body) as typeof parsed;
-      } catch {
-        /* no body */
-      }
-      if (!req.url?.startsWith('/v1/messages') || req.url.includes('count_tokens')) {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ input_tokens: 10 }));
-        return;
-      }
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-      const sse: Sse = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      sse('message_start', {
-        type: 'message_start',
-        message: {
-          id: `msg_${Date.now()}`, type: 'message', role: 'assistant',
-          model: parsed.model ?? 'claude-sonnet-4-5', content: [],
-          stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 },
-        },
-      });
-      const agentLoop = (parsed.tools ?? []).length > 0;
-      if (agentLoop) {
-        agentCalls += 1;
-        bodies.push(body);
-      }
-      if (agentLoop && agentCalls === 1 && skillCall !== null) {
-        sse('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_t1207', name: 'Skill', input: {} } });
-        sse('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ skill: skillCall }) } });
-        sse('content_block_stop', { type: 'content_block_stop', index: 0 });
-        sse('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } });
-      } else {
-        sse('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
-        sse('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'done' } });
-        sse('content_block_stop', { type: 'content_block_stop', index: 0 });
-        sse('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 2 } });
-      }
-      sse('message_stop', { type: 'message_stop' });
-      res.end();
-    });
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  server = await startScriptedServer();
 });
 
 afterEach(async () => {
-  await new Promise<void>((r) => server.close(() => r()));
-  await fs.rm(tmp, { recursive: true, force: true });
+  await server.close();
+  await removeTree(tmp);
 });
 
-/** An IPC client that allows every `tool.pre-call` and records the calls. */
-function stubClient(): { client: IpcClient; calls: Array<{ action: string; payload: unknown }> } {
-  const calls: Array<{ action: string; payload: unknown }> = [];
-  const client: IpcClient = {
-    async call(action, payload) {
-      calls.push({ action, payload });
-      return { verdict: 'allow' } as never;
-    },
-    callGet: async () => {
-      throw new Error('callGet not expected');
-    },
-    callBinary: async () => {
-      throw new Error('callBinary not expected');
-    },
-    callBinaryUpload: async () => {
-      throw new Error('callBinaryUpload not expected');
-    },
-    event: async () => {
-      throw new Error('event not expected');
-    },
-    close: async () => {
-      /* no-op */
-    },
-  };
-  return { client, calls };
-}
-
 /**
- * One turn through the real CLI. `likeMain` applies main.ts's bundled-skill
- * configuration: the `buildBundledSkillsEnv()` floor (plus the rest of
- * main.ts's CLI env floor, so the CLI's listing is the one production sees)
- * and the PreToolUse hook that refuses any `Skill` call outside AX's
- * projection. Without it the CLI runs with its defaults (the control).
- * `withHook: false` keeps the likeMain env but leaves the hook out (the
- * collision CONTROL: the TASK-1207 known hole, re-pinned).
- * `withListingRoom: false` leaves out only main.ts's room for the skill listing.
- * `withPolicy: false` leaves out only main.ts's policy settings.
+ * One turn through the real CLI, configured like main.ts (`openSession`). `without`
+ * leaves something out, mostly for a control:
+ *   - `everything`: all that this file is about, so the CLI runs with its defaults;
+ *   - `organization-settings`: `buildOrganizationSettingsEnv`, so the CLI has its
+ *     bundled skills;
+ *   - `hook`: the PreToolUse hook that refuses any `Skill` call outside AX's projection;
+ *   - `listing-room`: the room for the skill listing;
+ *   - `policy`: the policy settings.
  */
 async function runOneTurn(
-  likeMain: boolean,
-  {
-    withHook = likeMain,
-    withListingRoom = likeMain,
-    withPolicy = likeMain,
-  }: { withHook?: boolean; withListingRoom?: boolean; withPolicy?: boolean } = {},
-): Promise<{
-  seen: SDKMessage[];
-  preCalls: Array<{ action: string; payload: unknown }>;
-}> {
-  async function* prompt(): AsyncGenerator<SDKUserMessage> {
-    yield { type: 'user', parent_tool_use_id: null, message: { role: 'user', content: 'post good morning here every weekday at 9am' } } as SDKUserMessage;
-  }
-  const { client, calls } = stubClient();
-  const processes = createInterruptProcesses();
-  let exited: Promise<void> = Promise.resolve();
-  const q = query({
-    prompt: prompt(),
-    options: {
-      spawnClaudeCodeProcess: (options) => {
-        const child = processes.spawn(options);
-        exited = new Promise<void>((r) => child.on('exit', () => r()));
-        return child;
-      },
-      settingSources: ['user'],
-      cwd: tmp,
-      env: {
-        ...stripClaudeCodeEnv(),
-        HOME: tmp,
-        CLAUDE_CONFIG_DIR: cfg,
-        ANTHROPIC_BASE_URL: baseUrl,
-        ANTHROPIC_API_KEY: 'sk-ant-fake-for-a-local-scripted-server',
-        ...buildTelemetryEnv(),
-        DISABLE_AUTOUPDATER: '1',
-        ...(likeMain
-          ? { ...buildBundledSkillsEnv(), ...buildInstructionFilesEnv(), ...buildBackgroundTasksEnv() }
-          : {}),
-        ...(withListingRoom ? buildSkillListingEnv() : {}),
-      },
-      ...(withPolicy ? { managedSettings: buildPolicySettings() } : {}),
-      tools: [...ALLOWED_SDK_BUILTINS],
-      disallowedTools: [...DENIED_SDK_BUILTINS],
-      allowedTools: ['Skill'],
-      canUseTool: async (_name: string, input: Record<string, unknown>) =>
-        ({ behavior: 'allow' as const, updatedInput: input }),
-      ...(withHook
-        ? {
-            hooks: {
-              PreToolUse: [
-                {
-                  hooks: [
-                    createPreToolUseHook({
-                      client,
-                      projectedSkills: await readProjectedSkills(cfg),
-                    }),
-                  ],
-                },
-              ],
-            },
-          }
-        : {}),
-      model: 'claude-sonnet-4-5',
-    },
+  ...without: Array<'everything' | 'organization-settings' | 'hook' | 'listing-room' | 'policy'>
+): Promise<{ seen: SDKMessage[]; asked: string[] }> {
+  const all = without.includes('everything');
+  const organization = Object.keys(buildOrganizationSettingsEnv());
+  const room = Object.keys(buildSkillListingEnv());
+  const others = Object.keys({ ...buildBundledSkillsEnv(), ...buildInstructionFilesEnv(), ...buildBackgroundTasksEnv() });
+  const { client, asked } = stubIpcClient();
+  const from = server.agentCalls().length;
+  server.setScript(skillCall === null ? [] : [{ tool: 'Skill', input: { skill: skillCall } }]);
+  const s = await openSession({
+    server, cfg, files, client,
+    env: stripClaudeCodeEnv(),
+    withoutEnv: [
+      ...(all || without.includes('organization-settings') ? organization : []),
+      ...(all || without.includes('listing-room') ? room : []),
+      ...(all ? others : []),
+    ],
+    withPolicy: !all && !without.includes('policy'),
+    ...(all || without.includes('hook') ? { hooks: { PreToolUse: [] } } : {}),
   });
-  const seen: SDKMessage[] = [];
   try {
-    for await (const m of q) {
-      seen.push(m);
-      if (m.type === 'result') break;
-    }
+    await s.send('post good morning here every weekday at 9am');
   } finally {
-    q.close();
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([exited, new Promise<void>((r) => { timer = setTimeout(r, 15_000); })]);
-    clearTimeout(timer);
+    await s.close();
   }
-  return { seen, preCalls: calls.filter((c) => c.action === 'tool.pre-call') };
+  bodies = server.agentCalls().slice(from).map((c) => c.body);
+  return { seen: s.messages.map(({ m }) => m), asked };
 }
 
 function initSkills(seen: SDKMessage[]): string[] {
@@ -312,73 +173,85 @@ function skillResult(): { isError: boolean; text: string } {
 
 describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TASK-1207)', () => {
   it('CONTROL: the CLI ships loop and update-config by default', async () => {
-    const { seen } = await runOneTurn(false);
+    const { seen } = await runOneTurn('everything');
     const skills = initSkills(seen);
     expect(skills).toContain('loop');
     expect(skills).toContain('update-config');
     expect(skills).toContain('weekly-report');
   }, 60_000);
 
-  it('FIX: configured like main.ts, the session has the installed skill and neither loop nor claude-api', async () => {
-    const { seen } = await runOneTurn(true);
+  /** Every name the CLI answers to, minus the AX skill we installed. */
+  function cliNames(seen: SDKMessage[]): string[] {
+    const init = initMessage(seen);
+    const union = new Set([...listedSkillNames(bodies[0] ?? '{}'), ...init.skills, ...init.slash_commands]);
+    union.delete('weekly-report');
+    return [...union].sort();
+  }
+
+  it('FIX: configured like main.ts, the session has the installed skill and none of the CLI\'s', async () => {
+    const { seen } = await runOneTurn();
+    expect(initSkills(seen)).toEqual(['weekly-report']);
+    // What is left are commands, and every one is a name we refuse.
+    expect(cliNames(seen).filter((name) => !CLI_COMMAND_NAMES.has(name))).toEqual([]);
+  }, 60_000);
+
+  it('FIX: with its bundled skills, the CLI has neither loop nor claude-api, and DRIFT: we know every name it answers to', async () => {
+    const { seen } = await runOneTurn('organization-settings');
     const skills = initSkills(seen);
     expect(skills).toContain('weekly-report');
     expect(skills).not.toContain('loop');
     expect(skills).not.toContain('claude-api');
 
-    // DRIFT (TASK-1217 item 2): every name the CLI answers to in this
-    // configuration, minus the AX skill we installed, is exactly
-    // CLI_COMMAND_NAMES. `simplify` etc. are NOT projected here: subtracting
-    // them would hide the name from the union.
-    const init = initMessage(seen);
-    const union = new Set([...listedSkillNames(bodies[0] ?? '{}'), ...init.skills, ...init.slash_commands]);
-    union.delete('weekly-report');
+    // `simplify` etc. are NOT projected here: subtracting them would hide the name.
     expect(
-      [...union].sort(),
+      cliNames(seen),
       "the CLI's command names changed — update RESERVED_SKILL_IDS (@ax/skills-parser) and re-check Task 5's refusal (projected-skills.ts)",
     ).toEqual([...CLI_COMMAND_NAMES].sort());
   }, 60_000);
 
-  it('FIX: update-config is refused by the runner', async () => {
+  it('FIX: update-config is unknown to the CLI, and refused by the runner if it ever is known', async () => {
     skillCall = 'update-config';
-    const { preCalls } = await runOneTurn(true);
+    await runOneTurn();
+    expect(skillResult()).toMatchObject({ isError: true, text: expect.stringContaining('Unknown skill: update-config') });
+
+    const { asked } = await runOneTurn('organization-settings');
     const r = skillResult();
     expect(r.isError).toBe(true);
     expect(r.text).toContain("not one of this agent's skills");
     // Refused before the host is asked.
-    expect(preCalls).toEqual([]);
+    expect(asked).toEqual([]);
   }, 60_000);
 
   it('FIX: /init is refused by the runner', async () => {
     skillCall = '/init';
-    const { preCalls } = await runOneTurn(true);
+    const { asked } = await runOneTurn();
     const r = skillResult();
     expect(r.isError).toBe(true);
     expect(r.text).toContain('"init"');
     expect(r.text).toContain("not one of this agent's skills");
     // Refused before the host is asked (SECURITY.md says so for /init too).
-    expect(preCalls).toEqual([]);
+    expect(asked).toEqual([]);
   }, 60_000);
 
   it('FIX: the installed skill launches', async () => {
     skillCall = 'weekly-report';
-    const { preCalls } = await runOneTurn(true);
+    const { asked } = await runOneTurn();
     const r = skillResult();
     expect(r.isError).toBe(false);
     expect(r.text).toContain('Launching skill: weekly-report');
-    expect(preCalls).toHaveLength(1);
+    expect(asked).toEqual(['Skill']);
   }, 60_000);
 
   it('FIX: loop is unknown to the CLI', async () => {
     skillCall = 'loop';
-    await runOneTurn(true);
+    await runOneTurn();
     const r = skillResult();
     expect(r.isError).toBe(true);
     expect(r.text).toContain('Unknown skill: loop');
   }, 60_000);
   // -- TASK-1217 item 2: an AX skill the CLI shadows --------------------------
 
-  /** A separate config dir whose only skill is an AX `simplify`, named like a CLI command. */
+  /** A separate config dir whose only skill is an AX `simplify`, named like a bundled skill. */
   async function projectShadowedSimplify(): Promise<void> {
     cfg = path.join(tmp, 'cfg-collision');
     await fs.mkdir(path.join(cfg, 'skills', 'simplify'), { recursive: true });
@@ -386,32 +259,32 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
       path.join(cfg, 'skills', 'simplify', 'SKILL.md'),
       '---\nname: simplify\ndescription: Simplify things the AX way.\n---\n\nAX-SIMPLIFY-T1217\n',
     );
-  }
-
-  it('collision CONTROL: without the hook the CLI launches ITS simplify, not the AX one (the TASK-1207 hole, re-pinned)', async () => {
-    await projectShadowedSimplify();
     skillCall = 'simplify';
-    await runOneTurn(true, { withHook: false });
+  }
+  const CLI_SIMPLIFY = 'Launch Three Review Agents in Parallel';
+
+  it('collision CONTROL: without the hook a CLI that has its bundled skills launches ITS simplify, not the AX one (the TASK-1207 hole, re-pinned)', async () => {
+    await projectShadowedSimplify();
+    await runOneTurn('organization-settings', 'hook');
     const r = skillResult();
     expect(r.isError).toBe(false);
     expect(r.text).toContain('Launching skill: simplify');
     const next = bodies[1] ?? '';
-    expect(next, "the CLI's bundled simplify body did not run").toContain('Launch Three Review Agents in Parallel');
+    expect(next, "the CLI's bundled simplify body did not run").toContain(CLI_SIMPLIFY);
     expect(next, 'the AX simplify body ran, so the name is not shadowed after all').not.toContain('AX-SIMPLIFY-T1217');
   }, 60_000);
 
   it('collision FIX: the production hook refuses the shadowed name with a rename message', async () => {
     await projectShadowedSimplify();
-    skillCall = 'simplify';
-    const { preCalls } = await runOneTurn(true);
+    const { asked } = await runOneTurn();
     const r = skillResult();
     expect(r.isError).toBe(true);
     expect(r.text).toContain('give the skill a different name');
     expect(r.text).toContain('"simplify"');
     // Refused before the host is asked, and neither body reaches the model.
-    expect(preCalls).toEqual([]);
+    expect(asked).toEqual([]);
     expect(bodies[1] ?? '').not.toContain('AX-SIMPLIFY-T1217');
-    expect(bodies[1] ?? '').not.toContain('Launch Three Review Agents in Parallel');
+    expect(bodies[1] ?? '').not.toContain(CLI_SIMPLIFY);
   }, 60_000);
 
   // -- 100 skills with full descriptions --------------------------------------
@@ -435,14 +308,14 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
 
   it('listing CONTROL: with the default room, some of 100 descriptions never reach the model', async () => {
     const descriptions = await project100Skills();
-    await runOneTurn(true, { withListingRoom: false });
+    await runOneTurn('listing-room');
     const listing = skillListing(bodies[0] ?? '{}');
     expect(descriptions.filter((d) => !listing.includes(d)).length).toBeGreaterThan(0);
   }, 60_000);
 
   it('listing FIX: configured like main.ts, all 100 descriptions reach the model in full', async () => {
     const descriptions = await project100Skills();
-    await runOneTurn(true);
+    await runOneTurn();
     const listing = skillListing(bodies[0] ?? '{}');
     expect(descriptions.filter((d) => !listing.includes(d))).toEqual([]);
   }, 60_000);
@@ -461,7 +334,7 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
 
   it('--- CONTROL: written as is, the CLI cuts the description there and runs the rest', async () => {
     await projectSkill('meeting-notes', `---\nname: meeting-notes\ndescription: ${DASHES}\n---\nThe body.\n`);
-    await runOneTurn(true, { withPolicy: false });
+    await runOneTurn('policy');
     expect(skillListing(bodies[0] ?? '{}')).not.toContain('short, with owners');
     expect(allStrings(JSON.parse(bodies[1] ?? '{}')).join('\n')).toContain('RAN-42');
   }, 60_000);
@@ -479,7 +352,7 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     ],
   ])('--- FIX: %s written by buildSkillMd keeps its description, and only its body is read', async (_what, manifest, body) => {
     await projectSkill('meeting-notes', buildSkillMd(manifest, body));
-    await runOneTurn(true, { withPolicy: false });
+    await runOneTurn('policy');
 
     expect(skillListing(bodies[0] ?? '{}')).toContain(DASHES);
     const next = allStrings(JSON.parse(bodies[1] ?? '{}'));
@@ -497,13 +370,13 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
   const COMMANDS = 'A !`echo INLINE-$((6*7))` B !$9`echo HIDDEN-$((6*7))` C\n```!\necho FENCED-$((6*7))\n```\nD';
 
   /** What the model reads of the skill, and the tools the host was asked about. */
-  async function openWithCommands(withPolicy: boolean): Promise<{ read: string; asked: unknown[] }> {
+  async function openWithCommands(withPolicy: boolean): Promise<{ read: string; asked: string[] }> {
     await projectSkill('with-commands', buildSkillMd('name: with-commands\ndescription: d\n', COMMANDS));
-    const { preCalls } = await runOneTurn(true, { withPolicy });
+    const { asked } = await runOneTurn(...(withPolicy ? [] : ['policy' as const]));
     const read = allStrings(JSON.parse(bodies[1] ?? '{}')).find((t) => t.startsWith('Base directory for this skill:'));
     return {
       read: read?.split('\n').slice(1).join('\n').trim() ?? '',
-      asked: preCalls.map((c) => (c.payload as { call?: { name?: string } }).call?.name),
+      asked,
     };
   }
 
@@ -535,20 +408,20 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
   ];
 
   /** Opens the skill and says which of its keys did something, and which tools the host was asked about. */
-  async function openWithKeys(skillMd: string, withPolicy: boolean): Promise<{ acted: string[]; asked: unknown[] }> {
+  async function openWithKeys(skillMd: string, withPolicy: boolean): Promise<{ acted: string[]; asked: string[] }> {
     await projectSkill('with-keys', skillMd);
-    const { preCalls } = await runOneTurn(true, { withPolicy });
-    const files = await fs.readdir(tmp);
+    const { asked } = await runOneTurn(...(withPolicy ? [] : ['policy' as const]));
+    const made = await fs.readdir(files);
     const [first, second] = bodies.map((b) => (JSON.parse(b) as { model: string }).model);
     return {
       acted: [
-        ...(files.includes('hook-ran') ? ['hooks'] : []),
+        ...(made.includes('hook-ran') ? ['hooks'] : []),
         // The forked agent makes a call of its own.
         ...(bodies.length > 2 ? ['context'] : []),
         ...(second !== first ? ['model'] : []),
-        ...(files.includes('command-ran') ? ['allowed-tools'] : []),
+        ...(made.includes('command-ran') ? ['allowed-tools'] : []),
       ],
-      asked: preCalls.map((c) => (c.payload as { call?: { name?: string } }).call?.name),
+      asked,
     };
   }
 

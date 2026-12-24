@@ -22,6 +22,7 @@ import { createCanUseTool } from './can-use-tool.js';
 import { buildPolicySettings } from './cli-policy-settings.js';
 import { createConfigChangeHook } from './config-change.js';
 import { buildInstructionFilesEnv } from './instruction-files-env.js';
+import { buildOrganizationSettingsEnv } from './organization-settings-env.js';
 import { createPostToolUseHook } from './post-tool-use.js';
 import { createPreToolUseHook } from './pre-tool-use.js';
 import type { ProjectedSkills } from './projected-skills.js';
@@ -190,6 +191,10 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
       // the model for a turn nobody asked for, and one past its timeout is
       // killed, not backgrounded. Same floor; see background-tasks-env.ts.
       ...buildBackgroundTasksEnv(),
+      // The CLI never asks Anthropic for its organization's settings, and never
+      // reads its copy of them, which the agent's shell can write. Same floor;
+      // see organization-settings-env.ts.
+      ...buildOrganizationSettingsEnv(),
       // Long tool calls (spec §6.3): the SDK's Bash tool may run as long
       // as the turn does, and one model request may take 30 minutes.
       // Only these two names, only when the host sent a turn limit; the
@@ -402,7 +407,7 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     // I-P0-1 in docs/plans/2026-05-17-skill-install-phase-0-impl.md.
     settingSources: ['user'],
     // Opening a skill doesn't run its commands or its hooks: the host would
-    // never be asked. See cli-policy-settings.ts, and `prepareSession` in main.ts
+    // never be asked. See cli-policy-settings.ts, and organization-settings-env.ts
     // for what keeps the agent from undoing it.
     managedSettings: buildPolicySettings(),
     // TASK-708: echo each user message back (`isReplay`) as the CLI

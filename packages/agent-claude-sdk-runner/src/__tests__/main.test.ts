@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, promises as fs, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as nodePath from 'node:path';
 import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -499,10 +499,8 @@ describe('main()', () => {
     });
     fakeInbox = buildFakeInbox([userEntry('please summarize'), cancelEntry]);
 
-    let remoteSettingsAtStart: string | undefined;
     queryMock.mockImplementation(
       ({ prompt }: { prompt: AsyncIterable<SDKUserMessage> }) => {
-        remoteSettingsAtStart = readFileSync(nodePath.join(CONFIG_DIR, 'remote-settings.json'), 'utf8');
         // Consume one user message from the inbox-driven prompt generator
         // so the happy path actually exercises userMessages(). The cancel
         // entry then terminates the generator; we synthesize one
@@ -622,6 +620,8 @@ describe('main()', () => {
           CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL?: string;
           CLAUDE_CODE_DISABLE_CLAUDE_MDS?: string;
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS?: string;
+          CLAUDE_CODE_ENTRYPOINT?: string;
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB?: string;
         };
       };
     };
@@ -657,13 +657,11 @@ describe('main()', () => {
     // projection and its quarantine gate.
     expect(queryArg.options.settingSources).toEqual(['user']);
     // Opening a skill must not run a command in its text or a hook in its
-    // frontmatter: the host would never see it. The pin is what stops the agent's shell undoing that, so it has to
-    // be there before the CLI starts.
+    // frontmatter: the host would never see it.
     expect(queryArg.options.managedSettings).toEqual({
       disableSkillShellExecution: true,
       strictPluginOnlyCustomization: ['hooks'],
     });
-    expect(remoteSettingsAtStart).toBe('{}');
     // TASK-142: the composed system prompt is always a plain STRING now (the
     // SDK-preset / string-fallback path was removed). With no identity in the
     // session config, the runner composes normal mode with the displayName fallback
@@ -759,6 +757,12 @@ describe('main()', () => {
     // either spread reopens that path.
     expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1');
     expect(queryArg.options.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe('1');
+
+    // The CLI doesn't ask Anthropic for its organization's settings, nor read its
+    // copy of them, which the agent's shell can write. Credential placeholders
+    // still reach Bash.
+    expect(queryArg.options.env.CLAUDE_CODE_ENTRYPOINT).toBe('local-agent');
+    expect(queryArg.options.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe('0');
 
     // Room in the skill listing for 100 skills with full descriptions. With the
     // CLI's own, smaller default the model sees some skills by name only.

@@ -35,27 +35,25 @@
 //     true. KEEP IT even if a future CLI drops the `loop` skill.
 //   - CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL=1 takes `claude-api` out.
 //
-// Nothing switches off the rest (update-config, simplify, init, …). That is
-// why pre-tool-use.ts refuses any `Skill` call whose name is not a folder in
-// AX's projection (projected-skills.ts): those two layers together are the
-// fix, and the allowlist also covers bundled skills a future CLI adds.
+// The other bundled skills (update-config, simplify, …) go with the entrypoint
+// that organization-settings-env.ts sets for another reason, and so would `loop`
+// and `claude-api`. The built-in prompts stay (init, review, security-review).
+// That is why pre-tool-use.ts refuses any `Skill` call whose name is not a folder
+// in AX's projection (projected-skills.ts); it also covers what a future CLI adds.
 //
 // Dead ends, measured so nobody re-tries them:
 //   - `settings.skillOverrides: { loop: 'off' }` changes nothing; the CLI's
 //     resolver is compiled to `return "on"`.
 //   - The session `skills` allowlist exists only on the control-protocol
 //     initialize request, and `query()` in SDK 0.2.119 never sends it.
-//   - CLAUDE_CODE_ENTRYPOINT=local-agent drops every bundled skill, but it
-//     also switches on the CLI's subprocess env scrub and MCP env allowlist,
-//     and changes the API client id.
 //   - Bare mode (CLAUDE_CODE_SIMPLE=1) drops AX's own skills too.
 //
 // Capability minimization (invariant #5): this only removes CLI features. It
 // adds no reach. One of the features it removes (the cron scheduler) is reach
 // the agent should never have had.
 //
-// Ordering contract: main.ts spreads buildBundledSkillsEnv() right AFTER
-// ...buildTelemetryEnv(), which is after ...proxyStartup.providerEnv, so these
+// Ordering contract: session-options.ts spreads buildBundledSkillsEnv() right AFTER
+// ...buildTelemetryEnv(), which is after ...providerEnv, so these
 // are part of the same non-negotiable FLOOR: nothing forwarded can turn a
 // skill back on. Neither var is in proxy-startup's ENV_ALLOWLIST today; the
 // placement guards against a future allowlist change forwarding one.
@@ -66,8 +64,8 @@
  * `claude-api` skills, and the CLI's own cron scheduler (which would otherwise
  * run prompts planted in `<cwd>/.claude/scheduled_tasks.json`). The cron var is
  * load-bearing for the rail row `builtins.cron-create`; never drop it. Pure and constant: takes no input and returns a fresh
- * object each call. Spread right after `...buildTelemetryEnv()` in the main.ts
- * SDK `query()` env literal (a floor, not an overridable default).
+ * object each call. Spread right after `...buildTelemetryEnv()` in the SDK
+ * env (session-options.ts; a floor, not an overridable default).
  */
 export function buildBundledSkillsEnv(): Record<string, string> {
   return {

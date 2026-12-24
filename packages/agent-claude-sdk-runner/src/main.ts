@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { pinRemoteSettings } from './cli-policy-settings.js';
 import { pathToFileURL } from 'node:url';
 import {
   query,
@@ -780,7 +779,6 @@ export async function main(): Promise<number> {
     // session-options.ts.
     prepareSession: async (env) => {
       await prepareTranscriptDir(env);
-      await pinRemoteSettings(env.claudeConfigDir);
     },
     // Phase 2: feature-detect whether the pinned claude-agent-sdk supports
     // `document` content blocks. The SDK exposes its accepted block types via

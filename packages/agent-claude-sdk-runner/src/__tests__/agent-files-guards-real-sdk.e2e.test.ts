@@ -18,6 +18,7 @@ import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
 import { buildBundledSkillsEnv } from '../bundled-skills-env.js';
 import { createInterruptProcesses } from '../interrupt-processes.js';
 import { createJsonlTranscriptSource, locateJsonl } from '../jsonl-transcript-source.js';
+import { buildOrganizationSettingsEnv } from '../organization-settings-env.js';
 import { buildTelemetryEnv } from '../telemetry-env.js';
 import {
   ALLOWED_SDK_BUILTINS,
@@ -269,6 +270,7 @@ function productionEnv(pod: Pod): Record<string, string> {
     // (config-dir-mid-session-real-sdk.e2e.test.ts). The controls below expect
     // planted CLAUDE.md files to load, which the floor would also stop.
     ...buildBackgroundTasksEnv(),
+    ...buildOrganizationSettingsEnv(),
     HOME: files,
     CLAUDE_CONFIG_DIR: pod.cfg,
     ...buildToolCacheEnv(pod.scratch),

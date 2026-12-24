@@ -5,8 +5,8 @@
 // CLI checks whether its text is one of its own `/` commands before the model
 // sees it. Measured on the pinned CLI (2.1.119, SDK 0.2.119), in the SDK's
 // streaming mode:
-//   - `/update-config …` and `/simplify` expand the CLI's bundled skill
-//     straight into the turn. There is no `Skill` call, so neither the
+//   - `/review 12` and `/init` expand the CLI's own prompt straight into the
+//     turn. There is no `Skill` call, so neither the
 //     runner's PreToolUse gate nor the host's `tool.pre-call` sees it.
 //   - `/clear` makes no model call and switches the CLI to a new session id.
 //     The runner keeps the first id (main.ts, `system/init`), so the

@@ -1,19 +1,19 @@
 import * as http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { promises as fs } from 'node:fs';
+import type { Socket } from 'node:net';
+import { promises as fs, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import * as tls from 'node:tls';
+import { query, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { createHoldLatch, createLocalDispatcher } from '@ax/agent-runner-core';
 import type { IpcClient } from '@ax/ipc-protocol';
-import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
-import { buildBundledSkillsEnv } from '../bundled-skills-env.js';
-import { buildPolicySettings } from '../cli-policy-settings.js';
-import { buildInstructionFilesEnv } from '../instruction-files-env.js';
-import { buildSkillListingEnv } from '../skill-listing-env.js';
+import { createHostMcpServer } from '../host-mcp-server.js';
 import { createInterruptProcesses } from '../interrupt-processes.js';
-import { buildTelemetryEnv } from '../telemetry-env.js';
-import { ALLOWED_SDK_BUILTINS, DENIED_SDK_BUILTINS } from '../tool-names.js';
+import { readProjectedSkills } from '../projected-skills.js';
+import { createSandboxMcpServer } from '../sandbox-mcp-server.js';
+import { buildSessionOptions } from '../session-options.js';
 
 // ---------------------------------------------------------------------------
 // TASK-1217 test helper (not a test): a scripted fake `/v1/messages` server
@@ -33,9 +33,10 @@ import { ALLOWED_SDK_BUILTINS, DENIED_SDK_BUILTINS } from '../tool-names.js';
 //     the last one, like main.ts's `userMessages()`, so the CLI keeps running
 //     its watchers and background tasks while a test watches for unprompted
 //     calls.
-//   - The CLI's env is built by the CALLER (`env: { ...stripClaudeCodeEnv(), ... }`,
-//     which real-sdk-env.test.ts scans for), then HOME / CLAUDE_CONFIG_DIR /
-//     the fake endpoint are laid over it here.
+//   - The CLI calls https://api.anthropic.com through a proxy whose CA it was told
+//     to trust, as in production. It acts differently on any other address.
+//   - The CLI's env starts from what the CALLER passes (`env: stripClaudeCodeEnv()`,
+//     which real-sdk-env.test.ts scans for).
 // ---------------------------------------------------------------------------
 
 const requireFromHere = createRequire(import.meta.url);
@@ -56,22 +57,45 @@ export type Step = { tool: string; input: Record<string, unknown> } | { text: st
 export type Call = {
   /** `Date.now()` when the request arrived. */
   t: number;
+  headers: http.IncomingHttpHeaders;
   body: string;
   /** The request carries `tools`, so it is the agent loop and not a side call. */
   agentLoop: boolean;
 };
 
 export type ScriptedServer = {
-  baseUrl: string;
+  /** The CLI's `HTTPS_PROXY`, and the CA it needs to trust. */
+  proxyUrl: string;
+  caFile: string;
   /** Replace the script. Only agent-loop calls consume steps. */
   setScript(steps: Step[]): void;
   /** Every model call, in order. */
   calls: Call[];
   agentCalls(): Call[];
+  /** How often the CLI asked for its organization's settings, so far. */
+  settingsRequests(): number;
   close(): Promise<void>;
 };
 
-export async function startScriptedServer(): Promise<ScriptedServer> {
+const ANTHROPIC = 'api.anthropic.com';
+
+/**
+ * A proxy that plays Anthropic. It lets nothing through to anywhere else.
+ * `onSettingsRequest` answers when the CLI asks for its organization's settings;
+ * by default the organization has none.
+ */
+export async function startScriptedServer(
+  onSettingsRequest: (res: http.ServerResponse) => void = (res) => res.writeHead(404).end(),
+): Promise<ScriptedServer> {
+  const certDir = mkdtempSync(path.join(os.tmpdir(), 'ax-scripted-ca-'));
+  const keyFile = path.join(certDir, 'key.pem');
+  const caFile = path.join(certDir, 'ca.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2',
+    '-subj', `/CN=${ANTHROPIC}`, '-addext', `subjectAltName=DNS:${ANTHROPIC}`, '-keyout', keyFile, '-out', caFile,
+  ], { stdio: 'pipe' });
+  const secureContext = tls.createSecureContext({ key: readFileSync(keyFile), cert: readFileSync(caFile) });
+  let settingsRequests = 0;
   let script: Step[] = [];
   const calls: Call[] = [];
   let toolSeq = 0;
@@ -79,11 +103,19 @@ export async function startScriptedServer(): Promise<ScriptedServer> {
     let body = '';
     req.on('data', (c: Buffer) => (body += c.toString('utf8')));
     req.on('end', () => {
-      // A request sent through this server as a proxy names the whole URL.
-      const { pathname } = new URL(req.url ?? '/', 'http://localhost');
-      if (!pathname.startsWith('/v1/messages') || pathname.includes('count_tokens')) {
+      const url = req.url ?? '/';
+      if (url.startsWith('/api/claude_code/settings')) {
+        settingsRequests += 1;
+        onSettingsRequest(res);
+        return;
+      }
+      if (url.includes('count_tokens')) {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ input_tokens: 10 }));
+        return;
+      }
+      if (!url.startsWith('/v1/messages')) {
+        res.writeHead(404).end();
         return;
       }
       let parsed: { tools?: unknown[]; model?: string } = {};
@@ -93,7 +125,7 @@ export async function startScriptedServer(): Promise<ScriptedServer> {
         /* no body */
       }
       const agentLoop = (parsed.tools ?? []).length > 0;
-      calls.push({ t: Date.now(), body, agentLoop });
+      calls.push({ t: Date.now(), headers: req.headers, body, agentLoop });
       const step = agentLoop ? script.shift() : undefined;
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
       const sse = (event: string, data: unknown): void => {
@@ -123,38 +155,38 @@ export async function startScriptedServer(): Promise<ScriptedServer> {
       res.end();
     });
   });
-  // As a proxy it opens no tunnel, so nothing over https gets out.
-  server.on('connect', (_req, socket) => {
+  const tunnels = new Set<Socket>();
+  server.on('connect', (req, socket: Socket) => {
+    tunnels.add(socket);
+    socket.on('close', () => tunnels.delete(socket));
     socket.on('error', () => {}); // the CLI hangs up first
-    socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+    if (req.url !== `${ANTHROPIC}:443`) {
+      socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+      return;
+    }
+    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    const inside = new tls.TLSSocket(socket, { isServer: true, secureContext });
+    inside.on('error', () => {});
+    server.emit('connection', inside);
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return {
-    baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    proxyUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    caFile,
     setScript: (steps) => {
       script = [...steps];
     },
     calls,
     agentCalls: () => calls.filter((c) => c.agentLoop),
-    close: () => new Promise<void>((r) => server.close(() => r())),
+    settingsRequests: () => settingsRequests,
+    close: async () => {
+      const closed = new Promise<void>((r) => server.close(() => r()));
+      for (const t of tunnels) t.destroy();
+      await closed;
+      rmSync(certDir, { recursive: true, force: true });
+    },
   };
 }
-
-/** The env pieces main.ts adds on top of the stripped parent env, each floor toggleable. */
-export function mainFloors(
-  toggles: { instructionFiles?: boolean; backgroundTasks?: boolean } = {},
-): Record<string, string> {
-  const { instructionFiles = true, backgroundTasks = true } = toggles;
-  return {
-    ...buildTelemetryEnv(),
-    ...buildBundledSkillsEnv(),
-    ...buildSkillListingEnv(),
-    ...(instructionFiles ? buildInstructionFilesEnv() : {}),
-    ...(backgroundTasks ? buildBackgroundTasksEnv() : {}),
-  };
-}
-
-type QueryOptions = NonNullable<Parameters<typeof query>[0]['options']>;
 
 export type SessionOptions = {
   server: ScriptedServer;
@@ -162,20 +194,19 @@ export type SessionOptions = {
   cfg: string;
   /** The agent home: HOME and the CLI's cwd. */
   files: string;
-  /** The caller's base env: `{ ...stripClaudeCodeEnv(), ...mainFloors(...) }`. */
+  /** The env the CLI's own is built on: `stripClaudeCodeEnv()`. */
   env: Record<string, string | undefined>;
-  hooks?: QueryOptions['hooks'];
+  /** The host it asks about each tool call. By default one that allows them all. */
+  client?: IpcClient;
+  /** Hooks in place of the runner's own, for the events named here. */
+  hooks?: Options['hooks'];
+  /** For a control: names the runner sets in the CLI's env, left out. */
+  withoutEnv?: string[];
   /**
-   * `false` leaves out main.ts's policy settings. They keep out every hook but
+   * `false` leaves out the runner's policy settings. They keep out every hook but
    * ours, so a test of what else keeps a planted hook out runs without them.
    */
   withPolicy?: boolean;
-  /**
-   * Run with Anthropic's own address, like production, and `server` as the proxy.
-   * Only then does the CLI look for settings from its organization
-   * (`remote-settings.json`). Its request for them fails here.
-   */
-  anthropicAddress?: boolean;
 };
 
 export type TurnResult = {
@@ -197,9 +228,13 @@ export type Session = {
 };
 
 /**
- * Open a session like main.ts does (`settingSources: ['user']`, the policy
- * settings, the tool lists, `Skill` allowed, replayed user messages, HOME = cwd = the agent
- * home) and wait for the CLI to answer `initialize`.
+ * Open a session on the options main.ts uses (`buildSessionOptions`), and wait for
+ * the CLI to answer `initialize`. What differs from production:
+ *   - the CLI's env holds this process's own variables, not the few that
+ *     `setupProxy` lets through;
+ *   - `send` passes the text on as it is. main.ts first runs it through
+ *     `keepCliMarkupAsText` and `keepSlashAsText`;
+ *   - there are no connectors, and none of AX's own tools.
  */
 export async function openSession(opts: SessionOptions): Promise<Session> {
   const messages: Session['messages'] = [];
@@ -216,38 +251,46 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
   }
   const processes = createInterruptProcesses();
   let exited: Promise<void> = Promise.resolve();
-  const q = query({
-    prompt: prompt(),
-    options: {
-      spawnClaudeCodeProcess: (options) => {
-        const child = processes.spawn(options);
-        exited = new Promise<void>((r) => child.on('exit', () => r()));
-        return child;
-      },
-      settingSources: ['user'],
-      cwd: opts.files,
-      env: {
-        ...opts.env,
-        HOME: opts.files,
-        CLAUDE_CONFIG_DIR: opts.cfg,
-        ...(opts.anthropicAddress === true
-          ? { ANTHROPIC_BASE_URL: 'http://api.anthropic.com', HTTP_PROXY: opts.server.baseUrl, HTTPS_PROXY: opts.server.baseUrl, NO_PROXY: '' }
-          : { ANTHROPIC_BASE_URL: opts.server.baseUrl }),
-        ANTHROPIC_API_KEY: 'sk-ant-fake-for-a-local-scripted-server',
-        DISABLE_AUTOUPDATER: '1',
-      },
-      ...(opts.withPolicy !== false ? { managedSettings: buildPolicySettings() } : {}),
-      tools: [...ALLOWED_SDK_BUILTINS],
-      disallowedTools: [...DENIED_SDK_BUILTINS],
-      allowedTools: ['Skill'],
-      canUseTool: async (_name: string, input: Record<string, unknown>) =>
-        ({ behavior: 'allow' as const, updatedInput: input }),
-      systemPrompt: 'You are an AX agent.',
-      extraArgs: { 'replay-user-messages': null },
-      model: 'claude-sonnet-4-5',
-      ...(opts.hooks !== undefined ? { hooks: opts.hooks } : {}),
+  const client = opts.client ?? stubIpcClient().client;
+  const scratch = path.join(path.dirname(opts.files), 'scratch');
+  await fs.mkdir(scratch, { recursive: true });
+  const options = buildSessionOptions({
+    client,
+    env: { ephemeralRoot: scratch },
+    agentConfig: { allowedTools: [], disallowedTools: [] },
+    providerEnv: {
+      ...Object.fromEntries(Object.entries(opts.env).filter((e): e is [string, string] => e[1] !== undefined)),
+      CLAUDE_CONFIG_DIR: opts.cfg,
+      HTTP_PROXY: opts.server.proxyUrl,
+      HTTPS_PROXY: opts.server.proxyUrl,
+      NO_PROXY: '',
+      NODE_EXTRA_CA_CERTS: opts.server.caFile,
+      SSL_CERT_FILE: opts.server.caFile,
+      ANTHROPIC_API_KEY: `ax-cred:${'0'.repeat(32)}`,
+    },
+    pythonVenvReady: false,
+    homeDir: opts.files,
+    systemPrompt: 'You are an AX agent.',
+    resumeSessionId: null,
+    modelId: 'claude-sonnet-4-5',
+    connectorServers: {},
+    hostMcpServer: createHostMcpServer({ client, tools: [] }),
+    sandboxMcpServer: createSandboxMcpServer({ dispatcher: createLocalDispatcher(), tools: [] }),
+    projectedSkills: await readProjectedSkills(opts.cfg),
+    holdLatch: createHoldLatch(),
+    isInterrupted: () => false,
+    onHold: () => {},
+    onPromptConsumed: () => processes.preserveStartupProcesses(),
+    spawnClaudeCodeProcess: (spawnOptions) => {
+      const child = processes.spawn(spawnOptions);
+      exited = new Promise<void>((r) => child.on('exit', () => r()));
+      return child;
     },
   });
+  for (const name of opts.withoutEnv ?? []) delete options.env?.[name];
+  if (opts.withPolicy === false) delete options.managedSettings;
+  options.hooks = { ...options.hooks, ...opts.hooks };
+  const q = query({ prompt: prompt(), options });
   let waiter: ((r: TurnResult) => void) | undefined;
   const pump = (async () => {
     try {
@@ -353,12 +396,14 @@ export function bashSchemaProps(body: string): string[] {
   return Object.keys(bash?.input_schema?.properties ?? {});
 }
 
-/** An IPC client that allows every `tool.pre-call` and records the calls. */
-export function stubIpcClient(): { client: IpcClient; calls: Array<{ action: string; payload: unknown }> } {
-  const calls: Array<{ action: string; payload: unknown }> = [];
+/** An IPC client that allows every tool call. `asked` names the tools it was asked about. */
+export function stubIpcClient(): { client: IpcClient; asked: string[] } {
+  const asked: string[] = [];
   const client: IpcClient = {
     async call(action, payload) {
-      calls.push({ action, payload });
+      if (action === 'proxy.drain-egress-blocks') return { hosts: [] } as never;
+      if (action !== 'tool.pre-call') throw new Error(`${action} not expected`);
+      asked.push((payload as { call: { name: string } }).call.name);
       return { verdict: 'allow' } as never;
     },
     callGet: async () => {
@@ -371,13 +416,13 @@ export function stubIpcClient(): { client: IpcClient; calls: Array<{ action: str
       throw new Error('callBinaryUpload not expected');
     },
     event: async () => {
-      throw new Error('event not expected');
+      /* what each tool answered */
     },
     close: async () => {
       /* no-op */
     },
   };
-  return { client, calls };
+  return { client, asked };
 }
 
 /**

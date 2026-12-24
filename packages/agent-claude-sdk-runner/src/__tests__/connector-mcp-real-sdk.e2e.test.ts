@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { createInterruptProcesses } from '../interrupt-processes.js';
+import { buildOrganizationSettingsEnv } from '../organization-settings-env.js';
 import { loadProjectedMcpServers } from '../projected-mcp-servers.js';
 import { classifySdkToolName } from '../tool-names.js';
 import { EventConnectorAuthFailureSchema } from '@ax/ipc-protocol';
@@ -241,6 +242,7 @@ async function runOneTurn(
         DISABLE_TELEMETRY: '1',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         DISABLE_AUTOUPDATER: '1',
+        ...buildOrganizationSettingsEnv(),
       },
       // `production` mirrors main.ts: default permission mode, allowedTools
       // ['Skill'] and a canUseTool (main.ts's is a belt-and-braces allow; the

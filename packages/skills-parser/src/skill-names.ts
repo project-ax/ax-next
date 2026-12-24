@@ -9,10 +9,10 @@ const SKILL_ID_MAX = 64;
 
 /**
  * Ids no skill may have: every name the pinned Claude CLI (2.1.119) answers to
- * in the runner's configuration, which is the model's skill listing, plus
+ * when it has its bundled skills, which is the model's skill listing, plus
  * `system/init`'s `skills` and `slash_commands`, measured with no AX skill
- * installed. A skill with one of these names never runs, because the CLI
- * resolves the name to its own command first.
+ * installed. A skill named like a bundled one never ran: the CLI opened its own.
+ * The runner now takes the bundled skills out, and still refuses all these names.
  *
  * `bundled-skills-real-sdk.e2e.test.ts` in @ax/agent-claude-sdk-runner (DRIFT)
  * checks this list against the real CLI, so update it here on a CLI bump.
