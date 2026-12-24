@@ -94,9 +94,9 @@ skill_propose({ path: '/files/.skill-draft/meeting-notes', asked: true })
 `asked` is `true` when they asked for the skill, and `false` when it was your
 idea.
 
-- **offered**: the card is there. Say so in one sentence, then carry on with what
-  you were doing. Never say that the skill is saved. If they say yes, it works
-  from their next message, for all their agents.
+- **offered**: they can read it now. `next` says what to tell them. Never say that
+  the skill is saved. If they say yes, it works from their next message, for all
+  their agents.
 - **refused**: nobody saw a card. `reason` says what to change, or to leave it. To
   offer it again, fix the draft, which is still there.
 

@@ -86,7 +86,9 @@ describe('skill-offer note', () => {
     expect(note).toMatch(/did a job well/);
     expect(note).toMatch(/only once/);
     expect(note).toMatch(/card/);
-    expect(note).toMatch(/carry on/);
+    // Who else reads the chat decides what to tell them, and only the host knows who does.
+    expect(note).toMatch(/`next` in its answer says what to tell them/);
+    expect(note).not.toMatch(/say that the card is there/);
     expect(note).toMatch(/saved only if they say yes/);
     expect(note).toMatch(/never say .*saved/i);
   });

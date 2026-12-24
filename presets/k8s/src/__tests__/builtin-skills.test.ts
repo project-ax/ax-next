@@ -102,6 +102,12 @@ describe('ax-skill-creator', () => {
     expect(SKILL_PROPOSE_DESCRIPTOR.description).toMatch(/same title/);
   });
 
+  // Who else reads the chat decides that, and only the host knows who does.
+  it('leaves what to tell the person about the card to the answer', () => {
+    expect(body()).toMatch(/\*\*offered\*\*:[^*]*`next`\s+says\s+what\s+to\s+tell\s+them/);
+    expect(body()).not.toMatch(/say\s+so\s+in\s+one\s+sentence/i);
+  });
+
   // The frontmatter an agent writes is a title and a description. The rest isn't on the card, so it isn't saved.
   it('writes only what the card shows', () => {
     const drafts = [...body().matchAll(/^---\n([\s\S]*?)\n---$/gm)].map((m) => m[1]!);

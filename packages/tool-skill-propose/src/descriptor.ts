@@ -41,7 +41,7 @@ export const SKILL_PROPOSE_DESCRIPTOR: ToolDescriptor = {
     'Then call this tool with the folder. If your list of skills already has one for this job, change that one with `replaces`. Don’t offer a near-copy.',
     '',
     'You get back:',
-    '- offered: the card is there. Say so in one sentence and carry on. Never say that the skill is saved. If they say yes, it works from their next message.',
+    '- offered: they can read it now. `next` says what to tell them. Never say that the skill is saved. If they say yes, it works from their next message.',
     '- refused: nothing was offered. `reason` says what to change, or to leave it. To offer it again, fix the draft, which is still there, and call again.',
   ].join('\n'),
   // Everyone who can use the agent sees this line, and the offer is for one person.

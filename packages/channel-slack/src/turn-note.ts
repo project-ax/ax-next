@@ -97,7 +97,7 @@ export const SLACK_NOTE_CONNECTOR_RESEND =
 
 /**
  * A skill the agent offers waits on a card in the web app, and Slack gets a
- * link to it after the reply (turn.ts `linkToSkill`). The runner's own note
+ * link to it after the reply (turn.ts `linkToSkill`). The answer to an offer
  * says to tell them about the card, so this overrides it for a Slack session.
  */
 export const SLACK_NOTE_SKILL_LINK =

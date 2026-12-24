@@ -17,11 +17,15 @@ describe('the skill_propose descriptor', () => {
     });
   });
 
-  it('says that nothing is saved until the person says yes, and what to do meanwhile', () => {
+  it('says that nothing is saved until the person says yes', () => {
     expect(description).toMatch(/nothing is saved unless they say yes/i);
-    expect(description).toMatch(/the card is there/i);
-    expect(description).toMatch(/carry on/i);
     expect(description).toMatch(/never say .*saved/i);
+  });
+
+  // Who else reads the chat decides that, and only the host knows who does.
+  it('leaves what to tell them to the answer', () => {
+    expect(description).toMatch(/^- offered: .*`next` says what to tell them/m);
+    expect(description).not.toMatch(/the card is there|say so|one sentence/i);
   });
 
   // Someone who wants to teach a job hasn't asked for it to be done: it may send an email.

@@ -290,7 +290,7 @@ export function skillOfferNote(home: string): string {
     `you did a job well that they will want again, and only once.`,
     `Write it to \`${draftPrefix(home)}<id>/SKILL.md\` and call \`skill_propose\`.`,
     `They get a card with the skill to read, and it is saved only if they say yes there.`,
-    `So say that the card is there and carry on. Never say that the skill is saved, and don't try to use it in this turn.`,
+    `The \`next\` in its answer says what to tell them. Never say that the skill is saved, and don't try to use it in this turn.`,
   ].join(' ');
 }
 
