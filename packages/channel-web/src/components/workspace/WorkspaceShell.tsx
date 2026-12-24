@@ -950,9 +950,12 @@ function Inner({
             route.kind === 'task-new' ||
             route.kind === 'task-edit'
           ? 'tasks'
-          : route.kind === 'skill' || route.kind === 'skill-offer'
+          : route.kind === 'skill'
             ? 'skills'
-            : route.kind,
+            : // One of the things that wait on Today, on its own. Its Back goes there.
+              route.kind === 'skill-offer'
+              ? 'today'
+              : route.kind,
     selectedAgentId,
     pendingCount: pending,
     onToday: () => navigate({ kind: 'today' }),

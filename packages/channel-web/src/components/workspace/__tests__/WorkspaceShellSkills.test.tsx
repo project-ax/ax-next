@@ -32,6 +32,15 @@ const agent = (id: string, name: string) => ({ id, name, state: 'resting' as con
 const QUILL = agent('a-quill', 'Quill');
 const TERN = agent('a-tern', 'Tern');
 
+const agentDetail = async (id?: string) => ({
+  agent: id === TERN.id ? TERN : QUILL,
+  conversationId: 'c-now',
+  thread: [{ kind: 'user' as const, id: 'n1', text: 'the live thread' }],
+  decisions: { status: 'ok' as const },
+  past: [],
+  memory: { rules: { status: 'unavailable' as const, doc: null } },
+});
+
 let server: SkillsServer;
 beforeEach(() => {
   resetDraftsForTest();
@@ -39,14 +48,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/');
   server = skillsServer([skill('notes', { title: 'Meeting notes' }), shared('triage', 'Noor', { title: 'Ticket triage' })]);
   vi.mocked(workspaceApi.board).mockResolvedValue({ agents: [QUILL, TERN] });
-  vi.mocked(workspaceApi.agent).mockImplementation(async (id: string) => ({
-    agent: id === TERN.id ? TERN : QUILL,
-    conversationId: 'c-now',
-    thread: [{ kind: 'user' as const, id: 'n1', text: 'the live thread' }],
-    decisions: { status: 'ok' as const },
-    past: [],
-    memory: { rules: { status: 'unavailable' as const, doc: null } },
-  }));
+  vi.mocked(workspaceApi.agent).mockImplementation(agentDetail);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -181,15 +183,17 @@ describe('Teach a skill', () => {
 describe('a skill an agent offered', () => {
   const OFFER = offer({ agentId: QUILL.id, conversationId: 'c-now' });
   const QUESTION = 'Save “Compare quotes” as a skill?';
+  /** On the card: the chat's announcer says it too. */
+  const onCard = { ignore: '[role="status"]' };
 
   it('counts on Today and in the sidebar until it’s answered', async () => {
     server.offers = [OFFER];
     renderAt('/workspace');
-    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    expect(await screen.findByText(QUESTION, onCard)).toBeInTheDocument();
     expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
     expect(inSidebar(/^Today/)).toHaveTextContent('1');
     fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
-    await screen.findByRole('link', { name: 'Saved. All your agents know it.' });
+    await screen.findByText('Saved. All your agents know it.');
     expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
     expect(inSidebar(/^Today/)).not.toHaveTextContent('1');
   });
@@ -197,25 +201,45 @@ describe('a skill an agent offered', () => {
   it('is settled in the chat by an answer on Today, and the other way round', async () => {
     server.offers = [OFFER, offer({ offerId: '00000000-0000-4000-8000-000000000002', agentId: QUILL.id, conversationId: 'c-now', title: 'Weekly numbers' })];
     renderAt('/workspace');
-    await screen.findByText(QUESTION);
+    await screen.findByText(QUESTION, onCard);
     fireEvent.click(screen.getAllByRole('button', { name: 'No' })[0]!);
-    await waitFor(() => expect(screen.queryByText(QUESTION)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(QUESTION, onCard)).toBeNull());
     act(() => {
       window.history.pushState(null, '', '/workspace/agents/a-quill');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    expect(await screen.findByText('Save “Weekly numbers” as a skill?')).toBeInTheDocument();
-    expect(screen.queryByText(QUESTION)).toBeNull();
+    expect(await screen.findByText('Save “Weekly numbers” as a skill?', onCard)).toBeInTheDocument();
+    expect(screen.queryByText(QUESTION, onCard)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'No' }));
-    await waitFor(() => expect(screen.queryByText('Save “Weekly numbers” as a skill?')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Save “Weekly numbers” as a skill?', onCard)).toBeNull());
     fireEvent.click(inSidebar(/^Today/));
     expect(await screen.findByText('Nothing is waiting on you.')).toBeInTheDocument();
+  });
+
+  it('says so on Today when the list can’t be read, never that nothing waits, and tries again', async () => {
+    const fails = (_method: string, path: string) => (path === '/api/skill-offers' ? new Response(null, { status: 500 }) : null);
+    server.intercept = fails;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    renderAt('/workspace');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/skill/i);
+    expect(screen.queryByText('Nothing is waiting on you.')).toBeNull();
+    server.offers = [OFFER];
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(server.requests.filter((r) => r.endsWith('/skill-offers')).length).toBeGreaterThan(1));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    server.intercept = null;
+    fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(QUESTION, onCard)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
+    vi.restoreAllMocks();
   });
 
   it('goes from an open chat after an answer in another tab, without a reload', async () => {
     server.offers = [OFFER];
     renderAt('/workspace/agents/a-quill');
-    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    expect(await screen.findByText(QUESTION, onCard)).toBeInTheDocument();
     server.offers = [];
     const seen = vi.spyOn(document, 'visibilityState', 'get');
     for (const state of ['hidden', 'visible'] as const) {
@@ -224,7 +248,7 @@ describe('a skill an agent offered', () => {
         document.dispatchEvent(new Event('visibilitychange'));
       });
     }
-    await waitFor(() => expect(screen.queryByText(QUESTION)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(QUESTION, onCard)).toBeNull());
     seen.mockRestore();
   });
 
@@ -243,8 +267,59 @@ describe('a skill an agent offered', () => {
     act(() => handlers.onText('Here is the table'));
     server.offers = [OFFER];
     act(() => handlers.onSkillOffer!(OFFER.offerId));
-    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    expect(await screen.findByText(QUESTION, onCard)).toBeInTheDocument();
     expect(screen.getByText('Here is the table')).toBeInTheDocument();
+  });
+
+  /** Sends the first message, and gives back what the reply stream is listened to with. */
+  async function reply(conversationId: string) {
+    let handlers: Parameters<typeof workspaceApi.streamReply>[1] | undefined;
+    vi.mocked(workspaceApi.sendMessage).mockResolvedValue({ conversationId, reqId: 'r1' });
+    vi.mocked(workspaceApi.streamReply).mockImplementation(async (_reqId, h) => {
+      handlers = h;
+      await new Promise(() => {});
+    });
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    fireEvent.change(field, { target: { value: 'Compare these' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(handlers).toBeDefined());
+    return handlers!;
+  }
+
+  it('doesn’t read the chat again for its card, unless it is a new chat that has no id yet', async () => {
+    const id = { now: null as string | null };
+    vi.mocked(workspaceApi.agent).mockImplementation(async () => ({ ...(await agentDetail()), conversationId: id.now, thread: [] }));
+    renderAt('/workspace/agents/a-quill');
+    const handlers = await reply('c-now');
+    const reads = () => vi.mocked(workspaceApi.agent).mock.calls.length;
+    const before = reads();
+    id.now = 'c-now';
+    server.offers = [OFFER];
+    act(() => handlers.onSkillOffer!(OFFER.offerId));
+    expect(await screen.findByText(QUESTION, onCard)).toBeInTheDocument();
+    expect(reads()).toBe(before + 1);
+    server.offers = [offer({ offerId: '00000000-0000-4000-8000-000000000002', agentId: QUILL.id, conversationId: 'c-now', title: 'Weekly numbers' }), OFFER];
+    act(() => handlers.onSkillOffer!('00000000-0000-4000-8000-000000000002'));
+    expect(await screen.findByText('Save “Weekly numbers” as a skill?', onCard)).toBeInTheDocument();
+    expect(reads()).toBe(before + 1);
+  });
+
+  it('keeps what is being typed in Edit when the chat can’t be read again', async () => {
+    server.offers = [OFFER];
+    renderAt('/workspace/agents/a-quill');
+    const handlers = await reply('c-now');
+    act(() => handlers.onText('Here is the table'));
+    await screen.findByText(QUESTION, onCard);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const steps = await screen.findByRole('textbox', { name: 'How to do it' });
+    fireEvent.change(steps, { target: { value: 'My long rewrite' } });
+    vi.mocked(workspaceApi.agent).mockRejectedValue(new Error('500'));
+    const reads = vi.mocked(workspaceApi.agent).mock.calls.length;
+    await act(async () => handlers.onDone());
+    await waitFor(() => expect(vi.mocked(workspaceApi.agent).mock.calls.length).toBeGreaterThan(reads));
+    await act(async () => {});
+    expect(steps).toBeInTheDocument();
+    expect(steps).toHaveValue('My long rewrite');
   });
 
   it('shows up when the reply ends, if the stream never said so', async () => {
@@ -260,19 +335,21 @@ describe('a skill an agent offered', () => {
     await waitFor(() => expect(workspaceApi.streamReply).toHaveBeenCalled());
     server.offers = [OFFER];
     act(() => handlers.onDone());
-    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    expect(await screen.findByText(QUESTION, onCard)).toBeInTheDocument();
   });
 
-  it('opens at its own address, with Skills current, and after a reload', async () => {
+  it('opens at its own address, with Today current, where its Back goes, and after a reload', async () => {
     server.offers = [OFFER];
     const path = `/workspace/skill-offers/${OFFER.offerId}`;
     for (const _load of ['first', 'reload']) {
       resetSkillOffers();
       const { unmount } = renderAt(path);
       await title('New skill');
-      expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+      expect(await screen.findByText(QUESTION, onCard)).toBeInTheDocument();
       expect(screen.getByText('Quill', { selector: 'bdi' })).toBeInTheDocument();
-      expectSkillsCurrent();
+      expect(screen.getByRole('link', { name: 'Back to Today' })).toHaveAttribute('href', '/workspace');
+      expect(inSidebar(/^Today/)).toHaveAttribute('aria-current', 'page');
+      expect(inSidebar('Skills')).not.toHaveAttribute('aria-current');
       expect(window.location.pathname).toBe(path);
       unmount();
     }
