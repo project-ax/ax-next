@@ -1,4 +1,4 @@
-import type { SkillItem, SkillPageData, SkillsPageData } from '@ax/skills';
+import type { BundleFile, SkillItem, SkillPageData, SkillsPageData } from '@ax/skills';
 import { status, type Answers } from '../lib/answers';
 
 const NOOR = 'Noor Haddad';
@@ -46,8 +46,9 @@ const manySkills: SkillItem[] = [
 ];
 
 const list = (items: SkillItem[]): Answers => ({ 'GET /api/skills': { canTeach: true, skills: items } satisfies SkillsPageData });
-const one = (item: SkillItem, steps: string): Answers => ({
-  [`GET /api/skills/${item.id}`]: { ...item, canTeach: true, steps, revision: 'sample' } satisfies SkillPageData,
+const one = (item: SkillItem, steps: string, files: BundleFile[] = []): Answers => ({
+  [`GET /api/skills/${item.id}`]: { ...item, canTeach: true, steps, files: files.map((f) => f.path), revision: 'sample' } satisfies SkillPageData,
+  [`GET /api/skills/${item.id}/files`]: { files },
 });
 
 export const skillsAnswers: Answers = {
@@ -59,6 +60,10 @@ export const skillsAnswers: Answers = {
 3. Draft the email. Four lines, no exclamation marks.
 4. Show it to me before sending.
 `,
+    [
+      { path: 'last-friday.md', contents: 'Hi Mina,\n\nThe new booking page went live on Tuesday. Eleven people have used it so far.\n\nSam\n' },
+      { path: 'clients.csv', contents: 'client,first name\nHarbor Dental,Mina\nNorthfield School,Tomas\n' },
+    ],
   ),
   ...one(
     triage,
