@@ -809,6 +809,16 @@ export function AgentView({
   // What is on screen, for `load` and the stream's callbacks. A ref for the reason `decisionsRef` is one.
   const detailRef = useRef(detail);
   detailRef.current = detail;
+  const staleRef = useRef(stale);
+  staleRef.current = stale;
+  /*
+    Whether the next message goes to the chat on screen. Not after a grant from another chat was answered here: its
+    reply goes on in that chat, which takes a read to show. A new chat has no id until its first read lands.
+  */
+  const aimedAtScreen = useCallback(() => {
+    const onScreen = detailRef.current?.conversationId ?? null;
+    return onScreen === null || onScreen === conversationRef.current;
+  }, []);
   /*
     The in-flight turn, once it is over. `endLiveTurn` stops what is moving,
     for the stream's `done` AND for the Stop fallback, and leaves the words:
@@ -911,10 +921,12 @@ export function AgentView({
       /*
         A blip says nothing about the thread that is on screen, and there may
         be something half typed in it: an answer in Edit, a reply still coming
-        in. So it stays, under a note. An agent that is gone, or a session that
-        ran out, is an answer, and the page says it.
+        in. So it stays, under a note, but only while the next message goes to
+        it: under another chat's words nobody would know where they write. An
+        agent that is gone, or a session that ran out, is an answer, and the
+        page says it.
       */
-      if (outcome === 'failed' && detailRef.current?.agent.id === agentId) {
+      if (outcome === 'failed' && detailRef.current?.agent.id === agentId && aimedAtScreen()) {
         setStale(true);
         return;
       }
@@ -922,11 +934,20 @@ export function AgentView({
       setLoadError(outcome);
       setLoadFailures((n) => n + 1);
     }
-  }, [agentId, aimAt, resetLiveTurn]);
+  }, [agentId, aimAt, aimedAtScreen, resetLiveTurn]);
 
   useEffect(() => {
     void load();
   }, [load, version]);
+
+  /*
+    Before the next turn takes the last one's place. While the thread couldn't be read, the last turn is drawn from here
+    alone, so it is read again now and not when the next reply ends.
+  */
+  const clearLastTurn = useCallback(() => {
+    if (staleRef.current) void load();
+    if (turnOverRef.current) resetLiveTurn();
+  }, [load, resetLiveTurn]);
 
   /*
     A freshly published artifact opens itself in the side panel, the way Claude
@@ -1326,6 +1347,8 @@ export function AgentView({
           setStreaming(false);
           setTurnsEnded((n) => n + 1);
           setFailedTurns((n) => n + 1);
+          // The thread stays as it was, so Resend works, unless Resend would go to another chat: then that one is shown.
+          if (!aimedAtScreen()) void load();
           // TASK-1063 — the turn was refused before the host saved the
           // message, so its files reach the conversation only through
           // Resend, and the commit accepts them again in the same
@@ -1417,7 +1440,7 @@ export function AgentView({
         },
       }));
     },
-    [agentId, load, onChanged, onDecisionRaised, cancelStop, resetLiveTurn],
+    [agentId, load, onChanged, onDecisionRaised, cancelStop, resetLiveTurn, aimedAtScreen],
   );
 
   /*
@@ -1554,7 +1577,7 @@ export function AgentView({
       cheaper and more certain than re-deriving it (TASK-350 review).
     */
     aimAt(pendingReply.conversationId);
-    if (turnOverRef.current) resetLiveTurn();
+    clearLastTurn();
     /*
       The shell only mints a `pendingReply` AFTER its own POST resolved, so
       anything it attached is already committed into that turn and these ids
@@ -1570,7 +1593,7 @@ export function AgentView({
     });
     onPendingReplyConsumed?.();
     void streamFrom(pendingReply.reqId);
-  }, [pendingReply, streamFrom, onPendingReplyConsumed, aimAt]);
+  }, [pendingReply, streamFrom, onPendingReplyConsumed, aimAt, clearLastTurn]);
 
   /*
     A page opened or reloaded mid-turn. The runner stores a reply only when it
@@ -1592,7 +1615,7 @@ export function AgentView({
   const send = useCallback(
     async (text: string, attachments?: readonly SendableAttachment[]) => {
       const files = attachments ?? [];
-      if (turnOverRef.current) resetLiveTurn();
+      clearLastTurn();
       setSent({ text, attachments: files, resendable: true });
       setTurnError(null);
       // The last turn's "you stopped this" is history the moment they say more.
@@ -1681,7 +1704,7 @@ export function AgentView({
         });
       }
     },
-    [agentId, streamFrom, load, aimAt],
+    [agentId, streamFrom, load, aimAt, clearLastTurn],
   );
 
   /*

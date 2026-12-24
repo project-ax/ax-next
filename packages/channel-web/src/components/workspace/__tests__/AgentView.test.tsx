@@ -497,6 +497,134 @@ describe('a chat that is open and can’t be read again', () => {
     expect(screen.getAllByText('Here is the table, with totals')).toHaveLength(1);
   });
 
+  it('goes back into the thread as soon as the next message is sent', async () => {
+    const asked = (id: string, text: string) => ({ kind: 'user' as const, id, text });
+    const said = (id: string, text: string) => ({ kind: 'agent' as const, id, text, at: '2026-12-24T10:00:00.000Z' });
+    agentMock.mockResolvedValue(detail());
+    sendMock.mockResolvedValue({ conversationId: 'c-now', reqId: 'r1' });
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation((_reqId, h) => {
+      stream = h;
+      return new Promise(() => {});
+    });
+    renderView();
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    const say = async (text: string, nth: number) => {
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(nth));
+    };
+    await say('compare these', 1);
+    act(() => stream.onText('Here is the table'));
+    FAILS();
+    await act(async () => stream.onDone());
+    await screen.findByText(NOTICE);
+
+    // It can be read again, and the next reply hasn't said a word yet.
+    agentMock.mockResolvedValue(
+      detail({ thread: [asked('t2', 'compare these'), said('t3', 'Here is the table')] }),
+    );
+    await say('now sort it', 2);
+    expect(await screen.findByText('Here is the table')).toBeInTheDocument();
+    expect(screen.getAllByText('compare these')).toHaveLength(1);
+    expect(screen.getAllByText('now sort it')).toHaveLength(1);
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    // The new reply is still coming.
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+  });
+
+  it('stays when it is a new one, that has yet to be read with its first message in it', async () => {
+    agentMock.mockResolvedValue(detail({ conversationId: null, thread: [] }));
+    sendMock.mockResolvedValue({ conversationId: 'c-new', reqId: 'r1' });
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation((_reqId, h) => {
+      stream = h;
+      return new Promise(() => {});
+    });
+    renderView();
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    FAILS();
+    fireEvent.change(field, { target: { value: 'compare these' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await screen.findByText(NOTICE);
+    act(() => stream.onText('Here is the table'));
+    expect(screen.getByText('compare these')).toBeInTheDocument();
+    expect(screen.getByText('Here is the table')).toBeInTheDocument();
+  });
+
+  /*
+    A grant is drawn by its agent, so one from another chat can be answered here. Its reply goes on in THAT chat, and
+    the next message with it: the chat on screen until now can't stay, with a field that writes to the other one.
+  */
+  it('doesn’t stay when the next message would go to another chat', async () => {
+    agentMock.mockResolvedValue(detail());
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation(async (_reqId, h) => {
+      stream = h;
+    });
+    const { rerender } = renderView();
+    await screen.findByText('what is on today');
+    const pendingReply = { reqId: 'r-grant', text: 'check my linear', conversationId: 'c-other', attachments: [] };
+    rerender(<SidebarStandIn {...viewProps({ pendingReply })} />);
+    await waitFor(() => expect(streamMock).toHaveBeenCalledWith('r-grant', expect.anything()));
+
+    FAILS();
+    await act(async () => stream.onDone());
+    expect(await screen.findByText(/could not load this agent/)).toBeInTheDocument();
+    expect(screen.queryByText('what is on today')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+
+    // It is the other chat that Try again brings.
+    agentMock.mockImplementation(async (_id: string, conversationId?: string) =>
+      detail({ conversationId: conversationId ?? 'c-now', thread: [{ kind: 'user', id: 'o1', text: `in ${conversationId}` }] }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('in c-other')).toBeInTheDocument();
+    sendMock.mockResolvedValue({ conversationId: 'c-other', reqId: 'r2' });
+    const field = screen.getByRole('textbox', { name: 'Message Quill' });
+    fireEvent.change(field, { target: { value: 'and then?' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(sendMock).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'c-other' })));
+  });
+
+  it('nor when that chat’s reply broke off: it is the one to show', async () => {
+    agentMock.mockImplementation(async (_id: string, conversationId = 'c-now') =>
+      detail({ conversationId, thread: [{ kind: 'user', id: conversationId, text: `in ${conversationId}` }] }),
+    );
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation(async (_reqId, h) => {
+      stream = h;
+    });
+    const { rerender } = renderView();
+    await screen.findByText('in c-now');
+    const pendingReply = { reqId: 'r-grant', text: 'check my linear', conversationId: 'c-other', attachments: [] };
+    rerender(<SidebarStandIn {...viewProps({ pendingReply })} />);
+    await waitFor(() => expect(streamMock).toHaveBeenCalledWith('r-grant', expect.anything()));
+    act(() => stream.onText('Two of them'));
+    await act(async () => stream.onError('We lost the connection.'));
+
+    expect(await screen.findByText('in c-other')).toBeInTheDocument();
+    expect(screen.queryByText('in c-now')).toBeNull();
+    // What came of it, and what went wrong, still stand.
+    expect(screen.getByText('Two of them')).toBeInTheDocument();
+    expect(screen.getByText('We lost the connection.')).toBeInTheDocument();
+  });
+
+  it('is read again when an answer given here starts the next reply', async () => {
+    agentMock.mockResolvedValue(detail());
+    streamMock.mockImplementation(() => new Promise(() => {}));
+    const { rerender } = renderView();
+    await screen.findByText('what is on today');
+    FAILS();
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    await screen.findByText(NOTICE);
+    agentMock.mockResolvedValue(detail({ thread: [{ kind: 'user', id: 't2', text: 'and tomorrow' }] }));
+    const pendingReply = { reqId: 'r-grant', text: 'check my linear', conversationId: 'c-now', attachments: [] };
+    rerender(<SidebarStandIn {...viewProps({ version: 1, pendingReply })} />);
+    expect(await screen.findByText('and tomorrow')).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
   it('forgets about it once another chat is on screen', async () => {
     withPast();
     const { rerender } = renderView();
