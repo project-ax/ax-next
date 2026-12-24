@@ -292,4 +292,53 @@ describe('skill.propose handler (TASK-74)', () => {
       expect(r).toEqual({ status: 200, body: { status: 'offered' } });
     });
   });
+
+  // A routine's idea comes from the agent's memory. The routine only starts for an
+  // agent nobody else can use, and that can change while it runs: then other
+  // people's words can be in that memory too.
+  describe('an agent’s own idea, from a routine', () => {
+    const turn = (source: AgentContextSource) => makeAgentContext({ sessionId: 's1', agentId: 'a1', userId: 'u1', source });
+    /** `agents` answers who has which agent; null leaves the hook out. */
+    function withAgents(agents: (() => unknown[]) | null) {
+      const proposed: unknown[] = [];
+      const bus = busWithPropose(async (_ctx, input) => { proposed.push(input); return OFFERED; });
+      if (agents !== null) bus.registerService('agents:list-personal-owners', '@test/agents', async () => ({ agents: agents() }));
+      return { proposed, propose: (source: AgentContextSource) => skillProposeHandler(validPayload, turn(source), bus) };
+    }
+    const mine = { agentId: 'a1', ownerUserId: 'u1', usedByOthers: false };
+    const REFUSED = {
+      status: 200,
+      body: { status: 'refused', reason: 'Other people can use this agent, so it can’t suggest skills. Nothing was offered. Don’t try again, and carry on without it.' },
+    };
+
+    it('goes through while only its owner uses the agent', async () => {
+      const { proposed, propose } = withAgents(() => [{ ...mine, agentId: 'a0', usedByOthers: true }, mine]);
+      expect(await propose('routine')).toEqual({ status: 200, body: { status: 'offered' } });
+      expect(proposed).toHaveLength(1);
+    });
+
+    it.each([
+      ['somebody else can use the agent by now', [{ ...mine, usedByOthers: true }]],
+      ['nobody said whether they can', [{ agentId: 'a1', ownerUserId: 'u1' }]],
+      ['it belongs to somebody else by now', [{ ...mine, ownerUserId: 'u2' }]],
+      ['it is no person’s agent', [{ ...mine, agentId: 'a0' }]],
+    ])('keeps nothing when %s', async (_when, agents) => {
+      const { proposed, propose } = withAgents(() => agents);
+      expect(await propose('routine')).toEqual(REFUSED);
+      expect(proposed).toEqual([]);
+    });
+
+    it('keeps nothing when we can’t find out', async () => {
+      const { proposed, propose } = withAgents(() => { throw new Error('down'); });
+      expect((await propose('routine')).status).toBe(500);
+      expect(proposed).toEqual([]);
+    });
+
+    it('is not asked in a chat, nor where there are no agents to ask about', async () => {
+      const chat = withAgents(() => [{ ...mine, usedByOthers: true }]);
+      expect(await chat.propose('user')).toEqual({ status: 200, body: { status: 'offered' } });
+      const bare = withAgents(null);
+      expect(await bare.propose('routine')).toEqual({ status: 200, body: { status: 'offered' } });
+    });
+  });
 });

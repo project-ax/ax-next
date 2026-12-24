@@ -84,6 +84,12 @@ export const DISPATCHER_DEPENDENCIES: DispatcherDependencies = {
       degradation: 'runner blob.put charges the session person',
     },
     {
+      // skill.propose, for what a routine offers. Every deployment with people has
+      // @ax/agents; the single-session CLI has nobody to share an agent with.
+      hook: 'agents:list-personal-owners',
+      degradation: 'a skill a routine offers is kept without asking whether somebody else can use the agent by now',
+    },
+    {
       // NOT required: the dispatcher calls this unconditionally on the
       // /conversation.store-runner-session route, but the route is only
       // exercised by conversation-scoped deployments. The local CLI is

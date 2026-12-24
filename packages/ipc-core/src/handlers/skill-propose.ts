@@ -3,6 +3,7 @@ import {
   SkillProposeRequestSchema,
   SkillProposeResponseSchema,
   type SkillProposeRequest,
+  type SkillProposeResponse,
 } from '@ax/ipc-protocol';
 import {
   hookFault,
@@ -28,6 +29,15 @@ import type { ActionHandler } from './types.js';
 // `hookFault` writes codes only.
 // ---------------------------------------------------------------------------
 
+/** What an agent others can use is told when it has an idea of its own. */
+const NOT_ONLY_THEIRS =
+  'Other people can use this agent, so it can’t suggest skills. Nothing was offered. Don’t try again, and carry on without it.';
+
+/** As `agents:list-personal-owners` answers it. A missing `usedByOthers` means nobody could say. */
+interface PersonalAgents {
+  agents: Array<{ agentId: string; ownerUserId: string; usedByOthers?: boolean }>;
+}
+
 interface SkillsProposeOutput {
   status: 'offered' | 'refused';
   reason?: string;
@@ -50,7 +60,7 @@ export const skillProposeHandler: ActionHandler = async (rawPayload, ctx, bus) =
   // must not end up in front of its person as the agent's own idea, or be used
   // to see which skills they have. `source` is stamped by the IPC listener from
   // the session record, and one this build doesn't know is refused too. A
-  // routine may offer: the skill-reflection routine's whole job is that. The
+  // routine may offer: the weekly look-back's whole job is that. The
   // orchestrator also leaves skill_propose out of an external session's catalog;
   // this is the gate.
   if (isOutsiderTurn(ctx)) {
@@ -61,6 +71,19 @@ export const skillProposeHandler: ActionHandler = async (rawPayload, ctx, bus) =
 
   let out: SkillsProposeOutput;
   try {
+    // What a routine offers is the agent's own idea, out of its memory. The weekly
+    // look-back only starts for an agent nobody else can use, but it can be shared
+    // while the turn runs, and then other people's words can be in that memory too.
+    // So we ask again here. (@ax/skills can't: @ax/agents calls it already.)
+    if (ctx.source === 'routine' && bus.hasService('agents:list-personal-owners')) {
+      const { agents } = await bus.call<Record<string, never>, PersonalAgents>('agents:list-personal-owners', ctx, {});
+      const onlyTheirs = agents.some(
+        (a) => a.agentId === ctx.agentId && a.ownerUserId === ctx.userId && a.usedByOthers === false,
+      );
+      if (!onlyTheirs) {
+        return { status: 200, body: { status: 'refused', reason: NOT_ONLY_THEIRS } satisfies SkillProposeResponse };
+      }
+    }
     out = await bus.call<SkillProposeRequest, SkillsProposeOutput>('skills:propose', ctx, parsed.data);
   } catch (err) {
     return hookFault(ctx.logger, 'skill.propose', err);
