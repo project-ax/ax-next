@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { HookBus, PluginError, makeAgentContext } from '@ax/core';
 import { describe, expect, it } from 'vitest';
 import {
@@ -484,6 +485,20 @@ describe('createTurnRegistry', () => {
       { msg: 'slack_turn_sink_failed', fields: { stage: 'chunk', code: 'sink-broke' } },
       { msg: 'slack_turn_sink_failed', fields: { stage: 'chunk', code: 'sink-broke' } },
     ]);
+  });
+
+  // Their names are @ax/tool-skill-propose's, which this package can't import. One renamed there would show a channel
+  // that a skill is being written, and nothing else here would notice.
+  it('knows the tool and the folder by the names their own package gives them', () => {
+    const source = (file: string) => readFileSync(new URL(`../../../tool-skill-propose/src/${file}`, import.meta.url), 'utf8');
+    const tool = /SKILL_PROPOSE_TOOL_NAME = '([^']+)'/.exec(source('descriptor.ts'))![1]!;
+    const folder = /DRAFT_SUBDIR = '([^']+)'/.exec(source('draft-paths.ts'))![1]!;
+    const r = createTurnRegistry({ logger: QUIET });
+    const { sink, chunks } = recordingSink();
+    r.register(sink);
+    r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't1', toolName: tool, input: {} });
+    r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't2', toolName: 'Write', input: { file_path: `/files/${folder}/x/SKILL.md` } });
+    expect(chunks.map((c) => (c as { aboutSkillOffer?: true }).aboutSkillOffer)).toEqual([true, true]);
   });
 
   it.each([
