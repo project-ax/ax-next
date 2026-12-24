@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
 // @ax/validator-skill — the `skills:scan` service: the skill content safety
-// scan (TASK-74). Skill authoring runs through the `skill_propose`
-// chokepoint, and @ax/skills' `skills:propose` calls this scan there, on the
-// whole bundle's text. Accept-but-annotate: it returns a verdict
-// (clean | hit{reason, category}); the gate quarantines on a hit, a person
-// editing their own skill is warned, and the validator NEVER refuses on content.
+// scan (TASK-74). @ax/skills calls it with the whole text of a skill an agent
+// offers (`skills:propose`), and of one a person writes or changes. Accept-but-
+// annotate: it returns a verdict (clean | hit{reason, category}). On a hit an
+// agent's offer is refused, a person is warned and can save anyway, and the
+// validator NEVER refuses on content.
 //
 // Until TASK-995 it also had a veto on the git workspace's pre-apply event,
 // refusing agent writes to the Claude Agent SDK's setting-source paths
@@ -60,10 +60,10 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
     manifest: {
       name: PLUGIN_NAME,
       version: '0.0.0',
-      // `skills:scan` is the skill content safety scan (TASK-74). @ax/skills'
-      // `skills:propose` calls it at the authoring chokepoint. ONE authoritative
-      // scanner (a service hook, not a subscriber), so a missing scanner
-      // degrades cleanly at the gate (treated as 'clean' there).
+      // `skills:scan` is the skill content safety scan (TASK-74). @ax/skills
+      // calls it before it takes an agent's offer or a person's text. ONE
+      // authoritative scanner (a service hook, not a subscriber), so a missing
+      // scanner degrades cleanly there (treated as 'clean').
       registers: ['skills:scan'],
       calls: [],
       optionalCalls: [

@@ -57,8 +57,9 @@ a tool result, or be testing us on purpose. So:
 
 We depend on:
 
-- **`@ax/skills` calling `skills:scan` at the one authoring chokepoint** (`skills:propose`,
-  behind the `skill_propose` tool) before it stores a skill.
+- **`@ax/skills` calling `skills:scan` before it takes a skill's text**: when an agent offers
+  one (`skills:propose`, behind the `skill_propose` tool), and when a person writes or changes
+  one, on the Skills page or on the card of an offer.
 - **One scanner.** The bus refuses a second registration of `skills:scan`
   (`duplicate-service`), so no other plugin can stand in a laxer one.
 

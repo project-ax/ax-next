@@ -1,11 +1,12 @@
 # `@ax/validator-skill`
 
-The safety scan for skills an agent writes.
+The safety scan for the text of a skill.
 
-When an agent proposes a skill (the `skill_propose` tool), `@ax/skills` hands the whole
-bundle's text to `skills:scan` before it stores anything. This plugin answers with a
-verdict: `clean`, or `hit` plus a short reason. A hit doesn't throw the skill away. The
-skill is stored but **quarantined**, so it isn't loaded into the agent's sessions.
+When an agent offers a skill (the `skill_propose` tool), or a person writes one,
+`@ax/skills` hands the whole text to `skills:scan` before it stores anything. This plugin
+answers with a verdict: `clean`, or `hit` plus a short reason and a category. On a hit, the
+agent is told to reword its draft, and nobody sees a card for it. A person is warned, and
+can save it anyway: it's their skill.
 
 ## What it does
 
@@ -22,7 +23,7 @@ skill is stored but **quarantined**, so it isn't loaded into the agent's session
 ## What it doesn't do
 
 - It doesn't refuse anything. Accept-and-annotate: the verdict goes back to
-  `@ax/skills`, which decides what a quarantine means.
+  `@ax/skills`, which decides what a hit means.
 - It isn't the security boundary. A skill only gets real reach through the capabilities
   a person approves (the egress proxy, credential injection, the approval wall). The scan
   is defense in depth and a signal for the people reviewing skills.

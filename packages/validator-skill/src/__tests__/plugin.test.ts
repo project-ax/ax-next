@@ -49,10 +49,10 @@ describe('createValidatorSkillPlugin — manifest', () => {
 });
 
 // ---------------------------------------------------------------------------
-// skills:scan service — the skill content safety scan (TASK-74). Now fired at
-// the skill_propose chokepoint by @ax/skills, NOT on a git SKILL.md write.
-// Accept-but-annotate: returns { verdict: 'clean' | 'hit', reason? }; the gate
-// quarantines on a hit. Regex-first; LLM only when regex is clean + loaded.
+// skills:scan service — the skill content safety scan (TASK-74). @ax/skills
+// calls it before it takes an agent's offer or a person's text.
+// Accept-but-annotate: returns { verdict: 'clean' | 'hit', reason? }; the caller
+// decides what a hit means. Regex-first; LLM only when regex is clean + loaded.
 // ---------------------------------------------------------------------------
 
 interface ScanIn {

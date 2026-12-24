@@ -236,7 +236,8 @@ export function createChatOrchestratorPlugin(
       // the egress audit (the proxy already returned 403) and never affects the
       // allow/deny decision.
       //
-      // We listen to `skills:proposed` (TASK-74, out-of-git Part D) so a turn in
+      // We listen to `skills:proposed` (TASK-74, out-of-git Part D), which nothing
+      // fires any more and which goes with the draft hooks, so a turn in
       // which the agent proposed a skill MARKS that session dirty; the next
       // turn's routing declines warm-reuse and re-spawns so the skill projection
       // re-derives (a skill is visible only at spawn, design §D6). Mark-only here

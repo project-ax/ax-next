@@ -743,8 +743,10 @@ interface HttpEgressEventLike {
     | 'proxy-auth';
 }
 
-// TASK-74 — the `skills:proposed` notify the host fires after a successful
-// skills:propose write. Storage-agnostic ids; the orchestrator marks the
+// TASK-74 — the `skills:proposed` notify, from when an agent's own draft became a
+// skill of that agent. Nothing fires it any more: an agent only offers a skill, and
+// one its person saved reaches a chat through `skills:for-turn`, asked again at
+// every message. It goes with the rest of the draft hooks. Storage-agnostic ids; the orchestrator marks the
 // PROPOSING session (read from ctx.sessionId, stamped by the IPC server from the
 // runner's bearer token) for re-spawn next turn. Re-declared here per I2 (no
 // @ax/skills import); the field shape mirrors @ax/skills' SkillsProposedEvent.
@@ -1645,12 +1647,12 @@ function resolveRunnerBinary(
 // `SKILL_PROPOSE_TOOL_NAME` (the sources of truth).
 //
 // TASK-76: `skill_propose` is added here so a NON-WILDCARD tenant agent can
-// author skills too. The descriptor is registered host-side via tool:register;
+// offer skills too. The descriptor is registered host-side via tool:register;
 // a wildcard agent already sees the whole catalog (incl. skill_propose), but a
 // non-wildcard agent sees only its explicit list + these always-on tools — so
-// without this it could never invoke skill_propose. The host `skills:propose`
-// gate (re-validate + scan + classify) is the real boundary; tool visibility
-// isn't a grant.
+// without this it could never call skill_propose. The tool saves nothing: the
+// host's `skills:propose` checks the draft, and only the person's own yes saves
+// it. Tool visibility isn't a grant.
 //
 // TASK-95: `connector_propose` joins for the SAME reason — a non-wildcard tenant
 // agent must be able to author CONNECTORS (the access the connectors-first-class
@@ -1660,8 +1662,8 @@ function resolveRunnerBinary(
 // Mirrored in packages/channel-web/src/lib/agent-tool-areas.ts AUTOMATIC_TOOLS (hidden from the agent form's picker because the orchestrator adds them).
 const ALWAYS_ON_BROKER_TOOLS = ['request_connector', 'skill_propose', 'connector_propose'] as const;
 
-// TASK-1091 — the broker tools that act for the agent's people: a clean
-// authored skill goes live with no human, a connector request lands in the
+// TASK-1091 — the broker tools that act for the agent's people: an offered
+// skill puts a card in front of the owner, a connector request lands in the
 // admins' queue in the owner's name, and `request_connector` puts a question in
 // front of the owner (its call is held on an unattended turn, so an outsider
 // could otherwise file one on the owner's Today). An EXTERNAL turn (a person
@@ -1673,7 +1675,7 @@ const ALWAYS_ON_BROKER_TOOLS = ['request_connector', 'skill_propose', 'connector
 // it off the owner's Today: a call on an unattended turn is held before its
 // executor runs, so the executor's own refusal only covers a call that skips the
 // hold. A routine keeps them: the skill-reflection routine's whole job is
-// proposing skills.
+// offering skills.
 const PROPOSAL_TOOLS: readonly string[] = ['skill_propose', 'connector_propose', 'request_connector'];
 
 // TASK-1122 — everything an outsider's turn is offered no use for: the
@@ -2368,7 +2370,8 @@ export function createOrchestrator(
     }
   }
 
-  // TASK-74 — skills:proposed subscriber. The host fires this after a successful
+  // TASK-74 — skills:proposed subscriber. Nothing fires it any more (see
+  // SkillsProposedLike). The host fired this after a successful
   // skills:propose write (the agent authored a skill THIS turn). A skill becomes
   // visible only at the NEXT spawn (the runner freezes the projection at spawn,
   // design §D6), so we MARK the proposing session dirty and let the next turn's
