@@ -52,7 +52,7 @@ export function createSkillBrokerPlugin(_config: SkillBrokerConfig = {}): Plugin
       // then global — never a person's own scope) so the approval card can offer
       // "use the existing key" (JIT P2). hasService-guarded + best-effort, so a
       // credential-less preset degrades to always-prompt — optional, not a hard
-      // boot dep.
+      // boot dep. request_connector asks the same question about a shared key.
       optionalCalls: [
         // request_connector's reads. It asks for nothing at boot, and a call on a
         // preset without them is a tool error, never a made-up answer.
@@ -73,7 +73,7 @@ export function createSkillBrokerPlugin(_config: SkillBrokerConfig = {}): Plugin
         {
           hook: 'credentials:has',
           degradation:
-            'the approval card cannot offer "use your existing key"; every credential slot is always prompted',
+            'the approval card cannot offer "use your existing key"; every credential slot is always prompted. request_connector raises no card for a connector that runs on a shared key, and says it could not be checked',
         },
         // Cold-start admit-queue trigger (TASK-53, design §13): on a search/request
         // MISS the broker files a "a user needed X" request for the admin to source.

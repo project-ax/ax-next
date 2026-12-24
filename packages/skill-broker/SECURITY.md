@@ -9,8 +9,8 @@ arrives.
 ## What new reach the model actually gets
 
 Two **reads**: the skill catalog, and the ids and names of the connectors the person can
-already see (plus the agent owner's display name when a request is refused, see below).
-That's it. The broker adds no filesystem access, no process spawning, no environment
+already see (plus, when a request is refused, the agent owner's display name or the fact
+that a shared key is missing, see below). That's it. The broker adds no filesystem access, no process spawning, no environment
 access, and no new network egress. Its three tools are `executesIn: 'host'` and ride the
 **existing** `tool.execute-host` IPC action — we did not open a new wire surface.
 
@@ -56,6 +56,9 @@ a card, and the person's Add on that card is what attaches.
 - Someone who can't change the agent's connectors gets no card. The message names the
   owner by display name, never by email. For a team agent it says "an admin of this
   agent's team".
+- A connector that runs on one shared key gets a card only if an admin has saved that key.
+  We ask the vault "is it there?" and get a yes or no, never the key. No, or no answer,
+  means no card. The model learns that the key is missing, not what it's called.
 
 ## Supply chain
 

@@ -1301,6 +1301,22 @@ describe('createConnectorAnswer: Allow and Deny on a connector prompt', () => {
     expect(await w.click()).toEqual({ line: COPY.connectorAllowed, settle: true });
   });
 
+  // The broker worked out that this card needs only a yes. Working it out again here would be a second rule to keep
+  // in step; the read only proves the connector is still there for this person.
+  it.each<[string, unknown]>([
+    [
+      "the admin's OAuth client secret, which nobody types",
+      { keyMode: 'personal', capabilities: { credentials: [{ slot: 'OAUTH_CLIENT_SECRET', kind: 'api-key', headerName: 'x-s' }] } },
+    ],
+    ['a definition edited since it asked', { keyMode: 'workspace', capabilities: { credentials: [{ slot: 'login', kind: 'oauth' }] } }],
+    ['a definition with no credential list', { keyMode: 'workspace', capabilities: {} }],
+  ])('what the card says it takes is not worked out again: %s', async (_name, connector) => {
+    const w = connectorWorld({ connector: () => ({ connector }) });
+    expect(await w.click()).toEqual({ line: COPY.connectorAllowed, settle: true });
+    expect(w.hooks()).toEqual([...ADD_HOOKS]);
+    expect(w.lines).toEqual([]);
+  });
+
   it("someone who may no longer change this agent's connectors is told so, and nothing changes", async () => {
     const w = connectorWorld({ attach: throwing(refusal('forbidden')) });
     expect(await w.click()).toEqual({ line: COPY.connectorNotAllowed, settle: true });
@@ -1317,20 +1333,6 @@ describe('createConnectorAnswer: Allow and Deny on a connector prompt', () => {
     ["the conversation can't be read", { conversation: () => null }, [CONVERSATION_GET], 'ownership', 'bad-response'],
     ['the connector is gone', { connector: throwing(refusal('not-found')) }, [CONVERSATION_GET, CONNECTOR_GET], 'connector', 'not-found'],
     ["the connector can't be read", { connector: () => ({}) }, [CONVERSATION_GET, CONNECTOR_GET], 'connector', 'bad-response'],
-    [
-      'it needs a sign-in now',
-      { connector: () => ({ connector: { keyMode: 'workspace', capabilities: { credentials: [{ slot: 'login', kind: 'oauth' }] } } }) },
-      [CONVERSATION_GET, CONNECTOR_GET],
-      'connector',
-      'needs-changed',
-    ],
-    [
-      "it needs a key of the agent's own now",
-      { connector: () => ({ connector: { keyMode: 'personal', capabilities: { credentials: [{ slot: 'token', kind: 'api-key' }] } } }) },
-      [CONVERSATION_GET, CONNECTOR_GET],
-      'connector',
-      'needs-changed',
-    ],
     ['the agent is gone', { attach: throwing(refusal('not-found')) }, [...ADD_HOOKS], 'attach', 'not-found'],
     ["the attach's answer can't be read", { attach: () => ({ changed: 'yes' }) }, [...ADD_HOOKS], 'attach', 'bad-response'],
     ['the attach left the bus', { absent: ATTACH }, [], 'attach', 'unavailable'],

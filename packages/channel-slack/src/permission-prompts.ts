@@ -131,7 +131,8 @@ import type { PermissionIn, SkillReach } from './turn-registry.js';
  *
  * A CONNECTOR the agent asked to use (`request_connector`'s card, kind
  * `connector`). The tool fires it only for someone who may change this
- * agent's connectors, and says what adding it takes besides a yes. Nothing:
+ * agent's connectors, never for one whose shared key nobody has saved, and
+ * says what adding it takes besides a yes. Nothing:
  * Allow and Deny. A sign-in or a key, or a bus without the three hooks Allow
  * calls: a link to the web app, and nothing is opened (`connectorPromptFor`).
  * Its name is whatever the person who made it typed: shown only as the
@@ -144,8 +145,9 @@ import type { PermissionIn, SkillReach } from './turn-registry.js';
  *
  *       1. and 2. the skill's two: `agents:resolve` at the gate, then the
  *          prompt's conversation read back as its user's.
- *       3. `connectors:get { userId, connectorId }`: they can still see it,
- *          and it still takes nothing but a yes. A prompt lives a day.
+ *       3. `connectors:get { userId, connectorId }`: it still exists and they
+ *          can still see it (a prompt lives a day). What adding it takes is
+ *          the card's word (`needs`), never worked out again here.
  *       4. `agents:attach-connector { actor, agentId, connectorId }`, joined.
  *          It checks again that this person may change this agent's
  *          connectors, and never as an admin, which the tool didn't count
@@ -154,15 +156,11 @@ import type { PermissionIn, SkillReach } from './turn-registry.js';
  *
  *       added, or already there                   → connectorAllowed
  *       may not change this agent's connectors    → connectorNotAllowed (logged by code)
- *       not theirs, gone, changed, unreadable,
+ *       not theirs, gone, unreadable,
  *       a hook not on the bus                     → connectorFailed (logged by code)
  *       anything else                             → thrown to the gate: "try again"
  *
  *   - Deny: nothing is called. connectorDenied.
- *
- * Known gap: a connector on a shared key that nobody has saved yet is added
- * from here, where the web app refuses it: that check reads the vault, which
- * isn't this plugin's to do for a connector.
  *
  * Logs (`slack_prompt_failed`) name the install, the kind, a stage and a
  * code: never the host, the session, the skill, its description, the
@@ -444,17 +442,6 @@ export function connectorPromptFor(
   };
 }
 
-/** connectors:get's answer, as far as it says whether adding the connector takes a sign-in or a key; null when it can't be read. */
-function takesMoreThanAYes(read: unknown): boolean | null {
-  const connector = isRecord(read) ? read['connector'] : undefined;
-  const capabilities = isRecord(connector) ? connector['capabilities'] : undefined;
-  const credentials = isRecord(capabilities) ? capabilities['credentials'] : undefined;
-  if (!isRecord(connector) || !Array.isArray(credentials)) return null;
-  // On a shared key, only a sign-in is still the person's to do.
-  if (connector['keyMode'] === 'workspace') return credentials.some((c) => !isRecord(c) || c['kind'] === 'oauth');
-  return credentials.length > 0;
-}
-
 export function createConnectorAnswer(d: { bus: HookBus; publicOrigin: string }): SubjectAnswer {
   const todayLink = `${d.publicOrigin}/workspace`;
 
@@ -484,7 +471,7 @@ export function createConnectorAnswer(d: { bus: HookBus; publicOrigin: string })
     const refused = await ownershipRefusal(d.bus, ctx, prompt);
     if (refused !== null) return failed('ownership', refused);
 
-    // The attach takes any well-formed id: whether it exists, is theirs to see, and still takes only a yes is asked here.
+    // The attach takes any well-formed id: whether it exists and is theirs to see is asked here, and nothing else.
     let read: unknown;
     try {
       read = await d.bus.call<{ userId: string; connectorId: string }, unknown>(CONNECTOR_GET, ctx, {
@@ -495,8 +482,7 @@ export function createConnectorAnswer(d: { bus: HookBus; publicOrigin: string })
       if (err instanceof PluginError && err.code === 'not-found') return failed('connector', err.code);
       throw err;
     }
-    const more = takesMoreThanAYes(read);
-    if (more !== false) return failed('connector', more === null ? 'bad-response' : 'needs-changed');
+    if (!isRecord(read) || !isRecord(read['connector'])) return failed('connector', 'bad-response');
 
     let out: unknown;
     try {

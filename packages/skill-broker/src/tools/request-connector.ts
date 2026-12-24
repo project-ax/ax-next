@@ -116,6 +116,55 @@ function needsFor(connector: ConnectorsGetOutput['connector']): ConnectorPermiss
   return typed ? 'key' : 'nothing';
 }
 
+/**
+ * The vault rows a shared-key connector's keys are kept in: the refs
+ * @ax/connectors' `deriveCredentialPlan` writes, minus the admin's own OAuth
+ * client secret. That is the same set channel-web's attach gate checks
+ * (`sharedKeyGate`), so a card is raised only for an Add that gate would allow.
+ */
+function sharedKeyRefs(connectorId: string, connector: ConnectorsGetOutput['connector']): string[] {
+  const slots = connector.capabilities?.credentials ?? [];
+  const ownRow = (s: (typeof slots)[number]): boolean => s.kind === 'api-key' && Boolean(s.headerName);
+  const several = slots.filter((s) => !ownRow(s)).length >= 2;
+  return slots
+    .map((s) => (several || ownRow(s) ? `account:${connectorId}:${s.slot}` : `account:${connectorId}`))
+    .filter((ref) => !ref.endsWith(`:${OAUTH_CLIENT_SECRET_SLOT}`));
+}
+
+/**
+ * Has an admin saved every shared key? Presence only: the vault answers with a
+ * boolean, never a key. `unknown` when it couldn't be asked, which is never
+ * read as "it's there".
+ */
+async function sharedKeyState(
+  bus: HookBus,
+  ctx: AgentContext,
+  connectorId: string,
+  refs: string[],
+): Promise<'saved' | 'missing' | 'unknown'> {
+  const failed = (code: string): 'unknown' => {
+    ctx.logger.warn('request_connector_key_check_failed', { plugin: PLUGIN_NAME, connectorId, code });
+    return 'unknown';
+  };
+  if (refs.length === 0) return 'saved';
+  if (!bus.hasService('credentials:has')) return failed('no-service');
+  for (const ref of refs) {
+    let present: unknown;
+    try {
+      const out = await bus.call<{ ref: string; userId: string }, { present: boolean }>('credentials:has', ctx, {
+        ref,
+        userId: ctx.userId,
+      });
+      present = out?.present;
+    } catch (err) {
+      return failed(err instanceof PluginError ? err.code : 'unknown');
+    }
+    if (present === false) return 'missing';
+    if (present !== true) return failed('bad-response');
+  }
+  return 'saved';
+}
+
 /** Who can change this agent's connectors, in words. Never an email or an id. */
 async function whoCanAdd(
   bus: HookBus,
@@ -248,12 +297,25 @@ export async function registerRequestConnector(bus: HookBus): Promise<void> {
         throw err;
       }
 
-      const card: ConnectorPermissionRequest = {
-        kind: 'connector',
-        connectorId: found.id,
-        name,
-        needs: needsFor(got.connector),
-      };
+      const needs = needsFor(got.connector);
+      // A shared key nobody saved: adding the connector would change nothing the
+      // person could use, and only an admin can fix it. So no channel gets a card.
+      if (needs === 'nothing' && got.connector.keyMode === 'workspace') {
+        const key = await sharedKeyState(bus, toolCtx, found.id, sharedKeyRefs(found.id, got.connector));
+        if (key !== 'saved') {
+          return {
+            status: 'not-allowed',
+            connectorId,
+            message:
+              key === 'missing'
+                ? `${name} isn't ready yet. An admin still needs to add its key.`
+                : `${name} couldn't be checked just now, so nobody was asked. ` +
+                  'Tell the user in one short sentence, and that they can try again in a little while.',
+          };
+        }
+      }
+
+      const card: ConnectorPermissionRequest = { kind: 'connector', connectorId: found.id, name, needs };
       // Under the tool's own ctx, so it reaches this conversation.
       await bus.fire('chat:permission-request', toolCtx, card);
       return { status: 'requested', connectorId, message: CONNECTOR_REQUESTED_MESSAGE };

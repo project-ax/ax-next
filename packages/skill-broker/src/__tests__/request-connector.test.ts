@@ -21,6 +21,10 @@ interface Opts {
   /** Still in the list, gone by the time it is read. */
   deletedMeanwhile?: string[];
   getFails?: boolean;
+  /** Vault rows nobody saved. Every other row is there. */
+  missingRefs?: string[];
+  /** What `credentials:has` does instead of answering, or `absent` for no such service. */
+  vault?: 'absent' | 'throws' | 'garbage';
 }
 
 const HELPDESK: Conn = { id: 'help-desk', name: 'Help desk' };
@@ -89,6 +93,14 @@ async function setup(opts: Opts = {}) {
       },
     };
   });
+  if (opts.vault !== 'absent') {
+    bus.registerService('credentials:has', 'vault', async (c, input: unknown) => {
+      record('has', { ...(input as object), agentId: c.agentId });
+      if (opts.vault === 'throws') throw new Error('vault detail: hunter2');
+      if (opts.vault === 'garbage') return { present: 'yes' };
+      return { present: !(opts.missingRefs ?? []).includes((input as { ref: string }).ref) };
+    });
+  }
   bus.subscribe('chat:permission-request', 'test', async (c, payload) => {
     cards.push(payload);
     cardCtxs.push(c);
@@ -154,6 +166,88 @@ describe('request_connector', () => {
     const h = await setup({ connectors: [{ ...HELPDESK, ...(extra as Partial<Conn>) }] });
     await h.call('help-desk');
     expect(h.cards).toEqual([{ kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs }]);
+  });
+
+  // The key an admin saves for everyone. Without it the connector can't work, so
+  // no channel may ever draw a card for it.
+  describe('a shared key', () => {
+    const shared = (credentials: Slot[]): Conn => ({ ...HELPDESK, keyMode: 'workspace', credentials });
+    const ONE = [{ slot: 'API_KEY', kind: 'api-key' }];
+
+    it('nobody saved it: no card, and the message says who can', async () => {
+      const h = await setup({ connectors: [shared(ONE)], missingRefs: ['account:help-desk'] });
+      expect(await h.call('help-desk')).toEqual({
+        status: 'not-allowed',
+        connectorId: 'help-desk',
+        message: "Help desk isn't ready yet. An admin still needs to add its key.",
+      });
+      expect(h.cards).toEqual([]);
+    });
+
+    // The rows @ax/connectors' plan writes, minus the admin's own OAuth client
+    // secret. The same table as channel-web's refs contract test.
+    it.each<[string, Slot[], string[]]>([
+      ['one key', ONE, ['account:help-desk']],
+      ['a lone slot named like the client secret', [{ slot: 'OAUTH_CLIENT_SECRET', kind: 'api-key' }], ['account:help-desk']],
+      ['a header key alone', [{ slot: 'K', kind: 'api-key', headerName: 'x-k' }], ['account:help-desk:K']],
+      [
+        'two keys',
+        [{ slot: 'A', kind: 'api-key' }, { slot: 'B', kind: 'api-key' }],
+        ['account:help-desk:A', 'account:help-desk:B'],
+      ],
+      [
+        'one key beside a header key',
+        [{ slot: 'A', kind: 'api-key' }, { slot: 'H', kind: 'api-key', headerName: 'x-h' }],
+        ['account:help-desk', 'account:help-desk:H'],
+      ],
+      [
+        'a key beside the admin OAuth client secret',
+        [{ slot: 'A', kind: 'api-key' }, { slot: 'OAUTH_CLIENT_SECRET', kind: 'api-key', headerName: 'x-s' }],
+        ['account:help-desk'],
+      ],
+    ])('asks about the rows it is kept in, as this turn: %s', async (_label, credentials, refs) => {
+      const h = await setup({ connectors: [shared(credentials)] });
+      expect((await h.call('help-desk')).status).toBe('requested');
+      expect(h.asks['has']).toEqual(refs.map((ref) => ({ ref, userId: 'usr', agentId: 'agt' })));
+      for (const ref of refs) {
+        const missing = await setup({ connectors: [shared(credentials)], missingRefs: [ref] });
+        expect((await missing.call('help-desk')).status).toBe('not-allowed');
+        expect(missing.cards).toEqual([]);
+      }
+    });
+
+    it.each(['absent', 'throws', 'garbage'] as const)(
+      'the check itself fails (%s): no card, and it says so without the vault\'s words',
+      async (vault) => {
+        const h = await setup({ connectors: [shared(ONE)], vault });
+        const out = await h.call('help-desk');
+        expect(out).toEqual({
+          status: 'not-allowed',
+          connectorId: 'help-desk',
+          message:
+            "Help desk couldn't be checked just now, so nobody was asked. " +
+            'Tell the user in one short sentence, and that they can try again in a little while.',
+        });
+        expect(h.cards).toEqual([]);
+      },
+    );
+
+    it.each<[string, Conn]>([
+      ['no credential', { ...HELPDESK, keyMode: 'workspace' }],
+      ['a key each agent has of its own', { ...HELPDESK, credentials: ONE }],
+      ['a sign-in', shared([{ slot: 'O', kind: 'oauth' }])],
+      ['only the admin OAuth client secret', shared([{ slot: 'OAUTH_CLIENT_SECRET', kind: 'api-key', headerName: 'x-s' }])],
+    ])('is not asked about where there is none to check: %s', async (_label, connector) => {
+      const h = await setup({ connectors: [connector], vault: 'throws' });
+      expect((await h.call('help-desk')).status).toBe('requested');
+      expect(h.asks['has']).toBeUndefined();
+    });
+
+    it("someone who can't add it anyway is told who can, and the vault is not asked", async () => {
+      const h = await setup({ connectors: [shared(ONE)], allowed: false, missingRefs: ['account:help-desk'] });
+      expect((await h.call('help-desk')).message).toContain('Dana can add Help desk to Fern.');
+      expect(h.asks['has']).toBeUndefined();
+    });
   });
 
   it('never gives the model or the card hosts, slots or notes', async () => {
