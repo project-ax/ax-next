@@ -13,6 +13,7 @@ import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { PluginError, type ServiceHandler } from '@ax/core';
 import { createSkillsPlugin, type SkillsPluginConfig } from '../plugin.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
+import { givePersonSkill } from './_person-skills.js';
 import type {
   SkillsDeleteInput,
   SkillsDeleteOutput,
@@ -40,14 +41,6 @@ import type {
   CatalogListRequestsOutput,
   CatalogAdmitInput,
   CatalogAdmitOutput,
-  SkillsQuarantineSetInput,
-  SkillsQuarantineSetOutput,
-  SkillsQuarantineClearInput,
-  SkillsQuarantineClearOutput,
-  SkillsQuarantineGetInput,
-  SkillsQuarantineGetOutput,
-  SkillsQuarantineListInput,
-  SkillsQuarantineListOutput,
 } from '../types.js';
 
 let container: StartedPostgreSqlContainer;
@@ -155,19 +148,11 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         'catalog:submit',
         'catalog:list-requests',
         'catalog:admit',
-        'skills:quarantine-set',
-        'skills:quarantine-clear',
-        'skills:quarantine-get',
-        'skills:quarantine-list',
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
         'skills:propose',
         'skills:offers',
         'skills:answer-offer',
-        'skills:list-authored',
-        'skills:authored-activate',
-        'skills:adopt-authored',
-        'skills:delete-authored',
         'skills:move-to-shared',
       ],
       calls: [
@@ -224,13 +209,18 @@ describe('@ax/skills service hooks (round-trip)', () => {
     expect(detail.bodyMd).toBe(updatedBody);
   });
 
-  it('onlyIfNew is for company skills: with a personal one it is refused, not ignored', async () => {
+  // Only their own yes, or their own edit, writes a person's skill. Whoever still
+  // asks for one here is told so, and doesn't get a company skill instead.
+  it.each([
+    { scope: 'user', ownerUserId: 'alice' },
+    { scope: 'user' },
+    { ownerUserId: 'alice' },
+  ])('skills:upsert writes only the company’s skills: %o is refused', async (whose) => {
     const h = await makeHarness();
-    const mine = { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'mine', scope: 'user' as const, ownerUserId: 'alice' };
-    await expect(h.bus.call('skills:upsert', h.ctx(), { ...mine, onlyIfNew: true })).rejects.toMatchObject({
-      code: 'invalid-payload',
-    });
-    expect(await h.bus.call('skills:list', h.ctx(), { scope: 'user', ownerUserId: 'alice' })).toEqual({ skills: [] });
+    await expect(
+      h.bus.call('skills:upsert', h.ctx(), { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'mine', ...whose }),
+    ).rejects.toMatchObject({ code: 'invalid-payload' });
+    expect(await h.bus.call('skills:list', h.ctx(), { ownerUserId: 'alice' })).toEqual({ skills: [] });
   });
 
   it('skills:upsert + skills:resolve round-trip a bundle via the blob store', async () => {
@@ -468,12 +458,11 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
       bodyMd: 'global body',
     });
 
-    // Upsert 'github' for user alice (no credential slots so no upsert rejection).
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    // Alice has one of the same id.
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'user body',
-      scope: 'user',
-      ownerUserId: 'alice',
     });
 
     const { skills } = await h.bus.call<SkillsListInput, SkillsListOutput>(
@@ -498,12 +487,11 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
       bodyMd: SAMPLE_BODY,
     });
 
-    // Upsert 'github' for user alice.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    // Alice has one of the same id.
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'user body',
-      scope: 'user',
-      ownerUserId: 'alice',
     });
 
     const { skills } = await h.bus.call<SkillsListInput, SkillsListOutput>(
@@ -538,11 +526,10 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
   it('skills:list user-scope isolation: alice skills invisible to bob', async () => {
     const h = await makeHarness();
 
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'alice body',
-      scope: 'user',
-      ownerUserId: 'alice',
     });
 
     const { skills } = await h.bus.call<SkillsListInput, SkillsListOutput>(
@@ -557,11 +544,10 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
   it('skills:get user-scope isolation: alice skill not found for bob', async () => {
     const h = await makeHarness();
 
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'alice body',
-      scope: 'user',
-      ownerUserId: 'alice',
     });
 
     let caught: unknown;
@@ -585,11 +571,10 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
   it('skills:get scope=user returns the user row', async () => {
     const h = await makeHarness();
 
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'user-only body',
-      scope: 'user',
-      ownerUserId: 'alice',
     });
 
     const detail = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
@@ -612,11 +597,10 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
     });
 
     // User 'github' for alice.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'alice body',
-      scope: 'user',
-      ownerUserId: 'alice',
     });
 
     // No scope specified, ownerUserId provided → user wins.
@@ -626,48 +610,6 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
     });
     expect(detail.scope).toBe('user');
     expect(detail.bodyMd).toBe('alice body');
-  });
-
-  // -------------------------------------------------------------------------
-  // skills:upsert scope behaviour
-  // -------------------------------------------------------------------------
-
-  it('skills:upsert scope=user lands in skills_v1_user_skills; global unaffected', async () => {
-    const h = await makeHarness();
-
-    // Global upsert.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'global body',
-    });
-
-    // User upsert for alice — same skill id.
-    const result = await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
-      'skills:upsert',
-      h.ctx(),
-      {
-        manifestYaml: DEFAULT_MANIFEST,
-        bodyMd: 'alice body',
-        scope: 'user',
-        ownerUserId: 'alice',
-      },
-    );
-    expect(result.created).toBe(true);
-
-    // User row has alice's body.
-    const userDetail = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-      skillId: 'github',
-      scope: 'user',
-      ownerUserId: 'alice',
-    });
-    expect(userDetail.bodyMd).toBe('alice body');
-
-    // Global row still has global body.
-    const globalDetail = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-      skillId: 'github',
-      scope: 'global',
-    });
-    expect(globalDetail.bodyMd).toBe('global body');
   });
 
   // -------------------------------------------------------------------------
@@ -684,11 +626,10 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
     });
 
     // User 'github' for alice.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'alice resolved body',
-      scope: 'user',
-      ownerUserId: 'alice',
     });
 
     const { skills } = await h.bus.call<SkillsResolveInput, SkillsResolveOutput>(
@@ -722,12 +663,11 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
     });
 
     // User default: github (same id as global non-default — plus default).
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'user github default body',
       defaultAttached: true,
-      scope: 'user',
-      ownerUserId: 'alice',
     });
 
     const { skills } = await h.bus.call<SkillsListDefaultsInput, SkillsListDefaultsOutput>(
@@ -749,17 +689,21 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
   // all, and no screen can take it off any more. If that held a skill in place,
   // an admin could never remove it.
   it.each([
-    { whose: "the company's", where: { scope: 'global' as const } },
-    { whose: "a person's own", where: { scope: 'user' as const, ownerUserId: 'alice' } },
-  ])('deletes $whose skill even when an agent still has it attached', async ({ where }) => {
+    {
+      whose: "the company's",
+      where: { scope: 'global' as const },
+      give: (h: TestHarness, skill: SkillsUpsertInput) => h.bus.call('skills:upsert', h.ctx(), skill),
+    },
+    {
+      whose: "a person's own",
+      where: { scope: 'user' as const, ownerUserId: 'alice' },
+      give: (h: TestHarness, skill: SkillsUpsertInput) => givePersonSkill(h, { ...skill, ownerUserId: 'alice' }),
+    },
+  ])('deletes $whose skill even when an agent still has it attached', async ({ where, give }) => {
     const h = await makeHarness({
       services: { 'agents:any-attached-to-skill': async () => ({ attached: true }) },
     });
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'body',
-      ...where,
-    });
+    await give(h, { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'body' });
 
     await expect(
       h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>('skills:delete', h.ctx(), {
@@ -1043,12 +987,11 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
   it("catalog:submit (share) snapshots the author's user-scoped skill", async () => {
     const h = await makeHarness();
     // Author a user-scoped multi-file skill (the post-TASK-39 "draft to share").
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: SAMPLE_MANIFEST,
       bodyMd: SAMPLE_BODY,
       files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-      scope: 'user',
-      ownerUserId: 'alice',
     });
 
     const out = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
@@ -1105,12 +1048,11 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
 
   it('catalog:list-requests returns pending requests with reconstructed files, no tree sha', async () => {
     const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: SAMPLE_MANIFEST,
       bodyMd: SAMPLE_BODY,
       files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-      scope: 'user',
-      ownerUserId: 'alice',
     });
     await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
       kind: 'share',
@@ -1142,12 +1084,11 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
 
   it('catalog:admit promotes the share to the global catalog and retires the user copy', async () => {
     const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: SAMPLE_MANIFEST,
       bodyMd: SAMPLE_BODY,
       files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-      scope: 'user',
-      ownerUserId: 'alice',
     });
     const sub = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
       kind: 'share',
@@ -1207,7 +1148,7 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
     const h = await makeHarness();
     const skill = { manifestYaml: DEFAULT_MANIFEST, bodyMd: SAMPLE_BODY };
     await h.bus.call('skills:upsert', h.ctx(), { ...skill, defaultAttached: true });
-    await h.bus.call('skills:upsert', h.ctx(), { ...skill, bodyMd: 'Newer.', scope: 'user', ownerUserId: 'alice' });
+    await givePersonSkill(h, { ...skill, bodyMd: 'Newer.', ownerUserId: 'alice' });
     const { requestId } = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
       kind: 'share', skillId: 'github', requestedByUserId: 'alice', description: 'share',
     });
@@ -1254,55 +1195,6 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
         decidedByUserId: 'admin',
       }),
     ).rejects.toMatchObject({ code: 'cold-start-not-promotable' });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// skills quarantine services (Phase 2)
-// ---------------------------------------------------------------------------
-
-describe('skills quarantine services', () => {
-  it('set → get → list → clear round-trips through the bus', async () => {
-    const h = await makeHarness();
-
-    await h.bus.call<SkillsQuarantineSetInput, SkillsQuarantineSetOutput>(
-      'skills:quarantine-set',
-      h.ctx(),
-      { ownerUserId: 'u1', agentId: 'a1', skillId: 'linear', reason: 'flagged: prompt-injection' },
-    );
-
-    expect(
-      await h.bus.call<SkillsQuarantineGetInput, SkillsQuarantineGetOutput>(
-        'skills:quarantine-get',
-        h.ctx(),
-        { ownerUserId: 'u1', agentId: 'a1', skillId: 'linear' },
-      ),
-    ).toEqual({ quarantined: true, reason: 'flagged: prompt-injection' });
-
-    const listed = await h.bus.call<SkillsQuarantineListInput, SkillsQuarantineListOutput>(
-      'skills:quarantine-list',
-      h.ctx(),
-      { ownerUserId: 'u1', agentId: 'a1' },
-    );
-    expect(listed.items.map((i) => i.skillId)).toEqual(['linear']);
-    expect(listed.items[0]).toMatchObject({ skillId: 'linear', reason: 'flagged: prompt-injection' });
-    expect(typeof (listed.items[0] as { lastFlaggedAt?: unknown }).lastFlaggedAt).toBe('string');
-
-    expect(
-      await h.bus.call<SkillsQuarantineClearInput, SkillsQuarantineClearOutput>(
-        'skills:quarantine-clear',
-        h.ctx(),
-        { ownerUserId: 'u1', agentId: 'a1', skillId: 'linear' },
-      ),
-    ).toEqual({ cleared: true });
-
-    expect(
-      await h.bus.call<SkillsQuarantineGetInput, SkillsQuarantineGetOutput>(
-        'skills:quarantine-get',
-        h.ctx(),
-        { ownerUserId: 'u1', agentId: 'a1', skillId: 'linear' },
-      ),
-    ).toEqual({ quarantined: false });
   });
 });
 

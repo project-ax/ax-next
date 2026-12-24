@@ -26,19 +26,6 @@ import {
 import { titleKey, type StoredSkill } from './turn-list.js';
 import type { BundleFile, ResolvedSkill, SkillDetail, SkillSummary } from './types.js';
 
-export interface UpsertUserSkillInput {
-  ownerUserId: string;
-  id: string;
-  description: string;
-  manifestYaml: string;
-  bodyMd: string;
-  version: number;
-  defaultAttached?: boolean;
-  sourceUrl?: string | null;
-  /** Extra (non-SKILL.md) bundle files. Absent/empty = single-file skill. */
-  files?: BundleFile[];
-}
-
 /** One person's change to one of their skills. The id and the flags stay. */
 export interface SkillEdit {
   ownerUserId: string;
@@ -75,8 +62,6 @@ export interface UserSkillsStore {
   listForTurn(ownerUserId: string): Promise<StoredSkill[]>;
   /** Get a single skill for the given user, or null if not found. */
   get(ownerUserId: string, skillId: string): Promise<SkillDetail | null>;
-  /** Upsert a user-scoped skill. Returns { created: true } on insert, false on update. */
-  upsert(input: UpsertUserSkillInput): Promise<{ created: boolean }>;
   /** What a change to one of their skills starts from, or null when there is no such skill or it can't be read. */
   getForChange(
     ownerUserId: string,
@@ -236,63 +221,6 @@ export function createUserSkillsStore(
 
       if (row === undefined) return null;
       return rowToUserDetail(row, ownerUserId, await loadFiles(row.bundle_tree_sha));
-    },
-
-    async upsert(input) {
-      // Write the extra-file tree FIRST (only when `files` is explicitly
-      // provided) — see store.ts for the §6D metadata-only-edit rationale.
-      const filesProvided = input.files !== undefined;
-      // Charged to the owner's storage limit (TASK-690).
-      const treeSha = filesProvided
-        ? await bundleStore.writeTree(input.files!, input.ownerUserId)
-        : null;
-
-      return db.transaction().execute(async (tx) => {
-        await lockPersonsSkills(tx, input.ownerUserId);
-        const existing = await tx
-          .selectFrom('skills_v1_user_skills')
-          .select('skill_id')
-          .where('owner_user_id', '=', input.ownerUserId)
-          .where('skill_id', '=', input.id)
-          .executeTakeFirst();
-
-        const created = existing === undefined;
-        if (created) {
-          const now = new Date();
-          await tx
-            .insertInto('skills_v1_user_skills')
-            .values({
-              owner_user_id: input.ownerUserId,
-              skill_id: input.id,
-              description: input.description,
-              manifest_yaml: input.manifestYaml,
-              body_md: input.bodyMd,
-              ...manifestColumns(input),
-              default_attached: input.defaultAttached ?? false,
-              bundle_tree_sha: treeSha,
-              created_at: now,
-              updated_at: now,
-            })
-            .execute();
-        } else {
-          await tx
-            .updateTable('skills_v1_user_skills')
-            .set({
-              description: input.description,
-              manifest_yaml: input.manifestYaml,
-              body_md: input.bodyMd,
-              ...manifestColumns(input),
-              ...(input.defaultAttached !== undefined ? { default_attached: input.defaultAttached } : {}),
-              // Only touch bundle_tree_sha when `files` was explicitly provided (§6D).
-              ...(filesProvided ? { bundle_tree_sha: treeSha } : {}),
-              updated_at: new Date(),
-            })
-            .where('owner_user_id', '=', input.ownerUserId)
-            .where('skill_id', '=', input.id)
-            .execute();
-        }
-        return { created };
-      });
     },
 
     async edit(edit) {

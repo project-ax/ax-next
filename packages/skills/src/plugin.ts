@@ -21,9 +21,7 @@ import { createSkillsStore } from './store.js';
 import { createUserSkillsStore } from './user-store.js';
 import { createUserAttachmentsStore } from './user-attachments-store.js';
 import { createCatalogRequestsStore } from './catalog-requests-store.js';
-import { createSkillsQuarantineStore } from './quarantine-store.js';
 import { createApprovedCapsStore, type ApprovedCapSubject } from './approved-caps-store.js';
-import { createAuthoredSkillsStore } from './authored-store.js';
 import { createAgentPurgeStore } from './agent-purge-store.js';
 import { createOffersStore } from './offers-store.js';
 import { createOffers } from './offers.js';
@@ -52,19 +50,11 @@ import {
   CatalogSubmitOutputSchema,
   CatalogListRequestsOutputSchema,
   CatalogAdmitOutputSchema,
-  SkillsQuarantineSetOutputSchema,
-  SkillsQuarantineClearOutputSchema,
-  SkillsQuarantineGetOutputSchema,
-  SkillsQuarantineListOutputSchema,
   SkillsApprovedCapsListOutputSchema,
   SkillsApprovedCapsRevokeOutputSchema,
   SkillsProposeOutputSchema,
   SkillsOffersOutputSchema,
   SkillsAnswerOfferOutputSchema,
-  SkillsListAuthoredOutputSchema,
-  SkillsAuthoredActivateOutputSchema,
-  SkillsAdoptAuthoredOutputSchema,
-  SkillsDeleteAuthoredOutputSchema,
   SkillsMoveToSharedOutputSchema,
 } from './types.js';
 import type {
@@ -100,14 +90,6 @@ import type {
   CatalogListRequestsOutput,
   CatalogAdmitInput,
   CatalogAdmitOutput,
-  SkillsQuarantineSetInput,
-  SkillsQuarantineSetOutput,
-  SkillsQuarantineClearInput,
-  SkillsQuarantineClearOutput,
-  SkillsQuarantineGetInput,
-  SkillsQuarantineGetOutput,
-  SkillsQuarantineListInput,
-  SkillsQuarantineListOutput,
   SkillsApprovedCapsListInput,
   SkillsApprovedCapsListOutput,
   SkillsApprovedCapsRevokeInput,
@@ -118,16 +100,7 @@ import type {
   SkillsOffersOutput,
   SkillsAnswerOfferInput,
   SkillsAnswerOfferOutput,
-  SkillsListAuthoredInput,
-  SkillsListAuthoredOutput,
-  AuthoredSkillProjection,
   SkillDetail,
-  SkillsAuthoredActivateInput,
-  SkillsAuthoredActivateOutput,
-  SkillsAdoptAuthoredInput,
-  SkillsAdoptAuthoredOutput,
-  SkillsDeleteAuthoredInput,
-  SkillsDeleteAuthoredOutput,
   SkillsMoveToSharedInput,
   SkillsMoveToSharedOutput,
 } from './types.js';
@@ -137,7 +110,7 @@ const PLUGIN_NAME = '@ax/skills';
 // ---------------------------------------------------------------------------
 // requireOwner — narrow `ownerUserId?: string` to a definite string for the
 // user-scope paths, throwing the canonical missing-owner PluginError otherwise.
-// Collapses the repeated throw + non-null-assertion across list/get/upsert/delete.
+// Collapses the repeated throw + non-null-assertion across list/get/delete.
 // ---------------------------------------------------------------------------
 function requireOwner(ownerUserId: string | undefined): string {
   if (!ownerUserId) {
@@ -198,9 +171,9 @@ function resolveApprovedCapSubject(input: {
 //
 // Manifest decisions:
 //   - `calls: ['database:get-instance', 'http:register-route', 'auth:require-user']`
-//     are the hard deps. We call no `agents:*` hook: @ax/agents already declares
-//     `optionalCalls: skills:list-authored`, so an edge back would be a call
-//     cycle that boot rejects.
+//     are the hard deps. We call no `agents:*` hook: @ax/agents calls
+//     `skills:move-to-shared`, so an edge back would be a call cycle that boot
+//     rejects.
 // ---------------------------------------------------------------------------
 
 // TASK-100 — the skill credential-purge helper was removed: a skill manifest no
@@ -241,29 +214,12 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         'catalog:submit',
         'catalog:list-requests',
         'catalog:admit',
-        'skills:quarantine-set',
-        'skills:quarantine-clear',
-        'skills:quarantine-get',
-        'skills:quarantine-list',
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
         // An agent offers a skill; its person reads it and says yes or no.
         'skills:propose',
         'skills:offers',
         'skills:answer-offer',
-        // TASK-74 (out-of-git Part D): the authored-skill projection read that
-        // re-backs agents:resolve-authored-skills onto DB rows (replacing the
-        // .ax/draft-skills workspace scan).
-        'skills:list-authored',
-        // TASK-76 (§D3): flip a pending authored skill → active once a human
-        // approves its caps (called by the orchestrator's authored-grant flow).
-        'skills:authored-activate',
-        // TASK-134 (design card 11): copy an agent-authored draft into the
-        // caller's own editable user-scoped skill, then mark the draft adopted.
-        'skills:adopt-authored',
-        // Hard-delete an agent-authored draft. Symmetric with the user-scope
-        // skills:delete.
-        'skills:delete-authored',
         // The one-time move to shared skills. Host-only.
         'skills:move-to-shared',
       ],
@@ -275,8 +231,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         // content-addressed object in the shared blob store (retires the
         // TASK-40 git-tree backing). Hard deps → init-ordering edges so the
         // blob backend (@ax/blob-store-fs|s3) is up before we read/write a
-        // bundle. The chat path is single-file SKILL.md only, so bundles ride
-        // these only for multi-file catalog/authored skills.
+        // bundle. A skill that is only its SKILL.md needs neither.
         'blob:put',
         'blob:get',
       ],
@@ -343,12 +298,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       // dedups against the source skill's own bundle and admit re-derives the
       // SAME sha when it registers the bundle in the global catalog.
       const catalogRequestsStore = createCatalogRequestsStore(db, bundleStore);
-      const quarantineStore = createSkillsQuarantineStore(db);
       const approvedCapsStore = createApprovedCapsStore(db);
-      // TASK-74 — authored-skills store (the .ax/draft-skills replacement).
-      // Shares the SAME content-addressed bundle store so an authored bundle's
-      // extra files dedup against any other skill's identical bytes.
-      const authoredStore = createAuthoredSkillsStore(db, bundleStore);
 
       bus.registerService<SkillsListInput, SkillsListOutput>(
         'skills:list',
@@ -428,7 +378,17 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       bus.registerService<SkillsUpsertInput, SkillsUpsertOutput>(
         'skills:upsert',
         PLUGIN_NAME,
-        async (ctx, input) => {
+        async (_ctx, input) => {
+          // A person's skill is written only by their yes to an offer, or by their
+          // own edit. Whoever still asks for one here must not get the company's.
+          const { scope = 'global', ownerUserId } = input as { scope?: unknown; ownerUserId?: unknown };
+          if (scope !== 'global' || ownerUserId !== undefined) {
+            throw new PluginError({
+              code: 'invalid-payload',
+              plugin: PLUGIN_NAME,
+              message: "skills:upsert writes the company's skills only",
+            });
+          }
           if (typeof input.manifestYaml !== 'string') {
             throw new PluginError({
               code: 'invalid-payload',
@@ -489,39 +449,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           const defaultPatch =
             input.defaultAttached !== undefined ? { defaultAttached: input.defaultAttached } : {};
 
-          const scope = input.scope ?? 'global';
-
-          if (scope === 'user') {
-            const ownerUserId = requireOwner(input.ownerUserId);
-            const skillId = parsed.value.id;
-            if (input.onlyIfNew === true) {
-              throw new PluginError({
-                code: 'invalid-payload',
-                plugin: PLUGIN_NAME,
-                message: 'onlyIfNew is for company skills',
-              });
-            }
-            const r = await userStore.upsert({
-              ownerUserId,
-              id: skillId,
-              description: parsed.value.description,
-              manifestYaml: input.manifestYaml,
-              bodyMd: input.bodyMd,
-              version: parsed.value.version,
-              ...defaultPatch,
-              sourceUrl: parsed.value.sourceUrl ?? null,
-              ...filesPatch,
-            });
-            // NOTE: credential purge is intentionally SKIPPED for user-scoped skills.
-            // The `skill:<id>:<slot>` ref scheme is global-namespaced. Running purge
-            // here for a user upsert could delete the same-id GLOBAL skill's credential
-            // rows — a cross-scope deletion bug. User-scoped skill credential lifecycle
-            // is deferred until the ref scheme gains scope awareness.
-            return { skillId, created: r.created };
-          }
-
-          // scope === 'global'.
-          //
           // TASK-100 — a skill manifest no longer declares credential slots, so
           // there is nothing to purge on a manifest edit (the old
           // remove-slots → purgeSkillCredentials dance is gone). A skill's reach
@@ -1040,34 +967,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         { returns: CatalogAdmitOutputSchema },
       );
 
-      bus.registerService<SkillsQuarantineSetInput, SkillsQuarantineSetOutput>(
-        'skills:quarantine-set',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          await quarantineStore.set(input);
-          return {};
-        },
-        { returns: SkillsQuarantineSetOutputSchema },
-      );
-      bus.registerService<SkillsQuarantineClearInput, SkillsQuarantineClearOutput>(
-        'skills:quarantine-clear',
-        PLUGIN_NAME,
-        async (_ctx, input) => quarantineStore.clear(input),
-        { returns: SkillsQuarantineClearOutputSchema },
-      );
-      bus.registerService<SkillsQuarantineGetInput, SkillsQuarantineGetOutput>(
-        'skills:quarantine-get',
-        PLUGIN_NAME,
-        async (_ctx, input) => quarantineStore.get(input),
-        { returns: SkillsQuarantineGetOutputSchema },
-      );
-      bus.registerService<SkillsQuarantineListInput, SkillsQuarantineListOutput>(
-        'skills:quarantine-list',
-        PLUGIN_NAME,
-        async (_ctx, input) => ({ items: await quarantineStore.list(input) }),
-        { returns: SkillsQuarantineListOutputSchema },
-      );
-
       bus.registerService<SkillsApprovedCapsListInput, SkillsApprovedCapsListOutput>(
         'skills:approved-caps-list',
         PLUGIN_NAME,
@@ -1133,163 +1032,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         PLUGIN_NAME,
         (ctx, input) => offers.answer(ctx, { ...input, ownerUserId: requireOwner(input.ownerUserId) }),
         { returns: SkillsAnswerOfferOutputSchema },
-      );
-
-      // -----------------------------------------------------------------------
-      // skills:list-authored (TASK-74) — the DB read that re-backs
-      // agents:resolve-authored-skills (replacing the .ax/draft-skills workspace
-      // scan). Returns the agent's authored skills in projection shape (manifest
-      // /body/files + gate status + scan reason). The agents-side projection
-      // OMITS quarantined rows and intersects the proposal with approved caps.
-      // -----------------------------------------------------------------------
-      bus.registerService<SkillsListAuthoredInput, SkillsListAuthoredOutput>(
-        'skills:list-authored',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const rows = await authoredStore.list(input.ownerUserId, input.agentId);
-          const skills: AuthoredSkillProjection[] = rows
-            // TASK-134 — an `adopted` draft has been replaced by the user's own
-            // editable user-scoped copy, so it must not project to the agent's
-            // runtime (nor to the user-facing authored listing): drop it here.
-            // This narrows the row's wide AuthoredStatus to the projection's
-            // three-value `status` union for the rows that remain.
-            .filter(
-              (r): r is typeof r & { status: AuthoredSkillProjection['status'] } =>
-                r.status !== 'adopted',
-            )
-            .map((r) => ({
-              skillId: r.skillId,
-              description: r.description,
-              manifestYaml: r.manifestYaml,
-              bodyMd: r.bodyMd,
-              files: r.files,
-              status: r.status,
-              ...(r.scanVerdict !== null ? { reason: r.scanVerdict } : {}),
-            }));
-          return { skills };
-        },
-        { returns: SkillsListAuthoredOutputSchema },
-      );
-
-      // -----------------------------------------------------------------------
-      // skills:authored-activate (TASK-76, §D3) — flip a pending authored skill
-      // to `active` once a human approves its caps. The orchestrator's
-      // authored-grant flow calls this AFTER writing the approved-caps rows, so
-      // the next spawn's projection includes the now-active skill (its body
-      // bytes project + caps inject). Status-guarded in the store: only a
-      // `pending` row flips (a quarantined row is never un-quarantined; an
-      // already-active row no-ops). Idempotent — a duplicate approval flips zero.
-      // -----------------------------------------------------------------------
-      bus.registerService<SkillsAuthoredActivateInput, SkillsAuthoredActivateOutput>(
-        'skills:authored-activate',
-        PLUGIN_NAME,
-        async (_ctx, input) =>
-          authoredStore.activate({
-            ownerUserId: input.ownerUserId,
-            agentId: input.agentId,
-            skillId: input.skillId,
-          }),
-        { returns: SkillsAuthoredActivateOutputSchema },
-      );
-
-      // -----------------------------------------------------------------------
-      // skills:adopt-authored (TASK-134, design card 11) — copy an agent-authored
-      // draft into the caller's OWN editable user-scoped skill, then mark the
-      // draft adopted. Nothing calls it any more; the skill-writing path that
-      // replaces drafts retires it.
-      //
-      // Order matters: COPY FIRST (it can throw — a draft whose frontmatter still
-      // declares a capability block fails the parse gate inside skills:upsert),
-      // and only mark the draft adopted once the copy actually landed. So a
-      // failed adopt leaves the draft exactly as it was (still pending/active),
-      // never a half-state where the draft is hidden but no copy exists.
-      //
-      // Security: the copy goes through skills:upsert scope:'user', which runs the
-      // FULL parseSkillManifest + validateBundleFiles gate on the untrusted draft
-      // content. The user-owned copy therefore can never carry self-granted reach
-      // (a cap-bearing manifest hard-fails); reach lives only on the connectors it
-      // references. `ownerUserId` is host-forced by the caller — never a client
-      // field — and the store mark is status-guarded (only a user-facing
-      // active/pending draft of THIS owner+agent flips; idempotent on re-adopt).
-      // -----------------------------------------------------------------------
-      bus.registerService<SkillsAdoptAuthoredInput, SkillsAdoptAuthoredOutput>(
-        'skills:adopt-authored',
-        PLUGIN_NAME,
-        async (ctx, input) => {
-          const ownerUserId = requireOwner(input.ownerUserId);
-          const { agentId, skillId } = input;
-
-          // Locate the specific draft in the owner+agent's authored namespace.
-          // `list` returns all statuses; we only adopt a user-facing one
-          // (active/pending) — a quarantined draft was never shown to the user.
-          const drafts = await authoredStore.list(ownerUserId, agentId);
-          const draft = drafts.find((d) => d.skillId === skillId);
-          if (draft === undefined) {
-            throw new PluginError({
-              code: 'not-authored',
-              plugin: PLUGIN_NAME,
-              message: `no authored draft '${skillId}' for this agent`,
-            });
-          }
-          if (draft.status !== 'active' && draft.status !== 'pending') {
-            // 'quarantined' (never user-facing) or 'adopted' (already taken).
-            throw new PluginError({
-              code: 'not-adoptable',
-              plugin: PLUGIN_NAME,
-              message: `authored draft '${skillId}' is not adoptable (status: ${draft.status})`,
-            });
-          }
-
-          // Copy through skills:upsert (same plugin, but routed via the bus so it
-          // reuses the ONE validation gate — parse + validateBundleFiles — rather
-          // than re-implementing it). `files` is the draft's full extra-file set;
-          // sending it (even `[]`) REPLACES the user copy's bundle, so the copy is
-          // a faithful snapshot of the draft.
-          const upserted = await bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
-            'skills:upsert',
-            ctx,
-            {
-              manifestYaml: draft.manifestYaml,
-              bodyMd: draft.bodyMd,
-              files: draft.files,
-              scope: 'user',
-              ownerUserId,
-            },
-          );
-
-          // Only now (copy landed) flip the draft to `adopted` so it drops from
-          // the authored projection. Status-guarded + idempotent in the store.
-          const { adopted } = await authoredStore.markAdopted({
-            ownerUserId,
-            agentId,
-            skillId,
-          });
-
-          return { skillId: upserted.skillId, created: upserted.created, adopted };
-        },
-        { returns: SkillsAdoptAuthoredOutputSchema },
-      );
-
-      // -----------------------------------------------------------------------
-      // skills:delete-authored — hard-delete an agent-authored draft. Symmetric
-      // with the user-scope skills:delete: the row is dropped outright, with no
-      // tombstone — if the agent writes the same id again (via skills:propose), a
-      // fresh draft appears. Nothing calls it any more, like adopt above.
-      //
-      // Security (I5): the store delete is scoped to (owner, agent, skillId), so a
-      // caller can only ever remove the owner's own draft. Idempotent — deleting
-      // an already-gone draft returns { deleted: false }.
-      // -----------------------------------------------------------------------
-      bus.registerService<SkillsDeleteAuthoredInput, SkillsDeleteAuthoredOutput>(
-        'skills:delete-authored',
-        PLUGIN_NAME,
-        async (_ctx, input) =>
-          authoredStore.delete(
-            requireOwner(input.ownerUserId),
-            input.agentId,
-            input.skillId,
-          ),
-        { returns: SkillsDeleteAuthoredOutputSchema },
       );
 
       const movable = db;

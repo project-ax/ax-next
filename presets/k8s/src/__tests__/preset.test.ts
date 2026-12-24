@@ -1458,19 +1458,6 @@ describe('@ax/preset-k8s wiring', () => {
     ]);
   });
 
-  it('loads @ax/skills and registers the quarantine services (Phase 2)', () => {
-    const plugins = createK8sPlugins(stubConfig);
-    const registers = plugins.flatMap((p) => p.manifest.registers);
-    for (const h of [
-      'skills:quarantine-set',
-      'skills:quarantine-clear',
-      'skills:quarantine-get',
-      'skills:quarantine-list',
-    ]) {
-      expect(registers).toContain(h);
-    }
-  });
-
   it('loads @ax/skills and registers the approved-caps list + revoke services (Phase 4 PR-B)', () => {
     const plugins = createK8sPlugins(stubConfig);
     const registers = plugins.flatMap((p) => p.manifest.registers);
@@ -1485,6 +1472,14 @@ describe('@ax/preset-k8s wiring', () => {
     'skills:proposed',
     'agents:list-authored-skills',
     'agents:resolve-authored-skills',
+    'skills:list-authored',
+    'skills:authored-activate',
+    'skills:adopt-authored',
+    'skills:delete-authored',
+    'skills:quarantine-set',
+    'skills:quarantine-clear',
+    'skills:quarantine-get',
+    'skills:quarantine-list',
   ])('%s is gone', (hook) => {
     for (const { manifest } of createK8sPlugins(stubConfig)) {
       const named = [

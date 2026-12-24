@@ -60,6 +60,7 @@ import {
 import { createAgentsPlugin } from '@ax/agents';
 import { createChatOrchestratorPlugin } from '@ax/chat-orchestrator';
 import { createSkillsPlugin } from '../../plugin.js';
+import { givePersonSkill } from '../_person-skills.js';
 import type {
   SkillsCheckForUpdatesOutput,
   SkillsUpsertInput,
@@ -384,8 +385,7 @@ describe('skill-install canary: user-scope isolation (real store)', () => {
     });
     harnesses.push(h);
 
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      scope: 'user',
+    await givePersonSkill(h, {
       ownerUserId: 'alice',
       manifestYaml: 'name: secret\ndescription: alice secret\nversion: 1\n',
       bodyMd: 'b',
@@ -574,13 +574,12 @@ describe('skill-install canary: share-to-catalog promotion (§6D, real plugins)'
     });
     harnesses.push(h);
 
-    // 1. Alice authors a user-scoped bundle skill.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+    // 1. Alice has a skill of her own, with a file.
+    await givePersonSkill(h, {
+      ownerUserId: 'alice',
       manifestYaml: GITHUB_MANIFEST,
       bodyMd: 'Body.',
       files: [{ path: 'scripts/run.py', contents: 'print("hi")' }],
-      scope: 'user',
-      ownerUserId: 'alice',
     });
     expect((await skillsForTurn(h, 'alice')).map((s) => [s.id, s.from])).toEqual([['github', 'person']]);
 

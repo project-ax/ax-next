@@ -22,8 +22,6 @@ import type {
   BundleFile,
   SkillsForTurnInput,
   SkillsForTurnOutput,
-  SkillsListAuthoredInput,
-  SkillsListAuthoredOutput,
   SkillsMoveToSharedInput,
   SkillsMoveToSharedOutput,
   SkillsOpenInput,
@@ -625,25 +623,7 @@ describe('a live draft', () => {
 });
 
 describe('a moved draft', () => {
-  const listed = async () =>
-    (
-      await h.bus.call<SkillsListAuthoredInput, SkillsListAuthoredOutput>('skills:list-authored', ctx(), {
-        ownerUserId: 'dana',
-        agentId: 'fern',
-      })
-    ).skills.map((s) => [s.skillId, s.status]);
-
-  it('is gone from the list of drafts, and can no longer be taken', async () => {
-    await draft('dana', 'fern', 'notes');
-    await draft('dana', 'fern', 'waiting', { status: 'pending' });
-    await move([agent('fern')]);
-    expect(await listed()).toEqual([['waiting', 'pending']]);
-    const key = { ownerUserId: 'dana', agentId: 'fern', skillId: 'notes' };
-    await expect(h.bus.call('skills:adopt-authored', ctx(), key)).rejects.toMatchObject({ code: 'not-adoptable' });
-    expect(await h.bus.call('skills:authored-activate', ctx(), key)).toEqual({ activated: false });
-  });
-
-  // As for any draft a person took: the row still points at them.
+  // Its row stays, marked, and still points at them.
   it('still counts its files for its person, until its agent is deleted', async () => {
     await draft('dana', 'fern', 'notes', { files: [{ path: 'a.md', contents: 'a' }] });
     const sha = (await db.selectFrom('skills_v1_authored').select('bundle_tree_sha').executeTakeFirstOrThrow())

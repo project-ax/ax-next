@@ -782,19 +782,22 @@ describe('answering', () => {
     expect(await f.titles()).toEqual(['Saved']);
   });
 
-  it('works when their storage filled up after the offer: its files already count', async () => {
+  it('works when their storage filled up after the offer: its files already count as theirs', async () => {
     let full = false;
+    const countedAs: string[] = [];
     const blobs = blobStoreFakeServices();
     const f = await boot({
       services: {
         'blob:put': async (ctx, input) => {
           if (full) throw new PluginError({ code: 'rejected', plugin: 'test', message: 'full' });
+          countedAs.push(ctx.userId);
           return blobs['blob:put']!(ctx, input);
         },
         'blob:get': blobs['blob:get']!,
       },
     });
     const offerId = await f.offered({ files: [{ path: 'a.md', contents: 'a' }] });
+    expect(countedAs).toEqual(['noor']);
     full = true;
     expect(await f.answer(offerId, 'save')).toMatchObject({ status: 'saved' });
   });

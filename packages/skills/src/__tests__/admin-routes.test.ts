@@ -656,7 +656,6 @@ describe('/admin/skills handlers', () => {
       manifestYaml: 'name: helper\ndescription: A helper.\nversion: 1\n',
       bodyMd: '# helper\n',
       files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-      scope: 'global',
     });
 
     const editedSkillMd =
@@ -683,7 +682,6 @@ describe('/admin/skills handlers', () => {
       manifestYaml: 'name: helper\ndescription: A helper.\nversion: 1\n',
       bodyMd: '# helper\n',
       files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-      scope: 'global',
     });
 
     const { res, statusOf, bodyOf } = mkRes();

@@ -18,13 +18,9 @@ import {
   SkillsProposeOutputSchema,
   SkillsOffersOutputSchema,
   SkillsAnswerOfferOutputSchema,
-  SkillsListAuthoredOutputSchema,
-  SkillsAdoptAuthoredOutputSchema,
-  SkillsDeleteAuthoredOutputSchema,
+  type Offer,
   type SkillsProposeOutput,
-  type SkillsListAuthoredOutput,
-  type SkillsAdoptAuthoredOutput,
-  type SkillsDeleteAuthoredOutput,
+  type SkillsAnswerOfferOutput,
   type ResolvedSkill,
   type SkillDetail,
   type SkillSummary,
@@ -293,58 +289,4 @@ describe('skills return schemas', () => {
     { status: 'already-answered' },
     { status: 'refused', code: 'unsafe', category: 'llm', reason: 'Check this before you save.' },
   ])('skills:answer-offer output round-trips (%o)', (v) => expect(SkillsAnswerOfferOutputSchema.parse(v)).toEqual(v));
-
-  it('skills:list-authored output round-trips a fully-populated projection', () => {
-    const v: SkillsListAuthoredOutput = {
-      skills: [
-        {
-          skillId: 'linear',
-          description: 'd',
-          manifestYaml: 'name: linear',
-          bodyMd: '# body',
-          files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-          status: 'pending',
-          reason: undefined,
-        },
-      ],
-    };
-    // `reason: undefined` is stripped by the schema; compare against the
-    // expected shape without it.
-    expect(SkillsListAuthoredOutputSchema.parse(v)).toEqual({
-      skills: [
-        {
-          skillId: 'linear',
-          description: 'd',
-          manifestYaml: 'name: linear',
-          bodyMd: '# body',
-          files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-          status: 'pending',
-        },
-      ],
-    });
-  });
-
-  it('skills:adopt-authored output round-trips + strips (TASK-134)', () => {
-    const v: SkillsAdoptAuthoredOutput = { skillId: 'drafted', created: true, adopted: true };
-    expect(SkillsAdoptAuthoredOutputSchema.parse(v)).toEqual(v);
-    // A stray field is stripped (storage details never leak the wire surface).
-    const parsed = SkillsAdoptAuthoredOutputSchema.parse({
-      ...v,
-      bundle_tree_sha: 'LEAK',
-    });
-    expect(parsed).not.toHaveProperty('bundle_tree_sha');
-  });
-
-  it('skills:delete-authored output round-trips both deleted values', () => {
-    const yes: SkillsDeleteAuthoredOutput = { deleted: true };
-    const no: SkillsDeleteAuthoredOutput = { deleted: false };
-    expect(SkillsDeleteAuthoredOutputSchema.parse(yes)).toEqual(yes);
-    expect(SkillsDeleteAuthoredOutputSchema.parse(no)).toEqual(no);
-    // A stray storage detail is stripped — the wire surface stays minimal.
-    const parsed = SkillsDeleteAuthoredOutputSchema.parse({
-      deleted: true,
-      bundle_tree_sha: 'LEAK',
-    });
-    expect(parsed).not.toHaveProperty('bundle_tree_sha');
-  });
 });

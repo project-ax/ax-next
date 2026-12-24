@@ -17,7 +17,6 @@ import { createSkillsPlugin } from '../plugin.js';
 import { createBlobBundleStore } from '../blob-bundle-store.js';
 import type { SkillsDatabase } from '../migrations.js';
 import { createSkillsStore, type SkillsStore } from '../store.js';
-import { createUserSkillsStore, type UserSkillsStore } from '../user-store.js';
 import { buildTurnList, titleKey, type StoredSkill } from '../turn-list.js';
 import type {
   BundleFile,
@@ -28,6 +27,7 @@ import type {
   TurnSkill,
 } from '../types.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
+import { personSkills, type PersonSkills } from './_person-skills.js';
 
 // ---------------------------------------------------------------------------
 // buildTurnList: the rule on its own.
@@ -259,7 +259,7 @@ const getUser = (people: Record<string, unknown> = PEOPLE): ServiceHandler =>
 interface Fixture {
   h: TestHarness;
   company: SkillsStore;
-  personal: UserSkillsStore;
+  personal: PersonSkills;
   forTurn(userId: string, outsider?: boolean): Promise<TurnSkill[]>;
   open(userId: string, id: string, outsider?: boolean): Promise<SkillsOpenOutput>;
 }
@@ -280,7 +280,7 @@ async function boot(services: Record<string, ServiceHandler> = { 'auth:get-user'
   return {
     h,
     company: createSkillsStore(db, files),
-    personal: createUserSkillsStore(db, files),
+    personal: personSkills(db, files),
     forTurn: async (userId, outsider = false) =>
       (await h.bus.call<SkillsForTurnInput, SkillsForTurnOutput>('skills:for-turn', h.ctx(), {
         userId,

@@ -82,6 +82,7 @@ export interface SkillsGetInput {
 }
 export type SkillsGetOutput = SkillDetail;
 
+/** Only the company's skills. A person's come from their yes to an offer (`skills:answer-offer`) or their own edit. */
 export interface SkillsUpsertInput {
   manifestYaml: string;
   bodyMd: string;
@@ -94,11 +95,7 @@ export interface SkillsUpsertInput {
   files?: BundleFile[];
   /** Absent = leave it as it is (off, on a new skill). */
   defaultAttached?: boolean;
-  /** 'global' (default) = admin-managed table; 'user' = user-private table. */
-  scope?: 'global' | 'user';
-  /** Required when scope === 'user'. */
-  ownerUserId?: string;
-  /** Refuse with `skill-exists`, and change nothing, when the company has a skill with this id. Global scope only. */
+  /** Refuse with `skill-exists`, and change nothing, when the company has a skill with this id. */
   onlyIfNew?: boolean;
 }
 export interface SkillsUpsertOutput {
@@ -536,66 +533,10 @@ export const CatalogAdmitOutputSchema = z.object({
   admitted: z.boolean(),
 }) as unknown as ZodType<CatalogAdmitOutput>;
 
-// ---- Quarantine (Phase 2) -------------------------------------------------
-// Per-(user, agent, skill) draft-skill safety status. Set by the validator
-// commit scan; read by the host discovery projection (Phase 3) to omit drafts.
-export interface SkillsQuarantineSetInput {
-  ownerUserId: string;
-  agentId: string;
-  skillId: string;
-  reason: string;
-}
-export type SkillsQuarantineSetOutput = Record<string, never>;
-
-export interface SkillsQuarantineClearInput {
-  ownerUserId: string;
-  agentId: string;
-  skillId: string;
-}
-export interface SkillsQuarantineClearOutput {
-  cleared: boolean;
-}
-
-export interface SkillsQuarantineGetInput {
-  ownerUserId: string;
-  agentId: string;
-  skillId: string;
-}
-export interface SkillsQuarantineGetOutput {
-  quarantined: boolean;
-  reason?: string;
-}
-
-export interface SkillsQuarantineListInput {
-  ownerUserId: string;
-  agentId: string;
-}
-export interface SkillsQuarantineListOutput {
-  items: Array<{ skillId: string; reason: string; lastFlaggedAt: string }>;
-}
-
-export const SkillsQuarantineSetOutputSchema = z
-  .object({})
-  .strict() as unknown as ZodType<SkillsQuarantineSetOutput>;
-export const SkillsQuarantineClearOutputSchema = z.object({
-  cleared: z.boolean(),
-}) as unknown as ZodType<SkillsQuarantineClearOutput>;
-export const SkillsQuarantineGetOutputSchema = z.object({
-  quarantined: z.boolean(),
-  reason: z.string().optional(),
-}) as unknown as ZodType<SkillsQuarantineGetOutput>;
-export const SkillsQuarantineListOutputSchema = z.object({
-  items: z.array(
-    z.object({ skillId: z.string(), reason: z.string(), lastFlaggedAt: z.string() }),
-  ),
-}) as unknown as ZodType<SkillsQuarantineListOutput>;
-
 // ---- Approved capabilities (Phase 4) --------------------------------------
-// Per-(user, agent, skill) approved-capability metadata. Read by the host
-// discovery projection (agents:resolve-authored-skills) to grant only the
-// approved subset of a self-authored draft's frontmatter proposal. Written by
-// the approval grant path (PR-B). The bundle frontmatter is the proposal source
-// of truth; these rows are thin approval metadata (I4).
+// What a person allowed one agent for a skill or connector it wrote itself. No
+// agent skill brings reach any more and nothing writes these; the person can
+// still see the old ones on the agent's page, and take them back.
 
 /** A capability a human approved, storage-agnostic. Single source of truth
  * lives in the store (same plugin) — re-exported here as part of the public
@@ -807,46 +748,6 @@ export const SkillsAnswerOfferOutputSchema = z.object({
   category: z.string().optional(),
 }) as unknown as ZodType<SkillsAnswerOfferOutput>;
 
-// ---- Agent-authored drafts -------------------------------------------------
-//
-// Nothing writes a draft any more: an agent offers a skill instead (above).
-// What reads and answers for the old ones goes next.
-
-// `skills:list-authored` — the read backing for agents:resolve-authored-skills.
-// Returns the agent's authored skills (any status; the projection filters). The
-// payload carries the manifest/body/files + the gate status + scan reason —
-// storage-agnostic (no bundle_tree_sha / row vocab on the wire).
-export interface SkillsListAuthoredInput {
-  ownerUserId: string;
-  agentId: string;
-}
-export interface AuthoredSkillProjection {
-  skillId: string;
-  description: string;
-  manifestYaml: string;
-  bodyMd: string;
-  files: BundleFile[];
-  status: 'active' | 'pending' | 'quarantined';
-  reason?: string;
-}
-export interface SkillsListAuthoredOutput {
-  skills: AuthoredSkillProjection[];
-}
-
-export const SkillsListAuthoredOutputSchema = z.object({
-  skills: z.array(
-    z.object({
-      skillId: z.string(),
-      description: z.string(),
-      manifestYaml: z.string(),
-      bodyMd: z.string(),
-      files: z.array(z.object({ path: z.string(), contents: z.string() })),
-      status: z.union([z.literal('active'), z.literal('pending'), z.literal('quarantined')]),
-      reason: z.string().optional(),
-    }),
-  ),
-}) as unknown as ZodType<SkillsListAuthoredOutput>;
-
 // `skills:move-to-shared` — the one-time move from skills an agent had to skills
 // people and the company have. Host-only: @ax/agents calls it after its start,
 // with what only it knows about each agent. Alternate impl: the same move into a
@@ -951,94 +852,3 @@ export const SkillsScanOutputSchema = z.object({
   reason: z.string().optional(),
   category: z.string().optional(),
 }) as unknown as ZodType<SkillsScanOutput>;
-
-// `skills:proposed` — an agent wrote a draft. Nothing fires it any more:
-// offering a skill changes no list, and saving one shows at the next
-// `skills:for-turn`.
-export interface SkillsProposedEvent {
-  ownerUserId: string;
-  agentId: string;
-  skillId: string;
-  status: 'active' | 'pending' | 'quarantined';
-}
-
-// `skills:authored-activate` — flip a `pending` authored skill's row to `active`
-// once a human has approved its capabilities (design §D3: "on approve … flips to
-// active"). Called by the orchestrator's authored-grant flow AFTER it writes the
-// approved-caps rows. Idempotent + status-guarded: only a `pending` row flips
-// (a `quarantined` row stays quarantined — approval never un-quarantines a
-// flagged bundle; an already-`active` row is a no-op). Ids only; storage-
-// agnostic (no row/blob/git vocab). `activated` reports whether THIS call flipped
-// a pending row (false = already active / quarantined / no such row).
-export interface SkillsAuthoredActivateInput {
-  ownerUserId: string;
-  agentId: string;
-  skillId: string;
-}
-export interface SkillsAuthoredActivateOutput {
-  activated: boolean;
-}
-
-export const SkillsAuthoredActivateOutputSchema = z.object({
-  activated: z.boolean(),
-}) as unknown as ZodType<SkillsAuthoredActivateOutput>;
-
-// `skills:adopt-authored` — copy an agent-authored draft into the caller's OWN
-// editable user-scoped skill, then mark the draft adopted (TASK-134, adopt-&-edit;
-// design card 11). The whole transaction is one hook so the copy + the mark are
-// atomic. Nothing calls it any more.
-//
-// Reach posture (security): the adopted copy is upserted through `skills:upsert`
-// scope:'user', which runs the FULL `parseSkillManifest` gate — a draft whose
-// frontmatter still declares a capability block (allowedHosts / credentials /
-// mcpServers / packages) HARD-FAILS the parse and the adopt errors out. So the
-// user-owned copy can never carry self-granted reach; a skill's reach lives only
-// on the connectors it references, re-consented via the connector approval path.
-//
-// Idempotent on the draft mark (status-guarded in the store) but NOT on the copy
-// (a re-adopt re-upserts the same user skill, last-write-wins). `ownerUserId` is
-// host-forced by the caller; never a client field. Ids only —
-// storage-agnostic (no row/blob/git vocab on the wire).
-export interface SkillsAdoptAuthoredInput {
-  ownerUserId: string;
-  agentId: string;
-  skillId: string;
-}
-export interface SkillsAdoptAuthoredOutput {
-  /** The id of the user-scoped skill the draft was copied into. */
-  skillId: string;
-  /** Whether the user-scoped copy was created (false = it already existed and was overwritten). */
-  created: boolean;
-  /** Whether THIS call flipped the draft to `adopted` (false = already adopted / not user-facing). */
-  adopted: boolean;
-}
-
-export const SkillsAdoptAuthoredOutputSchema = z.object({
-  skillId: z.string(),
-  created: z.boolean(),
-  adopted: z.boolean(),
-}) as unknown as ZodType<SkillsAdoptAuthoredOutput>;
-
-// `skills:delete-authored` — hard-delete an agent-authored draft (the user-facing
-// "remove this draft"). Symmetric with the
-// user-scope `skills:delete`: the draft row is dropped outright. There is NO
-// tombstone — if the agent re-authors a skill with the same id on a future run
-// (a user-driven event, via the `skills:propose` chokepoint), a fresh draft
-// re-appears and can be deleted again. `ownerUserId` is host-forced by the
-// caller — never a client field — and the store delete is scoped to
-// `(ownerUserId, agentId, skillId)`, so a caller can only ever remove THEIR OWN
-// draft. Ids only — storage-agnostic (no row/blob/git vocab on the wire).
-// `deleted` reports whether THIS call removed a row (false = no such draft for
-// this owner+agent — the call is still a success, mirroring an idempotent delete).
-export interface SkillsDeleteAuthoredInput {
-  ownerUserId: string;
-  agentId: string;
-  skillId: string;
-}
-export interface SkillsDeleteAuthoredOutput {
-  deleted: boolean;
-}
-
-export const SkillsDeleteAuthoredOutputSchema = z.object({
-  deleted: z.boolean(),
-}) as unknown as ZodType<SkillsDeleteAuthoredOutput>;

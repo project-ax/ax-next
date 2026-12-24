@@ -110,18 +110,17 @@ describe('two at once', () => {
     expect((await f.personal.get('noor', 'notes'))?.bodyMd).toBe(outcome[0] === 'saved' ? 'agent' : 'noor');
   });
 
-  it('every other write of their skills waits its turn too', async () => {
+  it('deleting a skill waits its turn too', async () => {
     const f = await boot();
     await f.personal.upsert(mine('notes', 'Meeting notes'));
     await f.personal.upsert(mine('old', 'Old'));
     const offerId = await f.offered();
     await together<unknown>([
       () => f.answer(offerId, 'save'),
-      () => f.personal.upsert(mine('new', 'New')),
       () => f.personal.delete('noor', 'old'),
       () => f.personal.deleteWithShared('noor', 'notes'),
     ]);
-    expect((await f.titles()).sort()).toEqual(['Compare quotes', 'New']);
+    expect(await f.titles()).toEqual(['Compare quotes']);
   });
 
   it('an offer and an old draft that moves can’t both take a name', async () => {

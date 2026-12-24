@@ -52,14 +52,10 @@ export type {
   SkillsAnswerOfferInput,
   SkillsAnswerOfferOutput,
   SkillsOfferedEvent,
-  SkillsListAuthoredInput,
-  SkillsListAuthoredOutput,
-  AuthoredSkillProjection,
   SkillsMoveToSharedInput,
   SkillsMoveToSharedOutput,
   SkillsScanInput,
   SkillsScanOutput,
-  SkillsProposedEvent,
 } from './types.js';
 
 export { parseSkillManifest } from './manifest.js';

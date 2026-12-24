@@ -4,6 +4,7 @@ import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
 } from '@testcontainers/postgresql';
+import pg from 'pg';
 import { PluginError } from '@ax/core';
 import {
   createTestHarness,
@@ -86,14 +87,17 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${http.boundPort()}`;
 
   const noor = h.ctx({ userId: 'noor' });
-  const upsert = (input: Record<string, unknown>) =>
-    h.bus.call('skills:upsert', noor, {
-      manifestYaml: 'name: triage\ndescription: Sort new mail.\nversion: 1\n',
-      bodyMd: 'Sort it.',
-      ...input,
-    });
-  await upsert({ scope: 'user', ownerUserId: 'noor' });
-  await upsert({ scope: 'global' });
+  const triage = { manifestYaml: 'name: triage\ndescription: Sort new mail.\nversion: 1\n', bodyMd: 'Sort it.' };
+  await h.bus.call('skills:upsert', noor, triage);
+  // Noor's own, straight into the table: only her yes to an offer adds one.
+  const db = new pg.Client({ connectionString: container.getConnectionUri() });
+  await db.connect();
+  await db.query(
+    `INSERT INTO skills_v1_user_skills (owner_user_id, skill_id, description, manifest_yaml, body_md, version)
+     VALUES ('noor', 'triage', 'Sort new mail.', $1, $2, 1)`,
+    [triage.manifestYaml, triage.bodyMd],
+  );
+  await db.end();
   agentId = (
     await h.bus.call<unknown, CreateOutput>('agents:create', noor, {
       actor: { userId: 'noor', isAdmin: false },

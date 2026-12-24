@@ -14,7 +14,6 @@ import { createBlobBundleStore } from '../blob-bundle-store.js';
 import type { SkillsDatabase } from '../migrations.js';
 import { createSkillsPlugin } from '../plugin.js';
 import { createSkillsStore, type SkillsStore } from '../store.js';
-import { createUserSkillsStore, type UserSkillsStore } from '../user-store.js';
 import type {
   SkillPageData,
   SkillsForTurnInput,
@@ -24,6 +23,7 @@ import type {
 } from '../types.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
 import { createFakeWeb, type Answer } from './_fake-web.js';
+import { personSkills, type PersonSkills } from './_person-skills.js';
 
 // The routes behind the Skills page: /api/skills and /api/skills/:id.
 
@@ -63,7 +63,7 @@ const PEOPLE: Record<string, { id: string; displayName: string | null }> = {
 interface Fixture {
   h: TestHarness;
   company: SkillsStore;
-  personal: UserSkillsStore;
+  personal: PersonSkills;
   /** One request, signed in as `who` (null = signed out). */
   as(who: string | null, method: Method, id?: string, body?: unknown): Promise<Answer>;
   list(who: string): Promise<SkillsPageData>;
@@ -102,7 +102,7 @@ async function boot({ allowUserInstalledSkills = true, services = {}, plugins = 
   return {
     h,
     company: createSkillsStore(db, files),
-    personal: createUserSkillsStore(db, files),
+    personal: personSkills(db, files),
     as,
     list: async (who) => (await as(who, 'GET')).body as SkillsPageData,
     open: async (who, id) => (await as(who, 'GET', id)).body as SkillPageData,

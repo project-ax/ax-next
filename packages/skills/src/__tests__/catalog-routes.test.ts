@@ -13,6 +13,7 @@ import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { makeAgentContext, type HookBus } from '@ax/core';
 import { createSkillsPlugin } from '../plugin.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
+import { givePersonSkill } from './_person-skills.js';
 import { createCatalogHandlers, registerCatalogRoutes } from '../catalog-routes.js';
 import type { RouteRequest, RouteResponse } from '../catalog-routes.js';
 import type { CatalogSubmitInput, CatalogSubmitOutput } from '../types.js';
@@ -123,11 +124,10 @@ describe('/admin/catalog/* handlers', () => {
     const handlers = createCatalogHandlers({ bus: h.bus });
 
     // Seed: a user authors a skill, then files a share request.
-    await h.bus.call('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'u-author',
       manifestYaml: 'name: linear\ndescription: Linear.\nversion: 1\n',
       bodyMd: '# linear\n',
-      scope: 'user',
-      ownerUserId: 'u-author',
     });
     await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
       kind: 'share',
@@ -154,11 +154,10 @@ describe('/admin/catalog/* handlers', () => {
     const h = await makeHarness(); // actor.id === 'admin'
     const handlers = createCatalogHandlers({ bus: h.bus });
 
-    await h.bus.call('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'u-author',
       manifestYaml: 'name: linear\ndescription: Linear.\nversion: 1\n',
       bodyMd: '# linear\n',
-      scope: 'user',
-      ownerUserId: 'u-author',
     });
     const submitted = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>(
       'catalog:submit',
@@ -190,11 +189,10 @@ describe('/admin/catalog/* handlers', () => {
   it('POST decision rejects a request', async () => {
     const h = await makeHarness();
     const handlers = createCatalogHandlers({ bus: h.bus });
-    await h.bus.call('skills:upsert', h.ctx(), {
+    await givePersonSkill(h, {
+      ownerUserId: 'u-author',
       manifestYaml: 'name: linear\ndescription: Linear.\nversion: 1\n',
       bodyMd: '# linear\n',
-      scope: 'user',
-      ownerUserId: 'u-author',
     });
     const submitted = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>(
       'catalog:submit',

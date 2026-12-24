@@ -13,7 +13,6 @@ import { createBlobBundleStore } from '../blob-bundle-store.js';
 import type { SkillsDatabase } from '../migrations.js';
 import { createSkillsPlugin } from '../plugin.js';
 import { createSkillsStore, type SkillsStore } from '../store.js';
-import { createUserSkillsStore, type UserSkillsStore } from '../user-store.js';
 import type {
   BundleFile,
   Offer,
@@ -30,6 +29,7 @@ import type {
 } from '../types.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
 import { createFakeWeb, type Answer } from './_fake-web.js';
+import { personSkills, type PersonSkills } from './_person-skills.js';
 
 // An agent offers a skill (`skills:propose`), its person reads it (`skills:offers`,
 // GET /api/skill-offers) and answers (`skills:answer-offer`, POST /api/skill-offers/:id).
@@ -42,7 +42,7 @@ export interface Fixture {
   h: TestHarness;
   db: Kysely<SkillsDatabase>;
   company: SkillsStore;
-  personal: UserSkillsStore;
+  personal: PersonSkills;
   /** What the agent does. Noor's agent, in one chat, unless `turn` says otherwise. */
   propose(draft?: Propose, turn?: Turn): Promise<SkillsProposeOutput>;
   /** {@link propose}, which must work. Gives the offer's id. */
@@ -126,7 +126,7 @@ export function useOffers(): { boot(options?: BootOptions): Promise<Fixture>; co
       h,
       db,
       company: createSkillsStore(db, files),
-      personal: createUserSkillsStore(db, files),
+      personal: personSkills(db, files),
       propose,
       offered: async (draft, turn) => {
         const out = await propose(draft, turn);
