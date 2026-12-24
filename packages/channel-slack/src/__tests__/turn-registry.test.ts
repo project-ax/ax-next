@@ -487,18 +487,20 @@ describe('createTurnRegistry', () => {
     ]);
   });
 
-  // Their names are @ax/tool-skill-propose's, which this package can't import. One renamed there would show a channel
-  // that a skill is being written, and nothing else here would notice.
-  it('knows the tool and the folder by the names their own package gives them', () => {
-    const source = (file: string) => readFileSync(new URL(`../../../tool-skill-propose/src/${file}`, import.meta.url), 'utf8');
-    const tool = /SKILL_PROPOSE_TOOL_NAME = '([^']+)'/.exec(source('descriptor.ts'))![1]!;
-    const folder = /DRAFT_SUBDIR = '([^']+)'/.exec(source('draft-paths.ts'))![1]!;
+  // Their names are @ax/tool-skill-propose's and the preset's, which this package can't import. One renamed there would
+  // show a channel that a skill is being written, and nothing else here would notice.
+  it('knows the tool, the folder and AX’s own guide by the names they have where they are made', () => {
+    const source = (file: string) => readFileSync(new URL(`../../../../${file}`, import.meta.url), 'utf8');
+    const tool = /SKILL_PROPOSE_TOOL_NAME = '([^']+)'/.exec(source('packages/tool-skill-propose/src/descriptor.ts'))![1]!;
+    const folder = /DRAFT_SUBDIR = '([^']+)'/.exec(source('packages/tool-skill-propose/src/draft-paths.ts'))![1]!;
+    const guide = /^name: (ax-skill-\S+)$/m.exec(source('presets/k8s/src/builtin-skills/ax-skill-creator/SKILL.md'))![1]!;
     const r = createTurnRegistry({ logger: QUIET });
     const { sink, chunks } = recordingSink();
     r.register(sink);
     r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't1', toolName: tool, input: {} });
     r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't2', toolName: 'Write', input: { file_path: `/files/${folder}/x/SKILL.md` } });
-    expect(chunks.map((c) => (c as { aboutSkillOffer?: true }).aboutSkillOffer)).toEqual([true, true]);
+    r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't3', toolName: 'Skill', input: { skill: guide } });
+    expect(chunks.map((c) => (c as { aboutSkillOffer?: true }).aboutSkillOffer)).toEqual([true, true, true]);
   });
 
   it.each([
@@ -506,6 +508,9 @@ describe('createTurnRegistry', () => {
     ['the offer, by its plain name', 'skill_propose', {}, true],
     ['writing it down', 'Write', { file_path: '/files/.skill-draft/quotes/SKILL.md', content: 'steps' }, true],
     ['a script that writes it down', 'Bash', { command: 'mkdir -p "$HOME/.skill-draft/quotes"' }, true],
+    ['looking up how to write one', 'Skill', { skill: 'ax-skill-creator' }, true],
+    ['looking it up on the other runner', 'Skill', { name: 'ax-skill-creator' }, true],
+    ['using any other skill', 'Skill', { skill: 'compare-quotes' }, undefined],
     ['any other call', 'Write', { file_path: '/files/notes.md', content: 'steps' }, undefined],
     ['a connector’s own tool of that name', 'mcp__x__skill_propose', {}, undefined],
     ['a call that says nothing of its input', 'Write', undefined, undefined],
@@ -539,6 +544,29 @@ describe('createTurnRegistry', () => {
       r.onSkillOffered(offered());
       expect(here.offers).toEqual([{ offerId: OFFER, ownerUserId: 'usr_alice' }]);
       expect(elsewhere.offers).toEqual([]);
+    });
+
+    // After an Allow, the turn it wakes and the person's next message can both be waiting for theirs.
+    it('goes only to a turn that has begun, when one has', () => {
+      const r = createTurnRegistry({ logger: QUIET });
+      const running = recordingSink();
+      const waiting = recordingSink({ reqId: 'req-bbbbbbbbbbbb' });
+      r.register(waiting.sink);
+      r.register(running.sink);
+      r.onStreamChunk({ reqId: REQ, kind: 'text', text: 'On it.' });
+      r.onSkillOffered(offered());
+      expect(running.offers).toHaveLength(1);
+      expect(waiting.offers).toEqual([]);
+    });
+
+    it('goes to every turn when none has begun, whatever runs in another conversation', () => {
+      const r = createTurnRegistry({ logger: QUIET });
+      const here = [recordingSink(), recordingSink({ reqId: 'req-bbbbbbbbbbbb' })];
+      for (const { sink } of here) r.register(sink);
+      r.register(recordingSink({ reqId: 'req-cccccccccccc', conversationId: 'conv_other' }).sink);
+      r.onStreamChunk({ reqId: 'req-cccccccccccc', kind: 'text', text: 'On it.' });
+      r.onSkillOffered(offered());
+      expect(here.map((s) => s.offers.length)).toEqual([1, 1]);
     });
 
     it.each([

@@ -1581,6 +1581,8 @@ describe('runTurn: a skill the agent offered gets a link to it after the reply',
       { kind: 'step-summary', toolCallId: 't2', text: 'Offering to keep the quotes skill.' },
       SAID,
     ];
+    /** What a summary of any step can say once a skill is on the agent's mind. */
+    const TELLS = 'Preparing to save the quote comparison as a skill.';
 
     it('a channel only sees that the agent is working', async () => {
       const h = harness({ chunks: WRITES_IT_UP, offers: [{}] });
@@ -1589,6 +1591,45 @@ describe('runTurn: a skill the agent offered gets a link to it after the reply',
       expect(JSON.stringify(everyone)).not.toMatch(/skill|quotes/i);
       expect(new Set(cardTitlesOf(everyone))).toEqual(new Set([COPY.statusDefault]));
       expect(h.reply()).toBe(SAID.text);
+    });
+
+    // The runners name the skill in different places.
+    it.each([{ skill: 'ax-skill-creator' }, { name: 'ax-skill-creator' }])('a channel isn’t told when it looks up how to write one: %o', async (input) => {
+      const chunks = [
+        { kind: 'tool-use', toolCallId: 't1', toolName: 'Skill', input, activityPhrase: 'Using a skill' },
+        { kind: 'step-summary', toolCallId: 't1', text: TELLS },
+        SAID,
+      ];
+      const h = harness({ chunks });
+      await h.run('attended');
+      expect(JSON.stringify(h.calls())).not.toMatch(/skill|quote/i);
+      expect(new Set(cardTitlesOf(h.calls()))).toEqual(new Set([COPY.statusDefault]));
+      const dm = harness({ chunks });
+      await dm.run('dm');
+      expect(cardTitlesOf(dm.calls())).toContain(TELLS);
+    });
+
+    it('a channel gets no summary of any other step from then on, not even of one before it', async () => {
+      const EARLIER = { kind: 'tool-use', toolCallId: 't0', toolName: 'Read', input: { file_path: '/files/quotes.csv' } };
+      const LATER = { kind: 'tool-use', toolCallId: 't9', toolName: 'WebSearch', input: { query: 'x' }, activityPhrase: 'Searching the web' };
+      const chunks = [
+        EARLIER,
+        { kind: 'step-summary', toolCallId: 't0', text: 'Reading the numbers.' },
+        WRITES_IT_UP[0]!,
+        { kind: 'step-summary', toolCallId: 't0', text: TELLS },
+        LATER,
+        { kind: 'step-summary', toolCallId: 't9', text: TELLS },
+        { kind: 'step-summary', text: TELLS },
+        SAID,
+      ];
+      const h = harness({ chunks });
+      await h.run('attended');
+      expect(JSON.stringify(h.calls())).not.toMatch(/skill|quote comparison/i);
+      // The fixed words for a step after it are still said.
+      expect(cardTitlesOf(h.calls())).toContain('Searching the web');
+      const dm = harness({ chunks });
+      await dm.run('dm');
+      expect(cardTitlesOf(dm.calls())).toContain(TELLS);
     });
 
     it('a DM sees the steps, as for anything else', async () => {

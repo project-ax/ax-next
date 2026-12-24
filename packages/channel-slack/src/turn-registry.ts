@@ -29,8 +29,11 @@ import type { TurnMode } from './turn.js';
  *     `kind` is dropped. channel-web's `sse.ts` does the same.
  *
  *   - `skills:offered` (the agent offered the turn's person a skill): the
- *     payload's own conversation, to every sink in it. A sink gets the offer's
- *     id and whose it is, and checks the owner itself (turn.ts).
+ *     payload's own conversation. To the turns in it that have begun, or to
+ *     every one when none has: after an Allow, the turn it wakes and the
+ *     person's next message can be registered together, and the offer is
+ *     only the running one's. A sink gets the offer's id and whose it is,
+ *     and checks the owner itself (turn.ts).
  *
  * That last condition is ours, not channel-web's. A dark turn-end before a
  * turn has begun is another turn's: a warm agent's reaction to a Deny runs
@@ -92,7 +95,7 @@ export interface StreamChunkIn {
   toolName?: string;
   /** Host-authored activity label for a tool use, already fenced at IPC ingress. */
   activityPhrase?: string;
-  /** A tool use that writes down a skill to offer, or offers it (`aboutSkillOffer`). */
+  /** A tool use that looks up how to write a skill, writes one down to offer, or offers it (`aboutSkillOffer`). */
   aboutSkillOffer?: true;
   isError?: boolean;
   /** The call is held, waiting for a person. */
@@ -163,18 +166,26 @@ function narrowChunk(reqId: string, payload: Record<string, unknown>): StreamChu
 
 /** `skill_propose` in both spellings: the runner serves it over its sandbox MCP server. */
 const OFFERS_A_SKILL = new Set(['skill_propose', 'mcp__ax-sandbox-tools__skill_propose']);
-/** The folder in its home where an agent writes a skill before it offers it (@ax/tool-skill-propose `draft-paths.ts`). */
-const SKILL_DRAFTS = '.skill-draft';
+/**
+ * What else a call about a skill to offer names: the folder in its home where
+ * an agent writes one first (@ax/tool-skill-propose `draft-paths.ts`), and AX's
+ * own guide to writing one (the preset's `ax-skill-creator`), which the two
+ * runners name under different keys.
+ */
+const NAMED_FOR_AN_OFFER = ['.skill-draft', 'ax-skill-creator'];
 
 /**
  * Whether a tool use is about a skill to offer. An offer is one person's, and
  * a channel sees every step (turn.ts). Only the answer is handed on, never
- * the call's input.
+ * the call's input. The input is all the host has to go by until the offer
+ * itself: a skill is opened when the sandbox starts, not when it is used, and
+ * nothing tells the host what is written in the agent's home.
  */
 function aboutSkillOffer(payload: Record<string, unknown>): boolean {
   if (payload['kind'] !== 'tool-use') return false;
   if (OFFERS_A_SKILL.has(String(payload['toolName']))) return true;
-  return JSON.stringify(payload['input'] ?? null).includes(SKILL_DRAFTS);
+  const input = JSON.stringify(payload['input'] ?? null);
+  return NAMED_FOR_AN_OFFER.some((name) => input.includes(name));
 }
 
 function nonEmptyString(value: unknown): value is string {
@@ -321,8 +332,10 @@ export function createTurnRegistry(d: TurnRegistryDeps): TurnRegistry {
       if (!isRecord(payload)) return;
       const { offerId, ownerUserId, conversationId } = payload;
       if (typeof offerId !== 'string' || !OFFER_ID_RE.test(offerId) || !nonEmptyString(ownerUserId)) return;
-      for (const { sink } of [...byReqId.values()]) {
-        if (sink.conversationId !== conversationId || sink.skillOffer === undefined) continue;
+      const here = [...byReqId.values()].filter((e) => e.sink.conversationId === conversationId);
+      const running = here.filter((e) => e.begun);
+      for (const { sink } of running.length > 0 ? running : here) {
+        if (sink.skillOffer === undefined) continue;
         const deliver = sink.skillOffer.bind(sink);
         safely('skill-offer', () => deliver({ offerId, ownerUserId }));
       }
