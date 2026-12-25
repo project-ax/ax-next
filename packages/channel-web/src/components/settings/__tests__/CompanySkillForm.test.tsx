@@ -631,6 +631,41 @@ describe('when it is gone by now', () => {
 });
 
 describe('its files', () => {
+  const question = () => screen.queryByRole('dialog');
+  const removes = async (name: string) => {
+    press(`Remove ${name}`);
+    fireEvent.click(within(screen.getByRole('dialog', { name: `Remove ${name}?` })).getByRole('button', { name: 'Remove file' }));
+    await waitFor(() => expect(question()).toBeNull());
+  };
+
+  it('one with text in it goes only after a question, and stays with the keyboard on it when they think again', async () => {
+    const server = await edit(companySkill({ files: [{ path: 'b.md', contents: 'b' }, { path: 'c.md', contents: 'c' }] }));
+    button('Remove b.md').focus();
+    press('Remove b.md');
+    const ask = screen.getByRole('dialog', { name: 'Remove b.md?' });
+    expect(ask).toHaveTextContent('Its text goes with it.');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(button('Remove b.md')).toHaveFocus());
+    expect(box('What’s in file 1')).toHaveValue('b');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    await removes('b.md');
+    press('Save');
+    await saved('Skill saved');
+    expect(server.writes[0]!.files).toEqual([{ path: 'c.md', contents: 'c' }]);
+  });
+
+  it('an empty one goes without a question', async () => {
+    await edit();
+    for (const contents of ['', ' \n']) {
+      press('Add file');
+      type('What’s in file 1', contents);
+      press('Remove file 1');
+      expect(question()).toBeNull();
+      expect(screen.queryByRole('textbox', { name: 'Name of file 1' })).toBeNull();
+      await waitFor(() => expect(button('Add file')).toHaveFocus());
+    }
+  });
+
   it('are on the page, and go with the save', async () => {
     const server = await edit(companySkill({ files: [{ path: 'b.md', contents: 'b' }, { path: 'c.md', contents: 'c' }] }));
     type('What’s in file 1', 'bb');
@@ -640,7 +675,7 @@ describe('its files', () => {
     expect(button('Save')).toBeDisabled();
     type('Name of file 3', ' docs/a.md ');
     type('What’s in file 3', 'a');
-    press('Remove c.md');
+    await removes('c.md');
     await waitFor(() => expect(button('Add file')).toHaveFocus());
     press('Save');
     await saved('Skill saved');
@@ -683,7 +718,7 @@ describe('its files', () => {
     expect(button('Save')).toBeDisabled();
     type('What’s in file 1', `${full}x`);
     expect(box('What’s in file 1')).toHaveAccessibleDescription('This file is too big. There’s room for 256 KB of text in each.');
-    press('Remove 3.md');
+    await removes('3.md');
     type('What’s in file 1', full);
     press('Save');
     await saved('Skill saved');
@@ -693,7 +728,7 @@ describe('its files', () => {
   it('without one of them, the keyboard is on Add file, in view, also when there was no room for more', async () => {
     await edit(companySkill({ files: Array.from({ length: 16 }, (_, i) => ({ path: `f${i}.md`, contents: 'x' })) }));
     const focus = vi.spyOn(button('Add file'), 'focus');
-    press('Remove f9.md');
+    await removes('f9.md');
     await waitFor(() => expect(button('Add file')).toHaveFocus());
     // On a long page it is far up, so this one has to scroll.
     expect(focus.mock.calls).toEqual([[]]);

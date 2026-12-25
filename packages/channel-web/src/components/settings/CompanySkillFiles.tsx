@@ -5,7 +5,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { BundleFile } from '@ax/skills';
-import { Button, InsetBlock, Notice, Section, Stack, Text, TextArea, TextField } from '@project-ax/ui';
+import { Button, ConfirmAction, InsetBlock, Notice, Section, Stack, Text, TextArea, TextField } from '@project-ax/ui';
+import { afterDialogCloses } from '@/lib/focus-after-removal';
 
 const FILES_MAX = 16;
 const KB = 1024;
@@ -44,6 +45,8 @@ export function filesNeedWork(files: readonly BundleFile[]): boolean {
   );
 }
 
+const nameOf = (file: BundleFile, i: number) => file.path.trim() || `file ${i + 1}`;
+
 interface Props {
   files: readonly BundleFile[];
   onChange: (files: BundleFile[]) => void;
@@ -54,11 +57,18 @@ interface Props {
 export function CompanySkillFiles({ files, onChange, busy }: Props) {
   const add = useRef<HTMLButtonElement>(null);
   const lastName = useRef<HTMLInputElement>(null);
-  // Once it is on the page, the keyboard goes to the name of a file they added. The button that took one away went with it.
-  const [last, setLast] = useState<{ did: 'add' | 'remove' } | null>(null);
+  // Once it is on the page, the keyboard goes to the name of a file they added.
+  const [added, setAdded] = useState(0);
   useEffect(() => {
-    if (last !== null) (last.did === 'add' ? lastName : add).current?.focus();
-  }, [last]);
+    if (added > 0) lastName.current?.focus();
+  }, [added]);
+  /** The one they are asked about: which it is, and what it is called. */
+  const [removing, setRemoving] = useState<{ i: number; name: string } | null>(null);
+  function remove(i: number): void {
+    onChange(files.filter((_, n) => n !== i));
+    // The button that took it away went with it, or belongs to the next file now.
+    afterDialogCloses(() => add.current?.focus());
+  }
   const problems = problemsWith(files);
   const change = (i: number, changes: Partial<BundleFile>) => onChange(files.map((f, n) => (n === i ? { ...f, ...changes } : f)));
   return (
@@ -72,7 +82,7 @@ export function CompanySkillFiles({ files, onChange, busy }: Props) {
           ref={add}
           disabled={busy || files.length >= FILES_MAX}
           onClick={() => {
-            setLast({ did: 'add' });
+            setAdded((n) => n + 1);
             onChange([...files, { path: '', contents: '' }]);
           }}
         >
@@ -95,13 +105,10 @@ export function CompanySkillFiles({ files, onChange, busy }: Props) {
               {...(file.path.trim() === '' ? { description: 'Give it a name, such as first-reply.md.' } : {})}
               error={problems[i]?.name}
               action={{
-                label: `Remove ${file.path.trim() || `file ${i + 1}`}`,
+                label: `Remove ${nameOf(file, i)}`,
                 icon: Trash2,
                 disabled: busy,
-                onClick: () => {
-                  setLast({ did: 'remove' });
-                  onChange(files.filter((_, n) => n !== i));
-                },
+                onClick: () => (file.contents.trim() === '' ? remove(i) : setRemoving({ i, name: nameOf(file, i) })),
               }}
             />
             <TextArea
@@ -117,6 +124,16 @@ export function CompanySkillFiles({ files, onChange, busy }: Props) {
         </InsetBlock>
       ))}
       {isTooMuch(files) && <Notice tone="danger">{TOO_MUCH}</Notice>}
+      {removing !== null && (
+        <ConfirmAction
+          open
+          onOpenChange={(next) => { if (!next) setRemoving(null); }}
+          title={`Remove ${removing.name}?`}
+          description="Its text goes with it."
+          confirmLabel="Remove file"
+          onConfirm={() => remove(removing.i)}
+        />
+      )}
     </Section>
   );
 }
