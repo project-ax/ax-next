@@ -567,13 +567,13 @@ function parseIdentityAtSpawn(raw: unknown): AgentIdentityAtSpawn | null {
 // skills:for-turn — registered by @ax/skills: the skills of the person a turn
 // runs for plus the company's, or only the company's when an outsider asked.
 // The runner lists them itself; here only a change matters, so the mirror (I2,
-// no @ax/skills import) has just the two fields that show one.
+// no @ax/skills import) has just the fields that show one.
 interface SkillsForTurnInput {
   userId: string;
   outsider: boolean;
 }
 interface SkillsForTurnOutput {
-  skills: Array<{ id: string; revision: string }>;
+  skills: Array<{ id: string; revision: string; title: string }>;
 }
 
 // Structural mirror of the shared MCP server spec (I2 — no cross-plugin
@@ -3018,8 +3018,9 @@ export function createOrchestrator(
   const turnSkillsBySession = new Map<string, SessionTurnSkills>();
 
   /**
-   * One string for the skills of this turn: their ids and revisions, in no
-   * particular order. Null when we can't tell, which is not the same as no
+   * One string for the skills of this turn: their ids, revisions and titles, in no
+   * particular order. The agent is told the title too, and it can change without the
+   * skill: its author gets another name, or somebody shares one called the same. Null when we can't tell, which is not the same as no
    * skills: the read failed, or nothing here has skills at all (a preset
    * without @ax/skills). It never throws: a chat runs either way.
    */
@@ -3030,7 +3031,7 @@ export function createOrchestrator(
         userId: ctx.userId,
         outsider: isOutsiderTurn(ctx),
       });
-      return JSON.stringify(skills.map((s) => JSON.stringify([s.id, s.revision])).sort());
+      return JSON.stringify(skills.map((s) => JSON.stringify([s.id, s.revision, s.title])).sort());
     } catch (err) {
       // Name and code only: a message could carry somebody's skill text.
       ctx.logger.warn('turn_skills_read_failed', { ...errorLogFields(err) });

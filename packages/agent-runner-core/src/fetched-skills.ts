@@ -34,6 +34,7 @@ import {
   writeSkillFiles,
   type SkillFile,
 } from './skill-files.js';
+import { skillMdWithToldTitle, withToldTitle } from './told-title.js';
 
 const OPENS_AT_ONCE = 8;
 /**
@@ -83,14 +84,17 @@ export async function materializeFetchedSkills(
     if (wanted.size === 0) return { loaded: 0, failed: [] };
 
     let arrivedBytes = 0;
-    const open = async ({ id }: ListedSkill): Promise<SkillFile[]> => {
+    const open = async (skill: ListedSkill): Promise<SkillFile[]> => {
+      const { id } = skill;
       // What is here already fills the room, and this one is further down the list.
       if (arrivedBytes > roomBytes) throw new NoRoomError();
       const answer = (await clock.within(() =>
         client.call('skill.open', { id }),
       )) as SkillOpenResponse | null;
       if (answer?.id !== id) throw new SkillFilesError('the answer is for another skill');
-      const files = checkSkillFiles(id, answer.files);
+      const files = checkSkillFiles(id, answer.files).map((file) =>
+        file.path === 'SKILL.md' ? { ...file, contents: skillMdWithToldTitle(skill, file.contents) } : file,
+      );
       arrivedBytes += bytesIn(files);
       return files;
     };
@@ -185,7 +189,9 @@ async function addSkill(skillsDir: string, id: string, files: SkillFile[]): Prom
 }
 
 /** What the agent finds where a skill should have been. */
-function noteInPlaceOf({ id, title, description }: ListedSkill): SkillFile {
+function noteInPlaceOf(skill: ListedSkill): SkillFile {
+  const { id, title } = skill;
+  const description = withToldTitle(skill, skill.description);
   return {
     path: 'SKILL.md',
     contents: buildSkillMd(

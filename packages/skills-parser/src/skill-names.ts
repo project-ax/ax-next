@@ -4,6 +4,9 @@ import { firstHiddenCharacter } from '@ax/core/surface-text';
 /** The longest name people see for a skill, in UTF-16 code units, like every other length here. */
 export const SKILL_TITLE_MAX = 60;
 
+/** The longest description a skill is saved with. */
+export const SKILL_DESCRIPTION_MAX = 240;
+
 /** The longest skill id (`NAME_RE` in manifest.ts). */
 const SKILL_ID_MAX = 64;
 

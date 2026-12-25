@@ -8,9 +8,11 @@
 // 240-character descriptions, not one description arrives whole, so the model
 // can't tell when a skill applies.
 //
-// 40,000 characters holds 100 skills at the longest name (64) and description
-// (240) AX allows, about 31,000, plus connectors and the CLI's own skills.
-// `bundled-skills-real-sdk.e2e.test.ts` checks both on the real binary.
+// 40,000 characters holds 100 skills at the longest name (64), title (60) and
+// description (240) AX allows: the whole listing is about 38,700 then, the CLI's
+// own skills included, which leaves room for a few connectors. Past that the
+// CLI cuts descriptions off at the end, and a title is at the front of its own.
+// `bundled-skills-real-sdk.e2e.test.ts` checks this on the real binary.
 //
 // Ordering contract: session-options.ts spreads this AFTER ...providerEnv, in
 // the same floor as buildBundledSkillsEnv(). A credential slot with this name

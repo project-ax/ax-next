@@ -273,6 +273,8 @@ describe("a changed skill list reaches the agent at its next message", () => {
     ['a skill was edited', [skill('a', 'a2'), skill('b', 'b1')]],
     ['a skill was added', [skill('a', 'a1'), skill('b', 'b1'), skill('c', 'c1')]],
     ['a skill was removed', [skill('a', 'a1')]],
+    // Its author has another name, or another skill is called the same by now. The skill is as it was.
+    ['only what a skill is called changed', [{ ...skill('a', 'a1'), title: 'a (Noor)' }, skill('b', 'b1')]],
     ['the last skill was removed', []],
   ])('%s: the next message gets a fresh sandbox, and the one after stays in it', async (_why, next) => {
     const t = await setup();

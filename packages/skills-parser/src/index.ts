@@ -24,6 +24,7 @@ export {
   isReservedTitle,
   isUsableTitle,
   RESERVED_SKILL_IDS,
+  SKILL_DESCRIPTION_MAX,
   SKILL_TITLE_MAX,
   skillIdFromTitle,
   suffixedSkillId,

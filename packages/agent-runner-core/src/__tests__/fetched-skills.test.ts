@@ -10,7 +10,7 @@ import {
   type SkillListResponse,
   type SkillOpenResponse,
 } from '@ax/ipc-protocol';
-import { parseSkillManifest, splitSkillMd } from '@ax/skills-parser';
+import { parseSkillManifest, splitSkillMd, titleOf } from '@ax/skills-parser';
 import { materializeFetchedSkills } from '../fetched-skills.js';
 import { materializeInstalledSkillsFromEnv } from '../installed-skills.js';
 
@@ -44,7 +44,7 @@ async function unlock(dir: string): Promise<void> {
 
 const listed = (id: string, over: Partial<Listed> = {}): Listed => ({
   id,
-  title: `Title of ${id}`,
+  title: titleOf({ id }),
   description: `Does ${id}.`,
   revision: 'r1',
   ...over,
@@ -167,6 +167,28 @@ describe('materializeFetchedSkills', () => {
   });
 });
 
+describe('what the agent is told a skill is called', () => {
+  const descriptionOf = async (id: string) => parseSkillManifest(splitSkillMd(await skillText(id))!.manifestYaml);
+
+  it('is its title on the list, when the id says another one, with the rest of the skill as it was', async () => {
+    const files: Files = [...textOnly('compare-quotes'), { path: 'references/style.md', contents: 'Short.' }];
+    const { client } = host(
+      [listed('compare-quotes', { title: 'Supplier check (Noor Haddad)' }), listed('meeting-notes')],
+      (id) => ({ id, files: id === 'compare-quotes' ? files : textOnly(id) }),
+    );
+    await materializeFetchedSkills(client, root);
+
+    expect(await descriptionOf('compare-quotes')).toMatchObject({
+      ok: true,
+      value: { description: 'Supplier check (Noor Haddad): Does compare-quotes.' },
+    });
+    expect(splitSkillMd(await skillText('compare-quotes'))!.bodyMd).toBe('Body of compare-quotes.\n');
+    expect(await fs.readFile(path.join(root, 'skills/compare-quotes/references/style.md'), 'utf8')).toBe('Short.');
+    // Not a byte of the others is touched.
+    expect(await skillText('meeting-notes')).toBe(skillMd('meeting-notes'));
+  });
+});
+
 describe('a skill that cannot be loaded', () => {
   it('leaves a note in its place, with its real name and description, and the others load', async () => {
     const title = 'Pay: "review" #1';
@@ -180,7 +202,7 @@ describe('a skill that cannot be loaded', () => {
     const { manifestYaml, bodyMd } = splitSkillMd(await skillText('salary-review'))!;
     expect(parseSkillManifest(manifestYaml)).toMatchObject({
       ok: true,
-      value: { id: 'salary-review', title, description },
+      value: { id: 'salary-review', title, description: `${title}: ${description}` },
     });
     expect(bodyMd.trim()).toBe(STUB_TEXT);
     expect(await modeOf(path.join(root, 'skills', 'salary-review'))).toBe(0o555);
@@ -203,7 +225,7 @@ describe('a skill that cannot be loaded', () => {
     const text = await skillText('meeting-notes');
     const cliFrontmatter = /^---\s*\n([\s\S]*?)---\s*\n?/.exec(text)!;
     expect(text.slice(cliFrontmatter[0].length).trim()).toBe(STUB_TEXT);
-    expect(parseSkillManifest(cliFrontmatter[1]!)).toMatchObject({ ok: true, value: { title, description } });
+    expect(parseSkillManifest(cliFrontmatter[1]!)).toMatchObject({ ok: true, value: { title, description: `${title}: ${description}` } });
   });
 
   it.each<[string, unknown]>([

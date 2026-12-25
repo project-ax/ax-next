@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { TOLD_DESCRIPTION_MAX } from '@ax/agent-runner-core';
 import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
 import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
 import { buildBundledSkillsEnv } from '../bundled-skills-env.js';
@@ -272,18 +273,20 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
 
   // -- 100 skills with full descriptions --------------------------------------
 
-  /** 100 skills, 3 KiB each, whose 240-character descriptions all end differently. */
+  /** 100 skills, 3 KiB each, as big as AX allows: 64-character ids, and 240-character descriptions that all end differently, each with a 60-character title in front. */
   async function project100Skills(): Promise<string[]> {
     const descriptions: string[] = [];
     for (let i = 0; i < 100; i += 1) {
-      const id = `skill-${String(i).padStart(3, '0')}`;
-      const description = `Use this when the person asks for number ${i}. `.padEnd(232, 'and more ').concat(` END-${String(i).padStart(3, '0')}`);
-      expect(description).toHaveLength(240);
+      const n = String(i).padStart(3, '0');
+      const id = `skill-${n}-`.padEnd(64, 'x');
+      const title = `Skill number ${n} `.padEnd(60, 'of many ').replace(/ $/, 's');
+      const description = `${title}: ${`Use this when the person asks for number ${i}. `.padEnd(232, 'and more ')} END-${n}`;
+      expect(description).toHaveLength(TOLD_DESCRIPTION_MAX);
       descriptions.push(description);
       await fs.mkdir(path.join(cfg, 'skills', id));
       await fs.writeFile(
         path.join(cfg, 'skills', id, 'SKILL.md'),
-        `---\nname: ${id}\ntitle: "Skill number ${i}"\ndescription: ${JSON.stringify(description)}\nversion: 0\n---\n${'Step by step. '.repeat(220)}\n`,
+        `---\nname: ${id}\ntitle: "${title}"\ndescription: ${JSON.stringify(description)}\nversion: 0\n---\n${'Step by step. '.repeat(220)}\n`,
       );
     }
     return descriptions;

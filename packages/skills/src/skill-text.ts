@@ -11,13 +11,14 @@ import {
   isUsableTitle,
   loadAsWritten,
   parseSkillManifest,
+  SKILL_DESCRIPTION_MAX,
   skillIdFromTitle,
   splitSkillMd,
   titleOf,
 } from '@ax/skills-parser';
 import type { SkillsScanInput, SkillsScanOutput, SkillText } from './types.js';
 
-export const DESCRIPTION_MAX = 240;
+export const DESCRIPTION_MAX = SKILL_DESCRIPTION_MAX;
 /** As long as the steps an agent may write (`skill.propose`). */
 export const STEPS_MAX = 512 * 1024;
 

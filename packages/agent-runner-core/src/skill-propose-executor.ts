@@ -19,6 +19,7 @@ import { constants as fsConstants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { IpcClient, SkillProposeRequest, SkillProposeResponse, ToolCall } from '@ax/ipc-protocol';
 import { checkDraftPath } from '@ax/tool-skill-propose';
+import { withoutToldTitle } from './told-title.js';
 
 const KIB = 1024;
 const MAX_FILES = 16;
@@ -72,7 +73,7 @@ export function createSkillProposeExecutor({ userFilesRoot, client }: CreateSkil
     const files = await readExtraFiles(draftDir);
 
     const request: SkillProposeRequest = {
-      manifestYaml,
+      manifestYaml: replaces === undefined ? manifestYaml : withoutToldTitle(manifestYaml),
       bodyMd,
       files,
       asked,

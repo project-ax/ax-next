@@ -33,6 +33,7 @@
 
 import { promises as fs, type Dirent } from 'node:fs';
 import * as path from 'node:path';
+import { TOLD_DESCRIPTION_MAX } from '@ax/agent-runner-core';
 import { clampCodeUnits } from '@ax/core';
 import { parseSkillManifest, splitSkillMd } from '@ax/skills-parser';
 import type { ParsedManifest } from '@ax/skills-parser';
@@ -42,7 +43,7 @@ export interface DiscoveredSkill {
   id: string;
   /** `name:` from the manifest. Usually equal to `id`, but not guaranteed. */
   name: string;
-  /** `description:` from the manifest. Always ≤ 240 chars (parser-enforced). */
+  /** `description:` from the manifest, with the skill's title in front if its id doesn't say it (`told-title.ts`). */
   description: string;
   /** Absolute path to the bundle dir, so the model can Read/Bash inside it. */
   dir: string;
@@ -164,11 +165,11 @@ async function loadSkill(
     return undefined;
   }
 
-  const parsed = parseSkillManifest(split.manifestYaml);
+  const parsed = parseSkillManifest(split.manifestYaml, { descriptionMax: TOLD_DESCRIPTION_MAX });
   if (!parsed.ok) {
     // The parse CODE is the payload here. Repo history: an
     // "authored-skill-not-found" symptom turned out to be an *invalid*
-    // SKILL.md (a description over 240 chars, or a non-slug name), not a
+    // SKILL.md (a description that is too long, or a non-slug name), not a
     // missing file — and the silence around it cost real debugging time. Say
     // which skill and say which rule it broke. Not the message: it quotes the
     // skill, which is somebody's private text.
@@ -206,7 +207,7 @@ function errText(err: unknown): string {
 /**
  * The most the section below may take, in characters. The claude-sdk runner gives
  * the CLI's own listing the same (`skill-listing-env.ts`): room for 100 skills at
- * the longest name and description we allow.
+ * the longest name, title and description we allow.
  */
 const SECTION_MAX_CHARS = 40_000;
 

@@ -1,5 +1,5 @@
 import { load as yamlLoad, YAMLException } from 'js-yaml';
-import { isUsableTitle } from './skill-names.js';
+import { isUsableTitle, SKILL_DESCRIPTION_MAX } from './skill-names.js';
 
 /**
  * Every code `parseSkillManifest` can fail with — the one list (TASK-1018).
@@ -171,7 +171,8 @@ function parseConnectors(raw: unknown): ConnectorsResult {
   return { ok: true, value: out };
 }
 
-export function parseSkillManifest(yaml: string): ParseResult {
+/** `descriptionMax` is for a SKILL.md in a sandbox, whose description can have the skill's title in front. */
+export function parseSkillManifest(yaml: string, { descriptionMax = SKILL_DESCRIPTION_MAX } = {}): ParseResult {
   // Step 1: parse YAML
   let parsed: unknown;
   try {
@@ -234,8 +235,8 @@ export function parseSkillManifest(yaml: string): ParseResult {
   if (typeof rawDesc !== 'string' || rawDesc.length === 0) {
     return err('invalid-description', '"description" must be a non-empty string.');
   }
-  if (rawDesc.length > 240) {
-    return err('invalid-description', `"description" must be ≤ 240 characters, got ${rawDesc.length}.`);
+  if (rawDesc.length > descriptionMax) {
+    return err('invalid-description', `"description" must be ≤ ${descriptionMax} characters, got ${rawDesc.length}.`);
   }
   const description = rawDesc;
 

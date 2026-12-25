@@ -976,7 +976,7 @@ describe('aisdk runner — parity', () => {
 
     await expect(main()).resolves.toBe(0);
 
-    expect(JSON.stringify(sentPrompts[0])).toContain('meeting-notes — Writes up a meeting.');
+    expect(JSON.stringify(sentPrompts[0])).toContain('meeting-notes — Title of meeting-notes: Writes up a meeting.');
     expect(JSON.stringify(shippedEntries().find((e) => e.role === 'tool'))).toContain(
       "We couldn't load this skill just now. Tell the person, and carry on without it.",
     );

@@ -64,6 +64,19 @@ describe('skill_propose', () => {
     expect(SkillProposeRequestSchema.safeParse(call.mock.calls[0]![1]).success).toBe(true);
   });
 
+  it('takes off the title that a change copied from the agent’s list, and leaves a new skill alone', async () => {
+    const copied = '---\ntitle: Supplier check\ndescription: "Supplier check: Compares quotes."\n---\nSteps.\n';
+    await write({ 'SKILL.md': copied });
+    const change = propose({ replaces: 'compare-quotes' });
+    await change.out;
+    expect(change.call.mock.calls[0]![1]).toMatchObject({ manifestYaml: 'title: Supplier check\ndescription: Compares quotes.\n' });
+
+    await write({ 'SKILL.md': copied });
+    const fresh = propose();
+    await fresh.out;
+    expect(fresh.call.mock.calls[0]![1]).toMatchObject({ manifestYaml: 'title: Supplier check\ndescription: "Supplier check: Compares quotes."' });
+  });
+
   it('takes Windows line ends and a byte order mark', async () => {
     await write({ 'SKILL.md': `\uFEFF---\r\n${FRONTMATTER}\r\n---\r\nSteps.\r\n` });
     const { call, out } = propose();

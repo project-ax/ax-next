@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TOLD_DESCRIPTION_MAX } from '@ax/agent-runner-core';
 import type { ParsedManifest } from '@ax/skills-parser';
 import {
   buildSkillsPromptSection,
@@ -136,16 +137,23 @@ describe('discoverInstalledSkills', () => {
     expect(skills.some((s) => s.id === 'evil' || s.name === 'evil')).toBe(false);
   });
 
+  it('takes the longest description with the longest title in front', async () => {
+    const description = `${'t'.repeat(60)}; ${'d'.repeat(240)}`;
+    expect(description).toHaveLength(TOLD_DESCRIPTION_MAX);
+    await plantSkill('renamed', { description });
+    expect(await discoverInstalledSkills({ configDir })).toMatchObject([{ id: 'renamed', description }]);
+  });
+
   it('skips a malformed SKILL.md, loads the rest, and logs the parse code', async () => {
     const stderr = vi
       .spyOn(process.stderr, 'write')
       .mockImplementation(() => true);
 
     await plantSkill('good-one');
-    // > 240 chars. This is the exact shape behind the historical
+    // Longer than any description with its title in front. This is the exact shape behind the historical
     // "authored-skill-not-found" false alarm: the file was there, the manifest
     // was invalid, and the silence cost real debugging time.
-    await plantSkill('too-chatty', { description: 'x'.repeat(241) });
+    await plantSkill('too-chatty', { description: 'x'.repeat(TOLD_DESCRIPTION_MAX + 1) });
     // A non-slug name — the other half of that same false alarm.
     await plantSkill('shouty', { name: 'NotASlug' });
     // No frontmatter fence at all.
@@ -313,8 +321,8 @@ describe('buildSkillsPromptSection', () => {
     expect(section).not.toContain('the long body');
   });
 
-  /** `count` skills as big as AX allows: 64-character names, 240-character descriptions that all end differently. */
-  const biggest = (count: number, descriptionLength = 240): DiscoveredSkill[] =>
+  /** `count` skills as big as AX allows: 64-character names, and the longest descriptions with the longest titles in front, that all end differently. */
+  const biggest = (count: number, descriptionLength = TOLD_DESCRIPTION_MAX): DiscoveredSkill[] =>
     Array.from({ length: count }, (_, i) => ({
       ...skills[0]!,
       name: `skill-${i}-`.padEnd(64, 'x'),

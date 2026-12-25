@@ -175,7 +175,8 @@ function startChat() {
 const ALPHA = { id: 'alpha-one', description: 'Alpha words.' };
 const BETA = { id: 'beta-two', description: 'Beta words.' };
 const GAMMA = { id: 'gamma-three', description: 'Gamma words.' };
-const SECRET = { id: 'severance-letters', description: 'Private words.' };
+// With its title in front, as a renamed skill is written for the agent (`told-title.ts` in @ax/agent-runner-core).
+const SECRET = { id: 'severance-letters', description: 'Goodbye letters: Private words.' };
 
 describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
   it('is told about new, changed and deleted skills, each once, and forgets nothing', async () => {
@@ -198,6 +199,17 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     expect(said(deleted.asked)).toEqual(['one', 'reply one', 'two', 'reply two', 'three', 'reply three', 'four']);
   }, 120_000);
 
+  it('is told what a skill is called now, when only that has changed, and once', async () => {
+    const called = (title: string) => ({ ...BETA, description: `${title}: ${BETA.description}` });
+    const chat = startChat();
+    await chat.turn('one', [ALPHA, BETA], [{ text: 'reply one' }]);
+    for (const title of ['Supplier check', 'Supplier check (Noor Haddad)']) {
+      const renamed = await chat.turn(title, [ALPHA, called(title)], [{ text: 'ok' }]);
+      expect([times(renamed.asked, `- beta-two: ${title}: Beta words.`), times(renamed.asked, 'Beta words.'), times(renamed.asked, LIST_STARTS)]).toEqual([1, 1, 1]);
+      expect(await chat.turn('again', [ALPHA, called(title)], [{ text: 'ok' }])).toMatchObject({ untouched: true, outcome: 'appended' });
+    }
+  }, 120_000);
+
   it('hears nothing twice while its skills stay the same', async () => {
     const chat = startChat();
     await chat.turn('one', [ALPHA, BETA], [{ text: 'reply one' }]);
@@ -218,9 +230,9 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     await chat.turn('one', [shared, SECRET], [{ text: 'reply one' }]);
 
     const outsider = await chat.turn('two', [shared], [{ text: 'reply two' }], { outsider: true });
-    expect(outsider.calls.join()).not.toMatch(/severance|Private words/);
+    expect(outsider.calls.join()).not.toMatch(/severance|Goodbye|Private words/);
     expect(times(outsider.asked, 'Company words.')).toBe(1);
-    expect(chat.host.rows.join()).not.toMatch(/severance|Private words/);
+    expect(chat.host.rows.join()).not.toMatch(/severance|Goodbye|Private words/);
 
     const owner = await chat.turn('three', [shared, SECRET], [{ text: 'reply three' }]);
     expect([times(owner.asked, 'Private words.'), times(owner.asked, 'Company words.'), times(owner.asked, LIST_STARTS)]).toEqual([1, 1, 1]);
@@ -384,13 +396,13 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
   ])("in doubt, shows an outsider's model nothing of the old list, and the owner's all of it again: %s, %s", async (code, _what, damage, failures) => {
     const chat = await doubtfulChat(damage);
     const outsider = await chat.turn('two', [ALPHA], [{ text: 'reply two' }], { outsider: true, failures });
-    expect(outsider.calls.join()).not.toMatch(/severance|Private words/);
+    expect(outsider.calls.join()).not.toMatch(/severance|Goodbye|Private words/);
     expect(chat.log()).toEqual([`{"event":"old_skill_list_blanked","code":"${code}"}\n`]);
     expect(said(outsider.asked)).toEqual(['one', 'reply one', 'two']);
     // The host's record only grew.
     expect(outsider.outcome).toBe('appended');
     expect(chat.host.rows.slice(0, chat.record.length)).toEqual(chat.record);
-    expect(chat.host.rows.slice(chat.record.length).join()).not.toMatch(/severance|Private words/);
+    expect(chat.host.rows.slice(chat.record.length).join()).not.toMatch(/severance|Goodbye|Private words/);
 
     const owner = await chat.turn('three', [ALPHA, SECRET], [{ text: 'reply three' }]);
     expect(times(owner.asked, 'Private words.')).toBe(1);
@@ -402,7 +414,7 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     const chat = await doubtfulChat(damage);
     const outsider = await chat.turn(['two', 'three', '/compact'], [ALPHA], [{ text: 'reply two' }, { text: 'reply three' }], { outsider: true });
     expect(chat.log()).toEqual(['{"event":"old_skill_list_blanked","code":"unknown-list"}\n']);
-    expect(outsider.calls.join()).not.toMatch(/severance|Private words/);
+    expect(outsider.calls.join()).not.toMatch(/severance|Goodbye|Private words/);
     expect(outsider.calls.length).toBeGreaterThanOrEqual(3);
     // The record is what it was, and then all that the outsider's sandbox wrote.
     expect(outsider.outcome).toBe('appended');
@@ -419,7 +431,7 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
   it('answers an outsider without the history when all else fails, and the owner with it', async () => {
     const chat = await doubtfulChat();
     const outsider = await chat.turn('two', [ALPHA], [{ text: 'reply two' }], { outsider: true, failures: Infinity });
-    expect(outsider.calls.join()).not.toMatch(/severance|Private words/);
+    expect(outsider.calls.join()).not.toMatch(/severance|Goodbye|Private words/);
     expect(chat.log()).toContain('{"event":"old_transcript_held_back","code":"failed"}\n');
     expect(said(outsider.asked)).toEqual(['two']);
     expect(times(outsider.asked, 'Alpha words.')).toBe(1);

@@ -39,6 +39,7 @@ export {
 export type { ProjectedMcpServer, ProjectedMcpServers } from './projected-mcp-servers.js';
 export { buildSystemPrompt } from './prompt-engine.js';
 export { createSkillProposeExecutor } from './skill-propose-executor.js';
+export { TOLD_DESCRIPTION_MAX } from './told-title.js';
 export { createArtifactPublishExecutor } from './artifact-publish-executor.js';
 export type {
   ArtifactPublishOutput,
