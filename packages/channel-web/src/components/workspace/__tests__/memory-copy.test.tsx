@@ -298,8 +298,9 @@ describe('memory-copy — the Updated receipt (TASK-634)', () => {
       expect(uncorrectMock).toHaveBeenCalledWith('a1', { id: 'mem-new', restore: 'm1' }),
     );
     expect(await screen.findByText(MEMORY_FIX_UNDONE, VISIBLE)).toBeInTheDocument();
-    expect(screen.getByRole('status').textContent).toBe(MEMORY_FIX_UNDONE);
     await waitFor(() => expect(recallMock.mock.calls.length).toBeGreaterThan(recallsBefore));
+    // While the list reads again, "Loading memories" is a status too.
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(MEMORY_FIX_UNDONE));
     // Neither Forget's Undo nor a re-save stands in for it.
     expect(unforgetMock).not.toHaveBeenCalled();
     expect(rememberMock).not.toHaveBeenCalled();
