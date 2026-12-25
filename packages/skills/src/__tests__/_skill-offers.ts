@@ -12,7 +12,6 @@ import type { Kysely } from 'kysely';
 import { createBlobBundleStore } from '../blob-bundle-store.js';
 import type { SkillsDatabase } from '../migrations.js';
 import { createSkillsPlugin } from '../plugin.js';
-import { createSkillsStore, type SkillsStore } from '../store.js';
 import type {
   BundleFile,
   Offer,
@@ -29,6 +28,7 @@ import type {
 } from '../types.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
 import { createFakeWeb, type Answer } from './_fake-web.js';
+import { companySkills, type CompanySkills } from './_company-skills.js';
 import { personSkills, type PersonSkills } from './_person-skills.js';
 
 // An agent offers a skill (`skills:propose`), its person reads it (`skills:offers`,
@@ -41,7 +41,7 @@ export type Propose = Partial<SkillsProposeInput> & { title?: string; descriptio
 export interface Fixture {
   h: TestHarness;
   db: Kysely<SkillsDatabase>;
-  company: SkillsStore;
+  company: CompanySkills;
   personal: PersonSkills;
   /** What the agent does. Noor's agent, in one chat, unless `turn` says otherwise. */
   propose(draft?: Propose, turn?: Turn): Promise<SkillsProposeOutput>;
@@ -134,7 +134,7 @@ export function useOffers(): { boot(options?: BootOptions): Promise<Fixture>; co
     return {
       h,
       db,
-      company: createSkillsStore(db, files),
+      company: companySkills(db, files),
       personal: personSkills(db, files),
       propose,
       offered: async (draft, turn) => {

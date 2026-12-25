@@ -36,12 +36,6 @@ export interface NewText {
   files?: BundleFile[];
 }
 
-export interface UpsertInput extends NewText {
-  id: string;
-  /** Who shared their own copy with this id. Absent = leave the author as it is (none, on a new skill). */
-  authorUserId?: string;
-}
-
 export interface SkillsStore {
   list(): Promise<SkillSummary[]>;
   /** Every company skill with a readable manifest, as `buildTurnList` takes them. */
@@ -49,8 +43,6 @@ export interface SkillsStore {
   get(skillId: string): Promise<SkillDetail | null>;
   /** One of {@link listForTurn}'s with its steps. All of it is from one read, so `contentKey` is this text's. */
   readStored(skillId: string): Promise<(StoredSkill & { steps: string }) | null>;
-  /** Put this under this id, whatever is there. */
-  upsert(input: UpsertInput): Promise<'created' | 'updated'>;
   /** Add a skill with this title, under a free id made from it. Null: another one has the title. */
   add(input: NewText & { title: string }): Promise<string | null>;
   /** Change it, if `revision` is still the version there is (`StoredSkill.contentKey`) and no other has the title. */
@@ -111,9 +103,6 @@ export function createSkillsStore(
     };
   }
 
-  /** What a new row has where a write says nothing. */
-  const fresh = () => ({ default_attached: false, bundle_tree_sha: null, created_at: new Date() });
-
   return {
     async list() {
       const rows = await db
@@ -154,26 +143,6 @@ export function createSkillsStore(
       return row === undefined || skill === undefined ? null : { ...skill, steps: row.body_md };
     },
 
-    async upsert(input) {
-      const columns = await columnsOf(input);
-      return db.transaction().execute(async (tx) => {
-        await lockCompanysSkills(tx);
-        const inserted = await tx
-          .insertInto('skills_v1_skills')
-          .values({ ...fresh(), ...columns, skill_id: input.id, author_user_id: input.authorUserId ?? null })
-          .onConflict((oc) => oc.column('skill_id').doNothing())
-          .returning('skill_id')
-          .executeTakeFirst();
-        if (inserted !== undefined) return 'created';
-        await tx
-          .updateTable('skills_v1_skills')
-          .set({ ...columns, ...(input.authorUserId !== undefined ? { author_user_id: input.authorUserId, author_skill_id: null } : {}) })
-          .where('skill_id', '=', input.id)
-          .execute();
-        return 'updated';
-      });
-    },
-
     async add({ title, ...input }) {
       const columns = await columnsOf(input);
       return db.transaction().execute(async (tx) => {
@@ -182,7 +151,15 @@ export function createSkillsStore(
         const id = skillIdFromTitle(title, await readCompanyIds(tx));
         await tx
           .insertInto('skills_v1_skills')
-          .values({ ...fresh(), ...columns, skill_id: id, manifest_yaml: renameSkillManifest(input.manifestYaml, id), author_user_id: null })
+          .values({
+            default_attached: false,
+            bundle_tree_sha: null,
+            ...columns,
+            skill_id: id,
+            manifest_yaml: renameSkillManifest(input.manifestYaml, id),
+            author_user_id: null,
+            created_at: new Date(),
+          })
           .execute();
         return id;
       });

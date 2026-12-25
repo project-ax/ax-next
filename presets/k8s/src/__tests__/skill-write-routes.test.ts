@@ -88,7 +88,7 @@ beforeAll(async () => {
 
   const noor = h.ctx({ userId: 'noor' });
   const triage = { manifestYaml: 'name: triage\ndescription: Sort new mail.\nversion: 1\n', bodyMd: 'Sort it.' };
-  await h.bus.call('skills:upsert', noor, triage);
+  await h.bus.call('skills:upsert', noor, { ...triage, asNew: true });
   // Noor's own, straight into the table: only her yes to an offer adds one.
   const db = new pg.Client({ connectionString: container.getConnectionUri() });
   await db.connect();

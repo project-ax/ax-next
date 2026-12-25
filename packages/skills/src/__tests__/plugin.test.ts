@@ -172,34 +172,23 @@ describe('@ax/skills service hooks (round-trip)', () => {
     const result = await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
       'skills:upsert',
       h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY },
+      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true },
     );
     expect(result.skillId).toBe('github');
     expect(result.created).toBe(true);
   });
 
-  it('second skills:upsert with same name returns { created: false } and updates body', async () => {
+  it('skills:upsert of the version somebody saw changes it, and returns { created: false }', async () => {
     const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
-      'skills:upsert',
-      h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY },
-    );
+    await h.bus.call('skills:upsert', h.ctx(), { asNew: true, manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY });
+    const read = () => h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), { skillId: 'github' });
 
-    const updatedBody = '# Updated GitHub\n';
-    const result = await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
-      'skills:upsert',
-      h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: updatedBody },
-    );
-    expect(result.created).toBe(false);
-
-    const detail = await h.bus.call<SkillsGetInput, SkillsGetOutput>(
-      'skills:get',
-      h.ctx(),
-      { skillId: 'github' },
-    );
-    expect(detail.bodyMd).toBe(updatedBody);
+    const updated = { manifestYaml: SAMPLE_MANIFEST, bodyMd: '# Updated GitHub\n' };
+    const { revision } = await read();
+    expect(
+      await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), { ...updated, onlyIfRevision: revision! }),
+    ).toEqual({ skillId: 'github', created: false });
+    expect(await read()).toMatchObject(updated);
   });
 
   // Only their own yes, or their own edit, writes a person's skill. Whoever still
@@ -211,14 +200,38 @@ describe('@ax/skills service hooks (round-trip)', () => {
   ])('skills:upsert writes only the company’s skills: %o is refused', async (whose) => {
     const h = await makeHarness();
     await expect(
-      h.bus.call('skills:upsert', h.ctx(), { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'mine', ...whose }),
+      h.bus.call('skills:upsert', h.ctx(), { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'mine', ...whose, asNew: true }),
     ).rejects.toMatchObject({ code: 'invalid-payload' });
     expect(await h.bus.call('skills:list', h.ctx(), { ownerUserId: 'alice' })).toEqual({ skills: [] });
+  });
+
+  // `onlyIfNew` is what "add it" was called before. A call that still says so means "never over what is there".
+  it.each([
+    { onlyIfNew: true },
+    {},
+    { asNew: undefined, onlyIfRevision: undefined },
+    { asNew: false },
+    { asNew: true, onlyIfRevision: 'the one there is' },
+    { onlyIfNew: true, asNew: true },
+    { onlyIfRevision: 7 },
+  ])('skills:upsert writes nothing for who doesn’t say whether it is new or which version they saw: %o', async (how) => {
+    const h = await makeHarness();
+    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true });
+    const before = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), { skillId: 'github' });
+    const mine = { ...how, ...(how.onlyIfRevision === 'the one there is' ? { onlyIfRevision: before.revision } : {}) };
+    for (const manifestYaml of [SAMPLE_MANIFEST, 'name: other\ndescription: Another.\n']) {
+      await expect(
+        h.bus.call('skills:upsert', h.ctx(), { manifestYaml, bodyMd: 'mine', ...mine }),
+      ).rejects.toMatchObject({ code: 'invalid-payload' });
+    }
+    expect((await h.bus.call<SkillsListInput, SkillsListOutput>('skills:list', h.ctx(), {})).skills.map((s) => s.id)).toEqual(['github']);
+    expect(await h.bus.call('skills:get', h.ctx(), { skillId: 'github' })).toEqual(before);
   });
 
   it('skills:upsert + skills:resolve round-trip a bundle via the blob store', async () => {
     const h = await makeHarness();
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: SAMPLE_MANIFEST,
       bodyMd: SAMPLE_BODY,
       files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
@@ -240,6 +253,7 @@ describe('@ax/skills service hooks (round-trip)', () => {
     // First plugin instance writes the bundle.
     const h1 = await makeHarness({ blobServices: sharedBlob });
     await h1.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h1.ctx(), {
+      asNew: true,
       manifestYaml: SAMPLE_MANIFEST,
       bodyMd: SAMPLE_BODY,
       files: [{ path: 'data/x.json', contents: '{"k":1}' }],
@@ -268,7 +282,7 @@ describe('@ax/skills service hooks (round-trip)', () => {
         'skills:upsert',
         h.ctx(),
         // name starts with uppercase — invalid-name
-        { manifestYaml: 'name: GitHub\ndescription: Bad name.\n', bodyMd: '' },
+        { manifestYaml: 'name: GitHub\ndescription: Bad name.\n', bodyMd: '', asNew: true },
       );
     } catch (err) {
       caught = err;
@@ -282,7 +296,7 @@ describe('@ax/skills service hooks (round-trip)', () => {
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
       'skills:upsert',
       h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY },
+      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true },
     );
 
     const { skills } = await h.bus.call<SkillsListInput, SkillsListOutput>(
@@ -302,7 +316,7 @@ describe('@ax/skills service hooks (round-trip)', () => {
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
       'skills:upsert',
       h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY },
+      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true },
     );
 
     const detail = await h.bus.call<SkillsGetInput, SkillsGetOutput>(
@@ -335,7 +349,7 @@ describe('@ax/skills service hooks (round-trip)', () => {
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
       'skills:upsert',
       h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY },
+      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true },
     );
 
     const { skills } = await h.bus.call<SkillsResolveInput, SkillsResolveOutput>(
@@ -350,7 +364,7 @@ describe('@ax/skills service hooks (round-trip)', () => {
 
   it("skills:delete never takes the company's when somebody means a person's", async () => {
     const h = await makeHarness();
-    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY });
+    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true });
     for (const whose of [{ scope: 'user', ownerUserId: 'alice' }, { ownerUserId: 'alice' }, { scope: 'user' }]) {
       await expect(h.bus.call('skills:delete', h.ctx(), { skillId: 'github', ...whose })).rejects.toMatchObject({ code: 'invalid-payload' });
     }
@@ -362,7 +376,7 @@ describe('@ax/skills service hooks (round-trip)', () => {
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
       'skills:upsert',
       h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY },
+      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true },
     );
 
     await h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>(
@@ -390,6 +404,7 @@ describe('@ax/skills service hooks (round-trip)', () => {
       'skills:upsert',
       h.ctx(),
       {
+        asNew: true,
         manifestYaml: 'name: heartbeat\ndescription: Daily check-in.\nversion: 1\n',
         bodyMd: '# heartbeat\n',
         defaultAttached: true,
@@ -398,7 +413,7 @@ describe('@ax/skills service hooks (round-trip)', () => {
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
       'skills:upsert',
       h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY },
+      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true },
     );
 
     const out = await h.bus.call<
@@ -456,6 +471,7 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
 
     // Upsert 'github' globally.
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: SAMPLE_MANIFEST,
       bodyMd: 'global body',
     });
@@ -485,6 +501,7 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
 
     // Upsert 'github' globally.
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: SAMPLE_MANIFEST,
       bodyMd: SAMPLE_BODY,
     });
@@ -594,6 +611,7 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
 
     // Global 'github'.
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'global body',
     });
@@ -623,6 +641,7 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
 
     // Global 'github'.
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: 'global resolved body',
     });
@@ -652,6 +671,7 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
 
     // Global default: linear.
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: LINEAR_MANIFEST,
       bodyMd: LINEAR_BODY,
       defaultAttached: true,
@@ -659,6 +679,7 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
 
     // Global non-default: github.
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: DEFAULT_MANIFEST,
       bodyMd: DEFAULT_MANIFEST_BODY,
       defaultAttached: false,
@@ -694,7 +715,7 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
     const h = await makeHarness({
       services: { 'agents:any-attached-to-skill': async () => ({ attached: true }) },
     });
-    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'body' });
+    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'body', asNew: true });
 
     await expect(
       h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>('skills:delete', h.ctx(), { skillId: 'github' }),
@@ -719,6 +740,7 @@ connectors:
   it('attach-for-user stores the attachment (no bindings); list-user-attachments returns it scoped', async () => {
     const h = await makeHarness();
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: HOSTED_SKILL,
       bodyMd: '# gh\n',
     });
@@ -751,6 +773,7 @@ connectors:
   it('attach-for-user is idempotent — re-attach is created:false', async () => {
     const h = await makeHarness();
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: HOSTED_SKILL,
       bodyMd: '# gh\n',
     });
@@ -782,6 +805,7 @@ connectors:
   it('attach-for-user rejects ANY credential binding (a skill declares no slots — orphan)', async () => {
     const h = await makeHarness();
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: HOSTED_SKILL,
       bodyMd: '# gh\n',
     });
@@ -795,6 +819,7 @@ connectors:
   it('skills:detach-for-user removes a per-user attachment and is idempotent', async () => {
     const h = await makeHarness();
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: HOSTED_SKILL,
       bodyMd: '# gh\n',
     });
@@ -841,6 +866,7 @@ describe('@ax/skills bundle extra files (JIT Phase 1a)', () => {
     const h = await makeHarness();
     await expect(
       h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+        asNew: true,
         manifestYaml: SAMPLE_MANIFEST,
         bodyMd: SAMPLE_BODY,
         files: [{ path: '../evil.txt', contents: 'x' }],
@@ -852,6 +878,7 @@ describe('@ax/skills bundle extra files (JIT Phase 1a)', () => {
     const h = await makeHarness();
     await expect(
       h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+        asNew: true,
         manifestYaml: SAMPLE_MANIFEST,
         bodyMd: SAMPLE_BODY,
         files: [{ path: '.mcp.json', contents: '{}' }],
@@ -862,6 +889,7 @@ describe('@ax/skills bundle extra files (JIT Phase 1a)', () => {
   it('skills:resolve returns bundle files for a multi-file skill', async () => {
     const h = await makeHarness();
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: SAMPLE_MANIFEST,
       bodyMd: SAMPLE_BODY,
       files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
@@ -877,6 +905,7 @@ describe('@ax/skills bundle extra files (JIT Phase 1a)', () => {
   it('skills:get returns bundle files; a single-file skill reports files: []', async () => {
     const h = await makeHarness();
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: SAMPLE_MANIFEST,
       bodyMd: SAMPLE_BODY,
     });

@@ -134,6 +134,7 @@ it("a person's agent keeps its connectors and settings, and its draft becomes th
   );
 
   await old.bus.call('skills:upsert', dana, {
+    asNew: true,
     manifestYaml: 'name: triage\ndescription: Sort new mail.\nversion: 1\nconnectors: [open, own-key]\n',
     bodyMd: 'Sort it.',
     defaultAttached: true,

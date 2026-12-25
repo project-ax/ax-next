@@ -10,8 +10,9 @@ import {
 } from '@testcontainers/postgresql';
 import pg from 'pg';
 import { runSkillsMigration, type SkillsDatabase } from '../migrations.js';
-import { createSkillsStore } from '../store.js';
+import { createSkillsStore, type NewText, type SkillsStore } from '../store.js';
 import { createInMemoryBundleStore } from '../blob-bundle-store.js';
+import { companySkills } from './_company-skills.js';
 import { personSkills } from './_person-skills.js';
 
 let container: StartedPostgreSqlContainer;
@@ -28,6 +29,12 @@ connectors:
 `;
 
 const SAMPLE_BODY = '# GitHub\n\nGitHub skill body.\n';
+
+const WRITTEN: NewText = { description: 'Access the GitHub REST API.', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 1 };
+
+/** Change this on the version there is. */
+const changed = async (store: SkillsStore, id: string, changes: Partial<NewText>) =>
+  store.edit({ ...WRITTEN, ...changes, id, title: 'GitHub', revision: (await store.get(id))!.revision! });
 
 function makeKysely(): Kysely<SkillsDatabase> {
   const k = new Kysely<SkillsDatabase>({
@@ -71,57 +78,22 @@ afterAll(async () => {
 });
 
 describe('SkillsStore', () => {
-  it('upsert of a new skill says `created`', async () => {
+  it('an edit changes everything it says, and nothing else', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = createSkillsStore(db);
+    expect(await store.add({ title: 'GitHub', ...WRITTEN, sourceUrl: 'https://example.com/skill.md' })).toBe('github');
+    const { updatedAt: _then, revision: _first, ...before } = (await store.get('github'))!;
 
-    const result = await store.upsert({
-      id: 'github',
-      description: 'Access the GitHub REST API.',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      version: 1,
-    });
-    expect(result).toBe('created');
-  });
-
-  it('upsert of an existing skill says `updated`, and updates the row', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = createSkillsStore(db);
-
-    await store.upsert({
-      id: 'github',
-      description: 'Original description.',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      version: 1,
-    });
-
-    const updatedBody = '# Updated GitHub\n';
-    const result = await store.upsert({
-      id: 'github',
-      description: 'Updated description.',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: updatedBody,
-      version: 2,
-    });
-    expect(result).toBe('updated');
-
-    // All mutable fields updated.
-    const detail = await store.get('github');
-    expect(detail).not.toBeNull();
-    expect(detail!.description).toBe('Updated description.');
-    expect(detail!.bodyMd).toBe(updatedBody);
-    expect(detail!.manifestYaml).toBe(SAMPLE_MANIFEST);
-    expect(detail!.version).toBe(2);
+    const changes = { description: 'Updated description.', bodyMd: '# Updated GitHub\n', version: 2 };
+    expect(await changed(store, 'github', { ...changes, sourceUrl: 'https://example.com/other.md' })).toBe('updated');
+    expect(await store.get('github')).toMatchObject({ ...before, ...changes, sourceUrl: 'https://example.com/other.md' });
   });
 
   it('list() returns all skills ordered by skill_id with connectors parsed', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
-    const store = createSkillsStore(db);
+    const store = companySkills(db, createInMemoryBundleStore());
 
     await store.upsert({
       id: 'github',
@@ -151,7 +123,7 @@ describe('SkillsStore', () => {
   it('get(id) returns full detail for existing skill, null for missing', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
-    const store = createSkillsStore(db);
+    const store = companySkills(db, createInMemoryBundleStore());
 
     expect(await store.get('github')).toBeNull();
 
@@ -183,7 +155,7 @@ describe('SkillsStore', () => {
   it('round-trips a non-empty connectors[] across list/get/resolve', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
-    const store = createSkillsStore(db);
+    const store = companySkills(db, createInMemoryBundleStore());
 
     const manifestWithConnectors = `name: github
 description: GitHub helper with declared connectors.
@@ -217,7 +189,7 @@ connectors:
   it('surfaces connectors as [] for a skill with no connectors: (additive default)', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
-    const store = createSkillsStore(db);
+    const store = companySkills(db, createInMemoryBundleStore());
 
     // A bare cap-free manifest that declares no connectors: → the default is [].
     await store.upsert({
@@ -234,32 +206,13 @@ connectors:
     expect(resolved?.connectors).toEqual([]);
   });
 
-  it('upsert with defaultAttached: true persists the flag and reads back via get()', async () => {
+  it('one that is on by default says so in get() and list()', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = createSkillsStore(db);
-
-    // Instruction-only manifest (no credential slots) — required for defaults.
-    const INSTRUCTION_ONLY_MANIFEST = `name: heartbeat
-description: Daily check-in skill.
-version: 1
-`;
-    await store.upsert({
-      id: 'heartbeat',
-      description: 'Daily check-in skill.',
-      manifestYaml: INSTRUCTION_ONLY_MANIFEST,
-      bodyMd: '# Heartbeat\n',
-      version: 1,
-      defaultAttached: true,
-    });
-
-    const detail = await store.get('heartbeat');
-    expect(detail).not.toBeNull();
-    expect(detail!.defaultAttached).toBe(true);
-
-    // list() also reports it.
-    const list = await store.list();
-    expect(list.find((s) => s.id === 'heartbeat')?.defaultAttached).toBe(true);
+    await store.add({ title: 'GitHub', ...WRITTEN, defaultAttached: true });
+    expect((await store.get('github'))!.defaultAttached).toBe(true);
+    expect((await store.list()).map((s) => s.defaultAttached)).toEqual([true]);
   });
 
   it("an edit that doesn't say leaves defaultAttached as it was", async () => {
@@ -269,24 +222,17 @@ version: 1
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = createSkillsStore(db);
-    const skill = {
-      id: 'heartbeat',
-      description: 'Daily check-in skill.',
-      manifestYaml: 'name: heartbeat\ndescription: Daily check-in skill.\nversion: 1\n',
-      bodyMd: '# Heartbeat\n',
-      version: 1,
-    };
-    await store.upsert({ ...skill, defaultAttached: true });
-    await store.upsert({ ...skill, bodyMd: '# Heart beat\n' });
-    expect(await store.get('heartbeat')).toMatchObject({ bodyMd: '# Heart beat\n', defaultAttached: true });
-    await store.upsert({ ...skill, defaultAttached: false });
-    expect((await store.get('heartbeat'))!.defaultAttached).toBe(false);
+    await store.add({ title: 'GitHub', ...WRITTEN, defaultAttached: true });
+    await changed(store, 'github', { bodyMd: '# Heart beat\n' });
+    expect(await store.get('github')).toMatchObject({ bodyMd: '# Heart beat\n', defaultAttached: true });
+    await changed(store, 'github', { defaultAttached: false });
+    expect((await store.get('github'))!.defaultAttached).toBe(false);
   });
 
   it('getDefaults() returns ResolvedSkill[] for default-attached rows ordered by id', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
-    const store = createSkillsStore(db);
+    const store = companySkills(db, createInMemoryBundleStore());
 
     // Two defaults + one explicit-only skill.
     await store.upsert({
@@ -328,7 +274,7 @@ version: 1
   it('persists and reads back sourceUrl', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
-    const store = createSkillsStore(db);
+    const store = companySkills(db, createInMemoryBundleStore());
 
     await store.upsert({
       id: 'su-skill',
@@ -345,21 +291,13 @@ version: 1
     expect(detail!.sourceUrl).toBe('https://example.com/skill.md');
   });
 
-  it('clears sourceUrl when re-upserted without one', async () => {
+  it('an edit without a sourceUrl clears it', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = createSkillsStore(db);
-
-    await store.upsert({
-      id: 'su-skill', description: 'd', manifestYaml: 'name: su-skill\ndescription: d\n',
-      bodyMd: 'b', version: 1, sourceUrl: 'https://example.com/skill.md',
-    });
-    await store.upsert({
-      id: 'su-skill', description: 'd', manifestYaml: 'name: su-skill\ndescription: d\n',
-      bodyMd: 'b', version: 2,   // no sourceUrl
-    });
-    const detail = await store.get('su-skill');
-    expect(detail!.sourceUrl).toBeUndefined();
+    await store.add({ title: 'GitHub', ...WRITTEN, sourceUrl: 'https://example.com/skill.md' });
+    await changed(store, 'github', { version: 2 });
+    expect((await store.get('github'))!.sourceUrl).toBeUndefined();
   });
 
   // TASK-100 — mcpServers (and all capabilities) live on the connector now, not
@@ -369,7 +307,7 @@ version: 1
   it('resolve preserves input order and drops unknown ids silently', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
-    const store = createSkillsStore(db);
+    const store = companySkills(db, createInMemoryBundleStore());
 
     await store.upsert({
       id: 'github',
@@ -404,141 +342,43 @@ connectors:
   // TASK-100 — packages (and all capabilities) live on the connector now; the
   // old "skills:resolve carries capabilities.packages" store test was removed.
 
-  it('upsert stores extra files; get/resolve return them; re-upsert replaces', async () => {
+  it('files: added, left alone by an edit that says nothing, replaced, and cleared by an empty list', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = createSkillsStore(db);
+    const files = async () => {
+      const [detail, [resolved], row] = await Promise.all([
+        store.get('github'),
+        store.resolve(['github']),
+        db.selectFrom('skills_v1_skills').select('bundle_tree_sha').where('skill_id', '=', 'github').executeTakeFirstOrThrow(),
+      ]);
+      expect(resolved!.files).toEqual(detail!.files);
+      // A pointer when there are any, and none when there aren't.
+      if (detail!.files.length === 0) expect(row.bundle_tree_sha).toBeNull();
+      else expect(row.bundle_tree_sha).toMatch(/^[0-9a-f]{64}$/);
+      return detail!.files;
+    };
 
-    await store.upsert({
-      id: 'demo',
-      description: 'd',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      version: 1,
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-    });
+    const script = [{ path: 'scripts/run.py', contents: 'print(1)' }];
+    await store.add({ title: 'GitHub', ...WRITTEN, files: script });
+    expect(await files()).toEqual(script);
+    // The text alone changed. Taking that for "no files" would lose them without a word.
+    await changed(store, 'github', { bodyMd: '# edited\n', version: 2 });
+    expect(await files()).toEqual(script);
+    const data = [{ path: 'data/x.json', contents: '{}' }];
+    await changed(store, 'github', { files: data });
+    expect(await files()).toEqual(data);
+    await changed(store, 'github', { files: [] });
+    expect(await files()).toEqual([]);
 
-    const got = await store.get('demo');
-    expect(got?.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-
-    const [resolved] = await store.resolve(['demo']);
-    expect(resolved?.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-
-    // Re-upsert with a different file set fully replaces the old set.
-    await store.upsert({
-      id: 'demo',
-      description: 'd',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      version: 2,
-      files: [{ path: 'data/x.json', contents: '{}' }],
-    });
-    const got2 = await store.get('demo');
-    expect(got2?.files).toEqual([{ path: 'data/x.json', contents: '{}' }]);
-  });
-
-  it('re-upsert with files OMITTED preserves the existing extra files (no silent clear)', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = createSkillsStore(db);
-
-    await store.upsert({
-      id: 'demo', description: 'd', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 1,
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-    });
-
-    // A metadata-only edit (the admin route's shape)
-    // sends no `files` — it MUST NOT wipe the stored bundle (the §6D data-loss
-    // bug codex flagged). `undefined` = leave files unchanged.
-    await store.upsert({
-      id: 'demo', description: 'edited', manifestYaml: SAMPLE_MANIFEST, bodyMd: '# edited\n', version: 2,
-    });
-    const got = await store.get('demo');
-    expect(got?.description).toBe('edited');
-    expect(got?.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-  });
-
-  it('re-upsert with an EXPLICIT empty files array clears the extra files', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = createSkillsStore(db);
-    await store.upsert({
-      id: 'demo', description: 'd', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 1,
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-    });
-    await store.upsert({
-      id: 'demo', description: 'd', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 2,
-      files: [],
-    });
-    const got = await store.get('demo');
-    expect(got?.files).toEqual([]);
-  });
-
-  it('a skill with no extra files reports files: []', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = createSkillsStore(db);
-    await store.upsert({
-      id: 'demo',
-      description: 'd',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      version: 1,
-    });
-    const got = await store.get('demo');
-    expect(got?.files).toEqual([]);
-    const [resolved] = await store.resolve(['demo']);
-    expect(resolved?.files).toEqual([]);
-  });
-
-  it('upsert writes a bundle_tree_sha; single-file skill leaves it NULL', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = createSkillsStore(db); // default in-memory bundle store
-
-    await store.upsert({
-      id: 'multi', description: 'd', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 1,
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-    });
-    await store.upsert({
-      id: 'single', description: 'd', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 1,
-    });
-
-    const multiRow = await db.selectFrom('skills_v1_skills').select('bundle_tree_sha').where('skill_id', '=', 'multi').executeTakeFirstOrThrow();
-    const singleRow = await db.selectFrom('skills_v1_skills').select('bundle_tree_sha').where('skill_id', '=', 'single').executeTakeFirstOrThrow();
-    // out-of-git Part D2: the bundle pointer is now a blob sha256 (64 hex),
-    // not a git tree oid (40 hex).
-    expect(multiRow.bundle_tree_sha).toMatch(/^[0-9a-f]{64}$/);
-    expect(singleRow.bundle_tree_sha).toBeNull();
-
-    // Round-trip still works (behavior contract unchanged).
-    expect((await store.get('multi'))?.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-    expect((await store.get('single'))?.files).toEqual([]);
-
-    // Re-upsert with a NEW file set replaces the tree (new SHA), and an explicit
-    // [] clears it back to NULL.
-    await store.upsert({ id: 'multi', description: 'd', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 2, files: [{ path: 'data/x.json', contents: '{}' }] });
-    expect((await store.get('multi'))?.files).toEqual([{ path: 'data/x.json', contents: '{}' }]);
-    await store.upsert({ id: 'multi', description: 'd', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 3, files: [] });
-    const cleared = await db.selectFrom('skills_v1_skills').select('bundle_tree_sha').where('skill_id', '=', 'multi').executeTakeFirstOrThrow();
-    expect(cleared.bundle_tree_sha).toBeNull();
-    expect((await store.get('multi'))?.files).toEqual([]);
-  });
-
-  it('upsert with files:undefined leaves an existing bundle untouched (no §6D data loss)', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = createSkillsStore(db);
-    await store.upsert({ id: 'demo', description: 'd', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 1, files: [{ path: 'a.txt', contents: '1' }] });
-    // Metadata-only edit (no `files` key) must NOT wipe the bundle.
-    await store.upsert({ id: 'demo', description: 'changed', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, version: 2 });
-    expect((await store.get('demo'))?.files).toEqual([{ path: 'a.txt', contents: '1' }]);
+    expect(await store.add({ title: 'Without files', ...WRITTEN })).toBe('without-files');
+    expect((await store.get('without-files'))!.files).toEqual([]);
   });
 
   it('resolve over multiple ids returns each skill its own files (no N+1 leak)', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
-    const store = createSkillsStore(db);
+    const store = companySkills(db, createInMemoryBundleStore());
     await store.upsert({
       id: 'alpha',
       description: 'd',
@@ -565,19 +405,17 @@ connectors:
     const db = makeKysely();
     await runSkillsMigration(db);
     const skill = {
-      id: 'demo',
-      description: 'd',
+      ...WRITTEN,
       manifestYaml: `${SAMPLE_MANIFEST}# as it was\n`,
-      bodyMd: SAMPLE_BODY,
       version: 202612240530,
       sourceUrl: 'https://example.com/skill.md\0',
     };
     const saved = { version: 2_147_483_647, sourceUrl: 'https://example.com/skill.md', manifestYaml: skill.manifestYaml };
     const store = createSkillsStore(db);
-    expect(await store.upsert(skill)).toBe('created');
-    expect(await store.get('demo')).toMatchObject(saved);
-    expect(await store.upsert(skill)).toBe('updated');
-    expect(await store.get('demo')).toMatchObject(saved);
+    expect(await store.add({ title: 'GitHub', ...skill })).toBe('github');
+    expect(await store.get('github')).toMatchObject(saved);
+    expect(await changed(store, 'github', { ...skill, bodyMd: 'Other.\n' })).toBe('updated');
+    expect(await store.get('github')).toMatchObject(saved);
   });
 
   it("reads a person's skill with its files", async () => {
@@ -609,10 +447,8 @@ connectors:
         return inner.writeTree(files, owner);
       },
     });
-    await store.upsert({
-      id: 'global', description: 'd', manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY,
-      version: 1, files: [{ path: 'b.txt', contents: 'B' }],
-    });
-    expect(owners).toEqual([undefined]);
+    await store.add({ title: 'GitHub', ...WRITTEN, files: [{ path: 'b.txt', contents: 'B' }] });
+    await changed(store, 'github', { files: [{ path: 'c.txt', contents: 'C' }] });
+    expect(owners).toEqual([undefined, undefined]);
   });
 });

@@ -2597,7 +2597,7 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         await bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
           'skills:upsert',
           ctx,
-          { manifestYaml: skillManifestYaml, bodyMd: '# Task 21 skill\n' },
+          { manifestYaml: skillManifestYaml, bodyMd: '# Task 21 skill\n', asNew: true },
         );
 
         // ── Step 3: Seed credentials ─────────────────────────────────────────

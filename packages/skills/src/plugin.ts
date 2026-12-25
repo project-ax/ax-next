@@ -388,6 +388,17 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
               message: "skills:upsert writes the company's skills only",
             });
           }
+          // Every write says which of the two it is, so that none goes over what somebody else wrote
+          // meanwhile. `onlyIfNew` was the name of the first: whoever still sends it must not overwrite.
+          const { asNew, onlyIfRevision, onlyIfNew } = input as { asNew?: unknown; onlyIfRevision?: unknown; onlyIfNew?: unknown };
+          const saysOne = onlyIfRevision === undefined ? asNew === true : asNew === undefined && typeof onlyIfRevision === 'string';
+          if (!saysOne || onlyIfNew !== undefined) {
+            throw new PluginError({
+              code: 'invalid-payload',
+              plugin: PLUGIN_NAME,
+              message: 'skills:upsert takes either asNew or onlyIfRevision',
+            });
+          }
           if (typeof input.manifestYaml !== 'string') {
             throw new PluginError({
               code: 'invalid-payload',
@@ -460,14 +471,11 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
             if (added === null) throw titleTaken();
             return { skillId: added, created: true };
           }
-          if (input.onlyIfRevision !== undefined) {
-            const done = await store.edit({ ...skill, id, revision: input.onlyIfRevision });
-            if (done === 'gone') throw refuse('skill-not-found', `skill '${id}' does not exist`);
-            if (done === 'changed') throw refuse('changed', 'the company has another version of this skill by now');
-            if (done === 'title-taken') throw titleTaken();
-            return { skillId: id, created: false };
-          }
-          return { skillId: id, created: (await store.upsert({ ...skill, id })) === 'created' };
+          const done = await store.edit({ ...skill, id, revision: input.onlyIfRevision });
+          if (done === 'gone') throw refuse('skill-not-found', `skill '${id}' does not exist`);
+          if (done === 'changed') throw refuse('changed', 'the company has another version of this skill by now');
+          if (done === 'title-taken') throw titleTaken();
+          return { skillId: id, created: false };
         },
         { returns: SkillsUpsertOutputSchema },
       );

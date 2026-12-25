@@ -13,7 +13,6 @@ import type { Kysely } from 'kysely';
 import { createBlobBundleStore } from '../blob-bundle-store.js';
 import type { SkillsDatabase } from '../migrations.js';
 import { createSkillsPlugin } from '../plugin.js';
-import { createSkillsStore, type SkillsStore } from '../store.js';
 import type {
   SkillPageData,
   SkillsForTurnInput,
@@ -23,6 +22,7 @@ import type {
 } from '../types.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
 import { createFakeWeb, type Answer } from './_fake-web.js';
+import { companySkills, type CompanySkills } from './_company-skills.js';
 import { personSkills, type PersonSkills } from './_person-skills.js';
 
 // The routes behind the Skills page: /api/skills and /api/skills/:id.
@@ -62,7 +62,7 @@ const PEOPLE: Record<string, { id: string; displayName: string | null }> = {
 
 interface Fixture {
   h: TestHarness;
-  company: SkillsStore;
+  company: CompanySkills;
   personal: PersonSkills;
   /** One request, signed in as `who` (null = signed out). */
   as(who: string | null, method: Method, id?: string, body?: unknown): Promise<Answer>;
@@ -108,7 +108,7 @@ async function boot({ allowUserInstalledSkills = true, services = {}, plugins = 
 
   return {
     h,
-    company: createSkillsStore(db, files),
+    company: companySkills(db, files),
     personal: personSkills(db, files),
     as,
     files: (who, id) => web.send(who, 'GET', `/api/skills/${encodeURIComponent(id)}/files`),

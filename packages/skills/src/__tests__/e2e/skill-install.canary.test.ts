@@ -309,8 +309,9 @@ describe('skill-install canary: install → chat → edit (real plugins)', () =>
     });
     harnesses.push(h);
 
-    const save = (bodyMd: string) =>
+    const save = (bodyMd: string, how: { asNew: true } | { onlyIfRevision: string }) =>
       h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+        ...how,
         manifestYaml: GITHUB_MANIFEST,
         bodyMd,
         files: [{ path: 'scripts/run.py', contents: 'print("hi")' }],
@@ -327,7 +328,7 @@ describe('skill-install canary: install → chat → edit (real plugins)', () =>
     const sandboxes = () => fakes.sandboxOpenInputs.map((i) => i.sessionId);
 
     // 1. Save a company skill. Nobody attaches it to anything.
-    expect(await save('Body.')).toEqual({ skillId: 'github', created: true });
+    expect(await save('Body.', { asNew: true })).toEqual({ skillId: 'github', created: true });
 
     // 2. The runner is told about it, and can open all of it.
     expect((await skillsForTurn(h, 'alice')).map((s) => [s.id, s.from])).toEqual([['github', 'company']]);
@@ -345,7 +346,8 @@ describe('skill-install canary: install → chat → edit (real plugins)', () =>
     // 4. Nothing changed: the same sandbox. The skill is edited: a fresh one.
     await send('s-2');
     expect(sandboxes()).toEqual(['s-1']);
-    expect(await save('A better body.')).toEqual({ skillId: 'github', created: false });
+    const { revision } = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), { skillId: 'github' });
+    expect(await save('A better body.', { onlyIfRevision: revision! })).toEqual({ skillId: 'github', created: false });
     await send('s-3');
     expect(sandboxes()).toEqual(['s-1', 's-3']);
     await send('s-4');
@@ -430,6 +432,7 @@ describe('skill-install canary: check-for-updates (mocked fetch, through the plu
 
     // 1. Install version 1 with a sourceUrl (https — the parser accepts it).
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: `name: refreshable
 description: refreshable skill
 version: 1
@@ -513,6 +516,7 @@ describe('skill-install canary: apply-capability-grant', () => {
 
     // 1. Add the linear skill to the company's.
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
+      asNew: true,
       manifestYaml: LINEAR_MANIFEST,
       bodyMd: 'Body.',
     });

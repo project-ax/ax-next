@@ -89,7 +89,8 @@ export interface SkillsGetInput {
 export type SkillsGetOutput = SkillDetail;
 
 /** Only the company's skills. A person's come from their yes to an offer (`skills:answer-offer`) or their own edit. */
-export interface SkillsUpsertInput {
+export type SkillsUpsertInput = SkillsUpsertText & (SkillsUpsertNew | SkillsUpsertChange);
+interface SkillsUpsertText {
   manifestYaml: string;
   bodyMd: string;
   /**
@@ -101,17 +102,23 @@ export interface SkillsUpsertInput {
   files?: BundleFile[];
   /** Absent = leave it as it is (off, on a new skill). */
   defaultAttached?: boolean;
+}
+interface SkillsUpsertNew {
   /**
    * Add it, under an id made from its title, whatever `name:` says. Changes nothing, and refuses with
    * `title-taken`, when the company has a skill with that title.
    */
-  asNew?: true;
+  asNew: true;
+  onlyIfRevision?: never;
+}
+interface SkillsUpsertChange {
   /**
    * The version whoever writes this was shown (`SkillDetail.revision`). Changes nothing, and refuses with
    * `changed`, when the company has another one by now, with `skill-not-found` when it has none, and with
    * `title-taken` when another one has the title this would give it.
    */
-  onlyIfRevision?: string;
+  onlyIfRevision: string;
+  asNew?: never;
 }
 export interface SkillsUpsertOutput {
   skillId: string;
