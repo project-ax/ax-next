@@ -176,12 +176,15 @@ describe('buildSkillTool', () => {
         cause: 'policy' as const,
       })),
     } as never);
-    const tools = buildSkillTool({ policy, skills: [skill()], holdLatch, onHold: () => {}, onToolFailure: () => {}, loadedMcpBundles: new Set() });
+    const failed: string[] = [];
+    const tools = buildSkillTool({ policy, skills: [skill()], holdLatch, onHold: () => {}, onToolFailure: (id) => failed.push(id), loadedMcpBundles: new Set() });
 
     const out = await executeOf(tools)({ name: 'pdf-filler' }, OPTS);
 
     expect(out).toContain('skills are disabled for this session');
     expect(out).not.toContain('Open the form, then fill each field.');
+    // The model reads why. The chat must not say the agent used it.
+    expect(failed).toEqual([OPTS.toolCallId]);
   });
 });
 

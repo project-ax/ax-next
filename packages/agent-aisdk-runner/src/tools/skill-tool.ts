@@ -74,8 +74,19 @@ export function buildSkillTool(
 
   const available = opts.skills.map((s) => s.name).join(', ');
 
+  // The wrapper records a refusal like a call that worked. For a skill that
+  // would read "Used Ticket triage" in the chat, so this tool says it failed.
+  const policy: ToolPolicy = {
+    preToolUse: async (name, input, id) => {
+      const verdict = await opts.policy.preToolUse(name, input, id);
+      if (verdict.decision === 'deny' && id !== undefined) opts.onToolFailure(id);
+      return verdict;
+    },
+    postToolUse: (...call) => opts.policy.postToolUse(...call),
+  };
+
   const execute = wrapWithPolicy(
-    { policy: opts.policy, name: SKILL_TOOL_NAME, isBuiltin: true, holdLatch: opts.holdLatch, onHold: opts.onHold, onToolFailure: opts.onToolFailure },
+    { policy, name: SKILL_TOOL_NAME, isBuiltin: true, holdLatch: opts.holdLatch, onHold: opts.onHold, onToolFailure: opts.onToolFailure },
     async (input) => {
       const requested = typeof input['name'] === 'string' ? input['name'].trim() : '';
       const found = lookup(opts.skills, requested);
