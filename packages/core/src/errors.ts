@@ -115,6 +115,13 @@ export interface Rejection {
   readonly code?: string;
 }
 
+/**
+ * The `code` of a refusal that decided nothing: the check itself could not be
+ * made, so the same call may go through another time. Without it a refusal is
+ * a rule, and whoever asked is told that trying again is no use.
+ */
+export const COULD_NOT_CHECK = 'could-not-check';
+
 export function reject(opts: {
   reason: string;
   source?: string;

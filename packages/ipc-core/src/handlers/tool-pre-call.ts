@@ -4,7 +4,7 @@ import {
   ToolPreCallResponseSchema,
   type ToolCall,
 } from '@ax/ipc-protocol';
-import { clampCodeUnits, isHold } from '@ax/core';
+import { clampCodeUnits, COULD_NOT_CHECK, isHold } from '@ax/core';
 import { zodSummary,
   internalError,
   logInternalError,
@@ -70,6 +70,8 @@ export const toolPreCallHandler: ActionHandler = async (rawPayload, ctx, bus) =>
     const body = {
       verdict: 'reject' as const,
       reason: clampCodeUnits(result.reason, PRE_CALL_REJECT_REASON_MAX),
+      // The one code a runner acts on. Any other stays on this side.
+      ...(result.code === COULD_NOT_CHECK ? { cause: 'unavailable' as const } : {}),
     };
     const checked = ToolPreCallResponseSchema.safeParse(body);
     if (!checked.success) {

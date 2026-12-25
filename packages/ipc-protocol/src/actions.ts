@@ -111,6 +111,9 @@ export const ToolPreCallResponseSchema = z.discriminatedUnion('verdict', [
   z.object({
     verdict: z.literal('reject'),
     reason: z.string().max(PRE_CALL_REJECT_REASON_MAX),
+    // Only when nothing was decided because the check could not be made, so
+    // trying again may help. Absent, it is a rule.
+    cause: z.literal('unavailable').optional(),
   }),
   // `hold` — a human must see this before it happens. Returns as fast as
   // `reject` (the 10 s ceiling in IPC_TIMEOUTS_MS makes waiting for a person

@@ -288,6 +288,26 @@ describe('wrapWithPolicy — the one choke point', () => {
     expect(text).not.toContain('try again');
   });
 
+  it('says only that it can try again when the host could not check', async () => {
+    const reason = 'We couldn’t check just now whether this run may use that. Try again.';
+    const client = {
+      call: vi.fn().mockResolvedValue({ verdict: 'reject', reason, cause: 'unavailable' }),
+    } as never as IpcClient;
+    const run = vi.fn(async () => 'ran anyway');
+    const execute = wrapWithPolicy(
+      { policy: createToolPolicy({ client }), name: 'Bash', isBuiltin: true, holdLatch: createHoldLatch(), onHold: () => {}, onToolFailure: () => {} },
+      run,
+    );
+
+    const text = await execute({ command: 'ls' }, OPTS);
+
+    expect(run).not.toHaveBeenCalled();
+    expect(text).toContain(reason);
+    expect(text).toContain('No rule blocked this');
+    expect(text).not.toContain('denied');
+    expect(text).not.toContain('policy decision');
+  });
+
   it('marks the returned execute so a bypass is detectable', () => {
     const execute = wrapWithPolicy(
       { policy: fakePolicy(), name: 'Bash', isBuiltin: true, holdLatch: createHoldLatch(), onHold: () => {}, onToolFailure: () => {} },

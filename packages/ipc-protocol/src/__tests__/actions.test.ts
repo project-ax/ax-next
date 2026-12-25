@@ -61,6 +61,13 @@ describe('ToolPreCallResponseSchema hold arm', () => {
 });
 
 describe('ToolPreCallResponseSchema reject arm', () => {
+  it('may say that nothing was decided, and has no other cause', () => {
+    const answer = { verdict: 'reject', reason: 'Try again.' } as const;
+    expect(ToolPreCallResponseSchema.parse(answer)).toEqual(answer);
+    expect(ToolPreCallResponseSchema.parse({ ...answer, cause: 'unavailable' })).toEqual({ ...answer, cause: 'unavailable' });
+    expect(ToolPreCallResponseSchema.safeParse({ ...answer, cause: 'policy' }).success).toBe(false);
+  });
+
   it('caps a deny reason at the same 2000 characters as a hold note', () => {
     // The host handler truncates before it parses; this is the wire boundary
     // for anything that does not go through that handler.

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
-import { HookBus, makeAgentContext, type AgentContext } from '@ax/core';
+import { COULD_NOT_CHECK, HookBus, makeAgentContext, type AgentContext } from '@ax/core';
 import type { RoutineListAgentDefaultsOutput, RoutineUpsertDefaultInput } from '@ax/routines-contract';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Clock } from '../clock.js';
@@ -472,11 +472,15 @@ describe('the weekly look-back through the running plugin', () => {
         // Nor can a log that is broken as well let it through.
         const broken = { ...ctx.logger, warn: () => { throw new Error('PRIVATE'); } } as AgentContext['logger'];
         expect(await verdict(h, ctx, BASH, { logger: broken })).toBe(TRY_AGAIN);
+        // The runner says that no rule was applied, and leaves out that trying again is no use.
+        expect(await h.bus.fire('tool:pre-call', ctx, { id: 'c1', ...BASH })).toMatchObject({ rejected: true, reason: TRY_AGAIN, code: COULD_NOT_CHECK });
         expect(await verdict(h, ctx, { name: 'memory_recall' })).toBe('allowed');
         // The same moment, in a person's chat.
         expect(await verdict(h, ctx, BASH, { sessionId: 'req-0123456789ab', source: 'user' })).toBe('allowed');
         await mendTheLookup(h);
-        expect(await verdict(h, ctx, BASH)).toBe(ONLY);
+        const ruled = await h.bus.fire('tool:pre-call', ctx, { id: 'c1', ...BASH });
+        expect(ruled).toMatchObject({ rejected: true, reason: ONLY });
+        expect(ruled).not.toHaveProperty('code');
         // A run nobody knows of can't be checked either.
         expect(await verdict(h, ctx, BASH, { conversationId: 'another' })).toBe(TRY_AGAIN);
       } finally { await close(); }

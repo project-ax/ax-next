@@ -1,4 +1,4 @@
-import { faultLogFields, reject, type AgentContext, type HookBus, type ToolCall } from '@ax/core';
+import { COULD_NOT_CHECK, faultLogFields, reject, type AgentContext, type HookBus, type ToolCall } from '@ax/core';
 import { SKILL_REFLECTION_ROUTINE_NAME } from './reflection-prompt.js';
 import type { RoutinesStore } from './store.js';
 import type { StoredRoutine } from './types.js';
@@ -139,6 +139,8 @@ export function limitLookBack({ bus, store, plugin }: {
       }
     }
     if (lookBack === false) return undefined;
-    return reject({ source: plugin, reason: lookBack === null ? CANT_TELL : ONLY_LOOKING_BACK });
+    return reject(lookBack === null
+      ? { source: plugin, reason: CANT_TELL, code: COULD_NOT_CHECK }
+      : { source: plugin, reason: ONLY_LOOKING_BACK });
   }, { priority: -200 });
 }
