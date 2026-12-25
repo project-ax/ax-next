@@ -33,6 +33,7 @@ import type {
 } from '@ax/skills';
 import { HttpError, httpFetch, logRequestFailure } from './http';
 import { toReadOutcome, type ReadOutcome } from './read-register';
+import { isSkillId } from './skill-id';
 import { isSkillOfferId } from './workspace-route';
 
 /** What the safety check made them stop for: a warning, or that it couldn't look at all of it. */
@@ -46,8 +47,6 @@ const SKILLS = '/api/skills';
 const OFFERS = '/api/skill-offers';
 const SHARE_REQUESTS = '/api/skill-share-requests';
 const SHARE_REFUSALS = '/api/skill-share-refusals';
-const SKILL_ID = /^[a-z][a-z0-9-]{0,63}$/;
-export const isSkillId = (id: string): boolean => SKILL_ID.test(id);
 const CSRF = { 'x-requested-with': 'ax-admin' } as const;
 
 /** As the route says it. */

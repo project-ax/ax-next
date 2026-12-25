@@ -140,6 +140,50 @@ describe('groupReplies', () => {
   });
 });
 
+describe('steps that have no row', () => {
+  const gone = (text = 'Searching memory', intent?: string): WorkspaceStep => ({ ...step(text), hidden: true, ...(intent === undefined ? {} : { intent }) });
+
+  it('are left out, and a line with nothing else isn’t drawn', () => {
+    const reply = groupReplies([
+      steps('t1', 'Let me check.', [gone()]),
+      steps('t2', '', [gone(), step('Ran a command'), gone()]),
+      agent('t3', 'Done.'),
+    ])[0] as ReplyGroup;
+    expect(shape(reply)).toEqual(['say: Let me check.', 'steps: Ran a command', 'say: Done.']);
+    expect(reply.activity).toHaveLength(1);
+    expect(shape(groupReplies([steps('t1', 'Let me check.', [gone()]), agent('t2', 'Done.')])[0] as ReplyGroup)).toEqual([
+      'say: Let me check.',
+      'say: Done.',
+    ]);
+  });
+
+  it('leave their summary to the steps it also stood for, and take it with them when there are none', () => {
+    const reply = groupReplies([
+      steps('t1', '', [{ ...step('Read a.ts'), intent: 'Reading the brief.' }]),
+      steps('t2', '', [gone('Searching memory', 'Checking what we know.')]),
+      steps('t3', '', [step('Ran a command')]),
+      steps('t4', '', [gone('Searching memory', 'Checking again.')]),
+      steps('t5', '', [{ ...step('Ran the tests'), intent: 'Testing it.' }]),
+      steps('t6', '', [gone('Searching memory', 'One last look.')]),
+      steps('t7', 'Almost there.', [step('Wrote b.ts')]),
+    ])[0] as ReplyGroup;
+    expect(shape(reply)).toEqual([
+      'steps: (Reading the brief.) | Read a.ts | (Checking what we know.) | Ran a command | (Testing it.) | Ran the tests',
+      'say: Almost there.',
+      'steps: Wrote b.ts',
+    ]);
+  });
+
+  it('make no reply of their own', () => {
+    expect(groupReplies([user('u1'), steps('t1', '', [gone()])])).toEqual([{ kind: 'message', message: user('u1') }]);
+    // What was made or remembered is still something to show.
+    const withFile = { ...steps('t1', '', [gone()]), attachments: [{ attachmentId: 'f', displayName: 'a.txt', mediaType: 'text/plain' }] } as ThreadMessage;
+    expect(groupReplies([withFile])).toHaveLength(1);
+    const withMemory = { ...steps('t1', '', [gone()]), memoryUsed: { statements: [{ id: 'm', text: 'They invoice monthly.' }] } } as unknown as ThreadMessage;
+    expect(groupReplies([withMemory])).toHaveLength(1);
+  });
+});
+
 describe('liveNote', () => {
   const note = (text: string) => ({ kind: 'note' as const, turnId: 't', text, intent: true as const });
   const step = { kind: 'step' as const, step: { text: 'Ran a command', status: 'done' as const } };

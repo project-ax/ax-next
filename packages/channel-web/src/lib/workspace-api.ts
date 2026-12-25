@@ -84,7 +84,7 @@ import {
 import { readSseFrames, type FrameVerdict, type SeqCursor } from './sse-frames';
 // The ONE producer of a step row's qualifier, shared with the reload path so
 // the same call cannot read two ways (TASK-419).
-import { STEP_INTENT_MAX_CHARS, stepDetail } from './workspace-steps';
+import { STEP_INTENT_MAX_CHARS, stepDetail, stepSkill } from './workspace-steps';
 import { fenceLine } from './fence-line';
 import { isShowVisualToolName, visualFromToolResult } from './visual-result';
 import { claimedArtifactId, isArtifactPublishToolName } from './published-artifact';
@@ -1147,13 +1147,15 @@ export interface StreamHandlers {
    * `detail` is the ONE bounded line derived from that input (TASK-419) —
    * `stepDetail` runs HERE, at the edge, so the raw arguments stop at this
    * function exactly as they always have. Without it two `Bash` calls in a
-   * turn draw two rows reading `Bash`.
+   * turn draw two rows reading `Bash`. `skill` is the id of the skill the
+   * call opens, taken from the input the same way (`stepSkill`).
    */
   onToolUse?: (call: {
     toolCallId: string;
     toolName: string;
     activityPhrase?: string | undefined;
     detail?: string | undefined;
+    skill?: string | undefined;
   }) => void;
   /**
    * A tool call came back (TASK-352). NON-TERMINAL.
@@ -2548,6 +2550,7 @@ async function streamReply(
           toolName: frame.toolName,
           activityPhrase: frame.activityPhrase,
           detail: stepDetail(frame.input),
+          skill: stepSkill(frame.toolName, frame.input),
         });
       }
       return 'continue';

@@ -362,6 +362,7 @@ import {
   shapeSteps,
   STEP_INTENT_MAX_CHARS,
   stepDetail,
+  stepSkill,
   type LiveHolds,
   type WorkspaceStepStatus,
   type WorkspaceToolCall,
@@ -4009,6 +4010,7 @@ function turnToolCalls(
       name: block.name,
       phrase: block.activityPhrase,
       detail: stepDetail(block.input),
+      skill: stepSkill(block.name, block.input),
       intent: intents.get(block.id),
       status,
     });

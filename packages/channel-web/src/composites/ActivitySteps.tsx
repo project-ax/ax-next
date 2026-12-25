@@ -18,6 +18,12 @@
  * A step's one-line summary takes the place of the rows it stands for, with
  * those steps inside it.
  *
+ * SKILLS ARE NAMED. Each skill the agent used has a row of its own, once, where
+ * it was first used: "Used Ticket triage, from Noor Haddad". It is never in a
+ * folded run or in a summary's row. The name leads to the skill's page. More
+ * than three share one row, unless there is nothing but skills to show; then
+ * the line opens to their names.
+ *
  * EXCEPTIONS ARE MARKED WHERE THEY ARE. A failed step and a held one never
  * fold into a group, and keep a mark, with a shape and a colour, and say it in
  * words (a colour alone is not a signal a colour-blind reader can read —
@@ -32,11 +38,21 @@
  * and here each is only ever a text child of `Text`. Nothing is built from
  * them: no `title`, no label, no other attribute. Every row wraps anywhere, so
  * a long unbroken run (a path, a token) is all on screen, and a `title` would
- * only repeat it (TASK-503).
+ * only repeat it (TASK-503). A skill's title and its author's name are text
+ * other people wrote as well, so each also keeps its own direction (`bdi`).
  */
 import { defineComposite, Disclosure, fileIcon, StatusMark, Text } from '@project-ax/ui';
 import { liveNote, type ActivityEntry } from '@/lib/reply-groups';
-import { stepsTitle, type StepKind, type WorkspaceStep, type WorkspaceStepStatus } from '@/lib/workspace-steps';
+import type { StepSkill, StepSkills } from '@/lib/step-skills';
+import {
+  isUsedSkill,
+  nameSkill,
+  skillTitleFromId,
+  stepsTitle,
+  type StepKind,
+  type WorkspaceStep,
+  type WorkspaceStepStatus,
+} from '@/lib/workspace-steps';
 import type { ThreadArtifact } from '@/lib/workspace-types';
 
 /** The mark a step keeps: a failure's square, a hold's diamond. The rest are unmarked. */
@@ -50,7 +66,7 @@ const STEP_TONE: Record<WorkspaceStepStatus, 'danger' | 'warning' | null> = {
 };
 
 // The rail: the rows in a column, hung off a line at their start. Logical sides (start, not left), so the line follows
-// the text's direction. The physical left-border width and the all-sides border colour would also trip the cascade
+// the text's direction. Names inside a row hang off one of their own. The physical left-border width and the all-sides border colour would also trip the cascade
 // guard: the forced-colours variants of Checkbox, Switch and RadioGroup set both later in ui.css. (Tailwind reads
 // class names out of comments too, so this one names none.)
 const RAIL = 'ax-flex ax-flex-col ax-gap-sm ax-ms-xs ax-border-s ax-border-solid ax-border-s-line-border ax-ps-lg';
@@ -59,16 +75,33 @@ const NESTED = 'ax-flex ax-flex-col ax-gap-xs';
 // A step's words in a row: the mark at the first line, then the words. They wrap anywhere, so a long unbroken run
 // shrinks inside the row and wraps, instead of pushing the row wider than the turn.
 const WORDS = 'ax-flex ax-min-w-none ax-items-start ax-gap-xs ax-break-anywhere';
+// The same for a row with a link in it. On a phone it is as tall as the rows that are buttons, and most of that is the
+// link's: its padding moves nothing, and stays clear of the next row's when a long title wraps.
+const SKILL_ROW = 'ax-flex ax-min-w-none ax-items-center ax-gap-xs ax-break-anywhere max-md:ax-min-h-touch max-md:ax-py-xs';
+const LINK =
+  'max-md:ax-py-md ax-text-fg-link ax-underline ax-underline-offset-2 focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
 // A command inside a summary row: its words (when it is marked), then the command, one above the other.
 const COMMAND = 'ax-flex ax-min-w-none ax-flex-col ax-gap-xs';
-// A row that holds a block of text (a folded step's words, a summary with no steps): it wraps anywhere too.
+// A row that holds a block of text (a folded step's words): it wraps anywhere too.
 const TEXT_ROW = 'ax-break-anywhere';
 
 type ActivityRow =
   /** A step summary and the steps it stands for: one row, the steps inside. */
   | { kind: 'intent'; text: string; steps: WorkspaceStep[] }
   | { kind: 'step'; step: WorkspaceStep }
-  | { kind: 'group'; stepKind: Exclude<StepKind, 'other'>; steps: WorkspaceStep[] };
+  | { kind: 'group'; stepKind: Exclude<StepKind, 'other'>; steps: WorkspaceStep[] }
+  | SkillStep
+  /** Many skills it used, in one row. */
+  | { kind: 'skills'; used: SkillStep[] };
+
+interface SkillStep {
+  kind: 'skill';
+  step: WorkspaceStep;
+  skill: StepSkill;
+}
+
+/** More skills than this share one row, when there are other rows too. */
+const A_FEW = 3;
 
 /** "Ran 6 commands" — how a folded run of one kind reads. */
 function groupLabel(kind: Exclude<StepKind, 'other'>, n: number): string {
@@ -89,10 +122,12 @@ function groupLabel(kind: Exclude<StepKind, 'other'>, n: number): string {
 /**
  * Fold back-to-back finished steps of one built-in kind into a group. A step
  * that failed, is waiting or is still going stays its own row, and so does a
- * tool with words of its own (`other`).
+ * tool with words of its own (`other`). A skill has one row, the first time it
+ * opened, and one for each time it didn't.
  */
-function activityRows(entries: readonly ActivityEntry[]): ActivityRow[] {
+function activityRows(entries: readonly ActivityEntry[], skillOf: (step: WorkspaceStep) => StepSkill | undefined): ActivityRow[] {
   const rows: ActivityRow[] = [];
+  const used = new Map<string, SkillStep>();
   // A summary names the steps after it, up to the next thing the agent said:
   // "Checking for a virtual environment." IS "Ran 3 commands", so it takes
   // that row's place instead of sitting on top of it.
@@ -100,14 +135,25 @@ function activityRows(entries: readonly ActivityEntry[]): ActivityRow[] {
   for (const entry of entries) {
     if (entry.kind === 'note') {
       intent = { kind: 'intent', text: entry.text, steps: [] };
-      rows.push(intent);
-      continue;
-    }
-    if (intent !== null) {
-      intent.steps.push(entry.step);
       continue;
     }
     const { step } = entry;
+    const skill = skillOf(step);
+    if (skill !== undefined) {
+      const row: SkillStep = { kind: 'skill', step, skill };
+      if (isUsedSkill(step)) {
+        if (used.has(step.skill)) continue;
+        used.set(step.skill, row);
+      }
+      rows.push(row);
+      continue;
+    }
+    if (intent !== null) {
+      // It has a row once it has a step that isn't a skill.
+      if (intent.steps.length === 0) rows.push(intent);
+      intent.steps.push(step);
+      continue;
+    }
     const kind = step.kind ?? 'other';
     if (kind === 'other' || step.status !== 'done') {
       rows.push(entry);
@@ -122,7 +168,69 @@ function activityRows(entries: readonly ActivityEntry[]): ActivityRow[] {
       rows.push(entry);
     }
   }
-  return rows;
+  if (used.size <= A_FEW || used.size === rows.length) return rows;
+  const all = [...used.values()];
+  const others = new Set<ActivityRow>(all.slice(1));
+  return rows.filter((row) => !others.has(row)).map((row) => (row === all[0] ? { kind: 'skills', used: all } : row));
+}
+
+/** Words with a skill's title in them, from `at` on: a link when the reader can open its page. */
+function WithTitle({ text, at, skill: { title, link } }: { text: string; at: number; skill: StepSkill }) {
+  const name = <bdi>{title}</bdi>;
+  return (
+    <>
+      {text.slice(0, at)}
+      {link === undefined ? (
+        name
+      ) : (
+        <a href={link.href} onClick={link.onClick} className={LINK}>
+          {name}
+        </a>
+      )}
+      {text.slice(at + title.length)}
+    </>
+  );
+}
+
+/** Where a skill's title starts in its step's words: after "Used" or "Using". */
+const titleAt = (text: string): number => text.indexOf(' ') + 1;
+
+/** "Used Ticket triage, from Noor Haddad", or without "Used" where there is nothing but skills. */
+function SkillRow({ row: { step, skill }, nameOnly }: { row: SkillStep; nameOnly: boolean }) {
+  const tone = STEP_TONE[step.status];
+  return (
+    <li className={SKILL_ROW}>
+      {tone !== null && <StatusMark tone={tone} />}
+      <Text role="meta" inline>
+        {nameOnly ? <WithTitle text={skill.title} at={0} skill={skill} /> : <WithTitle text={step.text} at={titleAt(step.text)} skill={skill} />}
+        {isUsedSkill(step) && skill.author !== undefined && (
+          <>
+            , from <bdi>{skill.author}</bdi>
+          </>
+        )}
+      </Text>
+    </li>
+  );
+}
+
+function SkillsRow({ used }: { used: readonly SkillStep[] }) {
+  return (
+    <li>
+      <Disclosure
+        summary={
+          <Text role="meta" inline>
+            Used {used.length} skills
+          </Text>
+        }
+      >
+        <ul role="list" className={RAIL}>
+          {used.map((row) => (
+            <SkillRow key={row.step.skill} row={row} nameOnly />
+          ))}
+        </ul>
+      </Disclosure>
+    </li>
+  );
 }
 
 /** A step's words: its mark, when it failed or is held, then what it did, in the row's own muted colour. */
@@ -164,13 +272,6 @@ function StepRow({ step }: { step: WorkspaceStep }) {
  */
 function IntentRow({ row }: { row: Extract<ActivityRow, { kind: 'intent' }> }) {
   const waiting = row.steps.some((s) => s.status === 'waiting');
-  if (row.steps.length === 0) {
-    return (
-      <li className={TEXT_ROW}>
-        <Text role="meta">{row.text}</Text>
-      </li>
-    );
-  }
   return (
     <li>
       <Disclosure
@@ -245,19 +346,30 @@ export interface ActivityStepsProps {
   live: boolean;
   /** Cards the reply published: the finished title ends with the last one's file icon. */
   published?: readonly ThreadArtifact[];
+  /** What the page calls the skills in it. One that isn't in there goes by its id, with no link. */
+  skills?: StepSkills;
 }
 
 export const ActivitySteps = defineComposite({
   name: 'ActivitySteps',
   purpose:
     "A turn's tool steps: one quiet title that says what the agent did, or is doing, opening onto a rail of steps, each raw input one click further.",
-  render: ({ entries, live, published = [] }: ActivityStepsProps) => {
+  render: ({ entries: said, live, published = [], skills }: ActivityStepsProps) => {
+    const skillOf = ({ skill: id }: WorkspaceStep): StepSkill | undefined =>
+      id === undefined ? undefined : (skills?.get(id) ?? { title: skillTitleFromId(id) });
+    const entries = said.map((e): ActivityEntry => {
+      const skill = e.kind === 'step' ? skillOf(e.step) : undefined;
+      return e.kind === 'step' && skill !== undefined ? { kind: 'step', step: nameSkill(e.step, skill.title) } : e;
+    });
     const steps = entries.flatMap((e) => (e.kind === 'step' ? [e.step] : []));
-    const rows = activityRows(entries);
+    const rows = activityRows(entries, skillOf);
+    const onlyNames = rows.every((row) => row.kind === 'skill' && isUsedSkill(row.step));
     const waiting = steps.some((s) => s.status === 'waiting');
     // While the reply streams, the title holds steady between one call's
     // result and the next call (see `stepsTitle`).
     const title = stepsTitle(steps, { live, note: live ? liveNote(entries) : undefined });
+    // The one it names, if any: "Using Ticket triage…".
+    const named = steps.find((s) => s.skill !== undefined && s.doing !== undefined && title.startsWith(s.doing));
     // Still going: the title shimmers. No dot beside it (Vinay, 2026-11-08);
     // the shimmer alone says "working", the way Claude's title does.
     const running = !waiting && (live || steps.some((s) => s.status === 'running'));
@@ -271,7 +383,7 @@ export const ActivitySteps = defineComposite({
             <>
               {waiting && <StatusMark tone="warning" />}
               <Text role="meta" inline working={running}>
-                {title}
+                {named === undefined ? title : <WithTitle text={title} at={titleAt(title)} skill={{ title: skillOf(named)!.title }} />}
               </Text>
               {!live && published.length > 0 && <PublishedMark artifacts={published} />}
             </>
@@ -281,6 +393,8 @@ export const ActivitySteps = defineComposite({
             {rows.map((row, i) => {
               if (row.kind === 'intent') return <IntentRow key={`${i}-intent`} row={row} />;
               if (row.kind === 'group') return <GroupRow key={`${i}-group`} row={row} />;
+              if (row.kind === 'skills') return <SkillsRow key={`${i}-skills`} used={row.used} />;
+              if (row.kind === 'skill') return <SkillRow key={`${i}-${row.step.skill}`} row={row} nameOnly={onlyNames} />;
               return <StepRow key={`${i}-${row.step.text}`} step={row.step} />;
             })}
           </ul>

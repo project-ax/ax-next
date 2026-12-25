@@ -14,7 +14,8 @@
  */
 import type { BundleFile, CompanySkill, CompanySkillItem } from '@ax/skills';
 import { HttpError, httpFetch } from './http';
-import { isSkillId, type Concern } from './skills-api';
+import { isSkillId } from './skill-id';
+import type { Concern } from './skills-api';
 
 const CSRF = { 'x-requested-with': 'ax-admin' } as const;
 

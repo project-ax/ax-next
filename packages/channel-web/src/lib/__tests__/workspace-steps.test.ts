@@ -18,9 +18,11 @@ import {
   applyToolResult,
   applyToolUse,
   liveStreamHolds,
+  nameSkill,
   settleHolds,
   shapeSteps,
   stepDetail,
+  stepSkill,
   stepsTitle,
   witnessHolds,
   type WorkspaceToolCall,
@@ -690,6 +692,162 @@ describe('liveStreamHolds + witnessHolds — the live panel (TASK-532)', () => {
     expect(seen).toEqual(new Set(['tu1']));
     expect(witnessHolds(calls, 1, seen)).toBe(seen);
     expect(witnessHolds(calls, 0, seen)).toBe(seen);
+  });
+});
+
+describe('stepSkill: the skill a call opens', () => {
+  it('is the id either runner was given', () => {
+    expect(stepSkill('Skill', { skill: 'friday-client-update', args: 'x' })).toBe('friday-client-update');
+    expect(stepSkill('Skill', { name: 'ticket-triage' })).toBe('ticket-triage');
+    // The CLI takes a command's slash too, and opens the same skill.
+    expect(stepSkill('Skill', { skill: ' /ticket-triage ' })).toBe('ticket-triage');
+  });
+
+  it('is nothing when it doesn’t look like an id, or isn’t the runner’s own tool', () => {
+    for (const odd of ['', '/', '//a', 'Ticket Triage', '9-lives', 'a/b', '../etc', 'a\u202Eb', '<b>x</b>', 'a'.repeat(65), 42, null, ['a'], undefined]) {
+      expect(stepSkill('Skill', { skill: odd }), String(odd)).toBeUndefined();
+    }
+    expect(stepSkill('Skill', 'ticket-triage')).toBeUndefined();
+    expect(stepSkill('Skill', null)).toBeUndefined();
+    // A connector may call a tool of its own Skill.
+    expect(stepSkill('mcp__c5e0235982f__Skill', { skill: 'ticket-triage' })).toBeUndefined();
+    expect(stepSkill('Read', { name: 'ticket-triage' })).toBeUndefined();
+    expect(stepSkill('Skill', { skill: 'a'.repeat(64) })).toBe('a'.repeat(64));
+  });
+});
+
+const skill = (id: string, over: Partial<WorkspaceToolCall> = {}): WorkspaceToolCall =>
+  done({ id: `call-${id}`, name: 'Skill', skill: id, detail: id, ...over });
+const command = (id: string, over: Partial<WorkspaceToolCall> = {}): WorkspaceToolCall => done({ id, detail: 'ls', ...over });
+
+describe('a step that opened a skill', () => {
+  it('says which, in words made from its id, and carries the id for the page to name it by', () => {
+    expect(shapeSteps([skill('friday-client-update')])!.steps).toEqual([
+      { text: 'Used Friday client update', doing: 'Using Friday client update', status: 'done', kind: 'other', skill: 'friday-client-update' },
+    ]);
+  });
+
+  it('is only "used" once it opened', () => {
+    const says = (status: WorkspaceToolCall['status']) => texts(shapeSteps([skill('ticket-triage', { status })]));
+    expect(says('running')).toEqual(['Using Ticket triage — in progress']);
+    expect(says('failed')).toEqual(["Using Ticket triage — didn't finish"]);
+    expect(says('waiting')).toEqual(['Using Ticket triage — waiting for you']);
+    expect(says('settled')).toEqual(['Using Ticket triage — no longer waiting for you']);
+  });
+
+  it('gets the name the page has for it, in the same words', () => {
+    const named = (status: WorkspaceToolCall['status']) => nameSkill(shapeSteps([skill('ticket-triage', { status })])!.steps[0]!, 'Triage — urgent first');
+    expect(named('done')).toMatchObject({ text: 'Used Triage — urgent first', doing: 'Using Triage — urgent first', status: 'done', skill: 'ticket-triage' });
+    expect(named('failed').text).toBe("Using Triage — urgent first — didn't finish");
+    expect(stepsTitle([named('running')])).toBe('Using Triage — urgent first…');
+    expect(stepsTitle([named('waiting')])).toBe('Using Triage — urgent first, 1 waiting for you');
+  });
+
+  it('with no id it could be known by stays the step it was', () => {
+    const panel = shapeSteps([done({ name: 'Skill', detail: 'Ticket Triage' })])!;
+    expect(panel.label).toBe('Skill');
+    expect(panel.steps).toEqual([{ text: 'Skill', doing: 'Skill', status: 'done', kind: 'other', detail: 'Ticket Triage' }]);
+  });
+});
+
+describe('the closed line, with skills', () => {
+  const title = (...calls: WorkspaceToolCall[]) => shapeSteps(calls)!.label;
+
+  it('counts them first, then the rest as before', () => {
+    expect(title(command('1'), skill('a'), command('2'), skill('b'), command('3'))).toBe('Used 2 skills, ran 3 commands');
+    expect(title(command('1'), skill('a'))).toBe('Used a skill, ran a command');
+    expect(title(skill('a'), done({ id: 'n', name: 'mcp__x__save', phrase: 'Saved notes' }))).toBe('Used a skill, saved notes');
+    expect(title(skill('a'), done({ id: 'n', name: 'one' }), done({ id: 'm', name: 'two' }))).toBe('Used a skill, used 2 tools');
+  });
+
+  it('says only that when there is nothing else', () => {
+    expect(title(skill('a'))).toBe('Used a skill');
+    expect(title(skill('a'), skill('b'), skill('c'), skill('d'))).toBe('Used 4 skills');
+  });
+
+  it('counts one once, however often it was opened', () => {
+    expect(title(skill('a'), skill('a', { id: '2' }), skill('b'), skill('a', { id: '3' }))).toBe('Used 2 skills');
+    expect(title(skill('a'), skill('a', { id: '2' }))).toBe('Used a skill');
+  });
+
+  it('counts none that didn’t open', () => {
+    expect(title(skill('a', { status: 'failed' }), command('1'))).toBe('Ran a command');
+    expect(title(skill('a', { status: 'failed' }), skill('a', { id: '2' }))).toBe('Used a skill');
+    expect(title(skill('a', { status: 'settled' }), skill('b'), command('1'))).toBe('Used a skill, ran a command');
+    // Nothing but those: the step's own words, as for any other tool.
+    expect(title(skill('a', { status: 'failed' }))).toBe("Using A — didn't finish");
+    expect(title(skill('a', { status: 'failed' }), skill('a', { id: '2', status: 'failed' }))).toBe('Using A');
+  });
+
+  it('still says that one is waiting', () => {
+    expect(title(skill('a'), skill('b', { status: 'waiting' }), command('1'))).toBe('Used a skill, ran a command, 1 waiting for you');
+    expect(title(skill('a'), command('1', { status: 'waiting' }))).toBe('Used a skill, ran a command, 1 waiting for you');
+    expect(title(skill('a', { status: 'waiting' }))).toBe('Using A, 1 waiting for you');
+    expect(title(skill('b', { status: 'waiting' }), skill('a', { status: 'failed' }))).toBe('Using B, 1 waiting for you');
+  });
+
+  it('names it while the agent works, unless the agent says so itself', () => {
+    const { steps } = shapeSteps([command('1'), skill('friday-client-update', { status: 'running' })])!;
+    expect(stepsTitle(steps, { live: true })).toBe('Using Friday client update…');
+    expect(stepsTitle(steps, { live: true, note: 'Getting the client’s week together.' })).toBe('Getting the client’s week together.');
+  });
+});
+
+describe('steps that have no row', () => {
+  const hidden = (...calls: WorkspaceToolCall[]) => shapeSteps(calls)!.steps.map((s) => s.hidden === true);
+  const HOST = 'mcp__ax-host-tools__';
+  const SANDBOX = 'mcp__ax-sandbox-tools__';
+
+  it('memories, once they are found', () => {
+    for (const name of ['memory_recall', 'memory_use', `${HOST}memory_recall`, `${HOST}memory_use`]) {
+      const recall = (status: WorkspaceToolCall['status']) => done({ name, phrase: 'Searching memory', detail: 'what Noor likes', status });
+      expect(hidden(recall('done'))).toEqual([true]);
+      expect(shapeSteps([recall('done')])!.label).toBe('');
+      expect(shapeSteps([recall('done'), command('1')])!.label).toBe('Ran a command');
+      // What was asked of memory stays behind with it.
+      expect(shapeSteps([recall('done')])!.steps[0]).not.toHaveProperty('detail');
+      for (const status of ['running', 'failed', 'waiting', 'settled'] as const) expect(hidden(recall(status)), status).toEqual([false]);
+      expect(shapeSteps([recall('running')])!.label).toBe('Searching memory…');
+      expect(shapeSteps([recall('failed')])!.label).toBe("Searching memory — didn't finish");
+    }
+  });
+
+  it('AX’s own skills and connectors’, unless something went wrong or waits', () => {
+    for (const id of ['ax-sandbox', 'cx-help-desk']) {
+      for (const status of ['done', 'running'] as const) expect(hidden(skill(id, { status })), status).toEqual([true]);
+      const failed = shapeSteps([skill(id, { status: 'failed' })])!;
+      // The page has no name for one, so it says what it always did.
+      expect(failed.steps).toEqual([{ text: "Skill — didn't finish", doing: 'Skill', status: 'failed', kind: 'other', detail: id }]);
+      expect(hidden(skill(id, { status: 'waiting' }))).toEqual([false]);
+    }
+    expect(shapeSteps([skill('ax-sandbox'), skill('a')])!.label).toBe('Used a skill');
+    // `axe-care` and `cxo-brief` are people's.
+    expect(hidden(skill('axe-care'), skill('cxo-brief'))).toEqual([false, false]);
+  });
+
+  it('the offer of a skill, which has a card', () => {
+    for (const name of ['skill_propose', `${SANDBOX}skill_propose`]) {
+      const offer = (status: WorkspaceToolCall['status']) => done({ name, phrase: 'Working', status });
+      for (const status of ['done', 'failed', 'running'] as const) expect(hidden(offer(status)), status).toEqual([true]);
+      for (const status of ['waiting', 'settled'] as const) expect(hidden(offer(status)), status).toEqual([false]);
+    }
+  });
+
+  it('but not a connector’s tool that has the same name', () => {
+    expect(hidden(
+      done({ name: 'mcp__c5e0235982f__memory_recall' }),
+      done({ id: '2', name: 'mcp__docs__skill_propose' }),
+      done({ id: '3', name: 'mcp__docs__memory_use' }),
+    )).toEqual([false, false, false]);
+  });
+});
+
+describe('applyToolUse, with a skill', () => {
+  it('keeps the id, also when the frame is replayed after its result', () => {
+    const frame = { toolCallId: 'a', toolName: 'Skill', skill: 'ticket-triage' };
+    const once = applyToolResult(applyToolUse([], frame), { toolCallId: 'a' });
+    expect(once).toMatchObject([{ skill: 'ticket-triage', status: 'done' }]);
+    expect(applyToolUse(once, frame)).toMatchObject([{ skill: 'ticket-triage', status: 'done' }]);
   });
 });
 

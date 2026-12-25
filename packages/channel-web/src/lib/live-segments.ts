@@ -15,7 +15,7 @@
  */
 import type { ConnectorNames } from './connector-tool-label.js';
 import type { ThreadMessage } from './workspace-types.js';
-import { shapeSteps, type WorkspaceToolCall } from './workspace-steps.js';
+import { shapeSteps, stillSearching, type WorkspaceToolCall } from './workspace-steps.js';
 
 export interface LiveSegment {
   text: string;
@@ -40,6 +40,9 @@ export function appendLiveCall(segments: readonly LiveSegment[], callId: string)
 /**
  * The live reply as thread messages: one per segment, `steps` when its calls
  * shaped into rows, `agent` otherwise. The last keeps the id `pending-agent`.
+ * Calls with no row still make a `steps` message of the words before them, as
+ * the stored thread does, so the reply stays one reply (`lib/reply-groups`).
+ * With no words either there is nothing to draw, and no message.
  * A call no segment placed (it cannot happen on the wire; a guard) goes with
  * the last segment rather than vanishing.
  */
@@ -61,13 +64,12 @@ export function liveReplyMessages(
           ];
   const out: ThreadMessage[] = [];
   segs.forEach((seg, i) => {
-    const id = i === segs.length - 1 ? 'pending-agent' : `pending-agent-${i}`;
+    const last = i === segs.length - 1;
+    const id = last ? 'pending-agent' : `pending-agent-${i}`;
     const ids = new Set(seg.callIds);
-    const panel = shapeSteps(
-      calls.filter((c) => ids.has(c.id)),
-      connectors,
-    );
-    if (panel !== null) {
+    const own = calls.filter((c) => ids.has(c.id));
+    const panel = shapeSteps(last ? stillSearching(own) : own, connectors);
+    if (panel !== null && (seg.text.length > 0 || panel.label !== '')) {
       out.push({ kind: 'steps', id, text: seg.text, at: '', stepsLabel: panel.label, steps: panel.steps });
     } else if (seg.text.length > 0) {
       out.push({ kind: 'agent', id, text: seg.text, at: '' });

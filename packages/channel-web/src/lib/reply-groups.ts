@@ -18,7 +18,10 @@
  * The deliverables (visuals, artifact cards, files) come from every message
  * in the run; artifact cards sit right after the last step block.
  *
- * A run with no steps is left exactly as it was.
+ * A run with no steps is left exactly as it was. Steps that have no row (their
+ * `hidden`) are left out here, once their summaries have found the steps they
+ * stand for. This is the one place that does it, for the live reply and the
+ * stored one.
  *
  * WHAT THE LIVE TURN GETS. The live wire has no turn boundaries, so the view
  * cuts the stream where a reload would (`lib/live-segments`): one message per
@@ -85,18 +88,26 @@ function fold(run: AgentLike[]): ReplyGroup {
   // step block with its own title (Vinay, 2026-11-08, from Claude). A stored
   // `steps` message's words came BEFORE its calls, so they go first.
   const parts: ReplyPart[] = [];
+  let note: Extract<ActivityEntry, { kind: 'note' }> | undefined;
   for (const m of run) {
     // Whitespace is not something it said: the stream can carry a bare "\n\n"
     // between two calls, and counting it split one block into several.
-    if (m.text.trim().length > 0) parts.push({ kind: 'text', turnId: m.id, text: m.text });
-    if (m.kind !== 'steps' || m.steps.length === 0) continue;
-    let block = parts[parts.length - 1];
-    if (block?.kind !== 'activity') {
-      block = { kind: 'activity', entries: [] };
-      parts.push(block);
+    if (m.text.trim().length > 0) {
+      parts.push({ kind: 'text', turnId: m.id, text: m.text });
+      note = undefined;
     }
+    if (m.kind !== 'steps') continue;
     for (const step of m.steps) {
-      if (step.intent !== undefined) block.entries.push({ kind: 'note', turnId: m.id, text: step.intent, intent: true });
+      // A summary stands for the steps up to the next one, so it waits for the first of them that has a row.
+      if (step.intent !== undefined) note = { kind: 'note', turnId: m.id, text: step.intent, intent: true };
+      if (step.hidden === true) continue;
+      let block = parts[parts.length - 1];
+      if (block?.kind !== 'activity') {
+        block = { kind: 'activity', entries: [] };
+        parts.push(block);
+      }
+      if (note !== undefined) block.entries.push(note);
+      note = undefined;
       block.entries.push({ kind: 'step', step });
     }
   }
@@ -140,14 +151,20 @@ function fold(run: AgentLike[]): ReplyGroup {
   };
 }
 
+/** Not a reply that broke off after nothing but steps that have no row. */
+const hasSomething = (r: ReplyGroup): boolean =>
+  r.parts.length + r.visuals.length + r.artifacts.length + r.attachments.length > 0 || r.memoryUsed !== undefined;
+
 /** The thread as the conversation draws it. See the header. */
 export function groupReplies(thread: readonly ThreadMessage[]): ThreadItem[] {
   const out: ThreadItem[] = [];
   let run: AgentLike[] = [];
   const flush = () => {
     if (run.length === 0) return;
-    if (run.some((m) => m.kind === 'steps')) out.push(fold(run));
-    else for (const message of run) out.push({ kind: 'message', message });
+    if (run.some((m) => m.kind === 'steps')) {
+      const reply = fold(run);
+      if (hasSomething(reply)) out.push(reply);
+    } else for (const message of run) out.push({ kind: 'message', message });
     run = [];
   };
   for (const m of thread) {

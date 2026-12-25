@@ -20,6 +20,7 @@ import type { Offer } from '@ax/skills';
 import { questionOf, SkillOfferCard } from '@/components/skills/SkillOfferCard';
 import { groupReplies, type ReplyGroup, type ThreadItem } from '@/lib/reply-groups';
 import { useNewSkillOffer, useSkillOffers } from '@/lib/skill-offers';
+import { useStepSkills, type StepSkills } from '@/lib/step-skills';
 import { useStrayPressGuard } from '@/lib/stray-press';
 import {
   Fragment,
@@ -418,6 +419,8 @@ export function AgentConversation({
   const { text: draft, skills, problem } = useDraft(place);
   const setDraft = (value: string) => saveDraft(agent.id, conversationId, value);
   const { attachments, add, remove, retry, sendBlock } = useWorkspaceAttachments(place);
+  // Read-only is how a Slack thread and a task's run are drawn, where somebody else may have asked.
+  const stepSkills = useStepSkills(thread, !readOnly);
 
   /*
     TASK-275 — the composer holds while an approval is open IN THIS THREAD.
@@ -844,6 +847,7 @@ export function AgentConversation({
               agent={agent}
               conversationId={conversationId}
               fileRecheckKey={fileRecheckKey}
+              stepSkills={stepSkills}
               {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
             />
           );
@@ -1403,12 +1407,15 @@ function AgentReply({
   agent,
   conversationId,
   fileRecheckKey,
+  stepSkills,
   onOpenArtifact,
 }: {
   reply: ReplyGroup;
   agent: Pick<WorkspaceAgent, 'id' | 'name' | 'access'>;
   conversationId: string | null;
   fileRecheckKey: number;
+  /** What the skills in its steps are called. */
+  stepSkills?: StepSkills;
   onOpenArtifact?: (artifactId: string) => void;
 }) {
   const lastActivity = r.parts.map((p) => p.kind).lastIndexOf('activity');
@@ -1480,6 +1487,7 @@ function AgentReply({
                       entries={part.entries}
                       live={r.at === '' && i === r.parts.length - 1}
                       published={isLastActivity ? r.artifacts : []}
+                      {...(stepSkills !== undefined ? { skills: stepSkills } : {})}
                     />
                   </CustomSection>
                   {/*
