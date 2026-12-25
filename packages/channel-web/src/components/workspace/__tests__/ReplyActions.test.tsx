@@ -128,13 +128,15 @@ describe('the row', () => {
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Conversation with Quill' }));
   });
 
-  it('takes the keyboard from nothing else when it goes', async () => {
+  it.each([
+    ['the message field', () => screen.getByRole('textbox')],
+    ['nowhere', () => document.body],
+  ])('leaves the keyboard where it is when it goes, in %s', (_what, at) => {
     const { again } = show(reply({ memoryUsed }));
-    const field = screen.getByRole('textbox');
-    act(() => field.focus());
+    act(() => at().focus());
     again(reply({ at: '', memoryUsed }), false);
     expect(screen.queryByTestId('reply-actions')).toBeNull();
-    expect(document.activeElement).toBe(field);
+    expect(document.activeElement).toBe(at());
   });
 
   it('has its list closed when the memories come back after a read without them', async () => {

@@ -32,6 +32,7 @@ describe('a link to a file, which the chat hides', () => {
     ['on a line of its own between two breaks', `Ready.\\\n[Download](${FILE})\\\nEnjoy.`, 'Ready.\\\nEnjoy.'],
     ['at the end of one line and the start of the next', `Ready. [a.pdf](${FILE})\n[b.pdf](${FILE}) Enjoy.`, 'Ready.\nEnjoy.'],
     ['with a paragraph to itself', `Ready.\n\n[Download](${FILE})\n\nEnjoy.`, 'Ready.\n\nEnjoy.'],
+    ['with the last line to itself, in lines that end as on Windows', `Ready.\r\n[Download](${FILE})\r\n\r\nEnjoy.`, 'Ready.\r\n\r\nEnjoy.'],
     ['with a paragraph to itself, first', `[Download](${FILE})\n\nEnjoy.`, 'Enjoy.'],
     ['with a paragraph to itself, last', `Ready.\n\n[Download](${FILE})\n`, 'Ready.'],
     ['with an emoji of its own', `Ready.\n\n📎 [Download](${FILE})\n\nEnjoy.`, 'Ready.\n\nEnjoy.'],
@@ -48,6 +49,7 @@ describe('a link to a file, which the chat hides', () => {
     ['at the end of bold words', `**Ready [Download](${FILE})** now`, '**Ready** now'],
     ['at the start of bold words', `Now **[Download](${FILE}) ready**`, 'Now **ready**'],
     ['struck out', `~~[old.pdf](${FILE})~~ Gone.\n\nYes.`, 'Gone.\n\nYes.'],
+    ['two, struck out', `~~[a.pdf](${FILE}) [b.pdf](${FILE})~~ Gone.`, 'Gone.'],
     ['at the end of struck out words', `~~Old [old.pdf](${FILE})~~ Gone.`, '~~Old~~ Gone.'],
     ['before struck out words in bold', `**[old.pdf](${FILE}) ~~old~~**`, '**~~old~~**'],
     ['at the start of struck out words', `So ~~[old.pdf](${FILE}) old~~`, 'So ~~old~~'],
@@ -68,7 +70,8 @@ describe('a link to a file, which the chat hides', () => {
     ['in a quote, in a paragraph of its own', `> Ready.\n>\n> [Download](${FILE})\n>\n> Enjoy.`, '> Ready.\n>\n> Enjoy.'],
     ['in a quote in an item, first', `- [a](${FILE})\n\n  > ## [b](${FILE})\n  >\n  > Read it.`, '- > Read it.'],
     ['in the first item of a list in an item', `1. 📎 [a](${FILE})\n\n   1. [b](${FILE})\n   2. Read it.`, '1. 2. Read it.'],
-    ['in the last item of a list in a quote', `> - one\n> - [Download](${FILE})\n>\n> > two`, '> - one\n>\n> > two'],
+    ['in the last item of a list in a quote', `> - one\n> - - [Download](${FILE})\n>\n> > two`, '> - one\n>\n> > two'],
+    ['on the first line of an item in a quote, with a break', `> - [Download](${FILE})  \n>   Read it.`, '> - Read it.'],
     ['on the first lines of an item in a quote', `> - [a](${FILE})\n>   [b](${FILE})\n>   Read it.`, '> - Read it.'],
     ['in a quote of its own', `Ready.\n\n> [Download](${FILE})\n\nEnjoy.`, 'Ready.\n\nEnjoy.'],
     ['in a table row', `| Poem | File |\n| --- | --- |\n| Ode | [Download](${FILE}) |\n| Elegy | none |`, '| Poem | File |\n| --- | --- |\n| Ode | |\n| Elegy | none |'],
@@ -108,6 +111,8 @@ describe('everything else', () => {
   it('keeps an emoji that the chat keeps', () => {
     // With a break in it the chat doesn't take the paragraph for a link's decoration.
     expect(wordsOf(`Ready.\n\n📎  \n[Download](${FILE})`)).toBe('Ready.\n\n📎');
+    // Nor one that no link stood in.
+    expect(wordsOf(`Ready.\n\n🎉\n\n[Download](${FILE})`)).toBe('Ready.\n\n🎉');
   });
 
   it('keeps the other links, and their definitions', () => {
