@@ -375,7 +375,8 @@ describe('/admin/skills handlers', () => {
       const adds = Promise.all([add('First.'), add('Second.')]);
       await vi.waitFor(async () => {
         const waiting = await gate.query(
-          "SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation = 'skills_v1_skills'::regclass",
+          // The first waits for the table, and the second for the first.
+          "SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND (relation = 'skills_v1_skills'::regclass OR locktype = 'advisory')",
         );
         expect(waiting.rows[0].n).toBe(2);
       }, 10_000);

@@ -56,6 +56,8 @@ export interface Fixture {
   forTurn(who?: string): Promise<SkillsForTurnOutput['skills']>;
   open(id: string, who?: string): Promise<BundleFile[]>;
   web(who: string | null, method: string, path: string, body?: unknown): Promise<Answer>;
+  /** Who is an admin, read at every request. Nobody, to begin with. */
+  admins: Set<string>;
 }
 
 export interface BootOptions {
@@ -81,7 +83,14 @@ export function useOffers(): { boot(options?: BootOptions): Promise<Fixture>; co
     while (harnesses.length > 0) {
       const h = harnesses.pop()!;
       const { db } = await database(h);
-      for (const table of ['skills_v1_skills', 'skills_v1_user_skills', 'skills_v1_authored', 'skills_v1_offers'] as const) {
+      for (const table of [
+        'skills_v1_skills',
+        'skills_v1_user_skills',
+        'skills_v1_authored',
+        'skills_v1_offers',
+        'skills_v1_share_requests',
+        'skills_v1_catalog_requests',
+      ] as const) {
         await db.deleteFrom(table).execute();
       }
       await h.close({ onError: () => {} });
@@ -148,6 +157,7 @@ export function useOffers(): { boot(options?: BootOptions): Promise<Fixture>; co
       open: async (id, who = 'noor') =>
         (await h.bus.call<SkillsOpenInput, SkillsOpenOutput>('skills:open', h.ctx(), { userId: who, outsider: false, id })).files,
       web: web.send,
+      admins: web.admins,
     };
   }
 

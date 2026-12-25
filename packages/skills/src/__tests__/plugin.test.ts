@@ -108,6 +108,7 @@ afterEach(async () => {
   try {
     // Truncate every table so rows don't bleed between tests.
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_catalog_requests');
+    await cleanup.query('DROP TABLE IF EXISTS skills_v1_share_requests');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_user_attachments');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_skill_files');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_user_skills');
@@ -153,6 +154,10 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         'skills:propose',
         'skills:offers',
         'skills:answer-offer',
+        'skills:share',
+        'skills:stop-sharing',
+        'skills:share-requests',
+        'skills:answer-share',
         'skills:move-to-shared',
       ],
       calls: [
@@ -166,7 +171,7 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         { hook: 'auth:get-user', degradation: expect.any(String) },
         { hook: 'connectors:list', degradation: expect.any(String) },
       ],
-      // TASK-718 — a deleted agent's skills rows go with it. TASK-776 — four of
+      // TASK-718 — a deleted agent's skills rows go with it. TASK-776 — six of
       // our tables store blob shas, so we answer blob:collect-refs.
       subscribes: ['agents:deleted', 'blob:collect-refs'],
     });
@@ -1082,7 +1087,7 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
     expect(cold.manifestYaml).toBeNull();
   });
 
-  it('catalog:admit promotes the share to the global catalog and retires the user copy', async () => {
+  it('catalog:admit shares it with everyone, and the author keeps their own', async () => {
     const h = await makeHarness();
     await givePersonSkill(h, {
       ownerUserId: 'alice',
@@ -1126,14 +1131,14 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
     expect(global.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
     expect(global.manifestYaml).toContain('name: github');
 
-    // The author's editable working copy is RETIRED.
-    await expect(
-      h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
+    // The author's own copy stays as it was.
+    expect(
+      await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
         skillId: 'github',
         scope: 'user',
         ownerUserId: 'alice',
       }),
-    ).rejects.toMatchObject({ code: 'skill-not-found' });
+    ).toEqual(userBefore);
 
     // Request marked admitted; queue empty.
     const { requests } = await h.bus.call<CatalogListRequestsInput, CatalogListRequestsOutput>(
@@ -1144,7 +1149,7 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
     expect(requests.length).toBe(0);
   });
 
-  it('catalog:admit over a company skill that was on by default leaves it on by default', async () => {
+  it('catalog:admit never lands on a company skill that is there already', async () => {
     const h = await makeHarness();
     const skill = { manifestYaml: DEFAULT_MANIFEST, bodyMd: SAMPLE_BODY };
     await h.bus.call('skills:upsert', h.ctx(), { ...skill, defaultAttached: true });
@@ -1152,10 +1157,13 @@ describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
     const { requestId } = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
       kind: 'share', skillId: 'github', requestedByUserId: 'alice', description: 'share',
     });
-    await h.bus.call('catalog:admit', h.ctx(), { requestId, decision: 'admit', decidedByUserId: 'admin' });
+    // It has the same name, so an admin has to look at the two first.
+    await expect(
+      h.bus.call('catalog:admit', h.ctx(), { requestId, decision: 'admit', decidedByUserId: 'admin' }),
+    ).rejects.toMatchObject({ code: 'skill-exists' });
     expect(
       await h.bus.call('skills:get', h.ctx(), { skillId: 'github', scope: 'global' }),
-    ).toMatchObject({ bodyMd: 'Newer.', defaultAttached: true });
+    ).toMatchObject({ bodyMd: SAMPLE_BODY, defaultAttached: true });
   });
 
   it('catalog:admit reject closes the request without promoting', async () => {

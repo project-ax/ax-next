@@ -209,6 +209,7 @@ afterEach(async () => {
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_user_attachments');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_skill_files');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_catalog_requests');
+    await cleanup.query('DROP TABLE IF EXISTS skills_v1_share_requests');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_quarantine');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_approved_caps');
   } finally {

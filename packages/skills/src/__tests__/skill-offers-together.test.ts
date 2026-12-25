@@ -1,50 +1,19 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createLogger, type PluginError } from '@ax/core';
 import pg from 'pg';
 import { applyMove, planMove } from '../move-to-shared.js';
 import type { SkillPageData, SkillsAnswerOfferOutput } from '../types.js';
 import type { Answer } from './_fake-web.js';
 import { age, mine, useOffers } from './_skill-offers.js';
+import { together as atOnce } from './_together.js';
 
 // Two things that happen to one person's skills or offers at the same moment.
 
 const { boot, connectionString } = useOffers();
 
 describe('two at once', () => {
-  /**
-   * Start `jobs` while another connection holds Noor's lock, wait until every one
-   * of them is queued for it, and let go. So each has passed whatever it checks
-   * before the lock, and only what it does under the lock can keep them apart.
-   * `inOrder` starts each one once the one before it is in the queue.
-   */
-  async function together<T>(jobs: Array<() => Promise<T>>, { inOrder = false } = {}): Promise<T[]> {
-    const other = new pg.Client({ connectionString: connectionString() });
-    await other.connect();
-    try {
-      await other.query('BEGIN');
-      await other.query(`SELECT pg_advisory_xact_lock(hashtextextended('skills_v1_user_skills:noor', 0))`);
-      const queued = (count: number) =>
-        vi.waitFor(
-          async () => {
-            const { rows } = await other.query(`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`);
-            expect(rows).toHaveLength(count);
-          },
-          { timeout: 10_000, interval: 20 },
-        );
-      const started: Array<Promise<T>> = [];
-      for (const job of jobs) {
-        const running = job();
-        running.catch(() => {});
-        started.push(running);
-        if (inOrder) await queued(started.length);
-      }
-      await queued(jobs.length);
-      await other.query('COMMIT');
-      return await Promise.all(started);
-    } finally {
-      await other.end();
-    }
-  }
+  const together = <T>(jobs: Array<() => Promise<T>>, options?: { inOrder?: boolean }) =>
+    atOnce(connectionString(), jobs, options);
 
   it('two answers save once, and the other hears it was answered', async () => {
     const f = await boot();
@@ -118,7 +87,7 @@ describe('two at once', () => {
     await together<unknown>([
       () => f.answer(offerId, 'save'),
       () => f.personal.delete('noor', 'old'),
-      () => f.personal.deleteWithShared('noor', 'notes'),
+      () => f.web('noor', 'DELETE', '/api/skills/notes?sharing=private'),
     ]);
     expect(await f.titles()).toEqual(['Compare quotes']);
   });

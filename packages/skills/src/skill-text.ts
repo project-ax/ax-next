@@ -5,7 +5,13 @@
  */
 import { faultLogFields, type AgentContext, type HookBus } from '@ax/core';
 import { firstHiddenCharacter } from '@ax/core/surface-text';
-import { editSkillManifest, isUsableTitle, parseSkillManifest } from '@ax/skills-parser';
+import {
+  buildSkillManifestYaml,
+  editSkillManifest,
+  isUsableTitle,
+  parseSkillManifest,
+  skillIdFromTitle,
+} from '@ax/skills-parser';
 import type { SkillsScanInput, SkillsScanOutput, SkillText } from './types.js';
 
 export const DESCRIPTION_MAX = 240;
@@ -88,19 +94,43 @@ const CONCERNS: Record<Concern, string> = {
 };
 
 export const concernWarning = (concern: Concern): string => `Check this before you save. ${CONCERNS[concern]}`;
+export const shareWarning = (concern: Concern): string => `Check this before you share it. ${CONCERNS[concern]}`;
+
+/** What the scanner reads. `id` goes in its log, so it is never one made from the title. */
+export function asScanned(
+  id: string,
+  { title, description, steps }: SkillText,
+  connectors: string[] = [],
+): Omit<SkillsScanInput, 'files'> {
+  return {
+    skillId: id,
+    manifestYaml: buildSkillManifestYaml({ id: skillIdFromTitle(title, new Set()), title, description, version: 1, connectors }),
+    bodyMd: steps,
+  };
+}
 
 /**
  * What the scanner found, or null. One that is missing or down finds nothing. A
  * kind we don't know is `other`, because its name is text from another plugin.
  */
-export async function scanSkill(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<Concern | null> {
-  if (!bus.hasService('skills:scan')) return null;
+export const scanSkill = async (bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<Concern | null> =>
+  (await tryScan(bus, ctx, input)).concern;
+
+/** {@link scanSkill}, and whether it was down, so that finding nothing says nothing. */
+export async function tryScan(
+  bus: HookBus,
+  ctx: AgentContext,
+  input: SkillsScanInput,
+): Promise<{ concern: Concern | null; failed: boolean }> {
+  const nothing = { concern: null, failed: false };
+  if (!bus.hasService('skills:scan')) return nothing;
   try {
     const { verdict, category } = await bus.call<SkillsScanInput, SkillsScanOutput>('skills:scan', ctx, input);
-    if (verdict !== 'hit') return null;
-    return category !== undefined && Object.hasOwn(CONCERNS, category) ? (category as Concern) : 'other';
+    if (verdict !== 'hit') return nothing;
+    const known = category !== undefined && Object.hasOwn(CONCERNS, category);
+    return { concern: known ? (category as Concern) : 'other', failed: false };
   } catch (err) {
     ctx.logger.warn('skills_scan_failed', { skillId: input.skillId, ...faultLogFields(err) });
-    return null;
+    return { concern: null, failed: true };
   }
 }

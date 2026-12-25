@@ -10,6 +10,7 @@
  */
 import { buildSkillManifestYaml, skillIdFromTitle } from '@ax/skills-parser';
 import { sql, type Kysely, type Transaction } from 'kysely';
+import { lockPersonsSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
 import {
   createInMemoryBundleStore,
@@ -23,7 +24,8 @@ import {
   rowToUserResolved,
   rowToUserSummary,
 } from './_row-mappers.js';
-import { titleKey, type StoredSkill } from './turn-list.js';
+import { shareTheChange } from './share-requests-store.js';
+import { findByTitle, type StoredSkill } from './turn-list.js';
 import type { BundleFile, ResolvedSkill, SkillDetail, SkillSummary } from './types.js';
 
 /** One person's change to one of their skills. The id and the flags stay. */
@@ -38,6 +40,8 @@ export interface SkillEdit {
   bodyMd: string;
   /** Where its files are now, or null for none. Leave it out to keep those it has. */
   filesRef?: string | null;
+  /** As the host knows it. What this does to a skill they shared is in {@link shareTheChange}. */
+  isAdmin: boolean;
 }
 
 /** A skill as an agent offered it, and maybe as its person changed it. Its id comes from the title. */
@@ -71,25 +75,10 @@ export interface UserSkillsStore {
   edit(edit: SkillEdit): Promise<EditResult>;
   /** Delete a user-scoped skill. Silent if the row doesn't exist. */
   delete(ownerUserId: string, skillId: string): Promise<void>;
-  /** {@link delete}, along with the company's copy if this person shared it. */
-  deleteWithShared(ownerUserId: string, skillId: string): Promise<void>;
   /** Resolve a list of skill IDs for the given user (preserves input order, drops unknowns). */
   resolve(ownerUserId: string, skillIds: string[]): Promise<ResolvedSkill[]>;
   /** Return all skills for the given user that have default_attached === true. */
   getDefaults(ownerUserId: string): Promise<ResolvedSkill[]>;
-}
-
-/**
- * Wait until nobody else is changing this person's skills, and keep it so until
- * the transaction ends. EVERY write to `skills_v1_user_skills` and
- * `skills_v1_offers` takes this first, or two of them could each find a title or
- * an id free and both take it: row locks can't stop two inserts. (All but two that
- * only take offers away: the agent purge, and dropping the ones that ran out.)
- *
- * What it depends on must be read after this, in a statement of its own.
- */
-export async function lockPersonsSkills(tx: Transaction<SkillsDatabase>, ownerUserId: string): Promise<void> {
-  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`skills_v1_user_skills:${ownerUserId}`}, 0))`.execute(tx);
 }
 
 /** Every skill of this person, as the list has them. */
@@ -103,14 +92,9 @@ export async function readPersonsSkills(db: Kysely<SkillsDatabase>, ownerUserId:
   );
 }
 
-/** Another of these skills that has this title, however it writes it. */
-export function findByTitle(skills: readonly StoredSkill[], title: string, exceptId?: string): StoredSkill | undefined {
-  return skills.find((s) => s.id !== exceptId && titleKey(s.title) === titleKey(title));
-}
-
 /** Change a skill, unless it isn't the one the change was written for any more. The caller holds the lock. */
 export async function editSkill(tx: Transaction<SkillsDatabase>, edit: SkillEdit): Promise<EditResult> {
-  const { ownerUserId, skillId, contentKey, title, description, manifestYaml, bodyMd, filesRef } = edit;
+  const { ownerUserId, skillId, contentKey, title, description, manifestYaml, bodyMd, filesRef, isAdmin } = edit;
   const theirs = await readPersonsSkills(tx, ownerUserId);
   const current = theirs.find((s) => s.id === skillId);
   if (current === undefined) return { status: 'gone' };
@@ -129,6 +113,7 @@ export async function editSkill(tx: Transaction<SkillsDatabase>, edit: SkillEdit
     .where('owner_user_id', '=', ownerUserId)
     .where('skill_id', '=', skillId)
     .execute();
+  await shareTheChange(tx, { authorUserId: ownerUserId, skillId }, isAdmin);
   return { status: 'saved' };
 }
 
@@ -144,11 +129,19 @@ export async function addSkill(
   if (taken !== undefined) return { status: 'taken', title: taken.title };
   // The ids of every row, with those we can't read. The company's count too: one
   // of those with the same id would be taken for the shared copy of this skill.
+  // And so would one this person shared from a copy that is gone.
   const ids = await tx
     .selectFrom('skills_v1_user_skills')
     .select('skill_id')
     .where('owner_user_id', '=', ownerUserId)
     .union(tx.selectFrom('skills_v1_skills').select('skill_id'))
+    .union(
+      tx
+        .selectFrom('skills_v1_skills')
+        .select(sql<string>`author_skill_id`.as('skill_id'))
+        .where('author_user_id', '=', ownerUserId)
+        .where('author_skill_id', 'is not', null),
+    )
     .execute();
   const skillId = skillIdFromTitle(title, new Set(ids.map((r) => r.skill_id)));
   const version = 1;
@@ -239,22 +232,6 @@ export function createUserSkillsStore(
         await tx
           .deleteFrom('skills_v1_user_skills')
           .where('owner_user_id', '=', ownerUserId)
-          .where('skill_id', '=', skillId)
-          .execute();
-      });
-    },
-
-    async deleteWithShared(ownerUserId, skillId) {
-      await db.transaction().execute(async (tx) => {
-        await lockPersonsSkills(tx, ownerUserId);
-        await tx
-          .deleteFrom('skills_v1_user_skills')
-          .where('owner_user_id', '=', ownerUserId)
-          .where('skill_id', '=', skillId)
-          .execute();
-        await tx
-          .deleteFrom('skills_v1_skills')
-          .where('author_user_id', '=', ownerUserId)
           .where('skill_id', '=', skillId)
           .execute();
       });

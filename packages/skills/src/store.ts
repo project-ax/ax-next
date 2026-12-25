@@ -1,4 +1,5 @@
 import type { Kysely } from 'kysely';
+import { lockCompanysSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
 import {
   createInMemoryBundleStore,
@@ -48,7 +49,7 @@ export interface UpsertInput {
   sourceUrl?: string | null;
   /** Extra (non-SKILL.md) bundle files. Absent/empty = single-file skill. */
   files?: BundleFile[];
-  /** Who shared it. Absent = leave the author as it is (none, on a new skill). */
+  /** Who shared their own copy with this id. Absent = leave the author as it is (none, on a new skill). */
   authorUserId?: string;
   /** Write nothing when the id is taken: `created: false` is then a refusal. */
   onlyIfNew?: boolean;
@@ -63,6 +64,16 @@ export interface SkillsStore {
   delete(skillId: string): Promise<void>;
   resolve(skillIds: string[]): Promise<ResolvedSkill[]>;
   getDefaults(): Promise<ResolvedSkill[]>;
+}
+
+/** Every company skill with a readable manifest, as `buildTurnList` takes them. */
+export async function readCompanySkills(db: Kysely<SkillsDatabase>): Promise<StoredSkill[]> {
+  return rowsToStoredSkills(
+    await db
+      .selectFrom('skills_v1_skills')
+      .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', 'author_user_id', 'author_skill_id', bodyDigest])
+      .execute(),
+  );
 }
 
 export function createSkillsStore(
@@ -92,14 +103,7 @@ export function createSkillsStore(
       return rows.map(rowToGlobalSummary);
     },
 
-    async listForTurn() {
-      return rowsToStoredSkills(
-        await db
-          .selectFrom('skills_v1_skills')
-          .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', 'author_user_id', bodyDigest])
-          .execute(),
-      );
-    },
+    listForTurn: () => readCompanySkills(db),
 
     async get(skillId) {
       const row = await db
@@ -122,46 +126,49 @@ export function createSkillsStore(
       const filesProvided = input.files !== undefined;
       const treeSha = filesProvided ? await bundleStore.writeTree(input.files!) : null;
 
-      // The insert decides whether the id is free, so of two adds at once only one can have it.
-      const now = new Date();
-      const inserted = await db
-        .insertInto('skills_v1_skills')
-        .values({
-          skill_id: input.id,
-          description: input.description,
-          manifest_yaml: input.manifestYaml,
-          body_md: input.bodyMd,
-          ...manifestColumns(input),
-          default_attached: input.defaultAttached ?? false,
-          // null when no files provided on create (single-file skill).
-          bundle_tree_sha: treeSha,
-          author_user_id: input.authorUserId ?? null,
-          created_at: now,
-          updated_at: now,
-        })
-        .onConflict((oc) => oc.column('skill_id').doNothing())
-        .returning('skill_id')
-        .executeTakeFirst();
-      if (inserted !== undefined) return { created: true };
-      if (input.onlyIfNew === true) return { created: false };
+      return db.transaction().execute(async (tx) => {
+        await lockCompanysSkills(tx);
+        // The insert decides whether the id is free, so of two adds at once only one can have it.
+        const now = new Date();
+        const inserted = await tx
+          .insertInto('skills_v1_skills')
+          .values({
+            skill_id: input.id,
+            description: input.description,
+            manifest_yaml: input.manifestYaml,
+            body_md: input.bodyMd,
+            ...manifestColumns(input),
+            default_attached: input.defaultAttached ?? false,
+            // null when no files provided on create (single-file skill).
+            bundle_tree_sha: treeSha,
+            author_user_id: input.authorUserId ?? null,
+            created_at: now,
+            updated_at: now,
+          })
+          .onConflict((oc) => oc.column('skill_id').doNothing())
+          .returning('skill_id')
+          .executeTakeFirst();
+        if (inserted !== undefined) return { created: true };
+        if (input.onlyIfNew === true) return { created: false };
 
-      await db
-        .updateTable('skills_v1_skills')
-        .set({
-          description: input.description,
-          manifest_yaml: input.manifestYaml,
-          body_md: input.bodyMd,
-          ...manifestColumns(input),
-          ...(input.defaultAttached !== undefined ? { default_attached: input.defaultAttached } : {}),
-          // Only touch bundle_tree_sha when `files` was explicitly provided —
-          // a metadata-only edit must NOT wipe the bundle (§6D).
-          ...(filesProvided ? { bundle_tree_sha: treeSha } : {}),
-          ...(input.authorUserId !== undefined ? { author_user_id: input.authorUserId } : {}),
-          updated_at: now,
-        })
-        .where('skill_id', '=', input.id)
-        .execute();
-      return { created: false };
+        await tx
+          .updateTable('skills_v1_skills')
+          .set({
+            description: input.description,
+            manifest_yaml: input.manifestYaml,
+            body_md: input.bodyMd,
+            ...manifestColumns(input),
+            ...(input.defaultAttached !== undefined ? { default_attached: input.defaultAttached } : {}),
+            // Only touch bundle_tree_sha when `files` was explicitly provided —
+            // a metadata-only edit must NOT wipe the bundle (§6D).
+            ...(filesProvided ? { bundle_tree_sha: treeSha } : {}),
+            ...(input.authorUserId !== undefined ? { author_user_id: input.authorUserId, author_skill_id: null } : {}),
+            updated_at: now,
+          })
+          .where('skill_id', '=', input.id)
+          .execute();
+        return { created: false };
+      });
     },
 
     async delete(skillId) {
@@ -170,10 +177,10 @@ export function createSkillsStore(
       // the row: orphaned bundle tree/blobs are content-addressed (dedup-shared,
       // GC-reclaimable) — no explicit cleanup needed at the admin (~10 skills)
       // scale.
-      await db
-        .deleteFrom('skills_v1_skills')
-        .where('skill_id', '=', skillId)
-        .execute();
+      await db.transaction().execute(async (tx) => {
+        await lockCompanysSkills(tx);
+        await tx.deleteFrom('skills_v1_skills').where('skill_id', '=', skillId).execute();
+      });
     },
 
     async getDefaults() {

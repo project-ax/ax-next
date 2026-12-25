@@ -18,9 +18,17 @@ import {
   SkillsProposeOutputSchema,
   SkillsOffersOutputSchema,
   SkillsAnswerOfferOutputSchema,
+  SkillsAnswerShareOutputSchema,
+  SkillsShareOutputSchema,
+  SkillsShareRequestsOutputSchema,
+  SkillsStopSharingOutputSchema,
   type Offer,
   type SkillsProposeOutput,
   type SkillsAnswerOfferOutput,
+  type ShareRequest,
+  type SkillsShareOutput,
+  type SkillsStopSharingOutput,
+  type SkillsAnswerShareOutput,
   type ResolvedSkill,
   type SkillDetail,
   type SkillSummary,
@@ -278,6 +286,7 @@ describe('skills return schemas', () => {
       files: [{ path: 'table.py', change: 'new' }],
       replaces: 'quotes',
       replacesTitle: 'Quotes',
+      replacesShared: true,
       createdAt: '2026-12-24T00:00:00.000Z',
     };
     const more = { ...offer, filesRef: 'a'.repeat(64), files: [{ ...offer.files[0], contents: 'print(1)' }] };
@@ -290,4 +299,47 @@ describe('skills return schemas', () => {
     { status: 'already-answered' },
     { status: 'refused', code: 'unsafe', category: 'llm', reason: 'Check this before you save.' },
   ])('skills:answer-offer output round-trips (%o)', (v) => expect(SkillsAnswerOfferOutputSchema.parse(v)).toEqual(v));
+
+  it('skills:share-requests output round-trips a full request, and nothing else gets out with it', () => {
+    const request: ShareRequest = {
+      requestId: 'r1',
+      title: 'Ticket triage',
+      author: 'Noor',
+      description: 'Sort new tickets.',
+      steps: '1. Read them.',
+      files: [{ path: 'a.md', change: 'removed' }],
+      worksWith: ['Help desk'],
+      replacesTitle: 'Triage',
+      replacesDescription: 'Sort.',
+      replacesSteps: '1. Read.',
+      replacesWorksWith: [],
+      replacesVersion: 'v1',
+      warning: 'Check this before you share it.',
+      nameTaken: { title: 'Ticket triage', by: null },
+      createdAt: '2026-12-24T00:00:00.000Z',
+    };
+    const more = { ...request, authorUserId: 'u1', filesRef: 'a'.repeat(64), files: [{ ...request.files[0], contents: 'x' }] };
+    expect(SkillsShareRequestsOutputSchema.parse({ requests: [more] })).toEqual({ requests: [request] });
+  });
+
+  it.each<SkillsShareOutput>([
+    { status: 'waiting' },
+    { status: 'shared' },
+    { status: 'changed' },
+    { status: 'name-taken', title: 'Meeting notes', takenBy: 'Dana' },
+    { status: 'unsafe', category: 'llm' },
+  ])('skills:share output round-trips (%o)', (v) => expect(SkillsShareOutputSchema.parse(v)).toEqual(v));
+
+  it.each<SkillsStopSharingOutput>([{ status: 'stopped' }, { status: 'changed' }])(
+    'skills:stop-sharing output round-trips (%o)',
+    (v) => expect(SkillsStopSharingOutputSchema.parse(v)).toEqual(v),
+  );
+
+  it.each<SkillsAnswerShareOutput>([
+    { status: 'shared' },
+    { status: 'declined' },
+    { status: 'changed' },
+    { status: 'already-answered', why: 'asked-again' },
+    { status: 'name-taken', title: 'Meeting notes', takenBy: 'Dana' },
+  ])('skills:answer-share output round-trips (%o)', (v) => expect(SkillsAnswerShareOutputSchema.parse(v)).toEqual(v));
 });

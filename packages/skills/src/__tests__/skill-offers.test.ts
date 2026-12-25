@@ -61,6 +61,7 @@ describe('an offer', () => {
         files: [{ path: 'a.md', change: 'new' }, { path: 'b.md', change: 'new' }],
         replaces: null,
         replacesTitle: null,
+        replacesShared: false,
         createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
       },
     ]);

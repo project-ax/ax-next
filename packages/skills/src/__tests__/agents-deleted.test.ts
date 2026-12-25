@@ -35,6 +35,7 @@ const AGENT_KEYED_TABLES = [
 
 const ALL_TABLES = [
   'skills_v1_catalog_requests',
+  'skills_v1_share_requests',
   'skills_v1_user_attachments',
   'skills_v1_skill_files',
   'skills_v1_user_skills',

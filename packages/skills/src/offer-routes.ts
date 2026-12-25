@@ -1,6 +1,6 @@
-import { PluginError, type HookBus } from '@ax/core';
+import type { HookBus } from '@ax/core';
 import { z } from 'zod';
-import { forbidden, notFound, readBody, refuse, signedIn, type Handler, type RouteResponse } from './_routes-shared.js';
+import { forbidden, orDeny, readBody, refuse, signedIn, type Handler } from './_routes-shared.js';
 import type { Offers } from './offers.js';
 import { COULDNT_SAVE } from './skill-text.js';
 import type { OfferRefusal, SkillsOffersOutput } from './types.js';
@@ -35,17 +35,6 @@ const STATUS: Record<Exclude<OfferRefusal, 'forbidden'>, number> = {
   'invalid-payload': 400,
 };
 
-/** What `run` gives. If the offer isn't there for them, the 404 is sent and this gives null. */
-async function orNotFound<T>(res: RouteResponse, run: () => Promise<T>): Promise<T | null> {
-  try {
-    return await run();
-  } catch (err) {
-    if (!(err instanceof PluginError) || err.code !== 'not-found') throw err;
-    notFound(res);
-    return null;
-  }
-}
-
 export function createOfferHandlers({ bus, offers }: { bus: HookBus; offers: Offers }): Record<'list' | 'files' | 'answer', Handler> {
   return {
     async list(req, res) {
@@ -58,7 +47,7 @@ export function createOfferHandlers({ bus, offers }: { bus: HookBus; offers: Off
     async files(req, res) {
       const who = await signedIn(bus, req, res);
       if (who === null) return;
-      const files = await orNotFound(res, () => offers.files(who.userId, req.params['offerId'] ?? ''));
+      const files = await orDeny(res, () => offers.files(who.userId, req.params['offerId'] ?? ''));
       if (files !== null) res.status(200).json({ files });
     },
 
@@ -68,9 +57,10 @@ export function createOfferHandlers({ bus, offers }: { bus: HookBus; offers: Off
       const input = readBody(req, res, answerBodySchema);
       if (input === null) return;
       const { answer, edit, anyway } = input;
-      const out = await orNotFound(res, () =>
+      const out = await orDeny(res, () =>
         offers.answer(who.ctx, {
           ownerUserId: who.userId,
+          isAdmin: who.isAdmin,
           offerId: req.params['offerId'] ?? '',
           answer,
           ...(edit === undefined ? {} : { edit }),

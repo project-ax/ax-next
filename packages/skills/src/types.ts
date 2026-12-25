@@ -180,6 +180,7 @@ export interface SkillItem {
   mine: boolean;
   /** Who shared it. Null for your own, and when there is nobody to name. */
   author: string | null;
+  /** `shared`: everyone has it, or an earlier version of it. */
   sharing: 'private' | 'shared';
   /** The connectors it uses, of those this person has. */
   worksWith: { id: string; name: string }[];
@@ -199,6 +200,26 @@ export interface SkillPageData extends SkillItem {
   files: string[];
   /** Send it back with a save, which is refused if the skill has changed since. Opaque. */
   revision: string;
+  /**
+   * How far everyone else is with it. Null when this person has no say in that:
+   * a colleague's skill, unless they are an admin, and the company's own.
+   */
+  share: SkillShare | null;
+}
+export interface SkillShare {
+  /**
+   * `waiting`: they asked, and no admin has answered. `change-waiting`: everyone
+   * has a version, and they asked to replace it. `differs`: everyone has another
+   * version, and nobody asked for anything.
+   */
+  state: 'private' | 'waiting' | 'shared' | 'change-waiting' | 'differs';
+  /** The company's skill that has this name already, so that an admin can't say yes. */
+  nameTaken: NameTaken | null;
+}
+export interface NameTaken {
+  title: string;
+  /** Who shared that one. Null when there is nobody to name. */
+  by: string | null;
 }
 /** PUT /api/skills/:id */
 export interface SkillSaveInput {
@@ -660,6 +681,8 @@ export interface Offer {
    * doesn't say which skill a yes changes. Null for a new one, and once it is gone.
    */
   replacesTitle: string | null;
+  /** Everyone has the skill it changes, or an earlier version of it. */
+  replacesShared: boolean;
   createdAt: string;
 }
 
@@ -686,6 +709,11 @@ export interface SkillsAnswerOfferInput {
   edit?: SkillText;
   /** Save the edit even if the safety check has a warning (`unsafe`). The person has seen the warning. */
   anyway?: boolean;
+  /**
+   * Whether this person is an admin, as the host knows it. An admin's change to a
+   * skill they shared reaches everyone at once. Left out, it waits for an admin.
+   */
+  isAdmin?: boolean;
 }
 /** Why a save was refused. The offer still waits. */
 export type OfferRefusal =
@@ -745,6 +773,7 @@ export const SkillsOffersOutputSchema = z.object({
       files: z.array(z.object({ path: z.string(), change: z.enum(['new', 'changed', 'same']) })),
       replaces: z.string().nullable(),
       replacesTitle: z.string().nullable(),
+      replacesShared: z.boolean(),
       createdAt: z.string(),
     }),
   ),
@@ -759,6 +788,163 @@ export const SkillsAnswerOfferOutputSchema = z.object({
   reason: z.string().optional(),
   category: z.string().optional(),
 }) as unknown as ZodType<SkillsAnswerOfferOutput>;
+
+// ---- Sharing --------------------------------------------------------------
+//
+// A person shares one of their skills with everyone (`skills:share`), and an admin
+// reads the whole of it (`skills:share-requests`, and its files over HTTP) and says
+// yes or no (`skills:answer-share`). `skills:stop-sharing` takes it back. All four
+// are for the host's own pages, which know who is signed in; no runner can call
+// them. Alternate impl: the same four over a company's document store, where a yes
+// moves a page into a shared folder.
+//
+// The text is untrusted, whoever wrote it, and a yes makes every agent follow it.
+// Show it as text, and never log it.
+
+export interface SkillsShareInput {
+  userId: string;
+  /** As the host knows it, never as a page says it. An admin's own skill doesn't wait. */
+  isAdmin: boolean;
+  /** One of this person's own skills. */
+  skillId: string;
+  /** The version they were looking at (`SkillPageData.revision`). Another one isn't shared. */
+  revision?: string;
+  /** Share it even if the safety check has a warning (`unsafe`). The person has seen the warning. */
+  anyway?: boolean;
+}
+/**
+ * `changed`: it isn't the version in `revision` any more. `unsafe`: only for an
+ * admin, whose skill nobody else reads first. A skill that isn't there throws
+ * `not-found`, and one that isn't theirs to share `forbidden`.
+ */
+export interface SkillsShareOutput {
+  status: 'waiting' | 'shared' | 'name-taken' | 'changed' | 'unsafe';
+  /** With `name-taken`: who shared the one that has the name, if anyone. */
+  takenBy?: string;
+  /** With `name-taken`: what that one is called. */
+  title?: string;
+  /** With `unsafe`: the kind of warning. */
+  category?: string;
+}
+
+export interface SkillsStopSharingInput {
+  userId: string;
+  /** As the host knows it. An admin can stop the sharing of a colleague's skill too. */
+  isAdmin: boolean;
+  /** As this person's own list has it. */
+  skillId: string;
+  /** Take back only what they asked an admin. What everyone has stays. */
+  onlyRequest?: boolean;
+}
+export interface SkillsStopSharingOutput {
+  /** `changed`: with `onlyRequest`, nothing was waiting any more. */
+  status: 'stopped' | 'changed';
+}
+
+/** A file of a skill somebody shares, next to what everyone's version has. `removed`: only that one has it. */
+export interface ShareFile {
+  path: string;
+  change: 'new' | 'changed' | 'same' | 'removed';
+}
+
+/** A skill somebody wants to share, as it was when they asked. A yes publishes exactly this. */
+export interface ShareRequest {
+  requestId: string;
+  title: string;
+  /** Who asks. Null when they are gone, or have no name. */
+  author: string | null;
+  description: string;
+  steps: string;
+  /** By path. What is in them is at GET /api/skill-share-requests/:requestId/files. */
+  files: ShareFile[];
+  /** The connectors it names. An id we have no name for stands for itself. */
+  worksWith: string[];
+  /** What everyone has now, when this changes it. All null for a new skill. */
+  replacesTitle: string | null;
+  replacesDescription: string | null;
+  replacesSteps: string | null;
+  replacesWorksWith: string[] | null;
+  /** Which version that is. Opaque. Send it back with a yes, which is refused once everyone has another one. */
+  replacesVersion: string | null;
+  /** What the safety check says about it, in words for a person, or null. */
+  warning: string | null;
+  /** The company's skill that has this name already. A yes is refused while it does. */
+  nameTaken: NameTaken | null;
+  createdAt: string;
+}
+export type SkillsShareRequestsInput = Record<string, never>;
+export interface SkillsShareRequestsOutput {
+  /** The one that has waited longest first. */
+  requests: ShareRequest[];
+}
+
+export interface SkillsAnswerShareInput {
+  requestId: string;
+  adminUserId: string;
+  answer: 'yes' | 'no';
+  /** `ShareRequest.replacesVersion`, with a yes. Left out, it stands for a new skill. */
+  replacesVersion?: string | null;
+}
+/**
+ * `name-taken` and `changed` (everyone has another version by now) leave it
+ * waiting. A request that never was throws `not-found`.
+ */
+export interface SkillsAnswerShareOutput {
+  status: 'shared' | 'declined' | 'already-answered' | 'name-taken' | 'changed';
+  /** With `already-answered`: what happened to it. */
+  why?: 'answered' | 'asked-again' | 'taken-back';
+  /** With `name-taken`. */
+  title?: string;
+  takenBy?: string;
+}
+
+/** An admin said no to this. Only for its author, until they have seen it. */
+export interface ShareRefusal {
+  requestId: string;
+  title: string;
+  /** It was a change to a skill everyone has. They keep the earlier version. */
+  wasChange: boolean;
+}
+
+export const SkillsShareOutputSchema = z.object({
+  status: z.enum(['waiting', 'shared', 'name-taken', 'changed', 'unsafe']),
+  takenBy: z.string().optional(),
+  title: z.string().optional(),
+  category: z.string().optional(),
+}) as unknown as ZodType<SkillsShareOutput>;
+
+export const SkillsStopSharingOutputSchema = z.object({
+  status: z.enum(['stopped', 'changed']),
+}) as unknown as ZodType<SkillsStopSharingOutput>;
+
+export const SkillsShareRequestsOutputSchema = z.object({
+  requests: z.array(
+    z.object({
+      requestId: z.string(),
+      title: z.string(),
+      author: z.string().nullable(),
+      description: z.string(),
+      steps: z.string(),
+      files: z.array(z.object({ path: z.string(), change: z.enum(['new', 'changed', 'same', 'removed']) })),
+      worksWith: z.array(z.string()),
+      replacesTitle: z.string().nullable(),
+      replacesDescription: z.string().nullable(),
+      replacesSteps: z.string().nullable(),
+      replacesWorksWith: z.array(z.string()).nullable(),
+      replacesVersion: z.string().nullable(),
+      warning: z.string().nullable(),
+      nameTaken: z.object({ title: z.string(), by: z.string().nullable() }).nullable(),
+      createdAt: z.string(),
+    }),
+  ),
+}) as unknown as ZodType<SkillsShareRequestsOutput>;
+
+export const SkillsAnswerShareOutputSchema = z.object({
+  status: z.enum(['shared', 'declined', 'already-answered', 'name-taken', 'changed']),
+  why: z.enum(['answered', 'asked-again', 'taken-back']).optional(),
+  title: z.string().optional(),
+  takenBy: z.string().optional(),
+}) as unknown as ZodType<SkillsAnswerShareOutput>;
 
 // `skills:move-to-shared` — the one-time move from skills an agent had to skills
 // people and the company have. Host-only: @ax/agents calls it after its start,

@@ -29,6 +29,9 @@ import type { OfferFile, OfferKind } from './types.js';
  *   removes the agent's rows itself (TASK-718, agent-purge-store.ts).
  *
  *   skills_v1_offers — skills an agent offered its person (offers-store.ts).
+ *
+ *   skills_v1_share_requests — skills a person asked to share with everyone
+ *   (share-requests-store.ts).
  */
 // Schema-agnostic: the executor only needs to issue raw DDL.
 export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
@@ -71,6 +74,13 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   await sql`
     ALTER TABLE skills_v1_skills
       ADD COLUMN IF NOT EXISTS author_user_id TEXT NULL
+  `.execute(db);
+
+  // The id of the author's own copy, when the company's had to get another one
+  // because its own was taken. NULL = the same id as this row.
+  await sql`
+    ALTER TABLE skills_v1_skills
+      ADD COLUMN IF NOT EXISTS author_skill_id TEXT NULL
   `.execute(db);
 
   await sql`
@@ -334,9 +344,44 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
       ON skills_v1_offers (created_at) WHERE status = 'waiting'
   `.execute(db);
 
+  // skills_v1_share_requests: skills people asked to share with everyone. A row is
+  // the text as it was when they asked, holds exactly what an admin is shown, and
+  // never changes: asking again makes a new row. So a yes publishes what was read.
+  //
+  // `status` is 'waiting' until an admin says yes ('shared') or no ('declined'), the
+  // author asks again ('replaced') or takes it back ('taken-back'). Then the text is
+  // dropped. The title of a declined one stays until its author has seen it, and
+  // `was_change` says that everyone had an earlier version of it then.
+  //
+  // `skill_id` is the author's own copy. Requests from before this table are in
+  // skills_v1_catalog_requests, whose index allows one waiting request per id over
+  // all people, so two people couldn't ask to share skills with the same id there.
+  await sql`
+    CREATE TABLE IF NOT EXISTS skills_v1_share_requests (
+      request_id         TEXT PRIMARY KEY,
+      author_user_id     TEXT NOT NULL,
+      skill_id           TEXT NOT NULL,
+      status             TEXT NOT NULL DEFAULT 'waiting',
+      title              TEXT NOT NULL,
+      description        TEXT NOT NULL,
+      connectors         JSONB NOT NULL DEFAULT '[]',
+      body_md            TEXT NOT NULL,
+      bundle_tree_sha    TEXT NULL,
+      was_change         BOOLEAN NOT NULL DEFAULT false,
+      created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      decided_at         TIMESTAMPTZ NULL,
+      decided_by_user_id TEXT NULL
+    )
+  `.execute(db);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS skills_v1_share_requests_one_waiting
+      ON skills_v1_share_requests (author_user_id, skill_id)
+      WHERE status = 'waiting'
+  `.execute(db);
+
   // TASK-776 (blob-gc design D7): this plugin answers `blob:collect-refs` with
   // `WHERE bundle_tree_sha = ANY($1)` over a batch of up to 1000 candidate shas,
-  // once per sweep batch, on each of the five tables that carry a bundle pointer.
+  // once per sweep batch, on each of the six tables that carry a bundle pointer.
   // Without an index that is a full scan of each table every time. Additive:
   // IF NOT EXISTS, no data change. (`skills_v1_skill_files` carries no sha.)
   for (const table of [
@@ -345,6 +390,7 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
     'skills_v1_authored',
     'skills_v1_catalog_requests',
     'skills_v1_offers',
+    'skills_v1_share_requests',
   ]) {
     await sql`
       CREATE INDEX IF NOT EXISTS ${sql.id(`${table}_bundle_tree_sha_idx`)}
@@ -369,6 +415,8 @@ export interface SkillsRow {
   bundle_tree_sha: string | null;
   /** Who shared it. NULL = no author (added by an admin). */
   author_user_id: string | null;
+  /** The id of the author's own copy. NULL = the same as this one's. */
+  author_skill_id: Generated<string | null>;
   created_at: Date;
   updated_at: Date;
 }
@@ -515,6 +563,23 @@ export interface OfferRow {
   created_at: Generated<Date>;
 }
 
+/** One skill a person asked to share. The text is untrusted, and gone once it stops waiting. */
+export interface ShareRequestRow {
+  request_id: string;
+  author_user_id: string;
+  skill_id: string;
+  status: Generated<'waiting' | 'shared' | 'declined' | 'replaced' | 'taken-back'>;
+  title: string;
+  description: string;
+  connectors: ColumnType<string[], string, string>;
+  body_md: string;
+  bundle_tree_sha: string | null;
+  was_change: Generated<boolean>;
+  created_at: Generated<Date>;
+  decided_at: Date | null;
+  decided_by_user_id: string | null;
+}
+
 export interface SkillsDatabase {
   skills_v1_skills: SkillsRow;
   skills_v1_user_skills: UserSkillsRow;
@@ -525,4 +590,5 @@ export interface SkillsDatabase {
   skills_v1_approved_caps: ApprovedCapRow;
   skills_v1_authored: AuthoredSkillRow;
   skills_v1_offers: OfferRow;
+  skills_v1_share_requests: ShareRequestRow;
 }

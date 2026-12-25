@@ -18,7 +18,6 @@ import { faultLogFields, PluginError, type Logger } from '@ax/core';
 import {
   dumpAsWritten,
   loadAsWritten,
-  RESERVED_SKILL_IDS,
   renameSkillManifest,
   skillIdFromTitle,
   titleOf,
@@ -26,11 +25,12 @@ import {
 import { sql, type Kysely } from 'kysely';
 import { bodyDigest, manifestColumns } from './_row-mappers.js';
 import { cleanName } from './author-names.js';
+import { lockCompanysSkills, lockPersonsSkills } from './locks.js';
 import { parseSkillManifest } from './manifest.js';
 import type { SkillsDatabase } from './migrations.js';
-import { titleKey, titleWithOwner } from './turn-list.js';
+import { findByTitle, isUsableId, titleKey, titleWithOwner } from './turn-list.js';
 import type { SkillsMoveToSharedInput, SkillsMoveToSharedOutput } from './types.js';
-import { findByTitle, lockPersonsSkills, readPersonsSkills } from './user-store.js';
+import { readPersonsSkills } from './user-store.js';
 
 type MovingAgent = SkillsMoveToSharedInput['agents'][number];
 
@@ -232,8 +232,6 @@ interface Has {
   skills: Array<{ id: string; oldId: string; titleKey: string; content: Content }>;
 }
 
-const isUsableId = (id: string): boolean => !RESERVED_SKILL_IDS.has(id) && !/^[ac]x-/.test(id);
-
 function moveSkills(agents: readonly MovingAgent[], { company, personal, drafts }: OldSkills): SkillPlan {
   const plan: SkillPlan = { renames: [], drafts: [], skipped: [] };
   planRenames(plan, null, company);
@@ -402,16 +400,17 @@ const changedSincePlanned = (): PluginError =>
 /** False when the skill isn't the one that was planned for. */
 async function applyRename(db: Kysely<SkillsDatabase>, rename: Rename): Promise<boolean> {
   const { ownerUserId, skillId, newSkillId, manifestYaml, newManifestYaml } = rename;
-  if (ownerUserId === null) {
-    const { numUpdatedRows } = await db
-      .updateTable('skills_v1_skills')
-      .set({ skill_id: newSkillId, manifest_yaml: newManifestYaml })
-      .where('skill_id', '=', skillId)
-      .where('manifest_yaml', '=', manifestYaml)
-      .executeTakeFirst();
-    return numUpdatedRows === 1n;
-  }
   return db.transaction().execute(async (tx) => {
+    if (ownerUserId === null) {
+      await lockCompanysSkills(tx);
+      const { numUpdatedRows } = await tx
+        .updateTable('skills_v1_skills')
+        .set({ skill_id: newSkillId, manifest_yaml: newManifestYaml })
+        .where('skill_id', '=', skillId)
+        .where('manifest_yaml', '=', manifestYaml)
+        .executeTakeFirst();
+      return numUpdatedRows === 1n;
+    }
     await lockPersonsSkills(tx, ownerUserId);
     const { numUpdatedRows } = await tx
       .updateTable('skills_v1_user_skills')

@@ -98,8 +98,13 @@ async function boot({ allowUserInstalledSkills = true, services = {}, plugins = 
   const { db } = await database(h);
   const files = createBlobBundleStore(h.bus, h.ctx());
 
-  const as: Fixture['as'] = (who, method, id, body) =>
-    web.send(who, method, `/api/skills${id === undefined ? '' : `/${encodeURIComponent(id)}`}`, body);
+  const as: Fixture['as'] = async (who, method, id, body) => {
+    const at = `/api/skills${id === undefined ? '' : `/${encodeURIComponent(id)}`}`;
+    if (method !== 'DELETE') return web.send(who, method, at, body);
+    // A delete says what the page said: whether everyone loses it too.
+    const page = who === null ? undefined : ((await web.send(who, 'GET', at)).body as Partial<SkillPageData>);
+    return web.send(who, method, `${at}?sharing=${page?.sharing ?? 'private'}`);
+  };
 
   return {
     h,

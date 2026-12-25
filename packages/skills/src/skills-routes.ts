@@ -1,4 +1,4 @@
-import { faultLogFields, type AgentContext, type HookBus } from '@ax/core';
+import type { AgentContext, HookBus } from '@ax/core';
 import { z } from 'zod';
 import {
   forbidden,
@@ -10,9 +10,12 @@ import {
   type Handler,
   type RouteResponse,
 } from './_routes-shared.js';
-import { cleanName } from './author-names.js';
+import { connectorNames } from './connector-names.js';
 import { createOfferHandlers } from './offer-routes.js';
 import type { Offers } from './offers.js';
+import { createShareHandlers } from './share-routes.js';
+import type { ShareStore } from './share-requests-store.js';
+import type { Sharing } from './sharing.js';
 import {
   checkText,
   concernWarning,
@@ -22,14 +25,14 @@ import {
   tidyText,
   titleTakenError,
 } from './skill-text.js';
-import type { AuthorNames, StoredSkill, TurnListEntry } from './turn-list.js';
+import { findByTitle, sharedCopy, type PersonSkills, type TurnListEntry } from './turn-list.js';
 import type {
   SkillDetail,
   SkillItem,
   SkillPageData,
   SkillsPageData,
 } from './types.js';
-import { findByTitle, type UserSkillsStore } from './user-store.js';
+import type { UserSkillsStore } from './user-store.js';
 
 // ---------------------------------------------------------------------------
 // The routes behind the Skills page, for anyone signed in.
@@ -38,21 +41,15 @@ import { findByTitle, type UserSkillsStore } from './user-store.js';
 //   GET    /api/skills/:id         one of them, with its steps and the names of its files
 //   GET    /api/skills/:id/files   what is in those files
 //   PUT    /api/skills/:id         change one of your own
-//   DELETE /api/skills/:id         delete one of your own, and the company's copy if you shared it
+//   DELETE /api/skills/:id?sharing=shared|private
+//                                  delete one of your own, and the company's copy if you shared it
 //
-// With them go the ones for the skills an agent offered you (offer-routes.ts).
+// With them go the ones for the skills an agent offered you (offer-routes.ts) and
+// for sharing (share-routes.ts).
 //
 // The list is the one `skills:for-turn` gives the person, so an id that isn't on
 // it is a 404: someone else's private skill looks like one that doesn't exist.
 // ---------------------------------------------------------------------------
-
-/** What `buildTurnList` made for one person, and what it made it from. */
-export interface PersonSkills {
-  entries: TurnListEntry[];
-  personal: readonly StoredSkill[];
-  company: readonly StoredSkill[];
-  names: AuthorNames;
-}
 
 export interface SkillsRouteDeps {
   bus: HookBus;
@@ -63,6 +60,8 @@ export interface SkillsRouteDeps {
   /** Null when it was deleted a moment ago. */
   readSkill(entry: TurnListEntry, userId: string): Promise<SkillDetail | null>;
   userStore: UserSkillsStore;
+  shares: Pick<ShareStore, 'deleteSkill'>;
+  sharing: Sharing;
 }
 
 const saveBodySchema = z
@@ -76,27 +75,11 @@ const saveBodySchema = z
   .strict();
 
 export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'get' | 'files' | 'save' | 'destroy', Handler> {
-  const { bus, userStore } = deps;
+  const { bus, userStore, shares, sharing } = deps;
 
   async function find(ctx: AgentContext, userId: string, id: string | undefined) {
     const skills = await deps.skillsOf(ctx, userId);
     return { skills, entry: skills.entries.find((e) => e.skill.id === id) };
-  }
-
-  /** The names of the connectors this person has. None is not an error: a skill reads fine without them. */
-  async function connectorNames(ctx: AgentContext, userId: string): Promise<ReadonlyMap<string, string>> {
-    if (!bus.hasService('connectors:list')) return new Map();
-    try {
-      const { connectors } = await bus.call<{ userId: string }, { connectors: { id: string; name: string }[] }>(
-        'connectors:list',
-        ctx,
-        { userId },
-      );
-      return new Map(connectors.map((c) => [c.id, cleanName(c.name)]));
-    } catch (err) {
-      ctx.logger.warn('skills_connector_names_failed', { ...faultLogFields(err) });
-      return new Map();
-    }
   }
 
   return {
@@ -105,7 +88,7 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'ge
       if (who === null) return;
       const [skills, connectors] = await Promise.all([
         deps.skillsOf(who.ctx, who.userId),
-        connectorNames(who.ctx, who.userId),
+        connectorNames(bus, who.ctx, who.userId),
       ]);
       const body: SkillsPageData = {
         canTeach: deps.canTeach,
@@ -121,13 +104,14 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'ge
       const detail = entry === undefined ? null : await deps.readSkill(entry, who.userId);
       if (entry === undefined || detail === null) return notFound(res);
       const body: SkillPageData = {
-        ...toItem(entry, who.userId, skills, await connectorNames(who.ctx, who.userId)),
+        ...toItem(entry, who.userId, skills, await connectorNames(bus, who.ctx, who.userId)),
         steps: detail.bodyMd,
         files: detail.files.map((f) => f.path),
         // Read before the steps were. If the skill changed in between, a save from
         // this page is refused rather than put on top of text nobody saw.
         revision: entry.skill.revision,
         canTeach: deps.canTeach,
+        share: await sharing.shareOf(who, entry, skills),
       };
       res.status(200).json(body);
     },
@@ -181,6 +165,7 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'ge
         description,
         manifestYaml,
         bodyMd: steps,
+        isAdmin: who.isAdmin,
       });
       if (result.status === 'gone') return notFound(res);
       if (result.status === 'changed') return changed(res);
@@ -195,7 +180,18 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'ge
       const { entry } = await find(who.ctx, who.userId, req.params['id']);
       if (entry === undefined) return notFound(res);
       if (entry.skill.from !== 'person') return forbidden(res);
-      await userStore.deleteWithShared(who.userId, entry.storedId);
+      // What the page told them: whether everyone loses it too. It must still be so.
+      const { sharing: said } = req.query;
+      if (said !== 'shared' && said !== 'private') return refuse(res, 400, 'invalid-payload', COULDNT_DELETE);
+      const own = { authorUserId: who.userId, skillId: entry.storedId };
+      if ((await shares.deleteSkill(own, said === 'shared')) === 'changed') {
+        return refuse(
+          res,
+          409,
+          'sharing-changed',
+          'Nothing was deleted, because who has this skill changed just now. Check it, then try again.',
+        );
+      }
       res.status(204).end();
     },
   };
@@ -208,7 +204,7 @@ function toItem(
   connectors: ReadonlyMap<string, string>,
 ): SkillItem {
   const mine = skill.from === 'person';
-  const shared = !mine || company.some((s) => s.id === storedId && s.authorUserId === userId);
+  const shared = !mine || sharedCopy(company, userId, storedId) !== undefined;
   return {
     id: skill.id,
     title: skill.title,
@@ -222,6 +218,8 @@ function toItem(
     }),
   };
 }
+
+const COULDNT_DELETE = 'We couldn’t delete this. Please try again.';
 
 function titleTaken(res: RouteResponse, title: string): void {
   refuse(res, 409, 'title-taken', titleTakenError(title));
@@ -238,12 +236,20 @@ export async function registerSkillsRoutes(
 ): Promise<Array<() => void>> {
   const handlers = createSkillsHandlers({ bus, ...deps });
   const offers = createOfferHandlers({ bus, offers: deps.offers });
+  const shares = createShareHandlers({ bus, sharing: deps.sharing });
   const routes = [
     { method: 'GET', path: '/api/skills', handler: handlers.list },
     { method: 'GET', path: '/api/skills/:id', handler: handlers.get },
     { method: 'GET', path: '/api/skills/:id/files', handler: handlers.files },
     { method: 'PUT', path: '/api/skills/:id', handler: handlers.save, maxBodyBytes: SKILL_BODY_MAX_BYTES },
     { method: 'DELETE', path: '/api/skills/:id', handler: handlers.destroy },
+    { method: 'POST', path: '/api/skills/:id/share', handler: shares.share },
+    { method: 'DELETE', path: '/api/skills/:id/share', handler: shares.stop },
+    { method: 'GET', path: '/api/skill-share-requests', handler: shares.requests },
+    { method: 'GET', path: '/api/skill-share-requests/:requestId/files', handler: shares.files },
+    { method: 'POST', path: '/api/skill-share-requests/:requestId', handler: shares.answer },
+    { method: 'GET', path: '/api/skill-share-refusals', handler: shares.refusals },
+    { method: 'DELETE', path: '/api/skill-share-refusals/:requestId', handler: shares.forgetRefusal },
     { method: 'GET', path: '/api/skill-offers', handler: offers.list },
     { method: 'GET', path: '/api/skill-offers/:offerId/files', handler: offers.files },
     { method: 'POST', path: '/api/skill-offers/:offerId', handler: offers.answer, maxBodyBytes: SKILL_BODY_MAX_BYTES },

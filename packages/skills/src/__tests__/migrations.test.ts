@@ -44,6 +44,11 @@ afterEach(async () => {
       /* drained pool — ignore */
     }
     try {
+      await k.schema.dropTable('skills_v1_share_requests').ifExists().execute();
+    } catch {
+      /* drained pool — ignore */
+    }
+    try {
       await k.schema.dropTable('skills_v1_authored').ifExists().execute();
     } catch {
       /* drained pool — ignore */
@@ -639,15 +644,53 @@ describe('runSkillsMigration — skills_v1_catalog_requests admit queue', () => 
   });
 });
 
+describe('runSkillsMigration — sharing', () => {
+  it('leaves the author’s copy unnamed on the company skills there are: it has the same id', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    await sql`ALTER TABLE skills_v1_skills DROP COLUMN author_skill_id`.execute(db);
+    await sql`
+      INSERT INTO skills_v1_skills (skill_id, description, manifest_yaml, body_md, author_user_id)
+      VALUES ('notes', 'd', 'name: notes', '', 'noor')
+    `.execute(db);
+    await runSkillsMigration(db);
+    await runSkillsMigration(db);
+    expect(await db.selectFrom('skills_v1_skills').select(['skill_id', 'author_user_id', 'author_skill_id']).execute()).toEqual([
+      { skill_id: 'notes', author_user_id: 'noor', author_skill_id: null },
+    ]);
+  });
+
+  it('lets one question wait for each skill of each person', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    const ask = (request_id: string, author_user_id: string) =>
+      db
+        .insertInto('skills_v1_share_requests')
+        .values({
+          request_id, author_user_id, skill_id: 'notes', title: 't', description: 'd', connectors: '["a"]',
+          body_md: 'b', bundle_tree_sha: null, decided_at: null, decided_by_user_id: null,
+        })
+        .execute();
+    await ask('1', 'noor');
+    await ask('2', 'dana');
+    await expect(ask('3', 'noor')).rejects.toMatchObject({ code: '23505' });
+    await db.updateTable('skills_v1_share_requests').set({ status: 'declined' }).where('request_id', '=', '1').execute();
+    await ask('3', 'noor');
+    const rows = await db.selectFrom('skills_v1_share_requests').selectAll().where('request_id', '=', '3').execute();
+    expect(rows).toMatchObject([{ status: 'waiting', connectors: ['a'], was_change: false, decided_at: null }]);
+  });
+});
+
 describe('runSkillsMigration — blob reference columns (TASK-776)', () => {
   // TASK-776 (blob-gc design D7): @ax/skills answers `blob:collect-refs` with
-  // `WHERE bundle_tree_sha = ANY($1)` over five tables, once per sweep batch.
+  // `WHERE bundle_tree_sha = ANY($1)` over six tables, once per sweep batch.
   it.each([
     'skills_v1_skills',
     'skills_v1_user_skills',
     'skills_v1_authored',
     'skills_v1_catalog_requests',
     'skills_v1_offers',
+    'skills_v1_share_requests',
   ])('indexes %s.bundle_tree_sha for the blob:collect-refs holder lookup', async (table) => {
     const db = makeKysely();
     await runSkillsMigration(db);

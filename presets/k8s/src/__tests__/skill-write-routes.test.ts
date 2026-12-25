@@ -174,14 +174,24 @@ describe('the old ways to change a skill are gone', () => {
 
 const WRITES_A_SKILL = [
   'DELETE /admin/skills/:id',
+  // Their own, and everyone's copy of it if they shared it.
   'DELETE /api/skills/:id',
-  // An admin's answer to an old request to share. Yes writes the company's copy
-  // and deletes the asker's own. No screen has it until sharing gets its new one.
+  // Stop sharing: everyone's copy goes, and the author keeps theirs. The author's
+  // to do, or an admin's.
+  'DELETE /api/skills/:id/share',
+  // An admin's answer to an old request to share. It does what the one below does,
+  // and no screen has it.
   'POST /admin/catalog/requests/:id/decision',
   'POST /admin/skills',
   // A person's yes to a skill their agent offered. Only they can give it, and
   // what they change on the card is scanned like an edit on the Skills page.
   'POST /api/skill-offers/:offerId',
+  // An admin's yes or no to a skill somebody asked to share with everyone. A yes
+  // writes the text that the admin read. The text was checked for them to read.
+  'POST /api/skill-share-requests/:requestId',
+  // Ask to share one's own, which writes only the question. An admin's own goes
+  // out at once, after the same check.
+  'POST /api/skills/:id/share',
   'PUT /admin/skills/:id',
   'PUT /api/skills/:id',
 ];
@@ -196,6 +206,8 @@ const WRITES_SOMETHING_ELSE = [
   'DELETE /api/chat/allowed-sites/:agentId/:host',
   'DELETE /api/chat/conversations/:id',
   'DELETE /api/chat/remembered-sites/:host',
+  // Put away the line that says an admin said no. The skill stays as it is.
+  'DELETE /api/skill-share-refusals/:requestId',
   'DELETE /api/workspace/agents/:agentId/connectors/:connectorId',
   'DELETE /api/workspace/artifacts/:artifactId',
   'DELETE /api/workspace/tasks/:agentId/:routineId/notes',
@@ -253,5 +265,32 @@ describe('the ways that are left', () => {
     expect(await send('noor', 'POST', '/admin/skills', { skillMd: SKILL_MD })).toMatchObject({ status: 403 });
     expect(await send('noor', 'PUT', '/admin/skills/triage', { skillMd: SKILL_MD })).toMatchObject({ status: 403 });
     expect(await send('noor', 'DELETE', '/admin/skills/triage')).toMatchObject({ status: 403 });
+  });
+
+  it('only an admin sees what somebody asks to share, and only their yes shares it', async () => {
+    const { revision } = JSON.parse((await send('noor', 'GET', '/api/skills/triage')).body);
+    const text = { title: 'Mail triage', description: 'Sort new mail.', steps: 'Sort it well.', revision };
+    expect(await send('noor', 'PUT', '/api/skills/triage', text)).toMatchObject({ status: 204 });
+    expect(await send('noor', 'POST', '/api/skills/triage/share', {})).toEqual({ status: 200, body: '{"status":"waiting"}' });
+
+    const { requests } = JSON.parse((await send('ada', 'GET', '/api/skill-share-requests')).body);
+    expect(requests).toMatchObject([{ title: 'Mail triage', steps: 'Sort it well.' }]);
+    const request = `/api/skill-share-requests/${requests[0].requestId}`;
+    const yes = { answer: 'yes', replacesVersion: null };
+    for (const who of ['noor', 'dana']) {
+      expect(await send(who, 'GET', '/api/skill-share-requests')).toMatchObject({ status: 403 });
+      expect(await send(who, 'GET', `${request}/files`)).toMatchObject({ status: 403 });
+      expect(await send(who, 'POST', request, yes)).toMatchObject({ status: 403 });
+    }
+    const danas = async () => JSON.parse((await send('dana', 'GET', '/api/skills')).body).skills.map((s: { title: string }) => s.title);
+    expect(await danas()).toEqual(['Triage']);
+    expect(await send('ada', 'POST', request, yes)).toEqual({ status: 200, body: '{"status":"shared"}' });
+    expect(await danas()).toEqual(['Mail triage', 'Triage']);
+
+    // What the page said goes with a delete, and it has to be so still.
+    expect(await send('noor', 'DELETE', '/api/skills/triage')).toMatchObject({ status: 400 });
+    expect(await send('noor', 'DELETE', '/api/skills/triage?sharing=private')).toMatchObject({ status: 409 });
+    expect(await send('noor', 'DELETE', '/api/skills/triage?sharing=shared')).toMatchObject({ status: 204 });
+    expect(await danas()).toEqual(['Triage']);
   });
 });

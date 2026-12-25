@@ -25,14 +25,16 @@ import { createApprovedCapsStore, type ApprovedCapSubject } from './approved-cap
 import { createAgentPurgeStore } from './agent-purge-store.js';
 import { createOffersStore } from './offers-store.js';
 import { createOffers } from './offers.js';
+import { createShareStore } from './share-requests-store.js';
+import { createSharing } from './sharing.js';
 import { validateAttachmentBindings } from './attachment-validation.js';
 import { mergeUserWins, compareById } from './_merge.js';
 import { lookUpAuthors } from './author-names.js';
-import { buildTurnList, type TurnListEntry } from './turn-list.js';
+import { buildTurnList, type PersonSkills, type TurnListEntry } from './turn-list.js';
 import { applyMove, planMove, planSkills } from './move-to-shared.js';
 import { registerAdminSkillsRoutes } from './admin-routes.js';
 import { registerCatalogRoutes } from './catalog-routes.js';
-import { registerSkillsRoutes, type PersonSkills } from './skills-routes.js';
+import { registerSkillsRoutes } from './skills-routes.js';
 import {
   SkillsCheckForUpdatesOutputSchema,
   SkillsDeleteOutputSchema,
@@ -55,6 +57,10 @@ import {
   SkillsProposeOutputSchema,
   SkillsOffersOutputSchema,
   SkillsAnswerOfferOutputSchema,
+  SkillsShareOutputSchema,
+  SkillsStopSharingOutputSchema,
+  SkillsShareRequestsOutputSchema,
+  SkillsAnswerShareOutputSchema,
   SkillsMoveToSharedOutputSchema,
 } from './types.js';
 import type {
@@ -100,6 +106,14 @@ import type {
   SkillsOffersOutput,
   SkillsAnswerOfferInput,
   SkillsAnswerOfferOutput,
+  SkillsShareInput,
+  SkillsShareOutput,
+  SkillsStopSharingInput,
+  SkillsStopSharingOutput,
+  SkillsShareRequestsInput,
+  SkillsShareRequestsOutput,
+  SkillsAnswerShareInput,
+  SkillsAnswerShareOutput,
   SkillDetail,
   SkillsMoveToSharedInput,
   SkillsMoveToSharedOutput,
@@ -166,8 +180,8 @@ function resolveApprovedCapSubject(input: {
 // @ax/skills plugin
 //
 // Registers the `skills:*` service hooks and three sets of HTTP routes:
-// /api/skills* (a person's own), /admin/skills* (the company's) and
-// /admin/catalog/* (old requests to share).
+// /api/skill* (a person's own, with offers and sharing), /admin/skills* (the
+// company's) and /admin/catalog/* (old requests to share).
 //
 // Manifest decisions:
 //   - `calls: ['database:get-instance', 'http:register-route', 'auth:require-user']`
@@ -220,6 +234,11 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         'skills:propose',
         'skills:offers',
         'skills:answer-offer',
+        // A person shares a skill with everyone, and an admin says yes or no. Host-only.
+        'skills:share',
+        'skills:stop-sharing',
+        'skills:share-requests',
+        'skills:answer-share',
         // The one-time move to shared skills. Host-only.
         'skills:move-to-shared',
       ],
@@ -249,7 +268,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       // TASK-718 — `@ax/agents` fires `agents:deleted` after the agent row is
       // gone. The five agent-keyed tables have no FK to it, so this plugin
       // deletes its own rows keyed on the agent.
-      // TASK-776 — five of our tables store a blob sha (`bundle_tree_sha`), so we
+      // TASK-776 — six of our tables store a blob sha (`bundle_tree_sha`), so we
       // are a `blob:collect-refs` holder. If we did not answer, a sweep would read
       // the silence as "no one holds these bundles".
       subscribes: ['agents:deleted', BLOB_COLLECT_REFS_HOOK],
@@ -299,6 +318,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       // SAME sha when it registers the bundle in the global catalog.
       const catalogRequestsStore = createCatalogRequestsStore(db, bundleStore);
       const approvedCapsStore = createApprovedCapsStore(db);
+      const shares = createShareStore(db);
 
       bus.registerService<SkillsListInput, SkillsListOutput>(
         'skills:list',
@@ -865,16 +885,10 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       );
 
       // -----------------------------------------------------------------------
-      // catalog:admit (TASK-41) — the supply-chain gate (decision #3: catalog
-      // admission IS the approval). On 'admit' of a SHARE request: re-validate
-      // the snapshot (parseSkillManifest + validateBundleFiles — defense-in-
-      // depth, the bytes go org-wide), store.upsert it to the GLOBAL catalog
-      // (content-addressing re-derives the same tree SHA → "register the tree
-      // SHA"), then RETIRE the author's editable working copy via the user
-      // store (§6D — the integrity backbone: user-wins precedence must not keep
-      // serving forkable bytes). On 'reject': close the request. Cold-start
-      // requests are not promotable (no bundle) — the admin authors via the
-      // existing admin flow and rejects/closes the wishlist item.
+      // catalog:admit — an answer to a request in the old queue. The requests to
+      // share are answered the way `skills:answer-share` does it, so a yes never
+      // lands on another skill and the author keeps their own copy. A cold-start
+      // request has no skill to share, so it can only be closed.
       // -----------------------------------------------------------------------
       bus.registerService<CatalogAdmitInput, CatalogAdmitOutput>(
         'catalog:admit',
@@ -896,75 +910,39 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
             });
           }
 
-          if (input.decision === 'reject') {
-            await catalogRequestsStore.markDecided(
-              input.requestId,
-              'rejected',
-              input.decidedByUserId,
-            );
+          if (request.kind !== 'share') {
+            if (input.decision === 'admit') {
+              throw new PluginError({
+                code: 'cold-start-not-promotable',
+                plugin: PLUGIN_NAME,
+                message: `request '${input.requestId}' is a cold-start with no bundle to promote — author the skill, then reject`,
+              });
+            }
+            await catalogRequestsStore.markDecided(input.requestId, 'rejected', input.decidedByUserId);
             return { admitted: false };
           }
 
-          // decision === 'admit'
-          if (
-            request.kind !== 'share' ||
-            request.manifestYaml === null ||
-            request.bodyMd === null
-          ) {
+          const result =
+            input.decision === 'admit'
+              ? // Whoever asks here wasn't shown a version it would replace, so it can only be a new skill.
+                await shares.accept(input.requestId, input.decidedByUserId, null)
+              : await shares.decline(input.requestId, input.decidedByUserId);
+          if (result === 'declined') return { admitted: false };
+          if (typeof result === 'string') {
             throw new PluginError({
-              code: 'cold-start-not-promotable',
+              code: 'request-already-decided',
               plugin: PLUGIN_NAME,
-              message: `request '${input.requestId}' is a cold-start with no bundle to promote — author the skill, then reject`,
+              message: `catalog request '${input.requestId}' is already decided`,
             });
           }
-
-          // Defense-in-depth re-validation of the snapshot before it goes
-          // org-wide (the snapshot was validated at submit; re-check here).
-          const parsed = parseSkillManifest(request.manifestYaml);
-          if (!parsed.ok) {
+          if (result.status !== 'shared') {
             throw new PluginError({
-              code: parsed.code,
+              code: 'skill-exists',
               plugin: PLUGIN_NAME,
-              message: parsed.message,
+              message: 'the company already has this skill, or one with its name',
             });
           }
-          try {
-            validateBundleFiles(request.files);
-          } catch (err) {
-            throw new PluginError({
-              code: 'invalid-bundle-file',
-              plugin: PLUGIN_NAME,
-              message: err instanceof Error ? err.message : String(err),
-            });
-          }
-
-          // Promote into the GLOBAL catalog (idempotent by id → natural dedup).
-          // store.upsert (TASK-40) re-derives the same content-addressed
-          // bundle_tree_sha as the reviewed snapshot.
-          await store.upsert({
-            id: parsed.value.id,
-            description: parsed.value.description,
-            manifestYaml: request.manifestYaml,
-            bodyMd: request.bodyMd,
-            version: parsed.value.version,
-            sourceUrl: parsed.value.sourceUrl ?? null,
-            files: request.files,
-          });
-
-          // Retire the author's editable working copy (§6D hard requirement).
-          // The author's per-(user,agent) attachment (keyed by skillId, no
-          // scope) transparently re-resolves to the now-global skill, so they
-          // keep the capability — now sourced from the vetted catalog.
-          if (request.sourceOwnerUserId !== null) {
-            await userStore.delete(request.sourceOwnerUserId, parsed.value.id);
-          }
-
-          await catalogRequestsStore.markDecided(
-            input.requestId,
-            'admitted',
-            input.decidedByUserId,
-          );
-          return { skillId: parsed.value.id, admitted: true };
+          return { skillId: result.companyId, admitted: true };
         },
         { returns: CatalogAdmitOutputSchema },
       );
@@ -1016,6 +994,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           const { personal, company } = await loadForTurn(viewer);
           return buildTurnList(personal, company, viewer, new Map());
         },
+        companySkills: store.listForTurn,
       });
       bus.registerService<SkillsProposeInput, SkillsProposeOutput>(
         'skills:propose',
@@ -1034,6 +1013,45 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         PLUGIN_NAME,
         (ctx, input) => offers.answer(ctx, { ...input, ownerUserId: requireOwner(input.ownerUserId) }),
         { returns: SkillsAnswerOfferOutputSchema },
+      );
+
+      // -----------------------------------------------------------------------
+      // skills:share / skills:stop-sharing / skills:share-requests /
+      // skills:answer-share: one person's skill for everyone. sharing.ts has the
+      // rules.
+      // -----------------------------------------------------------------------
+      const sharing = createSharing({
+        bus,
+        canTeach,
+        shares,
+        companyStore: store,
+        bundleStore,
+        skillsOf: (ctx, userId) => listFor(ctx, { userId, outsider: false }),
+        readSkill,
+      });
+      bus.registerService<SkillsShareInput, SkillsShareOutput>(
+        'skills:share',
+        PLUGIN_NAME,
+        (ctx, input) => sharing.share(ctx, { ...input, userId: requireOwner(input.userId) }),
+        { returns: SkillsShareOutputSchema },
+      );
+      bus.registerService<SkillsStopSharingInput, SkillsStopSharingOutput>(
+        'skills:stop-sharing',
+        PLUGIN_NAME,
+        (ctx, input) => sharing.stop(ctx, { ...input, userId: requireOwner(input.userId) }),
+        { returns: SkillsStopSharingOutputSchema },
+      );
+      bus.registerService<SkillsShareRequestsInput, SkillsShareRequestsOutput>(
+        'skills:share-requests',
+        PLUGIN_NAME,
+        async (ctx) => ({ requests: await sharing.requests(ctx) }),
+        { returns: SkillsShareRequestsOutputSchema },
+      );
+      bus.registerService<SkillsAnswerShareInput, SkillsAnswerShareOutput>(
+        'skills:answer-share',
+        PLUGIN_NAME,
+        (ctx, input) => sharing.answer(ctx, { ...input, adminUserId: requireOwner(input.adminUserId) }),
+        { returns: SkillsAnswerShareOutputSchema },
       );
 
       const movable = db;
@@ -1072,6 +1090,8 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           skillsOf: (ctx, userId) => listFor(ctx, { userId, outsider: false }),
           readSkill,
           userStore,
+          shares,
+          sharing,
         });
         routeUnregisters.push(...skillsUnregisters);
       } catch (err) {

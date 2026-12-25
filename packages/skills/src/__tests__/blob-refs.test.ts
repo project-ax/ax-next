@@ -32,6 +32,7 @@ import { blobStoreFakeServices } from './_blob-fake.js';
 //   skills_v1_catalog_requests  a share snapshot      -> [source_owner_user_id]
 //                                                        when set, else []
 //   skills_v1_offers            one still waiting     -> [owner_user_id]
+//   skills_v1_share_requests    what waits for a yes  -> [author_user_id]
 // ---------------------------------------------------------------------------
 
 let container: StartedPostgreSqlContainer;
@@ -54,6 +55,7 @@ const ALL_TABLES = [
   'skills_v1_approved_caps',
   'skills_v1_authored',
   'skills_v1_offers',
+  'skills_v1_share_requests',
 ];
 
 async function makeHarness(): Promise<TestHarness> {
@@ -240,6 +242,67 @@ describe('the files of an offer', () => {
       await yes.query('COMMIT');
       expect(await refs).toEqual([{ sha256: A, userIds: ['u-offered'] }]);
     });
+  });
+});
+
+describe('the files of a skill somebody wants to share', () => {
+  const asking = (sha: string) =>
+    withClient((c) =>
+      c.query(
+        `INSERT INTO skills_v1_share_requests (request_id, author_user_id, skill_id, title, description, body_md, bundle_tree_sha)
+         VALUES ('r1', 'u-asked', 'mine', 't', 'd', 'b', $1)`,
+        [sha],
+      ),
+    );
+  const row = `'mine', 'd', 'name: x', ''`;
+
+  /** Collect the references to A, and let `move` happen right when `table` is being read. */
+  async function whileReading(table: string, move: (c: pg.Client) => Promise<void>) {
+    const db = await dbOf(harnesses.at(-1)!);
+    return withClient(async (other) => {
+      await other.query('BEGIN');
+      await other.query(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`);
+      const refs = collectBundleRefs(db, [A]);
+      await vi.waitFor(async () => {
+        const { rows } = await other.query(`SELECT 1 FROM pg_locks WHERE relation = '${table}'::regclass AND NOT granted`);
+        expect(rows).toHaveLength(1);
+      }, { timeout: 10_000, interval: 20 });
+      await move(other);
+      await other.query('COMMIT');
+      return refs;
+    });
+  }
+
+  it('are its author’s while it waits', async () => {
+    const h = await makeHarness();
+    await asking(A);
+    expect(await collectBundleRefs(await dbOf(h), [A, B])).toEqual([{ sha256: A, userIds: ['u-asked'] }]);
+  });
+
+  it('are never missed while asking takes them along, and the author’s own copy moves on', async () => {
+    await makeHarness();
+    await withClient((c) =>
+      c.query(`INSERT INTO skills_v1_user_skills (owner_user_id, skill_id, description, manifest_yaml, body_md, bundle_tree_sha) VALUES ('u-asked', ${row}, $1)`, [A]),
+    );
+    const refs = await whileReading('skills_v1_user_skills', async (c) => {
+      await c.query(
+        `INSERT INTO skills_v1_share_requests (request_id, author_user_id, skill_id, title, description, body_md, bundle_tree_sha)
+         VALUES ('r1', 'u-asked', 'mine', 't', 'd', 'b', $1)`,
+        [A],
+      );
+      await c.query(`UPDATE skills_v1_user_skills SET bundle_tree_sha = $1`, [B]);
+    });
+    expect(refs).toEqual([{ sha256: A, userIds: ['u-asked'] }]);
+  });
+
+  it('are never missed while a yes makes them everyone’s', async () => {
+    await makeHarness();
+    await asking(A);
+    const refs = await whileReading('skills_v1_share_requests', async (c) => {
+      await c.query(`UPDATE skills_v1_share_requests SET status = 'shared', bundle_tree_sha = NULL`);
+      await c.query(`INSERT INTO skills_v1_skills (skill_id, description, manifest_yaml, body_md, bundle_tree_sha) VALUES (${row}, $1)`, [A]);
+    });
+    expect(refs).toEqual([{ sha256: A, userIds: [] }]);
   });
 });
 

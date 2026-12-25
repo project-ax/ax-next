@@ -8,10 +8,11 @@
 import { createHash } from 'node:crypto';
 import { withoutHiddenCharacters } from '@ax/core/surface-text';
 import { sql, type Kysely, type Selectable, type Transaction } from 'kysely';
+import { lockPersonsSkills } from './locks.js';
 import type { OfferRow, SkillsDatabase } from './migrations.js';
 import { titleKey } from './turn-list.js';
 import type { OfferFile, OfferKind } from './types.js';
-import { lockPersonsSkills, readPersonsSkills } from './user-store.js';
+import { readPersonsSkills } from './user-store.js';
 
 /** How many offers may wait in one chat. `asked` is only the agent's word, so it counts too. */
 const WAITING_MAX = 5;

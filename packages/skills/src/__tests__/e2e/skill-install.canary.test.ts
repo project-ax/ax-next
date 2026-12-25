@@ -73,10 +73,7 @@ import type {
   SkillsForTurnOutput,
   SkillsOpenInput,
   SkillsOpenOutput,
-  CatalogSubmitInput,
-  CatalogSubmitOutput,
-  CatalogAdmitInput,
-  CatalogAdmitOutput,
+  SkillsShareRequestsOutput,
 } from '../../types.js';
 
 // ---------------------------------------------------------------------------
@@ -111,6 +108,7 @@ afterEach(async () => {
     await cleanup.query('DROP TABLE IF EXISTS agents_v1_skill_attachments');
     await cleanup.query('DROP TABLE IF EXISTS agents_v1_agents');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_catalog_requests');
+    await cleanup.query('DROP TABLE IF EXISTS skills_v1_share_requests');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_user_attachments');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_skill_files');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_user_skills');
@@ -549,17 +547,14 @@ describe('skill-install canary: apply-capability-grant', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Case (TASK-41) — share-to-catalog promotion + working-copy retirement (§6D)
+// Case — a person shares a skill with everyone, over the real plugins
 //
-// An author's user-scoped bundle skill is SHARED → an admin ADMITS it
-// (promote to the global catalog + retire the author's editable user copy) →
-// the author's own list then has the company's one. Proves: shipped == reviewed
-// (the bundle tree SHA registers in the global row), the user copy is retired,
-// and there is no duplicate (exactly one 'github').
+// Alice asks to share her skill → an admin says yes → everyone's agents have it,
+// with its files, and Alice's keep using her own copy (exactly one 'github').
 // ---------------------------------------------------------------------------
 
-describe('skill-install canary: share-to-catalog promotion (§6D, real plugins)', () => {
-  it('admit promotes the author bundle to global, retires the user copy, and the author has the company one', async () => {
+describe('skill-install canary: sharing with everyone (real plugins)', () => {
+  it('an admin’s yes gives everyone the skill, and the author keeps their own', async () => {
     const h = await createTestHarness({
       services: {
         'http:register-route': httpRegisterRouteStub,
@@ -569,7 +564,7 @@ describe('skill-install canary: share-to-catalog promotion (§6D, real plugins)'
       plugins: [
         createDatabasePostgresPlugin({ connectionString }),
         createAgentsPlugin(),
-        createSkillsPlugin(),
+        createSkillsPlugin({ allowUserInstalledSkills: true }),
       ],
     });
     harnesses.push(h);
@@ -583,39 +578,28 @@ describe('skill-install canary: share-to-catalog promotion (§6D, real plugins)'
     });
     expect((await skillsForTurn(h, 'alice')).map((s) => [s.id, s.from])).toEqual([['github', 'person']]);
 
-    // 2. Share → admit.
-    const sub = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'share',
-      skillId: 'github',
-      requestedByUserId: 'alice',
-      description: 'share',
+    // 2. She asks, and an admin who reads it says yes.
+    const asked = await h.bus.call('skills:share', h.ctx(), { userId: 'alice', isAdmin: false, skillId: 'github' });
+    expect(asked).toEqual({ status: 'waiting' });
+    expect(await skillsForTurn(h, 'bob')).toEqual([]);
+    const { requests } = await h.bus.call<unknown, SkillsShareRequestsOutput>('skills:share-requests', h.ctx(), {});
+    expect(requests).toMatchObject([{ steps: 'Body.', files: [{ path: 'scripts/run.py', change: 'new' }] }]);
+    const answered = await h.bus.call('skills:answer-share', h.ctx(), {
+      requestId: requests[0]!.requestId,
+      adminUserId: 'admin',
+      answer: 'yes',
     });
-    const admit = await h.bus.call<CatalogAdmitInput, CatalogAdmitOutput>('catalog:admit', h.ctx(), {
-      requestId: sub.requestId,
-      decision: 'admit',
-      decidedByUserId: 'admin',
-    });
-    expect(admit).toEqual({ skillId: 'github', admitted: true });
+    expect(answered).toEqual({ status: 'shared' });
 
-    // 3. The user copy is gone; the global catalog row carries the bundle tree SHA.
-    const probe = new (await import('pg')).default.Client({ connectionString });
-    await probe.connect();
-    try {
-      const userRows = await probe.query(
-        "SELECT skill_id FROM skills_v1_user_skills WHERE owner_user_id = 'alice' AND skill_id = 'github'",
-      );
-      expect(userRows.rows.length).toBe(0);
-      const globalRow = await probe.query(
-        "SELECT bundle_tree_sha FROM skills_v1_skills WHERE skill_id = 'github'",
-      );
-      expect(globalRow.rows[0]?.bundle_tree_sha).toMatch(/^[0-9a-f]{64}$/);
-    } finally {
-      await probe.end().catch(() => {});
-    }
+    // 3. A colleague's agents have the company's, and hers have her own, once.
+    expect((await skillsForTurn(h, 'bob')).map((s) => [s.id, s.from])).toEqual([['github', 'company']]);
+    expect((await openSkill(h, 'bob', 'github')).get('scripts/run.py')).toBe('print("hi")');
+    expect((await skillsForTurn(h, 'alice')).map((s) => [s.id, s.from])).toEqual([['github', 'person']]);
 
-    // 4. The author has the company's one now, once, with its files.
-    expect((await skillsForTurn(h, 'alice')).map((s) => [s.id, s.from])).toEqual([['github', 'company']]);
-    expect((await openSkill(h, 'alice', 'github')).get('scripts/run.py')).toBe('print("hi")');
+    // 4. She stops sharing it.
+    await h.bus.call('skills:stop-sharing', h.ctx(), { userId: 'alice', isAdmin: false, skillId: 'github' });
+    expect(await skillsForTurn(h, 'bob')).toEqual([]);
+    expect((await skillsForTurn(h, 'alice')).map((s) => s.id)).toEqual(['github']);
   }, 60_000);
 });
 

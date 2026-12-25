@@ -9,17 +9,12 @@
 import { randomUUID } from 'node:crypto';
 import { audienceOf, isOutsiderTurn, isOwnerlessId, PluginError, type AgentContext, type HookBus } from '@ax/core';
 import { hiddenCharacters } from '@ax/core/surface-text';
-import {
-  buildSkillManifestYaml,
-  isReservedTitle,
-  loadAsWritten,
-  skillIdFromTitle,
-  titleOf,
-} from '@ax/skills-parser';
+import { isReservedTitle, loadAsWritten, titleOf } from '@ax/skills-parser';
 import type { BlobBundleStore } from './blob-bundle-store.js';
-import { validateBundleFiles } from './bundle-files.js';
+import { compareFiles, validateBundleFiles } from './bundle-files.js';
 import type { NotWaiting, OfferLimit, OffersStore, WaitingOffer } from './offers-store.js';
 import {
+  asScanned,
   checkText,
   concernWarning,
   COULDNT_SAVE,
@@ -29,11 +24,10 @@ import {
   titleTakenError,
   type Concern,
 } from './skill-text.js';
-import type { TurnListEntry } from './turn-list.js';
+import { findByTitle, sharedCopy, type StoredSkill, type TurnListEntry } from './turn-list.js';
 import type {
   BundleFile,
   Offer,
-  OfferFile,
   OfferRefusal,
   SkillsAnswerOfferInput,
   SkillsAnswerOfferOutput,
@@ -42,7 +36,7 @@ import type {
   SkillsProposeOutput,
   SkillText,
 } from './types.js';
-import { addSkill, editSkill, findByTitle, type UserSkillsStore } from './user-store.js';
+import { addSkill, editSkill, type UserSkillsStore } from './user-store.js';
 
 const PLUGIN_NAME = '@ax/skills';
 
@@ -55,6 +49,7 @@ export interface OffersDeps {
   bundleStore: BlobBundleStore;
   /** The list this person's own turn has, as `skills:open` works it out. */
   turnList(userId: string): Promise<TurnListEntry[]>;
+  companySkills(): Promise<StoredSkill[]>;
 }
 
 export interface Offers {
@@ -115,7 +110,7 @@ export function createOffers(deps: OffersDeps): Offers {
 
   /** The offer, if it waits for this person. Anything but a UUID isn't an id of ours, and may be text Postgres can't take. */
   const find = async (ownerUserId: string, offerId: string): Promise<WaitingOffer | NotWaiting> =>
-    UUID.test(offerId) ? offers.get(ownerUserId, offerId) : 'none';
+    isUuid(offerId) ? offers.get(ownerUserId, offerId) : 'none';
 
   /** The skill of theirs that `replaces` names, or what to tell the agent. */
   async function toReplace(ownerUserId: string, id: string) {
@@ -211,7 +206,7 @@ export function createOffers(deps: OffersDeps): Offers {
         );
       }
     }
-    const added = await offers.add({ ...place, ...text, offerId, files: compare(files, existing), filesRef });
+    const added = await offers.add({ ...place, ...text, offerId, files: compareFiles(files, existing), filesRef });
     if (added.limit !== null) return refused(LIMITS[added.limit]);
     await bus.fire('skills:offered', ctx, { offerId, ownerUserId, agentId, conversationId, kind: added.kind } satisfies SkillsOfferedEvent);
     return { status: 'offered', offerId, next: NEXT[audience] };
@@ -220,7 +215,7 @@ export function createOffers(deps: OffersDeps): Offers {
   async function save(
     ctx: AgentContext,
     offer: WaitingOffer,
-    { edit, anyway }: SkillsAnswerOfferInput,
+    { edit, anyway, isAdmin = false }: SkillsAnswerOfferInput,
   ): Promise<SkillsAnswerOfferOutput> {
     const { ownerUserId, offerId, filesRef, replaces } = offer;
     const no = (code: OfferRefusal, reason: string, category?: Concern): SkillsAnswerOfferOutput => ({
@@ -260,7 +255,7 @@ export function createOffers(deps: OffersDeps): Offers {
     const { title, description, steps: bodyMd } = text;
     const result = await offers.accept(ownerUserId, offerId, async (tx) => {
       if (replaces === null || manifestYaml === null) return addSkill(tx, { ownerUserId, title, description, bodyMd, filesRef });
-      const change = await editSkill(tx, { ownerUserId, ...replaces, title, description, manifestYaml, bodyMd, filesRef });
+      const change = await editSkill(tx, { ownerUserId, ...replaces, title, description, manifestYaml, bodyMd, filesRef, isAdmin });
       return change.status === 'saved' ? { status: 'saved' as const, skillId: replaces.skillId } : change;
     });
     if (typeof result === 'string') return notWaiting(result);
@@ -277,9 +272,12 @@ export function createOffers(deps: OffersDeps): Offers {
       // One nobody can say yes to isn't worth showing.
       if (!canTeach) return [];
       const waiting = await offers.list(ownerUserId);
-      const theirs = waiting.some((o) => o.replaces !== null) ? await userStore.listForTurn(ownerUserId) : [];
+      const changes = waiting.some((o) => o.replaces !== null);
+      const [theirs, company] = changes
+        ? await Promise.all([userStore.listForTurn(ownerUserId), deps.companySkills()])
+        : [[], []];
       const titles = new Map(theirs.map((s) => [s.id, s.title]));
-      return waiting.map((offer) => toShow(offer, titles));
+      return waiting.map((offer) => toShow(offer, titles, company));
     },
 
     async files(ownerUserId, offerId) {
@@ -300,6 +298,7 @@ export function createOffers(deps: OffersDeps): Offers {
 }
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const isUuid = (id: string): boolean => UUID.test(id);
 
 const notThere = () => new PluginError({ code: 'not-found', plugin: PLUGIN_NAME, message: 'no such offer' });
 
@@ -308,12 +307,17 @@ function notWaiting(why: NotWaiting): SkillsAnswerOfferOutput {
   throw notThere();
 }
 
-function toShow({ filesRef: _filesRef, replaces, createdAt, ...offer }: WaitingOffer, titles: ReadonlyMap<string, string>): Offer {
+function toShow(
+  { filesRef: _filesRef, replaces, createdAt, ...offer }: WaitingOffer,
+  titles: ReadonlyMap<string, string>,
+  company: readonly StoredSkill[],
+): Offer {
   const id = replaces?.skillId ?? null;
   return {
     ...offer,
     replaces: id,
     replacesTitle: id === null ? null : (titles.get(id) ?? null),
+    replacesShared: id !== null && sharedCopy(company, offer.ownerUserId, id) !== undefined,
     createdAt: createdAt.toISOString(),
   };
 }
@@ -338,26 +342,6 @@ function readDraft({ manifestYaml, bodyMd }: SkillsProposeInput): SkillText | nu
     description: typeof description === 'string' ? description.trim() : '',
     steps: bodyMd,
   };
-}
-
-/** What the scanner reads. Named by the offer: an id made from the title would put the title in its log. */
-function asScanned(offerId: string, { title, description, steps }: SkillText) {
-  return {
-    skillId: offerId,
-    manifestYaml: buildSkillManifestYaml({ id: skillIdFromTitle(title, new Set()), title, description, version: 1 }),
-    bodyMd: steps,
-  };
-}
-
-/** The files a skill will have, by path, next to the ones it has now. */
-function compare(files: BundleFile[], existing: BundleFile[]): OfferFile[] {
-  const now = new Map(existing.map((f) => [f.path, f.contents]));
-  return files
-    .map(({ path, contents }): OfferFile => ({
-      path,
-      change: !now.has(path) ? 'new' : now.get(path) === contents ? 'same' : 'changed',
-    }))
-    .sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
 function problemWithFiles(files: BundleFile[]): string | null {

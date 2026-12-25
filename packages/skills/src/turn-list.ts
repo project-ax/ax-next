@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { clampCodeUnits } from '@ax/core';
 import { withoutHiddenCharacters } from '@ax/core/surface-text';
-import { SKILL_TITLE_MAX, suffixedSkillId } from '@ax/skills-parser';
+import { RESERVED_SKILL_IDS, SKILL_TITLE_MAX, suffixedSkillId } from '@ax/skills-parser';
 import type { TurnSkill } from './types.js';
 
 /** A stored skill, as far as the list needs it. */
@@ -20,8 +20,15 @@ export interface StoredSkill {
   connectors: string[];
   /** Changes when the skill's text or files do. */
   contentKey: string;
+  /**
+   * The same for two skills that read the same to people: title, description,
+   * connectors, steps and files. The id and what nobody is shown don't count.
+   */
+  readsKey: string;
   /** Who shared it. Only a company skill has one, and not every one does. */
   authorUserId?: string;
+  /** The id of that person's own copy, which may not be the id of this one. */
+  authorSkillId?: string;
 }
 
 /**
@@ -36,6 +43,23 @@ export interface TurnListEntry {
   storedId: string;
 }
 
+/** What `buildTurnList` made for one person, and what it made it from. */
+export interface PersonSkills {
+  entries: TurnListEntry[];
+  personal: readonly StoredSkill[];
+  company: readonly StoredSkill[];
+  names: AuthorNames;
+}
+
+/** The company's copy of this person's skill, if they shared it. */
+export function sharedCopy(
+  company: readonly StoredSkill[],
+  userId: string,
+  skillId: string,
+): StoredSkill | undefined {
+  return company.find((s) => s.authorUserId === userId && (s.authorSkillId ?? s.id) === skillId);
+}
+
 export function buildTurnList(
   personal: readonly StoredSkill[],
   company: readonly StoredSkill[],
@@ -47,7 +71,7 @@ export function buildTurnList(
   const mine = viewer.outsider ? [] : personal;
   const myIds = new Set(mine.map((s) => s.id));
   // The author of a shared skill keeps using their own copy, which may be newer.
-  const theirs = company.filter((s) => !(s.authorUserId === viewer.userId && myIds.has(s.id)));
+  const theirs = company.filter((s) => !(s.authorUserId === viewer.userId && myIds.has(s.authorSkillId ?? s.id)));
 
   const myTitles = new Set(mine.map((s) => titleKey(s.title)));
   /** Two skills nobody could tell apart: one of yours, or another author's, has this title too. */
@@ -118,6 +142,14 @@ export function titleKey(title: string): string {
     .trim()
     .toLowerCase();
 }
+
+/** Another of these skills that has this title, however it writes it. */
+export function findByTitle(skills: readonly StoredSkill[], title: string, exceptId?: string): StoredSkill | undefined {
+  return skills.find((s) => s.id !== exceptId && titleKey(s.title) === titleKey(title));
+}
+
+/** Whether AX leaves this id to people: not one of the runtime's own commands, nor one of AX's. */
+export const isUsableId = (id: string): boolean => !RESERVED_SKILL_IDS.has(id) && !/^[ac]x-/.test(id);
 
 /** However long the owner's name is, this much of the skill's own title stays. */
 const TITLE_KEPT = 10;

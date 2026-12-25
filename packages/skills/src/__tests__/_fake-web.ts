@@ -17,6 +17,8 @@ const TOO_LARGE = { status: 413, body: { error: 'body-too-large' } };
 
 export interface FakeWeb {
   services: Record<string, ServiceHandler>;
+  /** Who is an admin, read at every request. Nobody, to begin with. */
+  admins: Set<string>;
   /** One request, signed in as `who` (null = signed out). */
   send(who: string | null, method: string, path: string, body?: unknown): Promise<Answer>;
 }
@@ -25,8 +27,10 @@ export function createFakeWeb(): FakeWeb {
   const routes: Array<{ method: string; path: string; handler: RouteHandler; maxBodyBytes?: number }> = [];
   // Who is signed in travels with the request, so that two people can ask at once.
   const cookie = (req: RouteRequest) => req.cookies['who'];
+  const admins = new Set<string>();
 
   return {
+    admins,
     services: {
       'http:register-route': async (_ctx: unknown, input: unknown) => {
         routes.push(input as (typeof routes)[number]);
@@ -37,12 +41,14 @@ export function createFakeWeb(): FakeWeb {
         if (id === undefined) {
           throw new PluginError({ code: 'unauthenticated', plugin: 'test', message: 'no session' });
         }
-        return { user: { id, isAdmin: false } };
+        return { user: { id, isAdmin: admins.has(id) } };
       },
     },
 
-    async send(who, method, path, body) {
-      const segments = path.split('/');
+    async send(who, method, address, body) {
+      // Not `new URL`: a browser would resolve `..` before it is sent, and a script wouldn't.
+      const [pathname, query] = address.split('?') as [string, string?];
+      const segments = pathname.split('/');
       const params: Record<string, string> = {};
       const route = routes.find((r) => {
         const pattern = r.path.split('/');
@@ -56,7 +62,7 @@ export function createFakeWeb(): FakeWeb {
           })
         );
       });
-      if (route === undefined) throw new Error(`no such route: ${method} ${path}`);
+      if (route === undefined) throw new Error(`no such route: ${method} ${pathname}`);
       const sent = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
       // The web server turns these away itself, and the route never hears of them.
       if (sent.length > (route.maxBodyBytes ?? DEFAULT_BODY_MAX)) return TOO_LARGE;
@@ -68,7 +74,7 @@ export function createFakeWeb(): FakeWeb {
         end: () => {},
       };
       await route.handler(
-        { headers: {}, body: sent, cookies: who === null ? {} : { who }, query: {}, params, signedCookie: () => null },
+        { headers: {}, body: sent, cookies: who === null ? {} : { who }, query: Object.fromEntries(new URLSearchParams(query)), params, signedCookie: () => null },
         res,
       );
       return answer;

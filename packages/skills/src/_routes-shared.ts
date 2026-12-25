@@ -216,10 +216,10 @@ export async function signedIn(
   bus: HookBus,
   req: RouteRequest,
   res: RouteResponse,
-): Promise<{ ctx: AgentContext; userId: string } | null> {
+): Promise<{ ctx: AgentContext; userId: string; isAdmin: boolean } | null> {
   const ctx = (userId: string) => makeAgentContext({ sessionId: 'skills', agentId: '@ax/skills', userId });
   const user = await requireAuthenticated(bus, ctx('system'), req, res);
-  return user === null ? null : { ctx: ctx(user.id), userId: user.id };
+  return user === null ? null : { ctx: ctx(user.id), userId: user.id, isAdmin: user.isAdmin };
 }
 
 /** The body, or null once a refusal has been sent. */
@@ -242,6 +242,22 @@ export function notFound(res: RouteResponse): void {
 
 export function forbidden(res: RouteResponse): void {
   res.status(403).json({ error: 'forbidden' });
+}
+
+/**
+ * What `run` gives. If it isn't there for them, or isn't theirs to do, the 404 or
+ * the 403 is sent and this gives null.
+ */
+export async function orDeny<T>(res: RouteResponse, run: () => Promise<T>): Promise<T | null> {
+  try {
+    return await run();
+  } catch (err) {
+    const code = err instanceof PluginError ? err.code : null;
+    if (code === 'not-found') notFound(res);
+    else if (code === 'forbidden') forbidden(res);
+    else throw err;
+    return null;
+  }
 }
 
 /** `error` is what the person reads, `code` what the page acts on. */

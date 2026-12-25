@@ -23,8 +23,8 @@ import { load as yamlLoad } from 'js-yaml';
 import type { Kysely } from 'kysely';
 import type { AgentContext } from '@ax/core';
 import { buildSkillManifestYaml } from '@ax/skills-parser';
+import { lockPersonsSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
-import { lockPersonsSkills } from './user-store.js';
 
 // Shape of the legacy `capabilities:` block, extracted from the stored YAML only
 // to tell whether it carried any reach (for the dropped-reach log line).

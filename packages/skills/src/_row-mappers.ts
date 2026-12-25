@@ -106,6 +106,20 @@ export interface TurnSkillRow {
   body_digest: string;
   bundle_tree_sha: string | null;
   author_user_id?: string | null;
+  author_skill_id?: string | null;
+}
+
+const digest = (parts: unknown[]): string => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
+/** `StoredSkill.readsKey`, for a skill in the table or one that is only asked about. */
+export function readsKey(skill: {
+  title: string;
+  description: string;
+  connectors: readonly string[];
+  bodyDigest: string;
+  filesRef: string | null;
+}): string {
+  return digest([skill.title, skill.description, skill.connectors, skill.bodyDigest, skill.filesRef]);
 }
 
 /** The rows a turn can use. One with a corrupt manifest is left out and logged. */
@@ -116,15 +130,18 @@ export function rowsToStoredSkills(rows: readonly TurnSkillRow[]): StoredSkill[]
       logCorruptManifest(row.skill_id, row.manifest_yaml, parsed.code);
       return [];
     }
+    const { description, connectors } = parsed.value;
+    const title = titleOf({ ...parsed.value, id: row.skill_id });
     return [{
       id: row.skill_id,
-      title: titleOf({ ...parsed.value, id: row.skill_id }),
-      description: parsed.value.description,
-      connectors: parsed.value.connectors,
-      contentKey: createHash('sha256')
-        .update(JSON.stringify([row.manifest_yaml, row.body_digest, row.bundle_tree_sha]))
-        .digest('hex'),
-      ...(row.author_user_id != null ? { authorUserId: row.author_user_id } : {}),
+      title,
+      description,
+      connectors,
+      contentKey: digest([row.manifest_yaml, row.body_digest, row.bundle_tree_sha]),
+      readsKey: readsKey({ title, description, connectors, bodyDigest: row.body_digest, filesRef: row.bundle_tree_sha }),
+      ...(row.author_user_id != null
+        ? { authorUserId: row.author_user_id, authorSkillId: row.author_skill_id ?? row.skill_id }
+        : {}),
     }];
   });
 }

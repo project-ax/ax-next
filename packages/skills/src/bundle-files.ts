@@ -84,3 +84,17 @@ export function validateBundleFiles(files: BundleFile[]): void {
     }
   }
 }
+
+/** Each of these files next to the ones there are now, by path. */
+export function compareFiles(
+  files: readonly BundleFile[],
+  existing: readonly BundleFile[],
+): Array<{ path: string; change: 'new' | 'changed' | 'same' }> {
+  const now = new Map(existing.map((f) => [f.path, f.contents]));
+  return files
+    .map(({ path, contents }) => ({
+      path,
+      change: !now.has(path) ? ('new' as const) : now.get(path) === contents ? ('same' as const) : ('changed' as const),
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : 1));
+}

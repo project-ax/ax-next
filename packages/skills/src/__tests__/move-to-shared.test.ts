@@ -42,6 +42,7 @@ const TABLES = [
   'skills_v1_user_attachments',
   'skills_v1_authored',
   'skills_v1_catalog_requests',
+  'skills_v1_share_requests',
 ] as const;
 
 let container: StartedPostgreSqlContainer;
