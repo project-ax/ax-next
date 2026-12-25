@@ -21,14 +21,14 @@ const from = (author: string | null, id: string, title: string, description: str
 const friday = own('friday-client-update', 'Friday client update', 'The week’s shipped work, in a short email.', {
   worksWith: [{ id: 'mail', name: 'Mail' }],
 });
-const triage = from(NOOR, 'ticket-triage', 'Ticket triage', 'Urgent tickets first, with a reply ready.', {
+export const sharedByNoor = from(NOOR, 'ticket-triage', 'Ticket triage', 'Urgent tickets first, with a reply ready.', {
   worksWith: [{ id: 'help-desk', name: 'Help desk' }, { id: 'mail', name: 'Mail' }],
 });
 
 const notes = own('meeting-notes', 'Meeting notes', 'Decisions, owners and dates from a transcript.', { sharing: 'shared' });
 const voice = from(DANA, 'brand-voice', 'Brand voice', 'Short sentences, plain words.');
 
-const skills: SkillItem[] = [friday, notes, voice, triage];
+const skills: SkillItem[] = [friday, notes, voice, sharedByNoor];
 
 // As the server sends them: yours A to Z, then your team's.
 const manySkills: SkillItem[] = [
@@ -42,7 +42,7 @@ const manySkills: SkillItem[] = [
   from('Alexandria Konstantinopoulos-Featherstonehaugh', 'contract-summary', 'Contract summary', 'Dates, money and anything unusual.'),
   from(null, 'help-page', 'Help page', 'One question, one short answer.'),
   from(NOOR, 'shift-handover', 'Shift handover', 'Open tickets, and who is waiting on us.'),
-  triage,
+  sharedByNoor,
 ];
 
 const list = (items: SkillItem[]): Answers => ({ 'GET /api/skills': { canTeach: true, skills: items } satisfies SkillsPageData });
@@ -72,7 +72,7 @@ export const skillsAnswers: Answers = {
     ],
   ),
   ...one(
-    triage,
+    sharedByNoor,
     `# Before you start
 
 Read the whole thread. **Never** reply to only the last message.

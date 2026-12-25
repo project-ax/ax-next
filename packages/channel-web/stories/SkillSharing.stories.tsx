@@ -2,7 +2,10 @@ import type { Meta } from '@storybook/react-vite';
 import { userEvent, within } from 'storybook/test';
 import {
   answeredFirst,
+  changedSinceRead,
+  changesTwice,
   comparedAgain,
+  comparedTwice,
   danasNotes,
   filesAgain,
   flagged,
@@ -11,42 +14,35 @@ import {
   long,
   nameTaken,
   newer,
+  noAdmin,
   nobodys,
+  noorsPage,
   nothingToCompare,
   refusals,
   refused,
   requestAnswers,
   requestThen,
+  shareOver,
   takenShare,
+  tenWait,
   triage,
   triageChange,
   triageFiles,
   triagePage,
   triageThen,
+  unchecked,
+  uncheckedEdit,
+  uncheckedShare,
+  unreadable,
   type SampleRequest,
 } from './data/skill-sharing';
 import { status, type Answers } from './lib/answers';
+import { choose, named, press, settled } from './lib/press';
 import { screen, type ScreenOptions } from './lib/screen';
 
 export default { title: 'Workspace/Skill sharing' } satisfies Meta;
 
 type More = Pick<ScreenOptions, 'play' | 'showsFailure' | 'user'>;
-
-/** A press on a card counts from half a second after it came in. */
-const settled = () => new Promise((done) => setTimeout(done, 600));
-/** Presses each button in turn, wherever it is, then waits for the words that say how it went. */
-const press =
-  (buttons: string[], then: string | RegExp): NonNullable<More['play']> =>
-  async () => {
-    // Dialogs are drawn outside the page.
-    const body = within(document.body);
-    for (const name of buttons) {
-      await body.findByRole('button', { name });
-      await settled();
-      await userEvent.click(body.getByRole('button', { name }));
-    }
-    await body.findByText(then);
-  };
 
 /* The page of a skill, as its author sees it. */
 const mine = (answers: Answers, more: More = {}) =>
@@ -55,6 +51,9 @@ const mine = (answers: Answers, more: More = {}) =>
 export const Private = mine(triagePage('private'));
 export const Ask = mine(triagePage('private'), { play: press(['Share'], /once an admin says yes/) });
 export const AskNameTaken = mine(takenShare, { showsFailure: true, play: press(['Share', 'Share'], /Rename yours first/) });
+export const AskTooMany = mine(tenWait, { showsFailure: true, play: press(['Share', 'Share'], /Take one back first/) });
+/** It closes, and the page as it is now says why. */
+export const AskChangedSince = mine(changedSinceRead, { showsFailure: true, play: press(['Share', 'Share'], /changed after you opened it/) });
 export const AskedForIt = mine(triageThen('private', 'POST', { status: 'waiting' }, 'waiting'), {
   play: press(['Share', 'Share'], 'Waiting for an admin'),
 });
@@ -62,14 +61,17 @@ export const Waiting = mine(triagePage('waiting'));
 export const WaitingNameTaken = mine(triagePage('waiting', danasNotes));
 export const AnsweredFirst = mine(answeredFirst, { showsFailure: true, play: press(['Take it back'], 'An admin has answered already.') });
 export const Shared = mine(triagePage('shared'));
-export const StopSharing = mine(triagePage('shared'), { play: press(['Stop sharing'], /except yours/) });
+const stops = async () => {
+  await choose('Stop sharing');
+  await within(document.body).findByText(/Everyone’s agents will forget it/);
+};
+export const StopSharing = mine(triagePage('shared'), { play: stops });
 export const ChangeWaiting = mine(triagePage('change-waiting'));
 export const AnotherVersion = mine(triagePage('differs'));
+export const ShareThisVersion = mine(shareOver('differs', triageFiles), { play: press(['Share this version'], 'What everyone has now') });
 const edit = (says: RegExp) => async () => {
-  const body = within(document.body);
-  await userEvent.click(await body.findByRole('button', { name: 'More actions' }));
-  await userEvent.click(await body.findByRole('menuitem', { name: 'Edit' }));
-  await body.findByText(says);
+  await choose('Edit');
+  await within(document.body).findByText(says);
 };
 export const EditShared = mine(triagePage('shared'), { play: edit(/once an admin says yes/) });
 
@@ -78,6 +80,27 @@ export const AdminShares = mine(triagePage('private'), { user: 'admin', play: pr
 /** Another admin changed everyone's. This one's edit doesn't go over that. */
 export const AdminEditsAnotherVersion = mine(triagePage('differs'), { user: 'admin', play: edit(/keeps the version they have/) });
 export const AdminWarned = mine(flaggedShare, { user: 'admin', showsFailure: true, play: press(['Share', 'Share'], /seems to send a password/) });
+export const AdminUnchecked = mine(uncheckedShare, { user: 'admin', showsFailure: true, play: press(['Share', 'Share'], /couldn’t check this one/) });
+export const AdminEditUnchecked = mine(uncheckedEdit, {
+  user: 'admin',
+  showsFailure: true,
+  play: async () => {
+    await choose('Edit');
+    const dialog = within(await within(document.body).findByRole('dialog', { name: 'Edit skill' }));
+    await userEvent.type(dialog.getByRole('textbox', { name: 'How to do it' }), '5. Close it once they’ve answered.');
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await dialog.findByRole('button', { name: 'Save anyway' });
+  },
+});
+/** They asked before they were one. */
+export const AdminWaiting = mine(triagePage('waiting'), { user: 'admin' });
+export const AdminChangeWaiting = mine(triagePage('change-waiting'), { user: 'admin' });
+export const AdminCompareAgain = mine(shareOver('differs', triageChange, comparedAgain), {
+  user: 'admin',
+  showsFailure: true,
+  play: press(['Share this version', 'Share'], /Compare them again/),
+});
+export const AdminStopsColleagues = mine(noorsPage, { user: 'admin', play: stops });
 
 /* What an admin is asked on Today. */
 const asked = (answers: Answers, more: More = {}) => screen({ path: '/workspace', heading: 'Today', answers, ...more });
@@ -94,11 +117,14 @@ async function openTone(): Promise<void> {
   const tone = await body.findByRole('button', { name: /tone\.md/ });
   await settled();
   await userEvent.click(tone);
-  await userEvent.click(await body.findByRole('button', { name: 'What everyone has now' }));
+  await userEvent.click(await body.findByRole('button', { name: 'This file now' }));
   await body.findByText('Short. Kind.');
 }
 export const TodayFiles = asked(of(triageFiles), { play: openTone });
 export const TodayWarning = asked(of(flagged));
+export const TodayUnchecked = asked(of(unchecked));
+/** The other one can still be answered. */
+export const TodayUnreadable = asked(of(unreadable, { ...triage, requestId: newer.requestId, aboutSkill: 'another', title: 'Shift handover' }));
 export const TodayNameTaken = asked(of(nameTaken));
 export const TodayNoAuthor = asked(of(nobodys));
 export const TodayVeryLong = asked(of(long));
@@ -123,20 +149,35 @@ export const TodayAskedAgain = yes(
   undefined,
   { showsFailure: true },
 );
-const changed = refused('changed', 'The version everyone has changed while this was open.');
+const changed = refused('changed', 'Another admin changed everyone’s version while this was open. Compare them again.');
 export const TodayCompareAgain = yes(
   requestThen(triageChange, changed, comparedAgain),
   /Compare them again/,
   'Share the change',
   { showsFailure: true },
 );
+/** And again, while they looked at another tab: other words, so that nobody takes it for the last one. */
+export const TodayCompareTwice = asked(changesTwice(triageChange, comparedAgain, comparedTwice), {
+  showsFailure: true,
+  play: async () => {
+    await press(['Share the change'], /while this was open\. Compare them again/)();
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await settled();
+    }
+    await within(document.body).findAllByText(/, 2 times by now\. Compare them again/);
+  },
+});
+/** Whoever answered was an admin when they opened this. */
+export const TodayNoAdmin = yes(noAdmin, /aren’t one any more/, undefined, { showsFailure: true });
 /** The open file has the new text by the time they can answer again. */
 export const TodayFilesAgain = asked(requestThen(triageFiles, changed, filesAgain), {
   showsFailure: true,
   play: async () => {
     await openTone();
     const body = within(document.body);
-    await userEvent.click(body.getByRole('button', { name: 'Share the change' }));
+    await userEvent.click(body.getByRole('button', { name: named('Share the change') }));
     await body.findByText('Short. Kind. Never promise a time.');
   },
 });

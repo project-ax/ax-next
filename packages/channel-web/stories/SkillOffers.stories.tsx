@@ -17,9 +17,11 @@ import {
   quotes,
   saved,
   slow,
+  unchecked,
   withFiles,
   type SampleOffer,
 } from './data/skill-offers';
+import { named, press, settled } from './lib/press';
 import { screen, type ScreenOptions } from './lib/screen';
 
 export default { title: 'Workspace/Skill offers' } satisfies Meta;
@@ -34,20 +36,13 @@ const inChat = at(`/workspace/agents/${JUNIPER}`, 'Juniper');
 const onToday = at('/workspace', 'Today');
 const alone = at(`/workspace/skill-offers/${quotes.offerId}`, 'New skill');
 
-/** The button on a card, once a press on it counts: for half a second after a card came in, a pointer's doesn't. */
-const button = async (page: ReturnType<typeof within>, name: string | RegExp) => {
+/** The button on a card, once a press on it counts. */
+const button = async (page: ReturnType<typeof within>, words: string | RegExp) => {
+  const name = typeof words === 'string' ? named(words) : words;
   await page.findByRole('button', { name });
-  await new Promise((done) => setTimeout(done, 600));
+  await settled();
   return page.getByRole('button', { name });
 };
-/** Presses each button in turn, then waits for the text that says how it went. */
-const press =
-  (buttons: string[], then: string | RegExp): NonNullable<More['play']> =>
-  async ({ canvasElement }) => {
-    const page = within(canvasElement);
-    for (const name of buttons) await userEvent.click(await button(page, name));
-    await within(document.body).findByText(then);
-  };
 
 const saves = { answers: saved, play: press(['Save as a skill'], 'Saved. All your agents know it.') };
 const isSaving: More = {
@@ -55,11 +50,13 @@ const isSaving: More = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
     await userEvent.click(await button(page, 'Save as a skill'));
-    await page.findByRole('button', { name: 'Save as a skill', busy: true });
+    await page.findByRole('button', { name: named('Save as a skill'), busy: true });
   },
 };
 const fails: More = { answers: failed, showsFailure: true, play: press(['Save as a skill'], /couldn’t save this just now/) };
 const hasChanged: More = { answers: changedSince, showsFailure: true, play: press(['Save the change'], /Ask it to try again/) };
+/** An admin's yes goes out to everyone at once, and the safety check didn't look at all of it. */
+const wasntChecked: More = { answers: unchecked, showsFailure: true, play: press(['Save the change'], /couldn’t check this one/) };
 const wasAnswered: More = { answers: elsewhere, showsFailure: true, play: press(['Save as a skill'], 'This was answered somewhere else.') };
 const isGone: More = {
   answers: gone,
@@ -98,6 +95,7 @@ export const Asked = inChat([quotes]);
 export const Offered = inChat([idea]);
 export const Change = inChat([change]);
 export const ChangeForEveryone = inChat([everyones], { user: 'member' });
+export const ChangeForEveryoneUnchecked = inChat([everyones], wasntChecked);
 export const Files = inChat([withFiles]);
 export const FilesOpen = inChat([withFiles], opensFiles);
 export const VeryLong = inChat([long]);
@@ -115,6 +113,7 @@ export const TodayIdeas = onToday(ideas);
 export const TodayIdeaOpen = onToday(ideas, { play: press(['“Compare quotes” could be a skill'], /which one to take/) });
 export const TodayChange = onToday([change]);
 export const TodayChangeForEveryone = onToday([everyones]);
+export const TodayChangeForEveryoneUnchecked = onToday([everyones], wasntChecked);
 export const TodayFiles = onToday([withFiles], opensFiles);
 export const TodayVeryLong = onToday([long]);
 export const TodayHostile = onToday([hostile, { ...hostile, offerId: '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d', kind: 'offered' }]);

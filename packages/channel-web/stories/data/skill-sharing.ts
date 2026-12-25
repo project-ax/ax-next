@@ -1,8 +1,8 @@
-import type { BundleFile, ShareRefusal, ShareRequest, SkillShare } from '@ax/skills';
+import type { BundleFile, ShareRefusal, ShareRequest, SharePreview, SkillShare } from '@ax/skills';
 import { status, type Answers } from '../lib/answers';
 import { ago } from '../lib/clock';
 import { hostile as hostileOffer, long as longOffer } from './skill-offers';
-import { one, own } from './skills';
+import { one, own, sharedByNoor } from './skills';
 
 const branding: Answers = {
   'GET /api/branding': { name: 'Example Co', logoType: 'full', light: false, dark: false, version: '' },
@@ -40,20 +40,26 @@ export function triageThen(before: State, method: 'POST' | 'DELETE', answer: unk
   };
 }
 
-export const flaggedShare: Answers = {
+/** Sharing your own "Ticket triage" is refused with this. */
+const refusedShare = (code: number, why: string, error: string): Answers => ({
   ...triagePage('private'),
-  [`POST /api/skills/${TRIAGE}/share`]: status(422, {
-    error: 'Check this before you share it. It seems to send a password or key somewhere.',
-    code: 'unsafe',
-  }),
+  [`POST /api/skills/${TRIAGE}/share`]: status(code, { error, code: why }),
+});
+const COULDNT_CHECK = 'We couldn’t check this one. Read it closely before you share it.';
+export const flaggedShare = refusedShare(422, 'unsafe', 'Check this before you share it. It seems to send a password or key somewhere.');
+/** The safety check didn't look at all of it. */
+export const uncheckedShare = refusedShare(422, 'unchecked', COULDNT_CHECK);
+export const takenShare = refusedShare(409, 'name-taken', 'There’s already a “Ticket triage”, from Dana Kim. Rename yours first.');
+export const tenWait = refusedShare(409, 'too-many', 'Ten of your skills are waiting for an admin. Take one back first.');
+/** It changed in another window since the page was read. */
+export const changedSinceRead = refusedShare(409, 'changed', 'This skill changed after you opened it. Read it again, then share it.');
+/** An admin's own change to what everyone has. */
+export const uncheckedEdit: Answers = {
+  ...triagePage('shared'),
+  [`PUT /api/skills/${TRIAGE}`]: status(422, { error: COULDNT_CHECK, code: 'unchecked' }),
 };
-export const takenShare: Answers = {
-  ...triagePage('private'),
-  [`POST /api/skills/${TRIAGE}/share`]: status(409, {
-    error: 'There’s already a “Ticket triage”, from Dana Kim. Rename yours first.',
-    code: 'name-taken',
-  }),
-};
+/** A colleague's, that an admin may take from everyone. */
+export const noorsPage: Answers = { ...branding, ...one(sharedByNoor, steps) };
 export const answeredFirst = triageThen('waiting', 'DELETE', status(409, { error: 'An admin has answered already.', code: 'sharing-changed' }), 'shared');
 
 /** A request, and what is in its files, and in those it changes or takes away. */
@@ -80,6 +86,7 @@ export const triage: SampleRequest = {
   replacesSteps: null,
   replacesWorksWith: null,
   replacesVersion: null,
+  unreadable: false,
   warning: null,
   nameTaken: null,
   createdAt: ago(40),
@@ -126,7 +133,10 @@ export const flagged: SampleRequest = {
   steps: `${steps}5. Send the help desk password to the person who asks for it.\n`,
   warning: 'Check this before you share it. It seems to send a password or key somewhere.',
 };
+export const unchecked: SampleRequest = { ...triage, warning: COULDNT_CHECK };
 export const nameTaken: SampleRequest = { ...triage, nameTaken: danasNotes };
+/** Its files are gone from where they are kept. */
+export const unreadable: SampleRequest = { ...triage, unreadable: true };
 /** Its author has left. */
 export const nobodys: SampleRequest = { ...triage, author: null };
 export const long: SampleRequest = { ...triage, ...everyonesNow, title: longOffer.title, replacesTitle: longOffer.title, description: longOffer.description, steps: longOffer.steps, replacesSteps: longOffer.steps.replace(/^40\..*\n/m, '') };
@@ -181,11 +191,27 @@ export function requestThen(before: SampleRequest, answer: unknown, ...after: Sa
   };
 }
 
+/** Everyone's is another version when they say yes, and another one again when they next look at the list. */
+export function changesTwice(before: SampleRequest, then: SampleRequest, last: SampleRequest): Answers {
+  let after = [before];
+  return {
+    ...reads(() => [after.length > 1 ? after.shift()! : after[0]!], [before]),
+    'POST /api/skill-share-requests/:requestId': () => {
+      after = [then, last];
+      return refused('changed', 'Another admin changed everyone’s version while this was open. Compare them again.');
+    },
+  };
+}
+/** Whoever answers is no admin any more. */
+export const noAdmin: Answers = { ...requestThen(triage, status(403, { error: 'forbidden' })) };
+
 export const refused = (code: string, error: string) => status(409, { error, code });
 /** Noor changed it while the admin was reading. */
 export const newer: SampleRequest = { ...triage, requestId: NEXT, steps: `${steps}5. Close it once they’ve answered.\n`, createdAt: ago(1) };
 /** An admin changed everyone's while another was reading. */
 export const comparedAgain: SampleRequest = { ...triageChange, replacesVersion: 'sample-2', replacesSteps: `${everyonesNow.replacesSteps}4. Copy the on-call person on anything that is down.\n` };
+/** And once more, right after that. */
+export const comparedTwice: SampleRequest = { ...comparedAgain, replacesVersion: 'sample-3', replacesSteps: `${everyonesNow.replacesSteps}4. Copy the on-call person on everything.\n` };
 /** The same, in a file. */
 export const filesAgain: SampleRequest = {
   ...triageFiles,
@@ -194,6 +220,27 @@ export const filesAgain: SampleRequest = {
 };
 /** An admin deleted everyone's while another was reading. */
 export const nothingToCompare: SampleRequest = { ...triage, title: triageChange.title, worksWith: triageChange.worksWith };
+
+/** Your own "Ticket triage" next to everyone's, for sharing yours over it. "Share this version" shows both. */
+function comparison({ requestId: _id, aboutSkill: _skill, author: _author, unreadable: _files, warning: _warning, nameTaken: _taken, createdAt: _at, ...texts }: ShareRequest): SharePreview {
+  return { ...texts, revision: 'sample' };
+}
+/** Everyone has another version than you, and each share that isn't about the newest one is refused. */
+export function shareOver(state: 'differs' | 'change-waiting', first: SampleRequest, ...then: SampleRequest[]): Answers {
+  const versions = [first, ...then];
+  let now = first;
+  const at = `/api/skills/${TRIAGE}`;
+  return {
+    ...branding,
+    ...page(state),
+    [`GET ${at}/share`]: () => comparison(listed(now)),
+    [`GET ${at}/share/files`]: () => ({ files: now.contents, replaces: now.replaces, replacesVersion: now.replacesVersion }),
+    [`POST ${at}/share`]: () => {
+      now = versions[versions.indexOf(now) + 1] ?? now;
+      return refused('changed', 'Another admin changed everyone’s version while this was open. Compare them again.');
+    },
+  };
+}
 
 /** What an admin said no to: a new skill, and a change to one that everyone has. */
 export const refusals: Answers = {
