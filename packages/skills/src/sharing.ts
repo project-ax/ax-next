@@ -9,18 +9,17 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { faultLogFields, PluginError, type AgentContext, type HookBus } from '@ax/core';
-import { firstHiddenCharacter } from '@ax/core/surface-text';
 import { atMost } from './at-most.js';
 import { lookUpAuthors } from './author-names.js';
 import type { BlobBundleStore } from './blob-bundle-store.js';
 import { compareFiles } from './bundle-files.js';
 import { connectorNames } from './connector-names.js';
 import { isUuid } from './offers.js';
-import { takenBy, type Own, type ShareStore, type Taken, type WaitingShare } from './share-requests-store.js';
-import { asScanned, scanForNow, shareWarning, type Found } from './skill-text.js';
+import type { Own, ShareStore, Taken, WaitingShare } from './share-requests-store.js';
+import { asScanned, scanForEveryone, shareWarning, type Found } from './skill-text.js';
 import { stillAdmin } from './still-admin.js';
 import type { SkillsStore } from './store.js';
-import { sharedCopy, type PersonSkills, type StoredSkill, type TurnListEntry } from './turn-list.js';
+import { sharedCopy, takenBy, type PersonSkills, type StoredSkill, type TurnListEntry } from './turn-list.js';
 import type {
   BundleFile,
   NameTaken,
@@ -111,13 +110,8 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
   const checked = new Map<string, Checked>();
   const inTurn = atMost(CHECKS_AT_ONCE);
 
-  /** The safety check. Text nobody can see counts as hidden, whatever the scanner makes of it. */
-  async function check(ctx: AgentContext, id: string, { connectors, ...text }: Text, files: BundleFile[]) {
-    const said = await scanForNow(bus, ctx, { ...asScanned(id, text, connectors), files });
-    if (said.found !== null && said.found !== 'unchecked') return said;
-    const read = [text.title, text.description, text.steps, ...files.map((f) => f.contents)];
-    return read.some((part) => firstHiddenCharacter(part) !== null) ? { found: 'obfuscation' as const, provisional: false } : said;
-  }
+  const check = (ctx: AgentContext, id: string, { connectors, ...text }: Text, files: BundleFile[]) =>
+    scanForEveryone(bus, ctx, { ...asScanned(id, text, connectors), files }, text);
 
   function checkRequest(ctx: AgentContext, request: WaitingShare, files: BundleFile[]): Promise<Found> {
     const { requestId, bodyMd: steps } = request;

@@ -1,4 +1,5 @@
-import type { Kysely } from 'kysely';
+import { renameSkillManifest, skillIdFromTitle } from '@ax/skills-parser';
+import { sql, type Kysely } from 'kysely';
 import { lockCompanysSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
 import {
@@ -11,10 +12,10 @@ import {
   manifestColumns,
   rowsToStoredSkills,
   rowToGlobalDetail,
-  rowToGlobalResolved,
   rowToGlobalSummary,
+  rowToResolved,
 } from './_row-mappers.js';
-import type { StoredSkill } from './turn-list.js';
+import { takenBy, type StoredSkill } from './turn-list.js';
 import type {
   BundleFile,
   ResolvedSkill,
@@ -22,25 +23,8 @@ import type {
   SkillSummary,
 } from './types.js';
 
-// ---------------------------------------------------------------------------
-// Connector-reference re-parse on read.
-//
-// `skills:upsert` validates the manifest at write time via parseSkillManifest;
-// the row's `manifest_yaml` is the canonical store. On read we re-parse the
-// top-level `connectors:` list rather than denormalize it into a column — for
-// the v1 admin-managed scale (~10s of skills), the parse cost is negligible.
-// A corrupt row degrades to an empty connector list (logged, never thrown), so
-// one bad row never freezes skills:list / the admin UI.
-//
-// TASK-100 — a skill manifest no longer carries a capability block, so there is
-// nothing to re-parse beyond the connector references; the parseConnectors
-// helper + row mappers live in _row-mappers.ts so both store.ts and
-// user-store.ts share the same logic (DRY without violating I4 — the mapper
-// module is internal to @ax/skills).
-// ---------------------------------------------------------------------------
-
-export interface UpsertInput {
-  id: string;
+/** What a write says about a skill. */
+export interface NewText {
   description: string;
   manifestYaml: string;
   bodyMd: string;
@@ -48,14 +32,14 @@ export interface UpsertInput {
   /** Absent = leave it as it is (off, on a new skill). */
   defaultAttached?: boolean;
   sourceUrl?: string | null;
-  /** Extra (non-SKILL.md) bundle files. Absent/empty = single-file skill. */
+  /** Extra (non-SKILL.md) bundle files. Absent = leave them as they are (none, on a new skill). */
   files?: BundleFile[];
+}
+
+export interface UpsertInput extends NewText {
+  id: string;
   /** Who shared their own copy with this id. Absent = leave the author as it is (none, on a new skill). */
   authorUserId?: string;
-  /** Write nothing when the id is taken: `exists`. */
-  onlyIfNew?: boolean;
-  /** Write nothing unless this is the version there is (`StoredSkill.contentKey`): `changed`, or `gone`. */
-  onlyIfRevision?: string;
 }
 
 export interface SkillsStore {
@@ -65,7 +49,12 @@ export interface SkillsStore {
   get(skillId: string): Promise<SkillDetail | null>;
   /** One of {@link listForTurn}'s with its steps. All of it is from one read, so `contentKey` is this text's. */
   readStored(skillId: string): Promise<(StoredSkill & { steps: string }) | null>;
-  upsert(input: UpsertInput): Promise<'created' | 'updated' | 'exists' | 'changed' | 'gone'>;
+  /** Put this under this id, whatever is there. */
+  upsert(input: UpsertInput): Promise<'created' | 'updated'>;
+  /** Add a skill with this title, under a free id made from it. Null: another one has the title. */
+  add(input: NewText & { title: string }): Promise<string | null>;
+  /** Change it, if `revision` is still the version there is (`StoredSkill.contentKey`) and no other has the title. */
+  edit(input: NewText & { id: string; title: string; revision: string }): Promise<'updated' | 'changed' | 'gone' | 'title-taken'>;
   resolve(skillIds: string[]): Promise<ResolvedSkill[]>;
   getDefaults(): Promise<ResolvedSkill[]>;
 }
@@ -76,6 +65,18 @@ const FOR_TURN = ['skill_id', 'manifest_yaml', 'bundle_tree_sha', 'author_user_i
 export async function readCompanySkills(db: Kysely<SkillsDatabase>): Promise<StoredSkill[]> {
   return rowsToStoredSkills(await db.selectFrom('skills_v1_skills').select(FOR_TURN).execute());
 }
+
+/** Every id the company has, also of a skill nobody can read. */
+export async function readCompanyIds(db: Kysely<SkillsDatabase>): Promise<Set<string>> {
+  return new Set((await db.selectFrom('skills_v1_skills').select('skill_id').execute()).map((r) => r.skill_id));
+}
+
+/** Whether whoever shared it has a copy of their own, which is the one their agents use. */
+const authorHasOwn = sql<boolean>`EXISTS (
+  SELECT 1 FROM skills_v1_user_skills u
+  WHERE u.owner_user_id = skills_v1_skills.author_user_id
+    AND u.skill_id = COALESCE(skills_v1_skills.author_skill_id, skills_v1_skills.skill_id)
+)`.as('author_has_own');
 
 export function createSkillsStore(
   db: Kysely<SkillsDatabase>,
@@ -92,6 +93,26 @@ export function createSkillsStore(
   async function loadFiles(treeSha: string | null): Promise<BundleFile[]> {
     return treeSha === null ? [] : bundleStore.readTree(treeSha);
   }
+
+  /**
+   * The columns a write sets. What it says nothing about stays as it is: an edit of
+   * the text alone must not take the files away. The files are stored first, before
+   * anything is locked.
+   */
+  async function columnsOf(input: NewText) {
+    return {
+      description: input.description,
+      manifest_yaml: input.manifestYaml,
+      body_md: input.bodyMd,
+      ...manifestColumns(input),
+      ...(input.defaultAttached !== undefined ? { default_attached: input.defaultAttached } : {}),
+      ...(input.files !== undefined ? { bundle_tree_sha: await bundleStore.writeTree(input.files) } : {}),
+      updated_at: new Date(),
+    };
+  }
+
+  /** What a new row has where a write says nothing. */
+  const fresh = () => ({ default_attached: false, bundle_tree_sha: null, created_at: new Date() });
 
   return {
     async list() {
@@ -110,13 +131,17 @@ export function createSkillsStore(
       const row = await db
         .selectFrom('skills_v1_skills')
         .selectAll()
-        .select(bodyDigest)
+        .select([bodyDigest, authorHasOwn])
         .where('skill_id', '=', skillId)
         .executeTakeFirst();
 
       if (row === undefined) return null;
 
-      return { ...rowToGlobalDetail(row, await loadFiles(row.bundle_tree_sha)), revision: contentKey(row) };
+      return {
+        ...rowToGlobalDetail(row, await loadFiles(row.bundle_tree_sha)),
+        revision: contentKey(row),
+        authorHasOwn: row.author_has_own,
+      };
     },
 
     async readStored(skillId) {
@@ -130,64 +155,53 @@ export function createSkillsStore(
     },
 
     async upsert(input) {
-      // Write the extra-file tree FIRST (only when `files` is explicitly
-      // provided). `undefined` = leave the current bundle unchanged (the
-      // admin route sends none for a text-only edit; treating
-      // that as [] would wipe a multi-file bundle on a body edit — the §6D
-      // data-loss bug). An explicit `[]` → null SHA → cleared bundle.
-      const filesProvided = input.files !== undefined;
-      const treeSha = filesProvided ? await bundleStore.writeTree(input.files!) : null;
-
+      const columns = await columnsOf(input);
       return db.transaction().execute(async (tx) => {
         await lockCompanysSkills(tx);
-        const now = new Date();
-        if (input.onlyIfRevision !== undefined) {
-          const there = await tx
-            .selectFrom('skills_v1_skills')
-            .select(['manifest_yaml', 'bundle_tree_sha', bodyDigest])
-            .where('skill_id', '=', input.id)
-            .executeTakeFirst();
-          if (there === undefined) return 'gone';
-          if (contentKey(there) !== input.onlyIfRevision) return 'changed';
-        }
-        // The insert decides whether the id is free, so of two adds at once only one can have it.
         const inserted = await tx
           .insertInto('skills_v1_skills')
-          .values({
-            skill_id: input.id,
-            description: input.description,
-            manifest_yaml: input.manifestYaml,
-            body_md: input.bodyMd,
-            ...manifestColumns(input),
-            default_attached: input.defaultAttached ?? false,
-            // null when no files provided on create (single-file skill).
-            bundle_tree_sha: treeSha,
-            author_user_id: input.authorUserId ?? null,
-            created_at: now,
-            updated_at: now,
-          })
+          .values({ ...fresh(), ...columns, skill_id: input.id, author_user_id: input.authorUserId ?? null })
           .onConflict((oc) => oc.column('skill_id').doNothing())
           .returning('skill_id')
           .executeTakeFirst();
         if (inserted !== undefined) return 'created';
-        if (input.onlyIfNew === true) return 'exists';
-
         await tx
           .updateTable('skills_v1_skills')
-          .set({
-            description: input.description,
-            manifest_yaml: input.manifestYaml,
-            body_md: input.bodyMd,
-            ...manifestColumns(input),
-            ...(input.defaultAttached !== undefined ? { default_attached: input.defaultAttached } : {}),
-            // Only touch bundle_tree_sha when `files` was explicitly provided —
-            // a metadata-only edit must NOT wipe the bundle (§6D).
-            ...(filesProvided ? { bundle_tree_sha: treeSha } : {}),
-            ...(input.authorUserId !== undefined ? { author_user_id: input.authorUserId, author_skill_id: null } : {}),
-            updated_at: now,
-          })
+          .set({ ...columns, ...(input.authorUserId !== undefined ? { author_user_id: input.authorUserId, author_skill_id: null } : {}) })
           .where('skill_id', '=', input.id)
           .execute();
+        return 'updated';
+      });
+    },
+
+    async add({ title, ...input }) {
+      const columns = await columnsOf(input);
+      return db.transaction().execute(async (tx) => {
+        await lockCompanysSkills(tx);
+        if (takenBy(await readCompanySkills(tx), title, undefined) !== undefined) return null;
+        const id = skillIdFromTitle(title, await readCompanyIds(tx));
+        await tx
+          .insertInto('skills_v1_skills')
+          .values({ ...fresh(), ...columns, skill_id: id, manifest_yaml: renameSkillManifest(input.manifestYaml, id), author_user_id: null })
+          .execute();
+        return id;
+      });
+    },
+
+    async edit({ id, title, revision, ...input }) {
+      const columns = await columnsOf(input);
+      return db.transaction().execute(async (tx) => {
+        await lockCompanysSkills(tx);
+        const there = await tx
+          .selectFrom('skills_v1_skills')
+          .select(['manifest_yaml', 'bundle_tree_sha', bodyDigest])
+          .where('skill_id', '=', id)
+          .executeTakeFirst();
+        if (there === undefined) return 'gone';
+        if (contentKey(there) !== revision) return 'changed';
+        const company = await readCompanySkills(tx);
+        if (takenBy(company, title, company.find((s) => s.id === id)) !== undefined) return 'title-taken';
+        await tx.updateTable('skills_v1_skills').set(columns).where('skill_id', '=', id).execute();
         return 'updated';
       });
     },
@@ -204,7 +218,7 @@ export function createSkillsStore(
       // reads, no DB N+1 (the bytes already live in the bundle repo).
       const out: ResolvedSkill[] = [];
       for (const r of rows) {
-        out.push(rowToGlobalResolved(r, await loadFiles(r.bundle_tree_sha)));
+        out.push(rowToResolved(r, await loadFiles(r.bundle_tree_sha)));
       }
       return out;
     },
@@ -225,7 +239,7 @@ export function createSkillsStore(
       for (const id of skillIds) {
         const row = byId.get(id);
         if (row === undefined) continue;
-        result.push(rowToGlobalResolved(row, await loadFiles(row.bundle_tree_sha)));
+        result.push(rowToResolved(row, await loadFiles(row.bundle_tree_sha)));
       }
       return result;
     },

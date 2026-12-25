@@ -109,16 +109,29 @@ describe('an admin’s answer, and at the same moment', () => {
     expect((await f.reads('sam', 'Meeting notes'))!.steps).toBe('dana');
   });
 
-  it.each([[0], [1]])('an admin adds one with the same id in Admin › Skills (%i): neither lands on the other', async (first) => {
+  /** A yes to Noor's "Ticket triage", and an admin adding one with this title. `first` is the one that gets there first. */
+  async function andAnAddOf(title: string, first: 'yes' | 'add') {
     const f = await boot();
     const request = await asking(f);
-    const skillMd = '---\nname: triage\ntitle: Phone triage\ndescription: x\n---\nThe admin’s\n';
-    const jobs = [() => f.answers('ada', request, 'yes'), () => f.web('sam', 'POST', '/admin/skills', { skillMd })];
-    if (first === 1) jobs.reverse();
-    const answers = await together(jobs, { lock: COMPANYS_LOCK, inOrder: true });
-    expect(answers.map((a) => a.status)).toEqual(first === 0 ? [200, 409] : [201, 200]);
+    const skillMd = `---\ntitle: ${title}\ndescription: x\n---\nThe admin’s\n`;
+    const yes = () => f.answers('ada', request, 'yes');
+    const add = () => f.web('sam', 'POST', '/admin/skills', { skillMd, anyway: 'unsafe' });
+    const answers = await together(first === 'yes' ? [yes, add] : [add, yes], { lock: COMPANYS_LOCK, inOrder: true });
+    return { f, codes: answers.map(({ status, body }) => (body as { code?: string } | undefined)?.code ?? status) };
+  }
+
+  it.each(['yes', 'add'] as const)('an admin adds one that would have the same id (%s first): both land', async (first) => {
+    const { f, codes: said } = await andAnAddOf('Triage', first);
+    expect(said).toEqual(first === 'yes' ? [200, 201] : [201, 200]);
     expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('Read\n');
-    if (first === 1) expect((await f.reads('dana', 'Phone triage'))!.steps).toBe('The admin’s\n');
+    expect((await f.reads('dana', 'Triage'))!.steps).toBe('The admin’s\n');
+  });
+
+  it.each(['yes', 'add'] as const)('an admin adds one with the same name (%s first): the other is refused', async (first) => {
+    const { f, codes: said } = await andAnAddOf('Ticket triage', first);
+    expect(said).toEqual(first === 'yes' ? [200, 'title-taken'] : [201, 'name-taken']);
+    expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe(first === 'yes' ? 'Read\n' : 'The admin’s\n');
+    expect((await f.titles('dana'))).toEqual(['Ticket triage']);
   });
 });
 

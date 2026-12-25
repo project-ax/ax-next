@@ -18,6 +18,7 @@ import { createShareHandlers } from './share-routes.js';
 import type { ShareStore } from './share-requests-store.js';
 import type { Sharing } from './sharing.js';
 import {
+  CHANGED_SINCE,
   checkText,
   concernWarning,
   COULDNT_CHECK,
@@ -236,7 +237,7 @@ function titleTaken(res: RouteResponse, title: string): void {
 }
 
 function changed(res: RouteResponse): void {
-  refuse(res, 409, 'changed', 'This skill changed after you opened it. Copy what you wrote, then open it again.');
+  refuse(res, 409, 'changed', CHANGED_SINCE);
 }
 
 export async function registerSkillsRoutes(

@@ -164,7 +164,7 @@ function parseConnectors(raw: unknown): ConnectorsResult {
       return { ok: false, code: 'invalid-connector', message: `Each "connectors" entry must be a 1-${CONNECTOR_ID_LEN_MAX} char connector id string, got: ${JSON.stringify(entry)}` };
     }
     if (!CONNECTOR_ID_RE.test(entry)) {
-      return { ok: false, code: 'invalid-connector', message: `${JSON.stringify(entry)} can’t be a connector id. They use only lowercase letters, numbers, dashes and underscores.` };
+      return { ok: false, code: 'invalid-connector', message: `${JSON.stringify(entry)} can’t be a connector id. One starts with a lowercase letter or a number, and has only lowercase letters, numbers, dashes and underscores.` };
     }
     out.push(entry);
   }

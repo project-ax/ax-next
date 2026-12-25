@@ -21,7 +21,7 @@ import {
   manifestColumns,
   rowsToStoredSkills,
   rowToUserDetail,
-  rowToUserResolved,
+  rowToResolved,
   rowToUserSummary,
 } from './_row-mappers.js';
 import { idsNotFor, shareTheChange, textOf } from './share-requests-store.js';
@@ -226,7 +226,7 @@ export function createUserSkillsStore(
         .execute();
 
       const out: ResolvedSkill[] = [];
-      for (const r of rows) out.push(rowToUserResolved(r, await loadFiles(r.bundle_tree_sha)));
+      for (const r of rows) out.push(rowToResolved(r, await loadFiles(r.bundle_tree_sha)));
       return out;
     },
 
@@ -247,7 +247,7 @@ export function createUserSkillsStore(
       for (const id of skillIds) {
         const row = byId.get(id);
         if (row === undefined) continue;
-        result.push(rowToUserResolved(row, await loadFiles(row.bundle_tree_sha)));
+        result.push(rowToResolved(row, await loadFiles(row.bundle_tree_sha)));
       }
       return result;
     },

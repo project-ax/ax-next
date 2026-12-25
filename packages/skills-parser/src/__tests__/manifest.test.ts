@@ -45,7 +45,7 @@ describe('parseSkillManifest', () => {
     }
     expect(parseSkillManifest('name: x\ndescription: x\nconnectors: [Help Desk]')).toMatchObject({
       code: 'invalid-connector',
-      message: '"Help Desk" can’t be a connector id. They use only lowercase letters, numbers, dashes and underscores.',
+      message: '"Help Desk" can’t be a connector id. One starts with a lowercase letter or a number, and has only lowercase letters, numbers, dashes and underscores.',
     });
   });
 

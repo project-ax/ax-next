@@ -9,8 +9,11 @@ import {
   buildSkillManifestYaml,
   editSkillManifest,
   isUsableTitle,
+  loadAsWritten,
   parseSkillManifest,
   skillIdFromTitle,
+  splitSkillMd,
+  titleOf,
 } from '@ax/skills-parser';
 import type { SkillsScanInput, SkillsScanOutput, SkillText } from './types.js';
 
@@ -79,6 +82,79 @@ export function rewordManifest(
 }
 
 export const titleTakenError = (title: string): string => `You already have a skill called “${title}”.`;
+/** For a save on top of a version that isn't the one they opened. */
+export const CHANGED_SINCE = 'This skill changed after you opened it. Copy what you wrote, then open it again.';
+
+/** A SKILL.md's frontmatter, down to how its numbers are written. Null when it can't be read. */
+export function readFrontmatter(manifestYaml: string): Record<string, unknown> | null {
+  try {
+    const doc = loadAsWritten(manifestYaml);
+    return doc === null || typeof doc !== 'object' || Array.isArray(doc) ? null : (doc as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+/** The three things people read, out of a draft. Without a title, what stands where the id goes is one. */
+export function draftText({ title, name, description }: Record<string, unknown>, steps: string): SkillText {
+  const fromName = title === undefined && typeof name === 'string' ? titleOf({ id: name }) : '';
+  return {
+    title: (typeof title === 'string' ? title : fromName).trim(),
+    description: typeof description === 'string' ? description.trim() : '',
+    steps,
+  };
+}
+
+/** The longest frontmatter an admin may write. It is there for a few lines, and is read again on every turn. */
+export const FRONTMATTER_MAX = 32 * 1024;
+
+/** What an admin wrote for the company, ready to be checked and stored. */
+export interface CompanyText {
+  text: SkillText;
+  manifestYaml: string;
+}
+
+/**
+ * A SKILL.md from Admin › Skills, or what is wrong with it. `id` is the skill's,
+ * which its raw text has to keep, or null for a new one: that one gets its id when
+ * it is stored, from its title, and has the title written in it for that.
+ */
+export function readCompanyText(skillMd: string, id: string | null): CompanyText | { code: string; error: string } {
+  const split = splitSkillMd(skillMd);
+  if (split === null) {
+    return {
+      code: 'missing-fence',
+      error: 'The raw text starts with a line of three dashes, then the name and what it’s for, then three dashes again. Put those back.',
+    };
+  }
+  if (split.manifestYaml.length > FRONTMATTER_MAX) {
+    return { code: 'invalid-manifest', error: 'The part of the raw text between the dashes is too long. Move some of it to the steps.' };
+  }
+  const doc = readFrontmatter(split.manifestYaml);
+  if (doc === null) {
+    return {
+      code: 'invalid-yaml',
+      error: 'We can’t read the part of the raw text between the dashes. Look for a missing quote, or a line that starts too far in.',
+    };
+  }
+  if (id !== null && doc['name'] !== id) {
+    return {
+      code: 'invalid-name',
+      error: `Keep the line “name: ${id}” in the raw text. Agents know the skill by it. To rename the skill, change the line that starts with “title:”.`,
+    };
+  }
+  const text = draftText(doc, split.bodyMd);
+  const problem = checkText(text);
+  if (problem !== null) return problem;
+  const manifestYaml = editSkillManifest(split.manifestYaml, {
+    name: id ?? skillIdFromTitle(text.title, new Set()),
+    // An old skill without one doesn't get one just because somebody saved it.
+    ...(id === null || doc['title'] !== undefined ? { title: text.title } : {}),
+    description: text.description,
+  });
+  const parsed = parseSkillManifest(manifestYaml);
+  return parsed.ok ? { text, manifestYaml } : { code: parsed.code, error: parsed.message };
+}
 
 /** The kinds of hit we have words for. */
 export type Concern = 'instruction-override' | 'credential-exfiltration' | 'obfuscation' | 'llm' | 'other';
@@ -129,8 +205,8 @@ export async function scanSkill(bus: HookBus, ctx: AgentContext, input: SkillsSc
   return (await scanForNow(bus, ctx, input)).found;
 }
 
-/** {@link scanSkill}, for who keeps the answer. `provisional`: a later scan of the same text may find more. */
-export async function scanForNow(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<{ found: Found; provisional: boolean }> {
+/** {@link scanSkill}, with whether a later scan of the same text may find more (`provisional`), for who keeps the answer. */
+async function scanForNow(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<{ found: Found; provisional: boolean }> {
   const unchecked = { found: 'unchecked', provisional: true } as const;
   if (!bus.hasService('skills:scan')) return unchecked;
   try {
@@ -143,4 +219,17 @@ export async function scanForNow(bus: HookBus, ctx: AgentContext, input: SkillsS
     ctx.logger.warn('skills_scan_failed', { scanId: input.skillId, ...faultLogFields(err) });
     return unchecked;
   }
+}
+
+/** {@link scanForNow}, for what everyone's agents will follow. Text nobody can see counts as hidden, whatever the scanner makes of it. */
+export async function scanForEveryone(
+  bus: HookBus,
+  ctx: AgentContext,
+  input: SkillsScanInput,
+  { title, description }: Pick<SkillText, 'title' | 'description'>,
+): Promise<{ found: Found; provisional: boolean }> {
+  const said = await scanForNow(bus, ctx, input);
+  if (said.found !== null && said.found !== 'unchecked') return said;
+  const read = [title, description, input.manifestYaml, input.bodyMd, ...input.files.map((f) => f.contents)];
+  return read.some((part) => firstHiddenCharacter(part) !== null) ? { found: 'obfuscation', provisional: false } : said;
 }

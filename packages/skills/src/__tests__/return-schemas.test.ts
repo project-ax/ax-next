@@ -50,6 +50,7 @@ import {
 
 const summary: SkillSummary = {
   id: 'github',
+  title: 'GitHub',
   description: 'GitHub helper',
   version: 3,
   connectors: ['github-connector', 'gitlab_ce'],
@@ -58,6 +59,7 @@ const summary: SkillSummary = {
   updatedAt: '2026-01-01T00:00:00.000Z',
   scope: 'user',
   ownerUserId: 'u1',
+  authorUserId: 'u2',
 };
 
 const detail: SkillDetail = {
@@ -82,7 +84,7 @@ describe('skills return schemas', () => {
   });
 
   it('skills:get round-trips a fully-populated SkillDetail', () => {
-    const full: SkillDetail = { ...detail, revision: 'v1' };
+    const full: SkillDetail = { ...detail, revision: 'v1', authorHasOwn: true };
     expect(SkillsGetOutputSchema.parse(full)).toEqual(full);
   });
 

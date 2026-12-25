@@ -559,7 +559,7 @@ describe('changing a shared skill', () => {
         'auth:get-user': async (_ctx, input) => {
           await between();
           const { userId } = input as { userId: string };
-          return people.has(userId) ? { id: userId, displayName: people.get(userId) } : null;
+          return people.has(userId) ? { id: userId, displayName: people.get(userId), isAdmin: userId !== 'noor' } : null;
         },
       },
     });

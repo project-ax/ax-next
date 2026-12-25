@@ -7,7 +7,7 @@ import {
   type HookBus,
   type Plugin,
 } from '@ax/core';
-import { buildSkillMd, renameSkillManifest } from '@ax/skills-parser';
+import { buildSkillMd, renameSkillManifest, titleOf } from '@ax/skills-parser';
 import type { Kysely } from 'kysely';
 import { collectBundleRefs } from './blob-refs-store.js';
 import { checkForUpdates } from './check-updates.js';
@@ -440,60 +440,34 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
               });
             }
           }
-          // Spread `files` into the store call ONLY when provided — under
-          // exactOptionalPropertyTypes an explicit `files: undefined` is not
-          // assignable to the optional `files?` field, and (more importantly)
-          // the store treats "key absent" as "leave files unchanged".
-          const filesPatch = files !== undefined ? { files } : {};
-          const defaultPatch =
-            input.defaultAttached !== undefined ? { defaultAttached: input.defaultAttached } : {};
-
-          // TASK-100 — a skill manifest no longer declares credential slots, so
-          // there is nothing to purge on a manifest edit (the old
-          // remove-slots → purgeSkillCredentials dance is gone). A skill's reach
-          // is its connectors; a connector's credential lifecycle is owned by
-          // @ax/connectors / @ax/credentials, not the skill upsert.
-          const skillId = parsed.value.id;
-
-          const r = await store.upsert({
-            id: skillId,
-            description: parsed.value.description,
+          const { id, description, version, sourceUrl } = parsed.value;
+          const skill = {
+            title: titleOf(parsed.value),
+            description,
+            version,
+            // The column repeats the manifest, so one that says none clears it.
+            sourceUrl: sourceUrl ?? null,
             manifestYaml: input.manifestYaml,
             bodyMd: input.bodyMd,
-            version: parsed.value.version,
-            ...defaultPatch,
-            // sourceUrl: undefined and null both clear the column on update;
-            // an actual string persists. Threaded straight from the parsed
-            // manifest so the column is the source of truth, kept in sync
-            // with the manifest_yaml on every upsert.
-            sourceUrl: parsed.value.sourceUrl ?? null,
-            ...filesPatch,
-            ...(input.onlyIfNew === true ? { onlyIfNew: true } : {}),
-            ...(input.onlyIfRevision !== undefined ? { onlyIfRevision: input.onlyIfRevision } : {}),
-          });
-          if (r === 'exists') {
-            throw new PluginError({
-              code: 'skill-exists',
-              plugin: PLUGIN_NAME,
-              message: `the company already has a skill '${skillId}'`,
-            });
+            // Left out means "as they are", and an empty list means "none".
+            ...(files !== undefined ? { files } : {}),
+            ...(input.defaultAttached !== undefined ? { defaultAttached: input.defaultAttached } : {}),
+          };
+          const refuse = (code: string, message: string) => new PluginError({ code, plugin: PLUGIN_NAME, message });
+          const titleTaken = () => refuse('title-taken', 'the company has another skill with this title');
+          if (input.asNew === true) {
+            const added = await store.add(skill);
+            if (added === null) throw titleTaken();
+            return { skillId: added, created: true };
           }
-          if (r === 'gone') {
-            throw new PluginError({
-              code: 'skill-not-found',
-              plugin: PLUGIN_NAME,
-              message: `skill '${skillId}' does not exist`,
-            });
+          if (input.onlyIfRevision !== undefined) {
+            const done = await store.edit({ ...skill, id, revision: input.onlyIfRevision });
+            if (done === 'gone') throw refuse('skill-not-found', `skill '${id}' does not exist`);
+            if (done === 'changed') throw refuse('changed', 'the company has another version of this skill by now');
+            if (done === 'title-taken') throw titleTaken();
+            return { skillId: id, created: false };
           }
-          if (r === 'changed') {
-            throw new PluginError({
-              code: 'changed',
-              plugin: PLUGIN_NAME,
-              message: 'This skill changed after you opened it.',
-            });
-          }
-
-          return { skillId, created: r === 'created' };
+          return { skillId: id, created: (await store.upsert({ ...skill, id })) === 'created' };
         },
         { returns: SkillsUpsertOutputSchema },
       );

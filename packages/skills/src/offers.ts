@@ -9,9 +9,9 @@
 import { randomUUID } from 'node:crypto';
 import { audienceOf, isOutsiderTurn, isOwnerlessId, PluginError, type AgentContext, type HookBus } from '@ax/core';
 import { hiddenCharacters } from '@ax/core/surface-text';
-import { isReservedTitle, loadAsWritten, titleOf } from '@ax/skills-parser';
+import { isReservedTitle } from '@ax/skills-parser';
 import type { BlobBundleStore } from './blob-bundle-store.js';
-import { compareFiles, validateBundleFiles } from './bundle-files.js';
+import { compareFiles, problemWithFiles } from './bundle-files.js';
 import type { NotWaiting, OfferLimit, OffersStore, WaitingOffer } from './offers-store.js';
 import {
   asScanned,
@@ -19,6 +19,8 @@ import {
   concernWarning,
   COULDNT_CHECK,
   COULDNT_SAVE,
+  draftText,
+  readFrontmatter,
   rewordManifest,
   scanSkill,
   tidyText,
@@ -135,10 +137,12 @@ export function createOffers(deps: OffersDeps): Offers {
     const audience = audienceOf(ctx);
     if (audience === 'shared' && !input.asked) return refused(NOT_ASKED);
 
-    const text = readDraft(input);
-    if (text === null) {
+    const frontmatter = readFrontmatter(input.manifestYaml);
+    if (frontmatter === null) {
       return refused('The frontmatter of SKILL.md isn’t valid YAML. Write a `title` and a `description` there, then offer it again.');
     }
+    // Every other key is dropped here: nobody would see it on the card, so nobody could agree to it.
+    const text = draftText(frontmatter, input.bodyMd);
     const wrongFiles = problemWithFiles(input.files);
     if (wrongFiles !== null) return refused(`Something is wrong with the extra files: ${wrongFiles}. Fix that, then offer it again.`);
     // Some editors start a file with a byte order mark. It means nothing.
@@ -333,37 +337,6 @@ function toShow(
     everyoneHas: everyones === undefined ? null : everyones.readsKey === mine?.readsKey ? 'this' : 'another',
     createdAt: createdAt.toISOString(),
   };
-}
-
-/**
- * The three things a card shows, out of a draft's SKILL.md. Every other key is
- * dropped here: nobody would see it, so nobody could agree to it. Null when the
- * frontmatter can't be read.
- */
-function readDraft({ manifestYaml, bodyMd }: SkillsProposeInput): SkillText | null {
-  let doc: unknown;
-  try {
-    doc = loadAsWritten(manifestYaml);
-  } catch {
-    return null;
-  }
-  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return null;
-  const { title, name, description } = doc as Record<string, unknown>;
-  const fromName = title === undefined && typeof name === 'string' ? titleOf({ id: name }) : '';
-  return {
-    title: (typeof title === 'string' ? title : fromName).trim(),
-    description: typeof description === 'string' ? description.trim() : '',
-    steps: bodyMd,
-  };
-}
-
-function problemWithFiles(files: BundleFile[]): string | null {
-  try {
-    validateBundleFiles(files);
-    return null;
-  } catch (err) {
-    return err instanceof Error ? err.message : 'they can’t be read';
-  }
 }
 
 /** Everything a person reads of a draft, and what to call each part. */

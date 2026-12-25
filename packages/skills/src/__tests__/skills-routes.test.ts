@@ -385,6 +385,7 @@ describe('saving', () => {
     });
     expect(after).toEqual({
       ...before,
+      title: 'Notes: "ours"',
       description: 'Who does what',
       manifestYaml: after.manifestYaml,
       bodyMd: 'new',

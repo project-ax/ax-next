@@ -85,6 +85,16 @@ export function validateBundleFiles(files: BundleFile[]): void {
   }
 }
 
+/** What {@link validateBundleFiles} says about these, or null when they will do. */
+export function problemWithFiles(files: BundleFile[]): string | null {
+  try {
+    validateBundleFiles(files);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : 'they can’t be read';
+  }
+}
+
 /** Each of these files next to the ones there are now, by path. */
 export function compareFiles(
   files: readonly BundleFile[],

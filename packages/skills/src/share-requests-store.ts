@@ -24,8 +24,8 @@ import { closeOldShare, readOldShares, type OldShare } from './old-share-request
 import { lockCompanysSkills, lockPersonsSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
 import { DESCRIPTION_MAX } from './skill-text.js';
-import { readCompanySkills } from './store.js';
-import { findByTitle, freeTitle, isUsableId, sharedCopy, titleKey, type StoredSkill } from './turn-list.js';
+import { readCompanyIds, readCompanySkills } from './store.js';
+import { findByTitle, freeTitle, isUsableId, sharedCopy, takenBy, titleKey, type StoredSkill } from './turn-list.js';
 
 type Tx = Transaction<SkillsDatabase>;
 
@@ -259,12 +259,6 @@ async function file(tx: Tx, own: Own, text: ShareText): Promise<string | null> {
   return requestId;
 }
 
-/** Another skill of the company's that has this name. One that kept its own name clashes with nobody new. */
-export function takenBy(company: readonly StoredSkill[], title: string, current: StoredSkill | undefined): StoredSkill | undefined {
-  if (current !== undefined && titleKey(current.title) === titleKey(title)) return undefined;
-  return findByTitle(company, title, current?.id);
-}
-
 const taken = ({ title, authorUserId }: StoredSkill): Taken => ({ status: 'name-taken', title, authorUserId: authorUserId ?? null });
 
 /** Make this what everyone has. The caller holds both locks, and has just read `company`. */
@@ -298,9 +292,9 @@ async function publish(tx: Tx, company: readonly StoredSkill[], own: Own, text: 
   return { status: 'shared', companyId: skillId };
 }
 
-/** The author's own id if the company hasn't got it, else one made from the title. Of every row, also one we can't read. */
+/** The author's own id if the company hasn't got it, else one made from the title. */
 async function freeId(tx: Tx, wanted: string, title: string): Promise<string> {
-  const ids = new Set((await tx.selectFrom('skills_v1_skills').select('skill_id').execute()).map((r) => r.skill_id));
+  const ids = await readCompanyIds(tx);
   return isUsableId(wanted) && !ids.has(wanted) ? wanted : skillIdFromTitle(title, ids);
 }
 

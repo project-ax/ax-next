@@ -12,6 +12,8 @@ export type { CapabilitySlot, McpServerSpec, SkillCapabilities } from '@ax/skill
 
 export interface SkillSummary {
   id: string;
+  /** What people call it, at most 60 characters. */
+  title: string;
   description: string;
   version: number;
   /**
@@ -33,6 +35,8 @@ export interface SkillSummary {
   scope: 'global' | 'user';
   /** Present iff scope === 'user'. The user who owns this private skill copy. */
   ownerUserId?: string;
+  /** Who shared a company skill, and keeps it when it is deleted. Absent when nobody did. */
+  authorUserId?: string;
 }
 
 /** An extra (non-SKILL.md) bundle file. SKILL.md stays in manifestYaml/bodyMd. */
@@ -62,6 +66,8 @@ export interface ResolvedSkill {
   manifestYaml: string;
   /** Extra (non-SKILL.md) bundle files. Empty for single-file skills. */
   files: BundleFile[];
+  /** Only a company skill's: whether `authorUserId` has a copy of their own, which is the one their agents use. */
+  authorHasOwn?: boolean;
 }
 
 export interface SkillsListInput {
@@ -95,11 +101,15 @@ export interface SkillsUpsertInput {
   files?: BundleFile[];
   /** Absent = leave it as it is (off, on a new skill). */
   defaultAttached?: boolean;
-  /** Refuse with `skill-exists`, and change nothing, when the company has a skill with this id. */
-  onlyIfNew?: boolean;
+  /**
+   * Add it, under an id made from its title, whatever `name:` says. Changes nothing, and refuses with
+   * `title-taken`, when the company has a skill with that title.
+   */
+  asNew?: true;
   /**
    * The version whoever writes this was shown (`SkillDetail.revision`). Changes nothing, and refuses with
-   * `changed`, when the company has another one by now, and with `skill-not-found` when it has none.
+   * `changed`, when the company has another one by now, with `skill-not-found` when it has none, and with
+   * `title-taken` when another one has the title this would give it.
    */
   onlyIfRevision?: string;
 }
@@ -169,6 +179,20 @@ export interface SkillsOpenOutput {
   /** `SKILL.md` first, under the name the skill is listed by, then the rest by path. */
   files: BundleFile[];
 }
+
+// ---------------------------------------------------------------------------
+// Admin › Skills (admin-routes.ts): what /admin/skills answers.
+// ---------------------------------------------------------------------------
+export interface CompanySkillItem {
+  id: string;
+  title: string;
+  description: string;
+  /** Who shared it, by name. Null when nobody did, or when we don't know what they are called. */
+  author: string | null;
+  /** Who still has it once it is deleted: see {@link SkillShare.keptBy}. Absent when nobody shared it. */
+  keptBy?: 'author' | 'nobody';
+}
+export type CompanySkill = Omit<SkillDetail, 'authorUserId'> & CompanySkillItem;
 
 // ---------------------------------------------------------------------------
 // The Skills page (skills-routes.ts): what /api/skills answers. Titles,
@@ -330,6 +354,7 @@ export interface SkillsDetachForUserOutput {
 
 const SkillSummarySchema = z.object({
   id: z.string(),
+  title: z.string(),
   description: z.string(),
   version: z.number(),
   connectors: z.array(z.string()),
@@ -338,6 +363,7 @@ const SkillSummarySchema = z.object({
   updatedAt: z.string(),
   scope: z.union([z.literal('global'), z.literal('user')]),
   ownerUserId: z.string().optional(),
+  authorUserId: z.string().optional(),
 });
 
 // Bundle extra-file shape — present on SkillDetail and ResolvedSkill. The
@@ -354,6 +380,7 @@ const SkillDetailSchema = SkillSummarySchema.extend({
   manifestYaml: z.string(),
   files: z.array(BundleFileSchema),
   revision: z.string().optional(),
+  authorHasOwn: z.boolean().optional(),
 });
 
 const ResolvedSkillSchema = z.object({

@@ -21,6 +21,8 @@ export type {
   SkillsForTurnOutput,
   SkillsOpenInput,
   SkillsOpenOutput,
+  CompanySkill,
+  CompanySkillItem,
   SkillItem,
   SkillsPageData,
   SkillPageData,

@@ -146,8 +146,17 @@ export function titleKey(title: string): string {
 }
 
 /** Another of these skills that has this title, however it writes it. */
-export function findByTitle(skills: readonly StoredSkill[], title: string, exceptId?: string): StoredSkill | undefined {
+export function findByTitle<S extends { id: string; title: string }>(skills: readonly S[], title: string, exceptId?: string): S | undefined {
   return skills.find((s) => s.id !== exceptId && titleKey(s.title) === titleKey(title));
+}
+
+/**
+ * Another skill of the company's that has this title, which `current` is about to
+ * get (undefined: a new one). One that keeps its own title clashes with nobody new.
+ */
+export function takenBy<S extends { id: string; title: string }>(company: readonly S[], title: string, current: S | undefined): S | undefined {
+  if (current !== undefined && titleKey(current.title) === titleKey(title)) return undefined;
+  return findByTitle(company, title, current?.id);
 }
 
 /** Whether AX leaves this id to people: not one of the runtime's own commands, nor one of AX's. */

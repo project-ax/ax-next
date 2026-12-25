@@ -35,7 +35,7 @@ export interface Sharing extends Fixture {
   remove(who: string, id: string, sharing?: string): Promise<Answer>;
   /** PUT /api/skills/:id, from the page as it is now. */
   edit(who: string, id: string, changes: Partial<Pick<SkillPageData, 'title' | 'description' | 'steps'>>, anyway?: 'unsafe' | 'unchecked'): Promise<Answer>;
-  /** PUT /admin/skills/:id, from the editor as it opens now. */
+  /** PUT /admin/skills/:id, from the editor as it opens now, whatever the check makes of it. */
   adminEdit(who: string, id: string, steps: string, files?: BundleFile[]): Promise<Answer>;
   requests(who?: string): Promise<ShareRequest[]>;
   /** An admin's answer to a request, as they were shown it. */
@@ -114,6 +114,7 @@ export function useSharing(): { boot(options?: BootOptions): Promise<Sharing>; c
           return f.web(who, 'PUT', `/admin/skills/${encodeURIComponent(id)}`, {
             skillMd: `---\n${manifestYaml.trimEnd()}\n---\n${steps}`,
             revision,
+            anyway: 'unsafe',
             ...(files === undefined ? {} : { files }),
           });
         },

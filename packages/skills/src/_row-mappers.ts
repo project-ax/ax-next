@@ -38,25 +38,21 @@ function logCorruptManifest(skillId: string, manifestYaml: string, code: string)
 }
 
 /**
- * Derive the skill's connector-id reference list from its manifest YAML
- * (connectors-first-class design). The manifest YAML is the single source of
- * truth, re-parsed on read — there is no stored `connectors` column. A corrupt
- * manifest degrades to `[]` (logged once so a bad row never breaks list/resolve).
- * A manifest with no `connectors:` parses to `[]`.
+ * What a skill's manifest says: the one place its title and connectors are
+ * stored, read again each time. Null when it can't be read, which is logged once,
+ * so a bad row never breaks a list.
  *
- * Names only: an agent whose skill names a connector it lacks doesn't get it
- * (TASK-1391).
+ * Connectors are names only: an agent whose skill names one it lacks doesn't get
+ * it (TASK-1391).
  */
-export function parseConnectors(
-  manifestYaml: string,
-  skillId: string,
-): string[] {
-  const result = parseSkillManifest(manifestYaml);
-  if (!result.ok) {
-    logCorruptManifest(skillId, manifestYaml, result.code);
-    return [];
+function readManifest(row: { skill_id: string; manifest_yaml: string }): { title: string; description: string; connectors: string[] } | null {
+  const parsed = parseSkillManifest(row.manifest_yaml);
+  if (!parsed.ok) {
+    logCorruptManifest(row.skill_id, row.manifest_yaml, parsed.code);
+    return null;
   }
-  return result.value.connectors;
+  const { description, connectors } = parsed.value;
+  return { title: titleOf({ ...parsed.value, id: row.skill_id }), description, connectors };
 }
 
 // ---------------------------------------------------------------------------
@@ -129,13 +125,9 @@ export function readsKey(skill: {
 /** The rows a turn can use. One with a corrupt manifest is left out and logged. */
 export function rowsToStoredSkills(rows: readonly TurnSkillRow[]): StoredSkill[] {
   return rows.flatMap((row) => {
-    const parsed = parseSkillManifest(row.manifest_yaml);
-    if (!parsed.ok) {
-      logCorruptManifest(row.skill_id, row.manifest_yaml, parsed.code);
-      return [];
-    }
-    const { description, connectors } = parsed.value;
-    const title = titleOf({ ...parsed.value, id: row.skill_id });
+    const manifest = readManifest(row);
+    if (manifest === null) return [];
+    const { title, description, connectors } = manifest;
     return [{
       id: row.skill_id,
       title,
@@ -155,38 +147,38 @@ export function rowsToStoredSkills(rows: readonly TurnSkillRow[]): StoredSkill[]
 // Global mappers — scope is always 'global'
 // ---------------------------------------------------------------------------
 
-export function rowToGlobalSummary(row: BaseSkillRow): SkillSummary {
+/** What both scopes' summaries have. One nobody can read is called what its id says. */
+function rowToSummary(row: BaseSkillRow, manifest = readManifest(row)): Omit<SkillSummary, 'scope'> {
   return {
     id: row.skill_id,
+    title: manifest?.title ?? titleOf({ id: row.skill_id }),
     description: row.description,
     version: row.version,
-    connectors: parseConnectors(row.manifest_yaml, row.skill_id),
+    connectors: manifest?.connectors ?? [],
     defaultAttached: row.default_attached,
     ...(row.source_url !== null ? { sourceUrl: row.source_url } : {}),
     updatedAt: row.updated_at.toISOString(),
-    scope: 'global',
   };
 }
 
-export function rowToGlobalDetail(
-  row: BaseSkillRow,
-  files: BundleFile[] = [],
-): SkillDetail {
+export function rowToGlobalSummary(row: BaseSkillRow & { author_user_id: string | null }): SkillSummary {
+  const manifest = readManifest(row);
   return {
-    ...rowToGlobalSummary(row),
-    bodyMd: row.body_md,
-    manifestYaml: row.manifest_yaml,
-    files,
+    ...rowToSummary(row, manifest),
+    scope: 'global',
+    // Nobody gets one back that can't be read, so it is nobody's.
+    ...(manifest !== null && row.author_user_id !== null ? { authorUserId: row.author_user_id } : {}),
   };
 }
 
-export function rowToGlobalResolved(
-  row: BaseSkillRow,
-  files: BundleFile[] = [],
-): ResolvedSkill {
+export function rowToGlobalDetail(row: Parameters<typeof rowToGlobalSummary>[0], files: BundleFile[] = []): SkillDetail {
+  return { ...rowToGlobalSummary(row), bodyMd: row.body_md, manifestYaml: row.manifest_yaml, files };
+}
+
+export function rowToResolved(row: BaseSkillRow, files: BundleFile[] = []): ResolvedSkill {
   return {
     id: row.skill_id,
-    connectors: parseConnectors(row.manifest_yaml, row.skill_id),
+    connectors: readManifest(row)?.connectors ?? [],
     bodyMd: row.body_md,
     manifestYaml: row.manifest_yaml,
     files,
@@ -197,45 +189,10 @@ export function rowToGlobalResolved(
 // User-scoped mappers — scope is always 'user', ownerUserId is always set
 // ---------------------------------------------------------------------------
 
-export function rowToUserSummary(
-  row: BaseSkillRow,
-  ownerUserId: string,
-): SkillSummary {
-  return {
-    id: row.skill_id,
-    description: row.description,
-    version: row.version,
-    connectors: parseConnectors(row.manifest_yaml, row.skill_id),
-    defaultAttached: row.default_attached,
-    ...(row.source_url !== null ? { sourceUrl: row.source_url } : {}),
-    updatedAt: row.updated_at.toISOString(),
-    scope: 'user',
-    ownerUserId,
-  };
+export function rowToUserSummary(row: BaseSkillRow, ownerUserId: string): SkillSummary {
+  return { ...rowToSummary(row), scope: 'user', ownerUserId };
 }
 
-export function rowToUserDetail(
-  row: BaseSkillRow,
-  ownerUserId: string,
-  files: BundleFile[] = [],
-): SkillDetail {
-  return {
-    ...rowToUserSummary(row, ownerUserId),
-    bodyMd: row.body_md,
-    manifestYaml: row.manifest_yaml,
-    files,
-  };
-}
-
-export function rowToUserResolved(
-  row: BaseSkillRow,
-  files: BundleFile[] = [],
-): ResolvedSkill {
-  return {
-    id: row.skill_id,
-    connectors: parseConnectors(row.manifest_yaml, row.skill_id),
-    bodyMd: row.body_md,
-    manifestYaml: row.manifest_yaml,
-    files,
-  };
+export function rowToUserDetail(row: BaseSkillRow, ownerUserId: string, files: BundleFile[] = []): SkillDetail {
+  return { ...rowToUserSummary(row, ownerUserId), bodyMd: row.body_md, manifestYaml: row.manifest_yaml, files };
 }
