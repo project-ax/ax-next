@@ -126,11 +126,12 @@ const OVERLAP = 500;
  * Have the fast model read all of the text. A hit is what it flagged. `incomplete`
  * means that nothing was found and part of the text wasn't looked at: the model was
  * down or slow, answered something else than it was asked for, or ran out of time.
+ * `withoutModel`: nobody has set one up, so nothing here has looked at the text.
  * What it did say is kept, so the next scan of this text goes on from there. Never
  * throws, and never takes longer than `budgetMs`. Only call this when `regexScan`
  * returned null (regex-first), and there is a model.
  */
-export async function llmScan({ ctx, text, ask, pieceChars, budgetMs }: LlmScanOptions): Promise<{ hit: ScanHit | null; incomplete: boolean }> {
+export async function llmScan({ ctx, text, ask, pieceChars, budgetMs }: LlmScanOptions): Promise<{ hit: ScanHit | null; incomplete: boolean; withoutModel: boolean }> {
   const pieces = inPieces(text, pieceChars);
   let found: ScanHit | null = null;
   let read = 0;
@@ -166,8 +167,8 @@ export async function llmScan({ ctx, text, ask, pieceChars, budgetMs }: LlmScanO
   clearTimeout(timer);
   // Without a model the rules are all there is, and they have seen everything. One that
   // has read some of it is there, whatever became of its key.
-  const isWithoutModel = noModel && read === 0;
-  return { hit: found, incomplete: found === null && read < pieces.length && !isWithoutModel };
+  const withoutModel = noModel && read === 0;
+  return { hit: found, incomplete: found === null && read < pieces.length && !withoutModel, withoutModel };
 }
 
 function inPieces(text: string, size: number): string[] {

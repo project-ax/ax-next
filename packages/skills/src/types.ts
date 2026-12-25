@@ -1098,6 +1098,11 @@ export interface SkillsScanOutput {
   category?: string;
   /** Only with 'clean': it found nothing, and couldn't look at all of the text. Asking again may do better. */
   incomplete?: true;
+  /**
+   * Only with 'clean': all that is set up has looked, and more could be set up later. Enough to go on,
+   * and not to be kept. Ours says it while there is no model to ask.
+   */
+  provisional?: true;
 }
 
 export const SkillsScanOutputSchema = z.object({
@@ -1105,4 +1110,5 @@ export const SkillsScanOutputSchema = z.object({
   reason: z.string().optional(),
   category: z.string().optional(),
   incomplete: z.literal(true).optional(),
+  provisional: z.literal(true).optional(),
 }) as unknown as ZodType<SkillsScanOutput>;

@@ -17,7 +17,7 @@ import { compareFiles } from './bundle-files.js';
 import { connectorNames } from './connector-names.js';
 import { isUuid } from './offers.js';
 import { takenBy, type Own, type ShareStore, type Taken, type WaitingShare } from './share-requests-store.js';
-import { asScanned, scanSkill, shareWarning, type Found } from './skill-text.js';
+import { asScanned, scanForNow, shareWarning, type Found } from './skill-text.js';
 import { stillAdmin } from './still-admin.js';
 import type { SkillsStore } from './store.js';
 import { sharedCopy, type PersonSkills, type StoredSkill, type TurnListEntry } from './turn-list.js';
@@ -68,7 +68,7 @@ export interface SharingDeps {
   readSkill(entry: TurnListEntry, userId: string): Promise<SkillDetail | null>;
 }
 
-/** `unchecked` is no answer, so from `againAt` on the next look asks again. */
+/** What may be another answer later is asked again: by the first look from `againAt` on. */
 interface Checked {
   found: Promise<Found>;
   againAt: number;
@@ -112,11 +112,11 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
   const inTurn = atMost(CHECKS_AT_ONCE);
 
   /** The safety check. Text nobody can see counts as hidden, whatever the scanner makes of it. */
-  async function check(ctx: AgentContext, id: string, { connectors, ...text }: Text, files: BundleFile[]): Promise<Found> {
-    const found = await scanSkill(bus, ctx, { ...asScanned(id, text, connectors), files });
-    if (found !== null && found !== 'unchecked') return found;
+  async function check(ctx: AgentContext, id: string, { connectors, ...text }: Text, files: BundleFile[]) {
+    const said = await scanForNow(bus, ctx, { ...asScanned(id, text, connectors), files });
+    if (said.found !== null && said.found !== 'unchecked') return said;
     const read = [text.title, text.description, text.steps, ...files.map((f) => f.contents)];
-    return read.some((part) => firstHiddenCharacter(part) !== null) ? 'obfuscation' : found;
+    return read.some((part) => firstHiddenCharacter(part) !== null) ? { found: 'obfuscation' as const, provisional: false } : said;
   }
 
   function checkRequest(ctx: AgentContext, request: WaitingShare, files: BundleFile[]): Promise<Found> {
@@ -125,8 +125,9 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
     if (before !== undefined && Date.now() < before.againAt) return before.found;
     const now: Checked = {
       againAt: Infinity,
-      found: inTurn(() => check(ctx, requestId, { ...request, steps }, files)).then((found) => {
-        if (found === 'unchecked') now.againAt = Date.now() + REST_MS;
+      found: inTurn(() => check(ctx, requestId, { ...request, steps }, files)).then(({ found, provisional }) => {
+        // While there is no model to ask, every look tries again: the rules alone are quick.
+        if (provisional) now.againAt = Date.now() + (found === 'unchecked' ? REST_MS : 0);
         return found;
       }),
     };
@@ -262,7 +263,7 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
         const taken = takenBy(company, text.title, sharedCopy(company, userId, own.skillId));
         if (taken !== undefined) return nameTaken(ctx, { title: taken.title, authorUserId: taken.authorUserId ?? null });
         // Nobody else reads this one. Anybody else's is checked for the admin who does.
-        found = await check(ctx, shareId, text, files);
+        ({ found } = await check(ctx, shareId, text, files));
         if (found === 'unchecked' && anyway === undefined) return { status: 'unchecked' };
         if (found !== null && found !== 'unchecked' && anyway !== 'unsafe') return { status: 'unsafe', category: found };
         atOnce = await stillAdmin(bus, ctx, userId);

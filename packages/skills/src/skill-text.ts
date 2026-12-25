@@ -126,13 +126,21 @@ export type Anyway = 'unsafe' | 'unchecked';
  * text from another plugin.
  */
 export async function scanSkill(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<Found> {
-  if (!bus.hasService('skills:scan')) return 'unchecked';
+  return (await scanForNow(bus, ctx, input)).found;
+}
+
+/** {@link scanSkill}, for who keeps the answer. `provisional`: a later scan of the same text may find more. */
+export async function scanForNow(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<{ found: Found; provisional: boolean }> {
+  const unchecked = { found: 'unchecked', provisional: true } as const;
+  if (!bus.hasService('skills:scan')) return unchecked;
   try {
-    const { verdict, category, incomplete } = await bus.call<SkillsScanInput, SkillsScanOutput>('skills:scan', ctx, input);
-    if (verdict !== 'hit') return incomplete === true ? 'unchecked' : null;
-    return category !== undefined && Object.hasOwn(CONCERNS, category) ? (category as Concern) : 'other';
+    const said = await bus.call<SkillsScanInput, SkillsScanOutput>('skills:scan', ctx, input);
+    if (said.verdict !== 'hit') return said.incomplete === true ? unchecked : { found: null, provisional: said.provisional === true };
+    const { category } = said;
+    const found = category !== undefined && Object.hasOwn(CONCERNS, category) ? (category as Concern) : 'other';
+    return { found, provisional: false };
   } catch (err) {
     ctx.logger.warn('skills_scan_failed', { scanId: input.skillId, ...faultLogFields(err) });
-    return 'unchecked';
+    return unchecked;
   }
 }

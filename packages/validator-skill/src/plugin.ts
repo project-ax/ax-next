@@ -40,6 +40,8 @@ interface SkillsScanOutput {
   category?: ScanCategory;
   /** Only with 'clean': nothing was found, and not all of it was looked at. */
   incomplete?: true;
+  /** Only with 'clean': the rules looked at all of it, and nobody has set up a model yet. */
+  provisional?: true;
 }
 
 export interface ValidatorSkillConfig {
@@ -91,7 +93,8 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
       // { verdict: 'hit', reason, category }, and the caller decides. When the LLM
       // couldn't look at all of it, a clean verdict says so: `incomplete`, and the next
       // scan of the same text goes on where this one stopped. Without an LLM, or with one
-      // that nobody gave a key, the rules are all there is, and what they say is complete.
+      // that nobody gave a key, the rules are all there is: what they say is complete, and
+      // `provisional`, because a model may be set up later.
       bus.registerService<SkillsScanInput, SkillsScanOutput>(
         'skills:scan',
         PLUGIN_NAME,
@@ -105,8 +108,9 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
 
           let scanHit = regexScan(text);
           let incomplete = false;
-          if (scanHit === null && bus.hasService('llm:call:anthropic')) {
-            ({ hit: scanHit, incomplete } = await llmScan({ ctx, text, ask, pieceChars, budgetMs }));
+          let withoutModel = !bus.hasService('llm:call:anthropic');
+          if (scanHit === null && !withoutModel) {
+            ({ hit: scanHit, incomplete, withoutModel } = await llmScan({ ctx, text, ask, pieceChars, budgetMs }));
             if (incomplete) ctx.logger.warn('skill_scan_incomplete', { skillId: input.skillId });
           }
 
@@ -117,7 +121,7 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
             });
             return { verdict: 'hit', reason: scanHit.reason, category: scanHit.category };
           }
-          return { verdict: 'clean', ...(incomplete ? { incomplete } : {}) };
+          return { verdict: 'clean', ...(incomplete ? { incomplete } : {}), ...(withoutModel ? { provisional: true } : {}) };
         },
       );
     },

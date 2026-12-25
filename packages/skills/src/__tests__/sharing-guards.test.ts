@@ -126,6 +126,21 @@ describe('a check that didn’t look at all of it', () => {
     expect(await f.edit('ada', 'plan', { steps: FLAGGED })).toMatchObject({ status: 422, body: { code: 'unsafe' } });
   });
 
+  it('an answer from before anybody set a model up isn’t kept: the next look asks the model', async () => {
+    const noKey = new PluginError({ code: 'no-anthropic-credential', plugin: '@ax/llm-anthropic', message: 'no key' });
+    const { asked, options } = scanner(noKey, noKey, 'FLAG: misleads the reader');
+    const f = await boot(options);
+    await f.give('noor', 'triage');
+    await f.asked('noor', 'triage');
+    clock();
+    expect(await warnings(f)).toEqual([null]);
+    expect(await warnings(f)).toEqual([null]);
+    // Now there is one. No restart, and no waiting.
+    expect(await warnings(f)).toEqual([WARNING]);
+    expect(await warnings(f)).toEqual([WARNING]);
+    expect(asked).toHaveLength(3);
+  });
+
   it('a model whose key couldn’t be read is missed: nobody has looked, so the admin hears of it and it is asked again', async () => {
     const unavailable = new PluginError({ code: 'credential-unavailable', plugin: '@ax/llm-anthropic', message: 'not now' });
     const f = await boot(scanner(unavailable, unavailable, 'FLAG: misleads the reader').options);

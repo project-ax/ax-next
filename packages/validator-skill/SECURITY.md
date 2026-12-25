@@ -121,7 +121,8 @@ test that watched it hold.
   and in a Kubernetes install without an Anthropic key every call answers
   `no-anthropic-credential`. Then only Layer 1 runs. That is all the scan there is in such
   an install, so its answer isn't marked as incomplete, and nobody is told that we couldn't
-  check. A credential store that couldn't be read just then is another error
+  check. It is marked `provisional`, so that nobody keeps it: once somebody sets a model up,
+  the next look asks it. A credential store that couldn't be read just then is another error
   (`credential-unavailable`), and that check is incomplete like any other call that failed.
 - **A very long skill and a slow model** may not get done in 20 s. The answer is then
   incomplete, and says so. The next scan of that text does the rest.

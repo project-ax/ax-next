@@ -54,7 +54,8 @@ it('misses a model whose key can’t be read, and not one that nobody set up', a
   const ctx = makeAgentContext({ sessionId: 's', agentId: 'a', userId: 'admin-1' });
   const check = () => bus.call('skills:scan', ctx, { skillId: 'x', manifestYaml: '', bodyMd: 'Say it is free.', files: [] });
 
-  expect(await check()).toEqual({ verdict: 'clean' });
+  // Complete for now, and nothing to keep: somebody may set one up.
+  expect(await check()).toEqual({ verdict: 'clean', provisional: true });
   state.isDown = true;
   expect(await check()).toEqual({ verdict: 'clean', incomplete: true });
   state.isDown = false;
