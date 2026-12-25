@@ -202,6 +202,7 @@ describe('request_connector', () => {
     it('nobody saved it: no card, and the message says who can', async () => {
       const h = await setup({ connectors: [shared(ONE)], missingRefs: ['account:help-desk'] });
       expect(await h.call('help-desk')).toEqual({
+        ok: false,
         status: 'not-allowed',
         connectorId: 'help-desk',
         message: "Help desk isn't ready yet. An admin still needs to add its key.",
@@ -247,6 +248,7 @@ describe('request_connector', () => {
         const h = await setup({ connectors: [shared(ONE)], vault });
         const out = await h.call('help-desk');
         expect(out).toEqual({
+          ok: false,
           status: 'not-allowed',
           connectorId: 'help-desk',
           message:
@@ -382,6 +384,20 @@ describe('request_connector', () => {
     expect(out.available).toEqual([{ id: 'help-desk', name: 'Help desk' }]);
   });
 
+  // Both runners show a step as failed when the answer has `ok: false` and a message (`isToolRefusal` in @ax/ipc-protocol).
+  it.each<[string, Parameters<typeof setup>[0], boolean]>([
+    ['requested', {}, false],
+    ['already-added', { effective: ['help-desk'] }, false],
+    ['not-allowed', { allowed: false }, true],
+    ['not-found', { connectors: [] }, true],
+  ])('%s: a refusal only when nobody was asked and it is not there yet', async (status, opts, isRefusal) => {
+    const h = await setup(opts);
+    const out = await h.call('help-desk');
+    expect(out).toMatchObject({ status, message: expect.any(String) });
+    expect('ok' in out).toBe(isRefusal);
+    if (isRefusal) expect(out.ok).toBe(false);
+  });
+
   it('refuses an empty connectorId', async () => {
     const h = await setup();
     await expect(h.call('  ')).rejects.toMatchObject({ code: 'invalid-payload' });
@@ -395,6 +411,7 @@ describe('request_connector', () => {
       const outsider = makeAgentContext({ sessionId: 's', agentId: 'agt', userId: 'usr', source: source as 'external' });
       for (const id of ['help-desk', 'nope']) {
         expect(await h.call(id, outsider)).toEqual({
+          ok: false,
           status: 'not-allowed',
           connectorId: id,
           message: CONNECTOR_OUTSIDER_MESSAGE,

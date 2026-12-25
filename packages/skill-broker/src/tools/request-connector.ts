@@ -47,12 +47,14 @@ const NOT_FOUND_MESSAGE =
   'If one of them fits, ask again with its id. If none does and you have connector_propose, it asks an admin to set one up.';
 const LIST_CUT_NOTE = ` There are more: only the first ${AVAILABLE_MAX} are listed.`;
 
-interface RequestConnectorResult {
-  status: 'requested' | 'already-added' | 'not-allowed' | 'not-found';
-  connectorId: string;
-  message: string;
-  available?: { id: string; name: string }[];
-}
+/**
+ * `ok: false` is what makes both runners flag the step as failed (`isToolRefusal` in @ax/ipc-protocol). So it is on the
+ * answers where nobody was asked and the connector isn't there, and never on the other two.
+ */
+type RequestConnectorResult = { connectorId: string; message: string } & (
+  | { status: 'requested' | 'already-added' }
+  | { ok: false; status: 'not-allowed' | 'not-found'; available?: { id: string; name: string }[] }
+);
 
 /** The `chat:permission-request` variant this tool fires. */
 interface ConnectorPermissionRequest {
@@ -214,7 +216,7 @@ export async function registerRequestConnector(bus: HookBus): Promise<void> {
       // Someone without access to this agent is present: nothing is read for
       // them, not even which connectors exist. `source` is host-stamped.
       if (isOutsiderTurn(toolCtx)) {
-        return { status: 'not-allowed', connectorId, message: CONNECTOR_OUTSIDER_MESSAGE };
+        return { ok: false, status: 'not-allowed', connectorId, message: CONNECTOR_OUTSIDER_MESSAGE };
       }
 
       if (!REQUIRED_HOOKS.every((hook) => bus.hasService(hook))) {
@@ -242,6 +244,7 @@ export async function registerRequestConnector(bus: HookBus): Promise<void> {
         // Never the id just asked for: listed or not, it isn't there.
         const others = listed.connectors.filter((c) => c.id !== asked);
         return {
+          ok: false,
           status: 'not-found',
           connectorId,
           message: others.length > AVAILABLE_MAX ? NOT_FOUND_MESSAGE + LIST_CUT_NOTE : NOT_FOUND_MESSAGE,
@@ -277,6 +280,7 @@ export async function registerRequestConnector(bus: HookBus): Promise<void> {
         const who = await whoCanAdd(bus, toolCtx, agent);
         const agentName = cleanName(agent.displayName) || 'this agent';
         return {
+          ok: false,
           status: 'not-allowed',
           connectorId,
           message:
@@ -305,6 +309,7 @@ export async function registerRequestConnector(bus: HookBus): Promise<void> {
         const key = await sharedKeyState(bus, toolCtx, found.id, sharedKeyRefs(found.id, got.connector));
         if (key !== 'saved') {
           return {
+            ok: false,
             status: 'not-allowed',
             connectorId,
             message:
