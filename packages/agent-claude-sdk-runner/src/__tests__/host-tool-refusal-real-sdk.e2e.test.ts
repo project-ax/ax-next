@@ -55,6 +55,33 @@ const REFUSAL = { ok: false, error: 'refused', message: 'Nothing was saved becau
 const SUCCESS = { ok: true, message: 'Saved the note.' };
 
 /** An IPC client that answers `tool.execute-host` and records each call's input. */
+/**
+ * The `tool_result` blocks the CLI echoes back as `user` messages, read the way
+ * `main.ts` reads them: `is_error` only when it is a boolean, and the text of
+ * a string or text-block `content`.
+ */
+function echoedToolResults(messages: readonly unknown[]): Array<{ isError: boolean; text: string }> {
+  const out: Array<{ isError: boolean; text: string }> = [];
+  for (const m of messages) {
+    const msg = m as { type?: string; message?: { content?: unknown } };
+    if (msg.type !== 'user' || !Array.isArray(msg.message?.content)) continue;
+    for (const block of msg.message.content as Array<Record<string, unknown>>) {
+      if (block['type'] !== 'tool_result') continue;
+      const content = block['content'];
+      const text =
+        typeof content === 'string'
+          ? content
+          : Array.isArray(content)
+            ? (content as Array<{ type?: string; text?: unknown }>)
+                .map((c) => (c.type === 'text' && typeof c.text === 'string' ? c.text : ''))
+                .join('')
+            : '';
+      out.push({ isError: block['is_error'] === true, text });
+    }
+  }
+  return out;
+}
+
 function hostIpcClient(): { client: IpcClient; inputs: unknown[] } {
   const inputs: unknown[] = [];
   const client: IpcClient = {
@@ -98,11 +125,16 @@ describe.skipIf(!HAVE_BINARY)('a host tool that turns a request down, on the rea
       env: { ...stripClaudeCodeEnv(), ...mainFloors() },
       mcpServers: { [MCP_HOST_SERVER_NAME]: createHostMcpServer({ client, tools: [PROBE] }) },
     });
+    let turn: Awaited<ReturnType<typeof s.send>>;
     try {
-      await s.send('save a note');
+      turn = await s.send('save a note');
     } finally {
       await s.close();
     }
+
+    // A refusal is one failed step, not a failed turn: the runner ends the
+    // turn on the result's subtype, so this must stay a success.
+    expect(turn.result.subtype).toBe('success');
 
     // Both handlers ran, so the results below are theirs and not the CLI's own.
     expect(inputs).toEqual([{ mode: 'refuse' }, { mode: 'ok' }]);
@@ -112,5 +144,14 @@ describe.skipIf(!HAVE_BINARY)('a host tool that turns a request down, on the rea
     expect(results[0]!.text).toContain(REFUSAL.message);
     expect(results[1]!.isError).toBe(false);
     expect(results[1]!.text).toContain(SUCCESS.message);
+
+    // The CLI's echo of each result is what the runner turns into the live
+    // `isError` and the saved `is_error`, so pin that half too.
+    const echoes = echoedToolResults(s.messages.map(({ m }) => m));
+    expect(echoes).toHaveLength(2);
+    expect(echoes[0]!.isError).toBe(true);
+    expect(echoes[0]!.text).toContain(REFUSAL.message);
+    expect(echoes[1]!.isError).toBe(false);
+    expect(echoes[1]!.text).toContain(SUCCESS.message);
   }, 90_000);
 });
