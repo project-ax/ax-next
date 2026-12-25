@@ -80,7 +80,7 @@ export interface AdminSidebarProps {
   isAdmin: boolean;
   onTabChange: (tab: AdminTabId) => void;
   onBack: () => void;
-  /** Names the destination — "chat", "workspace". See AdminShell. */
+  /** Names the destination, as shown. AdminShell owns the word. */
   backLabel: string;
 }
 
@@ -102,11 +102,10 @@ export function AdminSidebar({ activeTab, isAdmin, onTabChange, onBack, backLabe
     setPreviousTab(activeTab);
     setExpanded(adminActive);
   }
-  const backName = backLabel.charAt(0).toUpperCase() + backLabel.slice(1);
   return (
     <Sidebar
       label="Settings"
-      header={<Button intent="quiet" icon={ArrowLeft} aria-label={`Back to ${backLabel}`} onClick={onBack}>{backName}</Button>}
+      header={<Button intent="quiet" icon={ArrowLeft} aria-label={`Back to ${backLabel}`} onClick={onBack}>{backLabel}</Button>}
     >
       <NavSection label="Settings">
         <NavItems items={USER_NAV} activeTab={activeTab} onTabChange={onTabChange} />

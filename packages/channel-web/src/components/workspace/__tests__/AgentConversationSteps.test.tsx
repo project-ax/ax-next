@@ -552,8 +552,18 @@ describe('a long step row (TASK-436, then TASK-503)', () => {
     ]);
     rows(container);
     const panel = panelOf(container);
-    expect(within(panel).getByText("Sending the email — didn't finish").closest('[title]')).toBeNull();
+    const words = within(panel).getAllByText("Sending the email — didn't finish");
+    expect(words).toHaveLength(2); // the closed title of a one-step panel is that row (TASK-1259)
+    for (const w of words) expect(w.closest('[title]')).toBeNull();
     expect(cutOrHidden(panel)).toEqual([]);
+  });
+
+  it("titles a closed panel of one failed step with that row's words, and puts no mark on the title", () => {
+    const { container } = renderThread([steps({ steps: [{ text: "Restarting with dev services — didn't finish", status: 'failed' }] })]);
+    const title = panelOf(container).querySelector('button')!;
+    expect(title.textContent).toBe("Restarting with dev services — didn't finish");
+    expect(title.querySelector('[data-tone]')).toBeNull();
+    expect(title.querySelectorAll('svg')).toHaveLength(1); // the chevron only
   });
 
   it('puts every word of an opened panel in a box that wraps anywhere, whatever row it is in', () => {

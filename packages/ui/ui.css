@@ -299,6 +299,12 @@
 .ax-min-w-popover-trigger {
     min-width: var(--radix-popover-trigger-width)
 }
+.ax-min-w-row-led {
+    min-width: 192px
+}
+.ax-min-w-row-words {
+    min-width: 144px
+}
 .ax-min-w-touch {
     min-width: 44px
 }
@@ -341,8 +347,17 @@
 .ax-shrink-0 {
     flex-shrink: 0
 }
+.ax-grow {
+    flex-grow: 1
+}
 .ax-basis-full {
     flex-basis: 100%
+}
+.ax-basis-row-led {
+    flex-basis: 192px
+}
+.ax-basis-row-words {
+    flex-basis: 144px
 }
 .ax-border-collapse {
     border-collapse: collapse
@@ -476,6 +491,18 @@
 }
 .ax-gap-xs {
     gap: var(--ax-space-xs)
+}
+.ax-gap-x-md {
+    column-gap: var(--ax-space-md)
+}
+.ax-gap-x-sm {
+    column-gap: var(--ax-space-sm)
+}
+.ax-gap-y-sm {
+    row-gap: var(--ax-space-sm)
+}
+.ax-gap-y-xs {
+    row-gap: var(--ax-space-xs)
 }
 .ax-divide-y > :not([hidden]) ~ :not([hidden]) {
     --tw-divide-y-reverse: 0;

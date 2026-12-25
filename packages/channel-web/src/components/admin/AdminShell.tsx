@@ -24,6 +24,12 @@ import { RoutinesTab } from '../routines/RoutinesTab';
 import { RoutineEditorPage } from '../routines/RoutineEditorPage';
 import { DefaultRoutineEditorPage } from './DefaultRoutineEditorPage';
 
+/**
+ * Where back goes, in the words people read: the sidebar's back link on desktop, the page's own on a phone. Settings
+ * opens from one place, so the name lives here once. Written as shown ("Settings", "Tasks"); nothing re-cases it.
+ */
+const BACK_LABEL = 'Workspace';
+
 export interface AdminShellProps {
   /**
    * Admins get the full set of admin tabs (Connectors and the company's Skills
@@ -34,16 +40,6 @@ export interface AdminShellProps {
    */
   isAdmin: boolean;
   onClose: () => void;
-  /**
-   * What the back button calls the place you came from. It said "chat"
-   * unconditionally, which was fine while chat was the only shell that could
-   * open Settings — and became a wrong sign the moment the workspace could,
-   * pointing people at a surface that is being retired.
-   *
-   * Naming the destination (rather than a bare "Back") is the existing design
-   * and worth keeping; it just has to be the CALLER's destination.
-   */
-  backLabel?: string;
   /**
    * Where Settings is: the address `App.tsx` read (`lib/settings-route.ts`). An admin-only tab or a Workspace defaults
    * page is honoured only for an admin; anyone else sees the nearest page they may open, the same as the nav allows.
@@ -58,7 +54,6 @@ export function AdminShell({
   route,
   onNavigate,
   onClose,
-  backLabel = 'chat',
 }: AdminShellProps) {
   const shown = allowedSettingsRoute(route, isAdmin);
   // An editor page belongs to a tab: its nav item stays current while one is open, but the tab's own body is not drawn.
@@ -91,8 +86,8 @@ export function AdminShell({
   // On a phone the sidebar (and its back) sits in a closed drawer, so the page carries the way out. On desktop the
   // sidebar's back is the exit and the page shows none.
   const frame = useMemo<AdminFrame>(
-    () => ({ titleRef: headingRef, back: compact ? { label: backLabel, onBack: onClose } : undefined }),
-    [compact, backLabel, onClose],
+    () => ({ titleRef: headingRef, back: compact ? { label: BACK_LABEL, onBack: onClose } : undefined }),
+    [compact, onClose],
   );
 
   const body = <>
@@ -142,7 +137,7 @@ export function AdminShell({
       sidebar={
         <AdminSidebar activeTab={activeTab} isAdmin={isAdmin}
           onTabChange={(tab) => { onNavigate({ kind: 'settings', tab }); setNavOpen(false); }}
-          onBack={onClose} backLabel={backLabel} />
+          onBack={onClose} backLabel={BACK_LABEL} />
       }
     >
       {body}

@@ -202,6 +202,10 @@ const fieldSizingUtilities: { handler: PluginHandler } = {
   },
 };
 
+// The room a ListRow's words keep beside its trailing controls; with less, the controls go under them. `row-led` is the
+// same for words that follow a leading part: 48px more, an lg Avatar and the gap after it.
+const ROW_ROOM = { 'row-words': '144px', 'row-led': '192px' };
+
 export const axPreset: Config = {
   content: [],
   prefix: 'ax-',
@@ -271,10 +275,12 @@ export const axPreset: Config = {
       minHeight: { ...CONTROL, frame: '480px', 'composer-roomy': '164px' },
       minWidth: {
         ...CONTROL,
+        ...ROW_ROOM,
         form: v('width-form'),
         trigger: 'var(--radix-dropdown-menu-trigger-width)',
         'popover-trigger': 'var(--radix-popover-trigger-width)',
       },
+      flexBasis: { ...ROW_ROOM },
       maxHeight: {
         menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))',
         popover: 'min(50vh, var(--radix-popover-content-available-height))',

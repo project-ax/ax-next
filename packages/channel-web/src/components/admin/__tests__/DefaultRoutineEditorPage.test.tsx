@@ -248,7 +248,7 @@ describe('the Workspace defaults editor on a page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updateDefaultRoutine).toHaveBeenCalledTimes(1));
     // Mid-save, the person leaves for the workspace and chooses Discard.
-    fireEvent.click(screen.getByRole('button', { name: 'Back to workspace' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: DISCARD_TITLE })).getByRole('button', { name: 'Discard' }));
     await heading('Today');
     await act(async () => finish());

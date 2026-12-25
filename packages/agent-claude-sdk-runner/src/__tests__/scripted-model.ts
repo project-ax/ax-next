@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import * as tls from 'node:tls';
 import { query, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { createHoldLatch, createLocalDispatcher } from '@ax/agent-runner-core';
-import type { IpcClient } from '@ax/ipc-protocol';
+import type { IpcClient, ToolDescriptor } from '@ax/ipc-protocol';
 import { createHostMcpServer } from '../host-mcp-server.js';
 import { createInterruptProcesses } from '../interrupt-processes.js';
 import { readProjectedSkills } from '../projected-skills.js';
@@ -19,7 +19,8 @@ import { buildSessionOptions } from '../session-options.js';
 // TASK-1217 test helper (not a test): a scripted fake `/v1/messages` server
 // plus a session runner that drives the REAL `claude` binary the way main.ts
 // does. Used only by the TASK-1217 real-binary e2e files
-// (config-dir-*, background-tasks-, slash-text-real-sdk.e2e.test.ts).
+// (config-dir-*, background-tasks-, slash-text-real-sdk.e2e.test.ts) and by
+// host-tool-refusal-real-sdk.e2e.test.ts (TASK-1259).
 //
 // Why a helper: those files all need the same four things the planner's probe
 // needed, and each is easy to get subtly wrong.
@@ -211,6 +212,8 @@ export type SessionOptions = {
   env: Record<string, string | undefined>;
   /** The host it asks about each tool call. By default one that allows them all. */
   client?: IpcClient;
+  /** AX's own tools that run on the host, which `client` answers for. By default there are none. */
+  hostTools?: ToolDescriptor[];
   /** AX's own tools that run in the sandbox. By default there are none. */
   sandboxTools?: CreateSandboxMcpServerOptions;
   /** Hooks in place of the runner's own, for the events named here. */
@@ -258,7 +261,7 @@ export type Session = {
  *     `setupProxy` lets through;
  *   - `send` passes the text on as it is. main.ts first runs it through
  *     `keepCliMarkupAsText` and `keepSlashAsText`;
- *   - there are no connectors, and none of AX's own tools but `sandboxTools`.
+ *   - there are no connectors, and none of AX's own tools but `hostTools` and `sandboxTools`.
  */
 export async function openSession(opts: SessionOptions): Promise<Session> {
   const messages: Session['messages'] = [];
@@ -298,7 +301,7 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
     resumeSessionId: opts.resume ?? null,
     modelId: 'claude-sonnet-4-5',
     connectorServers: {},
-    hostMcpServer: createHostMcpServer({ client, tools: [] }),
+    hostMcpServer: createHostMcpServer({ client, tools: opts.hostTools ?? [] }),
     sandboxMcpServer: createSandboxMcpServer(opts.sandboxTools ?? { dispatcher: createLocalDispatcher(), tools: [] }),
     projectedSkills: await readProjectedSkills(opts.cfg),
     holdLatch: createHoldLatch(),

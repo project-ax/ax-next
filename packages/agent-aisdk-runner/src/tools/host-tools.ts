@@ -25,6 +25,7 @@ import { randomUUID } from 'node:crypto';
 import { jsonSchema, tool, type JSONSchema7, type Tool } from 'ai';
 import {
   ToolExecuteHostResponseSchema,
+  isToolRefusal,
   type IpcClient,
   type ToolDescriptor,
 } from '@ax/ipc-protocol';
@@ -81,7 +82,17 @@ export function buildHostTools(opts: BuildHostToolsOptions): Record<string, Tool
           // Defensive re-parse — the IpcClient already validates, but we
           // want a narrowed local type + to never trust the shape blindly.
           const parsed = ToolExecuteHostResponseSchema.parse(raw);
-          return renderOutput(parsed.output);
+          const text = renderOutput(parsed.output);
+          // A refusal throws (TASK-1259). A throw is the one ai@7 channel that
+          // flags the error both to the model and on the live and saved
+          // record, so this matches claude-sdk's MCP `isError`. (`toModelOutput`
+          // could send the model `error-text`, but the record would still read
+          // as a success.) The model reads `Error: <text>`, the same register
+          // as every failed tool on this runner. Deliberately not
+          // `{ output, failed: true }`: that flags only the host's record, and
+          // the model would read a success.
+          if (isToolRefusal(parsed.output)) throw new Error(text);
+          return text;
         },
       ),
     });

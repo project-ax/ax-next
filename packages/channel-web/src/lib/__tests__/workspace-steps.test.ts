@@ -99,11 +99,27 @@ describe('shapeSteps', () => {
     expect(texts(panel)[0]?.endsWith('…')).toBe(true);
   });
 
-  it('says a failed step failed on its row, but does not raise it in the title', () => {
-    const panel = shapeSteps([done({ status: 'failed', phrase: 'Sending the email' })]);
-    expect(texts(panel)).toEqual(["Sending the email — didn't finish"]);
-    // Agents retry around a failed command all the time; the title stays calm.
-    expect(panel?.label).toBe('Sending the email');
+  it('titles a one-step panel whose step failed by that row, status and all (TASK-1259)', () => {
+    const panel = shapeSteps([done({ status: 'failed', phrase: 'Restarting with dev services' })]);
+    expect(texts(panel)).toEqual(["Restarting with dev services — didn't finish"]);
+    expect(panel?.label).toBe("Restarting with dev services — didn't finish");
+    // Any lone failed step, not only a host tool's.
+    expect(shapeSteps([done({ status: 'failed', detail: 'pnpm test' })])?.label).toBe("Ran a command — didn't finish");
+  });
+
+  it('keeps a failure out of the title of a panel of two or more steps, even when every step failed', () => {
+    expect(shapeSteps([done({ id: 'a', name: 'Read', detail: 'src/a.ts' }), done({ id: 'b', status: 'failed', detail: 'ls' })])?.label)
+      .toBe('Read a file, ran a command');
+    const allFailed = shapeSteps([
+      done({ id: 'a', status: 'failed', phrase: 'Restarting with dev services' }),
+      done({ id: 'b', status: 'failed', phrase: 'Restarting with dev services' }),
+    ]);
+    expect(allFailed?.label).toBe('Restarting with dev services');
+  });
+
+  it('a live one-step panel whose step failed still reads in the present tense', () => {
+    const { steps } = shapeSteps([done({ status: 'failed', phrase: 'Restarting with dev services' })])!;
+    expect(stepsTitle(steps, { live: true })).toBe('Restarting with dev services…');
   });
 
   it('says a held step is waiting on the reader', () => {

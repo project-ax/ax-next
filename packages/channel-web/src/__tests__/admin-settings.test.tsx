@@ -127,12 +127,10 @@ describe('AdminShell', () => {
     });
   });
 
-  it('clicking back-to-chat button calls onClose', () => {
+  it('clicking the back button calls onClose', () => {
     const onClose = vi.fn();
     renderShell(onClose);
-    // The back button in AdminSidebar renders as a button with text "chat"
-    // (and a ChevronLeft icon). The accessible name is "chat".
-    fireEvent.click(screen.getByRole('button', { name: /^Back to chat$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

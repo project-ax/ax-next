@@ -155,6 +155,47 @@ describe('buildHostToolEntries', () => {
     });
   });
 
+  it('handler marks a host tool refusal as an error result, in its own words (TASK-1259)', async () => {
+    const REFUSAL = { ok: false, error: 'refused', message: 'Nothing was saved.' };
+    const { client } = mkClient(async () => ({ output: REFUSAL }));
+    const entries = buildHostToolEntries(client, [HOST_TOOL_A], () => 'id-1');
+    const handler = (entries[0] as ToolEntry).handler;
+    const result = (await handler({}, {})) as {
+      content: Array<{ type: string; text: string }>;
+      isError?: boolean;
+    };
+    expect(result).toEqual({
+      content: [{ type: 'text', text: JSON.stringify(REFUSAL) }],
+      isError: true,
+    });
+  });
+
+  it('handler leaves a success that says ok: true unflagged', async () => {
+    const { client } = mkClient(async () => ({ output: { ok: true, message: 'Restarting.' } }));
+    const entries = buildHostToolEntries(client, [HOST_TOOL_A], () => 'id-1');
+    const handler = (entries[0] as ToolEntry).handler;
+    const result = (await handler({}, {})) as {
+      content: Array<{ type: string; text: string }>;
+      isError?: boolean;
+    };
+    expect(result).toEqual({
+      content: [{ type: 'text', text: '{"ok":true,"message":"Restarting."}' }],
+    });
+  });
+
+  it('handler never reads a string output as a refusal', async () => {
+    const { client } = mkClient(async () => ({ output: '{"ok":false,"message":"x"}' }));
+    const entries = buildHostToolEntries(client, [HOST_TOOL_A], () => 'id-1');
+    const handler = (entries[0] as ToolEntry).handler;
+    const result = (await handler({}, {})) as {
+      content: Array<{ type: string; text: string }>;
+      isError?: boolean;
+    };
+    expect(result).toEqual({
+      content: [{ type: 'text', text: '{"ok":false,"message":"x"}' }],
+    });
+  });
+
   it('handler on non-Error throw stringifies the value', async () => {
     const { client } = mkClient(async () => {
       // Throwing a non-Error is a pathological case — but the SDK
