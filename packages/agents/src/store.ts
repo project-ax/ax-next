@@ -778,10 +778,11 @@ export interface AgentStore {
   /**
    * A connector was deleted for good: drop its id from EVERY agent's
    * connector_attachments and connector_exclusions, and from what a one-time
-   * move still has to add. ONE transaction, touching only rows that contain the
-   * id, and it takes the same row lock the per-agent attach / detach path takes:
-   * a concurrent edit either runs first (and this sees its result) or waits for
-   * this and then re-reads. `agents` is how many agents' lists changed.
+   * move still has to add. ONE transaction, changing only rows that contain the
+   * id. It takes the row lock the per-agent attach / detach path takes, on those
+   * agents and on the ones a move still has to give it to: a concurrent edit
+   * either runs first (and this sees its result) or waits for this and then
+   * re-reads. `agents` is how many agents' lists changed.
    */
   removeConnectorEverywhere(connectorId: string): Promise<{ agents: number }>;
   /**
@@ -1062,14 +1063,19 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
         sql`COALESCE((SELECT jsonb_agg(e.v ORDER BY e.n) FROM jsonb_array_elements(${col}) WITH ORDINALITY AS e(v, n) WHERE e.v <> to_jsonb(${connectorId}::text)), '[]'::jsonb)`;
       const hasIt = sql`(connector_attachments @> ${idArr} OR connector_exclusions @> ${idArr})`;
       return db.transaction().execute(async (trx) => {
-        // The agents that have it first, as every other change to an agent does.
-        // One that holds its agent and wants the pair next would otherwise wait
-        // for this, while this waits for it.
+        // The agents first, as every other change to an agent does. One that holds
+        // its agent and wants the pair next would otherwise wait for this, while
+        // this waits for it. Not only the agents that have it: one a move is still
+        // to give it can be given it by hand before the lists are changed below.
         await sql`
-          SELECT agent_id FROM agents_v1_agents WHERE ${hasIt} ORDER BY agent_id FOR UPDATE
+          SELECT agent_id FROM agents_v1_agents
+          WHERE ${hasIt} OR agent_id IN (
+            SELECT agent_id FROM agents_v1_moves WHERE connector_id = ${connectorId} AND done_at IS NULL
+          )
+          ORDER BY agent_id FOR UPDATE
         `.execute(trx);
-        // The pairs before the lists: if a move is adding it right now, this waits
-        // for that, and the lists are then read with it in them.
+        // The pairs before the lists: what a move adds until this has closed them,
+        // is in the lists by the time those are read.
         await sql`
           UPDATE agents_v1_moves SET done_at = now()
           WHERE connector_id = ${connectorId} AND done_at IS NULL

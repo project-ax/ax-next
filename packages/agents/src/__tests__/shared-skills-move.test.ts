@@ -227,6 +227,18 @@ async function oldAgent(...connectorIds: string[]): Promise<string> {
   return id;
 }
 
+/** Two agents of Dana's, by id. The move has yet to give the last one `connectorId`, once it runs. */
+async function twoOldAgents(connectorId: string): Promise<[first: string, last: string]> {
+  const h = await boot({ skills: false });
+  await newAgent(h);
+  await newAgent(h);
+  const { rows } = await client.query<{ id: string }>('SELECT agent_id AS id FROM agents_v1_agents ORDER BY agent_id');
+  const [first, last] = rows.map((r) => r.id);
+  world.connectors = [{ agentId: last!, connectorId, onlyForUserId: 'dana' }];
+  world.lookupThrows = { [connectorId]: new Error('Secret connectors down') };
+  return [first!, last!];
+}
+
 async function lists(agentId: string): Promise<{ attached: string[]; excluded: string[] }> {
   const { rows } = await client.query<{ attached: string[]; excluded: string[] }>(
     `SELECT connector_attachments AS attached, connector_exclusions AS excluded
@@ -748,6 +760,47 @@ describe('connectors are worked out once, before anything moves', () => {
       );
       await deleted;
       expect(await lists(id)).toEqual({ attached: [], excluded: [] });
+    });
+
+    it('nor of one to an agent the move was still to give it, and somebody just did', async () => {
+      const [has, gets] = await twoOldAgents('crm');
+      const h = await reboot();
+      await setList(has, 'attachments', ['crm']);
+      const holder = new pg.Client({ connectionString });
+      const change = new pg.Client({ connectionString });
+      await Promise.all([holder.connect(), change.connect()]);
+      const waitsFor = (blocker: pg.Client) =>
+        vi.waitFor(async () => {
+          const { rows } = await client.query(
+            'SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))',
+            [(blocker as unknown as { processID: number }).processID],
+          );
+          expect(rows).not.toEqual([]);
+        });
+      try {
+        // The delete starts, and waits for the agent that has it already.
+        await holder.query('BEGIN');
+        await holder.query('SELECT 1 FROM agents_v1_agents WHERE agent_id = $1 FOR UPDATE', [has]);
+        const deleted = deleteConnector(h, 'crm');
+        await waitsFor(holder);
+        // Meanwhile the other agent is given it by hand, and changed again right after.
+        await addByHand(h, gets, 'crm');
+        await change.query('BEGIN');
+        await change.query('SELECT 1 FROM agents_v1_agents WHERE agent_id = $1 FOR UPDATE', [gets]);
+        await holder.query('COMMIT');
+        await waitsFor(change);
+        // Two that each wait for the other: Postgres would stop one of them.
+        await change.query('UPDATE agents_v1_moves SET done_at = now() WHERE agent_id = $1', [gets]);
+        await change.query('COMMIT');
+        await deleted;
+      } finally {
+        await Promise.all([holder.end(), change.end()]);
+      }
+      expect(logLines.filter((l) => l['msg'] === 'agents_connector_detach_on_delete_failed')).toEqual([]);
+      expect([await lists(has), await lists(gets)]).toEqual([
+        { attached: [], excluded: [] },
+        { attached: [], excluded: [] },
+      ]);
     });
   });
 
