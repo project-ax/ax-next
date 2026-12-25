@@ -24,6 +24,7 @@ import {
   titleTakenError,
   type Concern,
 } from './skill-text.js';
+import { stillAdmin } from './still-admin.js';
 import { findByTitle, sharedCopy, type StoredSkill, type TurnListEntry } from './turn-list.js';
 import type {
   BundleFile,
@@ -251,12 +252,13 @@ export function createOffers(deps: OffersDeps): Offers {
       concern = await scanSkill(bus, ctx, { ...asScanned(offerId, text), files: await filesAt(filesRef) });
       if (concern !== null && anyway !== true) return no('unsafe', concernWarning(concern), concern);
     }
+    const asAdmin = isAdmin && (!edited || (await stillAdmin(bus, ctx, ownerUserId)));
 
     // Looks at the version and the title again, now with the lock: the scan can take seconds.
     const { title, description, steps: bodyMd } = text;
     const result = await offers.accept(ownerUserId, offerId, async (tx) => {
       if (replaces === null || manifestYaml === null) return addSkill(tx, { ownerUserId, title, description, bodyMd, filesRef });
-      const change = await editSkill(tx, { ownerUserId, ...replaces, title, description, manifestYaml, bodyMd, filesRef, isAdmin });
+      const change = await editSkill(tx, { ownerUserId, ...replaces, title, description, manifestYaml, bodyMd, filesRef, isAdmin: asAdmin });
       return change.status === 'saved' ? { status: 'saved' as const, skillId: replaces.skillId } : change;
     });
     if (typeof result === 'string') return notWaiting(result);

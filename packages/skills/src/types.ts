@@ -48,6 +48,8 @@ export interface SkillDetail extends SkillSummary {
   manifestYaml: string;
   /** Extra (non-SKILL.md) bundle files. Empty for single-file skills. */
   files: BundleFile[];
+  /** Which version this is. Opaque. Only a company skill has it, for {@link SkillsUpsertInput.onlyIfRevision}. */
+  revision?: string;
 }
 
 export interface ResolvedSkill {
@@ -97,6 +99,11 @@ export interface SkillsUpsertInput {
   defaultAttached?: boolean;
   /** Refuse with `skill-exists`, and change nothing, when the company has a skill with this id. */
   onlyIfNew?: boolean;
+  /**
+   * The version whoever writes this was shown (`SkillDetail.revision`). Changes nothing, and refuses with
+   * `changed`, when the company has another one by now, and with `skill-not-found` when it has none.
+   */
+  onlyIfRevision?: string;
 }
 export interface SkillsUpsertOutput {
   skillId: string;
@@ -370,6 +377,7 @@ const SkillDetailSchema = SkillSummarySchema.extend({
   bodyMd: z.string(),
   manifestYaml: z.string(),
   files: z.array(BundleFileSchema),
+  revision: z.string().optional(),
 });
 
 const ResolvedSkillSchema = z.object({
@@ -809,16 +817,25 @@ export interface SkillsShareInput {
   skillId: string;
   /** The version they were looking at (`SkillPageData.revision`). Another one isn't shared. */
   revision?: string;
-  /** Share it even if the safety check has a warning (`unsafe`). The person has seen the warning. */
-  anyway?: boolean;
+  /**
+   * Everyone's version as they were shown it (`SharePreview.replacesVersion`). Left out or null, they were
+   * shown none. Only an admin's counts: what anybody else shares is held next to everyone's by the admin.
+   */
+  replacesVersion?: string | null;
+  /** The answer they got before, and share it in spite of. A worse one than that is still given. */
+  anyway?: 'unsafe' | 'unchecked';
 }
 /**
- * `changed`: it isn't the version in `revision` any more. `unsafe`: only for an
- * admin, whose skill nobody else reads first. A skill that isn't there throws
- * `not-found`, and one that isn't theirs to share `forbidden`.
+ * `changed`: it isn't the version they were shown any more. `too-many`: this
+ * person has as many waiting as they may. For an admin only, whose skill nobody
+ * else reads first: `unsafe`, the safety check has a warning, and `unchecked`,
+ * it couldn't look at all of it. A skill that isn't there throws `not-found`, and
+ * one that isn't theirs to share `forbidden`.
  */
 export interface SkillsShareOutput {
-  status: 'waiting' | 'shared' | 'name-taken' | 'changed' | 'unsafe';
+  status: 'waiting' | 'shared' | 'name-taken' | 'changed' | 'too-many' | 'unsafe' | 'unchecked';
+  /** With `changed`: which of the two did, their own skill or everyone's version of it. */
+  what?: 'own' | 'everyones';
   /** With `name-taken`: who shared the one that has the name, if anyone. */
   takenBy?: string;
   /** With `name-taken`: what that one is called. */
@@ -847,17 +864,12 @@ export interface ShareFile {
   change: 'new' | 'changed' | 'same' | 'removed';
 }
 
-/** A skill somebody wants to share, as it was when they asked. A yes publishes exactly this. */
-export interface ShareRequest {
-  requestId: string;
-  /** Which skill it is about. Opaque: two requests with the same one are two versions of one skill. */
-  aboutSkill: string;
+/** What sharing a skill publishes, next to what everyone has now. */
+export interface ShareComparison {
   title: string;
-  /** Who asks. Null when they are gone, or have no name. */
-  author: string | null;
   description: string;
   steps: string;
-  /** By path. What is in them is at GET /api/skill-share-requests/:requestId/files. */
+  /** By path. */
   files: ShareFile[];
   /** The connectors it names. An id we have no name for stands for itself. */
   worksWith: string[];
@@ -868,7 +880,27 @@ export interface ShareRequest {
   replacesWorksWith: string[] | null;
   /** Which version that is. Opaque. Send it back with a yes, which is refused once everyone has another one. */
   replacesVersion: string | null;
-  /** What the safety check says about it, in words for a person, or null. */
+}
+
+/** GET /api/skills/:id/share, for its author. What is in the files is at GET /api/skills/:id/share/files. */
+export interface SharePreview extends ShareComparison {
+  /** Which version of their own skill this is, as `SkillPageData.revision`. */
+  revision: string;
+}
+
+/** A skill somebody wants to share, as it was when they asked. A yes publishes exactly this. */
+export interface ShareRequest extends ShareComparison {
+  requestId: string;
+  /** Which skill it is about. Opaque: two requests with the same one are two versions of one skill. */
+  aboutSkill: string;
+  /** Who asks. Null when they are gone, or have no name. */
+  author: string | null;
+  /**
+   * The files of this one, or of everyone's version, can't be opened right now. Then `files` is empty and a
+   * yes is refused. What is in them otherwise is at GET /api/skill-share-requests/:requestId/files.
+   */
+  unreadable: boolean;
+  /** What the safety check says about it, or that it couldn't look at all of it, in words for a person. Or null. */
   warning: string | null;
   /** The company's skill that has this name already. A yes is refused while it does. */
   nameTaken: NameTaken | null;
@@ -888,11 +920,12 @@ export interface SkillsAnswerShareInput {
   replacesVersion?: string | null;
 }
 /**
- * `name-taken` and `changed` (everyone has another version by now) leave it
- * waiting. A request that never was throws `not-found`.
+ * `name-taken`, `changed` (everyone has another version by now) and `unreadable`
+ * (its files can't be opened) leave it waiting. A request that never was throws
+ * `not-found`.
  */
 export interface SkillsAnswerShareOutput {
-  status: 'shared' | 'declined' | 'already-answered' | 'name-taken' | 'changed';
+  status: 'shared' | 'declined' | 'already-answered' | 'name-taken' | 'changed' | 'unreadable';
   /** With `already-answered`: what happened to it. */
   why?: 'answered' | 'asked-again' | 'taken-back';
   /** With `name-taken`. */
@@ -909,7 +942,8 @@ export interface ShareRefusal {
 }
 
 export const SkillsShareOutputSchema = z.object({
-  status: z.enum(['waiting', 'shared', 'name-taken', 'changed', 'unsafe']),
+  status: z.enum(['waiting', 'shared', 'name-taken', 'changed', 'too-many', 'unsafe', 'unchecked']),
+  what: z.enum(['own', 'everyones']).optional(),
   takenBy: z.string().optional(),
   title: z.string().optional(),
   category: z.string().optional(),
@@ -935,6 +969,7 @@ export const SkillsShareRequestsOutputSchema = z.object({
       replacesSteps: z.string().nullable(),
       replacesWorksWith: z.array(z.string()).nullable(),
       replacesVersion: z.string().nullable(),
+      unreadable: z.boolean(),
       warning: z.string().nullable(),
       nameTaken: z.object({ title: z.string(), by: z.string().nullable() }).nullable(),
       createdAt: z.string(),
@@ -943,7 +978,7 @@ export const SkillsShareRequestsOutputSchema = z.object({
 }) as unknown as ZodType<SkillsShareRequestsOutput>;
 
 export const SkillsAnswerShareOutputSchema = z.object({
-  status: z.enum(['shared', 'declined', 'already-answered', 'name-taken', 'changed']),
+  status: z.enum(['shared', 'declined', 'already-answered', 'name-taken', 'changed', 'unreadable']),
   why: z.enum(['answered', 'asked-again', 'taken-back']).optional(),
   title: z.string().optional(),
   takenBy: z.string().optional(),
@@ -1028,10 +1063,11 @@ export const SkillsMoveToSharedOutputSchema = z.object({
 
 // `skills:scan` — the safety scan of a skill's text (TASK-74): one authoritative
 // scanner, @ax/validator-skill. What a hit means is up to the caller. An agent's
-// offer is refused, and a person editing their own skill is warned. A missing or
-// failing scanner finds nothing.
+// offer is refused, and a person is warned. A missing, failing or half-done scan
+// stops nobody from writing a skill, and an admin is told about it before a skill
+// goes to everyone. Alternate impl: a company's own content filter behind an API.
 export interface SkillsScanInput {
-  /** Names it in a log line, and nothing else: a skill's id, or an offer's. */
+  /** Names it in a log line, and nothing else. Never a skill's own id, which is made from its title. */
   skillId: string;
   manifestYaml: string;
   bodyMd: string;
@@ -1046,10 +1082,13 @@ export interface SkillsScanOutput {
    * `credential-exfiltration`, `obfuscation` or `llm`. Expect others, and none.
    */
   category?: string;
+  /** Only with 'clean': it found nothing, and couldn't look at all of the text. Asking again may do better. */
+  incomplete?: true;
 }
 
 export const SkillsScanOutputSchema = z.object({
   verdict: z.union([z.literal('clean'), z.literal('hit')]),
   reason: z.string().optional(),
   category: z.string().optional(),
+  incomplete: z.literal(true).optional(),
 }) as unknown as ZodType<SkillsScanOutput>;

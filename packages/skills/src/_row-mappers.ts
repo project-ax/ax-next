@@ -109,6 +109,10 @@ export interface TurnSkillRow {
   author_skill_id?: string | null;
 }
 
+/** `StoredSkill.contentKey`: which version of a skill this is. */
+export const contentKey = (row: Pick<TurnSkillRow, 'manifest_yaml' | 'body_digest' | 'bundle_tree_sha'>): string =>
+  digest([row.manifest_yaml, row.body_digest, row.bundle_tree_sha]);
+
 const digest = (parts: unknown[]): string => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 
 /** `StoredSkill.readsKey`, for a skill in the table or one that is only asked about. */
@@ -137,7 +141,8 @@ export function rowsToStoredSkills(rows: readonly TurnSkillRow[]): StoredSkill[]
       title,
       description,
       connectors,
-      contentKey: digest([row.manifest_yaml, row.body_digest, row.bundle_tree_sha]),
+      contentKey: contentKey(row),
+      filesRef: row.bundle_tree_sha,
       readsKey: readsKey({ title, description, connectors, bodyDigest: row.body_digest, filesRef: row.bundle_tree_sha }),
       ...(row.author_user_id != null
         ? { authorUserId: row.author_user_id, authorSkillId: row.author_skill_id ?? row.skill_id }

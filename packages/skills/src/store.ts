@@ -7,6 +7,7 @@ import {
 } from './blob-bundle-store.js';
 import {
   bodyDigest,
+  contentKey,
   manifestColumns,
   rowsToStoredSkills,
   rowToGlobalDetail,
@@ -51,8 +52,10 @@ export interface UpsertInput {
   files?: BundleFile[];
   /** Who shared their own copy with this id. Absent = leave the author as it is (none, on a new skill). */
   authorUserId?: string;
-  /** Write nothing when the id is taken: `created: false` is then a refusal. */
+  /** Write nothing when the id is taken: `exists`. */
   onlyIfNew?: boolean;
+  /** Write nothing unless this is the version there is (`StoredSkill.contentKey`): `changed`, or `gone`. */
+  onlyIfRevision?: string;
 }
 
 export interface SkillsStore {
@@ -60,9 +63,9 @@ export interface SkillsStore {
   /** Every company skill with a readable manifest, as `buildTurnList` takes them. */
   listForTurn(): Promise<StoredSkill[]>;
   get(skillId: string): Promise<SkillDetail | null>;
-  /** One of {@link listForTurn}'s with its text. All of it is from one read, so `contentKey` is this text's. */
-  readStored(skillId: string): Promise<(StoredSkill & { steps: string; files: BundleFile[] }) | null>;
-  upsert(input: UpsertInput): Promise<{ created: boolean }>;
+  /** One of {@link listForTurn}'s with its steps. All of it is from one read, so `contentKey` is this text's. */
+  readStored(skillId: string): Promise<(StoredSkill & { steps: string }) | null>;
+  upsert(input: UpsertInput): Promise<'created' | 'updated' | 'exists' | 'changed' | 'gone'>;
   delete(skillId: string): Promise<void>;
   resolve(skillIds: string[]): Promise<ResolvedSkill[]>;
   getDefaults(): Promise<ResolvedSkill[]>;
@@ -108,12 +111,13 @@ export function createSkillsStore(
       const row = await db
         .selectFrom('skills_v1_skills')
         .selectAll()
+        .select(bodyDigest)
         .where('skill_id', '=', skillId)
         .executeTakeFirst();
 
       if (row === undefined) return null;
 
-      return rowToGlobalDetail(row, await loadFiles(row.bundle_tree_sha));
+      return { ...rowToGlobalDetail(row, await loadFiles(row.bundle_tree_sha)), revision: contentKey(row) };
     },
 
     async readStored(skillId) {
@@ -123,9 +127,7 @@ export function createSkillsStore(
         .where('skill_id', '=', skillId)
         .executeTakeFirst();
       const [skill] = row === undefined ? [] : rowsToStoredSkills([row]);
-      if (row === undefined || skill === undefined) return null;
-      // The files are stored under what is in them, so these are the ones this row was written with.
-      return { ...skill, steps: row.body_md, files: await loadFiles(row.bundle_tree_sha) };
+      return row === undefined || skill === undefined ? null : { ...skill, steps: row.body_md };
     },
 
     async upsert(input) {
@@ -139,8 +141,17 @@ export function createSkillsStore(
 
       return db.transaction().execute(async (tx) => {
         await lockCompanysSkills(tx);
-        // The insert decides whether the id is free, so of two adds at once only one can have it.
         const now = new Date();
+        if (input.onlyIfRevision !== undefined) {
+          const there = await tx
+            .selectFrom('skills_v1_skills')
+            .select(['manifest_yaml', 'bundle_tree_sha', bodyDigest])
+            .where('skill_id', '=', input.id)
+            .executeTakeFirst();
+          if (there === undefined) return 'gone';
+          if (contentKey(there) !== input.onlyIfRevision) return 'changed';
+        }
+        // The insert decides whether the id is free, so of two adds at once only one can have it.
         const inserted = await tx
           .insertInto('skills_v1_skills')
           .values({
@@ -159,8 +170,8 @@ export function createSkillsStore(
           .onConflict((oc) => oc.column('skill_id').doNothing())
           .returning('skill_id')
           .executeTakeFirst();
-        if (inserted !== undefined) return { created: true };
-        if (input.onlyIfNew === true) return { created: false };
+        if (inserted !== undefined) return 'created';
+        if (input.onlyIfNew === true) return 'exists';
 
         await tx
           .updateTable('skills_v1_skills')
@@ -178,7 +189,7 @@ export function createSkillsStore(
           })
           .where('skill_id', '=', input.id)
           .execute();
-        return { created: false };
+        return 'updated';
       });
     },
 

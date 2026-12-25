@@ -139,7 +139,7 @@ export function writeServiceError(res: RouteResponse, err: unknown): boolean {
       res.status(413).json({ error: err.message, code: 'storage-full' });
       return true;
     }
-    if (err.code === 'request-already-decided' || err.code === 'skill-exists') {
+    if (err.code === 'request-already-decided' || err.code === 'skill-exists' || err.code === 'changed') {
       res.status(409).json({ error: err.message, code: err.code });
       return true;
     }
@@ -190,6 +190,9 @@ export const upsertBodySchema = z
     files: bundleFilesSchema.optional(),
   })
   .strict();
+
+/** An edit names the version the editor was opened with (`SkillDetail.revision`), so it never goes over one nobody saw. */
+export const updateBodySchema = upsertBodySchema.extend({ revision: z.string() });
 
 // ---------------------------------------------------------------------------
 // SKILL.md splitter — re-exported from @ax/skills-parser (pure leaf package).

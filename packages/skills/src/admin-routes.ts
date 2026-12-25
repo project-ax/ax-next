@@ -10,6 +10,7 @@ import {
   parseRequestBody,
   writeServiceError,
   splitSkillMd,
+  updateBodySchema,
   upsertBodySchema,
   type RouteRequest,
   type RouteResponse,
@@ -40,7 +41,8 @@ export {
 //   GET    /admin/skills            → list skill summaries
 //   GET    /admin/skills/:id        → get full skill detail
 //   POST   /admin/skills            → add from full SKILL.md; 409 `skill-exists` when the name is taken
-//   PUT    /admin/skills/:id        → update from full SKILL.md
+//   PUT    /admin/skills/:id        → update from full SKILL.md; 409 `changed` when it isn't the version in
+//                                     `revision` any more, and 404 when it is gone. Never adds one.
 //   DELETE /admin/skills/:id        → delete
 //
 // Shared plumbing lives in _routes-shared.ts (Invariant I4: one source of
@@ -179,7 +181,7 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
         return;
       }
 
-      const zodResult = upsertBodySchema.safeParse(parsedBody.value);
+      const zodResult = updateBodySchema.safeParse(parsedBody.value);
       if (!zodResult.success) {
         const first = zodResult.error.issues[0];
         res.status(400).json({
@@ -233,7 +235,7 @@ export function createAdminSkillsHandlers(deps: AdminRouteDeps): {
         const out = await deps.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
           'skills:upsert',
           ctx,
-          { ...split, ...filesPatch },
+          { ...split, ...filesPatch, onlyIfRevision: zodResult.data.revision },
         );
 
         // Double-check after the parse in case our quick regex missed something.

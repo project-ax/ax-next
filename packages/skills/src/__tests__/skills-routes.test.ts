@@ -513,7 +513,7 @@ describe('the safety check', () => {
         expect(await f.as('noor', 'PUT', 'notes', { ...save, anyway: true })).toEqual({ status: 204, body: undefined });
         const logged = out.mock.calls.map((c) => String(c[0]));
         const line = logged.find((l) => l.includes('skills_saved_after_warning'));
-        expect(JSON.parse(line!)).toMatchObject({ skillId: 'notes', category: 'credential-exfiltration' });
+        expect(JSON.parse(line!)).toMatchObject({ scanId: expect.any(String), category: 'credential-exfiltration' });
         expect(logged.join('')).not.toContain('assword');
       } finally {
         out.mockRestore();
@@ -553,7 +553,8 @@ describe('the safety check', () => {
     } finally {
       out.mockRestore();
     }
-    const input = { skillId: 'notes', manifestYaml: expect.stringContaining('title: Notes\n'), bodyMd: 'new', files };
+    // Under an id of its own: the skill's is made from its title, and the scanner logs this one.
+    const input = { skillId: expect.stringMatching(/^[0-9a-f-]{36}$/), manifestYaml: expect.stringContaining('title: Notes\n'), bodyMd: 'new', files };
     expect(scan.mock.calls.map((c) => c[1])).toEqual([input, input]);
   });
 

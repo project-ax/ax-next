@@ -1,4 +1,4 @@
-import type { HookBus } from '@ax/core';
+import type { AgentContext, HookBus } from '@ax/core';
 import { z } from 'zod';
 import {
   forbidden,
@@ -17,6 +17,8 @@ import type { SkillsAnswerShareOutput } from './types.js';
 // ---------------------------------------------------------------------------
 // Sharing a skill with everyone. For whoever is signed in:
 //
+//   GET    /api/skills/:id/share                  what sharing one of your own would change for everyone
+//   GET    /api/skills/:id/share/files            what is in the files that go with it
 //   POST   /api/skills/:id/share                  share one of your own, or ask an admin to
 //   DELETE /api/skills/:id/share                  stop sharing it, and take back what waits
 //   DELETE /api/skills/:id/share?only=request     take back only what waits
@@ -33,7 +35,13 @@ import type { SkillsAnswerShareOutput } from './types.js';
 // 403 for the three of them, whether or not there is such a request.
 // ---------------------------------------------------------------------------
 
-const shareBodySchema = z.object({ revision: z.string().optional(), anyway: z.boolean().optional() }).strict();
+const shareBodySchema = z
+  .object({
+    revision: z.string().optional(),
+    replacesVersion: z.string().nullable().optional(),
+    anyway: z.enum(['unsafe', 'unchecked']).optional(),
+  })
+  .strict();
 const answerBodySchema = z
   .object({ answer: z.enum(['yes', 'no']), replacesVersion: z.string().nullable().optional() })
   .strict();
@@ -44,6 +52,8 @@ const CLOSED = {
   'taken-back': ['taken-back', 'The person who asked took this back.'],
 } as const;
 
+const COMPARE_AGAIN = 'Another admin changed everyone’s version while this was open. Compare them again.';
+
 const alreadyThere = ({ title, takenBy }: { title?: string; takenBy?: string }): string =>
   `There’s already a “${title ?? ''}”${takenBy === undefined ? '' : `, from ${takenBy}`}.`;
 
@@ -53,7 +63,7 @@ export function createShareHandlers({
 }: {
   bus: HookBus;
   sharing: Sharing;
-}): Record<'share' | 'stop' | 'requests' | 'files' | 'answer' | 'refusals' | 'forgetRefusal', Handler> {
+}): Record<'preview' | 'previewFiles' | 'share' | 'stop' | 'requests' | 'files' | 'answer' | 'refusals' | 'forgetRefusal', Handler> {
   /** An admin, or null once a 401 or a 403 has been sent. */
   async function admin(req: RouteRequest, res: RouteResponse) {
     const who = await signedIn(bus, req, res);
@@ -62,28 +72,45 @@ export function createShareHandlers({
     return null;
   }
 
+  /** What `read` gives of one of their own skills. */
+  const ofTheirs = (read: (ctx: AgentContext, userId: string, skillId: string) => Promise<unknown>): Handler => async (req, res) => {
+    const who = await signedIn(bus, req, res);
+    if (who === null) return;
+    const shown = await orDeny(res, () => read(who.ctx, who.userId, req.params['id'] ?? ''));
+    if (shown !== null) res.status(200).json(shown);
+  };
+
   return {
+    preview: ofTheirs((ctx, userId, skillId) => sharing.preview(ctx, userId, skillId)),
+    previewFiles: ofTheirs((ctx, userId, skillId) => sharing.previewFiles(ctx, userId, skillId)),
+
     async share(req, res) {
       const who = await signedIn(bus, req, res);
       if (who === null) return;
       const input = readBody(req, res, shareBodySchema);
       if (input === null) return;
-      const { revision, anyway } = input;
+      const { revision, replacesVersion, anyway } = input;
       const out = await orDeny(res, () =>
         sharing.share(who.ctx, {
           userId: who.userId,
           isAdmin: who.isAdmin,
           skillId: req.params['id'] ?? '',
           ...(revision === undefined ? {} : { revision }),
+          ...(replacesVersion === undefined ? {} : { replacesVersion }),
           ...(anyway === undefined ? {} : { anyway }),
         }),
       );
       if (out === null) return;
       if (out.status === 'name-taken') return refuse(res, 409, out.status, `${alreadyThere(out)} Rename yours first.`);
       if (out.status === 'changed') {
-        return refuse(res, 409, out.status, 'This skill changed after you opened it. Read it again, then share it.');
+        const own = 'This skill changed after you opened it. Read it again, then share it.';
+        return refuse(res, 409, out.status, out.what === 'everyones' ? COMPARE_AGAIN : own);
+      }
+      if (out.status === 'too-many') {
+        return refuse(res, 409, out.status, 'Ten of your skills are waiting for an admin. Take one back first.');
       }
       if (out.status === 'unsafe') return refuse(res, 422, out.status, shareWarning(out.category as Concern));
+      if (out.status === 'unchecked') return refuse(res, 422, out.status, shareWarning(out.status));
       res.status(200).json(out);
     },
 
@@ -140,7 +167,9 @@ export function createShareHandlers({
         case 'name-taken':
           return refuse(res, 409, out.status, `${alreadyThere(out)} One of the two needs another name first.`);
         case 'changed':
-          return refuse(res, 409, out.status, 'The version everyone has changed while this was open. Compare them again.');
+          return refuse(res, 409, out.status, COMPARE_AGAIN);
+        case 'unreadable':
+          return refuse(res, 409, out.status, 'We can’t open this one’s files, so it can’t be shared.');
         default:
           res.status(200).json({ status: out.status });
       }

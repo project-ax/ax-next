@@ -55,6 +55,8 @@ export type {
   SkillShare,
   NameTaken,
   ShareFile,
+  ShareComparison,
+  SharePreview,
   ShareRequest,
   ShareRefusal,
   SkillsShareInput,

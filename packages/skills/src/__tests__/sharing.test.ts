@@ -3,7 +3,7 @@ import { createValidatorSkillPlugin } from '@ax/validator-skill';
 import { createBlobBundleStore } from '../blob-bundle-store.js';
 import { createShareStore } from '../share-requests-store.js';
 import { createSharing } from '../sharing.js';
-import type { SkillsForTurnOutput, SkillsScanOutput } from '../types.js';
+import type { SkillsForTurnOutput } from '../types.js';
 import { askedLongAgo, useSharing } from './_sharing.js';
 import { logged, NOT_FOUND } from './_skill-offers.js';
 
@@ -57,6 +57,7 @@ describe('asking', () => {
         replacesSteps: null,
         replacesWorksWith: null,
         replacesVersion: null,
+        unreadable: false,
         warning: null,
         nameTaken: null,
         createdAt: expect.any(String),
@@ -159,7 +160,7 @@ describe('asking', () => {
     const warning = 'Check this before you share it. It seems to tell your agent to ignore its rules.';
     expect(await f.share('ada', 'triage')).toEqual(refused(422, 'unsafe', warning));
     expect(await f.titles('noor')).toEqual([]);
-    expect(await f.share('ada', 'triage', { anyway: true })).toEqual(SHARED);
+    expect(await f.share('ada', 'triage', { anyway: 'unsafe' })).toEqual(SHARED);
     expect(await f.titles('noor')).toEqual(['Ticket triage']);
   });
 
@@ -183,25 +184,6 @@ describe('asking', () => {
     await f.asked('dana', 'files');
     const warning = 'Check this before you share it. Part of it is hidden or scrambled.';
     expect((await f.requests()).map((r) => r.warning)).toEqual([warning, warning]);
-  });
-
-  it('scans each version once, and again after a scan that failed', async () => {
-    let scans = 0;
-    const f = await boot({
-      services: {
-        'skills:scan': async (): Promise<SkillsScanOutput> => {
-          scans += 1;
-          if (scans === 1) throw new Error('down');
-          return { verdict: 'hit', category: 'other' };
-        },
-      },
-    });
-    await f.give('noor', 'triage');
-    await f.asked('noor', 'triage');
-    const warnings = [];
-    for (let i = 0; i < 3; i++) warnings.push((await f.requests())[0]!.warning);
-    expect(warnings).toEqual([null, expect.any(String), expect.any(String)]);
-    expect(scans).toBe(2);
   });
 });
 
@@ -542,12 +524,11 @@ describe('changing a shared skill', () => {
     const [before] = await f.requests();
 
     // Admin › Skills. The author's name stays.
-    const skillMd = '---\nname: triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n---\nThe admin’s\n';
     const added = [{ path: 'a.md', contents: 'other' }, { path: 'b.md', contents: 'b' }];
-    expect(await f.web('sam', 'PUT', '/admin/skills/triage', { skillMd, files: added })).toMatchObject({ status: 200 });
+    expect(await f.adminEdit('sam', 'triage', 'The admin’s\n', added)).toMatchObject({ status: 200 });
     expect(await f.page('dana', 'triage')).toMatchObject({ author: 'Noor', steps: 'The admin’s\n' });
     expect(await f.answers('ada', before!, 'yes')).toEqual(
-      refused(409, 'changed', 'The version everyone has changed while this was open. Compare them again.'),
+      refused(409, 'changed', 'Another admin changed everyone’s version while this was open. Compare them again.'),
     );
     expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('The admin’s\n');
 
@@ -584,11 +565,7 @@ describe('changing a shared skill', () => {
     await f.give('noor', 'triage', { steps: 'First\n', files: [{ path: 'a.md', contents: 'a' }] });
     await f.shared('noor', 'triage');
     await f.edit('noor', 'triage', { steps: 'Hers\n' });
-    const samWrites = (word: string) => () =>
-      f.web('sam', 'PUT', '/admin/skills/triage', {
-        skillMd: `---\nname: triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n---\n${word}\n`,
-        files: [{ path: 'a.md', contents: word }],
-      });
+    const samWrites = (word: string) => () => f.adminEdit('sam', 'triage', `${word}\n`, [{ path: 'a.md', contents: word }]);
 
     meanwhile = samWrites('Second');
     const [shown] = await f.requests();
@@ -600,7 +577,7 @@ describe('changing a shared skill', () => {
     const sharing = createSharing({
       bus: f.h.bus,
       canTeach: true,
-      shares: createShareStore(f.db),
+      shares: createShareStore(f.db, createBlobBundleStore(f.h.bus, f.h.ctx())),
       companyStore: {
         ...store,
         listForTurn: async () => {
@@ -628,7 +605,7 @@ describe('changing a shared skill', () => {
     await f.share('ada', 'triage');
     // Ada's page still says that everyone has what she has.
     const { title, description, revision } = await f.page('ada', 'triage');
-    await f.web('sam', 'PUT', '/admin/skills/triage', { skillMd: '---\nname: triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n---\nSam’s fix\n' });
+    await f.adminEdit('sam', 'triage', 'Sam’s fix\n');
     expect(await f.web('ada', 'PUT', '/api/skills/triage', { title, description, steps: 'Second\n', revision })).toEqual(DONE);
     expect((await f.reads('ada', 'Ticket triage'))!.steps).toBe('Second\n');
     expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Sam’s fix\n');
@@ -650,7 +627,7 @@ describe('changing a shared skill', () => {
     await f.give('noor', 'triage', { steps: 'First\n' });
     await f.shared('noor', 'triage');
     await f.edit('noor', 'triage', { steps: 'Second\n' });
-    await f.web('sam', 'PUT', '/admin/skills/triage', { skillMd: '---\nname: triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n---\nSam’s fix\n' });
+    await f.adminEdit('sam', 'triage', 'Sam’s fix\n');
     f.admins.add('noor');
     await f.edit('noor', 'triage', { steps: 'Third\n' });
     expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('Sam’s fix\n');
@@ -665,7 +642,7 @@ describe('changing a shared skill', () => {
     const f = await boot();
     await f.give('noor', 'triage');
     await f.shared('noor', 'triage');
-    await f.web('sam', 'PUT', '/admin/skills/triage', { skillMd: '---\nname: triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n---\nThe admin’s\n' });
+    await f.adminEdit('sam', 'triage', 'The admin’s\n');
     expect((await f.page('noor', 'triage')).share?.state).toBe('differs');
     expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Steps for triage\n');
   });
@@ -686,6 +663,20 @@ describe('changing a shared skill', () => {
 });
 
 describe('stopping', () => {
+  it('leaves no word of an earlier no: nobody has an earlier version any more', async () => {
+    const f = await boot();
+    await f.give('noor', 'triage');
+    await f.shared('noor', 'triage');
+    await f.edit('noor', 'triage', { steps: 'Second\n' });
+    expect(await f.answers('ada', (await f.requests())[0]!, 'no')).toEqual(DECLINED);
+    expect(await f.refusals('noor')).toMatchObject([{ wasChange: true }]);
+    // Asking again and taking that back is about the question only.
+    await f.edit('noor', 'triage', { steps: 'Third\n' });
+    expect(await f.answers('ada', (await f.requests())[0]!, 'no')).toEqual(DECLINED);
+    expect(await f.stop('noor', 'triage')).toEqual(DONE);
+    expect(await f.refusals('noor')).toEqual([]);
+  });
+
   it('takes it from everyone else at their next message, and the author keeps hers', async () => {
     const f = await boot();
     await f.give('noor', 'triage');
@@ -797,8 +788,7 @@ describe('an author who left', () => {
     f.people.delete('noor');
     expect(await f.titles('dana')).toEqual(['Ticket triage']);
     expect(await f.page('dana', 'triage')).toMatchObject({ author: null, share: null });
-    const skillMd = '---\nname: triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n---\nNewer\n';
-    expect(await f.web('ada', 'PUT', '/admin/skills/triage', { skillMd })).toMatchObject({ status: 200 });
+    expect(await f.adminEdit('ada', 'triage', 'Newer\n')).toMatchObject({ status: 200 });
     expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('Newer\n');
     expect((await f.page('ada', 'triage')).share?.state).toBe('shared');
     expect(await f.stop('ada', 'triage')).toEqual(DONE);
@@ -872,6 +862,31 @@ describe('a request from before', () => {
     expect(await f.titles('noor')).toEqual(['Meeting notes', 'Ticket triage']);
   });
 
+  it('for a company skill that the same person wrote is a change to it, with both to compare', async () => {
+    const f = await boot();
+    const company = { id: 'triage', description: 'x', manifestYaml: 'name: triage\ntitle: Ticket triage\ndescription: x\n', bodyMd: 'Shared long ago\n', version: 1 };
+    await f.company.upsert({ ...company, authorUserId: 'noor' });
+    await f.give('noor', 'triage');
+    await askedLongAgo(f, 'noor', 'triage');
+    const [request] = await f.requests();
+    expect(request).toMatchObject({ nameTaken: null, steps: 'The old steps.\n', replacesSteps: 'Shared long ago\n' });
+    expect((await f.page('noor', 'triage')).share).toEqual({ state: 'change-waiting', nameTaken: null });
+    expect(await f.answers('ada', request!, 'yes')).toEqual(SHARED);
+    expect((await f.forTurn('dana')).map((s) => [s.id, s.title])).toEqual([['triage', 'Ticket triage']]);
+    expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('The old steps.\n');
+  });
+
+  it('from anybody else has a name that is taken', async () => {
+    const f = await boot();
+    await f.give('dana', 'triage');
+    await f.shared('dana', 'triage');
+    await askedLongAgo(f, 'noor', 'triage');
+    const [request] = await f.requests();
+    expect(request).toMatchObject({ nameTaken: { title: 'Ticket triage', by: 'Dana' }, replacesSteps: null });
+    expect(await f.answers('ada', request!, 'yes')).toEqual(refused(409, 'name-taken'));
+    expect((await f.reads('sam', 'Ticket triage'))!.steps).toBe('Steps for triage\n');
+  });
+
   it('never lands on a company skill with the same id', async () => {
     const f = await boot();
     await f.company.upsert({ id: 'triage', description: 'x', manifestYaml: 'name: triage\ntitle: Phone triage\ndescription: x\n', bodyMd: 'theirs', version: 1 });
@@ -922,7 +937,7 @@ it('no skill text, name or description is logged, whatever happens to it', async
     await f.edit('noor', 'triage', { description: 'Zebra again.' }, true);
     await f.answers('ada', (await f.requests())[0]!, 'yes');
     await f.give('ada', 'own', { ...secret, title: 'Zebra two' });
-    await f.share('ada', 'own', { anyway: true });
+    await f.share('ada', 'own', { anyway: 'unsafe' });
     await f.stop('noor', 'triage');
     await f.remove('noor', 'triage');
   });

@@ -163,7 +163,7 @@ it('every kind of write at once: each gets an answer, and none waits for another
       f.share('dana', 'notes'),
       f.edit('ada', 'report', { steps }),
       f.share('ada', 'report'),
-      f.web('sam', 'PUT', '/admin/skills/notes', { skillMd: skillMd('notes') }),
+      f.adminEdit('sam', 'notes', steps),
       f.web('sam', 'POST', '/admin/skills', { skillMd: skillMd(`extra-${round}`) }),
       ...(await f.requests()).flatMap((r) => [f.answers('ada', r, 'yes'), f.answers('sam', r, 'no')]),
     ]);

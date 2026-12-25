@@ -1,6 +1,6 @@
 import { expect } from 'vitest';
 import type { ServiceHandler } from '@ax/core';
-import type { BundleFile, ShareRefusal, ShareRequest, SkillPageData, SkillsOpenOutput } from '../types.js';
+import type { BundleFile, SharePreview, ShareRefusal, ShareRequest, SkillDetail, SkillPageData, SkillsOpenOutput } from '../types.js';
 import type { Answer } from './_fake-web.js';
 import { useOffers, type BootOptions, type Fixture } from './_skill-offers.js';
 
@@ -23,6 +23,9 @@ export interface Sharing extends Fixture {
   give(who: string, id: string, skill?: Given): Promise<void>;
   /** GET /api/skills/:id */
   page(who: string, id: string): Promise<SkillPageData>;
+  /** GET /api/skills/:id/share */
+  preview(who: string | null, id: string): Promise<Answer<SharePreview>>;
+  /** What the page sends: the versions it shows. Or `body`. */
   share(who: string | null, id: string, body?: unknown): Promise<Answer>;
   /** {@link share}, which must put it before an admin. Gives the request's id. */
   asked(who: string, id: string): Promise<string>;
@@ -32,6 +35,8 @@ export interface Sharing extends Fixture {
   remove(who: string, id: string, sharing?: string): Promise<Answer>;
   /** PUT /api/skills/:id, from the page as it is now. */
   edit(who: string, id: string, changes: Partial<Pick<SkillPageData, 'title' | 'description' | 'steps'>>, anyway?: true): Promise<Answer>;
+  /** PUT /admin/skills/:id, from the editor as it opens now. */
+  adminEdit(who: string, id: string, steps: string, files?: BundleFile[]): Promise<Answer>;
   requests(who?: string): Promise<ShareRequest[]>;
   /** An admin's answer to a request, as they were shown it. */
   answers(who: string | null, request: string | ShareRequest, answer: 'yes' | 'no'): Promise<Answer>;
@@ -44,13 +49,19 @@ export function useSharing(): { boot(options?: BootOptions): Promise<Sharing>; c
   const { boot, connectionString } = useOffers();
   return {
     connectionString,
-    async boot({ services = {}, ...options } = {}) {
+    async boot({ services = {}, plugins = [], ...options } = {}) {
       const people = new Map([['noor', 'Noor'], ['dana', 'Dana'], ['ada', 'Ada'], ['sam', 'Sam']]);
       const getUser: ServiceHandler = async (_ctx, input) => {
         const { userId } = input as { userId: string };
-        return people.has(userId) ? { id: userId, displayName: people.get(userId) } : null;
+        return people.has(userId) ? { id: userId, displayName: people.get(userId), isAdmin: f.admins.has(userId) } : null;
       };
-      const f = await boot({ ...options, services: { 'auth:get-user': getUser, ...services } });
+      // A scanner that has nothing to say, where the test doesn't bring one.
+      const scan: ServiceHandler = async () => ({ verdict: 'clean' });
+      const f: Fixture = await boot({
+        ...options,
+        plugins,
+        services: { 'auth:get-user': getUser, ...(plugins.length === 0 ? { 'skills:scan': scan } : {}), ...services },
+      });
       f.admins.add('ada').add('sam');
 
       const at = (id: string, more = '') => `/api/skills/${encodeURIComponent(id)}${more}`;
@@ -60,7 +71,13 @@ export function useSharing(): { boot(options?: BootOptions): Promise<Sharing>; c
         expect(status).toBe(200);
         return (body as { requests: ShareRequest[] }).requests;
       };
-      const share: Sharing['share'] = (who, id, body = {}) => f.web(who, 'POST', at(id, '/share'), body);
+      const preview = async (who: string | null, id: string) => (await f.web(who, 'GET', at(id, '/share'))) as Answer<SharePreview>;
+      const share: Sharing['share'] = async (who, id, body) => {
+        if (body !== undefined) return f.web(who, 'POST', at(id, '/share'), body);
+        const { status, body: shown } = await preview(who, id);
+        const { revision, replacesVersion } = shown;
+        return f.web(who, 'POST', at(id, '/share'), status === 200 ? { revision, replacesVersion } : {});
+      };
       const answers: Sharing['answers'] = (who, request, answer) => {
         const { requestId, replacesVersion } = typeof request === 'string' ? { requestId: request, replacesVersion: null } : request;
         return f.web(who, 'POST', `/api/skill-share-requests/${encodeURIComponent(requestId)}`, {
@@ -89,7 +106,17 @@ export function useSharing(): { boot(options?: BootOptions): Promise<Sharing>; c
             ...(files === undefined ? {} : { files }),
           }),
         page,
+        preview,
         share,
+        async adminEdit(who, id, steps, files) {
+          const { body } = await f.web(who, 'GET', `/admin/skills/${encodeURIComponent(id)}`);
+          const { manifestYaml, revision } = body as SkillDetail;
+          return f.web(who, 'PUT', `/admin/skills/${encodeURIComponent(id)}`, {
+            skillMd: `---\n${manifestYaml.trimEnd()}\n---\n${steps}`,
+            revision,
+            ...(files === undefined ? {} : { files }),
+          });
+        },
         asked,
         async shared(who, id) {
           const requestId = await asked(who, id);

@@ -675,6 +675,46 @@ describe('a stored skill whose id AX keeps for itself', () => {
     expect(await skillsOf('noor')).toEqual([['mail', undefined, 'Untouched']]);
   });
 
+  it('takes what goes by its id along: what its person asked to share, and everyone’s copy of it', async () => {
+    await personal('dana', 'review');
+    await personal('noor', 'review');
+    await company('weekly');
+    await company('review');
+    // Dana's and Noor's, under the ids their own copies have now. The second goes by its own id.
+    await db.updateTable('skills_v1_skills').set({ author_user_id: 'dana', author_skill_id: 'review' }).where('skill_id', '=', 'weekly').execute();
+    await db.updateTable('skills_v1_skills').set({ author_user_id: 'noor' }).where('skill_id', '=', 'review').execute();
+    const asked = { title: 'Review', description: 'd', connectors: '[]', body_md: 'x', bundle_tree_sha: null, decided_at: null, decided_by_user_id: null };
+    await db
+      .insertInto('skills_v1_share_requests')
+      .values([
+        { ...asked, request_id: 'r1', author_user_id: 'dana', skill_id: 'review' },
+        { ...asked, request_id: 'r2', author_user_id: 'dana', skill_id: 'review', status: 'declined' },
+        { ...asked, request_id: 'r3', author_user_id: 'sam', skill_id: 'review' },
+      ])
+      .execute();
+    expect(await move([])).toMatchObject({ failed: 0 });
+    const shared = await db.selectFrom('skills_v1_skills').select(['skill_id', 'author_user_id', 'author_skill_id']).orderBy('skill_id').execute();
+    expect(shared).toEqual([
+      { skill_id: 'review-2', author_user_id: 'noor', author_skill_id: 'review-2' },
+      { skill_id: 'weekly', author_user_id: 'dana', author_skill_id: 'review-2' },
+    ]);
+    const requests = await db.selectFrom('skills_v1_share_requests').select(['request_id', 'skill_id']).orderBy('request_id').execute();
+    expect(requests.map((r) => [r.request_id, r.skill_id])).toEqual([['r1', 'review-2'], ['r2', 'review-2'], ['r3', 'review']]);
+  });
+
+  it('leaves the company’s copy linked when only that one is renamed', async () => {
+    await personal('dana', 'review', { manifest: 'name: [' });
+    await company('review');
+    await company('debug');
+    await db.updateTable('skills_v1_skills').set({ author_user_id: 'dana' }).where('skill_id', '=', 'review').execute();
+    await move([]);
+    const shared = await db.selectFrom('skills_v1_skills').select(['skill_id', 'author_user_id', 'author_skill_id']).orderBy('skill_id').execute();
+    expect(shared).toEqual([
+      { skill_id: 'debug-2', author_user_id: null, author_skill_id: null },
+      { skill_id: 'review-2', author_user_id: 'dana', author_skill_id: 'review' },
+    ]);
+  });
+
   it('is renamed for a draft too, and matched to one renamed before', async () => {
     await personal('dana', 'review', { body: 'one' });
     await draft('dana', 'fern', 'review', { body: 'one' });

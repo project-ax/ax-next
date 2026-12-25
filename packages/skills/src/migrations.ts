@@ -177,6 +177,22 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
       WHERE status = 'pending'
   `.execute(db);
 
+  // A company skill from before it had an author says nobody shared it. Whoever's
+  // request brought its text is in the queue: the last one admitted since the skill
+  // was added. (An admin who deleted it and added another with that name wrote that
+  // one.) Only fills in what is empty, so it is safe to run again, and beside others.
+  await sql`
+    UPDATE skills_v1_skills s
+    SET author_user_id = r.source_owner_user_id
+    FROM (
+      SELECT DISTINCT ON (skill_id) skill_id, source_owner_user_id, decided_at
+      FROM skills_v1_catalog_requests
+      WHERE kind = 'share' AND status = 'admitted' AND source_owner_user_id IS NOT NULL
+      ORDER BY skill_id, decided_at DESC
+    ) r
+    WHERE r.skill_id = s.skill_id AND r.decided_at >= s.created_at AND s.author_user_id IS NULL
+  `.execute(db);
+
   // skills_v1_quarantine: old rows only. Drafts the safety scan stopped, per
   // (user, agent, skill). Nothing writes or reads it any more; deleting an agent
   // clears its rows.

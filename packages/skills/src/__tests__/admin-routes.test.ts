@@ -151,6 +151,13 @@ afterAll(async () => {
   if (container) await stopPostgresContainer(container);
 });
 
+/** The version the editor would be opened with. */
+async function revisionOf(handlers: ReturnType<typeof createAdminSkillsHandlers>, id: string): Promise<string> {
+  const { res, bodyOf } = mkRes();
+  await handlers.get(mkReq({ params: { id } }), res);
+  return (bodyOf() as { revision: string }).revision;
+}
+
 describe('/admin/skills handlers', () => {
   // 1. POST with valid manifest → 201
   it('POST /admin/skills with valid manifest returns 201 + skillId', async () => {
@@ -220,7 +227,7 @@ describe('/admin/skills handlers', () => {
     );
     const { res: r2, statusOf: s2, bodyOf: b2 } = mkRes();
     await handlers.update(
-      mkReq({ body: { skillMd: updatedSkillMd }, params: { id: 'github' } }),
+      mkReq({ body: { skillMd: updatedSkillMd, revision: await revisionOf(handlers, 'github') }, params: { id: 'github' } }),
       r2,
     );
     expect(s2()).toBe(200);
@@ -291,7 +298,7 @@ describe('/admin/skills handlers', () => {
     );
     const { res: r2, statusOf: s2 } = mkRes();
     await handlers.update(
-      mkReq({ body: { skillMd: updatedSkillMd }, params: { id: 'github' } }),
+      mkReq({ body: { skillMd: updatedSkillMd, revision: await revisionOf(handlers, 'github') }, params: { id: 'github' } }),
       r2,
     );
     expect(s2()).toBe(200);
@@ -324,7 +331,7 @@ describe('/admin/skills handlers', () => {
 
     const { res: r2, statusOf: s2 } = mkRes();
     await handlers.update(
-      mkReq({ body: { skillMd: SAMPLE_SKILL_MD, files: [] }, params: { id: 'github' } }),
+      mkReq({ body: { skillMd: SAMPLE_SKILL_MD, files: [], revision: await revisionOf(handlers, 'github') }, params: { id: 'github' } }),
       r2,
     );
     expect(s2()).toBe(200);
@@ -443,7 +450,7 @@ describe('/admin/skills handlers', () => {
     const handlers = createAdminSkillsHandlers({ bus: h.bus });
     const { res, statusOf, bodyOf } = mkRes();
     await handlers.update(
-      mkReq({ body: { skillMd: SAMPLE_SKILL_MD }, params: { id: 'wrong-id' } }),
+      mkReq({ body: { skillMd: SAMPLE_SKILL_MD, revision: 'any' }, params: { id: 'wrong-id' } }),
       res,
     );
     expect(statusOf()).toBe(400);
@@ -640,7 +647,7 @@ describe('/admin/skills handlers', () => {
 
     // PUT without sourceUrl
     const { res: r2, statusOf: s2 } = mkRes();
-    await handlers.update(mkReq({ body: { skillMd: `---\nname: src2\ndescription: d\n---\nupdated body` }, params: { id: 'src2' } }), r2);
+    await handlers.update(mkReq({ body: { skillMd: `---\nname: src2\ndescription: d\n---\nupdated body`, revision: await revisionOf(handlers, 'src2') }, params: { id: 'src2' } }), r2);
     expect(s2()).toBe(200);
 
     const { res: r3, bodyOf: b3 } = mkRes();
@@ -662,7 +669,7 @@ describe('/admin/skills handlers', () => {
     const editedSkillMd =
       '---\nname: helper\ndescription: A helper (edited).\nversion: 2\n---\n# helper edited\n';
     const { res, statusOf } = mkRes();
-    await handlers.update(mkReq({ params: { id: 'helper' }, body: { skillMd: editedSkillMd } }), res);
+    await handlers.update(mkReq({ params: { id: 'helper' }, body: { skillMd: editedSkillMd, revision: await revisionOf(handlers, 'helper') } }), res);
     expect(statusOf()).toBe(200);
 
     const detail = await h.bus.call<
@@ -687,13 +694,60 @@ describe('/admin/skills handlers', () => {
 
     const { res, statusOf, bodyOf } = mkRes();
     const mismatched = '---\nname: somethingelse\ndescription: x\nversion: 2\n---\n# x\n';
-    await handlers.update(mkReq({ params: { id: 'helper' }, body: { skillMd: mismatched } }), res);
+    await handlers.update(mkReq({ params: { id: 'helper' }, body: { skillMd: mismatched, revision: await revisionOf(handlers, 'helper') } }), res);
     expect(statusOf()).toBe(400);
     expect((bodyOf() as { error?: string }).error).toMatch(/does not match/i);
     // The would-be target id must not have been created (no file copy).
     await expect(
       h.bus.call('skills:get', h.ctx(), { skillId: 'somethingelse', scope: 'global' }),
     ).rejects.toThrow();
+  });
+
+  describe('PUT names the version the editor was opened with', () => {
+    const md = (body: string) => SAMPLE_SKILL_MD.replace('GitHub skill body.', body);
+    async function opened() {
+      const h = await makeHarness();
+      const handlers = createAdminSkillsHandlers({ bus: h.bus });
+      const put = async (body: unknown): Promise<[number, unknown]> => {
+        const { res, statusOf, bodyOf } = mkRes();
+        await handlers.update(mkReq({ body, params: { id: 'github' } }), res);
+        return [statusOf(), bodyOf()];
+      };
+      await handlers.create(mkReq({ body: { skillMd: SAMPLE_SKILL_MD, files: [{ path: 'a.md', contents: 'a' }] } }), mkRes().res);
+      return { h, put, revision: () => revisionOf(handlers, 'github') };
+    }
+    const CHANGED = [409, { error: expect.any(String), code: 'changed' }];
+
+    it('and is refused once there is another, whether its text changed or its files', async () => {
+      const { h, put, revision } = await opened();
+      const first = await revision();
+      expect(await put({ skillMd: md('Second.'), revision: first })).toEqual([200, { skillId: 'github', created: false }]);
+      expect(await put({ skillMd: md('Late.'), revision: first })).toEqual(CHANGED);
+      const second = await revision();
+      expect(await put({ skillMd: md('Second.'), files: [{ path: 'a.md', contents: 'b' }], revision: second })).toMatchObject([200, {}]);
+      expect(await put({ skillMd: md('Late.'), files: [], revision: second })).toEqual(CHANGED);
+      expect(await storedRow(h)).toMatchObject({ body_md: expect.stringContaining('Second.') });
+    });
+
+    it('and never adds one: 404 when it is gone', async () => {
+      const { h, put, revision } = await opened();
+      const first = await revision();
+      await h.bus.call('skills:delete', h.ctx(), { skillId: 'github' });
+      expect(await put({ skillMd: md('Late.'), revision: first })).toMatchObject([404, {}]);
+      expect(await storedRow(h)).toBeUndefined();
+    });
+
+    it('and has to', async () => {
+      const { put } = await opened();
+      expect(await put({ skillMd: md('Late.') })).toMatchObject([400, { code: 'invalid-payload' }]);
+    });
+
+    it('of two at the same moment one lands', async () => {
+      const { put, revision } = await opened();
+      const first = await revision();
+      const answers = await Promise.all([put({ skillMd: md('One.'), revision: first }), put({ skillMd: md('Two.'), revision: first })]);
+      expect(answers.map(([status]) => status).sort()).toEqual([200, 409]);
+    });
   });
 
   it('TASK-690: maps a refused bundle write (storage limit) to a 413 carrying the reason, not a 500', () => {

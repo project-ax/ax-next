@@ -16,6 +16,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { clampCodeUnits, PluginError } from '@ax/core';
 import { buildSkillManifestYaml, parseSkillManifest, skillIdFromTitle, titleOf } from '@ax/skills-parser';
 import { sql, type Kysely, type Transaction } from 'kysely';
+import type { BlobBundleStore } from './blob-bundle-store.js';
 import { bodyDigest, manifestColumns, readsKey, rowsToStoredSkills } from './_row-mappers.js';
 import { closeOldShare, readOldShares, type OldShare } from './catalog-requests-store.js';
 import { lockCompanysSkills, lockPersonsSkills } from './locks.js';
@@ -65,11 +66,22 @@ export interface Shared {
   companyId: string;
 }
 
+/** At most this many of one person's requests wait at the same time. */
+const MOST_WAITING = 10;
+
 /** Another skill of the company's has the name. */
 export interface Taken {
   status: 'name-taken';
   title: string;
   authorUserId: string | null;
+}
+
+/** The version of everyone's that a person was shown (`StoredSkill.contentKey`), or null when there was none. */
+export type Seen = string | null;
+
+/** What keeps a skill from being shared: `too-many` of its author's wait already. */
+interface NotAsked {
+  status: 'gone' | 'changed' | 'too-many';
 }
 
 export interface ShareStore {
@@ -79,15 +91,20 @@ export interface ShareStore {
   waitingOf(authorUserId: string): Promise<WaitingShare[]>;
   /** `none`: there never was one with this id. */
   get(requestId: string): Promise<WaitingShare | Closed | 'none'>;
+  /** Put this version of a skill before the admins. `gone` and `changed` happened since `contentKey` was read. */
+  ask(own: Own & { contentKey: string }): Promise<Shared | { status: 'waiting'; requestId: string } | NotAsked | Taken>;
   /**
-   * Share this version of a skill: at once for an admin, else it waits for one.
-   * `gone` and `changed` happened since `contentKey` was read.
+   * An admin shares this version of their own, at once, if `seen` is still the version everyone has. Whoever
+   * calls this has read that admin the version it replaces: nobody else will.
    */
-  ask(own: Own & { contentKey: string }, isAdmin: boolean): Promise<Shared | { status: 'waiting' | 'gone' | 'changed' } | Taken>;
-  /** Take back what waits, and unless `onlyRequest`, what everyone has. False when `onlyRequest` found nothing. */
-  stop(own: Own, onlyRequest: boolean): Promise<boolean>;
-  /** Say yes, if `seen` is still the version everyone has (`StoredSkill.contentKey`, or null for none). */
-  accept(requestId: string, adminUserId: string, seen: string | null): Promise<Shared | { status: 'changed' } | Taken | Closed | 'none'>;
+  shareOwn(own: Own & { contentKey: string }, seen: Seen): Promise<Shared | NotAsked | { status: 'compare-again' } | Taken>;
+  /** Take back what waits, and unless `onlyRequest`, what everyone has. The ids of what waited, or null when `onlyRequest` found nothing. */
+  stop(own: Own, onlyRequest: boolean): Promise<string[] | null>;
+  /**
+   * Say yes, if `seen` is still the version everyone has. `unreadable`: the files of this one can't be opened, or
+   * those of everyone's version, so nobody has seen all of what changes.
+   */
+  accept(requestId: string, adminUserId: string, seen: Seen): Promise<Shared | { status: 'changed' | 'unreadable' } | Taken | Closed | 'none'>;
   decline(requestId: string, adminUserId: string): Promise<'declined' | Closed | 'none'>;
   /** The noes this person hasn't put away, the newest first. */
   refusals(authorUserId: string): Promise<Array<{ requestId: string; title: string; wasChange: boolean }>>;
@@ -185,7 +202,7 @@ async function close(
   }
 }
 
-/** A no is about what they had asked. Once they ask again, or delete the skill, it isn't news any more. */
+/** A no is about what they had asked. Once they ask again, stop sharing or delete the skill, it isn't news any more. */
 async function forgetRefusals(tx: Tx, { authorUserId, skillId }: Own): Promise<void> {
   await tx
     .updateTable('skills_v1_share_requests')
@@ -196,16 +213,22 @@ async function forgetRefusals(tx: Tx, { authorUserId, skillId }: Own): Promise<v
     .execute();
 }
 
-/** Put it before the admins, in the place of what waits already. The same text keeps its place. */
-async function file(tx: Tx, own: Own, text: ShareText): Promise<void> {
-  const waiting = await readWaiting(tx, own);
-  if (waiting.length === 1 && same(waiting[0]!, text)) return;
+/**
+ * Put it before the admins, in the place of what waits already. The same text keeps
+ * its place. Gives the request's id, or null when this person has too many waiting.
+ */
+async function file(tx: Tx, own: Own, text: ShareText): Promise<string | null> {
+  const theirs = await readWaiting(tx, { authorUserId: own.authorUserId });
+  const waiting = theirs.filter((r) => r.skillId === own.skillId);
+  if (waiting.length === 1 && same(waiting[0]!, text)) return waiting[0]!.requestId;
+  if (waiting.length === 0 && theirs.length >= MOST_WAITING) return null;
   await close(tx, waiting, 'replaced');
   await forgetRefusals(tx, own);
+  const requestId = randomUUID();
   await tx
     .insertInto('skills_v1_share_requests')
     .values({
-      request_id: randomUUID(),
+      request_id: requestId,
       author_user_id: own.authorUserId,
       skill_id: own.skillId,
       title: text.title,
@@ -217,6 +240,7 @@ async function file(tx: Tx, own: Own, text: ShareText): Promise<void> {
       decided_by_user_id: null,
     })
     .execute();
+  return requestId;
 }
 
 /** Another skill of the company's that has this name. One that kept its own name clashes with nobody new. */
@@ -273,7 +297,8 @@ async function deleteCompanyCopy(tx: Tx, own: Own): Promise<void> {
  * A person's own copy was just changed, in this transaction and with their lock.
  * If everyone has it, or they asked for that, the new text has to go the same way:
  * an admin's at once, anybody else's before an admin. Never throws for a name that
- * is taken, because the change to their own copy stands either way.
+ * is taken or for one request too many, because the change to their own copy stands
+ * either way. Their page says that everyone else has another version.
  *
  * An admin's doesn't go over a version that isn't the one they had `before`: another
  * admin may have changed everyone's, and nobody has shown them that. Their page says
@@ -294,13 +319,23 @@ export async function shareTheChange(
   const text = await readOwn(tx, own);
   if (text === null) return;
   if (current?.readsKey === keyOf(text)) return close(tx, waiting, 'taken-back');
-  if (!isAdmin || current === undefined) return file(tx, own, text);
-  if (current.readsKey !== before.readsKey) return waiting.length === 0 ? undefined : file(tx, own, text);
+  const overAnothers = current !== undefined && current.readsKey !== before.readsKey;
+  if (isAdmin && overAnothers && waiting.length === 0) return;
+  if (!isAdmin || current === undefined || overAnothers) return void (await file(tx, own, text));
   const { status } = await publish(tx, company, own, text);
   await close(tx, waiting, status === 'shared' ? 'shared' : 'replaced', { by: own.authorUserId });
 }
 
-export function createShareStore(db: Kysely<SkillsDatabase>): ShareStore {
+export function createShareStore(db: Kysely<SkillsDatabase>, bundleStore: Pick<BlobBundleStore, 'readTree'>): ShareStore {
+  const opens = async (refs: Array<string | null | undefined>): Promise<boolean> => {
+    try {
+      await Promise.all(refs.map((ref) => (ref == null ? null : bundleStore.readTree(ref))));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   async function get(q: Kysely<SkillsDatabase>, requestId: string): Promise<WaitingShare | Closed | 'none'> {
     const [waiting] = await readWaiting(q, { requestId });
     if (waiting !== undefined) return waiting;
@@ -320,33 +355,46 @@ export function createShareStore(db: Kysely<SkillsDatabase>): ShareStore {
     });
   }
 
+  /** Share a version of one's own, with both locks. Nothing is left to do when everyone has just that. */
+  function sharing<R>(
+    { contentKey, ...own }: Own & { contentKey: string },
+    act: (tx: Tx, now: { text: ShareText; company: StoredSkill[]; current: StoredSkill | undefined }) => Promise<R>,
+  ): Promise<R | Shared | { status: 'gone' | 'changed' }> {
+    return db.transaction().execute(async (tx) => {
+      await lockPersonsSkills(tx, own.authorUserId);
+      const text = await readOwn(tx, own);
+      if (text === null) return { status: 'gone' as const };
+      if (text.contentKey !== contentKey) return { status: 'changed' as const };
+      await lockCompanysSkills(tx);
+      const company = await readCompanySkills(tx);
+      const current = sharedCopy(company, own.authorUserId, own.skillId);
+      if (current?.readsKey !== keyOf(text)) return act(tx, { text, company, current });
+      await close(tx, await readWaiting(tx, own), 'taken-back');
+      return { status: 'shared' as const, companyId: current.id };
+    });
+  }
+
   return {
     waiting: () => readWaiting(db),
     waitingOf: (authorUserId) => readWaiting(db, { authorUserId }),
     get: (requestId) => get(db, requestId),
 
-    ask: ({ contentKey, ...own }, isAdmin) =>
-      db.transaction().execute(async (tx) => {
-        await lockPersonsSkills(tx, own.authorUserId);
-        const text = await readOwn(tx, own);
-        if (text === null) return { status: 'gone' as const };
-        if (text.contentKey !== contentKey) return { status: 'changed' as const };
-        await lockCompanysSkills(tx);
-        const company = await readCompanySkills(tx);
-        const current = sharedCopy(company, own.authorUserId, own.skillId);
-        if (current?.readsKey === keyOf(text)) {
-          await close(tx, await readWaiting(tx, own), 'taken-back');
-          return { status: 'shared' as const, companyId: current.id };
-        }
+    ask: (own) =>
+      sharing(own, async (tx, { text, company, current }) => {
         const other = takenBy(company, text.title, current);
         if (other !== undefined) return taken(other);
-        if (!isAdmin) {
-          await file(tx, own, text);
-          return { status: 'waiting' as const };
-        }
+        const requestId = await file(tx, own, text);
+        return requestId === null ? { status: 'too-many' as const } : { status: 'waiting' as const, requestId };
+      }),
+
+    shareOwn: (own, seen) =>
+      sharing(own, async (tx, { text, company, current }) => {
+        if ((current?.contentKey ?? null) !== seen) return { status: 'compare-again' as const };
         const result = await publish(tx, company, own, text);
-        await close(tx, await readWaiting(tx, own), 'shared', { by: own.authorUserId });
-        await forgetRefusals(tx, own);
+        if (result.status === 'shared') {
+          await close(tx, await readWaiting(tx, own), 'shared', { by: own.authorUserId });
+          await forgetRefusals(tx, own);
+        }
         return result;
       }),
 
@@ -354,17 +402,25 @@ export function createShareStore(db: Kysely<SkillsDatabase>): ShareStore {
       db.transaction().execute(async (tx) => {
         await lockPersonsSkills(tx, own.authorUserId);
         const waiting = await readWaiting(tx, own);
-        if (onlyRequest && waiting.length === 0) return false;
+        if (onlyRequest && waiting.length === 0) return null;
         await close(tx, waiting, 'taken-back');
         if (!onlyRequest) {
+          // Nobody has an earlier version any more, so that is no news either.
+          await forgetRefusals(tx, own);
           await lockCompanysSkills(tx);
           await deleteCompanyCopy(tx, own);
         }
-        return true;
+        return waiting.map((r) => r.requestId);
       }),
 
-    accept: (requestId, adminUserId, seen) =>
-      whileWaiting(requestId, async (tx, request) => {
+    async accept(requestId, adminUserId, seen) {
+      const found = await get(db, requestId);
+      if (typeof found === 'string') return found;
+      // Looked at before the locks, because it may take a while. It holds under them too: a request's files
+      // never change, and everyone's are of the version in `seen` or this is refused.
+      const now = sharedCopy(await readCompanySkills(db), found.authorUserId, found.skillId);
+      if (!(await opens([found.filesRef, now?.filesRef]))) return { status: 'unreadable' };
+      return whileWaiting(requestId, async (tx, request) => {
         await lockCompanysSkills(tx);
         const company = await readCompanySkills(tx);
         const current = sharedCopy(company, request.authorUserId, request.skillId);
@@ -372,7 +428,8 @@ export function createShareStore(db: Kysely<SkillsDatabase>): ShareStore {
         const result = await publish(tx, company, request, request);
         if (result.status === 'shared') await close(tx, [request], 'shared', { by: adminUserId });
         return result;
-      }),
+      });
+    },
 
     decline: (requestId, adminUserId) =>
       whileWaiting(requestId, async (tx, request) => {

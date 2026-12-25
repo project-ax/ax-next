@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { AgentContext, HookBus } from '@ax/core';
 import { z } from 'zod';
 import {
@@ -25,6 +26,7 @@ import {
   tidyText,
   titleTakenError,
 } from './skill-text.js';
+import { stillAdmin } from './still-admin.js';
 import { findByTitle, sharedCopy, type PersonSkills, type TurnListEntry } from './turn-list.js';
 import type {
   SkillDetail,
@@ -151,10 +153,14 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'ge
 
       const manifestYaml = rewordManifest(detail.manifestYaml, entry.skill, text);
       if (manifestYaml === null) return refuse(res, 400, 'invalid-payload', COULDNT_SAVE);
-      // A warning, not a wall: the scanner flags ordinary steps too, and this is
-      // the person's own skill, which only their own agents use.
-      const concern = await scanSkill(bus, who.ctx, { skillId: storedId, manifestYaml, bodyMd: steps, files: detail.files });
+      // A warning, not a wall: the scanner flags ordinary steps too, and this is the
+      // person's own skill. For others too when they shared it: then an admin reads it
+      // first, or is the one who writes here. The scan goes by an id of its own, which
+      // is for the log: the skill's is made from its title.
+      const scanId = randomUUID();
+      const concern = await scanSkill(bus, who.ctx, { skillId: scanId, manifestYaml, bodyMd: steps, files: detail.files });
       if (concern !== null && anyway !== true) return refuse(res, 422, 'unsafe', concernWarning(concern));
+      const isAdmin = who.isAdmin && (await stillAdmin(bus, who.ctx, who.userId));
 
       // Looks again, now with the skill locked: the scan can take seconds.
       const result = await userStore.edit({
@@ -165,12 +171,12 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'ge
         description,
         manifestYaml,
         bodyMd: steps,
-        isAdmin: who.isAdmin,
+        isAdmin,
       });
       if (result.status === 'gone') return notFound(res);
       if (result.status === 'changed') return changed(res);
       if (result.status === 'taken') return titleTaken(res, result.title);
-      if (concern !== null) who.ctx.logger.warn('skills_saved_after_warning', { skillId: storedId, category: concern });
+      if (concern !== null) who.ctx.logger.warn('skills_saved_after_warning', { scanId, category: concern });
       res.status(204).end();
     },
 
@@ -243,6 +249,8 @@ export async function registerSkillsRoutes(
     { method: 'GET', path: '/api/skills/:id/files', handler: handlers.files },
     { method: 'PUT', path: '/api/skills/:id', handler: handlers.save, maxBodyBytes: SKILL_BODY_MAX_BYTES },
     { method: 'DELETE', path: '/api/skills/:id', handler: handlers.destroy },
+    { method: 'GET', path: '/api/skills/:id/share', handler: shares.preview },
+    { method: 'GET', path: '/api/skills/:id/share/files', handler: shares.previewFiles },
     { method: 'POST', path: '/api/skills/:id/share', handler: shares.share },
     { method: 'DELETE', path: '/api/skills/:id/share', handler: shares.stop },
     { method: 'GET', path: '/api/skill-share-requests', handler: shares.requests },

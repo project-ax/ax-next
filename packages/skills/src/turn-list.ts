@@ -20,6 +20,8 @@ export interface StoredSkill {
   connectors: string[];
   /** Changes when the skill's text or files do. */
   contentKey: string;
+  /** Where its extra files are, or null for none. */
+  filesRef: string | null;
   /**
    * The same for two skills that read the same to people: title, description,
    * connectors, steps and files. The id and what nobody is shown don't count.

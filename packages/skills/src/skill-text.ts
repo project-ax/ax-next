@@ -94,9 +94,12 @@ const CONCERNS: Record<Concern, string> = {
 };
 
 export const concernWarning = (concern: Concern): string => `Check this before you save. ${CONCERNS[concern]}`;
-export const shareWarning = (concern: Concern): string => `Check this before you share it. ${CONCERNS[concern]}`;
+export const shareWarning = (found: Concern | 'unchecked'): string =>
+  found === 'unchecked'
+    ? 'We couldn’t check this one. Read it closely before you share it.'
+    : `Check this before you share it. ${CONCERNS[found]}`;
 
-/** What the scanner reads. `id` goes in its log, so it is never one made from the title. */
+/** What the scanner reads. `id` goes in its log, so it is never a skill's own: that one is made from its title. */
 export function asScanned(
   id: string,
   { title, description, steps }: SkillText,
@@ -110,27 +113,27 @@ export function asScanned(
 }
 
 /**
- * What the scanner found, or null. One that is missing or down finds nothing. A
+ * What the scanner found, or null. For a person's own skill or an agent's draft: a
+ * scan that didn't happen doesn't keep anyone from writing.
+ */
+export async function scanSkill(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<Concern | null> {
+  const found = await tryScan(bus, ctx, input);
+  return found === 'unchecked' ? null : found;
+}
+
+/**
+ * What the scanner found, null for nothing, or `unchecked` when it found nothing
+ * and didn't look at all of it: there is no scanner, it broke, or it says so. A
  * kind we don't know is `other`, because its name is text from another plugin.
  */
-export const scanSkill = async (bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<Concern | null> =>
-  (await tryScan(bus, ctx, input)).concern;
-
-/** {@link scanSkill}, and whether it was down, so that finding nothing says nothing. */
-export async function tryScan(
-  bus: HookBus,
-  ctx: AgentContext,
-  input: SkillsScanInput,
-): Promise<{ concern: Concern | null; failed: boolean }> {
-  const nothing = { concern: null, failed: false };
-  if (!bus.hasService('skills:scan')) return nothing;
+export async function tryScan(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<Concern | 'unchecked' | null> {
+  if (!bus.hasService('skills:scan')) return 'unchecked';
   try {
-    const { verdict, category } = await bus.call<SkillsScanInput, SkillsScanOutput>('skills:scan', ctx, input);
-    if (verdict !== 'hit') return nothing;
-    const known = category !== undefined && Object.hasOwn(CONCERNS, category);
-    return { concern: known ? (category as Concern) : 'other', failed: false };
+    const { verdict, category, incomplete } = await bus.call<SkillsScanInput, SkillsScanOutput>('skills:scan', ctx, input);
+    if (verdict !== 'hit') return incomplete === true ? 'unchecked' : null;
+    return category !== undefined && Object.hasOwn(CONCERNS, category) ? (category as Concern) : 'other';
   } catch (err) {
-    ctx.logger.warn('skills_scan_failed', { skillId: input.skillId, ...faultLogFields(err) });
-    return { concern: null, failed: true };
+    ctx.logger.warn('skills_scan_failed', { scanId: input.skillId, ...faultLogFields(err) });
+    return 'unchecked';
   }
 }

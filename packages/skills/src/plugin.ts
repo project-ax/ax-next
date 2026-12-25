@@ -318,7 +318,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       // SAME sha when it registers the bundle in the global catalog.
       const catalogRequestsStore = createCatalogRequestsStore(db, bundleStore);
       const approvedCapsStore = createApprovedCapsStore(db);
-      const shares = createShareStore(db);
+      const shares = createShareStore(db, bundleStore);
 
       bus.registerService<SkillsListInput, SkillsListOutput>(
         'skills:list',
@@ -492,16 +492,31 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
             sourceUrl: parsed.value.sourceUrl ?? null,
             ...filesPatch,
             ...(input.onlyIfNew === true ? { onlyIfNew: true } : {}),
+            ...(input.onlyIfRevision !== undefined ? { onlyIfRevision: input.onlyIfRevision } : {}),
           });
-          if (input.onlyIfNew === true && !r.created) {
+          if (r === 'exists') {
             throw new PluginError({
               code: 'skill-exists',
               plugin: PLUGIN_NAME,
               message: `the company already has a skill '${skillId}'`,
             });
           }
+          if (r === 'gone') {
+            throw new PluginError({
+              code: 'skill-not-found',
+              plugin: PLUGIN_NAME,
+              message: `skill '${skillId}' does not exist`,
+            });
+          }
+          if (r === 'changed') {
+            throw new PluginError({
+              code: 'changed',
+              plugin: PLUGIN_NAME,
+              message: 'This skill changed after you opened it.',
+            });
+          }
 
-          return { skillId, created: r.created };
+          return { skillId, created: r === 'created' };
         },
         { returns: SkillsUpsertOutputSchema },
       );

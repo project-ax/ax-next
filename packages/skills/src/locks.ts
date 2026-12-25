@@ -26,7 +26,7 @@ export function lockPersonsSkills(tx: Transaction<SkillsDatabase>, ownerUserId: 
   return lock(tx, `skills_v1_user_skills:${ownerUserId}`);
 }
 
-/** The company's skills. EVERY write to `skills_v1_skills` takes it, but for the start-up rewrite in cap-migration.ts. */
+/** The company's skills. EVERY write to `skills_v1_skills` takes it, but for the one at start-up that names authors (migrations.ts). */
 export function lockCompanysSkills(tx: Transaction<SkillsDatabase>): Promise<void> {
   return lock(tx, 'skills_v1_skills');
 }

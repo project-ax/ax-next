@@ -71,7 +71,7 @@ afterAll(async () => {
 });
 
 describe('SkillsStore', () => {
-  it('upsert of a new skill returns { created: true }', async () => {
+  it('upsert of a new skill says `created`', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = createSkillsStore(db);
@@ -83,10 +83,10 @@ describe('SkillsStore', () => {
       bodyMd: SAMPLE_BODY,
       version: 1,
     });
-    expect(result).toEqual({ created: true });
+    expect(result).toBe('created');
   });
 
-  it('upsert of existing skill returns { created: false } and updates the row', async () => {
+  it('upsert of an existing skill says `updated`, and updates the row', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = createSkillsStore(db);
@@ -107,7 +107,7 @@ describe('SkillsStore', () => {
       bodyMd: updatedBody,
       version: 2,
     });
-    expect(result).toEqual({ created: false });
+    expect(result).toBe('updated');
 
     // All mutable fields updated.
     const detail = await store.get('github');
@@ -591,9 +591,9 @@ connectors:
     };
     const saved = { version: 2_147_483_647, sourceUrl: 'https://example.com/skill.md', manifestYaml: skill.manifestYaml };
     const store = createSkillsStore(db);
-    expect(await store.upsert(skill)).toEqual({ created: true });
+    expect(await store.upsert(skill)).toBe('created');
     expect(await store.get('demo')).toMatchObject(saved);
-    expect(await store.upsert(skill)).toEqual({ created: false });
+    expect(await store.upsert(skill)).toBe('updated');
     expect(await store.get('demo')).toMatchObject(saved);
   });
 

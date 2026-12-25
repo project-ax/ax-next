@@ -87,7 +87,7 @@ describe('skills return schemas', () => {
   });
 
   it('skills:get round-trips a fully-populated SkillDetail', () => {
-    const full: SkillDetail = detail;
+    const full: SkillDetail = { ...detail, revision: 'v1' };
     expect(SkillsGetOutputSchema.parse(full)).toEqual(full);
   });
 
@@ -315,6 +315,7 @@ describe('skills return schemas', () => {
       replacesSteps: '1. Read.',
       replacesWorksWith: [],
       replacesVersion: 'v1',
+      unreadable: false,
       warning: 'Check this before you share it.',
       nameTaken: { title: 'Ticket triage', by: null },
       createdAt: '2026-12-24T00:00:00.000Z',
@@ -326,9 +327,11 @@ describe('skills return schemas', () => {
   it.each<SkillsShareOutput>([
     { status: 'waiting' },
     { status: 'shared' },
-    { status: 'changed' },
+    { status: 'changed', what: 'everyones' },
+    { status: 'too-many' },
     { status: 'name-taken', title: 'Meeting notes', takenBy: 'Dana' },
     { status: 'unsafe', category: 'llm' },
+    { status: 'unchecked' },
   ])('skills:share output round-trips (%o)', (v) => expect(SkillsShareOutputSchema.parse(v)).toEqual(v));
 
   it.each<SkillsStopSharingOutput>([{ status: 'stopped' }, { status: 'changed' }])(
@@ -340,6 +343,7 @@ describe('skills return schemas', () => {
     { status: 'shared' },
     { status: 'declined' },
     { status: 'changed' },
+    { status: 'unreadable' },
     { status: 'already-answered', why: 'asked-again' },
     { status: 'name-taken', title: 'Meeting notes', takenBy: 'Dana' },
   ])('skills:answer-share output round-trips (%o)', (v) => expect(SkillsAnswerShareOutputSchema.parse(v)).toEqual(v));

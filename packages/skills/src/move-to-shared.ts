@@ -405,7 +405,12 @@ async function applyRename(db: Kysely<SkillsDatabase>, rename: Rename): Promise<
       await lockCompanysSkills(tx);
       const { numUpdatedRows } = await tx
         .updateTable('skills_v1_skills')
-        .set({ skill_id: newSkillId, manifest_yaml: newManifestYaml })
+        .set({
+          skill_id: newSkillId,
+          manifest_yaml: newManifestYaml,
+          // The author's own copy keeps its id here. Without one of its own, this said that it is the same as this row's.
+          author_skill_id: sql<string | null>`CASE WHEN author_user_id IS NULL THEN author_skill_id ELSE COALESCE(author_skill_id, skill_id) END`,
+        })
         .where('skill_id', '=', skillId)
         .where('manifest_yaml', '=', manifestYaml)
         .executeTakeFirst();
@@ -419,7 +424,22 @@ async function applyRename(db: Kysely<SkillsDatabase>, rename: Rename): Promise<
       .where('skill_id', '=', skillId)
       .where('manifest_yaml', '=', manifestYaml)
       .executeTakeFirst();
-    return numUpdatedRows === 1n;
+    if (numUpdatedRows !== 1n) return false;
+    // What goes by the id of their own copy: what they asked to share, and the company's copy of it.
+    await tx
+      .updateTable('skills_v1_share_requests')
+      .set({ skill_id: newSkillId })
+      .where('author_user_id', '=', ownerUserId)
+      .where('skill_id', '=', skillId)
+      .execute();
+    await lockCompanysSkills(tx);
+    await tx
+      .updateTable('skills_v1_skills')
+      .set({ author_skill_id: newSkillId })
+      .where('author_user_id', '=', ownerUserId)
+      .where(sql<string>`COALESCE(author_skill_id, skill_id)`, '=', skillId)
+      .execute();
+    return true;
   });
 }
 

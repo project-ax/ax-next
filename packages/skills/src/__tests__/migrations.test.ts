@@ -660,6 +660,40 @@ describe('runSkillsMigration — sharing', () => {
     ]);
   });
 
+  it('names whose request brought a company skill its text, from the old queue', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    const skill = (id: string, added: string, author: string | null = null) => sql`
+      INSERT INTO skills_v1_skills (skill_id, description, manifest_yaml, body_md, author_user_id, created_at)
+      VALUES (${id}, 'd', ${`name: ${id}`}, '', ${author}, ${added})
+    `.execute(db);
+    const admitted = (id: string, who: string | null, decided: string, status = 'admitted', kind = 'share') => sql`
+      INSERT INTO skills_v1_catalog_requests (request_id, kind, skill_id, requested_by_user_id, source_owner_user_id, status, decided_at)
+      VALUES (${`${id}-${who}-${decided}`}, ${kind}, ${id}, 'x', ${who}, ${status}, ${decided})
+    `.execute(db);
+    await skill('last-one', '2026-01-01');
+    await admitted('last-one', 'noor', '2026-01-02');
+    await admitted('last-one', 'dana', '2026-02-02');
+    await admitted('last-one', 'sam', '2026-03-03', 'rejected');
+    // Added again by an admin after Noor's was deleted.
+    await skill('added-again', '2026-05-05');
+    await admitted('added-again', 'noor', '2026-01-02');
+    await skill('has-one', '2026-01-01', 'sam');
+    await admitted('has-one', 'noor', '2026-01-02');
+    await skill('asked-for', '2026-01-01');
+    await admitted('asked-for', null, '2026-01-02', 'admitted', 'cold-start');
+    await skill('an-admins', '2026-01-01');
+    for (let twice = 0; twice < 2; twice++) await runSkillsMigration(db);
+    const rows = await db.selectFrom('skills_v1_skills').select(['skill_id', 'author_user_id']).orderBy('skill_id').execute();
+    expect(rows.map((r) => [r.skill_id, r.author_user_id])).toEqual([
+      ['added-again', null],
+      ['an-admins', null],
+      ['asked-for', null],
+      ['has-one', 'sam'],
+      ['last-one', 'dana'],
+    ]);
+  });
+
   it('lets one question wait for each skill of each person', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
