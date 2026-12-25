@@ -1021,6 +1021,20 @@ describe('a message is in its chat or in the box, not in both', () => {
     });
   });
 
+  it('and a permission’s reply that was never saved keeps its file, however often Resend fails', async () => {
+    await show();
+    const file = { attachmentId: 'att-1', displayName: 'notes.pdf', mediaType: 'application/pdf' };
+    shell.answerGrant({ ...GRANT, conversationId: HERE, attachments: [file] as never[] });
+    await act(async () => stream.onError('Gmail isn’t signed in yet.', { messageNotSaved: true }));
+    for (const times of [1, 2]) {
+      sendMock.mockRejectedValueOnce(failed);
+      fireEvent.click(screen.getByRole('button', RESEND));
+      await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(times));
+      await act(async () => {});
+      expect(sendMock).toHaveBeenLastCalledWith({ agentId: 'a-quill', conversationId: HERE, text: GRANT.text, attachmentIds: ['att-1'] });
+    }
+  });
+
   describe('when it is the same words again, on purpose, and only the first ones arrived', () => {
     const second = async (rerender: (ui: ReactElement) => void) => {
       await loseAnswer('go on');
