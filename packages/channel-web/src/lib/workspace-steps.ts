@@ -177,6 +177,11 @@ export interface WorkspaceStep {
    * summary the agent gave it goes to the steps it also stood for.
    */
   hidden?: true;
+  /**
+   * A row but no count: a skill that didn't open and that we can't name. "Used
+   * a skill, skill" says nothing, and the row has it.
+   */
+  uncounted?: true;
 }
 
 /**
@@ -626,7 +631,9 @@ export const skillTitleFromId = (id: string): string => titleOf({ id });
  *     Skills come first: "Used 2 skills, ran 3 commands" (2026-12-24). A
  *     panel of one step is just that step — and when that one step failed,
  *     its whole row, status included: "Restarting with dev services — didn't
- *     finish" (Vinay, 2026-12-24, TASK-1259).
+ *     finish" (Vinay, 2026-12-24, TASK-1259). So does a panel of nothing but
+ *     skills that didn't open: "Using Ticket triage" alone would sound as if
+ *     one had.
  *   * Then ", N waiting for you" when a step is held, because that one needs
  *     the reader to act.
  *
@@ -655,7 +662,7 @@ export function stepsTitle(
   const current = running ?? (opts.live === true && waiting === 0 ? steps[steps.length - 1] : undefined);
   if (current !== undefined) return `${current.doing ?? baseText(current)}…`;
   if (steps.length === 1 && steps[0]!.status === 'failed') return steps[0]!.text;
-  const base = steps.length === 1 && !isUsedSkill(steps[0]!) ? baseText(steps[0]!) : summary(steps);
+  const base = steps.length === 1 && steps[0]!.skill === undefined ? baseText(steps[0]!) : summary(steps);
   // A comma, not an interpunct: it has to read as "and also" to somebody who
   // has never thought about typography.
   if (waiting > 0) return `${base}, ${waiting} waiting for you`;
@@ -699,9 +706,12 @@ export const isUsedSkill = (step: WorkspaceStep): step is WorkspaceStep & { skil
  */
 function summary(all: readonly WorkspaceStep[]): string {
   const used = new Set(all.filter(isUsedSkill).map((s) => s.skill)).size;
-  const steps = all.filter((s) => s.skill === undefined);
-  // Only skills that didn't open: one of them speaks for all, and the reader needs the one that waits most.
-  if (used === 0 && steps.length === 0) return baseText(all.find((s) => s.status === 'waiting') ?? all[all.length - 1]!);
+  const steps = all.filter((s) => s.skill === undefined && s.uncounted !== true);
+  // Only skills that didn't open. One speaks for all: the one that waits, or the last, with how it ended.
+  if (used === 0 && steps.length === 0) {
+    const waiting = all.find((s) => s.status === 'waiting');
+    return waiting === undefined ? all[all.length - 1]!.text : baseText(waiting);
+  }
   const order: (StepKind | 'other')[] = [];
   const counts = new Map<StepKind | 'other', number>();
   for (const s of steps) {
@@ -779,11 +789,13 @@ function isHidden(call: WorkspaceToolCall): boolean {
  * Memories just found, as if the agent still searched: for the end of a reply
  * that is still being written. The title says "Searching memory…" until the
  * agent does something else, like it does for any other step. Without this it
- * would fall back to the step before it, or to nothing.
+ * would fall back to the step before it, or to nothing. Not while a step with a
+ * row still runs beside it, or waits: the title is that one's.
  */
 export function stillSearching(calls: readonly WorkspaceToolCall[]): WorkspaceToolCall[] {
-  const last = [...calls].reverse().find((call) => isFoundMemory(call) || !(isHidden(call) || PLUMBING_TOOL_NAMES.has(call.name)));
-  if (last === undefined || !isFoundMemory(last) || calls.some((call) => call.status === 'waiting')) return [...calls];
+  const shown = calls.filter((call) => isFoundMemory(call) || !(isHidden(call) || PLUMBING_TOOL_NAMES.has(call.name)));
+  const last = shown.at(-1);
+  if (last === undefined || !isFoundMemory(last) || shown.some((call) => call.status === 'running' || call.status === 'waiting')) return [...calls];
   return calls.map((call) => (call === last ? { ...call, status: 'running' } : call));
 }
 
@@ -817,6 +829,7 @@ export function shapeSteps(
     const intent = fenceLine(call.intent ?? null, STEP_INTENT_MAX_CHARS);
     const skill = call.skill !== undefined && !isBuiltInSkill(call.skill) ? call.skill : undefined;
     const hidden = isHidden(call);
+    const uncounted = call.name === 'Skill' && skill === undefined && call.status !== 'done';
     steps.push({
       text,
       status: call.status,
@@ -826,6 +839,7 @@ export function shapeSteps(
       ...(intent !== null && intent.length > 0 ? { intent } : {}),
       ...(skill !== undefined ? { skill, ...skillWords(skillTitleFromId(skill), call.status) } : {}),
       ...(hidden ? { hidden } : {}),
+      ...(uncounted ? { uncounted } : {}),
     });
   }
   return { label: stepsTitle(steps.filter((s) => s.hidden !== true)), steps };

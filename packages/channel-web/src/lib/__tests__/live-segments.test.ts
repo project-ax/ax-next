@@ -74,6 +74,15 @@ describe('live segments', () => {
       expect(read([...all([bash, m]), { text: 'Here it is.', callIds: [] }], [bash, m])).toEqual([['', 'Ran a command', 1], ['agent', 'Here it is.']]);
     });
 
+    it('leaves the line to what is still running beside it', () => {
+      const [running, opening] = [{ ...call('b'), status: 'running' }, { ...call('s', 'Skill'), skill: 'ticket-triage', status: 'running' }] as const;
+      expect(read(all([running, recall('m')]), [running, recall('m')])).toEqual([['', 'Running a command…', 1]]);
+      expect(read(all([opening, recall('m')]), [opening, recall('m')])).toEqual([['', 'Using Ticket triage…', 1]]);
+      // Then the memory was the last thing it did.
+      const ran = call('b');
+      expect(read(all([ran, recall('m')]), [ran, recall('m')])).toEqual([['', 'Searching memory…', 2]]);
+    });
+
     it('leaves the line to what waits for the reader', () => {
       const held: WorkspaceToolCall = { ...call('b'), status: 'waiting' };
       expect(read(all([held, recall('m')]), [held, recall('m')])).toEqual([['', 'Ran a command, 1 waiting for you', 1]]);
@@ -82,6 +91,16 @@ describe('live segments', () => {
     it('has nothing to draw when that is all there is', () => {
       expect(liveReplyMessages(all([offer]), [offer])).toEqual([]);
       expect(read([...all([recall('m')]), { text: 'Hello.', callIds: [] }], [recall('m')])).toEqual([['agent', 'Hello.']]);
+    });
+
+    it('has nothing to draw for blank lines either', () => {
+      const blank = { text: '\n\n', callIds: [] };
+      expect(liveReplyMessages([...all([recall('m')]), blank], [recall('m')])).toEqual([]);
+      expect(liveReplyMessages(all([offer], '\n\n'), [offer])).toEqual([]);
+      expect(liveReplyMessages([blank], [])).toEqual([]);
+      // Its words stay as they came.
+      expect(read([{ text: '\n\nHello.\n', callIds: [] }], [])).toEqual([['agent', '\n\nHello.\n']]);
+      expect(read(all([call('b')], '\n\n'), [call('b')])).toEqual([['\n\n', 'Ran a command', 1]]);
     });
 
     it('stays one reply around them', () => {

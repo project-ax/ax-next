@@ -1151,6 +1151,18 @@ describe('a turn that used skills and memories', () => {
     live.unmount();
   });
 
+  it('is thinking again when only blank lines came after a search', async () => {
+    let say!: (h: (stream: Stream) => void) => void;
+    const live = goLive((h) => { say = (run) => run(h); });
+    await screen.findByText('Thinking…');
+    await act(async () => say((h) => stream(h, [DID[5]!].map(({ why: _why, ...rest }) => rest))));
+    expect(readPanel(live.container).label).toBe('Choosing memory sources…');
+    await act(async () => say((h) => h.onText('\n\n')));
+    expect(live.container.querySelector('[data-testid="workspace-steps"]')).toBeNull();
+    expect(screen.getByText('Thinking…')).toBeInTheDocument();
+    live.unmount();
+  });
+
   it('has a call that never came back as still going', async () => {
     const turns = stored(DID.slice(0, 3), null).slice(0, -1);
     const reloaded = render(<AgentConversation {...conversationProps(await reloadThread(turns))} />);

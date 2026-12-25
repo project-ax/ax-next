@@ -42,7 +42,8 @@ export function appendLiveCall(segments: readonly LiveSegment[], callId: string)
  * shaped into rows, `agent` otherwise. The last keeps the id `pending-agent`.
  * Calls with no row still make a `steps` message of the words before them, as
  * the stored thread does, so the reply stays one reply (`lib/reply-groups`).
- * With no words either there is nothing to draw, and no message.
+ * With no words either there is nothing to draw, and no message. Blank lines
+ * are no words.
  * A call no segment placed (it cannot happen on the wire; a guard) goes with
  * the last segment rather than vanishing.
  */
@@ -69,9 +70,10 @@ export function liveReplyMessages(
     const ids = new Set(seg.callIds);
     const own = calls.filter((c) => ids.has(c.id));
     const panel = shapeSteps(last ? stillSearching(own) : own, connectors);
-    if (panel !== null && (seg.text.length > 0 || panel.label !== '')) {
+    const says = seg.text.trim().length > 0;
+    if (panel !== null && (says || panel.label !== '')) {
       out.push({ kind: 'steps', id, text: seg.text, at: '', stepsLabel: panel.label, steps: panel.steps });
-    } else if (seg.text.length > 0) {
+    } else if (says) {
       out.push({ kind: 'agent', id, text: seg.text, at: '' });
     }
   });

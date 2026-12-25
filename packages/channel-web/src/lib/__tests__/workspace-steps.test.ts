@@ -774,9 +774,34 @@ describe('the closed line, with skills', () => {
     expect(title(skill('a', { status: 'failed' }), command('1'))).toBe('Ran a command');
     expect(title(skill('a', { status: 'failed' }), skill('a', { id: '2' }))).toBe('Used a skill');
     expect(title(skill('a', { status: 'settled' }), skill('b'), command('1'))).toBe('Used a skill, ran a command');
-    // Nothing but those: the step's own words, as for any other tool.
-    expect(title(skill('a', { status: 'failed' }))).toBe("Using A — didn't finish");
-    expect(title(skill('a', { status: 'failed' }), skill('a', { id: '2', status: 'failed' }))).toBe('Using A');
+  });
+
+  it('never sounds as if one opened when none did', () => {
+    const [failed, settled] = [{ status: 'failed' }, { status: 'settled' }] as const;
+    expect(title(skill('a', failed))).toBe("Using A — didn't finish");
+    expect(title(skill('a', failed), skill('a', { id: '2', ...failed }))).toBe("Using A — didn't finish");
+    expect(title(skill('a', failed), skill('b', failed))).toBe("Using B — didn't finish");
+    expect(title(skill('a', settled))).toBe('Using A — no longer waiting for you');
+    expect(title(skill('a', failed), skill('b', settled))).toBe('Using B — no longer waiting for you');
+  });
+
+  it('has a call that named no skill and opened none as a row, and says nothing of it beside other things', () => {
+    // Asked for by its title, which isn't how one is opened.
+    const byTitle = (status: WorkspaceToolCall['status']) => done({ id: `t-${status}`, name: 'Skill', detail: 'Ticket Triage', status });
+    expect(title(byTitle('failed'), skill('ticket-triage'))).toBe('Used a skill');
+    expect(texts(shapeSteps([byTitle('failed'), skill('ticket-triage')]))).toEqual(["Skill — didn't finish", 'Used Ticket triage']);
+    expect(title(byTitle('failed'), command('1'))).toBe('Ran a command');
+    expect(title(byTitle('settled'), skill('a'), command('1'))).toBe('Used a skill, ran a command');
+    expect(title(byTitle('waiting'), skill('a'))).toBe('Used a skill, 1 waiting for you');
+    // One of AX's own is known by no name either.
+    expect(title(skill('cx-help-desk', { status: 'failed' }), skill('a'))).toBe('Used a skill');
+    // One we can name isn't counted for its name, and needs no mark.
+    expect(shapeSteps([skill('a', { status: 'failed' })])!.steps[0]).not.toHaveProperty('uncounted');
+    // On its own it is all there is to say.
+    expect(title(byTitle('failed'))).toBe("Skill — didn't finish");
+    expect(title(byTitle('waiting'))).toBe('Skill, 1 waiting for you');
+    expect(title(byTitle('settled'))).toBe('Skill');
+    expect(title(byTitle('failed'), skill('a', { status: 'failed' }))).toBe("Using A — didn't finish");
   });
 
   it('still says that one is waiting', () => {
@@ -817,7 +842,7 @@ describe('steps that have no row', () => {
       for (const status of ['done', 'running'] as const) expect(hidden(skill(id, { status })), status).toEqual([true]);
       const failed = shapeSteps([skill(id, { status: 'failed' })])!;
       // The page has no name for one, so it says what it always did.
-      expect(failed.steps).toEqual([{ text: "Skill — didn't finish", doing: 'Skill', status: 'failed', kind: 'other', detail: id }]);
+      expect(failed.steps).toEqual([{ text: "Skill — didn't finish", doing: 'Skill', status: 'failed', kind: 'other', detail: id, uncounted: true }]);
       expect(hidden(skill(id, { status: 'waiting' }))).toEqual([false]);
     }
     expect(shapeSteps([skill('ax-sandbox'), skill('a')])!.label).toBe('Used a skill');
