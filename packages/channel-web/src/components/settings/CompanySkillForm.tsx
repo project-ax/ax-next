@@ -84,7 +84,7 @@ export function CompanySkillForm({ skill, onGone, onSaved, onCancel }: Props) {
   /** The skill everyone has, and nothing to say about it but Save. */
   const isPlainEdit = skill !== null && !isGone && latest === null && !cantBeRead;
   const hasMore = !isPlainEdit || isDirty;
-  // The same button, and another thing to say yes to.
+  // The same button, and another thing to say yes to. Or Discard, where a button for something else was.
   const isTooSoon = useIsTooSoon(JSON.stringify([concern?.message, latest?.revision, isGone]));
   useLeaveGuard(isDirty || busy || isGone);
 
@@ -251,7 +251,7 @@ export function CompanySkillForm({ skill, onGone, onSaved, onCancel }: Props) {
       {!isPlainEdit || concern !== null ? (
         <FormActions submitLabel={submitLabel} busy={busy} disabled={isBlocked} onCancel={onCancel} />
       ) : (
-        <SaveBar dirty={isDirty} busy={busy} disabled={isBlocked} onDiscard={startAgain} />
+        <SaveBar dirty={isDirty} busy={busy} disabled={isBlocked} onDiscard={() => { if (!isTooSoon()) startAgain(); }} />
       )}
     </Form>
   );

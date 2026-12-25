@@ -305,6 +305,46 @@ describe('editing one', () => {
   });
 });
 
+describe('a yes that fails, and leaves Discard where a button was', () => {
+  // The second click of a double click on “Save anyway” or “Save mine anyway” can land on it.
+  async function throwsNothingAway() {
+    press('Discard');
+    expect(box('How to do it')).toHaveValue('Typed.');
+    // Again before the half second is over: the wait starts anew.
+    press('Discard');
+    expect(box('How to do it')).toHaveValue('Typed.');
+    later();
+    press('Discard');
+    expect(box('How to do it')).toHaveValue('Read the whole thread.');
+  }
+
+  it('to a warning', async () => {
+    const server = await edit();
+    server.refuse = [UNSAFE, refusal(500, 'x', 'x')];
+    type('How to do it', 'Typed.');
+    press('Save');
+    await said(UNSAFE.error);
+    later();
+    press('Save anyway');
+    await said('We couldn’t save this just now. Try again.');
+    await throwsNothingAway();
+  });
+
+  it('to saving over someone else’s', async () => {
+    const server = await edit();
+    type('How to do it', 'Typed.');
+    server.skill = DANAS;
+    press('Save');
+    await said(SOMEONE_ELSE);
+    later();
+    server.skill = companySkill({ bodyMd: 'Steps three.', revision: 'three' });
+    server.refuseRead = [refusal(500, 'x', 'Boom')];
+    press('Save mine anyway');
+    await said(`${SOMEONE_ELSE} We couldn’t open the latest just now. Try again.`);
+    await throwsNothingAway();
+  });
+});
+
 describe('a skill that doesn’t open', () => {
   it('can be tried again', async () => {
     const server = companySkillsServer(companySkill());
