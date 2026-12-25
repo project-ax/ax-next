@@ -80,15 +80,15 @@ describe('who takes it from everyone', () => {
     expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Better.\n');
   });
 
-  it.each(ways)('%s: an author who has a copy keeps that one, and gets no other', async (_who, take) => {
+  it.each(ways)('%s: an author who has a copy keeps that one, whatever it is called by now, and gets no other', async (_who, take) => {
     const f = await boot();
     await f.give('noor', 'triage', { steps: 'First\n' });
     await f.shared('noor', 'triage');
-    await f.edit('noor', 'triage', { steps: 'Second\n' });
+    expect(await f.edit('noor', 'triage', { title: 'Inbox triage', steps: 'Second\n' })).toEqual(DONE);
     expect(await take(f)).toEqual(DONE);
     expect(await f.titles('sam')).toEqual([]);
     expect(await own(f, 'noor')).toEqual(['triage']);
-    expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Second\n');
+    expect((await f.reads('noor', 'Inbox triage'))!.steps).toBe('Second\n');
   });
 
   it.each(ways)('%s: with a newer version of it from after the yes, the author keeps that', async (_who, take) => {
@@ -220,6 +220,26 @@ describe('Admin › Skills', () => {
     expect(await adminRemoves(f, 'triage')).toEqual(DONE);
     // The other one is about a skill nobody deleted.
     expect((await f.refusals('noor')).map((r) => r.title)).toEqual(['Report']);
+  });
+
+  it('goes by whose it is once nobody can change that any more', async () => {
+    let meanwhile = async () => {};
+    const f = await boot({
+      services: {
+        // Noor has left. While that is looked up, the skill becomes Sam's.
+        'auth:get-user': async (_ctx, input) => {
+          const { userId } = input as { userId: string };
+          if (userId !== 'noor') return { id: userId, displayName: userId, isAdmin: userId === 'ada' };
+          await meanwhile();
+          return null;
+        },
+      },
+    });
+    await fromBefore(f);
+    meanwhile = async () => void (await f.db.updateTable('skills_v1_skills').set({ author_user_id: 'sam' }).execute());
+    expect(await adminRemoves(f, 'triage')).toEqual(DONE);
+    expect(await own(f, 'sam')).toEqual(['triage']);
+    expect(await own(f, 'noor')).toEqual([]);
   });
 
   it('one nobody shared goes, and one nobody can read', async () => {

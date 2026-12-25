@@ -50,16 +50,18 @@ export function ShareSkillDialog({ skill, onShared, onRename, onChanged, onClose
   /** What there is to say about a press, for the keyboard to land on: another Enter there does nothing. */
   const said = useRef<HTMLDivElement>(null);
   // A press isn't all that can bring a newer version: opening a file does too. What says so stands after all there is
-  // to read, while Share is always in view, so the keyboard goes there each time, and the dialog scrolls with it.
-  const told = useRef(0);
+  // to read, while Share is always in view, so the keyboard goes there each time, and the dialog scrolls with it. The
+  // texts of the files come after that and push it down, so it is kept in view until they go somewhere else.
   useEffect(() => {
-    if (changes > told.current) said.current?.focus();
-    told.current = changes;
+    const notice = said.current;
+    if (changes === 0 || notice === null) return;
+    notice.focus();
+    const grown = new ResizeObserver(() => {
+      if (notice === document.activeElement) notice.scrollIntoView({ block: 'nearest' });
+    });
+    grown.observe(notice.parentElement!);
+    return () => grown.disconnect();
   }, [changes]);
-  // The texts of the files come after that, and push it down.
-  useEffect(() => {
-    if (said.current !== null && said.current === document.activeElement) said.current.scrollIntoView?.({ block: 'nearest' });
-  }, [texts.files, texts.replaces]);
 
   const replaces = compares && (shown === null || shown.replacesVersion !== null);
   const what = replaces ? 'It takes the place of the one everyone else has' : `Every agent at ${company} will know it`;

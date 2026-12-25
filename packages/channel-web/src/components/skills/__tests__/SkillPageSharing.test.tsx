@@ -7,7 +7,7 @@ import { LeaveGuardHost } from '@/lib/leave-guard';
 import { UserProvider } from '@/lib/user-context';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { SkillPage } from '../SkillPage';
-import { COMPARE_AGAIN, refusal, shared, skill, skillsServer, UNCHECKED, UNCHECKED_SAVE, type Everyones, type StoredSkill } from './skills-server';
+import { COMPARE_AGAIN, refusal, shared, skill, skillsServer, UNCHECKED, UNCHECKED_SAVE, type Everyones, type SkillsServer, type StoredSkill } from './skills-server';
 
 let warn: MockInstance;
 let waited = 0;
@@ -529,20 +529,22 @@ describe('sharing your version, when everyone has another', () => {
 
   describe('when a file they open is of a newer version', () => {
     const file = (contents: string) => [{ path: 'tone.md', contents }];
-    /** The next reads of the files are of these versions, and so is everything after that. */
-    async function openTone(...versions: string[]) {
+    const changed = (server: SkillsServer, version: string) =>
+      void (server.skills[0]!.everyones = { ...THEIRS, version, steps: `The steps of ${version}`, files: file(`Tone of ${version}`) });
+    /** Everyone's is this version by the time the files are read. The reads after that get `then`, if there is one. */
+    async function openTone(version: string, then: Promise<Response> | null = null) {
       const dialog = await compare({ files: file('Short'), everyones: { ...THEIRS, files: file('Kind') } });
+      let reads = 0;
       dialog.server.intercept = (_method, path) => {
-        const version = path.endsWith('/share/files') ? versions.shift() : undefined;
-        if (version !== undefined) {
-          dialog.server.skills[0]!.everyones = { ...THEIRS, version, steps: `The steps of ${version}`, files: file(`Tone of ${version}`) };
-        }
-        return null;
+        if (!path.endsWith('/share/files')) return null;
+        reads += 1;
+        if (reads === 1) changed(dialog.server, version);
+        return reads === 1 || then === null ? null : then.then((r) => r.clone());
       };
       const tone = dialog.ask.getByRole('button', { name: 'tone.md · changed' });
       tone.focus();
       fireEvent.click(tone);
-      await dialog.ask.findByText('Short');
+      if (then === null) await dialog.ask.findByText('Short');
       return dialog;
     }
 
@@ -562,10 +564,16 @@ describe('sharing your version, when everyone has another', () => {
       expect(server.shares.map((s) => s.replacesVersion)).toEqual(['v2']);
     });
 
-    it('and when it changes again', async () => {
-      const { ask } = await openTone('v2', 'v3');
+    it('and when it changes again, wherever they are by then', async () => {
+      let answer!: (files: Response) => void;
+      const { server, ask } = await openTone('v2', new Promise<Response>((resolve) => (answer = resolve)));
+      await waitFor(() => expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN));
+      ask.getByRole('button', { name: 'Cancel' }).focus();
+      changed(server, 'v3');
+      answer(Response.json({ files: file('Short'), replaces: file('Tone of v3'), replacesVersion: 'v3' }));
+      const twice = 'Everyone’s version has changed 2 times since you read it. Compare them again.';
+      await waitFor(() => expect(document.activeElement).toHaveTextContent(twice));
       expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('The steps of v3');
-      expect(document.activeElement).toHaveTextContent('Everyone’s version has changed 2 times since you read it. Compare them again.');
     });
 
     it('leaves the keyboard alone when it is of the same one', async () => {

@@ -352,7 +352,6 @@ async function takeFromEveryone(tx: Tx, skill: StoredSkill, authorLeft: boolean)
   const title = isTaken(skill.title) ? freeTitle(skill.title, 'company', isTaken) : skill.title;
   const ids = await idsNotFor(tx, owner);
   const id = isUsableId(wanted) && !ids.has(wanted) ? wanted : skillIdFromTitle(title, ids);
-  const asItWas = id === row.skill_id && title === skill.title;
   const now = new Date();
   await tx
     .insertInto('skills_v1_user_skills')
@@ -360,7 +359,7 @@ async function takeFromEveryone(tx: Tx, skill: StoredSkill, authorLeft: boolean)
       owner_user_id: owner,
       skill_id: id,
       description: row.description,
-      manifest_yaml: asItWas ? row.manifest_yaml : renameSkillManifest(row.manifest_yaml, id, title),
+      manifest_yaml: renameSkillManifest(row.manifest_yaml, id, title),
       body_md: row.body_md,
       version: row.version,
       source_url: row.source_url,

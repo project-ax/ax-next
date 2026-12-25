@@ -256,7 +256,8 @@ export function skillsServer(
         Object.assign(found, { share: { state, nameTaken: null }, sharing: server.admin ? 'shared' : found.sharing });
         return Response.json({ status: server.admin ? 'shared' : 'waiting' });
       }
-      if (!found.mine && !server.admin) return forbidden();
+      // Whoever shared it, also without a copy of their own.
+      if (!found.mine && !server.admin && found.share?.keptBy !== undefined) return forbidden();
       const waits = found.share?.state === 'waiting' || found.share?.state === 'change-waiting';
       if (query === 'only=request') {
         if (!waits) return refusal(409, 'sharing-changed', 'An admin has answered already.');
