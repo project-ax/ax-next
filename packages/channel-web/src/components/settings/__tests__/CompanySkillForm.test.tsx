@@ -829,18 +829,20 @@ describe('Advanced', () => {
     expect(server.writes[0]!.skillMd).toBe(text.replace('MIT', 'ISC').replace('Sort new', 'Sort all'));
   });
 
-  const LINK = 'What comes after “sourceUrl:” has to be a web address that starts with https://.';
+  const LINK = 'What comes after “sourceUrl:” has to be a web address with https:// and a name, such as https://example.com. A number won’t do.';
   const FENCED = (lines: string) => `---\ntitle: X\n${lines}\n---\nz`;
   it.each([
     ['Put outages first.', 'It has to start with a line of three dashes, then “title:” and “description:”, then three dashes again.'],
     ['---\njust words\n---\nz', 'Between the dashes it needs a line with “title:” and one with “description:”.'],
-    [FENCED('description: Sort tickets: urgent first'), 'Look between the dashes for a text with a colon in it and no quotes around it, for a missing quote, or for a line that starts too far in.'],
+    [FENCED('description: Sort tickets: urgent first'), 'Something between the dashes is in the way. Most often it’s a text with a colon in it and no quotes around it, a missing quote, or a tab or too many spaces before a line.'],
+    [FENCED('title: Y\ndescription: y'), 'Something is there twice between the dashes. What stands before the colon can be there only once.'],
     [FENCED(`description: ${'x'.repeat(300)}`), 'It needs a “description:” of up to 240 characters.'],
     [FENCED('version: 1.5\ndescription: y'), 'What comes after “version:” has to be a whole number.'],
     [FENCED('connectors: Help desk\ndescription: y'), 'What comes after “connectors:” has to be a list of up to 64 connector ids.'],
     [FENCED('token: abc\ndescription: y'), 'It has a line for a password, a token or a key. Those are for a connector, and never go in a skill.'],
     [FENCED('packages: {}\ndescription: y'), 'Sites, passwords and tools are for a connector now. Take out “capabilities:”, “allowedHosts:”, “credentials:”, “mcpServers:” and “packages:”.'],
     [FENCED('sourceUrl: a.example\ndescription: y'), LINK],
+    [FENCED('sourceUrl: https://10.0.0.1/a\ndescription: y'), LINK],
   ])('keeps raw text that we can’t read as fields, and says what is wrong: %j', async (text, why) => {
     const server = add();
     openAdvanced();

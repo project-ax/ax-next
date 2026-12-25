@@ -26,11 +26,12 @@ const NEEDS = 'Between the dashes it needs a line with “title:” and one with
 const PROBLEM: Partial<Record<RawProblem, string>> = {
   'no-fence': 'It has to start with a line of three dashes, then “title:” and “description:”, then three dashes again.',
   'invalid-yaml':
-    'Look between the dashes for a text with a colon in it and no quotes around it, for a missing quote, or for a line that starts too far in.',
+    'Something between the dashes is in the way. Most often it’s a text with a colon in it and no quotes around it, a missing quote, or a tab or too many spaces before a line.',
+  doubled: 'Something is there twice between the dashes. What stands before the colon can be there only once.',
   'invalid-description': 'It needs a “description:” of up to 240 characters.',
   'invalid-version': 'What comes after “version:” has to be a whole number.',
   'invalid-connector': 'What comes after “connectors:” has to be a list of up to 64 connector ids.',
-  'bad-link': 'What comes after “sourceUrl:” has to be a web address that starts with https://.',
+  'bad-link': 'What comes after “sourceUrl:” has to be a web address with https:// and a name, such as https://example.com. A number won’t do.',
   'inline-secret-forbidden': 'It has a line for a password, a token or a key. Those are for a connector, and never go in a skill.',
   'capability-block-forbidden':
     'Sites, passwords and tools are for a connector now. Take out “capabilities:”, “allowedHosts:”, “credentials:”, “mcpServers:” and “packages:”.',

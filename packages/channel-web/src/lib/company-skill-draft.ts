@@ -134,7 +134,7 @@ export function writesTheSame(a: Draft, b: Draft, id: string | null): boolean {
 }
 
 /** Why raw text can't be read as fields. */
-export type RawProblem = ManifestCode | 'no-fence' | 'bad-link';
+export type RawProblem = ManifestCode | 'no-fence' | 'bad-link' | 'doubled';
 
 /** The fields again, from the raw text, or why it can't be read. */
 export function withFields(draft: Draft, id: string | null): Draft | RawProblem {
@@ -145,7 +145,10 @@ export function withFields(draft: Draft, id: string | null): Draft | RawProblem 
   const asIs = parseSkillManifest(manifestYaml);
   // A new skill needs no id in there, and `skillMdOf` puts back the one that a skill has.
   const parsed = asIs.ok || asIs.code !== 'invalid-name' ? asIs : parseSkillManifest(editSkillManifest(manifestYaml, { name: 'new' }));
-  if (!parsed.ok) return parsed.code === 'invalid-manifest' && /^sourceUrl\s*:/m.test(manifestYaml) ? 'bad-link' : parsed.code;
+  if (!parsed.ok) {
+    if (parsed.code === 'invalid-manifest' && /^sourceUrl\s*:/m.test(manifestYaml)) return 'bad-link';
+    return parsed.message.startsWith('duplicated mapping key') ? 'doubled' : parsed.code;
+  }
   const { title, extra, description, connectors } = parsed.value;
   // One that won't do stays in its field, to be put right there.
   const written = title ?? (typeof extra['title'] === 'string' ? extra['title'] : undefined);

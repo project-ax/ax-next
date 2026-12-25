@@ -163,6 +163,7 @@ describe('the fields, from the raw text', () => {
     ['---\njust words\n---\ny', 'invalid-manifest'],
     ['---\ntitle: "x\n---\ny', 'invalid-yaml'],
     ['---\ntitle: X\ndescription: Sort tickets: urgent first\n---\ny', 'invalid-yaml'],
+    ['---\ntitle: X\ntitle: Y\ndescription: x\n---\ny', 'doubled'],
     ['---\ntitle: No description\n---\ny', 'invalid-description'],
     [`---\ntitle: X\ndescription: ${'x'.repeat(300)}\n---\ny`, 'invalid-description'],
     ['---\ntitle: X\ndescription: x\nversion: 1.5\n---\ny', 'invalid-version'],
