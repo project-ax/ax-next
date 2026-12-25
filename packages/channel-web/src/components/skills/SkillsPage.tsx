@@ -4,18 +4,15 @@
  *
  * Titles, descriptions and names are other people's text, so they are only ever text here.
  */
-import { useState } from 'react';
-import { Plus, Search } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import type { SkillItem, SkillsPageData } from '@ax/skills';
-import { AsyncState, Button, Card, EmptyState, List, ListPage, ListRow, Section, Text, TextField } from '@project-ax/ui';
+import { AsyncState, Button, Card, EmptyState, List, ListPage, ListRow, Section } from '@project-ax/ui';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { readNoticeTone } from '@/lib/read-register';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
 import { useSkills } from '@/lib/skills-api';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
-
-/** With more skills than this, the list gets a search field. */
-const A_LOT = 8;
+import { useSkillSearch } from './SkillSearch';
 
 interface Props {
   onNavigate: (route: WorkspaceRoute) => void;
@@ -57,27 +54,11 @@ export function SkillsPage({ onNavigate, onTeach }: Props) {
   );
 }
 
-function matches(skill: SkillItem, words: string): boolean {
-  return [skill.title, skill.description, skill.author ?? ''].some((text) => text.toLowerCase().includes(words));
-}
-
 function Skills({ data: { skills }, onNavigate }: { data: SkillsPageData; onNavigate: Props['onNavigate'] }) {
-  const [search, setSearch] = useState('');
-  const many = skills.length > A_LOT;
-  // Always in the server's order, which is the agents' own.
-  const found = many ? skills.filter((s) => matches(s, search.trim().toLowerCase())) : skills;
-  const mine = found.filter((s) => s.mine);
-  const team = found.filter((s) => !s.mine);
+  const { field, mine, team } = useSkillSearch(skills);
   return (
     <>
-      {many && (
-        <>
-          <TextField label="Search skills" hideLabel type="search" icon={Search} placeholder="Search" value={search} onChange={setSearch} />
-          <Text role="meta" live="polite">
-            {found.length === 0 && <>Nothing called “{search.trim()}”.</>}
-          </Text>
-        </>
-      )}
+      {field}
       {mine.length > 0 && <SkillList label="Your skills" skills={mine} onNavigate={onNavigate} />}
       {team.length > 0 && (
         <Section title="From your team">

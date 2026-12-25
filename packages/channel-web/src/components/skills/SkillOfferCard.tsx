@@ -12,19 +12,16 @@ import { useRef, useState, type ReactNode } from 'react';
 import type { Offer } from '@ax/skills';
 import { Button, CustomSection, Inline, ListRow, Notice, Stack, Text } from '@project-ax/ui';
 import { ReadingBox } from '@/composites/ReadingBox';
-import { pushPath } from '@/lib/app-history';
 import { useAskingCard } from '@/lib/asking-card';
 import { consentRegionOf } from '@/lib/consent-focus';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { useKeepsChat } from '@/lib/kept-chat';
-import { leaveThen } from '@/lib/leave-guard';
-import { linkOf, routeLinkProps } from '@/lib/route-link';
+import { linkOf, openRoute, routeLinkProps } from '@/lib/route-link';
 import { holdSkillOffer, letGoOfSkillOffer, refreshSkillOffers, settleSkillOffer } from '@/lib/skill-offers';
 import { declineOffer, isConcern, readOfferFiles, saveOffer, SkillRefused, type Concern } from '@/lib/skills-api';
 import { useIsTooSoon } from '@/lib/stray-press';
 import { useIsAdmin } from '@/lib/user-context';
-import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
 import { PlainText } from './PlainText';
 import { COPY_IT, OTHERS_KEEP, saveReaches, SkillEditDialog } from './SkillEditDialog';
 import { SkillFiles } from './SkillFiles';
@@ -147,9 +144,8 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
 
   /** Two of these can be on screen, so each button and box says which one it is of. */
   const name = replacesTitle ?? offer.title;
-  const go = (to: WorkspaceRoute) => leaveThen(() => pushPath(workspaceRoutePath(to)));
   const openIt = (id: string, intent: 'secondary' | 'quiet') => (
-    <Button intent={intent} size="sm" aria-label={`Open the skill, ${name}`} {...linkOf(routeLinkProps({ kind: 'skill', id }, go))}>
+    <Button intent={intent} size="sm" aria-label={`Open the skill, ${name}`} {...linkOf(routeLinkProps({ kind: 'skill', id }, openRoute))}>
       Open the skill
     </Button>
   );
