@@ -74,6 +74,12 @@ describe('the row', () => {
     expect(screen.getByTestId('reply-actions')).toHaveTextContent(/^12:00 PM$/);
   });
 
+  it('has no Copy when all the words are a link that the chat hides', () => {
+    show(reply({ words: ['📎 [Download poem.pdf](ax://artifact/abc123)'] }));
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByTestId('reply-actions')).toHaveTextContent(/^12:00 PM$/);
+  });
+
   it('isn’t there while the reply is being written', () => {
     show(reply({ at: '', memoryUsed }), { isFinished: false });
     expect(screen.queryByTestId('reply-actions')).toBeNull();
@@ -108,6 +114,12 @@ describe('Copy', () => {
     expect(copy()).toHaveAccessibleName('Copied');
     expect(onCopied).toHaveBeenCalledTimes(1);
     expect(refusals()).toEqual([]);
+  });
+
+  it('leaves out what the chat hides', async () => {
+    show(reply({ words: ['Your poem is ready. [Download poem.pdf](ax://artifact/abc123) Enjoy it.'] }));
+    await press(copy());
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('Your poem is ready. Enjoy it.');
   });
 
   it('is Copy again two seconds after the last press', async () => {

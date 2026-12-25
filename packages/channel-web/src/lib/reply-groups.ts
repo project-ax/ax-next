@@ -35,6 +35,7 @@ import type {
   ThreadMessage,
   ThreadVisual,
 } from './workspace-types';
+import { withoutFileLinks } from './without-file-links';
 import type { WorkspaceStep } from './workspace-steps';
 
 /**
@@ -167,12 +168,13 @@ const hasSomething = (r: ReplyGroup): boolean =>
 
 /**
  * What a reply said, as it was written (its Markdown), for a copy of it: its stretches in order with an empty line
- * between two. The blank lines around a stretch depend on where the calls cut the reply, so they are left out, and the
+ * between two, without the links to files that the chat doesn't show. The blank lines around a stretch depend on where the calls cut the reply, so they are left out, and the
  * words are the same while the reply comes in and after a reload. A first line keeps its indent, which can be code.
  */
 export function replyWords(r: ReplyGroup): string {
   return r.parts
-    .flatMap((p) => (p.kind === 'text' ? [p.text.replace(/^(?:[^\S\n]*\n)+/, '').trimEnd()] : []))
+    .flatMap((p) => (p.kind === 'text' ? [withoutFileLinks(p.text).replace(/^(?:[^\S\n]*\n)+/, '').trimEnd()] : []))
+    .filter((words) => words !== '')
     .join('\n\n');
 }
 
