@@ -30,6 +30,7 @@ export const quotes: SampleOffer = {
   files: [],
   replaces: null,
   replacesTitle: null,
+  everyoneHas: null,
   createdAt: ago(3),
   contents: [],
 };
@@ -50,6 +51,9 @@ const notes = {
 
 /** A change to a skill you have, which gets a new name as well. */
 export const change: SampleOffer = { ...quotes, ...notes, title: 'Notes from a meeting' };
+
+/** A change to one that everyone has. */
+export const everyones: SampleOffer = { ...quotes, ...notes, title: 'Meeting notes', everyoneHas: 'this' };
 
 const report = Array.from({ length: 60 }, (_, i) => `| Item ${i + 1} | ${(i * 37) % 400} | ${(i * 53) % 700} |`).join('\n');
 /** A change that brings a file, rewrites one and leaves two alone. */

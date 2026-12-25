@@ -5,6 +5,7 @@ import {
   change,
   changedSince,
   elsewhere,
+  everyones,
   failed,
   flagged,
   gone,
@@ -23,7 +24,7 @@ import { screen, type ScreenOptions } from './lib/screen';
 
 export default { title: 'Workspace/Skill offers' } satisfies Meta;
 
-type More = Pick<ScreenOptions, 'answers' | 'play' | 'showsFailure'>;
+type More = Pick<ScreenOptions, 'answers' | 'play' | 'showsFailure' | 'user'>;
 
 const at =
   (path: string, heading: string) =>
@@ -96,6 +97,7 @@ const opensFiles: More = {
 export const Asked = inChat([quotes]);
 export const Offered = inChat([idea]);
 export const Change = inChat([change]);
+export const ChangeForEveryone = inChat([everyones], { user: 'member' });
 export const Files = inChat([withFiles]);
 export const FilesOpen = inChat([withFiles], opensFiles);
 export const VeryLong = inChat([long]);
@@ -112,6 +114,7 @@ export const TodayAsked = onToday([quotes]);
 export const TodayIdeas = onToday(ideas);
 export const TodayIdeaOpen = onToday(ideas, { play: press(['“Compare quotes” could be a skill'], /which one to take/) });
 export const TodayChange = onToday([change]);
+export const TodayChangeForEveryone = onToday([everyones]);
 export const TodayFiles = onToday([withFiles], opensFiles);
 export const TodayVeryLong = onToday([long]);
 export const TodayHostile = onToday([hostile, { ...hostile, offerId: '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d', kind: 'offered' }]);

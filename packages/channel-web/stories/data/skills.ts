@@ -1,11 +1,11 @@
-import type { BundleFile, SkillItem, SkillPageData, SkillsPageData } from '@ax/skills';
+import type { BundleFile, SkillItem, SkillPageData, SkillShare, SkillsPageData } from '@ax/skills';
 import { status, type Answers } from '../lib/answers';
 
 const NOOR = 'Noor Haddad';
 const DANA = 'Dana Kim';
 
 /** Your own, seen only by your agents. */
-const own = (id: string, title: string, description: string, over: Partial<SkillItem> = {}): SkillItem => ({
+export const own = (id: string, title: string, description: string, over: Partial<SkillItem> = {}): SkillItem => ({
   id,
   title,
   description,
@@ -46,8 +46,14 @@ const manySkills: SkillItem[] = [
 ];
 
 const list = (items: SkillItem[]): Answers => ({ 'GET /api/skills': { canTeach: true, skills: items } satisfies SkillsPageData });
-const one = (item: SkillItem, steps: string, files: BundleFile[] = []): Answers => ({
-  [`GET /api/skills/${item.id}`]: { ...item, canTeach: true, steps, files: files.map((f) => f.path), revision: 'sample' } satisfies SkillPageData,
+/** As an admin gets it, who can stop sharing a colleague's too. */
+export const one = (
+  item: SkillItem,
+  steps: string,
+  files: BundleFile[] = [],
+  share: SkillShare | null = { state: item.sharing, nameTaken: null },
+): Answers => ({
+  [`GET /api/skills/${item.id}`]: { ...item, canTeach: true, steps, files: files.map((f) => f.path), revision: 'sample', share } satisfies SkillPageData,
   [`GET /api/skills/${item.id}/files`]: { files },
 });
 

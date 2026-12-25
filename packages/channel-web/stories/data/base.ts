@@ -75,6 +75,8 @@ export const baseAnswers: Answers = {
   'GET /api/workspace/decisions': { decisions: [] } satisfies DecisionsPage,
   'GET /api/workspace/grants': { grants: [] } satisfies GrantsPage,
   'GET /api/skill-offers': { offers: [] },
+  'GET /api/skill-share-requests': { requests: [] },
+  'GET /api/skill-share-refusals': { refusals: [] },
   'GET /api/workspace/self-changes': { changes: [] } satisfies SelfChangesResponse,
   'GET /api/workspace/tasks': { tasks: [], unavailableAgents: [] } satisfies TasksResponse,
 };
