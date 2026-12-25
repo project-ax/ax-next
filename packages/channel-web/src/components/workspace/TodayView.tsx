@@ -50,6 +50,7 @@ import {
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import type { SkillOffers } from '@/lib/skill-offers';
 import type { ShareRequests } from '@/lib/skill-sharing';
+import { useFocusInView } from '@/lib/focus-in-view';
 import { useStrayPressGuard } from '@/lib/stray-press';
 import { todayQueue, waitingOnYou } from '@/lib/today-queue';
 import type { TasksReadError } from '@/lib/workspace-tasks';
@@ -300,6 +301,7 @@ export function TodayView({
   const waiting = waitingOnYou({ decisions: readDecisions, grants, tasks, offers: skillOffers.waiting, shareRequests: shareRequests.waiting });
   const askedFor = skillOffers.shown.filter((o) => o.kind === 'asked');
   const ideas = skillOffers.shown.filter((o) => o.kind !== 'asked');
+  useFocusInView();
   useStrayPressGuard([
     ...(filter === 'needs'
       ? [
