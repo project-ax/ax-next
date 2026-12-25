@@ -128,7 +128,7 @@ describe('what the card shows', () => {
 });
 
 describe('a change to a skill everyone has', () => {
-  const EVERYONES = { ...CHANGE, replacesShared: true };
+  const EVERYONES = { ...CHANGE, everyoneHas: 'this' as const };
   async function showTo(role: 'admin' | 'user', o: StoredOffer) {
     const server = skillsServer([], { offers: [o], admin: role === 'admin' });
     render(
@@ -142,20 +142,23 @@ describe('a change to a skill everyone has', () => {
   }
 
   it.each([
-    ['user', 'Everyone else gets this change once an admin says yes.', 'Saved. Your agents know it. Everyone else gets it once an admin says yes.'],
-    ['admin', 'Everyone gets this change at once.', 'Saved. All your agents know it.'],
-  ] as const)('says how far a yes goes, before it and after (%s)', async (role, before, after) => {
-    await showTo(role, offer(EVERYONES));
+    ['user', 'Everyone else gets this change once an admin says yes.', 'Saved. Your agents know it. Everyone else gets it once an admin says yes.', 'this'],
+    ['admin', 'Everyone gets this change at once.', 'Saved. All your agents know it.', 'this'],
+    // Another admin changed everyone's, so this one's change doesn't go over it.
+    ['admin', 'Everyone else keeps the version they have for now.', 'Saved. All your agents know it.', 'another'],
+  ] as const)('says how far a yes goes, before it and after (%s)', async (role, before, after, everyoneHas) => {
+    await showTo(role, offer({ ...EVERYONES, everyoneHas }));
     expect(screen.getByText(before)).toBeInTheDocument();
     press('Save the change');
     expect(await screen.findByText(after)).toHaveFocus();
   });
 
   it.each([
-    ['user', 'Everyone else gets your change once an admin says yes.'],
-    ['admin', 'Everyone gets your change as soon as you save.'],
-  ] as const)('says so while it’s edited too (%s)', async (role, words) => {
-    await showTo(role, offer(EVERYONES));
+    ['user', 'Everyone else gets your change once an admin says yes.', 'this'],
+    ['admin', 'Everyone gets your change as soon as you save.', 'this'],
+    ['admin', 'Everyone else keeps the version they have for now.', 'another'],
+  ] as const)('says so while it’s edited too (%s)', async (role, words, everyoneHas) => {
+    await showTo(role, offer({ ...EVERYONES, everyoneHas }));
     press('Edit');
     expect(within(await screen.findByRole('dialog', { name: 'Edit skill' })).getByText(words)).toBeInTheDocument();
   });

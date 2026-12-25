@@ -276,8 +276,7 @@ export function createOffers(deps: OffersDeps): Offers {
       const [theirs, company] = changes
         ? await Promise.all([userStore.listForTurn(ownerUserId), deps.companySkills()])
         : [[], []];
-      const titles = new Map(theirs.map((s) => [s.id, s.title]));
-      return waiting.map((offer) => toShow(offer, titles, company));
+      return waiting.map((offer) => toShow(offer, theirs, company));
     },
 
     async files(ownerUserId, offerId) {
@@ -309,15 +308,17 @@ function notWaiting(why: NotWaiting): SkillsAnswerOfferOutput {
 
 function toShow(
   { filesRef: _filesRef, replaces, createdAt, ...offer }: WaitingOffer,
-  titles: ReadonlyMap<string, string>,
+  theirs: readonly StoredSkill[],
   company: readonly StoredSkill[],
 ): Offer {
   const id = replaces?.skillId ?? null;
+  const mine = theirs.find((s) => s.id === id);
+  const everyones = id === null ? undefined : sharedCopy(company, offer.ownerUserId, id);
   return {
     ...offer,
     replaces: id,
-    replacesTitle: id === null ? null : (titles.get(id) ?? null),
-    replacesShared: id !== null && sharedCopy(company, offer.ownerUserId, id) !== undefined,
+    replacesTitle: mine?.title ?? null,
+    everyoneHas: everyones === undefined ? null : everyones.readsKey === mine?.readsKey ? 'this' : 'another',
     createdAt: createdAt.toISOString(),
   };
 }

@@ -509,11 +509,12 @@ describe('changing a shared skill', () => {
     await f.shared('noor', 'triage');
     const change = { title: 'Ticket triage', steps: 'Second\n', replaces: 'triage' };
     const one = await f.offered(change);
-    expect(await f.offers()).toMatchObject([{ replaces: 'triage', replacesShared: true }]);
+    expect(await f.offers()).toMatchObject([{ replaces: 'triage', everyoneHas: 'this' }]);
     expect(await f.answer(one, 'save')).toMatchObject({ status: 'saved' });
     expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('First\n');
     expect(await f.requests()).toMatchObject([{ steps: 'Second\n', replacesSteps: 'First\n' }]);
 
+    await f.answers('ada', (await f.requests())[0]!, 'yes');
     f.admins.add('noor');
     const two = await f.offered({ ...change, steps: 'Third\n' });
     expect(await f.web('noor', 'POST', `/api/skill-offers/${two}`, { answer: 'save' })).toMatchObject({ status: 200 });
@@ -526,7 +527,7 @@ describe('changing a shared skill', () => {
     await f.give('noor', 'triage');
     await f.edit('noor', 'triage', { steps: 'Second\n' });
     const offerId = await f.offered({ title: 'Ticket triage', steps: 'Third\n', replaces: 'triage' });
-    expect(await f.offers()).toMatchObject([{ replacesShared: false }]);
+    expect(await f.offers()).toMatchObject([{ everyoneHas: null }]);
     await f.answer(offerId, 'save');
     expect(await f.requests()).toEqual([]);
     expect(await f.titles('dana')).toEqual([]);
@@ -619,6 +620,45 @@ describe('changing a shared skill', () => {
     // So a yes to what the first list showed is a yes to "Second", which nobody has any more.
     expect(await f.answers('ada', shown!, 'yes')).toEqual(refused(409, 'changed'));
     expect(await f.answers('ada', { ...now!, replacesVersion: read.replacesVersion }, 'yes')).toEqual(SHARED);
+  });
+
+  it('an admin’s own edit doesn’t go over what another admin changed for everyone: they are told, and then choose', async () => {
+    const f = await boot();
+    await f.give('ada', 'triage', { steps: 'First\n' });
+    await f.share('ada', 'triage');
+    // Ada's page still says that everyone has what she has.
+    const { title, description, revision } = await f.page('ada', 'triage');
+    await f.web('sam', 'PUT', '/admin/skills/triage', { skillMd: '---\nname: triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n---\nSam’s fix\n' });
+    expect(await f.web('ada', 'PUT', '/api/skills/triage', { title, description, steps: 'Second\n', revision })).toEqual(DONE);
+    expect((await f.reads('ada', 'Ticket triage'))!.steps).toBe('Second\n');
+    expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Sam’s fix\n');
+    expect((await f.page('ada', 'triage')).share).toEqual({ state: 'differs', nameTaken: null });
+    await f.offered({ title: 'Ticket triage', steps: 'Offered\n', replaces: 'triage' }, { userId: 'ada' });
+    expect(await f.offers('ada')).toMatchObject([{ everyoneHas: 'another' }]);
+    // Nor does an edit after that, until she says so.
+    await f.edit('ada', 'triage', { steps: 'Third\n' });
+    expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Sam’s fix\n');
+    expect(await f.requests()).toEqual([]);
+    expect(await f.share('ada', 'triage')).toEqual(SHARED);
+    expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Third\n');
+    await f.edit('ada', 'triage', { steps: 'Fourth\n' });
+    expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Fourth\n');
+  });
+
+  it('nor does what they asked before they were an admin: it waits, with both to compare', async () => {
+    const f = await boot();
+    await f.give('noor', 'triage', { steps: 'First\n' });
+    await f.shared('noor', 'triage');
+    await f.edit('noor', 'triage', { steps: 'Second\n' });
+    await f.web('sam', 'PUT', '/admin/skills/triage', { skillMd: '---\nname: triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n---\nSam’s fix\n' });
+    f.admins.add('noor');
+    await f.edit('noor', 'triage', { steps: 'Third\n' });
+    expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('Sam’s fix\n');
+    const requests = await f.requests();
+    expect(requests).toMatchObject([{ steps: 'Third\n', replacesSteps: 'Sam’s fix\n' }]);
+    expect(await f.answers('noor', requests[0]!, 'yes')).toEqual(SHARED);
+    await f.edit('noor', 'triage', { steps: 'Fourth\n' });
+    expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('Fourth\n');
   });
 
   it('says so to the author when an admin changed everyone’s', async () => {

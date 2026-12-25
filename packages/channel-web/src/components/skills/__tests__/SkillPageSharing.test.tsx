@@ -287,10 +287,15 @@ describe('once everyone has it', () => {
     expect(await text('Your change is waiting for an admin. Everyone else has the earlier version.')).toBeInTheDocument();
   });
 
-  it('tells an admin that an edit goes to everyone at once', async () => {
-    await open([notes('shared')], { admin: true });
+  it.each([
+    ['shared', 'Everyone gets your change as soon as you save.'],
+    // Another admin changed everyone's, or what they asked before they were an admin still waits.
+    ['differs', 'Everyone else keeps the version they have for now.'],
+    ['change-waiting', 'Everyone else keeps the version they have for now.'],
+  ] as const)('tells an admin how far an edit goes (%s)', async (state, words) => {
+    await open([notes(state)], { admin: true });
     await choose('Edit');
-    expect((await dialog('Edit skill')).getByText('Everyone gets your change as soon as you save.')).toBeInTheDocument();
+    expect((await dialog('Edit skill')).getByText(words)).toBeInTheDocument();
   });
 
   it('has nothing to say about an edit only their own agents will see', async () => {

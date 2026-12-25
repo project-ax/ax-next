@@ -230,7 +230,7 @@ export function SkillPage({ id, onNavigate }: Props) {
 
 /** Who a save reaches, besides their own agents. */
 function reachOf({ sharing, share }: SkillPageData, isAdmin: boolean): string | undefined {
-  if (sharing === 'shared') return saveReaches(isAdmin);
+  if (sharing === 'shared') return saveReaches(share?.state === 'shared' ? 'this' : 'another', isAdmin);
   return share?.state === 'waiting' ? 'An admin will get this version to read instead.' : undefined;
 }
 

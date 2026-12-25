@@ -113,7 +113,7 @@ export async function editSkill(tx: Transaction<SkillsDatabase>, edit: SkillEdit
     .where('owner_user_id', '=', ownerUserId)
     .where('skill_id', '=', skillId)
     .execute();
-  await shareTheChange(tx, { authorUserId: ownerUserId, skillId }, isAdmin);
+  await shareTheChange(tx, { authorUserId: ownerUserId, skillId }, { isAdmin, before: current });
   return { status: 'saved' };
 }
 

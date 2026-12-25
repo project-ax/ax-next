@@ -71,7 +71,7 @@ export function offer(over: Partial<StoredOffer> = {}): StoredOffer {
     files: Object.keys(contents).map((path) => ({ path, change: 'new' })),
     replaces: null,
     replacesTitle: null,
-    replacesShared: false,
+    everyoneHas: null,
     createdAt: '2026-12-24T10:00:00.000Z',
     contents,
     ...rest,

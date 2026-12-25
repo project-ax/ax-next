@@ -681,8 +681,8 @@ export interface Offer {
    * doesn't say which skill a yes changes. Null for a new one, and once it is gone.
    */
   replacesTitle: string | null;
-  /** Everyone has the skill it changes, or an earlier version of it. */
-  replacesShared: boolean;
+  /** Whether everyone has the skill it changes: as it is now, in another version, or (null) not at all. */
+  everyoneHas: 'this' | 'another' | null;
   createdAt: string;
 }
 
@@ -773,7 +773,7 @@ export const SkillsOffersOutputSchema = z.object({
       files: z.array(z.object({ path: z.string(), change: z.enum(['new', 'changed', 'same']) })),
       replaces: z.string().nullable(),
       replacesTitle: z.string().nullable(),
-      replacesShared: z.boolean(),
+      everyoneHas: z.enum(['this', 'another']).nullable(),
       createdAt: z.string(),
     }),
   ),

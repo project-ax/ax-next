@@ -24,19 +24,21 @@ import { declineOffer, readOfferFiles, saveOffer, SkillRefused } from '@/lib/ski
 import { useIsAdmin } from '@/lib/user-context';
 import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
 import { PlainText } from './PlainText';
-import { COPY_IT, saveReaches, SkillEditDialog } from './SkillEditDialog';
+import { COPY_IT, OTHERS_KEEP, saveReaches, SkillEditDialog } from './SkillEditDialog';
 import { SkillFiles } from './SkillFiles';
 
 const SAVED = 'Saved. All your agents know it.';
 /** Of a change to a skill everyone has: how far a yes goes, and what is true once it was given. */
-const REACH = {
+function reachOf(everyoneHas: NonNullable<Offer['everyoneHas']>, isAdmin: boolean): { before: string; after: string } {
+  if (!isAdmin) {
+    return {
+      before: 'Everyone else gets this change once an admin says yes.',
+      after: 'Saved. Your agents know it. Everyone else gets it once an admin says yes.',
+    };
+  }
   // It stays with them when somebody else's skill has its new name. The skill's page says that.
-  admin: { before: 'Everyone gets this change at once.', after: SAVED },
-  other: {
-    before: 'Everyone else gets this change once an admin says yes.',
-    after: 'Saved. Your agents know it. Everyone else gets it once an admin says yes.',
-  },
-};
+  return { before: everyoneHas === 'this' ? 'Everyone gets this change at once.' : OTHERS_KEEP, after: SAVED };
+}
 const ELSEWHERE = 'This was answered somewhere else.';
 const DELETED = 'This skill was deleted after your agent wrote this.';
 const CHANGED = 'This skill changed after your agent wrote this. Ask it to try again.';
@@ -76,7 +78,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
   /** The server has no such offer any more. */
   const gone = useRef(false);
   const isAdmin = useIsAdmin();
-  const reach = offer.replacesShared ? REACH[isAdmin ? 'admin' : 'other'] : null;
+  const reach = offer.everyoneHas === null ? null : reachOf(offer.everyoneHas, isAdmin);
   const deleted = replaces !== null && replacesTitle === null;
   /** Why a yes can't work any more. */
   const stale = deleted ? DELETED : changed ? CHANGED : null;
@@ -233,7 +235,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
       {editing && (
         <SkillEditDialog
           text={offer}
-          reach={offer.replacesShared ? saveReaches(isAdmin) : undefined}
+          reach={offer.everyoneHas === null ? undefined : saveReaches(offer.everyoneHas, isAdmin)}
           submitLabel={yesLabel}
           save={async (edit, more) => {
             try {

@@ -30,9 +30,14 @@ export const TOO_SOON_MS = 500;
 /** To be put after the reason a save can't work any more. */
 export const COPY_IT = 'Copy what you wrote if you want to keep it.';
 
-/** `reach`, for a skill everyone has. */
-export const saveReaches = (isAdmin: boolean): string =>
-  isAdmin ? 'Everyone gets your change as soon as you save.' : 'Everyone else gets your change once an admin says yes.';
+/** What an admin's change to a skill does while everyone has another version of it, which nobody has shown them. */
+export const OTHERS_KEEP = 'Everyone else keeps the version they have for now.';
+
+/** `reach`, for a skill everyone has: `this` one, or `another` version of it. */
+export function saveReaches(everyoneHas: 'this' | 'another', isAdmin: boolean): string {
+  if (!isAdmin) return 'Everyone else gets your change once an admin says yes.';
+  return everyoneHas === 'this' ? 'Everyone gets your change as soon as you save.' : OTHERS_KEEP;
+}
 
 interface Props {
   /** What they start from. */

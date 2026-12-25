@@ -274,8 +274,17 @@ async function deleteCompanyCopy(tx: Tx, own: Own): Promise<void> {
  * If everyone has it, or they asked for that, the new text has to go the same way:
  * an admin's at once, anybody else's before an admin. Never throws for a name that
  * is taken, because the change to their own copy stands either way.
+ *
+ * An admin's doesn't go over a version that isn't the one they had `before`: another
+ * admin may have changed everyone's, and nobody has shown them that. Their page says
+ * that everyone else has another version, and lets them share theirs over it. What
+ * they asked before they were an admin still waits, for an admin to compare the two.
  */
-export async function shareTheChange(tx: Tx, own: Own, isAdmin: boolean): Promise<void> {
+export async function shareTheChange(
+  tx: Tx,
+  own: Own,
+  { isAdmin, before }: { isAdmin: boolean; before: Pick<StoredSkill, 'readsKey'> },
+): Promise<void> {
   const waiting = await readWaiting(tx, own);
   // Nothing but this person's own writes makes a company's copy of theirs, so it can't turn up after this.
   if (waiting.length === 0 && sharedCopy(await readCompanySkills(tx), own.authorUserId, own.skillId) === undefined) return;
@@ -286,6 +295,7 @@ export async function shareTheChange(tx: Tx, own: Own, isAdmin: boolean): Promis
   if (text === null) return;
   if (current?.readsKey === keyOf(text)) return close(tx, waiting, 'taken-back');
   if (!isAdmin || current === undefined) return file(tx, own, text);
+  if (current.readsKey !== before.readsKey) return waiting.length === 0 ? undefined : file(tx, own, text);
   const { status } = await publish(tx, company, own, text);
   await close(tx, waiting, status === 'shared' ? 'shared' : 'replaced', { by: own.authorUserId });
 }
