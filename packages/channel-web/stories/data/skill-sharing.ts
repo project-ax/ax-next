@@ -46,6 +46,7 @@ const refusedShare = (code: number, why: string, error: string): Answers => ({
   [`POST /api/skills/${TRIAGE}/share`]: status(code, { error, code: why }),
 });
 const COULDNT_CHECK = 'We couldn’t check this one. Read it closely before you share it.';
+const COMPARE_AGAIN = 'Everyone’s version has changed since you read it. Compare them again.';
 export const flaggedShare = refusedShare(422, 'unsafe', 'Check this before you share it. It seems to send a password or key somewhere.');
 /** The safety check didn't look at all of it. */
 export const uncheckedShare = refusedShare(422, 'unchecked', COULDNT_CHECK);
@@ -56,10 +57,17 @@ export const changedSinceRead = refusedShare(409, 'changed', 'This skill changed
 /** An admin's own change to what everyone has. */
 export const uncheckedEdit: Answers = {
   ...triagePage('shared'),
-  [`PUT /api/skills/${TRIAGE}`]: status(422, { error: COULDNT_CHECK, code: 'unchecked' }),
+  [`PUT /api/skills/${TRIAGE}`]: status(422, { error: 'We couldn’t check this one. Read it closely before you save it.', code: 'unchecked' }),
 };
 /** A colleague's, that an admin may take from everyone. */
-export const noorsPage: Answers = { ...branding, ...one(sharedByNoor, steps) };
+const everyones = (share: Partial<SkillShare>, over: Partial<typeof sharedByNoor> = {}): Answers => ({
+  ...branding,
+  ...one({ ...sharedByNoor, ...over }, steps, [], { state: 'shared', nameTaken: null, ...share }),
+});
+export const noorsPage = everyones({ keptBy: 'author' });
+export const leaversPage = everyones({ keptBy: 'nobody' }, { author: null });
+/** Your own, from before you kept a copy of what you share. */
+export const withoutACopy = everyones({});
 export const answeredFirst = triageThen('waiting', 'DELETE', status(409, { error: 'An admin has answered already.', code: 'sharing-changed' }), 'shared');
 
 /** A request, and what is in its files, and in those it changes or takes away. */
@@ -86,7 +94,7 @@ export const triage: SampleRequest = {
   replacesSteps: null,
   replacesWorksWith: null,
   replacesVersion: null,
-  unreadable: false,
+  unreadable: null,
   warning: null,
   nameTaken: null,
   createdAt: ago(40),
@@ -135,8 +143,9 @@ export const flagged: SampleRequest = {
 };
 export const unchecked: SampleRequest = { ...triage, warning: COULDNT_CHECK };
 export const nameTaken: SampleRequest = { ...triage, nameTaken: danasNotes };
-/** Its files are gone from where they are kept. */
-export const unreadable: SampleRequest = { ...triage, unreadable: true };
+/** Its files are gone from where they are kept, or those that everyone has now. */
+export const unreadable: SampleRequest = { ...triage, unreadable: 'request' };
+export const cantCompare: SampleRequest = { ...triageChange, unreadable: 'everyones' };
 /** Its author has left. */
 export const nobodys: SampleRequest = { ...triage, author: null };
 export const long: SampleRequest = { ...triage, ...everyonesNow, title: longOffer.title, replacesTitle: longOffer.title, description: longOffer.description, steps: longOffer.steps, replacesSteps: longOffer.steps.replace(/^40\..*\n/m, '') };
@@ -198,7 +207,7 @@ export function changesTwice(before: SampleRequest, then: SampleRequest, last: S
     ...reads(() => [after.length > 1 ? after.shift()! : after[0]!], [before]),
     'POST /api/skill-share-requests/:requestId': () => {
       after = [then, last];
-      return refused('changed', 'Another admin changed everyone’s version while this was open. Compare them again.');
+      return refused('changed', COMPARE_AGAIN);
     },
   };
 }
@@ -218,6 +227,17 @@ export const filesAgain: SampleRequest = {
   replacesVersion: 'sample-2',
   replaces: [triageFiles.replaces[0]!, { path: 'tone.md', contents: 'Short. Kind. Never promise a time.\n' }],
 };
+/** A few steps and a long file, which pushes down what is below it when it opens. */
+const longTone: SampleRequest = {
+  ...triageFiles,
+  steps: '1. Read the whole thread.\n',
+  contents: triageFiles.contents.map((f) =>
+    f.path === 'tone.md' ? { ...f, contents: `${f.contents}\n${Array.from({ length: 30 }, (_, i) => `Example ${i + 1}. We’ll write again by noon.`).join('\n')}\n` } : f,
+  ),
+  replacesSteps: longOffer.steps,
+};
+/** The version somebody read, and the one that comes with a file they open. */
+export const whileReading: SampleRequest[] = [longTone, { ...longTone, replacesVersion: filesAgain.replacesVersion, replaces: filesAgain.replaces }];
 /** An admin deleted everyone's while another was reading. */
 export const nothingToCompare: SampleRequest = { ...triage, title: triageChange.title, worksWith: triageChange.worksWith };
 
@@ -225,19 +245,25 @@ export const nothingToCompare: SampleRequest = { ...triage, title: triageChange.
 function comparison({ requestId: _id, aboutSkill: _skill, author: _author, unreadable: _files, warning: _warning, nameTaken: _taken, createdAt: _at, ...texts }: ShareRequest): SharePreview {
   return { ...texts, revision: 'sample' };
 }
-/** Everyone has another version than you, and each share that isn't about the newest one is refused. */
-export function shareOver(state: 'differs' | 'change-waiting', first: SampleRequest, ...then: SampleRequest[]): Answers {
-  const versions = [first, ...then];
-  let now = first;
+/**
+ * Everyone has another version than you, and each share that isn't about the newest one is refused. `sooner` has it
+ * change when a file is opened.
+ */
+export function shareOver(state: 'differs' | 'change-waiting', versions: SampleRequest[], sooner = false): Answers {
+  let now = versions[0]!;
+  const next = () => void (now = versions[versions.indexOf(now) + 1] ?? now);
   const at = `/api/skills/${TRIAGE}`;
   return {
     ...branding,
     ...page(state),
     [`GET ${at}/share`]: () => comparison(listed(now)),
-    [`GET ${at}/share/files`]: () => ({ files: now.contents, replaces: now.replaces, replacesVersion: now.replacesVersion }),
+    [`GET ${at}/share/files`]: () => {
+      if (sooner) next();
+      return { files: now.contents, replaces: now.replaces, replacesVersion: now.replacesVersion };
+    },
     [`POST ${at}/share`]: () => {
-      now = versions[versions.indexOf(now) + 1] ?? now;
-      return refused('changed', 'Another admin changed everyone’s version while this was open. Compare them again.');
+      next();
+      return refused('changed', COMPARE_AGAIN);
     },
   };
 }

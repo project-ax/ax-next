@@ -1,7 +1,8 @@
 import type { Meta } from '@storybook/react-vite';
-import { userEvent, within } from 'storybook/test';
+import { expect, userEvent, within } from 'storybook/test';
 import {
   answeredFirst,
+  cantCompare,
   changedSinceRead,
   changesTwice,
   comparedAgain,
@@ -11,6 +12,7 @@ import {
   flagged,
   flaggedShare,
   hostile,
+  leaversPage,
   long,
   nameTaken,
   newer,
@@ -34,6 +36,8 @@ import {
   uncheckedEdit,
   uncheckedShare,
   unreadable,
+  whileReading,
+  withoutACopy,
   type SampleRequest,
 } from './data/skill-sharing';
 import { status, type Answers } from './lib/answers';
@@ -68,7 +72,7 @@ const stops = async () => {
 export const StopSharing = mine(triagePage('shared'), { play: stops });
 export const ChangeWaiting = mine(triagePage('change-waiting'));
 export const AnotherVersion = mine(triagePage('differs'));
-export const ShareThisVersion = mine(shareOver('differs', triageFiles), { play: press(['Share this version'], 'What everyone has now') });
+export const ShareThisVersion = mine(shareOver('differs', [triageFiles]), { play: press(['Share this version'], 'What everyone has now') });
 const edit = (says: RegExp) => async () => {
   await choose('Edit');
   await within(document.body).findByText(says);
@@ -95,12 +99,32 @@ export const AdminEditUnchecked = mine(uncheckedEdit, {
 /** They asked before they were one. */
 export const AdminWaiting = mine(triagePage('waiting'), { user: 'admin' });
 export const AdminChangeWaiting = mine(triagePage('change-waiting'), { user: 'admin' });
-export const AdminCompareAgain = mine(shareOver('differs', triageChange, comparedAgain), {
+export const AdminCompareAgain = mine(shareOver('differs', [triageChange, comparedAgain]), {
   user: 'admin',
   showsFailure: true,
   play: press(['Share this version', 'Share'], /Compare them again/),
 });
+/** They open a file, and it is of a newer version than what they have read. */
+export const AdminFilesAgain = mine(shareOver('differs', whileReading, true), {
+  user: 'admin',
+  play: async () => {
+    await press(['Share this version'], 'What everyone has now')();
+    const dialog = within(await within(document.body).findByRole('dialog'));
+    await userEvent.click(dialog.getByRole('button', { name: /tone\.md/ }));
+    await dialog.findByText(/when we’ll write again/);
+    await settled();
+    // The keyboard is on what says so, in full view, though a file has opened above it.
+    const said = document.activeElement!;
+    const { left, top, bottom, width } = said.getBoundingClientRect();
+    await expect(said).toHaveTextContent(/^Everyone’s version has changed since you read it/);
+    for (const y of [top + 4, bottom - 4]) await expect(said.contains(document.elementFromPoint(left + width / 2, y))).toBe(true);
+  },
+});
 export const AdminStopsColleagues = mine(noorsPage, { user: 'admin', play: stops });
+/** Nobody has it after that. */
+export const AdminStopsLeavers = mine(leaversPage, { user: 'admin', play: stops });
+/** They have no copy of their own, and get one. */
+export const StopSharingOnlyCopy = mine(withoutACopy, { play: stops });
 
 /* What an admin is asked on Today. */
 const asked = (answers: Answers, more: More = {}) => screen({ path: '/workspace', heading: 'Today', answers, ...more });
@@ -117,7 +141,7 @@ async function openTone(): Promise<void> {
   const tone = await body.findByRole('button', { name: /tone\.md/ });
   await settled();
   await userEvent.click(tone);
-  await userEvent.click(await body.findByRole('button', { name: 'This file now' }));
+  await userEvent.click(await body.findByRole('button', { name: 'Before this change' }));
   await body.findByText('Short. Kind.');
 }
 export const TodayFiles = asked(of(triageFiles), { play: openTone });
@@ -125,6 +149,7 @@ export const TodayWarning = asked(of(flagged));
 export const TodayUnchecked = asked(of(unchecked));
 /** The other one can still be answered. */
 export const TodayUnreadable = asked(of(unreadable, { ...triage, requestId: newer.requestId, aboutSkill: 'another', title: 'Shift handover' }));
+export const TodayCantCompare = asked(of(cantCompare));
 export const TodayNameTaken = asked(of(nameTaken));
 export const TodayNoAuthor = asked(of(nobodys));
 export const TodayVeryLong = asked(of(long));
@@ -149,7 +174,7 @@ export const TodayAskedAgain = yes(
   undefined,
   { showsFailure: true },
 );
-const changed = refused('changed', 'Another admin changed everyone’s version while this was open. Compare them again.');
+const changed = refused('changed', 'Everyone’s version has changed since you read it. Compare them again.');
 export const TodayCompareAgain = yes(
   requestThen(triageChange, changed, comparedAgain),
   /Compare them again/,
@@ -160,13 +185,13 @@ export const TodayCompareAgain = yes(
 export const TodayCompareTwice = asked(changesTwice(triageChange, comparedAgain, comparedTwice), {
   showsFailure: true,
   play: async () => {
-    await press(['Share the change'], /while this was open\. Compare them again/)();
+    await press(['Share the change'], /has changed since you read it\. Compare them again/)();
     for (const state of ['hidden', 'visible']) {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
       document.dispatchEvent(new Event('visibilitychange'));
       await settled();
     }
-    await within(document.body).findAllByText(/, 2 times by now\. Compare them again/);
+    await within(document.body).findAllByText(/has changed 2 times since you read it\. Compare them again/);
   },
 });
 /** Whoever answered was an admin when they opened this. */

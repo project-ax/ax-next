@@ -147,7 +147,7 @@ export const flagged = answering(
   status(422, { error: 'Check this before you save. It seems to send a password or key somewhere.', code: 'unsafe' }),
 );
 export const unchecked = answering(
-  status(422, { error: 'We couldn’t check this one. Read it closely before you share it.', code: 'unchecked' }),
+  status(422, { error: 'We couldn’t check this one. Read it closely before you save it.', code: 'unchecked' }),
 );
 
 /** Two ideas for Today: a new skill, and a change to one you have. */
