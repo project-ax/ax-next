@@ -17,7 +17,8 @@ import { ALLOWED_SDK_BUILTINS, DENIED_SDK_BUILTINS } from '../tool-names.js';
 // TASK-1217 test helper (not a test): a scripted fake `/v1/messages` server
 // plus a session runner that drives the REAL `claude` binary the way main.ts
 // does. Used only by the TASK-1217 real-binary e2e files
-// (config-dir-*, background-tasks-, slash-text-real-sdk.e2e.test.ts).
+// (config-dir-*, background-tasks-, slash-text-real-sdk.e2e.test.ts) and by
+// host-tool-refusal-real-sdk.e2e.test.ts (TASK-1259).
 //
 // Why a helper: those files all need the same four things the planner's probe
 // needed, and each is easy to get subtly wrong.
@@ -155,6 +156,7 @@ export type SessionOptions = {
   /** The caller's base env: `{ ...stripClaudeCodeEnv(), ...mainFloors(...) }`. */
   env: Record<string, string | undefined>;
   hooks?: QueryOptions['hooks'];
+  mcpServers?: QueryOptions['mcpServers'];
 };
 
 export type TurnResult = {
@@ -220,6 +222,7 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
       extraArgs: { 'replay-user-messages': null },
       model: 'claude-sonnet-4-5',
       ...(opts.hooks !== undefined ? { hooks: opts.hooks } : {}),
+      ...(opts.mcpServers !== undefined ? { mcpServers: opts.mcpServers } : {}),
     },
   });
   let waiter: ((r: TurnResult) => void) | undefined;
