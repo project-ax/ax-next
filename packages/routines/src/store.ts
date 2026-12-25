@@ -18,6 +18,7 @@ import { copiedSteps, duplicateName } from './duplicate.js';
 import { createWebhookHealthStore } from './webhook-health.js';
 import { createWebhookAddressStore, unreadableWebhookRoutine, type UnreadableWebhookRoutine } from './webhook-address.js';
 import { createRepeatUpdateStore } from './repeat-updates.js';
+import { DEFAULT_COPY_PREFIX, isLookBack } from './look-back.js';
 import { SKILL_REFLECTION_ROUTINE_NAME } from './reflection-prompt.js';
 
 type DB = Kysely<RoutinesDatabase>;
@@ -329,8 +330,14 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
    * reclassify a check-in. Only proven repeat history permits capture.
    */
   isTaskConversation(input: { agentId: string; conversationId: string }): Promise<boolean>;
-  /** Whether a run of the weekly look-back is, or was, bound to this conversation. One read, through version 5's index. */
-  isLookBackConversation(input: { agentId: string; conversationId: string }): Promise<boolean>;
+  /**
+   * Whether the run in this conversation was accepted as a look-back, whatever
+   * became of its definition. One that nobody wrote it down for may be, so it is.
+   * Null when no run is known there. Runs can share a conversation: then the open
+   * ones decide, and after them the newest, since its sandbox may still be going.
+   * One read, through version 5's index.
+   */
+  isLookBackRun(input: { agentId: string; conversationId: string }): Promise<boolean | null>;
   /**
    * TASK-932. Which of these conversations are check-ins of a task `actorUserId`
    * owns, on `agentId`, for Today's labels: exactly one run of that agent, open or
@@ -1268,6 +1275,7 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
           revision: raw.revision, req_id: result.reqId, accepted_at: input.now, completed_at: null, trigger_source: input.source,
           // TASK-919: the accepted definition under this lock, never a later edit or caller claim.
           kind: raw.kind,
+          look_back: isLookBack(result.row),
           ...(executorId ? { executor_id: executorId, lease_expires_at: sql<Date>`clock_timestamp() + interval '120 seconds'` } : {}),
           // TASK-936: who the run runs as, the owner read under this row lock (fire.ts runs as
           // accepted.row.ownerUserId), never the actor who asked for it. Nothing moves it later.
@@ -1432,13 +1440,17 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
       // reads through version 5's `routines_v1_dispatches_conversation` index.
       return (await taskConversationQuery(db, input).executeTakeFirst()) !== undefined;
     },
-    async isLookBackConversation(input) {
-      return (await db.selectFrom('routines_v1_dispatches as d')
-        .innerJoin('routines_v1_definitions as r', join => join.onRef('r.agent_id', '=', 'd.agent_id').onRef('r.routine_id', '=', 'd.routine_id'))
-        .select('d.dispatch_id')
-        .where('d.agent_id', '=', input.agentId).where('d.conversation_id', '=', input.conversationId)
-        .where('r.definition_id', 'is not', null).where('r.name', '=', SKILL_REFLECTION_ROUTINE_NAME)
-        .limit(1).executeTakeFirst()) !== undefined;
+    async isLookBackRun(input) {
+      const { rows } = await sql<{ look_back: boolean | null }>`
+        SELECT bool_or(run.look_back IS DISTINCT FROM false) AS look_back
+          FROM (
+            SELECT look_back, completed_at, accepted_at = max(accepted_at) OVER () AS newest
+              FROM routines_v1_dispatches
+             WHERE agent_id = ${input.agentId} AND conversation_id = ${input.conversationId}
+          ) run
+         WHERE run.completed_at IS NULL OR run.newest
+      `.execute(db);
+      return rows[0]?.look_back ?? null;
     },
     async tasksForConversations(input) {
       const conversationIds = [...new Set(input.conversationIds)];
@@ -2099,7 +2111,7 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
            conversation, prompt_body, next_run_at, definition_id, definition_updated_at,
            created_at, updated_at, revision, enabled)
         SELECT
-          a.agent_id, 'default:' || d.default_routine_id, a.owner_user_id,
+          a.agent_id, ${DEFAULT_COPY_PREFIX} || d.default_routine_id, a.owner_user_id,
           d.name, d.description, d.spec_hash,
           d.trigger_spec, NULL, d.active_hours, d.silence_token, d.silence_max,
           d.conversation, d.prompt_body, NULL,

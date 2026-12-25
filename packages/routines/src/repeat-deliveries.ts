@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { sql, type Kysely, type Selectable } from 'kysely';
 import type { BlobRef } from '@ax/core';
 import { repeatConfigurationHash, opaqueId } from './definition.js';
+import { isLookBack } from './look-back.js';
 import { lockLiveAgent, readRoutineRow, reportUnreadable, rowToRoutine, type UnreadableIssue } from './store.js';
 import type { RepeatDeliveryRow, RoutinesDatabase, RoutinesDefinitionsRow } from './migrations.js';
 import type { AcceptedDispatch, StoredRoutine } from './types.js';
@@ -96,7 +97,7 @@ export function createRepeatDeliveryStore(db: DB, executorId: string) {
         const active = await trx.selectFrom('routines_v1_dispatches').select(eb => eb.fn.countAll<string>().as('n')).where('agent_id','=',q.agent_id).where('routine_id','=',q.routine_id).where('completed_at','is',null).executeTakeFirstOrThrow();
         if (Number(active.n)>=LIMIT.active) return null;
         const accepted: AcceptedDispatch = { dispatchId:opaqueId('dispatch'),reqId:opaqueId('routine_run'),row:current,source:'webhook',acceptedAt:q.accepted_at };
-        await trx.insertInto('routines_v1_dispatches').values({dispatch_id:accepted.dispatchId,agent_id:q.agent_id,routine_id:q.routine_id,revision:current.revision,req_id:accepted.reqId,accepted_at:q.accepted_at,trigger_source:'webhook',kind:'repeat',run_as_user_id:q.owner_user_id,completed_at:null,delivery_id:q.delivery_id,executor_id:executorId,lease_expires_at:sql<Date>`clock_timestamp()+interval '120 seconds'`}).execute();
+        await trx.insertInto('routines_v1_dispatches').values({dispatch_id:accepted.dispatchId,agent_id:q.agent_id,routine_id:q.routine_id,revision:current.revision,req_id:accepted.reqId,accepted_at:q.accepted_at,trigger_source:'webhook',kind:'repeat',look_back:isLookBack(current),run_as_user_id:q.owner_user_id,completed_at:null,delivery_id:q.delivery_id,executor_id:executorId,lease_expires_at:sql<Date>`clock_timestamp()+interval '120 seconds'`}).execute();
         await trx.updateTable('routines_v1_deliveries').set({dispatch_id:accepted.dispatchId}).where('delivery_id','=',q.delivery_id).execute();
         return {deliveryId:q.delivery_id,blobRef:q.blob_ref!,accepted};
       });

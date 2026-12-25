@@ -1,3 +1,4 @@
+import { DEFAULT_COPY_PREFIX } from './look-back.js';
 import { retireAuthoredRoutines } from './retirement-migration.js';
 import { sql, type Kysely, type Generated, type ColumnType } from 'kysely';
 import type { CheckInMiss, RoutineKind, RoutineReportStatus } from '@ax/routines-contract';
@@ -248,6 +249,13 @@ export interface DispatchesRow {
   trigger_source: 'tick' | 'manual' | 'webhook';
   /** Version 16 (TASK-919). Accepted kind, immutable; NULL means history cannot prove it. */
   kind: ColumnType<string | null, string | null | undefined, string | null>;
+  /**
+   * Version 22. Whether the run is a look-back, written when it is accepted and
+   * never after, so that what may be done in it doesn't follow a definition an
+   * admin renames or deletes meanwhile. NULL means nobody wrote it down, and
+   * counts as one. Anything that accepts a run has to say which it is.
+   */
+  look_back: ColumnType<boolean | null, boolean, never>;
   /** Version 4 (TASK-907). The run's conversation, bound once before its agent starts. */
   conversation_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** Version 4 (TASK-907). The run's latest report as JSON, until its fire row takes it. Written as `JSON.stringify(...)`. */
@@ -423,6 +431,7 @@ export async function runRoutinesMigration(db: Kysely<RoutinesDatabase>): Promis
       await sql`INSERT INTO routines_schema_versions(version) VALUES(21)`.execute(trx);
     }
     if (!await done(22)) {
+      await addLookBackColumn(trx);
       await turnOnReflectionSeed(trx);
       await sql`INSERT INTO routines_schema_versions(version) VALUES(22)`.execute(trx);
     }
@@ -452,6 +461,28 @@ async function refreshReflectionSeed(db: Kysely<RoutinesDatabase>): Promise<void
            spec_hash = CASE WHEN spec_hash = ${SKILL_REFLECTION_MARKER_SEED_HASH} THEN ${SKILL_REFLECTION_DAILY_SEED_HASH} ELSE spec_hash END,
            updated_at = now()
      WHERE name = ${SKILL_REFLECTION_ROUTINE_NAME} AND prompt_body = ${SKILL_REFLECTION_MARKER_PROMPT}
+  `.execute(db);
+}
+
+/** Version 22. Which runs are look-backs (`DispatchesRow.look_back`). Only a copy of
+ * a workspace default can be one, so a routine somebody wrote is `false`. For the
+ * copies, the receipt says what each run was accepted as, whatever its definition
+ * is called by now (version 16 found the kinds the same way). Without a receipt it
+ * stays NULL. That matters for a run that is under way across the release; any
+ * other has ended. No default, so a run an older binary accepts is NULL too.
+ */
+async function addLookBackColumn(db: Kysely<RoutinesDatabase>): Promise<void> {
+  await sql`ALTER TABLE routines_v1_dispatches ADD COLUMN IF NOT EXISTS look_back BOOLEAN`.execute(db);
+  await sql`
+    UPDATE routines_v1_dispatches d
+       SET look_back = CASE WHEN d.routine_id NOT LIKE ${`${DEFAULT_COPY_PREFIX}%`} THEN false ELSE (
+             SELECT bool_or(q.result #>> '{row,name}' = ${SKILL_REFLECTION_ROUTINE_NAME})
+               FROM routines_v1_requests q
+              WHERE q.agent_id = d.agent_id AND q.operation = 'dispatch'
+                AND q.result->>'dispatchId' = d.dispatch_id
+                AND q.result #>> '{row,routineId}' = d.routine_id
+           ) END
+     WHERE d.look_back IS NULL
   `.execute(db);
 }
 

@@ -19,7 +19,7 @@ export type RoutineHarness = {
   routes: HttpRegisterRouteInput[];
   shutdownRoutines(): Promise<void>;
   shutdownKernel(): Promise<void>;
-  restart(): Promise<RoutineHarness>; setAttended(value: boolean): void; descriptors: ToolDescriptor[]; advance(ms: number): void; bus: HookBus; owner: AgentContext; teamAdmin: AgentContext; teamMember: AgentContext;
+  restart(): Promise<RoutineHarness>; /** The next host on the same database, with this one still up: what a crashed one leaves is there. */ successor(): Promise<RoutineHarness>; setAttended(value: boolean): void; descriptors: ToolDescriptor[]; advance(ms: number): void; bus: HookBus; owner: AgentContext; teamAdmin: AgentContext; teamMember: AgentContext;
   agentId: string; teamAgentId: string; credentialCalls: Array<{ operation: string; ref: string }>;
   cleanupWarnings: Array<{ message: string; fields: Record<string, unknown> | undefined }>;
   failNextCredentialDelete(): void; seedSecret(key: { agentId: string; routineId: string }, value?: string): void; drainCleanup(): Promise<void>; close(): Promise<void>;
@@ -185,7 +185,8 @@ export async function createRoutineHarness(options: { clock?: Clock; authenticat
   const agentId = options.reuse?.agentId ?? await create(false), teamAgentId = options.reuse?.teamAgentId ?? await create(true);
   const { db } = await harness.bus.call<unknown, { db: Kysely<RoutinesDatabase> }>('database:get-instance', owner, {});
   const liveBus = harness.bus; const liveStore = createRoutinesStore(db);
-  return { routes, shutdownRoutines: async () => { await routinesPlugin.shutdown?.(); }, shutdownKernel: () => kernel.shutdown(), async restart() { await kernel.shutdown(); await harness.close(); return createRoutineHarness({ ...options, reuse: { connectionString, agentId, teamAgentId, clock, secrets, blobs } }); }, setAttended(value) { attended = value; }, descriptors, advance(ms) { clock += ms; }, cleanupWarnings, invokeCalls, setTeamFailure(mode) { teamFailure = mode; }, setTeamRole(userId, role) { if (role === null) teamRoles.delete(userId); else teamRoles.set(userId, role); }, bus: harness.bus, owner, teamAdmin, teamMember, agentId, teamAgentId, credentialCalls, db,
+  const successor = () => createRoutineHarness({ ...options, reuse: { connectionString, agentId, teamAgentId, clock, secrets, blobs } });
+  return { routes, shutdownRoutines: async () => { await routinesPlugin.shutdown?.(); }, shutdownKernel: () => kernel.shutdown(), async restart() { await kernel.shutdown(); await harness.close(); return successor(); }, successor, setAttended(value) { attended = value; }, descriptors, advance(ms) { clock += ms; }, cleanupWarnings, invokeCalls, setTeamFailure(mode) { teamFailure = mode; }, setTeamRole(userId, role) { if (role === null) teamRoles.delete(userId); else teamRoles.set(userId, role); }, bus: harness.bus, owner, teamAdmin, teamMember, agentId, teamAgentId, credentialCalls, db,
     failNextCredentialDelete() { failDelete = true; },
     seedSecret(key, value = 'test-secret') { secrets.set(credentialRef(key), new TextEncoder().encode(value)); },
     holdCredentialSet() { let release!: () => void; gate = new Promise(resolve => { release = resolve; }); const entered = new Promise<void>(resolve => { started = resolve; }); return { started: entered, release }; },

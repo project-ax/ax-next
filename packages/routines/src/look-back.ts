@@ -11,6 +11,9 @@ import type { StoredRoutine } from './types.js';
 // routine is seeded, because sharing changes in between.
 // ---------------------------------------------------------------------------
 
+/** How the routine id of an agent's copy of a workspace default starts. Any other routine's is an `opaqueId`. */
+export const DEFAULT_COPY_PREFIX = 'default:';
+
 /** An agent as `agents:list-personal-owners` answers it. */
 export interface PersonalAgent {
   agentId: string;
@@ -85,6 +88,7 @@ const LOOK_BACK_TOOLS: ReadonlySet<string> = new Set(['memory_recall', 'Skill', 
 const WRITES: ReadonlySet<string> = new Set(['Write', 'Edit']);
 const ONLY_LOOKING_BACK =
   'A look back can only search your memory, open your skills, write a draft in `.skill-draft` and suggest it. Go on without this.';
+const CANT_TELL = 'We couldn’t check just now whether this run may use that. Try again.';
 
 function usableInLookBack(call: ToolCall): boolean {
   if (!WRITES.has(call.name)) return LOOK_BACK_TOOLS.has(call.name);
@@ -94,23 +98,42 @@ function usableInLookBack(call: ToolCall): boolean {
   return folders.includes('.skill-draft') && !folders.includes('..');
 }
 
+const sessionsOf = (agentId: string): string => `routine-${agentId}-`;
+
+/** The session a run opens. The host makes the id and keeps it, and a runner can't choose another. */
+export function runSessionId(row: Pick<StoredRoutine, 'agentId' | 'routineId'>, reqId: string): string {
+  return `${sessionsOf(row.agentId)}${row.routineId}-${reqId}`;
+}
+
+/**
+ * Whether this turn is a run of a copy of some workspace default, the only thing a
+ * look-back can be. Its context alone says so. A person's chat, Slack, a task and
+ * a routine somebody wrote stop here, so nothing that goes wrong in the lookup
+ * below can reach them. A restart of its services gives a session another id, but a
+ * look-back can't ask for one.
+ */
+function maybeLookBack(ctx: AgentContext): boolean {
+  return ctx.source === 'routine' && ctx.sessionId.startsWith(sessionsOf(ctx.agentId) + DEFAULT_COPY_PREFIX);
+}
+
 /**
  * Refuses a look-back's other tool calls, before anybody could be asked about one
  * (this comes before the plugin's own routine tools, and before `@ax/decisions`).
- * That a routine is running, and in which conversation, is the host's word.
+ * A run is one from when it was accepted until it ends (`DispatchesRow.look_back`).
+ * When we can't tell, the answer is no as well, with words to try again on.
  */
 export function limitLookBack({ bus, store, plugin }: {
-  bus: Pick<HookBus, 'subscribe'>; store: Pick<RoutinesStore, 'isLookBackConversation'>; plugin: string;
+  bus: Pick<HookBus, 'subscribe'>; store: Pick<RoutinesStore, 'isLookBackRun'>; plugin: string;
 }): void {
   bus.subscribe<ToolCall>('tool:pre-call', plugin, async (ctx, call) => {
-    if (ctx.source !== 'routine' || ctx.conversationId === undefined || usableInLookBack(call)) return undefined;
+    if (!maybeLookBack(ctx) || usableInLookBack(call)) return undefined;
+    let lookBack: boolean | null = null;
     try {
-      if (!await store.isLookBackConversation({ agentId: ctx.agentId, conversationId: ctx.conversationId })) return undefined;
+      if (ctx.conversationId !== undefined) lookBack = await store.isLookBackRun({ agentId: ctx.agentId, conversationId: ctx.conversationId });
     } catch (err) {
-      // Every other routine's calls pass here too. The usual policy still decides about this one.
       ctx.logger.warn('routines_look_back_limit_failed', { agentId: ctx.agentId, ...faultLogFields(err) });
-      return undefined;
     }
-    return reject({ source: plugin, reason: ONLY_LOOKING_BACK });
+    if (lookBack === false) return undefined;
+    return reject({ source: plugin, reason: lookBack === null ? CANT_TELL : ONLY_LOOKING_BACK });
   }, { priority: -200 });
 }

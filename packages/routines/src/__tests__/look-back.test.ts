@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
-import { makeAgentContext, type AgentContext } from '@ax/core';
+import { HookBus, makeAgentContext, type AgentContext } from '@ax/core';
 import type { RoutineListAgentDefaultsOutput, RoutineUpsertDefaultInput } from '@ax/routines-contract';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Clock } from '../clock.js';
-import { anythingNew, type PersonalAgent } from '../look-back.js';
+import { anythingNew, limitLookBack, type PersonalAgent } from '../look-back.js';
 import { runTickOnce } from '../tick.js';
 import type { AcceptedDispatch } from '../types.js';
 import { createInput, defaultDefinition, fixture } from './store-fixture.js';
@@ -386,48 +386,153 @@ describe('the weekly look-back through the running plugin', () => {
   });
 
   describe('what a pass may use', () => {
-    const verdict = async (h: RoutineHarness, conversationId: string, call: { name: string; input?: unknown }, source: 'routine' | null = 'routine') => {
-      const ctx = makeAgentContext({ sessionId: 's', agentId: h.agentId, userId: 'owner', conversationId, ...(source === null ? {} : { source }) });
-      const out = await h.bus.fire('tool:pre-call', ctx, { id: 'c1', input: {}, ...call });
-      return out.rejected ? out.reason : 'allowed';
-    };
     const DRAFT = '/files/.skill-draft/weekly-report/SKILL.md';
     const ONLY = 'A look back can only search your memory, open your skills, write a draft in `.skill-draft` and suggest it. Go on without this.';
-    /** A run of the look-back and one of the heartbeat, each in a conversation of its own. */
-    const running = async () => {
-      const h = await createRoutineHarness();
+    const TRY_AGAIN = 'We couldn’t check just now whether this run may use that. Try again.';
+    const BASH = { name: 'Bash', input: { command: 'ls' } };
+
+    /** A real run of a default, stopped where its agent starts. `ctx` is what the host gave it. */
+    const running = async (name = NAME) => {
+      let begin!: (ctx: AgentContext) => void, end!: () => void;
+      const begun = new Promise<AgentContext>(resolve => { begin = resolve; });
+      const ended = new Promise<void>(resolve => { end = resolve; });
+      const h = await createRoutineHarness({
+        invoke: async (ctx, bus) => {
+          begin(ctx); await ended;
+          await bus.fire('chat:turn-end', ctx, { reqId: ctx.reqId, contentBlocks: [{ type: 'text', text: 'REFLECTION_DONE' }] });
+          return { kind: 'complete' };
+        },
+      });
       await materializePersonalDefaults(h);
-      for (const [routineId, conversationId] of [[ID, 'looking-back'], ['default:default-heartbeat-2026-05-19', 'beating']])
-        await sql`INSERT INTO routines_v1_dispatches (dispatch_id, agent_id, routine_id, revision, run_as_user_id, trigger_source, req_id, accepted_at, conversation_id, kind)
-          VALUES (${`d-${conversationId}`}, ${h.agentId}, ${routineId}, 'rev', 'owner', 'tick', ${`r-${conversationId}`}, ${start}, ${conversationId}, 'repeat')`.execute(h.db);
-      return h;
+      const row = (await sql<{ routine_id: string; revision: string }>`SELECT routine_id, revision FROM routines_v1_definitions WHERE agent_id=${h.agentId} AND name=${name}`.execute(h.db)).rows[0]!;
+      await h.bus.call('routines:fire-now', h.owner, { agentId: h.agentId, routineId: row.routine_id, expectedRevision: row.revision, requestId: 'now' });
+      return { h, ctx: await begun, close: async () => { end(); await h.close(); } };
     };
+    /** Its call, as it reaches the host: a new request of the same session. */
+    const verdict = async (h: Pick<RoutineHarness, 'bus'>, run: AgentContext, call: { name: string; input?: unknown }, over: Partial<AgentContext> = {}) => {
+      const { sessionId, agentId, userId, conversationId, source } = { ...run, ...over };
+      const ctx = makeAgentContext({ sessionId, agentId, userId, ...(conversationId === undefined ? {} : { conversationId }), ...(source === undefined ? {} : { source }) });
+      const out = await h.bus.fire('tool:pre-call', { ...ctx, logger: over.logger ?? ctx.logger }, { id: 'c1', input: {}, ...call });
+      return out.rejected ? out.reason : 'allowed';
+    };
+    /** From here on, nobody can read which run a conversation belongs to. */
+    const breakTheLookup = (h: RoutineHarness) => sql`ALTER TABLE routines_v1_dispatches RENAME COLUMN conversation_id TO gone`.execute(h.db);
+    const mendTheLookup = (h: RoutineHarness) => sql`ALTER TABLE routines_v1_dispatches RENAME COLUMN gone TO conversation_id`.execute(h.db);
 
     it('its memory, its skills and its draft, and nothing that could ask the person something', async () => {
-      const h = await running();
+      const { h, ctx, close } = await running();
       try {
         for (const call of [
           { name: 'memory_recall', input: { query: 'jobs' } }, { name: 'Skill', input: { skill: 'weekly-report' } }, { name: 'ToolSearch' },
           { name: 'Read', input: { file_path: '/files/notes.md' } }, { name: 'Glob' }, { name: 'Grep' },
           { name: 'Write', input: { file_path: DRAFT } }, { name: 'Edit', input: { file_path: DRAFT } }, { name: 'skill_propose' },
-        ]) expect(await verdict(h, 'looking-back', call), call.name).toBe('allowed');
+        ]) expect(await verdict(h, ctx, call), call.name).toBe('allowed');
         for (const call of [
-          { name: 'Bash', input: { command: 'ls' } }, { name: 'web_extract' }, { name: 'mcp.c0123456789.send_mail' }, { name: 'request_connector' },
-          { name: 'routine_create' }, { name: 'something_new' },
+          BASH, { name: 'web_extract' }, { name: 'mcp.c0123456789.send_mail' }, { name: 'request_connector' },
+          { name: 'restart_with_services' }, { name: 'routine_create' }, { name: 'something_new' },
           { name: 'Write', input: { file_path: '/files/notes.md' } }, { name: 'Edit', input: { file_path: '/files/.skill-draft/../notes.md' } }, { name: 'Write' },
-        ]) expect(await verdict(h, 'looking-back', call), call.name).toBe(ONLY);
+        ]) expect(await verdict(h, ctx, call), call.name).toBe(ONLY);
         // Refused before anything could be held for them.
         expect((await sql<{ n: string }>`SELECT count(*) AS n FROM decisions_v1_decisions`.execute(h.db)).rows[0]!.n).toBe('0');
-      } finally { await h.close(); }
+      } finally { await close(); }
     });
 
-    it('says nothing about any other run, or about a chat', async () => {
-      const h = await running();
+    it('stays so until the run ends, whatever becomes of its definition', async () => {
+      const { h, ctx, close } = await running();
       try {
-        expect(await verdict(h, 'beating', { name: 'Bash', input: { command: 'ls' } })).toBe('allowed');
-        expect(await verdict(h, 'unknown', { name: 'Bash', input: { command: 'ls' } })).toBe('allowed');
-        expect(await verdict(h, 'looking-back', { name: 'Bash', input: { command: 'ls' } }, null)).toBe('allowed');
-      } finally { await h.close(); }
+        await sql`UPDATE routines_v1_definitions SET name='weekly-news' WHERE routine_id=${ID}`.execute(h.db);
+        await sql`UPDATE default_routines_v1 SET name='weekly-news' WHERE name=${NAME}`.execute(h.db);
+        expect(await verdict(h, ctx, BASH)).toBe(ONLY);
+        await h.bus.call('routines:delete-default', h.teamAdmin, { defaultRoutineId: ID.slice('default:'.length) });
+        expect((await sql`SELECT 1 FROM routines_v1_definitions WHERE routine_id=${ID}`.execute(h.db)).rows).toEqual([]);
+        expect(await verdict(h, ctx, BASH)).toBe(ONLY);
+      } finally { await close(); }
+    });
+
+    it('nor does a restart of the host half-way let it out', async () => {
+      const { h, ctx, close } = await running();
+      // Its sandbox goes on, and now asks the new host. The run itself counts as cut off there.
+      await sql`UPDATE routines_v1_dispatches SET executor_released=true`.execute(h.db);
+      const next = await h.successor();
+      try {
+        await vi.waitFor(async () => expect((await sql<{ done: boolean }>`SELECT completed_at IS NOT NULL AS done FROM routines_v1_dispatches`.execute(next.db)).rows).toEqual([{ done: true }]));
+        await sql`UPDATE routines_v1_definitions SET name='weekly-news' WHERE routine_id=${ID}`.execute(next.db);
+        expect(await verdict(next, ctx, BASH)).toBe(ONLY);
+        expect(await verdict(next, ctx, { name: 'skill_propose' })).toBe('allowed');
+      } finally { await next.close(); await close(); }
+    });
+
+    it('refuses what it can’t check, says to try again, and what is always allowed doesn’t wait for that', async () => {
+      const { h, ctx, close } = await running();
+      try {
+        await breakTheLookup(h);
+        const warn = vi.fn();
+        expect(await verdict(h, ctx, BASH, { logger: { ...ctx.logger, warn } as AgentContext['logger'] })).toBe(TRY_AGAIN);
+        expect(warn.mock.calls.filter(([event]) => event === 'routines_look_back_limit_failed')).toEqual([['routines_look_back_limit_failed', { agentId: h.agentId, code: '42703', name: 'error' }]]);
+        expect(await verdict(h, ctx, { name: 'memory_recall' })).toBe('allowed');
+        // The same moment, in a person's chat.
+        expect(await verdict(h, ctx, BASH, { sessionId: 'req-0123456789ab', source: 'user' })).toBe('allowed');
+        await mendTheLookup(h);
+        expect(await verdict(h, ctx, BASH)).toBe(ONLY);
+        // A run nobody knows of can't be checked either.
+        expect(await verdict(h, ctx, BASH, { conversationId: 'another' })).toBe(TRY_AGAIN);
+      } finally { await close(); }
+    });
+
+    it('says nothing about another default’s run, and can’t tell about that one either while it can’t check', async () => {
+      const { h, ctx, close } = await running('heartbeat');
+      try {
+        expect(await verdict(h, ctx, BASH)).toBe('allowed');
+        // Its name now isn't what it was when it was accepted.
+        await sql`DELETE FROM routines_v1_definitions WHERE routine_id=${ID}`.execute(h.db);
+        await sql`UPDATE routines_v1_definitions SET name=${NAME} WHERE agent_id=${h.agentId}`.execute(h.db);
+        expect(await verdict(h, ctx, BASH)).toBe('allowed');
+        await breakTheLookup(h);
+        expect(await verdict(h, ctx, BASH)).toBe(TRY_AGAIN);
+        await mendTheLookup(h);
+      } finally { await close(); }
+    });
+
+    it('a person’s chat, Slack, a task and a routine of their own don’t even ask', async () => {
+      const { h, ctx, close } = await running();
+      try {
+        const lookup = vi.fn(async () => { throw new Error('PRIVATE'); });
+        const bus = new HookBus();
+        limitLookBack({ bus, store: { isLookBackRun: lookup }, plugin: '@ax/routines' });
+        const chat = { ...ctx, sessionId: 'req-0123456789ab' };
+        const { source: _source, ...unattributed } = chat;
+        for (const [who, run] of Object.entries({
+          'a chat': { ...chat, source: 'user' }, 'a chat from before there was a source': unattributed, Slack: { ...chat, source: 'external' },
+          // Even one that got hold of a run's session id.
+          'a chat with that id': { ...ctx, source: 'user' },
+          'a task or a routine of theirs': { ...ctx, sessionId: `routine-${h.agentId}-rtn_0123456789abcdef-routine_run_1` },
+          'one whose services were restarted': chat,
+          'one of another agent': { ...ctx, agentId: 'fern' },
+        } as Record<string, AgentContext>)) expect(await verdict({ bus }, run, BASH), who).toBe('allowed');
+        expect(lookup).not.toHaveBeenCalled();
+        expect(await verdict({ bus }, ctx, BASH)).toBe(TRY_AGAIN);
+        expect(lookup).toHaveBeenCalledTimes(1);
+      } finally { await close(); }
+    });
+
+    it('in a conversation its runs share, the runs that are open decide, and then the newest', async () => {
+      const add = (id: string, accepted: Date, done: boolean, lookBack: boolean | null) => sql`
+        INSERT INTO routines_v1_dispatches (dispatch_id, agent_id, routine_id, revision, run_as_user_id, trigger_source, req_id, accepted_at, completed_at, conversation_id, kind, look_back)
+        VALUES (${id}, 'a', ${ID}, 'rev', 'owner', 'tick', ${id}, ${accepted}, ${done ? accepted : null}, 'shared', 'repeat', ${lookBack})`.execute(f.db);
+      const asked = () => f.store.isLookBackRun({ agentId: 'a', conversationId: 'shared' });
+      expect(await asked()).toBeNull();
+      await add('one', at(0), true, true);
+      expect(await asked()).toBe(true);
+      await add('two', at(HOUR), true, false);
+      expect(await asked()).toBe(false);
+      await add('three', at(HOUR + 1), false, true);
+      await add('four', at(HOUR + 2), false, false);
+      expect(await asked()).toBe(true);
+      await sql`UPDATE routines_v1_dispatches SET completed_at=accepted_at`.execute(f.db);
+      expect(await asked()).toBe(false);
+      // Accepted by a host that didn't write it down: it may be one.
+      await add('five', at(HOUR + 3), false, null);
+      expect(await asked()).toBe(true);
     });
   });
 });

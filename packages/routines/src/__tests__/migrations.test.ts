@@ -699,6 +699,42 @@ describe('version 22 turns the untouched look-back on, once a week', () => {
   });
 });
 
+describe('version 22 marks the runs that are a look-back', () => {
+  it('by what each was accepted as. One it can’t place stays unknown', async () => {
+    await runRoutinesMigration(db);
+    const store = createRoutinesStore(db);
+    const now = new Date();
+    await store.materializeMissing({ agents: ['a', 'b', 'c'].map(agentId => ({ agentId, ownerUserId: 'owner' })), now });
+    const defaults = (await sql<{ agent_id: string; routine_id: string; name: string; revision: string }>`SELECT agent_id, routine_id, name, revision FROM routines_v1_definitions`.execute(db)).rows;
+    const accept = async (agentId: string, name: string) => {
+      const row = defaults.find(d => d.agent_id === agentId && d.name === name)!;
+      return (await store.acceptDispatch({ agentId, routineId: row.routine_id, expectedRevision: row.revision, actorUserId: 'owner', requestId: `${agentId}-${name}`, source: 'tick', now }))!.accepted.dispatchId;
+    };
+    const lookBack = await accept('a', 'skill-reflection');
+    const heartbeat = await accept('a', 'heartbeat');
+    const noReceipt = await accept('b', 'skill-reflection');
+    const theirs = 'theirs';
+    await sql`INSERT INTO routines_v1_dispatches (dispatch_id, agent_id, routine_id, revision, req_id, accepted_at, trigger_source) VALUES (${theirs}, 'a', 'rtn_1', 'rev', 'r', ${now}, 'tick')`.execute(db);
+    const marks = async () => Object.fromEntries((await db.selectFrom('routines_v1_dispatches').select(['dispatch_id', 'look_back']).execute()).map(row => [row.dispatch_id, row.look_back]));
+    // Written down when it is accepted.
+    expect(await marks()).toEqual({ [lookBack]: true, [heartbeat]: false, [noReceipt]: true, [theirs]: null });
+
+    // As version 21 left them, with names that say something else by now.
+    await sql`DELETE FROM routines_v1_requests WHERE agent_id='b'`.execute(db);
+    await sql`UPDATE routines_v1_definitions SET name='weekly-news' WHERE agent_id='a' AND name='skill-reflection'`.execute(db);
+    await sql`UPDATE routines_v1_definitions SET name='skill-reflection' WHERE agent_id='a' AND name='heartbeat'`.execute(db);
+    await sql`ALTER TABLE routines_v1_dispatches DROP COLUMN look_back`.execute(db);
+    await sql`DELETE FROM routines_schema_versions WHERE version > 21`.execute(db);
+    await runRoutinesMigration(db);
+    expect(await marks()).toEqual({ [lookBack]: true, [heartbeat]: false, [noReceipt]: null, [theirs]: false });
+
+    // A second pass changes nothing.
+    await sql`DELETE FROM routines_schema_versions WHERE version > 21`.execute(db);
+    await runRoutinesMigration(db);
+    expect(await marks()).toEqual({ [lookBack]: true, [heartbeat]: false, [noReceipt]: null, [theirs]: false });
+  });
+});
+
 describe('version 23 lets go of the defaults that were never due again', () => {
   const HOUR = 3_600_000;
   const DAY = 24 * HOUR;
