@@ -1212,8 +1212,8 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // The AW-3 rule table holds the call when nobody is there to answer its card
   // (a routine's own run, an outsider's turn: since TASK-1135 an attended one
   // runs, and its card is the question), and the host replays it verbatim on
-  // approval. It has no freshness pair: a replay raises the card again, and the
-  // card reads the connector as it is then.
+  // approval. Nothing is re-checked first: a replay raises the card again, and
+  // the card reads the connector as it is then.
   plugins.push(createSkillBrokerPlugin());
 
   // ----- 8a''. host grants ----------------------------------------------
@@ -1312,27 +1312,14 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // matter for either (both are resolved at call time, and @ax/conversations
   // is pushed below).
   //
-  // TASK-228 (AW-7) makes the FRESHNESS GUARD real. A hold now asks the tool
-  // for a predicate (`tool-freshness:capture:<tool>`) and an approval re-reads
-  // it (`tool-freshness:check:<tool>`) before anything is claimed or run; a
-  // predicate that moved re-opens the decision as `stale` and executes NOTHING.
-  //
-  // Both hook names are DYNAMIC — built from the recorded call — so, like
-  // `tool:execute:<name>`, @ax/decisions can declare nothing about them in its
-  // manifest, not even an `optionalCalls` entry. That means a producer quietly
-  // disappearing from this preset would silently unguard every decision for
-  // that tool with nothing failing. `preset.test.ts` asserts that none ever
-  // ships as a half-pair; add the pair to that test when a tool gets one.
-  //
-  // No tool here has a pair today. `request_connector` raises its card again on
-  // replay, and `connector_propose` only files an admin request. Decisions for
-  // the rest execute unguarded on approval — right for a call with nothing
-  // meaningful to re-check, and the open question AW-7 carries forward.
-  //
-  // ORDER NOTE: @ax/tool-connector-propose is pushed AFTER this plugin, so its
-  // pair is not on the bus when @ax/decisions inits. That is why the plugin's
-  // pairing audit runs a second time on its first maintenance sweep, by which
-  // point the whole boot is done.
+  // THE FRESHNESS GUARD (TASK-228 / AW-7) answers only for stored rows. A tool
+  // could once record what its held call was checked against, and an approval
+  // re-reads that before anything is claimed or run. No tool here records
+  // anything today: `request_connector` raises its card again on replay, and
+  // `connector_propose` only files an admin request. So a new decision executes
+  // unguarded on approval. That is right for a call with nothing meaningful to
+  // re-check, and the open question AW-7 carries forward for one that spends
+  // money.
   //
   // HALF-WIRED WINDOW CLOSED (TASK-232 / AW-11, then TASK-279): the Today queue
   // calls `decisions:list` / `:get` / `:approve` / `:dismiss` / `:undo` through

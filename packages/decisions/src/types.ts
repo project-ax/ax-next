@@ -147,28 +147,24 @@ export const AUTHORISING_STATUSES: readonly DecisionStatus[] = [
 ];
 
 /**
- * Captured WITH the decision at hold-time. `value` is OPAQUE — the tool that
- * produced the call decides what "unchanged" means (a thread's head message id,
- * a calendar slot etag, a document revision) and the UI never parses it.
- * `label` is the only part a human reads.
+ * What a held call was checked against, stored WITH the decision.
  *
- * `value` is opaque to everything EXCEPT the tool that wrote it, and that is
- * load-bearing: `tool-freshness:check:<tool>` is handed the predicate and
- * nothing else, so a producer that needs to know WHAT to re-read encodes it in
- * its own token. The host never parses one.
+ * NOTHING WRITES A NEW ONE. The one tool that did asked to install a skill, and
+ * skills are no longer installed, so a new row holds null: unguarded, and it
+ * claims nothing. A row stored before that still carries its predicate, and
+ * approving it fails closed (`freshness.ts`): nobody can say whether what it was
+ * checked against moved.
+ *
+ * `value` is OPAQUE to everything but the tool that wrote it. Its check hook is
+ * handed the predicate and nothing else, so WHAT to re-read is encoded in the
+ * token. The host never parses one, and neither does the UI.
+ * `label` is the only part a human reads.
  *
  * `label` IS NULLABLE, and that is the freshness guard's own doing (AW-7). The
  * "checked against…" clause describes hold-time; the instant the guard trips,
  * that sentence is FALSE. Repeating it under an alert saying the world moved is
  * worse than silence, so a stale row drops the clause rather than showing it
- * stale (design §3.4). A producer with nothing legible to say may also send
- * null — the predicate still guards, it just has no sentence.
- *
- * NO TOOL PRODUCES ONE TODAY. The one that did asked to install a catalog
- * skill, and skills are no longer installed. A decision whose tool produces none
- * is unguarded — correct for a call with nothing meaningful to re-check. A row
- * stored while there was a producer still carries its predicate, and approving
- * it fails closed: nobody can say whether what it was checked against moved.
+ * stale (design §3.4).
  */
 export interface FreshnessPredicate {
   kind: string;

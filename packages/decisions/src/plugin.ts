@@ -23,7 +23,7 @@ import {
 } from './attendance.js';
 import { deliverResolution, SESSION_QUEUE_HOOK, validContinuationReqId } from './delivery.js';
 import { reclaimStrandedReplays, runDueDeliveries, runDueReplays, sweepExpired } from './expiry.js';
-import { auditFreshnessPairs, checkFreshness } from './freshness.js';
+import { checkFreshness } from './freshness.js';
 import {
   CONNECTOR_CALL_TOOL_HOOK,
   hostExecutorFor,
@@ -249,20 +249,16 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
         'decisions:undo',
         'decisions:sweep',
       ],
-      // `tool:execute:<name>` is deliberately ABSENT, and so are AW-7's
-      // `tool-freshness:capture:<name>` / `tool-freshness:check:<name>`. All
-      // three are the documented dynamic-service-hook exception — the hook name
-      // depends on the recorded call, so no manifest can list it — and all three
-      // are reached through `hasService` + `call`, exactly as
-      // `tool.execute-host` does. A wildcard here would be a lie the
-      // cycle-detector cannot check.
+      // `tool:execute:<name>` is deliberately ABSENT, and so is the freshness
+      // guard's `tool-freshness:check:<name>`. Both are the documented
+      // dynamic-service-hook exception (the hook name depends on the recorded
+      // call, so no manifest can list it), and both are reached through
+      // `hasService` + `call`, exactly as `tool.execute-host` does. A wildcard
+      // here would be a lie the cycle-detector cannot check.
       //
       // They are not `optionalCalls` either, for the same reason: an
       // `optionalCalls` entry is a NAMED hook whose absence has a stated
-      // degradation, and there is no name to write. What replaces that
-      // documentation is `presets/k8s`' test asserting that the two producers
-      // AW-7 ships are actually loaded — an unpaired or missing producer is
-      // otherwise a silent, permanent downgrade nobody can catch.
+      // degradation, and there is no name to write.
       //
       // `connectors:call-tool` (TASK-1046) is the opposite case: a NAMED hook,
       // so it IS declared, as an `optionalCalls` entry below. Only the
@@ -422,32 +418,8 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
         return undefined;
       });
 
-      // ---------------------------------------------------------------------
-      // AW-7 — the freshness producers have to come in PAIRS.
-      //
-      // A `check` hook with no matching `capture` never guards anything and
-      // never says so: nothing writes the predicate it exists to re-read, so
-      // every decision for that tool is silently unguarded while the surface
-      // looks fine. It LOGS and never throws — a tool that wired itself up
-      // wrong must not stop the host booting.
-      //
-      // Run twice, and both times are needed. At init it catches every producer
-      // that loaded BEFORE this plugin. But plugin init order is the preset's
-      // array order, and a producer pushed after @ax/decisions has not registered
-      // anything yet — so the audit runs again on the first maintenance pass,
-      // by which time the whole boot is done. `reportedPairs` keeps each gap to
-      // one log line however many times it is seen.
-      // ---------------------------------------------------------------------
-      const reportedPairs = new Set<string>();
-      auditFreshnessPairs(bus, initCtx, reportedPairs);
-      let auditedAfterBoot = false;
-
       /** One maintenance pass: expire what nobody answered, run what is due. */
       const runSweep = async (ctx: AgentContext, limit?: number): Promise<DecisionsSweepOutput> => {
-        if (!auditedAfterBoot) {
-          auditedAfterBoot = true;
-          auditFreshnessPairs(bus, ctx, reportedPairs);
-        }
         await deliverRoutineConsents(store!, bus, now());
         await store!.recoverRoutineReplays(
           now().toISOString(),
@@ -649,13 +621,16 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           // -----------------------------------------------------------------
           // AW-7 — THE FRESHNESS GUARD, BEFORE ANYTHING IS CLAIMED OR RUN.
           //
+          // Nothing writes a predicate any more. A row stored while something did
+          // still carries its own, and this is what answers for it.
+          //
           // The world is re-read here and nowhere else: the machine is pure, so
           // it can only compare what it is handed. A decision with no predicate
           // hands it an EMPTY world, which the guard reads as "no observation"
           // rather than pretending one matched.
           //
           // The read runs under a ctx built for the DECISION's owner and agent
-          // — never the approving request's. Hooks downstream of a producer
+          // — never the approving request's. Hooks downstream of a check
           // route by `agentId` (TASK-257 — `workspace:apply` no longer keys on
           // `userId` too), so checking with the wrong ctx would re-read
           // somebody else's world and answer confidently about it. This repo

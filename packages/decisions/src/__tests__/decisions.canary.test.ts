@@ -2325,53 +2325,50 @@ describe('decisions canary — request_connector over the real rule table (TASK-
 });
 
 /**
- * A decision drafted at 7am and approved at 1pm may be approving a world that
- * no longer exists (design §3.4, AW-7).
- *
- * `world` below is a mutable box the test moves BETWEEN the hold and the
- * approval. That is the whole scenario, and it is why these live in the canary
- * rather than beside the pure machine: the machine already knows what to do
- * with a moved predicate — what has to be proved here is that a real hold
- * really captures one, a real approval really re-reads it, and a tripped guard
- * really stops the host executor from running.
+ * What a held call was checked against, as an older release stored it on the row. Nothing writes
+ * one any more, so these tests write it straight to the database.
+ */
+const FRESH_LABEL = "Priya's thread, last message 8:41 AM";
+
+async function storePredicate(decisionId: string, value: string): Promise<void> {
+  const c = new pg.Client({ connectionString });
+  await c.connect();
+  try {
+    const { rowCount } = await c.query(
+      'UPDATE decisions_v1_decisions SET freshness_json = $2 WHERE decision_id = $1',
+      [decisionId, JSON.stringify({ kind: 'thread-head', value, label: FRESH_LABEL })],
+    );
+    expect(rowCount).toBe(1);
+  } finally {
+    await c.end().catch(() => {});
+  }
+}
+
+/**
+ * `world` is a mutable box a test moves between the hold and the approval. The machine already
+ * knows what to do with a moved predicate. What has to be proved here is that a real approval
+ * really re-reads the stored one, and that a tripped guard really stops the host executor.
  */
 interface FreshWorld {
   value: string;
   changed?: string;
-  captureThrows?: boolean;
   checkThrows?: boolean;
 }
 
-const FRESH_LABEL = "Priya's thread, last message 8:41 AM";
-
-function freshnessProducer(h: TestHarness, toolName: string, world: FreshWorld): void {
-  h.bus.registerService(
-    `tool-freshness:capture:${toolName}`,
-    '@ax/decisions/test/freshness',
-    async () => {
-      if (world.captureThrows === true) throw new Error('the mailbox is unreachable');
-      return {
-        predicate: { kind: 'thread-head', value: world.value, label: FRESH_LABEL },
-      };
-    },
-  );
-  h.bus.registerService(
-    `tool-freshness:check:${toolName}`,
-    '@ax/decisions/test/freshness',
-    async () => {
-      if (world.checkThrows === true) throw new Error('the mailbox is unreachable');
-      return world.changed === undefined
-        ? { value: world.value }
-        : { value: world.value, changed: world.changed };
-    },
-  );
+function freshnessCheck(h: TestHarness, toolName: string, world: FreshWorld): void {
+  h.bus.registerService(`tool-freshness:check:${toolName}`, '@ax/decisions/test/freshness', async () => {
+    if (world.checkThrows === true) throw new Error('the mailbox is unreachable');
+    return world.changed === undefined
+      ? { value: world.value }
+      : { value: world.value, changed: world.changed };
+  });
 }
 
 /**
  * A QUESTION ASKED BEFORE THE RELEASE THAT RETIRED ITS TOOL.
  *
  * `request_capability` asked to install a skill. Nothing is installed any more, so no agent is
- * offered it, no rule names it, and nothing registers it or its freshness pair. A row it left
+ * offered it, no rule names it, and nothing registers it or its freshness check. A row it left
  * behind still belongs to somebody. The names below are the old ones on purpose: they are what
  * the database holds. Everything the card says is stored on the row, so it draws without the rule.
  */
@@ -2392,8 +2389,8 @@ describe('decisions canary — a stored question whose tool is gone', () => {
   /** The old build holds the call, then this build starts on the same database. */
   async function storedByTheOldBuild(): Promise<{ h: TestHarness; id: string }> {
     const old = await boot({}, { rules: [OLD_RULE] });
-    freshnessProducer(old, OLD_TOOL, { value: 'walk-weather-report@d1' });
     const id = await holdAndId(old, routineCtx(old), OLD_CALL);
+    await storePredicate(id, 'walk-weather-report@d1');
     harnesses.splice(harnesses.indexOf(old), 1);
     await old.close({ onError: () => {} });
     return { h: await boot(), id };
@@ -2677,16 +2674,17 @@ describe('decisions canary — the attended undo window (TASK-574)', () => {
   });
 });
 
-describe('decisions canary — the freshness guard', () => {
-  it('captures a predicate at hold time and executes when the world has not moved', async () => {
+describe('decisions canary — the freshness guard on a stored row', () => {
+  it('executes when the world has not moved', async () => {
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
-    // The row carries what the tool captured, and the clause a human reads.
+    // The row still answers with it, and with the clause a human reads.
     const held = await readDecision(h, ctx, id);
     expect(held.freshness).toEqual({
       kind: 'thread-head',
@@ -2702,10 +2700,11 @@ describe('decisions canary — the freshness guard', () => {
   it('re-opens instead of executing when the predicate moved', async () => {
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     // Six hours pass. Priya replies again.
     world.value = 'msg-9002';
@@ -2726,28 +2725,30 @@ describe('decisions canary — the freshness guard', () => {
     // Repeating it under an alert saying the opposite is worse than silence.
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     world.value = 'msg-9002';
     const { decision } = await approve(h, userCtx(h), id);
     expect(decision!.freshness!.label).toBeNull();
-    // The predicate itself SURVIVES, re-captured at the new value — dropping
+    // The predicate itself SURVIVES, re-recorded at the new value — dropping
     // the sentence is not dropping the guard.
     expect(decision!.freshness!.value).toBe('msg-9002');
   });
 
-  it('re-captures so a second approval proceeds', async () => {
+  it('records the new value, so a second approval proceeds', async () => {
     // Annoying but honest, once. A guard that could never be satisfied would
     // be a decision nobody can ever act on.
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     world.value = 'msg-9002';
     const first = await approve(h, userCtx(h), id);
@@ -2760,9 +2761,7 @@ describe('decisions canary — the freshness guard', () => {
     expect(executor.calls).toEqual([CALL]);
   });
 
-  it('executes with no guard when the tool produced no predicate', async () => {
-    // No producer at all — the overwhelmingly common case, and the designed
-    // one. An unguarded row claims nothing and runs on approval.
+  it('a call held today carries nothing to re-check, claims nothing, and runs on a yes', async () => {
     const h = await boot();
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
@@ -2777,10 +2776,11 @@ describe('decisions canary — the freshness guard', () => {
   it('treats a check that THROWS as changed — an unreadable world is a changed world', async () => {
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     world.checkThrows = true;
     const out = await approve(h, userCtx(h), id);
@@ -2796,26 +2796,6 @@ describe('decisions canary — the freshness guard', () => {
     expect(executor.calls).toEqual([CALL]);
   });
 
-  it('leaves the row UNGUARDED when capture throws, rather than turning the hold into a deny', async () => {
-    // The other asymmetry. Capture runs inside the pre-call gate, whose catch
-    // turns a throw into a REJECT — so a broken producer must not be allowed
-    // to propagate, or one tool takes the whole approval surface down.
-    const h = await boot();
-    const world: FreshWorld = { value: 'msg-8841', captureThrows: true };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
-    const executor = recordExecutor(h, HOLD_RULE.match.tool);
-    const ctx = routineCtx(h);
-
-    // Still a HOLD, not a deny.
-    const id = await holdAndId(h, ctx, CALL);
-    // And the row claims nothing: no predicate means no "checked against…".
-    expect((await readDecision(h, ctx, id)).freshness).toBeNull();
-
-    const out = await approve(h, userCtx(h), id);
-    expect(out.executed).toBe(true);
-    expect(executor.calls).toEqual([CALL]);
-  });
-
   it('guards the ATTENDED path too, and hands nothing to the warm agent', async () => {
     // Attended staleness is a seconds-long risk rather than an hours-long one,
     // but the guard is not special-cased away: a moved predicate stops the
@@ -2823,9 +2803,10 @@ describe('decisions canary — the freshness guard', () => {
     // to go ahead with something the human would not have approved.
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const ctx = userCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     world.value = 'msg-9002';
     const out = await approve(h, ctx, id);

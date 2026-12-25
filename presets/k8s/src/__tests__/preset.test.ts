@@ -653,19 +653,13 @@ describe('@ax/preset-k8s wiring', () => {
     expect(registered.has('conversations:bind-session')).toBe(true);
   });
 
-  it('no tool ships half of a freshness pair, and none ships one today (TASK-228)', () => {
-    // THE REASON THIS TEST EXISTS. `tool-freshness:capture:<tool>` /
-    // `tool-freshness:check:<tool>` are reached through the dynamic-hook
-    // exception, so @ax/decisions can declare NOTHING about them — not a
-    // `call`, not even an `optionalCalls` entry, because there is no name to
-    // write. Nothing fails when a producer disappears: every decision for that
-    // tool silently becomes unguarded and the surface looks completely fine.
-    //
-    // This assertion is the whole of that safety net. A tool that gets a pair
-    // is named here on purpose, so losing it again fails.
+  it('no tool registers a freshness hook (TASK-228)', () => {
+    // Nothing records what a held call was checked against any more: @ax/decisions only
+    // re-checks rows stored while something did. A check hook here would guard nothing and say
+    // nothing, so a tool that needs the guard brings back both halves.
     const plugins = createK8sPlugins({ ...stubConfig, allowUserInstalledSkills: true });
-    const pairs = plugins.flatMap((p) => p.manifest.registers).filter((hook) => hook.startsWith('tool-freshness:'));
-    expect(pairs).toEqual([]);
+    const hooks = plugins.flatMap((p) => p.manifest.registers).filter((hook) => hook.startsWith('tool-freshness:'));
+    expect(hooks).toEqual([]);
   });
 
   // Every agent has its skills already: nothing here lets one look for a skill or ask for it.
@@ -719,22 +713,6 @@ describe('@ax/preset-k8s wiring', () => {
     expect(registered.has('connectors:resolve')).toBe(true);
     expect(registered.has('agents:resolve')).toBe(true);
     expect(registered.has('credentials:get')).toBe(true);
-  });
-
-  it('never ships a freshness half-pair (TASK-228)', () => {
-    // A `check` with no `capture` guards nothing and says nothing: nothing
-    // writes the predicate it exists to re-read. @ax/decisions logs it at boot,
-    // but a log line in a cluster is a poor substitute for a red build.
-    for (const cfg of [stubConfig, { ...stubConfig, allowUserInstalledSkills: true }]) {
-      const registered = createK8sPlugins(cfg).flatMap((p) => p.manifest.registers);
-      const captures = registered
-        .filter((h) => h.startsWith('tool-freshness:capture:'))
-        .map((h) => h.slice('tool-freshness:capture:'.length));
-      const checks = registered
-        .filter((h) => h.startsWith('tool-freshness:check:'))
-        .map((h) => h.slice('tool-freshness:check:'.length));
-      expect([...captures].sort()).toEqual([...checks].sort());
-    }
   });
 
   it('registers @ax/decisions LAST among the tool:pre-call subscribers (TASK-225)', () => {

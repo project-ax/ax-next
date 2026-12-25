@@ -44,7 +44,6 @@ import {
   type ToolCall,
 } from '@ax/core';
 import { callFingerprint } from './fingerprint.js';
-import { captureFreshness } from './freshness.js';
 import type { ApprovalTaker, DecisionStore } from './store.js';
 import {
   decisionText,
@@ -340,14 +339,9 @@ export function createPreCallSubscriber(deps: PreCallDeps): PreCallSubscriber {
       // the human was asked. AW-5 defers an irreversible call's replay by the
       // undo window so the undo is a real grace period.
       irreversible: answer.irreversible === true,
-      // AW-7: ask the tool for something we can re-read when a human finally
-      // answers. `captureFreshness` is TOTAL and fails OPEN — a tool with no
-      // producer, or a producer that throws, yields `null` here, and `null`
-      // claims nothing: the row renders no "checked against…" clause, so the
-      // surface never asserts a guard it does not have. The alternative —
-      // letting a broken producer turn a hold into a deny — would let one tool
-      // take the whole approval surface down.
-      freshness: await captureFreshness(deps.bus, ctx, call),
+      // Nothing to re-check at a yes, and the row claims nothing about it. See
+      // `freshness.ts` for the rows that still carry something.
+      freshness: null,
       summary: text.summary,
       detail: text.detail,
       // Never synthesised out of model output.
@@ -384,10 +378,10 @@ export function createPreCallSubscriber(deps: PreCallDeps): PreCallSubscriber {
 
     // ONE QUESTION PER CALL (TASK-254). If this person already has an OPEN
     // decision for this agent and this call shape, the row built above is
-    // discarded and we hold on theirs. The attendance read and the freshness
-    // capture that went into building it are then wasted — both are reads, and
-    // peeking for the standing row before doing them would be exactly the
-    // non-atomic read-then-create this delegates to the store to avoid.
+    // discarded and we hold on theirs. The attendance read that went into
+    // building it is then wasted. It is only a read, and peeking for the
+    // standing row before doing it would be exactly the non-atomic
+    // read-then-create this delegates to the store to avoid.
     //
     // The gate used to write a row every time it held, and only the
     // AUTHORISING statuses are covered by the partial unique index — so two
