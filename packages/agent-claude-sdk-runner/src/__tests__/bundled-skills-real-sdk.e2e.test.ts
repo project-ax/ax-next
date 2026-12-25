@@ -233,6 +233,49 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     expect(r.isError).toBe(true);
     expect(r.text).toContain('Unknown skill: loop');
   }, 60_000);
+
+  // The chat says which skills a reply used, from what main.ts saves of each result: the CLI's echo of it, and its
+  // `is_error`. One that didn't open must not read as used.
+  it('says an unknown skill, one the host refused and one we refuse went wrong, in the echo main.ts saves too', async () => {
+    const { client: allowing } = stubIpcClient();
+    let refuse = true;
+    const client: typeof allowing = {
+      ...allowing,
+      call: async (action, payload) =>
+        action === 'tool.pre-call' && refuse
+          ? ({ verdict: 'reject', reason: 'Not in this chat.' } as never)
+          : allowing.call(action, payload),
+    };
+    const s = await openSession({ server, cfg, files, client, env: stripClaudeCodeEnv() });
+    /** What came back for a call of this skill, as the CLI echoes it. */
+    const echoOf = async (skill: string): Promise<{ isError: boolean; text: string }> => {
+      const from = s.messages.length;
+      server.setScript([{ tool: 'Skill', input: { skill } }, { text: 'done' }]);
+      await s.send('go on');
+      const blocks = s.messages.slice(from).flatMap(({ m }) =>
+        m.type === 'user' && Array.isArray(m.message.content) ? m.message.content.filter((b) => b.type === 'tool_result') : [],
+      );
+      expect(blocks).toHaveLength(1);
+      return { isError: blocks[0]!.is_error === true, text: JSON.stringify(blocks[0]!.content) };
+    };
+    try {
+      const refused = await echoOf('weekly-report');
+      expect(refused.text).toContain('Not in this chat.');
+      expect(refused.isError).toBe(true);
+      refuse = false;
+      for (const [skill, why] of [['deleted-since', 'Unknown skill'], ['update-config', "not one of this agent's skills"]] as const) {
+        const echo = await echoOf(skill);
+        expect(echo.text, skill).toContain(why);
+        expect(echo.isError, skill).toBe(true);
+      }
+      const opened = await echoOf('weekly-report');
+      expect(opened.text).toContain('Launching skill: weekly-report');
+      expect(opened.isError).toBe(false);
+    } finally {
+      await s.close();
+    }
+  }, 90_000);
+
   // -- TASK-1217 item 2: an AX skill the CLI shadows --------------------------
 
   /** A separate config dir whose only skill is an AX `simplify`, named like a bundled skill. */
