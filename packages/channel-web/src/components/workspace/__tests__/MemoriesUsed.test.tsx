@@ -105,7 +105,7 @@ function open(): void {
   fireEvent.click(t);
 }
 
-/** The row's date as the chip words it: this year, so no year. */
+/** The row's date as the list words it: this year, so no year. */
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 beforeEach(() => {
