@@ -128,7 +128,10 @@ async function setup(opts: SetupOptions = {}) {
     },
     'session:queue-work': async (_c, input) => {
       const { sessionId, entry } = input as { sessionId: string; entry: { type: string; reqId: string } };
-      if (entry.type === 'user-message') queued.push({ sessionId, reqId: entry.reqId });
+      if (entry.type === 'user-message') {
+        await arriveAt('queue', entry.reqId);
+        queued.push({ sessionId, reqId: entry.reqId });
+      }
       return { cursor: 0 };
     },
     'session:terminate': async (c, input) => {
@@ -193,6 +196,7 @@ async function setup(opts: SetupOptions = {}) {
       const exited = new Promise<{ code: number; signal: null }>((resolve) => {
         exits.push(() => resolve({ code: 0, signal: null }));
       });
+      // As on k8s: `kill` answers while the sandbox still runs.
       return { runnerEndpoint: 'unix:///tmp/x.sock', handle: { kill: async () => undefined, exited } };
     },
   };
@@ -668,6 +672,8 @@ describe("a changed skill list reaches the agent at its next message", () => {
       ['the old one cannot be closed, and the message wrote it back', { step: 'terminate', writtenBack: true, sandbox: 's-2' }],
       ['the conversation cannot be written', { step: 'bind', sandbox: 's-2' }],
       ['the new one does not open', { step: 'open', sandbox: 's-3' }],
+      // It still runs, but it is being killed: nobody may join it.
+      ['the new one does not take the message', { step: 'queue', sandbox: 's-3' }],
     ])('and it does not wait for ever when %s', async (_what, { step, writtenBack, sandbox }) => {
       const t = await setup();
       await t.turn();
@@ -679,8 +685,10 @@ describe("a changed skill list reaches the agent at its next message", () => {
       const second = t.send();
       await t.settled(second.reqId);
       stop.fail();
-      if (step === 'open') {
-        expect(await first.outcome).toMatchObject({ kind: 'terminated', reason: 'sandbox-open-failed' });
+      if (step === 'open' || step === 'queue') {
+        expect(await first.outcome).toMatchObject({
+          kind: 'terminated', reason: step === 'open' ? 'sandbox-open-failed' : 'queue-work-failed',
+        });
       } else {
         await t.endTurn(await t.sandboxOf(first.reqId), first.reqId);
         expect(await first.outcome).toEqual({ kind: 'complete', messages: [] });

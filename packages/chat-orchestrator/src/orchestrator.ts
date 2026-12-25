@@ -6699,6 +6699,9 @@ export function createOrchestrator(
       );
     } catch (err) {
       unregisterWaiter(sessionId, ctx.reqId);
+      // On k8s `kill` answers before the sandbox is gone. A message that waits for
+      // it (holdRouting) goes on next, and must not join it.
+      if (warmSessions.has(sessionId)) respawnSessions.add(sessionId);
       try {
         await handle.kill();
       } catch {
