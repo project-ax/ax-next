@@ -23,16 +23,22 @@ const FIELD: Partial<Record<SkillRefusal, Field>> = {
 
 /**
  * A double-click on `Save`, or Enter held down, reaches `Save anyway` before anyone has read the warning. A press this
- * soon is ignored, and the wait starts again.
+ * soon is ignored, and the wait starts again. Sharing has the same warning, and the same button.
  */
-const TOO_SOON_MS = 500;
+export const TOO_SOON_MS = 500;
 
 /** To be put after the reason a save can't work any more. */
 export const COPY_IT = 'Copy what you wrote if you want to keep it.';
 
+/** `reach`, for a skill everyone has. */
+export const saveReaches = (isAdmin: boolean): string =>
+  isAdmin ? 'Everyone gets your change as soon as you save.' : 'Everyone else gets your change once an admin says yes.';
+
 interface Props {
   /** What they start from. */
   text: SkillText;
+  /** Who else a save reaches, when that isn't only their own agents. */
+  reach?: string | undefined;
   submitLabel: string;
   /** Save it. `anyway` says they have read the warning about exactly this. */
   save: (draft: SkillText, more: { anyway?: true }) => Promise<void>;
@@ -43,7 +49,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function SkillEditDialog({ text, submitLabel, save, onSaved, failure, onClose }: Props) {
+export function SkillEditDialog({ text, reach, submitLabel, save, onSaved, failure, onClose }: Props) {
   const [draft, setDraft] = useState<SkillText>({ title: text.title, description: text.description, steps: text.steps });
   const [refused, setRefused] = useState<{ field: Field; message: string } | null>(null);
   // The warning about exactly this text, and when it came up.
@@ -86,6 +92,7 @@ export function SkillEditDialog({ text, submitLabel, save, onSaved, failure, onC
   return (
     <FormDialog
       title="Edit skill"
+      {...(reach === undefined ? {} : { description: reach })}
       size="lg"
       open
       onOpenChange={() => leaveThen(onClose)}

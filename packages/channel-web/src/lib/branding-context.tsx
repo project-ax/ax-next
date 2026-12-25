@@ -104,3 +104,8 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
 export function useBranding(): BrandingContextValue {
   return useContext(BrandingContext);
 }
+
+/** What to call the company in a sentence: "Everyone at Example Co". It may have no name yet. */
+export function useCompanyName(): string {
+  return useBranding().branding.name.trim() || 'your company';
+}

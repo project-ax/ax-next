@@ -1,25 +1,32 @@
 /**
- * The files of a skill, by name, each opening onto its text. For an offer, a file says whether it is new or changed, and
- * the ones that stay as they are fold into one line: a yes keeps them, so they can still be read.
+ * The files of a skill, by name, each opening onto its text. Before a yes, a file says whether it is new or changed or
+ * goes away, and the ones that stay as they are fold into one line: a yes keeps them, so they can still be read. One
+ * that changes for everyone opens onto what they have now as well.
  *
  * The text is asked for once, when the first file is opened.
  */
 import { useEffect, useRef, useState } from 'react';
-import type { BundleFile, OfferFile } from '@ax/skills';
+import type { BundleFile, ShareFile } from '@ax/skills';
 import { BulletItem, BulletList, Disclosure, Notice, Stack, Text } from '@project-ax/ui';
 import { HTTP_SESSION_ENDED, logRequestFailure } from '@/lib/http';
 import { readNoticeTone, toReadOutcome, type ReadOutcome } from '@/lib/read-register';
 import { PlainText } from './PlainText';
 
+/** What goes before the text that a yes would replace for everyone. */
+export const NOW = 'What everyone has now';
+
 interface Props {
-  files: readonly (Pick<OfferFile, 'path'> & Partial<OfferFile>)[];
-  read: () => Promise<BundleFile[]>;
+  files: readonly (Pick<ShareFile, 'path'> & Partial<ShareFile>)[];
+  /** What is in them, and in `replaces`, if there is anything to compare with, what the changed and removed ones say now. */
+  read: () => Promise<{ files: BundleFile[]; replaces?: BundleFile[] }>;
   /** There is no such skill, or no such offer, any more. */
   onGone: () => void;
 }
 
 /** What is in them, by path. */
-type Contents = { kind: 'ready'; byPath: ReadonlyMap<string, string> } | { kind: 'loading' } | { kind: 'failed'; how: ReadOutcome };
+type ByPath = ReadonlyMap<string, string>;
+type Contents = { kind: 'ready'; files: ByPath; replaces: ByPath | null } | { kind: 'loading' } | { kind: 'failed'; how: ReadOutcome };
+const byPath = (files: BundleFile[]): ByPath => new Map(files.map((f) => [f.path, f.contents]));
 
 export function SkillFiles({ files, read, onGone }: Props) {
   const [contents, setContents] = useState<Contents | null>(null);
@@ -30,8 +37,8 @@ export function SkillFiles({ files, read, onGone }: Props) {
     loading.current = true;
     setContents({ kind: 'loading' });
     try {
-      const all = await read();
-      setContents({ kind: 'ready', byPath: new Map(all.map((f) => [f.path, f.contents])) });
+      const { files: now, replaces } = await read();
+      setContents({ kind: 'ready', files: byPath(now), replaces: replaces === undefined ? null : byPath(replaces) });
     } catch (e) {
       logRequestFailure(e, 'skill-files');
       const how = toReadOutcome(e);
@@ -68,6 +75,16 @@ interface OneFileProps {
 
 function OneFile({ file: { path, change }, contents, load }: OneFileProps) {
   const name = useRef<HTMLButtonElement>(null);
+  const shown = {
+    path,
+    contents,
+    load: () => load(false),
+    // The button that asks for it goes while it is read. The name stays, and what comes is next after it.
+    loadAgain: () => {
+      name.current?.focus();
+      void load(true);
+    },
+  };
   return (
     <Disclosure
       summaryRef={name}
@@ -76,29 +93,35 @@ function OneFile({ file: { path, change }, contents, load }: OneFileProps) {
         // still wraps. `code` would keep it whole, and wider than a phone.
         <Text role="meta" inline>
           <bdi>{path}</bdi>
-          {(change === 'new' || change === 'changed') && ` · ${change}`}
+          {change !== undefined && change !== 'same' && ` · ${change}`}
         </Text>
       }
     >
-      <FileText
-        path={path}
-        contents={contents}
-        load={() => load(false)}
-        // The button that asks for it goes while it is read. The name stays, and what comes is next after it.
-        loadAgain={() => {
-          name.current?.focus();
-          void load(true);
-        }}
-      />
+      <Stack gap="xs">
+        <FileText {...shown} of={change === 'removed' ? 'replaces' : 'files'} />
+        {change === 'changed' && contents?.kind === 'ready' && contents.replaces !== null && (
+          <Disclosure summary={NOW}>
+            <FileText {...shown} of="replaces" />
+          </Disclosure>
+        )}
+      </Stack>
     </Disclosure>
   );
 }
 
-function FileText({ path, contents, load, loadAgain }: { path: string; contents: Contents | null; load: () => Promise<void>; loadAgain: () => void }) {
+interface FileTextProps {
+  path: string;
+  contents: Contents | null;
+  of: 'files' | 'replaces';
+  load: () => Promise<void>;
+  loadAgain: () => void;
+}
+
+function FileText({ path, contents, of, load, loadAgain }: FileTextProps) {
   const start = useRef(load);
   useEffect(() => void start.current(), []);
   if (contents === null || contents.kind === 'loading') return <Text role="meta">Opening it…</Text>;
-  const text = contents.kind === 'ready' ? contents.byPath.get(path) : undefined;
+  const text = contents.kind === 'ready' ? contents[of]?.get(path) : undefined;
   if (text === undefined) {
     const how = contents.kind === 'failed' ? contents.how : 'failed';
     return (

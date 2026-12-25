@@ -1,29 +1,34 @@
 /**
- * `/workspace/skills/:id`: one skill, with how it's done. Your own can be edited and deleted from its menu.
+ * `/workspace/skills/:id`: one skill, with how it's done. Your own can be shared with everyone, and edited and deleted
+ * from its menu.
  *
  * The steps are somebody's markdown: `Markdown` draws them without running anything in them. Its files open as plain text.
  */
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import type { SkillPageData, SkillSaveInput } from '@ax/skills';
 import {
-  AsyncState, Card, ConfirmAction, DetailPage, IconButton, Markdown, Menu, MenuItem, Section, Stack, Text, toast, type DialogFailure,
+  AsyncState, Button, Card, ConfirmAction, DetailPage, IconButton, Markdown, Menu, MenuItem, Notice, Section, Stack, Text, toast,
+  type DialogFailure,
 } from '@project-ax/ui';
-import { focusAfterRemoval } from '@/lib/focus-after-removal';
+import { afterDialogCloses, focusAfterRemoval } from '@/lib/focus-after-removal';
 import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { readNoticeTone, type ReadOutcome } from '@/lib/read-register';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
-import { deleteSkill, readSkillFiles, saveSkill, SkillRefused, useSkill } from '@/lib/skills-api';
+import { deleteSkill, readSkillFiles, saveSkill, SkillRefused, takeBackRequest, useSkill } from '@/lib/skills-api';
+import { useIsAdmin } from '@/lib/user-context';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
-import { COPY_IT, SkillEditDialog } from './SkillEditDialog';
+import { ShareSkillDialog } from './ShareSkillDialog';
+import { SharingLine } from './SharingLine';
+import { COPY_IT, saveReaches, SkillEditDialog } from './SkillEditDialog';
 import { SkillFiles } from './SkillFiles';
+import { WorksWith } from './WorksWith';
 
 const LOAD_COPY: Record<ReadOutcome, string> = {
   expired: HTTP_SESSION_ENDED,
   gone: 'We couldn’t find this skill. It may have been deleted.',
   failed: 'We couldn’t load this skill just now. Nothing was lost.',
 };
-const NAMES = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
 
 interface Props {
   id: string;
@@ -35,7 +40,16 @@ export function SkillPage({ id, onNavigate }: Props) {
   const skill = state.kind === 'ready' ? state.data : null;
   // The skill as it was when Edit was pressed. The page behind can move on, or lose it, without touching the dialog.
   const [editing, setEditing] = useState<SkillPageData | null>(null);
+  // So is the one they are sharing.
+  const [sharing, setSharing] = useState<SkillPageData | null>(null);
   const [deleting, setDeleting] = useState(false);
+  /** Why something they asked for didn't happen, when the page itself has changed since. */
+  const [notice, setNotice] = useState<{ message: string; tone: 'info' | 'danger' } | null>(null);
+  const said = useRef<HTMLDivElement>(null);
+  /** What says who has it: the line, or the button that shares it. */
+  const whoHasIt = useRef<HTMLElement | null>(null);
+  const share = skill?.share ?? null;
+  const isAdmin = useIsAdmin();
   const open = useRef(true);
   useEffect(() => {
     open.current = true;
@@ -54,18 +68,54 @@ export function SkillPage({ id, onNavigate }: Props) {
     }
   }
 
-  async function remove() {
-    try {
-      await deleteSkill(id);
-    } catch (e) {
-      // Already gone is what they asked for.
-      if (!(e instanceof HttpError && e.status === 404)) throw e;
-    }
-    toast.show({ title: 'Skill deleted' });
+  /** To the list, from a skill that isn't theirs any more. */
+  function leave(done: string) {
+    toast.show({ title: done });
     // Someone who left meanwhile stays where they went.
     if (!open.current) return;
     onNavigate({ kind: 'skills' }, { replace: true });
     focusAfterRemoval('h1');
+  }
+
+  /** `sharing` is what the question said. */
+  async function remove(sharing: SkillPageData['sharing']) {
+    setNotice(null);
+    try {
+      await deleteSkill(id, sharing);
+    } catch (e) {
+      if (e instanceof SkillRefused && e.code === 'sharing-changed') return sayAgain(e.message, 'info');
+      // Already gone is what they asked for.
+      if (!(e instanceof HttpError && e.status === 404)) throw e;
+    }
+    leave('Skill deleted');
+  }
+
+  /** Nothing happened. Say why, above the page as it is now. */
+  async function sayAgain(message: string, tone: 'info' | 'danger') {
+    await reload();
+    setNotice({ message, tone });
+    afterDialogCloses(() => said.current?.focus());
+  }
+
+  /** Who has it is another matter now. */
+  async function sharingChanged(done: string) {
+    setNotice(null);
+    toast.show({ title: done });
+    await reload();
+    if (open.current) focusAfterRemoval(() => whoHasIt.current, 'h1');
+  }
+
+  async function takeBack() {
+    setNotice(null);
+    try {
+      await takeBackRequest(id);
+    } catch (e) {
+      logRequestFailure(e, 'skill-take-back');
+      if (isSessionEnded(e)) return sayAgain(HTTP_SESSION_ENDED, 'info');
+      if (e instanceof SkillRefused) return sayAgain(e.message, 'info');
+      return sayAgain('We couldn’t take this back just now. Try again.', 'danger');
+    }
+    await sharingChanged('Taken back');
   }
 
   return (
@@ -74,6 +124,13 @@ export function SkillPage({ id, onNavigate }: Props) {
         title={skill?.title ?? 'Skill'}
         description={skill?.description}
         back={{ label: 'Skills', ...linkOf(routeLinkProps({ kind: 'skills' }, onNavigate)) }}
+        primaryAction={
+          skill?.mine === true && skill.canTeach && share?.state === 'private' && (
+            <Button intent="primary" ref={(node) => void (whoHasIt.current = node)} onClick={() => setSharing(skill)}>
+              Share
+            </Button>
+          )
+        }
         actions={
           skill?.mine === true && (
             <Menu align="end" trigger={<IconButton icon={MoreHorizontal} label="More actions" intent="quiet" />}>
@@ -98,6 +155,23 @@ export function SkillPage({ id, onNavigate }: Props) {
         )}
         {skill !== null && (
           <Stack gap="md">
+            {notice !== null && (
+              <Notice tone={notice.tone} tabIndex={-1} ref={said}>
+                {notice.message}
+              </Notice>
+            )}
+            {share !== null && share.state !== 'private' && (
+              <SharingLine
+                skill={skill}
+                share={{ ...share, state: share.state }}
+                lineRef={(node) => void (whoHasIt.current = node)}
+                onShare={() => setSharing(skill)}
+                onRename={() => setEditing(skill)}
+                onTakeBack={takeBack}
+                // An admin who took a colleague's from everyone hasn't got it either.
+                onStopped={() => (skill.mine ? sharingChanged('Sharing stopped') : leave('Sharing stopped'))}
+              />
+            )}
             {skill.author !== null && <Text role="meta">From <bdi>{skill.author}</bdi></Text>}
             <Card>
               <Markdown text={skill.steps} />
@@ -105,16 +179,17 @@ export function SkillPage({ id, onNavigate }: Props) {
             {skill.files.length > 0 && (
               // Read again for a new version of the skill.
               <Section key={skill.revision} title="Files">
-                <SkillFiles files={skill.files.map((path) => ({ path }))} read={() => readSkillFiles(id)} onGone={() => void reload()} />
+                <SkillFiles files={skill.files.map((path) => ({ path }))} read={async () => ({ files: await readSkillFiles(id) })} onGone={() => void reload()} />
               </Section>
             )}
-            {skill.worksWith.length > 0 && <WorksWith connectors={skill.worksWith} />}
+            {skill.worksWith.length > 0 && <WorksWith names={skill.worksWith.map((c) => c.name)} />}
           </Stack>
         )}
       </DetailPage>
       {editing !== null && (
         <SkillEditDialog
           text={editing}
+          reach={reachOf(editing, isAdmin)}
           submitLabel="Save"
           save={(draft, more) => save(editing, { ...draft, ...more })}
           onSaved={() => {
@@ -122,7 +197,20 @@ export function SkillPage({ id, onNavigate }: Props) {
             return reload();
           }}
           failure={saveFailure}
-          onClose={() => setEditing(null)}
+          onClose={() => {
+            setEditing(null);
+            // Opened from the question whether to share, it has nothing left to go back to.
+            focusAfterRemoval(() => whoHasIt.current, 'h1');
+          }}
+        />
+      )}
+      {sharing !== null && (
+        <ShareSkillDialog
+          skill={sharing}
+          onShared={(how) => sharingChanged(how === 'shared' ? 'Shared with everyone' : 'Sent to an admin')}
+          onRename={() => setEditing(sharing)}
+          onChanged={() => void reload()}
+          onClose={() => setSharing(null)}
         />
       )}
       {skill !== null && (
@@ -132,12 +220,18 @@ export function SkillPage({ id, onNavigate }: Props) {
           title={`Delete ${skill.title}?`}
           description={skill.sharing === 'shared' ? 'Everyone’s agents will forget it.' : 'Your agents will forget it.'}
           confirmLabel="Delete"
-          onConfirm={remove}
+          onConfirm={() => remove(skill.sharing)}
           errorMessage={deleteFailure}
         />
       )}
     </>
   );
+}
+
+/** Who a save reaches, besides their own agents. */
+function reachOf({ sharing, share }: SkillPageData, isAdmin: boolean): string | undefined {
+  if (sharing === 'shared') return saveReaches(isAdmin);
+  return share?.state === 'waiting' ? 'An admin will get this version to read instead.' : undefined;
 }
 
 function saveFailure(e: unknown): string | null {
@@ -152,16 +246,4 @@ function deleteFailure(e: unknown): DialogFailure {
   if (isSessionEnded(e)) return { message: HTTP_SESSION_ENDED, tone: 'info' };
   if (e instanceof HttpError && e.status === 403) return 'You can’t delete this skill any more.';
   return 'We couldn’t delete this skill just now. Try again.';
-}
-
-/** "Works with Mail and Calendar". */
-function WorksWith({ connectors }: { connectors: SkillPageData['worksWith'] }) {
-  return (
-    <Text role="meta">
-      Works with{' '}
-      {NAMES.formatToParts(connectors.map((c) => c.name)).map((part, i) =>
-        part.type === 'element' ? <bdi key={i}>{part.value}</bdi> : <Fragment key={i}>{part.value}</Fragment>,
-      )}
-    </Text>
-  );
 }

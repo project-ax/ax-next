@@ -8,24 +8,35 @@
  * It takes its own answer. Another place may have answered first: then it says so, or goes away the next time the list
  * is read. While it's being answered or edited, and while it says how that went, the list keeps it (`holdSkillOffer`).
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { Offer } from '@ax/skills';
 import { Button, CustomSection, Inline, ListRow, Notice, Stack, Text } from '@project-ax/ui';
 import { ReadingBox } from '@/composites/ReadingBox';
 import { pushPath } from '@/lib/app-history';
-import { consentRegionOf, returnFocusToConsentRegion, useResolutionFocus } from '@/lib/consent-focus';
+import { useAskingCard } from '@/lib/asking-card';
+import { consentRegionOf } from '@/lib/consent-focus';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { leaveThen } from '@/lib/leave-guard';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
 import { holdSkillOffer, letGoOfSkillOffer, refreshSkillOffers, settleSkillOffer } from '@/lib/skill-offers';
 import { declineOffer, readOfferFiles, saveOffer, SkillRefused } from '@/lib/skills-api';
+import { useIsAdmin } from '@/lib/user-context';
 import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
 import { PlainText } from './PlainText';
-import { COPY_IT, SkillEditDialog } from './SkillEditDialog';
+import { COPY_IT, saveReaches, SkillEditDialog } from './SkillEditDialog';
 import { SkillFiles } from './SkillFiles';
 
 const SAVED = 'Saved. All your agents know it.';
+/** Of a change to a skill everyone has: how far a yes goes, and what is true once it was given. */
+const REACH = {
+  // It stays with them when somebody else's skill has its new name. The skill's page says that.
+  admin: { before: 'Everyone gets this change at once.', after: SAVED },
+  other: {
+    before: 'Everyone else gets this change once an admin says yes.',
+    after: 'Saved. Your agents know it. Everyone else gets it once an admin says yes.',
+  },
+};
 const ELSEWHERE = 'This was answered somewhere else.';
 const DELETED = 'This skill was deleted after your agent wrote this.';
 const CHANGED = 'This skill changed after your agent wrote this. Ask it to try again.';
@@ -64,31 +75,18 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
   const [trouble, setTrouble] = useState<Trouble | null>(null);
   /** The server has no such offer any more. */
   const gone = useRef(false);
+  const isAdmin = useIsAdmin();
+  const reach = offer.replacesShared ? REACH[isAdmin ? 'admin' : 'other'] : null;
   const deleted = replaces !== null && replacesTitle === null;
   /** Why a yes can't work any more. */
   const stale = deleted ? DELETED : changed ? CHANGED : null;
-  const row = useRef<HTMLElement | null>(null);
-  const landing = useRef<HTMLElement | null>(null);
-  const { answerRef, armForResolution } = useResolutionFocus(outcome?.kind ?? stale ?? trouble?.message ?? null);
-  const land = (node: HTMLElement | null) => {
-    landing.current = node;
-    answerRef(node);
-  };
-
-  const busy = doing !== null || editing || outcome !== null;
-  useEffect(() => {
-    if (!busy) return;
-    holdSkillOffer(offer);
-    return () => letGoOfSkillOffer(offer.offerId);
-  }, [busy, offer]);
-
-  // Whatever takes the card away, the keyboard stays where the card was. React runs this while it is still there.
-  useLayoutEffect(
-    () => () => {
-      if (row.current?.closest('li')?.contains(document.activeElement)) returnFocusToConsentRegion(row.current);
-    },
-    [],
-  );
+  const { row, landing, land, armForResolution } = useAskingCard({
+    item: offer,
+    id: offerId,
+    list: { hold: holdSkillOffer, letGo: letGoOfSkillOffer },
+    busy: doing !== null || editing || outcome !== null,
+    answer: outcome?.kind ?? stale ?? trouble?.message ?? null,
+  });
 
   function leave(): void {
     letGoOfSkillOffer(offerId);
@@ -170,11 +168,12 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
             <PlainText text={offer.steps} />
             {files > 0 && (
               // The list says whether the offer is gone. The card may be saying that it was saved, or be open in Edit.
-              <SkillFiles files={offer.files} read={() => readOfferFiles(offerId)} onGone={() => void refreshSkillOffers()} />
+              <SkillFiles files={offer.files} read={async () => ({ files: await readOfferFiles(offerId) })} onGone={() => void refreshSkillOffers()} />
             )}
           </Stack>
         </ReadingBox>
       </CustomSection>
+      {reach !== null && stale === null && <Text role="meta">{reach.before}</Text>}
       {stale !== null && (
         <Notice tone="info" tabIndex={-1} ref={land}>
           {stale}
@@ -215,7 +214,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
         below={
           <Inline gap="sm" wrap>
             <Text role="meta" landing ref={land}>
-              {outcome.kind === 'saved' ? SAVED : ELSEWHERE}
+              {outcome.kind === 'saved' ? (reach?.after ?? SAVED) : ELSEWHERE}
             </Text>
             {outcome.kind === 'saved' && openIt(outcome.skillId, 'quiet')}
           </Inline>
@@ -234,6 +233,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
       {editing && (
         <SkillEditDialog
           text={offer}
+          reach={offer.replacesShared ? saveReaches(isAdmin) : undefined}
           submitLabel={yesLabel}
           save={async (edit, more) => {
             try {

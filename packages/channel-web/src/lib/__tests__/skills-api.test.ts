@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../http';
 import {
-  declineOffer, deleteSkill, readOfferFiles, readSkill, readSkillFiles, readSkills, saveOffer, saveSkill, SkillRefused,
+  acceptShareRequest, declineOffer, declineShareRequest, deleteSkill, putAwayShareRefusal, readOfferFiles, readShareRefusals,
+  readShareRequestFiles, readShareRequests, readSkill, readSkillFiles, readSkills, saveOffer, saveSkill, shareSkill, SkillRefused,
+  stopSharing, takeBackRequest,
 } from '../skills-api';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -26,12 +28,12 @@ describe('the skills requests', () => {
   it('sends a save exactly as it was typed, with the header writes need', async () => {
     fetchMock.mockImplementation(async () => new Response(null, { status: 204 }));
     await saveSkill('meeting-notes', SAVE);
-    await deleteSkill('meeting-notes');
+    await deleteSkill('meeting-notes', 'shared');
     const [save, remove] = fetchMock.mock.calls;
     expect(save![0]).toBe('/api/skills/meeting-notes');
     expect(save![1]).toMatchObject({ method: 'PUT', headers: { 'content-type': 'application/json', 'x-requested-with': 'ax-admin' } });
     expect(JSON.parse(String(save![1]!.body))).toEqual(SAVE);
-    expect(remove![0]).toBe('/api/skills/meeting-notes');
+    expect(remove![0]).toBe('/api/skills/meeting-notes?sharing=shared');
     expect(remove![1]).toMatchObject({ method: 'DELETE', headers: { 'x-requested-with': 'ax-admin' } });
   });
 
@@ -39,7 +41,11 @@ describe('the skills requests', () => {
   it.each(['..', '.', '', 'a/b', '%2e%2e', 'offers?x=1', 'UPPER', 'a'.repeat(65)])(
     'asks for nothing when the id is %j: there is no such skill',
     async (id) => {
-      for (const call of [() => readSkill(id), () => readSkillFiles(id), () => saveSkill(id, SAVE), () => deleteSkill(id)]) {
+      const calls = [
+        () => readSkill(id), () => readSkillFiles(id), () => saveSkill(id, SAVE), () => deleteSkill(id, 'private'),
+        () => shareSkill(id, { revision: 'r1' }), () => stopSharing(id), () => takeBackRequest(id),
+      ];
+      for (const call of calls) {
         const e = await failure(call());
         expect(e).toBeInstanceOf(HttpError);
         expect(e).toMatchObject({ status: 404 });
@@ -123,5 +129,63 @@ describe('the requests about an offer', () => {
     expect(await failure(declineOffer(ID))).toMatchObject({ code: 'already-answered', message: 'This was answered somewhere else.' });
     fetchMock.mockImplementationOnce(async () => Response.json({ error: 'body-too-large' }, { status: 413 }));
     expect(await failure(saveOffer(ID, { edit: EDIT }))).toMatchObject({ code: 'invalid-steps' });
+  });
+});
+
+describe('the requests about sharing', () => {
+  const ID = '2f1c5a52-6d0f-4c55-9d1b-0a3a5f6f7f10';
+  const sent = () => fetchMock.mock.calls.map(([path, init]) => [init?.method ?? 'GET', path, init?.body === undefined ? null : JSON.parse(String(init.body))]);
+
+  it('share a skill, stop, and take back a question, with the header writes need', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ status: 'waiting' }));
+    expect(await shareSkill('meeting-notes', { revision: 'r1' })).toBe('waiting');
+    await shareSkill('meeting-notes', { revision: 'r1', anyway: true });
+    await stopSharing('meeting-notes');
+    await takeBackRequest('meeting-notes');
+    expect(sent()).toEqual([
+      ['POST', '/api/skills/meeting-notes/share', { revision: 'r1' }],
+      ['POST', '/api/skills/meeting-notes/share', { revision: 'r1', anyway: true }],
+      ['DELETE', '/api/skills/meeting-notes/share', null],
+      ['DELETE', '/api/skills/meeting-notes/share?only=request', null],
+    ]);
+    for (const [, init] of fetchMock.mock.calls) expect(init!.headers).toMatchObject({ 'x-requested-with': 'ax-admin' });
+  });
+
+  it('answer an admin’s list, saying which version a yes replaces', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ requests: [{ requestId: ID }], files: [], replaces: [], refusals: [] }));
+    expect(await readShareRequests()).toEqual([{ requestId: ID }]);
+    expect(await readShareRequestFiles(ID)).toEqual({ files: [], replaces: [] });
+    await acceptShareRequest({ requestId: ID, replacesVersion: 'v1' });
+    await acceptShareRequest({ requestId: ID, replacesVersion: null });
+    await declineShareRequest(ID);
+    expect(await readShareRefusals()).toEqual([]);
+    await putAwayShareRefusal(ID);
+    expect(sent()).toEqual([
+      ['GET', '/api/skill-share-requests', null],
+      ['GET', `/api/skill-share-requests/${ID}/files`, null],
+      ['POST', `/api/skill-share-requests/${ID}`, { answer: 'yes', replacesVersion: 'v1' }],
+      ['POST', `/api/skill-share-requests/${ID}`, { answer: 'yes', replacesVersion: null }],
+      ['POST', `/api/skill-share-requests/${ID}`, { answer: 'no' }],
+      ['GET', '/api/skill-share-refusals', null],
+      ['DELETE', `/api/skill-share-refusals/${ID}`, null],
+    ]);
+  });
+
+  it('are none for someone who is no admin any more, and a failure is no empty list', async () => {
+    fetchMock.mockImplementationOnce(async () => Response.json({ error: 'forbidden' }, { status: 403 }));
+    expect(await readShareRequests()).toEqual([]);
+    fetchMock.mockImplementationOnce(async () => new Response(null, { status: 500 }));
+    expect(await failure(readShareRequests())).toMatchObject({ status: 500 });
+    fetchMock.mockImplementationOnce(async () => Response.json({ files: [] }));
+    expect(await failure(readShareRequestFiles(ID))).toBeInstanceOf(Error);
+  });
+
+  it.each(['..', '', 'x', `${ID}/files`, `${ID}?a=1`])('ask for nothing when the id is %j', async (id) => {
+    const calls = [
+      () => readShareRequestFiles(id), () => acceptShareRequest({ requestId: id, replacesVersion: null }),
+      () => declineShareRequest(id), () => putAwayShareRefusal(id),
+    ];
+    for (const call of calls) expect(await failure(call())).toMatchObject({ status: 404 });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

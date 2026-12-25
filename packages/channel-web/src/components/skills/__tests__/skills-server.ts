@@ -1,13 +1,15 @@
 /**
  * The skills routes, kept in memory behind `fetch`, so a test drives the real client. It keeps the rules the pages
- * depend on: who may change what, a save from an old copy is refused, and an offer is answered once.
+ * depend on: who may change what, a save from an old copy is refused, a question is answered once, and what somebody
+ * asks to share is for admins.
  */
 import { vi } from 'vitest';
-import type { BundleFile, Offer, SkillItem, SkillSaveInput, SkillText } from '@ax/skills';
+import type { BundleFile, Offer, ShareRefusal, ShareRequest, SkillItem, SkillSaveInput, SkillShare, SkillText } from '@ax/skills';
 
 export interface StoredSkill extends SkillItem {
   steps: string;
   revision: string;
+  share: SkillShare | null;
   /** With what is in them. The page gets their names. */
   files: BundleFile[];
 }
@@ -15,6 +17,12 @@ export interface StoredSkill extends SkillItem {
 /** An offer, with what is in its files. */
 export interface StoredOffer extends Offer {
   contents: Record<string, string>;
+}
+
+/** What somebody asks to share, with what is in its files, and in those it changes or takes away. */
+export interface StoredRequest extends ShareRequest {
+  contents: Record<string, string>;
+  replaces: Record<string, string>;
 }
 
 /** What was sent for an offer. */
@@ -38,13 +46,14 @@ export function skill(id: string, over: Partial<StoredSkill> = {}): StoredSkill 
     steps: `Steps for ${id}`,
     revision: 'r1',
     files: [],
+    share: { state: over.sharing === 'shared' ? 'shared' : 'private', nameTaken: null },
     ...over,
   };
 }
 
 /** A colleague's. */
 export function shared(id: string, author: string | null, over: Partial<StoredSkill> = {}): StoredSkill {
-  return skill(id, { mine: false, author, sharing: 'shared', ...over });
+  return skill(id, { mine: false, author, sharing: 'shared', share: null, ...over });
 }
 
 /** Juniper's offer of "Compare quotes" in the chat `chat-1`, which the person asked for, unless `over` says otherwise. */
@@ -62,8 +71,35 @@ export function offer(over: Partial<StoredOffer> = {}): StoredOffer {
     files: Object.keys(contents).map((path) => ({ path, change: 'new' })),
     replaces: null,
     replacesTitle: null,
+    replacesShared: false,
     createdAt: '2026-12-24T10:00:00.000Z',
     contents,
+    ...rest,
+  };
+}
+
+/** Noor asks to share her new "Ticket triage", unless `over` says otherwise. */
+export function shareRequest(over: Partial<StoredRequest> = {}): StoredRequest {
+  const { contents = {}, ...rest } = over;
+  return {
+    requestId: '5e0c1b1e-0d3a-4c4e-8a56-1f2b3c4d5e01',
+    aboutSkill: 'noors-triage',
+    title: 'Ticket triage',
+    author: 'Noor',
+    description: 'Urgent tickets first.',
+    steps: '1. Read the thread.\n2. Sort it.\n',
+    files: Object.keys(contents).map((path) => ({ path, change: 'new' })),
+    worksWith: [],
+    replacesTitle: null,
+    replacesDescription: null,
+    replacesSteps: null,
+    replacesWorksWith: null,
+    replacesVersion: null,
+    warning: null,
+    nameTaken: null,
+    createdAt: '2026-12-24T10:00:00.000Z',
+    contents,
+    replaces: {},
     ...rest,
   };
 }
@@ -72,11 +108,29 @@ export type Reply = Response | Promise<Response>;
 
 export function skillsServer(
   skills: StoredSkill[],
-  { canTeach = true, offers = [] }: { canTeach?: boolean; offers?: StoredOffer[] } = {},
+  {
+    canTeach = true,
+    admin = false,
+    offers = [],
+    shareRequests = [],
+    refusals = [],
+  }: { canTeach?: boolean; admin?: boolean; offers?: StoredOffer[]; shareRequests?: StoredRequest[]; refusals?: ShareRefusal[] } = {},
 ) {
   const server = {
     canTeach,
+    /** Whether whoever is signed in is an admin. */
+    admin,
     skills,
+    /** What people ask to share, as long as it waits. */
+    shareRequests,
+    /** The ones that don't wait any more, with the code an answer to them is refused with. */
+    closedRequests: new Map<string, [code: string, words: string]>(),
+    shareAnswers: [] as { requestId: string; answer: 'yes' | 'no'; replacesVersion?: string | null }[],
+    refusals,
+    /** What the company is called. It may have no name. */
+    company: 'Example Co',
+    /** What was sent to share a skill. */
+    shares: [] as { id: string; revision?: string; anyway?: boolean }[],
     /** The ones still waiting. */
     offers,
     answers: [] as OfferAnswer[],
@@ -92,12 +146,18 @@ export function skillsServer(
   };
   const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const method = init?.method ?? 'GET';
-    const path = String(input);
-    server.requests.push(`${method} ${path}`);
+    const asked = String(input);
+    const [path = '', query = ''] = asked.split('?');
+    server.requests.push(`${method} ${asked}`);
     const own = server.intercept?.(method, path) ?? null;
     if (own !== null) return own;
     const notFound = () => Response.json({ error: 'not-found' }, { status: 404 });
+    const forbidden = () => Response.json({ error: 'forbidden' }, { status: 403 });
+    const done = () => new Response(null, { status: 204 });
     const fromTheApp = new Headers(init?.headers).get('x-requested-with') === 'ax-admin';
+    if (path === '/api/branding') {
+      return Response.json({ name: server.company, logoType: 'full', light: false, dark: false, version: '' });
+    }
     if (path === '/api/skills') {
       const list = server.skills.map(({ steps: _steps, revision: _revision, files: _files, ...item }) => item);
       return Response.json({ canTeach: server.canTeach, skills: list });
@@ -123,15 +183,69 @@ export function skillsServer(
       server.answered.add(offerId);
       return Response.json(sent.answer === 'no' ? { status: 'declined' } : { status: 'saved', skillId: waiting.replaces ?? 'compare-quotes' });
     }
-    const found = server.skills.find((s) => path === `/api/skills/${s.id}` || path === `/api/skills/${s.id}/files`);
+    if (path.startsWith('/api/skill-share-refusals')) {
+      if (method === 'GET') return Response.json({ refusals: server.refusals });
+      const id = path.split('/')[3];
+      if (!server.refusals.some((r) => r.requestId === id)) return notFound();
+      server.refusals = server.refusals.filter((r) => r.requestId !== id);
+      return done();
+    }
+    if (path.startsWith('/api/skill-share-requests')) {
+      if (!server.admin) return forbidden();
+      if (path === '/api/skill-share-requests') {
+        return Response.json({ requests: server.shareRequests.map(({ contents: _contents, replaces: _replaces, ...r }) => r) });
+      }
+      const [, , , requestId = '', rest] = path.split('/');
+      const waiting = server.shareRequests.find((r) => r.requestId === requestId);
+      if (rest === 'files') {
+        if (waiting === undefined) return notFound();
+        const list = (of: Record<string, string>) => Object.entries(of).map(([at, contents]) => ({ path: at, contents }));
+        return Response.json({ files: list(waiting.contents), replaces: list(waiting.replaces) });
+      }
+      const closed = server.closedRequests.get(requestId);
+      if (closed !== undefined) return refusal(409, ...closed);
+      if (waiting === undefined) return notFound();
+      const sent = JSON.parse(String(init?.body)) as Omit<(typeof server.shareAnswers)[number], 'requestId'>;
+      server.shareAnswers.push({ requestId, ...sent });
+      if (sent.answer === 'yes') {
+        if (waiting.nameTaken !== null) return refusal(409, 'name-taken', 'The name is taken.');
+        if (sent.replacesVersion !== waiting.replacesVersion) return refusal(409, 'changed', 'Compare them again.');
+      }
+      server.shareRequests = server.shareRequests.filter((r) => r !== waiting);
+      server.closedRequests.set(requestId, ['already-answered', 'This was answered somewhere else.']);
+      return Response.json({ status: sent.answer === 'yes' ? 'shared' : 'declined' });
+    }
+    const found = server.skills.find((s) => [s.id, `${s.id}/files`, `${s.id}/share`].some((at) => path === `/api/skills/${at}`));
     if (found === undefined) return notFound();
     if (path.endsWith('/files')) return Response.json({ files: found.files });
+    if (path.endsWith('/share')) {
+      if (method === 'POST') {
+        if (!found.mine || !server.canTeach) return forbidden();
+        const sent = JSON.parse(String(init?.body)) as Omit<(typeof server.shares)[number], 'id'>;
+        server.shares.push({ id: found.id, ...sent });
+        if (sent.revision !== found.revision) return refusal(409, 'changed', 'Read it again, then share it.');
+        const warning = server.admin ? (server.flags?.(found) ?? null) : null;
+        if (warning !== null && sent.anyway !== true) return refusal(422, 'unsafe', warning);
+        const state = server.admin ? 'shared' : found.sharing === 'shared' ? 'change-waiting' : 'waiting';
+        Object.assign(found, { share: { state, nameTaken: null }, sharing: server.admin ? 'shared' : found.sharing });
+        return Response.json({ status: server.admin ? 'shared' : 'waiting' });
+      }
+      if (!found.mine && !server.admin) return forbidden();
+      const waits = found.share?.state === 'waiting' || found.share?.state === 'change-waiting';
+      if (query === 'only=request') {
+        if (!waits) return refusal(409, 'sharing-changed', 'An admin has answered already.');
+        found.share = { state: found.share?.state === 'waiting' ? 'private' : 'differs', nameTaken: null };
+      } else if (found.mine) Object.assign(found, { sharing: 'private', share: { state: 'private', nameTaken: null } });
+      else server.skills = server.skills.filter((s) => s !== found);
+      return done();
+    }
     if (method === 'GET') return Response.json({ ...found, files: found.files.map((f) => f.path), canTeach: server.canTeach });
     if (!fromTheApp) return new Response(null, { status: 403 });
-    if (!found.mine) return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (!found.mine) return forbidden();
     if (method === 'DELETE') {
+      if (query !== `sharing=${found.sharing}`) return refusal(409, 'sharing-changed', 'Nothing was deleted. Who has this changed.');
       server.skills = server.skills.filter((s) => s !== found);
-      return new Response(null, { status: 204 });
+      return done();
     }
     const save = JSON.parse(String(init?.body)) as SkillSaveInput;
     server.saves.push(save);
@@ -140,7 +254,9 @@ export function skillsServer(
     const warning = server.flags?.(save) ?? null;
     if (warning !== null && anyway !== true) return refusal(422, 'unsafe', warning);
     Object.assign(found, changes, { revision: `${revision}+` });
-    return new Response(null, { status: 204 });
+    // A change to what everyone has, or is asked to have, goes the same way.
+    if (found.share?.state === 'shared' && !server.admin) found.share = { state: 'change-waiting', nameTaken: null };
+    return done();
   };
   vi.stubGlobal('fetch', vi.fn(answer));
   return server;
