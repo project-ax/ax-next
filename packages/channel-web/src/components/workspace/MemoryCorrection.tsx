@@ -47,6 +47,7 @@ import {
   MEMORY_FORGET_TITLE,
   MEMORY_FORGOTTEN,
   MEMORY_RESTORED,
+  MEMORY_UNDO,
   MEMORY_UNDO_FAILED,
   MEMORY_UNDO_RETRY,
   MEMORY_UPDATED,
@@ -56,7 +57,7 @@ import {
   memoryUndoFixLabel,
   memoryUndoLabel,
   memoryUndoSecondsLeft,
-  memoryUndoText,
+  memoryUndoTime,
   type MemoryFixReason,
   type MemoryVisibility,
 } from './memory-copy';
@@ -651,6 +652,7 @@ export function MemoryReceipt({
     );
   }
   const left = memoryUndoSecondsLeft(receipt.since, now);
+  const time = memoryUndoTime(left);
   const offer = left > 0 || receipt.status === 'undoing';
   const label =
     receipt.kind === 'forgotten'
@@ -679,9 +681,11 @@ export function MemoryReceipt({
             disabled={receipt.status === 'undoing'}
             onClick={undo}
           >
-            {memoryUndoText(Math.max(left, 1))}
+            {MEMORY_UNDO}
           </Button>
         )}
+        {/* Outside the button, whose name can't change every second. Last in the line, so nothing moves with it. */}
+        {left > 0 && <Text inline role="meta" spoken={time.spoken}>{time.shown}</Text>}
       </Inline>
     </Notice>
   );

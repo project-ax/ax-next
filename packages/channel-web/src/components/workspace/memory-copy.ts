@@ -103,14 +103,13 @@ export function memoryForgetHelper(visibility: MemoryVisibility): string {
 export const MEMORY_FORGOTTEN = 'Forgotten';
 export const MEMORY_UNDO = 'Undo';
 
-/** The receipt's button, counting down: "Undo 9s". */
-export function memoryUndoText(secondsLeft: number): string {
-  return `${MEMORY_UNDO} ${secondsLeft}s`;
+/** The time left, beside the receipt's button: as it is shown, and in words for a screen reader that comes to it. */
+export function memoryUndoTime(secondsLeft: number): { shown: string; spoken: string } {
+  return { shown: `${secondsLeft}s`, spoken: `${secondsLeft} ${secondsLeft === 1 ? 'second' : 'seconds'} left` };
 }
 
 /**
- * The receipt button's accessible name. Stable while the visible text ticks,
- * so a screen reader hears what it undoes rather than a number every second.
+ * The receipt button's accessible name: the word on it, and what it undoes.
  */
 export function memoryUndoLabel(subject: string): string {
   return `${MEMORY_UNDO} forgetting: ${subject}`;

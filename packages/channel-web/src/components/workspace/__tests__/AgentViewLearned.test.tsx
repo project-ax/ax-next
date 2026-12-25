@@ -426,7 +426,7 @@ describe('AgentView — the memories under an answer and the rail share one set 
     expect(within(railEl).queryByText(bostonText)).toBeNull();
     // No re-read did it: the rail changed from the shared ledger alone.
     expect(recall.mock.calls.filter(([, options]) => options?.conversationId === 'c-now')).toHaveLength(1);
-    expect(within(answer).getByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
+    expect(within(answer).queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
 
     fireEvent.click(within(answer).getByRole('button', { name: memoryUndoFixLabel('Denver') }));
     await waitFor(() =>

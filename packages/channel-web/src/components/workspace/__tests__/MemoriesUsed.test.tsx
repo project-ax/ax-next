@@ -115,7 +115,11 @@ beforeEach(() => {
   uncorrectMock.mockResolvedValue({ undone: true });
 });
 
-afterEach(() => thawClock());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  thawClock();
+});
 
 describe('MemoriesUsed', () => {
   it('lists the memories as one named list, a row each, with Fix beside the one it fixes', () => {
@@ -202,7 +206,7 @@ describe('MemoriesUsed', () => {
         reason: 'changed',
       }),
     );
-    expect(await screen.findByText(MEMORY_USED_SINCE.replaced)).toBeInTheDocument();
+    expect(await screen.findByText(MEMORY_UPDATED)).toBeInTheDocument();
     await waitFor(() => expect(queryFixDialog()).toBeNull());
     expect(screen.queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
   });
@@ -217,6 +221,7 @@ describe('MemoriesUsed', () => {
   });
 
   it('"It was never right" flips the row to Fixed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     render(<Memories used={used([boston])} />);
     open();
     fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
@@ -226,7 +231,11 @@ describe('MemoriesUsed', () => {
     await waitFor(() =>
       expect(correctMock).toHaveBeenCalledWith('a1', expect.objectContaining({ reason: 'never-right' })),
     );
-    expect(await screen.findByText(MEMORY_USED_SINCE.retracted)).toBeInTheDocument();
+    await screen.findByText(MEMORY_UPDATED);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    expect(screen.getByText(MEMORY_USED_SINCE.retracted)).toBeInTheDocument();
   });
 
   it('Undo on the receipt takes the fix back, and the row offers Fix again (TASK-634)', async () => {
@@ -239,7 +248,6 @@ describe('MemoriesUsed', () => {
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(MEMORY_UPDATED)).toBeInTheDocument();
-    expect(screen.getByText(MEMORY_USED_SINCE.replaced)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
     await waitFor(() =>
@@ -248,6 +256,34 @@ describe('MemoriesUsed', () => {
     expect(await screen.findByText(MEMORY_FIX_UNDONE, VISIBLE)).toBeInTheDocument();
     expect(screen.queryByText(MEMORY_USED_SINCE.replaced)).toBeNull();
     expect(screen.getByRole('button', { name: memoryFixLabel('Boston') })).toBeInTheDocument();
+  });
+
+  it('says once that a row changed: its own mark comes when the receipt under it has gone', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<Memories used={used([boston, { ...tea, closedSince: 'forgotten' }])} />);
+    open();
+    await fixBoston();
+    const [row, other] = within(popover()).getAllByRole('listitem');
+    expect(within(row!).getByText(MEMORY_UPDATED)).toBeVisible();
+    expect(within(row!).queryByText(MEMORY_USED_SINCE.replaced)).toBeNull();
+    // Neither its mark nor the Fix it no longer has.
+    expect(within(row!).getAllByRole('button')).toEqual([screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') })]);
+    expect(within(other!).getByText(MEMORY_USED_SINCE.forgotten)).toBeVisible();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    expect(within(row!).queryByText(MEMORY_UPDATED)).toBeNull();
+    expect(within(row!).getByText(MEMORY_USED_SINCE.replaced)).toBeVisible();
+  });
+
+  it('nor beside an undo that failed, which says that the new version is still in place', async () => {
+    uncorrectMock.mockRejectedValue(new Error('no'));
+    render(<Memories used={used([boston])} />);
+    open();
+    await fixBoston();
+    press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
+    expect(await screen.findByText(MEMORY_FIX_UNDO_FAILED)).toBeVisible();
+    expect(screen.queryByText(MEMORY_USED_SINCE.replaced)).toBeNull();
   });
 
   it('renders untrusted memory text literally, never as markup', async () => {
@@ -498,42 +534,46 @@ describe('MemoriesUsed — what closes the list, and what keeps it open', () => 
     expect(queryPopover()).toBeNull();
   });
 
-  it('stays while a fix can be undone, and closes as usual once the time is up', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it('stays when a Save closes the dialog in front of it', async () => {
     render(<Memories used={used([boston])} />);
     open();
-    await fixBoston();
-    pressEscape();
-    await pressOutside();
-    expect(popover()).toBeVisible();
-    expect(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') })).toBeVisible();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(11_000);
-    });
-    expect(screen.queryByText(MEMORY_UPDATED)).toBeNull();
-    expect(popover()).toBeVisible();
-    pressEscape();
-    expect(queryPopover()).toBeNull();
+    const list = popover();
+    const outcome = await fixBoston();
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(popover()).toBe(list);
+    expect(document.activeElement).toBe(outcome);
   });
 
-  it('its own icon still closes it, and the undo is there when it opens again', async () => {
-    render(<Memories used={used([boston])} />);
+  it.each([
+    ['Escape', () => pressEscape()],
+    ['a press outside', () => pressOutside()],
+    ['its own icon', () => open()],
+  ])('%s closes it also while a fix can be undone, and the undo is there on reopening with the seconds left', async (_what, close) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<Memories used={used([tea, boston])} />);
     open();
     await fixBoston();
-    open();
+    await close();
     expect(queryPopover()).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
     open();
+    expect(screen.getByText(/^[1-6]s$/)).toBeVisible();
+    // It opens at the receipt, which may be far down, and not at the first Fix: the time is running.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText(MEMORY_UPDATED)));
     press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
     await waitFor(() => expect(uncorrectMock).toHaveBeenCalledWith('a1', { id: 'mem-new', restore: 'm1' }));
     expect(await screen.findByRole('button', { name: memoryFixLabel('Boston') })).toBeVisible();
   });
 
-  it('time that runs out while it is closed takes the undo, and no focus', async () => {
+  it('closed with the undo still running, the icon has the focus and keeps it when the time runs out', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     render(<Memories used={used([boston])} />);
     open();
     await fixBoston();
-    open();
+    pressEscape();
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(11_000);
     });
@@ -543,7 +583,7 @@ describe('MemoriesUsed — what closes the list, and what keeps it open', () => 
     expect(screen.getByText(MEMORY_USED_SINCE.replaced)).toBeVisible();
   });
 
-  it('an undo that failed waits for a person, so it doesn’t hold the list open, and is still there in it', async () => {
+  it('an undo that failed is still there on reopening', async () => {
     uncorrectMock.mockRejectedValue(new Error('no'));
     render(<Memories used={used([boston])} />);
     open();
@@ -588,6 +628,41 @@ describe('MemoriesUsed — a long list', () => {
     expect(scrolled).toHaveBeenCalledTimes(1);
     expect(scrolled.mock.calls[0]![0]).toContainElement(outcome);
     expect(scrolled.mock.calls[0]![1]).toEqual({ block: 'nearest' });
+
+    // Opened again, it is brought into sight again.
+    await waitFor(() => expect(document.activeElement).toBe(outcome));
+    pressEscape();
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    scrolled.mockClear();
+    open();
+    await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(1));
+    expect(scrolled.mock.calls[0]![0]).toContainElement(screen.getByText(MEMORY_UPDATED));
+  });
+
+  it('stays at its top when it opens with nothing to undo', async () => {
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    render(<Memories used={used(many)} />);
+    open();
+    await act(async () => { await new Promise((r) => requestAnimationFrame(r)); });
+    expect(scrolled).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: memoryFixLabel('tea number 0') }));
+  });
+
+  it('nor when it opens on an undo that failed: that has no clock, and the keyboard starts at the top', async () => {
+    uncorrectMock.mockRejectedValue(new Error('no'));
+    render(<Memories used={used([...many, boston])} />);
+    open();
+    await fixBoston();
+    press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
+    expect(await screen.findByText(MEMORY_FIX_UNDO_FAILED)).toBeVisible();
+    pressEscape();
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+    open();
+    await act(async () => { await new Promise((r) => requestAnimationFrame(r)); });
+    expect(screen.getByText(MEMORY_FIX_UNDO_FAILED)).toBeVisible();
+    expect(scrolled).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: memoryFixLabel('tea number 0') }));
   });
 
   it('a memory listed twice says it once, under the first', async () => {
@@ -599,6 +674,8 @@ describe('MemoriesUsed — a long list', () => {
     const rows = within(popover()).getAllByRole('listitem');
     expect(within(rows[0]!).getByText(MEMORY_UPDATED)).toBeVisible();
     expect(screen.getAllByText(MEMORY_UPDATED)).toHaveLength(1);
-    expect(screen.getAllByText(MEMORY_USED_SINCE.replaced)).toHaveLength(2);
+    // The other one has no receipt under it, so it has its mark.
+    expect(within(rows[2]!).getByText(MEMORY_USED_SINCE.replaced)).toBeVisible();
+    expect(screen.getAllByText(MEMORY_USED_SINCE.replaced)).toHaveLength(1);
   });
 });

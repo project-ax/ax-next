@@ -9,10 +9,9 @@
  * offering Fix and says what happened instead — the same words the server uses for a row that was closed before this
  * read (`closedSince`), so a reload reads the same.
  *
- * WHAT CLOSES IT. Escape or a press outside, but not while a memory is being fixed (the dialog is in front, and goes
- * first), nor while that fix can be undone: the undo is nowhere else. Its icon closes it at any time. So all it knows is
- * kept here, outside the popover, and is there when it opens again. An undo that failed waits for a person and not for
- * the clock, so it doesn't hold the list open.
+ * WHAT CLOSES IT. Escape, a press outside or its icon, but not while a memory is being fixed: the dialog is in front, and
+ * goes first. A fix that can still be undone doesn't hold it open. What it knows is kept here, outside the popover, so
+ * the undo is there, with the seconds left, when it opens again.
  *
  * Every statement is untrusted (it came out of a conversation). It is drawn as text nodes only — no markdown, no HTML —
  * and long values wrap.
@@ -86,6 +85,14 @@ export function MemoriesUsed({
     // When its row goes, or comes back, it is drawn anew in another place. It had the keyboard, if nothing has it now.
     if (document.activeElement === document.body) takeResolutionFocus(outcomeLine.current);
   }, [now?.kind, about, box, outcomeLine]);
+  useEffect(() => {
+    // Opened again at its receipt (`initialFocus`): a popover is as tall as all its content until focus is in it, so
+    // nothing has scrolled yet.
+    const frame = requestAnimationFrame(() => {
+      if (box.current?.contains(document.activeElement)) box.current.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isOpen, box]);
 
   const isCovered = useContext(PageCovered);
   useEffect(() => {
@@ -109,7 +116,9 @@ export function MemoriesUsed({
         label={MEMORIES_USED}
         open={isOpen}
         onOpenChange={onOpenChange}
-        locked={fixTarget !== null || now?.kind === 'updated'}
+        locked={fixTarget !== null}
+        // Opened again while a fix can be undone, it starts there, however far down that is: the time is running.
+        initialFocus={now?.kind === 'updated' ? outcomeLine : undefined}
         // Not in a `CustomSection`, which wouldn't pass on what the popover gives its trigger.
         trigger={<ReplyIcon icon="memories" label={MEMORIES_USED} />}
       >
@@ -129,7 +138,8 @@ export function MemoriesUsed({
                   meta={memoryUsedDetail(row, formatTimestamp(row.when) ?? '')}
                   trailing={
                     since !== undefined ? (
-                      <StatusBadge tone="neutral">{MEMORY_USED_SINCE[since]}</StatusBadge>
+                      // The receipt under a row says the same, and more.
+                      i !== about && <StatusBadge tone="neutral">{MEMORY_USED_SINCE[since]}</StatusBadge>
                     ) : (
                       <Button intent="quiet" size="sm" aria-label={memoryFixLabel(row.value)} onClick={() => setFixTarget(row)}>
                         {MEMORY_FIX}

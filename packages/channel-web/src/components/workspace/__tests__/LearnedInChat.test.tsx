@@ -587,7 +587,8 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     const undo = await screen.findByRole('button', { name: memoryUndoLabel(st('a').value) });
     expect(forget).toHaveBeenCalledWith('a1', ['a']);
     const outcome = screen.getByText(MEMORY_FORGOTTEN);
-    expect(undo.textContent).toMatch(/^Undo \d+s$/);
+    expect(undo.textContent).toBe('Undo');
+    expect(undo.nextElementSibling!.textContent).toMatch(/^\d+s\d+ seconds left$/);
     expect(screen.queryByText(text)).toBeNull();
     // Onto the outcome line, NOT onto Undo: the key that just confirmed the
     // Forget must not be one repeat away from taking it back (TASK-427, TASK-644).

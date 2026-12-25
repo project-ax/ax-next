@@ -42,7 +42,7 @@ import {
   memoryUndoFixLabel,
   memoryUndoLabel,
   memoryUndoSecondsLeft,
-  memoryUndoText,
+  memoryUndoTime,
 } from '../memory-copy';
 
 /**
@@ -184,6 +184,20 @@ describe('memory-copy — the Memory manager says what the module says', () => {
   });
 });
 
+/**
+ * The button shows the word its name begins with, and nothing that changes. The time stands right after it, outside it,
+ * and is read only by somebody who comes across it: it is in no live region.
+ */
+function expectUndo(undo: HTMLElement, seconds: number): void {
+  expect(undo.textContent).toBe(MEMORY_UNDO);
+  expect(undo).toHaveAccessibleName(expect.stringMatching(/^Undo (fix|forgetting): /) as unknown as string);
+  const time = undo.nextElementSibling!;
+  const { shown, spoken } = memoryUndoTime(seconds);
+  expect(within(time as HTMLElement).getByText(shown)).toHaveAttribute('aria-hidden', 'true');
+  expect(within(time as HTMLElement).getByText(spoken)).toBeInTheDocument();
+  expect(time.closest('[role="alert"], [role="status"], [aria-live]')).toBeNull();
+}
+
 describe('memory-copy — the Forgotten receipt', () => {
   it('counts Undo down over the shared window, then takes the offer away', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
@@ -192,12 +206,12 @@ describe('memory-copy — the Forgotten receipt', () => {
 
     expect(await screen.findByText(MEMORY_FORGOTTEN)).toBeInTheDocument();
     const undo = screen.getByRole('button', { name: memoryUndoLabel('Boston') });
-    expect(undo.textContent).toBe(memoryUndoText(UNDO_WINDOW_MS / 1000));
+    expectUndo(undo, UNDO_WINDOW_MS / 1000);
 
     act(() => {
       vi.advanceTimersByTime(3000);
     });
-    expect(undo.textContent).toBe(memoryUndoText(UNDO_WINDOW_MS / 1000 - 3));
+    expectUndo(undo, UNDO_WINDOW_MS / 1000 - 3);
 
     act(() => {
       vi.advanceTimersByTime(UNDO_WINDOW_MS);
@@ -205,6 +219,21 @@ describe('memory-copy — the Forgotten receipt', () => {
     expect(screen.queryByRole('button', { name: memoryUndoLabel('Boston') })).toBeNull();
     expect(screen.queryByText(MEMORY_FORGOTTEN)).toBeNull();
     expect(rememberMock).not.toHaveBeenCalled();
+  });
+
+  it('shows no seconds when there are none left, while an undo is still on its way', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    unforgetMock.mockReturnValueOnce(new Promise(() => {}));
+    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
+    await forgetBoston();
+    const undo = await screen.findByRole('button', { name: memoryUndoLabel('Boston') });
+    fireEvent.click(undo);
+    act(() => {
+      vi.advanceTimersByTime(UNDO_WINDOW_MS + 1000);
+    });
+    expect(undo).toBeDisabled();
+    expect(undo).toHaveTextContent(MEMORY_UNDO);
+    expect(undo.nextElementSibling).toBeNull();
   });
 
   it('says Forgotten once — by the focus that lands on it — with the ticking Undo outside every live region', async () => {
@@ -268,7 +297,7 @@ describe('memory-copy — the Updated receipt (TASK-634)', () => {
 
     expect(await screen.findByText(MEMORY_UPDATED)).toBeInTheDocument();
     const undo = screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') });
-    expect(undo.textContent).toBe(memoryUndoText(UNDO_WINDOW_MS / 1000));
+    expectUndo(undo, UNDO_WINDOW_MS / 1000);
     // Said by focus alone (TASK-651), and the ticking button sits outside every live region.
     expect(
       screen.getByText(MEMORY_UPDATED).closest('[role="alert"], [role="status"], [aria-live]'),
@@ -279,7 +308,7 @@ describe('memory-copy — the Updated receipt (TASK-634)', () => {
     act(() => {
       vi.advanceTimersByTime(3000);
     });
-    expect(undo.textContent).toBe(memoryUndoText(UNDO_WINDOW_MS / 1000 - 3));
+    expectUndo(undo, UNDO_WINDOW_MS / 1000 - 3);
 
     act(() => {
       vi.advanceTimersByTime(UNDO_WINDOW_MS);
@@ -354,7 +383,11 @@ describe('memory-copy — the module itself', () => {
       overridden: 'Overridden',
       retracted: 'Retracted',
     });
-    expect(memoryUndoText(7)).toBe(`${MEMORY_UNDO} 7s`);
+  });
+
+  it('shows the time left in short, and says it in full', () => {
+    expect(memoryUndoTime(7)).toEqual({ shown: '7s', spoken: '7 seconds left' });
+    expect(memoryUndoTime(1)).toEqual({ shown: '1s', spoken: '1 second left' });
   });
 
   it('names a Fix Undo by the value it takes back', () => {
