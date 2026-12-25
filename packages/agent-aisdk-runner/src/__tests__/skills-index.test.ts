@@ -334,17 +334,17 @@ describe('buildSkillsPromptSection', () => {
   it('gives 100 skills their whole descriptions', () => {
     const hundred = biggest(100);
     const section = buildSkillsPromptSection(hundred);
-    expect(section.length).toBeLessThanOrEqual(40_000);
+    expect(section.length).toBeLessThanOrEqual(48_000);
     for (const s of hundred) expect(lineOf(section, s)).toBe(`- ${s.name} — ${s.description}`);
   });
 
-  it('keeps every name of 300 skills within 40,000 characters, and shortens only the longest descriptions', () => {
+  it('keeps every name of 300 skills within 48,000 characters, and shortens only the longest descriptions', () => {
     const many = biggest(300).map((s, i) => (i % 2 === 0 ? s : { ...s, description: `Short ${i}.` }));
     const section = buildSkillsPromptSection(many);
-    expect(section.length).toBeLessThanOrEqual(40_000);
+    expect(section.length).toBeLessThanOrEqual(48_000);
     // What the short ones don't need goes to the long ones: one more character
     // for each of those would be too many.
-    expect(section.length).toBeGreaterThan(40_000 - 150);
+    expect(section.length).toBeGreaterThan(48_000 - 150);
     for (const [i, s] of many.entries()) {
       const [, description] = lineOf(section, s)!.split(' — ');
       if (i % 2 === 1) {

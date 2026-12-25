@@ -207,9 +207,9 @@ function errText(err: unknown): string {
 /**
  * The most the section below may take, in characters. The claude-sdk runner gives
  * the CLI's own listing the same (`skill-listing-env.ts`): room for 100 skills at
- * the longest name, title and description we allow.
+ * the longest name, title and description we allow, and some connectors.
  */
-const SECTION_MAX_CHARS = 40_000;
+const SECTION_MAX_CHARS = 48_000;
 
 /**
  * The compact index appended to the composed system prompt.

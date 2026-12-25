@@ -292,6 +292,23 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     return descriptions;
   }
 
+  /**
+   * What else is in the folder: AX's own skills, and an entry for each connector
+   * (`cx-…`, with its id as the description). Ten of those, as big as they get.
+   */
+  async function projectTheRest(): Promise<string[]> {
+    const connectors = Array.from({ length: 10 }, (_, i) => {
+      const id = `connector-${i}-`.padEnd(52, 'y');
+      return { id: `cx-${id}-0123abcd`, description: `Connector ${id.padEnd(64, 'y')}` };
+    });
+    const ours = ['ax-connector-creator', 'ax-skill-creator'].map((id) => ({ id, description: `Use ${id} `.padEnd(256, 'always ').concat(' END') }));
+    for (const { id, description } of [...connectors, ...ours]) {
+      await fs.mkdir(path.join(cfg, 'skills', id));
+      await fs.writeFile(path.join(cfg, 'skills', id, 'SKILL.md'), `---\nname: ${id}\ndescription: ${description}\n---\nSteps.\n`);
+    }
+    return [...connectors, ...ours].map((s) => s.description);
+  }
+
   it('listing CONTROL: with the default room, some of 100 descriptions never reach the model', async () => {
     const descriptions = await project100Skills();
     await runOneTurn('listing-room');
@@ -299,8 +316,8 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     expect(descriptions.filter((d) => !listing.includes(d)).length).toBeGreaterThan(0);
   }, 60_000);
 
-  it('listing FIX: configured like main.ts, all 100 descriptions reach the model in full', async () => {
-    const descriptions = await project100Skills();
+  it('listing FIX: configured like main.ts, all 100 descriptions reach the model in full, with ten connectors and AX’s own beside them', async () => {
+    const descriptions = [...(await project100Skills()), ...(await projectTheRest())];
     await runOneTurn();
     const listing = skillListing(bodies[0] ?? '{}');
     expect(descriptions.filter((d) => !listing.includes(d))).toEqual([]);

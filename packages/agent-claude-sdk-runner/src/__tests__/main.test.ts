@@ -768,7 +768,7 @@ describe('main()', () => {
 
     // Room in the skill listing for 100 skills with full descriptions. With the
     // CLI's own, smaller default the model sees some skills by name only.
-    expect(queryArg.options.env.SLASH_COMMAND_TOOL_CHAR_BUDGET).toBe('40000');
+    expect(queryArg.options.env.SLASH_COMMAND_TOOL_CHAR_BUDGET).toBe('48000');
 
     expect(fakeClient.close).toHaveBeenCalledTimes(1);
   });
@@ -4106,7 +4106,7 @@ describe('main()', () => {
       };
       expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CRON).toBe('1');
       expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL).toBe('1');
-      expect(queryArg.options.env.SLASH_COMMAND_TOOL_CHAR_BUDGET).toBe('40000');
+      expect(queryArg.options.env.SLASH_COMMAND_TOOL_CHAR_BUDGET).toBe('48000');
     });
 
     // TASK-1217: the instruction-files and background-tasks switches are the

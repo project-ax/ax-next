@@ -8,10 +8,13 @@
 // 240-character descriptions, not one description arrives whole, so the model
 // can't tell when a skill applies.
 //
-// 40,000 characters holds 100 skills at the longest name (64), title (60) and
-// description (240) AX allows: the whole listing is about 38,700 then, the CLI's
-// own skills included, which leaves room for a few connectors. Past that the
-// CLI cuts descriptions off at the end, and a title is at the front of its own.
+// 48,000 holds 100 skills at the longest name (64), title (60) and description
+// (240) AX allows, with ten connectors and the skills that AX and the CLI bring:
+// that listing is about 40,700. Past the limit the CLI cuts the end off every long
+// description, not only the last ones, and a title is at the front of its own.
+//
+// The CLI counts columns, not characters: a Chinese character is two. So 100
+// skills in Chinese are whole up to descriptions of about 190, titles included.
 // `bundled-skills-real-sdk.e2e.test.ts` checks this on the real binary.
 //
 // Ordering contract: session-options.ts spreads this AFTER ...providerEnv, in
@@ -21,5 +24,5 @@
 
 /** The CLI's character budget for its skill listing. A fresh object each call. */
 export function buildSkillListingEnv(): Record<string, string> {
-  return { SLASH_COMMAND_TOOL_CHAR_BUDGET: '40000' };
+  return { SLASH_COMMAND_TOOL_CHAR_BUDGET: '48000' };
 }
