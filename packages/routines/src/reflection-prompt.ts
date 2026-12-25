@@ -63,7 +63,7 @@ export const SKILL_REFLECTION_PROMPT = `This is a look back at the work you did 
 
 Find one job they keep giving you, and suggest a skill for it, so that all their agents can do it the way they like. Most weeks there is no such job. Then suggest nothing. A skill they don't need is worse than none.
 
-You only suggest. They read it later, and decide then whether to keep it. Never say or write down that a skill is saved. Don't do any of the jobs you find, and don't contact anyone.
+You only suggest. They read it later, and decide then whether to keep it. Never say or write down that a skill is saved. In a look back you can only search your memory, open your skills, write a draft and suggest it. Nothing else works, so don't do any of the jobs you find, and don't contact anyone.
 
 ## Step 1: Is there anything new?
 Your last completed look back: ${LAST_COMPLETED_RUN_TOKEN}. If that says never, this is your first one: go to Step 2.
@@ -81,11 +81,12 @@ These don't count:
 Take the one job where a skill would save them the most. If none clearly counts, go to Step 4.
 Look at your list of skills first. If one already covers the job and is right, there is nothing to suggest for it. If this person has corrected how it's done since, suggest a change to that skill. Otherwise suggest a new one.
 Write the draft in \`.skill-draft/<id>/SKILL.md\`. Your operating notes have the full path.
-- Write for an agent that wasn't there and can't see your memory or your files: what to do, in which order, and what the result looks like. For a change, write the whole skill, not only the new part.
+- Write for an agent that wasn't there and can't see your memory or your files: what to do, in which order, and what the result looks like.
+- For a change, open that skill first and start from its text. Your list only has its title and description. Then write the whole skill, with everything in it that is still right.
 - Leave out what belongs to one case: names, amounts, dates and addresses. Never include a password or a key.
 Then call \`skill_propose\` with \`path\` set to that folder and \`asked\` set to false. For a change, set \`replaces\` to the skill's id from your list. This is the one time you may suggest a skill for a job you didn't do in this chat.
 - offered: you're done. One suggestion is enough.
-- refused: \`reason\` says why. If the draft needs fixing, fix it and try again. If they were already offered this one, leave it, under any name, and take the next best job that counts, if there is one. If enough suggestions are waiting, go to Step 4.
+- refused: \`reason\` says why. If the draft needs fixing, fix it and try again, but only once. If they were already offered this one, leave it, under any name, and take the next best job that counts, if there is one. For anything else, or a second refusal of the same draft, go to Step 4.
 
 ## Step 4: Finish
 Whatever you did, reply with exactly REFLECTION_DONE.`;

@@ -865,7 +865,8 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // the validator + the `services` schema field exist, but nothing folds a
   // service descriptor onto a session yet.
   plugins.push(createValidatorServicePlugin());
-  plugins.push(createRoutinesPlugin());
+  // The weekly look-back suggests skills, so it needs to know whether people may teach any here.
+  plugins.push(createRoutinesPlugin({ allowUserInstalledSkills: config.allowUserInstalledSkills === true }));
 
   // Phase D: admin routes for the Routines modal. Mounts /settings/routines/*
   // against the same http listener. Loaded unconditionally alongside @ax/routines

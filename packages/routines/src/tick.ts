@@ -51,6 +51,8 @@ export interface TickOnceInput {
    * personal-owner reconciliation.
    */
   getAgents?: () => Promise<PersonalAgent[]>;
+  /** `false`: people can't teach their agents skills here, so no look-back starts and no agent gets one. */
+  lookBacks?: boolean;
   /** Asked before a look-back starts (look-back.ts). `false`: it isn't started, and looks again an interval later. Without it, it starts. */
   anythingNew?: (row: StoredRoutine) => Promise<boolean>;
   now: Date;
@@ -92,8 +94,9 @@ export async function runTickOnce(input: TickOnceInput): Promise<void> {
       // advisory-lock session. Production defaults poolMax=10
       // (packages/database-postgres/src/plugin.ts).
       const agents = await input.getAgents();
-      lookBackAgentIds = onlyTheirs(agents);
-      await input.store.materializeMissing({ agents, now: input.now });
+      const lookBacks = input.lookBacks !== false;
+      if (lookBacks) lookBackAgentIds = onlyTheirs(agents);
+      await input.store.materializeMissing({ agents, now: input.now, lookBacks });
       // TASK-397: re-assert agent ownership BEFORE the claim below, so a row
       // whose stored identity has drifted (created by a teammate, or written
       // before this became agent-derived) fires under the agent's owner in
@@ -212,7 +215,8 @@ export interface TickLoopInput {
    * authored-row path.
    */
   getAgents?: () => Promise<PersonalAgent[]>;
-  /** Threaded through likewise. */
+  /** Both threaded through likewise. */
+  lookBacks?: boolean;
   anythingNew?: (row: StoredRoutine) => Promise<boolean>;
   cleanup?: () => Promise<void>;
   clock: Clock;
@@ -260,6 +264,7 @@ export async function runTickLoop(input: TickLoopInput): Promise<void> {
               if (input.getAgents !== undefined) {
                 tickInput.getAgents = input.getAgents;
               }
+              if (input.lookBacks !== undefined) tickInput.lookBacks = input.lookBacks;
               if (input.anythingNew !== undefined) tickInput.anythingNew = input.anythingNew;
               await runTickOnce(tickInput);
             } catch (err) {

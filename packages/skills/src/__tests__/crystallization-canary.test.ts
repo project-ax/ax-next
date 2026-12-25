@@ -316,12 +316,15 @@ describe('skill-crystallization wiring canary (TASK-178)', () => {
     // It suggests. It never saves, and never says that it did.
     expect(p).toContain('You only suggest.');
     expect(p).toContain('Never say or write down that a skill is saved.');
-    expect(p).toContain('Don\'t do any of the jobs you find, and don\'t contact anyone.');
+    expect(p).toContain('In a look back you can only search your memory, open your skills, write a draft and suggest it. Nothing else works, so don\'t do any of the jobs you find, and don\'t contact anyone.');
     expect(p).toContain('`asked` set to false');
     // One idea a week, or none, and none is fine.
     expect(p).toContain('Most weeks there is no such job. Then suggest nothing.');
     expect(p).toContain('If none clearly counts, go to Step 4.');
     expect(p).toContain('One suggestion is enough.');
+    // A refusal can't keep it busy: one more try, then it's over.
+    expect(p).toContain('If the draft needs fixing, fix it and try again, but only once.');
+    expect(p).toContain('For anything else, or a second refusal of the same draft, go to Step 4.');
 
     // Two different conversations, by the numbers in the answer to one search:
     // they mean nothing in another answer (TASK-611).
@@ -347,7 +350,9 @@ describe('skill-crystallization wiring canary (TASK-178)', () => {
     // A skill that is there already is changed, whole, not offered a second time.
     expect(p).toContain('suggest a change to that skill');
     expect(p).toContain('For a change, set `replaces` to the skill\'s id from your list.');
-    expect(p).toContain('For a change, write the whole skill, not only the new part.');
+    // Its list shows a title and a description. Steps written from those would lose the rest.
+    expect(p).toContain('For a change, open that skill first and start from its text.');
+    expect(p).toContain('Then write the whole skill, with everything in it that is still right.');
     // Where the draft goes is where the tool reads it.
     expect(p).toContain('`.skill-draft/<id>/SKILL.md`');
 

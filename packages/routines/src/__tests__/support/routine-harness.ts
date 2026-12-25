@@ -70,6 +70,8 @@ export async function moveAgentToOwner(db: Kysely<RoutinesDatabase>, agentId: st
 export async function createRoutineHarness(options: { clock?: Clock; authenticatedUserId?: string; shutdownTimeoutMs?: number; onShutdownError?: (name: string, error: unknown) => void; credentialTimeoutMs?: number; invokeTimeoutMs?: number; dispatch?: boolean;
   /** Stands in for agent:invoke. `input` is what the caller sent: fire.ts sends the run's user message (TASK-908). */
   invoke?: (ctx: AgentContext, bus: HookBus, input: unknown) => Promise<unknown>;
+  /** Whether people may teach their agents skills here. They may, unless a test says otherwise. */
+  allowUserInstalledSkills?: boolean;
   /** Answers `conversations:list`. Without it the hook has no producer. */
   conversations?: () => unknown[];
   reuse?: { connectionString: string; agentId: string; teamAgentId: string; clock: number; secrets?: Map<string, Uint8Array>; blobs?: Map<string, Uint8Array> } } = {}): Promise<RoutineHarness> {
@@ -97,7 +99,7 @@ export async function createRoutineHarness(options: { clock?: Clock; authenticat
   let firstTickDone!: () => void;
   const firstTick = new Promise<void>(resolve => { firstTickDone = resolve; });
   const tickClock: Clock = { now: () => baseClock.now(), sleep: (ms, signal) => { firstTickDone(); return baseClock.sleep(ms, signal); } };
-  const routinesPlugin = createRoutinesPlugin({ tickIntervalMs: 3_600_000 }, tickClock, options.dispatch ? {
+  const routinesPlugin = createRoutinesPlugin({ tickIntervalMs: 3_600_000, allowUserInstalledSkills: options.allowUserInstalledSkills ?? true }, tickClock, options.dispatch ? {
       dispatch: async accepted => {
         const runCtx = makeAgentContext({ userId: accepted.row.ownerUserId, agentId: accepted.row.agentId, sessionId: 'routine', reqId: accepted.reqId });
         await liveBus.call('agent:invoke', runCtx, {});

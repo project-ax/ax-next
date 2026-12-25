@@ -8,6 +8,7 @@ import { CONNECTOR_PROPOSE_DESCRIPTOR } from '@ax/tool-connector-propose';
 // DEFAULT. A literal makes a deliberate model-policy change look like a broken
 // preset.
 import { DEFAULT_TITLE_MODEL } from '@ax/conversation-titles';
+import { createRoutinesPlugin } from '@ax/routines';
 import { createSkillsPlugin } from '@ax/skills';
 import { SKILL_PROPOSE_DESCRIPTOR } from '@ax/tool-skill-propose';
 import { WEB_EXTRACT_DESCRIPTOR, WEB_SEARCH_DESCRIPTOR } from '@ax/web-tools';
@@ -21,6 +22,7 @@ import {
 
 // The real plugin, watched: what the preset sets on it can't be read back off it.
 vi.mock('@ax/skills', { spy: true });
+vi.mock('@ax/routines', { spy: true });
 
 // ---------------------------------------------------------------------------
 // Wiring smoke test for @ax/preset-k8s.
@@ -2634,6 +2636,12 @@ describe('@ax/preset-k8s — builtin skills gate (TASK-7)', () => {
     vi.mocked(createSkillsPlugin).mockClear();
     createK8sPlugins({ ...stubConfig, ...(allowed === undefined ? {} : { allowUserInstalledSkills: allowed }) });
     expect(vi.mocked(createSkillsPlugin).mock.calls).toEqual([[{ allowUserInstalledSkills: allowed === true }]]);
+  });
+
+  it.each([true, false, undefined])('and the weekly look-back, which could suggest nothing otherwise (%s)', (allowed) => {
+    vi.mocked(createRoutinesPlugin).mockClear();
+    createK8sPlugins({ ...stubConfig, ...(allowed === undefined ? {} : { allowUserInstalledSkills: allowed }) });
+    expect(vi.mocked(createRoutinesPlugin).mock.calls).toEqual([[{ allowUserInstalledSkills: allowed === true }]]);
   });
 
   it('does NOT call loadBuiltinSkills() when allowUserInstalledSkills is false', () => {

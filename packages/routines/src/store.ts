@@ -329,6 +329,8 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
    * reclassify a check-in. Only proven repeat history permits capture.
    */
   isTaskConversation(input: { agentId: string; conversationId: string }): Promise<boolean>;
+  /** Whether a run of the weekly look-back is, or was, bound to this conversation. One read, through version 5's index. */
+  isLookBackConversation(input: { agentId: string; conversationId: string }): Promise<boolean>;
   /**
    * TASK-932. Which of these conversations are check-ins of a task `actorUserId`
    * owns, on `agentId`, for Today's labels: exactly one run of that agent, open or
@@ -349,7 +351,8 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
   getDefault(defaultRoutineId: string): Promise<DefaultRoutineDetailRow | null>;
   listDefaults(): Promise<DefaultRoutineDetailRow[]>;
   deleteDefault(defaultRoutineId: string): Promise<void>;
-  materializeMissing(input: { agents: ReadonlyArray<{ agentId: string; ownerUserId: string }>; now: Date }): Promise<void>;
+  /** `lookBacks: false` leaves out the weekly look-back, so that one isn't overdue already when skills are allowed later. */
+  materializeMissing(input: { agents: ReadonlyArray<{ agentId: string; ownerUserId: string }>; now: Date; lookBacks?: boolean }): Promise<void>;
   refreshStale(input: { now: Date }): Promise<void>;
   /**
    * TASK-397. Moves every routine of each of these user-owned agents to the
@@ -1429,6 +1432,14 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
       // reads through version 5's `routines_v1_dispatches_conversation` index.
       return (await taskConversationQuery(db, input).executeTakeFirst()) !== undefined;
     },
+    async isLookBackConversation(input) {
+      return (await db.selectFrom('routines_v1_dispatches as d')
+        .innerJoin('routines_v1_definitions as r', join => join.onRef('r.agent_id', '=', 'd.agent_id').onRef('r.routine_id', '=', 'd.routine_id'))
+        .select('d.dispatch_id')
+        .where('d.agent_id', '=', input.agentId).where('d.conversation_id', '=', input.conversationId)
+        .where('r.definition_id', 'is not', null).where('r.name', '=', SKILL_REFLECTION_ROUTINE_NAME)
+        .limit(1).executeTakeFirst()) !== undefined;
+    },
     async tasksForConversations(input) {
       const conversationIds = [...new Set(input.conversationIds)];
       if (conversationIds.length === 0) return [];
@@ -2098,6 +2109,7 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
           AS a(agent_id, owner_user_id, default_id, revision)
         JOIN default_routines_v1 d ON d.default_routine_id=a.default_id
         WHERE d.enabled
+          AND (${input.lookBacks !== false} OR d.name <> ${SKILL_REFLECTION_ROUTINE_NAME})
           AND NOT EXISTS (
             SELECT 1 FROM routines_v1_definitions r
              WHERE r.agent_id = a.agent_id

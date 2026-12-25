@@ -27,7 +27,7 @@ import {
   BRIEF_UNCONFIRMED, briefLandedVeto, checkInBrief, isTaskRun, refuseCheckIn, ROUTINES_AUGMENT_PROVIDER,
 } from './brief.js';
 import { taskCaptureVeto } from './capture.js';
-import { anythingNew, personalAgents } from './look-back.js';
+import { anythingNew, limitLookBack, personalAgents } from './look-back.js';
 
 const PLUGIN_NAME = '@ax/routines';
 
@@ -329,7 +329,10 @@ export function createRoutinesPlugin(
       let draining = false;
       let nextHeartbeat = 0;
 
-      registerRoutineServices({ bus, store: localStore, now: () => clock.now(), deliveryStatus:(key,owner)=>localDeliveries.status(key,owner), admitDispatch: effects.admit, dispatch: async accepted => { const result = await fireRoutine(accepted); return { status: result.status === 'error' ? 'error' : 'ok' }; }, ...runtime });
+      // The same rule as @ax/skills' own, so the two can't disagree about a setting nobody gave.
+      const lookBacks = config.allowUserInstalledSkills === true;
+      limitLookBack({ bus, store: localStore, plugin: PLUGIN_NAME });
+      registerRoutineServices({ bus, store: localStore, now: () => clock.now(), lookBacks, deliveryStatus:(key,owner)=>localDeliveries.status(key,owner), admitDispatch: effects.admit, dispatch: async accepted => { const result = await fireRoutine(accepted); return { status: result.status === 'error' ? 'error' : 'ok' }; }, ...runtime });
       await registerRoutineTools({ bus, store: localStore, now: () => clock.now() });
       await drainRoutineCleanup({ bus, store: localStore });
 
@@ -367,6 +370,7 @@ export function createRoutinesPlugin(
       abortCtl = new AbortController();
       tickLoop = runTickLoop({
         db: localDb, fire: fireRoutine, getAgents, clock, executorId,
+        lookBacks,
         anythingNew: row => anythingNew({ bus, store: localStore, ctx: initCtx }, row),
         logger: initCtx.logger,
         cleanup: async () => {

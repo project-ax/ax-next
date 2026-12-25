@@ -1,4 +1,4 @@
-import { SafeToolError, type AgentContext, type HookBus } from '@ax/core';
+import { faultLogFields, SafeToolError, type AgentContext, type HookBus } from '@ax/core';
 import { z } from 'zod';
 import * as C from '@ax/routines-contract';
 import type { RoutinesStore } from './store.js';
@@ -211,8 +211,10 @@ function fireViews(userId: string, fires: FireRow[]): C.RoutineFireView[] {
       ? { status: report.status, update: report.update, ask: report.ask, reading: readingView(report.reading) } : null,
   }));
 }
-export function registerRoutineServices({ bus, store, now, dispatch, admitDispatch = effect => effect(), deliveryStatus }: {
+export function registerRoutineServices({ bus, store, now, dispatch, admitDispatch = effect => effect(), deliveryStatus, lookBacks = false }: {
   bus: HookBus; store: RoutinesStore; now: () => Date;
+  /** Whether people may teach their agents skills here (`RoutinesConfig.allowUserInstalledSkills`). */
+  lookBacks?: boolean;
   deliveryStatus?: (key:C.RoutineKey,owner:string)=>Promise<{active:number;waiting:number}>;
   admitDispatch?: <T>(effect: () => Promise<T>) => Promise<T>;
   dispatch?: (accepted: AcceptedDispatch) => Promise<C.RoutineFireNowOutput>;
@@ -221,6 +223,8 @@ export function registerRoutineServices({ bus, store, now, dispatch, admitDispat
     bus.registerService(`routines:${name}`, PLUGIN, (ctx, raw) => handler(ctx, parseRoutineInput(input, raw)), { returns });
   }
   const access = (ctx: AgentContext, agentId: string) => resolveRoutineAccess(bus, store, ctx, agentId);
+  /** The tick's own rule, so that nothing else starts a look-back either. */
+  const mayLookBack = async (ctx: AgentContext, agentId: string) => lookBacks && onlyTheirs(await personalAgents(bus, ctx)).includes(agentId);
   async function rowFor(input: C.RoutineKey) {
     const row = await store.findOne(input);
     if (!row) throw new SafeToolError('not-found', 'routineId');
@@ -364,8 +368,7 @@ export function registerRoutineServices({ bus, store, now, dispatch, admitDispat
     const row = await store.findOne(input);
     if (row) {
       requireAllowed(routinePermissions(row, ctx.userId, a.allowed, a.stopOthers).fire);
-      // The tick's own rule for the look-back, so nothing else can start one either.
-      if (isLookBack(row)) requireAllowed(onlyTheirs(await personalAgents(bus, ctx)).includes(row.agentId));
+      if (isLookBack(row)) requireAllowed(await mayLookBack(ctx, row.agentId));
       // Revision conflicts are distinct from the effective-enabled rejection.
       // Matching accepted receipts are checked transactionally by acceptDispatch.
     }
@@ -446,11 +449,15 @@ export function registerRoutineServices({ bus, store, now, dispatch, admitDispat
   register('list-agent-defaults', C.RoutineListAgentDefaultsInputSchema, C.RoutineListAgentDefaultsOutputSchema, async (ctx, input) => {
     await access(ctx, input.agentId);
     const disabled = new Set(await store.disabledDefaultIdsForAgent(input.agentId));
-    const mayLookBack = onlyTheirs(await personalAgents(bus, ctx)).includes(input.agentId);
+    // The page's other switches don't depend on this, so a failure is only the look-back's.
+    const lookBack = await mayLookBack(ctx, input.agentId).catch((err: unknown) => {
+      ctx.logger.warn('routines_look_back_agents_unavailable', { agentId: input.agentId, ...faultLogFields(err) });
+      return false;
+    });
     return { defaults: (await store.listDefaults()).map(row => ({
       defaultRoutineId: row.defaultRoutineId, name: row.name,
       enabled: !disabled.has(row.defaultRoutineId), workspaceEnabled: row.enabled,
-      available: mayLookBack || !isLookBack({ definitionId: row.defaultRoutineId, name: row.name }),
+      available: lookBack || !isLookBack({ definitionId: row.defaultRoutineId, name: row.name }),
     })) };
   });
   // A full update is readable only in the open run it was given to: a task check-in's assigned

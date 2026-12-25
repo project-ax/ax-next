@@ -1,4 +1,4 @@
-import { faultLogFields, type AgentContext, type HookBus } from '@ax/core';
+import { faultLogFields, reject, type AgentContext, type HookBus, type ToolCall } from '@ax/core';
 import { SKILL_REFLECTION_ROUTINE_NAME } from './reflection-prompt.js';
 import type { RoutinesStore } from './store.js';
 import type { StoredRoutine } from './types.js';
@@ -45,12 +45,13 @@ export function onlyTheirs(agents: readonly PersonalAgent[]): string[] {
  * A turn in a conversation of theirs counts, in a chat or in Slack, and so does
  * an answer they gave to a task. `conversations:list` leaves out hidden
  * conversations, and every routine's are hidden (`fire.ts`), so an agent's own
- * runs never count. It can't say who had the last word in a conversation, so
- * something the agent added there by itself counts as well: an extra pass, never
- * a missed one. For the same reason anything we can't read is a yes.
+ * runs never count. In doubt it says yes, because an extra pass is better than a
+ * missed one: to anything we can't read, and to something the agent added to a
+ * conversation of theirs by itself, since the list doesn't say who spoke last.
  *
- * What it can't see: a conversation the person has deleted since. If that was
- * all there was, the pass waits until they write again.
+ * It still misses two things, until they write again: what they said in a
+ * conversation they have deleted since, and a turn that failed in an old one,
+ * which doesn't move its last activity.
  */
 export async function anythingNew(
   deps: { bus: Pick<HookBus, 'hasService' | 'callJoined'>; store: Pick<RoutinesStore, 'lastCompletedRun' | 'repliedSince'>; ctx: AgentContext },
@@ -71,4 +72,45 @@ export async function anythingNew(
     deps.ctx.logger.warn('routines_look_back_check_failed', { agentId: row.agentId, ...faultLogFields(err) });
     return true;
   }
+}
+
+/**
+ * The tools a look-back may use: what it reads from, and what it writes a draft
+ * and suggests it with. Named as both runners report them; `ToolSearch` only
+ * finds the others. No shell, no connectors, and nothing that waits for a yes: the
+ * person isn't there, and a question from a run they don't know of would be news
+ * to them. The prompt says so as well, but a prompt is only words.
+ */
+const LOOK_BACK_TOOLS: ReadonlySet<string> = new Set(['memory_recall', 'Skill', 'skill_propose', 'ToolSearch', 'Read', 'Glob', 'Grep']);
+const WRITES: ReadonlySet<string> = new Set(['Write', 'Edit']);
+const ONLY_LOOKING_BACK =
+  'A look back can only search your memory, open your skills, write a draft in `.skill-draft` and suggest it. Go on without this.';
+
+function usableInLookBack(call: ToolCall): boolean {
+  if (!WRITES.has(call.name)) return LOOK_BACK_TOOLS.has(call.name);
+  const file = (call.input as { file_path?: unknown } | null)?.file_path;
+  if (typeof file !== 'string') return false;
+  const folders = file.split('/').slice(0, -1);
+  return folders.includes('.skill-draft') && !folders.includes('..');
+}
+
+/**
+ * Refuses a look-back's other tool calls, before anybody could be asked about one
+ * (this comes before the plugin's own routine tools, and before `@ax/decisions`).
+ * That a routine is running, and in which conversation, is the host's word.
+ */
+export function limitLookBack({ bus, store, plugin }: {
+  bus: Pick<HookBus, 'subscribe'>; store: Pick<RoutinesStore, 'isLookBackConversation'>; plugin: string;
+}): void {
+  bus.subscribe<ToolCall>('tool:pre-call', plugin, async (ctx, call) => {
+    if (ctx.source !== 'routine' || ctx.conversationId === undefined || usableInLookBack(call)) return undefined;
+    try {
+      if (!await store.isLookBackConversation({ agentId: ctx.agentId, conversationId: ctx.conversationId })) return undefined;
+    } catch (err) {
+      // Every other routine's calls pass here too. The usual policy still decides about this one.
+      ctx.logger.warn('routines_look_back_limit_failed', { agentId: ctx.agentId, ...faultLogFields(err) });
+      return undefined;
+    }
+    return reject({ source: plugin, reason: ONLY_LOOKING_BACK });
+  }, { priority: -200 });
 }

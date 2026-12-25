@@ -152,6 +152,16 @@ describe('the weekly look-back: which agents, and when', () => {
     expect(await tick(at(2 * WEEK), [agent('a', false)], { anythingNew: async () => true })).toEqual(['a']);
   });
 
+  it('nobody may teach an agent skills here: none starts, and no agent gets one to start later', async () => {
+    await tick(start, [agent('a', false)]);
+    expect(await tick(at(WEEK), [agent('a', false), agent('b', false)], { lookBacks: false })).toEqual([]);
+    expect(await dispatches()).toBe('0');
+    expect(await f.store.findOne({ agentId: 'b', routineId: ID })).toBeNull();
+    // Allowed again, a new agent's first one is some way into a week from then, not overdue.
+    expect(await tick(at(9 * WEEK), [agent('b', false)])).toEqual([]);
+    expect(await tick(at(10 * WEEK), [agent('b', false)])).toEqual(['b']);
+  });
+
   it('asks whether there is anything new for the look-back only', async () => {
     const anything = vi.fn(async () => false);
     await f.store.createAuthored(createInput());
@@ -347,5 +357,77 @@ describe('the weekly look-back through the running plugin', () => {
       await audience(h, 'everyone');
       expect(await lists()).toEqual({ heartbeat: ON, 'skill-reflection': { enabled: true, workspaceEnabled: false, available: false } });
     } finally { await h.close(); }
+  });
+
+  it('where nobody may teach an agent skills, it isn’t for any agent, and can’t be started', async () => {
+    const h = await createRoutineHarness({ allowUserInstalledSkills: false });
+    try {
+      await materializePersonalDefaults(h);
+      const { defaults } = await h.bus.call<unknown, RoutineListAgentDefaultsOutput>('routines:list-agent-defaults', h.owner, { agentId: h.agentId });
+      expect(Object.fromEntries(defaults.map(d => [d.name, d.available]))).toEqual({ heartbeat: true, 'skill-reflection': false });
+      const { revision } = (await sql<{ revision: string }>`SELECT revision FROM routines_v1_definitions WHERE agent_id=${h.agentId} AND routine_id=${ID}`.execute(h.db)).rows[0]!;
+      await expect(h.bus.call('routines:fire-now', h.owner, { agentId: h.agentId, routineId: ID, expectedRevision: revision, requestId: 'now' }))
+        .rejects.toMatchObject({ toolCode: 'forbidden' });
+    } finally { await h.close(); }
+  });
+
+  it('when we can’t read who uses the agent, only the look-back’s part is missing', async () => {
+    const h = await createRoutineHarness();
+    try {
+      const call = h.bus.callJoined.bind(h.bus);
+      vi.spyOn(h.bus, 'callJoined').mockImplementation(((hook: string, ctx: AgentContext, input: unknown) =>
+        hook === 'agents:list-personal-owners' ? Promise.reject(new Error('PRIVATE')) : call(hook, ctx, input)) as typeof h.bus.callJoined);
+      const warn = vi.fn();
+      const ctx = { ...h.owner, logger: { ...h.owner.logger, warn } } as AgentContext;
+      const { defaults } = await h.bus.call<unknown, RoutineListAgentDefaultsOutput>('routines:list-agent-defaults', ctx, { agentId: h.agentId });
+      expect(Object.fromEntries(defaults.map(d => [d.name, d.available]))).toEqual({ heartbeat: true, 'skill-reflection': false });
+      expect(warn).toHaveBeenCalledWith('routines_look_back_agents_unavailable', { agentId: h.agentId, name: 'Error' });
+    } finally { await h.close(); }
+  });
+
+  describe('what a pass may use', () => {
+    const verdict = async (h: RoutineHarness, conversationId: string, call: { name: string; input?: unknown }, source: 'routine' | null = 'routine') => {
+      const ctx = makeAgentContext({ sessionId: 's', agentId: h.agentId, userId: 'owner', conversationId, ...(source === null ? {} : { source }) });
+      const out = await h.bus.fire('tool:pre-call', ctx, { id: 'c1', input: {}, ...call });
+      return out.rejected ? out.reason : 'allowed';
+    };
+    const DRAFT = '/files/.skill-draft/weekly-report/SKILL.md';
+    const ONLY = 'A look back can only search your memory, open your skills, write a draft in `.skill-draft` and suggest it. Go on without this.';
+    /** A run of the look-back and one of the heartbeat, each in a conversation of its own. */
+    const running = async () => {
+      const h = await createRoutineHarness();
+      await materializePersonalDefaults(h);
+      for (const [routineId, conversationId] of [[ID, 'looking-back'], ['default:default-heartbeat-2026-05-19', 'beating']])
+        await sql`INSERT INTO routines_v1_dispatches (dispatch_id, agent_id, routine_id, revision, run_as_user_id, trigger_source, req_id, accepted_at, conversation_id, kind)
+          VALUES (${`d-${conversationId}`}, ${h.agentId}, ${routineId}, 'rev', 'owner', 'tick', ${`r-${conversationId}`}, ${start}, ${conversationId}, 'repeat')`.execute(h.db);
+      return h;
+    };
+
+    it('its memory, its skills and its draft, and nothing that could ask the person something', async () => {
+      const h = await running();
+      try {
+        for (const call of [
+          { name: 'memory_recall', input: { query: 'jobs' } }, { name: 'Skill', input: { skill: 'weekly-report' } }, { name: 'ToolSearch' },
+          { name: 'Read', input: { file_path: '/files/notes.md' } }, { name: 'Glob' }, { name: 'Grep' },
+          { name: 'Write', input: { file_path: DRAFT } }, { name: 'Edit', input: { file_path: DRAFT } }, { name: 'skill_propose' },
+        ]) expect(await verdict(h, 'looking-back', call), call.name).toBe('allowed');
+        for (const call of [
+          { name: 'Bash', input: { command: 'ls' } }, { name: 'web_extract' }, { name: 'mcp.c0123456789.send_mail' }, { name: 'request_connector' },
+          { name: 'routine_create' }, { name: 'something_new' },
+          { name: 'Write', input: { file_path: '/files/notes.md' } }, { name: 'Edit', input: { file_path: '/files/.skill-draft/../notes.md' } }, { name: 'Write' },
+        ]) expect(await verdict(h, 'looking-back', call), call.name).toBe(ONLY);
+        // Refused before anything could be held for them.
+        expect((await sql<{ n: string }>`SELECT count(*) AS n FROM decisions_v1_decisions`.execute(h.db)).rows[0]!.n).toBe('0');
+      } finally { await h.close(); }
+    });
+
+    it('says nothing about any other run, or about a chat', async () => {
+      const h = await running();
+      try {
+        expect(await verdict(h, 'beating', { name: 'Bash', input: { command: 'ls' } })).toBe('allowed');
+        expect(await verdict(h, 'unknown', { name: 'Bash', input: { command: 'ls' } })).toBe('allowed');
+        expect(await verdict(h, 'looking-back', { name: 'Bash', input: { command: 'ls' } }, null)).toBe('allowed');
+      } finally { await h.close(); }
+    });
   });
 });
