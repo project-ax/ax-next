@@ -243,7 +243,7 @@ export const housekeepingAnswers: Answers = {
       // `skill-reflection` is the look-back behind `Suggest skills`: this page doesn't list it.
       ...agentDefaults({ available: false }),
       provided('tidy-files', 'Tidy up old files'),
-      provided('weekly-notes', 'Look back over the week and note anything worth remembering', { enabled: false }),
+      provided('meeting-agendas', 'Check that this week’s meetings have an agenda, and list the ones without', { enabled: false }),
     ],
   },
   [`GET /settings/routines/${JUNIPER}`]: {

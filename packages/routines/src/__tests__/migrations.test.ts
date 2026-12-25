@@ -676,6 +676,14 @@ describe('version 22 turns the untouched look-back on, once a week', () => {
     expect(after).toEqual(before);
   });
 
+  it('doesn’t bring it back for an admin who deleted it', async () => {
+    await runRoutinesMigration(db);
+    await db.deleteFrom('default_routines_v1').where('name', '=', 'skill-reflection').execute();
+    await sql`DELETE FROM routines_schema_versions WHERE version = 22`.execute(db);
+    await runRoutinesMigration(db);
+    expect(await db.selectFrom('default_routines_v1').select('name').execute()).toEqual([{ name: 'heartbeat' }]);
+  });
+
   it('an agent whose owner switched it off stays off, through the migration and the refresh after it', async () => {
     await runRoutinesMigration(db);
     await sql`INSERT INTO agent_default_routine_overrides_v1 (agent_id,default_routine_id,owner_user_id,enabled) VALUES ('off','skill-reflection','owner',false)`.execute(db);
