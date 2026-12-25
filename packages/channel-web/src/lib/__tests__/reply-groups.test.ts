@@ -185,8 +185,8 @@ describe('steps that have no row', () => {
 });
 
 describe('liveNote', () => {
-  const note = (text: string) => ({ kind: 'note' as const, turnId: 't', text, intent: true as const });
-  const step = { kind: 'step' as const, step: { text: 'Ran a command', status: 'done' as const } };
+  const note = (text: string) => ({ kind: 'note' as const, turnId: 't', text, intent: true as const, n: 1 });
+  const step = { kind: 'step' as const, step: { text: 'Ran a command', status: 'done' as const }, n: 2 };
 
   it('is the first line of the latest note, without the markdown', () => {
     expect(liveNote([note('## **Working** out the `legs`\nmore detail'), step])).toBe('Working out the legs');

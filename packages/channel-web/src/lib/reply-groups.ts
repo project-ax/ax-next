@@ -37,7 +37,12 @@ import type {
 } from './workspace-types';
 import type { WorkspaceStep } from './workspace-steps';
 
-/** One line of a reply's activity, in the order it happened. */
+/**
+ * One line of a reply's activity, in the order it happened. `n` is the step's
+ * number among all of the reply's steps (for a note, that of the step it came
+ * with). Steps that have no row count too, so it stays the same while the
+ * reply goes on, and a row can be keyed by it.
+ */
 export type ActivityEntry =
   /**
    * The host's one-line summary of what a step set out to do (the only note
@@ -45,8 +50,8 @@ export type ActivityEntry =
    * words about a model's reasoning, and it never gets markdown (a link in it
    * would be a link nobody wrote).
    */
-  | { kind: 'note'; turnId: string; text: string; intent: true }
-  | { kind: 'step'; step: WorkspaceStep };
+  | { kind: 'note'; turnId: string; text: string; intent: true; n: number }
+  | { kind: 'step'; step: WorkspaceStep; n: number };
 
 /** A reply that ran tools, folded out of its turns. */
 /** One stretch of a reply: a block of steps, or something the agent said. */
@@ -89,6 +94,7 @@ function fold(run: AgentLike[]): ReplyGroup {
   // `steps` message's words came BEFORE its calls, so they go first.
   const parts: ReplyPart[] = [];
   let note: Extract<ActivityEntry, { kind: 'note' }> | undefined;
+  let n = 0;
   for (const m of run) {
     // Whitespace is not something it said: the stream can carry a bare "\n\n"
     // between two calls, and counting it split one block into several.
@@ -98,8 +104,9 @@ function fold(run: AgentLike[]): ReplyGroup {
     }
     if (m.kind !== 'steps') continue;
     for (const step of m.steps) {
+      n += 1;
       // A summary stands for the steps up to the next one, so it waits for the first of them that has a row.
-      if (step.intent !== undefined) note = { kind: 'note', turnId: m.id, text: step.intent, intent: true };
+      if (step.intent !== undefined) note = { kind: 'note', turnId: m.id, text: step.intent, intent: true, n };
       if (step.hidden === true) continue;
       let block = parts[parts.length - 1];
       if (block?.kind !== 'activity') {
@@ -108,7 +115,7 @@ function fold(run: AgentLike[]): ReplyGroup {
       }
       if (note !== undefined) block.entries.push(note);
       note = undefined;
-      block.entries.push({ kind: 'step', step });
+      block.entries.push({ kind: 'step', step, n });
     }
   }
   const lastPart = parts[parts.length - 1];

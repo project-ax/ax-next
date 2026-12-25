@@ -419,8 +419,10 @@ export function AgentConversation({
   const { text: draft, skills, problem } = useDraft(place);
   const setDraft = (value: string) => saveDraft(agent.id, conversationId, value);
   const { attachments, add, remove, retry, sendBlock } = useWorkspaceAttachments(place);
-  // Read-only is how a Slack thread and a task's run are drawn, where somebody else may have asked.
-  const stepSkills = useStepSkills(thread, !readOnly);
+  // Read-only is how a Slack thread and a task's check-in are drawn, where somebody else may have asked. A routine's
+  // conversation opened by its address isn't read-only, and names and links are right there: a routine runs as its
+  // owner, and only the owner can read the conversation.
+  const stepSkills = useStepSkills(thread, conversationId, !readOnly);
 
   /*
     TASK-275 — the composer holds while an approval is open IN THIS THREAD.
@@ -1383,10 +1385,10 @@ function replyFromMessage(m: Extract<ThreadMessage, { kind: 'agent' } | { kind: 
     parts: [
       ...(m.text.length > 0 ? [{ kind: 'text' as const, turnId: m.id, text: m.text }] : []),
       ...(m.kind === 'steps' && m.steps.length > 0
-        ? [{ kind: 'activity' as const, entries: m.steps.map((step) => ({ kind: 'step' as const, step })) }]
+        ? [{ kind: 'activity' as const, entries: m.steps.map((step, n) => ({ kind: 'step' as const, step, n })) }]
         : []),
     ],
-    activity: m.kind === 'steps' ? m.steps.map((step) => ({ kind: 'step' as const, step })) : [],
+    activity: m.kind === 'steps' ? m.steps.map((step, n) => ({ kind: 'step' as const, step, n })) : [],
     text: m.text,
     at: m.at,
     visuals: m.kind === 'agent' ? [...(m.visuals ?? [])] : [],

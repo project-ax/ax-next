@@ -215,6 +215,12 @@ describe('a skill that didn’t open', () => {
     expect(closed().querySelector('[data-tone]')).toBeNull();
   });
 
+  it('and was tried twice doesn’t read as if it was used', async () => {
+    const twice = [skill('ticket-triage', { status: 'failed' }), skill('ticket-triage', { status: 'failed' })];
+    await show([turn(twice)], { skills: [own('ticket-triage', { title: 'Tickets — urgent first' })] });
+    expect(closed()).toHaveTextContent(/^Using Tickets — urgent first — didn't finish$/);
+  });
+
   it('because it waits is marked in the closed line too', async () => {
     await show([turn([skill('brand-voice'), skill('ticket-triage', { status: 'waiting' })])]);
     expect(closed()).toHaveAccessibleName('Used a skill, 1 waiting for you');
@@ -244,6 +250,92 @@ describe('while the agent works', () => {
     await show([live([skill('friday-client-update', { status: 'running', intent: 'Getting the client’s week together.' })])]);
     expect(closed()).toHaveAccessibleName('Getting the client’s week together.');
     expect(rows()).toEqual(['Using Friday client update — in progress']);
+  });
+});
+
+describe('an open line that goes on', () => {
+  const live = (of: WorkspaceToolCall[]) => [turn(of, { id: 'pending-agent', at: '' })];
+  const recall = (over: Partial<WorkspaceToolCall> = {}) => call('memory_recall', { id: 'm', phrase: 'Searching memory', ...over });
+  const ran = (id: string, over: Partial<WorkspaceToolCall> = {}) => bash({ id, detail: `ls ${id}`, ...over });
+  /** In the list: the line itself may say the same. */
+  const button = (name: string | RegExp) => within(within(line()).getAllByRole('list')[0]!).getByRole('button', { name });
+
+  it('keeps the rows under one that goes away, and what was open in them', async () => {
+    const { rerender } = await show(live([recall({ status: 'running' }), ran('1'), ran('2'), skill('ticket-triage')]));
+    rows();
+    fireEvent.click(button('Ran 2 commands'));
+    const [commands, link] = [button('Ran 2 commands'), screen.getByRole('link')];
+    link.focus();
+    rerender(view(live([recall(), ran('1'), ran('2'), skill('ticket-triage')])));
+    expect(rows()).toEqual(['Ran 2 commandsls 1ls 2', 'Used Ticket triage, from Noor Haddad']);
+    expect(button('Ran 2 commands')).toBe(commands);
+    expect(screen.getByRole('link')).toBe(link);
+    expect(link).toHaveFocus();
+  });
+
+  it('keeps a row from its start to its end', async () => {
+    const { rerender } = await show(live([ran('1', { status: 'running' }), skill('ticket-triage', { id: 's', status: 'running' })]));
+    rows();
+    fireEvent.click(button(/in progress/));
+    const link = screen.getByRole('link');
+    link.focus();
+    rerender(view(live([ran('1'), skill('ticket-triage', { id: 's' })])));
+    expect(rows()).toEqual(['Ran a commandls 1', 'Used Ticket triage, from Noor Haddad']);
+    expect(screen.getByRole('link')).toBe(link);
+    expect(link).toHaveFocus();
+  });
+
+  it('keeps the other rows when the fourth skill folds the ones before it', async () => {
+    const three = ['ticket-triage', 'brand-voice', 'meeting-notes'].map((id) => skill(id));
+    const { rerender } = await show(live([...three, ran('1'), ran('2')]));
+    rows();
+    fireEvent.click(button('Ran 2 commands'));
+    const commands = button('Ran 2 commands');
+    rerender(view(live([...three, ran('1'), ran('2'), skill('help-page')])));
+    expect(rows()).toEqual(['Used 4 skills', 'Ran 2 commandsls 1ls 2']);
+    expect(button('Ran 2 commands')).toBe(commands);
+  });
+
+  it('keeps a step open inside the agent’s summary when it is done', async () => {
+    const lookup = (status: WorkspaceToolCall['status']) =>
+      call('Grep', { id: 'g', detail: 'refund', intent: 'Looking for the refund rule.', status });
+    const { rerender } = await show(live([lookup('running'), ran('1', { status: 'running' })]));
+    rows();
+    fireEvent.click(button('Looking for the refund rule.'));
+    const inner = () => within(within(line()).getAllByRole('list')[1]!).getByRole('button');
+    fireEvent.click(inner());
+    const step = inner();
+    rerender(view(live([lookup('done'), ran('1', { status: 'running' })])));
+    expect(inner()).toBe(step);
+    expect(step).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('tells a summary from the skill it came with', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await show(live([skill('ticket-triage', { intent: 'Sorting the tickets.' }), ran('1')]));
+    expect(rows()).toEqual(['Used Ticket triage, from Noor Haddad', 'Sorting the tickets.']);
+    // Two rows with one key: React says so, and may draw one twice.
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('keeps a group open while it grows', async () => {
+    const { rerender } = await show(live([ran('1'), ran('2'), skill('ticket-triage')]));
+    rows();
+    fireEvent.click(button('Ran 2 commands'));
+    rerender(view(live([ran('1'), ran('2'), ran('3'), skill('ticket-triage')])));
+    expect(rows()).toEqual(['Ran 3 commandsls 1ls 2ls 3', 'Used Ticket triage, from Noor Haddad']);
+  });
+
+  it('keeps the agent’s summary when the search it began with is over', async () => {
+    const why = { intent: 'Checking what we know.' };
+    const { rerender } = await show(live([recall({ status: 'running', ...why }), ran('1'), ran('2', { status: 'running' })]));
+    rows();
+    fireEvent.click(button('Checking what we know.'));
+    const summary = button('Checking what we know.');
+    rerender(view(live([recall(why), ran('1'), ran('2')])));
+    expect(button('Checking what we know.')).toBe(summary);
+    expect(rows()).toEqual(['Checking what we know.ls 1ls 2']);
   });
 });
 
@@ -314,6 +406,30 @@ describe('the names', () => {
     server.intercept = (_method, path) => (path === '/api/skills' ? new Response(null, { status: 500 }) : null);
     await plain(server);
     expect(JSON.stringify(warn.mock.calls)).not.toMatch(/triage/i);
+  });
+
+  it('are asked for once more in the next chat when they couldn’t be read, and not over and over', async () => {
+    const server = skillsServer(TEAM);
+    let down = true;
+    server.intercept = (_method, path) => (down && path === '/api/skills' ? new Response(null, { status: 500 }) : null);
+    const thread = [turn([bash(), skill('ticket-triage')])];
+    const { rerender } = render(view(thread));
+    await settle();
+    rerender(view([turn([bash(), skill('ticket-triage'), bash()])]));
+    await settle();
+    expect(reads(server)).toBe(1);
+    rerender(view(thread, { conversationId: 'chat-2' }));
+    await settle();
+    expect(reads(server)).toBe(2);
+    down = false;
+    rerender(view(thread, { conversationId: 'chat-1' }));
+    await settle();
+    expect(reads(server)).toBe(3);
+    expect(rows()).toEqual(['Ran a command', 'Used Ticket triage, from Noor Haddad']);
+    // Now that they are known, no chat asks again.
+    rerender(view(thread, { conversationId: 'chat-2' }));
+    await settle();
+    expect(reads(server)).toBe(3);
   });
 
   it('are what the id says until the list is there, then change where they are', async () => {

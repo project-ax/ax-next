@@ -85,11 +85,15 @@ const COMMAND = 'ax-flex ax-min-w-none ax-flex-col ax-gap-xs';
 // A row that holds a block of text (a folded step's words): it wraps anywhere too.
 const TEXT_ROW = 'ax-break-anywhere';
 
+type StepEntry = Extract<ActivityEntry, { kind: 'step' }>;
+
+// A row's key is the number of its first step (`n`), and never its place in the list: rows come and go above it while
+// the agent works, and one that is drawn anew loses the keyboard and closes.
 type ActivityRow =
   /** A step summary and the steps it stands for: one row, the steps inside. */
-  | { kind: 'intent'; text: string; steps: WorkspaceStep[] }
-  | { kind: 'step'; step: WorkspaceStep }
-  | { kind: 'group'; stepKind: Exclude<StepKind, 'other'>; steps: WorkspaceStep[] }
+  | { kind: 'intent'; text: string; steps: StepEntry[]; n: number }
+  | StepEntry
+  | { kind: 'group'; stepKind: Exclude<StepKind, 'other'>; steps: StepEntry[]; n: number }
   | SkillStep
   /** Many skills it used, in one row. */
   | { kind: 'skills'; used: SkillStep[] };
@@ -98,6 +102,7 @@ interface SkillStep {
   kind: 'skill';
   step: WorkspaceStep;
   skill: StepSkill;
+  n: number;
 }
 
 /** More skills than this share one row, when there are other rows too. */
@@ -134,13 +139,13 @@ function activityRows(entries: readonly ActivityEntry[], skillOf: (step: Workspa
   let intent: Extract<ActivityRow, { kind: 'intent' }> | null = null;
   for (const entry of entries) {
     if (entry.kind === 'note') {
-      intent = { kind: 'intent', text: entry.text, steps: [] };
+      intent = { kind: 'intent', text: entry.text, steps: [], n: entry.n };
       continue;
     }
-    const { step } = entry;
+    const { step, n } = entry;
     const skill = skillOf(step);
     if (skill !== undefined) {
-      const row: SkillStep = { kind: 'skill', step, skill };
+      const row: SkillStep = { kind: 'skill', step, skill, n };
       if (isUsedSkill(step)) {
         if (used.has(step.skill)) continue;
         used.set(step.skill, row);
@@ -151,7 +156,7 @@ function activityRows(entries: readonly ActivityEntry[], skillOf: (step: Workspa
     if (intent !== null) {
       // It has a row once it has a step that isn't a skill.
       if (intent.steps.length === 0) rows.push(intent);
-      intent.steps.push(step);
+      intent.steps.push(entry);
       continue;
     }
     const kind = step.kind ?? 'other';
@@ -161,9 +166,9 @@ function activityRows(entries: readonly ActivityEntry[], skillOf: (step: Workspa
     }
     const prev = rows[rows.length - 1];
     if (prev?.kind === 'group' && prev.stepKind === kind) {
-      prev.steps.push(step);
+      prev.steps.push(entry);
     } else if (prev?.kind === 'step' && prev.step.status === 'done' && prev.step.kind === kind) {
-      rows[rows.length - 1] = { kind: 'group', stepKind: kind, steps: [prev.step, step] };
+      rows[rows.length - 1] = { kind: 'group', stepKind: kind, steps: [prev, entry], n: prev.n };
     } else {
       rows.push(entry);
     }
@@ -271,7 +276,7 @@ function StepRow({ step }: { step: WorkspaceStep }) {
  * reader; a failure's mark stays inside, as on the title.
  */
 function IntentRow({ row }: { row: Extract<ActivityRow, { kind: 'intent' }> }) {
-  const waiting = row.steps.some((s) => s.status === 'waiting');
+  const waiting = row.steps.some(({ step }) => step.status === 'waiting');
   return (
     <li>
       <Disclosure
@@ -285,13 +290,12 @@ function IntentRow({ row }: { row: Extract<ActivityRow, { kind: 'intent' }> }) {
         }
       >
         <ul role="list" className={NESTED}>
-          {row.steps.map((s, i) => {
-            const key = `${i}-${s.text}-${s.detail ?? ''}`;
+          {row.steps.map(({ step: s, n }) => {
             // "Ran a command" three times says nothing; the command does. A
             // failed or held one also says so, on screen, above its command.
             if (s.kind === 'command' && s.detail !== undefined) {
               return (
-                <li key={key} className={COMMAND}>
+                <li key={n} className={COMMAND}>
                   {STEP_TONE[s.status] !== null && (
                     <span className={WORDS}>
                       <StepWords step={s} />
@@ -301,7 +305,7 @@ function IntentRow({ row }: { row: Extract<ActivityRow, { kind: 'intent' }> }) {
                 </li>
               );
             }
-            return <StepRow key={key} step={s} />;
+            return <StepRow key={n} step={s} />;
           })}
         </ul>
       </Disclosure>
@@ -320,8 +324,8 @@ function GroupRow({ row }: { row: Extract<ActivityRow, { kind: 'group' }> }) {
         }
       >
         <ul role="list" className={NESTED}>
-          {row.steps.map((s, i) => (
-            <li key={`${i}-${s.text}-${s.detail ?? ''}`} className={TEXT_ROW}>
+          {row.steps.map(({ step: s, n }) => (
+            <li key={n} className={TEXT_ROW}>
               {/* A command's row says "Ran a command" six times; its detail is the useful part. */}
               {s.detail !== undefined ? <Text role="code">{s.detail}</Text> : <Text role="meta">{s.text}</Text>}
             </li>
@@ -359,7 +363,7 @@ export const ActivitySteps = defineComposite({
       id === undefined ? undefined : (skills?.get(id) ?? { title: skillTitleFromId(id) });
     const entries = said.map((e): ActivityEntry => {
       const skill = e.kind === 'step' ? skillOf(e.step) : undefined;
-      return e.kind === 'step' && skill !== undefined ? { kind: 'step', step: nameSkill(e.step, skill.title) } : e;
+      return e.kind === 'step' && skill !== undefined ? { ...e, step: nameSkill(e.step, skill.title) } : e;
     });
     const steps = entries.flatMap((e) => (e.kind === 'step' ? [e.step] : []));
     const rows = activityRows(entries, skillOf);
@@ -390,12 +394,13 @@ export const ActivitySteps = defineComposite({
           }
         >
           <ul role="list" className={RAIL}>
-            {rows.map((row, i) => {
-              if (row.kind === 'intent') return <IntentRow key={`${i}-intent`} row={row} />;
-              if (row.kind === 'group') return <GroupRow key={`${i}-group`} row={row} />;
-              if (row.kind === 'skills') return <SkillsRow key={`${i}-skills`} used={row.used} />;
-              if (row.kind === 'skill') return <SkillRow key={`${i}-${row.step.skill}`} row={row} nameOnly={onlyNames} />;
-              return <StepRow key={`${i}-${row.step.text}`} step={row.step} />;
+            {rows.map((row) => {
+              if (row.kind === 'skills') return <SkillsRow key="skills" used={row.used} />;
+              // A summary may come with a skill, which has a row and that number too.
+              if (row.kind === 'intent') return <IntentRow key={`intent-${row.n}`} row={row} />;
+              if (row.kind === 'group') return <GroupRow key={row.n} row={row} />;
+              if (row.kind === 'skill') return <SkillRow key={row.n} row={row} nameOnly={onlyNames} />;
+              return <StepRow key={row.n} step={row.step} />;
             })}
           </ul>
         </Disclosure>
