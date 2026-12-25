@@ -3,19 +3,16 @@ import { userEvent, within } from 'storybook/test';
 import { screen } from './lib/screen';
 import {
   branded,
-  companySkills,
   connectorAnswers,
-  editCompanySkill,
   editConnector,
   modelAnswers,
   modelKeys,
-  noCompanySkills,
   noConnectors,
   signInMethods,
-  skillNameTaken,
   teamAnswers,
   usage,
 } from './data/admin';
+import { companySkills, danas, noCompanySkills } from './data/admin-skills';
 import { slackConnected, slackNotSetUp } from './data/slack';
 
 export default { title: 'Admin' } satisfies Meta;
@@ -26,23 +23,8 @@ export const SkillsEmpty = screen({ path: '/workspace/settings/skills', heading:
 
 export const SkillEditor = screen({
   path: '/workspace/settings/skills/workspace/ticket-triage/edit',
-  heading: 'Edit skill: ticket-triage',
-  answers: editCompanySkill,
-});
-
-export const SkillNameTaken = screen({
-  path: '/workspace/settings/skills/workspace/new',
-  heading: 'Add a skill',
-  answers: [companySkills, skillNameTaken],
-  showsFailure: true,
-  play: async () => {
-    const page = within(document.body);
-    await userEvent.type(await page.findByLabelText('Name'), 'ticket-triage');
-    await userEvent.type(page.getByLabelText('Description'), 'Sort new tickets.');
-    await userEvent.type(page.getByLabelText('Instructions'), 'Put outages first.');
-    await userEvent.click(page.getByRole('button', { name: 'Create skill' }));
-    await page.findByText(/There is already a skill/);
-  },
+  heading: 'Edit Ticket triage',
+  answers: danas,
 });
 
 export const Connectors = screen({

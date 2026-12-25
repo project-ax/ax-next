@@ -1,0 +1,123 @@
+import type { Meta } from '@storybook/react-vite';
+import { expect, userEvent, within } from 'storybook/test';
+import {
+  changedInTheRawText,
+  changedMeanwhile,
+  changedTwice,
+  companySkills,
+  couldntOpen,
+  danasTitle,
+  editing,
+  failed,
+  goneMeanwhile,
+  hostileMeanwhile,
+  hostileTitle,
+  long,
+  longTitle,
+  nameTaken,
+  noAdmin,
+  notFound,
+  tooBig,
+  unchecked,
+  unreadable,
+  warned,
+} from './data/admin-skills';
+import type { Answers } from './lib/answers';
+import { press, settled } from './lib/press';
+import { screen, type ScreenOptions } from './lib/screen';
+
+export default { title: 'Admin skills' } satisfies Meta;
+
+type Play = () => Promise<void>;
+type More = Pick<ScreenOptions, 'play' | 'showsFailure'> & { heading?: string };
+const body = () => within(document.body);
+const then = (...steps: Play[]) => async () => {
+  for (const step of steps) await step();
+};
+const type = (name: string, text: string) => async () => userEvent.type(await body().findByRole('textbox', { name }), text);
+
+/* Admin › Skills: who still has a skill once it is deleted. */
+const asks = (name: string, says: RegExp) =>
+  screen({
+    path: '/workspace/settings/skills',
+    heading: 'Skills',
+    answers: companySkills,
+    play: async () => {
+      await userEvent.click(await body().findByRole('button', { name: `Actions for ${name}` }));
+      await userEvent.click(await body().findByRole('menuitem', { name: 'Delete' }));
+      await body().findByText(says);
+    },
+  });
+export const Delete = asks('Brand voice', /^Everyone’s agents will forget it\.$/);
+export const DeleteYours = asks('Expense check', /except yours/);
+export const DeleteColleagues = asks('Ticket triage', /Only Dana Kim’s keep it/);
+export const DeleteLeavers = asks('Quarterly business review: slides and talking points for all', /nobody keeps it/);
+
+/* A new one. */
+const adding = (answers: Answers, more: More = {}) =>
+  screen({ path: '/workspace/settings/skills/workspace/new', heading: 'Add a skill', answers, ...more });
+const fills = then(
+  type('Name', 'Ticket triage'),
+  type('What it’s for', 'Sort new tickets.'),
+  type('How to do it', 'Put outages first.'),
+);
+export const Add = adding(editing());
+export const NameTaken = adding(nameTaken, { showsFailure: true, play: then(fills, press(['Add skill'], /already has a skill called/)) });
+
+/* One that everyone has. */
+const edit = (answers: Answers, { heading = 'Edit Ticket triage', ...more }: More = {}) =>
+  screen({ path: '/workspace/settings/skills/workspace/ticket-triage/edit', heading, answers, ...more });
+const types = type('How to do it', '5. Close it once they’ve answered.');
+/** Changes the steps, presses these, and what comes of it is where the keyboard is, in full view. */
+const saves = (buttons: string[], says: RegExp): Play =>
+  then(types, press(buttons, says), async () => {
+    await settled();
+    const said = document.activeElement!;
+    await expect(said).toHaveTextContent(says);
+    const { left, top, bottom, width } = said.getBoundingClientRect();
+    for (const y of [top + 4, bottom - 4]) await expect(said.contains(document.elementFromPoint(left + width / 2, y))).toBe(true);
+  });
+export const Unsaved = edit(editing(), { play: types });
+export const Files = edit(editing(), {
+  showsFailure: true,
+  play: then(press(['Add file'], 'Name of file 3'), type('Name of file 3', 'First Reply.md'), async () => void (await body().findByText(/^Use lowercase letters/))),
+});
+export const Advanced = edit(editing(), { play: press(['Advanced'], /Agents know this skill by its id/) });
+const showsRaw = then(press(['Advanced'], 'Edit the raw text'), async () => userEvent.click(body().getByRole('checkbox', { name: 'Edit the raw text' })));
+export const RawText = edit(editing(), { play: showsRaw });
+export const RawTextStuck = edit(editing(), {
+  showsFailure: true,
+  play: then(
+    showsRaw,
+    async () => userEvent.clear(await body().findByRole('textbox', { name: 'Raw text' })),
+    type('Raw text', 'Put outages first.'),
+    async () => userEvent.click(body().getByRole('checkbox', { name: 'Edit the raw text' })),
+    async () => void (await body().findByText(/^We can’t show this as fields/)),
+  ),
+});
+export const Unreadable = edit(unreadable);
+export const Long = edit(long, { heading: `Edit ${longTitle}` });
+
+/* A save that doesn't go through at once. */
+export const Warned = edit(warned, { showsFailure: true, play: saves(['Save'], /seems to send a password/) });
+export const Unchecked = edit(unchecked, { showsFailure: true, play: saves(['Save'], /couldn’t check this one/) });
+export const TooBig = edit(tooBig, { showsFailure: true, play: saves(['Save'], /too big to save/) });
+export const NoLongerAdmin = edit(noAdmin, { showsFailure: true, play: saves(['Save'], /can’t change the company’s skills any more/) });
+export const CouldntSave = edit(failed, { showsFailure: true, play: saves(['Save'], /couldn’t save this just now/) });
+
+/* Somebody else was first. */
+const first = /^Someone changed this skill while you had it open/;
+/** What the page is called by then: the name in their version, which everyone has now. */
+const heading = `Edit ${danasTitle}`;
+export const ChangedMeanwhile = edit(changedMeanwhile, { heading, showsFailure: true, play: saves(['Save'], first) });
+export const ChangedInTheRawText = edit(changedInTheRawText, {
+  heading,
+  showsFailure: true,
+  play: then(showsRaw, type('Raw text', '5. Close it once they’ve answered.'), press(['Save'], first)),
+});
+export const ChangedAgain = edit(changedTwice, { heading, showsFailure: true, play: saves(['Save', 'Save mine'], /^Everyone’s version has changed since/) });
+export const HostileMeanwhile = edit(hostileMeanwhile, { heading: `Edit ${hostileTitle}`, showsFailure: true, play: saves(['Save'], first) });
+export const GoneMeanwhile = edit(goneMeanwhile, { showsFailure: true, play: saves(['Save'], /^This skill is gone/) });
+
+export const NotFound = edit(notFound, { heading: 'Edit skill', showsFailure: true });
+export const CouldntOpen = edit(couldntOpen, { heading: 'Edit skill', showsFailure: true });
