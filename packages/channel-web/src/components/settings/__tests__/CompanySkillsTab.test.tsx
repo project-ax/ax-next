@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { CompanySkillItem } from '@ax/skills';
+import { HttpError, HTTP_SESSION_ENDED } from '@/lib/http';
 import { deleteSkill, listSkills } from '@/lib/skills';
 import { CompanySkillsTab } from '../CompanySkillsTab';
 
@@ -86,13 +87,17 @@ describe('CompanySkillsTab', () => {
     expect(within(await askToDelete('Triage')).getByText(words)).toBeVisible();
   });
 
-  it('a deletion that fails says so in the question, and the skill stays', async () => {
-    vi.mocked(deleteSkill).mockRejectedValue(new Error('skills API 500: {"error":"internal"}'));
+  it.each([
+    ['fails', new Error('skills API 500: {"error":"internal"}'), 'We couldn’t delete this just now. Try again.'],
+    ['is refused, to someone who isn’t an admin any more,', new HttpError('/admin/skills/triage-2', 403), 'You can’t delete this skill any more.'],
+    ['comes after their session ended', new HttpError('/admin/skills/triage-2', 401), HTTP_SESSION_ENDED],
+  ])('a deletion that %s says so in the question, and the skill stays', async (_how, failure, words) => {
+    vi.mocked(deleteSkill).mockRejectedValue(failure);
     render(<CompanySkillsTab />);
     const ask = await askToDelete('Triage');
     fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }));
-    expect(await within(ask).findByText('We couldn’t delete this just now. Try again.')).toBeVisible();
-    expect(screen.queryByText(/skills API/)).toBeNull();
+    expect(await within(ask).findByText(words)).toBeVisible();
+    expect(ask).not.toHaveTextContent(/skills API|→/);
     expect(screen.getByText('Triage')).toBeInTheDocument();
   });
 

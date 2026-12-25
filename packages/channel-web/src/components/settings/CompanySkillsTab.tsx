@@ -11,6 +11,7 @@ import { MoreHorizontal } from 'lucide-react';
 import { AsyncState, Button, ConfirmAction, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuItem } from '@project-ax/ui';
 import type { CompanySkillItem } from '@ax/skills';
 import { useAdminPage } from '@/components/admin/admin-page';
+import { couldntTakeIt, whoLosesIt } from '@/components/skills/StopSharingDialog';
 import { currentPath, pushPath } from '@/lib/app-history';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { logRequestFailure } from '@/lib/http';
@@ -19,14 +20,6 @@ import { deleteSkill, listSkills } from '@/lib/skills';
 
 /** Opens an editor page from here, remembering this one so its back link returns. */
 const open = (route: SettingsRoute) => pushPath(settingsRoutePath(route), { returnTo: currentPath() });
-
-/** The same words as for one that somebody stops sharing: its author keeps it, also without a copy of their own until now. */
-function whoLosesIt({ keptBy, author }: CompanySkillItem): string {
-  if (keptBy === undefined) return 'Everyone’s agents will forget it.';
-  if (keptBy === 'you') return 'Everyone’s agents will forget it, except yours.';
-  const keeps = keptBy === 'nobody' ? 'Whoever shared it has left, so nobody keeps it.' : `Only ${author ?? 'its author'}’s keep it.`;
-  return `Everyone’s agents will forget it, yours too. ${keeps}`;
-}
 
 export function CompanySkillsTab() {
   const page = useAdminPage('skills');
@@ -107,12 +100,9 @@ export function CompanySkillsTab() {
           open
           onOpenChange={(next) => { if (!next) setDeleting(null); }}
           title={`Delete ${deleting.title}?`}
-          description={whoLosesIt(deleting)}
+          description={whoLosesIt(deleting.keptBy, deleting.author)}
           confirmLabel="Delete"
-          errorMessage={(err) => {
-            logRequestFailure(err, 'company-skill-delete');
-            return 'We couldn’t delete this just now. Try again.';
-          }}
+          errorMessage={(e) => couldntTakeIt(e, 'delete')}
           onConfirm={() => remove(deleting.id)}
         />
       )}
