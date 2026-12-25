@@ -423,7 +423,7 @@ describe('the weekly look-back through the running plugin', () => {
       const { h, ctx, close } = await running();
       try {
         for (const call of [
-          { name: 'memory_recall', input: { query: 'jobs' } }, { name: 'Skill', input: { skill: 'weekly-report' } }, { name: 'ToolSearch' },
+          { name: 'memory_recall', input: { query: 'jobs' } }, { name: 'memory_use', input: { recallId: 'r1', ids: [] } }, { name: 'Skill', input: { skill: 'weekly-report' } }, { name: 'ToolSearch' },
           { name: 'Read', input: { file_path: '/files/notes.md' } }, { name: 'Glob' }, { name: 'Grep' },
           { name: 'Write', input: { file_path: DRAFT } }, { name: 'Edit', input: { file_path: DRAFT } }, { name: 'skill_propose' },
         ]) expect(await verdict(h, ctx, call), call.name).toBe('allowed');
@@ -469,6 +469,9 @@ describe('the weekly look-back through the running plugin', () => {
         const warn = vi.fn();
         expect(await verdict(h, ctx, BASH, { logger: { ...ctx.logger, warn } as AgentContext['logger'] })).toBe(TRY_AGAIN);
         expect(warn.mock.calls.filter(([event]) => event === 'routines_look_back_limit_failed')).toEqual([['routines_look_back_limit_failed', { agentId: h.agentId, code: '42703', name: 'error' }]]);
+        // Nor can a log that is broken as well let it through.
+        const broken = { ...ctx.logger, warn: () => { throw new Error('PRIVATE'); } } as AgentContext['logger'];
+        expect(await verdict(h, ctx, BASH, { logger: broken })).toBe(TRY_AGAIN);
         expect(await verdict(h, ctx, { name: 'memory_recall' })).toBe('allowed');
         // The same moment, in a person's chat.
         expect(await verdict(h, ctx, BASH, { sessionId: 'req-0123456789ab', source: 'user' })).toBe('allowed');

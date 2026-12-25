@@ -80,11 +80,12 @@ export async function anythingNew(
 /**
  * The tools a look-back may use: what it reads from, and what it writes a draft
  * and suggests it with. Named as both runners report them; `ToolSearch` only
- * finds the others. No shell, no connectors, and nothing that waits for a yes: the
+ * finds the others, and `memory_use`, which `memory_recall` asks for, only notes
+ * which memories an answer rests on (in a routine's run it notes nothing). No shell, no connectors, and nothing that waits for a yes: the
  * person isn't there, and a question from a run they don't know of would be news
  * to them. The prompt says so as well, but a prompt is only words.
  */
-const LOOK_BACK_TOOLS: ReadonlySet<string> = new Set(['memory_recall', 'Skill', 'skill_propose', 'ToolSearch', 'Read', 'Glob', 'Grep']);
+const LOOK_BACK_TOOLS: ReadonlySet<string> = new Set(['memory_recall', 'memory_use', 'Skill', 'skill_propose', 'ToolSearch', 'Read', 'Glob', 'Grep']);
 const WRITES: ReadonlySet<string> = new Set(['Write', 'Edit']);
 const ONLY_LOOKING_BACK =
   'A look back can only search your memory, open your skills, write a draft in `.skill-draft` and suggest it. Go on without this.';
@@ -131,7 +132,11 @@ export function limitLookBack({ bus, store, plugin }: {
     try {
       if (ctx.conversationId !== undefined) lookBack = await store.isLookBackRun({ agentId: ctx.agentId, conversationId: ctx.conversationId });
     } catch (err) {
-      ctx.logger.warn('routines_look_back_limit_failed', { agentId: ctx.agentId, ...faultLogFields(err) });
+      try {
+        ctx.logger.warn('routines_look_back_limit_failed', { agentId: ctx.agentId, ...faultLogFields(err) });
+      } catch {
+        // The bus lets a call through when a subscriber throws. Losing a log line must never cost us the no.
+      }
     }
     if (lookBack === false) return undefined;
     return reject({ source: plugin, reason: lookBack === null ? CANT_TELL : ONLY_LOOKING_BACK });
