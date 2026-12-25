@@ -8,6 +8,7 @@ import {
 } from '@ax/test-harness';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import type { Plugin, ServiceHandler } from '@ax/core';
+import { splitSkillMd } from '@ax/skills-parser';
 import { createValidatorSkillPlugin } from '@ax/validator-skill';
 import type { Kysely } from 'kysely';
 import { createBlobBundleStore } from '../blob-bundle-store.js';
@@ -17,6 +18,8 @@ import type {
   SkillPageData,
   SkillsForTurnInput,
   SkillsForTurnOutput,
+  SkillsOpenInput,
+  SkillsOpenOutput,
   SkillsPageData,
   SkillsScanOutput,
 } from '../types.js';
@@ -195,6 +198,29 @@ describe('who gets what', () => {
     expect(page.map((s) => s.id)).toContain('notes-company');
     expect((await f.open('noor', 'notes')).steps).toBe('Noor');
     expect((await f.open('noor', 'notes-company')).steps).toBe('Dana');
+  });
+
+  it('lists nothing an agent couldn’t open: a skill nobody can read is on neither list', async () => {
+    const f = await boot();
+    const kept = ['notes', 'triage'];
+    for (const id of [...kept, 'broken']) {
+      await f.personal.upsert({ ownerUserId: 'noor', ...skill(id, `Noor’s ${id}`) });
+      await f.company.upsert({ ...skill(id === 'broken' ? 'broken-too' : id, `Dana’s ${id}`), authorUserId: 'dana' });
+    }
+    const { db } = await database(f.h);
+    const manifest_yaml = 'name: [\n';
+    await db.updateTable('skills_v1_user_skills').set({ manifest_yaml }).where('skill_id', '=', 'broken').execute();
+    await db.updateTable('skills_v1_skills').set({ manifest_yaml }).where('skill_id', '=', 'broken-too').execute();
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+
+    const page = (await f.list('noor')).skills;
+    expect(page.map((s) => s.id).sort()).toEqual(['notes', 'notes-company', 'triage', 'triage-company']);
+    for (const { id, title, mine } of page) {
+      const { files } = await f.h.bus.call<SkillsOpenInput, SkillsOpenOutput>('skills:open', f.h.ctx(), { userId: 'noor', outsider: false, id });
+      const text = splitSkillMd(files.find((file) => file.path === 'SKILL.md')!.contents)!;
+      expect(text.bodyMd, id).toBe(`${mine ? 'Noor’s' : 'Dana’s'} ${id.replace('-company', '')}`);
+      expect(title.startsWith(TITLES[id.replace('-company', '')]!)).toBe(true);
+    }
   });
 
   it("answers 404 for someone else's private skill: to read, save or delete", async () => {
