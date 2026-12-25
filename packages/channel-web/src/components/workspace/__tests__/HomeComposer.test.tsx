@@ -641,3 +641,102 @@ describe('a file that fails while Auto is proposing', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 });
+
+/** Looking at another page takes the start page away, and coming back makes a new one. */
+describe('leaving the start page and coming back', () => {
+  const open = (onSend: (...sent: unknown[]) => Promise<void> = vi.fn(async () => {}), agents = twoAgents) =>
+    render(<HomeComposer agents={agents} onSend={onSend} />);
+  const typed = () => (composer() as HTMLTextAreaElement).value;
+  const chip = (name: string) => screen.getByRole('button', { name: `Remove ${name}` });
+
+  it('finds the words, the files and the agent it was for', async () => {
+    let finish!: (r: AttachmentUploadResult) => void;
+    upload.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const first = open();
+    openMenu(screen.getByRole('button', { name: /Auto/ }));
+    await pickScheduler();
+    fireEvent.change(composer(), { target: { value: 'have a look' } });
+    pickFile();
+    first.unmount();
+    // It gets there while nobody is looking, and once is enough.
+    await act(async () => finish(uploadedAs('att-1')));
+
+    const onSend = vi.fn(async () => {});
+    open(onSend);
+    expect(typed()).toBe('have a look');
+    expect(chip('notes.pdf')).toBeInTheDocument();
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith('scheduler', 'have a look', [SENT_FILE]));
+    expect(upload).toHaveBeenCalledOnce();
+    await waitFor(() => expect(typed()).toBe(''));
+    expect(screen.queryByRole('button', { name: 'Remove notes.pdf' })).toBeNull();
+  });
+
+  it('can try a file again that did not go up', async () => {
+    upload.mockRejectedValueOnce(new AttachmentUploadError('unsupported-media-type', 'http', 415)).mockResolvedValueOnce(uploadedAs('att-1'));
+    const first = open();
+    pickFile();
+    await screen.findByText(ATTACHMENT_FAILED_UNSUPPORTED);
+    first.unmount();
+
+    open();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(ATTACHMENT_FAILED_UNSUPPORTED)).toBeNull());
+    expect((upload.mock.calls[1]![0] as File).name).toBe('notes.pdf');
+  });
+
+  it('can’t send a message again that is on its way, and has an empty box once it is there', async () => {
+    let arrive!: () => void;
+    const onSend = vi.fn(() => new Promise<void>((resolve) => (arrive = resolve)));
+    const first = open(onSend, oneAgent);
+    ask('book the room');
+    first.unmount();
+
+    open(onSend, oneAgent);
+    expect(typed()).toBe('book the room');
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    fireEvent.click(sendButton());
+    expect(onSend).toHaveBeenCalledOnce();
+    await act(async () => arrive());
+    expect(typed()).toBe('');
+  });
+
+  it('has the words, and why they did not go, when it failed in the meantime', async () => {
+    let fail!: (e: Error) => void;
+    const first = open(vi.fn(() => new Promise<void>((_, reject) => (fail = reject))), oneAgent);
+    ask('book the room');
+    first.unmount();
+    await act(async () => fail(new Error('503')));
+
+    const onSend = vi.fn(async () => {});
+    open(onSend, oneAgent);
+    expect(typed()).toBe('book the room');
+    expect(screen.getByText(/We could not get that to Scheduler/)).toBeInTheDocument();
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+  });
+});
+
+it('sends what the box says by the time Auto’s choice is confirmed, and nothing when it says nothing', async () => {
+  routeMock.mockResolvedValue({ agentId: 'scribe', agentName: 'Scribe', why: 'it writes', confident: true });
+  const { onSend } = setup();
+  ask('write to Dana');
+  const confirm = await screen.findByRole('button', { name: 'Send to Scribe' });
+  fireEvent.change(composer(), { target: { value: '' } });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(composer(), { target: { value: 'write to Dana and Noor' } });
+  fireEvent.click(confirm);
+  await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith('scribe', 'write to Dana and Noor'));
+  await waitFor(() => expect((composer() as HTMLTextAreaElement).value).toBe(''));
+});
+
+it('sends once when Auto’s choice is confirmed twice', async () => {
+  routeMock.mockResolvedValue({ agentId: 'scribe', agentName: 'Scribe', why: 'it writes', confident: true });
+  const onSend = vi.fn(() => new Promise<void>(() => {}));
+  render(<HomeComposer agents={twoAgents} onSend={onSend} />);
+  ask('write to Dana');
+  const confirm = await screen.findByRole('button', { name: 'Send to Scribe' });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(onSend).toHaveBeenCalledOnce();
+});

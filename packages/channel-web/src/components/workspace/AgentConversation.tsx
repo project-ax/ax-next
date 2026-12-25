@@ -27,7 +27,6 @@ import {
   Suspense,
   useId,
   useLayoutEffect,
-  useReducer,
   useRef,
   type ReactNode,
 } from 'react';
@@ -38,7 +37,7 @@ import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
 import { askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
 import { canManageAgent } from '@/lib/agent-sharing';
-import { getDraft, setDraft as saveDraft } from '@/lib/workspace-draft-store';
+import { chatPlace, setDraft as saveDraft, useDraft } from '@/lib/workspace-draft-store';
 import {
   composerSendBlock,
   useWorkspaceAttachments,
@@ -405,14 +404,11 @@ export function AgentConversation({
     nowhere else: it survives this component's remount (`AgentView` is `key`ed
     by `agentId`), and under another chat it is that chat's own that shows.
   */
-  const draft = getDraft(agent.id, conversationId);
-  const [, redraw] = useReducer((n: number) => n + 1, 0);
-  const setDraft = (value: string) => {
-    saveDraft(agent.id, conversationId, value);
-    redraw();
-  };
+  const place = chatPlace(agent.id, conversationId);
+  const { text: draft } = useDraft(place);
+  const setDraft = (value: string) => saveDraft(agent.id, conversationId, value);
   const { attachments, add, remove, retry, clear, sendable, sendBlock } =
-    useWorkspaceAttachments(conversationId);
+    useWorkspaceAttachments(place);
 
   /*
     TASK-275 — the composer holds while an approval is open IN THIS THREAD.

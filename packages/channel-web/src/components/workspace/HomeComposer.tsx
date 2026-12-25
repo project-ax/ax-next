@@ -30,6 +30,7 @@ import {
   useWorkspaceAttachments,
   type SendableAttachment,
 } from '@/lib/workspace-attachments';
+import { changeDraft, readDraft, START_PAGE, useDraft } from '@/lib/workspace-draft-store';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
 import { AxDesignMark } from '@/components/AxDesignMark';
 import { ATTACHMENT_ACCEPT } from '@/lib/attachment-upload';
@@ -39,7 +40,6 @@ interface Proposal {
   agentName: string;
   why: string;
   confident: boolean;
-  text: string;
 }
 
 export function HomeComposer({
@@ -65,14 +65,14 @@ export function HomeComposer({
     attachments?: readonly SendableAttachment[],
   ) => void | Promise<void>;
 }) {
-  const [draft, setDraft] = useState('');
-  const [pick, setPick] = useState<string>('auto');
+  // Kept with the draft, not here: this page goes when somebody looks at another, and what they began must not.
+  const { text: draft, forAgent: pick, sending, problem: error } = useDraft(START_PAGE);
+  const setDraft = (text: string) => changeDraft(START_PAGE, () => ({ text }));
+  const setPick = (forAgent: string | null) => changeDraft(START_PAGE, () => ({ forAgent }));
+  const setError = (problem: string | null) => changeDraft(START_PAGE, () => ({ problem }));
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [routing, setRouting] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const { attachments, add, remove, retry, clear, sendable, sendBlock } =
-    useWorkspaceAttachments();
+  const { attachments, add, remove, retry, sendable, sendBlock } = useWorkspaceAttachments(START_PAGE);
 
   /**
    * ONE AGENT IS NOT A CHOICE (TASK-250).
@@ -114,6 +114,9 @@ export function HomeComposer({
     attachments.length,
   );
 
+  /** Words can still be taken away while Auto's proposal waits for an answer. */
+  const held = blocked !== null || draft.trim() === '';
+
   /*
     THE DRAFT IS ONLY CLEARED ONCE THE SEND HAS RESOLVED.
 
@@ -123,13 +126,15 @@ export function HomeComposer({
     typed was already wiped out of the box. Losing someone's words because a
     server hiccuped is not an acceptable failure mode at any severity.
   */
-  const dispatch = async (agentId: string, text: string) => {
+  const dispatch = async (agentId: string) => {
     // Every send funnels through here — the explicit-agent one, the Auto
     // confirmation, and the "Someone else" items — so the hold is checked once,
-    // here, rather than once per button and forgotten on the fourth.
-    if (blocked !== null) return;
-    setSending(true);
-    setError(null);
+    // here, rather than once per button and forgotten on the fourth. Whether it
+    // is on its way already is read from the draft itself: a second press can come
+    // before the first one is drawn.
+    const text = draft.trim();
+    if (held || readDraft(START_PAGE).sending) return;
+    changeDraft(START_PAGE, () => ({ sending: true, problem: null }));
     try {
       const files = sendable;
       // Two arguments when nothing is attached: an empty list and no list are
@@ -138,38 +143,32 @@ export function HomeComposer({
       await (files.length > 0
         ? onSend(agentId, text, files)
         : onSend(agentId, text));
-      // On the home surface `onSend` navigates to the agent, so this component
-      // is on its way out by the time these run. React makes a setState on an
-      // unmounted component a no-op rather than a warning, and the clears
-      // still matter on the paths that DON'T navigate — so they stay.
-      setProposal(null);
-      setDraft('');
-      // The chips leave on the same terms as the words, and for the same
+      // The files leave on the same terms as the words, and for the same
       // reason: only once the send has RESOLVED. The `catch` below clears
       // neither, so a 503 leaves the message and the files both sitting there
       // and the retry is one click rather than a re-pick.
-      clear();
+      changeDraft(START_PAGE, () => ({ text: '', files: [], forAgent: null, sending: false }));
     } catch (e) {
-      setProposal(null);
-      setError(
+      changeDraft(START_PAGE, () => ({
+        sending: false,
         // A full storage is not a blip: "try again in a moment" would be a
         // false hope. The refusal carries its own sentence (TASK-690) — what
         // happened, and who can give more room.
-        e instanceof StorageFullError
+        problem: e instanceof StorageFullError
           ? e.sentence
           : `We could not get that to ${nameOf(agentId)}. Nothing was sent, and your message is still here — try again in a moment.`,
-      );
+      }));
     } finally {
-      setSending(false);
+      setProposal(null);
     }
   };
 
   const submit = async () => {
     const text = draft.trim();
-    if (!text || routing || sending || blocked !== null) return;
+    if (held || routing || sending) return;
 
     if (picked) {
-      await dispatch(picked.id, text);
+      await dispatch(picked.id);
       return;
     }
 
@@ -177,7 +176,7 @@ export function HomeComposer({
     setError(null);
     try {
       const r = await workspaceApi.route(text);
-      setProposal({ ...r, text });
+      setProposal(r);
     } catch {
       setError(
         'We could not work out which agent should take this. Your message is still here — pick an agent from the menu, or try again in a moment.',
@@ -185,17 +184,6 @@ export function HomeComposer({
     } finally {
       setRouting(false);
     }
-  };
-
-  const confirm = (agentId: string) => {
-    if (!proposal) return;
-    /*
-      `dispatch` reads the CURRENT `sendable`, not a copy taken when the
-      route came back, so a file picked while the "Send to X" row was on screen
-      still goes with the message. Only the TEXT is frozen at route time,
-      because the text is what was routed.
-    */
-    void dispatch(agentId, proposal.text);
   };
 
   // No width or padding of its own: Today's page footer is the padded `wide` column, as wide as the chat's Thread.
@@ -225,8 +213,8 @@ export function HomeComposer({
               <Button
                 size="sm"
                 intent="primary"
-                disabled={blocked !== null}
-                onClick={() => confirm(proposal.agentId)}
+                disabled={held}
+                onClick={() => void dispatch(proposal.agentId)}
               >
                 Send to {proposal.agentName}
               </Button>
@@ -247,8 +235,8 @@ export function HomeComposer({
                   <MenuItem
                     key={a.id}
                     leading={<Avatar name={a.name} size="xs" />}
-                    disabled={blocked !== null}
-                    onSelect={() => confirm(a.id)}
+                    disabled={held}
+                    onSelect={() => void dispatch(a.id)}
                   >
                     {a.name}
                   </MenuItem>
@@ -324,7 +312,7 @@ export function HomeComposer({
                 </Button>
               }
             >
-              <MenuItem icon={Zap} onSelect={() => setPick('auto')}>
+              <MenuItem icon={Zap} onSelect={() => setPick(null)}>
                 Anyone — pick for me
               </MenuItem>
               {agents.map((a) => (

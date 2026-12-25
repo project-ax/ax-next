@@ -26,9 +26,10 @@
  * recognise falls back to the shared `HTTP_FAILED` sentence rather than
  * guessing.
  */
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { AttachmentUploadError, uploadAttachment } from './attachment-upload';
 import { HTTP_FAILED, httpErrorMessage } from './http';
+import { changeDraft, changeFile, readDraft, useDraft, type DraftFile, type Place } from './workspace-draft-store';
 
 export type WorkspaceAttachmentStatus = 'uploading' | 'uploaded' | 'failed';
 
@@ -177,11 +178,6 @@ export interface WorkspaceAttachments {
   sendBlock: string | null;
 }
 
-/** A file, and the chat it was picked in. */
-interface Picked extends WorkspaceAttachment {
-  chat: string | null;
-}
-
 /** A progress fraction we are willing to render. */
 function clamp01(fraction: number): number {
   if (!Number.isFinite(fraction)) return 0;
@@ -189,120 +185,71 @@ function clamp01(fraction: number): number {
 }
 
 /**
- * `chat` is the one on screen: a file stays with the chat it was picked in, as its draft does, and is back with it.
- * Leave it out where there is only ever one.
+ * Sends the bytes up. What comes of it goes to the draft the file is in by then, whether or not anybody is looking at
+ * it, so leaving the page neither loses a file nor uploads it a second time.
  */
-export function useWorkspaceAttachments(chat: string | null = null): WorkspaceAttachments {
-  const [picked, setPicked] = useState<readonly Picked[]>([]);
-  const attachments = useMemo(() => picked.filter((a) => a.chat === chat), [picked, chat]);
-  /*
-   * The bytes, keyed by chip id, so `retry` can re-upload without the person
-   * re-picking the file. Deliberately NOT on `WorkspaceAttachment`: the chip
-   * renders a name and a status and has no business holding a `File`. A ref
-   * rather than state because changing it must never re-render.
-   */
-  const filesRef = useRef<Map<string, File>>(new Map());
+async function upload(id: string, file: File): Promise<void> {
+  try {
+    const result = await uploadAttachment(file, {
+      onProgress: (fraction) => changeFile(id, { progress: clamp01(fraction) }),
+    });
+    /*
+      No shape check here on purpose. A 200 whose body carries no usable
+      `attachmentId` is rejected by `uploadAttachment` itself as
+      `kind: 'malformed'`, so it arrives in the `catch` below and
+      `attachmentFailureSentence` turns it into `ATTACHMENT_FAILED_MALFORMED`
+      — a failed chip with a Retry, which is both true and actionable.
+      Guarding here instead would have left chat's adapter, the other
+      consumer of that uploader, holding the unchecked body.
+    */
+    changeFile(id, { status: 'uploaded', progress: 1, attachmentId: result.attachmentId, message: null });
+  } catch (err) {
+    changeFile(id, { status: 'failed', attachmentId: null, message: attachmentFailureSentence(err) });
+  }
+}
 
-  const patch = useCallback(
-    (id: string, next: Partial<WorkspaceAttachment>) => {
-      setPicked((prev) => {
-        /*
-         * A chip the person already removed stays removed. Both arms of an
-         * upload land here long after the click that dropped it, so the write
-         * is an id LOOKUP whose miss is a no-op — never an append, never a
-         * positional write into an array that has since shifted.
-         */
-        if (!prev.some((a) => a.id === id)) return prev;
-        return prev.map((a) => (a.id === id ? { ...a, ...next } : a));
-      });
-    },
-    [],
-  );
-
-  const start = useCallback(
-    async (id: string, file: File): Promise<void> => {
-      try {
-        const result = await uploadAttachment(file, {
-          onProgress: (fraction) => patch(id, { progress: clamp01(fraction) }),
-        });
-        /*
-          No shape check here on purpose. A 200 whose body carries no usable
-          `attachmentId` is rejected by `uploadAttachment` itself as
-          `kind: 'malformed'`, so it arrives in the `catch` below and
-          `attachmentFailureSentence` turns it into `ATTACHMENT_FAILED_MALFORMED`
-          — a failed chip with a Retry, which is both true and actionable.
-          Guarding here instead would have left chat's adapter, the other
-          consumer of that uploader, holding the unchecked body.
-        */
-        patch(id, {
-          status: 'uploaded',
-          progress: 1,
-          attachmentId: result.attachmentId,
-          message: null,
-        });
-      } catch (err) {
-        patch(id, {
-          status: 'failed',
-          attachmentId: null,
-          message: attachmentFailureSentence(err),
-        });
-      }
-    },
-    [patch],
-  );
+/** The files of the draft that is written in `place`: they stay with it, as its words do. */
+export function useWorkspaceAttachments(place: Place): WorkspaceAttachments {
+  const attachments: readonly WorkspaceAttachment[] = useDraft(place).files;
 
   const add = useCallback(
     (files: readonly File[] | FileList) => {
       // `Array.from` covers both a real `FileList` (array-like) and the plain
       // array a drop handler or a test hands over.
-      const chosen = Array.from(files as ArrayLike<File>);
-      if (chosen.length === 0) return;
-
-      const minted = chosen.map((file) => {
-        const id = crypto.randomUUID();
-        filesRef.current.set(id, file);
-        const entry: Picked = {
-          id,
-          chat,
-          name: file.name,
-          // A file the OS could not type is still a file worth sending; the
-          // server decides whether it likes the bytes.
-          contentType: file.type || 'application/octet-stream',
-          status: 'uploading',
-          progress: 0,
-          attachmentId: null,
-          message: null,
-        };
-        return { id, file, entry };
-      });
-
-      setPicked((prev) => [...prev, ...minted.map((m) => m.entry)]);
-      for (const m of minted) void start(m.id, m.file);
-    },
-    [chat, start],
-  );
-
-  const remove = useCallback((id: string) => {
-    filesRef.current.delete(id);
-    setPicked((prev) => prev.filter((a) => a.id !== id));
-  }, []);
-
-  const retry = useCallback(
-    (id: string) => {
-      const file = filesRef.current.get(id);
-      const entry = attachments.find((a) => a.id === id);
-      // Only a failed chip retries. A second click while the retry is already
-      // in flight would otherwise start a second upload for the same file.
-      if (!file || !entry || entry.status !== 'failed') return;
-      patch(id, {
+      const picked = Array.from(files as ArrayLike<File>).map((file): DraftFile => ({
+        id: crypto.randomUUID(),
+        file,
+        name: file.name,
+        // A file the OS could not type is still a file worth sending; the
+        // server decides whether it likes the bytes.
+        contentType: file.type || 'application/octet-stream',
         status: 'uploading',
         progress: 0,
         attachmentId: null,
         message: null,
-      });
-      void start(id, file);
+      }));
+      if (picked.length === 0) return;
+      changeDraft(place, (draft) => ({ files: [...draft.files, ...picked] }));
+      for (const { id, file } of picked) void upload(id, file);
     },
-    [attachments, patch, start],
+    [place],
+  );
+
+  const remove = useCallback(
+    (id: string) => changeDraft(place, (draft) => ({ files: draft.files.filter((f) => f.id !== id) })),
+    [place],
+  );
+
+  const retry = useCallback(
+    (id: string) => {
+      const file = readDraft(place).files.find((f) => f.id === id);
+      // Only a failed chip retries. A second click while the retry is already
+      // in flight would otherwise start a second upload for the same file.
+      if (file?.status !== 'failed') return;
+      changeFile(id, { status: 'uploading', progress: 0, attachmentId: null, message: null });
+      void upload(id, file.file);
+    },
+    [place],
   );
 
   /*
@@ -311,18 +258,15 @@ export function useWorkspaceAttachments(chat: string | null = null): WorkspaceAt
    * same thing chat's `remove()` relies on. Inventing a delete call here would
    * be a second lifecycle for the same object.
    */
-  const clear = useCallback(() => {
-    for (const a of attachments) filesRef.current.delete(a.id);
-    setPicked((prev) => prev.filter((a) => a.chat !== chat));
-  }, [attachments, chat]);
+  const clear = useCallback(() => changeDraft(place, () => ({ files: [] })), [place]);
 
   const sendable = useMemo(
     () =>
       attachments
         /*
           `!== null` would let an `undefined` through, which is the shape a
-          malformed response produces — belt and braces with the guard in
-          `start`, because this list is what reaches the wire.
+          malformed response produces — belt and braces with the guard in the
+          uploader, because this list is what reaches the wire.
         */
         .filter(
           (a) =>

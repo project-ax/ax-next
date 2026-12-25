@@ -1,12 +1,12 @@
 /**
- * What was typed in a chat's composer and not sent yet, by agent and chat (TASK-393).
+ * What was written in a message box and not sent yet (TASK-393): in each chat of each agent, and on the start page.
  *
  * WHY THIS EXISTS. `AgentView` is `key`ed by `agentId` (TASK-393, fixing a
  * stale-send-continuation bug), so switching agents remounts the whole chat
- * pane, the composer included. Without this module an unsent draft would vanish
- * the moment you looked at another agent.
+ * pane, the composer included, and the start page goes whenever somebody looks
+ * at anything else. Without this module what they had begun would go with it.
  *
- * WHY BY CHAT. One composer is on screen for every chat of an agent, and the
+ * WHY BY PLACE. One composer is on screen for every chat of an agent, and the
  * page can change the chat under it. Words typed for one chat must not turn up,
  * ready to send, in another. `null` is the empty new chat: it has no id until
  * its first message is sent, and that empties its draft.
@@ -16,28 +16,82 @@
  * truth per concept); it has no business also owning what somebody typed and
  * has not sent.
  *
- * WHY PLAIN, NOT A `useSyncExternalStore` STORE LIKE ITS SIBLINGS. The composer
- * reads its draft as it draws and draws again for its own keystrokes. The one
- * other writer, "Teach a skill", opens the chat it wrote in, which draws it too.
- *
- * LIFETIME. A draft is written as the person types and cleared the moment it is
- * sent. It is NOT cleared because the composer goes away: that is the whole
- * point of keeping it here.
+ * LIFETIME. A draft is written as the person types and cleared once it is sent.
+ * It is NOT cleared because the composer goes away: that is the whole point of
+ * keeping it here. It is only ever in this page's memory, never in the browser's
+ * storage. Signing out loads the page again, and so does signing in, so nobody
+ * finds what somebody else wrote.
  */
+import { useSyncExternalStore } from 'react';
+import type { WorkspaceAttachment } from './workspace-attachments';
 
-const drafts = new Map<string, string>();
+/** A file of the draft, with its bytes, so that an upload can be tried again without picking it again. */
+export interface DraftFile extends WorkspaceAttachment {
+  file: File;
+}
 
-const keyOf = (agentId: string, conversationId: string | null) => JSON.stringify([agentId, conversationId]);
+export interface Draft {
+  text: string;
+  /** In the order they were picked. */
+  files: readonly DraftFile[];
+  /** On the start page, the agent that was picked for it. Null: we pick one. */
+  forAgent: string | null;
+  /** On the start page, that it is on its way: whoever comes back to it then can't send it twice. */
+  sending: boolean;
+  /** On the start page, why it didn't go. */
+  problem: string | null;
+}
+
+/** Where a message is written. */
+export type Place = string;
+export const START_PAGE: Place = 'start-page';
+export const chatPlace = (agentId: string, conversationId: string | null): Place => JSON.stringify([agentId, conversationId]);
+
+const EMPTY: Draft = { text: '', files: [], forAgent: null, sending: false, problem: null };
+const drafts = new Map<Place, Draft>();
+const listeners = new Set<() => void>();
+
+const subscribe = (cb: () => void): (() => void) => {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+};
+
+export function readDraft(place: Place): Draft {
+  return drafts.get(place) ?? EMPTY;
+}
+
+/** {@link readDraft}, and drawn again when it changes. */
+export function useDraft(place: Place): Draft {
+  return useSyncExternalStore(subscribe, () => readDraft(place));
+}
+
+export function changeDraft(place: Place, change: (draft: Draft) => Partial<Draft>): void {
+  const before = readDraft(place);
+  const after = { ...before, ...change(before) };
+  const isEmpty = after.text === '' && after.files.length === 0 && after.forAgent === null && !after.sending && after.problem === null;
+  if (isEmpty) drafts.delete(place);
+  else drafts.set(place, after);
+  for (const l of listeners) l();
+}
+
+/** Changes a file wherever its draft is by now. One that was taken away, or sent, stays gone. */
+export function changeFile(id: string, change: Partial<WorkspaceAttachment>): void {
+  for (const [place, { files }] of drafts) {
+    if (files.some((f) => f.id === id)) {
+      changeDraft(place, () => ({ files: files.map((f) => (f.id === id ? { ...f, ...change } : f)) }));
+      return;
+    }
+  }
+}
 
 /** What was typed in this chat so far. `''` if nothing was, or ever was. */
 export function getDraft(agentId: string, conversationId: string | null): string {
-  return drafts.get(keyOf(agentId, conversationId)) ?? '';
+  return readDraft(chatPlace(agentId, conversationId)).text;
 }
 
 /** Record the draft as the person types it. An empty one is forgotten. */
 export function setDraft(agentId: string, conversationId: string | null, value: string): void {
-  if (value === '') drafts.delete(keyOf(agentId, conversationId));
-  else drafts.set(keyOf(agentId, conversationId), value);
+  changeDraft(chatPlace(agentId, conversationId), () => ({ text: value }));
 }
 
 /**
@@ -45,16 +99,18 @@ export function setDraft(agentId: string, conversationId: string | null, value: 
  * whoever wrote it sees it before it goes anywhere.
  */
 export function moveDraft(agentId: string, from: string | null, to: string | null): void {
-  const moved = getDraft(agentId, from);
-  if (from === to || moved === '') return;
-  setDraft(agentId, from, '');
-  addToDraft(agentId, to, moved);
+  if (from === to) return;
+  const { text, files } = readDraft(chatPlace(agentId, from));
+  drafts.delete(chatPlace(agentId, from));
+  addToDraft(agentId, to, text, files);
 }
 
-/** Puts words back in a chat's composer, under what is typed there by now. */
-export function addToDraft(agentId: string, conversationId: string | null, words: string): void {
-  const there = getDraft(agentId, conversationId);
-  setDraft(agentId, conversationId, there.trim() === '' ? words : `${there}\n\n${words}`);
+/** Puts a message back in a chat's composer, under what is there by now. */
+export function addToDraft(agentId: string, conversationId: string | null, words: string, files: readonly DraftFile[] = []): void {
+  changeDraft(chatPlace(agentId, conversationId), (there) => ({
+    text: there.text.trim() === '' ? words || there.text : words === '' ? there.text : `${there.text}\n\n${words}`,
+    files: [...there.files, ...files],
+  }));
 }
 
 /** Test seam — reset between tests. */

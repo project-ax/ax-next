@@ -25,6 +25,7 @@
 import { afterEach } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
+import { resetDraftsForTest } from './lib/workspace-draft-store';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   class ResizeObserverStub {
@@ -59,4 +60,6 @@ if (typeof window !== 'undefined' && typeof window.PointerEvent === 'undefined')
 
 afterEach(() => {
   cleanup();
+  // What was typed outlives the box it was typed in, so it would be there in the next test too.
+  resetDraftsForTest();
 });
