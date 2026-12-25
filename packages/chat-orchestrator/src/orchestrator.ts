@@ -3059,8 +3059,9 @@ export function createOrchestrator(
    * for as long as the agent's turn limit, so one resumed before that no longer
    * counts.
    */
-  function replyRunning(ctx: AgentContext, openedAtResumeSeq: number, turnMs: number): boolean {
+  function replyRunning(ctx: AgentContext, sessionId: string, turnMs: number): boolean {
     if (invokeInFlightFor(ctx.conversationId, ctx.reqId)) return true;
+    const openedAtResumeSeq = turnSkillsBySession.get(sessionId)?.resumeSeq ?? Infinity;
     const oldest = performance.now() - turnMs;
     return [...resumedContinuations.values(), ...unfollowedResumes].some(
       (r) =>
@@ -3081,16 +3082,15 @@ export function createOrchestrator(
    * sandbox with the key this returns, so that happens once, not at every
    * message.
    *
-   * We never cut a reply for this. The message then joins it here, with this
-   * session's skills, and the one after compares again. Asked after the read,
-   * because a reply can start while we read.
+   * We never cut a reply for this (`replyRunning`, which the caller asks). The
+   * message then joins it here, with this session's skills, and the one after
+   * compares again.
    */
-  async function changedTurnSkillsKey(ctx: AgentContext, sessionId: string, turnMs: number): Promise<string | null> {
+  async function changedTurnSkillsKey(ctx: AgentContext, sessionId: string): Promise<string | null> {
     const opened = turnSkillsBySession.get(sessionId);
     if (opened === undefined) return null;
     const key = await readTurnSkillsKey(ctx);
-    if (key === null || key === opened.key || replyRunning(ctx, opened.resumeSeq, turnMs)) return null;
-    return key;
+    return key === opened.key ? null : key;
   }
 
   // TASK-877 — revoke a connector-deleted session's credentials the moment it
@@ -3442,7 +3442,28 @@ export function createOrchestrator(
   // it (it isn't warm on this host yet) nor spawn a second sandbox beside it
   // (it isn't alive yet). It waits for this promise, which always resolves,
   // then reads the row again (routeCandidateAfterOpening).
+  //
+  // The same when the routing retires a session: from that decision until the
+  // message that caused it is in the new sandbox. Then the old session is held
+  // too. It is alive until it is closed, and a turn that joined it would be cut.
   const openingSessions = new Map<string, Promise<void>>();
+  /** Turns that find one of these ids on the row wait, until the function this returns is called. */
+  function holdRouting(...sessionIds: string[]): () => void {
+    const held = newDeferred<void>();
+    for (const id of sessionIds) openingSessions.set(id, held.promise);
+    return () => {
+      for (const id of sessionIds) {
+        if (openingSessions.get(id) === held.promise) openingSessions.delete(id);
+      }
+      held.resolve();
+    };
+  }
+  // By reqId: what a retire holds. Released by the wrapper's finally at the latest.
+  const retireHolds = new Map<string, () => void>();
+  function releaseRetireHold(reqId: string): void {
+    retireHolds.get(reqId)?.();
+    retireHolds.delete(reqId);
+  }
   // TASK-1224 — the requests the runner folded into a held segment, by the
   // sandbox the restart continues in. They were named only on the held
   // segment's turn-ends, which no caller saw, and the continuation's runner
@@ -4195,14 +4216,7 @@ export function createOrchestrator(
     };
     // C1 — opening from here (before the rebind below names it on the row)
     // until the note and the moved messages are queued, or the restart ends.
-    const opening = newDeferred<void>();
-    openingSessions.set(restartCtx.sessionId, opening.promise);
-    const openingDone = (): void => {
-      if (openingSessions.get(restartCtx.sessionId) === opening.promise) {
-        openingSessions.delete(restartCtx.sessionId);
-      }
-      opening.resolve();
-    };
+    const openingDone = holdRouting(restartCtx.sessionId);
     // A Stop clicked during the swap waits behind the note (afterUserMessageQueued).
     pendingMessageReqIds.add(ctx.reqId);
     // The try starts before R19: since `detach` cleared their turn timers
@@ -4456,6 +4470,7 @@ export function createOrchestrator(
       invokeConversationByReqId.delete(ctx.reqId);
       resumeSeqAtInvokeStart.delete(ctx.reqId);
       skillGrantDuringReqIds.delete(ctx.reqId);
+      releaseRetireHold(ctx.reqId);
       // A cap slot no sandbox took (a refused or failed spawn, a restart
       // called off) goes back now, however the request ended.
       serviceRestarts.endInvoke(ctx.reqId);
@@ -4839,7 +4854,11 @@ export function createOrchestrator(
             // The turn's skills aren't the ones this session opened with. Also a
             // store read, so asked only of a session that is staying so far.
             if (!alreadyRetired && !connectorsChanged) {
-              changedSkillsKey = await changedTurnSkillsKey(ctx, candidate, limits.turnMs);
+              changedSkillsKey = await changedTurnSkillsKey(ctx, candidate);
+              // Asked after the read, because a reply can start while we read. When
+              // none is running, nothing is awaited from here until the session is
+              // held below (holdRouting), so none can start in between.
+              if (changedSkillsKey !== null && replyRunning(ctx, candidate, limits.turnMs)) changedSkillsKey = null;
             }
             const skillListChanged = changedSkillsKey !== null;
             const connectorSignedIn =
@@ -4912,6 +4931,10 @@ export function createOrchestrator(
               // TASK-1091: and when it is idle and was spawned for another turn
               // mode (see modeChanged above). The fresh spawn writes this
               // turn's source and audience onto its own session record.
+              //
+              // Held first, in the same step as the decision: from here no message
+              // joins this session, or opens a sandbox beside the one that follows.
+              retireHolds.set(ctx.reqId, holdRouting(candidate, ctx.sessionId));
               ctx.logger.info('stale_session_respawn', {
                 sessionId: candidate,
                 reason: modeChanged
@@ -4985,6 +5008,11 @@ export function createOrchestrator(
                 // The runner may have survived, so keep the mode: a turn that
                 // still reaches it is judged against what it really is. Its
                 // handle.exited cleanup drops the entry when it does exit.
+                // And mark it: its proxy session is closed, so a turn whose row
+                // still names it must retire it again, not join it. Only a warm
+                // one, for the same cleanup drops the mark; any other is retired
+                // again anyway (hostSessionMissing).
+                if (warmSessions.has(candidate)) respawnSessions.add(candidate);
                 ctx.logger.warn('respawn_terminate_failed', {
                   sessionId: candidate,
                   err: err instanceof Error ? err.message : String(err),
@@ -6643,6 +6671,7 @@ export function createOrchestrator(
     // TASK-688 — the message is in the inbox; a Stop clicked during the cold
     // spawn goes in right behind it.
     await afterUserMessageQueued(ctx, sessionId);
+    releaseRetireHold(ctx.reqId);
     // R30 — a restart moves the other requests that were waiting on the old
     // sandbox here, behind the note.
     if (restart?.afterNoteQueued !== undefined) await restart.afterNoteQueued(sessionId);

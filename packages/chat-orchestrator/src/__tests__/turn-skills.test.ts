@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
-  makeAgentContext, createLogger,
+  makeAgentContext, createLogger, PluginError,
   type AgentContextSource, type AgentOutcome, type ServiceHandler,
 } from '@ax/core';
 import { createTestHarness } from '@ax/test-harness';
@@ -63,9 +63,14 @@ interface SetupOptions {
   attachments?: string[];
   /** The agent's own turn limit. Without one it has the host's (`chatTimeoutMs` below). */
   turnLimitMinutes?: number;
+  /** The agent's own idle time. Without one it has the host's (`idleWindowMs` below). */
+  idleMinutes?: number;
   /** Every place a skill used to reach a session from names this connector. */
   oldSourcesName?: string;
 }
+
+/** What the orchestrator does on the way from one sandbox to the next, that a test can stop at. */
+type Step = 'bind' | 'terminate' | 'open';
 
 async function setup(opts: SetupOptions = {}) {
   const list = {
@@ -78,11 +83,20 @@ async function setup(opts: SetupOptions = {}) {
   /** How long an answer takes: `session:is-alive` for these requests, and closing a proxy session. */
   const takesMs = { isAlive: new Map<string, number>(), proxyClose: 0 };
   const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+  /** A request's next step of a kind says it got there, then waits, and then works or fails. */
+  const stops = new Map<string, { reach: () => void; until: Promise<void> }>();
+  const arriveAt = async (step: Step, reqId: string): Promise<void> => {
+    const stop = stops.get(`${step} ${reqId}`);
+    stops.delete(`${step} ${reqId}`);
+    stop?.reach();
+    await stop?.until;
+  };
   const asked: Array<{ userId: string; outsider: boolean }> = [];
   const agentRow = {
     ...AGENT,
     connectorAttachments: [...(opts.attachments ?? [])],
     ...(opts.turnLimitMinutes !== undefined ? { turnLimitMinutes: opts.turnLimitMinutes } : {}),
+    ...(opts.idleMinutes !== undefined ? { idleMinutes: opts.idleMinutes } : {}),
     ...(opts.oldSourcesName !== undefined ? { skillAttachments: [{ skillId: 'old', credentialBindings: {} }] } : {}),
   };
   /** Conversation → the sandbox its row names. */
@@ -114,8 +128,11 @@ async function setup(opts: SetupOptions = {}) {
     },
     'session:terminate': async (c, input) => {
       const { sessionId } = input as { sessionId: string };
+      await arriveAt('terminate', c.reqId);
       terminated.push(sessionId);
       live.delete(sessionId);
+      // As @ax/conversations does when it hears of it.
+      for (const [id, named] of activeSession) if (named === sessionId) activeSession.delete(id);
       // As both session stores do: it is how a reply still running there ends.
       await h.bus.fire('session:terminate', c, { sessionId });
       return {};
@@ -132,9 +149,14 @@ async function setup(opts: SetupOptions = {}) {
       return { conversation: { ...(input as object), agentId: AGENT.id, activeSessionId, activeReqId: null } };
     },
     'conversations:bind-session': async (_c, input) => {
-      const { conversationId, sessionId } = input as { conversationId: string; sessionId: string };
+      const { conversationId, sessionId, reqId, expectedSessionId } = input as {
+        conversationId: string; sessionId: string; reqId: string; expectedSessionId?: string | null;
+      };
+      await arriveAt('bind', reqId);
+      if (expectedSessionId !== undefined && (activeSession.get(conversationId) ?? null) !== expectedSessionId) {
+        throw new PluginError({ code: 'conflict', plugin: 'test/conversations', message: 'bound to another session' });
+      }
       activeSession.set(conversationId, sessionId);
-      live.add(sessionId);
       return undefined;
     },
     'proxy:open-session': async (_c, input) => {
@@ -149,11 +171,13 @@ async function setup(opts: SetupOptions = {}) {
       if (takesMs.proxyClose > 0) await sleep(takesMs.proxyClose);
       return {};
     },
-    'sandbox:open-session': async (_c, input) => {
-      const i = input as { installedSkills?: Opened['installed']; services?: unknown };
-      const last = opened.at(-1)!;
-      last.installed = i.installedSkills ?? [];
-      last.services = i.services;
+    'sandbox:open-session': async (c, input) => {
+      const i = input as { sessionId: string; installedSkills?: Opened['installed']; services?: unknown };
+      await arriveAt('open', c.reqId);
+      live.add(i.sessionId);
+      const mine = opened.find((o) => o.sessionId === i.sessionId)!;
+      mine.installed = i.installedSkills ?? [];
+      mine.services = i.services;
       const exited = new Promise<{ code: number; signal: null }>((resolve) => {
         exits.push(() => resolve({ code: 0, signal: null }));
       });
@@ -252,6 +276,31 @@ async function setup(opts: SetupOptions = {}) {
       await endTurn(sessionId, reqId);
       expect(await outcome).toEqual({ kind: 'complete', messages: [] });
       return sessionId;
+    },
+    /**
+     * Stop a request at a step. `reached` settles when it gets there, and it
+     * goes on when `goOn` or `fail` is called.
+     */
+    stopAt(step: Step, reqId: string) {
+      let reach!: () => void;
+      let goOn!: () => void;
+      let fail!: () => void;
+      const reached = new Promise<void>((resolve) => { reach = resolve; });
+      const until = new Promise<void>((resolve, reject) => {
+        goOn = resolve;
+        fail = () => reject(new Error(`${step} failed`));
+      });
+      stops.set(`${step} ${reqId}`, { reach, until });
+      return { reached, goOn, fail };
+    },
+    /** As the web app does when a message comes in: it writes back the sandbox it has just read. */
+    conversationNames: (sessionId: string) => { activeSession.set('conv-1', sessionId); },
+    /** Until a message is in some sandbox, or says that it waits for one. Nothing more happens to it then. */
+    async settled(reqId: string): Promise<void> {
+      await vi.waitFor(() => {
+        const waits = logs.some((l) => l.msg === 'route_waits_for_opening_sandbox' && l.reqId === reqId);
+        if (!waits && !queued.some((e) => e.reqId === reqId)) throw new Error(`${reqId} is still on its way`);
+      });
     },
     respawnReasons: () => logs.filter((l) => l.msg === 'stale_session_respawn').map((l) => l.reason),
     close: () => { for (const exit of exits) exit(); },
@@ -487,6 +536,75 @@ describe("a changed skill list reaches the agent at its next message", () => {
     await Promise.all([running.outcome, slow.outcome]);
     expect(await t.turn()).toBe('s-4');
     t.close();
+  });
+
+  // It takes a few steps to close a sandbox and open the next one. Both messages
+  // belong in the new one: in the old one the second would be cut, and in one of
+  // its own it would be answered by an agent that has not heard the first.
+  describe('a message sent while the old sandbox is being closed is answered in the new one, after the message that closed it', () => {
+    const editSkill: Change = (t) => { t.list.skills = [skill('a', 'a2')]; };
+    const addConnector: Change = (t) => { t.agentRow.connectorAttachments = ['linear']; };
+    type Change = (t: Awaited<ReturnType<typeof setup>>) => void;
+
+    it.each<[string, { step: Step; writtenBack?: true; change?: Change }]>([
+      ['the conversation still names the old one', { step: 'bind' }],
+      ['the conversation names the new one', { step: 'terminate' }],
+      ['the message itself wrote the old one back', { step: 'terminate', writtenBack: true }],
+      ['the new one is still opening', { step: 'open' }],
+      ['it closes for another reason: the agent was given a connector', { step: 'bind', change: addConnector }],
+    ])('%s', async (_when, { step, writtenBack, change = editSkill }) => {
+      const t = await setup();
+      await t.turn();
+      change(t);
+      const stop = t.stopAt(step, 'req-2');
+      const first = t.send();
+      await stop.reached;
+      if (writtenBack) t.conversationNames('s-1');
+      const second = t.send();
+      await t.settled(second.reqId);
+      stop.goOn();
+      const sandboxes = [await t.sandboxOf(first.reqId), await t.sandboxOf(second.reqId)];
+      await t.endTurn(sandboxes[0]!, first.reqId);
+      await t.endTurn(sandboxes[1]!, second.reqId);
+      const complete = { kind: 'complete', messages: [] };
+      expect([await first.outcome, await second.outcome]).toEqual([complete, complete]);
+      expect(t.turnErrors).toEqual([]);
+      expect(sandboxes).toEqual(['s-2', 's-2']);
+      expect(t.queued.map((q) => q.reqId)).toEqual(['req-1', 'req-2', 'req-3']);
+      expect(t.terminated).toEqual(['s-1']);
+      expect(await t.turn()).toBe('s-2');
+      t.close();
+    });
+
+    it.each<[string, { step: Step; writtenBack?: true; sandbox: string }]>([
+      ['the old one cannot be closed', { step: 'terminate', sandbox: 's-2' }],
+      // It may still run, but with nothing it needs: nobody may join it.
+      ['the old one cannot be closed, and the message wrote it back', { step: 'terminate', writtenBack: true, sandbox: 's-3' }],
+      ['the conversation cannot be written', { step: 'bind', sandbox: 's-2' }],
+      ['the new one does not open', { step: 'open', sandbox: 's-3' }],
+    ])('and it does not wait for ever when %s', async (_what, { step, writtenBack, sandbox }) => {
+      const t = await setup();
+      await t.turn();
+      editSkill(t);
+      const stop = t.stopAt(step, 'req-2');
+      const first = t.send();
+      await stop.reached;
+      if (writtenBack) t.conversationNames('s-1');
+      const second = t.send();
+      await t.settled(second.reqId);
+      stop.fail();
+      if (step === 'open') {
+        expect(await first.outcome).toMatchObject({ kind: 'terminated', reason: 'sandbox-open-failed' });
+      } else {
+        await t.endTurn(await t.sandboxOf(first.reqId), first.reqId);
+        expect(await first.outcome).toEqual({ kind: 'complete', messages: [] });
+      }
+      expect(await t.sandboxOf(second.reqId)).toBe(sandbox);
+      await t.endTurn(sandbox, second.reqId);
+      expect(await second.outcome).toEqual({ kind: 'complete', messages: [] });
+      expect(await t.turn()).toBe(sandbox);
+      t.close();
+    });
   });
 
   it('a list that cannot be read keeps the sandbox, and a change is caught by the next read that works', async () => {
