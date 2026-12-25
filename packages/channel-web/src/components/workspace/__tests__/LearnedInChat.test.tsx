@@ -18,6 +18,7 @@ import {
   TURN_ID_ATTR,
   type TurnSource,
 } from '@/lib/thread-jump';
+import { isChatKept } from '@/lib/kept-chat';
 import { expectDocumentOrder } from '@/test-utils/document-order';
 import { LearnedAnnouncer, LearnedInChat, LEARNED_ROW_CAP } from '../LearnedInChat';
 import {
@@ -522,6 +523,17 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     await recordBatch([], []);
     await waitFor(() => expect(recall).toHaveBeenCalledTimes(2));
     expect(screen.getByText(memoryStatementText(st('a2', { value: 'Denver' })))).toBeTruthy();
+  });
+
+  it('keeps the chat it is beside on screen while a memory is being fixed', async () => {
+    const boston = st('a', { value: 'Boston' });
+    recall.mockResolvedValueOnce({ statements: [boston], degraded: [] });
+    renderExpanded(<Harness />);
+    fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel(memoryStatementText(boston)) }));
+    const dialog = await screen.findByRole('dialog');
+    expect(isChatKept()).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(isChatKept()).toBe(false));
   });
 
   it('Undo on a Fix puts the original row back in place of the fixed one (TASK-634)', async () => {

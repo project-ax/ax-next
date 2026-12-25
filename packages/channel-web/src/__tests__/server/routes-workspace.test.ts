@@ -2432,7 +2432,7 @@ describe('channel-web agent-workspace BFF', () => {
     person's words (`lib/skill-line.ts`), and their own message shows the words.
   */
   describe('a message that asks for skills', () => {
-    const read = async (texts: string[], origin: 'web' | 'slack' = 'web') => {
+    const read = async (texts: string[], origin: 'web' | 'slack' | 'routine' = 'web') => {
       registerAuth({ id: 'u1', isAdmin: false });
       conversations = [conv({ conversationId: 'c1', agentId: 'a1', origin })];
       turnsByConversation.set(
@@ -2471,9 +2471,9 @@ describe('channel-web agent-workspace BFF', () => {
       expect(other).toMatchObject({ text: 'Use the skill Compare quotes.\n\nPlease.' });
     });
 
-    it('takes nothing off a message from Slack, where nobody picks skills', async () => {
+    it.each(['slack', 'routine'] as const)('takes nothing off a message in a %s chat, where nobody picks skills', async (origin) => {
       const typed = 'Use the skill “Compare quotes”.\n\nPlease.';
-      const [message] = await read([typed], 'slack');
+      const [message] = await read([typed], origin);
       expect(message).toMatchObject({ text: typed });
       expect(message).not.toHaveProperty('asSent');
     });

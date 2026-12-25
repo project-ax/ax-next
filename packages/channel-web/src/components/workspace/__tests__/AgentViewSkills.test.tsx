@@ -14,6 +14,7 @@ import type { PickedSkill } from '@/lib/skill-picks';
 import { workspaceApi, WorkspaceApiError, type AgentDetail, type ThreadMessage } from '@/lib/workspace-api';
 import { changeDraft, chatPlace, pickSkill, readDraft, resetDraftsForTest } from '@/lib/workspace-draft-store';
 import { AgentView } from '../AgentView';
+import { composerAnnouncer } from './composer-announcer';
 
 vi.mock('@/lib/workspace-api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/workspace-api')>();
@@ -431,6 +432,18 @@ it('a message from the start page the host never kept is back in the box, with w
   await act(async () => stream.onError('Gmail isn’t signed in yet.', { messageNotSaved: true }));
   await goTo(LAST);
   expect(readDraft(chatPlace('a-quill', HERE))).toMatchObject({ text: 'Which one?', skills: [{ id: QUOTES.id, mine: true, title: 'Compare quotes' }] });
+});
+
+it('what a message from the start page went without is said once the voice that says it is there', async () => {
+  const changes: MutationRecord[] = [];
+  const watch = new MutationObserver((records) => changes.push(...records));
+  watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+  const written = { text: 'Which one?', files: [], skills: [QUOTES] };
+  render(<Shell pendingReply={{ reqId: 'r-1', conversationId: HERE, text: 'Which one?', attachments: [], written, leftOut: ['Brand voice'] }} />);
+  await waitFor(() => expect(composerAnnouncer()).toHaveTextContent(ONE_GONE));
+  changes.push(...watch.takeRecords());
+  watch.disconnect();
+  expect(changes.filter(({ target }) => composerAnnouncer().contains(target))).not.toEqual([]);
 });
 
 it('a permission or a file on its way holds the picks too, and they wait', async () => {

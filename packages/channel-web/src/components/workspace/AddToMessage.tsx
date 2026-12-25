@@ -26,10 +26,10 @@ export function AddToMessage({ place, fieldRef, disabled, onFiles }: Props & { o
   return (
     <>
       <Menu align="start" trigger={<IconButton icon={Plus} label="Add to your message" disabled={disabled} />}>
-        <MenuItem icon={Paperclip} onSelect={() => files.current?.click()}>
+        <MenuItem icon={Paperclip} disabled={disabled} onSelect={() => files.current?.click()}>
           Upload a file
         </MenuItem>
-        <MenuItem icon={Sparkles} onSelect={() => setPicking(true)}>
+        <MenuItem icon={Sparkles} disabled={disabled} onSelect={() => setPicking(true)}>
           Use a skill
         </MenuItem>
       </Menu>

@@ -8646,7 +8646,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
           decisionsRead = approvals.status;
           thread = [
             ...buildThread(got.turns ?? [], got.displayEvents ?? [], approvals.live, connectors,
-              await verifiedArtifacts(got.turns ?? [], agentId, userId), threadOrigin !== 'slack'),
+              await verifiedArtifacts(got.turns ?? [], agentId, userId), threadOrigin === 'web'),
             ...approvals.messages,
           ];
           thread = await withMemoryUsed(

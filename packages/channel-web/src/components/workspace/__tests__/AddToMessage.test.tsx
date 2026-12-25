@@ -45,7 +45,7 @@ function Box({ disabled = false, onFiles = () => {} }: { disabled?: boolean; onF
 }
 function show(skills: StoredSkill[], props: Parameters<typeof Box>[0] = {}) {
   server = skillsServer(skills);
-  render(<Box {...props} />);
+  return render(<Box {...props} />);
 }
 
 const field = () => screen.getByRole('textbox', { name: 'Message Quill' });
@@ -92,6 +92,24 @@ describe('the menu', () => {
     show([QUOTES], { disabled: true });
     expect(add()).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Remove Compare quotes' })).toBeDisabled();
+  });
+});
+
+describe('the menu, when a message goes out while it is open', () => {
+  it('has nothing left to choose', async () => {
+    const { rerender } = show([QUOTES]);
+    const menu = await openMenu();
+    const click = vi.spyOn(document.querySelector<HTMLInputElement>('input[type="file"]')!, 'click');
+    rerender(<Box disabled />);
+    for (const item of menu.getAllByRole('menuitem')) {
+      expect(item).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(item);
+    }
+    expect(click).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // It is there again as soon as there is something to do in it.
+    rerender(<Box />);
+    for (const item of menu.getAllByRole('menuitem')) expect(item).not.toHaveAttribute('aria-disabled');
   });
 });
 

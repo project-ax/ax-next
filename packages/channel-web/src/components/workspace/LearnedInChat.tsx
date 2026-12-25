@@ -16,6 +16,7 @@
  */
 import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 'react';
 import { Announcer, Button, Disclosure, Inline, List, ListRow, Section, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { useKeepsChat } from '@/lib/kept-chat';
 import type { FactMemoryStatement } from '@/lib/workspace-api';
 import type { ConversationMemory, LearnedRow } from '@/lib/use-conversation-memory';
 import { previewSource, type TurnSource } from '@/lib/thread-jump';
@@ -102,6 +103,7 @@ export function LearnedInChat({
   const [open, setOpen] = useState(panel);
   const [expanded, setExpanded] = useState(false);
   const [fixTarget, setFixTarget] = useState<FactMemoryStatement | null>(null);
+  useKeepsChat(fixTarget !== null);
   const [forgetTarget, setForgetTarget] = useState<FactMemoryStatement | null>(null);
   /** The row a receipt that sits beside it ("Updated.") belongs to. */
   const [receiptRowId, setReceiptRowId] = useState<string | null>(null);
