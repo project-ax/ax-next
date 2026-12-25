@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createValidatorSkillPlugin } from '@ax/validator-skill';
 import { createBlobBundleStore } from '../blob-bundle-store.js';
+import { collectBundleRefs } from '../blob-refs-store.js';
 import { createShareStore } from '../share-requests-store.js';
 import { createSharing } from '../sharing.js';
 import type { SkillsForTurnOutput } from '../types.js';
-import { askedLongAgo, useSharing } from './_sharing.js';
+import { askedLongAgo, useSharing, type Sharing } from './_sharing.js';
 import { logged, NOT_FOUND } from './_skill-offers.js';
 
 // A person shares a skill with everyone, and an admin says yes or no.
@@ -860,6 +861,27 @@ describe('a request from before', () => {
     expect(await f.titles('dana')).toEqual(['Meeting notes', 'Ticket triage']);
     // Hers now comes from the company, like everyone's.
     expect(await f.titles('noor')).toEqual(['Meeting notes', 'Ticket triage']);
+  });
+
+  it.each<[string, (f: Sharing, requestId: string) => Promise<unknown>, string[][]]>([
+    // Everyone's points at them now, for nobody in particular.
+    ['a yes', async (f) => f.answers('ada', (await f.requests())[0]!, 'yes'), [[]]],
+    ['a no', (f, requestId) => f.answers('ada', requestId, 'no'), []],
+    ['its author, who takes it back', (f) => f.stop('noor', 'triage', 'only'), []],
+  ])('ended by %s keeps no text, and its author no longer pays for the files', async (_how, end, holders) => {
+    const f = await boot();
+    await f.give('noor', 'triage', { steps: 'Changed since\n' });
+    await f.give('sam', 'filed', { files: [{ path: 'form.md', contents: 'Fill this in.\n' }] });
+    const { bundle_tree_sha: files } = await f.db.selectFrom('skills_v1_user_skills').select('bundle_tree_sha').where('owner_user_id', '=', 'sam').executeTakeFirstOrThrow();
+    await f.personal.delete('sam', 'filed');
+    const requestId = await askedLongAgo(f, 'noor', 'triage');
+    await f.db.updateTable('skills_v1_catalog_requests').set({ bundle_tree_sha: files }).where('request_id', '=', requestId).execute();
+    expect(await collectBundleRefs(f.db, [files!])).toEqual([{ sha256: files, userIds: ['noor'] }]);
+    await end(f, requestId);
+    expect(await f.requests()).toEqual([]);
+    const row = await f.db.selectFrom('skills_v1_catalog_requests').selectAll().where('request_id', '=', requestId).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ description: '', manifest_yaml: null, body_md: null, bundle_tree_sha: null });
+    expect(await collectBundleRefs(f.db, [files!])).toEqual(holders.map((userIds) => ({ sha256: files, userIds })));
   });
 
   it('for a company skill that the same person wrote is a change to it, with both to compare', async () => {

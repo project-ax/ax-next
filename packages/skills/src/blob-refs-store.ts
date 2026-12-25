@@ -10,15 +10,15 @@
  *   skills_v1_skills           admin-managed, system-wide   -> nobody in particular
  *   skills_v1_user_skills      a user's own editable copy   -> owner_user_id
  *   skills_v1_authored         an agent's old draft         -> owner_user_id
- *   skills_v1_catalog_requests a share snapshot             -> source_owner_user_id
+ *   skills_v1_catalog_requests an old one of those          -> source_owner_user_id
  *                                                              when set, else nobody
  *   skills_v1_offers           an offer still waiting       -> owner_user_id
  *   skills_v1_share_requests   what waits for an admin      -> author_user_id
  *
  * `userIds: []` means "held, but not by a person": the bytes are kept and no
- * ledger charge is released for them. A catalog request keeps its snapshot
- * whatever its status — a rejected or admitted request is still a row that
- * points at the bytes, and a missed reference deletes someone's skill.
+ * ledger charge is released for them. Every row that points at bytes counts,
+ * whatever its status (an ended offer apart): a missed reference deletes
+ * someone's skill. Whoever ends a request drops the pointer.
  *
  * ONE STATEMENT, on purpose. Pointers move between these tables: from an offer
  * to the person's skill, from there to a request and on to the company's skill,

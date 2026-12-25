@@ -9,6 +9,7 @@ import {
   type StartedPostgreSqlContainer,
 } from '@testcontainers/postgresql';
 import pg from 'pg';
+import { collectBundleRefs } from '../blob-refs-store.js';
 import { runSkillsMigration, type SkillsDatabase } from '../migrations.js';
 
 let container: StartedPostgreSqlContainer;
@@ -739,6 +740,42 @@ describe('runSkillsMigration — sharing', () => {
       ['triage', null],
       ['triage-2', 'noor'],
     ]);
+  });
+
+  // An answer from before the text went with it. Nobody reads it again, and its
+  // author would go on paying for the files.
+  it('forgets the text and files of old requests that were answered, and keeps those that wait', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    await sql`
+      INSERT INTO skills_v1_skills (skill_id, description, manifest_yaml, body_md, created_at)
+      VALUES ('yes', 'd', 'name: yes', '', '2026-01-01')
+    `.execute(db);
+    for (const [id, status] of [['yes', 'admitted'], ['no', 'rejected'], ['waits', 'pending']] as const) {
+      await sql`
+        INSERT INTO skills_v1_catalog_requests
+          (request_id, kind, skill_id, requested_by_user_id, source_owner_user_id, status, description, manifest_yaml, body_md, bundle_tree_sha, decided_at)
+        VALUES (${id}, 'share', ${id}, 'noor', 'noor', ${status}, 'about it', ${`name: ${id}`}, 'steps', ${`sha-${id}`}, '2026-02-02')
+      `.execute(db);
+    }
+    for (let twice = 0; twice < 2; twice++) await runSkillsMigration(db);
+    const rows = await db
+      .selectFrom('skills_v1_catalog_requests')
+      .select(['request_id', 'status', 'description', 'manifest_yaml', 'body_md', 'bundle_tree_sha', 'source_owner_user_id'])
+      .orderBy('request_id')
+      .execute();
+    const forgotten = { description: '', manifest_yaml: null, body_md: null, bundle_tree_sha: null, source_owner_user_id: 'noor' };
+    expect(rows).toEqual([
+      { request_id: 'no', status: 'rejected', ...forgotten },
+      {
+        request_id: 'waits', status: 'pending', description: 'about it', manifest_yaml: 'name: waits', body_md: 'steps',
+        bundle_tree_sha: 'sha-waits', source_owner_user_id: 'noor',
+      },
+      { request_id: 'yes', status: 'admitted', ...forgotten },
+    ]);
+    expect(await collectBundleRefs(db, ['sha-yes', 'sha-no', 'sha-waits'])).toEqual([{ sha256: 'sha-waits', userIds: ['noor'] }]);
+    // Whose text the company's skill had is still known.
+    expect(await db.selectFrom('skills_v1_skills').select('author_user_id').execute()).toEqual([{ author_user_id: 'noor' }]);
   });
 
   it('lets one question wait for each skill of each person', async () => {

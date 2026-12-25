@@ -156,7 +156,7 @@ describe('collectBundleRefs', () => {
     expect(refs).toContainEqual({ sha256: D, userIds: ['u-source'] });
   });
 
-  it('a catalog request with no source owner (cold start / null / empty) is held for nobody', async () => {
+  it('an old request with no source owner (cold start / null / empty) is held for nobody', async () => {
     const h = await makeHarness();
     await withClient(async (c) => {
       await c.query(
@@ -170,7 +170,7 @@ describe('collectBundleRefs', () => {
     expect(refs).toContainEqual({ sha256: B, userIds: [] });
   });
 
-  it('counts a decided (admitted / rejected) catalog request: its snapshot is still a reference', async () => {
+  it('counts any request that points at files, even one that was answered', async () => {
     const h = await makeHarness();
     await withClient(async (c) => {
       await c.query(

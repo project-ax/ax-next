@@ -400,6 +400,16 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
       )
   `.execute(db);
 
+  // Requests answered before the text went with the answer still have it, and their
+  // authors still pay for the files (closeOldShare does this for those answered
+  // now). Nothing above reads any of it. What waits keeps its own.
+  await sql`
+    UPDATE skills_v1_catalog_requests
+    SET description = '', manifest_yaml = NULL, body_md = NULL, bundle_tree_sha = NULL
+    WHERE status <> 'pending'
+      AND (description <> '' OR manifest_yaml IS NOT NULL OR body_md IS NOT NULL OR bundle_tree_sha IS NOT NULL)
+  `.execute(db);
+
   // TASK-776 (blob-gc design D7): this plugin answers `blob:collect-refs` with
   // `WHERE bundle_tree_sha = ANY($1)` over a batch of up to 1000 candidate shas,
   // once per sweep batch, on each of the six tables that carry a bundle pointer.

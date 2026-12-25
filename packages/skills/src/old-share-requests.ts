@@ -63,7 +63,11 @@ export async function readOldShares(
   );
 }
 
-/** The old queue knows only yes and no, so whatever else ended it is a no there. */
+/**
+ * The old queue knows only yes and no, so whatever else ended it is a no there. Its
+ * text and files go, as they do from skills_v1_share_requests: nobody reads them
+ * again, and the author would go on paying for the files.
+ */
 export async function closeOldShare(
   tx: Transaction<SkillsDatabase>,
   requestId: string,
@@ -73,7 +77,16 @@ export async function closeOldShare(
   const now = new Date();
   await tx
     .updateTable('skills_v1_catalog_requests')
-    .set({ status: shared ? 'admitted' : 'rejected', decided_at: now, decided_by_user_id: decidedByUserId, updated_at: now })
+    .set({
+      status: shared ? 'admitted' : 'rejected',
+      description: '',
+      manifest_yaml: null,
+      body_md: null,
+      bundle_tree_sha: null,
+      decided_at: now,
+      decided_by_user_id: decidedByUserId,
+      updated_at: now,
+    })
     .where('request_id', '=', requestId)
     .execute();
 }
