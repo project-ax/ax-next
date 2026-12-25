@@ -99,7 +99,8 @@ it.skipIf(!HAVE_BINARY)('an agent writes a draft and offers it, and reads what t
     ['skill.propose', { ...request, replaces: 'notes' }],
   ]);
   const [refused, offered] = toolResultsIn(calls.at(-1)!).slice(-2);
-  expect(refused!.text).toContain('Give it another title.');
+  expect(refused!.isError).toBe(true);
+  expect(refused!.text).toContain('{"status":"refused","reason":"Give it another title."}');
   expect(offered!.isError).toBe(false);
   expect(offered!.text).toContain(next);
   // Refused, the draft stayed for the second call. Offered, it is gone.

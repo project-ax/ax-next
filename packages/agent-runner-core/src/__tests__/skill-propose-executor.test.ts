@@ -123,9 +123,10 @@ describe('skill_propose', () => {
       expect(await drafts()).toEqual([]);
     });
 
-    it('stays when it was refused, with the reason for the agent', async () => {
+    // Thrown, because only that shows the step as failed. The agent gets the whole answer, in the words its tool told it.
+    it('stays when it was refused, which is a failure with the reason for the agent', async () => {
       const refused = { status: 'refused', reason: 'Give the skill another title, then offer it again.' };
-      expect(await propose({}, refused).out).toEqual(refused);
+      await expect(propose({}, refused).out).rejects.toThrow(JSON.stringify(refused));
       expect(await drafts()).toEqual(['commit-style']);
     });
 

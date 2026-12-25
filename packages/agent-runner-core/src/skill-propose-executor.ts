@@ -82,10 +82,11 @@ export function createSkillProposeExecutor({ userFilesRoot, client, toldSkills }
       ...(replaces === undefined ? {} : { replaces }),
     };
     const answer = (await client.call('skill.propose', request)) as SkillProposeResponse;
-    if (answer.status === 'offered') {
-      // Best effort: the offer is made, whatever happens to the draft.
-      await fs.rm(draftDir, { recursive: true, force: true }).catch(() => undefined);
-    }
+    // Like every refusal here, thrown: that is how a sandbox tool shows its step as failed (a host tool's `ok: false`).
+    // Whole, because the tool's description tells the agent what `refused` and `reason` mean.
+    if (answer.status === 'refused') throw new Error(JSON.stringify(answer));
+    // Best effort: the offer is made, whatever happens to the draft.
+    await fs.rm(draftDir, { recursive: true, force: true }).catch(() => undefined);
     return answer;
   };
 }
