@@ -281,6 +281,31 @@ describe('the phase status line', () => {
     expect(screen.getByText('Reading a.ts…')).toBeTruthy();
   });
 
+  it('says nothing of the kind under a reply that broke off', async () => {
+    let handlers!: StreamHandlers;
+    await startTurn((h) => { handlers = h; });
+    await waitFor(() => expect(handlers).toBeDefined());
+    act(() => handlers.onText('Here is the first half'));
+    await waitFor(() => expect(screen.getByTestId('still-working')).toBeTruthy(), { timeout: 3000 });
+    act(() => handlers.onError('We lost the connection before the reply finished.'));
+    expect(screen.getByText('Here is the first half')).toBeTruthy();
+    expect(screen.queryByTestId('still-working')).toBeNull();
+  });
+
+  it('leaves the steps of a reply that broke off standing still', async () => {
+    let handlers!: StreamHandlers;
+    await startTurn((h) => {
+      handlers = h;
+      h.onToolUse?.({ toolCallId: 'tu1', toolName: 'Bash', detail: 'ls' });
+      h.onToolResult?.({ toolCallId: 'tu1' });
+    });
+    const title = async () => within(await screen.findByTestId('workspace-steps')).getAllByRole('button')[0]!;
+    expect((await title()).querySelector('[class*="ax-text-working"]')).not.toBeNull();
+    act(() => handlers.onError('We lost the connection before the reply finished.'));
+    expect((await title()).querySelector('[class*="ax-text-working"]')).toBeNull();
+    expect(await title()).toHaveTextContent('Ran a command');
+  });
+
   it('a page loaded mid-turn reattaches to it once and replays the work so far', async () => {
     // The runner stores a reply only when it ends; a reload used to show the
     // person's message and nothing else, with nothing listening for the rest.

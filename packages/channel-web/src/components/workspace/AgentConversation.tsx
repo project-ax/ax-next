@@ -423,6 +423,9 @@ export function AgentConversation({
   // conversation opened by its address isn't read-only, and names and links are right there: a routine runs as its
   // owner, and only the owner can read the conversation.
   const stepSkills = useStepSkills(thread, conversationId, !readOnly);
+  // A reply with no time of its own is still being written, but only while something is at work: one that broke off gets
+  // no time either. A reply that has just ended waits for the read that brings it back.
+  const isAtWork = busy || settling;
 
   /*
     TASK-275 — the composer holds while an approval is open IN THIS THREAD.
@@ -850,6 +853,7 @@ export function AgentConversation({
               agent={agent}
               conversationId={conversationId}
               fileRecheckKey={fileRecheckKey}
+              isAtWork={isAtWork}
               stepSkills={stepSkills}
               {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
             />
@@ -874,6 +878,7 @@ export function AgentConversation({
             agent={agent}
             conversationId={conversationId}
             fileRecheckKey={fileRecheckKey}
+            isAtWork={isAtWork}
             {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
             decisions={decisions}
             onApprove={onApprove}
@@ -1066,6 +1071,7 @@ function ThreadRow({
   agent,
   conversationId,
   fileRecheckKey,
+  isAtWork,
   decisions,
   onApprove,
   onDismiss,
@@ -1086,6 +1092,8 @@ function ThreadRow({
    * landed or failed.
    */
   fileRecheckKey: number;
+  /** See `AgentReply`. */
+  isAtWork: boolean;
   decisions: Decision[];
   onApprove: (id: string, scope?: 'once' | 'agent-routines') => void;
   onDismiss: (id: string) => void;
@@ -1367,6 +1375,7 @@ function ThreadRow({
       agent={agent}
       conversationId={conversationId}
       fileRecheckKey={fileRecheckKey}
+      isAtWork={isAtWork}
       {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
     />
   );
@@ -1410,6 +1419,7 @@ function AgentReply({
   agent,
   conversationId,
   fileRecheckKey,
+  isAtWork,
   stepSkills,
   onOpenArtifact,
 }: {
@@ -1417,10 +1427,13 @@ function AgentReply({
   agent: Pick<WorkspaceAgent, 'id' | 'name' | 'access'>;
   conversationId: string | null;
   fileRecheckKey: number;
+  /** The agent is writing in this chat, or has just stopped and the chat is being read again. */
+  isAtWork: boolean;
   /** What the skills in its steps are called. */
   stepSkills?: StepSkills;
   onOpenArtifact?: (artifactId: string) => void;
 }) {
+  const isWriting = isAtWork && r.at === '';
   const lastActivity = r.parts.map((p) => p.kind).lastIndexOf('activity');
   const cards =
     r.artifacts.length > 0 ? (
@@ -1477,8 +1490,7 @@ function AgentReply({
             stretch of tool calls under its own collapsed title, and what the
             agent said between them as a normal message. Only the block it is
             still working in is live: once it writes after a block, that block
-            is finished and reads as its summary. `at` is '' only on the reply
-            still streaming in (see `ThreadMessage`).
+            is finished and reads as its summary.
           */}
           {r.parts.map((part, i) => {
             const isLastActivity = i === lastActivity;
@@ -1488,7 +1500,7 @@ function AgentReply({
                   <CustomSection reason="No package pattern draws a turn's tool steps: one live title over a rail of nested step disclosures.">
                     <ActivitySteps
                       entries={part.entries}
-                      live={r.at === '' && i === r.parts.length - 1}
+                      live={isWriting && i === r.parts.length - 1}
                       published={isLastActivity ? r.artifacts : []}
                       {...(stepSkills !== undefined ? { skills: stepSkills } : {})}
                     />
@@ -1510,7 +1522,7 @@ function AgentReply({
             turn) yet. A live step block has its own shimmer; this covers the
             gap after words.
           */}
-          {r.at === '' && r.parts[r.parts.length - 1]?.kind === 'text' && (
+          {isWriting && r.parts[r.parts.length - 1]?.kind === 'text' && (
             <CustomSection reason="No package pattern says that a live reply has paused between its words and its next step.">
               <StillWorking text={(r.parts[r.parts.length - 1] as { text: string }).text} />
             </CustomSection>
