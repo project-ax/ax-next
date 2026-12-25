@@ -4,59 +4,89 @@ import type { AuthorNames } from './turn-list.js';
 
 /** The longest a turn waits for all the names together. Memory gives them the same time. */
 const DEADLINE_MS = 2_000;
+/** How many people's names are kept. Far more than a company has authors, and still small. */
+const KEPT_MAX = 1_000;
 
 /**
- * Ask auth who these people are, each once. See {@link AuthorNames} for what an
+ * Asks auth who these people are, each once. See {@link AuthorNames} for what an
  * answer of null, and no answer, mean. Never throws, and never waits past
  * {@link DEADLINE_MS}: a name only labels a skill.
  */
-export async function lookUpAuthors(
-  bus: HookBus,
-  ctx: AgentContext,
-  userIds: ReadonlySet<string>,
-): Promise<AuthorNames> {
-  const names = new Map<string, string | null>();
-  if (!bus.hasService('auth:get-user')) return names;
-  let fault: unknown;
-  const lookups = Promise.all(
-    [...userIds].map(async (userId) => {
-      try {
-        const user = await bus.call<{ userId: string }, { id?: unknown; displayName?: unknown } | null>(
-          'auth:get-user',
-          ctx,
-          { userId },
-        );
-        if (user === null) names.set(userId, null);
-        else if (user.id === userId) {
-          const name = cleanName(user.displayName);
-          if (name !== '') names.set(userId, name);
+export type LookUpAuthors = (ctx: AgentContext, userIds: ReadonlySet<string>) => Promise<AuthorNames>;
+
+/**
+ * It keeps the last name of each person, for when auth fails or is late. A name is
+ * part of the title an agent is told, and another title means another sandbox. So
+ * without this, one failed look-up would cost everybody with that skill two: one for
+ * `(company)`, and one for the name when it is back.
+ *
+ * That somebody is gone is never kept. Others decide things by that, so it has to be
+ * what auth says now.
+ */
+export function createAuthorLookup(bus: HookBus): LookUpAuthors {
+  /** Whoever we heard about longest ago is first. */
+  const known = new Map<string, string>();
+
+  function heard(userId: string, name: string | null): void {
+    known.delete(userId);
+    if (name === null || name === '') return;
+    known.set(userId, name);
+    if (known.size > KEPT_MAX) known.delete(known.keys().next().value!);
+  }
+
+  return async function lookUpAuthors(ctx, userIds) {
+    const answers = new Map<string, string | null>();
+    if (!bus.hasService('auth:get-user')) return answers;
+    let fault: unknown;
+    const lookups = Promise.all(
+      [...userIds].map(async (userId) => {
+        try {
+          const user = await bus.call<{ userId: string }, { id?: unknown; displayName?: unknown } | null>(
+            'auth:get-user',
+            ctx,
+            { userId },
+          );
+          if (user !== null && user.id !== userId) return;
+          const name = user === null ? null : cleanName(user.displayName);
+          answers.set(userId, name);
+          heard(userId, name);
+        } catch (err) {
+          fault ??= err;
         }
-      } catch (err) {
-        fault ??= err;
-      }
-    }),
-  );
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<void>((resolve) => {
-    timer = setTimeout(() => {
-      fault = new PluginError({
-        code: 'timeout',
-        plugin: '@ax/skills',
-        hookName: 'auth:get-user',
-        message: 'author lookups passed their deadline',
-      });
-      resolve();
-    }, DEADLINE_MS);
-  });
-  await Promise.race([lookups, deadline]);
-  clearTimeout(timer);
-  if (fault !== undefined) ctx.logger.warn('skills_author_lookup_failed', { ...faultLogFields(fault) });
-  // A copy, because an answer may still arrive after the deadline.
-  return new Map(names);
+      }),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        fault = new PluginError({
+          code: 'timeout',
+          plugin: '@ax/skills',
+          hookName: 'auth:get-user',
+          message: 'author lookups passed their deadline',
+        });
+        resolve();
+      }, DEADLINE_MS);
+    });
+    await Promise.race([lookups, deadline]);
+    clearTimeout(timer);
+    if (fault !== undefined) ctx.logger.warn('skills_author_lookup_failed', { ...faultLogFields(fault) });
+
+    // Its own map, because an answer may still arrive after the deadline.
+    const names = new Map<string, string | null>();
+    for (const userId of userIds) {
+      const name = answers.has(userId) ? answers.get(userId) : known.get(userId);
+      if (name !== undefined && name !== '') names.set(userId, name);
+    }
+    return names;
+  };
 }
 
-/** People choose their own names, and their agents', so: one line, nothing hidden, and '' when nothing is left. */
+/**
+ * People choose their own names, and their agents', and nobody approves one before
+ * other people's agents read it. So: one line, nothing hidden, no `<` or `>` that
+ * could end the block of a prompt it stands in, and '' when nothing is left.
+ */
 export function cleanName(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  return toWellFormedText(replaceSurfaceRewriters(raw)).replace(/\s+/g, ' ').trim();
+  return toWellFormedText(replaceSurfaceRewriters(raw)).replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
 }

@@ -47,7 +47,7 @@ describe('registerAdminSkillsRoutes partial-registration unwind', () => {
   it('unwinds already-registered routes if a later one fails', async () => {
     const { bus, unregistered } = makeFailingBus(2);
 
-    await expect(registerAdminSkillsRoutes(bus, ctx)).rejects.toThrow(
+    await expect(registerAdminSkillsRoutes(bus, ctx, async () => new Map())).rejects.toThrow(
       'duplicate route',
     );
     // The first route registered before the failure must have been torn down.

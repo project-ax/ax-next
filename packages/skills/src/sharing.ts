@@ -10,7 +10,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { faultLogFields, PluginError, type AgentContext, type HookBus } from '@ax/core';
 import { atMost } from './at-most.js';
-import { lookUpAuthors } from './author-names.js';
+import type { LookUpAuthors } from './author-names.js';
 import type { BlobBundleStore } from './blob-bundle-store.js';
 import { compareFiles } from './bundle-files.js';
 import { connectorNames } from './connector-names.js';
@@ -58,6 +58,7 @@ type Text = Pick<ShareComparison, 'title' | 'description' | 'steps'> & { connect
 
 export interface SharingDeps {
   bus: HookBus;
+  lookUpAuthors: LookUpAuthors;
   /** Whether people may teach skills here. Off means nobody asks to share one. Taking back always works. */
   canTeach: boolean;
   shares: ShareStore;
@@ -107,7 +108,7 @@ export interface Sharing {
 const notThere = () => new PluginError({ code: 'not-found', plugin: PLUGIN_NAME, message: 'not found' });
 const notAllowed = () => new PluginError({ code: 'forbidden', plugin: PLUGIN_NAME, message: 'not allowed' });
 
-export function createSharing({ bus, canTeach, shares, companyStore, bundleStore, skillsOf, readSkill }: SharingDeps): Sharing {
+export function createSharing({ bus, lookUpAuthors, canTeach, shares, companyStore, bundleStore, skillsOf, readSkill }: SharingDeps): Sharing {
   /** What the check said about the requests that wait. A request's text never changes, so one answer is enough. */
   const checked = new Map<string, Checked>();
   const inTurn = atMost(CHECKS_AT_ONCE);
@@ -201,7 +202,7 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
 
   /** `name-taken`, with the name of whoever shared that one. */
   async function nameTaken(ctx: AgentContext, { title, authorUserId }: Pick<Taken, 'title' | 'authorUserId'>) {
-    const names = await lookUpAuthors(bus, ctx, new Set(authorUserId === null ? [] : [authorUserId]));
+    const names = await lookUpAuthors(ctx, new Set(authorUserId === null ? [] : [authorUserId]));
     const by = authorUserId === null ? null : names.get(authorUserId);
     return { status: 'name-taken' as const, title, ...(by ? { takenBy: by } : {}) };
   }
@@ -313,7 +314,7 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
 
       const company = await companyStore.listForTurn();
       const people = [...waiting, ...company].flatMap((s) => s.authorUserId ?? []);
-      const [names, worksWith] = await Promise.all([lookUpAuthors(bus, ctx, new Set(people)), namesOf(ctx)]);
+      const [names, worksWith] = await Promise.all([lookUpAuthors(ctx, new Set(people)), namesOf(ctx)]);
       const nameOf = (userId: string | undefined) => (userId === undefined ? null : (names.get(userId) ?? null));
 
       let timer: ReturnType<typeof setTimeout> | undefined;

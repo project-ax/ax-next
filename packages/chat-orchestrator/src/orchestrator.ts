@@ -3008,6 +3008,10 @@ export function createOrchestrator(
   // between leaves the older list on record here, so the next message opens one
   // sandbox more than it needed to. That is the safe way round: the other one
   // would leave an agent with an old list, and us sure it had the new one.
+  //
+  // A title can have its author's name in it, and looking that up can fail.
+  // `skills:for-turn` then gives the last name it knew, so a name that is in our
+  // list is in the runner's too.
   interface SessionTurnSkills {
     /** `readTurnSkillsKey` when the session opened. */
     key: string | null;
@@ -3020,9 +3024,11 @@ export function createOrchestrator(
   /**
    * One string for the skills of this turn: their ids, revisions and titles, in no
    * particular order. The agent is told the title too, and it can change without the
-   * skill: its author gets another name, or somebody shares one called the same. Null when we can't tell, which is not the same as no
-   * skills: the read failed, or nothing here has skills at all (a preset
-   * without @ax/skills). It never throws: a chat runs either way.
+   * skill: its author gets another name, or somebody shares one called the same.
+   *
+   * Null when we can't tell, which is not the same as no skills: the read failed, or
+   * nothing here has skills at all (a preset without @ax/skills). It never throws: a
+   * chat runs either way.
    */
   async function readTurnSkillsKey(ctx: AgentContext): Promise<string | null> {
     if (!bus.hasService('skills:for-turn')) return null;

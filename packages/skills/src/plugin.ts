@@ -27,7 +27,7 @@ import { createShareStore } from './share-requests-store.js';
 import { createSharing } from './sharing.js';
 import { validateAttachmentBindings } from './attachment-validation.js';
 import { mergeUserWins, compareById } from './_merge.js';
-import { lookUpAuthors } from './author-names.js';
+import { createAuthorLookup } from './author-names.js';
 import { buildTurnList, type PersonSkills, type TurnListEntry } from './turn-list.js';
 import { applyMove, planMove, planSkills } from './move-to-shared.js';
 import { registerAdminSkillsRoutes } from './admin-routes.js';
@@ -296,6 +296,8 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       const attachmentsStore = createUserAttachmentsStore(db);
       const approvedCapsStore = createApprovedCapsStore(db);
       const shares = createShareStore(db, bundleStore);
+      // One for all, so that a name one of them hears is there for the others.
+      const lookUpAuthors = createAuthorLookup(bus);
 
       bus.registerService<SkillsListInput, SkillsListOutput>(
         'skills:list',
@@ -496,7 +498,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           // Its author keeps it, as when they stop sharing it, unless auth says there is no such person any more.
           await shares.deleteCompanySkill(
             input.skillId,
-            async (userId) => (await lookUpAuthors(bus, ctx, new Set([userId]))).get(userId) === null,
+            async (userId) => (await lookUpAuthors(ctx, new Set([userId]))).get(userId) === null,
           );
           return {};
         },
@@ -565,7 +567,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       /** The list itself, for a turn and for the Skills page, so the two can't disagree. */
       const listFor = async (ctx: AgentContext, viewer: SkillsForTurnInput): Promise<PersonSkills> => {
         const { personal, company } = await loadForTurn(viewer);
-        const names = await lookUpAuthors(bus, ctx, new Set(company.flatMap((s) => s.authorUserId ?? [])));
+        const names = await lookUpAuthors(ctx, new Set(company.flatMap((s) => s.authorUserId ?? [])));
         return { entries: buildTurnList(personal, company, viewer, names), personal, company, names };
       };
 
@@ -808,6 +810,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       // -----------------------------------------------------------------------
       const sharing = createSharing({
         bus,
+        lookUpAuthors,
         canTeach,
         shares,
         companyStore: store,
@@ -866,7 +869,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       // unwound before rethrowing (bootstrap marks the plugin failed and won't
       // call shutdown, so the unwind must happen here).
       try {
-        const adminUnregisters = await registerAdminSkillsRoutes(bus, initCtx);
+        const adminUnregisters = await registerAdminSkillsRoutes(bus, initCtx, lookUpAuthors);
         routeUnregisters.push(...adminUnregisters);
         const skillsUnregisters = await registerSkillsRoutes(bus, initCtx, {
           canTeach,

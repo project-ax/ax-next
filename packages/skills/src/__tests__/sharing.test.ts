@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createValidatorSkillPlugin } from '@ax/validator-skill';
+import { createAuthorLookup } from '../author-names.js';
 import { createBlobBundleStore } from '../blob-bundle-store.js';
 import { collectBundleRefs } from '../blob-refs-store.js';
 import { createShareStore } from '../share-requests-store.js';
@@ -577,6 +578,7 @@ describe('changing a shared skill', () => {
     const store = f.company;
     const sharing = createSharing({
       bus: f.h.bus,
+      lookUpAuthors: createAuthorLookup(f.h.bus),
       canTeach: true,
       shares: createShareStore(f.db, createBlobBundleStore(f.h.bus, f.h.ctx())),
       companyStore: {

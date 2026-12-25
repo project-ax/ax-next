@@ -35,7 +35,7 @@ export interface StoredSkill {
 
 /**
  * What we know about the authors: their name, or null when that person is gone.
- * An author who isn't here is one we couldn't ask about, or who has no name.
+ * An author who isn't here is one we know nothing about, or who has no name.
  */
 export type AuthorNames = ReadonlyMap<string, string | null>;
 
@@ -91,7 +91,8 @@ export function buildTurnList(
     const clash = myIds.has(s.id);
     const id = clash ? companyId(s.id, taken) : s.id;
     taken.add(id);
-    const title = clash || sharesTitle(s) ? titleWithOwner(s.title, name ?? 'company') : s.title;
+    // Names are for the person and their own agents. An outsider's has the ids to tell two apart.
+    const title = !viewer.outsider && (clash || sharesTitle(s)) ? titleWithOwner(s.title, name ?? 'company') : s.title;
     return entry(s, 'company', id, title, author);
   });
 

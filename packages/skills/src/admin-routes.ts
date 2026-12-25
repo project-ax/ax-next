@@ -10,7 +10,7 @@ import {
   type Handler,
   type RouteResponse,
 } from './_routes-shared.js';
-import { lookUpAuthors } from './author-names.js';
+import type { LookUpAuthors } from './author-names.js';
 import { problemWithFiles } from './bundle-files.js';
 import {
   CHANGED_SINCE,
@@ -73,7 +73,10 @@ const BODY_MAX_BYTES = 3 * (STEPS_MAX + FRONTMATTER_MAX) + 2 * 512 * 1024 + 16 *
 const FILES_WRONG =
   'We can’t save these files. A skill has room for 16, of up to 256 KB each and 512 KB together. Their names are in lowercase, without spaces, and all different.';
 
-export function createAdminSkillsHandlers({ bus }: { bus: HookBus }): Record<'list' | 'get' | 'create' | 'update' | 'destroy', Handler> {
+export function createAdminSkillsHandlers({ bus, lookUpAuthors }: { bus: HookBus; lookUpAuthors: LookUpAuthors }): Record<
+  'list' | 'get' | 'create' | 'update' | 'destroy',
+  Handler
+> {
   const listAll = async (ctx: AgentContext) =>
     (await bus.call<SkillsListInput, SkillsListOutput>('skills:list', ctx, { scope: 'global' })).skills;
   const readOne = (ctx: AgentContext, skillId: string) =>
@@ -139,7 +142,7 @@ export function createAdminSkillsHandlers({ bus }: { bus: HookBus }): Record<'li
   return {
     list: asAdmin(async ({ ctx, userId }, _req, res) => {
       const skills = await listAll(ctx);
-      const names = await lookUpAuthors(bus, ctx, new Set(skills.flatMap((s) => s.authorUserId ?? [])));
+      const names = await lookUpAuthors(ctx, new Set(skills.flatMap((s) => s.authorUserId ?? [])));
       const items = skills
         .map((s): CompanySkillItem => ({ id: s.id, title: s.title, description: s.description, ...whose(s.authorUserId, names, userId) }))
         .sort((a, b) => a.title.localeCompare(b.title, 'en'));
@@ -148,7 +151,7 @@ export function createAdminSkillsHandlers({ bus }: { bus: HookBus }): Record<'li
 
     get: asAdmin(async ({ ctx, userId }, req, res) => {
       const { authorUserId, ...skill } = await readOne(ctx, req.params['id'] ?? '');
-      const names = await lookUpAuthors(bus, ctx, new Set(authorUserId === undefined ? [] : [authorUserId]));
+      const names = await lookUpAuthors(ctx, new Set(authorUserId === undefined ? [] : [authorUserId]));
       const whole: CompanySkill = { ...skill, ...whose(authorUserId, names, userId) };
       res.status(200).json(whole);
     }),
@@ -186,8 +189,12 @@ function whose(authorUserId: string | undefined, names: AuthorNames, userId: str
   return { author: name ?? null, keptBy: authorUserId === userId ? 'you' : name === null ? 'nobody' : 'author' };
 }
 
-export async function registerAdminSkillsRoutes(bus: HookBus, initCtx: AgentContext): Promise<Array<() => void>> {
-  const handlers = createAdminSkillsHandlers({ bus });
+export async function registerAdminSkillsRoutes(
+  bus: HookBus,
+  initCtx: AgentContext,
+  lookUpAuthors: LookUpAuthors,
+): Promise<Array<() => void>> {
+  const handlers = createAdminSkillsHandlers({ bus, lookUpAuthors });
   const routes = [
     { method: 'GET', path: '/admin/skills', handler: handlers.list },
     { method: 'GET', path: '/admin/skills/:id', handler: handlers.get },
