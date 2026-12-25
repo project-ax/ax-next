@@ -351,6 +351,9 @@ const writeHeaders = {
   'x-requested-with': 'ax-admin',
 };
 
+/** Nothing was sent: the server let go of a file of this message, which it only keeps for some minutes. */
+export class UploadExpiredError extends HttpError {}
+
 /**
  * A failed workspace call, carrying the status.
  *
@@ -2226,6 +2229,11 @@ export const workspaceApi = {
       if (full !== null) throw full;
       const readOnly = await readConversationReadOnly('/api/chat/messages', res);
       if (readOnly !== null) throw readOnly;
+      // And a 400 for a file it no longer has: sending that again can only fail again.
+      if (res.status === 400 && attachmentIds.length > 0) {
+        const body: unknown = await res.json().catch(() => null);
+        if (isRecord(body) && body.error === 'attachment-not-found') throw new UploadExpiredError('/api/chat/messages', 400);
+      }
       // Was `send message → ${res.status}`, which `AgentView` rendered.
       throw new HttpError('/api/chat/messages', res.status);
     }

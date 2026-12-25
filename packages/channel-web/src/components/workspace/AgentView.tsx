@@ -46,7 +46,7 @@ import {
   toReadOutcome,
   type ReadOutcome,
 } from '@/lib/read-register';
-import { workspaceApi, type AgentDetail, type Decision } from '@/lib/workspace-api';
+import { UploadExpiredError, workspaceApi, type AgentDetail, type Decision } from '@/lib/workspace-api';
 import {
   keepAnsweredApprovals,
   type DecisionReadError,
@@ -72,8 +72,8 @@ import { fenceLine } from '@/lib/fence-line';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { appendLiveCall, appendLiveText, liveReplyMessages, type LiveSegment } from '@/lib/live-segments';
 import { continuationActions } from '@/lib/continuation-actions';
-import type { SendableAttachment } from '@/lib/workspace-attachments';
-import { addToDraft, moveDraft } from '@/lib/workspace-draft-store';
+import { asExpired, sendableFiles, type SendableAttachment } from '@/lib/workspace-attachments';
+import { addToDraft, moveDraft, type Written } from '@/lib/workspace-draft-store';
 import type { PhaseKind } from '@/server/types';
 import { STOPPED_NOTICE, STOP_COPY, STOP_FALLBACK_MS } from './stop-copy';
 import { AgentConversation, approvalReadFrom, type ApprovalRead } from './AgentConversation';
@@ -551,6 +551,12 @@ export function AgentView({
      * when the turn is refused before the message was saved (TASK-1063).
      */
     resendable: boolean;
+    /**
+     * What it was written as, and the chat it was written in. Only a message
+     * from this page has it. While `resendable`, nothing of it is saved, so it
+     * goes back there rather than get lost (`giveBack`).
+     */
+    written?: Written & { chat: string | null };
     /**
      * TASK-689 — a turn the person did not type: the shell's kickoff for a
      * just-created agent. Only the BUBBLE is dropped; the record stays, because
@@ -1098,6 +1104,26 @@ export function AgentView({
   useEffect(() => () => onChatsRef.current?.(null), []);
 
   /*
+    A message that didn't go out, with "Resend" beside it, is nowhere but on this
+    page. Whoever leaves without it finds it in the message box when they are back.
+  */
+  const unsentRef = useRef<SentTurn['written']>(undefined);
+  unsentRef.current = sent?.resendable === true && !sending ? sent.written : undefined;
+  const giveBack = useCallback(() => {
+    const unsent = unsentRef.current;
+    unsentRef.current = undefined;
+    if (unsent !== undefined) addToDraft(agentId, unsent.chat, unsent);
+  }, [agentId]);
+  const goneFromPageRef = useRef(false);
+  useEffect(() => {
+    goneFromPageRef.current = false;
+    return () => {
+      goneFromPageRef.current = true;
+      giveBack();
+    };
+  }, [giveBack]);
+
+  /*
     What the chat being left was in the middle of: the last send, its error,
     a reply that failed part-way (kept on screen for Resend, but only in its
     own chat) — and a reply still running.
@@ -1108,6 +1134,7 @@ export function AgentView({
     (`liveReqId` below), so it is forgotten as attached here.
   */
   const leaveChat = () => {
+    giveBack();
     setSwitchError(null);
     setTurnError(null);
     setStale(false);
@@ -1656,10 +1683,10 @@ export function AgentView({
   }, [detail, streaming, streamFrom]);
 
   const post = useCallback(
-    async (text: string, attachments?: readonly SendableAttachment[]) => {
-      const files = attachments ?? [];
+    async (text: string, files: readonly SendableAttachment[], written?: SentTurn['written']) => {
+      const turn = { text, attachments: files, ...(written !== undefined ? { written } : {}) };
       clearLastTurn();
-      setSent({ text, attachments: files, resendable: true });
+      setSent({ ...turn, resendable: true });
       setTurnError(null);
       // The last turn's "you stopped this" is history the moment they say more.
       setStopNotice(null);
@@ -1697,7 +1724,7 @@ export function AgentView({
           that is not on screen.
         */
         if (epoch !== viewEpochRef.current) return;
-        setSent({ text, attachments: files, resendable: false });
+        setSent({ ...turn, resendable: false });
         const started = target === null;
         if (started) startedChatRef.current = conversationId;
         aimAt(conversationId);
@@ -1715,9 +1742,23 @@ export function AgentView({
       } catch (e) {
         setSending(false);
         setStreaming(false);
-        if (epoch !== viewEpochRef.current) return;
-        logRequestFailure(e, 'workspace-agent-send');
         const kind = toReadOutcome(e);
+        const back = e instanceof UploadExpiredError && written !== undefined ? { ...written, files: asExpired(written.files) } : written;
+        const shown = detailRef.current?.conversationId ?? null;
+        // Nobody is there to see that it failed, so it waits for them in the chat it was written in. Is that chat gone,
+        // then in the one on screen, or a new one.
+        if (epoch !== viewEpochRef.current || goneFromPageRef.current) {
+          const chat = kind !== 'gone' ? back?.chat ?? null : goneFromPageRef.current ? null : shown;
+          if (back !== undefined) addToDraft(agentId, chat, back);
+          return;
+        }
+        logRequestFailure(e, 'workspace-agent-send');
+        // The files say it themselves, each with a way to try again.
+        if (e instanceof UploadExpiredError && back !== undefined) {
+          addToDraft(agentId, shown, back);
+          setSent(null);
+          return;
+        }
         /*
           A 404 HERE MEANS THE CONVERSATION WE AIMED AT IS NOT THERE, and
           `conversationRef` is still pointing at it. Leaving it set makes the
@@ -1743,7 +1784,7 @@ export function AgentView({
           aimAt(null);
           // So the words go back where they were written, and with that chat to the one that comes instead.
           if (target !== null) {
-            addToDraft(agentId, detailRef.current?.conversationId ?? null, text);
+            addToDraft(agentId, shown, back ?? { text, files: [] });
             goneChatRef.current = target;
             setSent(null);
           }
@@ -1769,13 +1810,16 @@ export function AgentView({
    * Unless a dialog keeps this chat: then what is sent comes from there, and there is no other way on. So this chat
    * stays, and the other one's reply is there when somebody opens it.
    */
-  const send = (from: string | null, text: string, attachments?: readonly SendableAttachment[]): boolean => {
-    if (goesElsewhere(from, conversationRef.current)) {
-      if (!isChatKept()) return false;
-      leaveChat();
-      aimAt(from);
-    }
-    void post(text, attachments);
+  const stayWith = (from: string | null): boolean => {
+    if (!goesElsewhere(from, conversationRef.current)) return true;
+    if (!isChatKept()) return false;
+    leaveChat();
+    aimAt(from);
+    return true;
+  };
+  const send = (from: string | null, written: Written): boolean => {
+    if (!stayWith(from)) return false;
+    void post(written.text, sendableFiles(written.files), { ...written, chat: from });
     return true;
   };
 
@@ -2335,13 +2379,13 @@ export function AgentView({
                       reached a saved message, so only the text goes
                       back and the file is not attached twice.
                     */
-                    onClick={() =>
-                      send(
-                        detail.conversationId,
-                        sent.text,
-                        sent.resendable ? sent.attachments : undefined,
-                      )
-                    }
+                    onClick={() => {
+                      if (!stayWith(detail.conversationId)) return;
+                      const { text } = sent;
+                      const words = { text, files: [], chat: detail.conversationId };
+                      if (sent.resendable) void post(text, sent.attachments, sent.written ?? words);
+                      else void post(text, [], words);
+                    }}
                     disabled={streaming || aimedElsewhere}
                   >
                     Resend
@@ -2458,7 +2502,7 @@ export function AgentView({
               settling={rereading}
               /* The failure strip above renders on exactly this (TASK-695). */
               failureStripShown={turnError !== null}
-              onSend={(text, attachments) => send(detail.conversationId, text, attachments)}
+              onSend={(text, files = []) => send(detail.conversationId, { text, files })}
               onApprove={onApprove}
               onDismiss={onDismiss}
               onUndo={onUndo}

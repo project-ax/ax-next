@@ -111,6 +111,9 @@ export const ATTACHMENT_FAILED_TIMEOUT =
   'That upload took too long and stopped. Try again.';
 export const ATTACHMENT_FAILED_ABORTED =
   'That upload stopped before it finished. Try again.';
+/** An upload waits about ten minutes for its message. */
+export const ATTACHMENT_FAILED_EXPIRED =
+  'This waited too long to be sent, so it has to go up again. Try again.';
 export const ATTACHMENT_FAILED_MALFORMED =
   "The file went up, but we could not read the server's answer. Try again.";
 
@@ -162,12 +165,30 @@ export interface SendableAttachment {
   mediaType: string;
 }
 
+/** The uploaded ones of these files, in pick order, as they go with a message. */
+export function sendableFiles(files: readonly WorkspaceAttachment[]): SendableAttachment[] {
+  return files.flatMap((f) =>
+    /*
+      `!== null` would let an `undefined` through, which is the shape a
+      malformed response produces — belt and braces with the guard in the
+      uploader, because this list is what reaches the wire.
+    */
+    f.status === 'uploaded' && typeof f.attachmentId === 'string' && f.attachmentId.length > 0
+      ? [{ attachmentId: f.attachmentId, displayName: f.name, mediaType: f.contentType }]
+      : [],
+  );
+}
+
+/** Files the server had already let go of when their message was sent: each can be tried again. */
+export function asExpired(files: readonly DraftFile[]): DraftFile[] {
+  return files.map((f) => ({ ...f, status: 'failed', attachmentId: null, message: ATTACHMENT_FAILED_EXPIRED }));
+}
+
 export interface WorkspaceAttachments {
   attachments: readonly WorkspaceAttachment[];
   add(files: readonly File[] | FileList): void;
   remove(id: string): void;
   retry(id: string): void;
-  clear(): void;
   /**
    * The 'uploaded' ones, in pick order — what the composer sends. ONE list,
    * not an id list beside a name list: two derivations of the same set are how
@@ -235,6 +256,11 @@ export function useWorkspaceAttachments(place: Place): WorkspaceAttachments {
     [place],
   );
 
+  /*
+   * Nothing to tell the server: an upload that is never sent is reaped by its
+   * temp-store TTL. Inventing a delete call here would be a second lifecycle
+   * for the same object.
+   */
   const remove = useCallback(
     (id: string) => changeDraft(place, (draft) => ({ files: draft.files.filter((f) => f.id !== id) })),
     [place],
@@ -252,35 +278,7 @@ export function useWorkspaceAttachments(place: Place): WorkspaceAttachments {
     [place],
   );
 
-  /*
-   * Called after a successful send. There is no DELETE to make: an upload the
-   * person never sends is reaped by the server's temp-store TTL, which is the
-   * same thing chat's `remove()` relies on. Inventing a delete call here would
-   * be a second lifecycle for the same object.
-   */
-  const clear = useCallback(() => changeDraft(place, () => ({ files: [] })), [place]);
-
-  const sendable = useMemo(
-    () =>
-      attachments
-        /*
-          `!== null` would let an `undefined` through, which is the shape a
-          malformed response produces — belt and braces with the guard in the
-          uploader, because this list is what reaches the wire.
-        */
-        .filter(
-          (a) =>
-            a.status === 'uploaded' &&
-            typeof a.attachmentId === 'string' &&
-            a.attachmentId.length > 0,
-        )
-        .map((a) => ({
-          attachmentId: a.attachmentId as string,
-          displayName: a.name,
-          mediaType: a.contentType,
-        })),
-    [attachments],
-  );
+  const sendable = useMemo(() => sendableFiles(attachments), [attachments]);
 
   const sendBlock = useMemo(() => {
     // Failure first: it needs a decision from the person, where the wait only
@@ -294,5 +292,5 @@ export function useWorkspaceAttachments(place: Place): WorkspaceAttachments {
     return null;
   }, [attachments]);
 
-  return { attachments, add, remove, retry, clear, sendable, sendBlock };
+  return { attachments, add, remove, retry, sendable, sendBlock };
 }

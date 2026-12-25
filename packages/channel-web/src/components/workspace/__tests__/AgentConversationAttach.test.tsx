@@ -123,8 +123,8 @@ function pickFile(name = 'notes.pdf') {
  */
 const SENT_FILE = {
   attachmentId: 'att-1',
-  displayName: 'notes.pdf',
-  mediaType: 'application/pdf',
+  name: 'notes.pdf',
+  contentType: 'application/pdf',
 };
 
 function uploadedAs(attachmentId: string): AttachmentUploadResult {
@@ -188,7 +188,7 @@ describe('AgentConversation — attaching a file', () => {
     fireEvent.change(box(), { target: { value: 'have a look at this' } });
     fireEvent.click(sendButton());
 
-    expect(onSend).toHaveBeenCalledWith('have a look at this', [SENT_FILE]);
+    expect(onSend).toHaveBeenCalledWith('have a look at this', [expect.objectContaining(SENT_FILE)]);
     // The chips go with the words: leaving them would put the same file on the
     // next message too.
     await waitFor(() => expect(screen.queryByTitle('notes.pdf')).toBeNull());

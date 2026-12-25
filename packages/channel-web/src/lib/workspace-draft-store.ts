@@ -42,6 +42,9 @@ export interface Draft {
   problem: string | null;
 }
 
+/** What a message is made of. */
+export type Written = Pick<Draft, 'text' | 'files'>;
+
 /** Where a message is written. */
 export type Place = string;
 export const START_PAGE: Place = 'start-page';
@@ -100,13 +103,13 @@ export function setDraft(agentId: string, conversationId: string | null, value: 
  */
 export function moveDraft(agentId: string, from: string | null, to: string | null): void {
   if (from === to) return;
-  const { text, files } = readDraft(chatPlace(agentId, from));
+  const left = readDraft(chatPlace(agentId, from));
   drafts.delete(chatPlace(agentId, from));
-  addToDraft(agentId, to, text, files);
+  addToDraft(agentId, to, left);
 }
 
 /** Puts a message back in a chat's composer, under what is there by now. */
-export function addToDraft(agentId: string, conversationId: string | null, words: string, files: readonly DraftFile[] = []): void {
+export function addToDraft(agentId: string, conversationId: string | null, { text: words, files }: Written): void {
   changeDraft(chatPlace(agentId, conversationId), (there) => ({
     text: there.text.trim() === '' ? words || there.text : words === '' ? there.text : `${there.text}\n\n${words}`,
     files: [...there.files, ...files],

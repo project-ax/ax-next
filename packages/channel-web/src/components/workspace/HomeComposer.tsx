@@ -24,8 +24,9 @@ import {
 } from 'lucide-react';
 import { Avatar, Button, Card, Composer, Icon, Inline, Menu, MenuItem, Notice, Stack, Text } from '@project-ax/ui';
 import { StorageFullError } from '@/lib/storage-full';
-import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
+import { UploadExpiredError, workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import {
+  asExpired,
   composerSendBlock,
   useWorkspaceAttachments,
   type SendableAttachment,
@@ -149,6 +150,11 @@ export function HomeComposer({
       // and the retry is one click rather than a re-pick.
       changeDraft(START_PAGE, () => ({ text: '', files: [], forAgent: null, sending: false }));
     } catch (e) {
+      // The files say it themselves, each with a way to try again.
+      if (e instanceof UploadExpiredError) {
+        changeDraft(START_PAGE, ({ files: waited }) => ({ sending: false, files: asExpired(waited) }));
+        return;
+      }
       changeDraft(START_PAGE, () => ({
         sending: false,
         // A full storage is not a blip: "try again in a moment" would be a

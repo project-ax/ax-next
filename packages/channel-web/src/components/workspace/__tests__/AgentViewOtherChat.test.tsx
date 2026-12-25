@@ -6,7 +6,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ComponentProps } from 'react';
-import { workspaceApi, WorkspaceApiError, type AgentDetail } from '@/lib/workspace-api';
+import { uploadAttachment, type AttachmentUploadResult } from '@/lib/attachment-upload';
+import { ATTACHMENT_FAILED_EXPIRED } from '@/lib/workspace-attachments';
+import { UploadExpiredError, workspaceApi, WorkspaceApiError, type AgentDetail } from '@/lib/workspace-api';
 import { resetDraftsForTest } from '@/lib/workspace-draft-store';
 import type { SidebarChatCommand } from '@/lib/sidebar-chats';
 import { AgentView } from '../AgentView';
@@ -29,6 +31,11 @@ vi.mock('@/lib/workspace-api', async (importOriginal) => {
     },
   };
 });
+
+vi.mock('@/lib/attachment-upload', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/attachment-upload')>()),
+  uploadAttachment: vi.fn(),
+}));
 
 const agentMock = vi.mocked(workspaceApi.agent);
 const sendMock = vi.mocked(workspaceApi.sendMessage);
@@ -469,4 +476,119 @@ it('gives up sooner on the read that holds Send than on a chat that just opens',
   shell.answerGrant();
   await screen.findByText(`in ${OTHER}`);
   expect(agentMock).toHaveBeenLastCalledWith('a-quill', OTHER, { holdsSend: true });
+});
+
+describe('a message that didn’t go out', () => {
+  const upload = vi.mocked(uploadAttachment);
+  const uploaded = (attachmentId: string) =>
+    ({ attachmentId, sizeBytes: 1, mediaType: 'application/pdf', displayName: 'notes.pdf', expiresAt: '' }) satisfies AttachmentUploadResult;
+  const pick = async () => {
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'notes.pdf', { type: 'application/pdf' })] } });
+    await screen.findByText('Ready to send');
+  };
+  const failed = new WorkspaceApiError('/api/chat/messages', 503);
+  beforeEach(() => {
+    upload.mockReset().mockResolvedValueOnce(uploaded('att-1')).mockResolvedValueOnce(uploaded('att-2'));
+  });
+
+  it('can be sent again from its chat, with its file', async () => {
+    await show();
+    await pick();
+    type('look at this');
+    sendMock.mockRejectedValueOnce(failed);
+    WAYS.Enter();
+    fireEvent.click(await screen.findByRole('button', { name: 'Resend' }));
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
+    expect(sendMock.mock.calls[1]).toEqual(sendMock.mock.calls[0]);
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  it.each(['in another chat', 'on another page'])('is back in the box after a look %s, with its file', async (where) => {
+    const view = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    await pick();
+    type('look at this');
+    sendMock.mockRejectedValueOnce(failed);
+    WAYS.Enter();
+    await screen.findByRole('button', { name: 'Resend' });
+    expect(field()).toHaveValue('');
+    type('and one more thing');
+
+    if (where === 'in another chat') {
+      shell.open(LAST);
+      await screen.findByText(`in ${LAST}`);
+      expect(field()).toHaveValue('');
+      expect(screen.queryByText('look at this')).toBeNull();
+      shell.open(HERE);
+    } else {
+      view.unmount();
+      render(<Shell />);
+    }
+    await screen.findByText(`in ${HERE}`);
+    expect(field()).toHaveValue('and one more thing\n\nlook at this');
+    expect(screen.getByRole('button', { name: 'Remove notes.pdf' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull();
+    WAYS.Enter();
+    await waitFor(() => expect(sendMock).toHaveBeenLastCalledWith({
+      agentId: 'a-quill', conversationId: HERE, text: 'and one more thing\n\nlook at this', attachmentIds: ['att-1'],
+    }));
+    // It went, so there is nothing to find the next time.
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(field()).toHaveValue('');
+  });
+
+  it.each(['another chat', 'another page'])('and is there too when it fails with %s on screen', async (where) => {
+    const view = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    type('look at this');
+    let fail!: () => void;
+    sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(failed))));
+    WAYS.Enter();
+    if (where === 'another chat') {
+      shell.open(LAST);
+      await screen.findByText(`in ${LAST}`);
+      await act(async () => fail());
+      expect(field()).toHaveValue('');
+      shell.open(HERE);
+    } else {
+      view.unmount();
+      await act(async () => fail());
+      render(<Shell />);
+    }
+    await screen.findByText(`in ${HERE}`);
+    expect(field()).toHaveValue('look at this');
+  });
+
+  it('is not put back when it did go out', async () => {
+    await show();
+    type('look at this');
+    WAYS.Enter();
+    await waitFor(() => expect(streamMock).toHaveBeenCalled());
+    await act(async () => stream.onError('We lost the connection.'));
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(field()).toHaveValue('');
+  });
+
+  it('is back at once when its file waited too long, to be sent up again', async () => {
+    await show();
+    await pick();
+    type('look at this');
+    sendMock.mockRejectedValueOnce(new UploadExpiredError('/api/chat/messages', 400));
+    WAYS.Enter();
+    expect(await screen.findByText(ATTACHMENT_FAILED_EXPIRED)).toBeInTheDocument();
+    expect(field()).toHaveValue('look at this');
+    expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Ready to send');
+    WAYS.Enter();
+    await waitFor(() => expect(sendMock).toHaveBeenLastCalledWith({
+      agentId: 'a-quill', conversationId: HERE, text: 'look at this', attachmentIds: ['att-2'],
+    }));
+  });
 });

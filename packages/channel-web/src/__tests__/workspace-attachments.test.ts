@@ -34,7 +34,7 @@ import {
   attachmentFailureSentence,
   useWorkspaceAttachments,
 } from '@/lib/workspace-attachments';
-import { START_PAGE } from '@/lib/workspace-draft-store';
+import { changeDraft, START_PAGE } from '@/lib/workspace-draft-store';
 
 vi.mock('@/lib/attachment-upload', async (importOriginal) => {
   // Only `uploadAttachment` is faked. `AttachmentUploadError` stays the REAL
@@ -498,7 +498,9 @@ describe('useWorkspaceAttachments — sendBlock', () => {
   });
 });
 
-describe('useWorkspaceAttachments — clear', () => {
+describe('useWorkspaceAttachments — once the message is sent', () => {
+  const sent = () => changeDraft(START_PAGE, () => ({ files: [] }));
+
   it('empties the chips and the ids', async () => {
     const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile('a.txt'), textFile('b.txt')]));
@@ -510,7 +512,7 @@ describe('useWorkspaceAttachments — clear', () => {
       expect(sendableIds(result.current)).toEqual(['att-a', 'att-b']),
     );
 
-    act(() => result.current.clear());
+    act(sent);
 
     expect(result.current.attachments).toEqual([]);
     expect(sendableIds(result.current)).toEqual([]);
@@ -521,7 +523,7 @@ describe('useWorkspaceAttachments — clear', () => {
     const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
     const id = result.current.attachments[0]!.id;
-    act(() => result.current.clear());
+    act(sent);
     act(() => result.current.retry(id));
     expect(upload).toHaveBeenCalledTimes(1);
     expect(result.current.attachments).toEqual([]);

@@ -5,7 +5,7 @@ import { AgentConversation } from '../AgentConversation';
 import { ATTACHMENT_NEEDS_MESSAGE } from '@/lib/workspace-attachments';
 import { StorageFullError } from '@/lib/storage-full';
 import { STORAGE_FULL_SEND } from '@/lib/storage-copy';
-import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
+import { UploadExpiredError, workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import {
   ATTACHMENT_ACCEPT,
   AttachmentUploadError,
@@ -13,6 +13,7 @@ import {
   type AttachmentUploadResult,
 } from '@/lib/attachment-upload';
 import {
+  ATTACHMENT_FAILED_EXPIRED,
   ATTACHMENT_FAILED_UNSUPPORTED,
   ATTACHMENT_SEND_BLOCKED_FAILED,
 } from '@/lib/workspace-attachments';
@@ -739,4 +740,19 @@ it('sends once when Auto’s choice is confirmed twice', async () => {
   fireEvent.click(confirm);
   fireEvent.click(confirm);
   expect(onSend).toHaveBeenCalledOnce();
+});
+
+it('sends a file up again that waited too long for its message', async () => {
+  upload.mockResolvedValueOnce(uploadedAs('att-1')).mockResolvedValueOnce(uploadedAs('att-2'));
+  const onSend = vi.fn(async () => {}).mockRejectedValueOnce(new UploadExpiredError('/api/chat/messages', 400));
+  render(<HomeComposer agents={oneAgent} onSend={onSend} />);
+  pickFile();
+  await screen.findByText('Ready to send');
+  ask('have a look');
+  expect(await screen.findByText(ATTACHMENT_FAILED_EXPIRED)).toBeInTheDocument();
+  expect((composer() as HTMLTextAreaElement).value).toBe('have a look');
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByText('Ready to send');
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(onSend).toHaveBeenLastCalledWith('scheduler', 'have a look', [{ ...SENT_FILE, attachmentId: 'att-2' }]));
 });

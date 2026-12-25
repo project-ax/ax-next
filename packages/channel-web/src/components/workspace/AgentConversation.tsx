@@ -37,11 +37,10 @@ import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
 import { askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
 import { canManageAgent } from '@/lib/agent-sharing';
-import { chatPlace, setDraft as saveDraft, useDraft } from '@/lib/workspace-draft-store';
+import { changeDraft, chatPlace, setDraft as saveDraft, useDraft, type DraftFile } from '@/lib/workspace-draft-store';
 import {
   composerSendBlock,
   useWorkspaceAttachments,
-  type SendableAttachment,
 } from '@/lib/workspace-attachments';
 import { isOpenDecision } from '@/lib/workspace-types';
 import type { DecisionReadError } from '@/lib/workspace-decisions';
@@ -267,16 +266,17 @@ interface Props {
    */
   failureStripShown?: boolean;
   /**
-   * `attachments` are the uploaded files this message carries, in pick order,
-   * each carrying the id the wire needs AND the name and type the transcript
-   * needs (TASK-424 — the caller has to draw the person's own file in their
-   * bubble, and an id alone cannot be drawn). An EMPTY LIST AND AN OMITTED ONE
-   * MEAN THE SAME THING: a plain text-only send, which is why the text-only
-   * path still calls this with one argument.
+   * `files` are the uploaded files this message carries, in pick order, whole:
+   * with the id the wire needs, the name and type the transcript needs
+   * (TASK-424 — the caller has to draw the person's own file in their bubble,
+   * and an id alone cannot be drawn), and the bytes a message that never went
+   * takes back to the box with it. An EMPTY LIST AND AN OMITTED ONE MEAN THE
+   * SAME THING: a plain text-only send, which is why the text-only path still
+   * calls this with one argument.
    *
    * `false` means nothing was sent, and the words are kept.
    */
-  onSend: (text: string, attachments?: readonly SendableAttachment[]) => boolean | void;
+  onSend: (text: string, files?: readonly DraftFile[]) => boolean | void;
   /**
    * The three ways out of a decision. REQUIRED: the routes behind them ship
    * with the rows, so there is no longer a state where a card is on screen with
@@ -405,10 +405,9 @@ export function AgentConversation({
     by `agentId`), and under another chat it is that chat's own that shows.
   */
   const place = chatPlace(agent.id, conversationId);
-  const { text: draft } = useDraft(place);
+  const { text: draft, files } = useDraft(place);
   const setDraft = (value: string) => saveDraft(agent.id, conversationId, value);
-  const { attachments, add, remove, retry, clear, sendable, sendBlock } =
-    useWorkspaceAttachments(place);
+  const { attachments, add, remove, retry, sendBlock } = useWorkspaceAttachments(place);
 
   /*
     TASK-275 — the composer holds while an approval is open IN THIS THREAD.
@@ -452,16 +451,14 @@ export function AgentConversation({
   const send = () => {
     const v = draft.trim();
     if (!v || busy || held || sendHeld || attachBlock !== null) return;
-    const files = sendable;
     // One argument when nothing is attached — see the prop doc. An empty list
     // and no list are the same send, and the text-only call stays the call it
     // was before a file could ride along with it.
     if ((files.length > 0 ? onSend(v, files) : onSend(v)) === false) return;
-    setDraft('');
-    // Only now. The chips stood for files that are already on the server and
-    // have just been handed to the agent; leaving them would put the same file
-    // on the next message too.
-    clear();
+    // The files only now. The chips stood for files that are already on the
+    // server and have just been handed to the agent; leaving them would put the
+    // same file on the next message too.
+    changeDraft(place, () => ({ text: '', files: [] }));
   };
 
   /*
