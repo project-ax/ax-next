@@ -188,8 +188,8 @@ describe('Add key (slice 3)', () => {
     const dialog = await openAddKey('Linear');
     expect(within(dialog).getByRole('heading', { name: 'Add a key for Linear' })).toBeTruthy();
     expect(within(dialog).getByText('Quill will use this key for Linear.')).toBeTruthy();
-    // The access disclosure sits with the key form (TASK-700).
-    expect(within(dialog).getByTestId('connector-access-notice')).toBeTruthy();
+    // The access disclosure sits with the key form (TASK-700), which waits for the connector to load.
+    expect(await within(dialog).findByTestId('connector-access-notice')).toBeTruthy();
     await waitFor(() => expect(getConnectorMock).toHaveBeenCalledWith('linear', '/settings/connectors'));
     // Only the api-key slot: not the sign-in, not the OAuth client secret.
     const inputs = (await within(dialog).findAllByLabelText(/key/i, { selector: 'input' }));

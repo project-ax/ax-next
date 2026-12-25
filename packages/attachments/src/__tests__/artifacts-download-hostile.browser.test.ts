@@ -349,6 +349,16 @@ const HINTS = {
 const HINT_PROBES: readonly HintProbe[] = Object.values(HINTS);
 
 /**
+ * Whether the probe's first script logged its line, read from Chromium's own log (`--enable-logging`) once the browser
+ * has closed. Playwright's `console` event can't answer this for a page that leaves at once: it attaches to the frame's
+ * process after the page has gone, and the line is lost (TASK-1382). Matched on a console line, never on the bare text.
+ */
+async function ranInLog(chromeLogPath: string, id: string): Promise<boolean> {
+  const log = await readFile(chromeLogPath, 'utf8');
+  return log.split('\n').some((line) => line.includes(':CONSOLE') && line.includes(`"ax-probe:${id}"`));
+}
+
+/**
  * The hostnames Chromium's resolver was asked for, read from its net-log, which
  * is complete only once the browser has closed. Matched by event type and then
  * by hostname, never by searching the log for a name: a page's own URL can hold
@@ -475,7 +485,10 @@ async function runPooled<T>(limit: number, tasks: ReadonlyArray<() => Promise<T>
 
 /** What one opened file did. */
 interface Visit {
-  /** The probe's own first script ran: its console line arrived, from the copy's frame or the control's page. */
+  /**
+   * The probe's own first script ran: its console line arrived, from the copy's frame or the control's page. Family B
+   * reads it from Chromium's own log (`ranInLog`), because Playwright can attach to a frame after its page has gone.
+   */
   ran: boolean;
   /** Why the page was not fully examined, if it wasn't. */
   error: string | null;
@@ -483,12 +496,11 @@ interface Visit {
   pageUrl: string | null;
   /** The copy only: what its top document holds once the page has settled. */
   top: TopFacts | null;
-  /** The copy only: Playwright's URL for its frame once the page has settled (Chromium's error page after a refused navigation). */
-  frameUrl: string | null;
   /**
-   * The copy only, read from inside its frame (`page.frames()[1]`) unless that holds Chromium's error page: where it
-   * is and `typeof RTCPeerConnection`. Asked in the frame, because full Chromium runs the sandboxed frame in a process
-   * of its own and Playwright never sees its srcdoc commit there (`frame.url()` stays '', measured).
+   * The copy only, read from inside its frame (`page.frames()[1]`) once the page has settled: where it is (Chromium's
+   * error page after a refused navigation) and `typeof RTCPeerConnection`. Asked in the frame, because full Chromium
+   * runs the sandboxed frame in a process of its own: Playwright never sees its srcdoc commit there (`frame.url()`
+   * stays '', measured), and on a busy machine it misses the error page's too (TASK-1382).
    */
   frame: { href: string; rtc: string } | null;
   datagrams: number;
@@ -513,7 +525,6 @@ async function examine(page: Page, id: string, target: Target, file: string, set
     error: null as string | null,
     pageUrl: null as string | null,
     top: null as TopFacts | null,
-    frameUrl: null as string | null,
     frame: null as Visit['frame'],
   };
   page.on('console', (m) => {
@@ -527,9 +538,7 @@ async function examine(page: Page, id: string, target: Target, file: string, set
     if (target === 'copy') {
       out.top = (await page.mainFrame().evaluate(TOP_FACTS)) as TopFacts;
       const frame = page.frames()[1];
-      out.frameUrl = frame?.url() ?? null;
-      // A frame whose navigation was refused holds Chromium's error page, not the guarded page: nothing to ask there.
-      if (frame !== undefined && !frame.url().startsWith('chrome-error:')) {
+      if (frame !== undefined) {
         out.frame = (await frame.evaluate('({ href: location.href, rtc: typeof RTCPeerConnection })')) as Visit['frame'];
       }
     }
@@ -686,7 +695,7 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
         `[artifacts-download-hostile] headless shell, ${target}: ` +
           PROBES.map((p) => {
             const v = visitOf(visits, slot(target, p.name));
-            return `${p.name} ${v.datagrams} UDP + ${v.hits.length} hit${target === 'copy' ? ` (frame ${v.frame?.href ?? v.frameUrl})` : ''}`;
+            return `${p.name} ${v.datagrams} UDP + ${v.hits.length} hit${target === 'copy' ? ` (frame ${v.frame?.href ?? 'none'})` : ''}`;
           }).join(', '),
       );
     }
@@ -933,9 +942,10 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
       canary.reset();
       const dir = await mkdtemp(join(workDir, `full-${hint.id}-${target}-`));
       const netlog = join(dir, 'netlog.json');
-      const context = await chromium.launchPersistentContext(join(dir, 'profile'), {
+      const profile = join(dir, 'profile');
+      const context = await chromium.launchPersistentContext(profile, {
         channel: 'chromium',
-        args: [`--log-net-log=${netlog}`],
+        args: [`--log-net-log=${netlog}`, '--enable-logging'],
       });
       const hears = target === 'control' ? hint.controlHears : null;
       const found = await (async () => {
@@ -956,12 +966,13 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
       })();
       // Read once the browser has closed: only then is the net-log complete, and nothing more can reach the canary.
       const resolved = await readResolvedHosts(netlog);
-      const v: FullVisit = { ...found, datagrams: canary.datagrams, hits: [...canary.hits], resolved };
+      const ran = await ranInLog(join(profile, 'chrome_debug.log'), hint.id);
+      const v: FullVisit = { ...found, ran, datagrams: canary.datagrams, hits: [...canary.hits], resolved };
       visits.set(slot(target, hint.id), v);
       console.info(
         `[artifacts-download-hostile] full Chromium, ${hint.id}, ${target}: canary ${JSON.stringify(v.hits)}` +
           (hint.host === null ? '' : `, ${hint.host} looked up: ${resolved.has(hint.host) ? 'yes' : 'no'}`) +
-          (target === 'copy' ? `, frame ${v.frame?.href ?? v.frameUrl}` : ''),
+          (target === 'copy' ? `, frame ${v.frame?.href ?? 'none'}` : ''),
       );
     }
 
@@ -1070,7 +1081,7 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
         () => {
           const v = visitOf(visits, slot('copy', id));
           // Chromium commits its own error page in a frame whose navigation the parent's CSP refused.
-          expect.soft(v.frameUrl, 'what the frame ended on').toBe('chrome-error://chromewebdata/');
+          expect.soft(v.frame?.href, 'what the frame ended on').toBe('chrome-error://chromewebdata/');
           expect.soft(requestsIn(v.hits), 'HTTP requests, upgrades or CONNECTs at the canary').toEqual([]);
         },
         TEST_TIMEOUT_MS,
@@ -1174,7 +1185,7 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
           runs
             .map(({ ext, p }) => {
               const v = visitOf(extVisits, slot(target, extName(p, ext)));
-              const frame = target === 'copy' ? ` (frame ${v.frame?.href ?? v.frameUrl})` : '';
+              const frame = target === 'copy' ? ` (frame ${v.frame?.href ?? 'none'})` : '';
               return `${extName(p, ext)} ran ${v.ran}, ${v.datagrams} UDP + ${JSON.stringify(v.hits)}${frame}`;
             })
             .join(', '),
