@@ -37,23 +37,31 @@ interface SkillsScanOutput {
   verdict: 'clean' | 'hit';
   reason?: string;
   category?: ScanCategory;
+  /** Only with 'clean': nothing was found, and not all of it was looked at. */
+  incomplete?: true;
 }
 
 export interface ValidatorSkillConfig {
   scan?: {
     /** Fast model for the Layer-2 LLM scan. Default: Claude Haiku 4.5. */
     llmModel?: string;
-    /** Cap on bytes sent to the LLM. Default 16384. */
-    maxScanBytes?: number;
+    /** The most characters the LLM gets at a time. A longer text goes in pieces. Default 16384. */
+    pieceChars?: number;
     /** Per-call LLM timeout (ms). Default 8000. */
     llmTimeoutMs?: number;
+    /**
+     * For all pieces together (ms). Default 20000, so that an agent's `skill_propose`, which
+     * waits for the scan, gets its answer before its own 30 s are over.
+     */
+    budgetMs?: number;
   };
 }
 
 export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plugin {
   const llmModel = cfg.scan?.llmModel ?? 'claude-haiku-4-5-20251001';
-  const maxScanBytes = cfg.scan?.maxScanBytes ?? 16_384;
-  const llmTimeoutMs = cfg.scan?.llmTimeoutMs ?? 8_000;
+  const pieceChars = cfg.scan?.pieceChars ?? 16_384;
+  const timeoutMs = cfg.scan?.llmTimeoutMs ?? 8_000;
+  const budgetMs = cfg.scan?.budgetMs ?? 20_000;
 
   return {
     manifest: {
@@ -78,8 +86,9 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
       // soft-dep llm:call:anthropic is loaded. Scans the full bundle TEXT
       // (SKILL.md frontmatter + body + extra-file contents) so an injection
       // hidden in a helper file is caught too. NEVER throws on a hit: returns
-      // { verdict: 'hit', reason, category }, and the caller decides. A scanner
-      // error/timeout degrades to the (clean) Layer-1 verdict.
+      // { verdict: 'hit', reason, category }, and the caller decides. When the LLM
+      // couldn't look at all of it, a clean verdict says so: `incomplete`. Without
+      // an LLM the rules are all there is, and what they say is complete.
       bus.registerService<SkillsScanInput, SkillsScanOutput>(
         'skills:scan',
         PLUGIN_NAME,
@@ -92,19 +101,10 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
           const text = `${input.manifestYaml}\n${input.bodyMd}\n${fileText}`;
 
           let scanHit = regexScan(text);
+          let incomplete = false;
           if (scanHit === null && bus.hasService('llm:call:anthropic')) {
-            const r = await llmScan({
-              bus,
-              ctx,
-              text,
-              model: llmModel,
-              maxScanBytes,
-              timeoutMs: llmTimeoutMs,
-            });
-            if (r.degraded) {
-              ctx.logger.warn('skill_scan_llm_unavailable', { skillId: input.skillId });
-            }
-            scanHit = r.hit;
+            ({ hit: scanHit, incomplete } = await llmScan({ bus, ctx, text, model: llmModel, pieceChars, timeoutMs, budgetMs }));
+            if (incomplete) ctx.logger.warn('skill_scan_incomplete', { skillId: input.skillId });
           }
 
           if (scanHit !== null) {
@@ -114,7 +114,7 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
             });
             return { verdict: 'hit', reason: scanHit.reason, category: scanHit.category };
           }
-          return { verdict: 'clean' };
+          return { verdict: 'clean', ...(incomplete ? { incomplete } : {}) };
         },
       );
     },

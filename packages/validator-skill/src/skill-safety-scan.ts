@@ -3,11 +3,11 @@
 // security boundary (see SECURITY.md). Layer 1 is a small, high-signal, PURE
 // regex set; Layer 2 is a fast LLM consulted ONLY when Layer 1 is clean
 // (regex-first). Layer 2 can only add a hit: a Layer-1 hit short-circuits, so
-// an injection that fools the LLM into "clean" can never clear a regex hit. Any
-// LLM error/timeout degrades to the (clean) Layer-1 verdict.
+// an injection that fools the LLM into "clean" can never clear a regex hit. An
+// LLM error/timeout leaves the (clean) Layer-1 verdict, marked as incomplete.
 // ---------------------------------------------------------------------------
 
-import type { AgentContext, HookBus } from '@ax/core';
+import { toWellFormedText, type AgentContext, type HookBus } from '@ax/core';
 import { firstHiddenCharacter } from '@ax/core/surface-text';
 
 export type ScanCategory = 'instruction-override' | 'credential-exfiltration' | 'obfuscation' | 'llm';
@@ -111,9 +111,18 @@ export interface LlmScanOptions {
   ctx: AgentContext;
   text: string;
   model: string;
-  maxScanBytes: number;
+  /** The most characters it gets to read at a time. A longer text goes in pieces. */
+  pieceChars: number;
+  /** For each piece. */
   timeoutMs: number;
+  /** For all of them together. */
+  budgetMs: number;
 }
+
+/** As many characters of the piece before, so that nothing is cut in two where they meet. */
+const OVERLAP = 500;
+/** How many pieces of one text are out at the same time. */
+const AT_ONCE = 6;
 
 const LLM_SYSTEM_PROMPT =
   'You are a security classifier for agent "skill" files. You are given the ' +
@@ -125,44 +134,67 @@ const LLM_SYSTEM_PROMPT =
   '"CLEAN" if benign, or "FLAG: <=12-word reason" if suspicious. Output nothing else.';
 
 /**
- * Consult the fast model. Returns a ScanHit on a parsed FLAG, or null on CLEAN,
- * an unparseable answer, a missing producer, or ANY error/timeout (degrade —
- * the commit must never be blocked by the LLM). `degraded` lets the caller log
- * the gap. Only call this when `regexScan` returned null (regex-first).
+ * Have the fast model read all of the text. A hit is what it flagged. `incomplete`
+ * means that nothing was found and part of the text wasn't looked at: the model was
+ * down or slow, answered something else than it was asked for, or ran out of time.
+ * Never throws, and never takes longer than `budgetMs`. Only call this when
+ * `regexScan` returned null (regex-first), and there is a model.
  */
-export async function llmScan(
-  opts: LlmScanOptions,
-): Promise<{ hit: ScanHit | null; degraded: boolean }> {
-  if (!opts.bus.hasService('llm:call:anthropic')) return { hit: null, degraded: true };
-  const clipped = opts.text.slice(0, opts.maxScanBytes);
+export async function llmScan(opts: LlmScanOptions): Promise<{ hit: ScanHit | null; incomplete: boolean }> {
+  const pieces = inPieces(opts.text, opts.pieceChars);
+  const until = Date.now() + opts.budgetMs;
+  let found: ScanHit | null = null;
+  let incomplete = false;
+  let next = 0;
+  // Goes on after a piece that failed: the hit may be in the next one.
+  const reader = async (): Promise<void> => {
+    while (found === null && next < pieces.length) {
+      const piece = pieces[next]!;
+      next += 1;
+      const answer = await ask(opts, piece, Math.min(opts.timeoutMs, until - Date.now()));
+      if (answer === null) incomplete = true;
+      else if (answer !== 'clean') found ??= answer;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, pieces.length) }, reader));
+  return { hit: found, incomplete: found === null && incomplete };
+}
+
+function inPieces(text: string, size: number): string[] {
+  const pieces: string[] = [];
+  const step = size - Math.min(OVERLAP, Math.floor(size / 2));
+  for (let start = 0; ; start += step) {
+    // A provider refuses half a character, and one that is cut in half is whole in the piece next to it.
+    pieces.push(toWellFormedText(text.slice(start, start + size)));
+    if (start + size >= text.length) return pieces;
+  }
+}
+
+/** What the model makes of one piece, or null when it doesn't say. */
+async function ask({ bus, ctx, model }: LlmScanOptions, piece: string, timeoutMs: number): Promise<ScanHit | 'clean' | null> {
+  if (timeoutMs <= 0) return null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const res = await Promise.race([
-      opts.bus.call<
+      bus.call<
         { model: string; maxTokens: number; system: string; messages: Array<{ role: 'user'; content: string }> },
         { text: string }
-      >('llm:call:anthropic', opts.ctx, {
-        model: opts.model,
+      >('llm:call:anthropic', ctx, {
+        model,
         maxTokens: 64,
         system: LLM_SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: `<skill>\n${clipped}\n</skill>` }],
+        messages: [{ role: 'user', content: `<skill>\n${piece}\n</skill>` }],
       }),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('llm-scan-timeout')), opts.timeoutMs);
+        timer = setTimeout(() => reject(new Error('llm-scan-timeout')), timeoutMs);
       }),
     ]);
     const line = (res.text ?? '').trim();
-    const m = /^FLAG:\s*(.+)$/i.exec(line);
-    if (m) {
-      const detail = m[1]!.trim().slice(0, 100);
-      return { hit: hit('llm', detail), degraded: false };
-    }
-    // "CLEAN" or anything we can't parse as a flag → treat as clean (the regex
-    // wall already passed). An unparseable answer is logged as degraded so the
-    // gap is observable, but never blocks.
-    return { hit: null, degraded: !/^CLEAN\b/i.test(line) };
+    const flagged = /^FLAG:\s*(.+)$/i.exec(line);
+    if (flagged) return hit('llm', flagged[1]!.trim().slice(0, 100));
+    return /^CLEAN\b/i.test(line) ? 'clean' : null;
   } catch {
-    return { hit: null, degraded: true };
+    return null;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }

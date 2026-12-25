@@ -6,7 +6,8 @@ When an agent offers a skill (the `skill_propose` tool), or a person writes one,
 `@ax/skills` hands the whole text to `skills:scan` before it stores anything. This plugin
 answers with a verdict: `clean`, or `hit` plus a short reason and a category. On a hit, the
 agent is told to reword its draft, and nobody sees a card for it. A person is warned, and
-can save it anyway: it's their skill.
+can save it anyway: it's their skill. When a skill is about to go to everyone, the admin who
+decides is warned too.
 
 ## What it does
 
@@ -17,8 +18,10 @@ can save it anyway: it's their skill.
   overrides ("ignore all previous instructions"), a secret headed somewhere it
   shouldn't go, and hidden or obfuscated text.
 - **Layer 2** asks a fast model, but only when Layer 1 found nothing and
-  `llm:call:anthropic` is loaded. If the model is missing, slow or broken, the scan falls
-  back to the Layer-1 verdict. It never blocks authoring.
+  `llm:call:anthropic` is loaded. A long skill goes to it in pieces, so it reads all of it.
+- If the model is slow or broken, or time runs out, the verdict is still Layer 1's `clean`,
+  but it comes with `incomplete: true`. "We found nothing" and "we didn't get to look" are
+  different answers, and we'd rather not mix them up. It never blocks authoring.
 
 ## What it doesn't do
 
