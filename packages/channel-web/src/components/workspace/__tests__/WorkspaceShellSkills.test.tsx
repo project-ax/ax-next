@@ -1,9 +1,10 @@
 /** Skills, from the shell's side: its two addresses, its sidebar row, and what Teach a skill starts. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { offer, shared, skill, skillsServer, type SkillsServer } from '@/components/skills/__tests__/skills-server';
+import { offer, shared, shareRequest, skill, skillsServer, type SkillsServer } from '@/components/skills/__tests__/skills-server';
 import { LeaveGuardHost } from '@/lib/leave-guard';
 import { resetSkillOffers } from '@/lib/skill-offers';
+import { resetSharing } from '@/lib/skill-sharing';
 import { UserProvider } from '@/lib/user-context';
 import { workspaceApi } from '@/lib/workspace-api';
 import { resetDraftsForTest, setDraft } from '@/lib/workspace-draft-store';
@@ -45,6 +46,7 @@ let server: SkillsServer;
 beforeEach(() => {
   resetDraftsForTest();
   resetSkillOffers();
+  resetSharing();
   window.history.replaceState(null, '', '/');
   server = skillsServer([skill('notes', { title: 'Meeting notes' }), shared('triage', 'Noor', { title: 'Ticket triage' })]);
   vi.mocked(workspaceApi.board).mockResolvedValue({ agents: [QUILL, TERN] });
@@ -52,10 +54,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function renderAt(path: string) {
+function renderAt(path: string, role: 'user' | 'admin' = 'user') {
   window.history.replaceState(null, '', path);
   return render(
-    <UserProvider value={{ id: 'u1', email: 'u@example.com', name: 'Uma', role: 'user' }}>
+    <UserProvider value={{ id: 'u1', email: 'u@example.com', name: 'Uma', role }}>
       <WorkspaceShell />
       <LeaveGuardHost />
     </UserProvider>,
@@ -352,5 +354,81 @@ describe('a skill an agent offered', () => {
       expect(window.location.pathname).toBe(path);
       unmount();
     }
+  });
+});
+
+describe('a skill somebody asks to share', () => {
+  const QUESTION = 'Share Noor’s “Ticket triage” with everyone?';
+  const NO = { requestId: '5e0c1b1e-0d3a-4c4e-8a56-1f2b3c4d5e09', title: 'Meeting notes', wasChange: false };
+  const comeBack = () => {
+    const seen = vi.spyOn(document, 'visibilityState', 'get');
+    for (const state of ['hidden', 'visible'] as const) {
+      seen.mockReturnValue(state);
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    }
+    seen.mockRestore();
+  };
+
+  it('counts on Today and in the sidebar of an admin until it’s answered', async () => {
+    Object.assign(server, { admin: true, shareRequests: [shareRequest()] });
+    renderAt('/workspace', 'admin');
+    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
+    expect(inSidebar(/^Today/)).toHaveTextContent('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Share with everyone' }));
+    await screen.findByText('Shared. Everyone’s agents know it.');
+    expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
+    expect(inSidebar(/^Today/)).not.toHaveTextContent('1');
+  });
+
+  it('counts for an admin who is somewhere else', async () => {
+    Object.assign(server, { admin: true, shareRequests: [shareRequest()] });
+    renderAt('/workspace/skills', 'admin');
+    await waitFor(() => expect(inSidebar(/^Today/)).toHaveTextContent('1'));
+  });
+
+  it('is nothing anybody else’s page asks about, and Today doesn’t wait for it', async () => {
+    server.shareRequests = [shareRequest()];
+    renderAt('/workspace');
+    expect(await screen.findByText('Nothing is waiting on you.')).toBeInTheDocument();
+    comeBack();
+    await waitFor(() => expect(server.requests.filter((r) => r.endsWith('/skill-offers'))).toHaveLength(2));
+    expect(server.requests.filter((r) => r.includes('share-requests'))).toEqual([]);
+  });
+
+  it('goes from the page of someone who isn’t an admin any more', async () => {
+    Object.assign(server, { admin: true, shareRequests: [shareRequest()] });
+    renderAt('/workspace', 'admin');
+    await screen.findByText(QUESTION);
+    server.admin = false;
+    comeBack();
+    await waitFor(() => expect(screen.queryByText(QUESTION)).toBeNull());
+    expect(await screen.findByText('Nothing is waiting on you.')).toBeInTheDocument();
+  });
+
+  it('says so on Today when the list can’t be read, and tries again', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    Object.assign(server, { admin: true, shareRequests: [shareRequest()] });
+    server.intercept = (_method, path) => (path === '/api/skill-share-requests' ? new Response(null, { status: 500 }) : null);
+    renderAt('/workspace', 'admin');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('We couldn’t check for skills that wait for your answer.');
+    expect(screen.queryByText('Nothing is waiting on you.')).toBeNull();
+    server.intercept = null;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('that an admin said no to is a line on Today of whoever asked, and nowhere else', async () => {
+    server.refusals = [NO];
+    const { unmount } = renderAt('/workspace/skills/notes');
+    await title('Meeting notes');
+    expect(document.body).not.toHaveTextContent('wasn’t shared');
+    unmount();
+    renderAt('/workspace');
+    expect(await screen.findByText('“Meeting notes” wasn’t shared.')).toBeInTheDocument();
+    expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
+    expect(inSidebar(/^Today/)).toHaveTextContent(/^Today$/);
   });
 });

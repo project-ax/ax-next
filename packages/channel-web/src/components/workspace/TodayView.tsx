@@ -33,6 +33,7 @@
  */
 import { useState, type ReactNode } from 'react';
 import { CheckCircle2 } from 'lucide-react';
+import type { ShareRefusal } from '@ax/skills';
 import { Card, CustomSection, EmptyState, Icon, Inline, List, ListRow, Notice, Section, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
 import { ConsentRegion } from '@/composites/ConsentRegion';
 import { SignInAgainButton } from '@/components/SignInAgainButton';
@@ -48,10 +49,13 @@ import {
 } from '@/lib/workspace-types';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import type { SkillOffers } from '@/lib/skill-offers';
+import type { ShareRequests } from '@/lib/skill-sharing';
 import { useStrayPressGuard } from '@/lib/stray-press';
 import { todayQueue, waitingOnYou } from '@/lib/today-queue';
 import type { TasksReadError } from '@/lib/workspace-tasks';
 import { useTaskReplyPoll } from '@/lib/use-task-poll';
+import { ShareRefusalRow } from '../skills/ShareRefusalRow';
+import { ShareRequestRow } from '../skills/ShareRequestRow';
 import { SkillOfferRow } from '../skills/SkillOfferRow';
 import { DecisionRow } from './DecisionRow';
 import { GrantRow } from './GrantRow';
@@ -93,7 +97,7 @@ const WORDS = [
 const AGENT_LIST = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
 
 const AWAY = 'While you were away';
-const NO_OFFERS: SkillOffers = { waiting: [], shown: [], read: 'ready' };
+const NONE = { waiting: [], shown: [], read: 'ready' } as const;
 
 interface Props {
   /** The day, as the shell words it: "Friday, August 21". Before the headline in the header's description. */
@@ -200,7 +204,12 @@ interface Props {
    * no more an input to `waitingOnYou` than a self-change is.
    */
   skillOffers?: SkillOffers | undefined;
+  /** The skills somebody asks to share with everyone. Admins only: nobody else is given any, or told that there are. */
+  shareRequests?: ShareRequests | undefined;
+  /** Reads the offers and the requests again. */
   onRetrySkillOffers?: (() => void) | undefined;
+  /** What this person asked to share, and an admin said no to: news, which counts for nothing. */
+  shareRefusals?: readonly ShareRefusal[] | undefined;
   /** Review a self-change: the shell opens Settings on the Agents tab. Absent → no Review button. */
   onReviewSelfChange?: (() => void) | undefined;
 }
@@ -239,8 +248,10 @@ export function TodayView({
   onPollTasks,
   selfChanges = [],
   onReviewSelfChange,
-  skillOffers = NO_OFFERS,
+  skillOffers = NONE,
+  shareRequests = NONE,
   onRetrySkillOffers,
+  shareRefusals = [],
 }: Props) {
   // This owner outlives task rows: an older run can remove a row before the
   // reply's check-in reports its next ask. Working/route exit stops the clock.
@@ -286,7 +297,7 @@ export function TodayView({
     approval counts once, under its task or not, and a task there only for its
     approvals adds nothing.
   */
-  const waiting = waitingOnYou({ decisions: readDecisions, grants, tasks, offers: skillOffers.waiting });
+  const waiting = waitingOnYou({ decisions: readDecisions, grants, tasks, offers: skillOffers.waiting, shareRequests: shareRequests.waiting });
   const askedFor = skillOffers.shown.filter((o) => o.kind === 'asked');
   const ideas = skillOffers.shown.filter((o) => o.kind !== 'asked');
   useStrayPressGuard([
@@ -296,14 +307,22 @@ export function TodayView({
           ...groups.flatMap((g) => [g.key, ...g.decisions.map((d) => [d.id, isOpenDecision(d)] as const)]),
           ...loose.map((d) => [d.id, isOpenDecision(d)] as const),
           ...askedFor.map((o) => [o.offerId, skillOffers.waiting.includes(o)] as const),
+          // Another version to compare with, or a name that is free again, moves its buttons too.
+          ...shareRequests.shown.map(
+            (r) => [`${r.requestId} ${r.replacesVersion} ${r.nameTaken === null}`, shareRequests.waiting.includes(r)] as const,
+          ),
         ]
       : []),
+    ...shareRefusals.map((r) => r.requestId),
     ...ideas.map((o) => [o.offerId, skillOffers.waiting.includes(o)] as const),
   ]);
-  // Once there has been one, its place stays: that is where the keyboard goes when the last one does.
-  const [hadIdeas, setHadIdeas] = useState(false);
-  if (ideas.length > 0 && !hadIdeas) setHadIdeas(true);
-  const offersUnknown = skillOffers.read === 'failed' || skillOffers.read === 'expired';
+  const news = ideas.length + shareRefusals.length;
+  // Once there has been any, its place stays: that is where the keyboard goes when the last one does.
+  const [hadNews, setHadNews] = useState(false);
+  if (news > 0 && !hadNews) setHadNews(true);
+  const skillReads = [skillOffers.read, shareRequests.read];
+  const offersExpired = skillReads.includes('expired');
+  const offersUnknown = offersExpired || skillReads.includes('failed');
   const signedOut = error?.kind === 'expired' || grantsError === 'expired' || tasksError === 'expired';
 
   /*
@@ -316,9 +335,10 @@ export function TodayView({
     A read still in flight is a fourth way not to know (TASK-939). A failure
     outranks it, and a count stands as a floor over it.
   */
-  const checking = loading || tasksChecking || skillOffers.read === 'loading';
+  const checking = loading || tasksChecking || skillReads.includes('loading');
+  const skillsAsk = askedFor.length > 0 || shareRequests.shown.length > 0;
   const nothingListed =
-    open.length === 0 && justResolved.length === 0 && grants.length === 0 && groups.length === 0 && askedFor.length === 0;
+    open.length === 0 && justResolved.length === 0 && grants.length === 0 && groups.length === 0 && !skillsAsk;
   const headline =
     !readable || (waiting === 0 && (grantsUnknown || tasksUnknown || offersUnknown))
       ? 'We could not check what is waiting on you.'
@@ -551,15 +571,15 @@ export function TodayView({
         </Notice>
       )}
 
-      {offersUnknown && !(skillOffers.read === 'expired' && signedOut) && (
-        /* A fourth read, with its own alert like the others. One Sign in on the page is enough. */
+      {offersUnknown && !(offersExpired && signedOut) && (
+        /* The skills that ask, with their own alert like the others. One Sign in on the page is enough. */
         <Notice
-          tone={readNoticeTone(skillOffers.read === 'expired' ? 'expired' : 'failed')}
-          {...(skillOffers.read === 'failed' && onRetrySkillOffers !== undefined
+          tone={readNoticeTone(offersExpired ? 'expired' : 'failed')}
+          {...(!offersExpired && onRetrySkillOffers !== undefined
             ? { action: { label: 'Try again', onClick: onRetrySkillOffers } }
             : {})}
         >
-          {skillOffers.read === 'expired' ? (
+          {offersExpired ? (
             <Stack gap="sm" align="start">
               {DECISION_SESSION_EXPIRED}
               <SignInAgainButton />
@@ -606,7 +626,7 @@ export function TodayView({
               ? !(checking && nothingListed)
               : readable ||
                 filter === 'working' ||
-                (filter === 'needs' && (grants.length > 0 || groups.length > 0 || askedFor.length > 0))) && (
+                (filter === 'needs' && (grants.length > 0 || groups.length > 0 || skillsAsk))) && (
               <Card flush>
                 {filter === 'needs' ? (
                   <>
@@ -620,7 +640,7 @@ export function TodayView({
                       burying an unfamiliar row under familiar ones is how it goes
                       unread.
                     */}
-                    {(grants.length > 0 || groups.length > 0 || loose.length > 0 || askedFor.length > 0) && (
+                    {(grants.length > 0 || groups.length > 0 || loose.length > 0 || skillsAsk) && (
                       <List label="Waiting on you">
                         {grants.map((g) => (
                           <GrantRow
@@ -658,6 +678,7 @@ export function TodayView({
                         {loose.map((d) => renderRow(d, isOpenDecision(d)))}
                         {/* Last: nothing is held up by these. */}
                         {askedFor.map((o) => <SkillOfferRow key={o.offerId} offer={o} agentName={agentFor(o.agentId)?.name} />)}
+                        {shareRequests.shown.map((r) => <ShareRequestRow key={r.requestId} request={r} />)}
                       </List>
                     )}
                     {readable && nothingListed && !checking && (
@@ -707,13 +728,14 @@ export function TodayView({
       </Stack>
 
       {/* Its own consent region, for the reason "Your queue" is. */}
-      {(ideas.length > 0 || hadIdeas) && (
+      {(news > 0 || hadNews) && (
         <CustomSection reason="No package part marks the box a consent answer hands focus back to: a named group that code can focus, which outlives its rows.">
           <ConsentRegion label={AWAY}>
-            {ideas.length > 0 && (
-              <Section title={AWAY} description="Ideas from your agents. They can wait.">
+            {news > 0 && (
+              <Section title={AWAY} description={shareRefusals.length === 0 ? 'Ideas from your agents. They can wait.' : 'It can all wait.'}>
                 <Card flush>
                   <List label={AWAY}>
+                    {shareRefusals.map((r) => <ShareRefusalRow key={r.requestId} refusal={r} />)}
                     {ideas.map((o) => <SkillOfferRow key={o.offerId} offer={o} agentName={agentFor(o.agentId)?.name} />)}
                   </List>
                 </Card>

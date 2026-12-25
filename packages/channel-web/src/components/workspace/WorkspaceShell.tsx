@@ -37,7 +37,9 @@ import { useDecisionQueue } from '@/lib/workspace-decisions';
 import { tasksForToday, useTasks } from '@/lib/workspace-tasks';
 import { useSelfChanges } from '@/lib/workspace-self-changes';
 import { refreshSkillOffers, useSkillOfferReads, useSkillOffers } from '@/lib/skill-offers';
+import { refreshShareRequests, useShareRefusals, useShareRequests, useSharingReads } from '@/lib/skill-sharing';
 import { waitingOnYou } from '@/lib/today-queue';
+import { useIsAdmin } from '@/lib/user-context';
 import { continuationActions } from '@/lib/continuation-actions';
 import { grantResumeFor, resumeParkedTurn, type GrantResume } from '@/lib/workspace-resume';
 import type { SendableAttachment } from '@/lib/workspace-attachments';
@@ -431,7 +433,14 @@ function Inner({
   const visible = useDocumentVisible();
   // The skills agents offered this person: read here, drawn by the chat, Today and an offer's own page.
   const skillOffers = useSkillOffers();
-  useSkillOfferReads({ place: activeScope?.conversationId ?? route.kind, inChat: activeScope !== null, visible });
+  const skillReads = { place: activeScope?.conversationId ?? route.kind, inChat: activeScope !== null, visible };
+  useSkillOfferReads(skillReads);
+  // What people ask to share, for an admin to answer on Today. Nobody else's page asks for it, or knows of it.
+  const isAdmin = useIsAdmin();
+  const shareRequests = useShareRequests();
+  const shareRefusals = useShareRefusals();
+  useSharingReads({ ...skillReads, isAdmin, onToday: route.kind === 'today' });
+  const refreshSkillQuestions = () => Promise.all([refreshSkillOffers(), isAdmin ? refreshShareRequests() : undefined]);
   const grantsInThread = threadGrants(grants.grants, { route, visible });
   /**
    * How the mount read-back went. `null` = read fine (or not attempted);
@@ -910,10 +919,11 @@ function Inner({
   /*
     The sidebar badge and the "Needs you" tab count the same queue Today's
     headline counts, with the same function, `waitingOnYou`: open decisions,
-    open grants, tasks that need you (TASK-933) and skills you asked for, each once. Grants used to be
-    missing here, which put two "waiting on you" numbers on one screen that
-    could disagree the moment a grant was open — the headline counted it, the
-    badge did not. Same honesty rule as the headline: a failed read (queue,
+    open grants, tasks that need you (TASK-933), skills you asked for and, for an
+    admin, skills others ask to share, each once. Grants used to be missing
+    here, which put two "waiting on you" numbers on one screen that could
+    disagree the moment a grant was open — the headline counted it, the badge
+    did not. Same honesty rule as the headline: a failed read (queue,
     grants or tasks) contributes what it actually read, and the surface itself says
     where it could not check. A badge cannot carry that sentence, so it does
     not try to.
@@ -929,6 +939,7 @@ function Inner({
     grants: grants.grants,
     tasks: tasksOnToday.tasks,
     offers: skillOffers.waiting,
+    shareRequests: shareRequests.waiting,
   });
   const workingCount = board.agents.filter((a) => a.state === 'working').length;
 
@@ -1047,7 +1058,9 @@ function Inner({
           onPollTasks={taskRead.retry}
           selfChanges={selfChanges}
           skillOffers={skillOffers}
-          onRetrySkillOffers={() => void refreshSkillOffers()}
+          shareRequests={isAdmin ? shareRequests : undefined}
+          onRetrySkillOffers={() => void refreshSkillQuestions()}
+          shareRefusals={shareRefusals.shown}
           onReviewSelfChange={
             onOpenAdminSettings === undefined
               ? undefined
@@ -1210,7 +1223,7 @@ function Inner({
           onChatCommandConsumed={onChatCommandConsumed}
           settingsStartOnList={settingsFromMenu}
           onChanged={async () => {
-            await Promise.all([refresh(), queue.refresh(), refreshSkillOffers()]);
+            await Promise.all([refresh(), queue.refresh(), refreshSkillQuestions()]);
             bump();
           }}
         />

@@ -4,8 +4,9 @@
  * Two jobs, kept in one place so the screens can't disagree:
  *
  *  - `waitingOnYou` is THE count of what's waiting on a person: open
- *    decisions, grants, tasks that need them and skills they asked for, each
- *    once. The sidebar badge, the Needs you tab and Today's headline all read it.
+ *    decisions, grants, tasks that need them, skills they asked for and, for an
+ *    admin, skills others ask to share, each once. The sidebar badge, the Needs
+ *    you tab and Today's headline all read it.
  *  - `todayQueue` arranges Today: a block per task (the tasks that need a
  *    person, then tasks that are there only for the approvals raised in their
  *    check-ins), and everything else loose, in queue order.
@@ -23,23 +24,27 @@ import {
 
 /**
  * THE one count of what's waiting on you (TASK-933): open decisions, grants,
- * tasks that need you (`todayTasks`) and skills you asked for, each once. The
- * sidebar badge, the Needs you tab and Today's headline all read this, so they
- * can't disagree. An approval under a task counts as itself; a task there only
- * for its approvals adds nothing, and neither does a skill an agent offered
- * without being asked: that one is only an idea.
+ * tasks that need you (`todayTasks`), skills you asked for and skills somebody
+ * asks you, an admin, to share, each once. The sidebar badge, the Needs you tab
+ * and Today's headline all read this, so they can't disagree. An approval under
+ * a task counts as itself; a task there only for its approvals adds nothing, and
+ * neither does a skill an agent offered without being asked: that one is only an
+ * idea.
  */
 export function waitingOnYou(q: {
   decisions: readonly Decision[];
   grants: readonly unknown[];
   tasks: readonly TaskRow[];
   offers: readonly Pick<Offer, 'kind'>[];
+  /** Nobody but an admin has any. */
+  shareRequests: readonly unknown[];
 }): number {
   return (
     q.decisions.filter(isOpenDecision).length +
     q.grants.length +
     todayTasks(q.tasks).length +
-    q.offers.filter((o) => o.kind === 'asked').length
+    q.offers.filter((o) => o.kind === 'asked').length +
+    q.shareRequests.length
   );
 }
 

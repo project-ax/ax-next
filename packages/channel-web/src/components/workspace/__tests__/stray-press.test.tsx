@@ -6,8 +6,9 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SkillOfferPage } from '@/components/skills/SkillOfferPage';
-import { offer, skillsServer } from '@/components/skills/__tests__/skills-server';
+import { offer, shareRequest, skillsServer, type StoredRequest } from '@/components/skills/__tests__/skills-server';
 import { refreshSkillOffers, resetSkillOffers, useSkillOffers } from '@/lib/skill-offers';
+import { refreshShareRequests, resetSharing, useShareRequests } from '@/lib/skill-sharing';
 import type { Decision } from '@/lib/workspace-types';
 import { AgentConversation } from '../AgentConversation';
 import { TodayView } from '../TodayView';
@@ -17,6 +18,7 @@ let warn: MockInstance;
 let waited = 0;
 beforeEach(() => {
   resetSkillOffers();
+  resetSharing();
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const now = performance.now.bind(performance);
   vi.spyOn(performance, 'now').mockImplementation(() => now() + waited);
@@ -39,8 +41,10 @@ const ELSEWHERE = offer({ offerId: '00000000-0000-4000-8000-000000000003', title
 const none = vi.fn();
 
 function Today({ decisions = [], filter = 'needs', onApprove = none }: { decisions?: Decision[]; filter?: 'needs' | 'working'; onApprove?: () => void }) {
+  const requests = useShareRequests();
   return (
     <TodayView
+      shareRequests={{ ...requests, read: 'ready' }}
       skillOffers={useSkillOffers()}
       decisions={decisions}
       grants={[]}
@@ -226,5 +230,42 @@ describe('a press where nothing moved', () => {
     await lists(SECOND, idea);
     point('No');
     await waitFor(() => expect(answers()).toEqual(['no']));
+  });
+});
+
+describe('a press on a skill somebody asks to share', () => {
+  const NOORS = shareRequest();
+  const DANAS = shareRequest({ requestId: '5e0c1b1e-0d3a-4c4e-8a56-1f2b3c4d5e02', aboutSkill: 'danas', author: 'Dana', createdAt: '2026-12-24T11:00:00.000Z' });
+  async function asks(...shareRequests: StoredRequest[]) {
+    const server = skillsServer([], { admin: true, shareRequests });
+    render(<Today />);
+    await act(refreshShareRequests);
+    wait(500);
+    return { server, answers: () => server.shareAnswers.map((a) => [a.requestId, a.answer]) };
+  }
+
+  it('doesn’t answer the one that took the place of another', async () => {
+    const { answers } = await asks(NOORS, DANAS);
+    point('No');
+    await waitFor(() => expect(screen.queryByText(/^Share Noor’s/)).toBeNull());
+    point('No', 2);
+    point('Share with everyone', 2);
+    expect(answers()).toEqual([[NOORS.requestId, 'no']]);
+    wait(500);
+    point('No');
+    await waitFor(() => expect(answers()).toHaveLength(2));
+  });
+
+  it.each<[string, Partial<StoredRequest>, Partial<StoredRequest>]>([
+    ['a newer version', {}, { requestId: '5e0c1b1e-0d3a-4c4e-8a56-1f2b3c4d5e03', steps: 'Other steps' }],
+    ['another version to compare with', { replacesTitle: 'x', replacesSteps: 'x', replacesVersion: 'v1' }, { replacesSteps: 'y', replacesVersion: 'v2' }],
+    ['a yes, where No was', { nameTaken: { title: 'x', by: null } }, { nameTaken: null }],
+  ])('doesn’t count when %s came in under the pointer', async (_what, before, after) => {
+    const { server, answers } = await asks({ ...NOORS, ...before });
+    server.shareRequests = [{ ...NOORS, ...before, ...after }];
+    await act(refreshShareRequests);
+    point('replacesVersion' in before ? 'Share the change' : 'Share with everyone');
+    expect(answers()).toEqual([]);
+    expect(screen.queryByRole('button', { busy: true })).toBeNull();
   });
 });
