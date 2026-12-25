@@ -179,9 +179,6 @@ const WRITES_A_SKILL = [
   // Stop sharing: everyone's copy goes, and the author keeps theirs. The author's
   // to do, or an admin's.
   'DELETE /api/skills/:id/share',
-  // An admin's answer to an old request to share. It does what the one below does,
-  // and no screen has it.
-  'POST /admin/catalog/requests/:id/decision',
   'POST /admin/skills',
   // A person's yes to a skill their agent offered. Only they can give it, and
   // what they change on the card is scanned like an edit on the Skills page.

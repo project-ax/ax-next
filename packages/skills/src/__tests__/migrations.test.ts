@@ -540,7 +540,7 @@ describe('runSkillsMigration — skills_v1_user_attachments side-table', () => {
   });
 });
 
-describe('runSkillsMigration — skills_v1_catalog_requests admit queue', () => {
+describe('runSkillsMigration — skills_v1_catalog_requests, the queue before share requests', () => {
   it('creates skills_v1_catalog_requests; one pending request per skill_id', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);

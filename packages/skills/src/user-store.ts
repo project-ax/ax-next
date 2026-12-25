@@ -78,8 +78,6 @@ export interface UserSkillsStore {
   ): Promise<{ skill: StoredSkill; manifestYaml: string; filesRef: string | null } | null>;
   /** Save a change, all in one step. */
   edit(edit: SkillEdit): Promise<EditResult>;
-  /** Delete a user-scoped skill. Silent if the row doesn't exist. */
-  delete(ownerUserId: string, skillId: string): Promise<void>;
   /** Resolve a list of skill IDs for the given user (preserves input order, drops unknowns). */
   resolve(ownerUserId: string, skillIds: string[]): Promise<ResolvedSkill[]>;
   /** Return all skills for the given user that have default_attached === true. */
@@ -215,20 +213,6 @@ export function createUserSkillsStore(
       return db.transaction().execute(async (tx) => {
         await lockPersonsSkills(tx, edit.ownerUserId);
         return editSkill(tx, edit);
-      });
-    },
-
-    async delete(ownerUserId, skillId) {
-      // Silent if the row doesn't exist — the plugin layer adds the not-found
-      // error when needed. The store is the dumb persistence layer. Just delete
-      // the row: orphaned bundle objects are content-addressed and harmless.
-      await db.transaction().execute(async (tx) => {
-        await lockPersonsSkills(tx, ownerUserId);
-        await tx
-          .deleteFrom('skills_v1_user_skills')
-          .where('owner_user_id', '=', ownerUserId)
-          .where('skill_id', '=', skillId)
-          .execute();
       });
     },
 

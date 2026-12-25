@@ -13,8 +13,7 @@ import { registerSkillsRoutes, type SkillsRouteDeps } from '../skills-routes.js'
 // otherwise the function throws before returning the unregister handles and
 // the plugin-level catch can't reach them, leaking the live routes.
 //
-// This mirrors the equivalent test in catalog-routes.test.ts. Pure unit: a
-// fakeBus whose 2nd `http:register-route` call throws, so no postgres
+// Pure unit: a fakeBus whose 2nd `http:register-route` call throws, so no postgres
 // testcontainer is needed.
 // ---------------------------------------------------------------------------
 

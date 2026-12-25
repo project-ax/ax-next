@@ -632,7 +632,7 @@ describe('a moved draft', () => {
     await move([agent('fern')]);
     const held = { sha256: sha, userIds: ['dana'] };
     expect(await collectBundleRefs(db, [sha])).toEqual([held, held]);
-    await h.bus.call('skills:delete', ctx(), { skillId: 'notes', scope: 'user', ownerUserId: 'dana' });
+    await db.deleteFrom('skills_v1_user_skills').where('owner_user_id', '=', 'dana').where('skill_id', '=', 'notes').execute();
     expect(await collectBundleRefs(db, [sha])).toEqual([held]);
     await h.bus.fire('agents:deleted', ctx(), { agentId: 'fern' });
     expect(await collectBundleRefs(db, [sha])).toEqual([]);

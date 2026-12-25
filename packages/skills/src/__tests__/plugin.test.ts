@@ -33,14 +33,6 @@ import type {
   SkillsListUserAttachmentsOutput,
   SkillsDetachForUserInput,
   SkillsDetachForUserOutput,
-  SkillsSearchCatalogInput,
-  SkillsSearchCatalogOutput,
-  CatalogSubmitInput,
-  CatalogSubmitOutput,
-  CatalogListRequestsInput,
-  CatalogListRequestsOutput,
-  CatalogAdmitInput,
-  CatalogAdmitOutput,
 } from '../types.js';
 
 let container: StartedPostgreSqlContainer;
@@ -145,10 +137,6 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         'skills:attach-for-user',
         'skills:list-user-attachments',
         'skills:detach-for-user',
-        'skills:search-catalog',
-        'catalog:submit',
-        'catalog:list-requests',
-        'catalog:admit',
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
         'skills:propose',
@@ -358,6 +346,15 @@ describe('@ax/skills service hooks (round-trip)', () => {
     expect(skills).toHaveLength(1);
     expect(skills[0]?.id).toBe('github');
     expect(skills[0]?.connectors).toEqual(['github']);
+  });
+
+  it("skills:delete never takes the company's when somebody means a person's", async () => {
+    const h = await makeHarness();
+    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY });
+    for (const whose of [{ scope: 'user', ownerUserId: 'alice' }, { ownerUserId: 'alice' }, { scope: 'user' }]) {
+      await expect(h.bus.call('skills:delete', h.ctx(), { skillId: 'github', ...whose })).rejects.toMatchObject({ code: 'invalid-payload' });
+    }
+    expect(await h.bus.call('skills:get', h.ctx(), { skillId: 'github' })).toMatchObject({ id: 'github' });
   });
 
   it('skills:delete removes the skill; subsequent :get throws skill-not-found', async () => {
@@ -693,32 +690,18 @@ describe('@ax/skills user-scope hooks (Phase D)', () => {
   // An agent may still have a skill attached from before every agent had them
   // all, and no screen can take it off any more. If that held a skill in place,
   // an admin could never remove it.
-  it.each([
-    {
-      whose: "the company's",
-      where: { scope: 'global' as const },
-      give: (h: TestHarness, skill: SkillsUpsertInput) => h.bus.call('skills:upsert', h.ctx(), skill),
-    },
-    {
-      whose: "a person's own",
-      where: { scope: 'user' as const, ownerUserId: 'alice' },
-      give: (h: TestHarness, skill: SkillsUpsertInput) => givePersonSkill(h, { ...skill, ownerUserId: 'alice' }),
-    },
-  ])('deletes $whose skill even when an agent still has it attached', async ({ where, give }) => {
+  it("deletes a company's skill even when an agent still has it attached", async () => {
     const h = await makeHarness({
       services: { 'agents:any-attached-to-skill': async () => ({ attached: true }) },
     });
-    await give(h, { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'body' });
+    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'body' });
 
     await expect(
-      h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>('skills:delete', h.ctx(), {
-        skillId: 'github',
-        ...where,
-      }),
+      h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>('skills:delete', h.ctx(), { skillId: 'github' }),
     ).resolves.toEqual({});
 
     await expect(
-      h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), { skillId: 'github', ...where }),
+      h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), { skillId: 'github' }),
     ).rejects.toMatchObject({ code: 'skill-not-found' });
   });
 });
@@ -902,307 +885,6 @@ describe('@ax/skills bundle extra files (JIT Phase 1a)', () => {
       scope: 'global',
     });
     expect(detail.files).toEqual([]);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// skills:search-catalog (TASK-34) — read-only intent→candidate matcher.
-//
-// NOTE: the YAML manifest's top-level identifier field is `name:` (parsed into
-// SkillSummary.id), NOT `id:` — see packages/skills-parser/src/manifest.ts.
-// ---------------------------------------------------------------------------
-const CATALOG_LINEAR_MANIFEST = [
-  'name: linear',
-  'description: Read and update your Linear issues',
-  'version: 1',
-  'connectors:',
-  '  - linear',
-].join('\n');
-
-const CATALOG_INERT_MANIFEST = [
-  'name: notes',
-  'description: Help structure meeting notes',
-  'version: 1',
-].join('\n');
-
-describe('@ax/skills service hooks — skills:search-catalog', () => {
-  it('matches intent and returns the candidate (TASK-100 — a skill is always inert, no hosts/slots)', async () => {
-    const h = await makeHarness();
-    // TASK-100 — a skill declares no caps, so every candidate is 'inert' with
-    // empty hosts/slots; its reach is the connectors it references.
-    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: CATALOG_LINEAR_MANIFEST, bodyMd: 'b' });
-    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: CATALOG_INERT_MANIFEST, bodyMd: 'b' });
-
-    const out = await h.bus.call<SkillsSearchCatalogInput, SkillsSearchCatalogOutput>(
-      'skills:search-catalog',
-      h.ctx(),
-      { intent: 'check my linear issues' },
-    );
-
-    const linear = out.skills.find((s) => s.id === 'linear');
-    expect(linear).toMatchObject({
-      id: 'linear',
-      tier: 'inert',
-      hosts: [],
-      slots: [],
-    });
-    // The inert note skill does not match "linear".
-    expect(out.skills.some((s) => s.id === 'notes')).toBe(false);
-  });
-
-  it('returns [] for blank intent and never errors', async () => {
-    const h = await makeHarness();
-    const out = await h.bus.call<SkillsSearchCatalogInput, SkillsSearchCatalogOutput>(
-      'skills:search-catalog',
-      h.ctx(),
-      { intent: '   ' },
-    );
-    expect(out.skills).toEqual([]);
-  });
-
-  it('treats SQL-injection-shaped intent as a plain no-match string', async () => {
-    const h = await makeHarness();
-    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: CATALOG_LINEAR_MANIFEST, bodyMd: 'b' });
-    const out = await h.bus.call<SkillsSearchCatalogInput, SkillsSearchCatalogOutput>(
-      'skills:search-catalog',
-      h.ctx(),
-      { intent: "'; DROP TABLE skills_v1_skills; --" },
-    );
-    // The catalog is intact (the upsert above still resolves) and the
-    // injection text simply doesn't tokenize into a match.
-    expect(out.skills.some((s) => s.id === 'linear')).toBe(false);
-    const still = await h.bus.call<SkillsListInput, SkillsListOutput>('skills:list', h.ctx(), {});
-    expect(still.skills.some((s) => s.id === 'linear')).toBe(true);
-  });
-
-  it('caps results at the requested limit', async () => {
-    const h = await makeHarness();
-    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: CATALOG_LINEAR_MANIFEST, bodyMd: 'b' });
-    const out = await h.bus.call<SkillsSearchCatalogInput, SkillsSearchCatalogOutput>(
-      'skills:search-catalog',
-      h.ctx(),
-      { intent: 'linear', limit: 0 },
-    );
-    // limit clamps to >= 1, so a single match still returns.
-    expect(out.skills.length).toBeLessThanOrEqual(1);
-  });
-});
-
-describe('@ax/skills catalog admit-queue hooks (TASK-41)', () => {
-  it("catalog:submit (share) snapshots the author's user-scoped skill", async () => {
-    const h = await makeHarness();
-    // Author a user-scoped multi-file skill (the post-TASK-39 "draft to share").
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-    });
-
-    const out = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'share',
-      skillId: 'github',
-      requestedByUserId: 'alice',
-      description: 'share my github skill',
-    });
-    expect(out.created).toBe(true);
-    expect(out.status).toBe('pending');
-
-    const list = await h.bus.call<CatalogListRequestsInput, CatalogListRequestsOutput>(
-      'catalog:list-requests',
-      h.ctx(),
-      {},
-    );
-    const req = list.requests.find((r) => r.skillId === 'github')!;
-    expect(req.kind).toBe('share');
-    expect(req.sourceOwnerUserId).toBe('alice');
-    expect(req.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-    expect(req.manifestYaml).toContain('name: github');
-  });
-
-  it('catalog:submit (share) of a skill the user does not own throws skill-not-found', async () => {
-    const h = await makeHarness();
-    await expect(
-      h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-        kind: 'share',
-        skillId: 'nope',
-        requestedByUserId: 'alice',
-        description: 'd',
-      }),
-    ).rejects.toMatchObject({ code: 'skill-not-found' });
-  });
-
-  it('catalog:submit (cold-start) files a bundle-less request; second dedups', async () => {
-    const h = await makeHarness();
-    const first = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'cold-start',
-      skillId: 'jira',
-      requestedByUserId: 'alice',
-      description: 'I need Jira',
-    });
-    expect(first.created).toBe(true);
-    const second = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'cold-start',
-      skillId: 'jira',
-      requestedByUserId: 'bob',
-      description: 'me too',
-    });
-    expect(second.created).toBe(false);
-    expect(second.requestId).toBe(first.requestId);
-  });
-
-  it('catalog:list-requests returns pending requests with reconstructed files, no tree sha', async () => {
-    const h = await makeHarness();
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-    });
-    await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'share',
-      skillId: 'github',
-      requestedByUserId: 'alice',
-      description: 'share',
-    });
-    await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'cold-start',
-      skillId: 'jira',
-      requestedByUserId: 'bob',
-      description: 'need jira',
-    });
-
-    const { requests } = await h.bus.call<CatalogListRequestsInput, CatalogListRequestsOutput>(
-      'catalog:list-requests',
-      h.ctx(),
-      {},
-    );
-    expect(requests.map((r) => r.skillId).sort()).toEqual(['github', 'jira']);
-    const share = requests.find((r) => r.skillId === 'github')!;
-    expect(share.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-    expect(share).not.toHaveProperty('bundle_tree_sha'); // storage detail must not leak
-    const cold = requests.find((r) => r.skillId === 'jira')!;
-    expect(cold.kind).toBe('cold-start');
-    expect(cold.files).toEqual([]);
-    expect(cold.manifestYaml).toBeNull();
-  });
-
-  it('catalog:admit shares it with everyone, and the author keeps their own', async () => {
-    const h = await makeHarness();
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-    });
-    const sub = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'share',
-      skillId: 'github',
-      requestedByUserId: 'alice',
-      description: 'share',
-    });
-
-    // The user-scoped copy exists; the global one does not — yet.
-    const userBefore = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-      skillId: 'github',
-      scope: 'user',
-      ownerUserId: 'alice',
-    });
-    expect(userBefore.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-    await expect(
-      h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-        skillId: 'github',
-        scope: 'global',
-      }),
-    ).rejects.toMatchObject({ code: 'skill-not-found' });
-
-    const admit = await h.bus.call<CatalogAdmitInput, CatalogAdmitOutput>('catalog:admit', h.ctx(), {
-      requestId: sub.requestId,
-      decision: 'admit',
-      decidedByUserId: 'admin',
-    });
-    expect(admit).toEqual({ skillId: 'github', admitted: true });
-
-    // Promoted into the GLOBAL catalog with the bundle intact (shipped == reviewed).
-    const global = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-      skillId: 'github',
-      scope: 'global',
-    });
-    expect(global.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-    expect(global.manifestYaml).toContain('name: github');
-
-    // The author's own copy stays as it was.
-    expect(
-      await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-        skillId: 'github',
-        scope: 'user',
-        ownerUserId: 'alice',
-      }),
-    ).toEqual(userBefore);
-
-    // Request marked admitted; queue empty.
-    const { requests } = await h.bus.call<CatalogListRequestsInput, CatalogListRequestsOutput>(
-      'catalog:list-requests',
-      h.ctx(),
-      {},
-    );
-    expect(requests.length).toBe(0);
-  });
-
-  it('catalog:admit never lands on a company skill that is there already', async () => {
-    const h = await makeHarness();
-    const skill = { manifestYaml: DEFAULT_MANIFEST, bodyMd: SAMPLE_BODY };
-    await h.bus.call('skills:upsert', h.ctx(), { ...skill, defaultAttached: true });
-    await givePersonSkill(h, { ...skill, bodyMd: 'Newer.', ownerUserId: 'alice' });
-    const { requestId } = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'share', skillId: 'github', requestedByUserId: 'alice', description: 'share',
-    });
-    // It has the same name, so an admin has to look at the two first.
-    await expect(
-      h.bus.call('catalog:admit', h.ctx(), { requestId, decision: 'admit', decidedByUserId: 'admin' }),
-    ).rejects.toMatchObject({ code: 'skill-exists' });
-    expect(
-      await h.bus.call('skills:get', h.ctx(), { skillId: 'github', scope: 'global' }),
-    ).toMatchObject({ bodyMd: SAMPLE_BODY, defaultAttached: true });
-  });
-
-  it('catalog:admit reject closes the request without promoting', async () => {
-    const h = await makeHarness();
-    const sub = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'cold-start',
-      skillId: 'jira',
-      requestedByUserId: 'alice',
-      description: 'need jira',
-    });
-    const out = await h.bus.call<CatalogAdmitInput, CatalogAdmitOutput>('catalog:admit', h.ctx(), {
-      requestId: sub.requestId,
-      decision: 'reject',
-      decidedByUserId: 'admin',
-    });
-    expect(out.admitted).toBe(false);
-    await expect(
-      h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-        skillId: 'jira',
-        scope: 'global',
-      }),
-    ).rejects.toMatchObject({ code: 'skill-not-found' });
-  });
-
-  it('catalog:admit of a cold-start request is not promotable', async () => {
-    const h = await makeHarness();
-    const sub = await h.bus.call<CatalogSubmitInput, CatalogSubmitOutput>('catalog:submit', h.ctx(), {
-      kind: 'cold-start',
-      skillId: 'jira',
-      requestedByUserId: 'alice',
-      description: 'need jira',
-    });
-    await expect(
-      h.bus.call<CatalogAdmitInput, CatalogAdmitOutput>('catalog:admit', h.ctx(), {
-        requestId: sub.requestId,
-        decision: 'admit',
-        decidedByUserId: 'admin',
-      }),
-    ).rejects.toMatchObject({ code: 'cold-start-not-promotable' });
   });
 });
 

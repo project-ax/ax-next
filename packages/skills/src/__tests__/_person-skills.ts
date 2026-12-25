@@ -2,6 +2,7 @@ import type { TestHarness } from '@ax/test-harness';
 import type { Kysely } from 'kysely';
 import { manifestColumns } from '../_row-mappers.js';
 import { createBlobBundleStore, type BlobBundleStore } from '../blob-bundle-store.js';
+import { lockPersonsSkills } from '../locks.js';
 import { parseSkillManifest } from '../manifest.js';
 import type { SkillsDatabase } from '../migrations.js';
 import type { BundleFile } from '../types.js';
@@ -28,6 +29,8 @@ export interface PersonSkill {
 export interface PersonSkills extends UserSkillsStore {
   /** Add one, or change the one with this id. */
   upsert(skill: PersonSkill): Promise<void>;
+  /** Take this row away, and do nothing about what is shared. */
+  delete(ownerUserId: string, id: string): Promise<void>;
 }
 
 export function personSkills(db: Kysely<SkillsDatabase>, bundles: BlobBundleStore): PersonSkills {
@@ -56,6 +59,12 @@ export function personSkills(db: Kysely<SkillsDatabase>, bundles: BlobBundleStor
         })
         .onConflict((conflict) => conflict.columns(['owner_user_id', 'skill_id']).doUpdateSet(row))
         .execute();
+    },
+    async delete(ownerUserId, id) {
+      await db.transaction().execute(async (tx) => {
+        await lockPersonsSkills(tx, ownerUserId);
+        await tx.deleteFrom('skills_v1_user_skills').where('owner_user_id', '=', ownerUserId).where('skill_id', '=', id).execute();
+      });
     },
   };
 }

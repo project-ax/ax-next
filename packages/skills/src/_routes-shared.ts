@@ -8,8 +8,8 @@ import { STEPS_MAX } from './skill-text.js';
 //
 // This file is MODULE-PRIVATE to the @ax/skills package — NOT part of the
 // public index.ts surface. It exists solely to avoid duplicating guards,
-// body parsing, and schema definitions across admin-routes.ts, catalog-routes.ts
-// and skills-routes.ts (Invariant I4: one source of truth per concept).
+// body parsing, and schema definitions across admin-routes.ts and skills-routes.ts
+// (Invariant I4: one source of truth per concept).
 //
 // Copied from @ax/credentials-admin-routes/shared.ts per Invariant I2 (no
 // cross-plugin imports). If the shared surface needs to change, change it
@@ -103,7 +103,6 @@ export function parseRequestBody(body: Buffer, maxBytes = ADMIN_BODY_MAX_BYTES):
  */
 export const SKILLS_OWN_BAD_REQUEST_CODES = [
   'invalid-payload',
-  'cold-start-not-promotable',
   'invalid-bundle-file',
 ] as const;
 
@@ -127,10 +126,6 @@ export function writeServiceError(res: RouteResponse, err: unknown): boolean {
       res.status(404).json({ error: err.message });
       return true;
     }
-    if (err.code === 'request-not-found') {
-      res.status(404).json({ error: err.message });
-      return true;
-    }
     // TASK-690: writing a bundle goes through `blob:put`, which throws code
     // 'rejected' with a host-authored, person-facing sentence when a
     // `blob:pre-put` subscriber (the per-person storage limit) refuses. That is
@@ -139,7 +134,7 @@ export function writeServiceError(res: RouteResponse, err: unknown): boolean {
       res.status(413).json({ error: err.message, code: 'storage-full' });
       return true;
     }
-    if (err.code === 'request-already-decided' || err.code === 'skill-exists' || err.code === 'changed') {
+    if (err.code === 'skill-exists' || err.code === 'changed') {
       res.status(409).json({ error: err.message, code: err.code });
       return true;
     }

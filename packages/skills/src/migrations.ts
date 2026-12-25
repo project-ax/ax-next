@@ -21,7 +21,7 @@ import type { OfferFile, OfferKind } from './types.js';
  *
  *   skills_v1_user_attachments — per-(user, agent) skill activation (TASK-33).
  *   A self-serve layer that sits ABOVE the admin-managed agent-global
- *   attachments owned by @ax/agents: a user activates a catalog skill on
+ *   attachments owned by @ax/agents: a user activates a company skill on
  *   THEIR agent without affecting others. Keyed by the compound primary key
  *   (owner_user_id, agent_id, skill_id). `agent_id` is an opaque scoping key
  *   — no FK to agents_v1_agents (cross-plugin FKs are banned), so deleting an
@@ -138,17 +138,12 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
     )
   `.execute(db);
 
-  // skills_v1_catalog_requests — the admit-to-catalog queue (JIT §6D, §11.6).
-  // BOTH cold-start "a user needed X" requests AND share-to-catalog
-  // submissions land here. A share request is an IMMUTABLE SNAPSHOT of the
-  // source user-scoped skill at submit time: manifest_yaml/body_md verbatim
-  // (the SKILL.md index) + bundle_tree_sha (the content-addressed pointer to
-  // the extra-file bytes, NULL for a single-file skill). Snapshotting at
-  // submit guarantees the bytes the admin reviews are exactly the bytes
-  // admit promotes (no review-vs-ship drift). Cold-start rows carry NULL for
-  // all three snapshot columns. `source_owner_user_id` is the user whose
-  // editable working copy admit retires (NULL for cold-start). `status`:
-  // 'pending' | 'admitted' | 'rejected'.
+  // skills_v1_catalog_requests — the queue AX had before
+  // skills_v1_share_requests. Nothing new comes in (old-share-requests.ts). Two
+  // kinds are in it: 'share', with a snapshot of the skill as it was asked for
+  // (manifest_yaml, body_md, and bundle_tree_sha for its files), and
+  // 'cold-start', a skill somebody needed that nobody had, with none of those.
+  // `status`: 'pending' | 'admitted' | 'rejected'.
   await sql`
     CREATE TABLE IF NOT EXISTS skills_v1_catalog_requests (
       request_id           TEXT PRIMARY KEY,
@@ -168,9 +163,7 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
     )
   `.execute(db);
 
-  // Dedup: at most one PENDING request per skill_id (a decided request frees
-  // the id for re-submission). Partial unique index — the DB enforces the
-  // §13 "deduped" guarantee even under a SELECT-then-INSERT race.
+  // At most one waiting request per skill_id.
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS skills_v1_catalog_requests_one_pending
       ON skills_v1_catalog_requests (skill_id)
@@ -501,14 +494,8 @@ export interface SkillFileRow {
   contents: string;
 }
 
-/**
- * Admit-queue request row. A share request snapshots the source user-scoped
- * skill (manifest_yaml/body_md verbatim + bundle_tree_sha pointer); a
- * cold-start request leaves the snapshot columns NULL. `bundle_tree_sha` is a
- * storage detail — never surfaced in a hook payload (bundles cross hook
- * boundaries as files[]).
- */
-export interface CatalogRequestRow {
+/** A row of the queue AX had before `skills_v1_share_requests` (old-share-requests.ts). */
+export interface OldRequestRow {
   request_id: string;
   kind: 'share' | 'cold-start';
   skill_id: string;
@@ -613,7 +600,7 @@ export interface SkillsDatabase {
   skills_v1_user_skills: UserSkillsRow;
   skills_v1_user_attachments: UserAttachmentRow;
   skills_v1_skill_files: SkillFileRow;
-  skills_v1_catalog_requests: CatalogRequestRow;
+  skills_v1_catalog_requests: OldRequestRow;
   skills_v1_quarantine: QuarantineRow;
   skills_v1_approved_caps: ApprovedCapRow;
   skills_v1_authored: AuthoredSkillRow;

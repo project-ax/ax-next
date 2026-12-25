@@ -511,7 +511,7 @@ describe('skill-install canary: apply-capability-grant', () => {
     });
     harnesses.push(h);
 
-    // 1. Install the linear skill into the global catalog.
+    // 1. Add the linear skill to the company's.
     await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
       manifestYaml: LINEAR_MANIFEST,
       bodyMd: 'Body.',

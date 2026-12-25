@@ -13,14 +13,12 @@ import { collectBundleRefs } from './blob-refs-store.js';
 import { checkForUpdates } from './check-updates.js';
 import { createBlobBundleStore } from './blob-bundle-store.js';
 import { validateBundleFiles } from './bundle-files.js';
-import { classifyTier } from './catalog-tier.js';
 import { parseSkillManifest } from './manifest.js';
 import { runSkillsMigration, type SkillsDatabase } from './migrations.js';
 import { migrateSkillCapabilitiesToConnectors } from './cap-migration.js';
 import { createSkillsStore } from './store.js';
 import { createUserSkillsStore } from './user-store.js';
 import { createUserAttachmentsStore } from './user-attachments-store.js';
-import { createCatalogRequestsStore } from './catalog-requests-store.js';
 import { createApprovedCapsStore, type ApprovedCapSubject } from './approved-caps-store.js';
 import { createAgentPurgeStore } from './agent-purge-store.js';
 import { createOffersStore } from './offers-store.js';
@@ -33,7 +31,6 @@ import { lookUpAuthors } from './author-names.js';
 import { buildTurnList, type PersonSkills, type TurnListEntry } from './turn-list.js';
 import { applyMove, planMove, planSkills } from './move-to-shared.js';
 import { registerAdminSkillsRoutes } from './admin-routes.js';
-import { registerCatalogRoutes } from './catalog-routes.js';
 import { registerSkillsRoutes } from './skills-routes.js';
 import {
   SkillsCheckForUpdatesOutputSchema,
@@ -48,10 +45,6 @@ import {
   SkillsAttachForUserOutputSchema,
   SkillsListUserAttachmentsOutputSchema,
   SkillsDetachForUserOutputSchema,
-  SkillsSearchCatalogOutputSchema,
-  CatalogSubmitOutputSchema,
-  CatalogListRequestsOutputSchema,
-  CatalogAdmitOutputSchema,
   SkillsApprovedCapsListOutputSchema,
   SkillsApprovedCapsRevokeOutputSchema,
   SkillsProposeOutputSchema,
@@ -88,14 +81,6 @@ import type {
   SkillsListUserAttachmentsOutput,
   SkillsDetachForUserInput,
   SkillsDetachForUserOutput,
-  SkillsSearchCatalogInput,
-  SkillsSearchCatalogOutput,
-  CatalogSubmitInput,
-  CatalogSubmitOutput,
-  CatalogListRequestsInput,
-  CatalogListRequestsOutput,
-  CatalogAdmitInput,
-  CatalogAdmitOutput,
   SkillsApprovedCapsListInput,
   SkillsApprovedCapsListOutput,
   SkillsApprovedCapsRevokeInput,
@@ -179,9 +164,9 @@ function resolveApprovedCapSubject(input: {
 // ---------------------------------------------------------------------------
 // @ax/skills plugin
 //
-// Registers the `skills:*` service hooks and three sets of HTTP routes:
-// /api/skill* (a person's own, with offers and sharing), /admin/skills* (the
-// company's) and /admin/catalog/* (old requests to share).
+// Registers the `skills:*` service hooks and two sets of HTTP routes:
+// /api/skill* (a person's own, with offers and sharing) and /admin/skills* (the
+// company's).
 //
 // Manifest decisions:
 //   - `calls: ['database:get-instance', 'http:register-route', 'auth:require-user']`
@@ -224,10 +209,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         'skills:attach-for-user',
         'skills:list-user-attachments',
         'skills:detach-for-user',
-        'skills:search-catalog',
-        'catalog:submit',
-        'catalog:list-requests',
-        'catalog:admit',
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
         // An agent offers a skill; its person reads it and says yes or no.
@@ -313,10 +294,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       const store = createSkillsStore(db, bundleStore);
       const userStore = createUserSkillsStore(db, bundleStore);
       const attachmentsStore = createUserAttachmentsStore(db);
-      // Reuse the shared content-addressed bundle store so a share snapshot
-      // dedups against the source skill's own bundle and admit re-derives the
-      // SAME sha when it registers the bundle in the global catalog.
-      const catalogRequestsStore = createCatalogRequestsStore(db, bundleStore);
       const approvedCapsStore = createApprovedCapsStore(db);
       const shares = createShareStore(db, bundleStore);
 
@@ -525,29 +502,15 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         'skills:delete',
         PLUGIN_NAME,
         async (ctx, input) => {
-          const scope = input.scope ?? 'global';
-
-          if (scope === 'user') {
-            const ownerUserId = requireOwner(input.ownerUserId);
-            await userStore.delete(ownerUserId, input.skillId);
-            // NOTE: credential purge is intentionally SKIPPED for user-scoped skills.
-            // The `skill:<id>:<slot>` ref scheme is global-namespaced. Running purge
-            // here could delete the same-id GLOBAL skill's credential rows — a
-            // cross-scope deletion bug. User-scoped skill credential lifecycle
-            // is deferred until the ref scheme gains scope awareness.
-            return {};
+          // As with `skills:upsert`: whoever means a person's must not get the company's.
+          const { scope = 'global', ownerUserId } = input as { scope?: unknown; ownerUserId?: unknown };
+          if (scope !== 'global' || ownerUserId !== undefined) {
+            throw new PluginError({
+              code: 'invalid-payload',
+              plugin: PLUGIN_NAME,
+              message: "skills:delete deletes the company's skills only",
+            });
           }
-
-          // scope === 'global'. An attachment left on an agent doesn't hold a
-          // skill in place: it brings nothing to a session (that list is
-          // skills:for-turn), and no screen can take it off any more.
-
-          // TASK-100 — a skill no longer declares credential slots (its reach is
-          // its connectors), so deleting a skill never leaves orphan skill-keyed
-          // credential rows: the old read-slots → delete → purgeSkillCredentials
-          // dance is gone. A connector's credentials are owned + cleaned up by
-          // @ax/connectors / @ax/credentials, independent of the skill row.
-          //
           // Its author keeps it, as when they stop sharing it, unless auth says there is no such person any more.
           await shares.deleteCompanySkill(
             input.skillId,
@@ -788,185 +751,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         { returns: SkillsDetachForUserOutputSchema },
       );
 
-      // -----------------------------------------------------------------------
-      // skills:search-catalog (TASK-34) — read-only intent→candidate matcher
-      // backing the model-facing skill broker (JIT surfacing spine, design
-      // §11.1). The untrusted `intent` is matched IN MEMORY over the global
-      // catalog (store.list()) so it never reaches SQL — a SQL-injection-shaped
-      // string is just a no-match. TASK-100 — a skill declares no capabilities,
-      // so `tier` is always 'inert' and `hosts`/`slots` are empty (a skill's
-      // reach is the connectors it references; the broker surfaces those
-      // separately via the connector approval card).
-      // -----------------------------------------------------------------------
-      bus.registerService<SkillsSearchCatalogInput, SkillsSearchCatalogOutput>(
-        'skills:search-catalog',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const intent = typeof input.intent === 'string' ? input.intent.trim().toLowerCase() : '';
-          const rawLimit = typeof input.limit === 'number' ? Math.floor(input.limit) : 10;
-          const limit = Math.max(1, Math.min(50, rawLimit));
-          if (intent.length === 0) return { skills: [] };
-
-          const tokens = intent.split(/[^a-z0-9]+/).filter((t) => t.length > 0);
-          if (tokens.length === 0) return { skills: [] };
-
-          const catalog = await store.list(); // global catalog: SkillSummary[]
-          const scored = catalog
-            .map((s) => {
-              const hay = `${s.id} ${s.description}`.toLowerCase();
-              const score = tokens.reduce((n, t) => (hay.includes(t) ? n + 1 : n), 0);
-              return { s, score };
-            })
-            .filter((x) => x.score > 0)
-            .sort((a, b) => b.score - a.score || a.s.id.localeCompare(b.s.id))
-            .slice(0, limit);
-
-          return {
-            skills: scored.map(({ s }) => ({
-              id: s.id,
-              description: s.description,
-              tier: classifyTier(),
-              hosts: [],
-              slots: [],
-            })),
-          };
-        },
-        { returns: SkillsSearchCatalogOutputSchema },
-      );
-
-      // -----------------------------------------------------------------------
-      // catalog:submit (TASK-41) — file an admit-to-catalog request. Two kinds:
-      //   share      — the requester promotes their OWN user-scoped skill; we
-      //                snapshot its bundle (manifest/body verbatim + extra files)
-      //                so admit ships exactly the reviewed bytes (no drift).
-      //   cold-start — a bundle-less "a user needed X" wishlist item.
-      // requestedByUserId is host-supplied (the authenticated caller); a share
-      // can only reference the requester's own skill (sourceOwner == requester).
-      // Dedup: one pending request per skill_id (store + partial unique index).
-      // -----------------------------------------------------------------------
-      bus.registerService<CatalogSubmitInput, CatalogSubmitOutput>(
-        'catalog:submit',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          if (input.kind === 'share') {
-            const detail = await userStore.get(input.requestedByUserId, input.skillId);
-            if (detail === null) {
-              throw new PluginError({
-                code: 'skill-not-found',
-                plugin: PLUGIN_NAME,
-                message: `user '${input.requestedByUserId}' has no skill '${input.skillId}' to share`,
-              });
-            }
-            const { request, created } = await catalogRequestsStore.submitShare({
-              skillId: input.skillId,
-              requestedByUserId: input.requestedByUserId,
-              description: input.description ?? detail.description,
-              manifestYaml: detail.manifestYaml,
-              bodyMd: detail.bodyMd,
-              files: detail.files,
-            });
-            return { requestId: request.requestId, created, status: request.status };
-          }
-          // cold-start
-          const { request, created } = await catalogRequestsStore.submitColdStart({
-            skillId: input.skillId,
-            requestedByUserId: input.requestedByUserId,
-            description: input.description,
-          });
-          return { requestId: request.requestId, created, status: request.status };
-        },
-        { returns: CatalogSubmitOutputSchema },
-      );
-
-      // -----------------------------------------------------------------------
-      // catalog:list-requests (TASK-41) — the admin review feed. Defaults to
-      // pending. A share request reconstructs its snapshot files (storage-
-      // agnostic files[] — the tree SHA stays internal). Read-only.
-      // -----------------------------------------------------------------------
-      bus.registerService<CatalogListRequestsInput, CatalogListRequestsOutput>(
-        'catalog:list-requests',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const status = input.status ?? 'pending';
-          if (status !== 'pending' && status !== 'all') {
-            // Decided-status filters are a TASK-45 refinement; MVP serves
-            // pending (the actionable queue) + all.
-            const requests = (await catalogRequestsStore.listPending()).filter(
-              (r) => r.status === status,
-            );
-            return { requests };
-          }
-          // 'pending' and 'all' both serve the actionable pending set today;
-          // decided-request history is a TASK-45 refinement (YAGNI now). The
-          // `status` field exists on the input so the hook surface is stable.
-          return { requests: await catalogRequestsStore.listPending() };
-        },
-        { returns: CatalogListRequestsOutputSchema },
-      );
-
-      // -----------------------------------------------------------------------
-      // catalog:admit — an answer to a request in the old queue. The requests to
-      // share are answered the way `skills:answer-share` does it, so a yes never
-      // lands on another skill and the author keeps their own copy. A cold-start
-      // request has no skill to share, so it can only be closed.
-      // -----------------------------------------------------------------------
-      bus.registerService<CatalogAdmitInput, CatalogAdmitOutput>(
-        'catalog:admit',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const request = await catalogRequestsStore.get(input.requestId);
-          if (request === null) {
-            throw new PluginError({
-              code: 'request-not-found',
-              plugin: PLUGIN_NAME,
-              message: `catalog request '${input.requestId}' does not exist`,
-            });
-          }
-          if (request.status !== 'pending') {
-            throw new PluginError({
-              code: 'request-already-decided',
-              plugin: PLUGIN_NAME,
-              message: `catalog request '${input.requestId}' is already ${request.status}`,
-            });
-          }
-
-          if (request.kind !== 'share') {
-            if (input.decision === 'admit') {
-              throw new PluginError({
-                code: 'cold-start-not-promotable',
-                plugin: PLUGIN_NAME,
-                message: `request '${input.requestId}' is a cold-start with no bundle to promote — author the skill, then reject`,
-              });
-            }
-            await catalogRequestsStore.markDecided(input.requestId, 'rejected', input.decidedByUserId);
-            return { admitted: false };
-          }
-
-          const result =
-            input.decision === 'admit'
-              ? // Whoever asks here wasn't shown a version it would replace, so it can only be a new skill.
-                await shares.accept(input.requestId, input.decidedByUserId, null)
-              : await shares.decline(input.requestId, input.decidedByUserId);
-          if (result === 'declined') return { admitted: false };
-          if (typeof result === 'string') {
-            throw new PluginError({
-              code: 'request-already-decided',
-              plugin: PLUGIN_NAME,
-              message: `catalog request '${input.requestId}' is already decided`,
-            });
-          }
-          if (result.status !== 'shared') {
-            throw new PluginError({
-              code: 'skill-exists',
-              plugin: PLUGIN_NAME,
-              message: 'the company already has this skill, or one with its name',
-            });
-          }
-          return { skillId: result.companyId, admitted: true };
-        },
-        { returns: CatalogAdmitOutputSchema },
-      );
-
       bus.registerService<SkillsApprovedCapsListInput, SkillsApprovedCapsListOutput>(
         'skills:approved-caps-list',
         PLUGIN_NAME,
@@ -1102,8 +886,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       try {
         const adminUnregisters = await registerAdminSkillsRoutes(bus, initCtx);
         routeUnregisters.push(...adminUnregisters);
-        const catalogUnregisters = await registerCatalogRoutes(bus, initCtx);
-        routeUnregisters.push(...catalogUnregisters);
         const skillsUnregisters = await registerSkillsRoutes(bus, initCtx, {
           canTeach,
           offers,

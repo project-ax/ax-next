@@ -314,7 +314,7 @@ export async function registerAdminSkillsRoutes(
     // If a later route fails to register (e.g. duplicate path), unwind the
     // ones that already went live before rethrowing — otherwise this throws
     // before returning `unregisters` and the plugin-level catch can't reach
-    // the already-registered route, leaking it. (Mirrors registerCatalogRoutes.)
+    // the already-registered route, leaking it.
     while (unregisters.length > 0) {
       const fn = unregisters.pop();
       try {

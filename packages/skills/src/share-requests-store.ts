@@ -20,7 +20,7 @@ import { buildSkillManifestYaml, parseSkillManifest, renameSkillManifest, skillI
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { BlobBundleStore } from './blob-bundle-store.js';
 import { bodyDigest, manifestColumns, readsKey, rowsToStoredSkills, type TurnSkillRow } from './_row-mappers.js';
-import { closeOldShare, readOldShares, type OldShare } from './catalog-requests-store.js';
+import { closeOldShare, readOldShares, type OldShare } from './old-share-requests.js';
 import { lockCompanysSkills, lockPersonsSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
 import { DESCRIPTION_MAX } from './skill-text.js';

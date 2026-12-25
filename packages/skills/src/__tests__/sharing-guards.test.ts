@@ -467,22 +467,16 @@ describe('files that can’t be read', () => {
     expect(await f.requests()).toMatchObject([{ unreadable: 'request' }]);
   });
 
-  it('the old way of answering refuses it as well', async () => {
+  it('of one from the old queue, too', async () => {
     const { f, lost } = await losing();
-    await f.give('noor', 'triage', { files: FILES });
-    const requestId = await f.asked('noor', 'triage');
-    lost.on = true;
-    // `catalog:admit` answers what waits in the old queue, so it goes there.
-    const { bundle_tree_sha } = await f.db
-      .selectFrom('skills_v1_share_requests')
-      .select('bundle_tree_sha')
-      .where('request_id', '=', requestId)
-      .executeTakeFirstOrThrow();
+    await f.give('dana', 'old', { title: 'Old', files: FILES });
+    const { bundle_tree_sha } = await f.db.selectFrom('skills_v1_user_skills').select('bundle_tree_sha').executeTakeFirstOrThrow();
     const old = await askedLongAgo(f, 'dana', 'old', { title: 'Old' });
     await f.db.updateTable('skills_v1_catalog_requests').set({ bundle_tree_sha }).where('request_id', '=', old).execute();
-    await expect(
-      f.h.bus.call('catalog:admit', f.h.ctx(), { requestId: old, decision: 'admit', decidedByUserId: 'ada' }),
-    ).rejects.toThrow();
+    lost.on = true;
+    const [request] = await f.requests();
+    expect(request).toMatchObject({ requestId: old, unreadable: 'request' });
+    expect(await f.answers('ada', request!, 'yes')).toMatchObject({ status: 409, body: { code: 'unreadable' } });
     expect(await f.titles('sam')).toEqual([]);
   });
 });

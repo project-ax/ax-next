@@ -920,7 +920,12 @@ describe('a request from before', () => {
 
   it('that asked for a skill nobody had isn’t about sharing', async () => {
     const f = await boot();
-    await f.h.bus.call('catalog:submit', f.h.ctx(), { kind: 'cold-start', skillId: 'wanted', requestedByUserId: 'noor', description: 'x' });
+    const requestId = await askedLongAgo(f, 'noor', 'wanted');
+    await f.db
+      .updateTable('skills_v1_catalog_requests')
+      .set({ kind: 'cold-start', source_owner_user_id: null, manifest_yaml: null, body_md: null })
+      .where('request_id', '=', requestId)
+      .execute();
     expect(await f.requests()).toEqual([]);
   });
 });

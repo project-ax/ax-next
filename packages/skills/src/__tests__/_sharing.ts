@@ -159,7 +159,7 @@ async function waiting(f: Fixture, who: string, id: string): Promise<{ rows: str
   return { rows: rows.map((r) => r.request_id) };
 }
 
-/** A request in the queue AX had before, as `catalog:submit` left it. */
+/** A request in the queue AX had before, as it was left there. */
 export async function askedLongAgo(
   f: Fixture,
   who: string,

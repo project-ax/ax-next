@@ -17,7 +17,7 @@ const FILES: BundleFile[] = [{ path: 'form.md', contents: 'Fill this in.\n' }];
 
 const asWas = { title: 'Ticket triage', steps: 'The old steps.\n', extra: 'connectors:\n  - linear\nlicense: MIT\n', files: FILES };
 
-/** Everyone has `who`'s skill, and `who` has no copy: the rows as `catalog:admit` left them. */
+/** Everyone has `who`'s skill, and `who` has no copy: the rows as a yes in the old queue left them. */
 async function fromBefore(f: Sharing, who = 'noor', id = 'triage', skill: Given = asWas): Promise<void> {
   const { title = 'Ticket triage', description = 'Sort new tickets.', steps = 'The old steps.\n', extra = '', files = [] } = skill;
   const requestId = await askedLongAgo(f, who, id, skill);

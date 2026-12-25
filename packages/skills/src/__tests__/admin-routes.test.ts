@@ -764,22 +764,4 @@ describe('/admin/skills handlers', () => {
     expect(statusOf()).toBe(413);
     expect(bodyOf()).toEqual({ error: reason, code: 'storage-full' });
   });
-
-  it('maps catalog admit error codes to HTTP statuses', () => {
-    const cases: Array<[string, number]> = [
-      ['request-not-found', 404],
-      ['request-already-decided', 409],
-      ['cold-start-not-promotable', 400],
-      ['invalid-bundle-file', 400],
-    ];
-    for (const [code, status] of cases) {
-      const { res, statusOf } = mkRes();
-      const handled = writeServiceError(
-        res,
-        new PluginError({ code, plugin: '@ax/skills', message: 'x' }),
-      );
-      expect(handled).toBe(true);
-      expect(statusOf()).toBe(status);
-    }
-  });
 });

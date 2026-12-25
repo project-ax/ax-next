@@ -7,10 +7,8 @@
  */
 
 import { z, type ZodType } from 'zod';
-import type { SkillTier } from './catalog-tier.js';
 import type { ApprovedCapEntry } from './approved-caps-store.js';
 export type { CapabilitySlot, McpServerSpec, SkillCapabilities } from '@ax/skills-parser';
-export type { SkillTier } from './catalog-tier.js';
 
 export interface SkillSummary {
   id: string;
@@ -110,12 +108,9 @@ export interface SkillsUpsertOutput {
   created: boolean;
 }
 
+/** Only the company's skills. A person deletes their own on the Skills page. */
 export interface SkillsDeleteInput {
   skillId: string;
-  /** 'global' (default) = admin-managed table; 'user' = user-private table. */
-  scope?: 'global' | 'user';
-  /** Required when scope === 'user'. */
-  ownerUserId?: string;
 }
 export type SkillsDeleteOutput = Record<string, never>;
 
@@ -309,33 +304,6 @@ export interface SkillsDetachForUserOutput {
 }
 
 // ---------------------------------------------------------------------------
-// Catalog search (TASK-34, JIT surfacing spine — design §11.1). Read-only:
-// match a free-text intent against the GLOBAL catalog and return candidate
-// summaries the model can act on. Storage-agnostic — `tier` is derived from
-// declared capabilities (one source of truth, no row), `hosts`/`slots` are
-// already public in the manifest. Alternate impl: keyword today, vector
-// tomorrow; the payload is impl-agnostic.
-// ---------------------------------------------------------------------------
-export interface SkillsSearchCatalogInput {
-  /** Free-text intent/keywords from the model. UNTRUSTED — never reaches SQL. */
-  intent: string;
-  /** Max candidates to return. Clamped to [1, 50]; defaults to 10. */
-  limit?: number;
-}
-export interface CatalogCandidate {
-  id: string;
-  description: string;
-  tier: SkillTier;
-  /** Hostnames the skill is allowed to reach (already public in the manifest). */
-  hosts: string[];
-  /** Credential slot names the skill declares. */
-  slots: string[];
-}
-export interface SkillsSearchCatalogOutput {
-  skills: CatalogCandidate[];
-}
-
-// ---------------------------------------------------------------------------
 // Runtime `returns` contracts for the `skills:*` service hooks (ARCH-13,
 // the non-IPC / non-boundary long tail spun out of ARCH-6 #150).
 //
@@ -355,8 +323,8 @@ export interface SkillsSearchCatalogOutput {
 // the drift guard.
 // ---------------------------------------------------------------------------
 // TASK-100 — the SkillCapabilities / CapabilitySlot / McpServerSpec zod schemas
-// were removed: a skill's hook payloads (SkillSummary / ResolvedSkill / the
-// catalog candidate) no longer carry a capability block. The Capabilities shape
+// were removed: a skill's hook payloads (SkillSummary / ResolvedSkill) no longer
+// carry a capability block. The Capabilities shape
 // is still validated where it belongs — on the CONNECTOR, by @ax/connectors'
 // own CapabilitiesSchema.
 
@@ -461,116 +429,6 @@ export const SkillsListUserAttachmentsOutputSchema = z.object({
 export const SkillsDetachForUserOutputSchema = z.object({
   removed: z.boolean(),
 }) as unknown as ZodType<SkillsDetachForUserOutput>;
-
-const CatalogCandidateSchema = z.object({
-  id: z.string(),
-  description: z.string(),
-  tier: z.union([z.literal('inert'), z.literal('bounded'), z.literal('registry')]),
-  hosts: z.array(z.string()),
-  slots: z.array(z.string()),
-});
-
-export const SkillsSearchCatalogOutputSchema = z.object({
-  skills: z.array(CatalogCandidateSchema),
-}) as unknown as ZodType<SkillsSearchCatalogOutput>;
-
-// ---------------------------------------------------------------------------
-// Admit-to-catalog queue (TASK-41, JIT §6D / §11.6). The self-healing
-// catalog's admit queue: BOTH cold-start "a user needed X" requests and
-// share-to-catalog submissions land here; an admin admits a share (promote +
-// retire the author's working copy) or rejects. Storage-agnostic — a share's
-// bundle crosses the boundary as files[] (NEVER a tree sha); the snapshot's
-// content-addressed pointer is an internal storage detail. Alternate impl: a
-// generic approval queue.
-// ---------------------------------------------------------------------------
-export type CatalogSubmitInput =
-  | {
-      kind: 'share';
-      /** The catalog id to propose; must be the requester's own user-scoped skill. */
-      skillId: string;
-      /** The authenticated user sharing their own skill (host-supplied). */
-      requestedByUserId: string;
-      description?: string;
-    }
-  | {
-      kind: 'cold-start';
-      /** A proposed slug for the missing capability (dedup key). */
-      skillId: string;
-      requestedByUserId: string;
-      /** What the user wanted — free text the admin triages. */
-      description: string;
-    };
-export interface CatalogSubmitOutput {
-  requestId: string;
-  /** false when a pending request for this skillId already existed (deduped). */
-  created: boolean;
-  status: 'pending' | 'admitted' | 'rejected';
-}
-
-/** One admit-queue request as seen by the admin review surface. */
-export interface CatalogRequest {
-  requestId: string;
-  kind: 'share' | 'cold-start';
-  skillId: string;
-  requestedByUserId: string;
-  sourceOwnerUserId: string | null;
-  status: 'pending' | 'admitted' | 'rejected';
-  description: string;
-  createdAt: string;
-  /** Snapshot of the submitted bundle (share only; null for cold-start). */
-  manifestYaml: string | null;
-  bodyMd: string | null;
-  /** Extra (non-SKILL.md) files of the snapshot. [] for cold-start/single-file. */
-  files: BundleFile[];
-}
-export interface CatalogListRequestsInput {
-  /** Defaults to 'pending'. */
-  status?: 'pending' | 'admitted' | 'rejected' | 'all';
-}
-export interface CatalogListRequestsOutput {
-  requests: CatalogRequest[];
-}
-
-export interface CatalogAdmitInput {
-  requestId: string;
-  decision: 'admit' | 'reject';
-  /** The authenticated admin deciding (host-supplied). */
-  decidedByUserId: string;
-}
-export interface CatalogAdmitOutput {
-  /** The promoted catalog id (present on a successful admit). */
-  skillId?: string;
-  admitted: boolean;
-}
-
-export const CatalogSubmitOutputSchema = z.object({
-  requestId: z.string(),
-  created: z.boolean(),
-  status: z.union([z.literal('pending'), z.literal('admitted'), z.literal('rejected')]),
-}) as unknown as ZodType<CatalogSubmitOutput>;
-
-const CatalogRequestSchema = z.object({
-  requestId: z.string(),
-  kind: z.union([z.literal('share'), z.literal('cold-start')]),
-  skillId: z.string(),
-  requestedByUserId: z.string(),
-  sourceOwnerUserId: z.string().nullable(),
-  status: z.union([z.literal('pending'), z.literal('admitted'), z.literal('rejected')]),
-  description: z.string(),
-  createdAt: z.string(),
-  manifestYaml: z.string().nullable(),
-  bodyMd: z.string().nullable(),
-  files: z.array(BundleFileSchema),
-});
-
-export const CatalogListRequestsOutputSchema = z.object({
-  requests: z.array(CatalogRequestSchema),
-}) as unknown as ZodType<CatalogListRequestsOutput>;
-
-export const CatalogAdmitOutputSchema = z.object({
-  skillId: z.string().optional(),
-  admitted: z.boolean(),
-}) as unknown as ZodType<CatalogAdmitOutput>;
 
 // ---- Approved capabilities (Phase 4) --------------------------------------
 // What a person allowed one agent for a skill or connector it wrote itself. No
