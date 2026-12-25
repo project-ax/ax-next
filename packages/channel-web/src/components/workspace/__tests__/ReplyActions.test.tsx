@@ -2,10 +2,16 @@
 import { freezeClock, NOON, thawClock } from '@/test-utils/time';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as parser from 'mdast-util-from-markdown';
 import { Thread, toast, ToastRegion } from '@project-ax/ui';
 import { groupReplies, type ReplyGroup } from '@/lib/reply-groups';
 import type { MemoryUsed, ThreadMessage } from '@/lib/workspace-types';
 import { ReplyActions } from '../ReplyActions';
+
+vi.mock('mdast-util-from-markdown', async (original) => {
+  const actual = await original<typeof parser>();
+  return { ...actual, fromMarkdown: vi.fn(actual.fromMarkdown) };
+});
 
 const memoryUsed: MemoryUsed = {
   statements: [{ id: 'm1', about: 'user:alice', aboutText: 'you', relation: 'lives_in', value: 'Boston', when: '2026-09-01T12:00:00.000Z' }],
@@ -170,6 +176,21 @@ describe('Copy', () => {
     show(reply({ words: ['Your poem is ready. [Download poem.pdf](ax://artifact/abc123) Enjoy it.'] }));
     await press(copy());
     expect(writeText).toHaveBeenCalledExactlyOnceWith('Your poem is ready. Enjoy it.');
+  });
+
+  it('looks for what the chat hides once, and not with each letter typed under the reply', async () => {
+    const parse = vi.mocked(parser.fromMarkdown).mockClear();
+    const link = '[Download poem.pdf](ax://artifact/abc123)';
+    const { again } = show(reply());
+    // Nothing to look for.
+    expect(parse).not.toHaveBeenCalled();
+    again(reply({ words: ['Let me write it.', `Ready. ${link}`] }));
+    again(reply({ words: ['Let me write it.', `Ready. ${link}`] }));
+    expect(parse).toHaveBeenCalledTimes(1);
+    // When the reply says more, the copy does too.
+    again(reply({ words: ['Let me write it.', `Ready. ${link} Enjoy it.`] }));
+    await press(copy());
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('Let me write it.\n\nReady. Enjoy it.');
   });
 
   it('is Copy again two seconds after the last press', async () => {

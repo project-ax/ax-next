@@ -168,8 +168,9 @@ const hasSomething = (r: ReplyGroup): boolean =>
 
 /**
  * What a reply said, as it was written (its Markdown), for a copy of it: its stretches in order with an empty line
- * between two, without the links to files that the chat doesn't show. The blank lines around a stretch depend on where the calls cut the reply, so they are left out, and the
- * words are the same while the reply comes in and after a reload. A first line keeps its indent, which can be code.
+ * between two, without the links to files that the chat doesn't show. The blank lines around a stretch depend on where
+ * the calls cut the reply, so they are left out, and the words are the same while the reply comes in and after a
+ * reload. A first line keeps its indent, which can be code.
  */
 export function replyWords(r: ReplyGroup): string {
   return r.parts

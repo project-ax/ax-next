@@ -2,7 +2,7 @@
  * What a person can do with a finished reply, as small icons under it: copy its words, and see the memories it used.
  * Then the reply's time.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ReplyActionRow } from '@/composites/ReplyActionRow';
 import { ReplyIcon } from '@/composites/ReplyIcon';
 import { writeClipboard } from '@/lib/clipboard';
@@ -35,10 +35,12 @@ export function ReplyActions({
     // A read can come without them. When the next one has them again, their list doesn't open by itself.
     if (!hasMemories) setIsOpen(false);
   }, [hasMemories]);
+  // `reply` is a new object on each draw, so with each letter typed under it. What it says isn't.
+  const said = reply.parts.map((p) => (p.kind === 'text' ? p.text : '')).join('\0');
+  const words = useMemo(() => (isFinished ? replyWords(reply) : ''), [isFinished, said]);
   // A finished reply can go on, once an approval is answered. A memory may be half fixed by then, so an open list stays,
   // without Copy, which would take half a reply.
   if (!isFinished && !(isOpen && hasMemories)) return null;
-  const words = isFinished ? replyWords(reply) : '';
   const hasTime = formatTimestamp(reply.at) !== null;
   if (words === '' && used === undefined && !hasTime) return null;
   return (
