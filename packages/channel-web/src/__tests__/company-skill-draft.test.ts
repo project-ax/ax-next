@@ -136,7 +136,7 @@ describe('once somebody else has saved it too', () => {
   const theirs = skill({
     title: 'Triage',
     bodyMd: 'Theirs.\n',
-    manifestYaml: 'name: ticket-triage\ntitle: Triage\ndescription: Sort new tickets.\nlicense: Apache-2.0\nconnectors: [help-desk]\n',
+    manifestYaml: 'name: ticket-triage\ntitle: Triage\ndescription: Sort new tickets.\nlicense: Apache-2.0\nconnectors:\n  - help-desk\n',
     connectors: ['help-desk'],
     files: [{ path: 'form.md', contents: 'Theirs.\n' }, { path: 'extra.md', contents: 'x' }, { path: 'same.md', contents: 's' }],
     revision: 'two',
@@ -185,6 +185,33 @@ describe('once somebody else has saved it too', () => {
       replacesWorksWith: [],
     });
     expect(comparison.steps).toMatch(/license: (MIT|ISC)\n/);
+  });
+
+  it.each([
+    ['a comment', 'name: ticket-triage\n# Ask Dana before you change this.\ntitle: Triage\ndescription: Sort new tickets.\n'],
+    ['its own way of writing', 'name: ticket-triage\ntitle: "Triage"\ndescription: Sort new tickets.\ntags: [a, b]\n'],
+  ])('all of both is there when a save would lose %s of theirs, and only then', (_what, manifestYaml) => {
+    const dana = skill({ title: 'Triage', bodyMd: 'Theirs.\n', manifestYaml, revision: 'two' });
+    const renamed = onTopOf(dana, { ...draftOf(skill()), steps: 'Mine.\n' }, skill());
+    expect(compare(renamed, dana, nameOf).comparison).toMatchObject({ steps: skillMdOf(renamed, ID), replacesSteps: storedText(dana) });
+    expect(skillMdOf(renamed, ID)).not.toContain(manifestYaml);
+    const same = { ...renamed, title: 'Triage' };
+    expect(skillMdOf(same, ID)).toContain(manifestYaml);
+    expect(compare(same, dana, nameOf).comparison).toMatchObject({ steps: 'Mine.\n', replacesSteps: 'Theirs.\n' });
+  });
+
+  it('tells two connectors with one name apart, by their ids', () => {
+    const names = (id: string) => (id.startsWith('help-desk') ? 'Help desk' : id === 'calendar' ? 'Calendar' : id);
+    const works = (mine: string[], theirsHas: string[]) => {
+      const dana = { ...theirs, connectors: theirsHas, manifestYaml: 'name: ticket-triage\ntitle: Triage\ndescription: x\n' };
+      const { comparison } = compare({ ...draftOf(dana), connectors: mine }, dana, names);
+      return [comparison.worksWith, comparison.replacesWorksWith];
+    };
+    expect(works(['help-desk', 'calendar'], ['help-desk-2', 'calendar'])).toEqual([
+      ['Help desk (help-desk)', 'Calendar'],
+      ['Help desk (help-desk-2)', 'Calendar'],
+    ]);
+    expect(works(['help-desk'], ['help-desk', 'calendar'])).toEqual([['Help desk'], ['Help desk', 'Calendar']]);
   });
 
   it('all of theirs is there when we can’t read it, and it never counts as saved', () => {

@@ -73,6 +73,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
   /** The names of the ones they sent and got no answer about. Each may be there by now. */
   const maybeAdded = useRef(new Set<string>());
   const said = useRef<HTMLDivElement>(null);
+  const twoVersions = useRef<HTMLHeadingElement>(null);
   const fields = { title: useRef<HTMLInputElement>(null), description: useRef<HTMLTextAreaElement>(null), steps: useRef<HTMLTextAreaElement>(null) };
   const names = useConnectorNames();
 
@@ -98,7 +99,15 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
     if (isSaid) said.current?.focus();
   }, [isSaid, trouble]);
   useEffect(() => {
-    if (others > 0 || isGone) said.current?.focus();
+    if (isGone) said.current?.focus();
+    if (isGone || others === 0) return undefined;
+    // There is a lot to read, and it begins below the buttons they pressed. The page's title stays in view above it, and
+    // has their name in it now: how tall that is, the page knows a frame later.
+    said.current?.focus({ preventScroll: true });
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => twoVersions.current?.scrollIntoView({ block: 'start' }));
+    });
+    return () => cancelAnimationFrame(frame);
   }, [others, isGone]);
 
   function change(changes: Partial<Draft>): void {
@@ -211,7 +220,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
   });
   const both = comparing && skill !== null ? compare(draft, skill, (connector) => names.get(connector) ?? connector) : null;
   const submitLabel =
-    concern !== null ? 'Save anyway' : comparing ? 'Save mine' : isGone ? 'Add as a new skill' : skill === null ? 'Add skill' : 'Save';
+    concern !== null ? 'Save anyway' : comparing ? 'Save my version' : isGone ? 'Add as a new skill' : skill === null ? 'Add skill' : 'Save';
 
   return (
     <Form onSubmit={() => void save()}>
@@ -238,11 +247,11 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
       />
 
       {both !== null && (
-        <Section title="Two versions">
+        <Section title="Two versions" titleRef={twoVersions}>
           <Notice tone="info" tabIndex={-1} ref={trouble === null ? said : null}>
             {others === 1 ? OTHERS_FIRST : compareAgain(others - 1)}
           </Notice>
-          <WhatItShares comparison={both.comparison} texts={both.texts} called="Your version" />
+          <WhatItShares comparison={both.comparison} texts={both.texts} called="Your version" isChoice />
         </Section>
       )}
       {isGone && (
@@ -263,7 +272,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
           disabled={isBlocked}
           {...(comparing
             ? {
-                cancelLabel: 'Use theirs',
+                cancelLabel: 'Use everyone’s version',
                 onCancel: () => {
                   if (!isTooSoon()) startAgain();
                 },

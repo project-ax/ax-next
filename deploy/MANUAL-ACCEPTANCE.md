@@ -942,7 +942,7 @@ Settings → Skills for the company's (admins only).
 5. **Two admins at once.** As the admin, open the skill's **Edit** page in two
    windows. Rename it in the first and save. In the second, change the steps and
    press **Save**: nothing is saved, and both versions are there to compare. Press
-   **Save mine**, and the list shows the second window's version.
+   **Save my version**, and the list shows the second window's version.
 6. **Delete it.** As the admin, open **Edit** once more and leave it open. In another
    window, Settings → Skills → the row's menu → **Delete**. In a new conversation,
    alice's agent no longer knows it. Back on the open page, change something and

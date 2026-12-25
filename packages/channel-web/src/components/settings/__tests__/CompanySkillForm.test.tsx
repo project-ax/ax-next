@@ -65,7 +65,7 @@ const fill = () => {
   type('How to do it', 'Pick up.');
 };
 const mine = () => screen.getByRole('group', { name: 'Your version of Ticket triage' });
-const theirs = () => screen.getByRole('group', { name: 'What everyone has now of Ticket triage' });
+const theirs = () => screen.getByRole('group', { name: 'Everyone’s version of Ticket triage' });
 const DANAS = companySkill({ bodyMd: 'Dana’s steps.', revision: 'two' });
 const OTHERS_FIRST =
   'Someone changed this skill while you had it open, so nothing was saved. Compare the two, then choose the one everyone gets.';
@@ -384,25 +384,33 @@ describe('a save that is refused', () => {
 
 describe('when somebody else saved it first', () => {
   it('shows both, saves neither, and theirs goes away only when they choose their own', async () => {
-    const server = await edit();
+    const server = await edit(companySkill({ files: [{ path: 'mine.md', contents: 'Mine.' }, { path: 'tone.md', contents: 'Short.' }] }));
     type('How to do it', 'My steps.');
     server.skill = companySkill({
       title: 'Triage', bodyMd: 'Dana’s steps.', revision: 'two', connectors: ['help-desk', 'phones'],
-      files: [{ path: 'form.md', contents: 'Dana’s form.' }],
-      manifestYaml: 'name: ticket-triage\ntitle: Triage\ndescription: Sort new tickets.\nlicense: Apache-2.0\nconnectors: [help-desk, phones]',
+      files: [{ path: 'form.md', contents: 'Dana’s form.' }, { path: 'tone.md', contents: 'Kind.' }],
+      manifestYaml: 'name: ticket-triage\ntitle: Triage\ndescription: Sort new tickets.\nlicense: Apache-2.0\nconnectors:\n  - help-desk\n  - phones\n',
     });
     press('Save');
     await said(OTHERS_FIRST);
     nothingSaved();
     expect(box('How to do it')).toHaveValue('My steps.');
     expect(screen.getByRole('heading', { level: 1, name: 'Edit Triage' })).toBeVisible();
-    expect(screen.getByText(/It will be called/)).toHaveTextContent('It will be called “Ticket triage”.');
-    expect(screen.getByText('Files: 1 removed.')).toBeVisible();
-    const both = [screen.getByRole('group', { name: 'Your version of Triage' }), screen.getByRole('group', { name: 'What everyone has now of Triage' })];
+    // Both names are here: the page's title has only the one that everyone knows.
+    expect(screen.getByText(/^Your version is called/)).toHaveTextContent('Your version is called “Ticket triage”, and everyone’s version is called “Triage”.');
+    // Neither came first, so nothing is new here, and nothing was removed.
+    expect(screen.getByText('Files: 1 only in your version, 1 different, 1 not in your version.')).toBeVisible();
+    const both = [screen.getByRole('group', { name: 'Your version of Triage' }), screen.getByRole('group', { name: 'Everyone’s version of Triage' })];
     expect(both[0]).toHaveTextContent('My steps.');
     expect(both[1]).toHaveTextContent(/Help desk.*phones.*Dana’s steps\./);
+    expect(within(both[0]!).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'form.md · not in your version', 'mine.md · only in your version', 'tone.md · different',
+    ]);
     fireEvent.click(within(both[0]!).getByRole('button', { name: /form\.md/ }));
     expect(await within(both[0]!).findByText('Dana’s form.')).toBeVisible();
+    fireEvent.click(within(both[0]!).getByRole('button', { name: /tone\.md/ }));
+    fireEvent.click(await within(both[0]!).findByRole('button', { name: 'Everyone’s version' }));
+    expect(await within(both[0]!).findByText('Kind.')).toBeVisible();
 
     // It is live, and typing keeps the keyboard where it is.
     box('How to do it').focus();
@@ -410,7 +418,7 @@ describe('when somebody else saved it first', () => {
     expect(both[0]).toHaveTextContent('My better steps.');
     expect(box('How to do it')).toHaveFocus();
     later();
-    press('Save mine');
+    press('Save my version');
     await saved('Skill saved');
     expect(server.writes.map((w) => w.revision)).toEqual(['one', 'two']);
     // What this page has no field for is still Dana's.
@@ -419,14 +427,34 @@ describe('when somebody else saved it first', () => {
     );
   });
 
+  it('brings the two to the top of the view, each time, with the keyboard on what happened', async () => {
+    const server = await edit();
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const focused = vi.spyOn(HTMLElement.prototype, 'focus');
+    type('How to do it', 'My steps.');
+    const again = 'Everyone’s version has changed since you read it. Compare them again.';
+    for (const [button, revision, words] of [['Save', 'two', OTHERS_FIRST], ['Save my version', 'three', again]] as const) {
+      scrolled.mockClear();
+      focused.mockClear();
+      server.skill = { ...DANAS, revision };
+      press(button);
+      await said(words);
+      await waitFor(() => expect(scrolled.mock.contexts).toEqual([screen.getByRole('heading', { name: 'Two versions' })]));
+      expect(scrolled.mock.calls).toEqual([[{ block: 'start' }]]);
+      // Or it would scroll to where it is, below all there is to type in.
+      expect(focused.mock.calls).toEqual([[{ preventScroll: true }]]);
+      later();
+    }
+  });
+
   it('a press meant for Save doesn’t answer the question that takes its place', async () => {
     const server = await edit();
     type('How to do it', 'My steps.');
     server.skill = DANAS;
     press('Save');
     await said(OTHERS_FIRST);
-    press('Save mine');
-    press('Use theirs');
+    press('Save my version');
+    press('Use everyone’s version');
     await settled();
     expect(server.writes).toHaveLength(1);
     expect(box('How to do it')).toHaveValue('My steps.');
@@ -439,7 +467,7 @@ describe('when somebody else saved it first', () => {
     press('Save');
     await said(OTHERS_FIRST);
     later();
-    press('Use theirs');
+    press('Use everyone’s version');
     expect(box('How to do it')).toHaveValue('Dana’s steps.');
     expect(screen.queryByRole('heading', { name: 'Two versions' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
@@ -464,7 +492,7 @@ describe('when somebody else saved it first', () => {
     ] as const) {
       later();
       server.skill = companySkill({ bodyMd: `Steps ${revision}.`, revision });
-      press('Save mine');
+      press('Save my version');
       await said(words);
       expect(theirs()).toHaveTextContent(`Steps ${revision}.`);
       expect(mine()).toHaveTextContent('My steps.');
@@ -480,14 +508,14 @@ describe('when somebody else saved it first', () => {
     await said(OTHERS_FIRST);
     later();
     server.refuse = [UNSAFE];
-    press('Save mine');
+    press('Save my version');
     await said(UNSAFE.error);
     expect(theirs()).toBeVisible();
     box('How to do it').focus();
     type('How to do it', 'Follow the rules.');
     expect(screen.queryByText(UNSAFE.error)).toBeNull();
     expect(box('How to do it')).toHaveFocus();
-    expect(button('Save mine')).toBeEnabled();
+    expect(button('Save my version')).toBeEnabled();
   });
 
   it('what only the raw text shows is compared too', async () => {
@@ -525,7 +553,7 @@ describe('when somebody else saved it first', () => {
     server.refuseRead = [refusal(500, 'x', 'Boom')];
     press('Save');
     await said('Someone changed this skill while you had it open, so nothing was saved. We couldn’t open everyone’s version just now. Try again.');
-    expect(screen.queryByRole('group', { name: /What everyone has now/ })).toBeNull();
+    expect(screen.queryByRole('group', { name: /^Everyone’s version/ })).toBeNull();
     press('Save');
     await said(OTHERS_FIRST);
     expect(server.writes.map((w) => w.revision)).toEqual(['one', 'one']);
@@ -594,7 +622,7 @@ describe('when it is gone by now', () => {
     await said(OTHERS_FIRST);
     later();
     server.skill = null;
-    press('Save mine');
+    press('Save my version');
     await said(GONE);
     expect(screen.queryByRole('heading', { name: 'Two versions' })).toBeNull();
     expect(box('How to do it')).toHaveValue('My steps.');

@@ -116,14 +116,33 @@ export const CouldntSave = edit(failed, { showsFailure: true, play: saves(['Save
 const first = /^Someone changed this skill while you had it open/;
 /** What the page is called by then: the name in their version, which everyone has now. */
 const heading = `Edit ${danasTitle}`;
-export const ChangedMeanwhile = edit(changedMeanwhile, { heading, showsFailure: true, play: saves(['Save'], first) });
+/** The two begin at the top of the view, below the page's title where that stays there. Or as far up as the page goes. */
+const atTheTop: Play = async () => {
+  await settled();
+  const start = body().getByRole('heading', { name: 'Two versions' });
+  let view = start.parentElement!;
+  while (!/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement!;
+  const edge = view.getBoundingClientRect().top + (parseFloat(getComputedStyle(view).scrollPaddingTop) || 0);
+  const isAtTheEnd = view.scrollTop + view.clientHeight >= view.scrollHeight - 1;
+  const { top } = start.getBoundingClientRect();
+  // Only the page scrolls. Were anything on it to stick out of the window, that would move too, menu and all.
+  const { scrollHeight, clientHeight } = document.documentElement;
+  await expect(scrollHeight).toBe(clientHeight);
+  await expect(top).toBeGreaterThanOrEqual(edge - 1);
+  if (!isAtTheEnd) await expect(top).toBeLessThanOrEqual(edge + 1);
+};
+export const ChangedMeanwhile = edit(changedMeanwhile, { heading, showsFailure: true, play: then(saves(['Save'], first), atTheTop) });
 export const ChangedInTheRawText = edit(changedInTheRawText, {
   heading,
   showsFailure: true,
-  play: then(showsRaw, type('Raw text', '5. Close it once they’ve answered.'), press(['Save'], first)),
+  play: then(showsRaw, type('Raw text', '5. Close it once they’ve answered.'), press(['Save'], first), atTheTop),
 });
-export const ChangedAgain = edit(changedTwice, { heading, showsFailure: true, play: saves(['Save', 'Save mine'], /^Everyone’s version has changed since/) });
-export const HostileMeanwhile = edit(hostileMeanwhile, { heading: `Edit ${hostileTitle}`, showsFailure: true, play: saves(['Save'], first) });
+export const ChangedAgain = edit(changedTwice, {
+  heading,
+  showsFailure: true,
+  play: then(saves(['Save', 'Save my version'], /^Everyone’s version has changed since/), atTheTop),
+});
+export const HostileMeanwhile = edit(hostileMeanwhile, { heading: `Edit ${hostileTitle}`, showsFailure: true, play: then(saves(['Save'], first), atTheTop) });
 export const GoneMeanwhile = edit(goneMeanwhile, { showsFailure: true, play: saves(['Save'], /^This skill is gone/) });
 
 export const NotFound = edit(notFound, { heading: 'Edit skill', showsFailure: true });

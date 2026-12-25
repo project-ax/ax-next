@@ -1,13 +1,13 @@
 import type { CompanySkill, CompanySkillItem } from '@ax/skills';
+// What the server writes a manifest with.
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports
+import { editSkillManifest } from '@ax/skills/manifest';
 import { status, type Answers } from '../lib/answers';
 import { ago, DAY } from '../lib/clock';
 import { connectors } from './admin';
 import { hostile as hostileOffer, long as longOffer } from './skill-offers';
 
 const ID = 'ticket-triage';
-
-/** As YAML wants it: in quotes when there is more in it than words. */
-const line = (key: string, text: string) => `${key}: ${/^[\w ,.’]+$/.test(text) ? text : JSON.stringify(text)}\n`;
 
 function skill({ title = 'Ticket triage', ...more }: Partial<CompanySkill> = {}): CompanySkill {
   const { description = 'Sort new support tickets by urgency and suggest a first reply.', connectors: ids = ['help-desk'] } = more;
@@ -22,7 +22,7 @@ function skill({ title = 'Ticket triage', ...more }: Partial<CompanySkill> = {})
     scope: 'global',
     author: null,
     revision: 'one',
-    manifestYaml: `name: ${ID}\n${line('title', title)}${line('description', description)}${ids.length === 0 ? '' : `connectors:\n${ids.map((id) => `  - ${id}\n`).join('')}`}`,
+    manifestYaml: editSkillManifest('{}\n', { name: ID, title, description, connectors: ids }),
     bodyMd: [
       '1. Read the whole thread, not only the last message.',
       '2. Put outages first, whoever wrote.',

@@ -2,7 +2,9 @@
  * What an admin has on the page while they write a company skill, and how it becomes the SKILL.md that a save sends.
  *
  * A manifest can hold more than the page has fields for: a license, a number written `1.0`. So the fields always go into
- * the text they were read from, and the rest of it stays as it is, to the letter.
+ * the text they were read from. While none of them changes, that is the text to the letter. Once one does, it is written
+ * out afresh: every line of the rest is still there with its value as it was written, but YAML comments are gone, and so
+ * are quotes that nobody needs.
  *
  * SECURITY: a save replaces the whole skill. So once somebody else has saved it too, `onTopOf` makes sure that whatever
  * this one would replace is among the things that `compare` shows.
@@ -46,17 +48,20 @@ export function draftOf(skill: CompanySkill): Draft {
 
 /** The SKILL.md to save. `id` is the skill's. A new one has none, and gets one from its name. */
 export function skillMdOf(draft: Draft, id: string | null): string {
-  if (draft.raw !== null) return draft.raw;
+  return draft.raw ?? fenced(manifestOf(draft, id), draft.steps);
+}
+
+/** The manifest it was read from, with the fields in it. */
+function manifestOf(draft: Draft, id: string | null): string {
   const title = draft.title.trim();
   // A skill from before they had names is called what its id says. It isn't given that as a name by a save of something else.
   const isNamed = id === null || title !== titleOf({ id }) || saysTitle(draft.manifestYaml);
-  const changes = {
+  return editSkillManifest(draft.manifestYaml, {
     ...(id === null ? {} : { name: id }),
     ...(isNamed ? { title } : {}),
     description: draft.description.trim(),
     connectors: draft.connectors,
-  };
-  return fenced(editSkillManifest(draft.manifestYaml, changes), draft.steps);
+  });
 }
 
 /**
@@ -102,7 +107,7 @@ export function withFields(draft: Draft, id: string | null): Draft | null {
   const manifestYaml = ended(split.manifestYaml);
   const asIs = parseSkillManifest(manifestYaml);
   // A new skill needs no id in there, and `skillMdOf` puts back the one that a skill has.
-  const parsed = asIs.ok ? asIs : named(manifestYaml);
+  const parsed = asIs.ok ? asIs : withSomeId(manifestYaml);
   if (parsed === null || !parsed.ok) return null;
   const { title, extra, description, connectors } = parsed.value;
   // One that won't do stays in its field, to be put right there.
@@ -114,7 +119,7 @@ export function withFields(draft: Draft, id: string | null): Draft | null {
 /** The fields, also while the raw text is there instead. Null when that can't be read. */
 export const fieldsOf = (draft: Draft, id: string | null): Draft | null => (draft.raw === null ? draft : withFields(draft, id));
 
-function named(manifestYaml: string) {
+function withSomeId(manifestYaml: string) {
   try {
     return parseSkillManifest(editSkillManifest(manifestYaml, { name: 'new' }));
   } catch {
@@ -135,20 +140,36 @@ export function onTopOf(theirs: CompanySkill, draft: Draft, opened: CompanySkill
   return isTheRestTouched ? draft : { ...draft, manifestYaml: draftOf(theirs).manifestYaml };
 }
 
+/** Whether a save of this one loses some of the manifest it goes on top of: a comment, or how something was written. */
+function losesSome(draft: Draft, id: string): boolean {
+  if (manifestOf(draft, id) === draft.manifestYaml) return false;
+  const read = parseSkillManifest(draft.manifestYaml);
+  if (!read.ok) return true;
+  // Written afresh, with nothing changed.
+  const { description } = read.value;
+  const afresh = editSkillManifest(editSkillManifest(draft.manifestYaml, { description: `${description}.` }), { description });
+  return afresh !== draft.manifestYaml;
+}
+
 const byPath = (files: readonly BundleFile[]) => new Map(files.map((f) => [f.path, f.contents]));
 
 /**
  * The draft next to what everyone has now, as an admin compares two versions on Today. Where they differ in something the
- * page has no field for, it is the whole text of both.
+ * page has no field for, a comment too, it is the whole text of both.
  */
 export function compare(
   draft: Draft,
   theirs: CompanySkill,
   nameOf: (connectorId: string) => string,
 ): { comparison: ShareComparison; texts: FileTexts } {
-  const isWhole = draft.raw !== null || !isReadable(theirs) || draft.manifestYaml !== draftOf(theirs).manifestYaml;
+  const isWhole =
+    draft.raw !== null || !isReadable(theirs) || draft.manifestYaml !== draftOf(theirs).manifestYaml || losesSome(draft, theirs.id);
   // What is said above the two. Of raw text it is what we can tell.
   const { title, description } = fieldsOf(draft, theirs.id) ?? theirs;
+  // Two connectors can have one name.
+  const connectors = [...new Set([...draft.connectors, ...theirs.connectors])];
+  const isClear = (connector: string) => !connectors.some((other) => other !== connector && nameOf(other) === nameOf(connector));
+  const named = (connector: string) => (isClear(connector) ? nameOf(connector) : `${nameOf(connector)} (${connector})`);
   const files = byPath(filesOf(draft));
   const replaces = byPath(theirs.files);
   const changes = [...new Set([...files.keys(), ...replaces.keys()])].sort().map((path): ShareFile => {
@@ -161,11 +182,11 @@ export function compare(
       description: description.trim(),
       steps: isWhole ? skillMdOf(draft, theirs.id) : draft.steps,
       files: changes,
-      worksWith: isWhole ? [] : draft.connectors.map(nameOf),
+      worksWith: isWhole ? [] : draft.connectors.map(named),
       replacesTitle: theirs.title,
       replacesDescription: theirs.description,
       replacesSteps: isWhole ? storedText(theirs) : theirs.bodyMd,
-      replacesWorksWith: isWhole ? [] : theirs.connectors.map(nameOf),
+      replacesWorksWith: isWhole ? [] : theirs.connectors.map(named),
       replacesVersion: theirs.revision ?? null,
     },
     texts: { files, replaces, compares: true, failed: null, outdated: false, load: () => {} },
