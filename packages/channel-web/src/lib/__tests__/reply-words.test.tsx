@@ -71,6 +71,7 @@ describe('a link to a file, which the chat hides', () => {
     ['in a quote in an item, first', `- [a](${FILE})\n\n  > ## [b](${FILE})\n  >\n  > Read it.`, '- > Read it.'],
     ['in the first item of a list in an item', `1. 📎 [a](${FILE})\n\n   1. [b](${FILE})\n   2. Read it.`, '1. 2. Read it.'],
     ['in the last item of a list in a quote', `> - one\n> - - [Download](${FILE})\n>\n> > two`, '> - one\n>\n> > two'],
+    ['in a quote that is the last item of a list in a quote', `> - one\n> - > [Download](${FILE})\n> * two`, '> - one\n> * two'],
     ['on the first line of an item in a quote, with a break', `> - [Download](${FILE})  \n>   Read it.`, '> - Read it.'],
     ['on the first lines of an item in a quote', `> - [a](${FILE})\n>   [b](${FILE})\n>   Read it.`, '> - Read it.'],
     ['in a quote of its own', `Ready.\n\n> [Download](${FILE})\n\nEnjoy.`, 'Ready.\n\nEnjoy.'],
