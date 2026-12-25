@@ -15,8 +15,9 @@ let waited = 0;
 const wait = (ms: number) => void (waited += ms);
 beforeEach(() => {
   toast.dismissAll();
-  const now = performance.now.bind(performance);
-  vi.spyOn(performance, 'now').mockImplementation(() => now() + waited);
+  // It stands still, so that a slow test isn't a late press. In whole milliseconds, or half a second could add up to less.
+  const start = Math.round(performance.now());
+  vi.spyOn(performance, 'now').mockImplementation(() => start + waited);
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => {

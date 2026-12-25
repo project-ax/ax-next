@@ -20,8 +20,9 @@ beforeEach(() => {
   resetSkillOffers();
   resetSharing();
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const now = performance.now.bind(performance);
-  vi.spyOn(performance, 'now').mockImplementation(() => now() + waited);
+  // It stands still, so that a slow test isn't a late press. In whole milliseconds, or half a second could add up to less.
+  const start = Math.round(performance.now());
+  vi.spyOn(performance, 'now').mockImplementation(() => start + waited);
   wait(500);
 });
 afterEach(() => {

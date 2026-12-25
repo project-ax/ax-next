@@ -378,8 +378,9 @@ describe('editing', () => {
     let clock: MockInstance | null = null;
     beforeEach(() => {
       waited = 0;
-      const now = performance.now.bind(performance);
-      clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + waited);
+      // It stands still, so that a slow test isn't a late press. In whole milliseconds, or half a second could add up to less.
+      const start = Math.round(performance.now());
+      clock = vi.spyOn(performance, 'now').mockImplementation(() => start + waited);
     });
     afterEach(() => {
       clock?.mockRestore();

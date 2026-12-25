@@ -15,8 +15,9 @@ let waited = 0;
 const later = () => void (waited += 500);
 beforeEach(() => {
   toast.dismissAll();
-  const now = performance.now.bind(performance);
-  vi.spyOn(performance, 'now').mockImplementation(() => now() + waited);
+  // It stands still, so that a slow test isn't a late press. In whole milliseconds, or half a second could add up to less.
+  const start = Math.round(performance.now());
+  vi.spyOn(performance, 'now').mockImplementation(() => start + waited);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   window.history.replaceState(null, '', '/workspace/settings/skills/workspace/new');
 });
