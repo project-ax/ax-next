@@ -27,6 +27,7 @@ import {
 } from '../../server/routes-workspace.js';
 import type { RouteRequest, RouteResponse } from '../../server/routes-chat.js';
 import type { DecisionTask } from '../../lib/workspace-types.js';
+import { messageText } from '../../lib/skill-line.js';
 import { describeCheckIns } from '../../lib/task-schedule.js';
 import {
   ROUTINE_DEFINITION_MAX_BYTES,
@@ -2424,6 +2425,58 @@ describe('channel-web agent-workspace BFF', () => {
     const web = mkRes();
     await h.agentDetail({ ...mkReq({ agentId: 'a1' }), query: { [CONVERSATION_ID_QUERY_KEY]: 'c-web' } }, web.res);
     expect(web.captured.body).toMatchObject({ conversationId: 'c-web', origin: 'web' });
+  });
+
+  /*
+    Skills by name: the line that asks for them goes to the agent above the
+    person's words (`lib/skill-line.ts`), and their own message shows the words.
+  */
+  describe('a message that asks for skills', () => {
+    const read = async (texts: string[], origin: 'web' | 'slack' = 'web') => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      conversations = [conv({ conversationId: 'c1', agentId: 'a1', origin })];
+      turnsByConversation.set(
+        'c1',
+        texts.map((text, i) => ({
+          turnId: `t${i}`,
+          turnIndex: i,
+          role: 'user',
+          contentBlocks: [{ type: 'text', text }],
+          createdAt: `2026-08-01T10:00:0${i}.000Z`,
+        })),
+      );
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h.agentDetail(mkReq({ agentId: 'a1' }), res);
+      return (captured.body as { thread: Array<Record<string, unknown>> }).thread;
+    };
+
+    it('shows what the person typed, and keeps all the agent got', async () => {
+      const text = messageText('Here are the two quotes.\n\nWhich one?', ['Compare quotes', 'Brand voice']);
+      const [message] = await read([text]);
+      expect(message).toMatchObject({ kind: 'user', text: 'Here are the two quotes.\n\nWhich one?', asSent: text });
+    });
+
+    it('shows the line itself when they typed nothing', async () => {
+      const [message] = await read([messageText('', ['Compare quotes'])]);
+      expect(message).toMatchObject({ kind: 'user', text: 'Use the skill “Compare quotes”.' });
+      expect(message).not.toHaveProperty('asSent');
+    });
+
+    it('shows all of what somebody typed by hand, also when it looks like ours', async () => {
+      const typed = 'Use the skill “Compare quotes”.\n\nIs this how I ask for one?';
+      const [message, other] = await read([messageText(typed, []), 'Use the skill Compare quotes.\n\nPlease.']);
+      expect(message).toMatchObject({ text: typed });
+      expect(message).not.toHaveProperty('asSent');
+      expect(other).toMatchObject({ text: 'Use the skill Compare quotes.\n\nPlease.' });
+    });
+
+    it('takes nothing off a message from Slack, where nobody picks skills', async () => {
+      const typed = 'Use the skill “Compare quotes”.\n\nPlease.';
+      const [message] = await read([typed], 'slack');
+      expect(message).toMatchObject({ text: typed });
+      expect(message).not.toHaveProperty('asSent');
+    });
   });
 
   it('names no origin when there is no conversation, or the store answered none', async () => {

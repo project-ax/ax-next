@@ -16,6 +16,7 @@ import {
   PostMessageRequest,
 } from '../wire/chat.js';
 import { hideAgentsSharedWithMe } from './agent-ownership.js';
+import { shownText } from '../lib/skill-line.js';
 import { quickTitle } from './quick-title.js';
 
 // ---------------------------------------------------------------------------
@@ -553,7 +554,7 @@ export function createChatRouteHandlers(deps: ChatRouteDeps) {
         // Named from the first message until the title model's summary lands.
         const title = quickTitle(
           body.contentBlocks
-            .map((b) => (b.type === 'text' ? b.text : ''))
+            .map((b) => (b.type === 'text' ? shownText(b.text) : ''))
             .join('\n'),
         );
         const created = await bus.call<

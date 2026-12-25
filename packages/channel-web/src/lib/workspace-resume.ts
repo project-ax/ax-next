@@ -44,6 +44,7 @@
  * have been a change to the chat wire that neither card owns.
  */
 import { ConversationReadOnlyError } from './conversation-read-only';
+import { messageText } from './skill-line';
 import { workspaceApi, type AgentDetail, type ThreadMessage } from './workspace-api';
 import type { WorkspaceGrant } from './workspace-grant-store';
 
@@ -157,7 +158,7 @@ export function lastUserText(thread: readonly ThreadMessage[]): string | null {
   for (let i = thread.length - 1; i >= 0; i -= 1) {
     const m = thread[i];
     if (m === undefined || m.kind !== 'user') continue;
-    const text = m.text.trim();
+    const text = m.asSent ?? messageText(m.text.trim(), []);
     return text.length > 0 ? text : null;
   }
   return null;

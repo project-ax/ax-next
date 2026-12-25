@@ -311,6 +311,7 @@ import type { ThreadArtifact } from '../lib/workspace-types.js';
 import { AGENT_ABILITIES, isOpenDecision, ROUTINE_DECISION_OPERATIONS } from '../lib/workspace-types.js';
 import { byVerdict } from '../lib/permission-frames.js';
 import { fenceBlock, fenceLine } from '../lib/fence-line.js';
+import { shownText } from '../lib/skill-line.js';
 import { isShowVisualToolName, visualFromToolResult } from '../lib/visual-result.js';
 // A proposed task's schedule in words (TASK-906), and a task page's header
 // phrase (TASK-910). Pure, no DOM, and it imports its own sibling relatively,
@@ -3920,13 +3921,18 @@ function isBenignConversationRead(err: unknown): boolean {
  * this filter rather than a relaxation of it.
  */
 function renderableText(blocks: TurnBlock[]): string {
+  return textAsSent(blocks).trim();
+}
+
+/** The same, to the last space: `shownText` reads the empty line a message can start with. */
+function textAsSent(blocks: TurnBlock[]): string {
   const parts: string[] = [];
   for (const b of blocks) {
     if (b.type === 'text' && typeof b.text === 'string' && b.text.length > 0) {
       parts.push(b.text);
     }
   }
-  return parts.join('\n\n').trim();
+  return parts.join('\n\n');
 }
 
 /**
@@ -4251,6 +4257,9 @@ function buildThread(
   // (which agent-controlled code produces). `null` = the store couldn't be
   // read: no cards, rather than trusting the claim.
   verified: VerifiedArtifacts = new Map(),
+  // Whether people write in this conversation here, where skills are picked. In
+  // Slack nobody picks any, so a line that looks like it was typed.
+  writtenHere = true,
 ): ThreadMessage[] {
   const dated: Array<{ at: string; msg: ThreadMessage }> = [];
   const out: ThreadMessage[] = [];
@@ -4364,12 +4373,14 @@ function buildThread(
       ) {
         continue;
       }
+      const shown = writtenHere ? shownText(textAsSent(blocks)) : text;
       dated.push({
         at: turn.createdAt,
         msg: {
           kind: 'user',
           id: turn.turnId,
-          text,
+          text: shown,
+          ...(shown === text ? {} : { asSent: text }),
           ...(attachments.length > 0 ? { attachments } : {}),
         },
       });
@@ -8635,7 +8646,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
           decisionsRead = approvals.status;
           thread = [
             ...buildThread(got.turns ?? [], got.displayEvents ?? [], approvals.live, connectors,
-              await verifiedArtifacts(got.turns ?? [], agentId, userId)),
+              await verifiedArtifacts(got.turns ?? [], agentId, userId), threadOrigin !== 'slack'),
             ...approvals.messages,
           ];
           thread = await withMemoryUsed(

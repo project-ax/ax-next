@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { workspaceApi, type AgentDetail, type StreamHandlers, type ThreadMessage } from '@/lib/workspace-api';
 import { ConversationReadOnlyError } from '@/lib/conversation-read-only';
+import { messageText, shownText } from '@/lib/skill-line';
 import {
   grantResumeFor,
   lastUserText,
@@ -79,6 +80,16 @@ describe('which turn gets re-issued', () => {
         agentMsg('t4', 'I have asked for access to Linear.'),
       ]),
     ).toBe('file my open Linear issues');
+  });
+
+  it('is all of it, with the skills they asked for', () => {
+    const asSent = messageText('Which quote is better?', ['Compare quotes']);
+    expect(lastUserText([{ kind: 'user', id: 't1', text: 'Which quote is better?', asSent }])).toBe(asSent);
+  });
+
+  it('is still their own words when they typed what our line looks like', () => {
+    const typed = 'Use the skill “Compare quotes”.\n\nIs this how?';
+    expect(shownText(lastUserText([userMsg('t1', typed)])!)).toBe(typed);
   });
 
   it('is nothing at all when the agent started the conversation', () => {

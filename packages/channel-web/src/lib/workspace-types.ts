@@ -781,7 +781,13 @@ export type ThreadMessage =
   | {
       kind: 'user';
       id: string;
+      /** What they typed. */
       text: string;
+      /**
+       * All the agent got, when that is more: the line that asks for the skills
+       * they picked is above it (`lib/skill-line.ts`).
+       */
+      asSent?: string;
       /**
        * Files this message carried. Omitted / empty on the overwhelming
        * majority of turns — a plain text message is byte-identical to before.

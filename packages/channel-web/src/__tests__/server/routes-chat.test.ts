@@ -37,6 +37,7 @@ import {
   stopPostgresContainer,
   startTestContainer,
 } from '@ax/test-harness';
+import { messageText } from '../../lib/skill-line';
 import { createChannelWebServerPlugin } from '../../server/plugin';
 
 // ---------------------------------------------------------------------------
@@ -675,6 +676,23 @@ describe('@ax/channel-web POST /api/chat/messages', () => {
     });
     expect(again.status).toBeLessThan(500);
     expect((await readTitleRow(conversationId))?.title).toBe('Plan the offsite');
+  });
+
+  it('names a chat after what the person typed, not after the skills they picked for it', async () => {
+    const booted = await boot({
+      user: { id: 'userA', isAdmin: false },
+      allowedFor: new Set(['userA']),
+    });
+    harnesses.push(booted.harness);
+
+    const titleOf = async (text: string) => {
+      const r = await postMessage(booted.port, { conversationId: null, agentId: 'agt_test', contentBlocks: [{ type: 'text', text }] });
+      const { conversationId } = (await r.json()) as { conversationId: string };
+      return (await readTitleRow(conversationId))?.title;
+    };
+    expect(await titleOf(messageText('Plan the offsite', ['Compare quotes']))).toBe('Plan the offsite');
+    // Nothing typed: the line is all there is.
+    expect(await titleOf(messageText('', ['Compare quotes']))).toBe('Use the skill “Compare quotes”.');
   });
 
   it('leaves the hidden new-agent greeting untitled, for the title model', async () => {
