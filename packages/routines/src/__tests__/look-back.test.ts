@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import { makeAgentContext, type AgentContext } from '@ax/core';
-import type { RoutineListAgentDefaultsOutput } from '@ax/routines-contract';
+import type { RoutineListAgentDefaultsOutput, RoutineUpsertDefaultInput } from '@ax/routines-contract';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Clock } from '../clock.js';
 import { anythingNew, type PersonalAgent } from '../look-back.js';
 import { runTickOnce } from '../tick.js';
 import type { AcceptedDispatch } from '../types.js';
 import { createInput, defaultDefinition, fixture } from './store-fixture.js';
-import { createRoutineHarness, type RoutineHarness } from './support/routine-harness.js';
+import { createRoutineHarness, materializePersonalDefaults, type RoutineHarness } from './support/routine-harness.js';
 
 /** The seeded look-back: who gets it, when it's due, and when there is nothing to look back at. */
 const f = fixture();
@@ -34,17 +34,23 @@ afterEach(async () => {
 const agent = (agentId: string, usedByOthers?: boolean): PersonalAgent =>
   ({ agentId, ownerUserId: `owner-${agentId}`, ...(usedByOthers === undefined ? {} : { usedByOthers }) });
 
+const ran = vi.fn(async (_run: AcceptedDispatch) => ({ status: 'ok' as const, error: null, renderedPrompt: null, recordedAtTurnEnd: true }));
+/** One tick. Answers the agents that got a run of `name`. */
+const tick = async (now: Date, agents: PersonalAgent[] | Error, over: Partial<Parameters<typeof runTickOnce>[0]> = {}, name = NAME) => {
+  ran.mockClear();
+  await runTickOnce({
+    store: f.store, fire: ran, now, claimBatchSize: 50, claimWindowMinutes: 5,
+    getAgents: async () => { if (agents instanceof Error) throw agents; return agents; }, ...over,
+  });
+  return ran.mock.calls.map(([run]) => run.row).filter(row => row.name === name).map(row => row.agentId).sort();
+};
+/** An admin saves a default, the way their page does: the time is the database's own, to the microsecond. */
+const save = async (name: string, change: Partial<RoutineUpsertDefaultInput> = {}) => {
+  const { enabled: _enabled, ...fields } = defaultDefinition();
+  await f.store.upsertDefault({ ...fields, name, trigger: { kind: 'interval', every: '24h' }, promptBody: 'theirs', enabled: true, ...change });
+};
+
 describe('the weekly look-back: which agents, and when', () => {
-  const ran = vi.fn(async (_run: AcceptedDispatch) => ({ status: 'ok' as const, error: null, renderedPrompt: null, recordedAtTurnEnd: true }));
-  /** One tick. Answers the agents whose look-back started. */
-  const tick = async (now: Date, agents: PersonalAgent[] | Error, over: Partial<Parameters<typeof runTickOnce>[0]> = {}) => {
-    ran.mockClear();
-    await runTickOnce({
-      store: f.store, fire: ran, now, claimBatchSize: 50, claimWindowMinutes: 5,
-      getAgents: async () => { if (agents instanceof Error) throw agents; return agents; }, ...over,
-    });
-    return ran.mock.calls.map(([run]) => run.row).filter(row => row.name === NAME).map(row => row.agentId).sort();
-  };
   const dispatches = async () => (await sql<{ n: string }>`SELECT count(*) AS n FROM routines_v1_dispatches WHERE routine_id=${ID}`.execute(f.db)).rows[0]!.n;
 
   it('starts for an agent only its owner uses, once, and again a week later', async () => {
@@ -114,11 +120,11 @@ describe('the weekly look-back: which agents, and when', () => {
   it('spreads again when an admin changes it, over their own rhythm', async () => {
     await tick(start, [agent('a', false)]);
     await tick(at(WEEK), [agent('a', false)]);
-    const { enabled: _enabled, ...fields } = defaultDefinition();
-    await f.store.upsertDefault({ ...fields, name: NAME, trigger: { kind: 'interval', every: '24h' }, promptBody: 'theirs', enabled: true });
+    await save(NAME);
+    // Only moved to this test's time, with the microseconds a database writes.
     const changed = at(WEEK + DAY);
-    await sql`UPDATE default_routines_v1 SET updated_at=${changed} WHERE name=${NAME}`.execute(f.db);
-    const due = new Date(changed.getTime() + offset('a', DAY / 1000));
+    await sql`UPDATE default_routines_v1 SET updated_at=${changed}::timestamptz + interval '456 microseconds' WHERE name=${NAME}`.execute(f.db);
+    const due = new Date(changed.getTime() + offset('a', DAY / 1000) + 1);
     expect(await tick(new Date(due.getTime() - 1000), [agent('a', false)])).toEqual([]);
     expect(await tick(due, [agent('a', false)])).toEqual(['a']);
     expect(ran.mock.calls[0]![0].row.promptBody).toBe('theirs');
@@ -153,6 +159,56 @@ describe('the weekly look-back: which agents, and when', () => {
     await tick(at(2 * DAY), [agent('a', true)], { anythingNew: anything });
     expect(ran.mock.calls.map(([run]) => run.row.name).sort()).toEqual(['Check in', 'heartbeat']);
     expect(anything).not.toHaveBeenCalled();
+  });
+});
+
+describe('a default an admin saved, in the agents that had it already', () => {
+  // `updated_at` has microseconds and a JS Date hasn't, so a copy of it that went
+  // through one was always a little too old, and its agent never had a turn again.
+  const revisions = async () => (await sql<{ revision: string }>`SELECT revision FROM routines_v1_definitions ORDER BY agent_id, routine_id`.execute(f.db)).rows.map(r => r.revision);
+
+  it.each(['heartbeat', NAME])('%s: still runs, with the new words', async (name) => {
+    await tick(start, [agent('a', false)]);
+    await save(name);
+    await tick(at(HOUR), [agent('a', false)]);
+    expect(await tick(at(90 * DAY), [agent('a', false)], {}, name)).toEqual(['a']);
+    expect(ran.mock.calls.map(([run]) => run.row).find(row => row.name === name)!.promptBody).toBe('theirs');
+    expect(await tick(at(91 * DAY), [agent('a', false)], {}, name)).toEqual(['a']);
+  });
+
+  it('is copied once, not at every tick', async () => {
+    await tick(start, [agent('a', false), agent('b', true)]);
+    const before = await revisions();
+    await save('heartbeat');
+    await tick(at(HOUR), []);
+    const after = await revisions();
+    expect(after.filter(r => !before.includes(r))).toHaveLength(2);
+    for (const minutes of [1, 2, 3]) await tick(at(HOUR + minutes * 60_000), []);
+    expect(await revisions()).toEqual(after);
+  });
+
+  it('one that wasn’t due yet keeps its own time', async () => {
+    // Every agent's time of day is its own, from when it was made.
+    await tick(start, [agent('a', true)]);
+    await save('heartbeat');
+    await sql`UPDATE default_routines_v1 SET updated_at=${at(HOUR)}::timestamptz + interval '456 microseconds' WHERE name='heartbeat'`.execute(f.db);
+    expect(await tick(at(DAY - 1000), [agent('a', true)], {}, 'heartbeat')).toEqual([]);
+    expect(await tick(at(DAY), [agent('a', true)], {}, 'heartbeat')).toEqual(['a']);
+  });
+
+  it('those that were overdue when it changed don’t all start at once', async () => {
+    const agents = Array.from({ length: 96 }, (_unused, i) => agent(`agent-${i}`, true));
+    await tick(start, agents, { claimBatchSize: 200 });
+    await save('heartbeat', { enabled: false });
+    await tick(at(HOUR), agents);
+    // A month later an admin turns it on again.
+    const on = at(30 * DAY);
+    await save('heartbeat');
+    await sql`UPDATE default_routines_v1 SET updated_at=${on}::timestamptz + interval '456 microseconds' WHERE name='heartbeat'`.execute(f.db);
+    const perHour: number[] = [];
+    for (let hour = 0; hour <= 24; hour++) perHour.push((await tick(new Date(on.getTime() + hour * HOUR + 1000), agents, { claimBatchSize: 400 }, 'heartbeat')).length);
+    expect(perHour.reduce((sum, n) => sum + n, 0)).toBe(96);
+    expect(Math.max(...perHour)).toBeLessThan(14);
   });
 });
 

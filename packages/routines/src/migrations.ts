@@ -426,6 +426,10 @@ export async function runRoutinesMigration(db: Kysely<RoutinesDatabase>): Promis
       await turnOnReflectionSeed(trx);
       await sql`INSERT INTO routines_schema_versions(version) VALUES(22)`.execute(trx);
     }
+    if (!await done(23)) {
+      await letGoOfStuckDefaults(trx);
+      await sql`INSERT INTO routines_schema_versions(version) VALUES(23)`.execute(trx);
+    }
   });
 }
 
@@ -474,6 +478,27 @@ async function turnOnReflectionSeed(db: Kysely<RoutinesDatabase>): Promise<void>
   `.execute(db);
 }
 const REFLECTION_TRIGGER = JSON.stringify({ kind: 'interval', every: SKILL_REFLECTION_EVERY });
+
+/** Version 23. Until now `refreshStale` copied a default's `updated_at` through a JS
+ * Date, which cuts the microseconds off. The copy never caught up with its source, so
+ * once an admin had saved a default, no agent that had it already ran it again. Those
+ * copies are right but for that time. It moves to now, not to the source's, because
+ * their last run can be weeks ago: `claimDue` spreads what was overdue when its
+ * definition changed over one interval, by agent, and without that all of them would
+ * start in the first minute. Two milliseconds, not one, for a Date made from a
+ * rounded-down fraction. A copy that is really old isn't touched: the next
+ * `refreshStale` makes that one again.
+ */
+async function letGoOfStuckDefaults(db: Kysely<RoutinesDatabase>): Promise<void> {
+  await sql`
+    UPDATE routines_v1_definitions r
+       SET definition_updated_at = now()
+      FROM default_routines_v1 d
+     WHERE d.default_routine_id = r.definition_id
+       AND r.definition_updated_at < d.updated_at
+       AND r.definition_updated_at >= d.updated_at - interval '2 milliseconds'
+  `.execute(db);
+}
 
 /** Version 16 (TASK-919). A run's accepted kind never follows its mutable
  * definition. Older rows remain unknown unless settled dispatch receipts

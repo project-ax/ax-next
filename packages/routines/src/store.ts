@@ -1823,10 +1823,13 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
              AND r.definition_updated_at IS NOT NULL
              AND r.definition_updated_at >= d.updated_at
              AND (d.name <> ${SKILL_REFLECTION_ROUTINE_NAME} OR r.agent_id = ANY(${[...input.lookBackAgentIds ?? []]}::text[]))
+             -- Some way into the interval, by agent, where all of them would start together otherwise:
+             -- the look-back's first run since it was seeded or changed, and any default's that was
+             -- overdue when it changed (an admin turned it on, or shortened its interval).
              AND CASE
-                   -- The look-back's first run since it was seeded or changed: some way into the interval, by agent.
-                   WHEN d.name = ${SKILL_REFLECTION_ROUTINE_NAME}
-                    AND (r.last_run_at IS NULL OR r.last_run_at < GREATEST(r.created_at, r.definition_updated_at))
+                   WHEN (d.name = ${SKILL_REFLECTION_ROUTINE_NAME}
+                         AND (r.last_run_at IS NULL OR r.last_run_at < GREATEST(r.created_at, r.definition_updated_at)))
+                     OR r.definition_updated_at > COALESCE(r.last_run_at, r.created_at) + (d.interval_seconds || ' seconds')::interval
                      THEN GREATEST(r.created_at, r.definition_updated_at)
                           + (('x' || substr(md5(r.agent_id), 1, 12))::bit(48)::bigint % d.interval_seconds || ' seconds')::interval
                    ELSE COALESCE(r.last_run_at, r.created_at) + (d.interval_seconds || ' seconds')::interval
@@ -2118,19 +2121,21 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
     async refreshStale(input) {
       await db.transaction().execute(async trx => {
         await lockDefaultControls(trx);
-        const rows = await trx.selectFrom('routines_v1_definitions as r').innerJoin('default_routines_v1 as d', 'd.default_routine_id', 'r.definition_id')
-          .selectAll('r').select(['d.updated_at as source_updated_at']).where(eb => eb.or([eb('r.definition_updated_at', 'is', null), eb('r.definition_updated_at', '<', eb.ref('d.updated_at'))])).forUpdate('r').execute();
-        for (const row of rows) {
-          const source = await trx.selectFrom('default_routines_v1').selectAll().where('default_routine_id', '=', row.definition_id!).executeTakeFirstOrThrow();
-          await trx.updateTable('routines_v1_definitions').set({
-            name: source.name, description: source.description, spec_hash: source.spec_hash,
-            schedule_spec: source.trigger_spec, webhook_spec: null, active_hours: source.active_hours,
-            silence_token: source.silence_token, silence_max: source.silence_max, conversation: source.conversation,
-            prompt_body: source.prompt_body, enabled: source.enabled, revision: opaqueId('rev'),
-            definition_updated_at: source.updated_at, updated_at: input.now
-          })
-            .where('agent_id', '=', row.agent_id).where('routine_id', '=', row.routine_id).execute();
-        }
+        // All in SQL, because `updated_at` has microseconds and a JS Date hasn't: a copy that went
+        // through one was always a little older than its source, so it was made again at every tick
+        // and claimDue never took its row.
+        await sql`
+          UPDATE routines_v1_definitions r
+             SET name = d.name, description = d.description, spec_hash = d.spec_hash,
+                 schedule_spec = d.trigger_spec, webhook_spec = NULL, active_hours = d.active_hours,
+                 silence_token = d.silence_token, silence_max = d.silence_max, conversation = d.conversation,
+                 prompt_body = d.prompt_body, enabled = d.enabled,
+                 revision = 'rev_' || replace(gen_random_uuid()::text, '-', ''),
+                 definition_updated_at = d.updated_at, updated_at = ${input.now}
+            FROM default_routines_v1 d
+           WHERE d.default_routine_id = r.definition_id
+             AND (r.definition_updated_at IS NULL OR r.definition_updated_at < d.updated_at)
+        `.execute(trx);
       });
     },
 
