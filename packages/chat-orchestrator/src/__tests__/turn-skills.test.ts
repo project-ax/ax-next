@@ -67,8 +67,8 @@ interface SetupOptions {
   turnLimitMinutes?: number;
   /** The agent's own idle time. Without one it has the host's (`idleWindowMs` below). */
   idleMinutes?: number;
-  /** Every place a skill used to reach a session from names this connector. */
-  oldSourcesName?: string;
+  /** The agent's row still says that a skill was put on it, from before. */
+  attachedSkill?: boolean;
 }
 
 /**
@@ -104,7 +104,7 @@ async function setup(opts: SetupOptions = {}) {
     connectorAttachments: [...(opts.attachments ?? [])],
     ...(opts.turnLimitMinutes !== undefined ? { turnLimitMinutes: opts.turnLimitMinutes } : {}),
     ...(opts.idleMinutes !== undefined ? { idleMinutes: opts.idleMinutes } : {}),
-    ...(opts.oldSourcesName !== undefined ? { skillAttachments: [{ skillId: 'old', credentialBindings: {} }] } : {}),
+    ...(opts.attachedSkill ? { skillAttachments: [{ skillId: 'triage', credentialBindings: {} }] } : {}),
   };
   /** Conversation → the sandbox its row names. */
   const activeSession = new Map<string, string>();
@@ -217,14 +217,6 @@ async function setup(opts: SetupOptions = {}) {
       list.worksFor -= 1;
       return { skills: structuredClone(list.skills) };
     };
-  }
-  if (opts.oldSourcesName !== undefined) {
-    const old = (id: string) => ({
-      id, connectors: [opts.oldSourcesName!], bodyMd: 'body', manifestYaml: `name: ${id}\ndescription: ${id}\n`,
-    });
-    services['skills:resolve'] = async () => ({ skills: [old('attached')] });
-    services['skills:list-user-attachments'] = async () => ({ attachments: [{ skillId: 'mine', credentialBindings: {} }] });
-    services['skills:list-defaults'] = async () => ({ skills: [old('default')] });
   }
 
   const h = await createTestHarness({
@@ -1023,7 +1015,7 @@ describe('a skill never brings a connector', () => {
   };
 
   it('a skill naming a connector the agent does not have adds no host, credential, MCP server, package or service', async () => {
-    const t = await setup({ oldSourcesName: 'linear' });
+    const t = await setup({ attachedSkill: true });
     t.list.skills = [skill('triage', 't1', ['linear'])];
     await t.turn();
     nothingOfLinear(t.opened[0]!);
@@ -1032,7 +1024,7 @@ describe('a skill never brings a connector', () => {
   });
 
   it('detaching a connector a skill names takes it away at the next message, and it stays away', async () => {
-    const t = await setup({ oldSourcesName: 'linear', attachments: ['linear'] });
+    const t = await setup({ attachedSkill: true, attachments: ['linear'] });
     t.list.skills = [skill('triage', 't1', ['linear'])];
     await t.turn();
     // Attached, it brings everything: the checks above look for the right things.

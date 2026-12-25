@@ -31,10 +31,6 @@ export interface SkillSummary {
   defaultAttached: boolean;
   sourceUrl?: string;
   updatedAt: string;
-  /** Storage scope for this skill. 'global' = admin-managed; 'user' = user-private copy. */
-  scope: 'global' | 'user';
-  /** Present iff scope === 'user'. The user who owns this private skill copy. */
-  ownerUserId?: string;
   /** Who shared a company skill, and keeps it when it is deleted. Absent when nobody did. */
   authorUserId?: string;
 }
@@ -56,35 +52,15 @@ export interface SkillDetail extends SkillSummary {
   authorHasOwn?: boolean;
 }
 
-export interface ResolvedSkill {
-  id: string;
-  /**
-   * Soft-dependency connector-id reference list (see {@link SkillSummary}).
-   * Always present; defaults to `[]`. Derived from the manifest on read. Names
-   * only: a skill carries no capability block (TASK-100) and brings no connector.
-   */
-  connectors: string[];
-  bodyMd: string;
-  manifestYaml: string;
-  /** Extra (non-SKILL.md) bundle files. Empty for single-file skills. */
-  files: BundleFile[];
-}
-
-export interface SkillsListInput {
-  /** 'all' (default) = global + user rows unioned; 'global' = admin rows only; 'user' = user rows only. */
-  scope?: 'all' | 'global' | 'user';
-  /** Required when scope === 'user' or scope === 'all' to include user rows. */
-  ownerUserId?: string;
-}
+/** Only the company's skills. A person's are on their turn's list (`skills:for-turn`). */
+export type SkillsListInput = Record<string, never>;
 export interface SkillsListOutput {
   skills: SkillSummary[];
 }
 
+/** Only the company's skills. */
 export interface SkillsGetInput {
   skillId: string;
-  /** If omitted or 'all': user row wins over global when ownerUserId is provided. */
-  scope?: 'all' | 'global' | 'user';
-  ownerUserId?: string;
 }
 export type SkillsGetOutput = SkillDetail;
 
@@ -130,23 +106,6 @@ export interface SkillsDeleteInput {
   skillId: string;
 }
 export type SkillsDeleteOutput = Record<string, never>;
-
-export interface SkillsResolveInput {
-  skillIds: string[];
-  /** When provided, user-scoped skills are resolved and override same-id globals. */
-  ownerUserId?: string;
-}
-export interface SkillsResolveOutput {
-  skills: ResolvedSkill[];
-}
-
-export interface SkillsListDefaultsInput {
-  /** When provided, user-scoped default skills are unioned with globals (user wins on collision). */
-  ownerUserId?: string;
-}
-export interface SkillsListDefaultsOutput {
-  skills: ResolvedSkill[];
-}
 
 // ---------------------------------------------------------------------------
 // The skills a turn has. The caller says who the turn runs for and whether an
@@ -272,68 +231,6 @@ export interface SkillSaveInput {
   anyway?: 'unsafe' | 'unchecked';
 }
 
-// Phase C — version-aware refresh hook surface. Storage-agnostic and
-// alternate-impl-friendly: a future "skill registry index" plugin can
-// implement this same hook against an internal catalog instead of the
-// fetch-based logic in @ax/skills/check-updates.ts. See the locked
-// boundary review in docs/plans/2026-05-20-skills-versioning-design-note.md
-// (C-design.3) for details.
-export interface SkillsCheckForUpdatesInput {
-  skillId: string;
-}
-export interface SkillsCheckForUpdatesOutput {
-  available: boolean;        // false if sourceUrl unset OR latestVersion <= currentVersion
-  currentVersion: number;
-  latestVersion?: number;    // when sourceUrl is set, the version we successfully fetched
-  latestSkillMd?: string;    // present iff available === true (the freshly-fetched body)
-}
-
-// ---------------------------------------------------------------------------
-// Per-user skill attachment (TASK-33). Self-serve layer above the admin-managed
-// agent-global attachments owned by @ax/agents. A future @ax/skills-fs impl
-// would register these same hooks with these exact shapes — no field mentions
-// postgres, rows, or any storage detail. `agentId`/`skillId`/`userId` are
-// opaque ids; `credentialBindings` maps a declared slot to an opaque credential
-// ref (NEVER a secret — same posture as the agent-global attachment shape).
-// ---------------------------------------------------------------------------
-export interface UserSkillAttachment {
-  skillId: string;
-  credentialBindings: Record<string, string>;
-}
-
-export interface SkillsAttachForUserInput {
-  userId: string;
-  agentId: string;
-  skillId: string;
-  credentialBindings: Record<string, string>;
-}
-export interface SkillsAttachForUserOutput {
-  created: boolean;
-}
-
-export interface SkillsListUserAttachmentsInput {
-  userId: string;
-  agentId: string;
-}
-export interface SkillsListUserAttachmentsOutput {
-  attachments: UserSkillAttachment[];
-}
-
-// Detach (TASK-42, Settings "Connections" mirror property — design P6). The
-// out-of-band twin of skills:attach-for-user: removes one per-(user, agent)
-// attachment so a user can revoke a skill they self-attached. Host-internal,
-// NOT an IPC action — the untrusted runner must never detach a user's skills;
-// the sole caller is the authenticated, CSRF-gated channel-web detach route.
-// Same storage-agnostic posture as attach: opaque ids in, a plain boolean out.
-export interface SkillsDetachForUserInput {
-  userId: string;
-  agentId: string;
-  skillId: string;
-}
-export interface SkillsDetachForUserOutput {
-  removed: boolean;
-}
-
 // ---------------------------------------------------------------------------
 // Runtime `returns` contracts for the `skills:*` service hooks (ARCH-13,
 // the non-IPC / non-boundary long tail spun out of ARCH-6 #150).
@@ -345,19 +242,17 @@ export interface SkillsDetachForUserOutput {
 // so each schema is a faithful shape of the public interface.
 //
 // Storage-agnostic by construction — every field name mirrors the interface
-// (no postgres/row vocab). `version`/`currentVersion`/`latestVersion` are plain
-// numbers; `updatedAt` is an ISO-8601 string (the interfaces declare `string`,
-// NOT `Date`, so `z.string()` is correct here — unlike agents/teams which
-// return real `Date` instances). Cast to `ZodType<…>` because zod's
-// `.optional()` infers `| undefined` shapes that `exactOptionalPropertyTypes`
-// won't prove directly assignable to the interface; `return-schemas.test.ts` is
-// the drift guard.
+// (no postgres/row vocab). `version` is a plain number; `updatedAt` is an
+// ISO-8601 string (the interfaces declare `string`, NOT `Date`, so `z.string()`
+// is correct here — unlike agents/teams which return real `Date` instances).
+// Cast to `ZodType<…>` because zod's `.optional()` infers `| undefined` shapes
+// that `exactOptionalPropertyTypes` won't prove directly assignable to the
+// interface; `return-schemas.test.ts` is the drift guard.
 // ---------------------------------------------------------------------------
 // TASK-100 — the SkillCapabilities / CapabilitySlot / McpServerSpec zod schemas
-// were removed: a skill's hook payloads (SkillSummary / ResolvedSkill) no longer
-// carry a capability block. The Capabilities shape
-// is still validated where it belongs — on the CONNECTOR, by @ax/connectors'
-// own CapabilitiesSchema.
+// were removed: a skill's hook payloads no longer carry a capability block. The
+// Capabilities shape is still validated where it belongs — on the CONNECTOR, by
+// @ax/connectors' own CapabilitiesSchema.
 
 const SkillSummarySchema = z.object({
   id: z.string(),
@@ -368,15 +263,13 @@ const SkillSummarySchema = z.object({
   defaultAttached: z.boolean(),
   sourceUrl: z.string().optional(),
   updatedAt: z.string(),
-  scope: z.union([z.literal('global'), z.literal('user')]),
-  ownerUserId: z.string().optional(),
   authorUserId: z.string().optional(),
 });
 
-// Bundle extra-file shape — present on SkillDetail and ResolvedSkill. The
-// HookBus strips undeclared keys against the `returns` schema, so `files`
-// MUST appear here or skills:get / skills:resolve would silently drop the
-// bundle's extra files. `return-schemas.test.ts` is the drift guard.
+// Bundle extra-file shape. The HookBus strips undeclared keys against the
+// `returns` schema, so `files` MUST appear in SkillDetailSchema or skills:get
+// would silently drop the bundle's extra files. `return-schemas.test.ts` is the
+// drift guard.
 const BundleFileSchema = z.object({
   path: z.string(),
   contents: z.string(),
@@ -388,14 +281,6 @@ const SkillDetailSchema = SkillSummarySchema.extend({
   files: z.array(BundleFileSchema),
   revision: z.string().optional(),
   authorHasOwn: z.boolean().optional(),
-});
-
-const ResolvedSkillSchema = z.object({
-  id: z.string(),
-  connectors: z.array(z.string()),
-  bodyMd: z.string(),
-  manifestYaml: z.string(),
-  files: z.array(BundleFileSchema),
 });
 
 export const SkillsListOutputSchema = z.object({
@@ -412,14 +297,6 @@ export const SkillsUpsertOutputSchema = z.object({
 export const SkillsDeleteOutputSchema = z
   .object({})
   .strict() as unknown as ZodType<SkillsDeleteOutput>;
-
-export const SkillsResolveOutputSchema = z.object({
-  skills: z.array(ResolvedSkillSchema),
-}) as unknown as ZodType<SkillsResolveOutput>;
-
-export const SkillsListDefaultsOutputSchema = z.object({
-  skills: z.array(ResolvedSkillSchema),
-}) as unknown as ZodType<SkillsListDefaultsOutput>;
 
 export const SkillsForTurnOutputSchema = z.object({
   skills: z.array(
@@ -439,30 +316,6 @@ export const SkillsOpenOutputSchema = z.object({
   id: z.string(),
   files: z.array(BundleFileSchema),
 }) as unknown as ZodType<SkillsOpenOutput>;
-
-export const SkillsCheckForUpdatesOutputSchema = z.object({
-  available: z.boolean(),
-  currentVersion: z.number(),
-  latestVersion: z.number().optional(),
-  latestSkillMd: z.string().optional(),
-}) as unknown as ZodType<SkillsCheckForUpdatesOutput>;
-
-export const SkillsAttachForUserOutputSchema = z.object({
-  created: z.boolean(),
-}) as unknown as ZodType<SkillsAttachForUserOutput>;
-
-export const SkillsListUserAttachmentsOutputSchema = z.object({
-  attachments: z.array(
-    z.object({
-      skillId: z.string(),
-      credentialBindings: z.record(z.string()),
-    }),
-  ),
-}) as unknown as ZodType<SkillsListUserAttachmentsOutput>;
-
-export const SkillsDetachForUserOutputSchema = z.object({
-  removed: z.boolean(),
-}) as unknown as ZodType<SkillsDetachForUserOutput>;
 
 // ---- Approved capabilities (Phase 4) --------------------------------------
 // What a person allowed one agent for a skill or connector it wrote itself. No

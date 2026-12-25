@@ -10,7 +10,6 @@ import {
 import { buildSkillMd, renameSkillManifest, titleOf } from '@ax/skills-parser';
 import type { Kysely } from 'kysely';
 import { collectBundleRefs } from './blob-refs-store.js';
-import { checkForUpdates } from './check-updates.js';
 import { createBlobBundleStore } from './blob-bundle-store.js';
 import { validateBundleFiles } from './bundle-files.js';
 import { parseSkillManifest } from './manifest.js';
@@ -18,33 +17,24 @@ import { runSkillsMigration, type SkillsDatabase } from './migrations.js';
 import { migrateSkillCapabilitiesToConnectors } from './cap-migration.js';
 import { createSkillsStore } from './store.js';
 import { createUserSkillsStore } from './user-store.js';
-import { createUserAttachmentsStore } from './user-attachments-store.js';
 import { createApprovedCapsStore, type ApprovedCapSubject } from './approved-caps-store.js';
 import { createAgentPurgeStore } from './agent-purge-store.js';
 import { createOffersStore } from './offers-store.js';
 import { createOffers } from './offers.js';
 import { createShareStore } from './share-requests-store.js';
 import { createSharing } from './sharing.js';
-import { validateAttachmentBindings } from './attachment-validation.js';
-import { mergeUserWins, compareById } from './_merge.js';
 import { createAuthorLookup } from './author-names.js';
 import { buildTurnList, type PersonSkills, type TurnListEntry } from './turn-list.js';
 import { applyMove, planMove, planSkills } from './move-to-shared.js';
 import { registerAdminSkillsRoutes } from './admin-routes.js';
 import { registerSkillsRoutes } from './skills-routes.js';
 import {
-  SkillsCheckForUpdatesOutputSchema,
   SkillsDeleteOutputSchema,
   SkillsGetOutputSchema,
-  SkillsListDefaultsOutputSchema,
   SkillsForTurnOutputSchema,
   SkillsOpenOutputSchema,
   SkillsListOutputSchema,
-  SkillsResolveOutputSchema,
   SkillsUpsertOutputSchema,
-  SkillsAttachForUserOutputSchema,
-  SkillsListUserAttachmentsOutputSchema,
-  SkillsDetachForUserOutputSchema,
   SkillsApprovedCapsListOutputSchema,
   SkillsApprovedCapsRevokeOutputSchema,
   SkillsProposeOutputSchema,
@@ -57,30 +47,18 @@ import {
   SkillsMoveToSharedOutputSchema,
 } from './types.js';
 import type {
-  SkillsCheckForUpdatesInput,
-  SkillsCheckForUpdatesOutput,
   SkillsDeleteInput,
   SkillsDeleteOutput,
   SkillsGetInput,
   SkillsGetOutput,
-  SkillsListDefaultsInput,
-  SkillsListDefaultsOutput,
   SkillsForTurnInput,
   SkillsForTurnOutput,
   SkillsOpenInput,
   SkillsOpenOutput,
   SkillsListInput,
   SkillsListOutput,
-  SkillsResolveInput,
-  SkillsResolveOutput,
   SkillsUpsertInput,
   SkillsUpsertOutput,
-  SkillsAttachForUserInput,
-  SkillsAttachForUserOutput,
-  SkillsListUserAttachmentsInput,
-  SkillsListUserAttachmentsOutput,
-  SkillsDetachForUserInput,
-  SkillsDetachForUserOutput,
   SkillsApprovedCapsListInput,
   SkillsApprovedCapsListOutput,
   SkillsApprovedCapsRevokeInput,
@@ -106,17 +84,13 @@ import type {
 
 const PLUGIN_NAME = '@ax/skills';
 
-// ---------------------------------------------------------------------------
-// requireOwner — narrow `ownerUserId?: string` to a definite string for the
-// user-scope paths, throwing the canonical missing-owner PluginError otherwise.
-// Collapses the repeated throw + non-null-assertion across list/get/delete.
-// ---------------------------------------------------------------------------
+/** The person a call is for. A caller that names nobody gets an error, never everybody's or somebody else's. */
 function requireOwner(ownerUserId: string | undefined): string {
   if (!ownerUserId) {
     throw new PluginError({
       code: 'missing-owner',
       plugin: PLUGIN_NAME,
-      message: 'scope=user requires ownerUserId',
+      message: 'this call has to say whose skills it is about',
     });
   }
   return ownerUserId;
@@ -201,14 +175,8 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         'skills:get',
         'skills:upsert',
         'skills:delete',
-        'skills:resolve',
-        'skills:list-defaults',
         'skills:for-turn',
         'skills:open',
-        'skills:check-for-updates',
-        'skills:attach-for-user',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
         // An agent offers a skill; its person reads it and says yes or no.
@@ -293,7 +261,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       const bundleStore = createBlobBundleStore(bus, initCtx);
       const store = createSkillsStore(db, bundleStore);
       const userStore = createUserSkillsStore(db, bundleStore);
-      const attachmentsStore = createUserAttachmentsStore(db);
       const approvedCapsStore = createApprovedCapsStore(db);
       const shares = createShareStore(db, bundleStore);
       // One for all, so that a name one of them hears is there for the others.
@@ -302,74 +269,23 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       bus.registerService<SkillsListInput, SkillsListOutput>(
         'skills:list',
         PLUGIN_NAME,
-        async (_ctx, input) => {
-          const scope = input.scope ?? 'all';
-          // Validate: scope=user requires ownerUserId.
-          if (scope === 'user') requireOwner(input.ownerUserId);
-          const { ownerUserId } = input;
-
-          const includeGlobal = scope === 'global' || scope === 'all';
-          const includeUser = (scope === 'user' || scope === 'all') && !!ownerUserId;
-
-          const globalSkills = includeGlobal ? await store.list() : [];
-          const userSkills = includeUser ? await userStore.list(ownerUserId!) : [];
-
-          // User-wins on id collision; sort by id ascending for stable output.
-          const merged = mergeUserWins(globalSkills, userSkills);
-          const skills = [...merged.values()].sort(compareById);
-
-          return { skills };
-        },
+        async () => ({ skills: await store.list() }),
         { returns: SkillsListOutputSchema },
       );
 
       bus.registerService<SkillsGetInput, SkillsGetOutput>(
         'skills:get',
         PLUGIN_NAME,
-        async (_ctx, input) => {
-          const { skillId, ownerUserId } = input;
-          const scope = input.scope ?? (ownerUserId ? 'all' : 'global');
-
-          if (scope === 'user') {
-            const owner = requireOwner(ownerUserId);
-            const found = await userStore.get(owner, skillId);
-            if (!found) {
-              throw new PluginError({
-                code: 'skill-not-found',
-                plugin: PLUGIN_NAME,
-                message: `skill '${skillId}' does not exist`,
-              });
-            }
-            return found;
-          }
-
-          if (scope === 'global') {
-            const found = await store.get(skillId);
-            if (!found) {
-              throw new PluginError({
-                code: 'skill-not-found',
-                plugin: PLUGIN_NAME,
-                message: `skill '${skillId}' does not exist`,
-              });
-            }
-            return found;
-          }
-
-          // scope === 'all' with ownerUserId: user-wins strategy (single-id
-          // form of mergeUserWins — try user first, fall back to global).
-          if (ownerUserId) {
-            const userFound = await userStore.get(ownerUserId, skillId);
-            if (userFound) return userFound;
-          }
-          const globalFound = await store.get(skillId);
-          if (!globalFound) {
+        async (_ctx, { skillId }) => {
+          const found = await store.get(skillId);
+          if (!found) {
             throw new PluginError({
               code: 'skill-not-found',
               plugin: PLUGIN_NAME,
               message: `skill '${skillId}' does not exist`,
             });
           }
-          return globalFound;
+          return found;
         },
         { returns: SkillsGetOutputSchema },
       );
@@ -423,13 +339,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
               message: parsed.message,
             });
           }
-          // I-S2 (TASK-100): default-attached skills are instruction-only — but a
-          // skill manifest can no longer declare credential slots at ALL (reach
-          // lives only on the connectors it references), so the old "default-on
-          // skill must not carry credentials" reject is now trivially satisfied
-          // and has been removed. A connector's reach-by-attachment is its own
-          // gated path; a default-attached skill simply names connectors.
-
           // JIT Phase 1a — validate the optional bundle extra files (path
           // safety + veto list + caps) BEFORE any write, but ONLY when the
           // caller provided `files`. `undefined` means "leave the current file
@@ -503,53 +412,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           return {};
         },
         { returns: SkillsDeleteOutputSchema },
-      );
-
-      bus.registerService<SkillsResolveInput, SkillsResolveOutput>(
-        'skills:resolve',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const globalResolved = await store.resolve(input.skillIds);
-
-          if (!input.ownerUserId) {
-            return { skills: globalResolved };
-          }
-
-          const userResolved = await userStore.resolve(input.ownerUserId, input.skillIds);
-
-          // User-wins on id collision; replay input order, drop unknowns.
-          const byId = mergeUserWins(globalResolved, userResolved);
-          const skills: typeof globalResolved = [];
-          for (const id of input.skillIds) {
-            const s = byId.get(id);
-            if (s !== undefined) skills.push(s);
-          }
-
-          return { skills };
-        },
-        { returns: SkillsResolveOutputSchema },
-      );
-
-      bus.registerService<SkillsListDefaultsInput, SkillsListDefaultsOutput>(
-        'skills:list-defaults',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const globalDefaults = await store.getDefaults();
-
-          if (!input.ownerUserId) {
-            return { skills: globalDefaults };
-          }
-
-          const userDefaults = await userStore.getDefaults(input.ownerUserId);
-
-          // User-wins on id collision; sort by id ascending (matches
-          // store.getDefaults stable order).
-          const byId = mergeUserWins(globalDefaults, userDefaults);
-          const skills = [...byId.values()].sort(compareById);
-
-          return { skills };
-        },
-        { returns: SkillsListDefaultsOutputSchema },
       );
 
       // -----------------------------------------------------------------------
@@ -632,108 +494,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           });
         }
       }
-
-      bus.registerService<SkillsCheckForUpdatesInput, SkillsCheckForUpdatesOutput>(
-        'skills:check-for-updates',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const detail = await store.get(input.skillId);
-          if (detail === null) {
-            throw new PluginError({
-              code: 'skill-not-found',
-              plugin: PLUGIN_NAME,
-              message: `skill '${input.skillId}' does not exist`,
-            });
-          }
-          // .bind(globalThis) — calling globalThis.fetch unbound triggers
-          // "Illegal invocation" in some node versions.
-          return checkForUpdates(detail, { fetch: globalThis.fetch.bind(globalThis) });
-        },
-        { returns: SkillsCheckForUpdatesOutputSchema },
-      );
-
-      // -----------------------------------------------------------------------
-      // Per-user skill attachment (TASK-33). Self-serve layer ABOVE the admin-
-      // managed agent-global attachments owned by @ax/agents. These hooks take
-      // NO `actor` — capability is minimized to validation + storage. The
-      // (host-side, authenticated) caller supplies `userId`. There is no
-      // agent-reachable caller in this slice (half-wired write path); TASK-36
-      // wires the post-approval host-side caller, which runs only after the
-      // user has authenticated and approved the bundled card.
-      // -----------------------------------------------------------------------
-      bus.registerService<SkillsAttachForUserInput, SkillsAttachForUserOutput>(
-        'skills:attach-for-user',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          // Resolve the skill (user-scoped content wins over global of the same
-          // id — same precedence as skills:resolve) to confirm it exists.
-          const resolved =
-            (await userStore.resolve(input.userId, [input.skillId]))[0] ??
-            (await store.resolve([input.skillId]))[0];
-          if (resolved === undefined) {
-            throw new PluginError({
-              code: 'skill-not-found',
-              plugin: PLUGIN_NAME,
-              message: `skill '${input.skillId}' is not installed`,
-            });
-          }
-
-          // TASK-100 — a skill declares NO credential slots (its reach is the
-          // connectors it references), so the attachment must carry no bindings.
-          // Validate against an EMPTY declared-slot set: any supplied binding is a
-          // `binding-orphan` (a skill has nothing to bind to). The attachment row
-          // still records WHICH skill is attached; credential reach is the
-          // connector's, gated by the connector approval flow.
-          const check = validateAttachmentBindings([], input.credentialBindings);
-          if (!check.ok) {
-            throw new PluginError({
-              code: check.code,
-              plugin: PLUGIN_NAME,
-              message: check.message,
-            });
-          }
-
-          const { created } = await attachmentsStore.upsert({
-            ownerUserId: input.userId,
-            agentId: input.agentId,
-            skillId: input.skillId,
-            credentialBindings: input.credentialBindings,
-          });
-          return { created };
-        },
-        { returns: SkillsAttachForUserOutputSchema },
-      );
-
-      bus.registerService<SkillsListUserAttachmentsInput, SkillsListUserAttachmentsOutput>(
-        'skills:list-user-attachments',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const attachments = await attachmentsStore.listForUserAgent(
-            input.userId,
-            input.agentId,
-          );
-          return { attachments };
-        },
-        { returns: SkillsListUserAttachmentsOutputSchema },
-      );
-
-      // -----------------------------------------------------------------------
-      // skills:detach-for-user (TASK-42) — the out-of-band twin of
-      // skills:attach-for-user (the Settings "Connections" revoke; design P6).
-      // Host-internal, NOT an IPC action — same posture as attach: the untrusted
-      // runner must never detach a user's skills. The (authenticated) caller
-      // supplies userId; the delete is keyed to the full (userId, agentId,
-      // skillId) compound key, so a user can only ever remove their own row.
-      // Idempotent: removed:false when the row was already absent.
-      // -----------------------------------------------------------------------
-      bus.registerService<SkillsDetachForUserInput, SkillsDetachForUserOutput>(
-        'skills:detach-for-user',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          return attachmentsStore.delete(input.userId, input.agentId, input.skillId);
-        },
-        { returns: SkillsDetachForUserOutputSchema },
-      );
 
       bus.registerService<SkillsApprovedCapsListInput, SkillsApprovedCapsListOutput>(
         'skills:approved-caps-list',

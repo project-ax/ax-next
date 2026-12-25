@@ -282,27 +282,6 @@ function chatRunMockPlugin(
   };
 }
 
-/** The hooks that gave an agent a skill, or took one away. Nothing here may reach them. */
-function retiredSkillGrantPlugin(called: string[]): Plugin {
-  const hooks = [
-    'agent:apply-capability-grant',
-    'agent:apply-authored-capability-grant',
-    'skills:attach-for-user',
-    'skills:detach-for-user',
-  ];
-  return {
-    manifest: { name: 'mock-grant', version: '0.0.0', registers: hooks, calls: [], subscribes: [] },
-    init({ bus }) {
-      for (const hook of hooks) {
-        bus.registerService(hook, 'mock-grant', async () => {
-          called.push(hook);
-          return { attached: true, applied: true };
-        });
-      }
-    },
-  };
-}
-
 let container: StartedPostgreSqlContainer;
 let connectionString: string;
 
@@ -355,7 +334,6 @@ interface BootResult {
   http: HttpServerPlugin;
   chatRunCaptures: ChatRunCapture[];
   /** Which of the retired skill-grant hooks were reached. */
-  skillGrants: string[];
   approvalEffects: Array<{ ctx: AgentContext; input: unknown }>;
 }
 
@@ -504,7 +482,6 @@ async function boot(args: BootArgs): Promise<BootResult> {
     allowedOrigins: args.allowedOrigins ?? [ALLOWED_ORIGIN],
   });
   const chatRunCaptures: ChatRunCapture[] = [];
-  const skillGrants: string[] = [];
   const approvalEffects: Array<{ ctx: AgentContext; input: unknown }> = [];
   const plugins: Plugin[] = [
     http,
@@ -521,7 +498,6 @@ async function boot(args: BootArgs): Promise<BootResult> {
     }),
     createConversationsPlugin({ purgeSweepIntervalMs: 0 }),
     chatRunMockPlugin(chatRunCaptures, args.dispatchRejects === true, args.refuseWith),
-    retiredSkillGrantPlugin(skillGrants),
   ];
   if (args.includeAttachments === true) {
     plugins.push(blobStorePlugin(), createAttachmentsPlugin(args.attachmentsConfig ?? {}));
@@ -551,7 +527,7 @@ async function boot(args: BootArgs): Promise<BootResult> {
   }
   plugins.push(createChannelWebServerPlugin({}));
   const harness = await createTestHarness({ plugins });
-  return { harness, port: http.boundPort(), http, chatRunCaptures, skillGrants, approvalEffects };
+  return { harness, port: http.boundPort(), http, chatRunCaptures, approvalEffects };
 }
 
 const harnesses: TestHarness[] = [];
@@ -1766,7 +1742,7 @@ describe('the routes that gave an agent a skill are gone', () => {
     ['POST', '/api/chat/connections/agt_test/skills', { skillId: 'linear' }],
     ['DELETE', '/api/chat/connections/agt_test/skills/linear', undefined],
     ['GET', '/api/chat/catalog-skills', undefined],
-  ])('%s %s answers 404 to a signed-in person and changes nothing', async (method, path, body) => {
+  ])('%s %s answers 404 to a signed-in person', async (method, path, body) => {
     const booted = await boot({
       user: { id: 'userA', isAdmin: false },
       allowedFor: new Set(['userA']),
@@ -1782,7 +1758,6 @@ describe('the routes that gave an agent a skill are gone', () => {
       status: 404,
       body: '{"error":"not-found"}',
     });
-    expect(booted.skillGrants).toEqual([]);
   });
 });
 

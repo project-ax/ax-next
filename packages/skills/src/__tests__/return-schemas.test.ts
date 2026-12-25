@@ -1,14 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
-  SkillsCheckForUpdatesOutputSchema,
   SkillsDeleteOutputSchema,
   SkillsGetOutputSchema,
-  SkillsListDefaultsOutputSchema,
   SkillsListOutputSchema,
-  SkillsResolveOutputSchema,
   SkillsUpsertOutputSchema,
-  SkillsAttachForUserOutputSchema,
-  SkillsListUserAttachmentsOutputSchema,
   SkillsApprovedCapsListOutputSchema,
   SkillsApprovedCapsRevokeOutputSchema,
   SkillsProposeOutputSchema,
@@ -25,17 +20,11 @@ import {
   type SkillsShareOutput,
   type SkillsStopSharingOutput,
   type SkillsAnswerShareOutput,
-  type ResolvedSkill,
   type SkillDetail,
   type SkillSummary,
-  type SkillsCheckForUpdatesOutput,
   type SkillsDeleteOutput,
-  type SkillsListDefaultsOutput,
   type SkillsListOutput,
-  type SkillsResolveOutput,
   type SkillsUpsertOutput,
-  type SkillsAttachForUserOutput,
-  type SkillsListUserAttachmentsOutput,
   type SkillsApprovedCapsListOutput,
   type SkillsApprovedCapsRevokeOutput,
 } from '../types.js';
@@ -57,21 +46,11 @@ const summary: SkillSummary = {
   defaultAttached: false,
   sourceUrl: 'https://example.com/github.md',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  scope: 'user',
-  ownerUserId: 'u1',
   authorUserId: 'u2',
 };
 
 const detail: SkillDetail = {
   ...summary,
-  bodyMd: '# GitHub',
-  manifestYaml: 'id: github',
-  files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-};
-
-const resolved: ResolvedSkill = {
-  id: 'github',
-  connectors: ['github-connector'],
   bodyMd: '# GitHub',
   manifestYaml: 'id: github',
   files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
@@ -94,18 +73,11 @@ describe('skills return schemas', () => {
   // "SkillsGetOutputSchema preserves the credential account tag" test is gone.
 
   // TASK-92 — the connectors[] soft-dependency reference list must survive the
-  // return-validation strip (the hook-bus strips keys absent from the schema),
-  // so skills:get / skills:list / skills:resolve preserve it for downstream
-  // consumers. A schema that forgot the new field would silently drop it; these
-  // assert it round-trips on both the summary (get/list) and resolved surfaces.
+  // return-validation strip (the hook-bus strips keys absent from the schema).
+  // A schema that forgot the field would silently drop it.
   it('SkillsGetOutputSchema preserves the connectors reference list', () => {
     const parsed = SkillsGetOutputSchema.parse(detail) as SkillDetail;
     expect(parsed.connectors).toEqual(['github-connector', 'gitlab_ce']);
-  });
-
-  it('SkillsResolveOutputSchema preserves the connectors reference list', () => {
-    const out = SkillsResolveOutputSchema.parse({ skills: [resolved] }) as SkillsResolveOutput;
-    expect(out.skills[0]!.connectors).toEqual(['github-connector']);
   });
 
   it('skills:upsert round-trips a fully-populated SkillsUpsertOutput', () => {
@@ -122,60 +94,12 @@ describe('skills return schemas', () => {
     expect(SkillsDeleteOutputSchema.safeParse({ extra: 1 }).success).toBe(false);
   });
 
-  it('skills:resolve round-trips a fully-populated SkillsResolveOutput', () => {
-    const full: SkillsResolveOutput = { skills: [resolved] };
-    expect(SkillsResolveOutputSchema.parse(full)).toEqual(full);
-  });
-
-  it('skills:list-defaults round-trips a fully-populated SkillsListDefaultsOutput', () => {
-    const full: SkillsListDefaultsOutput = { skills: [resolved] };
-    expect(SkillsListDefaultsOutputSchema.parse(full)).toEqual(full);
-  });
-
-  it('skills:check-for-updates round-trips with all optional fields present', () => {
-    const full: SkillsCheckForUpdatesOutput = {
-      available: true,
-      currentVersion: 2,
-      latestVersion: 3,
-      latestSkillMd: '# newer',
-    };
-    expect(SkillsCheckForUpdatesOutputSchema.parse(full)).toEqual(full);
-  });
-
-  it('skills:check-for-updates round-trips with optionals omitted', () => {
-    const full: SkillsCheckForUpdatesOutput = { available: false, currentVersion: 5 };
-    expect(SkillsCheckForUpdatesOutputSchema.parse(full)).toEqual(full);
-  });
-
   it('strips a stray capabilities field from a skill summary (no longer in the schema)', () => {
     // TASK-100 — the schema has no `capabilities` key, so the hook-bus strips it.
     const withStray = { ...summary, capabilities: { allowedHosts: ['x'] } };
     const parsed = SkillsListOutputSchema.parse({ skills: [withStray] }) as SkillsListOutput;
     expect('capabilities' in parsed.skills[0]!).toBe(false);
     expect(parsed.skills[0]!.connectors).toEqual(['github-connector', 'gitlab_ce']);
-  });
-
-  it('rejects an invalid scope', () => {
-    expect(
-      SkillsListOutputSchema.safeParse({ skills: [{ ...summary, scope: 'team' }] }).success,
-    ).toBe(false);
-  });
-
-  it('SkillsAttachForUserOutputSchema round-trips a fully-populated value', () => {
-    const v: SkillsAttachForUserOutput = { created: true };
-    expect(SkillsAttachForUserOutputSchema.parse(v)).toEqual(v);
-  });
-
-  it('SkillsListUserAttachmentsOutputSchema round-trips a fully-populated value', () => {
-    const v: SkillsListUserAttachmentsOutput = {
-      attachments: [{ skillId: 'github', credentialBindings: { GITHUB_TOKEN: 'ref' } }],
-    };
-    expect(SkillsListUserAttachmentsOutputSchema.parse(v)).toEqual(v);
-  });
-
-  it('SkillsListUserAttachmentsOutputSchema round-trips empty attachments', () => {
-    const v: SkillsListUserAttachmentsOutput = { attachments: [] };
-    expect(SkillsListUserAttachmentsOutputSchema.parse(v)).toEqual(v);
   });
 
   it('SkillsApprovedCapsListOutputSchema round-trips a fully-populated value', () => {

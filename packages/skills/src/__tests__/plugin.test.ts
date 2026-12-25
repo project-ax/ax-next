@@ -19,20 +19,10 @@ import type {
   SkillsDeleteOutput,
   SkillsGetInput,
   SkillsGetOutput,
-  SkillsListDefaultsInput,
-  SkillsListDefaultsOutput,
   SkillsListInput,
   SkillsListOutput,
-  SkillsResolveInput,
-  SkillsResolveOutput,
   SkillsUpsertInput,
   SkillsUpsertOutput,
-  SkillsAttachForUserInput,
-  SkillsAttachForUserOutput,
-  SkillsListUserAttachmentsInput,
-  SkillsListUserAttachmentsOutput,
-  SkillsDetachForUserInput,
-  SkillsDetachForUserOutput,
 } from '../types.js';
 
 let container: StartedPostgreSqlContainer;
@@ -85,6 +75,17 @@ async function makeHarness(opts: {
   return h;
 }
 
+/** What nothing writes any more, written by hand. */
+async function query(text: string, values: unknown[] = []): Promise<void> {
+  const c = new (await import('pg')).default.Client({ connectionString });
+  await c.connect();
+  try {
+    await c.query(text, values);
+  } finally {
+    await c.end().catch(() => {});
+  }
+}
+
 beforeAll(async () => {
   container = await startTestContainer(new PostgreSqlContainer('postgres:16-alpine'));
   connectionString = container.getConnectionUri();
@@ -129,14 +130,8 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         'skills:get',
         'skills:upsert',
         'skills:delete',
-        'skills:resolve',
-        'skills:list-defaults',
         'skills:for-turn',
         'skills:open',
-        'skills:check-for-updates',
-        'skills:attach-for-user',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
         'skills:propose',
@@ -200,9 +195,10 @@ describe('@ax/skills service hooks (round-trip)', () => {
   ])('skills:upsert writes only the company’s skills: %o is refused', async (whose) => {
     const h = await makeHarness();
     await expect(
-      h.bus.call('skills:upsert', h.ctx(), { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'mine', ...whose, asNew: true }),
+      h.bus.call('skills:upsert', h.ctx(), { manifestYaml: SAMPLE_MANIFEST, bodyMd: 'mine', ...whose, asNew: true }),
     ).rejects.toMatchObject({ code: 'invalid-payload' });
-    expect(await h.bus.call('skills:list', h.ctx(), { ownerUserId: 'alice' })).toEqual({ skills: [] });
+    // Neither hers nor the company's.
+    expect(await h.bus.call('skills:for-turn', h.ctx(), { userId: 'alice', outsider: false })).toEqual({ skills: [] });
   });
 
   // `onlyIfNew` is what "add it" was called before. A call that still says so means "never over what is there".
@@ -226,22 +222,6 @@ describe('@ax/skills service hooks (round-trip)', () => {
     }
     expect((await h.bus.call<SkillsListInput, SkillsListOutput>('skills:list', h.ctx(), {})).skills.map((s) => s.id)).toEqual(['github']);
     expect(await h.bus.call('skills:get', h.ctx(), { skillId: 'github' })).toEqual(before);
-  });
-
-  it('skills:upsert + skills:resolve round-trip a bundle via the blob store', async () => {
-    const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-    });
-    const out = await h.bus.call<SkillsResolveInput, SkillsResolveOutput>(
-      'skills:resolve',
-      h.ctx(),
-      { skillIds: ['github'] },
-    );
-    expect(out.skills[0]?.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
   });
 
   it('a fresh plugin against the SAME durable blob store reads a previously-written bundle', async () => {
@@ -344,24 +324,6 @@ describe('@ax/skills service hooks (round-trip)', () => {
     expect((caught as PluginError).code).toBe('skill-not-found');
   });
 
-  it('skills:resolve with [missing, github] returns only github', async () => {
-    const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
-      'skills:upsert',
-      h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true },
-    );
-
-    const { skills } = await h.bus.call<SkillsResolveInput, SkillsResolveOutput>(
-      'skills:resolve',
-      h.ctx(),
-      { skillIds: ['missing', 'github'] },
-    );
-    expect(skills).toHaveLength(1);
-    expect(skills[0]?.id).toBe('github');
-    expect(skills[0]?.connectors).toEqual(['github']);
-  });
-
   it("skills:delete never takes the company's when somebody means a person's", async () => {
     const h = await makeHarness();
     await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true });
@@ -397,38 +359,6 @@ describe('@ax/skills service hooks (round-trip)', () => {
     expect((caught as PluginError).code).toBe('skill-not-found');
   });
 
-  it('skills:list-defaults returns default-attached skills only', async () => {
-    const h = await makeHarness();
-    // Two skills, only one default-attached.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
-      'skills:upsert',
-      h.ctx(),
-      {
-        asNew: true,
-        manifestYaml: 'name: heartbeat\ndescription: Daily check-in.\nversion: 1\n',
-        bodyMd: '# heartbeat\n',
-        defaultAttached: true,
-      },
-    );
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>(
-      'skills:upsert',
-      h.ctx(),
-      { manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, asNew: true },
-    );
-
-    const out = await h.bus.call<
-      SkillsListDefaultsInput,
-      SkillsListDefaultsOutput
-    >('skills:list-defaults', h.ctx(), {});
-
-    expect(out.skills.map((s) => s.id)).toEqual(['heartbeat']);
-    expect(out.skills[0]?.bodyMd).toBe('# heartbeat\n');
-  });
-
-  // TASK-100 — a skill manifest can no longer declare credential slots (the
-  // parser rejects a capabilities block), so the old "skills:upsert rejects
-  // defaultAttached=true on a credentialed manifest" reject is obsolete and was
-  // removed; a default-attached skill is always instruction-only by construction.
 });
 
 
@@ -438,427 +368,35 @@ describe('@ax/skills service hooks (round-trip)', () => {
 // rows to purge. A connector credential lifecycle is owned by @ax/connectors.
 
 
-// ---------------------------------------------------------------------------
-// User-scope tests (Phase D — scope-aware hooks)
-// ---------------------------------------------------------------------------
-
-// A minimal cap-free manifest (TASK-100 — a skill references connectors, not caps).
-const DEFAULT_MANIFEST = `name: github
-description: GitHub know-how.
-version: 1
-connectors:
-  - github
-`;
-
-const DEFAULT_MANIFEST_BODY = '# GitHub skill (no creds)\n';
-
-// A second distinct skill for default-merge tests.
-const LINEAR_MANIFEST = `name: linear
-description: Linear issue tracker.
-version: 1
-connectors:
-  - linear
-`;
-const LINEAR_BODY = '# Linear\n';
-
-describe('@ax/skills user-scope hooks (Phase D)', () => {
-  // -------------------------------------------------------------------------
-  // skills:list scope behaviour
-  // -------------------------------------------------------------------------
-
-  it('skills:list scope=all unions global+user, user wins on id collision', async () => {
+describe('a person has a skill of their own', () => {
+  it("skills:list and skills:get answer with the company's, never theirs", async () => {
     const h = await makeHarness();
+    await h.bus.call('skills:upsert', h.ctx(), { asNew: true, manifestYaml: SAMPLE_MANIFEST, bodyMd: "the company's" });
+    // One with the same id, and one that only she has.
+    await givePersonSkill(h, { ownerUserId: 'alice', manifestYaml: SAMPLE_MANIFEST, bodyMd: "alice's" });
+    await givePersonSkill(h, { ownerUserId: 'alice', manifestYaml: 'name: linear\ndescription: Linear.\n', bodyMd: "alice's" });
 
-    // Upsert 'github' globally.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: 'global body',
-    });
-
-    // Alice has one of the same id.
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'user body',
-    });
-
-    const { skills } = await h.bus.call<SkillsListInput, SkillsListOutput>(
-      'skills:list',
-      h.ctx(),
-      { scope: 'all', ownerUserId: 'alice' },
-    );
-
-    // Only one 'github' row — the user row wins.
-    expect(skills.filter((s) => s.id === 'github')).toHaveLength(1);
-    const github = skills.find((s) => s.id === 'github')!;
-    expect(github.scope).toBe('user');
-    expect(github.ownerUserId).toBe('alice');
-  });
-
-  it('skills:list scope=global ignores user rows even when ownerUserId is provided', async () => {
-    const h = await makeHarness();
-
-    // Upsert 'github' globally.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-    });
-
-    // Alice has one of the same id.
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'user body',
-    });
-
-    const { skills } = await h.bus.call<SkillsListInput, SkillsListOutput>(
-      'skills:list',
-      h.ctx(),
-      { scope: 'global', ownerUserId: 'alice' },
-    );
-
-    // Should only see the global row.
-    expect(skills).toHaveLength(1);
-    expect(skills[0]!.scope).toBe('global');
-  });
-
-  it('skills:list scope=user without ownerUserId throws missing-owner', async () => {
-    const h = await makeHarness();
-    let caught: unknown;
-    try {
-      await h.bus.call<SkillsListInput, SkillsListOutput>('skills:list', h.ctx(), {
-        scope: 'user',
-      });
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught).toBeInstanceOf(PluginError);
-    expect((caught as PluginError).code).toBe('missing-owner');
-  });
-
-  // -------------------------------------------------------------------------
-  // User isolation: alice can't see bob's rows
-  // -------------------------------------------------------------------------
-
-  it('skills:list user-scope isolation: alice skills invisible to bob', async () => {
-    const h = await makeHarness();
-
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'alice body',
-    });
-
-    const { skills } = await h.bus.call<SkillsListInput, SkillsListOutput>(
-      'skills:list',
-      h.ctx(),
-      { scope: 'user', ownerUserId: 'bob' },
-    );
-
-    expect(skills).toHaveLength(0);
-  });
-
-  it('skills:get user-scope isolation: alice skill not found for bob', async () => {
-    const h = await makeHarness();
-
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'alice body',
-    });
-
-    let caught: unknown;
-    try {
-      await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-        skillId: 'github',
-        scope: 'user',
-        ownerUserId: 'bob',
-      });
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught).toBeInstanceOf(PluginError);
-    expect((caught as PluginError).code).toBe('skill-not-found');
-  });
-
-  // -------------------------------------------------------------------------
-  // skills:get scope behaviour
-  // -------------------------------------------------------------------------
-
-  it('skills:get scope=user returns the user row', async () => {
-    const h = await makeHarness();
-
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'user-only body',
-    });
-
-    const detail = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-      skillId: 'github',
-      scope: 'user',
-      ownerUserId: 'alice',
-    });
-    expect(detail.scope).toBe('user');
-    expect(detail.ownerUserId).toBe('alice');
-    expect(detail.bodyMd).toBe('user-only body');
-  });
-
-  it('skills:get user-wins when scope unset + ownerUserId given', async () => {
-    const h = await makeHarness();
-
-    // Global 'github'.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'global body',
-    });
-
-    // User 'github' for alice.
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'alice body',
-    });
-
-    // No scope specified, ownerUserId provided → user wins.
-    const detail = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-      skillId: 'github',
-      ownerUserId: 'alice',
-    });
-    expect(detail.scope).toBe('user');
-    expect(detail.bodyMd).toBe('alice body');
-  });
-
-  // -------------------------------------------------------------------------
-  // skills:resolve user-wins
-  // -------------------------------------------------------------------------
-
-  it('skills:resolve with ownerUserId prefers user row over same-id global', async () => {
-    const h = await makeHarness();
-
-    // Global 'github'.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'global resolved body',
-    });
-
-    // User 'github' for alice.
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'alice resolved body',
-    });
-
-    const { skills } = await h.bus.call<SkillsResolveInput, SkillsResolveOutput>(
-      'skills:resolve',
-      h.ctx(),
-      { skillIds: ['github'], ownerUserId: 'alice' },
-    );
-    expect(skills).toHaveLength(1);
-    expect(skills[0]!.bodyMd).toBe('alice resolved body');
-  });
-
-  // -------------------------------------------------------------------------
-  // skills:list-defaults user-wins
-  // -------------------------------------------------------------------------
-
-  it('skills:list-defaults unions user default skills with globals (user wins on collision)', async () => {
-    const h = await makeHarness();
-
-    // Global default: linear.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: LINEAR_MANIFEST,
-      bodyMd: LINEAR_BODY,
-      defaultAttached: true,
-    });
-
-    // Global non-default: github.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: DEFAULT_MANIFEST_BODY,
-      defaultAttached: false,
-    });
-
-    // User default: github (same id as global non-default — plus default).
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: DEFAULT_MANIFEST,
-      bodyMd: 'user github default body',
-      defaultAttached: true,
-    });
-
-    const { skills } = await h.bus.call<SkillsListDefaultsInput, SkillsListDefaultsOutput>(
-      'skills:list-defaults',
-      h.ctx(),
-      { ownerUserId: 'alice' },
-    );
-
-    // Should include: global 'linear' + user 'github'.
-    const ids = skills.map((s) => s.id).sort();
-    expect(ids).toEqual(['github', 'linear']);
-
-    // github comes from user store.
-    const githubSkill = skills.find((s) => s.id === 'github')!;
-    expect(githubSkill.bodyMd).toBe('user github default body');
-  });
-
-  // An agent may still have a skill attached from before every agent had them
-  // all, and no screen can take it off any more. If that held a skill in place,
-  // an admin could never remove it.
-  it("deletes a company's skill even when an agent still has it attached", async () => {
-    const h = await makeHarness({
-      services: { 'agents:any-attached-to-skill': async () => ({ attached: true }) },
-    });
-    await h.bus.call('skills:upsert', h.ctx(), { manifestYaml: DEFAULT_MANIFEST, bodyMd: 'body', asNew: true });
-
-    await expect(
-      h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>('skills:delete', h.ctx(), { skillId: 'github' }),
-    ).resolves.toEqual({});
-
-    await expect(
-      h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), { skillId: 'github' }),
-    ).rejects.toMatchObject({ code: 'skill-not-found' });
+    const { skills } = await h.bus.call<SkillsListInput, SkillsListOutput>('skills:list', h.ctx({ userId: 'alice' }), {});
+    expect(skills.map((s) => s.id)).toEqual(['github']);
+    const get = (skillId: string) => h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx({ userId: 'alice' }), { skillId });
+    expect(await get('github')).toMatchObject({ bodyMd: "the company's" });
+    await expect(get('linear')).rejects.toMatchObject({ code: 'skill-not-found' });
   });
 });
 
-describe('@ax/skills per-user attachments', () => {
-  // TASK-100 — a skill declares no credential slots (its reach is the connectors
-  // it references), so an attachment carries NO credential bindings.
-  const HOSTED_SKILL = `name: github
-description: GitHub know-how.
-version: 1
-connectors:
-  - github
-`;
-
-  it('attach-for-user stores the attachment (no bindings); list-user-attachments returns it scoped', async () => {
-    const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: HOSTED_SKILL,
-      bodyMd: '# gh\n',
-    });
-
-    const r = await h.bus.call<SkillsAttachForUserInput, SkillsAttachForUserOutput>(
-      'skills:attach-for-user',
-      h.ctx(),
-      { userId: 'u1', agentId: 'a1', skillId: 'github', credentialBindings: {} },
-    );
-    expect(r).toEqual({ created: true });
-
-    const list = await h.bus.call<SkillsListUserAttachmentsInput, SkillsListUserAttachmentsOutput>(
-      'skills:list-user-attachments',
-      h.ctx(),
-      { userId: 'u1', agentId: 'a1' },
-    );
-    expect(list.attachments).toEqual([
-      { skillId: 'github', credentialBindings: {} },
-    ]);
-
-    // A different user sees nothing.
-    const other = await h.bus.call<SkillsListUserAttachmentsInput, SkillsListUserAttachmentsOutput>(
-      'skills:list-user-attachments',
-      h.ctx(),
-      { userId: 'u2', agentId: 'a1' },
-    );
-    expect(other.attachments).toEqual([]);
-  });
-
-  it('attach-for-user is idempotent — re-attach is created:false', async () => {
-    const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: HOSTED_SKILL,
-      bodyMd: '# gh\n',
-    });
-
-    const first = await h.bus.call<SkillsAttachForUserInput, SkillsAttachForUserOutput>(
-      'skills:attach-for-user',
-      h.ctx(),
-      { userId: 'u1', agentId: 'a1', skillId: 'github', credentialBindings: {} },
-    );
-    expect(first.created).toBe(true);
-
-    const again = await h.bus.call<SkillsAttachForUserInput, SkillsAttachForUserOutput>(
-      'skills:attach-for-user',
-      h.ctx(),
-      { userId: 'u1', agentId: 'a1', skillId: 'github', credentialBindings: {} },
-    );
-    expect(again.created).toBe(false);
-  });
-
-  it('attach-for-user rejects an unknown skill', async () => {
-    const h = await makeHarness();
-    await expect(
-      h.bus.call<SkillsAttachForUserInput, SkillsAttachForUserOutput>('skills:attach-for-user', h.ctx(), {
-        userId: 'u1', agentId: 'a1', skillId: 'nope', credentialBindings: {},
-      }),
-    ).rejects.toThrow(/not installed|not-found/i);
-  });
-
-  it('attach-for-user rejects ANY credential binding (a skill declares no slots — orphan)', async () => {
-    const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: HOSTED_SKILL,
-      bodyMd: '# gh\n',
-    });
-    await expect(
-      h.bus.call<SkillsAttachForUserInput, SkillsAttachForUserOutput>('skills:attach-for-user', h.ctx(), {
-        userId: 'u1', agentId: 'a1', skillId: 'github', credentialBindings: { GITHUB_TOKEN: 'ref' },
-      }),
-    ).rejects.toThrow(/binding-orphan|does not declare/i);
-  });
-
-  it('skills:detach-for-user removes a per-user attachment and is idempotent', async () => {
-    const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: HOSTED_SKILL,
-      bodyMd: '# gh\n',
-    });
-    await h.bus.call<SkillsAttachForUserInput, SkillsAttachForUserOutput>(
-      'skills:attach-for-user',
-      h.ctx(),
-      { userId: 'u1', agentId: 'a1', skillId: 'github', credentialBindings: {} },
-    );
-
-    const before = await h.bus.call<SkillsListUserAttachmentsInput, SkillsListUserAttachmentsOutput>(
-      'skills:list-user-attachments',
-      h.ctx(),
-      { userId: 'u1', agentId: 'a1' },
-    );
-    expect(before.attachments.map((a) => a.skillId)).toEqual(['github']);
-
-    const out = await h.bus.call<SkillsDetachForUserInput, SkillsDetachForUserOutput>(
-      'skills:detach-for-user',
-      h.ctx(),
-      { userId: 'u1', agentId: 'a1', skillId: 'github' },
-    );
-    expect(out).toEqual({ removed: true });
-
-    const after = await h.bus.call<SkillsListUserAttachmentsInput, SkillsListUserAttachmentsOutput>(
-      'skills:list-user-attachments',
-      h.ctx(),
-      { userId: 'u1', agentId: 'a1' },
-    );
-    expect(after.attachments).toEqual([]);
-
-    // Idempotent — removing again is not an error.
-    expect(
-      await h.bus.call<SkillsDetachForUserInput, SkillsDetachForUserOutput>(
-        'skills:detach-for-user',
-        h.ctx(),
-        { userId: 'u1', agentId: 'a1', skillId: 'github' },
-      ),
-    ).toEqual({ removed: false });
-  });
+// From before every agent had them all, and no screen can take it off any more. If
+// that held a skill in place, an admin could never remove it.
+it("deletes a company's skill even when a person still has it on an agent", async () => {
+  const h = await makeHarness();
+  await h.bus.call('skills:upsert', h.ctx(), { asNew: true, manifestYaml: SAMPLE_MANIFEST, bodyMd: 'body' });
+  await query(
+    `INSERT INTO skills_v1_user_attachments (owner_user_id, agent_id, skill_id, credential_bindings, created_at, updated_at)
+     VALUES ('alice', 'a1', 'github', '{}', NOW(), NOW())`,
+  );
+  expect(await h.bus.call<SkillsDeleteInput, SkillsDeleteOutput>('skills:delete', h.ctx(), { skillId: 'github' })).toEqual({});
+  await expect(
+    h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), { skillId: 'github' }),
+  ).rejects.toMatchObject({ code: 'skill-not-found' });
 });
 
 describe('@ax/skills bundle extra files (JIT Phase 1a)', () => {
@@ -886,34 +424,14 @@ describe('@ax/skills bundle extra files (JIT Phase 1a)', () => {
     ).rejects.toThrow(/reserved/i);
   });
 
-  it('skills:resolve returns bundle files for a multi-file skill', async () => {
-    const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
-    });
-    const out = await h.bus.call<SkillsResolveInput, SkillsResolveOutput>(
-      'skills:resolve',
-      h.ctx(),
-      { skillIds: ['github'] },
-    );
-    expect(out.skills[0]?.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-  });
-
   it('skills:get returns bundle files; a single-file skill reports files: []', async () => {
     const h = await makeHarness();
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-    });
-    const detail = await h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), {
-      skillId: 'github',
-      scope: 'global',
-    });
-    expect(detail.files).toEqual([]);
+    const files = [{ path: 'scripts/run.py', contents: 'print(1)' }];
+    await h.bus.call('skills:upsert', h.ctx(), { asNew: true, manifestYaml: SAMPLE_MANIFEST, bodyMd: SAMPLE_BODY, files });
+    await h.bus.call('skills:upsert', h.ctx(), { asNew: true, manifestYaml: 'name: linear\ndescription: Linear.\n', bodyMd: 'b' });
+    const get = (skillId: string) => h.bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', h.ctx(), { skillId });
+    expect((await get('github')).files).toEqual(files);
+    expect((await get('linear')).files).toEqual([]);
   });
 });
 
@@ -922,27 +440,20 @@ describe('@ax/skills bundle extra files (JIT Phase 1a)', () => {
 // enforced; the skill-scoped path is unchanged (additive).
 // ---------------------------------------------------------------------------
 // Rows are legacy data now (nothing writes them); seed directly.
-async function seedApprovedCap(row: {
+const seedApprovedCap = (row: {
   ownerUserId: string;
   agentId: string;
   skillId?: string;
   connectorId?: string;
   kind: string;
   value: string;
-}): Promise<void> {
-  const c = new (await import('pg')).default.Client({ connectionString });
-  await c.connect();
-  try {
-    await c.query(
-      `INSERT INTO skills_v1_approved_caps
-         (owner_user_id, agent_id, skill_id, connector_id, cap_kind, cap_value, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
-      [row.ownerUserId, row.agentId, row.skillId ?? '', row.connectorId ?? '', row.kind, row.value],
-    );
-  } finally {
-    await c.end().catch(() => {});
-  }
-}
+}): Promise<void> =>
+  query(
+    `INSERT INTO skills_v1_approved_caps
+       (owner_user_id, agent_id, skill_id, connector_id, cap_kind, cap_value, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+    [row.ownerUserId, row.agentId, row.skillId ?? '', row.connectorId ?? '', row.kind, row.value],
+  );
 
 describe('@ax/skills approved-caps connector subject (TASK-93)', () => {
   const owner = { ownerUserId: 'u1', agentId: 'a1' };

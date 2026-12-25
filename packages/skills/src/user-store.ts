@@ -21,12 +21,10 @@ import {
   manifestColumns,
   rowsToStoredSkills,
   rowToUserDetail,
-  rowToResolved,
-  rowToUserSummary,
 } from './_row-mappers.js';
 import { idsNotFor, shareTheChange, textOf } from './share-requests-store.js';
 import { findByTitle, type StoredSkill } from './turn-list.js';
-import type { BundleFile, ResolvedSkill, SkillDetail, SkillSummary } from './types.js';
+import type { BundleFile, SkillDetail } from './types.js';
 
 /** One person's change to one of their skills. The id and the flags stay. */
 export interface SkillEdit {
@@ -65,8 +63,6 @@ export type EditResult =
   | { status: 'taken'; title: string };
 
 export interface UserSkillsStore {
-  /** List all skills for the given user. Each summary has scope:'user', ownerUserId set. */
-  list(ownerUserId: string): Promise<SkillSummary[]>;
   /** Every skill of theirs with a readable manifest, as `buildTurnList` takes them. */
   listForTurn(ownerUserId: string): Promise<StoredSkill[]>;
   /** Get a single skill for the given user, or null if not found. */
@@ -78,10 +74,6 @@ export interface UserSkillsStore {
   ): Promise<{ skill: StoredSkill; manifestYaml: string; filesRef: string | null } | null>;
   /** Save a change, all in one step. */
   edit(edit: SkillEdit): Promise<EditResult>;
-  /** Resolve a list of skill IDs for the given user (preserves input order, drops unknowns). */
-  resolve(ownerUserId: string, skillIds: string[]): Promise<ResolvedSkill[]>;
-  /** Return all skills for the given user that have default_attached === true. */
-  getDefaults(ownerUserId: string): Promise<ResolvedSkill[]>;
 }
 
 /** Every skill of this person, as the list has them. */
@@ -172,17 +164,6 @@ export function createUserSkillsStore(
   }
 
   return {
-    async list(ownerUserId) {
-      const rows = await db
-        .selectFrom('skills_v1_user_skills')
-        .selectAll()
-        .where('owner_user_id', '=', ownerUserId)
-        .orderBy('skill_id', 'asc')
-        .execute();
-
-      return rows.map((row) => rowToUserSummary(row, ownerUserId));
-    },
-
     listForTurn: (ownerUserId) => readPersonsSkills(db, ownerUserId),
 
     async getForChange(ownerUserId, skillId) {
@@ -206,7 +187,7 @@ export function createUserSkillsStore(
         .executeTakeFirst();
 
       if (row === undefined) return null;
-      return rowToUserDetail(row, ownerUserId, await loadFiles(row.bundle_tree_sha));
+      return rowToUserDetail(row, await loadFiles(row.bundle_tree_sha));
     },
 
     async edit(edit) {
@@ -214,42 +195,6 @@ export function createUserSkillsStore(
         await lockPersonsSkills(tx, edit.ownerUserId);
         return editSkill(tx, edit);
       });
-    },
-
-    async getDefaults(ownerUserId) {
-      const rows = await db
-        .selectFrom('skills_v1_user_skills')
-        .selectAll()
-        .where('owner_user_id', '=', ownerUserId)
-        .where('default_attached', '=', true)
-        .orderBy('skill_id', 'asc')
-        .execute();
-
-      const out: ResolvedSkill[] = [];
-      for (const r of rows) out.push(rowToResolved(r, await loadFiles(r.bundle_tree_sha)));
-      return out;
-    },
-
-    async resolve(ownerUserId, skillIds) {
-      if (skillIds.length === 0) return [];
-
-      const rows = await db
-        .selectFrom('skills_v1_user_skills')
-        .selectAll()
-        .where('owner_user_id', '=', ownerUserId)
-        .where('skill_id', 'in', skillIds)
-        .execute();
-
-      const byId = new Map(rows.map((r) => [r.skill_id, r]));
-
-      // Preserve input order; drop unknown ids silently.
-      const result: ResolvedSkill[] = [];
-      for (const id of skillIds) {
-        const row = byId.get(id);
-        if (row === undefined) continue;
-        result.push(rowToResolved(row, await loadFiles(row.bundle_tree_sha)));
-      }
-      return result;
     },
   };
 }

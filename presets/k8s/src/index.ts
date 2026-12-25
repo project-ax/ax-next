@@ -1188,10 +1188,9 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
 
 
   // ----- 8a. skills ------------------------------------------------------
-  // @ax/skills registers skills:* service hooks (list/get/upsert/delete/
-  // resolve) backed by the skills_v1_skills table + mounts /admin/skills*
-  // HTTP CRUD and the Skills page's /api/skills*. `skills:for-turn` is the list
-  // of skills a turn has: the runner reads it over IPC, and the
+  // @ax/skills keeps the skills of people and of the company, and serves
+  // /admin/skills* and the Skills page's /api/skills*. `skills:for-turn` is the
+  // list of skills a turn has: the runner reads it over IPC, and the
   // chat-orchestrator (loaded above, soft-coupled) reads it to start a fresh
   // sandbox when it changes.
   //

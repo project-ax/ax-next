@@ -62,11 +62,8 @@ import { createChatOrchestratorPlugin } from '@ax/chat-orchestrator';
 import { createSkillsPlugin } from '../../plugin.js';
 import { givePersonSkill } from '../_person-skills.js';
 import type {
-  SkillsCheckForUpdatesOutput,
   SkillsUpsertInput,
   SkillsUpsertOutput,
-  SkillsListInput,
-  SkillsListOutput,
   SkillsGetInput,
   SkillsGetOutput,
   SkillsForTurnInput,
@@ -287,7 +284,7 @@ connectors:
 `;
 
 // ---------------------------------------------------------------------------
-// Case 1 — the core install → chat walk (full orchestrator)
+// Case — the core install → chat walk (full orchestrator)
 // ---------------------------------------------------------------------------
 
 describe('skill-install canary: install → chat → edit (real plugins)', () => {
@@ -353,135 +350,6 @@ describe('skill-install canary: install → chat → edit (real plugins)', () =>
     await send('s-4');
     expect(sandboxes()).toEqual(['s-1', 's-3']);
   }, 60_000);
-});
-
-// ---------------------------------------------------------------------------
-// Case 2 — user-scope isolation through the real store (no orchestrator)
-// ---------------------------------------------------------------------------
-
-describe('skill-install canary: user-scope isolation (real store)', () => {
-  it('alice user-scope skill is visible to alice, invisible to bob', async () => {
-    // No orchestrator here — Case 2 exercises only the real skills store on
-    // Postgres. (The orchestrator declares session:queue-work as a hard
-    // `calls` dep, which only Case 1's capture harness stubs.)
-    const h = await createTestHarness({
-      services: {
-        'http:register-route': httpRegisterRouteStub,
-        'auth:require-user': authRequireUserStub,
-        ...blobStoreFakeServices(),
-      },
-      plugins: [
-        createDatabasePostgresPlugin({ connectionString }),
-        createAgentsPlugin(),
-        createSkillsPlugin(),
-      ],
-    });
-    harnesses.push(h);
-
-    await givePersonSkill(h, {
-      ownerUserId: 'alice',
-      manifestYaml: 'name: secret\ndescription: alice secret\nversion: 1\n',
-      bodyMd: 'b',
-    });
-
-    const aliceList = await h.bus.call<SkillsListInput, SkillsListOutput>(
-      'skills:list',
-      h.ctx(),
-      { scope: 'user', ownerUserId: 'alice' },
-    );
-    expect(aliceList.skills.map((s) => s.id)).toContain('secret');
-
-    const bobList = await h.bus.call<SkillsListInput, SkillsListOutput>(
-      'skills:list',
-      h.ctx(),
-      { scope: 'user', ownerUserId: 'bob' },
-    );
-    expect(bobList.skills.map((s) => s.id)).not.toContain('secret');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Case 3 — skills:check-for-updates through the real plugin (mocked fetch).
-// `checkForUpdates` calls the real globalThis.fetch, which the spy owns here.
-// ---------------------------------------------------------------------------
-
-describe('skill-install canary: check-for-updates (mocked fetch, through the plugin)', () => {
-  it('finds a higher-version remote manifest, and changes nothing itself', async () => {
-    const h = await createTestHarness({
-      services: {
-        'http:register-route': httpRegisterRouteStub,
-        'auth:require-user': authRequireUserStub,
-        ...blobStoreFakeServices(),
-      },
-      plugins: [
-        createDatabasePostgresPlugin({ connectionString }),
-        createAgentsPlugin(),
-        createSkillsPlugin(),
-      ],
-    });
-    harnesses.push(h);
-
-    const SOURCE_URL = 'https://example.com/github.md';
-
-    // 1. Install version 1 with a sourceUrl (https — the parser accepts it).
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: `name: refreshable
-description: refreshable skill
-version: 1
-sourceUrl: ${SOURCE_URL}
-`,
-      bodyMd: 'old body\n',
-    });
-
-    // 2. Mock the remote: return a v2 SKILL.md (frontmatter fence + body) for
-    //    the sourceUrl. check-for-updates calls globalThis.fetch(detail.sourceUrl).
-    const REMOTE_SKILL_MD = `---
-name: refreshable
-description: refreshable skill
-version: 2
-sourceUrl: ${SOURCE_URL}
----
-new body from remote
-`;
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
-      async (input: unknown) => {
-        const url = typeof input === 'string' ? input : String(input);
-        expect(url).toBe(SOURCE_URL);
-        return {
-          ok: true,
-          status: 200,
-          text: async () => REMOTE_SKILL_MD,
-        } as unknown as Response;
-      },
-    );
-
-    // 3. It says so, with the text, and leaves the stored skill alone.
-    const check = (skillId: string) =>
-      h.bus.call<{ skillId: string }, SkillsCheckForUpdatesOutput>(
-        'skills:check-for-updates',
-        h.ctx(),
-        { skillId },
-      );
-    expect(await check('refreshable')).toMatchObject({
-      available: true,
-      currentVersion: 1,
-      latestVersion: 2,
-      latestSkillMd: REMOTE_SKILL_MD,
-    });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const detail = await h.bus.call<SkillsGetInput, SkillsGetOutput>(
-      'skills:get',
-      h.ctx(),
-      { skillId: 'refreshable' },
-    );
-    expect(detail.version).toBe(1);
-    expect(detail.bodyMd).toContain('old body');
-
-    // A skill nobody has is an error, not "nothing new".
-    await expect(check('missing')).rejects.toMatchObject({ code: 'skill-not-found' });
-    fetchSpy.mockRestore();
-  });
 });
 
 // ---------------------------------------------------------------------------

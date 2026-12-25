@@ -19,7 +19,6 @@ function skill({ title = 'Ticket triage', ...more }: Partial<CompanySkill> = {})
     connectors: ids,
     defaultAttached: false,
     updatedAt: ago(6 * DAY),
-    scope: 'global',
     author: null,
     revision: 'one',
     manifestYaml: editSkillManifest('{}\n', { name: ID, title, description, connectors: ids }),

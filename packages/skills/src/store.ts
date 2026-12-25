@@ -13,12 +13,10 @@ import {
   rowsToStoredSkills,
   rowToGlobalDetail,
   rowToGlobalSummary,
-  rowToResolved,
 } from './_row-mappers.js';
 import { takenBy, type StoredSkill } from './turn-list.js';
 import type {
   BundleFile,
-  ResolvedSkill,
   SkillDetail,
   SkillSummary,
 } from './types.js';
@@ -47,8 +45,6 @@ export interface SkillsStore {
   add(input: NewText & { title: string }): Promise<string | null>;
   /** Change it, if `revision` is still the version there is (`StoredSkill.contentKey`) and no other has the title. */
   edit(input: NewText & { id: string; title: string; revision: string }): Promise<'updated' | 'changed' | 'gone' | 'title-taken'>;
-  resolve(skillIds: string[]): Promise<ResolvedSkill[]>;
-  getDefaults(): Promise<ResolvedSkill[]>;
 }
 
 const FOR_TURN = ['skill_id', 'manifest_yaml', 'bundle_tree_sha', 'author_user_id', 'author_skill_id', bodyDigest] as const;
@@ -181,44 +177,6 @@ export function createSkillsStore(
         await tx.updateTable('skills_v1_skills').set(columns).where('skill_id', '=', id).execute();
         return 'updated';
       });
-    },
-
-    async getDefaults() {
-      const rows = await db
-        .selectFrom('skills_v1_skills')
-        .selectAll()
-        .where('default_attached', '=', true)
-        .orderBy('skill_id', 'asc')
-        .execute();
-
-      // Per-row readTree over the (≤ ~10) default ids — in-process git object
-      // reads, no DB N+1 (the bytes already live in the bundle repo).
-      const out: ResolvedSkill[] = [];
-      for (const r of rows) {
-        out.push(rowToResolved(r, await loadFiles(r.bundle_tree_sha)));
-      }
-      return out;
-    },
-
-    async resolve(skillIds) {
-      if (skillIds.length === 0) return [];
-
-      const rows = await db
-        .selectFrom('skills_v1_skills')
-        .selectAll()
-        .where('skill_id', 'in', skillIds)
-        .execute();
-
-      const byId = new Map(rows.map((r) => [r.skill_id, r]));
-
-      // Preserve input order; drop unknown ids silently.
-      const result: ResolvedSkill[] = [];
-      for (const id of skillIds) {
-        const row = byId.get(id);
-        if (row === undefined) continue;
-        result.push(rowToResolved(row, await loadFiles(row.bundle_tree_sha)));
-      }
-      return result;
     },
   };
 }

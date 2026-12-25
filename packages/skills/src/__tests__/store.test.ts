@@ -20,7 +20,7 @@ let connectionString: string;
 const opened: Kysely<SkillsDatabase>[] = [];
 
 // Sample manifest. TASK-100 — a skill carries no capability block; it references
-// the connector(s) it uses, which round-trip through list/get/resolve.
+// the connector(s) it uses, which round-trip through list/get.
 const SAMPLE_MANIFEST = `name: github
 description: Know-how for driving the GitHub connector.
 version: 1
@@ -150,9 +150,9 @@ describe('SkillsStore', () => {
   });
 
   // TASK-92/TASK-100 — a skill that declares a non-empty connectors[] soft-
-  // dependency list round-trips it across list/get/resolve (derived from
+  // dependency list round-trips it across list/get (derived from
   // manifest_yaml — no stored column). This is the ONLY reach a skill declares.
-  it('round-trips a non-empty connectors[] across list/get/resolve', async () => {
+  it('round-trips a non-empty connectors[] across list/get', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = companySkills(db, createInMemoryBundleStore());
@@ -180,10 +180,6 @@ connectors:
     // detail (get)
     const detail = await store.get('github');
     expect(detail?.connectors).toEqual(['github-connector', 'gitlab_ce']);
-
-    // resolved (resolve)
-    const [resolved] = await store.resolve(['github']);
-    expect(resolved?.connectors).toEqual(['github-connector', 'gitlab_ce']);
   });
 
   it('surfaces connectors as [] for a skill with no connectors: (additive default)', async () => {
@@ -202,8 +198,6 @@ connectors:
 
     const detail = await store.get('github');
     expect(detail?.connectors).toEqual([]);
-    const [resolved] = await store.resolve(['github']);
-    expect(resolved?.connectors).toEqual([]);
   });
 
   it('one that is on by default says so in get() and list()', async () => {
@@ -227,48 +221,6 @@ connectors:
     expect(await store.get('github')).toMatchObject({ bodyMd: '# Heart beat\n', defaultAttached: true });
     await changed(store, 'github', { defaultAttached: false });
     expect((await store.get('github'))!.defaultAttached).toBe(false);
-  });
-
-  it('getDefaults() returns ResolvedSkill[] for default-attached rows ordered by id', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = companySkills(db, createInMemoryBundleStore());
-
-    // Two defaults + one explicit-only skill.
-    await store.upsert({
-      id: 'heartbeat',
-      description: 'd',
-      manifestYaml: 'name: heartbeat\ndescription: d\n',
-      bodyMd: '# heartbeat\n',
-      version: 0,
-      defaultAttached: true,
-    });
-    await store.upsert({
-      id: 'acceptance-canary',
-      description: 'd',
-      manifestYaml: 'name: acceptance-canary\ndescription: d\n',
-      bodyMd: '# canary\n',
-      version: 0,
-      defaultAttached: true,
-    });
-    await store.upsert({
-      id: 'github',
-      description: 'd',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      version: 1,
-      defaultAttached: false,
-    });
-
-    const defaults = await store.getDefaults();
-    expect(defaults.map((s) => s.id)).toEqual(['acceptance-canary', 'heartbeat']);
-    // Returns the ResolvedSkill shape — same as resolve().
-    expect(defaults[0]).toMatchObject({
-      id: 'acceptance-canary',
-      bodyMd: '# canary\n',
-      connectors: [],
-    });
-    expect(defaults[0]).toHaveProperty('manifestYaml');
   });
 
   it('persists and reads back sourceUrl', async () => {
@@ -304,55 +256,15 @@ connectors:
   // the skill manifest, so the old "roundtrips capabilities.mcpServers" store
   // test was removed; @ax/connectors owns that round-trip.
 
-  it('resolve preserves input order and drops unknown ids silently', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = companySkills(db, createInMemoryBundleStore());
-
-    await store.upsert({
-      id: 'github',
-      description: 'GitHub.',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      version: 1,
-    });
-
-    const slackManifest = `name: slack
-description: Post to Slack.
-version: 0
-connectors:
-  - slack
-`;
-    await store.upsert({
-      id: 'slack',
-      description: 'Slack.',
-      manifestYaml: slackManifest,
-      bodyMd: '# Slack\n',
-      version: 0,
-    });
-
-    // Input order: missing, slack, also-missing, github → only slack+github returned in that order.
-    const resolved = await store.resolve(['missing', 'slack', 'also-missing', 'github']);
-    expect(resolved.map((r) => r.id)).toEqual(['slack', 'github']);
-
-    const github = resolved.find((r) => r.id === 'github');
-    expect(github?.connectors).toEqual(['github']);
-  });
-
-  // TASK-100 — packages (and all capabilities) live on the connector now; the
-  // old "skills:resolve carries capabilities.packages" store test was removed.
-
   it('files: added, left alone by an edit that says nothing, replaced, and cleared by an empty list', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = createSkillsStore(db);
     const files = async () => {
-      const [detail, [resolved], row] = await Promise.all([
+      const [detail, row] = await Promise.all([
         store.get('github'),
-        store.resolve(['github']),
         db.selectFrom('skills_v1_skills').select('bundle_tree_sha').where('skill_id', '=', 'github').executeTakeFirstOrThrow(),
       ]);
-      expect(resolved!.files).toEqual(detail!.files);
       // A pointer when there are any, and none when there aren't.
       if (detail!.files.length === 0) expect(row.bundle_tree_sha).toBeNull();
       else expect(row.bundle_tree_sha).toMatch(/^[0-9a-f]{64}$/);
@@ -373,32 +285,6 @@ connectors:
 
     expect(await store.add({ title: 'Without files', ...WRITTEN })).toBe('without-files');
     expect((await store.get('without-files'))!.files).toEqual([]);
-  });
-
-  it('resolve over multiple ids returns each skill its own files (no N+1 leak)', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = companySkills(db, createInMemoryBundleStore());
-    await store.upsert({
-      id: 'alpha',
-      description: 'd',
-      manifestYaml: 'name: alpha\ndescription: d\n',
-      bodyMd: '# a\n',
-      version: 1,
-      files: [{ path: 'a.txt', contents: 'A' }],
-    });
-    await store.upsert({
-      id: 'beta',
-      description: 'd',
-      manifestYaml: 'name: beta\ndescription: d\n',
-      bodyMd: '# b\n',
-      version: 1,
-      files: [{ path: 'b.txt', contents: 'B' }],
-    });
-    const resolved = await store.resolve(['alpha', 'beta']);
-    expect(resolved.map((r) => r.id)).toEqual(['alpha', 'beta']);
-    expect(resolved[0]?.files).toEqual([{ path: 'a.txt', contents: 'A' }]);
-    expect(resolved[1]?.files).toEqual([{ path: 'b.txt', contents: 'B' }]);
   });
 
   it("a company skill is saved when the database can't hold its version or source as it is", async () => {
@@ -428,8 +314,6 @@ connectors:
       files: [{ path: 'scripts/run.py', contents: 'print(1)' }],
     });
     expect((await userStore.get('alice', 'demo'))?.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
-    const [resolved] = await userStore.resolve('alice', ['demo']);
-    expect(resolved?.files).toEqual([{ path: 'scripts/run.py', contents: 'print(1)' }]);
   });
 
   it("TASK-690: a company skill's files are charged to nobody", async () => {

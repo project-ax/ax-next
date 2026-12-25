@@ -1475,6 +1475,12 @@ describe('@ax/preset-k8s wiring', () => {
   it.each([
     'agent:apply-capability-grant',
     'agent:apply-authored-capability-grant',
+    'skills:attach-for-user',
+    'skills:detach-for-user',
+    'skills:list-user-attachments',
+    'skills:list-defaults',
+    'skills:resolve',
+    'skills:check-for-updates',
     'skills:proposed',
     'agents:list-authored-skills',
     'agents:resolve-authored-skills',

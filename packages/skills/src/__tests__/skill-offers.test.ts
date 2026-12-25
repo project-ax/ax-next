@@ -22,7 +22,7 @@ describe('an offer', () => {
     ];
     const offerId = await f.offered({ steps, files });
     expect(await f.forTurn()).toEqual([]);
-    expect(await f.personal.list('noor')).toEqual([]);
+    expect(await f.personal.listForTurn('noor')).toEqual([]);
 
     // The agent's own copy of the draft is not what gets saved.
     files[0]!.contents = 'something else';

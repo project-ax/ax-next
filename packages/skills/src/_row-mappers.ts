@@ -16,7 +16,6 @@ import { parseSkillManifest } from './manifest.js';
 import type { StoredSkill } from './turn-list.js';
 import type {
   BundleFile,
-  ResolvedSkill,
   SkillDetail,
   SkillSummary,
 } from './types.js';
@@ -145,11 +144,11 @@ export function rowsToStoredSkills(rows: readonly TurnSkillRow[]): StoredSkill[]
 }
 
 // ---------------------------------------------------------------------------
-// Global mappers — scope is always 'global'
+// The company's
 // ---------------------------------------------------------------------------
 
-/** What both scopes' summaries have. One nobody can read is called what its id says. */
-function rowToSummary(row: BaseSkillRow, manifest = readManifest(row)): Omit<SkillSummary, 'scope'> {
+/** What a person's and the company's have alike. One nobody can read is called what its id says. */
+function rowToSummary(row: BaseSkillRow, manifest = readManifest(row)): SkillSummary {
   return {
     id: row.skill_id,
     title: manifest?.title ?? titleOf({ id: row.skill_id }),
@@ -166,7 +165,6 @@ export function rowToGlobalSummary(row: BaseSkillRow & { author_user_id: string 
   const manifest = readManifest(row);
   return {
     ...rowToSummary(row, manifest),
-    scope: 'global',
     // Nobody gets one back that can't be read, so it is nobody's.
     ...(manifest !== null && row.author_user_id !== null ? { authorUserId: row.author_user_id } : {}),
   };
@@ -176,24 +174,10 @@ export function rowToGlobalDetail(row: Parameters<typeof rowToGlobalSummary>[0],
   return { ...rowToGlobalSummary(row), bodyMd: row.body_md, manifestYaml: row.manifest_yaml, files };
 }
 
-export function rowToResolved(row: BaseSkillRow, files: BundleFile[] = []): ResolvedSkill {
-  return {
-    id: row.skill_id,
-    connectors: readManifest(row)?.connectors ?? [],
-    bodyMd: row.body_md,
-    manifestYaml: row.manifest_yaml,
-    files,
-  };
-}
-
 // ---------------------------------------------------------------------------
-// User-scoped mappers — scope is always 'user', ownerUserId is always set
+// A person's
 // ---------------------------------------------------------------------------
 
-export function rowToUserSummary(row: BaseSkillRow, ownerUserId: string): SkillSummary {
-  return { ...rowToSummary(row), scope: 'user', ownerUserId };
-}
-
-export function rowToUserDetail(row: BaseSkillRow, ownerUserId: string, files: BundleFile[] = []): SkillDetail {
-  return { ...rowToUserSummary(row, ownerUserId), bodyMd: row.body_md, manifestYaml: row.manifest_yaml, files };
+export function rowToUserDetail(row: BaseSkillRow, files: BundleFile[] = []): SkillDetail {
+  return { ...rowToSummary(row), bodyMd: row.body_md, manifestYaml: row.manifest_yaml, files };
 }

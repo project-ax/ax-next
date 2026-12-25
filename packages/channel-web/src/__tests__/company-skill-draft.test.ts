@@ -14,7 +14,6 @@ const skill = (more: Partial<CompanySkill> = {}): CompanySkill => ({
   version: 0,
   defaultAttached: false,
   updatedAt: '2026-12-25T00:00:00.000Z',
-  scope: 'global',
   revision: 'one',
   author: null,
   ...more,

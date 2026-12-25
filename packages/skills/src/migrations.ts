@@ -19,10 +19,9 @@ import type { OfferFile, OfferKind } from './types.js';
  *   primary key so the same skill_id can exist for multiple users
  *   independently.
  *
- *   skills_v1_user_attachments — per-(user, agent) skill activation (TASK-33).
- *   A self-serve layer that sits ABOVE the admin-managed agent-global
- *   attachments owned by @ax/agents: a user activates a company skill on
- *   THEIR agent without affecting others. Keyed by the compound primary key
+ *   skills_v1_user_attachments — which skill a person had put on which agent
+ *   (TASK-33), from before every agent had its person's skills. Nothing writes
+ *   it any more; `move-to-shared.ts` reads it. Keyed by the compound primary key
  *   (owner_user_id, agent_id, skill_id). `agent_id` is an opaque scoping key
  *   — no FK to agents_v1_agents (cross-plugin FKs are banned), so deleting an
  *   agent does not cascade: this plugin subscribes to `agents:deleted` and
@@ -484,11 +483,11 @@ export interface UserSkillsRow {
 }
 
 /**
- * Per-(user, agent) skill activation. Self-serve layer that sits ABOVE the
- * admin-managed agent-global attachments owned by @ax/agents. `agent_id` is
- * an opaque scoping key — no FK to agents_v1_agents (cross-plugin FKs are
- * banned; `agents:deleted` deletes the agent's rows, TASK-718). `credential_bindings` is a JSONB slot → opaque-ref map (never a
- * secret), mirroring the agent-global attachment shape.
+ * Which skill a person had put on which agent. Nothing writes these any more;
+ * the one-time move (`move-to-shared.ts`) reads them. `agent_id` is an opaque
+ * scoping key — no FK to agents_v1_agents (cross-plugin FKs are banned;
+ * `agents:deleted` deletes the agent's rows, TASK-718). `credential_bindings`
+ * is a JSONB slot → opaque-ref map (never a secret).
  */
 export interface UserAttachmentRow {
   owner_user_id: string;

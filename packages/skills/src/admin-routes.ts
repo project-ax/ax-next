@@ -78,9 +78,9 @@ export function createAdminSkillsHandlers({ bus, lookUpAuthors }: { bus: HookBus
   Handler
 > {
   const listAll = async (ctx: AgentContext) =>
-    (await bus.call<SkillsListInput, SkillsListOutput>('skills:list', ctx, { scope: 'global' })).skills;
+    (await bus.call<SkillsListInput, SkillsListOutput>('skills:list', ctx, {})).skills;
   const readOne = (ctx: AgentContext, skillId: string) =>
-    bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', ctx, { skillId, scope: 'global' });
+    bus.call<SkillsGetInput, SkillsGetOutput>('skills:get', ctx, { skillId });
 
   /** `current` is the version it goes on top of, or null for a new one. */
   async function save(
