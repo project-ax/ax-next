@@ -127,7 +127,7 @@ describe('a skill’s page', () => {
   it.each(['gone', '..', 'NOT-AN-ID'])('says when there is no such skill (%s), and leads back', async (id) => {
     const server = skillsServer([NOTES()]);
     open(id);
-    expect(await screen.findByText('We couldn’t find this skill. It may have been deleted.')).toBeInTheDocument();
+    expect(await screen.findByText('We couldn’t find this skill. It may have been deleted, or it isn’t shared any more.')).toBeInTheDocument();
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.getByRole('link', { name: 'Back to Skills' })).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
@@ -168,7 +168,7 @@ describe('its files', () => {
     await title('Meeting notes');
     server.skills = [];
     fireEvent.click(screen.getByRole('button', { name: 'tone.md' }));
-    expect(await screen.findByText('We couldn’t find this skill. It may have been deleted.')).toBeInTheDocument();
+    expect(await screen.findByText('We couldn’t find this skill. It may have been deleted, or it isn’t shared any more.')).toBeInTheDocument();
   });
 });
 
@@ -343,7 +343,7 @@ describe('editing', () => {
     expect(form.steps()).toHaveValue('My long rewrite');
     fireEvent.click(form.dialog.getByRole('button', { name: 'Cancel' }));
     await answer('Discard');
-    expect(await screen.findByText('We couldn’t find this skill. It may have been deleted.')).toBeInTheDocument();
+    expect(await screen.findByText('We couldn’t find this skill. It may have been deleted, or it isn’t shared any more.')).toBeInTheDocument();
   });
 
   describe('a warning from the safety check', () => {

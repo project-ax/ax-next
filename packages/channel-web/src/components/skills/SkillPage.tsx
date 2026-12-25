@@ -26,7 +26,7 @@ import { WorksWith } from './WorksWith';
 
 const LOAD_COPY: Record<ReadOutcome, string> = {
   expired: HTTP_SESSION_ENDED,
-  gone: 'We couldn’t find this skill. It may have been deleted.',
+  gone: 'We couldn’t find this skill. It may have been deleted, or it isn’t shared any more.',
   failed: 'We couldn’t load this skill just now. Nothing was lost.',
 };
 
