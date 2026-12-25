@@ -758,10 +758,12 @@ export type ThreadMessage =
        * (TASK-435) — the client formats it, the server never does (see that
        * type's doc comment for why: "a display string is a rendering
        * decision, and rendering decisions do not belong on the wire"). The
-       * empty string means "no committed instant yet": the LIVE streaming
-       * frame has no server-assigned `createdAt` until the turn commits, and
-       * a renderer must draw no clock at all for it rather than a clock
-       * reading midnight-UTC-epoch or an empty row.
+       * empty string means "no committed instant": the server gives a reply its
+       * `createdAt` when the turn commits, so a LIVE one has none yet, and one
+       * that broke off never got one. Which of the two it is, this doesn't say
+       * (`AgentConversation`'s `isAtWork` does). A renderer must draw no clock
+       * at all for it rather than a clock reading midnight-UTC-epoch or an
+       * empty row.
        */
       at: string;
       /**

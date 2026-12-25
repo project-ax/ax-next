@@ -75,7 +75,7 @@ export interface ReplyGroup {
   activity: ActivityEntry[];
   /** The last thing it said, when nothing came after it; else ''. */
   text: string;
-  /** The last message's instant — `''` while the reply is still streaming. */
+  /** The last message's instant — `''` while the reply is being written, and for good when it broke off. */
   at: string;
   visuals: ThreadVisual[];
   artifacts: ThreadArtifact[];

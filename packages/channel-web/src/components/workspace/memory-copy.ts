@@ -128,7 +128,7 @@ export const MEMORY_UNDO_RETRY = 'Try again';
 
 /**
  * The Fix receipt's Undo button, named by the new value it takes back
- * (TASK-634). Stable while the visible "Undo 9s" ticks, like the Forget one.
+ * (TASK-634). The time left stands beside the button and isn't in its name, like the Forget one's.
  */
 export function memoryUndoFixLabel(subject: string): string {
   return `${MEMORY_UNDO} fix: ${subject}`;
@@ -147,7 +147,7 @@ export const MEMORY_FIX_UNDO_FAILED =
 /**
  * Whole seconds of Undo left on a receipt that started at `since`, or 0 once
  * the offer is over. The same window `ApprovalCard` counts down. Clamped to
- * the window: a clock read from before `since` must not promise "Undo 73s".
+ * the window: a clock read from before `since` must not promise "73s".
  */
 export function memoryUndoSecondsLeft(since: number, now: number = Date.now()): number {
   const left = Math.min(UNDO_WINDOW_MS, UNDO_WINDOW_MS - (now - since));
