@@ -26,6 +26,7 @@ import {
 import type { AgentConnectorRow, AgentConnectorsRead } from '@/lib/workspace-types';
 import { AgentView } from '../AgentView';
 import type { SidebarChatCommand, SidebarChatList } from '@/lib/sidebar-chats';
+import { continuationActions } from '@/lib/continuation-actions';
 import {
   DECISION_SESSION_EXPIRED,
   DECISION_THREAD_READ_FAILED,
@@ -626,6 +627,41 @@ describe('a chat that is open and can’t be read again', () => {
     await act(async () => land(detail({ thread: [{ kind: 'user', id: 't2', text: 'and tomorrow' }] })));
     expect(screen.getByText('and tomorrow')).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it('and when an action approved here does', async () => {
+    agentMock.mockResolvedValue(detail());
+    sendMock.mockResolvedValue({ conversationId: 'c-now', reqId: 'r1' });
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation((_reqId, h) => {
+      stream = h;
+      return new Promise(() => {});
+    });
+    renderView();
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    fireEvent.change(field, { target: { value: 'compare these' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(streamMock).toHaveBeenCalled());
+    act(() => stream.onText('May I send it?'));
+    FAILS();
+    await act(async () => stream.onDone());
+    await screen.findByText(NOTICE);
+    expect(screen.getByText('May I send it?')).toBeInTheDocument();
+
+    agentMock.mockResolvedValue(
+      detail({
+        thread: [
+          { kind: 'user', id: 't2', text: 'compare these' },
+          { kind: 'agent', id: 't3', text: 'May I send it?', at: '2026-12-24T10:00:00.000Z' },
+        ],
+      }),
+    );
+    act(() => continuationActions.continueApprovedTurn({ conversationId: 'c-now' }, 'r-approved'));
+    await waitFor(() => expect(streamMock).toHaveBeenCalledWith('r-approved', expect.anything()));
+    expect(await screen.findByText('May I send it?')).toBeInTheDocument();
+    expect(screen.getByText('compare these')).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
   });
 
   it('forgets about it once another chat is on screen', async () => {

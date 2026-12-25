@@ -1211,7 +1211,7 @@ export function AgentView({
 
   const streamFrom = useCallback(
     async (reqId: string, opts: { resume?: boolean } = {}) => {
-      if (turnOverRef.current) resetLiveTurn();
+      clearLastTurn();
       attachedReqIds.current.add(reqId);
       streamingReqRef.current = reqId;
       abortRef.current?.abort();
@@ -1441,7 +1441,7 @@ export function AgentView({
         onSkillOffer: () => void refreshSkillOffers(),
       }));
     },
-    [agentId, load, onChanged, onDecisionRaised, cancelStop, resetLiveTurn],
+    [agentId, load, onChanged, onDecisionRaised, cancelStop, clearLastTurn],
   );
 
   /*
