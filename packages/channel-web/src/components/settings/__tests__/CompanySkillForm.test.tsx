@@ -161,7 +161,7 @@ describe('an Add we got no answer to', () => {
 
   it('says nothing about another name, or one that was turned down', async () => {
     const server = add();
-    server.refuse = [refused('Phone triage'), refused('Phone triage'), 'offline', refused('Calls')];
+    server.refuse = [refused('Phone triage'), refused('Phone triage'), 'offline', refused('Phone triage'), refused('Calls')];
     fill();
     press('Add skill');
     await waitFor(() => expect(box('Name')).toHaveAccessibleDescription(taken('Phone triage')));
@@ -171,6 +171,9 @@ describe('an Add we got no answer to', () => {
     expect(box('Name')).toHaveAccessibleDescription(taken('Phone triage'));
     press('Add skill');
     await said(NO_ANSWER);
+    // It was somebody else's before that, so that Add can't have worked.
+    press('Add skill');
+    await waitFor(() => expect(box('Name')).toHaveAccessibleDescription(taken('Phone triage')));
     type('Name', 'Calls');
     press('Add skill');
     await waitFor(() => expect(box('Name')).toHaveAccessibleDescription(taken('Calls')));

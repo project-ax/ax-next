@@ -71,8 +71,8 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
   const [busy, setBusy] = useState(false);
   // Set at once: a second press before `busy` is on screen sends nothing.
   const underWay = useRef(false);
-  /** The names of the ones they sent and got no answer about. Each may be there by now. */
-  const maybeAdded = useRef(new Set<string>());
+  /** The names they tried to add, and what came of the first try. One without an answer may be there by now. */
+  const tried = useRef(new Map<string, 'taken' | 'no answer'>());
   const said = useRef<HTMLDivElement>(null);
   const twoVersions = useRef<HTMLHeadingElement>(null);
   const fields = { title: useRef<HTMLInputElement>(null), description: useRef<HTMLTextAreaElement>(null), steps: useRef<HTMLTextAreaElement>(null) };
@@ -170,11 +170,12 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
     const say = (message: string) => setTrouble({ about: 'save', message });
     const code = e instanceof CompanySkillRefused ? e.code : null;
     const title = fieldsOf(draft, id)?.title.trim();
-    if (id === null && title !== undefined && !isConfirmedRefusal(e)) maybeAdded.current.add(title);
+    const came = code === 'title-taken' ? 'taken' : isConfirmedRefusal(e) ? null : 'no answer';
+    if (id === null && title !== undefined && came !== null && !tried.current.has(title)) tried.current.set(title, came);
     if (e instanceof CompanySkillRefused && code !== null) {
       if (code === 'unsafe' || code === 'unchecked') return setTrouble({ about: 'check', code, message: e.message });
       if (code === 'changed' && id !== null && skill !== null) return compareWithTheirs(skill);
-      const isMaybeYours = code === 'title-taken' && title !== undefined && maybeAdded.current.has(title);
+      const isMaybeYours = code === 'title-taken' && title !== undefined && tried.current.get(title) === 'no answer';
       const message = isMaybeYours ? `${e.message} ${MAYBE_YOURS}` : e.message;
       const field = isRaw ? undefined : FIELD[code];
       if (field === undefined) return say(message);
