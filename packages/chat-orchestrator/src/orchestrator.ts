@@ -3055,12 +3055,18 @@ export function createOrchestrator(
    *
    * Or the agent carries on after a decision, which no message of ours waits
    * for: an approval (`resumedContinuations`) or a No (`unfollowedResumes`).
-   * We hear when such a reply ends, but not when it never ran, so one that can't
-   * be running any more no longer counts. The agent's turn limit doesn't end it.
-   * It may first wait for the reply being written then, for `turnMs` at most.
-   * After that only the idle reaper ends it: `idleMs` later, and up to
-   * `reapHoldMs` after that when the conversation names its request, which only
-   * an approval's can be.
+   * forgetEndedContinuations hears when such a reply ends. Two never say so by
+   * themselves: one that never ran, because we record it before it is delivered
+   * and that can fail, and a No that was answered in a reply already running,
+   * because it has no request id to be named by. Both are over at the latest when a
+   * later message has its answer.
+   *
+   * Until then they count for a while. By default that is 15 minutes for a No, 45
+   * for an approval: `turnMs` for a reply before it, then `idleMs` until the idle
+   * reaper ends the sandbox, which holds off for `reapHoldMs` when the conversation
+   * names the request, as it can only for an approval. We chose that, it is no
+   * proof: a message that joins starts the reaper's times again. The agent's turn
+   * limit does not end such a reply.
    */
   function replyRunning(ctx: AgentContext, sessionId: string, limits: EffectiveLimits): boolean {
     if (invokeInFlightFor(ctx.conversationId, ctx.reqId)) return true;
@@ -3070,10 +3076,12 @@ export function createOrchestrator(
       r.agentId === ctx.agentId &&
       r.seq > openedAtResumeSeq &&
       r.at > performance.now() - longestMs;
-    const unheldMs = limits.turnMs + limits.idleMs;
+    // The times the reaper goes by here, not the ones this message comes with.
+    const { idleMs, reapHoldMs } = warmSessions.get(sessionId) ?? limits;
+    const unheldMs = limits.turnMs + idleMs;
     return (
       unfollowedResumes.some(mayRunFor(unheldMs)) ||
-      [...resumedContinuations.values()].some(mayRunFor(unheldMs + limits.reapHoldMs))
+      [...resumedContinuations.values()].some(mayRunFor(unheldMs + reapHoldMs))
     );
   }
 
@@ -3530,10 +3538,11 @@ export function createOrchestrator(
   // this is for: only replyRunning reads it, never a services restart. Same
   // limit as the map. An entry goes when a turn that names no request ends
   // (forgetEndedContinuations).
-  const unfollowedResumes: ResumedReply[] = [];
+  let unfollowedResumes: ResumedReply[] = [];
   // The last `seq` recorded when each agent:invoke started (runAgentInvoke),
   // by reqId: where the resumes its swap tells once the old runner is cut
-  // off begin. Dropped when the invoke ends.
+  // off begin, and which ones are over once its turn ends
+  // (forgetEndedContinuations). Dropped when the invoke ends.
   const resumeSeqAtInvokeStart = new Map<string, number>();
   // `chat:resume`: observation only (usage-limits is the gate), so it never vetoes.
   function onChatResume(ctx: AgentContext, payload: unknown): void {
@@ -3563,6 +3572,10 @@ export function createOrchestrator(
   // One that names no request ends a dark resume: the oldest that this session
   // can be running, which is one recorded after it opened. Not the turn-end
   // with the tool results (role `tool`): the reply's own always follows it.
+  //
+  // And one that ends a message of ours ends every resume recorded before that
+  // message came: both runners take their inbox in order, one after the other or
+  // all that waits in one turn.
   function forgetEndedContinuations(
     ctx: AgentContext,
     payload?: { reqId?: string; foldedReqIds?: unknown; role?: unknown },
@@ -3584,6 +3597,10 @@ export function createOrchestrator(
         resumedContinuations.delete(reqId);
       }
     }
+    const before = Math.max(0, ...ended.map((reqId) => resumeSeqAtInvokeStart.get(reqId) ?? 0));
+    const isOver = (r: ResumedReply) => r.conversationId === ctx.conversationId && r.seq <= before;
+    unfollowedResumes = unfollowedResumes.filter((r) => !isOver(r));
+    for (const [reqId, r] of resumedContinuations) if (isOver(r)) resumedContinuations.delete(reqId);
   }
   // The decision continuations a services restart tells itself, of the
   // requests its runner named. The ids are the runner's, so one is kept only

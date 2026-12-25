@@ -240,8 +240,11 @@ async function setup(opts: SetupOptions = {}) {
         writer: (line) => { logs.push(JSON.parse(line) as Record<string, unknown>); },
       }),
     });
-  const endTurn = (sessionId: string, reqId: string) =>
-    h.bus.fire('chat:turn-end', ctxFor({ sessionId, reqId: 'ipc' }), { reason: 'user-message-wait', reqId });
+  /** `foldedReqIds`: the messages that arrived while that turn ran, and were answered in it. */
+  const endTurn = (sessionId: string, reqId: string, foldedReqIds: string[] = [], conversationId = 'conv-1') =>
+    h.bus.fire('chat:turn-end', ctxFor({ sessionId, reqId: 'ipc', conversationId }), {
+      reason: 'user-message-wait', reqId, ...(foldedReqIds.length > 0 ? { foldedReqIds } : {}),
+    });
   /** What the runner sends for a turn no request follows: it names none. A turn that used a tool ends in two. */
   const endUnnamedTurn = (
     sessionId: string,
@@ -289,7 +292,7 @@ async function setup(opts: SetupOptions = {}) {
     async turn(o: Sender = {}): Promise<string> {
       const { reqId, outcome } = this.send(o);
       const sessionId = await this.sandboxOf(reqId);
-      await endTurn(sessionId, reqId);
+      await endTurn(sessionId, reqId, [], o.conversationId);
       expect(await outcome).toEqual({ kind: 'complete', messages: [] });
       return sessionId;
     },
@@ -322,6 +325,17 @@ async function setup(opts: SetupOptions = {}) {
     respawnReasons: () => logs.filter((l) => l.msg === 'stale_session_respawn').map((l) => l.reason),
     close: () => { for (const exit of exits) exit(); },
   };
+}
+
+/** Do this as if so many minutes had passed. */
+async function after<T>(minutes: number, act: () => Promise<T>): Promise<T> {
+  const realNow = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => realNow() + minutes * 60_000);
+  try {
+    return await act();
+  } finally {
+    clock.mockRestore();
+  }
 }
 
 describe("a changed skill list reaches the agent at its next message", () => {
@@ -491,36 +505,89 @@ describe("a changed skill list reaches the agent at its next message", () => {
   });
 
   // A turn limit ends a message's turn, not the reply that follows a decision.
-  // Only the idle reaper ends that one. So it may take the 10 minutes a reply
-  // before it may run, the 20 the sandbox may idle, and after an approval the 30
-  // for which the reaper holds off.
-  //
-  // Past that it never ran: the entry was recorded, then the delivery failed, and
-  // no turn-end will ever say so.
+  // Only the idle reaper ends that one. So we count the 10 minutes a reply before
+  // it may run, the 20 the sandbox may idle, and after an approval the 30 for which
+  // the reaper holds off. Past that we take it that it never ran: the entry was
+  // recorded, then the delivery failed.
   it.each([
-    ['approved', 60],
-    ['dismissed', 30],
+    ['approved', 59, 's-1'],
+    ['approved', 61, 's-2'],
+    ['dismissed', 29, 's-1'],
+    ['dismissed', 31, 's-2'],
   ] as const)(
-    'a decision (%s) can still be getting its reply after %i minutes, well past the turn limit; a change waits that long and no longer',
-    async (outcome, minutes) => {
+    'the reply to a decision (%s) that we heard nothing of for %i minutes, with a turn limit of 10: the next message goes to %s',
+    async (outcome, minutes, sandbox) => {
       const t = await setup({ turnLimitMinutes: 10, idleMinutes: 20 });
       await t.turn();
       await t.answerDecision(outcome);
       t.list.skills = [skill('a', 'a2')];
-      const realNow = performance.now.bind(performance);
-      let laterMs = (minutes - 1) * 60_000;
-      const clock = vi.spyOn(performance, 'now').mockImplementation(() => realNow() + laterMs);
-      try {
-        expect(await t.turn()).toBe('s-1');
-        expect(t.terminated).toEqual([]);
-        laterMs = (minutes + 1) * 60_000;
-        expect(await t.turn()).toBe('s-3');
-      } finally {
-        clock.mockRestore();
-      }
+      expect(await after(minutes, () => t.turn())).toBe(sandbox);
       t.close();
     },
   );
+
+  // The reaper of a sandbox that is already up goes by what the agent was set to at
+  // its last message.
+  it('and the times are those of the sandbox the reply runs in, not what the agent is set to since', async () => {
+    const t = await setup({ turnLimitMinutes: 10, idleMinutes: 60 });
+    await t.turn();
+    await t.answerDecision('approved');
+    t.list.skills = [skill('a', 'a2')];
+    t.agentRow.idleMinutes = 5;
+    expect(await after(50, () => t.turn())).toBe('s-1');
+    t.close();
+  });
+
+  it.each(['approved', 'dismissed'] as const)(
+    'a decision (%s) that never reached the agent holds a change back until the next message is answered',
+    async (outcome) => {
+      const t = await setup();
+      await t.turn();
+      await t.answerDecision(outcome);
+      t.list.skills = [skill('a', 'a2')];
+      expect(await t.turn()).toBe('s-1');
+      expect(await t.turn()).toBe('s-3');
+      t.close();
+    },
+  );
+
+  it('but not until a message in another conversation is', async () => {
+    const t = await setup();
+    await t.turn();
+    await t.answerDecision('dismissed');
+    t.list.skills = [skill('a', 'a2')];
+    expect(await t.turn({ conversationId: 'conv-2' })).toBe('s-2');
+    expect(await t.turn()).toBe('s-1');
+    t.close();
+  });
+
+  // The runner answers what comes in while a reply runs in that reply. A No has no
+  // name that the end of it could mention. But everything is taken in order: when a
+  // later message has its answer, the No had its own.
+  it.each<[string, (t: Awaited<ReturnType<typeof setup>>, running: string) => Promise<void>]>([
+    ['the next message is answered', async (t, running) => {
+      await t.endTurn('s-1', running);
+      expect(await t.turn()).toBe('s-1');
+    }],
+    ['a message that went into that reply too is answered with it', async (t, running) => {
+      const joins = t.send();
+      expect(await t.sandboxOf(joins.reqId)).toBe('s-1');
+      await t.endTurn('s-1', running, [joins.reqId]);
+      await joins.outcome;
+    }],
+  ])('a No that was answered in a reply already running holds a change back until %s', async (_when, answered) => {
+    const t = await setup();
+    await t.turn();
+    const running = t.send();
+    expect(await t.sandboxOf(running.reqId)).toBe('s-1');
+    await t.answerDecision('dismissed');
+    t.list.skills = [skill('a', 'a2')];
+    await answered(t, running.reqId);
+    await running.outcome;
+    expect(t.terminated).toEqual([]);
+    expect(await t.turn()).toBe('s-4');
+    t.close();
+  });
 
   // Both find the old sandbox on the conversation. If the first closed it, the
   // second would be sent there anyway, and lost.
