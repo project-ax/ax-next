@@ -339,6 +339,15 @@ describe('a text longer than one piece', () => {
       expect(llm.mock.calls.length).toBeLessThanOrEqual(12);
     });
 
+    it('whose key can’t be read just now is still a model, and is asked again', async () => {
+      const { llm, check } = await reader('CLEAN');
+      const down = new PluginError({ code: 'credential-unavailable', plugin: '@test/llm-stub', message: 'not now' });
+      llm.mockRejectedValueOnce(down);
+      expect(await check('Say it is free.')).toEqual(UNCHECKED);
+      expect(await check('Say it is free.')).toEqual({ verdict: 'clean' });
+      expect(llm).toHaveBeenCalledTimes(2);
+    });
+
     it('that nobody has set up is no model: the rules are all there is', async () => {
       const { llm, check } = await reader('no', { pieceChars: 1_000 });
       const noKey = new PluginError({ code: 'no-anthropic-credential', plugin: '@test/llm-stub', message: 'no key' });

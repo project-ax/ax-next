@@ -126,6 +126,19 @@ describe('a check that didn’t look at all of it', () => {
     expect(await f.edit('ada', 'plan', { steps: FLAGGED })).toMatchObject({ status: 422, body: { code: 'unsafe' } });
   });
 
+  it('a model whose key couldn’t be read is missed: nobody has looked, so the admin hears of it and it is asked again', async () => {
+    const unavailable = new PluginError({ code: 'credential-unavailable', plugin: '@ax/llm-anthropic', message: 'not now' });
+    const f = await boot(scanner(unavailable, unavailable, 'FLAG: misleads the reader').options);
+    await f.give('ada', 'plan', { title: 'Plan', steps: 'First\n' });
+    expect(await f.share('ada', 'plan')).toEqual(refused(422, 'unchecked', COULDNT));
+    await f.give('noor', 'triage');
+    await f.asked('noor', 'triage');
+    clock();
+    expect(await warnings(f)).toEqual([COULDNT]);
+    later(5.1);
+    expect(await warnings(f)).toEqual([WARNING]);
+  });
+
   it('the same when the scanner itself breaks, or there is none', async () => {
     let scans = 0;
     const f = await boot({

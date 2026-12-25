@@ -104,7 +104,8 @@ export interface LlmAnthropicConfig {
    * WITHOUT a boot-time host env key — the point of the multi-tenant deploy.
    * When no key resolves at all, `llm:call:anthropic` throws
    * `no-anthropic-credential` PER CALL (init still succeeds), which best-effort
-   * callers skip quietly.
+   * callers skip quietly. When the store couldn't say, it throws
+   * `credential-unavailable`.
    *
    * Default false → legacy behavior: resolve one static key at init, refuse to
    * init without one.
@@ -362,6 +363,12 @@ async function callWithRetry(
  * resolved key is used ONLY to construct the SDK client; it is never logged or
  * returned. A miss at every tier throws `no-anthropic-credential` so the caller
  * (a best-effort title/observer subscriber) can skip without crashing.
+ *
+ * That code means that nobody stored a key. A store that couldn't say (it is
+ * down, its row can't be read, nothing resolves its kind) throws
+ * `credential-unavailable` instead, unless the env has a key: the skill safety
+ * check takes the first for "there is no model" and the second for a check that
+ * didn't happen.
  */
 async function resolveApiKey(
   bus: HookBus,
@@ -373,6 +380,7 @@ async function resolveApiKey(
 
   // credentials:get requires a non-empty userId (validated against USER_ID_RE);
   // skip the lookup for a userId-less ctx rather than provoke an invalid-payload.
+  let storeFailed = false;
   if (
     typeof ctx.userId === 'string' &&
     ctx.userId.length > 0 &&
@@ -384,16 +392,25 @@ async function resolveApiKey(
         userId: ctx.userId,
       });
       if (typeof key === 'string' && key.length > 0) return key;
-    } catch {
-      // Not-found / transient / unsupported-kind — fall through to env. We do
-      // NOT log the error (it can carry ref/owner detail); the calling
-      // subscriber owns the user-visible "titling skipped" log.
+    } catch (err) {
+      // Fall through to env either way. We do NOT log the error or pass it on
+      // (it can carry ref/owner detail); the calling subscriber owns the
+      // user-visible "titling skipped" log.
+      storeFailed = !(err instanceof PluginError && err.code === 'credential-not-found');
     }
   }
 
   const envKey = process.env.ANTHROPIC_API_KEY;
   if (envKey !== undefined && envKey.length > 0) return envKey;
 
+  if (storeFailed) {
+    throw new PluginError({
+      code: 'credential-unavailable',
+      plugin: PLUGIN_NAME,
+      hookName: 'llm:call:anthropic',
+      message: 'the credential store could not say whether there is an Anthropic credential',
+    });
+  }
   throw new PluginError({
     code: 'no-anthropic-credential',
     plugin: PLUGIN_NAME,

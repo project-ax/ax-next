@@ -146,10 +146,21 @@ describe('models:list-available:anthropic (the registered hook)', () => {
     const s = stub([() => json({ data: [] })]);
     const bus = new HookBus();
     bus.registerService('credentials:get', 'test', async () => {
-      throw new PluginError({ code: 'not-found', plugin: '@ax/credentials', message: 'none' });
+      throw new PluginError({ code: 'credential-not-found', plugin: '@ax/credentials', message: 'none' });
     });
     await createLlmAnthropicPlugin({ credentialResolution: true, fetchImpl: s.impl }).init!({ bus, config: {} } as never);
     expect(await bus.call('models:list-available:anthropic', ctx, {})).toEqual({ status: 'no-key', models: [] });
+    expect(s.calls).toHaveLength(0);
+  });
+
+  it('credential-resolution mode with a store that is down: an error, not no-key', async () => {
+    const s = stub([() => json({ data: [] })]);
+    const bus = new HookBus();
+    bus.registerService('credentials:get', 'test', async () => {
+      throw new Error('down');
+    });
+    await createLlmAnthropicPlugin({ credentialResolution: true, fetchImpl: s.impl }).init!({ bus, config: {} } as never);
+    expect(await bus.call('models:list-available:anthropic', ctx, {})).toEqual({ status: 'error', models: [] });
     expect(s.calls).toHaveLength(0);
   });
 });
