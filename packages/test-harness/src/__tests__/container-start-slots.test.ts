@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readlink, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,6 +11,12 @@ import {
   reclaimStaleSlot,
   withContainerStartSlot,
 } from '../container-start-slots.js';
+
+// So that one test can say what a read of a slot finds.
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>();
+  return { ...real, readlink: vi.fn(real.readlink) };
+});
 
 // TASK-398. These tests hold slots on purpose and never race a wall clock for a
 // pass: every wait budget set here is the behaviour under test (the named
@@ -149,6 +155,30 @@ process.stdout.write(String(peak));
     await symlink(`${deadPid}:left-by-a-killed-run`, join(slots, 'slot-0'));
     await expect(withContainerStartSlot(async () => 'reclaimed', warn)).resolves.toBe('reclaimed');
     expect(readdirSync(slots)).toEqual([]);
+  });
+
+  // On macOS a link that goes while `readlink` looks at it can answer EINVAL, "not a symlink", instead of ENOENT.
+  // Measured there with two processes making and removing one: 2 reads in 100.
+  it('waits its turn when a slot goes just as it is read, and macOS calls it no symlink', async () => {
+    vi.stubEnv('AX_TESTCONTAINER_START_SLOTS', '1');
+    const slots = join(dir, 'slots');
+    await mkdir(slots, { recursive: true });
+    const slot = join(slots, 'slot-0');
+    await symlink(`${process.pid}:about-to-go`, slot);
+    vi.mocked(readlink).mockImplementationOnce(async () => {
+      await unlink(slot);
+      throw Object.assign(new Error('EINVAL: invalid argument, readlink'), { code: 'EINVAL' });
+    });
+    await expect(withContainerStartSlot(async () => 'started', warn)).resolves.toBe('started');
+  });
+
+  it('says so at once when something that is no slot stands in its place', async () => {
+    vi.stubEnv('AX_TESTCONTAINER_START_SLOTS', '1');
+    await mkdir(join(dir, 'slots'), { recursive: true });
+    await writeFile(join(dir, 'slots', 'slot-0'), '');
+    const start = vi.fn(async () => 'started');
+    await expect(withContainerStartSlot(start, warn)).rejects.toThrow(/EINVAL/);
+    expect(start).not.toHaveBeenCalled();
   });
 
   it('a late reclaimer does not delete the fresh slot another process just took', async () => {
