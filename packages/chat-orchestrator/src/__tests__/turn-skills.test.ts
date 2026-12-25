@@ -473,21 +473,30 @@ describe("a changed skill list reaches the agent at its next message", () => {
     t.close();
   });
 
-  // The entry was recorded, then the delivery failed. No turn-end will ever
-  // say so. No reply can run for longer than the agent's turn limit.
-  it.each(['approved', 'dismissed'] as const)(
-    'a decision (%s) whose reply never ran stops holding the old skills after the agent\'s turn limit',
-    async (outcome) => {
-      const t = await setup({ turnLimitMinutes: 10 });
+  // A turn limit ends a message's turn, not the reply that follows a decision.
+  // Only the idle reaper ends that one. So it may take the 10 minutes a reply
+  // before it may run, the 20 the sandbox may idle, and after an approval the 30
+  // for which the reaper holds off.
+  //
+  // Past that it never ran: the entry was recorded, then the delivery failed, and
+  // no turn-end will ever say so.
+  it.each([
+    ['approved', 60],
+    ['dismissed', 30],
+  ] as const)(
+    'a decision (%s) can still be getting its reply after %i minutes, well past the turn limit; a change waits that long and no longer',
+    async (outcome, minutes) => {
+      const t = await setup({ turnLimitMinutes: 10, idleMinutes: 20 });
       await t.turn();
       await t.answerDecision(outcome);
       t.list.skills = [skill('a', 'a2')];
       const realNow = performance.now.bind(performance);
-      let laterMs = 9 * 60_000;
+      let laterMs = (minutes - 1) * 60_000;
       const clock = vi.spyOn(performance, 'now').mockImplementation(() => realNow() + laterMs);
       try {
         expect(await t.turn()).toBe('s-1');
-        laterMs = 11 * 60_000;
+        expect(t.terminated).toEqual([]);
+        laterMs = (minutes + 1) * 60_000;
         expect(await t.turn()).toBe('s-3');
       } finally {
         clock.mockRestore();

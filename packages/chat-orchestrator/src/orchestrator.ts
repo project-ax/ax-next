@@ -3055,20 +3055,25 @@ export function createOrchestrator(
    *
    * Or the agent carries on after a decision, which no message of ours waits
    * for: an approval (`resumedContinuations`) or a No (`unfollowedResumes`).
-   * We hear when such a reply ends, but not when it never ran. A reply may run
-   * for as long as the agent's turn limit, so one resumed before that no longer
-   * counts.
+   * We hear when such a reply ends, but not when it never ran, so one that can't
+   * be running any more no longer counts. The agent's turn limit doesn't end it.
+   * It may first wait for the reply being written then, for `turnMs` at most.
+   * After that only the idle reaper ends it: `idleMs` later, and up to
+   * `reapHoldMs` after that when the conversation names its request, which only
+   * an approval's can be.
    */
-  function replyRunning(ctx: AgentContext, sessionId: string, turnMs: number): boolean {
+  function replyRunning(ctx: AgentContext, sessionId: string, limits: EffectiveLimits): boolean {
     if (invokeInFlightFor(ctx.conversationId, ctx.reqId)) return true;
     const openedAtResumeSeq = turnSkillsBySession.get(sessionId)?.resumeSeq ?? Infinity;
-    const oldest = performance.now() - turnMs;
-    return [...resumedContinuations.values(), ...unfollowedResumes].some(
-      (r) =>
-        r.conversationId === ctx.conversationId &&
-        r.agentId === ctx.agentId &&
-        r.seq > openedAtResumeSeq &&
-        r.at > oldest,
+    const mayRunFor = (longestMs: number) => (r: ResumedReply) =>
+      r.conversationId === ctx.conversationId &&
+      r.agentId === ctx.agentId &&
+      r.seq > openedAtResumeSeq &&
+      r.at > performance.now() - longestMs;
+    const unheldMs = limits.turnMs + limits.idleMs;
+    return (
+      unfollowedResumes.some(mayRunFor(unheldMs)) ||
+      [...resumedContinuations.values()].some(mayRunFor(unheldMs + limits.reapHoldMs))
     );
   }
 
@@ -4858,7 +4863,7 @@ export function createOrchestrator(
               // Asked after the read, because a reply can start while we read. When
               // none is running, nothing is awaited from here until the session is
               // held below (holdRouting), so none can start in between.
-              if (changedSkillsKey !== null && replyRunning(ctx, candidate, limits.turnMs)) changedSkillsKey = null;
+              if (changedSkillsKey !== null && replyRunning(ctx, candidate, limits)) changedSkillsKey = null;
             }
             const skillListChanged = changedSkillsKey !== null;
             const connectorSignedIn =
