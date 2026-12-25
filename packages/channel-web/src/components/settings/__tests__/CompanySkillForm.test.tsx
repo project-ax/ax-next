@@ -190,17 +190,39 @@ describe('editing one', () => {
     ]);
   });
 
-  it('says that one can’t be read, shows all of it as raw text, and can save it without typing', async () => {
-    const server = await edit(companySkill({ manifestYaml: 'name: ticket-triage\ndescription: x\nallowedHosts: [a.example]' }));
-    expect(screen.getByText(/^Agents can’t use this skill, because part of it can’t be read\./)).toBeVisible();
-    openAdvanced();
-    fireEvent.click(raw());
-    expect(box('Raw text')).toHaveValue('---\nname: ticket-triage\ndescription: x\nallowedHosts: [a.example]\n---\nRead the whole thread.');
-    fireEvent.click(raw());
-    expect(box('Name')).toHaveValue('Ticket triage');
-    press('Save');
-    await saved('Skill saved');
-    expect(server.writes[0]!.skillMd).toBe('---\nname: ticket-triage\ndescription: Sort new tickets.\n---\nRead the whole thread.');
+  describe('one that can’t be read', () => {
+    const MANIFEST = 'name: ticket-triage\ndescription: x\nallowedHosts: [a.example]\nconnectors: [help-desk]';
+    // The server can't tell which connectors it names either.
+    const unreadable = () => edit(companySkill({ manifestYaml: MANIFEST, connectors: [] }));
+    const showRaw = () => {
+      openAdvanced();
+      fireEvent.click(raw());
+    };
+
+    it('says so, and that a save keeps only what is on the page, which it does without typing', async () => {
+      const server = await unreadable();
+      expect(screen.getByText(/^Agents can’t use this skill/)).toHaveTextContent(
+        'Agents can’t use this skill, because part of it can’t be read. Saving keeps only what you see here. To see all of its text first, choose “Edit the raw text” under Advanced.',
+      );
+      press('Save');
+      await saved('Skill saved');
+      expect(server.writes[0]!.skillMd).toBe('---\nname: ticket-triage\ndescription: Sort new tickets.\n---\nRead the whole thread.');
+    });
+
+    it('has all of it in the raw text, also with steps they typed before', async () => {
+      const server = await unreadable();
+      showRaw();
+      expect(box('Raw text')).toHaveValue(`---\n${MANIFEST}\n---\nRead the whole thread.`);
+      fireEvent.click(raw());
+      expect(box('Name')).toHaveValue('Ticket triage');
+      type('How to do it', 'My steps.');
+      fireEvent.click(raw());
+      expect(box('Raw text')).toHaveValue(`---\n${MANIFEST}\n---\nMy steps.`);
+      type('Raw text', box('Raw text').value.replace('allowedHosts: [a.example]\n', ''));
+      press('Save');
+      await saved('Skill saved');
+      expect(server.writes[0]!.skillMd).toBe('---\nname: ticket-triage\ndescription: x\nconnectors: [help-desk]\n---\nMy steps.');
+    });
   });
 
   it('puts back what everyone has on Discard, also after a refusal', async () => {

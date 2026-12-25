@@ -66,7 +66,11 @@ const refused = (code: number, why: string, error: string) => status(code, { err
 /** The editor of "Ticket triage". */
 export const editing = (more: Partial<CompanySkill> = {}): Answers => ({ ...base, [`GET ${at}`]: skill(more) });
 export const danas = editing({ author: 'Dana Kim', keptBy: 'author', authorHasOwn: true });
-export const unreadable = editing({ manifestYaml: `name: ${ID}\ndescription: Sort new support tickets by urgency and suggest a first reply.\nallowedHosts:\n  - help.example.com\n` });
+/** From before sites were a connector's. The server can't tell which connectors it names either. */
+export const unreadable = editing({
+  manifestYaml: `name: ${ID}\ndescription: Sort new support tickets by urgency and suggest a first reply.\nallowedHosts:\n  - help.example.com\nconnectors:\n  - help-desk\n`,
+  connectors: [],
+});
 export const longTitle = longOffer.title;
 export const long = editing({ title: longOffer.title, description: longOffer.description, bodyMd: longOffer.steps });
 

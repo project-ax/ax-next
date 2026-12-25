@@ -96,6 +96,13 @@ export const RawTextStuck = edit(editing(), {
   ),
 });
 export const Unreadable = edit(unreadable);
+/** What they typed is in all that is stored. */
+export const UnreadableRawText = edit(unreadable, {
+  play: then(types, showsRaw, async () => {
+    const { value } = await body().findByRole<HTMLTextAreaElement>('textbox', { name: 'Raw text' });
+    await expect(value).toMatch(/allowedHosts:[^]*help-desk[^]*5\. Close it/);
+  }),
+});
 export const Long = edit(long, { heading: `Edit ${longTitle}` });
 
 /* A save that doesn't go through at once. */

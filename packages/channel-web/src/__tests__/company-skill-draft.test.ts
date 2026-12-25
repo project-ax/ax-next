@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CompanySkill } from '@ax/skills';
-import { compare, draftOf, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, skillMdOf, storedText, withFields, type Draft } from '@/lib/company-skill-draft';
+import { compare, draftOf, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, storedText, withFields, type Draft } from '@/lib/company-skill-draft';
 
 const REST = 'spec: 1.0\nsheetId: 12345678901234567890\nsince: 2024-01-01\nlicense: MIT\n';
 const skill = (more: Partial<CompanySkill> = {}): CompanySkill => ({
@@ -58,6 +58,44 @@ describe('what a save sends', () => {
     const s = old('name: weekly-report\ndescription: x\nallowedHosts: [a.example]\n');
     expect([isReadable(s), isReadable(skill())]).toEqual([false, true]);
     expect(skillMdOf(draftOf(s), s.id)).toBe('---\nname: weekly-report\ndescription: Sort new tickets.\n---\nRead it.\n');
+  });
+});
+
+describe('the raw text to edit', () => {
+  const STORED = 'name: weekly-report\n# From before.\ndescription: x\nallowedHosts: [a.example]\nconnectors: [help-desk]';
+  const broken = (manifestYaml = STORED) => ({ ...old(manifestYaml), connectors: [] });
+
+  it('is what a save sends', () => {
+    const typed = { ...draftOf(skill()), title: 'Phone triage' };
+    expect(rawTextOf(typed, skill(), ID)).toBe(skillMdOf(typed, ID));
+    const isNew = { ...NEW_SKILL, title: 'Phone triage' };
+    expect(rawTextOf(isNew, null, null)).toBe(skillMdOf(isNew, null));
+  });
+
+  it('of one that can’t be read is all that is stored, with the steps they typed', () => {
+    const s = broken();
+    expect(rawTextOf(draftOf(s), s, s.id)).toBe(storedText(s));
+    // Also when they picked a connector and took it away again.
+    expect(rawTextOf({ ...draftOf(s), steps: 'New.', connectors: [] }, s, s.id)).toBe(`---\n${STORED}\n---\nNew.`);
+  });
+
+  it('has the other fields they typed in it too, wherever they can go', () => {
+    const s = broken();
+    const typed = { ...draftOf(s), title: 'Friday report ', description: 'Sort.' };
+    expect(rawTextOf(typed, s, s.id)).toBe(
+      '---\nname: weekly-report\ndescription: Sort.\nallowedHosts:\n  - a.example\nconnectors:\n  - help-desk\ntitle: Friday report\n---\nRead it.\n',
+    );
+    for (const nothingToPutItIn of ['name: "x', 'just words', '- a\n- b', '']) {
+      const b = broken(nothingToPutItIn);
+      expect(rawTextOf({ ...draftOf(b), title: 'Friday report' }, b, b.id)).toBe(storedText(b));
+    }
+  });
+
+  it('of one they have put right there is that, and not what is stored', () => {
+    const s = broken();
+    const right = { ...draftOf(s), raw: '---\nname: weekly-report\ndescription: Sort.\nlicense: MIT\n---\nNew.' };
+    const back = withFields(right, s.id) as Draft;
+    expect(rawTextOf(back, s, s.id)).toBe(right.raw);
   });
 });
 

@@ -59,6 +59,27 @@ export function skillMdOf(draft: Draft, id: string | null): string {
   return fenced(editSkillManifest(draft.manifestYaml, changes), draft.steps);
 }
 
+/**
+ * The raw text of what is on the page. For a skill that can't be read the fields are only what we could make out, so
+ * there it is what is stored, with what they typed in it.
+ */
+export function rawTextOf(draft: Draft, skill: CompanySkill | null, id: string | null): string {
+  if (skill === null || isReadable(skill) || draft.manifestYaml !== NOTHING) return skillMdOf(draft, id);
+  return fenced(withTyped(skill, draft), draft.steps);
+}
+
+function withTyped(skill: CompanySkill, { title, description, connectors }: Draft): string {
+  const read = parseSkillManifest(skill.manifestYaml);
+  const isList = read.ok || (read.code !== 'invalid-yaml' && read.code !== 'invalid-manifest');
+  // Without lines to put them in, the steps are all that can go along.
+  if (!isList) return skill.manifestYaml;
+  return editSkillManifest(skill.manifestYaml, {
+    ...(title.trim() === skill.title ? {} : { title: title.trim() }),
+    ...(description.trim() === skill.description ? {} : { description: description.trim() }),
+    ...(JSON.stringify(connectors) === JSON.stringify(skill.connectors) ? {} : { connectors }),
+  });
+}
+
 function saysTitle(manifestYaml: string): boolean {
   const parsed = parseSkillManifest(manifestYaml);
   return parsed.ok && (parsed.value.title !== undefined || 'title' in parsed.value.extra);

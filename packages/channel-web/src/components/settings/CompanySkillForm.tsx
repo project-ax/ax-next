@@ -12,7 +12,7 @@ import { Form, FormActions, Notice, SaveBar, Section, TextArea, TextField, type 
 import { compareAgain, WhatItShares } from '@/components/skills/WhatItShares';
 import { COPY_IT } from '@/components/skills/SkillEditDialog';
 import {
-  compare, draftOf, filesOf, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, skillMdOf, storedText, withFields, writesTheSame,
+  compare, draftOf, filesOf, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, withFields, writesTheSame,
   type Draft,
 } from '@/lib/company-skill-draft';
 import { HTTP_SESSION_ENDED, HttpError, isSessionEnded, logRequestFailure } from '@/lib/http';
@@ -24,7 +24,7 @@ import { CompanySkillAdvanced, useConnectorNames } from './CompanySkillAdvanced'
 import { CompanySkillFiles, filesNeedWork } from './CompanySkillFiles';
 
 const UNREADABLE =
-  'Agents can’t use this skill, because part of it can’t be read. Check what we have here, then save it. To see all of its text, choose “Edit the raw text” under Advanced.';
+  'Agents can’t use this skill, because part of it can’t be read. Saving keeps only what you see here. To see all of its text first, choose “Edit the raw text” under Advanced.';
 const GONE = 'This skill is gone: someone deleted it or stopped sharing it. Nothing was saved. What you wrote is still here.';
 const OTHERS_FIRST =
   'Someone changed this skill while you had it open, so nothing was saved. Compare the two, then choose the one everyone gets.';
@@ -107,7 +107,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
 
   function showRaw(raw: boolean): void {
     if (raw) {
-      const text = cantBeRead && !isDirty ? storedText(skill) : skillMdOf(draft, id);
+      const text = rawTextOf(draft, skill, id);
       setGivenRaw(text);
       change({ raw: text });
       return;
