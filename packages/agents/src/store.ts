@@ -741,19 +741,6 @@ export interface AgentStore {
    */
   setWebhookToken(agentId: string, token: string): Promise<void>;
   /**
-   * Returns true if at least one agent row has an entry in
-   * skill_attachments[] whose skillId matches the given skillId.
-   * Nothing asks any more: every agent has every skill, so an entry left here
-   * holds nothing in place.
-   */
-  anyAttachedToSkill(skillId: string): Promise<boolean>;
-  /**
-   * Replace the skill_attachments array wholesale for an agent. The entries are
-   * stored as given.
-   * Throws PluginError(not-found) when the agent row doesn't exist.
-   */
-  setSkillAttachments(agentId: string, attachments: SkillAttachment[]): Promise<Agent>;
-  /**
    * TASK-739 — attach ONE connector: append to connector_attachments if absent
    * (max 50 → invalid-payload) and drop it from connector_exclusions. ONE
    * transaction holding the row lock (`SELECT … FOR UPDATE`), so concurrent
@@ -1045,18 +1032,6 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
       }
     },
 
-    async anyAttachedToSkill(skillId) {
-      // JSONB containment: skill_attachments array contains an object with
-      // the given skillId. Returns on the first match (LIMIT 1).
-      const row = await db
-        .selectFrom('agents_v1_agents')
-        .select(sql<number>`1`.as('one'))
-        .where(sql<boolean>`skill_attachments @> ${JSON.stringify([{ skillId }])}::jsonb`)
-        .limit(1)
-        .executeTakeFirst();
-      return Boolean(row);
-    },
-
     async removeConnectorEverywhere(connectorId) {
       const idArr = sql`jsonb_build_array(${connectorId}::text)`;
       const without = (col: ReturnType<typeof sql.ref>) =>
@@ -1150,46 +1125,6 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
         .orderBy('agent_id')
         .execute();
       return rows.map((r) => ({ agentId: r.agent_id, ownerUserId: r.owner_id, shared: isShared(r.audience) }));
-    },
-
-    async setSkillAttachments(agentId, attachments) {
-      const row = await db
-        .updateTable('agents_v1_agents')
-        .set({
-          skill_attachments: JSON.stringify(attachments) as unknown,
-          updated_at: new Date(),
-        } as never)
-        .where('agent_id', '=', agentId)
-        .returning([
-          'agent_id',
-          'owner_id',
-          'owner_type',
-          'visibility',
-          'display_name',
-          'allowed_tools',
-          'mcp_config_ids',
-          'model',
-          'runner',
-          'webhook_token',
-          'skill_attachments',
-          'connector_attachments',
-          'connector_exclusions',
-          'turn_limit_minutes',
-          'idle_minutes',
-          'runner_size',
-          'audience',
-          'created_at',
-          'updated_at',
-        ])
-        .executeTakeFirst();
-      if (row === undefined) {
-        throw new PluginError({
-          code: 'not-found',
-          plugin: PLUGIN_NAME,
-          message: `agent '${agentId}' not found`,
-        });
-      }
-      return rowToAgent(row as AgentsRow);
     },
 
     async attachConnector(agentId, connectorId) {

@@ -86,7 +86,6 @@ import type {
   ResolveOutput,
   RotateWebhookTokenInput,
   RotateWebhookTokenOutput,
-  SkillAttachment,
   UpdateInput,
   UpdateOutput,
 } from './types.js';
@@ -158,8 +157,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         'agents:rotate-webhook-token',
         'agents:ensure-webhook-token',
         'agents:can-manage-webhook-token',
-        'agents:any-attached-to-skill',
-        'agents:set-skill-attachments',
         'agents:attach-connector',
         'agents:detach-connector',
         'agents:can-manage-routines',
@@ -446,14 +443,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         { returns: CanManageWebhookTokenOutputSchema },
       );
 
-      bus.registerService<{ skillId: string }, { attached: boolean }>(
-        'agents:any-attached-to-skill',
-        PLUGIN_NAME,
-        async (_ctx, input) => ({
-          attached: await localStore.anyAttachedToSkill(input.skillId),
-        }),
-      );
-
       // Read-only enumeration of agent ids. The @ax/routines tick loop
       // calls this to drive lazy materialization of default-sourced
       // per-agent rows. Background-loop caller, not user-facing — no ACL
@@ -502,31 +491,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
               usedByOthers: !isOnlyUsedBy(ownerUserId, { shared }, ownersOf.get(agentId) ?? []),
             })),
           };
-        },
-      );
-
-      bus.registerService<
-        { actor: Actor; agentId: string; attachments: SkillAttachment[] },
-        { agent: Agent }
-      >(
-        'agents:set-skill-attachments',
-        PLUGIN_NAME,
-        async (ctx, input) => {
-          const existing = await localStore.getById(input.agentId);
-          if (existing === null) {
-            throw new PluginError({
-              code: 'not-found',
-              plugin: PLUGIN_NAME,
-              message: `agent '${input.agentId}' not found`,
-            });
-          }
-          // ACL: same as agents:update — one of its owners, or an admin.
-          await assertWriteAllowed(existing, bus, ctx, input.actor, callerFacts);
-          const updated = await localStore.setSkillAttachments(
-            input.agentId,
-            input.attachments,
-          );
-          return { agent: updated };
         },
       );
 

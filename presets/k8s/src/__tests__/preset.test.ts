@@ -1481,6 +1481,8 @@ describe('@ax/preset-k8s wiring', () => {
     'skills:list-defaults',
     'skills:resolve',
     'skills:check-for-updates',
+    'agents:set-skill-attachments',
+    'agents:any-attached-to-skill',
     'skills:proposed',
     'agents:list-authored-skills',
     'agents:resolve-authored-skills',

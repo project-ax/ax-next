@@ -2509,9 +2509,8 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
             b.registerService('auth:get-user', S, async (_ctx, raw) => ({ id: (raw as { userId: string }).userId, isAdmin: false }));
           },
         } satisfies Plugin,
-        // Real agents plugin: agents:create + agents:delete (Task 17 wiring).
-        // agents:any-attached-to-skill + agents:list-ids etc. all come from here
-        // so skills:delete + routines can verify attachment state.
+        // Real agents plugin: agents:create + agents:delete (Task 17 wiring),
+        // and agents:list-ids, which routines call.
         createAgentsPlugin(),
         // Blob backend (out-of-git Part D2): @ax/skills now stores bundle EXTRA
         // files via blob:put/blob:get (hard `calls` dep), so the byte-store

@@ -31,7 +31,6 @@ import {
   type IdentitySetOutput,
   type ResolveInput,
   type ResolveOutput,
-  type SkillAttachment,
   type UpdateOutput,
 } from '../types.js';
 
@@ -76,8 +75,6 @@ const wsAdmin: Actor = { userId: 'wsadmin', isAdmin: true };
 const teamAdmin: Actor = { userId: 'tadmin', isAdmin: false };
 const teamMember: Actor = { userId: 'tmember', isAdmin: false };
 const outsider: Actor = { userId: 'outsider', isAdmin: false };
-
-const SKILL: SkillAttachment = { skillId: 'sk-notes', credentialBindings: {} };
 
 interface Stack {
   db: Kysely<AgentsDatabase>;
@@ -222,7 +219,7 @@ afterAll(async () => {
 const WEBHOOK_HOOKS = ['agents:rotate-webhook-token', 'agents:ensure-webhook-token'];
 
 describe('who may change a personal agent (TASK-1246)', () => {
-  it('a co-owner may update, set skill attachments, attach and detach connectors; can-manage-connectors says true for them', async () => {
+  it('a co-owner may update, attach and detach connectors; can-manage-connectors says true for them', async () => {
     const s = await boot();
     const id = await s.seedShared();
 
@@ -232,12 +229,6 @@ describe('who may change a personal agent (TASK-1246)', () => {
       patch: { displayName: 'Pip, by bob' },
     });
     expect(updated.agent.displayName).toBe('Pip, by bob');
-    const skills = await s.call<{ agent: Agent }>('agents:set-skill-attachments', bob, {
-      actor: bob,
-      agentId: id,
-      attachments: [SKILL],
-    });
-    expect(skills.agent.skillAttachments).toEqual([SKILL]);
     const attached = await s.call<AttachConnectorOutput>('agents:attach-connector', bob, {
       actor: bob,
       agentId: id,
@@ -290,12 +281,6 @@ describe('who may change a personal agent (TASK-1246)', () => {
       patch: { displayName: 'Pip, by alice' },
     });
     expect(updated.agent.displayName).toBe('Pip, by alice');
-    const skills = await s.call<{ agent: Agent }>('agents:set-skill-attachments', alice, {
-      actor: alice,
-      agentId: id,
-      attachments: [SKILL],
-    });
-    expect(skills.agent.skillAttachments).toEqual([SKILL]);
     await s.call('agents:attach-connector', alice, { actor: alice, agentId: id, connectorId: 'gmail' });
     const detached = await s.call<DetachConnectorOutput>('agents:detach-connector', alice, {
       actor: alice,
@@ -331,7 +316,6 @@ describe('who may change a personal agent (TASK-1246)', () => {
     expect(await s.resolve(id, 'carol')).toMatchObject({ id, shared: true, isOwner: false });
     const refusals: Array<[string, object]> = [
       ['agents:update', { actor: carol, agentId: id, patch: { displayName: 'Pip, by carol' } }],
-      ['agents:set-skill-attachments', { actor: carol, agentId: id, attachments: [SKILL] }],
       ['agents:attach-connector', { actor: carol, agentId: id, connectorId: 'gmail' }],
       ['agents:detach-connector', { actor: carol, agentId: id, connectorId: 'gmail', exclude: true }],
       ['agents:delete', { actor: carol, agentId: id }],
@@ -480,7 +464,6 @@ describe('who may change a personal agent (TASK-1246)', () => {
 
       const refused: Array<[string, object]> = [
         ['agents:update', { actor, agentId, patch: { displayName: 'Mine now' } }],
-        ['agents:set-skill-attachments', { actor, agentId, attachments: [SKILL] }],
         ['agents:attach-connector', { actor, agentId, connectorId: 'slack' }],
         ['agents:detach-connector', { actor, agentId, connectorId: 'gmail', exclude: true }],
         ['agents:rotate-webhook-token', { actor, agentId }],

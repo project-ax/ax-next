@@ -339,7 +339,6 @@ function serializeAgent(a: Agent): Record<string, unknown> {
     model: a.model,
     runner: a.runner,
     ...(a.requestedModel !== undefined ? { requestedModel: a.requestedModel } : {}),
-    skillAttachments: a.skillAttachments,
     connectorAttachments: a.connectorAttachments,
     connectorExclusions: a.connectorExclusions,
     turnLimitMinutes: a.turnLimitMinutes ?? null,

@@ -50,11 +50,6 @@ function makeBody(overrides: Partial<AgentInput> = {}): AgentInput {
   };
 }
 
-interface SerializedSkillAttachment {
-  skillId: string;
-  credentialBindings: Record<string, string>;
-}
-
 interface SerializedAgent {
   id: string;
   ownerId: string;
@@ -65,7 +60,6 @@ interface SerializedAgent {
   mcpConfigIds: string[];
   model: string;
   runner: string;
-  skillAttachments: SerializedSkillAttachment[];
   connectorAttachments: string[];
 }
 
@@ -857,12 +851,8 @@ describe('@ax/agents admin routes', () => {
     );
   });
 
-  // The list-replace routes. A connector is added one at a time (TASK-799), and
-  // every agent has every skill.
-  it.each([
-    ['connector-attachments', { connectorAttachments: ['gh'] }],
-    ['skill-attachments', { skillAttachments: [{ skillId: 'github', credentialBindings: {} }] }],
-  ])('PATCH /admin/agents/:id/%s is gone → 404, nothing written', async (address, body) => {
+  // The list-replace route: a connector is added one at a time (TASK-799).
+  it('PATCH /admin/agents/:id/connector-attachments is gone → 404, nothing written', async () => {
     const cookie = await signIn(stack);
     const created = await http(stack.port, 'POST', '/admin/agents', {
       cookie,
@@ -873,15 +863,12 @@ describe('@ax/agents admin routes', () => {
     const r = await http(
       stack.port,
       'PATCH',
-      `/admin/agents/${id}/${address}`,
-      { cookie, body },
+      `/admin/agents/${id}/connector-attachments`,
+      { cookie, body: { connectorAttachments: ['gh'] } },
     );
     expect(r.status).toBe(404);
     const show = await http(stack.port, 'GET', `/admin/agents/${id}`, { cookie });
-    expect((show.body as { agent: SerializedAgent }).agent).toMatchObject({
-      connectorAttachments: [],
-      skillAttachments: [],
-    });
+    expect((show.body as { agent: SerializedAgent }).agent.connectorAttachments).toEqual([]);
   });
 
   it('GET /admin/agents/models follows models:get-policy: its allowed list and its Default', async () => {
