@@ -48,6 +48,9 @@ export const DECISION_NOTHING_YET = 'Nothing happens until you choose';
 export const COMPOSER_HOLD_COPY =
   "We're waiting on your approval above — send is paused until you choose.";
 
+/** Above the composer after a permission from another chat was answered, until that chat is on screen. */
+export const COMPOSER_OTHER_CHAT_COPY = 'Opening another chat. Your draft stays here.';
+
 /**
  * What Always Allow still leaves to the person (TASK-906). One copy for the
  * three places that say it: under the Always Allow button on the in-thread

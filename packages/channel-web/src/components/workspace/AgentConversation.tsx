@@ -60,6 +60,7 @@ import { GrantRow } from './GrantRow';
 import { MemoryUsedChip } from './MemoryUsedChip';
 import {
   COMPOSER_HOLD_COPY,
+  COMPOSER_OTHER_CHAT_COPY,
   DECISION_SESSION_EXPIRED,
   DECISION_THREAD_READ_FAILED,
 } from './decision-copy';
@@ -228,6 +229,11 @@ interface Props {
   /** True while a reply is streaming — the composer waits it out. */
   busy?: boolean;
   /**
+   * The next message would go to another chat, which is on its way to the screen. Nothing is sent until it is there.
+   * Typing goes on: it is this chat's draft.
+   */
+  sendHeld?: boolean;
+  /**
    * Stop the reply that is streaming (TASK-688). While `busy`, a Stop button
    * takes the Send button's slot; without a handler there is no Stop at all,
    * and the composer is exactly what it was — Send, quiet, until the reply
@@ -268,8 +274,10 @@ interface Props {
    * bubble, and an id alone cannot be drawn). An EMPTY LIST AND AN OMITTED ONE
    * MEAN THE SAME THING: a plain text-only send, which is why the text-only
    * path still calls this with one argument.
+   *
+   * `false` means nothing was sent, and the words are kept.
    */
-  onSend: (text: string, attachments?: readonly SendableAttachment[]) => void;
+  onSend: (text: string, attachments?: readonly SendableAttachment[]) => boolean | void;
   /**
    * The three ways out of a decision. REQUIRED: the routes behind them ship
    * with the rows, so there is no longer a state where a card is on screen with
@@ -372,6 +380,7 @@ export function AgentConversation({
   composerNote,
   onNewChat,
   busy = false,
+  sendHeld = false,
   onStop,
   stopping = false,
   settling = false,
@@ -440,17 +449,18 @@ export function AgentConversation({
     stops the send, and its sentence takes the spot the moment the approval is
     answered.
   */
-  const holdReason = held ? COMPOSER_HOLD_COPY : attachBlock;
+  // Not beside a reply on its way: `busy` has the field then, and the chat is mostly there before it ends.
+  const otherChat = sendHeld && !busy ? COMPOSER_OTHER_CHAT_COPY : null;
+  const holdReason = held ? COMPOSER_HOLD_COPY : (otherChat ?? attachBlock);
 
   const send = () => {
     const v = draft.trim();
-    if (!v || busy || held || attachBlock !== null) return;
+    if (!v || busy || held || sendHeld || attachBlock !== null) return;
     const files = sendable;
     // One argument when nothing is attached — see the prop doc. An empty list
     // and no list are the same send, and the text-only call stays the call it
     // was before a file could ride along with it.
-    if (files.length > 0) onSend(v, files);
-    else onSend(v);
+    if ((files.length > 0 ? onSend(v, files) : onSend(v)) === false) return;
     setDraft('');
     // Only now. The chips stood for files that are already on the server and
     // have just been handed to the agent; leaving them would put the same file
@@ -490,7 +500,7 @@ export function AgentConversation({
     someone who can't see it come: never the steps, and by the offer's id, so a newer version of it is said again.
     A thread that is only read here has no field to hold up, so it speaks of nothing but Stop.
   */
-  const words = stopping || readOnly ? aboutStop : held ? 'Your agent is waiting for your approval.' : (attachBlock ?? aboutStop);
+  const words = stopping || readOnly ? aboutStop : held ? 'Your agent is waiting for your approval.' : (otherChat ?? attachBlock ?? aboutStop);
   const newOffer = useNewSkillOffer(conversationId, words === '');
   const announced = newOffer === null ? { children: words } : { children: questionOf(newOffer), sequence: newOffer.offerId };
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -731,7 +741,8 @@ export function AgentConversation({
             attach={{ accept: ATTACHMENT_ACCEPT, multiple: true, onFiles: add, disabled: busy || held }}
             leading={<AxDesignMark small />}
             onSend={send}
-            sendDisabled={held || attachBlock !== null}
+            sendDisabled={held || sendHeld || attachBlock !== null}
+            sendDisabledReason={otherChat ?? undefined}
             actionRef={actionRef}
             onStop={showStop ? () => {
               stopClicked.current = true;
@@ -840,10 +851,12 @@ export function AgentConversation({
             onApprove={onApprove}
             onDismiss={onDismiss}
             onEdit={readOnly ? undefined : async (decisionId, body) => {
+              if (sendHeld) throw new Error('Another chat is on its way');
               await onDismiss(decisionId);
               const read = await workspaceApi.decision(decisionId);
               if (read.decision.status !== 'dismissed') throw new Error('Draft was not cancelled');
-              onSend(`Please prepare a revised draft using this text. Ask me before sending it:\n\n${body}`);
+              const sent = onSend(`Please prepare a revised draft using this text. Ask me before sending it:\n\n${body}`);
+              if (sent === false) throw new Error('Another chat is on its way');
             }}
             onUndo={onUndo}
             {...(busyIds !== undefined ? { busyIds } : {})}

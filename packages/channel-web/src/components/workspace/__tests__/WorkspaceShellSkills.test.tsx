@@ -286,22 +286,21 @@ describe('a skill an agent offered', () => {
     return handlers!;
   }
 
-  it('doesn’t read the chat again for its card, unless it is a new chat that has no id yet', async () => {
-    const id = { now: null as string | null };
-    vi.mocked(workspaceApi.agent).mockImplementation(async () => ({ ...(await agentDetail()), conversationId: id.now, thread: [] }));
+  it('draws its card without another read of the chat, in a new one too, whose first read isn’t in yet', async () => {
+    vi.mocked(workspaceApi.agent).mockImplementation(async (_id, conversationId) =>
+      conversationId === undefined ? { ...(await agentDetail()), conversationId: null, thread: [] } : new Promise(() => {}),
+    );
     renderAt('/workspace/agents/a-quill');
     const handlers = await reply('c-now');
     const reads = () => vi.mocked(workspaceApi.agent).mock.calls.length;
     const before = reads();
-    id.now = 'c-now';
     server.offers = [OFFER];
     act(() => handlers.onSkillOffer!(OFFER.offerId));
     expect(await screen.findByText(QUESTION, onCard)).toBeInTheDocument();
-    expect(reads()).toBe(before + 1);
     server.offers = [offer({ offerId: '00000000-0000-4000-8000-000000000002', agentId: QUILL.id, conversationId: 'c-now', title: 'Weekly numbers' }), OFFER];
     act(() => handlers.onSkillOffer!('00000000-0000-4000-8000-000000000002'));
     expect(await screen.findByText('Save “Weekly numbers” as a skill?', onCard)).toBeInTheDocument();
-    expect(reads()).toBe(before + 1);
+    expect(reads()).toBe(before);
   });
 
   it('keeps what is being typed in Edit when the chat can’t be read again', async () => {

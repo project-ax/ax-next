@@ -337,6 +337,9 @@ function hasDurableCopy(
   return false;
 }
 
+/** Whether words written under one chat would go to another. With no chat to go to, they start a new one. */
+const goesElsewhere = (from: string | null, to: string | null): boolean => to !== null && to !== from;
+
 /** The agent's detail with no conversation on screen: what "New chat" shows. */
 function asEmptyChat(d: AgentDetail): AgentDetail {
   // `liveReqId` is a turn running in the chat this read named, not in this
@@ -724,9 +727,12 @@ export function AgentView({
     out, and by any chat switch.
   */
   const refusedReadOnlyIdRef = useRef<string | null>(null);
+  /** `conversationRef`, for what is drawn. Only `aimAt` sets the two. */
+  const [aimedChat, setAimedChat] = useState<string | null>(null);
   /** Re-aims the composer; a read-only refusal's "start fresh" stays with its chat. */
   const aimAt = useCallback((conversationId: string | null) => {
     conversationRef.current = conversationId;
+    setAimedChat(conversationId);
     if (conversationId !== refusedReadOnlyIdRef.current) refusedReadOnlyIdRef.current = null;
   }, []);
   /*
@@ -737,6 +743,8 @@ export function AgentView({
   const viewEpochRef = useRef(0);
   /** Moves on every `load`; only the newest one's answer is applied. */
   const loadSeqRef = useRef(0);
+  /** The chat the newest `load` is reading, for as long as it is (`null` is the agent's latest one). */
+  const readingRef = useRef<string | null | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
 
   /*
@@ -812,14 +820,6 @@ export function AgentView({
   const staleRef = useRef(stale);
   staleRef.current = stale;
   /*
-    Whether the next message goes to the chat on screen. Not after a grant from another chat was answered here: its
-    reply goes on in that chat, which takes a read to show. A new chat has no id until its first read lands.
-  */
-  const aimedAtScreen = useCallback(() => {
-    const onScreen = detailRef.current?.conversationId ?? null;
-    return onScreen === null || onScreen === conversationRef.current;
-  }, []);
-  /*
     The in-flight turn, once it is over. `endLiveTurn` stops what is moving,
     for the stream's `done` AND for the Stop fallback, and leaves the words:
     the durable thread that has them takes a read, and a read can fail. The
@@ -874,6 +874,7 @@ export function AgentView({
       let read: AgentDetail;
       do {
         shown = conversationRef.current;
+        readingRef.current = shown;
         if (shown !== null) draftRef.current = false;
         read =
           shown === null
@@ -882,7 +883,7 @@ export function AgentView({
                 if (toReadOutcome(e) !== 'gone') throw e;
                 return workspaceApi.agent(agentId);
               });
-      } while (conversationRef.current !== shown);
+      } while (seq === loadSeqRef.current && conversationRef.current !== shown);
       // A newer read is out (a turn ended, a chat was switched): its answer
       // is the one to show, and this older one must not land on top of it.
       if (seq !== loadSeqRef.current) return;
@@ -926,15 +927,22 @@ export function AgentView({
         agent that is gone, or a session that ran out, is an answer, and the
         page says it.
       */
-      if (outcome === 'failed' && detailRef.current?.agent.id === agentId && aimedAtScreen()) {
+      const onScreen = detailRef.current;
+      if (outcome === 'failed' && onScreen?.agent.id === agentId && onScreen.conversationId === conversationRef.current) {
         setStale(true);
         return;
       }
       setDetail(null);
       setLoadError(outcome);
       setLoadFailures((n) => n + 1);
+    } finally {
+      if (seq === loadSeqRef.current) readingRef.current = undefined;
     }
-  }, [agentId, aimAt, aimedAtScreen, resetLiveTurn]);
+  }, [agentId, aimAt, resetLiveTurn]);
+  /** Reads the chat the next message goes to, unless that is being done. */
+  const readAimed = useCallback(() => {
+    if (readingRef.current !== conversationRef.current) void load();
+  }, [load]);
 
   useEffect(() => {
     void load();
@@ -945,9 +953,9 @@ export function AgentView({
     alone, so it is read again now and not when the next reply ends.
   */
   const clearLastTurn = useCallback(() => {
-    if (staleRef.current) void load();
+    if (staleRef.current) readAimed();
     if (turnOverRef.current) resetLiveTurn();
-  }, [load, resetLiveTurn]);
+  }, [readAimed, resetLiveTurn]);
 
   /*
     A freshly published artifact opens itself in the side panel, the way Claude
@@ -1347,8 +1355,6 @@ export function AgentView({
           setStreaming(false);
           setTurnsEnded((n) => n + 1);
           setFailedTurns((n) => n + 1);
-          // The thread stays as it was, so Resend works, unless Resend would go to another chat: then that one is shown.
-          if (!aimedAtScreen()) void load();
           // TASK-1063 — the turn was refused before the host saved the
           // message, so its files reach the conversation only through
           // Resend, and the commit accepts them again in the same
@@ -1430,17 +1436,12 @@ export function AgentView({
         },
         /*
           The agent offered this person a skill. The frame is only a reason to
-          read the list of offers again. A new chat on its first reply doesn't
-          know its own id yet, and the card is drawn by it, so there the thread
-          is read too.
+          read the list of offers again.
         */
-        onSkillOffer: () => {
-          if ((detailRef.current?.conversationId ?? null) === null) void load();
-          void refreshSkillOffers();
-        },
+        onSkillOffer: () => void refreshSkillOffers(),
       }));
     },
-    [agentId, load, onChanged, onDecisionRaised, cancelStop, resetLiveTurn, aimedAtScreen],
+    [agentId, load, onChanged, onDecisionRaised, cancelStop, resetLiveTurn],
   );
 
   /*
@@ -1582,7 +1583,7 @@ export function AgentView({
       The shell only mints a `pendingReply` AFTER its own POST resolved, so
       anything it attached is already committed into that turn and these ids
       can never be re-sent — but the NAMES still have to be drawn, which is why
-      the list is carried across rather than emptied here. `send` below is what
+      the list is carried across rather than emptied here. `post` below is what
       makes the ids unusable for a resend; see `sent`.
     */
     setSent({
@@ -1612,7 +1613,7 @@ export function AgentView({
     void streamFrom(liveReqId, { resume: true });
   }, [detail, streaming, streamFrom]);
 
-  const send = useCallback(
+  const post = useCallback(
     async (text: string, attachments?: readonly SendableAttachment[]) => {
       const files = attachments ?? [];
       clearLastTurn();
@@ -1657,6 +1658,10 @@ export function AgentView({
         setSent({ text, attachments: files, resendable: false });
         const started = target === null;
         aimAt(conversationId);
+        // An empty new chat on screen is this one from now on. In the ref too: `load` below looks at it.
+        const named = (d: AgentDetail | null) => (d === null || d.conversationId !== null ? d : { ...d, conversationId });
+        detailRef.current = named(detailRef.current);
+        setDetail(named);
         /*
           This message just created the chat. Read it now rather than when the
           reply lands, so the sidebar lists it — already named after the
@@ -1706,6 +1711,25 @@ export function AgentView({
     },
     [agentId, streamFrom, load, aimAt, clearLastTurn],
   );
+  /**
+   * Every message from this page goes out here, with the chat it was written under. False when the next message goes to
+   * another one: then nothing is sent, and whoever asked keeps the words.
+   */
+  const send = (from: string | null, text: string, attachments?: readonly SendableAttachment[]): boolean => {
+    if (goesElsewhere(from, conversationRef.current)) return false;
+    void post(text, attachments);
+    return true;
+  };
+
+  /*
+    Whether the next message would go to a chat that isn't the one on screen. So it is after a permission from another
+    chat was answered here: its reply goes on in that chat. That chat is read at once, whatever aimed the composer at
+    it, and until it is on screen nothing is sent.
+  */
+  const aimedElsewhere = detail !== null && goesElsewhere(detail.conversationId, aimedChat);
+  useEffect(() => {
+    if (aimedElsewhere) readAimed();
+  }, [aimedElsewhere, aimedChat, readAimed]);
 
   /*
     TASK-1247 — someone an agent is only shared with just chats. Until the agent
@@ -1964,11 +1988,9 @@ export function AgentView({
     connectorNames,
   );
   /*
-    The live reply belongs to the chat its turn was sent in. A new chat has no
-    id on `detail` until its re-read lands; there it is the chat the first
-    send created.
+    The live reply belongs to the chat its turn was sent in.
   */
-  const turnHere = streamConversation === (detail.conversationId ?? conversationRef.current);
+  const turnHere = streamConversation === detail.conversationId;
   const hasLiveContent = turnHere && liveReply.length > 0;
   if ((streaming && turnHere) || hasLiveContent) {
     if (hasLiveContent) {
@@ -1986,14 +2008,9 @@ export function AgentView({
     Visuals the live turn showed, after its reply — until the re-read brings
     the committed turn that carries them. Anything the durable thread already
     has is left out, so the hand-over never draws one twice. Only in the
-    conversation they were shown in. A new chat's `detail` has no id until its
-    re-read lands, so there it is the chat its first send created
-    (`conversationRef`) — not a turn still running in the chat that was left.
+    conversation they were shown in.
   */
-  if (
-    liveVisuals !== null &&
-    (detail.conversationId ?? conversationRef.current) === liveVisuals.conversationId
-  ) {
+  if (liveVisuals !== null && detail.conversationId === liveVisuals.conversationId) {
     const durable = new Set(
       detail.thread.flatMap((m) =>
         m.kind === 'agent' ? (m.visuals ?? []).map((v) => v.artifactId) : [],
@@ -2249,12 +2266,13 @@ export function AgentView({
                       back and the file is not attached twice.
                     */
                     onClick={() =>
-                      void send(
+                      send(
+                        detail.conversationId,
                         sent.text,
                         sent.resendable ? sent.attachments : undefined,
                       )
                     }
-                    disabled={streaming}
+                    disabled={streaming || aimedElsewhere}
                   >
                     Resend
                   </Button>
@@ -2356,7 +2374,7 @@ export function AgentView({
                 answers 404 under another, and handing the wrong id here
                 would turn a working thumbnail into a broken image.
               */
-              conversationId={detail.conversationId ?? liveVisuals?.conversationId ?? null}
+              conversationId={detail.conversationId}
               decisions={decisions}
               readOnly={inSlack}
               {...(inSlack ? { readOnlyNote: CONVERSATION_IN_SLACK, onNewChat: startNewChat } : {})}
@@ -2364,12 +2382,13 @@ export function AgentView({
                 ? { composerNote: memorySharedWith(agent.name) }
                 : {})}
               busy={streaming || sending}
+              sendHeld={aimedElsewhere}
               {...(streaming ? { onStop: () => void stop() } : {})}
               stopping={stopping}
               settling={rereading}
               /* The failure strip above renders on exactly this (TASK-695). */
               failureStripShown={turnError !== null}
-              onSend={(text, attachments) => void send(text, attachments)}
+              onSend={(text, attachments) => send(detail.conversationId, text, attachments)}
               onApprove={onApprove}
               onDismiss={onDismiss}
               onUndo={onUndo}
