@@ -4584,10 +4584,7 @@ export function createOrchestrator(
       (await bus.call<AgentsResolveInput, AgentsResolveOutput>('agents:resolve', ctx, {
         agentId: ctx.agentId, userId: ctx.userId,
       })).agent;
-    let agent: AgentRecord;
-    try {
-      agent = await resolveAgent();
-    } catch (err) {
+    const refuseWithoutAgent = async (err: unknown): Promise<AgentOutcome> => {
       const code = err instanceof PluginError ? err.code : 'internal';
       // @ax/routines keys off the `agent-resolve:` prefix (a pre-assembly refusal).
       const outcome: AgentOutcome = {
@@ -4601,6 +4598,12 @@ export function createOrchestrator(
       await fireTurnError(ctx, ctx.reqId, outcome.reason);
       await fireChatEvent('chat:end', ctx, { outcome });
       return outcome;
+    };
+    let agent: AgentRecord;
+    try {
+      agent = await resolveAgent();
+    } catch (err) {
+      return refuseWithoutAgent(err);
     }
 
     // §6.2 — this agent's turn limit, idle window, reap hold and runner size,
@@ -4732,6 +4735,9 @@ export function createOrchestrator(
     // busy; the turn is refused right after this block (outside the lookup's
     // catch, so a fault in the refusal can never fall through to a spawn).
     let busyInOtherMode = false;
+    // Set when the agent can't be read again after a wait. Refused after this
+    // block too. A holder object, so the closure's write isn't narrowed away.
+    const reread: { failed?: { err: unknown } } = {};
     // TASK-1212 — when the agent last spoke in this conversation, read from the
     // same row the routing reads. A fresh spawn tells the agent about the kept
     // sites granted after it (see the host-grants load). Null with no
@@ -4765,7 +4771,7 @@ export function createOrchestrator(
     // of it was read before.
     for (
       let waits = 0;
-      restart === undefined && ctx.conversationId !== undefined && conversationsLoaded;
+      restart === undefined && ctx.conversationId !== undefined && conversationsLoaded && reread.failed === undefined;
       waits++
     ) {
       changedSkillsKey = null;
@@ -4797,15 +4803,14 @@ export function createOrchestrator(
           ctx.logger.info('route_waits_for_opening_sandbox', { sessionId: candidate });
           await held();
           // That sandbox can be newer than what we know of the agent. Judged by
-          // that, it would be closed again under the message we waited for.
+          // that, it would be closed again under the message we waited for. And the
+          // person may have lost the agent meanwhile.
           try {
             agent = await resolveAgent();
             limits = effectiveLimits(agent, limitCaps);
             agentConfig = configOf(agent);
           } catch (err) {
-            ctx.logger.warn('agent_reread_failed', {
-              err: err instanceof Error ? err : new Error(String(err)),
-            });
+            reread.failed = { err };
           }
         };
         if (held() !== undefined) {
@@ -5101,6 +5106,8 @@ export function createOrchestrator(
       }
       break;
     }
+
+    if (reread.failed !== undefined) return refuseWithoutAgent(reread.failed.err);
 
     // TASK-1091 — this conversation's live session is busy with a turn of
     // another mode (decided above). The turn ends here, before anything is

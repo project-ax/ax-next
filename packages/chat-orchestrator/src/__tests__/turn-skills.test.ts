@@ -96,6 +96,8 @@ async function setup(opts: SetupOptions = {}) {
     stop?.reach();
     await stop?.until;
   };
+  /** By request: why it can't have the agent. */
+  const noAgentFor = new Map<string, Error>();
   const asked: Array<{ userId: string; outsider: boolean }> = [];
   const agentRow = {
     ...AGENT,
@@ -116,7 +118,11 @@ async function setup(opts: SetupOptions = {}) {
   const logs: Array<Record<string, unknown>> = [];
 
   const services: Record<string, ServiceHandler> = {
-    'agents:resolve': async () => ({ agent: structuredClone(agentRow) }),
+    'agents:resolve': async (c) => {
+      const refused = noAgentFor.get(c.reqId);
+      if (refused !== undefined) throw refused;
+      return { agent: structuredClone(agentRow) };
+    },
     'connectors:list-effective': async (_c, input) => ({
       connectors: (input as { attachmentIds: string[] }).attachmentIds
         .filter((id) => id === 'linear').map(() => structuredClone(LINEAR)),
@@ -271,7 +277,7 @@ async function setup(opts: SetupOptions = {}) {
 
   let n = 0;
   const api = {
-    list, takesMs, asked, agentRow, opened, queued, terminated, resolvedConnectors, turnErrors, logs, endTurn, endUnnamedTurn, answerDecision, h,
+    list, takesMs, asked, agentRow, noAgentFor, opened, queued, terminated, resolvedConnectors, turnErrors, logs, endTurn, endUnnamedTurn, answerDecision, h,
     /** Send the next message. It would open a sandbox called `s-<n>`, and its request is `req-<n>`. */
     send(o: Sender = {}) {
       n += 1;
@@ -751,6 +757,40 @@ describe("a changed skill list reaches the agent at its next message", () => {
       expect(its?.allowlist).toContain(LINEAR.capabilities.allowedHosts[0]);
       await t.endTurn('s-2', second.reqId);
       await second.outcome;
+      t.close();
+    });
+
+    it.each<[string, { fails: Error; reason: string }]>([
+      ['may not use the agent any more', {
+        fails: new PluginError({ code: 'forbidden', plugin: 'test/agents', message: 'no access' }), reason: 'agent-resolve:forbidden',
+      }],
+      ['cannot find out if it may', { fails: new Error('no connection'), reason: 'agent-resolve:unknown' }],
+    ])('one that waited, and then %s, ends as one does that is only sent then', async (_what, { fails, reason }) => {
+      const t = await setup();
+      await t.turn();
+      const second = t.send();
+      const told = t.stopAt('told-alive', second.reqId);
+      await told.reached;
+      addConnector(t);
+      const opens = t.stopAt('open', 'req-3');
+      const first = t.send();
+      await opens.reached;
+      told.goOn();
+      await t.settled(second.reqId);
+      t.noAgentFor.set(second.reqId, fails).set('req-4', fails);
+      opens.goOn();
+      const outcome = await second.outcome;
+      expect(outcome).toMatchObject({ kind: 'terminated', reason });
+      const sentThen = t.send();
+      expect(await sentThen.outcome).toEqual(outcome);
+      expect(t.turnErrors).toEqual([{ reqId: second.reqId, reason }, { reqId: sentThen.reqId, reason }]);
+      // The one it waited for is left alone.
+      expect(await t.sandboxOf(first.reqId)).toBe('s-3');
+      await t.endTurn('s-3', first.reqId);
+      expect(await first.outcome).toEqual({ kind: 'complete', messages: [] });
+      expect(t.queued.map((q) => q.reqId)).toEqual(['req-1', 'req-3']);
+      expect(t.terminated).toEqual(['s-1']);
+      expect(await t.turn()).toBe('s-3');
       t.close();
     });
 
