@@ -160,7 +160,7 @@ function StepRow({ step }: { step: WorkspaceStep }) {
  * One summary row: "Checking for an available virtual environment." Opens
  * onto the steps it stands for, each still marked if it failed or is held.
  * A held step raises its mark on the row too, because that one needs the
- * reader; a failure stays inside, as in the title.
+ * reader; a failure's mark stays inside, as on the title.
  */
 function IntentRow({ row }: { row: Extract<ActivityRow, { kind: 'intent' }> }) {
   const waiting = row.steps.some((s) => s.status === 'waiting');
