@@ -3446,23 +3446,24 @@ export function createOrchestrator(
   // conversation meanwhile finds that id on the row; it must neither retire
   // it (it isn't warm on this host yet) nor spawn a second sandbox beside it
   // (it isn't alive yet). It waits for this promise, which always resolves,
-  // then reads the row again (routeCandidateAfterOpening).
-  //
-  // The same when the routing retires a session: from that decision until the
-  // message that caused it is in the new sandbox. Then the old session is held
-  // too. It is alive until it is closed, and a turn that joined it would be cut.
+  // then reads the row again.
   const openingSessions = new Map<string, Promise<void>>();
-  /** Turns that find one of these ids on the row wait, until the function this returns is called. */
-  function holdRouting(...sessionIds: string[]): () => void {
+  // The same when the routing retires a session: from that decision until the
+  // message that caused it is in the new sandbox. By conversation, not by session:
+  // the web app writes back whatever it read a moment before, so the row can name
+  // the old session by then, or none, or one that never opened.
+  const retiringConversations = new Map<string, Promise<void>>();
+  /** Turns that find `id` in `holds` wait, until the function this returns is called. */
+  function holdRouting(holds: Map<string, Promise<void>>, id: string): () => void {
     const held = newDeferred<void>();
-    for (const id of sessionIds) openingSessions.set(id, held.promise);
+    holds.set(id, held.promise);
     return () => {
-      for (const id of sessionIds) {
-        if (openingSessions.get(id) === held.promise) openingSessions.delete(id);
-      }
+      if (holds.get(id) === held.promise) holds.delete(id);
       held.resolve();
     };
   }
+  /** How often one message waits, at most, for sandboxes that others open. */
+  const ROUTING_WAITS_MAX = 4;
   // By reqId: what a retire holds. Released by the wrapper's finally at the latest.
   const retireHolds = new Map<string, () => void>();
   function releaseRetireHold(reqId: string): void {
@@ -4221,7 +4222,7 @@ export function createOrchestrator(
     };
     // C1 — opening from here (before the rebind below names it on the row)
     // until the note and the moved messages are queued, or the restart ends.
-    const openingDone = holdRouting(restartCtx.sessionId);
+    const openingDone = holdRouting(openingSessions, restartCtx.sessionId);
     // A Stop clicked during the swap waits behind the note (afterUserMessageQueued).
     pendingMessageReqIds.add(ctx.reqId);
     // The try starts before R19: since `detach` cleared their turn timers
@@ -4561,14 +4562,13 @@ export function createOrchestrator(
     //    leaking through — agent:invoke's contract is "always returns a
     //    AgentOutcome", and we'd rather degrade visibly than 500 the
     //    whole bus.call chain.
+    const resolveAgent = async (): Promise<AgentRecord> =>
+      (await bus.call<AgentsResolveInput, AgentsResolveOutput>('agents:resolve', ctx, {
+        agentId: ctx.agentId, userId: ctx.userId,
+      })).agent;
     let agent: AgentRecord;
     try {
-      const resolved = await bus.call<AgentsResolveInput, AgentsResolveOutput>(
-        'agents:resolve',
-        ctx,
-        { agentId: ctx.agentId, userId: ctx.userId },
-      );
-      agent = resolved.agent;
+      agent = await resolveAgent();
     } catch (err) {
       const code = err instanceof PluginError ? err.code : 'internal';
       // @ax/routines keys off the `agent-resolve:` prefix (a pre-assembly refusal).
@@ -4587,13 +4587,13 @@ export function createOrchestrator(
 
     // §6.2 — this agent's turn limit, idle window, reap hold and runner size,
     // clamped to the chart's caps (never refused).
-    const limits: EffectiveLimits = effectiveLimits(agent, limitCaps);
+    let limits: EffectiveLimits = effectiveLimits(agent, limitCaps);
 
     // 3. Build the agent config snapshot we'll freeze on the session.
     //    Per Invariant I10: this is captured ONCE at session creation;
     //    live edits to the agent row (via /admin/agents PATCH in Task 9)
     //    do not affect in-flight sessions.
-    const agentConfig: AgentConfig = {
+    const configOf = (agent: AgentRecord): AgentConfig => ({
       // The runner's fallback identity line, used when the agent has no saved
       // identity (or the host has no identity store). The identity itself —
       // with the soul, the people's Instructions and bootstrap mode — is read
@@ -4648,7 +4648,8 @@ export function createOrchestrator(
       // loudly at spawn instead of silently running the wrong harness under
       // the operator's chosen runner id.
       runner: agent.runner,
-    };
+    });
+    let agentConfig = configOf(agent);
 
     // TASK-66 (out-of-git Part B / B1): persist the USER turn into the display
     // event log (the redisplay SoT) host-side, ONCE per agent:invoke, before
@@ -4724,6 +4725,10 @@ export function createOrchestrator(
     // unbound row, so it never takes the row back from a newer request.
     // Undefined when routing never read the row: step 7 binds as it always did.
     let rowSessionSeen: string | null | undefined;
+    // The session this turn retired, if it did. The late bind writes over that one
+    // too: a message that waits for this turn may have written back what it read
+    // before (the web app does).
+    let retiredSessionId: string | null = null;
     // Gate on the peer hooks being actually registered. CLI canary and
     // mcp-client e2e drive the orchestrator without @ax/conversations
     // loaded; in those presets we skip routing entirely. See
@@ -4739,42 +4744,70 @@ export function createOrchestrator(
     // The skills list that retired this conversation's session, for the sandbox
     // that replaces it. Null when that isn't why, or nothing was retired.
     let changedSkillsKey: string | null = null;
-    if (restart === undefined && ctx.conversationId !== undefined && conversationsLoaded) {
+    // Once through. After a wait (`held` below) again from the start, because all
+    // of it was read before.
+    for (
+      let waits = 0;
+      restart === undefined && ctx.conversationId !== undefined && conversationsLoaded;
+      waits++
+    ) {
+      changedSkillsKey = null;
       // Look up the conversation row. If it's gone or foreign, fall through
       // to the fresh-sandbox path; the channel-web layer's get-or-create
       // already runs at request entry, so a not-found here is unusual but
       // not load-bearing for the orchestrator's logic.
       try {
-        const readConversation = (): Promise<ConversationsGetOutput> =>
-          bus.call<ConversationsGetInput, ConversationsGetOutput>('conversations:get', ctx, {
-            conversationId: ctx.conversationId!,
-            userId: ctx.userId,
-          });
-        let conv = await readConversation();
+        const conv = await bus.call<ConversationsGetInput, ConversationsGetOutput>('conversations:get', ctx, {
+          conversationId: ctx.conversationId,
+          userId: ctx.userId,
+        });
+        const candidate = conv.conversation.activeSessionId;
         // C1 — the row names a sandbox a service restart is still opening:
         // wait for it (its note goes in first), then read the row again, so
         // this turn routes in behind the note, or, if the restart failed,
-        // opens fresh from the row as the failure left it. Bounded: a row
-        // that keeps naming a newer opening sandbox is followed a few times.
-        for (let hops = 0; hops < 4; hops++) {
-          const opening = openingSessions.get(conv.conversation.activeSessionId ?? '');
-          if (opening === undefined) break;
-          ctx.logger.info('route_waits_for_opening_sandbox', {
-            sessionId: conv.conversation.activeSessionId,
-          });
-          await opening;
-          conv = await readConversation();
+        // opens fresh from the row as the failure left it. The same when another
+        // message is closing this conversation's sandbox and opening the next.
+        //
+        // Asked again after everything we await below, right before we act on it:
+        // a message can start closing the sandbox while we read. Bounded: every
+        // hold ends, and after a few waits we take the row as it is.
+        const { conversationId } = ctx;
+        const held = (): Promise<void> | undefined =>
+          waits < ROUTING_WAITS_MAX
+            ? openingSessions.get(candidate ?? '') ?? retiringConversations.get(conversationId)
+            : undefined;
+        const untilFree = async (): Promise<void> => {
+          ctx.logger.info('route_waits_for_opening_sandbox', { sessionId: candidate });
+          await held();
+          // That sandbox can be newer than what we know of the agent. Judged by
+          // that, it would be closed again under the message we waited for.
+          try {
+            agent = await resolveAgent();
+            limits = effectiveLimits(agent, limitCaps);
+            agentConfig = configOf(agent);
+          } catch (err) {
+            ctx.logger.warn('agent_reread_failed', {
+              err: err instanceof Error ? err : new Error(String(err)),
+            });
+          }
+        };
+        if (held() !== undefined) {
+          await untilFree();
+          continue;
         }
         const lastActivityAt = conv.conversation.lastActivityAt;
         priorActivityAt = typeof lastActivityAt === 'string' ? lastActivityAt : null;
         conversationServiceSet = onDemandServicesEnabled ? (conv.conversation.serviceSet ?? null) : null;
-        const candidate = conv.conversation.activeSessionId;
         rowSessionSeen = candidate !== null && candidate.length > 0 ? candidate : null;
         if (candidate !== null && candidate.length > 0) {
           const aliveResult = await bus.call<
             SessionIsAliveInput,
             SessionIsAliveOutput
           >('session:is-alive', ctx, { sessionId: candidate });
+          if (held() !== undefined) {
+            await untilFree();
+            continue;
+          }
           // TASK-1091 — a session serves only turns of the mode it was spawned
           // for (see spawnModeBySession). Asked first: a BUSY session of
           // another mode can be neither retired (that would cut the turn it
@@ -4861,8 +4894,8 @@ export function createOrchestrator(
             if (!alreadyRetired && !connectorsChanged) {
               changedSkillsKey = await changedTurnSkillsKey(ctx, candidate);
               // Asked after the read, because a reply can start while we read. When
-              // none is running, nothing is awaited from here until the session is
-              // held below (holdRouting), so none can start in between.
+              // none is running, nothing is awaited from here until the conversation
+              // is held below (holdRouting), so none can start in between.
               if (changedSkillsKey !== null && replyRunning(ctx, candidate, limits)) changedSkillsKey = null;
             }
             const skillListChanged = changedSkillsKey !== null;
@@ -4878,6 +4911,10 @@ export function createOrchestrator(
               !(await refreshWarmSessionCredentials(ctx, candidate))
             ) {
               rotationFailed = true;
+            }
+            if (held() !== undefined) {
+              await untilFree();
+              continue;
             }
             if (alreadyRetired || rotationFailed || connectorsChanged || skillListChanged || connectorSignedIn) {
               // B3: this session's skills changed since it spawned (the runner
@@ -4937,9 +4974,11 @@ export function createOrchestrator(
               // mode (see modeChanged above). The fresh spawn writes this
               // turn's source and audience onto its own session record.
               //
-              // Held first, in the same step as the decision: from here no message
-              // joins this session, or opens a sandbox beside the one that follows.
-              retireHolds.set(ctx.reqId, holdRouting(candidate, ctx.sessionId));
+              // Held first, in the same step as the last look (`held`) and the
+              // decision. From here every other message of this conversation waits
+              // for this one, so none joins this session, or opens a sandbox beside
+              // the one that follows.
+              retireHolds.set(ctx.reqId, holdRouting(retiringConversations, ctx.conversationId));
               ctx.logger.info('stale_session_respawn', {
                 sessionId: candidate,
                 reason: modeChanged
@@ -4977,6 +5016,7 @@ export function createOrchestrator(
                 },
               );
               rowSessionSeen = ctx.sessionId;
+              retiredSessionId = candidate;
               respawnSessions.delete(candidate);
               augmentGenBySession.delete(candidate);
               // NOT spawnModeBySession: the old session stays alive across the
@@ -5042,6 +5082,7 @@ export function createOrchestrator(
           err: err instanceof Error ? err : new Error(String(err)),
         });
       }
+      break;
     }
 
     // TASK-1091 — this conversation's live session is busy with a turn of
@@ -5439,8 +5480,8 @@ export function createOrchestrator(
       augmentUnknownClassLogged,
     );
     if (augment !== null) {
-      // Mutate the struct's fields, not the binding: agentConfig is still a
-      // const reference to the same object, frozen later on the new session.
+      // Mutate the struct's fields, not the binding: it is one object, frozen
+      // later on the new session.
       // Only set when non-empty so an un-augmented snapshot is unchanged.
       if (augment.normal.length > 0) {
         agentConfig.systemPromptAugment = augment.normal;
@@ -6577,10 +6618,11 @@ export function createOrchestrator(
     //    TASK-1226 — this bind can land long after routing read the row (a
     //    cold open takes minutes), so it passes `expectedSessionId`: it writes
     //    only while the row still names the session routing saw (or its own
-    //    retire bind wrote), or is unbound (that session's terminate cleared
-    //    it, e.g. the idle reaper during the open). A newer request that
-    //    bound its own sandbox meanwhile keeps the row. When routing never
-    //    read the row (the read failed), the bind is unconditional as before.
+    //    retire bind wrote, or the one it retired), or is unbound (that
+    //    session's terminate cleared it, e.g. the idle reaper during the open).
+    //    A newer request that bound its own sandbox meanwhile keeps the row.
+    //    When routing never read the row (the read failed), the bind is
+    //    unconditional as before.
     if (restart === undefined && ctx.conversationId !== undefined && conversationsLoaded) {
       const bindInput = {
         conversationId: ctx.conversationId,
@@ -6596,7 +6638,7 @@ export function createOrchestrator(
       };
       if (rowSessionSeen !== undefined) {
         await compareAndBind(ctx, bindInput, {
-          expected: [rowSessionSeen, null],
+          expected: [rowSessionSeen, null, retiredSessionId],
           site: 'fresh',
           failLog: 'conversation_bind_failed_fresh',
           failFields: { conversationId: ctx.conversationId, sessionId },

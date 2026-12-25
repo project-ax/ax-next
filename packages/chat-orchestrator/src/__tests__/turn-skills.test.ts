@@ -55,6 +55,8 @@ interface Opened {
   credentials: string[];
   installed: Array<{ id: string; mcpServers: unknown[] }>;
   services: unknown;
+  model?: string;
+  turnLimitMs?: string;
 }
 
 interface SetupOptions {
@@ -69,8 +71,11 @@ interface SetupOptions {
   oldSourcesName?: string;
 }
 
-/** What the orchestrator does on the way from one sandbox to the next, that a test can stop at. */
-type Step = 'bind' | 'terminate' | 'open';
+/**
+ * What the orchestrator does on the way from one sandbox to the next, that a test
+ * can stop at. Whether a sandbox is alive has two: as it is asked, and with the answer.
+ */
+type Step = 'ask-alive' | 'told-alive' | 'bind' | 'terminate' | 'open' | 'queue';
 
 async function setup(opts: SetupOptions = {}) {
   const list = {
@@ -138,9 +143,11 @@ async function setup(opts: SetupOptions = {}) {
       return {};
     },
     'session:is-alive': async (c, input) => {
+      await arriveAt('ask-alive', c.reqId);
       const alive = live.has((input as { sessionId: string }).sessionId);
       const ms = takesMs.isAlive.get(c.reqId) ?? 0;
       if (ms > 0) await sleep(ms);
+      await arriveAt('told-alive', c.reqId);
       return { alive };
     },
     'conversations:get': async (_c, input) => {
@@ -172,12 +179,17 @@ async function setup(opts: SetupOptions = {}) {
       return {};
     },
     'sandbox:open-session': async (c, input) => {
-      const i = input as { sessionId: string; installedSkills?: Opened['installed']; services?: unknown };
+      const i = input as {
+        sessionId: string; installedSkills?: Opened['installed']; services?: unknown;
+        owner: { agentConfig: { model: string } }; env: { AX_TURN_LIMIT_MS: string };
+      };
       await arriveAt('open', c.reqId);
       live.add(i.sessionId);
       const mine = opened.find((o) => o.sessionId === i.sessionId)!;
       mine.installed = i.installedSkills ?? [];
       mine.services = i.services;
+      mine.model = i.owner.agentConfig.model;
+      mine.turnLimitMs = i.env.AX_TURN_LIMIT_MS;
       const exited = new Promise<{ code: number; signal: null }>((resolve) => {
         exits.push(() => resolve({ code: 0, signal: null }));
       });
@@ -293,8 +305,9 @@ async function setup(opts: SetupOptions = {}) {
       stops.set(`${step} ${reqId}`, { reach, until });
       return { reached, goOn, fail };
     },
-    /** As the web app does when a message comes in: it writes back the sandbox it has just read. */
+    /** As the web app does when a message comes in: it writes back the sandbox it read a moment ago. */
     conversationNames: (sessionId: string) => { activeSession.set('conv-1', sessionId); },
+    conversationNamesNone: () => { activeSession.delete('conv-1'); },
     /** Until a message is in some sandbox, or says that it waits for one. Nothing more happens to it then. */
     async settled(reqId: string): Promise<void> {
       await vi.waitFor(() => {
@@ -555,20 +568,22 @@ describe("a changed skill list reaches the agent at its next message", () => {
     const addConnector: Change = (t) => { t.agentRow.connectorAttachments = ['linear']; };
     type Change = (t: Awaited<ReturnType<typeof setup>>) => void;
 
-    it.each<[string, { step: Step; writtenBack?: true; change?: Change }]>([
+    it.each<[string, { step: Step; names?: Change; change?: Change }]>([
       ['the conversation still names the old one', { step: 'bind' }],
       ['the conversation names the new one', { step: 'terminate' }],
-      ['the message itself wrote the old one back', { step: 'terminate', writtenBack: true }],
+      ['the message itself wrote the old one back', { step: 'terminate', names: (t) => t.conversationNames('s-1') }],
       ['the new one is still opening', { step: 'open' }],
+      ['the message wrote the old one back, and closing that one took it off again', { step: 'open', names: (t) => t.conversationNamesNone() }],
+      ['the message wrote the old one back after it was closed', { step: 'open', names: (t) => t.conversationNames('s-1') }],
       ['it closes for another reason: the agent was given a connector', { step: 'bind', change: addConnector }],
-    ])('%s', async (_when, { step, writtenBack, change = editSkill }) => {
+    ])('%s', async (_when, { step, names, change = editSkill }) => {
       const t = await setup();
       await t.turn();
       change(t);
       const stop = t.stopAt(step, 'req-2');
       const first = t.send();
       await stop.reached;
-      if (writtenBack) t.conversationNames('s-1');
+      names?.(t);
       const second = t.send();
       await t.settled(second.reqId);
       stop.goOn();
@@ -585,10 +600,72 @@ describe("a changed skill list reaches the agent at its next message", () => {
       t.close();
     });
 
+    // Such a message has read the conversation already, and looked whether to wait.
+    // It must look once more after everything it reads next.
+    it.each<[string, { second: Step | 'read-skills'; first: Step }]>([
+      ['was told that the old one is alive', { second: 'told-alive', first: 'terminate' }],
+      ['asks if it is alive once it is closed', { second: 'ask-alive', first: 'open' }],
+      ['is reading the skills', { second: 'read-skills', first: 'terminate' }],
+    ])('and so is one that was sent just before, and %s', async (_what, at) => {
+      const t = await setup();
+      await t.turn();
+      let goOn!: () => void;
+      const second = t.send();
+      if (at.second === 'read-skills') {
+        t.list.holdNext = new Promise((resolve) => { goOn = resolve; });
+        await vi.waitFor(() => expect(t.list.holdNext).toBeNull());
+      } else {
+        const stop = t.stopAt(at.second, second.reqId);
+        goOn = stop.goOn;
+        await stop.reached;
+      }
+      // The agent gets a connector. Only the message after that knows.
+      addConnector(t);
+      const closes = t.stopAt(at.first, 'req-3');
+      const first = t.send();
+      await closes.reached;
+      goOn();
+      await t.settled(second.reqId);
+      closes.goOn();
+      const sandboxes = [await t.sandboxOf(first.reqId), await t.sandboxOf(second.reqId)];
+      expect(t.queued.map((q) => q.reqId)).toEqual(['req-1', 'req-3', 'req-2']);
+      expect(sandboxes[0]).toBe('s-3');
+      await t.endTurn(sandboxes[0]!, first.reqId);
+      await t.endTurn(sandboxes[1]!, second.reqId);
+      const complete = { kind: 'complete', messages: [] };
+      expect([await first.outcome, await second.outcome]).toEqual([complete, complete]);
+      expect(t.turnErrors).toEqual([]);
+      t.close();
+    });
+
+    it('one that waited, and then has to open a sandbox itself, opens it for the agent as it is by then', async () => {
+      const t = await setup();
+      await t.turn();
+      const second = t.send();
+      const told = t.stopAt('told-alive', second.reqId);
+      await told.reached;
+      addConnector(t);
+      t.agentRow.model = 'anthropic/claude-newer';
+      t.agentRow.turnLimitMinutes = 20;
+      const opens = t.stopAt('open', 'req-3');
+      const first = t.send();
+      await opens.reached;
+      told.goOn();
+      await t.settled(second.reqId);
+      opens.fail();
+      expect(await first.outcome).toMatchObject({ kind: 'terminated', reason: 'sandbox-open-failed' });
+      expect(await t.sandboxOf(second.reqId)).toBe('s-2');
+      const its = t.opened.find((o) => o.sessionId === 's-2');
+      expect(its).toMatchObject({ model: 'anthropic/claude-newer', turnLimitMs: '1200000' });
+      expect(its?.allowlist).toContain(LINEAR.capabilities.allowedHosts[0]);
+      await t.endTurn('s-2', second.reqId);
+      await second.outcome;
+      t.close();
+    });
+
     it.each<[string, { step: Step; writtenBack?: true; sandbox: string }]>([
       ['the old one cannot be closed', { step: 'terminate', sandbox: 's-2' }],
-      // It may still run, but with nothing it needs: nobody may join it.
-      ['the old one cannot be closed, and the message wrote it back', { step: 'terminate', writtenBack: true, sandbox: 's-3' }],
+      ['the old one cannot be closed, and the message wrote it back', { step: 'terminate', writtenBack: true, sandbox: 's-2' }],
       ['the conversation cannot be written', { step: 'bind', sandbox: 's-2' }],
       ['the new one does not open', { step: 'open', sandbox: 's-3' }],
     ])('and it does not wait for ever when %s', async (_what, { step, writtenBack, sandbox }) => {
@@ -612,6 +689,22 @@ describe("a changed skill list reaches the agent at its next message", () => {
       await t.endTurn(sandbox, second.reqId);
       expect(await second.outcome).toEqual({ kind: 'complete', messages: [] });
       expect(await t.turn()).toBe(sandbox);
+      t.close();
+    });
+
+    // It may still run, but with nothing it needs.
+    it('a sandbox that could not be closed is never joined again, even when a message writes it back later', async () => {
+      const t = await setup();
+      await t.turn();
+      editSkill(t);
+      const closes = t.stopAt('terminate', 'req-2');
+      const first = t.send();
+      await closes.reached;
+      closes.fail();
+      await t.endTurn(await t.sandboxOf(first.reqId), first.reqId);
+      await first.outcome;
+      t.conversationNames('s-1');
+      expect(await t.turn()).toBe('s-3');
       t.close();
     });
   });
