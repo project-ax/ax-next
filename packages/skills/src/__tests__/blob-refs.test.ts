@@ -24,7 +24,7 @@ import { blobStoreFakeServices } from './_blob-fake.js';
 
 // ---------------------------------------------------------------------------
 // TASK-776 (blob-gc design D2/D7): @ax/skills is a `blob:collect-refs` holder.
-// Five tables carry a `bundle_tree_sha` (a blob sha256 despite the name):
+// Six tables carry a `bundle_tree_sha` (a blob sha256 despite the name):
 //
 //   skills_v1_skills            global, system-held   -> userIds: []
 //   skills_v1_user_skills       a user's own copy     -> [owner_user_id]
@@ -224,8 +224,7 @@ describe('the files of an offer', () => {
     await offer('o1', A, 'waiting');
     const db = await dbOf(h);
     await withClient(async (yes) => {
-      // The two tables are read one after the other. Hold up the reading of
-      // offers, and let a yes move the files over right then.
+      // Hold up the reading of offers, and let a yes move the files over right then.
       await yes.query('BEGIN');
       await yes.query('LOCK TABLE skills_v1_offers IN ACCESS EXCLUSIVE MODE');
       const refs = collectBundleRefs(db, [A]);

@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import pg from 'pg';
+import { describe, expect, it, vi } from 'vitest';
+import { collectBundleRefs } from '../blob-refs-store.js';
 import { runSkillsMigration } from '../migrations.js';
 import type { BundleFile } from '../types.js';
 import { askedLongAgo, useSharing, type Given, type Sharing } from './_sharing.js';
@@ -50,6 +52,33 @@ describe('who takes it from everyone', () => {
     ['an admin', (f) => f.stop('ada', 'triage')],
     ['an admin who deletes it in Admin › Skills', (f) => adminRemoves(f, 'triage')],
   ];
+
+  // Then the only pointer to them moves from the company's table to the person's.
+  it.each(ways)('%s: a sweep that is looking right then never takes the files for nobody’s', async (_who, take) => {
+    const f = await boot();
+    await fromBefore(f);
+    const { bundle_tree_sha: files } = await f.db.selectFrom('skills_v1_skills').select('bundle_tree_sha').executeTakeFirstOrThrow();
+    const other = new pg.Client({ connectionString: connectionString() });
+    await other.connect();
+    try {
+      // A table that taking it from everyone has nothing to do with: only the sweep waits here.
+      await other.query('BEGIN');
+      await other.query('LOCK TABLE skills_v1_authored IN ACCESS EXCLUSIVE MODE');
+      const held = collectBundleRefs(f.db, [files!]);
+      await vi.waitFor(
+        async () => {
+          const { rows } = await other.query(`SELECT 1 FROM pg_locks WHERE relation = 'skills_v1_authored'::regclass AND NOT granted`);
+          expect(rows).toHaveLength(1);
+        },
+        { timeout: 10_000, interval: 20 },
+      );
+      expect(await take(f)).toEqual(DONE);
+      await other.query('COMMIT');
+      expect(await held).toEqual([{ sha256: files, userIds: ['noor'] }]);
+    } finally {
+      await other.end();
+    }
+  });
 
   it.each(ways)('%s: the author keeps the text and the files that everyone had, as their own', async (_who, take) => {
     const f = await boot();
