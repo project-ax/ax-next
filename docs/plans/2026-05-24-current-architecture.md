@@ -284,7 +284,8 @@ three shapes:
 - **GET action:** `/session.next-message` (claims the next queued work item).
 - **POST actions** (synchronous response): `/tool.pre-call`, `/tool.execute-host`,
   `/tool.list`, `/session.get-config`, `/conversation.store-runner-session`, plus
-  the transcript, artifact-publish, attachment-list and skill-propose actions.
+  the transcript, artifact-publish and attachment-list actions, and the three for
+  skills (`/skill.list`, `/skill.open`, `/skill.propose`; see Section 9).
   (The `/workspace.*` actions, including commit-notify, are gone: TASK-995.)
 - **POST events** (fire-and-forget 202, subscriber fired async):
   `/event.tool-post-call`, `/event.turn-end`, `/event.chat-end`,
@@ -458,7 +459,9 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
   plugin owns its own rows), so **every plugin that keeps rows keyed on an agent
   subscribes and deletes its own**: conversations (+ events + transcripts, hard
   delete, no retention), sessions (terminated first, which revokes the runner's
-  token), skills, connectors, host grants, decisions, MCP handshakes, remembered
+  token), skills (what is keyed on the agent: offers that wait and what the old way
+  left; the skills themselves are people's and stay), connectors, host grants,
+  decisions, MCP handshakes, remembered
   facts, routines, artifacts (`@ax/attachments` deletes the agent's artifacts
   and all their versions), the durable-files directory (a reclaim pod that runs
   as root with `DAC_OVERRIDE` + `FOWNER` only) and the orchestrator's warm
@@ -592,10 +595,11 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
   - **`blob:put` is a facade** (`registerBlobPutFacade` in `@ax/core`): veto `blob:pre-put { size }` → the backend's
     `blob:put-internal` → notify `blob:stored { sha256, size }`. Both backends
     (`@ax/blob-store-fs`, `-s3`) register the `-internal` hook. A refusal is
-    `PluginError` `rejected` carrying the sentence: the IPC `blob.put` and
-    `skill.propose` handlers answer 409, the skills routes and the chat send
-    answer 413 `storage-full`. `@ax/skills` now passes the owning person to the
-    write (`writeTree(files, ownerUserId?)`); a `system` ctx is not attributed.
+    `PluginError` `rejected` carrying the sentence: the IPC `blob.put` handler
+    answers 409, the skills routes and the chat send answer 413 `storage-full`,
+    and an agent whose offered skill brings files that don't fit gets a refusal in
+    words. `@ax/skills` passes the owning person to the write
+    (`writeTree(files, ownerUserId?)`); a `system` ctx is not attributed.
   - The gate fails closed and is not a reservation (concurrent writes can each
     pass; overshoot is bounded by concurrent writes x the per-write cap). The
     limit is the admin-editable `settings:disk-quota`.
@@ -630,11 +634,11 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
 
 ### Stable — covered by ARCH-13's long-tail rollout
 
-`returns` schemas now also cover skills (7), routines (7), teams (5), the storage
+`returns` schemas now also cover skills (16), routines (7), teams (5), the storage
 backends, `llm:call:anthropic` + `models:list-supported`, mcp `tool:register` /
 `tool:list`, `http:register-route`, `memory:index:search` (both backends; deleted with Strata in TASK-608),
 `bootstrap:status`/`reset`, attachments (3), and `eventbus:subscribe` (both
-backends) — ~32 hooks. Live-handle hooks (`http:register-route`,
+backends) — ~40 hooks. Live-handle hooks (`http:register-route`,
 `eventbus:subscribe`) use a bare `z.object({}).passthrough()` so the capability
 object rides through by reference (modeling it with `z.function()` breaks identity).
 `void`-returning hooks (`eventbus:emit`, `storage:set`, `db:transact`, …) are
@@ -868,6 +872,74 @@ payload types) were deleted in TASK-995 with the tier they served.
 deliberate duplication — it's defense-in-depth on the *sandbox side* of the trust
 boundary and intentionally does not import the host contract package. Keeping it
 in sync with `McpServerSchema` is ARCH-11 (deferred — see below).
+
+---
+
+## Section 9 — Skills: whose they are, and how a turn gets them
+
+A skill is a set of instructions: a title, a description, steps, and maybe some
+files. It belongs to **a person** or to **the company**, never to an agent. Teach
+it once and all your agents know it. There is nothing to attach, install or
+approve per agent. A skill can name the connectors it works with, but it brings
+none: what an agent can reach is decided on the agent.
+
+`@ax/skills` owns them: a person's are in `skills_v1_user_skills`, the company's in
+`skills_v1_skills`.
+
+**Which skills a turn has.** Those of the person it runs for, plus the company's.
+When an outsider asked (`isOutsiderTurn(ctx)`: someone who has no access to the
+agent, for example in a Slack channel), only the company's, and no title says who a
+skill is from. The one place that decides is `buildTurnList` (`turn-list.ts`). A turn
+with no owner has none.
+
+**How a sandbox gets them.** The runner fetches them while it starts
+(`fetched-skills.ts` in `@ax/agent-runner-core`):
+
+1. `/skill.list` → `skills:for-turn` gives ids, titles and descriptions.
+2. `/skill.open` → `skills:open` gives the text and files of one. It makes the same
+   list again and looks the id up there, so knowing the id of someone else's skill
+   opens nothing.
+3. Both are written to the runner's skills folder, read-only. If one won't load, a
+   note takes its place, and the chat starts anyway.
+
+The host fills in the person and "outsider" from the session. The runner can't say
+either. Connectors, and the two skills AX ships itself (how to write a skill, how to
+set up a connector), arrive with the sandbox instead (`installedSkills` in
+`sandbox:open-session`).
+
+A sandbox reads its list once. So before each message the orchestrator compares
+the turn's list with the one the open sandbox started with. If they differ, it
+starts a new sandbox, unless a reply is still running; then the message after that
+gets it.
+
+**How a person gets a new skill.** Their agent offers one and they say yes; no page
+creates one from nothing. The agent calls `skill_propose`, the runner sends
+`/skill.propose`, and `skills:propose` checks the draft, has it scanned and keeps it
+as an *offer*. The person sees a card with all of it, and only their yes saves it:
+what the card showed, or their own edit of it. An agent may bring one up by itself at
+most once per chat, and in the weekly look-back (`@ax/routines`), which runs only for
+an agent nobody else can use. On an outsider's turn there are no offers. Admins write
+the company's skills themselves, at `/admin/skills`.
+
+**Sharing.** A person can share their skill with everyone. An admin sees all of it and
+says yes or no, and a yes publishes a **copy**. The author keeps using their own.
+When they change it, everyone else keeps the old version until an admin says yes
+again; an admin's own skill doesn't wait. When they stop sharing, the copy goes and
+the author keeps theirs. The pages do all this over `/api/skills…`, which
+`@ax/skills` serves itself.
+
+`AX_ALLOW_USER_INSTALLED_SKILLS` turns the personal half on. When it is off, people
+can't add, edit or share skills, and AX's own two aren't there. Skills people already
+have keep working, and they can still delete them and stop sharing.
+
+**What is left of the old way.** Skills used to be attached to agents, and what they
+could reach was approved agent by agent. The first start after the upgrade adds the
+connectors an agent had only through a skill to the agent itself, and turns the drafts
+agents were using into skills of their people (`shared-skills-move.ts` in `@ax/agents`,
+`skills:move-to-shared`). The old tables, and the columns `skill_attachments` and
+`default_attached`, are kept for that move; nothing new goes into them. Old approvals
+give nothing any more. The agent's page shows them until someone takes them back. A
+request to share that still waits in the old queue can be answered like any other.
 
 ---
 
