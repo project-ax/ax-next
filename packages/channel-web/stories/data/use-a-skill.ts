@@ -46,7 +46,10 @@ const noorsQuotes = from('Noor Haddad', 'compare-quotes', 'Compare quotes (Noor 
 
 export const newChat = chatting([]);
 export const chat: Answers = { ...skillsAnswers, ...chatting(earlier), ...list([quotes, own('meeting-notes', 'Meeting notes', 'Decisions, owners and dates.'), voice, noorsQuotes]) };
-export const manyChat: Answers = { ...chat, ...list([...manySkills.slice(0, 6), ...Array.from({ length: 9 }, (_, i) => own(`report-${i + 1}`, `Report ${i + 1}`, 'One of the reports.')), ...manySkills.slice(6)]) };
+const reports = Array.from({ length: 9 }, (_, i) => own(`report-${i + 1}`, `Report ${i + 1}`, 'One of the reports.'));
+const weeklyPlan = manySkills.findIndex((s) => s.id === 'weekly-plan');
+/** A to Z, as the server sends them. */
+export const manyChat: Answers = { ...chat, ...list([...manySkills.slice(0, weeklyPlan), ...reports, ...manySkills.slice(weeklyPlan)]) };
 /** Names nobody would make up on purpose. Together they are wider than any phone. */
 export const oddNames = [
   own('long', 'Quarterly review for the leadership team and the whole board', 'Long.'),
