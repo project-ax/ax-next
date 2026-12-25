@@ -4,25 +4,28 @@
  * SECURITY: a yes puts one person's words, which an agent may have helped with, in front of everybody's agents, also when
  * someone who can't see the skill is the one asking them. So all that a yes shares is here to read, as plain text: the
  * name, what it's for, what it works with, the steps and each file, and for a change what everyone has now. A yes covers
- * exactly that and is refused for anything else, and a card that came in the place of another says it is newer.
+ * exactly that and is refused for anything else, and a card that came in the place of another says it is newer. What
+ * everyone has now is always of the version a yes names, the files too: while those are read again, there is no yes.
  */
 import { useState, type ReactNode } from 'react';
 import type { ShareRequest } from '@ax/skills';
 import { Button, CustomSection, Inline, ListRow, Notice, Stack, Text } from '@project-ax/ui';
 import { ReadingBox } from '@/composites/ReadingBox';
 import { useAskingCard } from '@/lib/asking-card';
+import { useFileTexts, type FileTexts } from '@/lib/file-texts';
 import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { holdShareRequest, isNewerThanSeen, letGoOfShareRequest, refreshShareRequests, settleShareRequest } from '@/lib/skill-sharing';
 import { acceptShareRequest, declineShareRequest, readShareRequestFiles, SkillRefused } from '@/lib/skills-api';
 import { NameTakenText } from './NameTakenText';
 import { PlainText } from './PlainText';
-import { NOW, SkillFiles } from './SkillFiles';
+import { FileRows, NOW } from './SkillFiles';
 import { WorksWith } from './WorksWith';
 
 const SHARED = 'Shared. Everyone’s agents know it.';
 const NO_ADMIN = 'Only an admin can answer this, and you aren’t one any more.';
 const NEWER = 'This is newer than the one that was here. Read it again before you answer.';
 const COMPARE = 'What everyone has changed while this was open. Compare them again.';
+const DELETED = 'Everyone’s version was deleted while this was open. A yes shares this one as new.';
 const REACH = 'Agents also use this when someone without access to them asks, such as in Slack.';
 
 /** An answer that didn't work, with the question still open. */
@@ -50,6 +53,12 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
   const [compared, setCompared] = useState(replacesVersion);
   const [isNewer] = useState(() => isNewerThanSeen(request));
   const compareAgain = compared !== replacesVersion;
+  const texts = useFileTexts({
+    read: () => readShareRequestFiles(requestId),
+    // The list says whether the request is gone.
+    onGone: () => void refreshShareRequests(),
+    compared: { version: replacesVersion, refresh: refreshShareRequests },
+  });
   const problem = trouble?.refused === true && (compareAgain || nameTaken !== null) ? null : trouble;
   const { row, land, armForResolution } = useAskingCard({
     item: request,
@@ -122,12 +131,12 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
       below={
         <Stack gap="md">
           {isNewer && <Notice tone="warning">{NEWER}</Notice>}
-          <WhatItShares request={request} />
+          <WhatItShares request={request} texts={texts} />
           <Text role="meta">{REACH}</Text>
           {warning !== null && <Notice tone="warning">{warning}</Notice>}
           {compareAgain && (
             <Notice tone="info" tabIndex={-1} ref={land}>
-              {COMPARE}
+              {replacesVersion === null ? DELETED : COMPARE}
             </Notice>
           )}
           {nameTaken !== null && (
@@ -145,7 +154,7 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
               <Button
                 intent="primary"
                 size="sm"
-                busy={doing === 'yes'}
+                busy={doing === 'yes' || texts.outdated}
                 disabled={doing === 'no'}
                 onClick={() => {
                   setCompared(replacesVersion);
@@ -166,7 +175,7 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
 }
 
 /** All of it: what a yes gives everyone, and for a change what they have now. */
-function WhatItShares({ request }: { request: ShareRequest }) {
+function WhatItShares({ request, texts }: { request: ShareRequest; texts: FileTexts }) {
   const { title, author, description, steps, worksWith, files, replacesTitle, replacesDescription, replacesSteps, replacesWorksWith } = request;
   const isChange = replacesTitle !== null;
   const othersWork = replacesWorksWith !== null && JSON.stringify(replacesWorksWith) !== JSON.stringify(worksWith);
@@ -186,10 +195,7 @@ function WhatItShares({ request }: { request: ShareRequest }) {
       </Stack>
       <Reading label={isChange ? 'The new version' : 'How to do it'} titled={isChange} more={`Scroll to read all of it.${more}`}>
         <PlainText text={steps} />
-        {files.length > 0 && (
-          // The list says whether the request is gone.
-          <SkillFiles files={files} read={() => readShareRequestFiles(request.requestId)} onGone={() => void refreshShareRequests()} />
-        )}
+        {files.length > 0 && <FileRows files={files} texts={texts} />}
       </Reading>
       {isChange && (
         <Reading label={NOW} titled more="Scroll to read all of it.">

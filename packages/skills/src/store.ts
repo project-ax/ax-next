@@ -60,20 +60,19 @@ export interface SkillsStore {
   /** Every company skill with a readable manifest, as `buildTurnList` takes them. */
   listForTurn(): Promise<StoredSkill[]>;
   get(skillId: string): Promise<SkillDetail | null>;
+  /** One of {@link listForTurn}'s with its text. All of it is from one read, so `contentKey` is this text's. */
+  readStored(skillId: string): Promise<(StoredSkill & { steps: string; files: BundleFile[] }) | null>;
   upsert(input: UpsertInput): Promise<{ created: boolean }>;
   delete(skillId: string): Promise<void>;
   resolve(skillIds: string[]): Promise<ResolvedSkill[]>;
   getDefaults(): Promise<ResolvedSkill[]>;
 }
 
+const FOR_TURN = ['skill_id', 'manifest_yaml', 'bundle_tree_sha', 'author_user_id', 'author_skill_id', bodyDigest] as const;
+
 /** Every company skill with a readable manifest, as `buildTurnList` takes them. */
 export async function readCompanySkills(db: Kysely<SkillsDatabase>): Promise<StoredSkill[]> {
-  return rowsToStoredSkills(
-    await db
-      .selectFrom('skills_v1_skills')
-      .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', 'author_user_id', 'author_skill_id', bodyDigest])
-      .execute(),
-  );
+  return rowsToStoredSkills(await db.selectFrom('skills_v1_skills').select(FOR_TURN).execute());
 }
 
 export function createSkillsStore(
@@ -115,6 +114,18 @@ export function createSkillsStore(
       if (row === undefined) return null;
 
       return rowToGlobalDetail(row, await loadFiles(row.bundle_tree_sha));
+    },
+
+    async readStored(skillId) {
+      const row = await db
+        .selectFrom('skills_v1_skills')
+        .select([...FOR_TURN, 'body_md'])
+        .where('skill_id', '=', skillId)
+        .executeTakeFirst();
+      const [skill] = row === undefined ? [] : rowsToStoredSkills([row]);
+      if (row === undefined || skill === undefined) return null;
+      // The files are stored under what is in them, so these are the ones this row was written with.
+      return { ...skill, steps: row.body_md, files: await loadFiles(row.bundle_tree_sha) };
     },
 
     async upsert(input) {

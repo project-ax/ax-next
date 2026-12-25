@@ -58,8 +58,11 @@ export interface Sharing {
   stop(ctx: AgentContext, input: SkillsStopSharingInput): Promise<SkillsStopSharingOutput>;
   /** For admins. The connectors are called what `ctx.userId` knows them as. */
   requests(ctx: AgentContext): Promise<ShareRequest[]>;
-  /** For admins: what is in the files a yes publishes, and in those of everyone's version that would change or go. */
-  files(requestId: string): Promise<{ files: BundleFile[]; replaces: BundleFile[] }>;
+  /**
+   * For admins: what is in the files a yes publishes, and in those of everyone's version that would change or go.
+   * `replacesVersion` is the version these are from, to hold against `ShareRequest.replacesVersion`.
+   */
+  files(requestId: string): Promise<{ files: BundleFile[]; replaces: BundleFile[]; replacesVersion: string | null }>;
   answer(ctx: AgentContext, input: SkillsAnswerShareInput): Promise<SkillsAnswerShareOutput>;
   /** The noes this person hasn't put away. */
   refusals(userId: string): Promise<ShareRefusal[]>;
@@ -102,11 +105,14 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
 
   const find = async (requestId: string) => (isUuid(requestId) ? shares.get(requestId) : 'none');
 
-  /** Everyone's version of what this request is about. The version is read before the text, so it is never the newer one. */
+  /**
+   * Everyone's version of what this request is about, which `company` says where to find. The version and the texts are
+   * from one read: a yes names the version, so it must never be another one than the admin was shown.
+   */
   async function everyones(company: readonly StoredSkill[], { authorUserId, skillId }: Own) {
-    const current = sharedCopy(company, authorUserId, skillId);
-    const detail = current === undefined ? null : await companyStore.get(current.id);
-    return current === undefined || detail === null ? null : { ...current, steps: detail.bodyMd, files: detail.files };
+    const found = sharedCopy(company, authorUserId, skillId);
+    const now = found === undefined ? null : await companyStore.readStored(found.id);
+    return now !== null && sharedCopy([now], authorUserId, skillId) !== undefined ? now : null;
   }
 
   /** `name-taken`, with the name of whoever shared that one. */
@@ -244,7 +250,7 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
       const differ = new Set(
         withRemoved(files, existing).filter((f) => f.change === 'changed' || f.change === 'removed').map((f) => f.path),
       );
-      return { files, replaces: existing.filter((f) => differ.has(f.path)) };
+      return { files, replaces: existing.filter((f) => differ.has(f.path)), replacesVersion: now?.contentKey ?? null };
     },
 
     async answer(ctx, { requestId, adminUserId, answer, replacesVersion = null }) {

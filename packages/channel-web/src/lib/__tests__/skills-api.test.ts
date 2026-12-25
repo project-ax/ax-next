@@ -152,9 +152,9 @@ describe('the requests about sharing', () => {
   });
 
   it('answer an admin’s list, saying which version a yes replaces', async () => {
-    fetchMock.mockImplementation(async () => Response.json({ requests: [{ requestId: ID }], files: [], replaces: [], refusals: [] }));
+    fetchMock.mockImplementation(async () => Response.json({ requests: [{ requestId: ID }], files: [], replaces: [], replacesVersion: 'v1', refusals: [] }));
     expect(await readShareRequests()).toEqual([{ requestId: ID }]);
-    expect(await readShareRequestFiles(ID)).toEqual({ files: [], replaces: [] });
+    expect(await readShareRequestFiles(ID)).toEqual({ files: [], replaces: [], replacesVersion: 'v1' });
     await acceptShareRequest({ requestId: ID, replacesVersion: 'v1' });
     await acceptShareRequest({ requestId: ID, replacesVersion: null });
     await declineShareRequest(ID);
@@ -176,8 +176,10 @@ describe('the requests about sharing', () => {
     expect(await readShareRequests()).toEqual([]);
     fetchMock.mockImplementationOnce(async () => new Response(null, { status: 500 }));
     expect(await failure(readShareRequests())).toMatchObject({ status: 500 });
-    fetchMock.mockImplementationOnce(async () => Response.json({ files: [] }));
-    expect(await failure(readShareRequestFiles(ID))).toBeInstanceOf(Error);
+    for (const answer of [{ files: [], replacesVersion: null }, { files: [], replaces: [] }]) {
+      fetchMock.mockImplementationOnce(async () => Response.json(answer));
+      expect(await failure(readShareRequestFiles(ID))).toBeInstanceOf(Error);
+    }
   });
 
   it.each(['..', '', 'x', `${ID}/files`, `${ID}?a=1`])('ask for nothing when the id is %j', async (id) => {

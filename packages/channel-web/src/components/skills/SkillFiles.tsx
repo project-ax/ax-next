@@ -3,52 +3,36 @@
  * goes away, and the ones that stay as they are fold into one line: a yes keeps them, so they can still be read. One
  * that changes for everyone opens onto what they have now as well.
  *
- * The text is asked for once, when the first file is opened.
+ * The text is asked for once, when the first file is opened. `useFileTexts` has the rules for reading it again.
  */
-import { useEffect, useRef, useState } from 'react';
-import type { BundleFile, ShareFile } from '@ax/skills';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import type { ShareFile } from '@ax/skills';
 import { BulletItem, BulletList, Disclosure, Notice, Stack, Text } from '@project-ax/ui';
-import { HTTP_SESSION_ENDED, logRequestFailure } from '@/lib/http';
-import { readNoticeTone, toReadOutcome, type ReadOutcome } from '@/lib/read-register';
+import { takeResolutionFocus } from '@/lib/consent-focus';
+import { useFileTexts, type FilesAnswer, type FileTexts } from '@/lib/file-texts';
+import { HTTP_SESSION_ENDED } from '@/lib/http';
+import { readNoticeTone } from '@/lib/read-register';
 import { PlainText } from './PlainText';
 
 /** What goes before the text that a yes would replace for everyone. */
 export const NOW = 'What everyone has now';
 
+type File = Pick<ShareFile, 'path'> & Partial<ShareFile>;
+
 interface Props {
-  files: readonly (Pick<ShareFile, 'path'> & Partial<ShareFile>)[];
-  /** What is in them, and in `replaces`, if there is anything to compare with, what the changed and removed ones say now. */
-  read: () => Promise<{ files: BundleFile[]; replaces?: BundleFile[] }>;
+  files: readonly File[];
+  read: () => Promise<FilesAnswer>;
   /** There is no such skill, or no such offer, any more. */
   onGone: () => void;
 }
 
-/** What is in them, by path. */
-type ByPath = ReadonlyMap<string, string>;
-type Contents = { kind: 'ready'; files: ByPath; replaces: ByPath | null } | { kind: 'loading' } | { kind: 'failed'; how: ReadOutcome };
-const byPath = (files: BundleFile[]): ByPath => new Map(files.map((f) => [f.path, f.contents]));
-
+/** The files of something that compares with nothing. */
 export function SkillFiles({ files, read, onGone }: Props) {
-  const [contents, setContents] = useState<Contents | null>(null);
-  const loading = useRef(false);
+  return <FileRows files={files} texts={useFileTexts({ read, onGone })} />;
+}
 
-  async function load(again: boolean): Promise<void> {
-    if (loading.current || (contents?.kind === 'ready' && !again)) return;
-    loading.current = true;
-    setContents({ kind: 'loading' });
-    try {
-      const { files: now, replaces } = await read();
-      setContents({ kind: 'ready', files: byPath(now), replaces: replaces === undefined ? null : byPath(replaces) });
-    } catch (e) {
-      logRequestFailure(e, 'skill-files');
-      const how = toReadOutcome(e);
-      setContents({ kind: 'failed', how });
-      if (how === 'gone') onGone();
-    }
-    loading.current = false;
-  }
-
-  const draw = (file: Props['files'][number]) => <OneFile key={file.path} file={file} contents={contents} load={load} />;
+export function FileRows({ files, texts }: { files: readonly File[]; texts: FileTexts }) {
+  const draw = (file: File) => <OneFile key={file.path} file={file} texts={texts} />;
   const same = files.filter((f) => f.change === 'same');
   const whatStays = same.length === 1 ? '1 file stays as it is' : `${same.length} files stay as they are`;
   return (
@@ -67,23 +51,31 @@ export function SkillFiles({ files, read, onGone }: Props) {
   );
 }
 
-interface OneFileProps {
-  file: Props['files'][number];
-  contents: Contents | null;
-  load: (again: boolean) => Promise<void>;
+/**
+ * What this name opens can go while the keyboard is on it or in what it opened. Then the keyboard goes to `next`, and
+ * the page stays where it is. React runs this while it is all still there.
+ */
+function useKeepsKeyboard(name: RefObject<HTMLButtonElement | null>, next: (name: HTMLButtonElement) => HTMLElement | null) {
+  const to = useRef(next);
+  useLayoutEffect(
+    () => () => {
+      const button = name.current;
+      // The name, and what it opens onto, are all there is in here.
+      if (button?.parentElement?.contains(document.activeElement)) takeResolutionFocus(to.current(button));
+    },
+    [name],
+  );
 }
 
-function OneFile({ file: { path, change }, contents, load }: OneFileProps) {
+function OneFile({ file: { path, change }, texts }: { file: File; texts: FileTexts }) {
   const name = useRef<HTMLButtonElement>(null);
+  // The box all of this is read in.
+  useKeepsKeyboard(name, (button) => button.closest<HTMLElement>('[role="group"]'));
   const shown = {
     path,
-    contents,
-    load: () => load(false),
+    texts,
     // The button that asks for it goes while it is read. The name stays, and what comes is next after it.
-    loadAgain: () => {
-      name.current?.focus();
-      void load(true);
-    },
+    onLoadAgain: () => name.current?.focus(),
   };
   return (
     <Disclosure
@@ -99,39 +91,56 @@ function OneFile({ file: { path, change }, contents, load }: OneFileProps) {
     >
       <Stack gap="xs">
         <FileText {...shown} of={change === 'removed' ? 'replaces' : 'files'} />
-        {change === 'changed' && contents?.kind === 'ready' && contents.replaces !== null && (
-          <Disclosure summary={NOW}>
-            <FileText {...shown} of="replaces" />
-          </Disclosure>
-        )}
+        {change === 'changed' && texts.compares && texts.files !== null && <TextNow {...shown} file={name} />}
       </Stack>
+    </Disclosure>
+  );
+}
+
+type Shown = Omit<FileTextProps, 'of'>;
+
+/** The other text of a file that changes. `file` is the button with its name. */
+function TextNow({ file, ...shown }: Shown & { file: RefObject<HTMLButtonElement | null> }) {
+  const name = useRef<HTMLButtonElement>(null);
+  useKeepsKeyboard(name, () => file.current);
+  return (
+    <Disclosure summary={NOW} summaryRef={name}>
+      <FileText {...shown} of="replaces" />
     </Disclosure>
   );
 }
 
 interface FileTextProps {
   path: string;
-  contents: Contents | null;
+  texts: FileTexts;
   of: 'files' | 'replaces';
-  load: () => Promise<void>;
-  loadAgain: () => void;
+  onLoadAgain: () => void;
 }
 
-function FileText({ path, contents, of, load, loadAgain }: FileTextProps) {
-  const start = useRef(load);
-  useEffect(() => void start.current(), []);
-  if (contents === null || contents.kind === 'loading') return <Text role="meta">Opening it…</Text>;
-  const text = contents.kind === 'ready' ? contents[of]?.get(path) : undefined;
-  if (text === undefined) {
-    const how = contents.kind === 'failed' ? contents.how : 'failed';
-    return (
-      <Notice
-        tone={readNoticeTone(how)}
-        {...(how === 'failed' ? { action: { label: 'Try again', onClick: loadAgain } } : {})}
-      >
-        {how === 'expired' ? HTTP_SESSION_ENDED : 'We couldn’t open this just now.'}
-      </Notice>
-    );
-  }
-  return text === '' ? <Text role="meta">This file is empty.</Text> : <PlainText text={text} role="code" />;
+function FileText({ path, texts, of, onLoadAgain }: FileTextProps) {
+  const start = useRef(texts.load);
+  useEffect(() => start.current(), []);
+  const { failed } = texts;
+  const text = texts[of]?.get(path);
+  if (text !== undefined) return text === '' ? <Text role="meta">This file is empty.</Text> : <PlainText text={text} role="code" />;
+  if (failed === null && texts[of] === null) return <Text role="meta">Opening it…</Text>;
+  const how = failed ?? 'failed';
+  return (
+    <Notice
+      tone={readNoticeTone(how)}
+      {...(how === 'failed'
+        ? {
+            action: {
+              label: 'Try again',
+              onClick: () => {
+                onLoadAgain();
+                texts.load(true);
+              },
+            },
+          }
+        : {})}
+    >
+      {how === 'expired' ? HTTP_SESSION_ENDED : 'We couldn’t open this just now.'}
+    </Notice>
+  );
 }

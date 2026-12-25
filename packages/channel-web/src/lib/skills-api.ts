@@ -18,7 +18,7 @@
  * For admins:
  *
  *   GET    /api/skill-share-requests                  → { requests: ShareRequest[] }
- *   GET    /api/skill-share-requests/:requestId/files → { files: BundleFile[], replaces: BundleFile[] }
+ *   GET    /api/skill-share-requests/:requestId/files → { files, replaces: BundleFile[], replacesVersion }
  *   POST   /api/skill-share-requests/:requestId       { answer, replacesVersion? }
  *
  * An id is checked before a path is built from it. `encodeURIComponent` leaves `..` alone and the browser then resolves
@@ -174,11 +174,18 @@ export async function readShareRequests(): Promise<ShareRequest[]> {
   }
 }
 
-/** Exactly what a yes shares, and what everyone has now of the files it changes or takes away. */
-export async function readShareRequestFiles(requestId: string): Promise<{ files: BundleFile[]; replaces: BundleFile[] }> {
+/**
+ * Exactly what a yes shares, and what everyone has now of the files it changes or takes away. `replacesVersion` says
+ * which version that is: `ShareRequest.replacesVersion`, or another one when it changed between the two reads.
+ */
+export async function readShareRequestFiles(
+  requestId: string,
+): Promise<{ files: BundleFile[]; replaces: BundleFile[]; replacesVersion: string | null }> {
   const path = `${pathOf(SHARE_REQUESTS, requestId)}/files`;
   const answer = await readJson<Record<string, unknown>>(path);
-  return { files: listIn(answer, path, 'files'), replaces: listIn(answer, path, 'replaces') };
+  const { replacesVersion } = answer;
+  if (replacesVersion !== null && typeof replacesVersion !== 'string') throw new Error(`${path}: the answer has no replacesVersion`);
+  return { files: listIn(answer, path, 'files'), replaces: listIn(answer, path, 'replaces'), replacesVersion };
 }
 
 /**

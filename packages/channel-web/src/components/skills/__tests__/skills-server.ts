@@ -200,7 +200,7 @@ export function skillsServer(
       if (rest === 'files') {
         if (waiting === undefined) return notFound();
         const list = (of: Record<string, string>) => Object.entries(of).map(([at, contents]) => ({ path: at, contents }));
-        return Response.json({ files: list(waiting.contents), replaces: list(waiting.replaces) });
+        return Response.json({ files: list(waiting.contents), replaces: list(waiting.replaces), replacesVersion: waiting.replacesVersion });
       }
       const closed = server.closedRequests.get(requestId);
       if (closed !== undefined) return refusal(409, ...closed);

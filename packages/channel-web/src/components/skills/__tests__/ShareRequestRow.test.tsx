@@ -5,7 +5,7 @@ import { List } from '@project-ax/ui';
 import { ConsentRegion } from '@/composites/ConsentRegion';
 import { refreshShareRequests, resetSharing, useShareRequests } from '@/lib/skill-sharing';
 import { ShareRequestRow } from '../ShareRequestRow';
-import { refusal, shareRequest, skillsServer, type StoredRequest } from './skills-server';
+import { refusal, shareRequest, skillsServer, type SkillsServer, type StoredRequest } from './skills-server';
 
 let warn: MockInstance;
 beforeEach(() => {
@@ -154,6 +154,186 @@ describe('a change to a skill everyone has', () => {
     await show(shareRequest({ ...CHANGE, files: [{ path: 'gone.md', change: 'removed' }], replaces: {} }));
     fireEvent.click(button('gone.md · removed'));
     expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+  });
+});
+
+describe('the files, when everyone’s version changes while the card is open', () => {
+  const tone = { path: 'tone.md', change: 'changed' as const };
+  const FILES: Partial<StoredRequest> = { ...CHANGE, contents: { 'tone.md': 'Short' }, replaces: { 'tone.md': 'Old words' }, files: [tone] };
+  const NOW = 'What everyone has now';
+  /** An admin fixes everyone's version. */
+  const fixed = (server: SkillsServer, over: Partial<StoredRequest> = {}) =>
+    Object.assign(server.shareRequests[0]!, { replaces: { 'tone.md': 'The admin’s fix' }, replacesVersion: 'v2', ...over });
+  const isFiles = (path: string) => path.endsWith('/files');
+  const reads = (server: SkillsServer) => server.requests.filter(isFiles).length;
+  /** Both texts of tone.md are open. */
+  async function opened(over: Partial<StoredRequest> = {}) {
+    const server = await show(shareRequest({ ...FILES, ...over }));
+    fireEvent.click(button('tone.md · changed'));
+    await screen.findByText('Short');
+    fireEvent.click(button(NOW));
+    expect(screen.getByText('Old words')).toBeInTheDocument();
+    return server;
+  }
+  /** The next reads of the files wait for their answers. */
+  function slowly(server: SkillsServer) {
+    const waiting: ((answer: object) => void)[] = [];
+    server.intercept = (_method, path) =>
+      isFiles(path) ? new Promise((resolve) => waiting.push((answer) => resolve(Response.json(answer)))) : null;
+    return waiting;
+  }
+  const of = (words: string, replacesVersion: string | null) => ({
+    files: [{ path: 'tone.md', contents: 'Short' }],
+    replaces: [{ path: 'tone.md', contents: words }],
+    replacesVersion,
+  });
+
+  it('takes the old text away, and offers no yes until the new one is there', async () => {
+    const server = await opened();
+    fixed(server);
+    const answers = slowly(server);
+    button('Share the change').focus();
+    await act(refreshShareRequests);
+    expect(screen.queryByText('Old words')).toBeNull();
+    expect(screen.getByText('Opening it…')).toBeInTheDocument();
+    // What a yes shares hasn't changed.
+    expect(screen.getByText('Short')).toBeInTheDocument();
+    expect(button('Share the change')).toHaveAttribute('aria-busy', 'true');
+    expect(button('Share the change')).toHaveFocus();
+    fireEvent.click(button('Share the change'));
+    expect(server.shareAnswers).toEqual([]);
+
+    await act(async () => answers[0]!(of('The admin’s fix', 'v2')));
+    expect(screen.getByText('The admin’s fix')).toBeInTheDocument();
+    server.intercept = null;
+    press('Share the change');
+    expect(await screen.findByText(SHARED)).toBeInTheDocument();
+    expect(server.shareAnswers.map((a) => a.replacesVersion)).toEqual(['v2']);
+  });
+
+  it('does so too when a refused yes is how the card hears of it', async () => {
+    const server = await opened();
+    fixed(server);
+    press('Share the change');
+    expect(await screen.findByText('The admin’s fix')).toBeInTheDocument();
+    expect(screen.queryByText('Old words')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('What everyone has changed while this was open. Compare them again.');
+  });
+
+  it('never shows an answer that is older than the card', async () => {
+    const server = await show(shareRequest(FILES));
+    const answers = slowly(server);
+    fireEvent.click(button('tone.md · changed'));
+    fixed(server);
+    await act(refreshShareRequests);
+    expect(answers).toHaveLength(2);
+    await act(async () => answers[1]!(of('The admin’s fix', 'v2')));
+    fireEvent.click(button(NOW));
+    expect(screen.getByText('The admin’s fix')).toBeInTheDocument();
+    await act(async () => answers[0]!(of('Old words', 'v1')));
+    expect(screen.getByText('The admin’s fix')).toBeInTheDocument();
+    expect(screen.queryByText('Old words')).toBeNull();
+    // It isn't a reason to read anything again either.
+    expect(answers).toHaveLength(2);
+  });
+
+  it('reads the list again when the files are of a newer version than the card', async () => {
+    const server = await show(shareRequest(FILES));
+    fixed(server, { replacesSteps: 'The admin’s steps' });
+    fireEvent.click(button('tone.md · changed'));
+    expect(await screen.findByText('Short')).toBeInTheDocument();
+    fireEvent.click(button(NOW));
+    expect(await screen.findByText('The admin’s fix')).toBeInTheDocument();
+    expect(box(NOW)).toHaveTextContent('The admin’s steps');
+    expect(screen.getByRole('status')).toHaveTextContent('Compare them again.');
+  });
+
+  it('gives up, and says so, when the two never agree', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const server = await show(shareRequest(FILES));
+    server.intercept = (_method, path) => (isFiles(path) ? Response.json(of('Of another version', 'v9')) : null);
+    fireEvent.click(button('tone.md · changed'));
+    expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+    expect(screen.queryByText('Of another version')).toBeNull();
+    expect(reads(server)).toBeLessThanOrEqual(3);
+    server.intercept = null;
+    press('Try again');
+    expect(await screen.findByText('Short')).toBeInTheDocument();
+  });
+
+  it('says what it couldn’t read of the new version, and never falls back on the old one', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const server = await opened();
+    fixed(server);
+    server.intercept = (_method, path) => (isFiles(path) ? new Response(null, { status: 500 }) : null);
+    await act(refreshShareRequests);
+    expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+    expect(screen.queryByText('Old words')).toBeNull();
+    server.intercept = null;
+    press('Try again');
+    expect(await screen.findByText('The admin’s fix')).toBeInTheDocument();
+  });
+
+  it('keeps the file open and the keyboard on its name when everyone’s version lost it', async () => {
+    const server = await opened();
+    button(NOW).focus();
+    fixed(server, { replaces: {}, files: [{ path: 'tone.md', change: 'new' }] });
+    await act(refreshShareRequests);
+    expect(button('tone.md · new')).toHaveFocus();
+    expect(screen.getByText('Short')).toBeInTheDocument();
+    // The box with the steps is the only one of that name left.
+    expect(screen.queryByRole('button', { name: NOW })).toBeNull();
+    expect(screen.queryByText('Old words')).toBeNull();
+    expect(button('Share the change')).not.toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('offers to compare a file that everyone’s version got meanwhile', async () => {
+    const server = await show(shareRequest({ ...FILES, replaces: {}, files: [{ path: 'tone.md', change: 'new' }] }));
+    fireEvent.click(button('tone.md · new'));
+    await screen.findByText('Short');
+    fixed(server, { files: [tone] });
+    await act(refreshShareRequests);
+    expect(screen.getByText('Short')).toBeInTheDocument();
+    fireEvent.click(button(NOW));
+    expect(await screen.findByText('The admin’s fix')).toBeInTheDocument();
+  });
+
+  it('keeps the keyboard in the box when the file it was on goes', async () => {
+    const gone = { path: 'gone.md', change: 'removed' as const };
+    const server = await opened({ files: [gone, tone], replaces: { 'gone.md': 'Going', 'tone.md': 'Old words' } });
+    button('gone.md · removed').focus();
+    fixed(server);
+    server.shareRequests[0]!.files = [tone];
+    await act(refreshShareRequests);
+    expect(box('The new version')).toHaveFocus();
+    // One that is the same by now folds away with the others.
+    button('tone.md · changed').focus();
+    fixed(server, { replaces: {}, replacesVersion: 'v3', files: [{ path: 'tone.md', change: 'same' }] });
+    await act(refreshShareRequests);
+    expect(button('1 file stays as it is')).toBeInTheDocument();
+    expect(box('The new version')).toHaveFocus();
+  });
+
+  it('has nothing to compare once everyone’s version was deleted, and says what a yes does then', async () => {
+    const server = await opened();
+    fixed(server, {
+      replaces: {}, replacesVersion: null, replacesTitle: null, replacesDescription: null, replacesSteps: null, replacesWorksWith: null,
+      files: [{ path: 'tone.md', change: 'new' }],
+    });
+    await act(refreshShareRequests);
+    expect(screen.queryByText('Old words')).toBeNull();
+    expect(screen.getByText('Share Noor’s “Ticket triage” with everyone?')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Everyone’s version was deleted while this was open. A yes shares this one as new.');
+    press('Share with everyone');
+    expect(await screen.findByText(SHARED)).toBeInTheDocument();
+  });
+
+  it('reads nothing again when no file was opened', async () => {
+    const server = await show(shareRequest(FILES));
+    fixed(server);
+    await act(refreshShareRequests);
+    expect(reads(server)).toBe(0);
+    expect(button('Share the change')).not.toHaveAttribute('aria-busy', 'true');
   });
 });
 

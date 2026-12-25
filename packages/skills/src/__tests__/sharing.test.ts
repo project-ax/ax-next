@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createValidatorSkillPlugin } from '@ax/validator-skill';
+import { createBlobBundleStore } from '../blob-bundle-store.js';
+import { createShareStore } from '../share-requests-store.js';
+import { createSharing } from '../sharing.js';
 import type { SkillsForTurnOutput, SkillsScanOutput } from '../types.js';
 import { askedLongAgo, useSharing } from './_sharing.js';
 import { logged, NOT_FOUND } from './_skill-offers.js';
@@ -61,7 +64,7 @@ describe('asking', () => {
     ]);
     expect(await f.web('ada', 'GET', `/api/skill-share-requests/${requestId}/files`)).toEqual({
       status: 200,
-      body: { files: [{ path: 'a.md', contents: 'a' }, { path: 'b.md', contents: 'b' }], replaces: [] },
+      body: { files: [{ path: 'a.md', contents: 'a' }, { path: 'b.md', contents: 'b' }], replaces: [], replacesVersion: null },
     });
   });
 
@@ -554,9 +557,68 @@ describe('changing a shared skill', () => {
       replacesSteps: 'The admin’s\n',
       files: [{ path: 'a.md', change: 'changed' }, { path: 'b.md', change: 'removed' }],
     });
-    expect((await f.web('ada', 'GET', `/api/skill-share-requests/${now!.requestId}/files`)).body).toEqual({ files, replaces: added });
+    expect((await f.web('ada', 'GET', `/api/skill-share-requests/${now!.requestId}/files`)).body).toEqual({ files, replaces: added, replacesVersion: now!.replacesVersion });
     expect(await f.answers('ada', now!, 'yes')).toEqual(SHARED);
     expect(await f.reads('dana', 'Ticket triage')).toMatchObject({ steps: 'Hers\n', files });
+  });
+
+  it('the version and the texts it shows are of one moment, however an admin’s change falls between two reads', async () => {
+    let meanwhile: (() => Promise<unknown>) | null = null;
+    const between = async () => {
+      const once = meanwhile;
+      meanwhile = null;
+      await once?.();
+    };
+    const people = new Map([['noor', 'Noor'], ['ada', 'Ada'], ['sam', 'Sam']]);
+    const f = await boot({
+      services: {
+        // Asked while the list is made, after the company's skills were read.
+        'auth:get-user': async (_ctx, input) => {
+          await between();
+          const { userId } = input as { userId: string };
+          return people.has(userId) ? { id: userId, displayName: people.get(userId) } : null;
+        },
+      },
+    });
+    await f.give('noor', 'triage', { steps: 'First\n', files: [{ path: 'a.md', contents: 'a' }] });
+    await f.shared('noor', 'triage');
+    await f.edit('noor', 'triage', { steps: 'Hers\n' });
+    const samWrites = (word: string) => () =>
+      f.web('sam', 'PUT', '/admin/skills/triage', {
+        skillMd: `---\nname: triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n---\n${word}\n`,
+        files: [{ path: 'a.md', contents: word }],
+      });
+
+    meanwhile = samWrites('Second');
+    const [shown] = await f.requests();
+    expect(meanwhile).toBeNull();
+    expect(shown).toMatchObject({ replacesSteps: 'Second\n', files: [{ path: 'a.md', change: 'changed' }] });
+
+    // The same for the files: what they say they were read from is what they are.
+    const store = f.company;
+    const sharing = createSharing({
+      bus: f.h.bus,
+      canTeach: true,
+      shares: createShareStore(f.db),
+      companyStore: {
+        ...store,
+        listForTurn: async () => {
+          const before = await store.listForTurn();
+          await samWrites('Third')();
+          return before;
+        },
+      },
+      bundleStore: createBlobBundleStore(f.h.bus, f.h.ctx()),
+      skillsOf: () => Promise.reject(new Error('not asked')),
+      readSkill: () => Promise.reject(new Error('not asked')),
+    });
+    const read = await sharing.files(shown!.requestId);
+    expect(read.replaces).toEqual([{ path: 'a.md', contents: 'Third' }]);
+    const [now] = await f.requests();
+    expect(read.replacesVersion).toBe(now!.replacesVersion);
+    // So a yes to what the first list showed is a yes to "Second", which nobody has any more.
+    expect(await f.answers('ada', shown!, 'yes')).toEqual(refused(409, 'changed'));
+    expect(await f.answers('ada', { ...now!, replacesVersion: read.replacesVersion }, 'yes')).toEqual(SHARED);
   });
 
   it('says so to the author when an admin changed everyone’s', async () => {
