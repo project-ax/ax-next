@@ -324,7 +324,9 @@ const BIND_UNAVAILABLE: Refusal = { status: 503, error: 'bind-unavailable' };
  * Writing the old one back would give this conversation two sandboxes. So on
  * `conflict` we read the row again, at once, and go by what it names now. That
  * is ordinary and isn't logged. It also covers a bind that landed though it was
- * reported as failed: the row then names what we wrote.
+ * reported as failed: the row then names what we wrote. The first conflict gets
+ * its second look however late it comes (a slow bind that found nothing new
+ * would have landed); the budget ends it from the next one on.
  *
  * `conversations:bind-session` is gated via `bus.hasService` (NOT a manifest
  * call — same convention the orchestrator uses for this hook). When it's
@@ -357,6 +359,7 @@ export async function bindActiveReqIdAuthoritative(
   let attempt = 0;
   let seen = bind.seenSessionId;
   let rowChanged = false;
+  let hasLookedAgain = false;
   for (;;) {
     attempt += 1;
     try {
@@ -378,7 +381,8 @@ export async function bindActiveReqIdAuthoritative(
       return null;
     } catch (err) {
       if (err instanceof PluginError && err.code === 'conflict') {
-        if (Date.now() >= deadline) return BIND_UNAVAILABLE;
+        if (hasLookedAgain && Date.now() >= deadline) return BIND_UNAVAILABLE;
+        hasLookedAgain = true;
         rowChanged = true;
         continue;
       }

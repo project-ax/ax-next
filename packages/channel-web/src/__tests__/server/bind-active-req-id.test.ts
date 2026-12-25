@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createLogger,
   HookBus,
@@ -130,6 +130,33 @@ describe('bindActiveReqIdAuthoritative (TASK-89)', () => {
     expect(refusal).toBeNull();
     expect(calls()).toBe(2);
     expect(lines).toEqual([]);
+  });
+
+  describe('a slow bind', () => {
+    afterEach(() => vi.restoreAllMocks());
+    /** Every bind takes a second, and finds another session on the row until the `lands`th. */
+    function slow(lands: number) {
+      let now = 1_000;
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      return busWithBind(async (call) => {
+        now += 1_000;
+        if (call < lands) throw new PluginError({ code: 'conflict', plugin: 'mock-conversations', message: 'another session' });
+      });
+    }
+    let looks = 0;
+    const looksAgain = async () => ({ activeSessionId: `sess-${(looks += 1)}` });
+
+    it('that finds another session after the time is up still gets its second look', async () => {
+      const { bus, calls } = slow(2);
+      expect(await bindActiveReqIdAuthoritative(bus, ctx(), BIND, looksAgain)).toBeNull();
+      expect(calls()).toBe(2);
+    });
+
+    it('gets one, not more', async () => {
+      const { bus, calls } = slow(3);
+      expect(await bindActiveReqIdAuthoritative(bus, ctx(), BIND, looksAgain)).toEqual(UNAVAILABLE);
+      expect(calls()).toBe(2);
+    });
   });
 
   it('a failed attempt is logged, by number', async () => {
