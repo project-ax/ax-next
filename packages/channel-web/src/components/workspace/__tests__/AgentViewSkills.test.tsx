@@ -446,6 +446,20 @@ it('what a message from the start page went without is said once the voice that 
   expect(changes.filter(({ target }) => composerAnnouncer().contains(target))).not.toEqual([]);
 });
 
+it('what a message went without is said once, and not again after something else was', async () => {
+  await show(QUOTES, VOICE);
+  server.skills = [QUOTES, TRIAGE];
+  type('Which one?');
+  press();
+  await waitFor(() => expect(composerAnnouncer()).toHaveTextContent(ONE_GONE));
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  await waitFor(() => expect(composerAnnouncer()).toHaveTextContent('Stopping.'));
+  await act(async () => stream.onError('We lost the connection.'));
+  expect(composerAnnouncer()).toBeEmptyDOMElement();
+  // On the page it stays: it is about that message.
+  expect(seen(ONE_GONE)).toHaveLength(1);
+});
+
 it('a permission or a file on its way holds the picks too, and they wait', async () => {
   await show(QUOTES);
   changeDraft(chatPlace('a-quill', HERE), () => ({ files: [{ id: 'f', file: new File(['x'], 'a.pdf'), name: 'a.pdf', contentType: 'application/pdf', status: 'uploading', progress: 0, attachmentId: null, message: null }] }));

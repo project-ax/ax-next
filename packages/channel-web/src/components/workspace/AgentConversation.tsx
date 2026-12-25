@@ -508,10 +508,12 @@ export function AgentConversation({
   */
   const words = stopping || readOnly ? aboutStop : held ? 'Your agent is waiting for your approval.' : (otherChat ?? attachBlock ?? problem ?? aboutStop);
   const newOffer = useNewSkillOffer(conversationId, words === '');
-  // A message from the start page brings these along, and a voice that mounts with words in it isn't reliably heard.
-  const [isThere, setIsThere] = useState(false);
-  useEffect(() => setIsThere(true), []);
-  const aboutLeftOut = isThere && !readOnly && leftOut.length > 0 ? leftOutWords(leftOut) : '';
+  // Set after the announcer is there, as one that mounts with words in it isn't reliably heard, and said once.
+  const [aboutLeftOut, setAboutLeftOut] = useState('');
+  const wentWithout = !readOnly && leftOut.length > 0 ? leftOutWords(leftOut) : '';
+  useEffect(() => setAboutLeftOut(wentWithout), [wentWithout]);
+  const isSayingIt = aboutLeftOut !== '' && words === '' && newOffer === null;
+  useEffect(() => (isSayingIt ? () => setAboutLeftOut('') : undefined), [isSayingIt]);
   const announced = newOffer === null ? { children: words || aboutLeftOut } : { children: questionOf(newOffer), sequence: newOffer.offerId };
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   // Only when it goes up while this is on screen: coming back to a chat takes nobody's keyboard.
