@@ -19,8 +19,8 @@ export const skill = (id: string, over: Partial<Did> = {}): Did => ({ name: 'Ski
 export const command = (words: string, over: Partial<Did> = {}): Did => ({ name: 'Bash', input: { command: words }, ...over });
 export const memory: Did = { name: 'memory_recall', input: { query: 'Harbor Dental' }, phrase: 'Searching memory' };
 
-const ASKED = 'Write Harbor Dental’s update for this week, and tell me which tickets can’t wait.';
-const REPLY = 'The update is ready to send: the new booking page, two fixes, and what’s coming on Tuesday. Two tickets can’t wait, both from Harbor Dental: they can’t open last week’s invoices.';
+export const ASKED = 'Write Harbor Dental’s update for this week, and tell me which tickets can’t wait.';
+export const REPLY = 'The update is ready to send: the new booking page, two fixes, and what’s coming on Tuesday. Two tickets can’t wait, both from Harbor Dental: they can’t open last week’s invoices.';
 
 const skills: SkillItem[] = [
   own('friday-client-update', 'Friday client update', 'The week’s shipped work, in a short email.'),
@@ -38,7 +38,7 @@ const oddNames: SkillItem[] = [
 ];
 export const odd = oddNames.map((s) => s.id);
 
-const chatOf = (over: Partial<AgentDetail>, list: SkillItem[] = skills): Answers => ({
+export const chatOf = (over: Partial<AgentDetail>, list: SkillItem[] = skills): Answers => ({
   [`GET /api/workspace/agents/${JUNIPER}`]: {
     ...quietAgent(JUNIPER),
     conversationId: 'chat-update',
@@ -72,7 +72,7 @@ export function replyAfter(did: Did[], over: Partial<AgentDetail> = {}, list = [
 }
 
 /** Stays open, like the app's own streams do. */
-function streaming(events: object[]): Response {
+export function streaming(events: object[]): Response {
   const lines = events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
   return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(lines)) }), { headers: { 'content-type': 'text/event-stream' } });
 }
