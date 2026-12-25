@@ -6,9 +6,10 @@
  * instead of offering Fix again. Nothing half done goes when the list closes.
  */
 import { useState } from 'react';
-import { freezeClock, thawClock } from '@/test-utils/time';
+import { freezeClock, NOON, thawClock } from '@/test-utils/time';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast, ToastRegion } from '@project-ax/ui';
 import { isChatKept } from '@/lib/kept-chat';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { MemoryUsed, MemoryUsedStatement } from '@/lib/workspace-types';
@@ -509,7 +510,7 @@ describe('MemoriesUsed — what closes the list, and what keeps it open', () => 
     vi.useRealTimers();
   });
 
-  it('Escape closes it and gives the icon its focus back; so does nothing to a press outside', async () => {
+  it('Escape closes it and gives the icon its focus back; a press outside closes it too', async () => {
     render(<Memories used={used([boston])} />);
     open();
     pressEscape();
@@ -549,17 +550,17 @@ describe('MemoriesUsed — what closes the list, and what keeps it open', () => 
     ['a press outside', () => pressOutside()],
     ['its own icon', () => open()],
   ])('%s closes it also while a fix can be undone, and the undo is there on reopening with the seconds left', async (_what, close) => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The clock stands since `beforeEach`, and goes on only here.
     render(<Memories used={used([tea, boston])} />);
     open();
     await fixBoston();
     await close();
     expect(queryPopover()).toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4_000);
-    });
+    // Escape gives the icon its focus back a moment later.
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    vi.setSystemTime(NOON.getTime() + 4_000);
     open();
-    expect(screen.getByText(/^[1-6]s$/)).toBeVisible();
+    expect(await screen.findByText('6s')).toBeVisible();
     // It opens at the receipt, which may be far down, and not at the first Fix: the time is running.
     await waitFor(() => expect(document.activeElement).toBe(screen.getByText(MEMORY_UPDATED)));
     press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
@@ -594,6 +595,72 @@ describe('MemoriesUsed — what closes the list, and what keeps it open', () => 
     expect(queryPopover()).toBeNull();
     open();
     expect(screen.getByRole('button', { name: MEMORY_UNDO_RETRY })).toBeVisible();
+  });
+
+  describe('an undo that fails', () => {
+    const said = () => within(screen.getByRole('region', { name: 'Notifications' })).queryAllByText(MEMORY_FIX_UNDO_FAILED);
+    /** Undoes a fix whose undo hasn't been answered yet. */
+    async function undo() {
+      let refuse!: (e: Error) => void;
+      uncorrectMock.mockReturnValueOnce(new Promise((_answer, reject) => { refuse = reject; }));
+      press(await screen.findByRole('button', { name: new RegExp(`^(${memoryUndoFixLabel('Cambridge')}|${MEMORY_UNDO_RETRY})$`) }));
+      return () => act(async () => refuse(new Error('no')));
+    }
+    /** Escape, and the icon has the keyboard back. */
+    async function close() {
+      pressEscape();
+      expect(queryPopover()).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    }
+    afterEach(() => act(() => toast.dismissAll()));
+
+    it('is said on the page when the list is closed by then, once, until the list says it', async () => {
+      const { rerender } = render(<><ToastRegion /><Memories used={used([boston])} /></>);
+      open();
+      await fixBoston();
+      const fail = await undo();
+      await close();
+      expect(said()).toEqual([]);
+      await fail();
+      expect(said()).toHaveLength(1);
+      expect(within(screen.getByRole('alert')).getByText(MEMORY_FIX_UNDO_FAILED)).toBeVisible();
+      rerender(<><ToastRegion /><Memories used={used([tea, boston])} /></>);
+      expect(said()).toHaveLength(1);
+
+      open();
+      expect(within(popover()).getByText(MEMORY_FIX_UNDO_FAILED)).toBeVisible();
+      await waitFor(() => expect(said()).toEqual([]));
+      await close();
+      open();
+      expect(said()).toEqual([]);
+
+      // Another try is another failure.
+      const failAgain = await undo();
+      await close();
+      await failAgain();
+      expect(said()).toHaveLength(1);
+    });
+
+    it('is said in the list alone when that is open, also once it closes', async () => {
+      render(<><ToastRegion /><Memories used={used([boston])} /></>);
+      open();
+      await fixBoston();
+      await (await undo())();
+      expect(within(popover()).getByText(MEMORY_FIX_UNDO_FAILED)).toBeVisible();
+      expect(said()).toEqual([]);
+      await close();
+      expect(said()).toEqual([]);
+    });
+
+    it('is said on the page when the chat has gone by then', async () => {
+      const { rerender } = render(<><ToastRegion /><Memories used={used([boston])} /></>);
+      open();
+      await fixBoston();
+      const fail = await undo();
+      rerender(<ToastRegion />);
+      await fail();
+      expect(said()).toHaveLength(1);
+    });
   });
 
   it('closes when another page covers the chat, also while a fix can be undone', async () => {

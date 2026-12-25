@@ -10,7 +10,7 @@
  *
  * It can be a popover's trigger: whatever else it is given goes to its button.
  */
-import { forwardRef } from 'react';
+import { forwardRef, type Ref } from 'react';
 import { Brain, Check, Copy, type LucideIcon } from 'lucide-react';
 import { defineComposite, IconButton } from '@project-ax/ui';
 
@@ -26,6 +26,8 @@ export interface ReplyIconProps {
   /** Our words: the button's name, and its tooltip. */
   label: string;
   onClick?: () => void;
+  /** Its button. */
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export const ReplyIcon = defineComposite({

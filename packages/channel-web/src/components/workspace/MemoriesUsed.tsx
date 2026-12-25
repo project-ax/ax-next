@@ -11,14 +11,14 @@
  *
  * WHAT CLOSES IT. Escape, a press outside or its icon, but not while a memory is being fixed: the dialog is in front, and
  * goes first. A fix that can still be undone doesn't hold it open. What it knows is kept here, outside the popover, so
- * the undo is there, with the seconds left, when it opens again.
+ * the undo is there, with the seconds left, when it opens again. An undo that fails while it is closed is said on the page.
  *
  * Every statement is untrusted (it came out of a conversation). It is drawn as text nodes only — no markdown, no HTML —
  * and long values wrap.
  */
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ReplyIcon } from '@/composites/ReplyIcon';
-import { takeResolutionFocus } from '@/lib/consent-focus';
+import { returnFocusToConsentRegion, takeResolutionFocus } from '@/lib/consent-focus';
 import { useKeepsChat } from '@/lib/kept-chat';
 import { PageCovered } from '@/lib/page-covered';
 import { MemoryFixesContext, useFixLedger } from '@/lib/use-conversation-memory';
@@ -27,13 +27,14 @@ import { MemoryFixDialog, MemoryReceipt, useMemoryReceipt, type MemoryReceiptSta
 import {
   MEMORIES_USED,
   MEMORY_FIX,
+  MEMORY_FIX_UNDO_FAILED,
   MEMORY_USED_SINCE,
   memoryFixLabel,
   memoryStatementText,
   memoryUsedDetail,
   type MemoryUsedSinceKind,
 } from './memory-copy';
-import { Button, formatTimestamp, List, ListRow, Popover, Stack, StatusBadge, Text } from '@project-ax/ui';
+import { Button, formatTimestamp, List, ListRow, Popover, Stack, StatusBadge, Text, toast } from '@project-ax/ui';
 
 // Nothing in memory changes under this list when a fix saves: it is what the answer USED, which a later fix doesn't
 // rewrite.
@@ -73,7 +74,21 @@ export function MemoriesUsed({
     title is only a backstop.
   */
   const titleRef = useRef<HTMLElement>(null);
-  const receipt = useMemoryReceipt(agentId, noop, { onFixUndone: undoFix, heading: titleRef });
+  const isInSight = useRef(false);
+  const failure = useRef('');
+  useEffect(() => {
+    isInSight.current = isOpen;
+    // The list says it too, with a way to try again.
+    if (isOpen) toast.dismiss(failure.current);
+    return () => {
+      isInSight.current = false;
+    };
+  }, [isOpen]);
+  const sayUndoFailed = useCallback(() => {
+    // Whoever closed the list believes that the fix was undone.
+    if (!isInSight.current) failure.current = toast.show({ title: MEMORY_FIX_UNDO_FAILED, tone: 'danger' });
+  }, []);
+  const receipt = useMemoryReceipt(agentId, noop, { onFixUndone: undoFix, onFixUndoFailed: sayUndoFailed, heading: titleRef });
   const now = receipt.receipt;
   const about = now === null ? -1 : used.statements.findIndex((row) => row.id === memoryOf(now));
 
@@ -93,6 +108,18 @@ export function MemoriesUsed({
     });
     return () => cancelAnimationFrame(frame);
   }, [isOpen, box]);
+
+  const iconRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const icon = iconRef.current;
+    return () => {
+      // The icon goes with its row when the reply goes on, or when a read comes without memories. The keyboard that was
+      // here goes to the chat, and not to the top of the page.
+      const list = document.getElementById(icon?.getAttribute('aria-controls') ?? '');
+      const at = document.activeElement;
+      if (icon?.contains(at) === true || list?.contains(at) === true) returnFocusToConsentRegion(icon);
+    };
+  }, []);
 
   const isCovered = useContext(PageCovered);
   useEffect(() => {
@@ -120,7 +147,7 @@ export function MemoriesUsed({
         // Opened again while a fix can be undone, it starts there, however far down that is: the time is running.
         initialFocus={now?.kind === 'updated' ? outcomeLine : undefined}
         // Not in a `CustomSection`, which wouldn't pass on what the popover gives its trigger.
-        trigger={<ReplyIcon icon="memories" label={MEMORIES_USED} />}
+        trigger={<ReplyIcon icon="memories" label={MEMORIES_USED} ref={iconRef} />}
       >
         <Stack gap="sm">
           <Text role="body-strong" landing ref={titleRef}>

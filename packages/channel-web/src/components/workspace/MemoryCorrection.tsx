@@ -355,6 +355,8 @@ export function useMemoryReceipt(
   onChanged: () => void,
   options?: {
     onFixUndone?: (fix: MemoryFix) => void;
+    /** Runs when a Fix's Undo didn't work, also if the surface has gone by then. Pass a stable function. */
+    onFixUndoFailed?: () => void;
     /**
      * The surface's list heading (TASK-651): where focus lands when the
      * receipt holds focus and goes away under it — an Undo, or its ten seconds
@@ -369,6 +371,7 @@ export function useMemoryReceipt(
   const [receipt, setReceipt] = useState<MemoryReceiptState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const onFixUndone = options?.onFixUndone;
+  const onFixUndoFailed = options?.onFixUndoFailed;
   const headingRef = options?.heading;
 
   /*
@@ -487,7 +490,7 @@ export function useMemoryReceipt(
   }, [receipt, now, holdsFocus]);
 
   // Every receipt starts its clock and `now` together, so its first paint never
-  // counts from a stale `now` (it would read "Undo 73s" for a frame).
+  // counts from a stale `now` (it would read "73s" for a frame).
   const start = useCallback((next: (at: number) => MemoryReceiptState) => {
     const at = Date.now();
     setNow(at);
@@ -563,9 +566,10 @@ export function useMemoryReceipt(
       } catch {
         landAfterUndo(held, fix.row.id, false);
         setReceipt({ kind: 'fix-undo-failed', fix, status: 'idle' });
+        onFixUndoFailed?.();
       }
     },
-    [agentId, onChanged, onFixUndone, start, holdsFocus, landAfterUndo],
+    [agentId, onChanged, onFixUndone, onFixUndoFailed, start, holdsFocus, landAfterUndo],
   );
 
   const element =

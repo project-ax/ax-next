@@ -2,7 +2,7 @@
 import { freezeClock, NOON, thawClock } from '@/test-utils/time';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { toast, ToastRegion } from '@project-ax/ui';
+import { Thread, toast, ToastRegion } from '@project-ax/ui';
 import { groupReplies, type ReplyGroup } from '@/lib/reply-groups';
 import type { MemoryUsed, ThreadMessage } from '@/lib/workspace-types';
 import { ReplyActions } from '../ReplyActions';
@@ -25,13 +25,18 @@ function show(of: ReplyGroup, { isFinished = true, onCopied = vi.fn() } = {}) {
   const row = (r: ReplyGroup, finished: boolean) => (
     <>
       <ToastRegion />
-      <ReplyActions reply={r} agentId="a1" isFinished={finished} onCopied={onCopied} />
+      <Thread label="Conversation with Quill" conversationKey="c1" contentKey="1">
+        <ReplyActions reply={r} agentId="a1" isFinished={finished} onCopied={onCopied} />
+      </Thread>
+      <input />
     </>
   );
   const { rerender } = render(row(of, isFinished));
   return { onCopied, again: (r: ReplyGroup, finished = true) => rerender(row(r, finished)) };
 }
 const copy = () => screen.getByRole('button', { name: /^Cop(y|ied)$/ });
+const brain = () => screen.getByRole('button', { name: 'Memories used' });
+const list = () => screen.queryByRole('dialog', { name: 'Memories used' });
 const press = (el: HTMLElement) => act(async () => { fireEvent.click(el); });
 const REFUSED = 'We couldn’t copy that. Select the text and copy it instead.';
 const refusals = () => within(screen.getByRole('region', { name: 'Notifications' })).queryAllByText(REFUSED);
@@ -93,13 +98,56 @@ describe('the row', () => {
     expect(screen.queryByTestId('reply-actions')).toBeNull();
   });
 
-  it('stays while its memories are open, also when the reply goes on', async () => {
+  it('keeps only its memories, while they are open, when the reply goes on', async () => {
     const { again } = show(reply({ memoryUsed }));
-    await press(screen.getByRole('button', { name: 'Memories used' }));
+    await press(brain());
     again(reply({ at: '', memoryUsed }), false);
-    expect(screen.getByRole('dialog', { name: 'Memories used' })).toBeVisible();
-    await press(screen.getByRole('button', { name: 'Memories used' }));
+    expect(list()).toBeVisible();
+    // Copy would take half a reply.
+    expect(within(screen.getByTestId('reply-actions')).getAllByRole('button')).toEqual([brain()]);
+    await press(brain());
     expect(screen.queryByTestId('reply-actions')).toBeNull();
+    again(reply({ memoryUsed }));
+    expect(copy()).toBeVisible();
+    expect(list()).toBeNull();
+  });
+
+  it.each([
+    ['Escape in the list', () => list()!.querySelector<HTMLElement>('button')!, (at: HTMLElement) => fireEvent.keyDown(at, { key: 'Escape' })],
+    ['a press on its icon', () => brain(), (at: HTMLElement) => fireEvent.click(at)],
+  ])('hands the keyboard to the chat when %s closes the memories of a reply that goes on', async (_what, at, close) => {
+    const { again } = show(reply({ memoryUsed }));
+    await press(brain());
+    again(reply({ at: '', memoryUsed }), false);
+    act(() => at().focus());
+    close(document.activeElement as HTMLElement);
+    expect(screen.queryByTestId('reply-actions')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Conversation with Quill' }));
+    // What the list does as it goes doesn't take it away again.
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Conversation with Quill' }));
+  });
+
+  it('takes the keyboard from nothing else when it goes', async () => {
+    const { again } = show(reply({ memoryUsed }));
+    const field = screen.getByRole('textbox');
+    act(() => field.focus());
+    again(reply({ at: '', memoryUsed }), false);
+    expect(screen.queryByTestId('reply-actions')).toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('has its list closed when the memories come back after a read without them', async () => {
+    const { again } = show(reply({ memoryUsed }));
+    await press(brain());
+    again(reply());
+    expect(list()).toBeNull();
+    const field = screen.getByRole('textbox');
+    act(() => field.focus());
+    again(reply({ memoryUsed }));
+    expect(brain()).toBeVisible();
+    expect(list()).toBeNull();
+    expect(document.activeElement).toBe(field);
   });
 });
 
@@ -176,5 +224,18 @@ describe('Copy', () => {
     await press(copy());
     expect(copy()).toHaveAccessibleName('Copied');
     await waitFor(() => expect(refusals()).toEqual([]));
+  });
+
+  it('is refused once on screen, whichever reply it was, and not once it has worked for any', async () => {
+    const row = (id: string) => <ReplyActions reply={{ ...reply(), id }} agentId="a1" isFinished onCopied={() => {}} />;
+    render(<><ToastRegion />{row('one')}{row('two')}</>);
+    const [one, two] = screen.getAllByRole('button', { name: 'Copy' }) as [HTMLElement, HTMLElement];
+    writeText.mockRejectedValue(new Error('no'));
+    await press(one);
+    await press(two);
+    expect(refusals()).toHaveLength(1);
+    writeText.mockResolvedValue(undefined);
+    await press(one);
+    expect(refusals()).toEqual([]);
   });
 });

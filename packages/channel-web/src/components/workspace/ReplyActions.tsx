@@ -30,9 +30,15 @@ export function ReplyActions({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const used = reply.memoryUsed !== undefined && reply.memoryUsed.statements.length > 0 ? reply.memoryUsed : undefined;
-  // A finished reply can go on, once an approval is answered. A memory may be half fixed by then, so an open list stays.
-  if (!isFinished && !(isOpen && used !== undefined)) return null;
-  const words = replyWords(reply);
+  const hasMemories = used !== undefined;
+  useEffect(() => {
+    // A read can come without them. When the next one has them again, their list doesn't open by itself.
+    if (!hasMemories) setIsOpen(false);
+  }, [hasMemories]);
+  // A finished reply can go on, once an approval is answered. A memory may be half fixed by then, so an open list stays,
+  // without Copy, which would take half a reply.
+  if (!isFinished && !(isOpen && hasMemories)) return null;
+  const words = isFinished ? replyWords(reply) : '';
   const hasTime = formatTimestamp(reply.at) !== null;
   if (words === '' && used === undefined && !hasTime) return null;
   return (
@@ -46,12 +52,13 @@ export function ReplyActions({
   );
 }
 
+/** The refusal on the page. It stays until somebody closes it, so there is one for all replies, and none once a copy has worked. */
+let refusal = '';
+
 function CopyReply({ words, onCopied }: { words: string; onCopied: () => void }) {
   const [isCopied, setIsCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  // It stays up until somebody closes it, so there is never more than one, and none once a copy has worked.
-  const refusal = useRef('');
   const copy = async () => {
     let error: unknown = null;
     try {
@@ -60,12 +67,12 @@ function CopyReply({ words, onCopied }: { words: string; onCopied: () => void })
       error = e ?? new Error('refused');
     }
     clearTimeout(timer.current);
-    toast.dismiss(refusal.current);
+    toast.dismiss(refusal);
     setIsCopied(error === null);
     if (error !== null) {
       // The error names the refusal, never the words.
       logRequestFailure(error, 'reply-copy');
-      refusal.current = toast.show({ title: COPY_REFUSED, tone: 'danger' });
+      refusal = toast.show({ title: COPY_REFUSED, tone: 'danger' });
       return;
     }
     timer.current = setTimeout(() => setIsCopied(false), COPIED_MS);
