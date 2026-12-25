@@ -44,6 +44,7 @@ it.skipIf(!HAVE_BINARY)('an agent writes a draft and offers it, and reads what t
     SKILL_PROPOSE_DESCRIPTOR.name,
     createSkillProposeExecutor({
       userFilesRoot: files,
+      toldSkills: [],
       client: {
         call: async (action: string, payload: unknown) => {
           sent.push([action, payload]);

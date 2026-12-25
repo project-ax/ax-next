@@ -19,7 +19,7 @@ import { constants as fsConstants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { IpcClient, SkillProposeRequest, SkillProposeResponse, ToolCall } from '@ax/ipc-protocol';
 import { checkDraftPath } from '@ax/tool-skill-propose';
-import { withoutToldTitle } from './told-title.js';
+import { withoutToldTitle, type ToldSkill } from './told-title.js';
 
 const KIB = 1024;
 const MAX_FILES = 16;
@@ -40,11 +40,13 @@ export interface CreateSkillProposeExecutorOptions {
   /** The agent's home (`AX_USERFILES_ROOT`). Drafts are read from `.skill-draft/` in it, and from nowhere else. */
   userFilesRoot: string;
   client: Pick<IpcClient, 'call'>;
+  /** The skills this agent was told about, as the host listed them. Their titles are in the descriptions it copies from. */
+  toldSkills: readonly ToldSkill[];
 }
 
 const wrong = (what: string): Error => new Error(`skill_propose: ${what}`);
 
-export function createSkillProposeExecutor({ userFilesRoot, client }: CreateSkillProposeExecutorOptions) {
+export function createSkillProposeExecutor({ userFilesRoot, client, toldSkills }: CreateSkillProposeExecutorOptions) {
   return async function execute(call: ToolCall): Promise<SkillProposeResponse> {
     const input = (call.input ?? {}) as Record<string, unknown>;
     // A call that was held for a yes before this release has no `asked`.
@@ -73,7 +75,7 @@ export function createSkillProposeExecutor({ userFilesRoot, client }: CreateSkil
     const files = await readExtraFiles(draftDir);
 
     const request: SkillProposeRequest = {
-      manifestYaml: replaces === undefined ? manifestYaml : withoutToldTitle(manifestYaml),
+      manifestYaml: withoutToldTitle(manifestYaml, toldSkills, replaces),
       bodyMd,
       files,
       asked,

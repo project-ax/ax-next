@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillProposeRequestSchema } from '@ax/ipc-protocol';
+import { parseSkillManifest } from '@ax/skills-parser';
 import { createSkillProposeExecutor } from '../skill-propose-executor.js';
 
 // Drafts live under `<home>/.skill-draft/<id>/`, where the home is the agent's
@@ -21,6 +22,12 @@ const FRONTMATTER = 'title: Commit style\ndescription: How we write commits.';
 const STEPS = '# Commit style\n---\nUse imperative mood.\n';
 const SKILL_MD = `---\n${FRONTMATTER}\n---\n${STEPS}`;
 
+/** What this agent's list said when its sandbox opened. */
+const TOLD = [
+  { id: 'commit-style', title: 'Commit style', description: 'How we write commits.' },
+  { id: 'compare-quotes', title: 'Supplier check', description: 'Compares quotes.' },
+];
+
 const dirOf = (id = 'commit-style') => path.join(home, '.skill-draft', id);
 
 async function write(files: Record<string, string | Uint8Array>, id?: string): Promise<void> {
@@ -34,7 +41,7 @@ async function write(files: Record<string, string | Uint8Array>, id?: string): P
 /** Call the tool. `answer` is what the host says. */
 function propose(input: Record<string, unknown> = {}, answer: unknown = { status: 'offered' }) {
   const call = vi.fn(async (_action: string, _payload: unknown) => answer);
-  const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never });
+  const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never, toldSkills: TOLD });
   return { call, out: execute({ id: 't1', name: 'skill_propose', input: { path: dirOf(), asked: true, ...input } }) };
 }
 
@@ -64,17 +71,17 @@ describe('skill_propose', () => {
     expect(SkillProposeRequestSchema.safeParse(call.mock.calls[0]![1]).success).toBe(true);
   });
 
-  it('takes off the title that a change copied from the agent’s list, and leaves a new skill alone', async () => {
-    const copied = '---\ntitle: Supplier check\ndescription: "Supplier check: Compares quotes."\n---\nSteps.\n';
-    await write({ 'SKILL.md': copied });
-    const change = propose({ replaces: 'compare-quotes' });
-    await change.out;
-    expect(change.call.mock.calls[0]![1]).toMatchObject({ manifestYaml: 'title: Supplier check\ndescription: Compares quotes.\n' });
-
-    await write({ 'SKILL.md': copied });
-    const fresh = propose();
-    await fresh.out;
-    expect(fresh.call.mock.calls[0]![1]).toMatchObject({ manifestYaml: 'title: Supplier check\ndescription: "Supplier check: Compares quotes."' });
+  // More of it in told-title.test.ts.
+  it.each([
+    ['a change', { replaces: 'compare-quotes' }, 'Compares quotes.'],
+    ['a change of another skill', { replaces: 'commit-style' }, 'Supplier check: Compares quotes.'],
+    ['a new skill', {}, 'Compares quotes.'],
+  ])('takes the title that the agent’s list put in front off %s', async (_what, input, description) => {
+    await write({ 'SKILL.md': '---\ntitle: Vendor check\ndescription: "Supplier check: Compares quotes."\n---\nSteps.\n' });
+    const { call, out } = propose(input);
+    await out;
+    const { manifestYaml } = call.mock.calls[0]![1] as { manifestYaml: string };
+    expect(parseSkillManifest(`name: x\n${manifestYaml}`)).toMatchObject({ value: { title: 'Vendor check', description } });
   });
 
   it('takes Windows line ends and a byte order mark', async () => {
@@ -126,7 +133,7 @@ describe('skill_propose', () => {
       const call = vi.fn(async () => {
         throw new Error('host is gone');
       });
-      const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never });
+      const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never, toldSkills: TOLD });
       await expect(execute({ id: 't1', name: 'skill_propose', input: { path: dirOf(), asked: true } })).rejects.toThrow('host is gone');
       expect(await drafts()).toEqual(['commit-style']);
     });
@@ -136,7 +143,7 @@ describe('skill_propose', () => {
         await fs.rm(dirOf(), { recursive: true });
         return { status: 'offered' };
       });
-      const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never });
+      const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never, toldSkills: TOLD });
       expect(await execute({ id: 't1', name: 'skill_propose', input: { path: dirOf(), asked: true } })).toMatchObject({ status: 'offered' });
     });
   });

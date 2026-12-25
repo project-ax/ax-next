@@ -116,7 +116,7 @@ describe('materializeFetchedSkills', () => {
     await fromEnvironment(viaEnv, [{ id: 'meeting-notes', files }]);
 
     const { client } = host([listed('meeting-notes')], (id) => ({ id, files }));
-    expect(await materializeFetchedSkills(client, viaAx)).toEqual({ loaded: 1, failed: [] });
+    expect(await materializeFetchedSkills(client, viaAx)).toMatchObject({ loaded: 1, failed: [] });
 
     expect(await tree(viaAx)).toEqual(await tree(viaEnv));
     expect((await tree(viaAx))['skills/']).toBe('555');
@@ -140,7 +140,7 @@ describe('materializeFetchedSkills', () => {
       id,
       files: [{ path: 'SKILL.md', contents: 'not the connector' }],
     }));
-    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 1, failed: [] });
+    expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 1, failed: [] });
 
     expect(opened).toEqual(['meeting-notes']);
     expect(await skillText('mail')).toBe(skillMd('mail'));
@@ -156,13 +156,13 @@ describe('materializeFetchedSkills', () => {
       open -= 1;
       return { id, files: textOnly(id) };
     });
-    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 30, failed: [] });
+    expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 30, failed: [] });
     expect(most).toBe(8);
     expect(await fs.readdir(path.join(root, 'skills'))).toHaveLength(30);
   });
 
   it('leaves the folder alone when there is nothing to fetch', async () => {
-    expect(await materializeFetchedSkills(host([]).client, root)).toEqual({ loaded: 0, failed: [] });
+    expect(await materializeFetchedSkills(host([]).client, root)).toMatchObject({ loaded: 0, failed: [] });
     expect(await fs.readdir(root)).toEqual([]);
   });
 });
@@ -187,6 +187,15 @@ describe('what the agent is told a skill is called', () => {
     // Not a byte of the others is touched.
     expect(await skillText('meeting-notes')).toBe(skillMd('meeting-notes'));
   });
+
+  it('is on record as it was told: every skill of the list that is in the folder now, as a note too', async () => {
+    await fromEnvironment(root, [{ id: 'mail', files: textOnly('mail') }]);
+    const skills = [listed('compare-quotes', { title: 'Supplier check' }), listed('gone', { title: 'Odd one' }), listed('mail', { title: 'Post' })];
+    const { client } = host(skills, (id) => (id === 'gone' ? null : { id, files: textOnly(id) }));
+    const { told, failed } = await materializeFetchedSkills(client, root);
+    expect(failed).toEqual(['gone']);
+    expect(told).toEqual(skills.slice(0, 2));
+  });
 });
 
 describe('a skill that cannot be loaded', () => {
@@ -197,7 +206,7 @@ describe('a skill that cannot be loaded', () => {
       if (id === 'salary-review') throw new IpcRequestError('INTERNAL', 500, `SECRET ${title}`);
       return { id, files: textOnly(id) };
     });
-    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 1, failed: ['salary-review'] });
+    expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 1, failed: ['salary-review'] });
 
     const { manifestYaml, bodyMd } = splitSkillMd(await skillText('salary-review'))!;
     expect(parseSkillManifest(manifestYaml)).toMatchObject({
@@ -242,7 +251,7 @@ describe('a skill that cannot be loaded', () => {
     ['no answer at all', null],
   ])('%s leaves the note, not half a skill', async (_what, answer) => {
     const { client } = host([listed('odd')], () => answer);
-    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: ['odd'] });
+    expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 0, failed: ['odd'] });
 
     await expectStub('odd');
     expect((await fs.readdir(root))).toEqual(['skills']);
@@ -258,7 +267,7 @@ describe('a skill that cannot be loaded', () => {
       listed('meeting-notes'),
       listed('meeting-notes'),
     ]);
-    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 1, failed: [] });
+    expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 1, failed: [] });
     expect(opened).toEqual(['meeting-notes']);
     expect(await fs.readdir(root)).toEqual(['skills']);
     expect(await fs.readdir(path.join(root, 'skills'))).toEqual(['meeting-notes']);
@@ -279,7 +288,7 @@ describe('a skill that cannot be loaded', () => {
         if (target === skillDir() && (await refuses())) throw Object.assign(new Error('no'), { code: 'EPERM' });
         return chmod(target, mode);
       });
-      expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: ['meeting-notes'] });
+      expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 0, failed: ['meeting-notes'] });
     }
 
     it('and leaves the note', async () => {
@@ -308,7 +317,7 @@ describe('a skill that cannot be loaded', () => {
       await fs.writeFile(path.join(root, 'skills', id, 'SKILL.md'), 'already here');
       return { id, files: textOnly(id) };
     });
-    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: ['meeting-notes'] });
+    expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 0, failed: ['meeting-notes'] });
     expect(await skillText('meeting-notes')).toBe('already here');
     expect(await modeOf(path.join(root, 'skills'))).toBe(0o555);
   });
@@ -335,7 +344,7 @@ describe('a skill that cannot be loaded', () => {
     await new Promise<void>((resolve) => server.listen(socketPath, resolve));
     const client = createIpcClient({ runnerEndpoint: `unix://${socketPath}`, token: 'tok' });
     try {
-      expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 1, failed: ['huge'] });
+      expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 1, failed: ['huge'] });
     } finally {
       await client.close();
       await new Promise((resolve) => server.close(resolve));
@@ -371,7 +380,7 @@ describe('more skills than there is room for', () => {
       await new Promise((resolve) => setTimeout(resolve, 20 - (ids.indexOf(id) % 8) * 2));
       return { id, files: thousandBytes(id) };
     });
-    expect(await materializeFetchedSkills(client, root, 5_000)).toEqual({ loaded: 5, failed: ids.slice(5) });
+    expect(await materializeFetchedSkills(client, root, 5_000)).toMatchObject({ loaded: 5, failed: ids.slice(5) });
 
     expect(await loadedIds()).toEqual(ids.slice(0, 5));
     for (const id of ids.slice(5)) await expectStub(id);
@@ -387,7 +396,7 @@ describe('more skills than there is room for', () => {
       id,
       files: id === 'skill-01' ? thousandBytes(id) : textOnly(id),
     }));
-    expect(await materializeFetchedSkills(client, root, 500)).toEqual({ loaded: 1, failed: ['skill-01', 'skill-02'] });
+    expect(await materializeFetchedSkills(client, root, 500)).toMatchObject({ loaded: 1, failed: ['skill-01', 'skill-02'] });
   });
 
   it('a skill that never answers does not hold up the others, or use any room', async () => {
@@ -403,7 +412,7 @@ describe('more skills than there is room for', () => {
     const done = materializeFetchedSkills(client, root, 29_000);
     await answered;
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(await done).toEqual({ loaded: 29, failed: ['skill-00'] });
+    expect(await done).toMatchObject({ loaded: 29, failed: ['skill-00'] });
   });
 
   it('has room for 32 MiB', async () => {
@@ -417,7 +426,7 @@ describe('more skills than there is room for', () => {
         { path: 'a.md', contents: quarter },
       ],
     }));
-    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 64, failed: many.slice(64) });
+    expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 64, failed: many.slice(64) });
   });
 });
 
@@ -430,7 +439,7 @@ describe('a host that is failing or slow', () => {
       },
     } as unknown as IpcClient;
 
-    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: [] });
+    expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 0, failed: [] });
     expect(await fs.readdir(path.join(root, 'skills'))).toEqual(['mail']);
     expect(await modeOf(path.join(root, 'skills'))).toBe(0o555);
     expect(logs()).toEqual([{ event: 'skill_list_failed', code: 'INTERNAL', name: 'IpcRequestError' }]);
@@ -441,7 +450,7 @@ describe('a host that is failing or slow', () => {
     const client = { call: () => new Promise(() => undefined) } as unknown as IpcClient;
     const done = materializeFetchedSkills(client, root);
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(await done).toEqual({ loaded: 0, failed: [] });
+    expect(await done).toMatchObject({ loaded: 0, failed: [] });
     expect(logs()).toEqual([expect.objectContaining({ event: 'skill_list_failed', code: 'timeout' })]);
   });
 
@@ -461,7 +470,7 @@ describe('a host that is failing or slow', () => {
     const done = materializeFetchedSkills(client, root);
     await busy;
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(await done).toEqual({ loaded: 1, failed: ids.slice(1) });
+    expect(await done).toMatchObject({ loaded: 1, failed: ids.slice(1) });
 
     expect(opened).toHaveLength(9);
     expect(await skillText('skill-0')).toBe(skillMd('skill-0'));

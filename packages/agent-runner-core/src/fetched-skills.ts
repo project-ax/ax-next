@@ -34,7 +34,7 @@ import {
   writeSkillFiles,
   type SkillFile,
 } from './skill-files.js';
-import { skillMdWithToldTitle, withToldTitle } from './told-title.js';
+import { skillMdWithToldTitle, withToldTitle, type ToldSkill } from './told-title.js';
 
 const OPENS_AT_ONCE = 8;
 /**
@@ -55,6 +55,8 @@ export interface FetchedSkills {
   loaded: number;
   /** Ids on the list that couldn't be loaded. */
   failed: string[];
+  /** What the agent finds in the folder, loaded or as a note, as the host listed it. */
+  told: ToldSkill[];
 }
 
 export async function materializeFetchedSkills(
@@ -69,7 +71,7 @@ export async function materializeFetchedSkills(
       ({ skills } = (await clock.within(() => client.call('skill.list', {}))) as SkillListResponse);
     } catch (err) {
       log('skill_list_failed', err);
-      return { loaded: 0, failed: [] };
+      return { loaded: 0, failed: [], told: [] };
     }
 
     const withIds = skills.filter((s) => SKILL_ID_RE.test(s.id));
@@ -81,7 +83,7 @@ export async function materializeFetchedSkills(
     const onDisk = new Set(await namesIn(skillsDir));
     // Keyed by id, so a repeated one is fetched once.
     const wanted = new Map(withIds.filter((s) => !onDisk.has(s.id)).map((s) => [s.id, s]));
-    if (wanted.size === 0) return { loaded: 0, failed: [] };
+    if (wanted.size === 0) return { loaded: 0, failed: [], told: [] };
 
     let arrivedBytes = 0;
     const open = async (skill: ListedSkill): Promise<SkillFile[]> => {
@@ -129,7 +131,7 @@ export async function materializeFetchedSkills(
     } finally {
       await fs.chmod(skillsDir, 0o555);
     }
-    return { loaded: wanted.size - failed.length, failed };
+    return { loaded: wanted.size - failed.length, failed, told: [...wanted.values()] };
   } finally {
     clock.stop();
   }

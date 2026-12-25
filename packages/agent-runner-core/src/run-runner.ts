@@ -588,8 +588,7 @@ async function runRunnerInner(
   // is awaited before anything looks in the skills folder. A skill that won't
   // load never fails the chat. A folder that can't be used does, as it would for
   // the connectors in it.
-  const skillsFetched = materializeFetchedSkills(client, env.claudeConfigDir).then(
-    () => undefined,
+  const skillsFetched = materializeFetchedSkills(client, env.claudeConfigDir).catch(
     (err: unknown) => ({ err }),
   );
 
@@ -680,10 +679,11 @@ async function runRunnerInner(
   };
   await materializeUploadsForConversation();
 
-  const folderFault = await skillsFetched;
-  if (folderFault !== undefined) {
+  // Once, for as long as this process runs: a changed list gets a new sandbox.
+  const fetchedSkills = await skillsFetched;
+  if ('err' in fetchedSkills) {
     process.stderr.write(
-      `${JSON.stringify({ event: 'skills_folder_failed', ...faultLogFields(folderFault.err) })}\n`,
+      `${JSON.stringify({ event: 'skills_folder_failed', ...faultLogFields(fetchedSkills.err) })}\n`,
     );
     await client.close();
     return 2;
@@ -792,7 +792,7 @@ async function runRunnerInner(
   if (tools.some((t) => t.name === SKILL_PROPOSE_TOOL_NAME && t.executesIn === 'sandbox')) {
     localDispatcher.register(
       SKILL_PROPOSE_TOOL_NAME,
-      createSkillProposeExecutor({ userFilesRoot: env.userFilesRoot, client }),
+      createSkillProposeExecutor({ userFilesRoot: env.userFilesRoot, client, toldSkills: fetchedSkills.told }),
     );
   }
 

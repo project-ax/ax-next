@@ -273,6 +273,33 @@ describe('runRunner — fetched skills', () => {
     expect(seen).toEqual({ text: SKILL_MD, mode: 0o555 });
   });
 
+  it('and a draft made from what the agent was told goes out without the title we put in front', async () => {
+    const proposed: unknown[] = [];
+    const original = fakeClient.call.getMockImplementation()!;
+    fakeClient.call.mockImplementation(async (action: string, input: unknown) => {
+      if (action === 'skill.list') {
+        return { skills: [{ id: 'meeting-notes', title: 'Weekly notes', description: 'Writes them up.', revision: 'r1' }] };
+      }
+      if (action === 'skill.open') return oneSkill['skill.open']();
+      if (action === 'tool.list') return { tools: [{ name: 'skill_propose', executesIn: 'sandbox', inputSchema: {} }] };
+      if (action === 'skill.propose') return proposed.push(input), { status: 'offered' };
+      return original(action, input);
+    });
+    const code = await runRunner(({ localDispatcher }) => ({
+      run: async () => {
+        const told = readFileSync(path.join(SKILLS, 'meeting-notes', 'SKILL.md'), 'utf8');
+        expect(told).toContain('Weekly notes: Writes them up.');
+        const draft = path.join(HOME, '.skill-draft', 'meeting-notes');
+        await fs.mkdir(draft, { recursive: true });
+        await fs.writeFile(path.join(draft, 'SKILL.md'), told);
+        await localDispatcher.execute({ id: 't1', name: 'skill_propose', input: { path: draft, asked: true, replaces: 'meeting-notes' } });
+        return 0;
+      },
+    }), seams(fakeEnv));
+    expect(code).toBe(0);
+    expect(proposed).toEqual([expect.objectContaining({ manifestYaml: 'name: meeting-notes\ndescription: Writes them up.\n' })]);
+  });
+
   it('are fetched while the rest of the start-up goes on, not after it', async () => {
     let uploadsAsked = (): void => undefined;
     const uploads = new Promise<void>((resolve) => (uploadsAsked = resolve));

@@ -69,18 +69,71 @@ describe('skillMdWithToldTitle', () => {
 });
 
 describe('withoutToldTitle', () => {
-  it('takes off the title a draft copied from the list', () => {
-    const yaml = withoutToldTitle('title: Supplier check\ndescription: "Supplier check: Compares quotes."\nversion: 1.0\n');
-    expect(yaml).toBe('title: Supplier check\ndescription: Compares quotes.\nversion: 1.0\n');
+  const QUOTES = { id: 'compare-quotes', title: 'Supplier check', description: DESCRIPTION };
+  const NOORS = { id: 'compare-quotes-company', title: 'Compare quotes (Noor Haddad)', description: DESCRIPTION };
+  const VOICE = { id: 'brand-voice', title: 'Brand voice', description: 'Brand voice: how we write.' };
+  const HEBREW = { id: 'skill', title: 'השוואת הצעות', description: DESCRIPTION };
+  const LIST = [QUOTES, NOORS, VOICE, HEBREW];
+  const draft = (title: string, description: string): string => `title: ${title}\ndescription: ${JSON.stringify(description)}\nversion: 1.0\n`;
+  /** The description that is left of a draft's. */
+  const left = (title: string, description: string, replaces?: string, list = LIST): unknown => {
+    const parsed = parseSkillManifest(`name: x\n${withoutToldTitle(draft(title, description), list, replaces)}`);
+    return parsed.ok ? parsed.value.description : parsed;
+  };
+
+  it.each([
+    ['keeps its title', 'Supplier check', QUOTES],
+    ['gets another title', 'Vendor check', QUOTES],
+    ['gets its first title in Latin letters', 'Compare offers', HEBREW],
+  ])('takes off what we put in front of a skill that %s', (_what, title, skill) => {
+    expect(left(title, withToldTitle(skill, 'Compares every quote.'), skill.id)).toBe('Compares every quote.');
+  });
+
+  it('takes it off a new skill made from any that is listed, whatever its own title is', () => {
+    expect(left('My quotes', withToldTitle(NOORS, DESCRIPTION))).toBe(DESCRIPTION);
+    expect(left('My quotes', withToldTitle(QUOTES, DESCRIPTION))).toBe(DESCRIPTION);
+  });
+
+  it('leaves the description short enough to save', () => {
+    const own = 'd'.repeat(235);
+    expect(left('Vendor check', withToldTitle(QUOTES, own), QUOTES.id)).toBe(own);
   });
 
   it.each([
-    ['another title', 'title: Supplier check\ndescription: "Quotes: compares them."'],
-    ['nothing after it', 'title: Supplier check\ndescription: "Supplier check: "'],
-    ['no title', 'description: "Supplier check: Compares quotes."'],
+    ['of a skill we put nothing in front of', 'Brand voice', VOICE.description, VOICE.id],
+    ['of a new skill called like one we put nothing in front of', 'Our voice', VOICE.description, undefined],
+    ['with the title of another skill than the one it changes', 'Supplier check', `Supplier check: ${DESCRIPTION}`, NOORS.id],
+    ['with its own new title, which was never on the list', 'Vendor check', `Vendor check: ${DESCRIPTION}`, QUOTES.id],
+    ['with a title and no more', 'Supplier check', 'Supplier check:', QUOTES.id],
+    ['of a skill that isn’t on the list', 'Supplier check', `Supplier check: ${DESCRIPTION}`, 'gone-since'],
+  ])('keeps a description %s whole', (_what, title, description, replaces) => {
+    expect(left(title, description, replaces)).toBe(description);
+  });
+
+  // Renamed to what its own description begins with.
+  it('takes one of two off, and leaves the only one, when the person’s own words begin like the title', () => {
+    const skill = { ...VOICE, id: 'tone' };
+    expect(withToldTitle(skill, skill.description)).toBe('Brand voice: Brand voice: how we write.');
+    expect(left('Our voice', withToldTitle(skill, skill.description), 'tone', [skill])).toBe(skill.description);
+    expect(left('Our voice', skill.description, 'tone', [skill])).toBe(skill.description);
+  });
+
+  it('takes off the whole of the longer of two that begin alike', () => {
+    const [short, long] = [{ ...QUOTES, title: 'Quotes' }, { ...NOORS, title: 'Quotes: the long way' }];
+    expect(left('Mine', withToldTitle(long, DESCRIPTION), undefined, [short, long])).toBe(DESCRIPTION);
+  });
+
+  it('changes nothing else in the draft', () => {
+    expect(withoutToldTitle(draft('Vendor check', withToldTitle(QUOTES, 'Compares quotes.')), LIST, QUOTES.id)).toBe(
+      'title: Vendor check\ndescription: Compares quotes.\nversion: 1.0\n',
+    );
+  });
+
+  it.each([
+    ['no description', 'title: Supplier check'],
     ['broken YAML', 'title: Supplier check\ndescription: Supplier check: Compares quotes.'],
     ['no YAML', ''],
   ])('leaves a draft with %s as it is', (_what, yaml) => {
-    expect(withoutToldTitle(yaml)).toBe(yaml);
+    expect(withoutToldTitle(yaml, LIST, QUOTES.id)).toBe(yaml);
   });
 });
