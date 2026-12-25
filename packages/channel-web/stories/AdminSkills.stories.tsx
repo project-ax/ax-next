@@ -1,6 +1,8 @@
 import type { Meta } from '@storybook/react-vite';
 import { expect, userEvent, within } from 'storybook/test';
 import {
+  answerLost,
+  cantDelete,
   changedInTheRawText,
   changedMeanwhile,
   changedTwice,
@@ -53,6 +55,19 @@ export const DeleteYours = asks('Expense check', /except yours/);
 export const DeleteColleagues = asks('Ticket triage', /Only Dana Kim’s keep it/);
 export const DeleteLeavers = asks('Quarterly business review: slides and talking points for all', /nobody keeps it/);
 
+export const CouldntDelete = screen({
+  path: '/workspace/settings/skills',
+  heading: 'Skills',
+  answers: cantDelete,
+  showsFailure: true,
+  play: async () => {
+    await userEvent.click(await body().findByRole('button', { name: 'Actions for Brand voice' }));
+    await userEvent.click(await body().findByRole('menuitem', { name: 'Delete' }));
+    await userEvent.click(within(await body().findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    await body().findByText('You can’t delete this skill any more.');
+  },
+});
+
 /* A new one. */
 const adding = (answers: Answers, more: More = {}) =>
   screen({ path: '/workspace/settings/skills/workspace/new', heading: 'Add a skill', answers, ...more });
@@ -63,6 +78,10 @@ const fills = then(
 );
 export const Add = adding(editing());
 export const NameTaken = adding(nameTaken, { showsFailure: true, play: then(fills, press(['Add skill'], /already has a skill called/)) });
+export const NameMaybeYours = adding(answerLost(), {
+  showsFailure: true,
+  play: then(fills, press(['Add skill'], /couldn’t save this just now/), press(['Add skill'], /It may be yours/)),
+});
 
 /* One that everyone has. */
 const edit = (answers: Answers, { heading = 'Edit Ticket triage', ...more }: More = {}) =>
@@ -81,6 +100,17 @@ export const Unsaved = edit(editing(), { play: types });
 export const Files = edit(editing(), {
   showsFailure: true,
   play: then(press(['Add file'], 'Name of file 3'), type('Name of file 3', 'First Reply.md'), async () => void (await body().findByText(/^Use lowercase letters/))),
+});
+export const RemoveFile = edit(editing(), { play: press(['Remove tone.md'], 'Its text goes with it.') });
+/** The keyboard is on Add file, wherever on the page they were. */
+export const FileRemoved = edit(editing(), {
+  play: async () => {
+    await press(['Remove first-reply.md'], 'Its text goes with it.')();
+    await userEvent.click(body().getByRole('button', { name: 'Remove file' }));
+    await settled();
+    await expect(body().getByRole('button', { name: 'Add file' })).toHaveFocus();
+    await expect(body().getByRole('textbox', { name: 'Name of file 1' })).toHaveValue('tone.md');
+  },
 });
 export const Advanced = edit(editing(), { play: press(['Advanced'], /Agents know this skill by its id/) });
 const showsRaw = then(press(['Advanced'], 'Edit the raw text'), async () => userEvent.click(body().getByRole('checkbox', { name: 'Edit the raw text' })));

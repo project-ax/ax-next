@@ -217,7 +217,6 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
     onChange: (value: string) => change({ [name]: value }),
     error: trouble?.about === name ? trouble.message : undefined,
     readOnly: busy,
-    ref: fields[name],
   });
   const both = comparing && skill !== null ? compare(draft, skill, (connector) => names.get(connector) ?? connector) : null;
   const submitLabel =

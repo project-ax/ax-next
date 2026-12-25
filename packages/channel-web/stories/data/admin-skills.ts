@@ -57,6 +57,8 @@ export const companySkills: Answers = {
     ],
   },
 };
+/** Someone took their admin rights away meanwhile. */
+export const cantDelete: Answers = { ...companySkills, 'DELETE /admin/skills/brand-voice': status(403, { error: 'forbidden' }) };
 export const noCompanySkills: Answers = { 'GET /admin/skills': { skills: [] } };
 
 const at = `/admin/skills/${ID}`;
@@ -117,7 +119,13 @@ export const hostileMeanwhile = meanwhile({}, {
 
 /** Every save is answered with this. */
 const saveSays = (answer: unknown): Answers => ({ ...editing(), [`PUT ${at}`]: answer as object, 'POST /admin/skills': answer as object });
-export const nameTaken = saveSays(refused(409, 'title-taken', 'The company already has a skill called “Ticket triage”.'));
+const TAKEN = refused(409, 'title-taken', 'The company already has a skill called “Ticket triage”.');
+export const nameTaken = saveSays(TAKEN);
+/** The first Add worked, and its answer never came. */
+export function answerLost(): Answers {
+  const answers = [status(504), TAKEN];
+  return { ...editing(), 'POST /admin/skills': () => answers.shift() ?? TAKEN };
+}
 export const warned = saveSays(refused(422, 'unsafe', 'Check this before you save. It seems to send a password or key somewhere.'));
 export const unchecked = saveSays(refused(422, 'unchecked', 'We couldn’t check this one. Read it closely before you save it.'));
 export const tooBig = saveSays(status(413, { error: 'body-too-large' }));
