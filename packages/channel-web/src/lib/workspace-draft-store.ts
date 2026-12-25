@@ -31,6 +31,15 @@ export interface DraftFile extends WorkspaceAttachment {
   file: File;
 }
 
+/** A message that went out and seemed to be lost: all the agent gets, its files, and what was in its chat before it. */
+export interface Lost {
+  text: string;
+  attachments: readonly unknown[];
+  /** By id. Not there when the page was behind, and couldn't say. */
+  notThis?: ReadonlySet<string> | undefined;
+  written?: Written;
+}
+
 export interface Draft {
   text: string;
   /** When its words were begun ({@link nextMoment}). */
@@ -45,6 +54,8 @@ export interface Draft {
   sending: boolean;
   /** Why it didn't go. */
   problem: string | null;
+  /** The message these words were, for as long as they are the same ones. Its chat can turn out to have it. */
+  lost: Lost | null;
 }
 
 /** What a message is made of. */
@@ -59,7 +70,7 @@ export type Place = string;
 export const START_PAGE: Place = 'start-page';
 export const chatPlace = (agentId: string, conversationId: string | null): Place => JSON.stringify([agentId, conversationId]);
 
-const EMPTY: Draft = { text: '', begun: 0, files: [], skills: [], forAgent: null, sending: false, problem: null };
+const EMPTY: Draft = { text: '', begun: 0, files: [], skills: [], forAgent: null, sending: false, problem: null, lost: null };
 const drafts = new Map<Place, Draft>();
 const listeners = new Set<() => void>();
 
@@ -115,6 +126,7 @@ export function clearSent(place: Place, sent: Written): void {
     forAgent: null,
     sending: false,
     problem: null,
+    lost: null,
   }));
 }
 
@@ -125,7 +137,7 @@ export function getDraft(agentId: string, conversationId: string | null): string
 
 /** Record the draft as the person types it. An empty one is forgotten. */
 export function setDraft(agentId: string, conversationId: string | null, value: string): void {
-  changeDraft(chatPlace(agentId, conversationId), () => ({ text: value, problem: null }));
+  changeDraft(chatPlace(agentId, conversationId), () => ({ text: value, problem: null, lost: null }));
 }
 
 /**
@@ -136,11 +148,11 @@ export function moveDraft(agentId: string, from: string | null, to: string | nul
   if (from === to) return;
   const left = readDraft(chatPlace(agentId, from));
   drafts.delete(chatPlace(agentId, from));
-  addToDraft(agentId, to, left);
+  addToDraft(agentId, to, { ...left, lost: null });
 }
 
 /** Puts a message back in a chat's composer, with what is there by now. The older words come first. */
-export function addToDraft(agentId: string, conversationId: string | null, back: Written & Pick<Draft, 'begun'>): void {
+export function addToDraft(agentId: string, conversationId: string | null, back: Written & Pick<Draft, 'begun'> & Partial<Pick<Draft, 'lost'>>): void {
   changeDraft(chatPlace(agentId, conversationId), (there) => {
     const words = [there, back].filter((d) => d.text.trim() !== '').sort((a, b) => a.begun - b.begun);
     return {
@@ -148,6 +160,7 @@ export function addToDraft(agentId: string, conversationId: string | null, back:
       begun: words[0]?.begun ?? there.begun,
       files: [...there.files, ...back.files],
       skills: withSkills(there.skills, back.skills),
+      lost: words.length > 1 ? null : (back.lost ?? null),
     };
   });
 }

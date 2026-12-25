@@ -434,6 +434,20 @@ it('a message from the start page the host never kept is back in the box, with w
   expect(readDraft(chatPlace('a-quill', HERE))).toMatchObject({ text: 'Which one?', skills: [{ id: QUOTES.id, mine: true, title: 'Compare quotes' }] });
 });
 
+it('and is only in the chat when it turns out that the host did keep it', async () => {
+  const written = { text: 'Which one?', files: [], skills: [QUOTES] };
+  const text = 'Use the skill “Compare quotes”.\n\nWhich one?';
+  render(<Shell pendingReply={{ reqId: 'r-1', conversationId: HERE, text, attachments: [], written }} />);
+  await waitFor(() => expect(seen('Which one?')).toHaveLength(1));
+  await act(async () => stream.onError('Gmail isn’t signed in yet.', { messageNotSaved: true }));
+  threads[HERE]!.push({ kind: 'user', id: 'm-1', text: 'Which one?', asSent: text });
+  await goTo(LAST);
+  await goTo(HERE);
+  expect(seen('Which one?')).toHaveLength(1);
+  expect(field()).toHaveValue('');
+  expect(tags()).toEqual([]);
+});
+
 it('what a message from the start page went without is said once the voice that says it is there', async () => {
   const changes: MutationRecord[] = [];
   const watch = new MutationObserver((records) => changes.push(...records));

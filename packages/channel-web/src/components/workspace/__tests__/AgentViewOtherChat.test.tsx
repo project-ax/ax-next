@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState, type ComponentProps } from 'react';
+import { useState, type ComponentProps, type ReactElement } from 'react';
 import { uploadAttachment, type AttachmentUploadResult } from '@/lib/attachment-upload';
 import { continuationActions } from '@/lib/continuation-actions';
 import { CONVERSATION_READ_ONLY, ConversationReadOnlyError } from '@/lib/conversation-read-only';
@@ -907,6 +907,302 @@ describe('a message that didn’t go out, when something else comes', () => {
     shell.open(HERE);
     await screen.findByText(`in ${HERE}`);
     expect(field()).toHaveValue('look at this');
+  });
+});
+
+describe('a message is in its chat or in the box, not in both', () => {
+  const failed = new WorkspaceApiError('/api/chat/messages', 503);
+  const RESEND = { name: 'Resend' };
+  type Thread = AgentDetail['thread'];
+  /** From now on this chat has `text`, and what came after it. */
+  const saved = (text: string, extra: object = {}, after: Thread = [], live: Partial<AgentDetail> = {}) =>
+    agentMock.mockImplementation(async (_id, conversationId = HERE) => {
+      const read = chat(conversationId);
+      return conversationId === HERE ? { ...read, ...live, thread: [...read.thread, { kind: 'user', id: 'u-saved', text, ...extra } as Thread[number], ...after] } : read;
+    });
+  const box = () => (field() as HTMLTextAreaElement).value;
+  const places = (text: string) => ({ chat: screen.queryAllByText(text, { ignore: 'textarea' }).length, box: box() });
+  const awayAndBack = async () => {
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+  };
+  /** Sent, and nobody answered whether it arrived. */
+  const loseAnswer = async (text: string) => {
+    type(text);
+    sendMock.mockRejectedValueOnce(failed);
+    WAYS.Enter();
+    await screen.findByRole('button', RESEND);
+  };
+
+  describe('when its reply broke off and Resend fails too', () => {
+    async function failResend() {
+      WAYS.Enter();
+      await waitFor(() => expect(streamMock).toHaveBeenCalledOnce());
+      await act(async () => stream.onError('We lost the connection.'));
+      sendMock.mockRejectedValueOnce(failed);
+      fireEvent.click(screen.getByRole('button', RESEND));
+      await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
+      await act(async () => {});
+    }
+
+    it('and another message follows', async () => {
+      await show();
+      type('look at this');
+      saved('look at this');
+      await failResend();
+      type('never mind');
+      WAYS.Enter();
+      await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(3));
+      await act(async () => {});
+      expect(box()).toBe('');
+    });
+
+    it('and another chat is picked', async () => {
+      await show();
+      type('look at this');
+      saved('look at this');
+      await failResend();
+      await awayAndBack();
+      expect(places('look at this')).toEqual({ chat: 1, box: '' });
+    });
+
+    it('with another chat on screen', async () => {
+      await show();
+      type('look at this');
+      saved('look at this');
+      WAYS.Enter();
+      await waitFor(() => expect(streamMock).toHaveBeenCalledOnce());
+      await act(async () => stream.onError('We lost the connection.'));
+      let fail!: () => void;
+      sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(failed))));
+      fireEvent.click(screen.getByRole('button', RESEND));
+      shell.open(LAST);
+      await screen.findByText(`in ${LAST}`);
+      await act(async () => fail());
+      shell.open(HERE);
+      await screen.findByText(`in ${HERE}`);
+      expect(places('look at this')).toEqual({ chat: 1, box: '' });
+    });
+
+    it('and it had a file, which it keeps on the page', async () => {
+      vi.mocked(uploadAttachment).mockReset().mockResolvedValue({ attachmentId: 'att-1', sizeBytes: 1, mediaType: 'application/pdf', displayName: 'notes.pdf', expiresAt: '' });
+      const { rerender } = render(<Shell />);
+      await screen.findByText(`in ${HERE}`);
+      fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'notes.pdf', { type: 'application/pdf' })] } });
+      await screen.findByText('Ready to send');
+      type('look at this');
+      await failResend();
+      expect(screen.getByTitle('notes.pdf')).toBeInTheDocument();
+      saved('look at this', { attachments: [{ attachmentId: 'att-1', displayName: 'notes.pdf', mediaType: 'application/pdf' }] });
+      rerender(<Shell version={1} />);
+      await act(async () => {});
+      expect(places('look at this')).toEqual({ chat: 1, box: '' });
+      await awayAndBack();
+      expect(places('look at this')).toEqual({ chat: 1, box: '' });
+    });
+
+    it.each(['with it on screen', 'with another one'])('but it is in the box when its chat is gone (%s)', async (where) => {
+      await show();
+      type('look at this');
+      WAYS.Enter();
+      await waitFor(() => expect(streamMock).toHaveBeenCalledOnce());
+      await act(async () => stream.onError('We lost the connection.'));
+      let fail!: () => void;
+      sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(new WorkspaceApiError('/api/chat/messages', 404)))));
+      fireEvent.click(screen.getByRole('button', RESEND));
+      if (where === 'with another one') {
+        shell.open(LAST);
+        await screen.findByText(`in ${LAST}`);
+      }
+      await act(async () => fail());
+      expect(box()).toBe('look at this');
+    });
+  });
+
+  describe('when it is the same words again, on purpose, and only the first ones arrived', () => {
+    const second = async (rerender: (ui: ReactElement) => void) => {
+      await loseAnswer('go on');
+      saved('go on', {}, [{ kind: 'agent', id: 'a-1', text: 'First half.', at: '' }]);
+      rerender(<Shell version={1} />);
+      await act(async () => {});
+      expect(places('go on')).toEqual({ chat: 2, box: '' });
+      await awayAndBack();
+      expect(places('go on')).toEqual({ chat: 1, box: 'go on' });
+    };
+    const first = async () => {
+      const { rerender } = render(<Shell />);
+      await screen.findByText(`in ${HERE}`);
+      type('go on');
+      WAYS.Enter();
+      await waitFor(() => expect(streamMock).toHaveBeenCalledOnce());
+      return rerender;
+    };
+
+    it('while the page couldn’t read the chat again', async () => {
+      const rerender = await first();
+      agentMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill', 500));
+      await act(async () => stream.onDone());
+      await screen.findByText(/couldn’t refresh this chat/);
+      await second(rerender);
+    });
+
+    it('while it is reading it', async () => {
+      const rerender = await first();
+      let read!: () => void;
+      agentMock.mockReturnValue(new Promise((_, reject) => (read = () => reject(new WorkspaceApiError('/agents/a-quill', 500)))));
+      await act(async () => stream.onDone());
+      await loseAnswer('go on');
+      await act(async () => read());
+      saved('go on', {}, [{ kind: 'agent', id: 'a-1', text: 'First half.', at: '' }]);
+      rerender(<Shell version={1} />);
+      await act(async () => {});
+      await awayAndBack();
+      expect(places('go on')).toEqual({ chat: 1, box: 'go on' });
+    });
+
+    it('after a reply that broke off', async () => {
+      const rerender = await first();
+      await act(async () => stream.onError('We lost the connection.'));
+      await second(rerender);
+    });
+
+    it.each(['couldn’t read', 'is reading'])('and somebody else wrote them, while the page %s the chat', async (how) => {
+      const { rerender } = render(<Shell />);
+      await screen.findByText(`in ${HERE}`);
+      let fail!: () => void;
+      agentMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(new WorkspaceApiError('/agents/a-quill', 500)))));
+      rerender(<Shell version={1} />);
+      if (how === 'couldn’t read') await act(async () => fail());
+      await loseAnswer('go on');
+      saved('go on');
+      await act(async () => fail());
+      await awayAndBack();
+      expect(places('go on')).toEqual({ chat: 1, box: 'go on' });
+    });
+  });
+
+  describe('when it looked lost and the page went elsewhere before it read the chat again', () => {
+    it('is only in the chat', async () => {
+      await show();
+      await loseAnswer('look at this');
+      saved('look at this');
+      await awayAndBack();
+      expect(places('look at this')).toEqual({ chat: 1, box: '' });
+    });
+
+    it('also from another page', async () => {
+      const view = render(<Shell />);
+      await screen.findByText(`in ${HERE}`);
+      await loseAnswer('look at this');
+      saved('look at this');
+      view.unmount();
+      render(<Shell />);
+      await screen.findByText('look at this');
+      expect(places('look at this')).toEqual({ chat: 1, box: '' });
+    });
+
+    it('also when it looked lost only then', async () => {
+      await show();
+      type('look at this');
+      let fail!: () => void;
+      sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(failed))));
+      WAYS.Enter();
+      shell.open(LAST);
+      await screen.findByText(`in ${LAST}`);
+      await act(async () => fail());
+      saved('look at this');
+      shell.open(HERE);
+      await screen.findByText(`in ${HERE}`);
+      expect(places('look at this')).toEqual({ chat: 1, box: '' });
+    });
+
+    it('and takes nothing with it that was typed since', async () => {
+      await show();
+      await loseAnswer('look at this');
+      type('and this');
+      saved('look at this');
+      await awayAndBack();
+      expect(box()).toBe('look at this\n\nand this');
+    });
+
+    it.each(['before', 'only while'])('but it is in the box of another chat that has the same words, when its own was gone %s it went', async (when) => {
+      agentMock.mockImplementation(async (_id, conversationId = LAST) => {
+        const read = chat(conversationId);
+        return conversationId === LAST ? { ...read, thread: [...read.thread, { kind: 'user', id: 'u-other', text: 'look at this' }] } : read;
+      });
+      const { rerender } = render(<Shell chatCommand={{ nonce: 1, agentId: 'a-quill', kind: 'open', conversationId: HERE }} />);
+      await screen.findByText(`in ${HERE}`);
+      rerender(<Shell />);
+      if (when === 'before') {
+        await loseAnswer('look at this');
+        const read = agentMock.getMockImplementation()!;
+        agentMock.mockImplementation(async (id, conversationId) => {
+          if (conversationId === HERE) throw new WorkspaceApiError('/agents/a-quill', 404);
+          return read(id, conversationId);
+        });
+      } else {
+        type('look at this');
+        let fail!: () => void;
+        sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(new WorkspaceApiError('/api/chat/messages', 404)))));
+        WAYS.Enter();
+        shell.open(LAST);
+        await screen.findByText(`in ${LAST}`);
+        await act(async () => fail());
+      }
+      rerender(<Shell version={1} />);
+      await screen.findByText(`in ${LAST}`);
+      await act(async () => {});
+      expect(places('look at this')).toEqual({ chat: 1, box: 'look at this' });
+    });
+  });
+
+  it('when it was the first one an agent ever got', async () => {
+    agentMock.mockImplementation(async () => ({ ...chat(LAST), conversationId: null, thread: [], past: [] }));
+    const { rerender } = render(<Shell />);
+    await waitFor(() => expect(field()).toBeInTheDocument());
+    await loseAnswer('look at this');
+    agentMock.mockImplementation(async () => ({
+      ...chat('c-first'),
+      thread: [{ kind: 'user', id: 'u-1', text: 'look at this' }, { kind: 'agent', id: 'a-1', text: 'Done.', at: '' }],
+    }));
+    rerender(<Shell version={1} />);
+    await screen.findByText('Done.');
+    expect(places('look at this')).toEqual({ chat: 1, box: '' });
+    expect(screen.queryByRole('button', RESEND)).toBeNull();
+    shell.newChat();
+    expect(box()).toBe('');
+  });
+
+  it.each(['another chat', 'another page'])('and is there, with its reply, after a look at %s while it was on its way', async (where) => {
+    let show!: (isHere: boolean) => void;
+    function Page() {
+      const [isHere, setIsHere] = useState(true);
+      const [version, setVersion] = useState(0);
+      show = (next) => act(() => setIsHere(next));
+      return isHere ? <Shell version={version} onChanged={() => setVersion((n) => n + 1)} /> : null;
+    }
+    render(<Page />);
+    await screen.findByText(`in ${HERE}`);
+    type('look at this');
+    let land!: () => void;
+    sendMock.mockReturnValueOnce(new Promise((resolve) => (land = () => resolve({ conversationId: HERE, reqId: 'r-sent' }))));
+    WAYS.Enter();
+    if (where === 'another chat') await awayAndBack();
+    else {
+      show(false);
+      show(true);
+      await screen.findByText(`in ${HERE}`);
+    }
+    await act(async () => {});
+    expect(places('look at this')).toEqual({ chat: 0, box: '' });
+    saved('look at this', {}, [], { liveReqId: 'r-sent' });
+    await act(async () => land());
+    expect(places('look at this')).toEqual({ chat: 1, box: '' });
+    act(() => stream.onText('On it.'));
+    expect(screen.getByText('On it.')).toBeInTheDocument();
+    expect(streamMock).toHaveBeenCalledOnce();
   });
 });
 

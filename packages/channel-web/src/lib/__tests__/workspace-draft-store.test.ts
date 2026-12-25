@@ -74,6 +74,19 @@ describe('workspace-draft-store', () => {
     expect(getDraft('a-quill', 'c4')).toBe('first now\n\nthen this');
   });
 
+  test('words are known to be a lost message only for as long as they are the same ones, in its chat', () => {
+    const back = { text: 'Which one?', files: [], skills: [], begun: nextMoment(), lost: { text: 'Which one?', attachments: [] } };
+    const lostIn = (id: string) => readDraft(chatPlace('a-quill', id)).lost;
+    for (const id of ['c1', 'c2', 'c3', 'c4']) addToDraft('a-quill', id, back);
+    expect(lostIn('c1')).toBe(back.lost);
+    setDraft('a-quill', 'c1', 'Which one is it?');
+    clearSent(chatPlace('a-quill', 'c2'), back);
+    addToDraft('a-quill', 'c3', { text: 'And why?', files: [], skills: [], begun: nextMoment(), lost: back.lost });
+    moveDraft('a-quill', 'c4', 'c5');
+    expect(['c1', 'c2', 'c3', 'c5'].map(lostIn)).toEqual([null, null, null, null]);
+    expect(getDraft('a-quill', 'c5')).toBe('Which one?');
+  });
+
   test('a skill or a file without words doesn’t make the words that come after it older', () => {
     changeDraft(chatPlace('a-quill', 'c1'), () => ({ files: [file('one')] }));
     setDraft('a-quill', 'c2', 'first');
