@@ -24,16 +24,17 @@ import type {
 const loggedCorrupt = new Set<string>();
 
 /**
- * Log a corrupt manifest by id and code only: the parser's message can quote the
- * skill's text. Once per process, because these rows are read on every turn. The
- * manifest is part of the key because two people's skills can share an id.
+ * Log a corrupt manifest by its code and a hash that tells one from another: the
+ * parser's message can quote the skill's text, and its id is made from its name. Once
+ * per process, because these rows are read on every turn. The manifest is part of the
+ * hash because two people's skills can share an id.
  */
 function logCorruptManifest(skillId: string, manifestYaml: string, code: string): void {
   const key = createHash('sha256').update(JSON.stringify([skillId, manifestYaml])).digest('hex');
   if (loggedCorrupt.has(key)) return;
   loggedCorrupt.add(key);
   process.stderr.write(
-    `[@ax/skills/store] corrupt_manifest skillId=${JSON.stringify(skillId)} code=${code}\n`,
+    `[@ax/skills/store] corrupt_manifest skill=${key.slice(0, 12)} code=${code}\n`,
   );
 }
 

@@ -444,7 +444,7 @@ describe('skills:for-turn', () => {
     expect(new Set(seen).size).toBe(4);
   });
 
-  it('leaves out a skill whose manifest is corrupt, and logs its id but none of its text', async () => {
+  it('leaves out a skill whose manifest is corrupt, and logs why', async () => {
     const f = await boot();
     await f.company.upsert(skill('broken', null, 'x'));
     await f.company.upsert(skill('weekly-report', null, 'x'));
@@ -458,13 +458,12 @@ describe('skills:for-turn', () => {
 
     expect(ids(await f.forTurn('noor'))).toEqual(['weekly-report']);
     const lines = log.mock.calls.map(([line]) => String(line)).join('');
-    expect(lines).toContain('skillId="broken"');
+    expect(lines).toContain('corrupt_manifest');
     expect(lines).toContain('code=invalid-name');
-    expect(lines).not.toContain('Private Words');
     await expect(f.open('noor', 'broken')).rejects.toMatchObject({ code: 'not-found' });
   });
 
-  it('logs a corrupt skill once, not on every turn, and never its text', async () => {
+  it('logs a corrupt skill once, not on every turn, and never its text or its id, which is made from its name', async () => {
     const f = await boot();
     await f.company.upsert(skill('spoiled', null, 'x'));
     await f.personal.upsert({ ownerUserId: 'sam', ...skill('spoiled', null, 'x') });
@@ -480,12 +479,16 @@ describe('skills:for-turn', () => {
     await f.forTurn('noor');
     await f.forTurn('noor');
     await f.open('noor', 'spoiled').catch(() => {});
-    expect(lines()).toEqual(['[@ax/skills/store] corrupt_manifest skillId="spoiled" code=invalid-name\n']);
+    const line = /^\[@ax\/skills\/store\] corrupt_manifest skill=[0-9a-f]{12} code=[a-z-]+\n$/;
+    expect(lines()).toEqual([expect.stringMatching(line)]);
+    expect(lines()[0]).toContain('code=invalid-name');
 
     // Sam's own skill has the same id, but it is another skill.
     await spoil('skills_v1_user_skills', 'name: spoiled\n');
     await f.forTurn('sam');
-    expect(lines()).toHaveLength(2);
+    expect(lines()).toEqual([expect.stringMatching(line), expect.stringMatching(line)]);
+    expect(new Set(lines()).size).toBe(2);
+    expect(lines().join()).not.toMatch(/spoiled|Secret/i);
   });
 });
 
