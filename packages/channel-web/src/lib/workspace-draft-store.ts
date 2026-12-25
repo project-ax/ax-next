@@ -1,53 +1,43 @@
 /**
- * A half-typed composer draft, kept alive across `AgentConversation`'s own
- * component lifetime (TASK-393).
+ * What was typed in a chat's composer and not sent yet, by agent and chat (TASK-393).
  *
- * WHY THIS EXISTS. `AgentView` is now `key`ed by `agentId` (TASK-393, fixing
- * a stale-send-continuation bug), so switching agents remounts the whole
- * chat pane — including `AgentConversation`, which owns the composer's
- * `draft` text in a plain `useState`. Without this module, an unsent draft
- * typed for one agent would vanish the moment you looked at another one,
- * which is a worse regression than the bug the remount fixes. This module
- * is what lets the draft come back if you switch away and back.
+ * WHY THIS EXISTS. `AgentView` is `key`ed by `agentId` (TASK-393, fixing a
+ * stale-send-continuation bug), so switching agents remounts the whole chat
+ * pane, the composer included. Without this module an unsent draft would vanish
+ * the moment you looked at another agent.
+ *
+ * WHY BY CHAT. One composer is on screen for every chat of an agent, and the
+ * page can change the chat under it. Words typed for one chat must not turn up,
+ * ready to send, in another. `null` is the empty new chat: it has no id until
+ * its first message is sent, and that empties its draft.
  *
  * WHY A SEPARATE MODULE AND NOT LIFTED INTO `WorkspaceShell`. The shell owns
  * the route and the agents that hang off it (invariant 4 — one source of
  * truth per concept); it has no business also owning what somebody typed and
- * has not sent. This module answers a narrower question ("what was
- * half-typed for this agent?") that nothing else needs to read.
+ * has not sent.
  *
- * WHY PLAIN, NOT A `useSyncExternalStore` STORE LIKE ITS SIBLINGS. Nothing
- * outside `AgentConversation` reads a draft — it is read once at mount (to
- * seed `useState`) and written on every keystroke (fire-and-forget). There is
- * no second subscriber to notify and no re-render this module needs to
- * trigger; a plain `Map` is the whole job.
+ * WHY PLAIN, NOT A `useSyncExternalStore` STORE LIKE ITS SIBLINGS. The composer
+ * reads its draft as it draws and draws again for its own keystrokes. The one
+ * other writer, "Teach a skill", opens the chat it wrote in, which draws it too.
  *
- * LIFETIME. A draft for an agent is written as the person types and cleared
- * the moment that agent's composer actually sends — `AgentConversation.send()`
- * clears it alongside its own `setDraft('')`. It is NOT cleared merely
- * because the component unmounts (switching agents, or leaving the chat tab)
- * — that is the whole point of keeping it here instead of in `useState`.
+ * LIFETIME. A draft is written as the person types and cleared the moment it is
+ * sent. It is NOT cleared because the composer goes away: that is the whole
+ * point of keeping it here.
  */
 
 const drafts = new Map<string, string>();
 
-/** What was typed for this agent so far. `''` if nothing was, or ever was. */
-export function getDraft(agentId: string): string {
-  return drafts.get(agentId) ?? '';
+const keyOf = (agentId: string, conversationId: string | null) => JSON.stringify([agentId, conversationId]);
+
+/** What was typed in this chat so far. `''` if nothing was, or ever was. */
+export function getDraft(agentId: string, conversationId: string | null): string {
+  return drafts.get(keyOf(agentId, conversationId)) ?? '';
 }
 
-/** Record the draft as the person types it. */
-export function setDraft(agentId: string, value: string): void {
-  if (value === '') {
-    drafts.delete(agentId);
-  } else {
-    drafts.set(agentId, value);
-  }
-}
-
-/** The draft was sent (or explicitly discarded) — forget it. */
-export function clearDraft(agentId: string): void {
-  drafts.delete(agentId);
+/** Record the draft as the person types it. An empty one is forgotten. */
+export function setDraft(agentId: string, conversationId: string | null, value: string): void {
+  if (value === '') drafts.delete(keyOf(agentId, conversationId));
+  else drafts.set(keyOf(agentId, conversationId), value);
 }
 
 /** Test seam — reset between tests. */

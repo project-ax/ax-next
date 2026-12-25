@@ -177,16 +177,24 @@ export interface WorkspaceAttachments {
   sendBlock: string | null;
 }
 
+/** A file, and the chat it was picked in. */
+interface Picked extends WorkspaceAttachment {
+  chat: string | null;
+}
+
 /** A progress fraction we are willing to render. */
 function clamp01(fraction: number): number {
   if (!Number.isFinite(fraction)) return 0;
   return Math.min(1, Math.max(0, fraction));
 }
 
-export function useWorkspaceAttachments(): WorkspaceAttachments {
-  const [attachments, setAttachments] = useState<readonly WorkspaceAttachment[]>(
-    [],
-  );
+/**
+ * `chat` is the one on screen: a file stays with the chat it was picked in, as its draft does, and is back with it.
+ * Leave it out where there is only ever one.
+ */
+export function useWorkspaceAttachments(chat: string | null = null): WorkspaceAttachments {
+  const [picked, setPicked] = useState<readonly Picked[]>([]);
+  const attachments = useMemo(() => picked.filter((a) => a.chat === chat), [picked, chat]);
   /*
    * The bytes, keyed by chip id, so `retry` can re-upload without the person
    * re-picking the file. Deliberately NOT on `WorkspaceAttachment`: the chip
@@ -197,7 +205,7 @@ export function useWorkspaceAttachments(): WorkspaceAttachments {
 
   const patch = useCallback(
     (id: string, next: Partial<WorkspaceAttachment>) => {
-      setAttachments((prev) => {
+      setPicked((prev) => {
         /*
          * A chip the person already removed stays removed. Both arms of an
          * upload land here long after the click that dropped it, so the write
@@ -247,14 +255,15 @@ export function useWorkspaceAttachments(): WorkspaceAttachments {
     (files: readonly File[] | FileList) => {
       // `Array.from` covers both a real `FileList` (array-like) and the plain
       // array a drop handler or a test hands over.
-      const picked = Array.from(files as ArrayLike<File>);
-      if (picked.length === 0) return;
+      const chosen = Array.from(files as ArrayLike<File>);
+      if (chosen.length === 0) return;
 
-      const minted = picked.map((file) => {
+      const minted = chosen.map((file) => {
         const id = crypto.randomUUID();
         filesRef.current.set(id, file);
-        const entry: WorkspaceAttachment = {
+        const entry: Picked = {
           id,
+          chat,
           name: file.name,
           // A file the OS could not type is still a file worth sending; the
           // server decides whether it likes the bytes.
@@ -267,15 +276,15 @@ export function useWorkspaceAttachments(): WorkspaceAttachments {
         return { id, file, entry };
       });
 
-      setAttachments((prev) => [...prev, ...minted.map((m) => m.entry)]);
+      setPicked((prev) => [...prev, ...minted.map((m) => m.entry)]);
       for (const m of minted) void start(m.id, m.file);
     },
-    [start],
+    [chat, start],
   );
 
   const remove = useCallback((id: string) => {
     filesRef.current.delete(id);
-    setAttachments((prev) => prev.filter((a) => a.id !== id));
+    setPicked((prev) => prev.filter((a) => a.id !== id));
   }, []);
 
   const retry = useCallback(
@@ -303,9 +312,9 @@ export function useWorkspaceAttachments(): WorkspaceAttachments {
    * be a second lifecycle for the same object.
    */
   const clear = useCallback(() => {
-    filesRef.current.clear();
-    setAttachments([]);
-  }, []);
+    for (const a of attachments) filesRef.current.delete(a.id);
+    setPicked((prev) => prev.filter((a) => a.chat !== chat));
+  }, [attachments, chat]);
 
   const sendable = useMemo(
     () =>

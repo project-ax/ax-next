@@ -161,7 +161,7 @@ describe('Teach a skill', () => {
   });
 
   it('keeps a message the person had started, and says it once', async () => {
-    setDraft(QUILL.id, 'Can you check the');
+    setDraft(QUILL.id, null, 'Can you check the');
     renderAt('/workspace/skills');
     for (const _press of [1, 2]) {
       fireEvent.click(await screen.findByRole('button', { name: 'Teach a skill' }));

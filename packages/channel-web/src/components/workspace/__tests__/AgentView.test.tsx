@@ -31,6 +31,7 @@ import {
   DECISION_THREAD_READ_FAILED,
 } from '../decision-copy';
 import { uploadAttachment } from '@/lib/attachment-upload';
+import { resetDraftsForTest } from '@/lib/workspace-draft-store';
 import { StorageFullError } from '@/lib/storage-full';
 import {
   CONVERSATION_IN_SLACK,
@@ -332,6 +333,60 @@ describe('older chats', () => {
     expect(screen.getByPlaceholderText('Message Quill')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByText(/could not open that conversation/i)).toBeNull();
+  });
+});
+
+describe('what is typed in a chat and not sent', () => {
+  const field = () => screen.getByRole('textbox', { name: 'Message Quill' });
+  const open = async (chat: string, words: string) => {
+    fireEvent.click(screen.getByRole('button', { name: chat }));
+    await screen.findByText(words);
+  };
+  const toMarch = () => open('March', 'the March question');
+  const back = () => open('Current conversation', 'what is on today');
+
+  beforeEach(async () => {
+    withPast();
+    renderView();
+    await screen.findByText('what is on today');
+  });
+  afterEach(resetDraftsForTest);
+
+  it('stays with that chat', async () => {
+    fireEvent.change(field(), { target: { value: 'for today' } });
+    await toMarch();
+    expect(field()).toHaveValue('');
+    fireEvent.change(field(), { target: { value: 'for March' } });
+    await back();
+    expect(field()).toHaveValue('for today');
+    await toMarch();
+    expect(field()).toHaveValue('for March');
+  });
+
+  it('and so do the files with it', async () => {
+    uploadMock.mockResolvedValue({ attachmentId: 'att-1' } as Awaited<ReturnType<typeof uploadAttachment>>);
+    sendMock.mockImplementation(async ({ conversationId }) => ({ conversationId: conversationId!, reqId: 'r1' }));
+    streamMock.mockImplementation(async (_reqId, h) => h.onDone());
+    const file = () => screen.queryByRole('button', { name: 'Remove plan.txt' });
+    const say = async (text: string) => {
+      fireEvent.change(field(), { target: { value: text } });
+      await act(async () => {
+        fireEvent.keyDown(field(), { key: 'Enter' });
+      });
+    };
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['x'], 'plan.txt', { type: 'text/plain' })] },
+    });
+    await screen.findByText('Ready to send');
+    await toMarch();
+    expect(file()).toBeNull();
+    await say('no file here');
+    expect(sendMock).toHaveBeenLastCalledWith({ agentId: 'a-quill', conversationId: 'c-old', text: 'no file here' });
+
+    await back();
+    expect(file()).not.toBeNull();
+    await say('have a look');
+    expect(sendMock).toHaveBeenLastCalledWith({ agentId: 'a-quill', conversationId: 'c-now', text: 'have a look', attachmentIds: ['att-1'] });
   });
 });
 

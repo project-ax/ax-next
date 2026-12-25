@@ -676,13 +676,12 @@ function Inner({
     sendChatCommand({ kind: 'new', agentId: selectedAgentId });
   };
   /*
-    Teach a skill: a new chat with these words typed and not sent. The chat's
-    box reads its draft as it opens. A message already begun there stays, after
-    them.
+    Teach a skill: a new chat with these words typed and not sent. A message
+    already begun in a new chat stays, after them.
   */
   const teachSkill = (agentId: string) => {
-    const begun = getDraft(agentId);
-    if (!begun.startsWith(TEACH_TEXT)) setDraft(agentId, begun === '' ? TEACH_TEXT : `${TEACH_TEXT}\n\n${begun}`);
+    const begun = getDraft(agentId, null);
+    if (!begun.startsWith(TEACH_TEXT)) setDraft(agentId, null, begun === '' ? TEACH_TEXT : `${TEACH_TEXT}\n\n${begun}`);
     sendChatCommand({ kind: 'new', agentId });
   };
   /*

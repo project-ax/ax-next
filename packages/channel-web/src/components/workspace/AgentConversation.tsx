@@ -27,8 +27,8 @@ import {
   Suspense,
   useId,
   useLayoutEffect,
+  useReducer,
   useRef,
-  useState,
   type ReactNode,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
@@ -392,20 +392,18 @@ export function AgentConversation({
 }: Props) {
   const composerNoteId = useId();
   /*
-    TASK-393 — seeded from, and mirrored into, `workspace-draft-store.ts`, so
-    an unsent draft survives this component's own remount rather than being
-    silently dropped. `AgentView` is `key`ed by `agentId` (see its render
-    site in `WorkspaceShell`), so switching agents unmounts this component;
-    without the seed, a half-typed message would vanish on every switch
-    rather than only when it is actually sent.
+    TASK-393 — the draft lives in `workspace-draft-store.ts`, by its chat, and
+    nowhere else: it survives this component's remount (`AgentView` is `key`ed
+    by `agentId`), and under another chat it is that chat's own that shows.
   */
-  const [draft, setDraftState] = useState(() => getDraft(agent.id));
+  const draft = getDraft(agent.id, conversationId);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const setDraft = (value: string) => {
-    setDraftState(value);
-    saveDraft(agent.id, value);
+    saveDraft(agent.id, conversationId, value);
+    redraw();
   };
   const { attachments, add, remove, retry, clear, sendable, sendBlock } =
-    useWorkspaceAttachments();
+    useWorkspaceAttachments(conversationId);
 
   /*
     TASK-275 — the composer holds while an approval is open IN THIS THREAD.
@@ -447,16 +445,13 @@ export function AgentConversation({
   const send = () => {
     const v = draft.trim();
     if (!v || busy || held || attachBlock !== null) return;
-    // `setDraft('')` mirrors the empty string into the store too (its own
-    // `''` branch deletes the entry), so this is the one place a send needs
-    // to clear it.
-    setDraft('');
     const files = sendable;
     // One argument when nothing is attached — see the prop doc. An empty list
     // and no list are the same send, and the text-only call stays the call it
     // was before a file could ride along with it.
     if (files.length > 0) onSend(v, files);
     else onSend(v);
+    setDraft('');
     // Only now. The chips stood for files that are already on the server and
     // have just been handed to the agent; leaving them would put the same file
     // on the next message too.
