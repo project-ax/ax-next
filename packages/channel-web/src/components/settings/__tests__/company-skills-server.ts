@@ -14,7 +14,6 @@ export function companySkill(more: Partial<CompanySkill> = {}): CompanySkill {
     connectors: [],
     files: [],
     version: 0,
-    defaultAttached: false,
     updatedAt: '2026-12-25T00:00:00.000Z',
     revision: 'one',
     author: null,

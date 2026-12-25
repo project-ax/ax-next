@@ -43,7 +43,6 @@ const summary: SkillSummary = {
   description: 'GitHub helper',
   version: 3,
   connectors: ['github-connector', 'gitlab_ce'],
-  defaultAttached: false,
   sourceUrl: 'https://example.com/github.md',
   updatedAt: '2026-01-01T00:00:00.000Z',
   authorUserId: 'u2',

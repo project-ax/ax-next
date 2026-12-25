@@ -27,7 +27,6 @@ async function fromBefore(f: Sharing, who = 'noor', id = 'triage', skill: Given 
     manifestYaml: `name: ${id}\ntitle: ${JSON.stringify(title)}\ndescription: ${JSON.stringify(description)}\nversion: 1\n${extra}`,
     bodyMd: steps,
     version: 1,
-    defaultAttached: false,
     files,
   });
   await f.db

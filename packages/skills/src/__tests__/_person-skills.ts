@@ -72,7 +72,7 @@ export function personSkills(db: Kysely<SkillsDatabase>, bundles: BlobBundleStor
 /** One skill for one person, in a test that boots the plugin. Its id and the rest come from the manifest. */
 export async function givePersonSkill(
   h: TestHarness,
-  skill: Pick<PersonSkill, 'ownerUserId' | 'manifestYaml' | 'bodyMd' | 'defaultAttached' | 'files'>,
+  skill: Pick<PersonSkill, 'ownerUserId' | 'manifestYaml' | 'bodyMd' | 'files'>,
 ): Promise<void> {
   const parsed = parseSkillManifest(skill.manifestYaml);
   if (!parsed.ok) throw new Error(parsed.message);

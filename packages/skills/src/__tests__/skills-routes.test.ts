@@ -399,6 +399,10 @@ describe('saving', () => {
     // Only the steps: the manifest isn't even written out again.
     await f.as('noor', 'PUT', 'notes', await edited(f, 'noor', 'notes', { steps: 'new' }));
     expect(await f.personal.get('noor', 'notes')).toEqual({ ...before, bodyMd: 'new', updatedAt: expect.any(String) });
+    // The one-time move to shared skills reads this one from the row.
+    expect(await (await database(f.h)).db.selectFrom('skills_v1_user_skills').select('default_attached').where('skill_id', '=', 'notes').execute()).toEqual([
+      { default_attached: true },
+    ]);
 
     const save = await edited(f, 'noor', 'notes', { title: ' Notes: "ours" ', description: ' Who does what\n' });
     expect((await f.as('noor', 'PUT', 'notes', save)).status).toBe(204);

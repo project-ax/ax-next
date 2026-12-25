@@ -7,8 +7,8 @@ import { createSkillsStore, type NewText, type SkillsStore } from '../store.js';
 
 // The company's skills, written straight into the table. AX itself adds one under an
 // id made from its title, or changes the version somebody was shown, and neither can
-// make one as a test may need it: with an id of its choice, with an author, on by
-// default, or with a manifest that nobody can read.
+// make one as a test may need it: with an id of its choice, with an author, or with
+// a manifest that nobody can read.
 
 export interface CompanySkillRow extends NewText {
   id: string;
@@ -31,7 +31,6 @@ export function companySkills(db: Kysely<SkillsDatabase>, bundles: BlobBundleSto
         manifest_yaml: skill.manifestYaml,
         body_md: skill.bodyMd,
         ...manifestColumns(skill),
-        ...(skill.defaultAttached !== undefined ? { default_attached: skill.defaultAttached } : {}),
         ...(files !== undefined ? { bundle_tree_sha: await bundles.writeTree(files) } : {}),
         ...(authorUserId !== undefined ? { author_user_id: authorUserId, author_skill_id: null } : {}),
         updated_at: now,

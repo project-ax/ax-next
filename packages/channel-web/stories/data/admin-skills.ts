@@ -17,7 +17,6 @@ function skill({ title = 'Ticket triage', ...more }: Partial<CompanySkill> = {})
     description,
     version: 0,
     connectors: ids,
-    defaultAttached: false,
     updatedAt: ago(6 * DAY),
     author: null,
     revision: 'one',

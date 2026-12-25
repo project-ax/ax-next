@@ -12,7 +12,6 @@ const skill = (more: Partial<CompanySkill> = {}): CompanySkill => ({
   connectors: [],
   files: [{ path: 'form.md', contents: 'Fill this in.\n' }],
   version: 0,
-  defaultAttached: false,
   updatedAt: '2026-12-25T00:00:00.000Z',
   revision: 'one',
   author: null,

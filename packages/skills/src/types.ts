@@ -28,7 +28,6 @@ export interface SkillSummary {
    * stored column.
    */
   connectors: string[];
-  defaultAttached: boolean;
   sourceUrl?: string;
   updatedAt: string;
   /** Who shared a company skill, and keeps it when it is deleted. Absent when nobody did. */
@@ -76,8 +75,6 @@ interface SkillsUpsertText {
    * (validateBundleFiles) before the store writes them.
    */
   files?: BundleFile[];
-  /** Absent = leave it as it is (off, on a new skill). */
-  defaultAttached?: boolean;
 }
 interface SkillsUpsertNew {
   /**
@@ -260,7 +257,6 @@ const SkillSummarySchema = z.object({
   description: z.string(),
   version: z.number(),
   connectors: z.array(z.string()),
-  defaultAttached: z.boolean(),
   sourceUrl: z.string().optional(),
   updatedAt: z.string(),
   authorUserId: z.string().optional(),

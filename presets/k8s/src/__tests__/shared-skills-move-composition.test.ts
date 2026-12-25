@@ -137,8 +137,9 @@ it("a person's agent keeps its connectors and settings, and its draft becomes th
     asNew: true,
     manifestYaml: 'name: triage\ndescription: Sort new mail.\nversion: 1\nconnectors: [open, own-key]\n',
     bodyMd: 'Sort it.',
-    defaultAttached: true,
   });
+  // On by default, as an admin could have it then.
+  await client.query('UPDATE skills_v1_skills SET default_attached = true');
   // A draft and its file, by hand, as `skill_propose` stored them before agents
   // could only offer a skill.
   const { sha256 } = await old.bus.call<unknown, { sha256: string }>('blob:put', dana, {

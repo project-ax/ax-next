@@ -27,8 +27,6 @@ export interface NewText {
   manifestYaml: string;
   bodyMd: string;
   version: number;
-  /** Absent = leave it as it is (off, on a new skill). */
-  defaultAttached?: boolean;
   sourceUrl?: string | null;
   /** Extra (non-SKILL.md) bundle files. Absent = leave them as they are (none, on a new skill). */
   files?: BundleFile[];
@@ -84,8 +82,9 @@ export function createSkillsStore(
 
   /**
    * The columns a write sets. What it says nothing about stays as it is: an edit of
-   * the text alone must not take the files away. The files are stored first, before
-   * anything is locked.
+   * the text alone must not take the files away. No write says anything about
+   * `default_attached`, which the one-time move to shared skills still reads. The
+   * files are stored first, before anything is locked.
    */
   async function columnsOf(input: NewText) {
     return {
@@ -93,7 +92,6 @@ export function createSkillsStore(
       manifest_yaml: input.manifestYaml,
       body_md: input.bodyMd,
       ...manifestColumns(input),
-      ...(input.defaultAttached !== undefined ? { default_attached: input.defaultAttached } : {}),
       ...(input.files !== undefined ? { bundle_tree_sha: await bundleStore.writeTree(input.files) } : {}),
       updated_at: new Date(),
     };

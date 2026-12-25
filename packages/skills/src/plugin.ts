@@ -373,7 +373,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
             bodyMd: input.bodyMd,
             // Left out means "as they are", and an empty list means "none".
             ...(files !== undefined ? { files } : {}),
-            ...(input.defaultAttached !== undefined ? { defaultAttached: input.defaultAttached } : {}),
           };
           const refuse = (code: string, message: string) => new PluginError({ code, plugin: PLUGIN_NAME, message });
           const titleTaken = () => refuse('title-taken', 'the company has another skill with this title');

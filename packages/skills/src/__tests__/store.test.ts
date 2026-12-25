@@ -200,27 +200,18 @@ connectors:
     expect(detail?.connectors).toEqual([]);
   });
 
-  it('one that is on by default says so in get() and list()', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = createSkillsStore(db);
-    await store.add({ title: 'GitHub', ...WRITTEN, defaultAttached: true });
-    expect((await store.get('github'))!.defaultAttached).toBe(true);
-    expect((await store.list()).map((s) => s.defaultAttached)).toEqual([true]);
-  });
-
-  it("an edit that doesn't say leaves defaultAttached as it was", async () => {
+  it('an edit leaves one that was on by default as it was', async () => {
     // Nobody can switch it any more, but the one-time move to shared skills
     // reads it to work out which connectors an agent had. An admin fixing a
     // typo first must not lose anyone a connector.
     const db = makeKysely();
     await runSkillsMigration(db);
     const store = createSkillsStore(db);
-    await store.add({ title: 'GitHub', ...WRITTEN, defaultAttached: true });
+    await store.add({ title: 'GitHub', ...WRITTEN });
+    await db.updateTable('skills_v1_skills').set({ default_attached: true }).execute();
     await changed(store, 'github', { bodyMd: '# Heart beat\n' });
-    expect(await store.get('github')).toMatchObject({ bodyMd: '# Heart beat\n', defaultAttached: true });
-    await changed(store, 'github', { defaultAttached: false });
-    expect((await store.get('github'))!.defaultAttached).toBe(false);
+    expect(await store.get('github')).toMatchObject({ bodyMd: '# Heart beat\n' });
+    expect(await db.selectFrom('skills_v1_skills').select('default_attached').execute()).toEqual([{ default_attached: true }]);
   });
 
   it('persists and reads back sourceUrl', async () => {

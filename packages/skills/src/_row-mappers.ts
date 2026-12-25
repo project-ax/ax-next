@@ -64,7 +64,6 @@ export interface BaseSkillRow {
   manifest_yaml: string;
   body_md: string;
   version: number;
-  default_attached: boolean;
   source_url: string | null;
   updated_at: Date;
 }
@@ -155,7 +154,6 @@ function rowToSummary(row: BaseSkillRow, manifest = readManifest(row)): SkillSum
     description: row.description,
     version: row.version,
     connectors: manifest?.connectors ?? [],
-    defaultAttached: row.default_attached,
     ...(row.source_url !== null ? { sourceUrl: row.source_url } : {}),
     updatedAt: row.updated_at.toISOString(),
   };
