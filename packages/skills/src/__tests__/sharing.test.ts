@@ -57,7 +57,7 @@ describe('asking', () => {
         replacesSteps: null,
         replacesWorksWith: null,
         replacesVersion: null,
-        unreadable: false,
+        unreadable: null,
         warning: null,
         nameTaken: null,
         createdAt: expect.any(String),
@@ -528,7 +528,7 @@ describe('changing a shared skill', () => {
     expect(await f.adminEdit('sam', 'triage', 'The admin’s\n', added)).toMatchObject({ status: 200 });
     expect(await f.page('dana', 'triage')).toMatchObject({ author: 'Noor', steps: 'The admin’s\n' });
     expect(await f.answers('ada', before!, 'yes')).toEqual(
-      refused(409, 'changed', 'Another admin changed everyone’s version while this was open. Compare them again.'),
+      refused(409, 'changed', 'Everyone’s version has changed since you read it. Compare them again.'),
     );
     expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('The admin’s\n');
 
@@ -719,7 +719,7 @@ describe('stopping', () => {
     await f.edit('noor', 'triage', { steps: 'Second\n' });
     expect(await f.stop('dana', 'triage')).toEqual(FORBIDDEN);
     expect((await f.page('dana', 'triage')).share).toBeNull();
-    expect((await f.page('ada', 'triage')).share).toEqual({ state: 'shared', nameTaken: null });
+    expect((await f.page('ada', 'triage')).share).toEqual({ state: 'shared', nameTaken: null, keptBy: 'author' });
     // What Noor asked is hers to take back.
     expect(await f.stop('ada', 'triage', 'only')).toEqual(FORBIDDEN);
     expect(await f.stop('ada', 'triage')).toEqual(DONE);

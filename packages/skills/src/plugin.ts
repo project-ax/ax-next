@@ -524,7 +524,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       bus.registerService<SkillsDeleteInput, SkillsDeleteOutput>(
         'skills:delete',
         PLUGIN_NAME,
-        async (_ctx, input) => {
+        async (ctx, input) => {
           const scope = input.scope ?? 'global';
 
           if (scope === 'user') {
@@ -547,7 +547,12 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           // credential rows: the old read-slots → delete → purgeSkillCredentials
           // dance is gone. A connector's credentials are owned + cleaned up by
           // @ax/connectors / @ax/credentials, independent of the skill row.
-          await store.delete(input.skillId);
+          //
+          // Its author keeps it, as when they stop sharing it, unless auth says there is no such person any more.
+          await shares.deleteCompanySkill(
+            input.skillId,
+            async (userId) => (await lookUpAuthors(bus, ctx, new Set([userId]))).get(userId) === null,
+          );
           return {};
         },
         { returns: SkillsDeleteOutputSchema },

@@ -28,7 +28,7 @@ import { cleanName } from './author-names.js';
 import { lockCompanysSkills, lockPersonsSkills } from './locks.js';
 import { parseSkillManifest } from './manifest.js';
 import type { SkillsDatabase } from './migrations.js';
-import { findByTitle, isUsableId, titleKey, titleWithOwner } from './turn-list.js';
+import { findByTitle, freeTitle, isUsableId, titleKey } from './turn-list.js';
 import type { SkillsMoveToSharedInput, SkillsMoveToSharedOutput } from './types.js';
 import { readPersonsSkills } from './user-store.js';
 
@@ -302,7 +302,7 @@ function planDraft(plan: SkillPlan, draft: OldSkills['drafts'][number], has: Has
   }
 
   const clash = sameName.length > 0 || has.ids.has(skillId);
-  const title = clash ? freeTitle(ownTitle, agentName, has.titles) : ownTitle;
+  const title = clash ? freeTitle(ownTitle, agentName, (t) => has.titles.has(titleKey(t))) : ownTitle;
   const keepsId = isUsableId(skillId) && !has.ids.has(skillId);
   const newSkillId = keepsId ? skillId : skillIdFromTitle(title, has.ids);
   const manifestYaml =
@@ -318,16 +318,6 @@ function planDraft(plan: SkillPlan, draft: OldSkills['drafts'][number], has: Has
   const { description } = parsed.value;
   const create = { title, manifest_yaml: manifestYaml, description, ...manifestColumns(parsed.value) };
   plan.drafts.push({ ...step, newSkillId, becomes: { create } });
-}
-
-/** `Meeting notes (Fern)`, after the agent it comes from, or a number when that won't do. */
-function freeTitle(title: string, agentName: string, taken: ReadonlySet<string>): string {
-  const named = titleWithOwner(title, agentName);
-  if (agentName !== '' && !taken.has(titleKey(named))) return named;
-  for (let n = 2; ; n++) {
-    const numbered = titleWithOwner(title, String(n));
-    if (!taken.has(titleKey(numbered))) return numbered;
-  }
 }
 
 /** The same skill, whatever each is called: the manifest without its names, the body and the files. */

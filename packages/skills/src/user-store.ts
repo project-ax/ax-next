@@ -9,7 +9,7 @@
  * two stores stay in sync without duplicating parsing logic.
  */
 import { buildSkillManifestYaml, skillIdFromTitle } from '@ax/skills-parser';
-import { sql, type Kysely, type Transaction } from 'kysely';
+import type { Kysely, Transaction } from 'kysely';
 import { lockPersonsSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
 import {
@@ -24,7 +24,7 @@ import {
   rowToUserResolved,
   rowToUserSummary,
 } from './_row-mappers.js';
-import { shareTheChange, textOf } from './share-requests-store.js';
+import { idsNotFor, shareTheChange, textOf } from './share-requests-store.js';
 import { findByTitle, type StoredSkill } from './turn-list.js';
 import type { BundleFile, ResolvedSkill, SkillDetail, SkillSummary } from './types.js';
 
@@ -138,23 +138,7 @@ export async function addSkill(
 ): Promise<{ status: 'saved'; skillId: string } | { status: 'taken'; title: string }> {
   const taken = findByTitle(await readPersonsSkills(tx, ownerUserId), title);
   if (taken !== undefined) return { status: 'taken', title: taken.title };
-  // The ids of every row, with those we can't read. The company's count too: one
-  // of those with the same id would be taken for the shared copy of this skill.
-  // And so would one this person shared from a copy that is gone.
-  const ids = await tx
-    .selectFrom('skills_v1_user_skills')
-    .select('skill_id')
-    .where('owner_user_id', '=', ownerUserId)
-    .union(tx.selectFrom('skills_v1_skills').select('skill_id'))
-    .union(
-      tx
-        .selectFrom('skills_v1_skills')
-        .select(sql<string>`author_skill_id`.as('skill_id'))
-        .where('author_user_id', '=', ownerUserId)
-        .where('author_skill_id', 'is not', null),
-    )
-    .execute();
-  const skillId = skillIdFromTitle(title, new Set(ids.map((r) => r.skill_id)));
+  const skillId = skillIdFromTitle(title, await idsNotFor(tx, ownerUserId));
   const version = 1;
   const now = new Date();
   await tx

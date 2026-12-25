@@ -222,6 +222,11 @@ export interface SkillShare {
   state: 'private' | 'waiting' | 'shared' | 'change-waiting' | 'differs';
   /** The company's skill that has this name already, so that an admin can't say yes. */
   nameTaken: NameTaken | null;
+  /**
+   * Whose agents still know it once it isn't shared any more, when those aren't this person's: its author's, or
+   * nobody's, because the author has left. Left out where they are this person's, with a copy of their own or not.
+   */
+  keptBy?: 'author' | 'nobody';
 }
 export interface NameTaken {
   title: string;
@@ -901,10 +906,11 @@ export interface ShareRequest extends ShareComparison {
   /** Who asks. Null when they are gone, or have no name. */
   author: string | null;
   /**
-   * The files of this one, or of everyone's version, can't be opened right now. Then `files` is empty and a
-   * yes is refused. What is in them otherwise is at GET /api/skill-share-requests/:requestId/files.
+   * Whose files can't be opened right now: this one's, or those of everyone's version, which it can't be held
+   * next to then. `files` is empty then, and a yes is refused. What is in them otherwise is at
+   * GET /api/skill-share-requests/:requestId/files.
    */
-  unreadable: boolean;
+  unreadable: 'request' | 'everyones' | null;
   /** What the safety check says about it, or that it couldn't look at all of it, in words for a person. Or null. */
   warning: string | null;
   /** The company's skill that has this name already. A yes is refused while it does. */
@@ -926,13 +932,15 @@ export interface SkillsAnswerShareInput {
 }
 /**
  * `name-taken`, `changed` (everyone has another version by now) and `unreadable`
- * (its files can't be opened) leave it waiting. A request that never was throws
+ * (its files can't be opened, or everyone's) leave it waiting. A request that never was throws
  * `not-found`.
  */
 export interface SkillsAnswerShareOutput {
   status: 'shared' | 'declined' | 'already-answered' | 'name-taken' | 'changed' | 'unreadable';
   /** With `already-answered`: what happened to it. */
   why?: 'answered' | 'asked-again' | 'taken-back';
+  /** With `unreadable`, as `ShareRequest.unreadable`. */
+  whose?: 'request' | 'everyones';
   /** With `name-taken`. */
   title?: string;
   takenBy?: string;
@@ -974,7 +982,7 @@ export const SkillsShareRequestsOutputSchema = z.object({
       replacesSteps: z.string().nullable(),
       replacesWorksWith: z.array(z.string()).nullable(),
       replacesVersion: z.string().nullable(),
-      unreadable: z.boolean(),
+      unreadable: z.enum(['request', 'everyones']).nullable(),
       warning: z.string().nullable(),
       nameTaken: z.object({ title: z.string(), by: z.string().nullable() }).nullable(),
       createdAt: z.string(),
@@ -985,6 +993,7 @@ export const SkillsShareRequestsOutputSchema = z.object({
 export const SkillsAnswerShareOutputSchema = z.object({
   status: z.enum(['shared', 'declined', 'already-answered', 'name-taken', 'changed', 'unreadable']),
   why: z.enum(['answered', 'asked-again', 'taken-back']).optional(),
+  whose: z.enum(['request', 'everyones']).optional(),
   title: z.string().optional(),
   takenBy: z.string().optional(),
 }) as unknown as ZodType<SkillsAnswerShareOutput>;

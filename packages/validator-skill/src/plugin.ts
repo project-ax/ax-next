@@ -20,6 +20,7 @@
 // ---------------------------------------------------------------------------
 
 import type { Plugin } from '@ax/core';
+import { createPieceChecks } from './piece-checks.js';
 import { regexScan, llmScan, type ScanCategory } from './skill-safety-scan.js';
 
 const PLUGIN_NAME = '@ax/validator-skill';
@@ -47,7 +48,7 @@ export interface ValidatorSkillConfig {
     llmModel?: string;
     /** The most characters the LLM gets at a time. A longer text goes in pieces. Default 16384. */
     pieceChars?: number;
-    /** Per-call LLM timeout (ms). Default 8000. */
+    /** How long an answer to one piece may take (ms). Default 8000. One that comes later still counts for the next scan. */
     llmTimeoutMs?: number;
     /**
      * For all pieces together (ms). Default 20000, so that an agent's `skill_propose`, which
@@ -82,13 +83,15 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
       subscribes: [],
     },
     init({ bus }) {
+      const ask = createPieceChecks({ bus, model: llmModel, timeoutMs });
       // Regex-first (Layer 1); LLM (Layer 2) only when regex is clean AND the
       // soft-dep llm:call:anthropic is loaded. Scans the full bundle TEXT
       // (SKILL.md frontmatter + body + extra-file contents) so an injection
       // hidden in a helper file is caught too. NEVER throws on a hit: returns
       // { verdict: 'hit', reason, category }, and the caller decides. When the LLM
-      // couldn't look at all of it, a clean verdict says so: `incomplete`. Without
-      // an LLM the rules are all there is, and what they say is complete.
+      // couldn't look at all of it, a clean verdict says so: `incomplete`, and the next
+      // scan of the same text goes on where this one stopped. Without an LLM, or with one
+      // that nobody gave a key, the rules are all there is, and what they say is complete.
       bus.registerService<SkillsScanInput, SkillsScanOutput>(
         'skills:scan',
         PLUGIN_NAME,
@@ -103,7 +106,7 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
           let scanHit = regexScan(text);
           let incomplete = false;
           if (scanHit === null && bus.hasService('llm:call:anthropic')) {
-            ({ hit: scanHit, incomplete } = await llmScan({ bus, ctx, text, model: llmModel, pieceChars, timeoutMs, budgetMs }));
+            ({ hit: scanHit, incomplete } = await llmScan({ ctx, text, ask, pieceChars, budgetMs }));
             if (incomplete) ctx.logger.warn('skill_scan_incomplete', { skillId: input.skillId });
           }
 

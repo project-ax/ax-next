@@ -94,9 +94,11 @@ const CONCERNS: Record<Concern, string> = {
 };
 
 export const concernWarning = (concern: Concern): string => `Check this before you save. ${CONCERNS[concern]}`;
-export const COULDNT_CHECK = 'We couldn’t check this one. Read it closely before you share it.';
+const couldntCheck = (before: 'save' | 'share'): string => `We couldn’t check this one. Read it closely before you ${before} it.`;
+/** For a save that puts it before everyone. */
+export const COULDNT_CHECK = couldntCheck('save');
 export const shareWarning = (found: Concern | 'unchecked'): string =>
-  found === 'unchecked' ? COULDNT_CHECK : `Check this before you share it. ${CONCERNS[found]}`;
+  found === 'unchecked' ? couldntCheck('share') : `Check this before you share it. ${CONCERNS[found]}`;
 
 /** What the scanner reads. `id` goes in its log, so it is never a skill's own: that one is made from its title. */
 export function asScanned(

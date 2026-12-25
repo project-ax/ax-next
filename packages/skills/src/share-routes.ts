@@ -52,7 +52,11 @@ const CLOSED = {
   'taken-back': ['taken-back', 'The person who asked took this back.'],
 } as const;
 
-const COMPARE_AGAIN = 'Another admin changed everyone’s version while this was open. Compare them again.';
+const COMPARE_AGAIN = 'Everyone’s version has changed since you read it. Compare them again.';
+const UNREADABLE = {
+  request: 'We can’t open this one’s files, so it can’t be shared.',
+  everyones: 'We can’t open the files everyone has now, so we can’t compare them.',
+} as const;
 
 const alreadyThere = ({ title, takenBy }: { title?: string; takenBy?: string }): string =>
   `There’s already a “${title ?? ''}”${takenBy === undefined ? '' : `, from ${takenBy}`}.`;
@@ -169,7 +173,7 @@ export function createShareHandlers({
         case 'changed':
           return refuse(res, 409, out.status, COMPARE_AGAIN);
         case 'unreadable':
-          return refuse(res, 409, out.status, 'We can’t open this one’s files, so it can’t be shared.');
+          return refuse(res, 409, out.status, UNREADABLE[out.whose ?? 'request']);
         default:
           res.status(200).json({ status: out.status });
       }

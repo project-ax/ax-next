@@ -163,6 +163,16 @@ export function titleWithOwner(title: string, owner: string): string {
   return `${shorten(title, room - name.length)} (${name})`;
 }
 
+/** `Meeting notes (Dana)`, or a number when that is taken too, or there is no owner to name (''). */
+export function freeTitle(title: string, owner: string, isTaken: (title: string) => boolean): string {
+  const named = titleWithOwner(title, owner);
+  if (owner !== '' && !isTaken(named)) return named;
+  for (let n = 2; ; n++) {
+    const numbered = titleWithOwner(title, String(n));
+    if (!isTaken(numbered)) return numbered;
+  }
+}
+
 function shorten(text: string, max: number): string {
   return text.length <= max ? text : `${clampCodeUnits(text, max - 1).trimEnd()}…`;
 }

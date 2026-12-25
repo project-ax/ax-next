@@ -45,6 +45,12 @@ const PLUGIN_NAME = '@ax/skills';
 const CHECKS_AT_ONCE = 3;
 /** How long the list waits for its checks, all together. One that takes longer goes on, for the next look. */
 const CHECKS_MS = 10_000;
+/**
+ * How long a request is left alone after a check that didn't look at all of it. An admin
+ * with a chat open looks every ten seconds, and what kept the model from answering is
+ * seldom over by then. The scanner keeps what it has read, so the next check goes on there.
+ */
+const REST_MS = 5 * 60_000;
 
 /** What a yes may publish, in words an admin and the author can check: see {@link ShareComparison}. */
 type Text = Pick<ShareComparison, 'title' | 'description' | 'steps'> & { connectors: string[] };
@@ -60,6 +66,12 @@ export interface SharingDeps {
   skillsOf(ctx: AgentContext, userId: string): Promise<PersonSkills>;
   /** Null when it was deleted a moment ago. */
   readSkill(entry: TurnListEntry, userId: string): Promise<SkillDetail | null>;
+}
+
+/** `unchecked` is no answer, so from `againAt` on the next look asks again. */
+interface Checked {
+  found: Promise<Found>;
+  againAt: number;
 }
 
 export interface ComparedFiles {
@@ -96,7 +108,7 @@ const notAllowed = () => new PluginError({ code: 'forbidden', plugin: PLUGIN_NAM
 
 export function createSharing({ bus, canTeach, shares, companyStore, bundleStore, skillsOf, readSkill }: SharingDeps): Sharing {
   /** What the check said about the requests that wait. A request's text never changes, so one answer is enough. */
-  const checked = new Map<string, Promise<Found>>();
+  const checked = new Map<string, Checked>();
   const inTurn = atMost(CHECKS_AT_ONCE);
 
   /** The safety check. Text nobody can see counts as hidden, whatever the scanner makes of it. */
@@ -110,14 +122,16 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
   function checkRequest(ctx: AgentContext, request: WaitingShare, files: BundleFile[]): Promise<Found> {
     const { requestId, bodyMd: steps } = request;
     const before = checked.get(requestId);
-    if (before !== undefined) return before;
-    const now = inTurn(() => check(ctx, requestId, { ...request, steps }, files)).then((found) => {
-      // Not an answer, so the next look asks again.
-      if (found === 'unchecked') checked.delete(requestId);
-      return found;
-    });
+    if (before !== undefined && Date.now() < before.againAt) return before.found;
+    const now: Checked = {
+      againAt: Infinity,
+      found: inTurn(() => check(ctx, requestId, { ...request, steps }, files)).then((found) => {
+        if (found === 'unchecked') now.againAt = Date.now() + REST_MS;
+        return found;
+      }),
+    };
     checked.set(requestId, now);
-    return now;
+    return now.found;
   }
 
   const filesAt = async (ref: string | null): Promise<BundleFile[]> => (ref === null ? [] : bundleStore.readTree(ref));
@@ -200,7 +214,9 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
     async shareOf({ userId, isAdmin }, { skill, storedId }, { personal, company, names }) {
       if (skill.from === 'company') {
         const author = company.find((s) => s.id === storedId)?.authorUserId;
-        return author !== undefined && (isAdmin || author === userId) ? { state: 'shared', nameTaken: null } : null;
+        if (author === undefined || !(isAdmin || author === userId)) return null;
+        const share: SkillShare = { state: 'shared', nameTaken: null };
+        return author === userId ? share : { ...share, keptBy: names.get(author) === null ? 'nobody' : 'author' };
       }
       const current = sharedCopy(company, userId, storedId);
       const waiting = (await shares.waitingOf(userId)).find((r) => r.skillId === storedId);
@@ -273,7 +289,7 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
     },
 
     async stop(ctx, { userId, isAdmin, skillId, onlyRequest = false }) {
-      const { entries, company } = await skillsOf(ctx, userId);
+      const { entries, company, names } = await skillsOf(ctx, userId);
       const entry = entries.find((e) => e.skill.id === skillId);
       if (entry === undefined) throw notThere();
       let own: Own = { authorUserId: userId, skillId: entry.storedId };
@@ -285,7 +301,9 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
         if (authorUserId !== userId && (!isAdmin || onlyRequest)) throw notAllowed();
         own = { authorUserId, skillId: authorSkillId };
       }
-      const requestIds = await shares.stop(own, onlyRequest);
+      const requestIds = onlyRequest
+        ? await shares.takeBack(own)
+        : await shares.stop({ ...own, authorLeft: names.get(own.authorUserId) === null });
       if (requestIds === null) return { status: 'changed' };
       ctx.logger.info('skills_share_stopped', { requestIds, onlyRequest });
       return { status: 'stopped' };
@@ -310,19 +328,25 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
         const { requestId, authorUserId, title } = request;
         const now = await everyones(company, request);
         // One that can't be opened mustn't keep the others from being shown.
-        const both = await Promise.all([filesAt(request.filesRef), filesAt(now?.filesRef ?? null)]).catch((err: unknown) => {
-          ctx.logger.warn('skills_share_files_unreadable', { requestId, ...faultLogFields(err) });
-          return null;
-        });
-        const [files, existing] = both ?? [[], []];
+        const open = (ref: string | null, whose: 'request' | 'everyones') =>
+          filesAt(ref).catch((err: unknown) => {
+            ctx.logger.warn('skills_share_files_unreadable', { requestId, whose, ...faultLogFields(err) });
+            return null;
+          });
+        const [itself, everyonesNow] = await Promise.all([
+          open(request.filesRef, 'request'),
+          open(now?.filesRef ?? null, 'everyones'),
+        ]);
+        const unreadable = itself === null ? 'request' : everyonesNow === null ? 'everyones' : null;
+        const [files, existing] = itself === null || everyonesNow === null ? [[], []] : [itself, everyonesNow];
         const taken = takenBy(company, title, now ?? undefined);
-        const found = both === null ? null : await Promise.race([checkRequest(ctx, request, files), late]);
+        const found = unreadable !== null ? null : await Promise.race([checkRequest(ctx, request, files), late]);
         return {
           ...compare({ ...request, steps: request.bodyMd }, files, now, existing, worksWith),
           requestId,
           aboutSkill: opaque(request),
           author: nameOf(authorUserId),
-          unreadable: both === null,
+          unreadable,
           warning: found === null ? null : shareWarning(found),
           nameTaken: taken === undefined ? null : { title: taken.title, by: nameOf(taken.authorUserId) },
           createdAt: request.createdAt.toISOString(),
@@ -351,9 +375,11 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
       if (result === 'answered' || result === 'asked-again' || result === 'taken-back') {
         return { status: 'already-answered', why: result };
       }
-      const status = result === 'declined' ? result : result.status;
+      const answered = result === 'declined' ? { status: result } : result;
+      const { status } = answered;
       ctx.logger.info('skills_share_answered', { requestId, status });
-      return result !== 'declined' && result.status === 'name-taken' ? nameTaken(ctx, result) : { status };
+      if (answered.status === 'name-taken') return nameTaken(ctx, answered);
+      return answered.status === 'unreadable' ? answered : { status };
     },
 
     refusals: (userId) => shares.refusals(userId),

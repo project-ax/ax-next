@@ -315,7 +315,7 @@ describe('skills return schemas', () => {
       replacesSteps: '1. Read.',
       replacesWorksWith: [],
       replacesVersion: 'v1',
-      unreadable: false,
+      unreadable: null,
       warning: 'Check this before you share it.',
       nameTaken: { title: 'Ticket triage', by: null },
       createdAt: '2026-12-24T00:00:00.000Z',
@@ -343,7 +343,7 @@ describe('skills return schemas', () => {
     { status: 'shared' },
     { status: 'declined' },
     { status: 'changed' },
-    { status: 'unreadable' },
+    { status: 'unreadable', whose: 'everyones' },
     { status: 'already-answered', why: 'asked-again' },
     { status: 'name-taken', title: 'Meeting notes', takenBy: 'Dana' },
   ])('skills:answer-share output round-trips (%o)', (v) => expect(SkillsAnswerShareOutputSchema.parse(v)).toEqual(v));

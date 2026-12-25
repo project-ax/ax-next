@@ -234,23 +234,6 @@ connectors:
     expect(resolved?.connectors).toEqual([]);
   });
 
-  it('delete(id) removes the row; subsequent get returns null', async () => {
-    const db = makeKysely();
-    await runSkillsMigration(db);
-    const store = createSkillsStore(db);
-
-    await store.upsert({
-      id: 'github',
-      description: 'GitHub.',
-      manifestYaml: SAMPLE_MANIFEST,
-      bodyMd: SAMPLE_BODY,
-      version: 1,
-    });
-
-    await store.delete('github');
-    expect(await store.get('github')).toBeNull();
-  });
-
   it('upsert with defaultAttached: true persists the flag and reads back via get()', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);

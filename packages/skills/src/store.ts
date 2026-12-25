@@ -66,7 +66,6 @@ export interface SkillsStore {
   /** One of {@link listForTurn}'s with its steps. All of it is from one read, so `contentKey` is this text's. */
   readStored(skillId: string): Promise<(StoredSkill & { steps: string }) | null>;
   upsert(input: UpsertInput): Promise<'created' | 'updated' | 'exists' | 'changed' | 'gone'>;
-  delete(skillId: string): Promise<void>;
   resolve(skillIds: string[]): Promise<ResolvedSkill[]>;
   getDefaults(): Promise<ResolvedSkill[]>;
 }
@@ -190,18 +189,6 @@ export function createSkillsStore(
           .where('skill_id', '=', input.id)
           .execute();
         return 'updated';
-      });
-    },
-
-    async delete(skillId) {
-      // Silent if the id doesn't exist — the plugin layer adds the not-found
-      // error when needed. The store is the dumb persistence layer. Just delete
-      // the row: orphaned bundle tree/blobs are content-addressed (dedup-shared,
-      // GC-reclaimable) — no explicit cleanup needed at the admin (~10 skills)
-      // scale.
-      await db.transaction().execute(async (tx) => {
-        await lockCompanysSkills(tx);
-        await tx.deleteFrom('skills_v1_skills').where('skill_id', '=', skillId).execute();
       });
     },
 

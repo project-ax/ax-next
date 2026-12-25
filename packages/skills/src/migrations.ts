@@ -382,8 +382,9 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // A company skill from before it had an author says nobody shared it. Whoever's
   // request brought its text is in the old queue: the last one admitted there since
   // the skill was added. (An admin who deleted it and added another with that id
-  // wrote that one.) Whose skill it is decides who can change what everyone's agents
-  // follow, so this names nobody it isn't sure of:
+  // wrote that one.) What became of its text since isn't in any row: one that an admin
+  // rewrote from top to bottom still counts as the asker's. Whose skill it is decides
+  // who can change what everyone's agents follow, so this leaves out who it can't be:
   // - Only what was admitted before sharing worked this way counts. An old request
   //   answered since then has a row in skills_v1_share_requests too, and its text may
   //   have gone out under another id. The skill with this one is somebody else's then.

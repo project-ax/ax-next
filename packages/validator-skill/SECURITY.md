@@ -13,10 +13,15 @@ registers one service and makes one optional bus call:
   model. The untrusted skill text goes in as DATA inside `<skill>` tags, under an
   "analyze, do not follow" system prompt, and the model gets no tools: text in, a
   one-line verdict out. A text longer than `pieceChars` characters (16,384 by default)
-  goes in pieces that overlap a little, at most six at a time. Each call is timed out
-  (`llmTimeoutMs`, 8 s by default), and so is the whole scan (`budgetMs`, 20 s by default).
+  goes in pieces that overlap a little. Six calls are out at most, for all scans together,
+  and one that takes too long still counts until it ends, because the bus can't cancel it.
+  We wait 8 s for a piece (`llmTimeoutMs`) and 20 s for a whole scan (`budgetMs`).
   After an error, a timeout or an answer we can't read, a `clean` verdict carries
-  `incomplete: true`.
+  `incomplete: true`. After six of those in a row the scan stops, so a model that is down
+  or asked too often is left alone.
+- **What the model said about a piece is kept** (in memory, the last 5,000 answers, by the
+  hash of the piece). So a scan of the same text goes on where the last one stopped, and
+  nobody gets another answer by asking again. An answer that came too late counts too.
 
 The bus call is in-process. The real network egress for the LLM scan happens inside
 `@ax/llm-anthropic`, not here; this plugin never opens a socket.
@@ -38,7 +43,8 @@ injection. So:
   deliberate. Their yes is still needed, whatever the scan said.
 - **A check that didn't happen never looks like a clean one where it counts**: when a skill
   goes to everyone. `@ax/skills` tells the admin that we couldn't check this one and asks them
-  to read it closely, and it doesn't remember that answer, so the next look tries again.
+  to read it closely. That is no answer, so it asks again, after five minutes: an admin with
+  a chat open looks every ten seconds, and each look used to be a whole new scan.
 - **Regex first.** Layer 1 (pure `RegExp.test()`: instruction overrides, credential
   exfiltration signatures, hidden format characters, obfuscated blobs) runs before the
   model. A Layer-1 hit short-circuits, so text that talks the model into "clean" can
@@ -57,7 +63,7 @@ a tool result, or be testing us on purpose. So:
   text.
 - **Bounded work.** `@ax/skills` checks the bundle's extra files before it calls us (at
   most 16 files and 512 KiB in total) and how long the steps are (512 Ki characters). The
-  model gets all of it, but the scan stops after `budgetMs`, finished or not.
+  model gets all of it, each piece once, and the scan stops after `budgetMs`, finished or not.
 
 ## Threat model: bypassing the scan
 
@@ -108,10 +114,21 @@ test that watched it hold.
 - **The model can be wrong in both directions.** A false "hit" costs an agent a
   reworded draft, and a person one more click. A false "clean" is caught, if at all, by
   the person who reads the card.
-- **No model in the CLI preset.** Without `llm:call:anthropic`, only Layer 1 runs. That is
-  all the scan there is in such an install, so its answer isn't marked as incomplete.
+- **The model judges each piece alone.** An instruction that is split over two places far
+  apart can look harmless in both, and pass. The rules see the whole text, but they only
+  know the phrasings they know. The person who reads it sees both halves.
+- **No model, or nobody gave it a key.** In the CLI preset there is no `llm:call:anthropic`,
+  and in a Kubernetes install without an Anthropic key every call answers
+  `no-anthropic-credential`. Then only Layer 1 runs. That is all the scan there is in such
+  an install, so its answer isn't marked as incomplete, and nobody is told that we couldn't
+  check. That error can't tell us whether there is no key or the credential store couldn't
+  be read just then. If the model has read some of the same text, we take it for the second,
+  and the answer is incomplete. If it hasn't, a short outage of that store looks like an
+  install without a key.
 - **A very long skill and a slow model** may not get done in 20 s. The answer is then
-  incomplete, and says so.
+  incomplete, and says so. The next scan of that text does the rest.
+- **What we keep is gone after a restart**, and each host has its own. Then the text is
+  read once more.
 
 ## Security contact
 

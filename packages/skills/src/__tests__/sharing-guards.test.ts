@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import type { ServiceHandler } from '@ax/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PluginError, type ServiceHandler } from '@ax/core';
 import { createValidatorSkillPlugin } from '@ax/validator-skill';
 import { runSkillsMigration } from '../migrations.js';
 import type { ShareRequest, SkillsScanInput, SkillsScanOutput } from '../types.js';
@@ -37,15 +37,31 @@ describe('a check that didn’t look at all of it', () => {
     return { asked, options: { plugins: [createValidatorSkillPlugin()], services: { 'llm:call:anthropic': llm } } };
   };
 
-  it('tells the admin, and is made again at the next look, until it did', async () => {
+  /** Only the date moves: what waits for a while still waits for it. */
+  const later = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000);
+  afterEach(() => void vi.useRealTimers());
+  const clock = () => void vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+
+  it('tells the admin, and is made again five minutes later, until it did', async () => {
     const { asked, options } = scanner(new Error('down'), 'No idea.', 'CLEAN');
     const f = await boot(options);
     await f.give('noor', 'triage');
     await f.asked('noor', 'triage');
+    clock();
+    expect(await warnings(f)).toEqual([COULDNT]);
+    // Every ten seconds, while an admin has a chat open.
+    for (let look = 0; look < 5; look++) expect(await warnings(f)).toEqual([COULDNT]);
+    later(4.9);
+    expect(await warnings(f)).toEqual([COULDNT]);
+    expect(asked).toHaveLength(1);
+    later(0.2);
     expect(await warnings(f)).toEqual([COULDNT]);
     expect(await warnings(f)).toEqual([COULDNT]);
+    expect(asked).toHaveLength(2);
+    later(5.1);
     expect(await warnings(f)).toEqual([null]);
     // That one is an answer, so it stays.
+    later(5.1);
     expect(await warnings(f)).toEqual([null]);
     expect(asked).toHaveLength(3);
   });
@@ -54,9 +70,60 @@ describe('a check that didn’t look at all of it', () => {
     const f = await boot(scanner(new Error('down'), 'FLAG: misleads the reader').options);
     await f.give('noor', 'triage');
     await f.asked('noor', 'triage');
+    clock();
     expect(await warnings(f)).toEqual([COULDNT]);
+    later(5.1);
     expect(await warnings(f)).toEqual([WARNING]);
     expect(await warnings(f)).toEqual([WARNING]);
+  });
+
+  it('a very long skill and a slow model: the check ends, and each part of the skill is sent once', async () => {
+    const sent: string[] = [];
+    const llm: ServiceHandler = async (_ctx, input) => {
+      sent.push((input as { messages: Array<{ content: string }> }).messages[0]!.content);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { text: 'CLEAN' };
+    };
+    // A million characters and an answer after two seconds, at a hundredth of the time.
+    const scan = { llmTimeoutMs: 80, budgetMs: 200 };
+    const f = await boot({ plugins: [createValidatorSkillPlugin({ scan })], services: { 'llm:call:anthropic': llm } });
+    const words = (from: number, length: number) => {
+      let text = '';
+      for (let n = from; text.length < length; n++) text += `word${n} `;
+      return text.slice(0, length);
+    };
+    const files = [1, 2].map((n) => ({ path: `${n}.md`, contents: words(n * 1_000_000, 250_000) }));
+    await f.give('noor', 'long', { title: 'Long', steps: words(0, 500_000), files });
+    await f.asked('noor', 'long');
+    clock();
+    expect(await warnings(f)).toEqual([COULDNT]);
+    for (let look = 0; look < 3; look++) {
+      const started = performance.now();
+      expect(await warnings(f)).toEqual([COULDNT]);
+      expect(performance.now() - started).toBeLessThan(150);
+    }
+    const pieces = Math.ceil(1_000_200 / (16_384 - 500));
+    expect(sent.length).toBeLessThan(pieces);
+    let looks = 1;
+    for (let warning: string | null = COULDNT; warning !== null; looks++) {
+      expect(looks).toBeLessThan(10);
+      later(5.1);
+      [warning = null] = await warnings(f);
+    }
+    expect(sent.length).toBe(pieces);
+    expect(new Set(sent).size).toBe(pieces);
+  }, 30_000);
+
+  it('a model that nobody set up isn’t missed: the rules are all there is, for a request, a share and a save', async () => {
+    const noKey = new PluginError({ code: 'no-anthropic-credential', plugin: '@ax/llm-anthropic', message: 'no key' });
+    const f = await boot(scanner(...Array.from({ length: 9 }, () => noKey)).options);
+    await f.give('noor', 'triage');
+    await f.asked('noor', 'triage');
+    expect(await warnings(f)).toEqual([null]);
+    await f.give('ada', 'plan', { title: 'Plan', steps: 'First\n' });
+    expect(await f.share('ada', 'plan')).toEqual(SHARED);
+    expect(await f.edit('ada', 'plan', { steps: 'Second\n' })).toEqual(DONE);
+    expect(await f.edit('ada', 'plan', { steps: FLAGGED })).toMatchObject({ status: 422, body: { code: 'unsafe' } });
   });
 
   it('the same when the scanner itself breaks, or there is none', async () => {
@@ -72,7 +139,9 @@ describe('a check that didn’t look at all of it', () => {
     });
     await f.give('noor', 'triage');
     await f.asked('noor', 'triage');
+    clock();
     expect(await warnings(f)).toEqual([COULDNT]);
+    later(5.1);
     expect(await warnings(f)).toEqual([WARNING]);
     expect(await warnings(f)).toEqual([WARNING]);
     expect(scans).toBe(2);
@@ -111,6 +180,7 @@ describe('a check that didn’t look at all of it', () => {
 
   describe('and a save that would go out to everyone at once', () => {
     const DOWN = new Error('down');
+    const COULDNT = 'We couldn’t check this one. Read it closely before you save it.';
     const SAVE_WARNING = 'Check this before you save. It could make your agent do something you didn’t mean.';
     const everyoneReads = async (f: Sharing) => (await f.reads('noor', 'Ticket triage'))?.steps;
     const own = async (f: Sharing, who = 'ada') => (await f.page(who, 'triage')).steps;
@@ -165,7 +235,8 @@ describe('a check that didn’t look at all of it', () => {
       await f.give('dana', 'party', { title: 'Party', steps: 'First\n' });
       await f.shared('dana', 'party');
       expect(await f.edit('dana', 'party', { steps: 'Second\n' })).toEqual(DONE);
-      expect(await f.requests()).toMatchObject([{ title: 'Party', steps: 'Second\n', warning: COULDNT }]);
+      const warning = 'We couldn’t check this one. Read it closely before you share it.';
+      expect(await f.requests()).toMatchObject([{ title: 'Party', steps: 'Second\n', warning }]);
     });
 
     it('is what it is once it’s saved, not when they opened it: shared during the check counts', async () => {
@@ -196,7 +267,8 @@ describe('a check that didn’t look at all of it', () => {
       const saved = { status: 200, body: { status: 'saved', skillId: 'triage' } };
 
       it.each(['as it is', 'edited'])('%s, the same', async (how) => {
-        const { f } = await shared('CLEAN', DOWN, DOWN);
+        // What the model read when the agent offered it, it needn't read again.
+        const { f } = await shared(how === 'edited' ? 'CLEAN' : DOWN, DOWN, DOWN);
         const offerId = await change(f);
         const edit = { title: 'Ticket triage', description: 'Sort new tickets.', steps: 'Third\n' };
         const more = how === 'edited' ? { edit } : {};
@@ -223,7 +295,8 @@ describe('a check that didn’t look at all of it', () => {
         const { f, asked } = await shared('CLEAN', 'CLEAN');
         expect(await yes(f, await change(f))).toEqual(saved);
         expect(await everyoneReads(f)).toBe('Second\n');
-        expect(asked).toHaveLength(3);
+        // The model read these words when the agent offered them.
+        expect(asked).toHaveLength(2);
       });
 
       it('isn’t checked again when it stays with them or waits for an admin', async () => {
@@ -332,8 +405,8 @@ describe('files that can’t be read', () => {
     await f.asked('dana', 'plain');
     lost.on = true;
     const [broken, plain] = await f.requests();
-    expect(broken).toMatchObject({ title: 'Ticket triage', steps: 'Steps for triage\n', unreadable: true, files: [], warning: null });
-    expect(plain).toMatchObject({ title: 'Plain', unreadable: false });
+    expect(broken).toMatchObject({ title: 'Ticket triage', steps: 'Steps for triage\n', unreadable: 'request', files: [], warning: null });
+    expect(plain).toMatchObject({ title: 'Plain', unreadable: null });
     expect(await f.answers('ada', plain!, 'yes')).toEqual(SHARED);
     const no = refused(409, 'unreadable', 'We can’t open this one’s files, so it can’t be shared.');
     expect(await f.answers('ada', broken!, 'yes')).toEqual(no);
@@ -342,7 +415,7 @@ describe('files that can’t be read', () => {
     // They may be back a moment later. Nobody has answered it.
     lost.on = false;
     const [now] = await f.requests();
-    expect(now).toMatchObject({ unreadable: false, files: [{ path: 'a.md', change: 'new' }] });
+    expect(now).toMatchObject({ unreadable: null, files: [{ path: 'a.md', change: 'new' }] });
     lost.on = true;
     expect(await f.answers('ada', now!, 'no')).toEqual({ status: 200, body: { status: 'declined' } });
   });
@@ -355,8 +428,15 @@ describe('files that can’t be read', () => {
     await f.asked('noor', 'triage');
     lost.on = true;
     const [request] = await f.requests();
-    expect(request).toMatchObject({ unreadable: true, steps: 'Second\n', replacesSteps: 'First\n', files: [] });
-    expect(await f.answers('ada', request!, 'yes')).toEqual(refused(409, 'unreadable'));
+    expect(request).toMatchObject({ unreadable: 'everyones', steps: 'Second\n', replacesSteps: 'First\n', files: [] });
+    const no = refused(409, 'unreadable', 'We can’t open the files everyone has now, so we can’t compare them.');
+    expect(await f.answers('ada', request!, 'yes')).toEqual(no);
+    // With files of its own that can't be opened either, that is what is wrong with it.
+    await f.give('noor', 'triage', { steps: 'Third\n', files: [{ path: 'b.md', contents: 'b' }] });
+    lost.on = false;
+    await f.asked('noor', 'triage');
+    lost.on = true;
+    expect(await f.requests()).toMatchObject([{ unreadable: 'request' }]);
   });
 
   it('the old way of answering refuses it as well', async () => {
@@ -389,7 +469,7 @@ describe('an admin’s own share over what everyone has', () => {
     expect(await f.adminEdit('sam', 'triage', 'Sam’s\n', [{ path: 'b.md', contents: 'b' }, files[1]!])).toMatchObject({ status: 200 });
     return f;
   }
-  const CHANGED = 'Another admin changed everyone’s version while this was open. Compare them again.';
+  const CHANGED = 'Everyone’s version has changed since you read it. Compare them again.';
 
   it('shows both, files included', async () => {
     const f = await changed();

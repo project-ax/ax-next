@@ -7,23 +7,25 @@
  * admin is shown: whatever else a skill's frontmatter says never gets in here.
  *
  * The author keeps their own copy through all of it. The company's is linked to
- * it by `author_user_id` and `author_skill_id` (`sharedCopy`).
+ * it by `author_user_id` and `author_skill_id` (`sharedCopy`). Whoever shared one
+ * before it worked this way lost theirs to the yes, and gets it back when the
+ * company's goes (`takeFromEveryone`).
  *
  * LOCKS (locks.ts). Everything here takes the author's lock, and then the
  * company's if it reads or writes the company's copy.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { clampCodeUnits, PluginError } from '@ax/core';
-import { buildSkillManifestYaml, parseSkillManifest, skillIdFromTitle, titleOf } from '@ax/skills-parser';
+import { buildSkillManifestYaml, parseSkillManifest, renameSkillManifest, skillIdFromTitle, titleOf } from '@ax/skills-parser';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { BlobBundleStore } from './blob-bundle-store.js';
-import { manifestColumns, readsKey, rowsToStoredSkills, type TurnSkillRow } from './_row-mappers.js';
+import { bodyDigest, manifestColumns, readsKey, rowsToStoredSkills, type TurnSkillRow } from './_row-mappers.js';
 import { closeOldShare, readOldShares, type OldShare } from './catalog-requests-store.js';
 import { lockCompanysSkills, lockPersonsSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
 import { DESCRIPTION_MAX } from './skill-text.js';
 import { readCompanySkills } from './store.js';
-import { findByTitle, isUsableId, sharedCopy, titleKey, type StoredSkill } from './turn-list.js';
+import { findByTitle, freeTitle, isUsableId, sharedCopy, titleKey, type StoredSkill } from './turn-list.js';
 
 type Tx = Transaction<SkillsDatabase>;
 
@@ -84,6 +86,11 @@ interface NotAsked {
   status: 'gone' | 'changed' | 'too-many';
 }
 
+export interface Unreadable {
+  status: 'unreadable';
+  whose: 'request' | 'everyones';
+}
+
 export interface ShareStore {
   /** The one that has waited longest first. */
   waiting(): Promise<WaitingShare[]>;
@@ -98,13 +105,17 @@ export interface ShareStore {
    * calls this has read that admin the version it replaces: nobody else will.
    */
   shareOwn(own: Own & { contentKey: string }, seen: Seen): Promise<Shared | NotAsked | { status: 'compare-again' } | Taken>;
-  /** Take back what waits, and unless `onlyRequest`, what everyone has. The ids of what waited, or null when `onlyRequest` found nothing. */
-  stop(own: Own, onlyRequest: boolean): Promise<string[] | null>;
+  /** Take back what waits. The ids of that, or null when there was nothing. */
+  takeBack(own: Own): Promise<string[] | null>;
+  /** Take it from everyone, and take back what waits: the ids of that. The author keeps it, unless they left. */
+  stop(own: Own & { authorLeft: boolean }): Promise<string[]>;
+  /** Delete one of the company's, whoever added it. An author keeps it, unless `hasLeft` says that they did. */
+  deleteCompanySkill(skillId: string, hasLeft: (userId: string) => Promise<boolean>): Promise<void>;
   /**
    * Say yes, if `seen` is still the version everyone has. `unreadable`: the files of this one can't be opened, or
-   * those of everyone's version, so nobody has seen all of what changes.
+   * those of everyone's version (`whose`), so nobody has seen all of what changes.
    */
-  accept(requestId: string, adminUserId: string, seen: Seen): Promise<Shared | { status: 'changed' | 'unreadable' } | Taken | Closed | 'none'>;
+  accept(requestId: string, adminUserId: string, seen: Seen): Promise<Shared | { status: 'changed' } | Unreadable | Taken | Closed | 'none'>;
   decline(requestId: string, adminUserId: string): Promise<'declined' | Closed | 'none'>;
   /** The noes this person hasn't put away, the newest first. */
   refusals(authorUserId: string): Promise<Array<{ requestId: string; title: string; wasChange: boolean }>>;
@@ -293,9 +304,72 @@ async function freeId(tx: Tx, wanted: string, title: string): Promise<string> {
   return isUsableId(wanted) && !ids.has(wanted) ? wanted : skillIdFromTitle(title, ids);
 }
 
-async function deleteCompanyCopy(tx: Tx, own: Own): Promise<void> {
-  const current = sharedCopy(await readCompanySkills(tx), own.authorUserId, own.skillId);
-  if (current !== undefined) await tx.deleteFrom('skills_v1_skills').where('skill_id', '=', current.id).execute();
+/** Every id that a new skill of this person's can't have. The caller holds their lock. */
+export async function idsNotFor(tx: Tx, ownerUserId: string): Promise<Set<string>> {
+  // The ids of every row, with those we can't read. The company's count too: one
+  // of those with the same id would be taken for the shared copy of this skill.
+  // And so would one this person shared from a copy that is gone.
+  const ids = await tx
+    .selectFrom('skills_v1_user_skills')
+    .select('skill_id')
+    .where('owner_user_id', '=', ownerUserId)
+    .union(tx.selectFrom('skills_v1_skills').select('skill_id'))
+    .union(
+      tx
+        .selectFrom('skills_v1_skills')
+        .select(sql<string>`author_skill_id`.as('skill_id'))
+        .where('author_user_id', '=', ownerUserId)
+        .where('author_skill_id', 'is not', null),
+    )
+    .execute();
+  return new Set(ids.map((r) => r.skill_id));
+}
+
+/**
+ * Everyone loses this one, and its author keeps it: that is what whoever does this
+ * is told. Most have a copy of their own, which stays as it is. A yes in the queue
+ * AX had before deleted that, so everyone's is the only one there is, and then it
+ * becomes theirs, with its files and all that its manifest says. The caller holds
+ * both locks.
+ */
+async function takeFromEveryone(tx: Tx, skill: StoredSkill, authorLeft: boolean): Promise<void> {
+  const row = await tx.deleteFrom('skills_v1_skills').where('skill_id', '=', skill.id).returningAll().executeTakeFirst();
+  const { author_user_id: owner } = row ?? {};
+  if (row === undefined || owner == null || authorLeft) return;
+  const theirs = rowsToStoredSkills(
+    await tx
+      .selectFrom('skills_v1_user_skills')
+      .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', bodyDigest])
+      .where('owner_user_id', '=', owner)
+      .execute(),
+  );
+  const wanted = row.author_skill_id ?? row.skill_id;
+  const own = theirs.find((s) => s.id === wanted);
+  // A row from before doesn't say which one of theirs it was. With another name it is another skill.
+  if (own !== undefined && (row.author_skill_id !== null || titleKey(own.title) === titleKey(skill.title))) return;
+
+  const isTaken = (title: string): boolean => findByTitle(theirs, title) !== undefined;
+  const title = isTaken(skill.title) ? freeTitle(skill.title, 'company', isTaken) : skill.title;
+  const ids = await idsNotFor(tx, owner);
+  const id = isUsableId(wanted) && !ids.has(wanted) ? wanted : skillIdFromTitle(title, ids);
+  const asItWas = id === row.skill_id && title === skill.title;
+  const now = new Date();
+  await tx
+    .insertInto('skills_v1_user_skills')
+    .values({
+      owner_user_id: owner,
+      skill_id: id,
+      description: row.description,
+      manifest_yaml: asItWas ? row.manifest_yaml : renameSkillManifest(row.manifest_yaml, id, title),
+      body_md: row.body_md,
+      version: row.version,
+      source_url: row.source_url,
+      default_attached: false,
+      bundle_tree_sha: row.bundle_tree_sha,
+      created_at: now,
+      updated_at: now,
+    })
+    .execute();
 }
 
 /** Who changes their own copy, and how. */
@@ -351,9 +425,9 @@ export async function shareTheChange(
 }
 
 export function createShareStore(db: Kysely<SkillsDatabase>, bundleStore: Pick<BlobBundleStore, 'readTree'>): ShareStore {
-  const opens = async (refs: Array<string | null | undefined>): Promise<boolean> => {
+  const opens = async (ref: string | null | undefined): Promise<boolean> => {
     try {
-      await Promise.all(refs.map((ref) => (ref == null ? null : bundleStore.readTree(ref))));
+      if (ref != null) await bundleStore.readTree(ref);
       return true;
     } catch {
       return false;
@@ -422,20 +496,51 @@ export function createShareStore(db: Kysely<SkillsDatabase>, bundleStore: Pick<B
         return result;
       }),
 
-    stop: (own, onlyRequest) =>
+    takeBack: (own) =>
       db.transaction().execute(async (tx) => {
         await lockPersonsSkills(tx, own.authorUserId);
         const waiting = await readWaiting(tx, own);
-        if (onlyRequest && waiting.length === 0) return null;
         await close(tx, waiting, 'taken-back');
-        if (!onlyRequest) {
-          // Nobody has an earlier version any more, so that is no news either.
-          await forgetRefusals(tx, own);
-          await lockCompanysSkills(tx);
-          await deleteCompanyCopy(tx, own);
-        }
+        return waiting.length === 0 ? null : waiting.map((r) => r.requestId);
+      }),
+
+    stop: ({ authorLeft, ...own }) =>
+      db.transaction().execute(async (tx) => {
+        await lockPersonsSkills(tx, own.authorUserId);
+        const waiting = await readWaiting(tx, own);
+        await close(tx, waiting, 'taken-back');
+        // Nobody has an earlier version any more, so that is no news either.
+        await forgetRefusals(tx, own);
+        await lockCompanysSkills(tx);
+        const current = sharedCopy(await readCompanySkills(tx), own.authorUserId, own.skillId);
+        if (current !== undefined) await takeFromEveryone(tx, current, authorLeft);
         return waiting.map((r) => r.requestId);
       }),
+
+    async deleteCompanySkill(skillId, hasLeft) {
+      const authorOf = async (q: Kysely<SkillsDatabase>) =>
+        (await q.selectFrom('skills_v1_skills').select('author_user_id').where('skill_id', '=', skillId).executeTakeFirst())
+          ?.author_user_id ?? null;
+      for (let done = false; !done; ) {
+        // Whose lock to take. Whether it is still that person's is looked at again under it.
+        const author = await authorOf(db);
+        const authorLeft = author !== null && (await hasLeft(author));
+        done = await db.transaction().execute(async (tx) => {
+          if (author !== null) await lockPersonsSkills(tx, author);
+          await lockCompanysSkills(tx);
+          if ((await authorOf(tx)) !== author) return false;
+          const skill = (await readCompanySkills(tx)).find((s) => s.id === skillId);
+          if (skill === undefined) {
+            // One that nobody can read is nobody's to keep.
+            await tx.deleteFrom('skills_v1_skills').where('skill_id', '=', skillId).execute();
+            return true;
+          }
+          if (author !== null) await forgetRefusals(tx, { authorUserId: author, skillId: skill.authorSkillId ?? skillId });
+          await takeFromEveryone(tx, skill, authorLeft);
+          return true;
+        });
+      }
+    },
 
     async accept(requestId, adminUserId, seen) {
       const found = await get(db, requestId);
@@ -443,7 +548,8 @@ export function createShareStore(db: Kysely<SkillsDatabase>, bundleStore: Pick<B
       // Looked at before the locks, because it may take a while. It holds under them too: a request's files
       // never change, and everyone's are of the version in `seen` or this is refused.
       const now = sharedCopy(await readCompanySkills(db), found.authorUserId, found.skillId);
-      if (!(await opens([found.filesRef, now?.filesRef]))) return { status: 'unreadable' };
+      const [itself, everyones] = await Promise.all([opens(found.filesRef), opens(now?.filesRef)]);
+      if (!itself || !everyones) return { status: 'unreadable', whose: itself ? 'everyones' : 'request' };
       return whileWaiting(requestId, async (tx, request) => {
         await lockCompanysSkills(tx);
         const company = await readCompanySkills(tx);
