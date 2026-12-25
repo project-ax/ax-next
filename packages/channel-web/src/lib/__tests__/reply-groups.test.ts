@@ -206,7 +206,7 @@ describe('live reply with a card', () => {
   it('keeps the trailing words as the reply when a live card follows them', () => {
     const reply = groupReplies([
       { ...(steps('pending-agent-0', 'Drawing.', [{ text: 'Ran a command', status: 'done' }]) as object), at: '' } as ThreadMessage,
-      { kind: 'agent', id: 'pending-agent', text: 'Here it is.\n\nIt pedals.', at: '' },
+      { kind: 'agent', id: 'pending-agent-1', text: 'Here it is.\n\nIt pedals.', at: '' },
       {
         kind: 'agent',
         id: 'pending-visuals',
@@ -226,7 +226,7 @@ describe('whitespace between calls', () => {
     const reply = groupReplies([
       { ...(steps('pending-agent-0', '', [{ text: 'Ran a command', status: 'done' }]) as object), at: '' } as ThreadMessage,
       { ...(steps('pending-agent-1', '\n\n', [{ text: 'Ran a command', status: 'done' }]) as object), at: '' } as ThreadMessage,
-      { ...(steps('pending-agent', '  \n', [{ text: 'Ran a command — in progress', status: 'running' }]) as object), at: '' } as ThreadMessage,
+      { ...(steps('pending-agent-2', '  \n', [{ text: 'Ran a command — in progress', status: 'running' }]) as object), at: '' } as ThreadMessage,
     ])[0] as ReplyGroup;
     expect(reply.parts.map((p) => p.kind)).toEqual(['activity']);
   });

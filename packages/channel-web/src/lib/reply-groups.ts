@@ -61,9 +61,12 @@ export type ReplyPart =
 
 export interface ReplyGroup {
   kind: 'reply';
-  /** The answer's turn id when it has one, else the run's last. A React key. */
+  /** The id of the turn that last said something, else of the last. It changes while a reply is written: no React key. */
   id: string;
-  /** Every turn folded in — so a source link to any of them still lands here. */
+  /**
+   * Every turn folded in, so a source link to any of them still lands here.
+   * The first stays the first while the reply goes on: its React key.
+   */
   turnIds: string[];
   /** The reply in order: step blocks and messages, alternating. */
   parts: ReplyPart[];

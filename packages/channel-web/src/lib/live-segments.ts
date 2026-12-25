@@ -39,11 +39,11 @@ export function appendLiveCall(segments: readonly LiveSegment[], callId: string)
 
 /**
  * The live reply as thread messages: one per segment, `steps` when its calls
- * shaped into rows, `agent` otherwise. The last keeps the id `pending-agent`.
- * Calls with no row still make a `steps` message of the words before them, as
- * the stored thread does, so the reply stays one reply (`lib/reply-groups`).
- * With no words either there is nothing to draw, and no message. Blank lines
- * are no words.
+ * shaped into rows, `agent` otherwise. Each keeps its id when more follow:
+ * the reply is keyed by its first.
+ * Calls with no row still make a `steps` message, as in the stored thread, so
+ * the reply stays one reply with the same numbers (`lib/reply-groups`). With
+ * nothing to draw at all there are no messages. Blank lines are no words.
  * A call no segment placed (it cannot happen on the wire; a guard) goes with
  * the last segment rather than vanishing.
  */
@@ -64,18 +64,20 @@ export function liveReplyMessages(
             { ...segments[segments.length - 1]!, callIds: [...segments[segments.length - 1]!.callIds, ...orphans] },
           ];
   const out: ThreadMessage[] = [];
+  let draws = false;
   segs.forEach((seg, i) => {
     const last = i === segs.length - 1;
-    const id = last ? 'pending-agent' : `pending-agent-${i}`;
+    const id = `pending-agent-${i}`;
     const ids = new Set(seg.callIds);
     const own = calls.filter((c) => ids.has(c.id));
     const panel = shapeSteps(last ? stillSearching(own) : own, connectors);
     const says = seg.text.trim().length > 0;
-    if (panel !== null && (says || panel.label !== '')) {
+    draws ||= says || (panel !== null && panel.label !== '');
+    if (panel !== null) {
       out.push({ kind: 'steps', id, text: seg.text, at: '', stepsLabel: panel.label, steps: panel.steps });
     } else if (says) {
       out.push({ kind: 'agent', id, text: seg.text, at: '' });
     }
   });
-  return out;
+  return draws ? out : [];
 }

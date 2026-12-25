@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { shared, skill as own, skillsServer, type StoredSkill } from '@/components/skills/__tests__/skills-server';
+import { liveReplyMessages, type LiveSegment } from '@/lib/live-segments';
 import { shapeSteps, type WorkspaceToolCall } from '@/lib/workspace-steps';
 import type { ThreadMessage } from '@/lib/workspace-types';
 import { AgentConversation } from '../AgentConversation';
@@ -236,7 +237,7 @@ describe('a skill that didn’t open', () => {
 });
 
 describe('while the agent works', () => {
-  const live = (of: WorkspaceToolCall[]) => turn(of, { id: 'pending-agent', at: '' });
+  const live = (of: WorkspaceToolCall[]) => turn(of, { id: 'pending-agent-0', at: '' });
 
   it('the line names the skill, by the name it has now', async () => {
     await show([live([bash(), skill('friday-client-update', { status: 'running' })])], { skills: [own('friday-client-update', { title: 'Weekly note to clients' })] });
@@ -254,7 +255,7 @@ describe('while the agent works', () => {
 });
 
 describe('an open line that goes on', () => {
-  const live = (of: WorkspaceToolCall[]) => [turn(of, { id: 'pending-agent', at: '' })];
+  const live = (of: WorkspaceToolCall[]) => [turn(of, { id: 'pending-agent-0', at: '' })];
   const recall = (over: Partial<WorkspaceToolCall> = {}) => call('memory_recall', { id: 'm', phrase: 'Searching memory', ...over });
   const ran = (id: string, over: Partial<WorkspaceToolCall> = {}) => bash({ id, detail: `ls ${id}`, ...over });
   /** In the list: the line itself may say the same. */
@@ -294,6 +295,69 @@ describe('an open line that goes on', () => {
     rerender(view(live([...three, ran('1'), ran('2'), skill('help-page')])));
     expect(rows()).toEqual(['Used 4 skills', 'Ran 2 commandsls 1ls 2']);
     expect(button('Ran 2 commands')).toBe(commands);
+  });
+
+  describe('while the reply streams in', () => {
+    /** The reply so far: words, then the commands that followed them. */
+    const streamed = (...said: Array<[text: string, ...ids: string[]]>) =>
+      liveReplyMessages(said.map(([text, ...callIds]): LiveSegment => ({ text, callIds })), said.flatMap(([, ...ids]) => ids.map((id) => ran(id))));
+    /** Opens the line and puts the keyboard on it. What comes back says it is still the one line, open and focused. */
+    const hold = () => {
+      fireEvent.click(closed());
+      const held = closed();
+      held.focus();
+      return () => {
+        expect(screen.getAllByTestId('workspace-steps')).toHaveLength(1);
+        expect(closed()).toBe(held);
+        expect(held).toHaveFocus();
+        expect(held).toHaveAttribute('aria-expanded', 'true');
+      };
+    };
+
+    it.each(['', 'Let me look.'])('blank lines between two commands leave the line alone, after "%s"', async (words) => {
+      const { rerender } = await show(streamed([words, '1']));
+      const same = hold();
+      rerender(view(streamed([words, '1'], ['\n\n'])));
+      same();
+      rerender(view(streamed([words, '1'], ['\n\n', '2'])));
+      same();
+      expect(rows()).toEqual(['Ran 2 commands']);
+      // Words that begin with them are said once, and close nothing.
+      rerender(view(streamed([words, '1'], ['\n\n', '2'], ['\n\nAll good.'])));
+      same();
+      expect(screen.getAllByText('All good.')).toHaveLength(1);
+    });
+
+    it('a turn that goes on from a stored reply leaves its line alone, to the end', async () => {
+      const stored = turn([ran('1')], { text: 'Let me look.' });
+      const { rerender } = await show([stored]);
+      const same = hold();
+      rerender(view([stored, ...streamed(['', '2'])]));
+      same();
+      rerender(view([stored, ...streamed(['', '2'], ['All good.'])]));
+      same();
+      rerender(view([stored, turn([ran('2')], { id: 't2' }), { kind: 'agent', id: 't3', text: 'All good.', at: '2026-12-25T10:01:00.000Z' }]));
+      same();
+      expect(screen.getAllByText('All good.')).toHaveLength(1);
+    });
+
+    it('a search nobody sees leaves only the words after it', async () => {
+      await show(liveReplyMessages([{ text: '', callIds: ['m'] }, { text: 'Hello.', callIds: [] }], [recall()]));
+      expect(screen.getByText('Hello.')).toBeInTheDocument();
+      expect(screen.queryByTestId('workspace-steps')).toBeNull();
+    });
+
+    it('the row that was open is the one that stays open, also after a search nobody sees', async () => {
+      const stored = turn([ran('1')]);
+      const [search, look, run] = [recall(), call('Grep', { id: 'g', detail: 'refund' }), ran('2')];
+      const { rerender } = await show([stored, ...liveReplyMessages([{ text: '', callIds: ['m'] }, { text: '\n\n', callIds: ['g', '2'] }], [search, look, run])]);
+      rows();
+      fireEvent.click(within(rowsOf(within(line()).getAllByRole('list')[0]!)[2]!).getByRole('button'));
+      const before = rows();
+      expect(before[2]).toContain('ls 2');
+      rerender(view([stored, turn([search], { id: 't2' }), turn([look, run], { id: 't3' })]));
+      expect(rows()).toEqual(before);
+    });
   });
 
   it('keeps a step open inside the agent’s summary when it is done', async () => {
@@ -358,7 +422,7 @@ describe('the names', () => {
   it('are read again for a skill the list doesn’t have, once', async () => {
     const { server, rerender } = await show([turn([skill('meeting-notes')], { id: 'a' })], { skills: [...NAMELESS] });
     server.skills.push(own('just-taught', { title: 'Taught a minute ago' }));
-    const next = turn([bash(), skill('just-taught', { status: 'running' })], { id: 'pending-agent', at: '' });
+    const next = turn([bash(), skill('just-taught', { status: 'running' })], { id: 'pending-agent-0', at: '' });
     const user: ThreadMessage = { kind: 'user', id: 'u', text: 'Now this' };
     rerender(view([turn([skill('meeting-notes')], { id: 'a' }), user, next]));
     await settle();

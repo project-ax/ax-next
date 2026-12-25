@@ -844,7 +844,8 @@ export function AgentConversation({
         if (item.kind === 'reply') {
           return (
             <AgentReply
-              key={`${i}:${item.id}`}
+              // Its first turn's id. A key that changes while the agent works closes an open line and takes the keyboard.
+              key={`${i}:${item.turnIds[0]}`}
               reply={item}
               agent={agent}
               conversationId={conversationId}

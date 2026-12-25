@@ -28,7 +28,7 @@ describe('live segments', () => {
     ]);
   });
 
-  it('shapes one message per segment, the last one pending-agent', () => {
+  it('shapes one message per segment, and an id stays when more follow', () => {
     const msgs = liveReplyMessages(
       [
         { text: 'Sketching first.', callIds: ['a'] },
@@ -38,8 +38,9 @@ describe('live segments', () => {
     );
     expect(msgs.map((m) => [m.kind, m.id, 'text' in m ? m.text : null])).toEqual([
       ['steps', 'pending-agent-0', 'Sketching first.'],
-      ['agent', 'pending-agent', 'Here it is.'],
+      ['agent', 'pending-agent-1', 'Here it is.'],
     ]);
+    expect(liveReplyMessages([{ text: 'Sketching first.', callIds: ['a'] }], [call('a')])[0]!.id).toBe('pending-agent-0');
   });
 
   it('keeps a call no segment placed, on the last segment', () => {
@@ -90,7 +91,10 @@ describe('live segments', () => {
 
     it('has nothing to draw when that is all there is', () => {
       expect(liveReplyMessages(all([offer]), [offer])).toEqual([]);
-      expect(read([...all([recall('m')]), { text: 'Hello.', callIds: [] }], [recall('m')])).toEqual([['agent', 'Hello.']]);
+    });
+
+    it('keeps them as the stored thread does, for the numbers of the rows after them', () => {
+      expect(read([...all([recall('m')]), { text: 'Hello.', callIds: [] }], [recall('m')])).toEqual([['', '', 0], ['agent', 'Hello.']]);
     });
 
     it('has nothing to draw for blank lines either', () => {
