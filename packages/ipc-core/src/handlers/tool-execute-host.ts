@@ -21,10 +21,10 @@ import type { ActionHandler } from './types.js';
 // tool-dispatcher uses. The `calls` manifest can't list a hook name that
 // depends on caller-supplied data, so we document the exception in plugin.ts.
 //
-// 6.5a ships with NO host-side tools registered (all current tools run in
-// the sandbox). The only path that gets real coverage here is the 404 — a
-// sandbox-side tool dispatcher mis-routing to the host. The happy path
-// lights up once host-only tools land (Week 10+).
+// Host tools are registered (dev services, identity, memory and more). Their
+// output passes through here untouched. The convention for a refusal (an
+// `ok: false` result with a message, which both runners flag as failed) is
+// documented beside the request and response schemas in `@ax/ipc-protocol`.
 // ---------------------------------------------------------------------------
 
 export const toolExecuteHostHandler: ActionHandler = async (rawPayload, ctx, bus) => {
