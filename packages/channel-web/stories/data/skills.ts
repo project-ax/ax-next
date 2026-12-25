@@ -15,7 +15,8 @@ export const own = (id: string, title: string, description: string, over: Partia
   worksWith: [],
   ...over,
 });
-const from = (author: string | null, id: string, title: string, description: string, over: Partial<SkillItem> = {}): SkillItem =>
+/** Somebody else's, which everyone has. */
+export const from = (author: string | null, id: string, title: string, description: string, over: Partial<SkillItem> = {}): SkillItem =>
   own(id, title, description, { mine: false, author, sharing: 'shared', ...over });
 
 const friday = own('friday-client-update', 'Friday client update', 'The week’s shipped work, in a short email.', {
@@ -31,7 +32,7 @@ const voice = from(DANA, 'brand-voice', 'Brand voice', 'Short sentences, plain w
 const skills: SkillItem[] = [friday, notes, voice, sharedByNoor];
 
 // As the server sends them: yours A to Z, then your team's.
-const manySkills: SkillItem[] = [
+export const manySkills: SkillItem[] = [
   own('bug-report', 'Bug report', 'What happened, what should have, and how to see it again.'),
   own('expense-summary', 'Expense summary', 'The month’s receipts, by project.'),
   friday,
