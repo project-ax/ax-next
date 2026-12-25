@@ -500,7 +500,7 @@ describe('an admin’s own share over what everyone has', () => {
     expect(await f.adminEdit('sam', 'triage', 'Sam’s\n', [{ path: 'b.md', contents: 'b' }, files[1]!])).toMatchObject({ status: 200 });
     return f;
   }
-  const CHANGED = 'Everyone’s version has changed since you read it. Compare them again.';
+  const CHANGED = 'Everyone’s version changed. Have another look.';
 
   it('shows both, files included', async () => {
     const f = await changed();

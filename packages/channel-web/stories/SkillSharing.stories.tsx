@@ -172,7 +172,7 @@ export const TodayAskedAgain = yes(
   undefined,
   { showsFailure: true },
 );
-const changed = refused('changed', 'Everyone’s version has changed since you read it. Compare them again.');
+const changed = refused('changed', 'Everyone’s version changed. Have another look.');
 export const TodayCompareAgain = yes(
   requestThen(triageChange, changed, comparedAgain),
   /Have another look/,

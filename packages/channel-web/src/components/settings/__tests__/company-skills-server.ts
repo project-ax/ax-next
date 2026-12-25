@@ -54,6 +54,8 @@ export function companySkillsServer(skill: CompanySkill | null) {
     writes: [] as Write[],
     /** A write waits for this one. */
     hold: null as Promise<void> | null,
+    /** The same, for a read of a skill. */
+    holdRead: null as (() => Promise<void>) | null,
   };
   const answer = (status: number, body: unknown) => new Response(status === 204 ? null : JSON.stringify(body), { status });
   const refused = ({ status, code, error }: Refusal) => answer(status, { error, ...(code === undefined ? {} : { code }) });
@@ -62,6 +64,7 @@ export function companySkillsServer(skill: CompanySkill | null) {
     if (url === '/settings/connectors') return server.connectors === null ? answer(500, {}) : answer(200, { connectors: server.connectors });
     const [, id = null] = /^\/admin\/skills(?:\/([a-z0-9-]+))?$/.exec(url) ?? [];
     if (method === 'GET') {
+      await server.holdRead?.();
       const failure = server.refuseRead.shift();
       if (failure !== undefined) return refused(failure);
       return server.skill?.id === id ? answer(200, server.skill) : answer(404, { error: 'not-found' });

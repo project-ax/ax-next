@@ -530,7 +530,7 @@ describe('changing a shared skill', () => {
     expect(await f.adminEdit('sam', 'triage', 'The admin’s\n', added)).toMatchObject({ status: 200 });
     expect(await f.page('dana', 'triage')).toMatchObject({ author: 'Noor', steps: 'The admin’s\n' });
     expect(await f.answers('ada', before!, 'yes')).toEqual(
-      refused(409, 'changed', 'Everyone’s version has changed since you read it. Compare them again.'),
+      refused(409, 'changed', 'Everyone’s version changed. Have another look.'),
     );
     expect((await f.reads('dana', 'Ticket triage'))!.steps).toBe('The admin’s\n');
 

@@ -46,7 +46,7 @@ const refusedShare = (code: number, why: string, error: string): Answers => ({
   [`POST /api/skills/${TRIAGE}/share`]: status(code, { error, code: why }),
 });
 const COULDNT_CHECK = 'We couldn’t check this one. Read it closely before you share it.';
-const COMPARE_AGAIN = 'Everyone’s version has changed since you read it. Compare them again.';
+const COMPARE_AGAIN = 'Everyone’s version changed. Have another look.';
 export const flaggedShare = refusedShare(422, 'unsafe', 'Check this before you share it. It seems to send a password or key somewhere.');
 /** The safety check didn't look at all of it. */
 export const uncheckedShare = refusedShare(422, 'unchecked', COULDNT_CHECK);

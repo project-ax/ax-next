@@ -575,6 +575,40 @@ describe('when somebody else saved it first', () => {
     expect(screen.queryByText(SOMEONE_ELSE)).toBeNull();
   });
 
+  it('takes no more typing while we look for the latest', async () => {
+    const server = await edit(companySkill({ files: [{ path: 'tone.md', contents: 'Short.' }] }));
+    edits();
+    server.skill = DANAS;
+    let arrive!: () => void;
+    const reads = vi.fn(() => new Promise<void>((resolve) => (arrive = resolve)));
+    server.holdRead = reads;
+    press('Save');
+    await waitFor(() => expect(reads).toHaveBeenCalled());
+    const boxes = screen.getAllByRole('textbox');
+    expect(boxes).toHaveLength(5);
+    for (const field of boxes) expect(field).toHaveAttribute('readonly');
+    arrive();
+    await said(SOMEONE_ELSE);
+    for (const field of boxes) expect(field).not.toHaveAttribute('readonly');
+  });
+
+  it('changed again, and the latest doesn’t open: one notice says so, and the next press looks for it again', async () => {
+    const server = await beaten();
+    later();
+    server.skill = companySkill({ bodyMd: 'Steps three.', revision: 'three' });
+    server.refuseRead = [refusal(500, 'x', 'Boom')];
+    press('Save mine anyway');
+    await said(`${SOMEONE_ELSE} We couldn’t open the latest just now. Try again.`);
+    expect(screen.queryByText(SOMEONE_ELSE)).toBeNull();
+    later();
+    press('Save');
+    await said(SOMEONE_ELSE);
+    later();
+    press('Save mine anyway');
+    await saved('Skill saved');
+    expect(server.writes.map((w) => w.revision)).toEqual(['one', 'two', 'one', 'three']);
+  });
+
   it('and the latest doesn’t open just now: says so, and the next press tries again', async () => {
     const server = await edit();
     edits();

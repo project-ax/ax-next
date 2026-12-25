@@ -580,6 +580,19 @@ describe('sharing your version, when everyone has another', () => {
       await waitFor(() => expect(document.activeElement).toHaveTextContent(LOOK_AGAIN));
     });
 
+    it('and when they press Share just before that is on screen', async () => {
+      const { server, ask, share } = await openTone('v2', new Promise<Response>(() => {}));
+      await act(async () => {
+        // The new version has arrived. React draws it at the end of this.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('What everyone does');
+        share();
+      });
+      await waitFor(() => expect(document.activeElement).toHaveTextContent(LOOK_AGAIN));
+      expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('The steps of v2');
+      expect(server.shares.map((s) => s.replacesVersion)).toEqual(['v1']);
+    });
+
     it('leaves the keyboard alone when it is of the same one', async () => {
       const { ask } = await openTone('v1');
       expect(ask.getByRole('button', { name: 'tone.md · changed' })).toHaveFocus();

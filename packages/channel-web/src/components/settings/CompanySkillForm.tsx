@@ -188,6 +188,7 @@ export function CompanySkillForm({ skill, onGone, onSaved, onCancel }: Props) {
     } catch (e) {
       logRequestFailure(e, 'company-skill');
       if (e instanceof HttpError && e.status === 404) return itIsGone();
+      setLatest(null);
       return setTrouble({ about: 'save', message: `${SOMEONE_ELSE} We couldn’t open the latest just now. Try again.` });
     }
     // An earlier save of this did get there, and only its answer was lost. Or they wrote the same.

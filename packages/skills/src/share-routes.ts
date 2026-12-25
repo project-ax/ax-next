@@ -52,7 +52,7 @@ const CLOSED = {
   'taken-back': ['taken-back', 'The person who asked took this back.'],
 } as const;
 
-const COMPARE_AGAIN = 'Everyone’s version has changed since you read it. Compare them again.';
+const COMPARE_AGAIN = 'Everyone’s version changed. Have another look.';
 const UNREADABLE = {
   request: 'We can’t open this one’s files, so it can’t be shared.',
   everyones: 'We can’t open the files everyone has now, so we can’t compare them.',

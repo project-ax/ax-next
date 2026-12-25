@@ -227,7 +227,7 @@ export function skillsServer(
       if (sent.answer === 'yes') {
         if (waiting.unreadable !== null) return refusal(409, 'unreadable', UNREADABLE[waiting.unreadable]);
         if (waiting.nameTaken !== null) return refusal(409, 'name-taken', 'The name is taken.');
-        if (sent.replacesVersion !== waiting.replacesVersion) return refusal(409, 'changed', 'Compare them again.');
+        if (sent.replacesVersion !== waiting.replacesVersion) return refusal(409, 'changed', LOOK_AGAIN);
       }
       server.shareRequests = server.shareRequests.filter((r) => r !== waiting);
       server.closedRequests.set(requestId, ['already-answered', 'This was answered somewhere else.']);
@@ -247,7 +247,7 @@ export function skillsServer(
         server.shares.push({ id: found.id, ...sent });
         if (sent.revision !== found.revision) return refusal(409, 'changed', 'Read it again, then share it.');
         if (server.admin) {
-          if (sent.replacesVersion !== (found.everyones?.version ?? null)) return refusal(409, 'changed', COMPARE_AGAIN);
+          if (sent.replacesVersion !== (found.everyones?.version ?? null)) return refusal(409, 'changed', LOOK_AGAIN);
           const warning = server.flags?.(found) ?? null;
           if (warning !== null && sent.anyway !== 'unsafe') return refusal(422, 'unsafe', warning);
           if (warning === null && server.unchecked && sent.anyway === undefined) return refusal(422, 'unchecked', UNCHECKED);
@@ -292,10 +292,8 @@ export function skillsServer(
 
 export type SkillsServer = ReturnType<typeof skillsServer>;
 
-/** What the card and the dialog say when everyone's version is another one than it was. */
+/** What the server, the card and the dialog say when everyone's version is another one than it was. */
 export const LOOK_AGAIN = 'Everyone’s version changed. Have another look.';
-/** As the server says them. */
-const COMPARE_AGAIN = 'Everyone’s version has changed since you read it. Compare them again.';
 export const UNCHECKED = 'We couldn’t check this one. Read it closely before you share it.';
 export const UNCHECKED_SAVE = 'We couldn’t check this one. Read it closely before you save it.';
 export const UNREADABLE = {

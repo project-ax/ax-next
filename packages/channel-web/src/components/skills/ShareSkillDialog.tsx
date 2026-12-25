@@ -187,7 +187,8 @@ function useComparison(id: string, compares: boolean) {
     isNews: shown?.replacesVersion !== seen?.replacesVersion,
     failed,
     read,
-    hasSeen: () => setState((s) => ({ ...s, seen: s.shown })),
+    /** Of what is on screen: a newer one may have arrived that isn’t drawn yet. */
+    hasSeen: () => setState((s) => ({ ...s, seen: shown })),
     texts,
   };
 }
