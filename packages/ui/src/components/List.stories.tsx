@@ -1,11 +1,13 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
-import { Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Stack } from '../layout/Stack.js';
 import { Avatar } from './Avatar.js';
+import { Button } from './Button.js';
 import { IconButton } from './IconButton.js';
 import { List, ListRow } from './List.js';
 import { Notice } from './Notice.js';
+import { StatusBadge } from './StatusBadge.js';
 import { StatusMark } from './StatusMark.js';
 import { Text } from './Text.js';
 
@@ -150,6 +152,63 @@ export const LongTitle: Story = {
       />
       <ListRow title={`${LONG}-${LONG}`.replace(/\s/g, '_')} meta="An unbroken 140-character name" />
     </List>
+  ),
+};
+
+const wideTrailing = (
+  <>
+    <Button size="sm" intent="quiet" icon={Plus}>
+      Add a connector
+    </Button>
+    <Button size="sm" intent="quiet">
+      Unlink
+    </Button>
+  </>
+);
+
+// Too wide to sit beside a name on a phone, so the buttons go under the words, at the end of the row.
+export const LongTitleWideTrailing: Story = {
+  decorators: [phoneWidth],
+  render: () => (
+    <List label="Wide controls">
+      <ListRow title={LONG} meta="Linked by the finance team" trailing={wideTrailing} below={<Text role="meta">It can’t use any connectors yet.</Text>} />
+      <ListRow
+        leading={<Avatar name="Quill Bot" size="lg" />}
+        title={`${LONG}, opens`}
+        description="Collects the open invoices and posts a summary to the finance channel every Monday."
+        onOpen={() => {}}
+        trailing={wideTrailing}
+      />
+      <ListRow title={`${LONG}, expands`} meta="Edited yesterday" expandable={{ content: 'Runs weekly.' }} trailing={wideTrailing} />
+      <ListRow title={LONG.replace(/\W+/g, '_')} trailing={wideTrailing} />
+    </List>
+  ),
+};
+
+// An icon button, a badge or one short button leaves the name room at this width, so it stays beside it.
+export const LongTitleSmallTrailing: Story = {
+  decorators: [phoneWidth],
+  render: () => (
+    <List label="Small controls">
+      <ListRow title={LONG} meta="Icon button" trailing={<IconButton label="Remove the export" icon={Trash2} />} />
+      <ListRow title={LONG} meta="Badge" leading={<Avatar name="Quill Bot" size="lg" />} trailing={<StatusBadge tone="neutral">Set by your admin</StatusBadge>} />
+      <ListRow title={LONG} meta="One button" onOpen={() => {}} trailing={<Button size="sm">Review</Button>} />
+    </List>
+  ),
+};
+
+// A list as wide as its content: a short name keeps its controls beside it.
+export const ContentSized: Story = {
+  render: () => (
+    <Stack gap="md" align="start">
+      <List label="Content-sized">
+        <ListRow title="Mail" trailing={<IconButton label="Remove Mail" icon={Trash2} />} />
+        <ListRow leading={<Avatar name="Fern" size="lg" />} title="Fern" trailing={<IconButton label="Remove Fern" icon={Trash2} />} />
+      </List>
+      <List label="Content-sized, compact" density="compact">
+        <ListRow title="Mail" trailing={<IconButton label="Remove compact Mail" icon={Trash2} />} />
+      </List>
+    </Stack>
   ),
 };
 

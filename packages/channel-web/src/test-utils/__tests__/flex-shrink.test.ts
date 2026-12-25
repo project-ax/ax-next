@@ -36,6 +36,13 @@ describe('the flex-shrink guard', () => {
     for (const el of [a, b, c, d]) expect(rowItemsThatWontShrink(el!, stop!)).toEqual([]);
   });
 
+  it('lets a ListRow item with a set minimum shrink to it', () => {
+    for (const min of ['ax-min-w-row-words', 'ax-min-w-row-led']) {
+      const { stop, words } = tree(`<div id="stop"><div class="ax-flex ax-flex-wrap"><p id="words" class="${min}">x</p></div></div>`);
+      expect(rowItemsThatWontShrink(words!, stop!), min).toEqual([]);
+    }
+  });
+
   it('flags an item of a column that does not stretch it, unless the item caps itself at the column', () => {
     for (const col of ['ax-flex ax-flex-col ax-items-start', 'flex flex-col items-center', 'ax-flex ax-flex-col ax-items-end']) {
       const { stop, held, capped } = tree(

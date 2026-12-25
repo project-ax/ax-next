@@ -258,14 +258,46 @@ describe('ListRow', () => {
     expect(onToggle).toHaveBeenCalledTimes(1);
     expect(onOpen).not.toHaveBeenCalled();
     // Trailing sits above the stretched layer, so pointer hits reach it in a real browser.
-    const trailing = remove.closest('li > div > *');
+    const trailing = remove.closest('[data-part="trailing"]');
     expect(classes(trailing)).toEqual(expect.arrayContaining(['ax-relative', 'ax-z-10']));
     // ...and that z-index stays inside the row: the row box is its own stacking context, so a sticky header or overlay
     // elsewhere on the page still paints over trailing (elementFromPoint proof in stories.spec.ts).
-    expect(classes(trailing?.parentElement ?? null)).toEqual(expect.arrayContaining(['ax-relative', 'ax-isolate']));
+    expect(classes(remove.closest('li > div'))).toEqual(expect.arrayContaining(['ax-relative', 'ax-isolate']));
     expect(css).toMatch(/\.ax-isolate \{\s*isolation: isolate\s*\}/);
     // Exactly one primary action: the trailing controls are siblings of the title, never inside it.
     expect(screen.getByRole('button', { name: 'GitHub' }).contains(remove)).toBe(false);
+  });
+
+  // Where the controls land at each width needs layout: 'controls that leave the name no room' in stories.spec.ts.
+  it('trailing may wrap under the words, and stays after them and before the toggle in the document', () => {
+    const { container } = render(
+      <List label="L">
+        <ListRow
+          title="GitHub"
+          leading={<span>G</span>}
+          meta="3 tools"
+          trailing={<button type="button">Unlink</button>}
+          expandable={{ content: 'Details' }}
+        />
+      </List>,
+    );
+    const trailing = container.querySelector('[data-part="trailing"]')!;
+    // The leading part and the words are one item of the line, so they stay level when the controls go under them.
+    const head = trailing.previousElementSibling!;
+    expect(head.contains(screen.getByRole('button', { name: 'GitHub' }))).toBe(true);
+    expect(head.contains(screen.getByText('G'))).toBe(true);
+    expect(classes(head)).toEqual(expect.arrayContaining(['ax-basis-row-led', 'ax-min-w-row-led', 'ax-grow']));
+    expect(classes(head)).not.toContain('ax-basis-row-words');
+    expect(classes(head.parentElement)).toEqual(expect.arrayContaining(['ax-flex-wrap', 'ax-justify-end', 'ax-min-w-none']));
+    expect(css).toMatch(/\.ax-basis-row-words \{\s*flex-basis: 144px\s*\}/);
+    expect(css).toMatch(/\.ax-basis-row-led \{\s*flex-basis: 192px\s*\}/);
+    // Too wide even for a line of their own, the controls wrap among themselves instead of pushing the row wide.
+    expect(classes(trailing)).toContain('ax-flex-wrap');
+    expect(classes(trailing)).not.toContain('ax-shrink-0');
+    // The chevron keeps its place at the end of the row, outside the part that wraps.
+    const chevron = container.querySelector('[data-part="indicator"]')!;
+    expect(head.parentElement!.contains(chevron)).toBe(false);
+    expect(trailing.compareDocumentPosition(chevron) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('keyboard: Tab order is title button then trailing controls; Enter on the title opens', () => {

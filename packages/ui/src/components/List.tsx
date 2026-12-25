@@ -41,7 +41,8 @@ interface ListRowCommon {
   description?: string;
   // Avatar, StatusMark, file icon. Decorative or labelled; under the click layer on actionable rows.
   leading?: ReactNode;
-  // Buttons, a Switch, a toggle group, a row menu. Sits above the click layer, so it stays independently clickable.
+  // Buttons, a Switch, a toggle group, a row menu. Sits above the click layer, so it stays independently clickable. Goes
+  // under the title by itself when it would leave it too little room.
   trailing?: ReactNode;
   // Content under the row box, in the same li and outside the click layer, so it may hold interactive content: a Notice
   // with an action, a panel. It has no toggle (use `expandable` for that). The list's divider stays between li's, never
@@ -81,6 +82,9 @@ type ListRowAction =
  *
  * - `meta`, `description` and `leading` sit under that layer on actionable rows: give them no interactive content
  *   (a link there can't be clicked, and a `Timestamp`'s hover title is covered). Controls go in `trailing`.
+ * - `trailing` sits beside the title. When the row is too narrow to leave the title 144px, it goes under the title and
+ *   meta, at the end of the row. A `leading` part raises that to 192px for the two together. On a phone wide buttons go
+ *   under, and so can a badge with a menu; a lone icon button nearly always stays.
  * - `onOpen` receives the click event (`currentTarget` is the title button), e.g. to return focus to it later.
  * - The title control is described by the row's `meta` and `description` (aria-describedby), so rows whose titles
  *   match are told apart by what is under them. A plain-text title (no action, no `expandable`) wraps; a control's
@@ -98,6 +102,24 @@ const ROW: Record<ListDensity, string> = {
   comfortable: 'ax-min-h-touch ax-gap-md ax-py-md',
   compact: 'ax-min-h-touch md:ax-min-h-none ax-gap-sm ax-py-xs',
 };
+
+// The words and the trailing controls share a line while the words can have their 144px (`row-words`), and grow into
+// what is left. Otherwise the controls wrap to a line of their own, at the end. It is the flex line that breaks, so it
+// follows the row's own width with no container query, and no caller has to say how wide its controls are. The basis is
+// one width, not the title's own, so rows with the same controls break alike whatever their names. The leading part
+// belongs to the words' line, so it stays level with them; `row-led` adds room for the largest (an lg Avatar and the
+// gap), so words beside a smaller one ask for a little more than 144px. The chevron stays outside, at the end of the row.
+// The minimum repeats the basis because a browser ignores a flex-basis when it sizes a box by its content: without it, a
+// list in such a box (a popover, an aligned Stack) gets no room for the basis, and even a short name loses its controls.
+const LINES: Record<ListDensity, string> = {
+  comfortable: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-wrap ax-items-center ax-justify-end ax-gap-x-md ax-gap-y-sm',
+  compact: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-wrap ax-items-center ax-justify-end ax-gap-x-sm ax-gap-y-xs',
+};
+const HEAD: Record<ListDensity, string> = {
+  comfortable: 'ax-flex ax-grow ax-items-center ax-gap-md',
+  compact: 'ax-flex ax-grow ax-items-center ax-gap-sm',
+};
+const WORDS = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col';
 
 const TITLE_TEXT: Record<ListDensity, string> = {
   comfortable: 'ax-text-body-strong',
@@ -118,7 +140,9 @@ const ACTION = cx(CLICK_LAYER, 'ax-truncate ax-no-underline hover:ax-underline a
 
 // The row's own controls sit above the stretched layer. Their z-index only competes inside the row: the row box is
 // isolated (its own stacking context), so a sticky header or overlay elsewhere on the page still paints over them.
-const ABOVE = 'ax-relative ax-z-10 ax-flex ax-shrink-0 ax-items-center';
+const ABOVE = 'ax-relative ax-z-10 ax-flex ax-items-center';
+// Wider than a whole line, the controls wrap among themselves.
+const TRAILING = cx(ABOVE, 'ax-flex-wrap ax-justify-end ax-gap-sm');
 
 // Decorative chevron for a row whose title is the expand toggle: it sits under the click layer, so it toggles too. Its
 // box matches the IconButton toggle's size, so chevrons line up across rows with and without an action.
@@ -194,7 +218,7 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
   let toggle: ReactNode = null;
   if (expandable?.label !== undefined) {
     toggle = (
-      <div className={ABOVE}>
+      <div className={cx(ABOVE, 'ax-shrink-0')}>
         <Collapsible.Trigger asChild>
           <IconButton label={expandable.label} icon={Chevron} size={density === 'compact' ? 'sm' : 'md'} />
         </Collapsible.Trigger>
@@ -210,21 +234,29 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
 
   const row = (
     <div className={cx('ax-relative ax-isolate ax-box-border ax-flex ax-items-center ax-px-sm', ROW[density])}>
-      {leading ? <div className="ax-flex ax-shrink-0 ax-items-center">{leading}</div> : null}
-      <div className="ax-flex ax-min-w-none ax-flex-1 ax-flex-col">
-        {titleNode}
-        {meta ? (
-          <div id={metaId} data-part="meta" className="ax-truncate ax-text-meta ax-text-fg-muted">
-            {meta}
+      <div className={LINES[density]}>
+        <div className={cx(HEAD[density], leading ? 'ax-min-w-row-led ax-basis-row-led' : 'ax-min-w-row-words ax-basis-row-words')}>
+          {leading ? <div className="ax-flex ax-shrink-0 ax-items-center">{leading}</div> : null}
+          <div className={WORDS}>
+            {titleNode}
+            {meta ? (
+              <div id={metaId} data-part="meta" className="ax-truncate ax-text-meta ax-text-fg-muted">
+                {meta}
+              </div>
+            ) : null}
+            {description ? (
+              <p id={descriptionId} data-part="description" className="ax-m-none ax-line-clamp-2 ax-break-words ax-text-meta ax-text-fg-muted">
+                {description}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        {trailing ? (
+          <div data-part="trailing" className={TRAILING}>
+            {trailing}
           </div>
         ) : null}
-        {description ? (
-          <p id={descriptionId} data-part="description" className="ax-m-none ax-line-clamp-2 ax-break-words ax-text-meta ax-text-fg-muted">
-            {description}
-          </p>
-        ) : null}
       </div>
-      {trailing ? <div className={cx(ABOVE, 'ax-gap-sm')}>{trailing}</div> : null}
       {toggle}
     </div>
   );
