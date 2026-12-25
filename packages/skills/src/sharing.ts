@@ -50,6 +50,8 @@ const CHECKS_MS = 10_000;
  * seldom over by then. The scanner keeps what it has read, so the next check goes on there.
  */
 const REST_MS = 5 * 60_000;
+/** The same after a check that found nothing and had no model to ask. Shorter: somebody may be setting one up right now. */
+const REST_WITHOUT_MODEL_MS = 60_000;
 
 /** What a yes may publish, in words an admin and the author can check: see {@link ShareComparison}. */
 type Text = Pick<ShareComparison, 'title' | 'description' | 'steps'> & { connectors: string[] };
@@ -120,8 +122,7 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
     const now: Checked = {
       againAt: Infinity,
       found: inTurn(() => check(ctx, requestId, { ...request, steps }, files)).then(({ found, provisional }) => {
-        // While there is no model to ask, every look tries again: the rules alone are quick.
-        if (provisional) now.againAt = Date.now() + (found === 'unchecked' ? REST_MS : 0);
+        if (provisional) now.againAt = Date.now() + (found === 'unchecked' ? REST_MS : REST_WITHOUT_MODEL_MS);
         return found;
       }),
     };

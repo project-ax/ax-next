@@ -126,17 +126,26 @@ describe('a check that didn’t look at all of it', () => {
     expect(await f.edit('ada', 'plan', { steps: FLAGGED })).toMatchObject({ status: 422, body: { code: 'unsafe' } });
   });
 
-  it('an answer from before anybody set a model up isn’t kept: the next look asks the model', async () => {
+  it('an answer from before anybody set a model up rests for a minute, and isn’t kept', async () => {
     const noKey = new PluginError({ code: 'no-anthropic-credential', plugin: '@ax/llm-anthropic', message: 'no key' });
     const { asked, options } = scanner(noKey, noKey, 'FLAG: misleads the reader');
     const f = await boot(options);
     await f.give('noor', 'triage');
     await f.asked('noor', 'triage');
     clock();
+    // An admin with a chat open looks every ten seconds.
+    for (let look = 0; look < 6; look++) {
+      expect(await warnings(f)).toEqual([null]);
+      later(1 / 6.1);
+    }
+    expect(asked).toHaveLength(1);
+    later(0.1);
     expect(await warnings(f)).toEqual([null]);
-    expect(await warnings(f)).toEqual([null]);
-    // Now there is one. No restart, and no waiting.
+    expect(asked).toHaveLength(2);
+    // Now there is one. No restart.
+    later(1.1);
     expect(await warnings(f)).toEqual([WARNING]);
+    later(60);
     expect(await warnings(f)).toEqual([WARNING]);
     expect(asked).toHaveLength(3);
   });
