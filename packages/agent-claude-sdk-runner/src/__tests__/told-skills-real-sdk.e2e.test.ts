@@ -267,9 +267,9 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     expect(tools.asked).toContain('Steps of alpha-one.');
     expect(toolResultsIn(tools.asked).map((r) => r.text)).toEqual(['Launching skill: alpha-one', 'hi']);
 
-    // After a summary, the CLI writes what this sandbox did before it once more, with the same ids.
+    // The CLI's rows reach the file 100 ms late. If the summary is done sooner, as it can be here,
+    // the CLI writes them twice, with the same ids. So this one list has one row or two.
     await chat.turn(['three', '/compact'], [ALPHA, BETA, GAMMA], [{ text: 'reply three' }]);
-    expect(chat.lists()).toHaveLength(2);
     expect(new Set(chat.lists().map((l) => l.uuid)).size).toBe(1);
 
     const after = await chat.turn('four', [ALPHA, GAMMA], [{ text: 'reply four' }]);
