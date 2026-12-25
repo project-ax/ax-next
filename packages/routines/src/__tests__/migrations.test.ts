@@ -699,8 +699,13 @@ describe('version 22 turns the untouched look-back on, once a week', () => {
   });
 });
 
-describe('version 22 marks the runs that are a look-back', () => {
-  it('by what each was accepted as. One it can’t place stays unknown', async () => {
+describe('version 23 marks the runs that are a look-back', () => {
+  // This branch's version 22 had the column for a while, so a development database may have it.
+  it.each([
+    ['a database from version 21', 21, false],
+    ['one with version 22', 22, false],
+    ['one with version 22 and the column', 22, true],
+  ])('%s: by what each was accepted as. One it can’t place stays unknown', async (_name, from, hasColumn) => {
     await runRoutinesMigration(db);
     const store = createRoutinesStore(db);
     const now = new Date();
@@ -719,19 +724,26 @@ describe('version 22 marks the runs that are a look-back', () => {
     // Written down when it is accepted.
     expect(await marks()).toEqual({ [lookBack]: true, [heartbeat]: false, [noReceipt]: true, [theirs]: null });
 
-    // As version 21 left them, with names that say something else by now.
+    // As that version left them, with names that say something else by now.
     await sql`DELETE FROM routines_v1_requests WHERE agent_id='b'`.execute(db);
     await sql`UPDATE routines_v1_definitions SET name='weekly-news' WHERE agent_id='a' AND name='skill-reflection'`.execute(db);
     await sql`UPDATE routines_v1_definitions SET name='skill-reflection' WHERE agent_id='a' AND name='heartbeat'`.execute(db);
-    await sql`ALTER TABLE routines_v1_dispatches DROP COLUMN look_back`.execute(db);
-    await sql`DELETE FROM routines_schema_versions WHERE version > 21`.execute(db);
+    if (!hasColumn) await sql`ALTER TABLE routines_v1_dispatches DROP COLUMN look_back`.execute(db);
+    await sql`DELETE FROM routines_schema_versions WHERE version > ${from}`.execute(db);
     await runRoutinesMigration(db);
-    expect(await marks()).toEqual({ [lookBack]: true, [heartbeat]: false, [noReceipt]: null, [theirs]: false });
+    // What was written down when it was accepted is never worked out again.
+    const expected = { [lookBack]: true, [heartbeat]: false, [noReceipt]: hasColumn ? true : null, [theirs]: false };
+    expect(await marks()).toEqual(expected);
+    // And a run can be accepted.
+    const c = defaults.find(d => d.agent_id === 'c' && d.name === 'heartbeat')!;
+    await sql`UPDATE routines_v1_definitions SET definition_updated_at=now() WHERE agent_id='c'`.execute(db);
+    const { dispatchId } = (await store.acceptDispatch({ agentId: 'c', routineId: c.routine_id, expectedRevision: c.revision, actorUserId: 'owner', requestId: 'later', source: 'tick', now }))!.accepted;
+    expect(await marks()).toEqual({ ...expected, [dispatchId]: false });
 
     // A second pass changes nothing.
-    await sql`DELETE FROM routines_schema_versions WHERE version > 21`.execute(db);
+    await sql`DELETE FROM routines_schema_versions WHERE version > ${from}`.execute(db);
     await runRoutinesMigration(db);
-    expect(await marks()).toEqual({ [lookBack]: true, [heartbeat]: false, [noReceipt]: null, [theirs]: false });
+    expect(await marks()).toEqual({ ...expected, [dispatchId]: false });
   });
 });
 

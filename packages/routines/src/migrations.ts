@@ -250,7 +250,7 @@ export interface DispatchesRow {
   /** Version 16 (TASK-919). Accepted kind, immutable; NULL means history cannot prove it. */
   kind: ColumnType<string | null, string | null | undefined, string | null>;
   /**
-   * Version 22. Whether the run is a look-back, written when it is accepted and
+   * Version 23. Whether the run is a look-back, written when it is accepted and
    * never after, so that what may be done in it doesn't follow a definition an
    * admin renames or deletes meanwhile. NULL means nobody wrote it down, and
    * counts as one. Anything that accepts a run has to say which it is.
@@ -431,11 +431,11 @@ export async function runRoutinesMigration(db: Kysely<RoutinesDatabase>): Promis
       await sql`INSERT INTO routines_schema_versions(version) VALUES(21)`.execute(trx);
     }
     if (!await done(22)) {
-      await addLookBackColumn(trx);
       await turnOnReflectionSeed(trx);
       await sql`INSERT INTO routines_schema_versions(version) VALUES(22)`.execute(trx);
     }
     if (!await done(23)) {
+      await addLookBackColumn(trx);
       await letGoOfStuckDefaults(trx);
       await sql`INSERT INTO routines_schema_versions(version) VALUES(23)`.execute(trx);
     }
@@ -464,12 +464,13 @@ async function refreshReflectionSeed(db: Kysely<RoutinesDatabase>): Promise<void
   `.execute(db);
 }
 
-/** Version 22. Which runs are look-backs (`DispatchesRow.look_back`). Only a copy of
+/** Version 23. Which runs are look-backs (`DispatchesRow.look_back`). Only a copy of
  * a workspace default can be one, so a routine somebody wrote is `false`. For the
  * copies, the receipt says what each run was accepted as, whatever its definition
  * is called by now (version 16 found the kinds the same way). Without a receipt it
  * stays NULL. That matters for a run that is under way across the release; any
- * other has ended. No default, so a run an older binary accepts is NULL too.
+ * other has ended. No default, so a run an older binary accepts is NULL too. The
+ * column may be there already, and a mark that was written down is never changed.
  */
 async function addLookBackColumn(db: Kysely<RoutinesDatabase>): Promise<void> {
   await sql`ALTER TABLE routines_v1_dispatches ADD COLUMN IF NOT EXISTS look_back BOOLEAN`.execute(db);
