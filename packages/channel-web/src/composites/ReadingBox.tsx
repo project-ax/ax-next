@@ -38,7 +38,7 @@ export const ReadingBox = defineComposite({
             role="group"
             aria-label={label}
             tabIndex={overflows ? 0 : -1}
-            className="-ax-m-xs ax-max-h-composer ax-overflow-y-auto ax-p-xs focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring"
+            className="-ax-m-xs ax-relative ax-max-h-composer ax-overflow-y-auto ax-p-xs focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring"
           >
             {/* Watched as well as the box: opening something in it makes this taller, and not always the box. */}
             <div>{children}</div>
