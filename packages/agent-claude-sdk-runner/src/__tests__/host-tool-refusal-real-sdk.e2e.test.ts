@@ -54,19 +54,19 @@ const PROBE_WIRE_NAME = `mcp__${MCP_HOST_SERVER_NAME}__${PROBE.name}`;
 const REFUSAL = { ok: false, error: 'refused', message: 'Nothing was saved because the note is empty.' };
 const SUCCESS = { ok: true, message: 'Saved the note.' };
 
-/** An IPC client that answers `tool.execute-host` and records each call's input. */
 /**
  * The `tool_result` blocks the CLI echoes back as `user` messages, read the way
- * `main.ts` reads them: `is_error` only when it is a boolean, and the text of
- * a string or text-block `content`.
+ * `main.ts` reads them: replays skipped, a string `tool_use_id` required,
+ * `is_error` only when it is `true`, and the text of a string or text-block
+ * `content`.
  */
 function echoedToolResults(messages: readonly unknown[]): Array<{ isError: boolean; text: string }> {
   const out: Array<{ isError: boolean; text: string }> = [];
   for (const m of messages) {
-    const msg = m as { type?: string; message?: { content?: unknown } };
-    if (msg.type !== 'user' || !Array.isArray(msg.message?.content)) continue;
+    const msg = m as { type?: string; isReplay?: unknown; message?: { content?: unknown } };
+    if (msg.type !== 'user' || msg.isReplay === true || !Array.isArray(msg.message?.content)) continue;
     for (const block of msg.message.content as Array<Record<string, unknown>>) {
-      if (block['type'] !== 'tool_result') continue;
+      if (block['type'] !== 'tool_result' || typeof block['tool_use_id'] !== 'string') continue;
       const content = block['content'];
       const text =
         typeof content === 'string'
@@ -82,6 +82,7 @@ function echoedToolResults(messages: readonly unknown[]): Array<{ isError: boole
   return out;
 }
 
+/** An IPC client that answers `tool.execute-host` and records each call's input. */
 function hostIpcClient(): { client: IpcClient; inputs: unknown[] } {
   const inputs: unknown[] = [];
   const client: IpcClient = {
@@ -132,9 +133,9 @@ describe.skipIf(!HAVE_BINARY)('a host tool that turns a request down, on the rea
       await s.close();
     }
 
-    // A refusal is one failed step, not a failed turn: the runner ends the
-    // turn on the result's subtype, so this must stay a success.
-    expect(turn.result.subtype).toBe('success');
+    // A refusal is one failed step, not a failed turn: the runner fails a
+    // turn whose result is not a success or is flagged `is_error`.
+    expect(turn.result).toMatchObject({ subtype: 'success', is_error: false });
 
     // Both handlers ran, so the results below are theirs and not the CLI's own.
     expect(inputs).toEqual([{ mode: 'refuse' }, { mode: 'ok' }]);
