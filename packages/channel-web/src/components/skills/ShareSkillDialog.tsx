@@ -16,7 +16,7 @@ import { readNoticeTone, toReadOutcome, type ReadOutcome } from '@/lib/read-regi
 import { isConcern, readShareComparison, readShareComparisonFiles, shareSkill, SkillRefused, type Concern } from '@/lib/skills-api';
 import { useIsTooSoon } from '@/lib/stray-press';
 import { useIsAdmin } from '@/lib/user-context';
-import { compareAgain, REACH, WhatItShares } from './WhatItShares';
+import { LOOK_AGAIN, REACH, WhatItShares } from './WhatItShares';
 
 const DELETED = 'Everyone’s version was deleted while this was open. Share this one as a new skill?';
 const LOAD_COPY: Record<ReadOutcome, string> = {
@@ -41,7 +41,7 @@ export function ShareSkillDialog({ skill, onShared, onRename, onChanged, onClose
   const isAdmin = useIsAdmin();
   // Everyone has another version, so there are two to read.
   const compares = skill.sharing === 'shared';
-  const { shown, failed, changes, read, hasCompared, texts } = useComparison(skill.id, compares);
+  const { shown, isNews, failed, read, hasSeen, texts } = useComparison(skill.id, compares);
   /** What the safety check made of it. They can share it in spite of that. */
   const [warning, setWarning] = useState<{ code: Concern; message: string } | null>(null);
   const [nameTaken, setNameTaken] = useState(false);
@@ -54,25 +54,25 @@ export function ShareSkillDialog({ skill, onShared, onRename, onChanged, onClose
   // texts of the files come after that and push it down, so it is kept in view until they go somewhere else.
   useEffect(() => {
     const notice = said.current;
-    if (changes === 0 || notice === null) return;
+    if (!isNews || notice === null) return;
     notice.focus();
     const grown = new ResizeObserver(() => {
       if (notice === document.activeElement) notice.scrollIntoView({ block: 'nearest' });
     });
     grown.observe(notice.parentElement!);
     return () => grown.disconnect();
-  }, [changes]);
+  }, [isNews, shown?.replacesVersion]);
 
   const replaces = compares && (shown === null || shown.replacesVersion !== null);
   const what = replaces ? 'It takes the place of the one everyone else has' : `Every agent at ${company} will know it`;
-  const changed = changes === 0 ? null : replaces ? compareAgain(changes) : DELETED;
+  const changed = !isNews ? null : replaces ? LOOK_AGAIN : DELETED;
 
   async function share(): Promise<void | 'keep-open'> {
     if (nameTaken) return onRename();
     if (isTooSoon()) return 'keep-open' as const;
     const anyway = warning === null ? {} : { anyway: warning.code };
     setWarning(null);
-    hasCompared();
+    hasSeen();
     const { revision, replacesVersion } = shown ?? { revision: skill.revision, replacesVersion: null };
     let how: 'waiting' | 'shared';
     try {
@@ -146,7 +146,8 @@ export function ShareSkillDialog({ skill, onShared, onRename, onChanged, onClose
 
 /** Theirs next to everyone's, with the files, for as long as the dialog is open. */
 function useComparison(id: string, compares: boolean) {
-  const [state, setState] = useState<{ shown: SharePreview | null; changes: number }>({ shown: null, changes: 0 });
+  /** `seen` has everyone's version as it was when the two first came up, or when they last pressed Share. */
+  const [{ shown, seen }, setState] = useState<Record<'shown' | 'seen', SharePreview | null>>({ shown: null, seen: null });
   const [failed, setFailed] = useState<ReadOutcome | null>(null);
   const newest = useRef(0);
 
@@ -157,10 +158,7 @@ function useComparison(id: string, compares: boolean) {
     try {
       const next = await readShareComparison(id);
       if (mine !== newest.current) return null;
-      setState(({ shown, changes }) => ({
-        shown: next,
-        changes: shown === null || shown.replacesVersion === next.replacesVersion ? changes : changes + 1,
-      }));
+      setState((s) => ({ shown: next, seen: s.seen ?? next }));
       return next;
     } catch (e) {
       logRequestFailure(e, 'skill-share-comparison');
@@ -180,10 +178,18 @@ function useComparison(id: string, compares: boolean) {
   const texts = useFileTexts({
     read: () => readShareComparisonFiles(id),
     onGone: () => void read(),
-    compared: { version: state.shown?.replacesVersion ?? null, refresh: async () => void (await read()) },
+    compared: { version: shown?.replacesVersion ?? null, refresh: async () => void (await read()) },
   });
 
-  return { ...state, failed, read, texts, /** They pressed Share with these two in front of them. */ hasCompared: () => setState((s) => ({ ...s, changes: 0 })) };
+  return {
+    shown,
+    /** Everyone's is another version than the one they saw. */
+    isNews: shown?.replacesVersion !== seen?.replacesVersion,
+    failed,
+    read,
+    hasSeen: () => setState((s) => ({ ...s, seen: s.shown })),
+    texts,
+  };
 }
 
 function failure(e: unknown): DialogFailure {

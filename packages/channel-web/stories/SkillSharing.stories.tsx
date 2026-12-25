@@ -4,9 +4,7 @@ import {
   answeredFirst,
   cantCompare,
   changedSinceRead,
-  changesTwice,
   comparedAgain,
-  comparedTwice,
   danasNotes,
   filesAgain,
   flagged,
@@ -102,7 +100,7 @@ export const AdminChangeWaiting = mine(triagePage('change-waiting'), { user: 'ad
 export const AdminCompareAgain = mine(shareOver('differs', [triageChange, comparedAgain]), {
   user: 'admin',
   showsFailure: true,
-  play: press(['Share this version', 'Share'], /Compare them again/),
+  play: press(['Share this version', 'Share'], /Have another look/),
 });
 /** They open a file, and it is of a newer version than what they have read. */
 export const AdminFilesAgain = mine(shareOver('differs', whileReading, true), {
@@ -116,7 +114,7 @@ export const AdminFilesAgain = mine(shareOver('differs', whileReading, true), {
     // The keyboard is on what says so, in full view, though a file has opened above it.
     const said = document.activeElement!;
     const { left, top, bottom, width } = said.getBoundingClientRect();
-    await expect(said).toHaveTextContent(/^Everyone’s version has changed since you read it/);
+    await expect(said).toHaveTextContent('Everyone’s version changed. Have another look.');
     for (const y of [top + 4, bottom - 4]) await expect(said.contains(document.elementFromPoint(left + width / 2, y))).toBe(true);
   },
 });
@@ -177,23 +175,10 @@ export const TodayAskedAgain = yes(
 const changed = refused('changed', 'Everyone’s version has changed since you read it. Compare them again.');
 export const TodayCompareAgain = yes(
   requestThen(triageChange, changed, comparedAgain),
-  /Compare them again/,
+  /Have another look/,
   'Share the change',
   { showsFailure: true },
 );
-/** And again, while they looked at another tab: other words, so that nobody takes it for the last one. */
-export const TodayCompareTwice = asked(changesTwice(triageChange, comparedAgain, comparedTwice), {
-  showsFailure: true,
-  play: async () => {
-    await press(['Share the change'], /has changed since you read it\. Compare them again/)();
-    for (const state of ['hidden', 'visible']) {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
-      document.dispatchEvent(new Event('visibilitychange'));
-      await settled();
-    }
-    await within(document.body).findAllByText(/has changed 2 times since you read it\. Compare them again/);
-  },
-});
 /** Whoever answered was an admin when they opened this. */
 export const TodayNoAdmin = yes(noAdmin, /aren’t one any more/, undefined, { showsFailure: true });
 /** The open file has the new text by the time they can answer again. */

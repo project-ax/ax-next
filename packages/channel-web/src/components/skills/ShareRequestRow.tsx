@@ -13,13 +13,11 @@ import { Announcer, Button, Inline, ListRow, Notice, Stack, Text } from '@projec
 import { useAskingCard } from '@/lib/asking-card';
 import { useFileTexts } from '@/lib/file-texts';
 import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
-import {
-  changesSinceCompared, hasCompared, holdShareRequest, isNewerThanSeen, letGoOfShareRequest, refreshShareRequests, settleShareRequest,
-} from '@/lib/skill-sharing';
+import { holdShareRequest, isNewerThanSeen, letGoOfShareRequest, refreshShareRequests, settleShareRequest } from '@/lib/skill-sharing';
 import { acceptShareRequest, declineShareRequest, readShareRequestFiles, SkillRefused } from '@/lib/skills-api';
 import { useIsTooSoon } from '@/lib/stray-press';
 import { NameTakenText } from './NameTakenText';
-import { compareAgain, REACH, WhatItShares } from './WhatItShares';
+import { LOOK_AGAIN, REACH, WhatItShares } from './WhatItShares';
 
 const SHARED = 'Shared. Everyone’s agents know it.';
 const NO_ADMIN = 'Only an admin can answer this, and you aren’t one any more.';
@@ -53,9 +51,9 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
   const [outcome, setOutcome] = useState<string | null>(null);
   const [trouble, setTrouble] = useState<Trouble | null>(null);
   const [isNewer] = useState(() => isNewerThanSeen(request));
-  /** A yes replaces what everyone had when the admin compared the two, and nothing else. */
-  const changes = changesSinceCompared(request);
-  const changed = changes === 0 ? null : replacesVersion === null ? DELETED : compareAgain(changes);
+  /** Everyone's version when the card was first drawn, or last answered. */
+  const [seen, setSeen] = useState(replacesVersion);
+  const changed = replacesVersion === seen ? null : replacesVersion === null ? DELETED : LOOK_AGAIN;
   const cantOpen = unreadable === null ? null : UNREADABLE[unreadable];
   const texts = useFileTexts({
     read: () => readShareRequestFiles(requestId),
@@ -82,7 +80,7 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
   async function answer(yes: boolean): Promise<void> {
     if (isTooSoon()) return;
     armForResolution();
-    if (yes) hasCompared(request);
+    setSeen(replacesVersion);
     setDoing(yes ? 'yes' : 'no');
     setTrouble(null);
     let gone = false;

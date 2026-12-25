@@ -17,13 +17,6 @@ import { PlainText } from './PlainText';
 const COULDNT = 'We couldn’t open this just now.';
 const FAILED: Record<ReadOutcome, string> = { expired: HTTP_SESSION_ENDED, gone: COULDNT, failed: COULDNT };
 
-/** What is said of a file that isn't the same in both, and of its other text. */
-export const WORDS = {
-  change: { new: 'new', changed: 'changed', removed: 'removed', other: 'Before this change' },
-  choice: { new: 'only in your version', changed: 'different', removed: 'not in your version', other: 'Everyone’s version' },
-} as const;
-export type FileWords = (typeof WORDS)[keyof typeof WORDS];
-
 type File = Pick<ShareFile, 'path'> & Partial<ShareFile>;
 
 interface Props {
@@ -38,8 +31,8 @@ export function SkillFiles({ files, read, onGone }: Props) {
   return <FileRows files={files} texts={useFileTexts({ read, onGone })} />;
 }
 
-export function FileRows({ files, texts, words = WORDS.change }: { files: readonly File[]; texts: FileTexts; words?: FileWords }) {
-  const draw = (file: File) => <OneFile key={file.path} file={file} texts={texts} words={words} />;
+export function FileRows({ files, texts }: { files: readonly File[]; texts: FileTexts }) {
+  const draw = (file: File) => <OneFile key={file.path} file={file} texts={texts} />;
   const same = files.filter((f) => f.change === 'same');
   const whatStays = same.length === 1 ? '1 file stays as it is' : `${same.length} files stay as they are`;
   return (
@@ -76,7 +69,7 @@ function useKeepsKeyboard(name: RefObject<HTMLButtonElement | null>, next: (name
   );
 }
 
-function OneFile({ file: { path, change }, texts, words }: { file: File; texts: FileTexts; words: FileWords }) {
+function OneFile({ file: { path, change }, texts }: { file: File; texts: FileTexts }) {
   const name = useRef<HTMLButtonElement>(null);
   // The box all of this is read in.
   useKeepsKeyboard(name, (button) => button.closest<HTMLElement>('[role="group"]'));
@@ -94,13 +87,13 @@ function OneFile({ file: { path, change }, texts, words }: { file: File; texts: 
         // still wraps. `code` would keep it whole, and wider than a phone.
         <Text role="meta" inline>
           <bdi>{path}</bdi>
-          {change !== undefined && change !== 'same' && ` · ${words[change]}`}
+          {change !== undefined && change !== 'same' && ` · ${change}`}
         </Text>
       }
     >
       <Stack gap="xs">
         <FileText {...shown} of={change === 'removed' ? 'replaces' : 'files'} />
-        {change === 'changed' && texts.compares && texts.files !== null && <TextNow {...shown} called={words.other} file={name} />}
+        {change === 'changed' && texts.compares && texts.files !== null && <TextNow {...shown} file={name} />}
       </Stack>
     </Disclosure>
   );
@@ -109,11 +102,11 @@ function OneFile({ file: { path, change }, texts, words }: { file: File; texts: 
 type Shown = Omit<FileTextProps, 'of'>;
 
 /** What everyone has now of a file that changes. `file` is the button with its name. */
-function TextNow({ file, called, ...shown }: Shown & { called: string; file: RefObject<HTMLButtonElement | null> }) {
+function TextNow({ file, ...shown }: Shown & { file: RefObject<HTMLButtonElement | null> }) {
   const name = useRef<HTMLButtonElement>(null);
   useKeepsKeyboard(name, () => file.current);
   return (
-    <Disclosure summary={called} summaryRef={name}>
+    <Disclosure summary="Before this change" summaryRef={name}>
       <FileText {...shown} of="replaces" />
     </Disclosure>
   );

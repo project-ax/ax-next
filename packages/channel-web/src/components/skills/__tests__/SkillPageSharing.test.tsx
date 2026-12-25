@@ -7,7 +7,7 @@ import { LeaveGuardHost } from '@/lib/leave-guard';
 import { UserProvider } from '@/lib/user-context';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { SkillPage } from '../SkillPage';
-import { COMPARE_AGAIN, refusal, shared, skill, skillsServer, UNCHECKED, UNCHECKED_SAVE, type Everyones, type SkillsServer, type StoredSkill } from './skills-server';
+import { LOOK_AGAIN, refusal, shared, skill, skillsServer, UNCHECKED, UNCHECKED_SAVE, type Everyones, type SkillsServer, type StoredSkill } from './skills-server';
 
 let warn: MockInstance;
 let waited = 0;
@@ -483,12 +483,12 @@ describe('sharing your version, when everyone has another', () => {
     expect(server.shares).toHaveLength(1);
   });
 
-  it('never replaces one that wasn’t shown: another admin’s change comes up, to compare again', async () => {
+  it('never replaces one that wasn’t shown: another admin’s change comes up, for another look', async () => {
     const { server, ask, share } = await compare();
     server.skills[0]!.everyones = { ...THEIRS, version: 'v2', steps: 'The admin’s fix' };
     share();
     await waitFor(() => expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('The admin’s fix'));
-    await waitFor(() => expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(LOOK_AGAIN));
     expect(server.skills[0]!.share!.state).toBe('differs');
     // Nobody has read it yet.
     share();
@@ -511,7 +511,7 @@ describe('sharing your version, when everyone has another', () => {
     const arrived = new Promise<null>((done) => (arrive = () => done(null)));
     server.intercept = (_method, path) => (path.endsWith('/share/files') ? arrived : null);
     share();
-    await waitFor(() => expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(LOOK_AGAIN));
     wait(500);
     expect(ask.getByRole('button', { name: 'Share' })).toBeDisabled();
     share();
@@ -522,7 +522,7 @@ describe('sharing your version, when everyone has another', () => {
     share();
     await act(async () => {});
     expect(server.shares).toHaveLength(1);
-    expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN);
+    expect(document.activeElement).toHaveTextContent(LOOK_AGAIN);
     wait(500);
     share();
     expect(await text(HAS_IT)).toBeInTheDocument();
@@ -533,8 +533,8 @@ describe('sharing your version, when everyone has another', () => {
     const changed = (server: SkillsServer, version: string) =>
       void (server.skills[0]!.everyones = { ...THEIRS, version, steps: `The steps of ${version}`, files: file(`Tone of ${version}`) });
     /** Everyone's is this version by the time the files are read. The reads after that get `then`, if there is one. */
-    async function openTone(version: string, then: Promise<Response> | null = null) {
-      const dialog = await compare({ files: file('Short'), everyones: { ...THEIRS, files: file('Kind') } });
+    async function openTone(version: string, then: Promise<Response> | null = null, admin = true) {
+      const dialog = await compare({ files: file('Short'), everyones: { ...THEIRS, files: file('Kind') } }, { admin });
       let reads = 0;
       dialog.server.intercept = (_method, path) => {
         if (!path.endsWith('/share/files')) return null;
@@ -549,11 +549,14 @@ describe('sharing your version, when everyone has another', () => {
       return dialog;
     }
 
-    it('brings that up, tells them, and shares over nothing they weren’t told about', async () => {
-      const { server, ask, share } = await openTone('v2');
+    it.each([
+      ['an admin', true, HAS_IT],
+      ['its author', false, CHANGE_WAITS],
+    ])('brings that up, tells %s, and shares over nothing they weren’t told about', async (_who, admin, done) => {
+      const { server, ask, share } = await openTone('v2', null, admin);
       expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('The steps of v2');
       // The words stand after all there is to read, so the keyboard goes there, and the page with it.
-      expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN);
+      expect(document.activeElement).toHaveTextContent(LOOK_AGAIN);
       share();
       await act(async () => {});
       expect(server.shares).toEqual([]);
@@ -561,26 +564,25 @@ describe('sharing your version, when everyone has another', () => {
       expect(await ask.findByText('Tone of v2')).toBeInTheDocument();
       wait(500);
       share();
-      expect(await text(HAS_IT)).toBeInTheDocument();
+      expect(await text(done)).toBeInTheDocument();
       expect(server.shares.map((s) => s.replacesVersion)).toEqual(['v2']);
     });
 
     it('and when it changes again, wherever they are by then', async () => {
       let answer!: (files: Response) => void;
       const { server, ask } = await openTone('v2', new Promise<Response>((resolve) => (answer = resolve)));
-      await waitFor(() => expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN));
+      await waitFor(() => expect(document.activeElement).toHaveTextContent(LOOK_AGAIN));
       ask.getByRole('button', { name: 'Cancel' }).focus();
       changed(server, 'v3');
       answer(Response.json({ files: file('Short'), replaces: file('Tone of v3'), replacesVersion: 'v3' }));
-      const twice = 'Everyone’s version has changed 2 times since you read it. Compare them again.';
-      await waitFor(() => expect(document.activeElement).toHaveTextContent(twice));
-      expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('The steps of v3');
+      await waitFor(() => expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('The steps of v3'));
+      await waitFor(() => expect(document.activeElement).toHaveTextContent(LOOK_AGAIN));
     });
 
     it('leaves the keyboard alone when it is of the same one', async () => {
       const { ask } = await openTone('v1');
       expect(ask.getByRole('button', { name: 'tone.md · changed' })).toHaveFocus();
-      expect(ask.queryByText(COMPARE_AGAIN)).toBeNull();
+      expect(ask.queryByText(LOOK_AGAIN)).toBeNull();
     });
   });
 

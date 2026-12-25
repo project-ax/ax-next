@@ -292,8 +292,10 @@ export function skillsServer(
 
 export type SkillsServer = ReturnType<typeof skillsServer>;
 
+/** What the card and the dialog say when everyone's version is another one than it was. */
+export const LOOK_AGAIN = 'Everyone’s version changed. Have another look.';
 /** As the server says them. */
-export const COMPARE_AGAIN = 'Everyone’s version has changed since you read it. Compare them again.';
+const COMPARE_AGAIN = 'Everyone’s version has changed since you read it. Compare them again.';
 export const UNCHECKED = 'We couldn’t check this one. Read it closely before you share it.';
 export const UNCHECKED_SAVE = 'We couldn’t check this one. Read it closely before you save it.';
 export const UNREADABLE = {

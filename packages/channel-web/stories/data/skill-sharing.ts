@@ -200,17 +200,6 @@ export function requestThen(before: SampleRequest, answer: unknown, ...after: Sa
   };
 }
 
-/** Everyone's is another version when they say yes, and another one again when they next look at the list. */
-export function changesTwice(before: SampleRequest, then: SampleRequest, last: SampleRequest): Answers {
-  let after = [before];
-  return {
-    ...reads(() => [after.length > 1 ? after.shift()! : after[0]!], [before]),
-    'POST /api/skill-share-requests/:requestId': () => {
-      after = [then, last];
-      return refused('changed', COMPARE_AGAIN);
-    },
-  };
-}
 /** Whoever answers is no admin any more. */
 export const noAdmin: Answers = { ...requestThen(triage, status(403, { error: 'forbidden' })) };
 
@@ -219,8 +208,6 @@ export const refused = (code: string, error: string) => status(409, { error, cod
 export const newer: SampleRequest = { ...triage, requestId: NEXT, steps: `${steps}5. Close it once they’ve answered.\n`, createdAt: ago(1) };
 /** An admin changed everyone's while another was reading. */
 export const comparedAgain: SampleRequest = { ...triageChange, replacesVersion: 'sample-2', replacesSteps: `${everyonesNow.replacesSteps}4. Copy the on-call person on anything that is down.\n` };
-/** And once more, right after that. */
-export const comparedTwice: SampleRequest = { ...comparedAgain, replacesVersion: 'sample-3', replacesSteps: `${everyonesNow.replacesSteps}4. Copy the on-call person on everything.\n` };
 /** The same, in a file. */
 export const filesAgain: SampleRequest = {
   ...triageFiles,

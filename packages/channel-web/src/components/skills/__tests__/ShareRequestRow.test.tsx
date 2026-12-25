@@ -5,7 +5,7 @@ import { List } from '@project-ax/ui';
 import { ConsentRegion } from '@/composites/ConsentRegion';
 import { refreshShareRequests, resetSharing, useShareRequests } from '@/lib/skill-sharing';
 import { ShareRequestRow } from '../ShareRequestRow';
-import { COMPARE_AGAIN, refusal, shareRequest, skillsServer, UNCHECKED, UNREADABLE, type SkillsServer, type StoredRequest } from './skills-server';
+import { LOOK_AGAIN, refusal, shareRequest, skillsServer, UNCHECKED, UNREADABLE, type SkillsServer, type StoredRequest } from './skills-server';
 
 let warn: MockInstance;
 let waited = 0;
@@ -54,7 +54,7 @@ const HOW = 'How to do Ticket triage';
 const NEW = 'The new version of Ticket triage';
 const NOW = 'What everyone has now of Ticket triage';
 /** What is on the page about another version, besides what a screen reader is told. */
-const notice = () => screen.queryAllByText(/^Everyone’s version has changed/).filter((el) => el.closest('[role="status"]') === null);
+const notice = () => screen.queryAllByText(LOOK_AGAIN).filter((el) => el.closest('[role="status"]') === null);
 const announced = () => screen.getAllByRole('status').map((s) => s.textContent).filter((words) => words !== '');
 const text = (words: string) => screen.getByText((_t, el) => el?.tagName === 'P' && el.textContent === words);
 const region = () => screen.getByRole('group', { name: 'Your queue' });
@@ -197,23 +197,27 @@ async function changes(server: SkillsServer, version: string, over: Partial<Stor
 }
 
 describe('everyone’s version, changed by another admin', () => {
-  it('is news each time, on the page and for a screen reader', async () => {
+  it('is news each time, in the same words, on the page and for a screen reader', async () => {
     const server = await show(shareRequest(CHANGE));
     const speaker = screen.getByRole('status');
     expect(speaker).toBeEmptyDOMElement();
-    await changes(server, 'v2');
-    expect(notice().map((n) => n.textContent)).toEqual([COMPARE_AGAIN]);
-    const words = speaker.firstChild;
-    await changes(server, 'v3');
-    const twice = 'Everyone’s version has changed 2 times since you read it. Compare them again.';
-    expect(notice().map((n) => n.textContent)).toEqual([twice]);
-    // The same region, which a screen reader has been listening to, with new words in it.
-    expect(screen.getByRole('status')).toBe(speaker);
-    expect(speaker).toHaveTextContent(twice);
-    expect(speaker.firstChild).not.toBe(words);
+    let words: ChildNode | null = null;
+    for (const version of ['v2', 'v3']) {
+      await changes(server, version);
+      expect(box(NOW)).toHaveTextContent(`The steps of ${version}`);
+      expect(notice()).toHaveLength(1);
+      // The same region, which a screen reader has been listening to, with new words in it.
+      expect(screen.getByRole('status')).toBe(speaker);
+      expect(speaker).toHaveTextContent(LOOK_AGAIN);
+      expect(speaker.firstChild).not.toBe(words);
+      words = speaker.firstChild;
+    }
+    // Back to what they read.
+    await changes(server, 'v1');
+    expect(notice()).toEqual([]);
   });
 
-  it('is still to be compared after a look at another page', async () => {
+  it('is no news to whoever comes back to the card: it shows the one a yes replaces', async () => {
     const server = skillsServer([], { admin: true, shareRequests: [shareRequest(CHANGE)] });
     const page = render(<Rows />);
     await act(refreshShareRequests);
@@ -221,13 +225,13 @@ describe('everyone’s version, changed by another admin', () => {
     await changes(server, 'v2');
     render(<Rows />);
     expect(box(NOW)).toHaveTextContent('The steps of v2');
-    expect(notice()).toHaveLength(1);
-    // Until they answer with it in front of them, or it is back to what they compared.
-    await changes(server, 'v1');
     expect(notice()).toEqual([]);
+    press('Share the change');
+    expect(await screen.findByText(SHARED)).toBeInTheDocument();
+    expect(server.shareAnswers.map((a) => a.replacesVersion)).toEqual(['v2']);
   });
 
-  it('was compared once they say yes to it, so what comes after that is the first change again', async () => {
+  it('has been read once they answer, and what comes after that is news again', async () => {
     const server = await show(shareRequest(CHANGE));
     await changes(server, 'v2');
     wait(500);
@@ -235,7 +239,8 @@ describe('everyone’s version, changed by another admin', () => {
     Object.assign(server.shareRequests[0]!, { replacesSteps: 'The steps of v3', replacesVersion: 'v3' });
     press('Share the change');
     await waitFor(() => expect(box(NOW)).toHaveTextContent('The steps of v3'));
-    await waitFor(() => expect(notice().map((n) => n.textContent)).toEqual([COMPARE_AGAIN]));
+    await waitFor(() => expect(notice()).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(LOOK_AGAIN));
     expect(server.shareAnswers.map((a) => a.replacesVersion)).toEqual(['v2']);
   });
 
@@ -368,7 +373,7 @@ describe('the files, when everyone’s version changes while the card is open', 
     press('Share the change');
     expect(await screen.findByText('The admin’s fix')).toBeInTheDocument();
     expect(screen.queryByText('Old words')).toBeNull();
-    expect(announced()).toEqual([COMPARE_AGAIN]);
+    expect(announced()).toEqual([LOOK_AGAIN]);
   });
 
   it('never shows an answer that is older than the card', async () => {
@@ -396,7 +401,7 @@ describe('the files, when everyone’s version changes while the card is open', 
     fireEvent.click(button(FOLD));
     expect(await screen.findByText('The admin’s fix')).toBeInTheDocument();
     expect(box(NOW)).toHaveTextContent('The admin’s steps');
-    expect(announced()).toEqual([COMPARE_AGAIN]);
+    expect(announced()).toEqual([LOOK_AGAIN]);
   });
 
   it('gives up, and says so, when the two never agree', async () => {
@@ -541,15 +546,15 @@ describe('yes', () => {
     expect(names()).toEqual(['No']);
   });
 
-  it('asks to compare again when everyone’s version changed while it was open, and then shares over that one', async () => {
+  it('asks for another look when everyone’s version changed while it was open, and then shares over that one', async () => {
     const server = await show(shareRequest(CHANGE));
     Object.assign(server.shareRequests[0]!, { replacesSteps: 'An admin’s steps', replacesVersion: 'v2' });
     press('Share the change');
     await waitFor(() => expect(box(NOW)).toHaveTextContent('An admin’s steps'));
-    await waitFor(() => expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(LOOK_AGAIN));
     // Once on the page, and once for a screen reader.
     expect(notice()).toHaveLength(1);
-    expect(announced()).toEqual([COMPARE_AGAIN]);
+    expect(announced()).toEqual([LOOK_AGAIN]);
     wait(500);
     press('Share the change');
     expect(await screen.findByText(SHARED)).toBeInTheDocument();

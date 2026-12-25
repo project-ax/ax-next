@@ -108,21 +108,20 @@ test('tables fit at the widths between the screenshots', async ({ page }) => {
 
 // The screenshots show the whole page at once, so they can't show that something is under the message box.
 test('what has the keyboard on Today is in full view above the message box', async ({ page }) => {
-  for (const id of ['workspace-skill-sharing--today-compare-again', 'workspace-skill-sharing--today-compare-twice']) {
-    for (const [width, height] of [[390, 844], [1280, 800]] as const) {
-      await page.setViewportSize({ width, height });
-      await page.goto(`/iframe.html?id=${id}&viewMode=story`);
-      await settled(page);
-      const { top, bottom, from, to } = await page.evaluate(() => {
-        const has = document.activeElement!;
-        let box = has.parentElement!;
-        while (!/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement!;
-        const [at, view] = [has.getBoundingClientRect(), box.getBoundingClientRect()];
-        return { top: at.top, bottom: at.bottom, from: view.top, to: view.bottom };
-      });
-      expect.soft(top, `${id} at ${width}`).toBeGreaterThanOrEqual(from);
-      expect.soft(bottom, `${id} at ${width}`).toBeLessThanOrEqual(to);
-    }
+  const id = 'workspace-skill-sharing--today-compare-again';
+  for (const [width, height] of [[390, 844], [1280, 800]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+    await settled(page);
+    const { top, bottom, from, to } = await page.evaluate(() => {
+      const has = document.activeElement!;
+      let box = has.parentElement!;
+      while (!/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement!;
+      const [at, view] = [has.getBoundingClientRect(), box.getBoundingClientRect()];
+      return { top: at.top, bottom: at.bottom, from: view.top, to: view.bottom };
+    });
+    expect.soft(top, `at ${width}`).toBeGreaterThanOrEqual(from);
+    expect.soft(bottom, `at ${width}`).toBeLessThanOrEqual(to);
   }
 });
 
