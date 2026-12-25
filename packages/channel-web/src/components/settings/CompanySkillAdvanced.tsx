@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { Checkbox, Combobox, Disclosure, IconButton, Inline, Stack, StatusBadge, Text } from '@project-ax/ui';
+import type { RawProblem } from '@/lib/company-skill-draft';
 import { listConnectors } from '@/lib/connectors';
 
 /** The connectors this admin can see, by id. Without them an id stands for itself, and can still be typed. */
@@ -21,6 +22,20 @@ export function useConnectorNames(): ReadonlyMap<string, string> {
   return names;
 }
 
+const NEEDS = 'Between the dashes it needs a line with “title:” and one with “description:”.';
+const PROBLEM: Partial<Record<RawProblem, string>> = {
+  'no-fence': 'It has to start with a line of three dashes, then “title:” and “description:”, then three dashes again.',
+  'invalid-yaml':
+    'Look between the dashes for a text with a colon in it and no quotes around it, for a missing quote, or for a line that starts too far in.',
+  'invalid-description': 'It needs a “description:” of up to 240 characters.',
+  'invalid-version': 'What comes after “version:” has to be a whole number.',
+  'invalid-connector': 'What comes after “connectors:” has to be a list of up to 64 connector ids.',
+  'bad-link': 'What comes after “sourceUrl:” has to be a web address that starts with https://.',
+  'inline-secret-forbidden': 'It has a line for a password, a token or a key. Those are for a connector, and never go in a skill.',
+  'capability-block-forbidden':
+    'Sites, passwords and tools are for a connector now. Take out “capabilities:”, “allowedHosts:”, “credentials:”, “mcpServers:” and “packages:”.',
+};
+
 interface Props {
   /** Null for a new skill. */
   id: string | null;
@@ -30,12 +45,12 @@ interface Props {
   isRaw: boolean;
   /** They want the raw text, or the fields back. */
   onRaw: (raw: boolean) => void;
-  /** The raw text can't be shown as fields. */
-  isStuck: boolean;
+  /** Why the raw text can't be shown as fields. */
+  rawProblem: RawProblem | null;
   busy: boolean;
 }
 
-export function CompanySkillAdvanced({ id, connectors, names, onConnectors, isRaw, onRaw, isStuck, busy }: Props) {
+export function CompanySkillAdvanced({ id, connectors, names, onConnectors, isRaw, onRaw, rawProblem, busy }: Props) {
   const nameOf = (connector: string) => names.get(connector) ?? connector;
   const others = [...names].filter(([connector]) => !connectors.includes(connector));
   return (
@@ -85,7 +100,7 @@ export function CompanySkillAdvanced({ id, connectors, names, onConnectors, isRa
           checked={isRaw}
           onChange={onRaw}
           disabled={busy}
-          error={isStuck ? 'We can’t show this as fields. Between the dashes it needs a “title:” and a “description:”.' : undefined}
+          error={rawProblem === null ? undefined : `We can’t read this as fields yet. ${PROBLEM[rawProblem] ?? NEEDS}`}
         />
         {id !== null && (
           <Text role="meta" wrap="words">

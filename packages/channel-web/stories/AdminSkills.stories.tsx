@@ -90,9 +90,9 @@ export const RawTextStuck = edit(editing(), {
   play: then(
     showsRaw,
     async () => userEvent.clear(await body().findByRole('textbox', { name: 'Raw text' })),
-    type('Raw text', 'Put outages first.'),
+    type('Raw text', '---\ntitle: Ticket triage\ndescription: Sort tickets: urgent first\n---\nPut outages first.'),
     async () => userEvent.click(body().getByRole('checkbox', { name: 'Edit the raw text' })),
-    async () => void (await body().findByText(/^We can’t show this as fields/)),
+    async () => void (await body().findByText(/^We can’t read this as fields yet/)),
   ),
 });
 export const Unreadable = edit(unreadable);

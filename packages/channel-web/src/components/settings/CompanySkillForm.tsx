@@ -13,7 +13,7 @@ import { compareAgain, WhatItShares } from '@/components/skills/WhatItShares';
 import { COPY_IT } from '@/components/skills/SkillEditDialog';
 import {
   compare, draftOf, fieldsOf, filesOf, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, withFields, writesTheSame,
-  type Draft,
+  type Draft, type RawProblem,
 } from '@/lib/company-skill-draft';
 import { HttpError, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { useLeaveGuard } from '@/lib/leave-guard';
@@ -62,7 +62,8 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
   const [draft, setDraft] = useState<Draft>(start);
   // The raw text they were given to edit. Until they change it, the fields are still what this is.
   const [givenRaw, setGivenRaw] = useState<string | null>(null);
-  const [isStuck, setIsStuck] = useState(false);
+  /** Why the raw text can't be the fields again. */
+  const [rawProblem, setRawProblem] = useState<RawProblem | null>(null);
   const [trouble, setTrouble] = useState<Trouble | null>(null);
   /** How often somebody else's version has turned up here. */
   const [others, setOthers] = useState(0);
@@ -112,7 +113,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
 
   function change(changes: Partial<Draft>): void {
     setDraft((d) => ({ ...d, ...changes }));
-    setIsStuck(false);
+    setRawProblem(null);
     // A warning is about exactly the text that was checked.
     setTrouble((t) => (t === null || t.about === 'check' || t.about in changes ? null : t));
   }
@@ -125,14 +126,14 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
       return;
     }
     const back = draft.raw === givenRaw ? { ...draft, raw: null } : withFields(draft, id);
-    if (back === null) setIsStuck(true);
+    if (typeof back === 'string') setRawProblem(back);
     else change(back);
   }
 
   function startAgain(): void {
     setDraft(start);
     setGivenRaw(null);
-    setIsStuck(false);
+    setRawProblem(null);
     setTrouble(null);
     setOthers(0);
   }
@@ -242,7 +243,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
         onConnectors={(connectors) => change({ connectors })}
         isRaw={isRaw}
         onRaw={showRaw}
-        isStuck={isStuck}
+        rawProblem={rawProblem}
         busy={busy}
       />
 

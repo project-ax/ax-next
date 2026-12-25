@@ -773,17 +773,28 @@ describe('Advanced', () => {
     expect(server.writes[0]!.skillMd).toBe(text.replace('MIT', 'ISC').replace('Sort new', 'Sort all'));
   });
 
-  it('keeps raw text that can’t be shown as fields, and says why', async () => {
+  const FENCED = (lines: string) => `---\ntitle: X\n${lines}\n---\nz`;
+  it.each([
+    ['Put outages first.', 'It has to start with a line of three dashes, then “title:” and “description:”, then three dashes again.'],
+    ['---\njust words\n---\nz', 'Between the dashes it needs a line with “title:” and one with “description:”.'],
+    [FENCED('description: Sort tickets: urgent first'), 'Look between the dashes for a text with a colon in it and no quotes around it, for a missing quote, or for a line that starts too far in.'],
+    [FENCED(`description: ${'x'.repeat(300)}`), 'It needs a “description:” of up to 240 characters.'],
+    [FENCED('version: 1.5\ndescription: y'), 'What comes after “version:” has to be a whole number.'],
+    [FENCED('connectors: Help desk\ndescription: y'), 'What comes after “connectors:” has to be a list of up to 64 connector ids.'],
+    [FENCED('token: abc\ndescription: y'), 'It has a line for a password, a token or a key. Those are for a connector, and never go in a skill.'],
+    [FENCED('packages: {}\ndescription: y'), 'Sites, passwords and tools are for a connector now. Take out “capabilities:”, “allowedHosts:”, “credentials:”, “mcpServers:” and “packages:”.'],
+    [FENCED('sourceUrl: a.example\ndescription: y'), 'What comes after “sourceUrl:” has to be a web address that starts with https://.'],
+  ])('keeps raw text that we can’t read as fields, and says what is wrong: %j', async (text, why) => {
     const server = add();
     openAdvanced();
     fireEvent.click(raw());
-    type('Raw text', '---\ntitle: "x\n---\ny');
+    type('Raw text', text);
     fireEvent.click(raw());
     expect(raw()).toBeChecked();
-    expect(raw()).toHaveAccessibleDescription(/We can’t show this as fields\. Between the dashes it needs a “title:” and a “description:”\./);
-    expect(box('Raw text')).toHaveValue('---\ntitle: "x\n---\ny');
+    expect(raw()).toHaveAccessibleDescription(expect.stringContaining(`We can’t read this as fields yet. ${why}`));
+    expect(box('Raw text')).toHaveValue(text);
     type('Raw text', '---\ntitle: X\ndescription: Y\n---\nz');
-    expect(screen.queryByText(/We can’t show this as fields/)).toBeNull();
+    expect(screen.queryByText(/We can’t read this as fields/)).toBeNull();
     press('Add skill');
     await saved('Skill added');
     expect(server.writes[0]!.skillMd).toBe('---\ntitle: X\ndescription: Y\n---\nz');

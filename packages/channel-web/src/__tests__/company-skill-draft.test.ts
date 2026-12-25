@@ -118,17 +118,30 @@ describe('the fields, from the raw text', () => {
   });
 
   it('never change the id of a skill', () => {
-    const back = withFields({ ...draftOf(skill()), raw: '---\nname: other\ntitle: Other\ndescription: x\n---\ny' }, ID)!;
+    const back = withFields({ ...draftOf(skill()), raw: '---\nname: other\ntitle: Other\ndescription: x\n---\ny' }, ID) as Draft;
     expect(skillMdOf(back, ID)).toContain('name: ticket-triage\n');
   });
 
-  it.each(['no fence', '---\ntitle: "x\n---\ny', '---\n---\ny', '---\n\n---\ny', '---\njust words\n---\ny', '---\ntitle: No description\n---\ny'])(
-    'can’t be had from %j',
-    (text) => {
-      expect(withFields(raw(text), null)).toBeNull();
-      expect(withFields(raw(text), ID)).toBeNull();
-    },
-  );
+  it.each([
+    ['no fence', 'no-fence'],
+    ['---\n---\ny', 'no-fence'],
+    ['---\n\n---\ny', 'invalid-manifest'],
+    ['---\njust words\n---\ny', 'invalid-manifest'],
+    ['---\ntitle: "x\n---\ny', 'invalid-yaml'],
+    ['---\ntitle: X\ndescription: Sort tickets: urgent first\n---\ny', 'invalid-yaml'],
+    ['---\ntitle: No description\n---\ny', 'invalid-description'],
+    [`---\ntitle: X\ndescription: ${'x'.repeat(300)}\n---\ny`, 'invalid-description'],
+    ['---\ntitle: X\ndescription: x\nversion: 1.5\n---\ny', 'invalid-version'],
+    ['---\ntitle: X\ndescription: x\nconnectors: Help desk\n---\ny', 'invalid-connector'],
+    ['---\ntitle: X\ndescription: x\ntoken: abc\n---\ny', 'inline-secret-forbidden'],
+    ['---\ntitle: X\ndescription: x\nallowedHosts: [a.example]\n---\ny', 'capability-block-forbidden'],
+    ['---\ntitle: X\ndescription: x\nsourceUrl: http://a.example\n---\ny', 'bad-link'],
+  ])('can’t be had from %j, and we know why: %s', (text, why) => {
+    expect(withFields(raw(text), null)).toBe(why);
+    expect(withFields(raw(text), ID)).toBe(why);
+    // With an id that would do, too.
+    expect(withFields(raw(text.replace('---\ntitle: X\n', '---\nname: x\ntitle: X\n')), ID)).toBe(why);
+  });
 });
 
 describe('once somebody else has saved it too', () => {
@@ -171,10 +184,10 @@ describe('once somebody else has saved it too', () => {
   const changed = inRaw((md) => md.replace('MIT', 'ISC'));
   it.each<[string, Draft]>([
     ['is open, with the license from before theirs', onTopOf(theirs, inRaw(), skill())],
-    ['was open, with the license from before theirs', withFields(onTopOf(theirs, inRaw(), skill()), ID)!],
+    ['was open, with the license from before theirs', withFields(onTopOf(theirs, inRaw(), skill()), ID) as Draft],
     ['is open, with another license', onTopOf(theirs, changed, skill())],
-    ['was open and gave it another license', withFields(onTopOf(theirs, changed, skill()), ID)!],
-    ['was open and gave it another license, before theirs', onTopOf(theirs, withFields(changed, ID)!, skill())],
+    ['was open and gave it another license', withFields(onTopOf(theirs, changed, skill()), ID) as Draft],
+    ['was open and gave it another license, before theirs', onTopOf(theirs, withFields(changed, ID) as Draft, skill())],
   ])('all of both texts is there to compare when the raw text %s', (_when, mine) => {
     const { comparison } = compare(mine, theirs, nameOf);
     expect(comparison).toMatchObject({

@@ -12,7 +12,7 @@
 import type { BundleFile, CompanySkill, ShareComparison, ShareFile } from '@ax/skills';
 // The browser-safe half of @ax/skills: it reads and writes manifests, and brings in neither the database nor node.
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
-import { editSkillManifest, parseSkillManifest, splitSkillMd, titleOf } from '@ax/skills/manifest';
+import { editSkillManifest, parseSkillManifest, splitSkillMd, titleOf, type ManifestCode } from '@ax/skills/manifest';
 import type { FileTexts } from './file-texts';
 
 export interface Draft {
@@ -99,16 +99,19 @@ export function writesTheSame(a: Draft, b: Draft, id: string | null): boolean {
   return skillMdOf(a, id) === skillMdOf(b, id) && JSON.stringify(filesOf(a)) === JSON.stringify(filesOf(b));
 }
 
-/** The fields again, from the raw text. Null when it can't be read. */
-export function withFields(draft: Draft, id: string | null): Draft | null {
+/** Why raw text can't be read as fields. */
+export type RawProblem = ManifestCode | 'no-fence' | 'bad-link';
+
+/** The fields again, from the raw text, or why it can't be read. */
+export function withFields(draft: Draft, id: string | null): Draft | RawProblem {
   const split = splitSkillMd(draft.raw ?? '');
-  if (split === null) return null;
+  if (split === null) return 'no-fence';
   const { bodyMd: steps } = split;
   const manifestYaml = ended(split.manifestYaml);
   const asIs = parseSkillManifest(manifestYaml);
   // A new skill needs no id in there, and `skillMdOf` puts back the one that a skill has.
-  const parsed = asIs.ok ? asIs : withSomeId(manifestYaml);
-  if (parsed === null || !parsed.ok) return null;
+  const parsed = asIs.ok || asIs.code !== 'invalid-name' ? asIs : parseSkillManifest(editSkillManifest(manifestYaml, { name: 'new' }));
+  if (!parsed.ok) return parsed.code === 'invalid-manifest' && /^sourceUrl\s*:/m.test(manifestYaml) ? 'bad-link' : parsed.code;
   const { title, extra, description, connectors } = parsed.value;
   // One that won't do stays in its field, to be put right there.
   const written = title ?? (typeof extra['title'] === 'string' ? extra['title'] : undefined);
@@ -117,14 +120,9 @@ export function withFields(draft: Draft, id: string | null): Draft | null {
 }
 
 /** The fields, also while the raw text is there instead. Null when that can't be read. */
-export const fieldsOf = (draft: Draft, id: string | null): Draft | null => (draft.raw === null ? draft : withFields(draft, id));
-
-function withSomeId(manifestYaml: string) {
-  try {
-    return parseSkillManifest(editSkillManifest(manifestYaml, { name: 'new' }));
-  } catch {
-    return null;
-  }
+export function fieldsOf(draft: Draft, id: string | null): Draft | null {
+  const fields = draft.raw === null ? draft : withFields(draft, id);
+  return typeof fields === 'string' ? null : fields;
 }
 
 /** Whether everyone has exactly this already. */
