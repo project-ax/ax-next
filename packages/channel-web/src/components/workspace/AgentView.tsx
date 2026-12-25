@@ -1826,7 +1826,8 @@ export function AgentView({
           const inBox = (m: typeof back, lost: Lost | null) => addToDraft(agentId, isGone ? instead : readOnly ? null : m.chat, { ...m, lost });
           if (older !== undefined) inBox(older, null);
           if (isGone) inBox(back, null);
-          else if (!isSaved) inBox(back, turn);
+          // Sent again as it was, it is in its chat, or it is a permission's reply, and what that repeats is.
+          else if (again === undefined) inBox(back, turn);
           return;
         }
         giveOlder();

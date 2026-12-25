@@ -1035,6 +1035,22 @@ describe('a message is in its chat or in the box, not in both', () => {
     }
   });
 
+  it('and such a reply isn’t put in the box when Resend fails with another chat on screen: what it repeats is in its chat', async () => {
+    saved(GRANT.text);
+    await show();
+    shell.answerGrant({ ...GRANT, conversationId: HERE });
+    await act(async () => stream.onError('Gmail isn’t signed in yet.', { messageNotSaved: true }));
+    let fail!: () => void;
+    sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(failed))));
+    fireEvent.click(screen.getByRole('button', RESEND));
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    await act(async () => fail());
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(places(GRANT.text)).toEqual({ chat: 1, box: '' });
+  });
+
   describe('when it is the same words again, on purpose, and only the first ones arrived', () => {
     const second = async (rerender: (ui: ReactElement) => void) => {
       await loseAnswer('go on');
