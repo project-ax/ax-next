@@ -143,7 +143,7 @@ export const ChangedAgain = edit(changedTwice, {
   play: then(saves(['Save', 'Save my version'], /^Everyone’s version has changed since/), atTheTop),
 });
 export const HostileMeanwhile = edit(hostileMeanwhile, { heading: `Edit ${hostileTitle}`, showsFailure: true, play: then(saves(['Save'], first), atTheTop) });
-export const GoneMeanwhile = edit(goneMeanwhile, { showsFailure: true, play: saves(['Save'], /^This skill is gone/) });
+export const GoneMeanwhile = edit(goneMeanwhile, { heading: 'Add a skill', showsFailure: true, play: saves(['Save'], /^This skill is gone/) });
 
 export const NotFound = edit(notFound, { heading: 'Edit skill', showsFailure: true });
 export const CouldntOpen = edit(couldntOpen, { heading: 'Edit skill', showsFailure: true });

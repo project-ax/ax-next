@@ -584,6 +584,7 @@ describe('when it is gone by now', () => {
     await said(GONE);
     nothingSaved();
     expect(box('How to do it')).toHaveValue('My steps.');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Add a skill');
     expect(screen.getByText('Every agent will know it.')).toBeVisible();
     expect(screen.queryByText(/except Dana/)).toBeNull();
     openAdvanced();

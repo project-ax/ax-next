@@ -19,15 +19,16 @@ import { CompanySkillForm } from './CompanySkillForm';
 export type CompanySkillEditorRoute = Extract<SettingsRoute, { kind: 'workspace-skill-new' | 'workspace-skill-edit' }>;
 
 const SKILLS = settingsRoutePath({ kind: 'settings', tab: 'skills' });
+const ADD = 'Add a skill';
 const EVERY_AGENT = 'Every agent will know it.';
 
 export function CompanySkillEditorPage({ route }: { route: CompanySkillEditorRoute }) {
   return route.kind === 'workspace-skill-new' ? (
-    <EditorPage title="Add a skill" description={EVERY_AGENT} fallback={SKILLS}>
+    <EditorPage title={ADD} description={EVERY_AGENT} fallback={SKILLS}>
       <Editor skill={null} />
     </EditorPage>
   ) : (
-    <EditPage key={route.skillId} id={route.skillId} />
+    <EditPage id={route.skillId} />
   );
 }
 
@@ -60,8 +61,8 @@ function EditPage({ id }: { id: string }) {
 
   return (
     <EditorPage
-      title={skill === null ? 'Edit skill' : `Edit ${skill.title}`}
       // Once it is gone, a save adds a new one.
+      title={isGone ? ADD : skill === null ? 'Edit skill' : `Edit ${skill.title}`}
       description={skill === null ? undefined : isGone ? EVERY_AGENT : whoGetsIt(skill)}
       fallback={SKILLS}
     >

@@ -7,11 +7,12 @@
  * only the data calls mocked. Pages are checked for what they do, not how they look.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from '@/App';
 import { getSession, type AuthSession } from '@/lib/auth';
 import { workspaceApi } from '@/lib/workspace-api';
 import { rail as railFixture } from '@/components/workspace/__tests__/rail-fixture';
+import { pushPath } from '@/lib/app-history';
 import { HttpError } from '@/lib/http';
 import { addSkill, getSkill, listSkills, updateSkill } from '@/lib/skills';
 import { companySkill } from './company-skills-server';
@@ -205,6 +206,28 @@ describe('the company skill editor on a page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByDisplayValue('A company helper.')).toBeVisible();
     expect(getSkill).toHaveBeenLastCalledWith('missing');
+  });
+
+  it('from one skill to another, nothing of the first is in the second, or saved over it', async () => {
+    let open = () => {};
+    vi.mocked(getSkill).mockImplementation((id) =>
+      id === 'my-helper'
+        ? Promise.resolve(helper(id))
+        : new Promise((resolve) => (open = () => resolve(companySkill({ id, title: 'Other', description: 'Another one.', bodyMd: 'Other steps.', revision: 'nine' })))),
+    );
+    await editFromList();
+    act(() => pushPath(`${LIST}/workspace/other/edit`));
+    await heading('Edit skill');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    await act(async () => open());
+    await heading('Edit Other');
+    expect([box('Name'), box('What it’s for'), box('How to do it')].map((b) => (b as HTMLInputElement).value)).toEqual(['Other', 'Another one.', 'Other steps.']);
+    type('How to do it', 'New steps.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateSkill).toHaveBeenCalledTimes(1));
+    const [id, skillMd, sent] = vi.mocked(updateSkill).mock.calls[0]!;
+    expect([id, sent.revision]).toEqual(['other', 'nine']);
+    expect(skillMd).toContain('title: Other\ndescription: Another one.\n');
   });
 
   it('leaving with edits asks, and Cancel keeps the draft', async () => {
