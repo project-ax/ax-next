@@ -20,7 +20,8 @@ import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from
 import { leaveThen } from '@/lib/leave-guard';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
 import { holdSkillOffer, letGoOfSkillOffer, refreshSkillOffers, settleSkillOffer } from '@/lib/skill-offers';
-import { declineOffer, readOfferFiles, saveOffer, SkillRefused } from '@/lib/skills-api';
+import { declineOffer, isConcern, readOfferFiles, saveOffer, SkillRefused, type Concern } from '@/lib/skills-api';
+import { useIsTooSoon } from '@/lib/stray-press';
 import { useIsAdmin } from '@/lib/user-context';
 import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
 import { PlainText } from './PlainText';
@@ -75,6 +76,9 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
   /** The skill it would change isn't the one the agent read any more. */
   const [changed, setChanged] = useState(false);
   const [trouble, setTrouble] = useState<Trouble | null>(null);
+  /** What the safety check says about it, when a yes puts it before everyone at once. They can say yes in spite of that. */
+  const [warning, setWarning] = useState<{ code: Concern; message: string } | null>(null);
+  const isTooSoon = useIsTooSoon(warning?.code ?? '');
   /** The server has no such offer any more. */
   const gone = useRef(false);
   const isAdmin = useIsAdmin();
@@ -87,7 +91,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
     id: offerId,
     list: { hold: holdSkillOffer, letGo: letGoOfSkillOffer },
     busy: doing !== null || editing || outcome !== null,
-    answer: outcome?.kind ?? stale ?? trouble?.message ?? null,
+    answer: outcome?.kind ?? stale ?? (warning ?? trouble)?.message ?? null,
   });
 
   function leave(): void {
@@ -110,18 +114,22 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
   }
 
   async function answer(yes: boolean): Promise<void> {
+    if (isTooSoon()) return;
     armForResolution();
     setDoing(yes ? 'save' : 'no');
     setTrouble(null);
     try {
-      if (yes) end({ kind: 'saved', skillId: await saveOffer(offerId), title: offer.title });
-      else {
+      if (yes) {
+        const skillId = await saveOffer(offerId, warning === null ? {} : { anyway: warning.code });
+        end({ kind: 'saved', skillId, title: offer.title });
+      } else {
         await declineOffer(offerId);
         gone.current = true;
       }
     } catch (e) {
       logRequestFailure(e, 'skill-offer');
-      if (!learnFrom(e)) setTrouble(troubleFrom(e, yes));
+      setWarning(isConcern(e) ? { code: e.code, message: e.message } : null);
+      if (!isConcern(e) && !learnFrom(e)) setTrouble(troubleFrom(e, yes));
     }
     if (gone.current) leave();
     else setDoing(null);
@@ -135,13 +143,16 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
     focusAfterRemoval(() => landing.current, () => region);
   }
 
+  /** Two of these can be on screen, so each button and box says which one it is of. */
+  const name = replacesTitle ?? offer.title;
   const go = (to: WorkspaceRoute) => leaveThen(() => pushPath(workspaceRoutePath(to)));
   const openIt = (id: string, intent: 'secondary' | 'quiet') => (
-    <Button intent={intent} size="sm" {...linkOf(routeLinkProps({ kind: 'skill', id }, go))}>
+    <Button intent={intent} size="sm" aria-label={`Open the skill, ${name}`} {...linkOf(routeLinkProps({ kind: 'skill', id }, go))}>
       Open the skill
     </Button>
   );
-  const yesLabel = replaces === null ? 'Save as a skill' : 'Save the change';
+  const saveIt = replaces === null ? 'Save as a skill' : 'Save the change';
+  const yesLabel = warning === null ? saveIt : 'Save anyway';
   // The question names it, unless it is about something else: a line that may be cut short, or an idea without a name.
   const named = line === undefined && (replaces !== null || offer.kind === 'asked');
   const files = offer.files.length;
@@ -163,7 +174,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
       </Stack>
       <CustomSection reason="No package part holds text to read in a box that scrolls, that the keyboard can scroll, and that says when there is more.">
         <ReadingBox
-          label="How to do it"
+          label={`How to do ${name}`}
           more={files === 0 ? 'Scroll to read all of it.' : `Scroll to read all of it. ${files === 1 ? '1 file comes' : `${files} files come`} with it.`}
         >
           <Stack gap="md">
@@ -181,6 +192,11 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
           {stale}
         </Notice>
       )}
+      {warning !== null && stale === null && (
+        <Notice tone="warning" tabIndex={-1} ref={land}>
+          {warning.message}
+        </Notice>
+      )}
       {trouble !== null && (
         <Notice tone={trouble.tone ?? 'danger'} tabIndex={-1} ref={land}>
           {trouble.message}
@@ -189,16 +205,30 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
       <Inline gap="sm" wrap>
         {stale === null && (
           <>
-            <Button intent="primary" size="sm" busy={doing === 'save'} disabled={doing === 'no'} onClick={() => void answer(true)}>
+            <Button
+              intent="primary"
+              size="sm"
+              aria-label={`${yesLabel}, ${name}`}
+              busy={doing === 'save'}
+              disabled={doing === 'no'}
+              onClick={() => void answer(true)}
+            >
               {yesLabel}
             </Button>
-            <Button size="sm" disabled={doing !== null} onClick={() => setEditing(true)}>
+            <Button size="sm" aria-label={`Edit, ${name}`} disabled={doing !== null} onClick={() => setEditing(true)}>
               Edit
             </Button>
           </>
         )}
         {changed && !deleted && replaces !== null && openIt(replaces, 'secondary')}
-        <Button intent="quiet" size="sm" busy={doing === 'no'} disabled={doing === 'save'} onClick={() => void answer(false)}>
+        <Button
+          intent="quiet"
+          size="sm"
+          aria-label={`No, ${name}`}
+          busy={doing === 'no'}
+          disabled={doing === 'save'}
+          onClick={() => void answer(false)}
+        >
           No
         </Button>
       </Inline>
@@ -236,7 +266,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
         <SkillEditDialog
           text={offer}
           reach={offer.everyoneHas === null ? undefined : saveReaches(offer.everyoneHas, isAdmin)}
-          submitLabel={yesLabel}
+          submitLabel={saveIt}
           save={async (edit, more) => {
             try {
               end({ kind: 'saved', skillId: await saveOffer(offerId, { edit, ...more }), title: edit.title.trim() });

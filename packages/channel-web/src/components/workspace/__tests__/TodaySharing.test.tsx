@@ -51,7 +51,7 @@ describe('a skill somebody asks to share', () => {
     render(<View shareRequests={requests([shareRequest()])} skillOffers={{ waiting: [offer()], shown: [offer()], read: 'ready' }} />);
     expect(screen.getByText('Two things are waiting on you.')).toBeInTheDocument();
     const rows = within(queue()!).getAllByText(/\?$/).map((r) => r.textContent);
-    expect(rows).toEqual(['Save “Compare quotes” as a skill?', 'Share Noor’s “Ticket triage” with everyone?']);
+    expect(rows).toEqual(['Save “Compare quotes” as a skill?', 'Share Noor’s skill “Ticket triage” with everyone?']);
   });
 
   it('stops counting once answered, and the card still says how that went', () => {
@@ -80,7 +80,7 @@ describe('a skill somebody asks to share', () => {
 
   it('still shows the ones it knew about', () => {
     render(<View shareRequests={requests([shareRequest()], 'failed')} error={{ kind: 'failed', detail: 'x' }} />);
-    expect(within(queue()!).getByText('Share Noor’s “Ticket triage” with everyone?')).toBeInTheDocument();
+    expect(within(queue()!).getByText('Share Noor’s skill “Ticket triage” with everyone?')).toBeInTheDocument();
   });
 });
 
@@ -106,7 +106,7 @@ describe('after an admin’s no', () => {
     const server = skillsServer([], { refusals: [NO] });
     render(<Mine />);
     await act(refreshShareRefusals);
-    const ok = screen.getByRole('button', { name: 'OK' });
+    const ok = screen.getByRole('button', { name: 'OK, Ticket triage' });
     ok.focus();
     fireEvent.click(ok);
     expect(away()).toBeNull();

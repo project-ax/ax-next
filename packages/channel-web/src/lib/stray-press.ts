@@ -7,13 +7,14 @@
 import { useLayoutEffect, useRef } from 'react';
 import { consentRegionOf } from './consent-focus';
 
-const STRAY_PRESS_MS = 500;
+/** Nobody reads something new and answers it this fast. */
+export const TOO_SOON_MS = 500;
 
 /** When they last moved (`performance.now()`). Not a page's own: an answer can lead to another page, with other cards. */
 let movedAt = -Infinity;
 
 function ignoreStrayPress(e: MouseEvent): void {
-  if (e.detail === 0 || performance.now() - movedAt >= STRAY_PRESS_MS) return;
+  if (e.detail === 0 || performance.now() - movedAt >= TOO_SOON_MS) return;
   if (!(e.target instanceof Element) || consentRegionOf(e.target) === null) return;
   e.preventDefault();
   e.stopPropagation();
@@ -32,4 +33,24 @@ export function useStrayPressGuard(places: readonly (string | readonly [id: stri
     document.addEventListener('click', ignoreStrayPress, true);
     return () => document.removeEventListener('click', ignoreStrayPress, true);
   }, []);
+}
+
+/**
+ * For a button that stays where it is while `what` it says yes to changes. True when a press comes too soon after that
+ * to be about what is there now, and then the wait starts again, so a key held down doesn't get through either.
+ */
+export function useIsTooSoon(what: string): () => boolean {
+  const before = useRef(what);
+  const changedAt = useRef(-Infinity);
+  useLayoutEffect(() => {
+    if (before.current === what) return;
+    before.current = what;
+    changedAt.current = performance.now();
+  }, [what]);
+  return () => {
+    const now = performance.now();
+    if (now - changedAt.current >= TOO_SOON_MS) return false;
+    changedAt.current = now;
+    return true;
+  };
 }

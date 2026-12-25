@@ -1,11 +1,11 @@
 /**
  * `/workspace/skills/:id`: one skill, with how it's done. Your own can be shared with everyone, and edited and deleted
- * from its menu.
+ * from its menu. There an admin can take a colleague's from everyone too.
  *
  * The steps are somebody's markdown: `Markdown` draws them without running anything in them. Its files open as plain text.
  */
 import { useEffect, useRef, useState } from 'react';
-import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { MoreHorizontal, Pencil, Trash2, UserMinus } from 'lucide-react';
 import type { SkillPageData, SkillSaveInput } from '@ax/skills';
 import {
   AsyncState, Button, Card, ConfirmAction, DetailPage, IconButton, Markdown, Menu, MenuItem, Notice, Section, Stack, Text, toast,
@@ -22,6 +22,7 @@ import { ShareSkillDialog } from './ShareSkillDialog';
 import { SharingLine } from './SharingLine';
 import { COPY_IT, saveReaches, SkillEditDialog } from './SkillEditDialog';
 import { SkillFiles } from './SkillFiles';
+import { StopSharingDialog } from './StopSharingDialog';
 import { WorksWith } from './WorksWith';
 
 const LOAD_COPY: Record<ReadOutcome, string> = {
@@ -42,6 +43,7 @@ export function SkillPage({ id, onNavigate }: Props) {
   const [editing, setEditing] = useState<SkillPageData | null>(null);
   // So is the one they are sharing.
   const [sharing, setSharing] = useState<SkillPageData | null>(null);
+  const [stopping, setStopping] = useState(false);
   const [deleting, setDeleting] = useState(false);
   /** Why something they asked for didn't happen, when the page itself has changed since. */
   const [notice, setNotice] = useState<{ message: string; tone: 'info' | 'danger' } | null>(null);
@@ -49,6 +51,8 @@ export function SkillPage({ id, onNavigate }: Props) {
   /** What says who has it: the line, or the button that shares it. */
   const whoHasIt = useRef<HTMLElement | null>(null);
   const share = skill?.share ?? null;
+  // Whoever is shown who has it, its author and the admins, can take it from everyone.
+  const canStop = share !== null && skill?.sharing === 'shared';
   const isAdmin = useIsAdmin();
   const open = useRef(true);
   useEffect(() => {
@@ -90,11 +94,11 @@ export function SkillPage({ id, onNavigate }: Props) {
     leave('Skill deleted');
   }
 
-  /** Nothing happened. Say why, above the page as it is now. */
-  async function sayAgain(message: string, tone: 'info' | 'danger') {
+  /** Nothing happened. Say why, above the page as it is now. A page with nothing left to show says so itself. */
+  async function sayAgain(message: string | null, tone: 'info' | 'danger') {
     await reload();
-    setNotice({ message, tone });
-    afterDialogCloses(() => said.current?.focus());
+    setNotice(message === null ? null : { message, tone });
+    afterDialogCloses(() => (said.current ?? document.querySelector<HTMLElement>('h1'))?.focus());
   }
 
   /** Who has it is another matter now. */
@@ -132,10 +136,11 @@ export function SkillPage({ id, onNavigate }: Props) {
           )
         }
         actions={
-          skill?.mine === true && (
+          skill !== null && (skill.mine || canStop) && (
             <Menu align="end" trigger={<IconButton icon={MoreHorizontal} label="More actions" intent="quiet" />}>
-              {skill.canTeach && <MenuItem icon={Pencil} onSelect={() => setEditing(skill)}>Edit</MenuItem>}
-              <MenuItem icon={Trash2} tone="danger" onSelect={() => setDeleting(true)}>Delete</MenuItem>
+              {skill.mine && skill.canTeach && <MenuItem icon={Pencil} onSelect={() => setEditing(skill)}>Edit</MenuItem>}
+              {canStop && <MenuItem icon={UserMinus} onSelect={() => setStopping(true)}>Stop sharing</MenuItem>}
+              {skill.mine && <MenuItem icon={Trash2} tone="danger" onSelect={() => setDeleting(true)}>Delete</MenuItem>}
             </Menu>
           )
         }
@@ -168,8 +173,6 @@ export function SkillPage({ id, onNavigate }: Props) {
                 onShare={() => setSharing(skill)}
                 onRename={() => setEditing(skill)}
                 onTakeBack={takeBack}
-                // An admin who took a colleague's from everyone hasn't got it either.
-                onStopped={() => (skill.mine ? sharingChanged('Sharing stopped') : leave('Sharing stopped'))}
               />
             )}
             {skill.author !== null && <Text role="meta">From <bdi>{skill.author}</bdi></Text>}
@@ -193,6 +196,7 @@ export function SkillPage({ id, onNavigate }: Props) {
           submitLabel="Save"
           save={(draft, more) => save(editing, { ...draft, ...more })}
           onSaved={() => {
+            setNotice(null);
             toast.show({ title: 'Skill saved' });
             return reload();
           }}
@@ -209,8 +213,17 @@ export function SkillPage({ id, onNavigate }: Props) {
           skill={sharing}
           onShared={(how) => sharingChanged(how === 'shared' ? 'Shared with everyone' : 'Sent to an admin')}
           onRename={() => setEditing(sharing)}
-          onChanged={() => void reload()}
+          onChanged={(why) => sayAgain(why, 'info')}
           onClose={() => setSharing(null)}
+        />
+      )}
+      {skill !== null && (
+        <StopSharingDialog
+          skill={skill}
+          open={stopping}
+          onOpenChange={setStopping}
+          // An admin who took a colleague's from everyone hasn't got it either.
+          onStopped={() => (skill.mine ? sharingChanged('Sharing stopped') : leave('Sharing stopped'))}
         />
       )}
       {skill !== null && (

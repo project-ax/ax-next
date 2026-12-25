@@ -360,11 +360,14 @@ describe('editing', () => {
       expect(await form.dialog.findByText(WARNING)).toBeInTheDocument();
       return { server, form, buttons: () => form.dialog.getAllByRole('button').map((b) => b.textContent) };
     }
-    const later = (ms: number) => {
-      const now = performance.now.bind(performance);
-      clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + ms);
-    };
+    const later = (ms: number) => void (waited += ms);
+    let waited = 0;
     let clock: MockInstance | null = null;
+    beforeEach(() => {
+      waited = 0;
+      const now = performance.now.bind(performance);
+      clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + waited);
+    });
     afterEach(() => {
       clock?.mockRestore();
     });
@@ -377,6 +380,12 @@ describe('editing', () => {
       const { server, form, buttons } = await warned();
       saveAnyway(form);
       await act(async () => {});
+      // Held down: each one starts the wait again.
+      for (const _ of [1, 2]) {
+        later(400);
+        saveAnyway(form);
+        await act(async () => {});
+      }
       expect(server.saves).toHaveLength(1);
       expect(server.skills[0]!.steps).toBe(NOTES().steps);
       expect(form.dialog.getByText(WARNING)).toBeInTheDocument();
@@ -385,7 +394,18 @@ describe('editing', () => {
       saveAnyway(form);
       await closed();
       expect(server.saves).toHaveLength(2);
-      expect(server.saves[1]).toHaveProperty('anyway', true);
+      expect(server.saves[1]).toHaveProperty('anyway', 'unsafe');
+    });
+
+    it('has the keyboard, so that another Enter saves nothing', async () => {
+      const { form } = await warned();
+      const words = () => form.dialog.getByText(WARNING).closest('[tabindex="-1"]');
+      expect(words()).toHaveFocus();
+      expect(form.dialog.getAllByText(WARNING)).toHaveLength(1);
+      // Held down, or pressed in a field: it goes back to the words.
+      form.name().focus();
+      fireEvent.submit(form.name().closest('form')!);
+      await waitFor(() => expect(words()).toHaveFocus());
     });
 
     it('keeps what was typed, and saves the same again when they say so', async () => {
@@ -398,7 +418,7 @@ describe('editing', () => {
       await closed();
       const [first, second] = server.saves;
       expect(first).not.toHaveProperty('anyway');
-      expect(second).toEqual({ ...first, anyway: true });
+      expect(second).toEqual({ ...first, anyway: 'unsafe' });
       expect(await screen.findByText('Send the customer a password reset link.')).toBeInTheDocument();
       await expectToast('Skill saved');
     });

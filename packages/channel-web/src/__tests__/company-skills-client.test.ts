@@ -33,8 +33,13 @@ describe('the company’s skills wire client', () => {
     await addSkill(SKILL_MD, { files: FILES });
     expect(add).toHaveBeenCalledWith('/admin/skills', { method: 'POST', ...WRITE });
     const edit = reply({ skillId: 'gh', created: false });
-    await updateSkill('gh', SKILL_MD, { files: FILES });
-    expect(edit).toHaveBeenCalledWith('/admin/skills/gh', { method: 'PUT', ...WRITE });
+    await updateSkill('gh', SKILL_MD, { files: FILES, revision: 'v1' });
+    // With the version it was opened with, so it goes over no other.
+    expect(edit).toHaveBeenCalledWith('/admin/skills/gh', {
+      method: 'PUT',
+      ...WRITE,
+      body: JSON.stringify({ skillMd: SKILL_MD, files: FILES, revision: 'v1' }),
+    });
   });
 
   it('removes with the CSRF header', async () => {
@@ -49,7 +54,7 @@ describe('the company’s skills wire client', () => {
 
   it('a refusal with a code keeps the server’s reason; anything else is only a status', async () => {
     reply({ error: '"version" must be a number', code: 'invalid-version' }, 400);
-    await expect(updateSkill('gh', SKILL_MD, { files: [] })).rejects.toMatchObject({
+    await expect(updateSkill('gh', SKILL_MD, { files: [], revision: 'v1' })).rejects.toMatchObject({
       name: 'CompanySkillRefused', status: 400, code: 'invalid-version', message: '"version" must be a number',
     });
     for (const [status, body] of [[500, { error: 'boom', code: 'x' }], [413, { error: 'body-too-large' }], [400, { error: 'invalid-json' }]] as const) {

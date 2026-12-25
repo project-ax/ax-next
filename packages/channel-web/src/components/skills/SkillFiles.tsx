@@ -7,15 +7,15 @@
  */
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { ShareFile } from '@ax/skills';
-import { BulletItem, BulletList, Disclosure, Notice, Stack, Text } from '@project-ax/ui';
+import { Announcer, BulletItem, BulletList, Disclosure, Notice, Stack, Text } from '@project-ax/ui';
 import { takeResolutionFocus } from '@/lib/consent-focus';
 import { useFileTexts, type FilesAnswer, type FileTexts } from '@/lib/file-texts';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
-import { readNoticeTone } from '@/lib/read-register';
+import { readNoticeTone, type ReadOutcome } from '@/lib/read-register';
 import { PlainText } from './PlainText';
 
-/** What goes before the text that a yes would replace for everyone. */
-export const NOW = 'What everyone has now';
+const COULDNT = 'We couldn’t open this just now.';
+const FAILED: Record<ReadOutcome, string> = { expired: HTTP_SESSION_ENDED, gone: COULDNT, failed: COULDNT };
 
 type File = Pick<ShareFile, 'path'> & Partial<ShareFile>;
 
@@ -47,6 +47,8 @@ export function FileRows({ files, texts }: { files: readonly File[]; texts: File
           </BulletList>
         </Disclosure>
       )}
+      {/* For all of them: every open file shows it. */}
+      <Announcer interrupt>{texts.failed === null ? '' : FAILED[texts.failed]}</Announcer>
     </Stack>
   );
 }
@@ -99,12 +101,12 @@ function OneFile({ file: { path, change }, texts }: { file: File; texts: FileTex
 
 type Shown = Omit<FileTextProps, 'of'>;
 
-/** The other text of a file that changes. `file` is the button with its name. */
+/** What everyone has now of a file that changes. `file` is the button with its name. */
 function TextNow({ file, ...shown }: Shown & { file: RefObject<HTMLButtonElement | null> }) {
   const name = useRef<HTMLButtonElement>(null);
   useKeepsKeyboard(name, () => file.current);
   return (
-    <Disclosure summary={NOW} summaryRef={name}>
+    <Disclosure summary="This file now" summaryRef={name}>
       <FileText {...shown} of="replaces" />
     </Disclosure>
   );
@@ -128,6 +130,8 @@ function FileText({ path, texts, of, onLoadAgain }: FileTextProps) {
   return (
     <Notice
       tone={readNoticeTone(how)}
+      // All of them couldn't be read: `FileRows` says that, once.
+      announce={failed === null}
       {...(how === 'failed'
         ? {
             action: {
@@ -140,7 +144,7 @@ function FileText({ path, texts, of, onLoadAgain }: FileTextProps) {
           }
         : {})}
     >
-      {how === 'expired' ? HTTP_SESSION_ENDED : 'We couldn’t open this just now.'}
+      {FAILED[how]}
     </Notice>
   );
 }

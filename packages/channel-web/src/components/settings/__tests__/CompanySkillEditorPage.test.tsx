@@ -77,6 +77,7 @@ const detail = (id: string, description: string): SkillDetail =>
     manifestYaml: `name: ${id}\ndescription: ${description}\nversion: 1\n`,
     bodyMd: 'Do the helpful thing.',
     files: [],
+    revision: 'r1',
   }) as SkillDetail;
 
 beforeEach(() => {

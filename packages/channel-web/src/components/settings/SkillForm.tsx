@@ -188,13 +188,19 @@ const LOAD_COPY: Record<ReadOutcome, string> = {
   failed: 'We couldn’t load this skill just now. Nothing was lost.',
 };
 
+const COPY_IT = 'Copy what you wrote if you want to keep it.';
+
 function saveFailure(e: unknown): { message: string; tone: NoticeTone } {
   logRequestFailure(e, 'company-skill-save');
   if (isSessionEnded(e)) return { message: HTTP_SESSION_ENDED, tone: 'info' };
+  if (e instanceof CompanySkillRefused && e.code === 'changed') {
+    return { message: `Someone changed this skill after you opened it, so nothing was saved. ${COPY_IT} Then open it again.`, tone: 'danger' };
+  }
   if (e instanceof CompanySkillRefused) return { message: e.message, tone: 'danger' };
   const status = e instanceof HttpError ? e.status : 0;
+  if (status === 404) return { message: `This skill was removed after you opened it. ${COPY_IT}`, tone: 'danger' };
   if (status === 403) {
-    return { message: 'You can’t change the company’s skills any more. Copy what you wrote if you want to keep it.', tone: 'danger' };
+    return { message: `You can’t change the company’s skills any more. ${COPY_IT}`, tone: 'danger' };
   }
   if (status === 413) {
     return { message: 'This skill is too big to save. Shorten the instructions or the extra files.', tone: 'danger' };
@@ -210,6 +216,8 @@ export function SkillForm(props: SkillFormProps) {
 function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
   // What loaded (the empty form on a create page): Discard puts it back, and the draft is dirty when it differs.
   const [loaded, setLoaded] = useState<SkillDraft>(EMPTY_DRAFT);
+  // Which version of it that is. A save goes over that one and no other.
+  const revision = useRef('');
   const [form, setForm] = useState<SkillFormState>(EMPTY_FORM);
   const [files, setFiles] = useState<BundleFile[]>([]);
   const [loading, setLoading] = useState<boolean>(skillId !== undefined);
@@ -273,6 +281,7 @@ function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
         const detail = await getSkill(skillId);
         if (cancelled) return;
         const draft = draftFromDetail(detail);
+        revision.current = detail.revision ?? '';
         setLoaded(draft);
         show(draft);
       } catch (err) {
@@ -404,7 +413,7 @@ function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
       if (skillId === undefined) {
         await addSkill(skillMd, { files: filesPayload });
       } else {
-        await updateSkill(skillId, skillMd, { files: filesPayload });
+        await updateSkill(skillId, skillMd, { files: filesPayload, revision: revision.current });
       }
       onSaved();
     } catch (err) {

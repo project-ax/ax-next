@@ -9,7 +9,7 @@ import { refreshSkillOffers, resetSkillOffers, useSkillOffers } from '@/lib/skil
 import { UserProvider } from '@/lib/user-context';
 import { SkillOfferCard } from '../SkillOfferCard';
 import { SkillOfferRow } from '../SkillOfferRow';
-import { offer, refusal, skillsServer, type StoredOffer } from './skills-server';
+import { offer, refusal, skillsServer, UNCHECKED, type StoredOffer } from './skills-server';
 
 let warn: MockInstance;
 beforeEach(() => {
@@ -45,13 +45,15 @@ async function show(offers: StoredOffer[], as: typeof SkillOfferCard = SkillOffe
   return server;
 }
 
-const button = (name: string) => screen.getByRole('button', { name });
+/** By what it says. For a screen reader the skill's name comes after that. */
+const says = (words: string) => (name: string) => name === words || name.startsWith(`${words}, `);
+const button = (words: string) => screen.getByRole('button', { name: says(words) });
 const press = (name: string) => {
   button(name).focus();
   fireEvent.click(button(name));
 };
 const names = () => screen.getAllByRole('button').map((b) => b.textContent);
-const box = () => screen.getByRole('group', { name: 'How to do it' });
+const box = () => screen.getByRole('group', { name: /^How to do / });
 const region = () => screen.getByRole('group', { name: 'Offers' });
 const SAVED = 'Saved. All your agents know it.';
 /** The words that say it is saved, once they are there. */
@@ -163,6 +165,84 @@ describe('a change to a skill everyone has', () => {
     expect(within(await screen.findByRole('dialog', { name: 'Edit skill' })).getByText(words)).toBeInTheDocument();
   });
 
+  describe('that an admin’s yes puts before everyone at once', () => {
+    const WARNING = 'Check this before you save. It seems to send a password or key somewhere.';
+    let waited = 0;
+    const later = () => void (waited += 500);
+    beforeEach(() => {
+      const now = performance.now.bind(performance);
+      vi.spyOn(performance, 'now').mockImplementation(() => now() + waited);
+    });
+
+    it.each([
+      ['wasn’t looked at', 'unchecked', UNCHECKED],
+      ['has a warning about', 'unsafe', WARNING],
+    ] as const)('says so when the safety check %s it, and saves it when they say so', async (_what, code, words) => {
+      const server = await showTo('admin', offer(EVERYONES));
+      if (code === 'unsafe') server.flags = () => WARNING;
+      else server.unchecked = true;
+      press('Save the change');
+      const notice = await screen.findByText(words);
+      // The keyboard is on the words, so Enter again answers nothing. And a second click is too soon to be about them.
+      await waitFor(() => expect(notice.closest('[tabindex="-1"]')).toHaveFocus());
+      expect(names()).toEqual(['Save anyway', 'Edit', 'No']);
+      expect(screen.getByRole('button', { name: 'Save anyway, Meeting notes' })).toBeInTheDocument();
+      fireEvent.click(button('Save anyway'));
+      await act(async () => {});
+      expect(server.answers).toHaveLength(1);
+      later();
+      press('Save anyway');
+      expect(await saved()).toHaveFocus();
+      expect(server.answers.map((a) => a.anyway)).toEqual([undefined, code]);
+    });
+
+    it('tells them of a warning that a second check finds', async () => {
+      const server = await showTo('admin', offer(EVERYONES));
+      server.unchecked = true;
+      press('Save the change');
+      await screen.findByText(UNCHECKED);
+      server.flags = () => WARNING;
+      later();
+      press('Save anyway');
+      expect(await screen.findByText(WARNING)).toBeInTheDocument();
+      expect(screen.queryByText(UNCHECKED)).toBeNull();
+      expect(server.offers).toHaveLength(1);
+    });
+
+    it('asks from the start again when it didn’t get through', async () => {
+      const server = await showTo('admin', offer(EVERYONES));
+      server.unchecked = true;
+      press('Save the change');
+      await screen.findByText(UNCHECKED);
+      later();
+      server.intercept = () => new Response(null, { status: 500 });
+      press('Save anyway');
+      expect(await screen.findByText('We couldn’t save this just now. Try again.')).toBeInTheDocument();
+      expect(names()).toEqual(['Save the change', 'Edit', 'No']);
+      server.intercept = null;
+      later();
+      press('Save the change');
+      expect(await screen.findByText(UNCHECKED)).toBeInTheDocument();
+    });
+
+    it('can still be edited or declined', async () => {
+      const server = await showTo('admin', offer(EVERYONES));
+      server.unchecked = true;
+      press('Save the change');
+      await screen.findByText(UNCHECKED);
+      later();
+      press('Edit');
+      const dialog = within(await screen.findByRole('dialog', { name: 'Edit skill' }));
+      fireEvent.click(dialog.getByRole('button', { name: 'Save the change' }));
+      expect(await dialog.findByText(UNCHECKED)).toBeInTheDocument();
+      fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      press('No');
+      await gone();
+      expect(server.answers.map((a) => [a.answer, a.anyway])).toEqual([['save', undefined], ['save', undefined], ['no', undefined]]);
+    });
+  });
+
   it('isn’t what a private skill’s card talks about', async () => {
     await showTo('admin', offer(CHANGE));
     expect(screen.queryByText(/[Ee]veryone/)).toBeNull();
@@ -204,6 +284,16 @@ describe('the files that come with it', () => {
     expect(reads(server)).toBe(1);
   });
 
+  it('are in a box with a name of its own, as every button has, where two offers look alike', async () => {
+    await show([offer(), offer({ offerId: '00000000-0000-4000-8000-000000000002', ...CHANGE, replacesTitle: 'Notes' })]);
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label')).filter((name) => name !== null)).toEqual([
+      'Save as a skill, Compare quotes', 'Edit, Compare quotes', 'No, Compare quotes', 'Save the change, Notes', 'Edit, Notes', 'No, Notes',
+    ]);
+    expect(screen.getAllByRole('group', { name: /^How to do / }).map((g) => g.getAttribute('aria-label'))).toEqual([
+      'How to do Compare quotes', 'How to do Notes',
+    ]);
+  });
+
   it('says one file stays as it is', async () => {
     await show([offer({ ...CHANGE, files: [{ path: 'same.md', change: 'same' }] })]);
     expect(button('1 file stays as it is')).toBeInTheDocument();
@@ -213,11 +303,11 @@ describe('the files that come with it', () => {
     const server = await show([offer({ contents: { 'a.md': 'Words' } })]);
     server.intercept = (_m, path) => (path.endsWith('/files') ? new Response(null, { status: 500 }) : null);
     fireEvent.click(button('a.md · new'));
-    expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+    expect(await screen.findByText('We couldn’t open this just now.', { selector: 'div' })).toBeInTheDocument();
     // It failed again, then it didn't: the keyboard is on the file, open under it, all along.
     press('Try again');
     expect(button('a.md · new')).toHaveFocus();
-    await screen.findByText('We couldn’t open this just now.');
+    await screen.findByText('We couldn’t open this just now.', { selector: 'div' });
     server.intercept = null;
     press('Try again');
     expect(await screen.findByText('Words')).toBeInTheDocument();
@@ -228,7 +318,7 @@ describe('the files that come with it', () => {
     const server = await show([offer({ contents: { 'a.md': 'Words' } })]);
     server.intercept = (_m, path) => (path.endsWith('/files') ? Response.json({ files: [] }) : null);
     fireEvent.click(button('a.md · new'));
-    expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+    expect(await screen.findByText('We couldn’t open this just now.', { selector: 'div' })).toBeInTheDocument();
   });
 
   it('go with the card when the offer is gone', async () => {
@@ -275,7 +365,7 @@ describe('yes', () => {
     const server = await show([offer()]);
     press('Save as a skill');
     const words = await saved();
-    const link = screen.getByRole('link', { name: 'Open the skill' });
+    const link = screen.getByRole('link', { name: says('Open the skill') });
     expect(server.answers).toEqual([{ offerId: offer().offerId, answer: 'save' }]);
     expect(link).toHaveAttribute('href', '/workspace/skills/compare-quotes');
     expect(screen.getByText('Compare quotes')).toBeInTheDocument();
@@ -337,7 +427,7 @@ describe('yes', () => {
     const why = await screen.findByText('This skill changed after your agent wrote this. Ask it to try again.');
     expect(document.activeElement).toContainElement(why);
     expect(names()).toEqual(['No']);
-    const link = screen.getByRole('link', { name: 'Open the skill' });
+    const link = screen.getByRole('link', { name: says('Open the skill') });
     expect(link).toHaveAttribute('href', '/workspace/skills/meeting-notes');
     expect(link.compareDocumentPosition(button('No'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     server.intercept = null;
@@ -500,7 +590,7 @@ describe('Edit', () => {
     vi.spyOn(performance, 'now').mockImplementation(() => now() + 500);
     form.save('Save anyway');
     await closed();
-    expect(server.answers.map((a) => a.anyway)).toEqual([undefined, true]);
+    expect(server.answers.map((a) => a.anyway)).toEqual([undefined, 'unsafe']);
   });
 
   it('stays open while the list is read again without it', async () => {
@@ -579,6 +669,6 @@ it('puts no one’s words in the console', async () => {
   await screen.findByText(/You already have a skill called/);
   server.intercept = () => new Response(null, { status: 500 });
   fireEvent.click(button('Secret.md · new'));
-  await screen.findByText('We couldn’t open this just now.');
+  await screen.findByText('We couldn’t open this just now.', { selector: 'div' });
   expect(JSON.stringify([...spies, warn].flatMap((s) => s.mock.calls.map((c) => c.map(String))))).not.toContain('Secret');
 });

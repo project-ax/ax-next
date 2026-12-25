@@ -21,7 +21,7 @@ export function ShareRefusalRow({ refusal: { requestId, title, wasChange } }: { 
       title={wasChange ? `Your change to “${title}” wasn’t shared.` : `“${title}” wasn’t shared.`}
       titleRef={row}
       description={wasChange ? 'Everyone else keeps the earlier version.' : 'Only your agents know it.'}
-      trailing={<Button intent="quiet" size="sm" onClick={putAway}>OK</Button>}
+      trailing={<Button intent="quiet" size="sm" aria-label={`OK, ${title}`} onClick={putAway}>OK</Button>}
     />
   );
 }

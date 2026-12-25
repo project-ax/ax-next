@@ -194,7 +194,7 @@ describe('a skill an agent offered', () => {
     expect(await screen.findByText(QUESTION, onCard)).toBeInTheDocument();
     expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
     expect(inSidebar(/^Today/)).toHaveTextContent('1');
-    fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Save as a skill, / }));
     await screen.findByText('Saved. All your agents know it.');
     expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
     expect(inSidebar(/^Today/)).not.toHaveTextContent('1');
@@ -204,7 +204,7 @@ describe('a skill an agent offered', () => {
     server.offers = [OFFER, offer({ offerId: '00000000-0000-4000-8000-000000000002', agentId: QUILL.id, conversationId: 'c-now', title: 'Weekly numbers' })];
     renderAt('/workspace');
     await screen.findByText(QUESTION, onCard);
-    fireEvent.click(screen.getAllByRole('button', { name: 'No' })[0]!);
+    fireEvent.click(screen.getAllByRole('button', { name: /^No, / })[0]!);
     await waitFor(() => expect(screen.queryByText(QUESTION, onCard)).toBeNull());
     act(() => {
       window.history.pushState(null, '', '/workspace/agents/a-quill');
@@ -212,7 +212,7 @@ describe('a skill an agent offered', () => {
     });
     expect(await screen.findByText('Save “Weekly numbers” as a skill?', onCard)).toBeInTheDocument();
     expect(screen.queryByText(QUESTION, onCard)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    fireEvent.click(screen.getByRole('button', { name: /^No, / }));
     await waitFor(() => expect(screen.queryByText('Save “Weekly numbers” as a skill?', onCard)).toBeNull());
     fireEvent.click(inSidebar(/^Today/));
     expect(await screen.findByText('Nothing is waiting on you.')).toBeInTheDocument();
@@ -311,7 +311,7 @@ describe('a skill an agent offered', () => {
     const handlers = await reply('c-now');
     act(() => handlers.onText('Here is the table'));
     await screen.findByText(QUESTION, onCard);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Edit, / }));
     const steps = await screen.findByRole('textbox', { name: 'How to do it' });
     fireEvent.change(steps, { target: { value: 'My long rewrite' } });
     vi.mocked(workspaceApi.agent).mockRejectedValue(new Error('500'));
@@ -358,7 +358,7 @@ describe('a skill an agent offered', () => {
 });
 
 describe('a skill somebody asks to share', () => {
-  const QUESTION = 'Share Noor’s “Ticket triage” with everyone?';
+  const QUESTION = 'Share Noor’s skill “Ticket triage” with everyone?';
   const NO = { requestId: '5e0c1b1e-0d3a-4c4e-8a56-1f2b3c4d5e09', title: 'Meeting notes', wasChange: false };
   const comeBack = () => {
     const seen = vi.spyOn(document, 'visibilityState', 'get');
@@ -375,7 +375,7 @@ describe('a skill somebody asks to share', () => {
     expect(await screen.findByText(QUESTION)).toBeInTheDocument();
     expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
     expect(inSidebar(/^Today/)).toHaveTextContent('1');
-    fireEvent.click(screen.getByRole('button', { name: 'Share with everyone' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Share with everyone, Ticket triage' }));
     await screen.findByText('Shared. Everyone’s agents know it.');
     expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
     expect(inSidebar(/^Today/)).not.toHaveTextContent('1');

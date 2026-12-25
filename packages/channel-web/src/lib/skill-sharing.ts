@@ -40,9 +40,29 @@ export function isNewerThanSeen({ aboutSkill, requestId }: ShareRequest): boolea
   return newer.has(requestId);
 }
 
+/** What everyone had when the admin compared the two, by request, and how often that changed since. */
+const compared = new Map<string, { version: string | null; now: string | null; changes: number }>();
+
+/**
+ * How often everyone's version changed since the admin compared it with this one: 0 while it is the same. Remembered for
+ * as long as it waits, because whoever looks at another page meanwhile hasn't compared the next version either.
+ */
+export function changesSinceCompared({ requestId, replacesVersion }: ShareRequest): number {
+  const last = compared.get(requestId) ?? { version: replacesVersion, now: replacesVersion, changes: 0 };
+  const changes = replacesVersion === last.version ? 0 : last.changes + (replacesVersion === last.now ? 0 : 1);
+  compared.set(requestId, { version: last.version, now: replacesVersion, changes });
+  return changes;
+}
+
+/** They answered with this version in front of them. */
+export function hasCompared({ requestId, replacesVersion }: ShareRequest): void {
+  compared.set(requestId, { version: replacesVersion, now: replacesVersion, changes: 0 });
+}
+
 /** It doesn't wait any more: it has its answer, or it was asked again, and then the next version is news. */
 export function settleShareRequest({ aboutSkill, requestId }: ShareRequest, askedAgain = false): void {
   if (!askedAgain) drawn.delete(aboutSkill);
+  compared.delete(requestId);
   requests.settle(requestId);
 }
 
@@ -67,6 +87,7 @@ export function useSharingReads(when: { place: string; inChat: boolean; visible:
 export function resetSharing(): void {
   drawn.clear();
   newer.clear();
+  compared.clear();
   requests.reset();
   refusals.reset();
 }

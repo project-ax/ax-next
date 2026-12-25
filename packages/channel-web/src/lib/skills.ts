@@ -80,10 +80,12 @@ export async function addSkill(skillMd: string, { files }: { files: BundleFile[]
 /**
  * Update an existing skill identified by `skillId`. The manifest `name`
  * field in `skillMd` must match `skillId`; the server enforces this.
- * `files` replace the ones it has, `[]` included.
+ * `files` replace the ones it has, `[]` included. `revision` is of the skill
+ * the editor was opened with: refused with `changed` when it is another by now,
+ * and with a 404 when it is gone.
  */
-export async function updateSkill(skillId: string, skillMd: string, { files }: { files: BundleFile[] }): Promise<void> {
-  await request(skillPath(skillId), { method: 'PUT', headers: writeHeaders, body: JSON.stringify({ skillMd, files }) });
+export async function updateSkill(skillId: string, skillMd: string, more: { files: BundleFile[]; revision: string }): Promise<void> {
+  await request(skillPath(skillId), { method: 'PUT', headers: writeHeaders, body: JSON.stringify({ skillMd, ...more }) });
 }
 
 export async function deleteSkill(skillId: string): Promise<void> {

@@ -89,7 +89,7 @@ describe('a skill offered in this chat', () => {
     const live = [...THREAD.slice(0, 3), said('live', 'Here is', '')];
     const { rerender } = await show([offer()], { thread: live, busy: true });
     expect(order(QUESTION, 'Here is')).toEqual(['Here is', QUESTION]);
-    const edit = screen.getByRole('button', { name: 'Edit' });
+    const edit = screen.getByRole('button', { name: /^Edit, / });
     edit.focus();
     rerender(view({ thread: THREAD }));
     expect(order('Any time', QUESTION, 'Here is the table', 'Thanks')).toEqual(['Here is the table', QUESTION, 'Thanks', 'Any time']);
@@ -116,15 +116,15 @@ describe('a skill offered in this chat', () => {
 
   it('can be answered in a chat that is only read here', async () => {
     const { server } = await show([offer()], { thread: THREAD, readOnly: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Save as a skill, / }));
     expect(await screen.findByText('Saved. All your agents know it.')).toBeInTheDocument();
     expect(server.answers).toHaveLength(1);
   });
 
   it('leaves the keyboard in the chat when it goes', async () => {
     await show([offer()], { thread: THREAD });
-    screen.getByRole('button', { name: 'No' }).focus();
-    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    screen.getByRole('button', { name: /^No, / }).focus();
+    fireEvent.click(screen.getByRole('button', { name: /^No, / }));
     await waitFor(() => expect(screen.queryByText(QUESTION)).toBeNull());
     expect(screen.getByRole('region', { name: 'Conversation with Juniper' })).toHaveFocus();
   });
@@ -140,7 +140,7 @@ describe('a skill offered in this chat', () => {
       expect(composerAnnouncer()).toHaveTextContent('');
       await arrives(server, offer({ contents: { 'a.md': 'Words' } }));
       expect(composerAnnouncer().textContent).toBe(QUESTION);
-      fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
+      fireEvent.click(screen.getByRole('button', { name: /^Save as a skill, / }));
       await screen.findByText('Saved. All your agents know it.');
       expect(composerAnnouncer().textContent).toBe('');
     });

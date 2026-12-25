@@ -5,11 +5,16 @@ import { List } from '@project-ax/ui';
 import { ConsentRegion } from '@/composites/ConsentRegion';
 import { refreshShareRequests, resetSharing, useShareRequests } from '@/lib/skill-sharing';
 import { ShareRequestRow } from '../ShareRequestRow';
-import { refusal, shareRequest, skillsServer, type SkillsServer, type StoredRequest } from './skills-server';
+import { COMPARE_AGAIN, refusal, shareRequest, skillsServer, UNCHECKED, UNREADABLE, type SkillsServer, type StoredRequest } from './skills-server';
 
 let warn: MockInstance;
+let waited = 0;
+/** That much later. What changed half a second ago no longer holds a press up. */
+const wait = (ms: number) => void (waited += ms);
 beforeEach(() => {
   resetSharing();
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, 'now').mockImplementation(() => now() + waited);
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -36,13 +41,20 @@ async function show(...shareRequests: StoredRequest[]) {
 }
 
 const NEXT = '5e0c1b1e-0d3a-4c4e-8a56-1f2b3c4d5e02';
-const button = (name: string) => screen.getByRole('button', { name });
+/** By what it says. For a screen reader the skill's name comes after that. */
+const button = (says: string) => screen.getByRole('button', { name: (name) => name === says || name.startsWith(`${says}, `) });
 const press = (name: string) => {
   button(name).focus();
   fireEvent.click(button(name));
 };
 const names = () => screen.queryAllByRole('button').map((b) => b.textContent);
 const box = (name: string) => screen.getByRole('group', { name });
+const HOW = 'How to do Ticket triage';
+const NEW = 'The new version of Ticket triage';
+const NOW = 'What everyone has now of Ticket triage';
+/** What is on the page about another version, besides what a screen reader is told. */
+const notice = () => screen.queryAllByText(/^Another admin changed/).filter((el) => el.closest('[role="status"]') === null);
+const announced = () => screen.getAllByRole('status').map((s) => s.textContent).filter((words) => words !== '');
 const text = (words: string) => screen.getByText((_t, el) => el?.tagName === 'P' && el.textContent === words);
 const region = () => screen.getByRole('group', { name: 'Your queue' });
 const gone = () => waitFor(() => expect(screen.queryByRole('listitem')).toBeNull());
@@ -61,10 +73,10 @@ const CHANGE: Partial<StoredRequest> = {
 describe('what an admin reads first', () => {
   it('is who asks, everything a yes shares, and who else it reaches', async () => {
     await show(shareRequest({ worksWith: ['Help desk', 'Mail'] }));
-    expect(screen.getByText('Share Noor’s “Ticket triage” with everyone?')).toBeInTheDocument();
+    expect(screen.getByText('Share Noor’s skill “Ticket triage” with everyone?')).toBeInTheDocument();
     expect(screen.getByText('Urgent tickets first.')).toBeInTheDocument();
     expect(text('Works with Help desk and Mail')).toBeInTheDocument();
-    expect(box('How to do it')).toHaveTextContent('1. Read the thread. 2. Sort it.');
+    expect(box(HOW)).toHaveTextContent('1. Read the thread. 2. Sort it.');
     expect(screen.getByText(SLACK)).toBeInTheDocument();
     expect(names()).toEqual(['Share with everyone', 'No']);
   });
@@ -78,16 +90,16 @@ describe('what an admin reads first', () => {
 
   it('doesn’t make up a name when there is none', async () => {
     await show(shareRequest({ author: null }), shareRequest({ ...CHANGE, requestId: NEXT, author: null }));
-    expect(screen.getByText('Share “Ticket triage” with everyone?')).toBeInTheDocument();
-    expect(screen.getByText('Share a change to “Ticket triage” with everyone?')).toBeInTheDocument();
+    expect(screen.getByText('Share the skill “Ticket triage” with everyone?')).toBeInTheDocument();
+    expect(screen.getByText('Share a change to the skill “Ticket triage” with everyone?')).toBeInTheDocument();
     expect(screen.getAllByText('We can’t tell who asked. They may have left.')).toHaveLength(2);
   });
 
   it('draws nothing they wrote: no markup, no links', async () => {
     const steps = '# Big\n<img src=x onerror=alert(1)>\n[go](https://example.com) **now**\n<script>alert(2)</script>';
     await show(shareRequest({ title: '<b>Bold</b>', author: '<i>Noor</i>', description: '<i>why</i>', steps, worksWith: ['<u>x</u>'] }));
-    expect(screen.getByText('Share <i>Noor</i>’s “<b>Bold</b>” with everyone?')).toBeInTheDocument();
-    expect(within(box('How to do it')).getByText((_t, el) => el?.tagName === 'BDI' && el.textContent === steps)).toBeInTheDocument();
+    expect(screen.getByText('Share <i>Noor</i>’s skill “<b>Bold</b>” with everyone?')).toBeInTheDocument();
+    expect(within(box('How to do <b>Bold</b>')).getByText((_t, el) => el?.tagName === 'BDI' && el.textContent === steps)).toBeInTheDocument();
     expect(text('Works with <u>x</u>')).toBeInTheDocument();
     expect(document.querySelector('img, script, h1, b, i, u')).toBeNull();
     expect(screen.queryByRole('link')).toBeNull();
@@ -107,10 +119,10 @@ describe('what an admin reads first', () => {
 describe('a change to a skill everyone has', () => {
   it('shows both texts', async () => {
     await show(shareRequest(CHANGE));
-    expect(screen.getByText('Share Noor’s change to “Ticket triage” with everyone?')).toBeInTheDocument();
-    expect(box('The new version')).toHaveTextContent('1. Read the thread. 2. Sort it.');
-    expect(box('What everyone has now')).toHaveTextContent('1. Read the thread.');
-    expect(box('What everyone has now')).not.toHaveTextContent('Sort it');
+    expect(screen.getByText('Share Noor’s change to the skill “Ticket triage” with everyone?')).toBeInTheDocument();
+    expect(box(NEW)).toHaveTextContent('1. Read the thread. 2. Sort it.');
+    expect(box(NOW)).toHaveTextContent('1. Read the thread.');
+    expect(box(NOW)).not.toHaveTextContent('Sort it');
     expect(names()).toEqual(['Share the change', 'No']);
     // What stays as it is isn't said twice.
     expect(screen.getAllByText('Urgent tickets first.')).toHaveLength(1);
@@ -120,18 +132,37 @@ describe('a change to a skill everyone has', () => {
   it('says what else would be different: its name, what it’s for and what it works with', async () => {
     await show(shareRequest({ ...CHANGE, title: 'Triage', description: 'Every ticket.', worksWith: ['Mail'], replacesWorksWith: ['Help desk'] }));
     // The name everyone knows it by.
-    expect(screen.getByText('Share Noor’s change to “Ticket triage” with everyone?')).toBeInTheDocument();
+    expect(screen.getByText('Share Noor’s change to the skill “Ticket triage” with everyone?')).toBeInTheDocument();
     expect(text('It will be called “Triage”.')).toBeInTheDocument();
     expect(screen.getByText('Triage', { selector: 'bdi' })).toBeInTheDocument();
     expect(screen.getByText('Every ticket.')).toBeInTheDocument();
     expect(text('Works with Mail')).toBeInTheDocument();
-    expect(box('What everyone has now')).toHaveTextContent(/^Urgent tickets first\.\s*Works with Help desk\s*1\. Read the thread\.$/);
+    expect(box(NOW)).toHaveTextContent(/^Urgent tickets first\.\s*Works with Help desk\s*1\. Read the thread\.$/);
+  });
+
+  it('says what happens to its files before any scrolling', async () => {
+    const file = (path: string, change: 'new' | 'changed' | 'removed' | 'same') => ({ path, change });
+    const server = await show(shareRequest({ ...CHANGE, files: [file('a', 'new'), file('b', 'removed'), file('c', 'changed'), file('d', 'new'), file('e', 'same')] }));
+    const line = screen.getByText('Files: 2 new, 1 changed, 1 removed.');
+    expect(line.compareDocumentPosition(box(NEW)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    server.shareRequests[0]!.files = [file('b', 'removed')];
+    await act(refreshShareRequests);
+    expect(screen.getByText('Files: 1 removed.')).toBeInTheDocument();
+    server.shareRequests[0]!.files = [file('e', 'same')];
+    await act(refreshShareRequests);
+    expect(screen.queryByText(/^Files:/)).toBeNull();
+  });
+
+  it('doesn’t count the files of a new skill as new', async () => {
+    await show(shareRequest({ files: [{ path: 'tone.md', change: 'new' }] }));
+    expect(button('tone.md · new')).toBeInTheDocument();
+    expect(screen.queryByText(/^Files:/)).toBeNull();
   });
 
   it('says so when only something else changes, and shows the steps once', async () => {
     await show(shareRequest({ ...CHANGE, replacesSteps: shareRequest().steps, worksWith: ['Mail'] }));
-    expect(box('The new version')).toHaveTextContent('Sort it.');
-    expect(box('What everyone has now')).toHaveTextContent(/^Works with nothing\s*The steps are the same\.$/);
+    expect(box(NEW)).toHaveTextContent('Sort it.');
+    expect(box(NOW)).toHaveTextContent(/^Works with nothing\s*The steps are the same\.$/);
   });
 
   it('opens a changed file with what it says now, and one that goes', async () => {
@@ -143,7 +174,7 @@ describe('a change to a skill everyone has', () => {
     await show(shareRequest({ ...CHANGE, contents: { 'tone.md': 'Short', 'same.md': 'Same' }, replaces: { 'tone.md': 'Kind', 'gone.md': 'Old words' }, files }));
     fireEvent.click(button('tone.md · changed'));
     expect(await screen.findByText('Short')).toBeInTheDocument();
-    fireEvent.click(button('What everyone has now'));
+    fireEvent.click(button('This file now'));
     expect(screen.getByText('Kind')).toBeInTheDocument();
     fireEvent.click(button('gone.md · removed'));
     expect(screen.getByText('Old words')).toBeInTheDocument();
@@ -154,13 +185,126 @@ describe('a change to a skill everyone has', () => {
     await show(shareRequest({ ...CHANGE, files: [{ path: 'gone.md', change: 'removed' }], replaces: {} }));
     fireEvent.click(button('gone.md · removed'));
     expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+    expect(screen.getAllByRole('alert').map((a) => a.textContent).filter((words) => words !== '')).toHaveLength(1);
+  });
+});
+
+/** Another admin changes what everyone has. */
+async function changes(server: SkillsServer, version: string, over: Partial<StoredRequest> = {}) {
+  Object.assign(server.shareRequests[0]!, { replacesSteps: `The steps of ${version}`, replacesVersion: version, ...over });
+  await act(refreshShareRequests);
+}
+
+describe('everyone’s version, changed by another admin', () => {
+  it('is news each time, on the page and for a screen reader', async () => {
+    const server = await show(shareRequest(CHANGE));
+    const speaker = screen.getByRole('status');
+    expect(speaker).toBeEmptyDOMElement();
+    await changes(server, 'v2');
+    expect(notice().map((n) => n.textContent)).toEqual([COMPARE_AGAIN]);
+    const words = speaker.firstChild;
+    await changes(server, 'v3');
+    const twice = 'Another admin changed everyone’s version while this was open, 2 times by now. Compare them again.';
+    expect(notice().map((n) => n.textContent)).toEqual([twice]);
+    // The same region, which a screen reader has been listening to, with new words in it.
+    expect(screen.getByRole('status')).toBe(speaker);
+    expect(speaker).toHaveTextContent(twice);
+    expect(speaker.firstChild).not.toBe(words);
+  });
+
+  it('is still to be compared after a look at another page', async () => {
+    const server = skillsServer([], { admin: true, shareRequests: [shareRequest(CHANGE)] });
+    const page = render(<Rows />);
+    await act(refreshShareRequests);
+    page.unmount();
+    await changes(server, 'v2');
+    render(<Rows />);
+    expect(box(NOW)).toHaveTextContent('The steps of v2');
+    expect(notice()).toHaveLength(1);
+    // Until they answer with it in front of them, or it is back to what they compared.
+    await changes(server, 'v1');
+    expect(notice()).toEqual([]);
+  });
+
+  it('was compared once they say yes to it, so what comes after that is the first change again', async () => {
+    const server = await show(shareRequest(CHANGE));
+    await changes(server, 'v2');
+    wait(500);
+    // Before their yes arrives.
+    Object.assign(server.shareRequests[0]!, { replacesSteps: 'The steps of v3', replacesVersion: 'v3' });
+    press('Share the change');
+    await waitFor(() => expect(box(NOW)).toHaveTextContent('The steps of v3'));
+    await waitFor(() => expect(notice().map((n) => n.textContent)).toEqual([COMPARE_AGAIN]));
+    expect(server.shareAnswers.map((a) => a.replacesVersion)).toEqual(['v2']);
+  });
+
+  it.each(['Enter', 'a click'])('isn’t shared by a press at the moment it arrives (%s)', async (how) => {
+    const server = await show(shareRequest(CHANGE));
+    const again = () => fireEvent.click(button('Share the change'), { detail: how === 'Enter' ? 0 : 1 });
+    button('Share the change').focus();
+    await changes(server, 'v2');
+    again();
+    wait(400);
+    // Held down: each one starts the wait again.
+    again();
+    wait(400);
+    again();
+    await act(async () => {});
+    expect(server.shareAnswers).toEqual([]);
+    expect(notice()).toHaveLength(1);
+    expect(button('Share the change')).toHaveFocus();
+    wait(500);
+    again();
+    expect(await screen.findByText(SHARED)).toBeInTheDocument();
+    expect(server.shareAnswers.map((a) => a.replacesVersion)).toEqual(['v2']);
+  });
+
+  it('nor in spite of a warning that has only just come up', async () => {
+    const server = await show(shareRequest());
+    server.shareRequests[0]!.warning = UNCHECKED;
+    await act(refreshShareRequests);
+    press('Share with everyone');
+    await act(async () => {});
+    expect(server.shareAnswers).toEqual([]);
+    expect(announced()).toEqual([UNCHECKED]);
+  });
+});
+
+describe('files that can’t be opened', () => {
+  it('leave nothing to say yes to', async () => {
+    const server = await show(shareRequest({ unreadable: true }));
+    expect(announced()).toEqual([UNREADABLE]);
+    expect(names()).toEqual(['No']);
+    press('No');
+    await gone();
+    expect(server.shareAnswers.map((a) => a.answer)).toEqual(['no']);
+  });
+
+  it('are said so when the server found out a moment ago', async () => {
+    const server = await show(shareRequest());
+    server.shareRequests[0]!.unreadable = true;
+    press('Share with everyone');
+    await waitFor(() => expect(names()).toEqual(['No']));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(UNREADABLE));
+    expect(announced()).toEqual([UNREADABLE]);
+  });
+
+  it('are news once, however many are open', async () => {
+    const files = ['a.md', 'b.md'].map((path) => ({ path, change: 'new' as const }));
+    const server = await show(shareRequest({ files }));
+    server.intercept = () => new Response(null, { status: 500 });
+    fireEvent.click(button('a.md · new'));
+    fireEvent.click(button('b.md · new'));
+    const words = 'We couldn’t open this just now.';
+    await waitFor(() => expect(screen.getAllByText(words, { selector: 'div' })).toHaveLength(2));
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([words]);
   });
 });
 
 describe('the files, when everyone’s version changes while the card is open', () => {
   const tone = { path: 'tone.md', change: 'changed' as const };
   const FILES: Partial<StoredRequest> = { ...CHANGE, contents: { 'tone.md': 'Short' }, replaces: { 'tone.md': 'Old words' }, files: [tone] };
-  const NOW = 'What everyone has now';
+  const FOLD = 'This file now';
   /** An admin fixes everyone's version. */
   const fixed = (server: SkillsServer, over: Partial<StoredRequest> = {}) =>
     Object.assign(server.shareRequests[0]!, { replaces: { 'tone.md': 'The admin’s fix' }, replacesVersion: 'v2', ...over });
@@ -171,7 +315,7 @@ describe('the files, when everyone’s version changes while the card is open', 
     const server = await show(shareRequest({ ...FILES, ...over }));
     fireEvent.click(button('tone.md · changed'));
     await screen.findByText('Short');
-    fireEvent.click(button(NOW));
+    fireEvent.click(button(FOLD));
     expect(screen.getByText('Old words')).toBeInTheDocument();
     return server;
   }
@@ -206,6 +350,7 @@ describe('the files, when everyone’s version changes while the card is open', 
     await act(async () => answers[0]!(of('The admin’s fix', 'v2')));
     expect(screen.getByText('The admin’s fix')).toBeInTheDocument();
     server.intercept = null;
+    wait(500);
     press('Share the change');
     expect(await screen.findByText(SHARED)).toBeInTheDocument();
     expect(server.shareAnswers.map((a) => a.replacesVersion)).toEqual(['v2']);
@@ -217,7 +362,7 @@ describe('the files, when everyone’s version changes while the card is open', 
     press('Share the change');
     expect(await screen.findByText('The admin’s fix')).toBeInTheDocument();
     expect(screen.queryByText('Old words')).toBeNull();
-    expect(screen.getByRole('status')).toHaveTextContent('What everyone has changed while this was open. Compare them again.');
+    expect(announced()).toEqual([COMPARE_AGAIN]);
   });
 
   it('never shows an answer that is older than the card', async () => {
@@ -228,7 +373,7 @@ describe('the files, when everyone’s version changes while the card is open', 
     await act(refreshShareRequests);
     expect(answers).toHaveLength(2);
     await act(async () => answers[1]!(of('The admin’s fix', 'v2')));
-    fireEvent.click(button(NOW));
+    fireEvent.click(button(FOLD));
     expect(screen.getByText('The admin’s fix')).toBeInTheDocument();
     await act(async () => answers[0]!(of('Old words', 'v1')));
     expect(screen.getByText('The admin’s fix')).toBeInTheDocument();
@@ -242,10 +387,10 @@ describe('the files, when everyone’s version changes while the card is open', 
     fixed(server, { replacesSteps: 'The admin’s steps' });
     fireEvent.click(button('tone.md · changed'));
     expect(await screen.findByText('Short')).toBeInTheDocument();
-    fireEvent.click(button(NOW));
+    fireEvent.click(button(FOLD));
     expect(await screen.findByText('The admin’s fix')).toBeInTheDocument();
     expect(box(NOW)).toHaveTextContent('The admin’s steps');
-    expect(screen.getByRole('status')).toHaveTextContent('Compare them again.');
+    expect(announced()).toEqual([COMPARE_AGAIN]);
   });
 
   it('gives up, and says so, when the two never agree', async () => {
@@ -253,7 +398,7 @@ describe('the files, when everyone’s version changes while the card is open', 
     const server = await show(shareRequest(FILES));
     server.intercept = (_method, path) => (isFiles(path) ? Response.json(of('Of another version', 'v9')) : null);
     fireEvent.click(button('tone.md · changed'));
-    expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+    expect(await screen.findByText('We couldn’t open this just now.', { selector: 'div' })).toBeInTheDocument();
     expect(screen.queryByText('Of another version')).toBeNull();
     expect(reads(server)).toBeLessThanOrEqual(3);
     server.intercept = null;
@@ -267,7 +412,7 @@ describe('the files, when everyone’s version changes while the card is open', 
     fixed(server);
     server.intercept = (_method, path) => (isFiles(path) ? new Response(null, { status: 500 }) : null);
     await act(refreshShareRequests);
-    expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+    expect(await screen.findByText('We couldn’t open this just now.', { selector: 'div' })).toBeInTheDocument();
     expect(screen.queryByText('Old words')).toBeNull();
     server.intercept = null;
     press('Try again');
@@ -276,13 +421,13 @@ describe('the files, when everyone’s version changes while the card is open', 
 
   it('keeps the file open and the keyboard on its name when everyone’s version lost it', async () => {
     const server = await opened();
-    button(NOW).focus();
+    button(FOLD).focus();
     fixed(server, { replaces: {}, files: [{ path: 'tone.md', change: 'new' }] });
     await act(refreshShareRequests);
     expect(button('tone.md · new')).toHaveFocus();
     expect(screen.getByText('Short')).toBeInTheDocument();
     // The box with the steps is the only one of that name left.
-    expect(screen.queryByRole('button', { name: NOW })).toBeNull();
+    expect(screen.queryByRole('button', { name: FOLD })).toBeNull();
     expect(screen.queryByText('Old words')).toBeNull();
     expect(button('Share the change')).not.toHaveAttribute('aria-busy', 'true');
   });
@@ -294,7 +439,7 @@ describe('the files, when everyone’s version changes while the card is open', 
     fixed(server, { files: [tone] });
     await act(refreshShareRequests);
     expect(screen.getByText('Short')).toBeInTheDocument();
-    fireEvent.click(button(NOW));
+    fireEvent.click(button(FOLD));
     expect(await screen.findByText('The admin’s fix')).toBeInTheDocument();
   });
 
@@ -305,13 +450,13 @@ describe('the files, when everyone’s version changes while the card is open', 
     fixed(server);
     server.shareRequests[0]!.files = [tone];
     await act(refreshShareRequests);
-    expect(box('The new version')).toHaveFocus();
+    expect(box(NEW)).toHaveFocus();
     // One that is the same by now folds away with the others.
     button('tone.md · changed').focus();
     fixed(server, { replaces: {}, replacesVersion: 'v3', files: [{ path: 'tone.md', change: 'same' }] });
     await act(refreshShareRequests);
     expect(button('1 file stays as it is')).toBeInTheDocument();
-    expect(box('The new version')).toHaveFocus();
+    expect(box(NEW)).toHaveFocus();
   });
 
   it('has nothing to compare once everyone’s version was deleted, and says what a yes does then', async () => {
@@ -322,8 +467,9 @@ describe('the files, when everyone’s version changes while the card is open', 
     });
     await act(refreshShareRequests);
     expect(screen.queryByText('Old words')).toBeNull();
-    expect(screen.getByText('Share Noor’s “Ticket triage” with everyone?')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Everyone’s version was deleted while this was open. A yes shares this one as new.');
+    expect(screen.getByText('Share Noor’s skill “Ticket triage” with everyone?')).toBeInTheDocument();
+    expect(announced()).toEqual(['Everyone’s version was deleted while this was open. A yes shares this one as new.']);
+    wait(500);
     press('Share with everyone');
     expect(await screen.findByText(SHARED)).toBeInTheDocument();
   });
@@ -335,6 +481,16 @@ describe('the files, when everyone’s version changes while the card is open', 
     expect(reads(server)).toBe(0);
     expect(button('Share the change')).not.toHaveAttribute('aria-busy', 'true');
   });
+});
+
+it('has names of its own for a screen reader, where two cards look alike', async () => {
+  await show(shareRequest(), shareRequest({ ...CHANGE, requestId: NEXT, aboutSkill: 'danas', title: 'Notes', replacesTitle: 'Meeting notes' }));
+  expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+    'Share with everyone, Ticket triage', 'No, Ticket triage', 'Share the change, Meeting notes', 'No, Meeting notes',
+  ]);
+  expect(within(region()).getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual([
+    HOW, 'The new version of Meeting notes', 'What everyone has now of Meeting notes',
+  ]);
 });
 
 describe('yes', () => {
@@ -363,17 +519,19 @@ describe('yes', () => {
 
   it('isn’t offered while another skill has the name', async () => {
     await show(shareRequest({ nameTaken: { title: 'Ticket triage', by: 'Dana' } }));
-    expect(screen.getByRole('status')).toHaveTextContent('There’s already a “Ticket triage”, from Dana. One of the two needs another name first.');
+    expect(announced()).toEqual([
+      'There’s already a “Ticket triage”, from Dana. Noor can rename theirs, or you can rename the other one in Admin › Skills.',
+    ]);
     expect(names()).toEqual(['No']);
   });
 
   it('says so when the name was taken a moment ago', async () => {
-    const server = await show(shareRequest());
+    const server = await show(shareRequest({ author: null }));
     server.shareRequests[0]!.nameTaken = { title: 'Ticket triage', by: null };
     press('Share with everyone');
-    const taken = await screen.findByRole('status');
-    expect(taken).toHaveTextContent('There’s already a “Ticket triage”. One of the two needs another name first.');
-    await waitFor(() => expect(taken).toHaveFocus());
+    // Nobody is left who could rename this one.
+    await waitFor(() => expect(announced()).toEqual(['There’s already a “Ticket triage”. You can rename the other one in Admin › Skills.']));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent('There’s already a “Ticket triage”.'));
     expect(names()).toEqual(['No']);
   });
 
@@ -381,11 +539,12 @@ describe('yes', () => {
     const server = await show(shareRequest(CHANGE));
     Object.assign(server.shareRequests[0]!, { replacesSteps: 'An admin’s steps', replacesVersion: 'v2' });
     press('Share the change');
-    const words = 'What everyone has changed while this was open. Compare them again.';
-    const said = await screen.findByText(words);
-    await waitFor(() => expect(box('What everyone has now')).toHaveTextContent('An admin’s steps'));
-    expect(said.closest('[tabindex="-1"]')).toHaveFocus();
-    expect(screen.getAllByText(words)).toHaveLength(1);
+    await waitFor(() => expect(box(NOW)).toHaveTextContent('An admin’s steps'));
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN));
+    // Once on the page, and once for a screen reader.
+    expect(notice()).toHaveLength(1);
+    expect(announced()).toEqual([COMPARE_AGAIN]);
+    wait(500);
     press('Share the change');
     expect(await screen.findByText(SHARED)).toBeInTheDocument();
     expect(server.shareAnswers.map((a) => a.replacesVersion)).toEqual(['v1', 'v2']);
@@ -401,8 +560,8 @@ describe('yes', () => {
     server.intercept = (method, path) =>
       method === 'POST' ? refusal(409, 'changed', why) : path === '/api/skill-share-requests' ? list() : null;
     press('Share the change');
-    await waitFor(() => expect(screen.getByRole('status')).toHaveFocus());
-    expect(screen.getByRole('status')).toHaveTextContent(why);
+    await waitFor(() => expect(document.activeElement).toHaveTextContent(why));
+    expect(announced()).toEqual([why]);
     expect(names()).toEqual(['Share the change', 'No']);
   });
 
@@ -410,7 +569,7 @@ describe('yes', () => {
     const server = await show(shareRequest(CHANGE));
     Object.assign(server.shareRequests[0]!, { replacesSteps: 'An admin’s steps', replacesVersion: 'v2' });
     await act(refreshShareRequests);
-    expect(screen.getByText('What everyone has changed while this was open. Compare them again.')).toBeInTheDocument();
+    expect(notice()).toHaveLength(1);
   });
 
   it.each([
@@ -450,11 +609,13 @@ describe('yes', () => {
   });
 
   it('is for admins: someone who isn’t one any more hears so', async () => {
-    const server = await show(shareRequest());
+    const server = await show(shareRequest(), shareRequest({ requestId: NEXT, aboutSkill: 'danas', title: 'Notes', author: 'Dana' }));
     server.admin = false;
-    press('Share with everyone');
+    press('Share with everyone, Ticket triage');
     expect(await screen.findByText('Only an admin can answer this, and you aren’t one any more.')).toHaveFocus();
-    expect(names()).toEqual([]);
+    // And so do the other cards.
+    await waitFor(() => expect(names()).toEqual([]));
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
   });
 
   it.each([

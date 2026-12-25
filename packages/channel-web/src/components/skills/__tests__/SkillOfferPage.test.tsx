@@ -66,7 +66,7 @@ describe('an offer’s page', () => {
   it('goes to Today once it’s turned down, and never says it is lost', async () => {
     const { onNavigate } = open([offer()]);
     await act(refreshSkillOffers);
-    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No, Compare quotes' }));
     await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ kind: 'today' }, { replace: true }));
     expect(onNavigate).toHaveBeenCalledOnce();
     expect(screen.queryByText(NOT_FOUND)).toBeNull();
@@ -75,7 +75,7 @@ describe('an offer’s page', () => {
   it('stays to say it was saved', async () => {
     const { onNavigate } = open([offer()]);
     await act(refreshSkillOffers);
-    fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as a skill, Compare quotes' }));
     await screen.findByText('Saved. All your agents know it.');
     await act(refreshSkillOffers);
     expect(screen.getByText('Saved. All your agents know it.')).toBeInTheDocument();

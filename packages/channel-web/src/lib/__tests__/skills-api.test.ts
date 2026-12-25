@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../http';
 import {
-  acceptShareRequest, declineOffer, declineShareRequest, deleteSkill, putAwayShareRefusal, readOfferFiles, readShareRefusals,
-  readShareRequestFiles, readShareRequests, readSkill, readSkillFiles, readSkills, saveOffer, saveSkill, shareSkill, SkillRefused,
-  stopSharing, takeBackRequest,
+  acceptShareRequest, declineOffer, declineShareRequest, deleteSkill, putAwayShareRefusal, readOfferFiles, readShareComparison,
+  readShareComparisonFiles, readShareRefusals, readShareRequestFiles, readShareRequests, readSkill, readSkillFiles, readSkills,
+  saveOffer, saveSkill, shareSkill, SkillRefused, stopSharing, takeBackRequest,
 } from '../skills-api';
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -43,7 +43,7 @@ describe('the skills requests', () => {
     async (id) => {
       const calls = [
         () => readSkill(id), () => readSkillFiles(id), () => saveSkill(id, SAVE), () => deleteSkill(id, 'private'),
-        () => shareSkill(id, { revision: 'r1' }), () => stopSharing(id), () => takeBackRequest(id),
+        () => shareSkill(id, { revision: 'r1', replacesVersion: null }), () => readShareComparison(id), () => readShareComparisonFiles(id), () => stopSharing(id), () => takeBackRequest(id),
       ];
       for (const call of calls) {
         const e = await failure(call());
@@ -101,7 +101,7 @@ describe('the requests about an offer', () => {
   it('sends a yes, a yes with changes and a no, with the header writes need', async () => {
     fetchMock.mockImplementation(async () => Response.json({ status: 'saved', skillId: 'meeting-notes' }));
     expect(await saveOffer(ID)).toBe('meeting-notes');
-    await saveOffer(ID, { edit: EDIT, anyway: true });
+    await saveOffer(ID, { edit: EDIT, anyway: 'unchecked' });
     await declineOffer(ID);
     expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(Array(3).fill(`/api/skill-offers/${ID}`));
     for (const [, init] of fetchMock.mock.calls) {
@@ -109,7 +109,7 @@ describe('the requests about an offer', () => {
     }
     expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init!.body)))).toEqual([
       { answer: 'save' },
-      { answer: 'save', edit: EDIT, anyway: true },
+      { answer: 'save', edit: EDIT, anyway: 'unchecked' },
       { answer: 'no' },
     ]);
   });
@@ -138,17 +138,28 @@ describe('the requests about sharing', () => {
 
   it('share a skill, stop, and take back a question, with the header writes need', async () => {
     fetchMock.mockImplementation(async () => Response.json({ status: 'waiting' }));
-    expect(await shareSkill('meeting-notes', { revision: 'r1' })).toBe('waiting');
-    await shareSkill('meeting-notes', { revision: 'r1', anyway: true });
+    expect(await shareSkill('meeting-notes', { revision: 'r1', replacesVersion: null })).toBe('waiting');
+    await shareSkill('meeting-notes', { revision: 'r1', replacesVersion: 'v1', anyway: 'unchecked' });
     await stopSharing('meeting-notes');
     await takeBackRequest('meeting-notes');
     expect(sent()).toEqual([
-      ['POST', '/api/skills/meeting-notes/share', { revision: 'r1' }],
-      ['POST', '/api/skills/meeting-notes/share', { revision: 'r1', anyway: true }],
+      ['POST', '/api/skills/meeting-notes/share', { revision: 'r1', replacesVersion: null }],
+      ['POST', '/api/skills/meeting-notes/share', { revision: 'r1', replacesVersion: 'v1', anyway: 'unchecked' }],
       ['DELETE', '/api/skills/meeting-notes/share', null],
       ['DELETE', '/api/skills/meeting-notes/share?only=request', null],
     ]);
     for (const [, init] of fetchMock.mock.calls) expect(init!.headers).toMatchObject({ 'x-requested-with': 'ax-admin' });
+  });
+
+  it('read theirs next to what everyone has', async () => {
+    const files = { files: [], replaces: [], replacesVersion: 'v1' };
+    fetchMock.mockImplementation(async () => Response.json({ revision: 'r1', ...files }));
+    expect(await readShareComparison('meeting-notes')).toMatchObject({ revision: 'r1', replacesVersion: 'v1' });
+    expect(await readShareComparisonFiles('meeting-notes')).toMatchObject(files);
+    expect(sent()).toEqual([
+      ['GET', '/api/skills/meeting-notes/share', null],
+      ['GET', '/api/skills/meeting-notes/share/files', null],
+    ]);
   });
 
   it('answer an admin’s list, saying which version a yes replaces', async () => {

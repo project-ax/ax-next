@@ -7,7 +7,9 @@
  *   GET    /api/skills/:id/files                      → { files: BundleFile[] }
  *   PUT    /api/skills/:id                            SkillSaveInput
  *   DELETE /api/skills/:id?sharing=                   shared | private: what the person was told
- *   POST   /api/skills/:id/share                      { revision, anyway? } → { status: 'waiting' | 'shared' }
+ *   GET    /api/skills/:id/share                      → SharePreview: yours, and what everyone has now
+ *   GET    /api/skills/:id/share/files                → { files, replaces: BundleFile[], replacesVersion }
+ *   POST   /api/skills/:id/share                      { revision, replacesVersion, anyway? } → { status: 'waiting' | 'shared' }
  *   DELETE /api/skills/:id/share[?only=request]
  *   GET    /api/skill-offers                          → SkillsOffersOutput
  *   GET    /api/skill-offers/:offerId/files           → { files: BundleFile[] }
@@ -27,11 +29,18 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
-  BundleFile, Offer, ShareRefusal, ShareRequest, SkillItem, SkillPageData, SkillSaveInput, SkillsPageData, SkillText,
+  BundleFile, Offer, SharePreview, ShareRefusal, ShareRequest, SkillItem, SkillPageData, SkillSaveInput, SkillsPageData, SkillText,
 } from '@ax/skills';
 import { HttpError, httpFetch, logRequestFailure } from './http';
 import { toReadOutcome, type ReadOutcome } from './read-register';
 import { isSkillOfferId } from './workspace-route';
+
+/** What the safety check made them stop for: a warning, or that it couldn't look at all of it. */
+export type Concern = 'unsafe' | 'unchecked';
+
+/** Whether it is that, and nothing else, that keeps this from going out. */
+export const isConcern = (e: unknown): e is SkillRefused & { code: Concern } =>
+  e instanceof SkillRefused && (e.code === 'unsafe' || e.code === 'unchecked');
 
 const SKILLS = '/api/skills';
 const OFFERS = '/api/skill-offers';
@@ -44,8 +53,8 @@ const CSRF = { 'x-requested-with': 'ax-admin' } as const;
 const STEPS_TOO_LONG = 'Write how it’s done, in up to 500,000 characters.';
 
 const REFUSALS = [
-  'title-taken', 'invalid-title', 'invalid-description', 'invalid-steps', 'changed', 'unsafe', 'already-answered',
-  'name-taken', 'sharing-changed', 'asked-again', 'taken-back',
+  'title-taken', 'invalid-title', 'invalid-description', 'invalid-steps', 'changed', 'unsafe', 'unchecked',
+  'already-answered', 'name-taken', 'sharing-changed', 'asked-again', 'taken-back', 'too-many', 'unreadable',
 ] as const;
 export type SkillRefusal = (typeof REFUSALS)[number];
 
@@ -127,7 +136,8 @@ export async function readSkillFiles(id: string): Promise<BundleFile[]> {
 
 /**
  * Refused (`SkillRefused`) with `changed` when the skill isn't the one `revision` was read from, and with `unsafe` when
- * the safety check has a warning. Send the same again with `anyway` to save it after that.
+ * the safety check has a warning. With `unchecked` only when everyone would get it at once, and the check couldn't look
+ * at all of it. Send the same again with that as `anyway` to save it after that.
  */
 export async function saveSkill(id: string, input: SkillSaveInput): Promise<void> {
   await send(skillPath(id), 'PUT', input);
@@ -143,12 +153,33 @@ export async function deleteSkill(id: string, sharing: SkillItem['sharing']): Pr
   await remove(`${skillPath(id)}?sharing=${sharing}`);
 }
 
+/** What sharing yours would change for everyone. */
+export async function readShareComparison(id: string): Promise<SharePreview> {
+  return readJson(`${skillPath(id)}/share`);
+}
+
+/** The files of yours, and what everyone has now of the ones it changes or takes away. */
+export async function readShareComparisonFiles(id: string): Promise<ComparedFiles> {
+  return readComparedFiles(`${skillPath(id)}/share/files`);
+}
+
+export interface ShareInput {
+  /** The version of theirs that they read. */
+  revision: string;
+  /** The one everyone had then, or null when there was none. */
+  replacesVersion: string | null;
+  /** What they were told about it, and share it in spite of. */
+  anyway?: Concern;
+}
+
 /**
  * Share it with everyone, or ask an admin to: `waiting` until one answers. Refused with `name-taken` when the company
- * has another skill of that name, with `changed` when it isn't the one `revision` was read from, and for an admin, who
- * asks nobody, with `unsafe` when the safety check has a warning. Send the same again with `anyway` to share it after that.
+ * has another skill of that name, with `too-many` when too many of theirs wait already, and with `changed` when either
+ * version isn't the one in `input` any more. An admin asks nobody, so for them it is refused with `unsafe` when the
+ * safety check has a warning, and with `unchecked` when it couldn't look at all of it. Send the same again with that as
+ * `anyway` to share it after that.
  */
-export async function shareSkill(id: string, input: { revision: string; anyway?: true }): Promise<'waiting' | 'shared'> {
+export async function shareSkill(id: string, input: ShareInput): Promise<'waiting' | 'shared'> {
   const res = await send(`${skillPath(id)}/share`, 'POST', input);
   return ((await res.json()) as { status: 'waiting' | 'shared' }).status;
 }
@@ -174,14 +205,19 @@ export async function readShareRequests(): Promise<ShareRequest[]> {
   }
 }
 
-/**
- * Exactly what a yes shares, and what everyone has now of the files it changes or takes away. `replacesVersion` says
- * which version that is: `ShareRequest.replacesVersion`, or another one when it changed between the two reads.
- */
-export async function readShareRequestFiles(
-  requestId: string,
-): Promise<{ files: BundleFile[]; replaces: BundleFile[]; replacesVersion: string | null }> {
-  const path = `${pathOf(SHARE_REQUESTS, requestId)}/files`;
+/** Exactly what a yes shares, and what everyone has now of the files it changes or takes away. */
+export async function readShareRequestFiles(requestId: string): Promise<ComparedFiles> {
+  return readComparedFiles(`${pathOf(SHARE_REQUESTS, requestId)}/files`);
+}
+
+export interface ComparedFiles {
+  files: BundleFile[];
+  replaces: BundleFile[];
+  /** Which version `replaces` is from: the one the comparison said, or another when it changed between the two reads. */
+  replacesVersion: string | null;
+}
+
+async function readComparedFiles(path: string): Promise<ComparedFiles> {
   const answer = await readJson<Record<string, unknown>>(path);
   const { replacesVersion } = answer;
   if (replacesVersion !== null && typeof replacesVersion !== 'string') throw new Error(`${path}: the answer has no replacesVersion`);
@@ -189,8 +225,8 @@ export async function readShareRequestFiles(
 }
 
 /**
- * Yes, to exactly what `request` shows. Refused with `name-taken` or `changed` while it still waits: `changed` means
- * everyone has another version than it says. `already-answered`, `asked-again` and `taken-back` mean it doesn't wait.
+ * Yes, to exactly what `request` shows. Refused with `name-taken`, `changed` or `unreadable` while it still waits:
+ * `changed` means that everyone has another version than it says. `already-answered`, `asked-again` and `taken-back` mean it doesn't wait.
  */
 export async function acceptShareRequest({ requestId, replacesVersion }: Pick<ShareRequest, 'requestId' | 'replacesVersion'>): Promise<void> {
   await send(pathOf(SHARE_REQUESTS, requestId), 'POST', { answer: 'yes', replacesVersion });
@@ -220,10 +256,10 @@ export async function readOfferFiles(offerId: string): Promise<BundleFile[]> {
 }
 
 /**
- * Yes. Gives the id of the skill it became. With `edit`, that is saved instead of what the agent wrote, and refused
- * like {@link saveSkill}'s. `already-answered` means it got its answer somewhere else, and a 404 that it is gone.
+ * Yes. Gives the id of the skill it became. With `edit`, that is saved instead of what the agent wrote. Refused like
+ * {@link saveSkill}'s. `already-answered` means it got its answer somewhere else, and a 404 that it is gone.
  */
-export async function saveOffer(offerId: string, more: { edit?: SkillText; anyway?: true } = {}): Promise<string> {
+export async function saveOffer(offerId: string, more: { edit?: SkillText; anyway?: Concern } = {}): Promise<string> {
   const res = await send(pathOf(OFFERS, offerId), 'POST', { answer: 'save', ...more });
   return ((await res.json()) as { skillId: string }).skillId;
 }

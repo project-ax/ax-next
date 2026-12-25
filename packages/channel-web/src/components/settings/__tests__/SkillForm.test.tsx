@@ -42,6 +42,7 @@ const DETAIL: SkillDetail = {
     '  - github',
   ].join('\n'),
   files: [],
+  revision: 'r1',
 };
 
 beforeEach(() => {
@@ -338,7 +339,32 @@ describe('SkillForm (form-first)', () => {
     expect(await screen.findByLabelText('Raw SKILL.md')).toHaveValue(written);
     fireEvent.click(screen.getByLabelText(/Advanced — edit raw/i));
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalledWith('github-api', written, { files: [] }));
+    await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalledWith('github-api', written, { files: [], revision: 'r1' }));
+  });
+
+  it.each([
+    [
+      'when somebody changed it meanwhile',
+      () => new CompanySkillRefused('/admin/skills', 409, 'changed', 'the skill changed after it was read'),
+      'Someone changed this skill after you opened it, so nothing was saved. Copy what you wrote if you want to keep it. Then open it again.',
+    ],
+    ['when it is gone', () => new HttpError('/admin/skills', 404), 'This skill was removed after you opened it. Copy what you wrote if you want to keep it.'],
+  ])('%s, says so in plain words and keeps what was typed', async (_when, refusal, words) => {
+    mockGetSkill.mockResolvedValueOnce(DETAIL);
+    mockUpdateSkill.mockRejectedValue(refusal());
+    const onSaved = vi.fn();
+    render(<SkillForm skillId="github-api" onSaved={onSaved} onCancel={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText('Instructions'), { target: { value: 'My long rewrite.' } });
+    const save = async () => fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await save();
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByLabelText('Instructions')).toHaveValue('My long rewrite.');
+    // It is still the version this page was opened with, so another try doesn't get past it either.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+    await save();
+    await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalledTimes(2));
+    expect(mockUpdateSkill.mock.calls.map(([, , sent]) => sent.revision)).toEqual(['r1', 'r1']);
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
   const taken = () => new CompanySkillRefused('/admin/skills', 409, 'skill-exists', "the company already has a skill 'ticket-triage'");
@@ -484,6 +510,7 @@ describe('SkillForm (form-first)', () => {
     const [, , opts] = mockUpdateSkill.mock.calls[0]!;
     expect(opts).toEqual({
       files: [{ path: 'helper.md', contents: 'help\n' }],
+      revision: 'r1',
     });
   });
 
@@ -538,7 +565,7 @@ describe('SkillForm (form-first)', () => {
 
     await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalled());
     const [, , opts] = mockUpdateSkill.mock.calls[0]!;
-    expect(opts).toEqual({ files: [{ path: 'b.md', contents: 'b\n' }] });
+    expect(opts).toEqual({ files: [{ path: 'b.md', contents: 'b\n' }], revision: 'r1' });
   });
 
   it('falls back to raw mode when the stored manifest does not parse', async () => {

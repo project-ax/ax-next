@@ -106,7 +106,8 @@ async function show(page: ReactNode, ...offers: ReturnType<typeof offer>[]) {
   };
   return { answers, lists, ...drawn };
 }
-const button = (name: string) => screen.getAllByRole('button', { name })[0]!;
+/** The first one that says so. For a screen reader the skill's name comes after that. */
+const button = (says: string) => screen.getAllByRole('button', { name: (name) => name === says || name.startsWith(`${says}, `) })[0]!;
 /** With a pointer: `detail` counts the clicks, and a keyboard's has none. */
 const point = (name: string, detail = 1) => fireEvent.click(button(name), { detail });
 const gone = (title: string) => waitFor(() => expect(screen.queryByText(`Save “${title}” as a skill?`)).toBeNull());

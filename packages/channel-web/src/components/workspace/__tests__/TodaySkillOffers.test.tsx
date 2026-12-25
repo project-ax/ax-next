@@ -55,7 +55,7 @@ describe('the skills agents offered', () => {
     const card = within(queue()!);
     expect(card.getByText('Save “Compare quotes” as a skill?')).toBeInTheDocument();
     expect(card.getByText('Juniper')).toBeInTheDocument();
-    expect(card.getByRole('button', { name: 'Save as a skill' })).toBeInTheDocument();
+    expect(card.getByRole('button', { name: /^Save as a skill, / })).toBeInTheDocument();
     expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
     expect(away()).toBeNull();
   });
@@ -70,7 +70,7 @@ describe('the skills agents offered', () => {
     expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
     expect(queue()).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '“Weekly numbers” could be a skill' }));
-    expect(within(away()!).getByRole('button', { name: 'Save as a skill' })).toBeInTheDocument();
+    expect(within(away()!).getByRole('button', { name: /^Save as a skill, / })).toBeInTheDocument();
   });
 
   it('are nowhere to be seen when there are none', () => {
