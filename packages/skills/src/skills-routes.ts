@@ -20,6 +20,7 @@ import type { Sharing } from './sharing.js';
 import {
   checkText,
   concernWarning,
+  COULDNT_CHECK,
   COULDNT_SAVE,
   rewordManifest,
   scanSkill,
@@ -72,7 +73,7 @@ const saveBodySchema = z
     description: z.string(),
     steps: z.string(),
     revision: z.string(),
-    anyway: z.boolean().optional(),
+    anyway: z.enum(['unsafe', 'unchecked']).optional(),
   })
   .strict();
 
@@ -155,11 +156,12 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'ge
       if (manifestYaml === null) return refuse(res, 400, 'invalid-payload', COULDNT_SAVE);
       // A warning, not a wall: the scanner flags ordinary steps too, and this is the
       // person's own skill. For others too when they shared it: then an admin reads it
-      // first, or is the one who writes here. The scan goes by an id of its own, which
-      // is for the log: the skill's is made from its title.
+      // first, or is the one who writes here and hears it too when the check didn't look
+      // at all of it. The scan goes by an id of its own, which is for the log: the
+      // skill's is made from its title.
       const scanId = randomUUID();
-      const concern = await scanSkill(bus, who.ctx, { skillId: scanId, manifestYaml, bodyMd: steps, files: detail.files });
-      if (concern !== null && anyway !== true) return refuse(res, 422, 'unsafe', concernWarning(concern));
+      const found = await scanSkill(bus, who.ctx, { skillId: scanId, manifestYaml, bodyMd: steps, files: detail.files });
+      if (found !== null && found !== 'unchecked' && anyway !== 'unsafe') return refuse(res, 422, 'unsafe', concernWarning(found));
       const isAdmin = who.isAdmin && (await stillAdmin(bus, who.ctx, who.userId));
 
       // Looks again, now with the skill locked: the scan can take seconds.
@@ -172,11 +174,13 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): Record<'list' | 'ge
         manifestYaml,
         bodyMd: steps,
         isAdmin,
+        checked: found !== 'unchecked' || anyway !== undefined,
       });
       if (result.status === 'gone') return notFound(res);
       if (result.status === 'changed') return changed(res);
       if (result.status === 'taken') return titleTaken(res, result.title);
-      if (concern !== null) who.ctx.logger.warn('skills_saved_after_warning', { scanId, category: concern });
+      if (result.status === 'untold') return refuse(res, 422, 'unchecked', COULDNT_CHECK);
+      if (found !== null && anyway !== undefined) who.ctx.logger.warn('skills_saved_after_warning', { scanId, category: found });
       res.status(204).end();
     },
 

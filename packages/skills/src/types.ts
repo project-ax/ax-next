@@ -234,8 +234,11 @@ export interface SkillSaveInput {
   description: string;
   steps: string;
   revision: string;
-  /** Save it even if the safety check has a warning (`unsafe`). The person has seen the warning. */
-  anyway?: boolean;
+  /**
+   * Save it in spite of what the safety check said, which is the refusal the person has read. `unchecked` covers no
+   * warning (`unsafe`): that is worse, and they haven't read it.
+   */
+  anyway?: 'unsafe' | 'unchecked';
 }
 
 // Phase C — version-aware refresh hook surface. Storage-agnostic and
@@ -715,8 +718,8 @@ export interface SkillsAnswerOfferInput {
   answer: 'save' | 'no';
   /** Save this instead. The files stay as they were offered. */
   edit?: SkillText;
-  /** Save the edit even if the safety check has a warning (`unsafe`). The person has seen the warning. */
-  anyway?: boolean;
+  /** The answer they got before (`unsafe` or `unchecked`), and save it in spite of. A worse one than that is still given. */
+  anyway?: 'unsafe' | 'unchecked';
   /**
    * Whether this person is an admin, as the host knows it. An admin's change to a
    * skill they shared reaches everyone at once. Left out, it waits for an admin.
@@ -732,6 +735,8 @@ export type OfferRefusal =
   | 'title-taken'
   | 'changed'
   | 'unsafe'
+  /** Everyone would get it at once, and the safety check didn't look at all of it. */
+  | 'unchecked'
   /** The skill it changes can't be written with this text. Nothing the person did. */
   | 'invalid-payload';
 /**
@@ -791,7 +796,7 @@ export const SkillsAnswerOfferOutputSchema = z.object({
   status: z.enum(['saved', 'declined', 'already-answered', 'refused']),
   skillId: z.string().optional(),
   code: z
-    .enum(['forbidden', 'invalid-title', 'invalid-description', 'invalid-steps', 'title-taken', 'changed', 'unsafe', 'invalid-payload'])
+    .enum(['forbidden', 'invalid-title', 'invalid-description', 'invalid-steps', 'title-taken', 'changed', 'unsafe', 'unchecked', 'invalid-payload'])
     .optional(),
   reason: z.string().optional(),
   category: z.string().optional(),

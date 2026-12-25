@@ -934,7 +934,7 @@ it('no skill text, name or description is logged, whatever happens to it', async
     await f.requests();
     await f.answers('ada', requestId, 'no');
     await f.shared('noor', 'triage');
-    await f.edit('noor', 'triage', { description: 'Zebra again.' }, true);
+    await f.edit('noor', 'triage', { description: 'Zebra again.' }, 'unsafe');
     await f.answers('ada', (await f.requests())[0]!, 'yes');
     await f.give('ada', 'own', { ...secret, title: 'Zebra two' });
     await f.share('ada', 'own', { anyway: 'unsafe' });

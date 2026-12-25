@@ -34,7 +34,7 @@ export interface Sharing extends Fixture {
   stop(who: string | null, id: string, onlyRequest?: 'only'): Promise<Answer>;
   remove(who: string, id: string, sharing?: string): Promise<Answer>;
   /** PUT /api/skills/:id, from the page as it is now. */
-  edit(who: string, id: string, changes: Partial<Pick<SkillPageData, 'title' | 'description' | 'steps'>>, anyway?: true): Promise<Answer>;
+  edit(who: string, id: string, changes: Partial<Pick<SkillPageData, 'title' | 'description' | 'steps'>>, anyway?: 'unsafe' | 'unchecked'): Promise<Answer>;
   /** PUT /admin/skills/:id, from the editor as it opens now. */
   adminEdit(who: string, id: string, steps: string, files?: BundleFile[]): Promise<Answer>;
   requests(who?: string): Promise<ShareRequest[]>;

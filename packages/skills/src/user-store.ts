@@ -24,7 +24,7 @@ import {
   rowToUserResolved,
   rowToUserSummary,
 } from './_row-mappers.js';
-import { shareTheChange } from './share-requests-store.js';
+import { shareTheChange, textOf } from './share-requests-store.js';
 import { findByTitle, type StoredSkill } from './turn-list.js';
 import type { BundleFile, ResolvedSkill, SkillDetail, SkillSummary } from './types.js';
 
@@ -42,6 +42,8 @@ export interface SkillEdit {
   filesRef?: string | null;
   /** As the host knows it. What this does to a skill they shared is in {@link shareTheChange}. */
   isAdmin: boolean;
+  /** The safety check looked at all of it, or they were told that it didn't. */
+  checked: boolean;
 }
 
 /** A skill as an agent offered it, and maybe as its person changed it. Its id comes from the title. */
@@ -53,10 +55,13 @@ export interface NewSkill {
   filesRef: string | null;
 }
 
-/** `taken`: another skill of theirs has the new title. `gone` and `changed` happened since they opened it. */
+/**
+ * `taken`: another skill of theirs has the new title. `gone` and `changed` happened since they opened it.
+ * `untold`: it would go out to everyone at once, and it isn't `checked`. Nothing is saved but with `saved`.
+ */
 export type EditResult =
   | { status: 'saved' }
-  | { status: 'gone' | 'changed' }
+  | { status: 'gone' | 'changed' | 'untold' }
   | { status: 'taken'; title: string };
 
 export interface UserSkillsStore {
@@ -94,13 +99,20 @@ export async function readPersonsSkills(db: Kysely<SkillsDatabase>, ownerUserId:
 
 /** Change a skill, unless it isn't the one the change was written for any more. The caller holds the lock. */
 export async function editSkill(tx: Transaction<SkillsDatabase>, edit: SkillEdit): Promise<EditResult> {
-  const { ownerUserId, skillId, contentKey, title, description, manifestYaml, bodyMd, filesRef, isAdmin } = edit;
+  const { ownerUserId, skillId, contentKey, title, description, manifestYaml, bodyMd, filesRef, isAdmin, checked } = edit;
   const theirs = await readPersonsSkills(tx, ownerUserId);
   const current = theirs.find((s) => s.id === skillId);
   if (current === undefined) return { status: 'gone' };
   if (current.contentKey !== contentKey) return { status: 'changed' };
   const taken = title === current.title ? undefined : findByTitle(theirs, title, skillId);
   if (taken !== undefined) return { status: 'taken', title: taken.title };
+  // Before the write, because it may say that there is to be none.
+  const after = { skill_id: skillId, manifest_yaml: manifestYaml, body_md: bodyMd, bundle_tree_sha: filesRef === undefined ? current.filesRef : filesRef };
+  const text = textOf(after);
+  if (text !== null) {
+    const out = await shareTheChange(tx, { authorUserId: ownerUserId, skillId }, text, { isAdmin, before: current, checked });
+    if (out === 'untold') return { status: 'untold' };
+  }
   await tx
     .updateTable('skills_v1_user_skills')
     .set({
@@ -113,7 +125,6 @@ export async function editSkill(tx: Transaction<SkillsDatabase>, edit: SkillEdit
     .where('owner_user_id', '=', ownerUserId)
     .where('skill_id', '=', skillId)
     .execute();
-  await shareTheChange(tx, { authorUserId: ownerUserId, skillId }, { isAdmin, before: current });
   return { status: 'saved' };
 }
 

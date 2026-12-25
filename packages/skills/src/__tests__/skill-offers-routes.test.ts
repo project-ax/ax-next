@@ -94,7 +94,7 @@ describe('/api/skill-offers', () => {
       body: { error: 'This skill changed after your agent wrote this.', code: 'changed' },
     });
 
-    expect(await save({ steps }, { anyway: true })).toEqual({ status: 200, body: { status: 'saved', skillId: 'quotes' } });
+    expect(await save({ steps }, { anyway: 'unsafe' })).toEqual({ status: 200, body: { status: 'saved', skillId: 'quotes' } });
   });
 
   it('takes the longest steps in any script, and no more', async () => {

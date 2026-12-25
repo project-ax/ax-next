@@ -177,22 +177,6 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
       WHERE status = 'pending'
   `.execute(db);
 
-  // A company skill from before it had an author says nobody shared it. Whoever's
-  // request brought its text is in the queue: the last one admitted since the skill
-  // was added. (An admin who deleted it and added another with that name wrote that
-  // one.) Only fills in what is empty, so it is safe to run again, and beside others.
-  await sql`
-    UPDATE skills_v1_skills s
-    SET author_user_id = r.source_owner_user_id
-    FROM (
-      SELECT DISTINCT ON (skill_id) skill_id, source_owner_user_id, decided_at
-      FROM skills_v1_catalog_requests
-      WHERE kind = 'share' AND status = 'admitted' AND source_owner_user_id IS NOT NULL
-      ORDER BY skill_id, decided_at DESC
-    ) r
-    WHERE r.skill_id = s.skill_id AND r.decided_at >= s.created_at AND s.author_user_id IS NULL
-  `.execute(db);
-
   // skills_v1_quarantine: old rows only. Drafts the safety scan stopped, per
   // (user, agent, skill). Nothing writes or reads it any more; deleting an agent
   // clears its rows.
@@ -393,6 +377,33 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS skills_v1_share_requests_one_waiting
       ON skills_v1_share_requests (author_user_id, skill_id)
       WHERE status = 'waiting'
+  `.execute(db);
+
+  // A company skill from before it had an author says nobody shared it. Whoever's
+  // request brought its text is in the old queue: the last one admitted there since
+  // the skill was added. (An admin who deleted it and added another with that id
+  // wrote that one.) Whose skill it is decides who can change what everyone's agents
+  // follow, so this names nobody it isn't sure of:
+  // - Only what was admitted before sharing worked this way counts. An old request
+  //   answered since then has a row in skills_v1_share_requests too, and its text may
+  //   have gone out under another id. The skill with this one is somebody else's then.
+  // - Nor somebody whose own copy another company skill belongs to already.
+  // It runs at every start, only fills in what is empty, and is safe beside others.
+  await sql`
+    UPDATE skills_v1_skills s
+    SET author_user_id = r.source_owner_user_id
+    FROM (
+      SELECT DISTINCT ON (skill_id) skill_id, source_owner_user_id, decided_at
+      FROM skills_v1_catalog_requests q
+      WHERE kind = 'share' AND status = 'admitted' AND source_owner_user_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM skills_v1_share_requests n WHERE n.request_id = q.request_id)
+      ORDER BY skill_id, decided_at DESC
+    ) r
+    WHERE r.skill_id = s.skill_id AND r.decided_at >= s.created_at AND s.author_user_id IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM skills_v1_skills o
+        WHERE o.author_user_id = r.source_owner_user_id AND COALESCE(o.author_skill_id, o.skill_id) = r.skill_id
+      )
   `.execute(db);
 
   // TASK-776 (blob-gc design D7): this plugin answers `blob:collect-refs` with

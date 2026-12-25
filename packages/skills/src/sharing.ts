@@ -17,7 +17,7 @@ import { compareFiles } from './bundle-files.js';
 import { connectorNames } from './connector-names.js';
 import { isUuid } from './offers.js';
 import { takenBy, type Own, type ShareStore, type Taken, type WaitingShare } from './share-requests-store.js';
-import { asScanned, shareWarning, tryScan, type Concern } from './skill-text.js';
+import { asScanned, scanSkill, shareWarning, type Found } from './skill-text.js';
 import { stillAdmin } from './still-admin.js';
 import type { SkillsStore } from './store.js';
 import { sharedCopy, type PersonSkills, type StoredSkill, type TurnListEntry } from './turn-list.js';
@@ -48,9 +48,6 @@ const CHECKS_MS = 10_000;
 
 /** What a yes may publish, in words an admin and the author can check: see {@link ShareComparison}. */
 type Text = Pick<ShareComparison, 'title' | 'description' | 'steps'> & { connectors: string[] };
-
-/** What the check of a text says. `unchecked`: it found nothing, and didn't look at all of it. */
-type Found = Concern | 'unchecked' | null;
 
 export interface SharingDeps {
   bus: HookBus;
@@ -104,7 +101,7 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
 
   /** The safety check. Text nobody can see counts as hidden, whatever the scanner makes of it. */
   async function check(ctx: AgentContext, id: string, { connectors, ...text }: Text, files: BundleFile[]): Promise<Found> {
-    const found = await tryScan(bus, ctx, { ...asScanned(id, text, connectors), files });
+    const found = await scanSkill(bus, ctx, { ...asScanned(id, text, connectors), files });
     if (found !== null && found !== 'unchecked') return found;
     const read = [text.title, text.description, text.steps, ...files.map((f) => f.contents)];
     return read.some((part) => firstHiddenCharacter(part) !== null) ? 'obfuscation' : found;

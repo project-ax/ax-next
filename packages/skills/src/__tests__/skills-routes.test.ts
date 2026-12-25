@@ -228,7 +228,7 @@ describe('who gets what', () => {
     const own = await f.personal.get('noor', 'notes');
 
     expect((await f.as('noor', 'PUT', 'notes-company', save)).status).toBe(403);
-    expect((await f.as('noor', 'PUT', 'notes-company', { ...save, anyway: true })).status).toBe(403);
+    expect((await f.as('noor', 'PUT', 'notes-company', { ...save, anyway: 'unsafe' })).status).toBe(403);
     expect((await f.as('noor', 'DELETE', 'notes-company')).status).toBe(403);
     expect(await f.personal.get('noor', 'notes')).toEqual(own);
     expect((await f.company.get('notes'))?.bodyMd).toBe('Dana');
@@ -510,7 +510,7 @@ describe('the safety check', () => {
         expect(await f.open('noor', 'notes')).toMatchObject({ title: 'Meeting notes', steps: 'Steps for notes\n' });
         out.mockClear();
 
-        expect(await f.as('noor', 'PUT', 'notes', { ...save, anyway: true })).toEqual({ status: 204, body: undefined });
+        expect(await f.as('noor', 'PUT', 'notes', { ...save, anyway: 'unsafe' })).toEqual({ status: 204, body: undefined });
         const logged = out.mock.calls.map((c) => String(c[0]));
         const line = logged.find((l) => l.includes('skills_saved_after_warning'));
         expect(JSON.parse(line!)).toMatchObject({ scanId: expect.any(String), category: 'credential-exfiltration' });
@@ -548,7 +548,7 @@ describe('the safety check', () => {
     // Checked again, on the same text, when they go ahead. A kind we don't know could be anything, so it isn't logged.
     const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     try {
-      expect((await f.as('noor', 'PUT', 'notes', { ...save, anyway: true })).status).toBe(204);
+      expect((await f.as('noor', 'PUT', 'notes', { ...save, anyway: 'unsafe' })).status).toBe(204);
       expect(out.mock.calls.map((c) => String(c[0])).join('')).not.toContain('SECRET');
     } finally {
       out.mockRestore();
@@ -565,7 +565,7 @@ describe('the safety check', () => {
     await f.personal.upsert({ ownerUserId: 'dana', ...skill('plan') });
     await f.company.upsert({ ...skill('report'), authorUserId: 'dana' });
     const anyway = async (id: string, changes: Partial<SkillPageData>, by = 'noor') =>
-      f.as('noor', 'PUT', id, { ...(await edited(f, by, id, changes)), anyway: true });
+      f.as('noor', 'PUT', id, { ...(await edited(f, by, id, changes)), anyway: 'unsafe' });
 
     expect(await anyway('plan', { steps: 'taken over' }, 'dana')).toEqual(NOT_FOUND);
     expect((await anyway('report', { steps: 'mine now' })).status).toBe(403);
@@ -580,7 +580,7 @@ describe('the safety check', () => {
     const off = await boot({ allowUserInstalledSkills: false });
     await off.personal.upsert({ ownerUserId: 'noor', ...skill('notes') });
     const save = await edited(off, 'noor', 'notes', { steps: 'new' });
-    expect((await off.as('noor', 'PUT', 'notes', { ...save, anyway: true })).status).toBe(403);
+    expect((await off.as('noor', 'PUT', 'notes', { ...save, anyway: 'unsafe' })).status).toBe(403);
   });
 
   it('goes through when the scan itself is down, and logs none of the text', async () => {

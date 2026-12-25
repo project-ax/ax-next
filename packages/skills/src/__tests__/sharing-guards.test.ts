@@ -2,15 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ServiceHandler } from '@ax/core';
 import { createValidatorSkillPlugin } from '@ax/validator-skill';
+import { runSkillsMigration } from '../migrations.js';
 import type { ShareRequest, SkillsScanInput, SkillsScanOutput } from '../types.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
 import { askedLongAgo, useSharing, type Sharing } from './_sharing.js';
 import { logged } from './_skill-offers.js';
+import { together } from './_together.js';
 
 // What keeps a skill from reaching everyone when something isn't as it should be:
 // a check that didn't run, files that can't be read, a version nobody was shown.
 
-const { boot } = useSharing();
+const { boot, connectionString } = useSharing();
 
 const WAITING = { status: 200, body: { status: 'waiting' } };
 const SHARED = { status: 200, body: { status: 'shared' } };
@@ -105,6 +107,158 @@ describe('a check that didn’t look at all of it', () => {
     const { title, description, steps } = (await f.offers())[0]!;
     expect(await f.answer(offerId, 'save', { edit: { title, description, steps: `${steps}More.\n` } })).toMatchObject({ status: 'saved' });
     expect(await f.titles('noor')).toEqual(['Compare quotes', 'Ticket triage']);
+  });
+
+  describe('and a save that would go out to everyone at once', () => {
+    const DOWN = new Error('down');
+    const SAVE_WARNING = 'Check this before you save. It could make your agent do something you didn’t mean.';
+    const everyoneReads = async (f: Sharing) => (await f.reads('noor', 'Ticket triage'))?.steps;
+    const own = async (f: Sharing, who = 'ada') => (await f.page(who, 'triage')).steps;
+
+    /** Ada shared `triage`, and the scanner answers these after that. */
+    async function shared(...answers: Array<string | Error>) {
+      const { asked, options } = scanner('CLEAN', ...answers);
+      const f = await boot(options);
+      await f.give('ada', 'triage', { steps: 'First\n' });
+      expect(await f.share('ada', 'triage')).toEqual(SHARED);
+      return { f, asked };
+    }
+
+    it('is held until they say so, and nothing of it is saved', async () => {
+      const { f } = await shared(DOWN, DOWN);
+      expect(await f.edit('ada', 'triage', { steps: 'Second\n' })).toEqual(refused(422, 'unchecked', COULDNT));
+      expect(await own(f)).toBe('First\n');
+      expect(await everyoneReads(f)).toBe('First\n');
+      expect(await f.edit('ada', 'triage', { steps: 'Second\n' }, 'unchecked')).toEqual(DONE);
+      expect(await everyoneReads(f)).toBe('Second\n');
+    });
+
+    it('going ahead covers what they were told, and nothing worse', async () => {
+      const { f } = await shared(DOWN, 'FLAG: misleads the reader', DOWN);
+      expect(await f.edit('ada', 'triage', { steps: 'Second\n' })).toEqual(refused(422, 'unchecked', COULDNT));
+      expect(await f.edit('ada', 'triage', { steps: 'Second\n' }, 'unchecked')).toEqual(refused(422, 'unsafe', SAVE_WARNING));
+      expect(await everyoneReads(f)).toBe('First\n');
+      expect(await f.edit('ada', 'triage', { steps: 'Second\n' }, 'unsafe')).toEqual(DONE);
+      expect(await everyoneReads(f)).toBe('Second\n');
+      const { title, description, steps, revision } = await f.page('ada', 'triage');
+      const old = { title, description, steps, revision, anyway: true };
+      expect(await f.web('ada', 'PUT', '/api/skills/triage', old)).toMatchObject({ status: 400 });
+    });
+
+    it('one that stays with them, or waits for an admin, is saved as before', async () => {
+      const down = Array.from({ length: 20 }, () => DOWN);
+      const { f } = await shared(...down);
+      // Private.
+      await f.give('ada', 'plan', { title: 'Plan' });
+      expect(await f.edit('ada', 'plan', { steps: 'Changed.\n' })).toEqual(DONE);
+      // A name somebody else's skill has: it stays with her.
+      await f.give('sam', 'notes', { title: 'Notes' });
+      expect(await f.share('sam', 'notes', { anyway: 'unchecked' })).toEqual(SHARED);
+      expect(await f.edit('ada', 'triage', { title: 'Notes', steps: 'Second\n' })).toEqual(DONE);
+      // Back to what everyone has.
+      expect(await f.edit('ada', 'triage', { title: 'Ticket triage', steps: 'First\n' })).toEqual(DONE);
+      // Over another admin's change nothing goes out either.
+      await f.adminEdit('sam', 'triage', 'Sam’s\n');
+      expect(await f.edit('ada', 'triage', { steps: 'Third\n' })).toEqual(DONE);
+      expect(await everyoneReads(f)).toBe('Sam’s\n');
+      // Not an admin: one of them reads it first.
+      await f.give('dana', 'party', { title: 'Party', steps: 'First\n' });
+      await f.shared('dana', 'party');
+      expect(await f.edit('dana', 'party', { steps: 'Second\n' })).toEqual(DONE);
+      expect(await f.requests()).toMatchObject([{ title: 'Party', steps: 'Second\n', warning: COULDNT }]);
+    });
+
+    it('is what it is once it’s saved, not when they opened it: shared during the check counts', async () => {
+      let during: (() => Promise<unknown>) | null = null;
+      const f = await boot({
+        services: {
+          'skills:scan': async (): Promise<SkillsScanOutput> => {
+            const run = during;
+            during = null;
+            await run?.();
+            return { verdict: 'clean', incomplete: true };
+          },
+        },
+      });
+      await f.give('ada', 'triage', { steps: 'First\n' });
+      during = async () => expect(await f.share('ada', 'triage', { anyway: 'unchecked' })).toEqual(SHARED);
+      expect(await f.edit('ada', 'triage', { steps: 'Second\n' })).toEqual(refused(422, 'unchecked', COULDNT));
+      expect(await own(f)).toBe('First\n');
+      expect(await everyoneReads(f)).toBe('First\n');
+    });
+
+    describe('with a yes to an agent’s change', () => {
+      const adas = { userId: 'ada' };
+      const change = (f: Sharing, steps = 'Second\n') =>
+        f.offered({ title: 'Ticket triage', description: 'Sort new tickets.', steps, replaces: 'triage' }, adas);
+      const yes = (f: Sharing, offerId: string, more: object = {}, who = 'ada') =>
+        f.web(who, 'POST', `/api/skill-offers/${offerId}`, { answer: 'save', ...more });
+      const saved = { status: 200, body: { status: 'saved', skillId: 'triage' } };
+
+      it.each(['as it is', 'edited'])('%s, the same', async (how) => {
+        const { f } = await shared('CLEAN', DOWN, DOWN);
+        const offerId = await change(f);
+        const edit = { title: 'Ticket triage', description: 'Sort new tickets.', steps: 'Third\n' };
+        const more = how === 'edited' ? { edit } : {};
+        expect(await yes(f, offerId, more)).toEqual(refused(422, 'unchecked', COULDNT));
+        expect(await own(f)).toBe('First\n');
+        expect(await everyoneReads(f)).toBe('First\n');
+        expect(await f.offers('ada')).toHaveLength(1);
+        expect(await yes(f, offerId, { ...more, anyway: 'unchecked' })).toEqual(saved);
+        expect(await everyoneReads(f)).toBe(how === 'edited' ? 'Third\n' : 'Second\n');
+      });
+
+      it('is checked again as it is, because what the check said to the agent isn’t kept', async () => {
+        const { f, asked } = await shared(DOWN, 'FLAG: misleads the reader', 'FLAG: misleads the reader');
+        const offerId = await change(f);
+        expect(asked).toHaveLength(2);
+        expect(await yes(f, offerId)).toEqual(refused(422, 'unsafe', SAVE_WARNING));
+        expect(await yes(f, offerId, { anyway: 'unchecked' })).toEqual(refused(422, 'unsafe', SAVE_WARNING));
+        expect(await everyoneReads(f)).toBe('First\n');
+        expect(await yes(f, offerId, { anyway: 'unsafe' })).toEqual(saved);
+        expect(await everyoneReads(f)).toBe('Second\n');
+      });
+
+      it('goes out without another word when the check is clean', async () => {
+        const { f, asked } = await shared('CLEAN', 'CLEAN');
+        expect(await yes(f, await change(f))).toEqual(saved);
+        expect(await everyoneReads(f)).toBe('Second\n');
+        expect(asked).toHaveLength(3);
+      });
+
+      it('isn’t checked again when it stays with them or waits for an admin', async () => {
+        const { asked, options } = scanner();
+        const f = await boot(options);
+        await f.give('ada', 'triage', { steps: 'First\n' });
+        expect(await yes(f, await change(f))).toEqual(saved);
+        expect(asked).toHaveLength(1);
+
+        await f.give('dana', 'triage', { title: 'Party', steps: 'First\n' });
+        await f.shared('dana', 'triage');
+        const before = asked.length;
+        const offerId = await f.offered({ title: 'Party', steps: 'Second\n', replaces: 'triage' }, { userId: 'dana' });
+        expect(await yes(f, offerId, {}, 'dana')).toEqual(saved);
+        expect(asked).toHaveLength(before + 1);
+        expect(await f.requests()).toMatchObject([{ title: 'Party', steps: 'Second\n' }]);
+      });
+
+      it('that became everyone’s just before the yes is held too', async () => {
+        const f = await boot();
+        await f.give('ada', 'triage', { steps: 'First\n' });
+        const offerId = await change(f);
+        const [share, answer] = await together(
+          connectionString(),
+          [() => f.share('ada', 'triage'), () => yes(f, offerId)],
+          { inOrder: true, lock: 'skills_v1_user_skills:ada' },
+        );
+        expect(share).toEqual(SHARED);
+        expect(answer).toEqual(refused(422, 'unchecked', COULDNT));
+        expect(await everyoneReads(f)).toBe('First\n');
+        // Now it can be checked, and is.
+        expect(await yes(f, offerId)).toEqual(saved);
+        expect(await everyoneReads(f)).toBe('Second\n');
+      });
+    });
   });
 
   it('a few at a time, however many wait', async () => {
@@ -321,6 +475,63 @@ describe('an admin’s own share over what everyone has', () => {
   });
 });
 
+describe('whose skill it is', () => {
+  const rows = (f: Sharing) =>
+    f.db.selectFrom('skills_v1_skills').select(['skill_id', 'author_user_id', 'author_skill_id']).orderBy('skill_id').execute();
+  const start = (f: Sharing) => runSkillsMigration(f.db);
+
+  it('an admin’s stays the admin’s when somebody’s old request for the same id is answered, however often AX starts', async () => {
+    const f = await boot();
+    await f.company.upsert({
+      id: 'triage', description: 'Ours.', manifestYaml: 'name: triage\ntitle: House rules\ndescription: Ours.\nversion: 1\n', bodyMd: 'The admin’s\n', version: 1,
+    });
+    await f.give('noor', 'triage');
+    await askedLongAgo(f, 'noor', 'triage');
+    const [request] = await f.requests();
+    expect(await f.answers('ada', request!, 'yes')).toEqual(SHARED);
+    for (let twice = 0; twice < 2; twice++) await start(f);
+    expect(await rows(f)).toEqual([
+      { skill_id: 'ticket-triage', author_user_id: 'noor', author_skill_id: 'triage' },
+      { skill_id: 'triage', author_user_id: null, author_skill_id: null },
+    ]);
+
+    // She has no say in it, and what she does to hers leaves it alone.
+    const id = (await f.forTurn('noor')).find((s) => s.title === 'House rules (company)')!.id;
+    expect(await f.page('noor', id)).toMatchObject({ mine: false, share: null });
+    expect(await f.stop('noor', id)).toMatchObject({ status: 403 });
+    await f.edit('noor', 'triage', { steps: 'Hers\n' });
+    expect(await f.requests()).toMatchObject([{ replacesTitle: 'Ticket triage' }]);
+    expect(await f.stop('noor', 'triage')).toEqual(DONE);
+    expect(await f.titles('sam')).toEqual(['House rules']);
+  });
+
+  it('one that AX published from her request before is hers', async () => {
+    const f = await boot();
+    await f.company.upsert({
+      id: 'triage', description: 'Sort.', manifestYaml: 'name: triage\ntitle: Ticket triage\ndescription: Sort.\nversion: 1\n', bodyMd: 'First\n', version: 1,
+    });
+    const requestId = await askedLongAgo(f, 'noor', 'triage');
+    await f.db
+      .updateTable('skills_v1_catalog_requests')
+      .set({ status: 'admitted', decided_at: new Date(), decided_by_user_id: 'ada' })
+      .where('request_id', '=', requestId)
+      .execute();
+    await start(f);
+    await f.give('noor', 'triage', { steps: 'Second\n' });
+    expect(await f.asked('noor', 'triage')).toEqual(expect.any(String));
+    expect(await f.requests()).toMatchObject([{ replacesTitle: 'Ticket triage', replacesSteps: 'First\n' }]);
+    expect(await f.stop('noor', 'triage')).toEqual(DONE);
+    expect(await rows(f)).toEqual([]);
+
+    // An admin adds another with that id. Her old request is still there, and says nothing about this one.
+    await f.company.upsert({
+      id: 'triage', description: 'Ours.', manifestYaml: 'name: triage\ntitle: House rules\ndescription: Ours.\nversion: 1\n', bodyMd: 'The admin’s\n', version: 1,
+    });
+    await start(f);
+    expect(await rows(f)).toEqual([{ skill_id: 'triage', author_user_id: null, author_skill_id: null }]);
+  });
+});
+
 describe('ten at a time', () => {
   const FULL = refused(409, 'too-many', 'Ten of your skills are waiting for an admin. Take one back first.');
 
@@ -433,9 +644,9 @@ describe('the log', () => {
         const saved = await f.answer(offerId, 'save', { ownerUserId: who });
         expect(saved).toMatchObject({ status: 'saved', skillId: expect.stringMatching(/^zebra/) });
       }
-      expect(await f.edit('noor', 'zebra-plan', { steps: FLAGGED }, true)).toEqual(DONE);
+      expect(await f.edit('noor', 'zebra-plan', { steps: FLAGGED }, 'unsafe')).toEqual(DONE);
       expect(await f.share('noor', 'zebra-plan', { anyway: 'unsafe' })).toEqual(SHARED);
-      expect(await f.edit('noor', 'zebra-plan', { steps: `${FLAGGED}More.\n` }, true)).toEqual(DONE);
+      expect(await f.edit('noor', 'zebra-plan', { steps: `${FLAGGED}More.\n` }, 'unsafe')).toEqual(DONE);
       await f.asked('dana', 'zebra-party');
       const [request] = await f.requests();
       await f.answers('ada', request!, 'yes');

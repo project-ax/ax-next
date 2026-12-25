@@ -94,10 +94,9 @@ const CONCERNS: Record<Concern, string> = {
 };
 
 export const concernWarning = (concern: Concern): string => `Check this before you save. ${CONCERNS[concern]}`;
+export const COULDNT_CHECK = 'We couldn’t check this one. Read it closely before you share it.';
 export const shareWarning = (found: Concern | 'unchecked'): string =>
-  found === 'unchecked'
-    ? 'We couldn’t check this one. Read it closely before you share it.'
-    : `Check this before you share it. ${CONCERNS[found]}`;
+  found === 'unchecked' ? COULDNT_CHECK : `Check this before you share it. ${CONCERNS[found]}`;
 
 /** What the scanner reads. `id` goes in its log, so it is never a skill's own: that one is made from its title. */
 export function asScanned(
@@ -112,21 +111,19 @@ export function asScanned(
   };
 }
 
-/**
- * What the scanner found, or null. For a person's own skill or an agent's draft: a
- * scan that didn't happen doesn't keep anyone from writing.
- */
-export async function scanSkill(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<Concern | null> {
-  const found = await tryScan(bus, ctx, input);
-  return found === 'unchecked' ? null : found;
-}
+/** What a safety check says. Null: it looked at all of it and found nothing. `unchecked`: it found nothing, and didn't. */
+export type Found = Concern | 'unchecked' | null;
+
+/** What the person said to go ahead in spite of: what they were told, and nothing worse. */
+export type Anyway = 'unsafe' | 'unchecked';
 
 /**
- * What the scanner found, null for nothing, or `unchecked` when it found nothing
- * and didn't look at all of it: there is no scanner, it broke, or it says so. A
- * kind we don't know is `other`, because its name is text from another plugin.
+ * What the scanner found. It is `unchecked` when there is no scanner, it broke, or
+ * it says so. That keeps nobody from writing: only whoever puts a text before
+ * everyone has to be told. A kind we don't know is `other`, because its name is
+ * text from another plugin.
  */
-export async function tryScan(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<Concern | 'unchecked' | null> {
+export async function scanSkill(bus: HookBus, ctx: AgentContext, input: SkillsScanInput): Promise<Found> {
   if (!bus.hasService('skills:scan')) return 'unchecked';
   try {
     const { verdict, category, incomplete } = await bus.call<SkillsScanInput, SkillsScanOutput>('skills:scan', ctx, input);

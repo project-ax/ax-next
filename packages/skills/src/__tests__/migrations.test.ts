@@ -694,6 +694,53 @@ describe('runSkillsMigration — sharing', () => {
     ]);
   });
 
+  it('names nobody for a request the new code answered, nor somebody whose skill is there already', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    const skill = (id: string, author: string | null = null, theirs: string | null = null) => sql`
+      INSERT INTO skills_v1_skills (skill_id, description, manifest_yaml, body_md, author_user_id, author_skill_id, created_at)
+      VALUES (${id}, 'd', ${`name: ${id}`}, '', ${author}, ${theirs}, '2026-01-01')
+    `.execute(db);
+    const admitted = (request: string, id: string, who: string, decided: string) => sql`
+      INSERT INTO skills_v1_catalog_requests (request_id, kind, skill_id, requested_by_user_id, source_owner_user_id, status, decided_at)
+      VALUES (${request}, 'share', ${id}, ${who}, ${who}, 'admitted', ${decided})
+    `.execute(db);
+    /** What the new code leaves of an old request it has answered. */
+    const answered = (request: string, id: string, who: string) => sql`
+      INSERT INTO skills_v1_share_requests (request_id, author_user_id, skill_id, status, title, description, body_md, decided_at)
+      VALUES (${request}, ${who}, ${id}, 'shared', '', '', '', now())
+    `.execute(db);
+    // An admin's. Noor's, with the same id and another name, went out as `triage-2`.
+    await skill('triage');
+    await admitted('r1', 'triage', 'noor', '2026-02-02');
+    await answered('r1', 'triage', 'noor');
+    await skill('triage-2', 'noor', 'triage');
+    // Sam's request brought this one its text, long before the new code answered Noor's.
+    await skill('notes');
+    await admitted('r2', 'notes', 'sam', '2026-01-02');
+    await admitted('r3', 'notes', 'noor', '2026-02-02');
+    await answered('r3', 'notes', 'noor');
+    // Dana shared hers again before anything named her as the author of the first one.
+    await skill('plan');
+    await admitted('r4', 'plan', 'dana', '2026-01-02');
+    await skill('plan-2', 'dana', 'plan');
+    // The same, where the later one has the id of its own.
+    await skill('plan-3', 'dana');
+    await skill('report');
+    await admitted('r5', 'report', 'dana', '2026-01-02');
+    for (let twice = 0; twice < 2; twice++) await runSkillsMigration(db);
+    const rows = await db.selectFrom('skills_v1_skills').select(['skill_id', 'author_user_id']).orderBy('skill_id').execute();
+    expect(rows.map((r) => [r.skill_id, r.author_user_id])).toEqual([
+      ['notes', 'sam'],
+      ['plan', null],
+      ['plan-2', 'dana'],
+      ['plan-3', 'dana'],
+      ['report', 'dana'],
+      ['triage', null],
+      ['triage-2', 'noor'],
+    ]);
+  });
+
   it('lets one question wait for each skill of each person', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);

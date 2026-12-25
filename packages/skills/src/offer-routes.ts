@@ -20,7 +20,7 @@ const answerBodySchema = z
   .object({
     answer: z.enum(['save', 'no']),
     edit: z.object({ title: z.string(), description: z.string(), steps: z.string() }).strict().optional(),
-    anyway: z.boolean().optional(),
+    anyway: z.enum(['unsafe', 'unchecked']).optional(),
   })
   .strict();
 
@@ -32,6 +32,7 @@ const STATUS: Record<Exclude<OfferRefusal, 'forbidden'>, number> = {
   'title-taken': 409,
   changed: 409,
   unsafe: 422,
+  unchecked: 422,
   'invalid-payload': 400,
 };
 

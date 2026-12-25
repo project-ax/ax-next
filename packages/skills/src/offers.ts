@@ -17,13 +17,16 @@ import {
   asScanned,
   checkText,
   concernWarning,
+  COULDNT_CHECK,
   COULDNT_SAVE,
   rewordManifest,
   scanSkill,
   tidyText,
   titleTakenError,
   type Concern,
+  type Found,
 } from './skill-text.js';
+import { goesOutAtOnce } from './share-requests-store.js';
 import { stillAdmin } from './still-admin.js';
 import { findByTitle, sharedCopy, type StoredSkill, type TurnListEntry } from './turn-list.js';
 import type {
@@ -193,7 +196,7 @@ export function createOffers(deps: OffersDeps): Offers {
     // Only what the agent wrote. The files the skill has already are the person's.
     const offerId = randomUUID();
     const concern = await scanSkill(bus, ctx, { ...asScanned(offerId, text), files: brought });
-    if (concern !== null) return refused(REWORD[concern]);
+    if (concern !== null && concern !== 'unchecked') return refused(REWORD[concern]);
 
     let filesRef = target?.filesRef ?? null;
     if (brought.length > 0) {
@@ -246,25 +249,31 @@ export function createOffers(deps: OffersDeps): Offers {
     const manifestYaml = target === null ? null : rewordManifest(target.manifestYaml, target.skill, text);
     if (target !== null && manifestYaml === null) return no('invalid-payload', COULDNT_SAVE);
 
-    // The text as it was offered was scanned then. What the person wrote wasn't.
-    let concern: Concern | null = null;
-    if (edited) {
-      concern = await scanSkill(bus, ctx, { ...asScanned(offerId, text), files: await filesAt(filesRef) });
-      if (concern !== null && anyway !== true) return no('unsafe', concernWarning(concern), concern);
+    // The text as it was offered was scanned then, and what the person wrote wasn't. Nobody kept what that scan
+    // said, so if everyone gets this at once, it is made again.
+    const forEveryone =
+      target !== null &&
+      goesOutAtOnce(sharedCopy(await deps.companySkills(), ownerUserId, target.skill.id), { isAdmin, before: target.skill });
+    let found: Found = 'unchecked';
+    if (edited || forEveryone) {
+      found = await scanSkill(bus, ctx, { ...asScanned(offerId, text), files: await filesAt(filesRef) });
+      if (found !== null && found !== 'unchecked' && anyway !== 'unsafe') return no('unsafe', concernWarning(found), found);
     }
-    const asAdmin = isAdmin && (!edited || (await stillAdmin(bus, ctx, ownerUserId)));
+    const asAdmin = isAdmin && (await stillAdmin(bus, ctx, ownerUserId));
+    const checked = found !== 'unchecked' || anyway !== undefined;
 
     // Looks at the version and the title again, now with the lock: the scan can take seconds.
     const { title, description, steps: bodyMd } = text;
     const result = await offers.accept(ownerUserId, offerId, async (tx) => {
       if (replaces === null || manifestYaml === null) return addSkill(tx, { ownerUserId, title, description, bodyMd, filesRef });
-      const change = await editSkill(tx, { ownerUserId, ...replaces, title, description, manifestYaml, bodyMd, filesRef, isAdmin: asAdmin });
+      const change = await editSkill(tx, { ownerUserId, ...replaces, title, description, manifestYaml, bodyMd, filesRef, isAdmin: asAdmin, checked });
       return change.status === 'saved' ? { status: 'saved' as const, skillId: replaces.skillId } : change;
     });
     if (typeof result === 'string') return notWaiting(result);
     if (result.status === 'taken') return takenBy(result.title);
+    if (result.status === 'untold') return no('unchecked', COULDNT_CHECK);
     if (result.status !== 'saved') return changed();
-    if (concern !== null) ctx.logger.warn('skills_offer_saved_after_warning', { offerId, category: concern });
+    if (found !== null && anyway !== undefined) ctx.logger.warn('skills_offer_saved_after_warning', { offerId, category: found });
     return { status: 'saved', skillId: result.skillId };
   }
 

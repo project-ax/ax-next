@@ -17,7 +17,7 @@ import { clampCodeUnits, PluginError } from '@ax/core';
 import { buildSkillManifestYaml, parseSkillManifest, skillIdFromTitle, titleOf } from '@ax/skills-parser';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { BlobBundleStore } from './blob-bundle-store.js';
-import { bodyDigest, manifestColumns, readsKey, rowsToStoredSkills } from './_row-mappers.js';
+import { manifestColumns, readsKey, rowsToStoredSkills, type TurnSkillRow } from './_row-mappers.js';
 import { closeOldShare, readOldShares, type OldShare } from './catalog-requests-store.js';
 import { lockCompanysSkills, lockPersonsSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
@@ -115,20 +115,25 @@ export interface ShareStore {
 }
 
 const same = (a: ShareText, b: ShareText): boolean => keyOf(a) === keyOf(b);
-const keyOf = ({ bodyMd, ...text }: ShareText): string =>
-  readsKey({ ...text, bodyDigest: createHash('sha256').update(bodyMd).digest('hex') });
+const digestOf = (bodyMd: string): string => createHash('sha256').update(bodyMd).digest('hex');
+const keyOf = ({ bodyMd, ...text }: ShareText): string => readsKey({ ...text, bodyDigest: digestOf(bodyMd) });
+
+/** What people are shown of a skill, out of its row. Null when its manifest can't be read. */
+export function textOf(row: Omit<TurnSkillRow, 'body_digest'> & { body_md: string }): (ShareText & { contentKey: string }) | null {
+  const [skill] = rowsToStoredSkills([{ ...row, body_digest: digestOf(row.body_md) }]);
+  if (skill === undefined) return null;
+  const { title, description, connectors, contentKey, filesRef } = skill;
+  return { title, description, connectors, contentKey, filesRef, bodyMd: row.body_md };
+}
 
 async function readOwn(tx: Tx, { authorUserId, skillId }: Own): Promise<(ShareText & { contentKey: string }) | null> {
   const row = await tx
     .selectFrom('skills_v1_user_skills')
-    .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', 'body_md', bodyDigest])
+    .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', 'body_md'])
     .where('owner_user_id', '=', authorUserId)
     .where('skill_id', '=', skillId)
     .executeTakeFirst();
-  const [skill] = row === undefined ? [] : rowsToStoredSkills([row]);
-  if (row === undefined || skill === undefined) return null;
-  const { title, description, connectors, contentKey } = skill;
-  return { title, description, connectors, contentKey, bodyMd: row.body_md, filesRef: row.bundle_tree_sha };
+  return row === undefined ? null : textOf(row);
 }
 
 /** The old queue has whole manifests. Of those too, only what is shown is taken. */
@@ -293,12 +298,27 @@ async function deleteCompanyCopy(tx: Tx, own: Own): Promise<void> {
   if (current !== undefined) await tx.deleteFrom('skills_v1_skills').where('skill_id', '=', current.id).execute();
 }
 
+/** Who changes their own copy, and how. */
+export interface Change {
+  isAdmin: boolean;
+  /** The version they changed. */
+  before: Pick<StoredSkill, 'readsKey'>;
+}
+
+/** Whether a change goes over what everyone has, `current`, at once. If not, it stays with them or an admin reads it first. */
+export const goesOutAtOnce = (current: StoredSkill | undefined, { isAdmin, before }: Change): boolean =>
+  isAdmin && current !== undefined && current.readsKey === before.readsKey;
+
 /**
- * A person's own copy was just changed, in this transaction and with their lock.
- * If everyone has it, or they asked for that, the new text has to go the same way:
- * an admin's at once, anybody else's before an admin. Never throws for a name that
- * is taken or for one request too many, because the change to their own copy stands
- * either way. Their page says that everyone else has another version.
+ * A person's own copy is about to become `text`, in this transaction and with their
+ * lock. If everyone has it, or they asked for that, the new text has to go the same
+ * way: an admin's at once, anybody else's before an admin. Never throws for a name
+ * that is taken or for one request too many, because the change to their own copy
+ * stands either way. Their page says that everyone else has another version.
+ *
+ * `untold`, and nothing is written: it would go out at once, `checked` says that the
+ * safety check didn't look at all of it, and they haven't been told. That is decided
+ * here, because they may have shared the skill since the check began.
  *
  * An admin's doesn't go over a version that isn't the one they had `before`: another
  * admin may have changed everyone's, and nobody has shown them that. Their page says
@@ -308,22 +328,26 @@ async function deleteCompanyCopy(tx: Tx, own: Own): Promise<void> {
 export async function shareTheChange(
   tx: Tx,
   own: Own,
-  { isAdmin, before }: { isAdmin: boolean; before: Pick<StoredSkill, 'readsKey'> },
-): Promise<void> {
+  text: ShareText,
+  { checked, ...change }: Change & { checked: boolean },
+): Promise<'done' | 'untold'> {
   const waiting = await readWaiting(tx, own);
   // Nothing but this person's own writes makes a company's copy of theirs, so it can't turn up after this.
-  if (waiting.length === 0 && sharedCopy(await readCompanySkills(tx), own.authorUserId, own.skillId) === undefined) return;
+  if (waiting.length === 0 && sharedCopy(await readCompanySkills(tx), own.authorUserId, own.skillId) === undefined) return 'done';
   await lockCompanysSkills(tx);
   const company = await readCompanySkills(tx);
   const current = sharedCopy(company, own.authorUserId, own.skillId);
-  const text = await readOwn(tx, own);
-  if (text === null) return;
-  if (current?.readsKey === keyOf(text)) return close(tx, waiting, 'taken-back');
-  const overAnothers = current !== undefined && current.readsKey !== before.readsKey;
-  if (isAdmin && overAnothers && waiting.length === 0) return;
-  if (!isAdmin || current === undefined || overAnothers) return void (await file(tx, own, text));
-  const { status } = await publish(tx, company, own, text);
-  await close(tx, waiting, status === 'shared' ? 'shared' : 'replaced', { by: own.authorUserId });
+  if (current?.readsKey === keyOf(text)) {
+    await close(tx, waiting, 'taken-back');
+  } else if (goesOutAtOnce(current, change)) {
+    const nameTaken = takenBy(company, text.title, current) !== undefined;
+    if (!checked && !nameTaken) return 'untold';
+    const { status } = await publish(tx, company, own, text);
+    await close(tx, waiting, status === 'shared' ? 'shared' : 'replaced', { by: own.authorUserId });
+  } else if (!change.isAdmin || waiting.length > 0) {
+    await file(tx, own, text);
+  }
+  return 'done';
 }
 
 export function createShareStore(db: Kysely<SkillsDatabase>, bundleStore: Pick<BlobBundleStore, 'readTree'>): ShareStore {
