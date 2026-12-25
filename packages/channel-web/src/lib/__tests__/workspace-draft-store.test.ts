@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { signOut } from '../auth';
 import type { PickedSkill } from '../skill-picks';
 import {
-  addToDraft, changeDraft, changeFile, chatPlace, clearSent, dropSkill, getDraft, moveDraft, pickSkill, readDraft, setDraft, START_PAGE, type DraftFile,
+  addToDraft, changeDraft, changeFile, chatPlace, clearSent, dropSkill, getDraft, moveDraft, nextMoment, pickSkill, readDraft, setDraft, START_PAGE, type DraftFile,
 } from '../workspace-draft-store';
 
 const file = (id: string): DraftFile => ({
@@ -46,16 +46,40 @@ describe('workspace-draft-store', () => {
     expect(getDraft('a-quill', 'c2')).toBe('another');
   });
 
-  test('a chat that is gone leaves its words and files to another, under what is there', () => {
+  test('a chat that is gone leaves its words and files to another, with what is there, the older words first', () => {
     const [gone, shown] = [chatPlace('a-quill', 'c1'), chatPlace('a-quill', 'c2')];
     changeDraft(gone, () => ({ text: 'from the first', files: [file('one')] }));
     changeDraft(shown, () => ({ text: 'in the second', files: [file('two')] }));
     moveDraft('a-quill', 'c1', 'c2');
     expect(readDraft(gone)).toMatchObject({ text: '', files: [] });
-    expect(readDraft(shown)).toMatchObject({ text: 'in the second\n\nfrom the first', files: [{ id: 'two' }, { id: 'one' }] });
+    expect(readDraft(shown)).toMatchObject({ text: 'from the first\n\nin the second', files: [{ id: 'two' }, { id: 'one' }] });
     // It was still on its way up when it moved.
     changeFile('one', { status: 'uploaded', attachmentId: 'att-1' });
     expect(readDraft(shown).files).toMatchObject([{ status: 'uploading' }, { status: 'uploaded', attachmentId: 'att-1' }]);
+  });
+
+  test('words are as old as when they were begun, also after a change or a move', () => {
+    setDraft('a-quill', 'c1', 'o');
+    setDraft('a-quill', 'c2', 'second');
+    setDraft('a-quill', 'c1', 'oldest');
+    moveDraft('a-quill', 'c1', 'c2');
+    setDraft('a-quill', 'c3', 'third');
+    moveDraft('a-quill', 'c2', 'c3');
+    expect(getDraft('a-quill', 'c3')).toBe('oldest\n\nsecond\n\nthird');
+    // Begun anew once the box was empty.
+    setDraft('a-quill', 'c3', '');
+    setDraft('a-quill', 'c4', 'first now');
+    setDraft('a-quill', 'c3', 'then this');
+    moveDraft('a-quill', 'c3', 'c4');
+    expect(getDraft('a-quill', 'c4')).toBe('first now\n\nthen this');
+  });
+
+  test('a skill or a file without words doesn’t make the words that come after it older', () => {
+    changeDraft(chatPlace('a-quill', 'c1'), () => ({ files: [file('one')] }));
+    setDraft('a-quill', 'c2', 'first');
+    setDraft('a-quill', 'c1', 'second');
+    moveDraft('a-quill', 'c1', 'c2');
+    expect(getDraft('a-quill', 'c2')).toBe('first\n\nsecond');
   });
 });
 
@@ -94,7 +118,7 @@ describe('the skills picked for a message', () => {
     pickSkill(place, QUOTES);
     pickSkill(chatPlace('a-quill', 'c2'), VOICE);
     moveDraft('a-quill', 'c1', 'c2');
-    addToDraft('a-quill', 'c2', { text: 'Again', files: [], skills: [QUOTES, VOICE] });
+    addToDraft('a-quill', 'c2', { text: 'Again', begun: nextMoment(), files: [], skills: [QUOTES, VOICE] });
     expect(readDraft(chatPlace('a-quill', 'c2'))).toMatchObject({ text: 'Again', skills: [VOICE, QUOTES] });
     expect(readDraft(place).skills).toEqual([]);
   });

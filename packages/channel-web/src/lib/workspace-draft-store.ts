@@ -33,6 +33,8 @@ export interface DraftFile extends WorkspaceAttachment {
 
 export interface Draft {
   text: string;
+  /** When its words were begun ({@link nextMoment}). */
+  begun: number;
   /** In the order they were picked. */
   files: readonly DraftFile[];
   /** The skills to use, in the order they were picked. */
@@ -48,12 +50,16 @@ export interface Draft {
 /** What a message is made of. */
 export type Written = Pick<Draft, 'text' | 'files' | 'skills'>;
 
+let moments = 0;
+/** Only to tell which of two texts is older. It has nothing to do with the clock, which can stand still between two. */
+export const nextMoment = (): number => ++moments;
+
 /** Where a message is written. */
 export type Place = string;
 export const START_PAGE: Place = 'start-page';
 export const chatPlace = (agentId: string, conversationId: string | null): Place => JSON.stringify([agentId, conversationId]);
 
-const EMPTY: Draft = { text: '', files: [], skills: [], forAgent: null, sending: false, problem: null };
+const EMPTY: Draft = { text: '', begun: 0, files: [], skills: [], forAgent: null, sending: false, problem: null };
 const drafts = new Map<Place, Draft>();
 const listeners = new Set<() => void>();
 
@@ -73,7 +79,7 @@ export function useDraft(place: Place): Draft {
 
 export function changeDraft(place: Place, change: (draft: Draft) => Partial<Draft>): void {
   const before = readDraft(place);
-  const after = { ...before, ...change(before) };
+  const after = { ...before, begun: before.text === '' ? nextMoment() : before.begun, ...change(before) };
   const isEmpty =
     after.text === '' && after.files.length === 0 && after.skills.length === 0 && after.forAgent === null && !after.sending && after.problem === null;
   if (isEmpty) drafts.delete(place);
@@ -102,10 +108,10 @@ export function dropSkill(place: Place, skill: PickedSkill): void {
 
 /** What was sent leaves the draft. What came to it in the meantime stays. */
 export function clearSent(place: Place, sent: Written): void {
-  changeDraft(place, (now) => ({
-    text: now.text === sent.text ? '' : now.text,
-    files: now.files.filter((f) => !sent.files.some((s) => s.id === f.id)),
-    skills: withoutSkills(now.skills, sent.skills),
+  changeDraft(place, ({ text, files, skills }) => ({
+    text: text === sent.text ? '' : text,
+    files: files.filter((f) => !sent.files.some((s) => s.id === f.id)),
+    skills: withoutSkills(skills, sent.skills),
     forAgent: null,
     sending: false,
     problem: null,
@@ -123,8 +129,8 @@ export function setDraft(agentId: string, conversationId: string | null, value: 
 }
 
 /**
- * A chat that is gone leaves its draft to the one shown instead. Under what is there already, so neither is lost, and
- * whoever wrote it sees it before it goes anywhere.
+ * A chat that can't have it any more leaves its draft to another, or to a new one (`null`). Together with what is there
+ * already, so neither is lost, and whoever wrote it sees it before it goes anywhere.
  */
 export function moveDraft(agentId: string, from: string | null, to: string | null): void {
   if (from === to) return;
@@ -133,13 +139,17 @@ export function moveDraft(agentId: string, from: string | null, to: string | nul
   addToDraft(agentId, to, left);
 }
 
-/** Puts a message back in a chat's composer, under what is there by now. */
-export function addToDraft(agentId: string, conversationId: string | null, { text: words, files, skills }: Written): void {
-  changeDraft(chatPlace(agentId, conversationId), (there) => ({
-    text: there.text.trim() === '' ? words || there.text : words === '' ? there.text : `${there.text}\n\n${words}`,
-    files: [...there.files, ...files],
-    skills: withSkills(there.skills, skills),
-  }));
+/** Puts a message back in a chat's composer, with what is there by now. The older words come first. */
+export function addToDraft(agentId: string, conversationId: string | null, back: Written & Pick<Draft, 'begun'>): void {
+  changeDraft(chatPlace(agentId, conversationId), (there) => {
+    const words = [there, back].filter((d) => d.text.trim() !== '').sort((a, b) => a.begun - b.begun);
+    return {
+      text: words.length === 0 ? there.text : words.map((d) => d.text).join('\n\n'),
+      begun: words[0]?.begun ?? there.begun,
+      files: [...there.files, ...back.files],
+      skills: withSkills(there.skills, back.skills),
+    };
+  });
 }
 
 /** Test seam — reset between tests. */

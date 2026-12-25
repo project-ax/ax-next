@@ -32,7 +32,7 @@ import {
   DECISION_THREAD_READ_FAILED,
 } from '../decision-copy';
 import { uploadAttachment } from '@/lib/attachment-upload';
-import { resetDraftsForTest } from '@/lib/workspace-draft-store';
+import { getDraft, resetDraftsForTest } from '@/lib/workspace-draft-store';
 import { StorageFullError } from '@/lib/storage-full';
 import {
   CONVERSATION_IN_SLACK,
@@ -2826,7 +2826,9 @@ describe('a Slack DM thread', () => {
     await act(async () => {
       refuse(new ConversationReadOnlyError('/api/chat/messages'));
     });
-    await screen.findByText(CONVERSATION_READ_ONLY);
+    // It isn't true of the chat on screen. What was refused waits in a new one.
+    expect(screen.queryByText(CONVERSATION_READ_ONLY)).toBeNull();
+    expect(getDraft('a-quill', null)).toBe('answering from the browser');
 
     sendMock.mockResolvedValueOnce({ conversationId: 'c-web-b', reqId: 'r3' });
     streamMock.mockImplementation(() => new Promise(() => {}));

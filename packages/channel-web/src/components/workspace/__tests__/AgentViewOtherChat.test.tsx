@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ComponentProps } from 'react';
 import { uploadAttachment, type AttachmentUploadResult } from '@/lib/attachment-upload';
+import { continuationActions } from '@/lib/continuation-actions';
+import { CONVERSATION_READ_ONLY, ConversationReadOnlyError } from '@/lib/conversation-read-only';
+import type { PickedSkill } from '@/lib/skill-picks';
 import { ATTACHMENT_FAILED_EXPIRED } from '@/lib/workspace-attachments';
 import { UploadExpiredError, workspaceApi, WorkspaceApiError, type AgentDetail } from '@/lib/workspace-api';
-import { resetDraftsForTest } from '@/lib/workspace-draft-store';
+import { chatPlace, pickSkill, resetDraftsForTest } from '@/lib/workspace-draft-store';
 import type { SidebarChatCommand } from '@/lib/sidebar-chats';
 import { AgentView } from '../AgentView';
 import { decisionFixture } from './decision-fixture';
@@ -45,6 +48,7 @@ const HERE = 'c-here';
 const OTHER = 'c-other';
 const LAST = 'c-last';
 const GRANT = { reqId: 'r-grant', text: 'check my linear', conversationId: OTHER, attachments: [] };
+const QUOTES: PickedSkill = { id: 'compare-quotes', mine: true, title: 'Compare quotes' };
 const WAITING = 'Opening another chat. Your draft stays here.';
 const EDITABLE = decisionFixture({ conversationId: HERE, preview: { meta: '', body: 'Dear Sam' } });
 
@@ -525,12 +529,12 @@ describe('a message that didn’t go out', () => {
       render(<Shell />);
     }
     await screen.findByText(`in ${HERE}`);
-    expect(field()).toHaveValue('and one more thing\n\nlook at this');
+    expect(field()).toHaveValue('look at this\n\nand one more thing');
     expect(screen.getByRole('button', { name: 'Remove notes.pdf' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull();
     WAYS.Enter();
     await waitFor(() => expect(sendMock).toHaveBeenLastCalledWith({
-      agentId: 'a-quill', conversationId: HERE, text: 'and one more thing\n\nlook at this', attachmentIds: ['att-1'],
+      agentId: 'a-quill', conversationId: HERE, text: 'look at this\n\nand one more thing', attachmentIds: ['att-1'],
     }));
     // It went, so there is nothing to find the next time.
     shell.open(LAST);
@@ -590,5 +594,420 @@ describe('a message that didn’t go out', () => {
     await waitFor(() => expect(sendMock).toHaveBeenLastCalledWith({
       agentId: 'a-quill', conversationId: HERE, text: 'look at this', attachmentIds: ['att-2'],
     }));
+  });
+});
+
+describe('a message on its way when another chat is picked', () => {
+  /** A message in this chat whose answer the test gives, with the other chat picked and still being read. */
+  async function sendThenPick() {
+    await show();
+    act(() => pickSkill(chatPlace('a-quill', HERE), QUOTES));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ skills: [{ ...QUOTES, description: '' }] })));
+    type('look at this');
+    let land!: () => void;
+    sendMock.mockReturnValueOnce(new Promise((resolve) => (land = () => resolve({ conversationId: HERE, reqId: 'r-sent' }))));
+    WAYS.Enter();
+    await waitFor(() => expect(sendMock).toHaveBeenCalledOnce());
+    holdOther();
+    shell.open(OTHER);
+    await act(async () => land());
+  }
+  const nothingToSendAgain = () => {
+    expect(field()).toHaveValue('');
+    expect(screen.queryByRole('list', { name: 'Skills to use' })).toBeNull();
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is sent once, and not in the box as well', async () => {
+    await sendThenPick();
+    await act(async () => gate!.open());
+    await screen.findByText(`in ${OTHER}`);
+    nothingToSendAgain();
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    nothingToSendAgain();
+  });
+
+  it('nor when that chat doesn’t open, and then its reply comes in here', async () => {
+    await sendThenPick();
+    await act(async () => gate!.fail());
+    await screen.findByText(/We could not open that conversation/);
+    act(() => stream.onText('The second one.'));
+    expect(screen.getByText('The second one.')).toBeInTheDocument();
+    expect(screen.getAllByText('look at this')).toHaveLength(1);
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    nothingToSendAgain();
+  });
+
+  it('opens no reply stream for a page that is gone', async () => {
+    const view = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    type('look at this');
+    let land!: () => void;
+    sendMock.mockReturnValueOnce(new Promise((resolve) => (land = () => resolve({ conversationId: HERE, reqId: 'r-sent' }))));
+    WAYS.Enter();
+    view.unmount();
+    await act(async () => land());
+    expect(streamMock).not.toHaveBeenCalled();
+    render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    expect(field()).toHaveValue('');
+  });
+});
+
+const FAILED = /^That reply didn’t finish/;
+
+describe('a message that looked lost but was saved', () => {
+  const failed = new WorkspaceApiError('/api/chat/messages', 503);
+  const saved = (...after: AgentDetail['thread']) =>
+    agentMock.mockImplementation(async (_id, conversationId = HERE) => {
+      const read = chat(conversationId);
+      return conversationId === HERE ? { ...read, thread: [...read.thread, { kind: 'user', id: 'u-saved', text: 'yes' }, ...after] } : read;
+    });
+
+  it.each([
+    { how: 'with no reply yet', after: [], again: 1 },
+    { how: 'and answered', after: [{ kind: 'agent' as const, id: 'a-1', text: 'Done.', at: '' }], again: 0 },
+  ])('isn’t in the box as well ($how)', async ({ after, again }) => {
+    const { rerender } = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    type('yes');
+    sendMock.mockRejectedValueOnce(failed);
+    WAYS.Enter();
+    await screen.findByRole('button', { name: 'Resend' });
+    saved(...after);
+    rerender(<Shell version={1} />);
+    await waitFor(() => expect(agentMock.mock.calls.length).toBeGreaterThan(1));
+    await act(async () => {});
+    expect(screen.getAllByText('yes')).toHaveLength(1);
+    expect(screen.queryAllByRole('button', { name: 'Resend' })).toHaveLength(again);
+    expect(screen.queryAllByText(FAILED)).toHaveLength(again);
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(field()).toHaveValue('');
+  });
+
+  it('is in the box when it is another one with the same words that was saved', async () => {
+    agentMock.mockImplementation(async (_id, conversationId = HERE) => {
+      const read = chat(conversationId);
+      return conversationId === HERE ? { ...read, thread: [{ kind: 'user', id: 'u-old', text: 'yes' }, ...read.thread] } : read;
+    });
+    const { rerender } = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    type('yes');
+    sendMock.mockRejectedValueOnce(failed);
+    WAYS.Enter();
+    await screen.findByRole('button', { name: 'Resend' });
+    rerender(<Shell version={1} />);
+    await act(async () => {});
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(field()).toHaveValue('yes');
+  });
+});
+
+describe('a message that didn’t go out, when something else comes', () => {
+  const failed = new WorkspaceApiError('/api/chat/messages', 503);
+  const RESEND = { name: 'Resend' };
+  const box = () => ({ text: (field() as HTMLTextAreaElement).value, skills: screen.queryAllByRole('button', { name: /^Remove / }).map((b) => b.getAttribute('aria-label')) });
+  /** `look at this`, with a skill, that failed. */
+  async function failOne(where: string | null = HERE) {
+    act(() => pickSkill(chatPlace('a-quill', where), QUOTES));
+    type('look at this');
+    sendMock.mockRejectedValueOnce(failed);
+    WAYS.Enter();
+    await screen.findByRole('button', RESEND);
+    expect(box()).toEqual({ text: '', skills: [] });
+  }
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => Response.json({ skills: [{ ...QUOTES, description: '' }] }))));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is in the box again once the next message is out, and never part of that one', async () => {
+    await show();
+    await failOne();
+    act(() => pickSkill(chatPlace('a-quill', HERE), QUOTES));
+    type('and this');
+    WAYS.Enter();
+    await waitFor(() => expect(streamMock).toHaveBeenCalledOnce());
+    expect(sendMock.mock.calls.map(([m]) => m.text)).toEqual([
+      'Use the skill “Compare quotes”.\n\nlook at this',
+      'Use the skill “Compare quotes”.\n\nand this',
+    ]);
+    expect(box()).toEqual({ text: 'look at this', skills: ['Remove Compare quotes'] });
+    expect(screen.getByText('and this')).toBeInTheDocument();
+    // Only in the box.
+    expect(screen.getAllByText('look at this')).toHaveLength(1);
+  });
+
+  it('waits above the next one when that fails too', async () => {
+    await show();
+    await failOne();
+    type('and this');
+    sendMock.mockRejectedValueOnce(failed);
+    WAYS.Enter();
+    await screen.findByRole('button', RESEND);
+    await waitFor(() => expect(box().text).toBe('look at this'));
+    // Resend is about the one beside it, and leaves the box alone.
+    sendMock.mockRejectedValueOnce(failed);
+    fireEvent.click(screen.getByRole('button', RESEND));
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(3));
+    expect(sendMock.mock.calls[2]![0]).toMatchObject({ text: 'and this' });
+    await screen.findByRole('button', RESEND);
+    expect(box().text).toBe('look at this');
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(box().text).toBe('look at this\n\nand this');
+  });
+
+  it('is in the box of the chat the next one starts', async () => {
+    await show();
+    shell.newChat();
+    await failOne(null);
+    type('and this');
+    WAYS.Enter();
+    await screen.findByText('in c-new');
+    expect(sendMock.mock.calls[1]![0]).toEqual({ agentId: 'a-quill', conversationId: null, text: 'and this' });
+    expect(box()).toEqual({ text: 'look at this', skills: ['Remove Compare quotes'] });
+  });
+
+  it.each([
+    { what: 'a permission’s reply in this chat', reply: () => shell.answerGrant({ ...GRANT, conversationId: HERE }) },
+    { what: 'an approval’s reply', reply: () => act(() => continuationActions.resumeContinuation('r-more')) },
+  ])('is in the box again when $what comes in, above what was typed since', async ({ reply }) => {
+    await show();
+    await failOne();
+    type('and this');
+    reply();
+    await waitFor(() => expect(streamMock).toHaveBeenCalledOnce());
+    expect(box()).toEqual({ text: 'look at this\n\nand this', skills: ['Remove Compare quotes'] });
+    expect(screen.queryByText('look at this')).toBeNull();
+    await act(async () => stream.onDone());
+    expect(box().text).toBe('look at this\n\nand this');
+  });
+
+  it('is in its own box when a permission’s reply takes the page to another chat', async () => {
+    await show();
+    await failOne();
+    shell.answerGrant();
+    await screen.findByText(`in ${OTHER}`);
+    expect(box()).toEqual({ text: '', skills: [] });
+    await act(async () => stream.onDone());
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(box()).toEqual({ text: 'look at this', skills: ['Remove Compare quotes'] });
+  });
+
+  it('is in the box of the chat shown instead when its own is gone', async () => {
+    const { rerender } = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    await failOne();
+    type('and this');
+    agentMock.mockImplementation(async (_id, conversationId = LAST) => {
+      if (conversationId === HERE) throw new WorkspaceApiError('/agents/a-quill', 404);
+      return chat(conversationId);
+    });
+    rerender(<Shell version={1} />);
+    await screen.findByText(`in ${LAST}`);
+    expect(box()).toEqual({ text: 'look at this\n\nand this', skills: ['Remove Compare quotes'] });
+    expect(screen.queryByText('look at this')).toBeNull();
+    expect(screen.queryByText(FAILED)).toBeNull();
+  });
+
+  it('is in the box again when the next one had only a skill that is gone', async () => {
+    await show();
+    await failOne();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ skills: [] })));
+    act(() => pickSkill(chatPlace('a-quill', HERE), { ...QUOTES, id: 'gone', title: 'Gone' }));
+    WAYS.Enter();
+    await screen.findAllByText('That skill isn’t there any more, so nothing was sent.');
+    expect(sendMock).toHaveBeenCalledOnce();
+    expect(box().text).toBe('look at this');
+  });
+
+  it.each([
+    { how: 'fails', settle: (_ok: () => void, no: () => void) => no(), text: 'look at this\n\nand this' },
+    { how: 'goes out', settle: (ok: () => void, _no: () => void) => ok(), text: 'look at this' },
+  ])('is in its own box when the next one $how with another chat on screen', async ({ settle, text }) => {
+    await show();
+    await failOne();
+    type('and this');
+    let settled!: [() => void, () => void];
+    sendMock.mockReturnValueOnce(new Promise((resolve, reject) => (settled = [() => resolve({ conversationId: HERE, reqId: 'r-sent' }), () => reject(failed)])));
+    WAYS.Enter();
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    await act(async () => settle(...settled));
+    expect(box()).toEqual({ text: '', skills: [] });
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(box()).toEqual({ text, skills: ['Remove Compare quotes'] });
+  });
+
+  it('goes out once however fast Resend is pressed', async () => {
+    await show();
+    await failOne();
+    const button = screen.getByRole('button', RESEND);
+    // Both before anything is drawn again.
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    expect(sendMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('still has its Resend when it fails while a permission’s reply comes in beside it', async () => {
+    await show();
+    type('look at this');
+    let fail!: () => void;
+    sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(failed))));
+    WAYS.Enter();
+    shell.answerGrant({ ...GRANT, conversationId: HERE });
+    await act(async () => fail());
+    expect(screen.getByRole('button', RESEND)).toBeInTheDocument();
+    expect(screen.getByText('look at this')).toBeInTheDocument();
+    expect(box().text).toBe('');
+  });
+
+  it('leaves another chat’s message alone when it turns out that nothing of it is left', async () => {
+    await show();
+    let list!: () => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => (list = () => resolve(Response.json({ skills: [] }))))));
+    act(() => pickSkill(chatPlace('a-quill', HERE), QUOTES));
+    WAYS.Enter();
+    shell.answerGrant();
+    await screen.findByText(`in ${OTHER}`);
+    expect(screen.getByText(GRANT.text)).toBeInTheDocument();
+    await act(async () => list());
+    expect(screen.getByText(GRANT.text)).toBeInTheDocument();
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it('nor does one that is still on its way get lost to such a reply', async () => {
+    await show();
+    type('look at this');
+    let fail!: () => void;
+    sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(failed))));
+    WAYS.Enter();
+    shell.answerGrant();
+    await screen.findByText(`in ${OTHER}`);
+    await act(async () => fail());
+    expect(field()).toHaveValue('');
+    // The other chat's reply goes on.
+    act(() => stream.onText('Two of them'));
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(field()).toHaveValue('look at this');
+  });
+});
+
+describe('words for a chat that takes none', () => {
+  /** The last chat came from Slack, so there is no message box in it. */
+  const slack = (id: string, gone?: string) =>
+    agentMock.mockImplementation(async (_id, conversationId = LAST) => {
+      if (conversationId === gone) throw new WorkspaceApiError('/agents/a-quill', 404);
+      return { ...chat(conversationId), ...(conversationId === id ? { origin: 'slack' as const } : {}) };
+    });
+  const wholeDraft = async () => {
+    vi.mocked(uploadAttachment).mockReset().mockResolvedValue({ attachmentId: 'att-1', sizeBytes: 1, mediaType: 'application/pdf', displayName: 'notes.pdf', expiresAt: '' });
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'notes.pdf', { type: 'application/pdf' })] } });
+    await screen.findByText('Ready to send');
+    act(() => pickSkill(chatPlace('a-quill', HERE), QUOTES));
+    type('half a thought');
+  };
+  const isInTheNewChat = () => {
+    expect(field()).toHaveValue('half a thought');
+    expect(screen.getByRole('button', { name: 'Remove notes.pdf' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Compare quotes' })).toBeInTheDocument();
+  };
+
+  it.each([
+    { what: 'their chat is gone and a Slack one comes instead', there: LAST, gone: HERE },
+    { what: 'their chat turns out to be from Slack', there: HERE, gone: undefined },
+  ])('wait in a new chat when $what', async ({ there, gone }) => {
+    const { rerender } = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    await wholeDraft();
+    slack(there, gone);
+    rerender(<Shell version={1} />);
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    expect(screen.getByText(`in ${there}`)).toBeInTheDocument();
+    shell.newChat();
+    isInTheNewChat();
+  });
+
+  it('also when their chat was only going to be opened, from a Slack one', async () => {
+    slack(LAST);
+    render(<Shell />);
+    await screen.findByText(`in ${LAST}`);
+    act(() => pickSkill(chatPlace('a-quill', HERE), QUOTES));
+    agentMock.mockRejectedValueOnce(new WorkspaceApiError('/agents/a-quill', 404));
+    shell.open(HERE);
+    await screen.findByText(/We could not open that conversation/);
+    shell.newChat();
+    expect(screen.getByRole('button', { name: 'Remove Compare quotes' })).toBeInTheDocument();
+  });
+
+  it('also when it turns out to be from Slack only once it is opened', async () => {
+    await show();
+    await wholeDraft();
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    slack(HERE);
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    shell.newChat();
+    isInTheNewChat();
+  });
+
+  const refused = () => new ConversationReadOnlyError('/api/chat/messages');
+
+  it('are in the new chat when theirs refused them', async () => {
+    await show();
+    await wholeDraft();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ skills: [{ ...QUOTES, description: '' }] })));
+    sendMock.mockRejectedValueOnce(refused());
+    WAYS.Enter();
+    await screen.findByText(CONVERSATION_READ_ONLY);
+    shell.newChat();
+    isInTheNewChat();
+    vi.unstubAllGlobals();
+  });
+
+  it('are in the new chat too when theirs refused them with another one on screen', async () => {
+    await show();
+    type('half a thought');
+    let fail!: () => void;
+    sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(refused()))));
+    WAYS.Enter();
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    await act(async () => fail());
+    expect(field()).toHaveValue('');
+    shell.newChat();
+    expect(field()).toHaveValue('half a thought');
+  });
+
+  it('are in the box of the chat that the next message starts', async () => {
+    await show();
+    type('half a thought');
+    sendMock.mockRejectedValueOnce(refused());
+    WAYS.Enter();
+    await screen.findByText(CONVERSATION_READ_ONLY);
+    type('and this');
+    WAYS.Enter();
+    await screen.findByText('in c-new');
+    expect(sendMock.mock.calls[1]![0]).toEqual({ agentId: 'a-quill', conversationId: null, text: 'and this' });
+    expect(field()).toHaveValue('half a thought');
   });
 });
