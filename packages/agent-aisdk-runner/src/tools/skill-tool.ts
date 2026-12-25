@@ -12,7 +12,8 @@
 //   2. An unknown name is a RESULT, not a throw. A typo'd skill name is a model
 //      mistake to recover from; the response names the skills that do exist so
 //      the next call succeeds. Throwing would surface as an error result and
-//      teach the model nothing.
+//      teach the model nothing. The host's record says the call failed, though
+//      (`ToolFailure`), because the chat tells people which skills a reply used.
 //   3. A skill whose connector MCP servers did not load this session still
 //      LOADS, and the response says so (`MCP_NOT_LOADED_NOTE`). "Degradation
 //      must be visible, not silent" — the same pattern as the egress-block
@@ -81,11 +82,13 @@ export function buildSkillTool(
 
       if (found === undefined) {
         // Decision 2. Phrased as a correction the model can act on in one step.
-        return (
-          `No skill named ${JSON.stringify(requested)} is installed. ` +
-          `Available skills: ${available}. ` +
-          'Call Skill again with one of those exact names, or continue without a skill.'
-        );
+        return {
+          output:
+            `No skill named ${JSON.stringify(requested)} is installed. ` +
+            `Available skills: ${available}. ` +
+            'Call Skill again with one of those exact names, or continue without a skill.',
+          failed: true,
+        };
       }
 
       const parts = [
