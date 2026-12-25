@@ -12,7 +12,7 @@
 // with the skills this turn has. If they say anything else, we take them all out,
 // and the CLI writes one fresh list. That goes for a list from before a summary
 // too: the model no longer sees it, but the CLI tells it where this file is. If they
-// say the same, the transcript stays as it is, byte for byte: a list can take 38,000
+// say the same, the transcript stays as it is, byte for byte: a list can take 48,000
 // characters, and a new one costs part of the prompt cache.
 //
 // The host's copy of the transcript is the record. It gets the change at the end

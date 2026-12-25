@@ -119,7 +119,7 @@ describe('withoutOldLists', () => {
     const at1536 = said(`- long: ${'x'.repeat(1535)}…`);
     expect(withoutOldLists(at1536, [long])).toBe(at1536);
     // Too many for the CLI's room: it cuts them all shorter.
-    const many = Array.from({ length: 14 }, (_, i) => ({ name: `long-${i}`, description: `${i} ${'x'.repeat(1500)}` }));
+    const many = Array.from({ length: 17 }, (_, i) => ({ name: `long-${i}`, description: `${i} ${'x'.repeat(1500)}` }));
     const cut = said(many.map((s) => `- ${s.name}: ${s.description.slice(0, 40)}…`).join('\n'));
     expect(withoutOldLists(cut, many)).toBe(cut);
     expect(changed(cut, many.with(3, { name: 'long-3', description: `other ${'x'.repeat(1500)}` }))).toHaveLength(2);

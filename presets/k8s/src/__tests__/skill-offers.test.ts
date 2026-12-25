@@ -114,6 +114,7 @@ async function agentOf(h: TestHarness, userId: string) {
   const { port } = server.address() as AddressInfo;
   const execute = createSkillProposeExecutor({
     userFilesRoot: home,
+    toldSkills: [],
     client: {
       async call(action: string, payload: unknown) {
         const answer = await fetch(`http://127.0.0.1:${port}/${action}`, {
