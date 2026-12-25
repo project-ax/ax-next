@@ -6576,8 +6576,7 @@ describe('sessionNeedsCredentialRotation', () => {
 // between turns: terminating under a running turn would hang the SSE, the
 // Fault-A class bug) and a fresh spawn reads everything again. A turn that
 // changed NOTHING must not trigger a re-spawn, or keepalive is defeated every
-// turn. A changed skill list is turn-skills.test.ts's, and a skill grant's mark
-// is skill-grant-running-turn.test.ts's.
+// turn. A changed skill list is turn-skills.test.ts's.
 // ---------------------------------------------------------------------------
 describe('chat-orchestrator: an out-of-date warm session re-spawns at the next turn', () => {
   function ctxWith(o: {

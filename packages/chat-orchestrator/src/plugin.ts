@@ -21,8 +21,6 @@ import {
   PLUGIN_NAME,
   type ChatOrchestratorConfig,
   type AgentInvokeInput,
-  type ApplyCapabilityGrantInput,
-  type ApplyCapabilityGrantOutput,
   type AgentInterruptInput,
   type AgentInterruptOutput,
 } from './orchestrator.js';
@@ -48,7 +46,6 @@ export function createChatOrchestratorPlugin(
       version: '0.0.0',
       registers: [
         'agent:invoke',
-        'agent:apply-capability-grant',
         // TASK-688 — Stop. Interrupts the conversation's in-flight turn
         // (`{type:'interrupt'}` into the live session's inbox). Its
         // conversations:get / session:is-alive peers are bus.hasService-gated
@@ -303,21 +300,6 @@ export function createChatOrchestratorPlugin(
           timeoutMs: AGENT_INVOKE_TIMEOUT_MS,
           stallWarnMs: Number.POSITIVE_INFINITY,
         },
-      );
-
-      // JIT (design §7/§11.5) — apply a user-approved capability grant: attach
-      // the catalog skill for the user (TASK-33) + end the conversation's
-      // session when idle, or mark it to restart at its next turn while a turn
-      // is in flight (TASK-1127), so the next turn re-spawns and resumes.
-      // Host-side only (channel-web → orchestrator); NOT an IPC action (the
-      // agent/runner can't reach it). Its `skills:attach-for-user` peer is
-      // bus.hasService-gated (present only where @ax/skills is wired — the k8s
-      // preset), same convention as the conversations:* peers above, so it stays
-      // OUT of `calls`.
-      bus.registerService<ApplyCapabilityGrantInput, ApplyCapabilityGrantOutput>(
-        'agent:apply-capability-grant',
-        PLUGIN_NAME,
-        async (ctx, input) => orch.applyCapabilityGrant(ctx, input),
       );
 
       // TASK-688 — Stop cancels the in-flight turn. Channel-web's

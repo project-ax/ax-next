@@ -3,8 +3,6 @@ export type {
   ChatOrchestratorConfig,
   BuiltinSkill,
   AgentInvokeInput,
-  ApplyCapabilityGrantInput,
-  ApplyCapabilityGrantOutput,
   AgentInterruptInput,
   AgentInterruptOutput,
   ConnectorsSkippedPayload,

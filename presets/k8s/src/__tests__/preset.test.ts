@@ -1469,9 +1469,11 @@ describe('@ax/preset-k8s wiring', () => {
     expect(registers).toContain('skills:approved-caps-revoke');
   });
 
-  // An agent's own drafts are gone: it offers a skill, and only the person's yes
-  // saves one. Nothing here may answer, call or listen for what drafts used.
+  // Skills belong to people and the company, not to an agent: it offers one, and only
+  // the person's yes saves it. Nothing here may answer, call or listen for what an
+  // agent's own drafts used, or for what gave a skill to one agent.
   it.each([
+    'agent:apply-capability-grant',
     'agent:apply-authored-capability-grant',
     'skills:proposed',
     'agents:list-authored-skills',

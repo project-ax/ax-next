@@ -922,6 +922,22 @@ describe("a changed skill list reaches the agent at its next message", () => {
       expect(await t.turn()).toBe('s-3');
       t.close();
     });
+
+    // The mark that keeps messages out goes when the sandbox is gone, with no message
+    // waiting on it either. Here only the news of its end is sent, and the stand-ins go
+    // on saying that it runs, so the next message shows whether the mark is still there.
+    it('what keeps messages out of a sandbox goes with it', async () => {
+      const t = await setup();
+      const stop = t.stopAt('queue', 'req-1');
+      const first = t.send();
+      await stop.reached;
+      stop.fail();
+      expect(await first.outcome).toMatchObject({ kind: 'terminated', reason: 'queue-work-failed' });
+      expect(t.conversationNow()).toBe('s-1');
+      await t.h.bus.fire('session:terminate', t.h.ctx({ sessionId: 's-1' }), { sessionId: 's-1' });
+      expect(await t.turn()).toBe('s-1');
+      t.close();
+    });
   });
 
   it('a list that cannot be read keeps the sandbox, and a change is caught by the next read that works', async () => {

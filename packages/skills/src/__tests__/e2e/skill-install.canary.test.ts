@@ -355,13 +355,6 @@ describe('skill-install canary: install → chat → edit (real plugins)', () =>
   }, 60_000);
 });
 
-const LINEAR_MANIFEST = `name: linear
-description: Linear
-version: 1
-connectors:
-  - linear
-`;
-
 // ---------------------------------------------------------------------------
 // Case 2 — user-scope isolation through the real store (no orchestrator)
 // ---------------------------------------------------------------------------
@@ -489,65 +482,6 @@ new body from remote
     await expect(check('missing')).rejects.toMatchObject({ code: 'skill-not-found' });
     fetchSpy.mockRestore();
   });
-});
-
-// ---------------------------------------------------------------------------
-// TASK-36 — a grant writes to the real per-user attach store:
-// agent:apply-capability-grant (orchestrator) → skills:attach-for-user. Nothing
-// asks for one any more, and no chat reads that store: a turn's skills are the
-// ones `skills:for-turn` lists.
-// ---------------------------------------------------------------------------
-describe('skill-install canary: apply-capability-grant', () => {
-  it('the grant attaches over the real store', async () => {
-    const h = await createTestHarness({
-      services: buildCaptureFakes().services,
-      plugins: [
-        createDatabasePostgresPlugin({ connectionString }),
-        createAgentsPlugin(),
-        createSkillsPlugin(),
-        createChatOrchestratorPlugin({
-          runnerBinaries: { 'claude-sdk': '/irrelevant' },
-          oneShot: true,
-          chatTimeoutMs: 5_000,
-        }),
-      ],
-    });
-    harnesses.push(h);
-
-    // 1. Add the linear skill to the company's.
-    await h.bus.call<SkillsUpsertInput, SkillsUpsertOutput>('skills:upsert', h.ctx(), {
-      asNew: true,
-      manifestYaml: LINEAR_MANIFEST,
-      bodyMd: 'Body.',
-    });
-
-    // 2. alice's agent. No agent-global attachment — the grant is purely per-user.
-    const agentId = await createPersonalAgent(h, 'alice');
-    const convCtx = ctxFor(agentId, 'alice', 'jit-walk');
-
-    // 3. (TASK-36) apply the grant over the REAL per-user attach store. TASK-100
-    //    — a skill declares no credential slots, so the attachment carries no
-    //    bindings ("granting" a skill = attaching its instruction body).
-    const grant = await h.bus.call('agent:apply-capability-grant', convCtx, {
-      conversationId: 'jit-walk',
-      userId: 'alice',
-      agentId,
-      skillId: 'linear',
-    });
-    expect(grant).toEqual({ attached: true });
-
-    const after = await h.bus.call('skills:list-user-attachments', convCtx, {
-      userId: 'alice',
-      agentId,
-    });
-    expect(
-      (after as { attachments: Array<{ skillId: string; credentialBindings: Record<string, string> }> })
-        .attachments,
-    ).toContainEqual({
-      skillId: 'linear',
-      credentialBindings: {},
-    });
-  }, 60_000);
 });
 
 // ---------------------------------------------------------------------------

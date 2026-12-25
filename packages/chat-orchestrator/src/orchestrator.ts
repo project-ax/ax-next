@@ -365,22 +365,6 @@ export interface AgentInvokeInput {
   maxTurns?: number;
 }
 
-// JIT (design §7/§11.5) — apply a user-approved capability grant. All fields
-// are domain identifiers (a `skillId` is a catalog id); NO backend vocabulary
-// (sha/pod/socket/bucket/generation/session-row) and NO secret: that lives in
-// the host credential store (TASK-35) and never enters this payload, the model,
-// the transcript, or SSE. The grant widens nothing: a skill has no hosts or
-// slots.
-export interface ApplyCapabilityGrantInput {
-  conversationId: string;
-  userId: string;
-  agentId: string;
-  skillId: string;
-}
-export interface ApplyCapabilityGrantOutput {
-  attached: boolean;
-}
-
 // TASK-688 — Stop cancels the in-flight turn. Domain identifiers in, a boolean
 // out: NO backend vocabulary (session ids, inbox cursors, pod names) crosses
 // this hook. `interrupted:true` means "a stop is on its way to the turn" (queued
@@ -1913,10 +1897,6 @@ export function createOrchestrator(
   onChatEnd(ctx: AgentContext, payload: { outcome: AgentOutcome }): Promise<void>;
   onTurnEnd(ctx: AgentContext, payload?: { reqId?: string; foldedReqIds?: unknown; role?: unknown }): void;
   onSessionTerminate(ctx: AgentContext, payload: { sessionId?: string }): Promise<void>;
-  applyCapabilityGrant(
-    ctx: AgentContext,
-    input: ApplyCapabilityGrantInput,
-  ): Promise<ApplyCapabilityGrantOutput>;
   interruptTurn(
     ctx: AgentContext,
     input: AgentInterruptInput,
@@ -1987,32 +1967,21 @@ export function createOrchestrator(
   const stopRequestedReqIds = new Set<string>();
   // TASK-1127 — the conversation of every agent:invoke in flight: reqId →
   // ctx.conversationId, from the runAgentInvoke wrapper's first instruction
-  // to its finally. A skill grant asks `invokeInFlightFor` before it ends the
-  // conversation's session (retireOrMarkForSkillGrant). It must see a turn
-  // that the session-level signals can't see yet: one still being assembled
-  // or cold-spawning (no waiter before registerWaiter), and one routed into
-  // the session but not yet bound to the conversation (no active_req_id
-  // before its bind). A changed skill list asks it for the same reason, about
-  // the conversation's OTHER requests (`replyRunning`). Bounded by the
-  // wrapper's finally, like the two sets above, and in-memory +
-  // single-replica like them.
+  // to its finally. Before a changed skill list ends the conversation's
+  // session, it asks `invokeInFlightFor` about the conversation's OTHER
+  // requests (`replyRunning`). It must see a turn that the session-level
+  // signals can't see yet: one still being assembled or cold-spawning (no
+  // waiter before registerWaiter), and one routed into the session but not
+  // yet bound to the conversation (no active_req_id before its bind).
+  // Bounded by the wrapper's finally, like the two sets above, and in-memory
+  // + single-replica like them.
   const invokeConversationByReqId = new Map<string, string>();
-  function invokeInFlightFor(conversationId: string | undefined, exceptReqId?: string): boolean {
+  function invokeInFlightFor(conversationId: string | undefined, exceptReqId: string): boolean {
     for (const [reqId, inFlight] of invokeConversationByReqId) {
       if (inFlight === conversationId && reqId !== exceptReqId) return true;
     }
     return false;
   }
-  // TASK-1127 — reqIds of the agent:invokes that were in flight when a skill
-  // grant landed for their conversation (retireOrMarkForSkillGrant flags each
-  // one). The grant may have had no session to mark: it can't find a turn's
-  // session until that session is up (warm) and the row names it, and a
-  // failed row lookup marks only the sessions already warm (TASK-1150,
-  // markWarmSessionsOf). So a flagged turn marks the session it runs on
-  // itself (markIfSkillGrantFlagged): a cold spawn as soon as its session is
-  // up, any turn as it ends. Only ever holds reqIds of the registry above,
-  // and cleared by the same finally, so it is bounded the same way.
-  const skillGrantDuringReqIds = new Set<string>();
   // Reactive egress wall (TASK-37) — dedup raised host-grant cards per
   // (sessionId, host) so repeated 403s to the same blocked host don't spam the
   // stream with duplicate cards. Cleared per session in onSessionTerminate (the
@@ -2219,14 +2188,12 @@ export function createOrchestrator(
   ): Promise<void> {
     const sessionId = payload?.sessionId;
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
-    // If this session was marked to restart at its next turn (a skill granted
-    // while a turn was in flight: TASK-1127), prune it now — the session is
-    // gone, so the entry would never be consumed and would leak indefinitely.
-    // BEFORE the waiter check below: a marked session usually goes idle, with no
-    // waiter left (the idle reaper; a grant ending it once its turn is over),
-    // and that early return would skip this. Both session stores refuse a second
-    // `session:create` for an id, so the mark of a live session is never pruned
-    // by an old session's teardown.
+    // If no message may join this session any more (respawnSessions), prune the
+    // mark now — the session is gone, so the entry would never be consumed and
+    // would leak indefinitely. BEFORE the waiter check below: a marked session
+    // usually has no waiter left, and that early return would skip this. Both
+    // session stores refuse a second `session:create` for an id, so the mark of
+    // a live session is never pruned by an old session's teardown.
     respawnSessions.delete(sessionId);
     // Dev services on demand — a terminated sandbox gives back its cap slot,
     // busy or idle (before the waiter check's early return, like the mark).
@@ -2555,13 +2522,13 @@ export function createOrchestrator(
 
   // TASK-1150 — the request the conversation's row binds to this session, or
   // null. That binding is the host's durable "a turn may be running"
-  // (agent:interrupt and the skill grant read it the same way), and the only
-  // sign of a decision continuation, which has no agent:invoke. Host-written
-  // only: a channel binds it when it posts a turn or approves a continuation,
-  // this orchestrator when it routes or spawns one, and @ax/conversations
-  // clears it when that turn ends. Read with the entry's spawn-time
-  // conversation and user, never the arming ctx's. Null with no conversation
-  // on the entry or no conversations:get. Throws what the read throws.
+  // (agent:interrupt reads it the same way), and the only sign of a decision
+  // continuation, which has no agent:invoke. Host-written only: a channel
+  // binds it when it posts a turn or approves a continuation, this
+  // orchestrator when it routes or spawns one, and @ax/conversations clears it
+  // when that turn ends. Read with the entry's spawn-time conversation and
+  // user, never the arming ctx's. Null with no conversation on the entry or no
+  // conversations:get. Throws what the read throws.
   async function turnBoundTo(
     ctx: AgentContext,
     sessionId: string,
@@ -2685,52 +2652,14 @@ export function createOrchestrator(
     return () => clearInterval(interval);
   }
 
-  // Sessions a skill grant marked: they must re-spawn next turn (the runner
-  // reads skills only at spawn, "frozen at spawn", design §D6). MARK-ONLY, for
-  // a grant that lands while a turn is in flight (retireOrMarkForSkillGrant,
-  // TASK-1127; a grant ends an idle session at once instead, and a turn it
-  // flagged marks the session it runs on itself: markIfSkillGrantFlagged).
-  // Consumed (terminate + fresh spawn) at the next turn's routing decision.
-  // In-memory + single-replica — same posture as the warm-session map. A skill
-  // a person saved needs no mark: every message compares the turn's skill list
-  // with the one its session opened with (changedTurnSkillsKey).
+  // Warm sessions that are being closed but may still run, and still be named by
+  // their conversation: one whose terminate failed, and one that is killed
+  // because it didn't take the message that opened it. No message may join one;
+  // the next that is routed there gets a fresh sandbox instead. In-memory +
+  // single-replica — same posture as the warm-session map. A skill a person
+  // saved needs no mark: every message compares the turn's skill list with the
+  // one its session opened with (changedTurnSkillsKey).
   const respawnSessions = new Set<string>();
-
-  // TASK-1127 — a turn a skill grant flagged (skillGrantDuringReqIds) marks
-  // the session it runs on, because the grant may not have been able to.
-  // Asked when a cold spawn's session comes up, before any turn can be routed
-  // into it, and when any turn ends. A session already marked is left alone,
-  // so a flagged turn never re-marks it (the grant's own mark logs on its own
-  // path, so one grant can still log twice). Only a warm session: its handle.exited
-  // cleanup prunes the mark when it goes, so a mark can't outlive it.
-  function markIfSkillGrantFlagged(ctx: AgentContext, sessionId: string): void {
-    if (!skillGrantDuringReqIds.has(ctx.reqId)) return;
-    if (!warmSessions.has(sessionId) || respawnSessions.has(sessionId)) return;
-    respawnSessions.add(sessionId);
-    ctx.logger.info('skill_grant_restart_deferred', { sessionId });
-  }
-
-  // TASK-1150 — a skill grant whose row read failed (retireOrMarkForSkillGrant)
-  // can't tell which session serves the conversation, or whether it's busy.
-  // So it marks every warm session this host opened for that conversation AND
-  // that user, by the ids the entry recorded at spawn: a mark restarts a
-  // session only at its next routed turn, and never cuts the turn running
-  // there. The user filter keeps the grant from marking anyone else's session,
-  // even for a caller that skipped its ownership check (its own ACL'd read is
-  // the one that failed). A session already marked is left alone, so it logs
-  // once.
-  function markWarmSessionsOf(
-    ctx: AgentContext,
-    conversationId: string,
-    userId: string,
-  ): void {
-    for (const [sessionId, entry] of warmSessions) {
-      if (entry.conversationId !== conversationId || entry.userId !== userId) continue;
-      if (respawnSessions.has(sessionId)) continue;
-      respawnSessions.add(sessionId);
-      ctx.logger.info('skill_grant_restart_deferred', { sessionId });
-    }
-  }
 
   // TASK-612 — the second reason a warm session is retired at its next turn:
   // its system prompt is older than something it carries. @ax/agents fires
@@ -4445,9 +4374,8 @@ export function createOrchestrator(
   // reqId is "pending" from the very first instruction (before chat:start,
   // before any await) until its user message is queued
   // (`afterUserMessageQueued`), and "in flight" for its conversation over the
-  // same span until the invoke ends. All of it, a skill grant's flag on the
-  // reqId included, is cleared on every exit — early return, throw, or a
-  // normal end — so it stays bounded.
+  // same span until the invoke ends. All of it is cleared on every exit —
+  // early return, throw, or a normal end — so it stays bounded.
   async function runAgentInvoke(
     ctx: AgentContext,
     input: AgentInvokeInput,
@@ -4493,7 +4421,6 @@ export function createOrchestrator(
       stopRequestedReqIds.delete(ctx.reqId);
       invokeConversationByReqId.delete(ctx.reqId);
       resumeSeqAtInvokeStart.delete(ctx.reqId);
-      skillGrantDuringReqIds.delete(ctx.reqId);
       releaseRetireHold(ctx.reqId);
       // A cap slot no sandbox took (a refused or failed spawn, a restart
       // called off) goes back now, however the request ended.
@@ -4840,7 +4767,7 @@ export function createOrchestrator(
           if (modeChanged && sessionBusy(candidate)) {
             busyInOtherMode = true;
           } else if (aliveResult.alive) {
-            const skillsDirty = respawnSessions.has(candidate);
+            const closing = respawnSessions.has(candidate);
             const augmentStale = isAugmentStale(candidate, ctx.agentId);
             // A database row can outlive the host's runner handle and proxy
             // registration. Reopen the durable conversation after restart;
@@ -4897,7 +4824,7 @@ export function createOrchestrator(
               routineRetire ||
               lifetimeShort ||
               serviceSetChanged ||
-              skillsDirty ||
+              closing ||
               augmentStale ||
               hostSessionMissing ||
               rotationFailed;
@@ -4939,17 +4866,16 @@ export function createOrchestrator(
               continue;
             }
             if (alreadyRetired || rotationFailed || connectorsChanged || skillListChanged || connectorSignedIn) {
-              // B3: this session's skills changed since it spawned (the runner
-              // freezes the projection at spawn): a skill was granted while a
-              // turn was in flight (TASK-1127). Retire it and fall through to
-              // a fresh spawn that re-derives the projection.
+              // B3: something this session froze at spawn has changed, or it was
+              // being closed already (respawnSessions). Retire it and fall
+              // through to a fresh spawn that reads everything again.
               //
               // This usually runs between turns, but not always. A turn routed
               // here while the session still runs another one retires it under
               // that turn: a second tab, or a Slack message after the grace
               // period or the cap already ended its reply. The running turn
               // ends `sandbox-terminated`, and a continuation just stops.
-              // channel-web's re-POST after a skill Connect waits for a running
+              // channel-web's re-POST after a Connect waits for a running
               // reply to end first, and sends nothing if it outlasts the wait
               // (TASK-1150). (The routine-turn and mode-change reasons fire
               // only on an idle session, see above. A routine turn routed into
@@ -5013,8 +4939,8 @@ export function createOrchestrator(
                         ? 'host-session-lost'
                         : serviceSetChanged
                           ? 'service-set-changed'
-                          : skillsDirty
-                            ? 'skills-changed'
+                          : closing
+                            ? 'session-closing'
                             : augmentStale
                               ? 'system-prompt-augment-changed'
                               : rotationFailed
@@ -5389,11 +5315,6 @@ export function createOrchestrator(
         }
         await fireChatEvent('chat:end', ctx, { outcome });
       }
-      // TASK-1127 — a skill grant flagged this turn but couldn't mark the
-      // session it runs on (belt and braces: since TASK-1150 a grant whose
-      // read fails marks the conversation's warm sessions itself). Mark it
-      // now: its next turn restarts it.
-      if (waitSessionId !== '') markIfSkillGrantFlagged(ctx, waitSessionId);
       // No handle.kill() — we did not open this sandbox.
       return outcome;
     }
@@ -6542,7 +6463,7 @@ export function createOrchestrator(
             forgetSessionConnectors(sessionId);
             turnSkillsBySession.delete(sessionId);
             forgetSessionServices(sessionId);
-            // And its restart mark (TASK-1127). The session:terminate
+            // And its restart mark (respawnSessions). The session:terminate
             // subscriber prunes it too, but only when that event arrives: a
             // backend whose terminate on exit fails never sends it.
             respawnSessions.delete(sessionId);
@@ -6551,13 +6472,6 @@ export function createOrchestrator(
             }
           })
           .catch(() => undefined);
-        // TASK-1127 — the session is up: a turn can be routed into it from
-        // here whenever the row already names it (channel-web binds the row
-        // at POST; a routing retire rebinds it before the open), ahead of this
-        // turn's own bind below. A skill grant that flagged this turn while it
-        // was cold-spawning found no session to mark, so mark it now, in the
-        // same step that made it warm.
-        markIfSkillGrantFlagged(ctx, sessionId);
       }
     } catch (err) {
       unregisterWaiter(sessionId, ctx.reqId);
@@ -6846,14 +6760,6 @@ export function createOrchestrator(
     //    session:terminate is fired by the sandbox provider's own exit
     //    handler, so we don't call it here — that would double-fire.
     const keepWarm = keepAlive && outcome.kind === 'complete';
-    // TASK-1127 — a skill grant flagged this turn after its session came up
-    // and still couldn't mark it: the row didn't name the session yet (the
-    // grant landed before this turn's bind, on a channel that doesn't bind at
-    // POST). (Since TASK-1150 a grant whose row read fails marks the
-    // conversation's warm sessions itself.) Mark it now: its next turn
-    // restarts it with the skill. Only a session kept warm: a killed one
-    // restarts anyway.
-    if (keepWarm) markIfSkillGrantFlagged(ctx, sessionId);
     if (!keepWarm) {
       try {
         await handle.kill();
@@ -7018,57 +6924,6 @@ export function createOrchestrator(
       });
   }
 
-  // JIT (design §7/§11.5): apply a user-approved capability grant, then make
-  // the conversation's session restart so the NEXT turn re-spawns with the
-  // skill and resumes (the runner reads skills only at session init — main.ts
-  // "frozen at spawn"). The session is ended now when it's idle, and marked to
-  // restart at its next turn when a turn is in flight there (TASK-1127,
-  // retireOrMarkForSkillGrant). Host-side only; never an IPC action. This hook
-  // is the control-plane prep, not the answer turn: after a successful
-  // Connect, channel-web's workspace re-POSTs the person's last message
-  // (`resumeAfterGrant`); Slack asks them to send it again.
-  async function applyCapabilityGrant(
-    ctx: AgentContext,
-    input: ApplyCapabilityGrantInput,
-  ): Promise<ApplyCapabilityGrantOutput> {
-    // TASK-100 — a catalog skill declares NO credential slots, so the attachment
-    // carries no credential bindings: "granting" a skill simply attaches it for
-    // the user. No spawn reads the attachment: a turn's skills are the ones
-    // `skills:for-turn` lists. A connector the skill names is attached to the
-    // agent, and its credentials bound, by the connector flow, not here.
-    const credentialBindings: Record<string, string> = {};
-
-    // 3. Attach for the user (TASK-33). Errors propagate as PluginError — the
-    //    caller (the decision endpoint) maps them to an HTTP error.
-    let attached = false;
-    if (bus.hasService('skills:attach-for-user')) {
-      const r = await bus.call<
-        {
-          userId: string;
-          agentId: string;
-          skillId: string;
-          credentialBindings: Record<string, string>;
-        },
-        { created: boolean }
-      >('skills:attach-for-user', ctx, {
-        userId: input.userId,
-        agentId: input.agentId,
-        skillId: input.skillId,
-        credentialBindings,
-      });
-      attached = r.created;
-    }
-
-    // 4. End the conversation's live session if it's idle, or mark it to
-    //    restart at its next turn if a turn is in flight, so the next turn
-    //    takes the fresh path → fresh sandbox + options.resume (it reads the
-    //    now-attached skill). session:terminate clears active_session_id (not
-    //    runner_session_id), so resume survives.
-    await retireOrMarkForSkillGrant(ctx, input.conversationId, input.userId);
-
-    return { attached };
-  }
-
   // TASK-688 — Stop. Interrupt the conversation's in-flight turn: queue
   // `{ type: 'interrupt' }` into its live session's inbox. The runner stops the
   // running model call / tool and STAYS WARM for the next message — that is the
@@ -7078,9 +6933,8 @@ export function createOrchestrator(
   //
   // ACL: `conversations:get` filters by userId (then agents:resolve), so a
   // foreign or unknown conversation throws not-found/forbidden. Those
-  // PluginErrors PROPAGATE on purpose (unlike activeAliveSession, which
-  // swallows) — the route maps them to a 404 and must never see a bare `false`
-  // for a conversation the caller doesn't own.
+  // PluginErrors PROPAGATE on purpose — the route maps them to a 404 and must
+  // never see a bare `false` for a conversation the caller doesn't own.
   async function interruptTurn(
     ctx: AgentContext,
     input: AgentInterruptInput,
@@ -7154,142 +7008,11 @@ export function createOrchestrator(
     return { interrupted: true };
   }
 
-  // TASK-1127 — what a skill grant does to the conversation's session, once the
-  // skill is attached.
-  //
-  // Why: a session reads its skills only at spawn, so it must restart to pick
-  // the skill up — but ending it under a running turn loses that turn. The
-  // runner's posts get 401 and it exits at its next inbox pull, an
-  // agent:invoke waiter gets `sandbox-terminated` (which @ax/conversations
-  // saves into the thread), and a decision continuation's follower just waits.
-  //
-  // So the session is ended now only when it's idle. While a turn is in
-  // flight it is MARKED instead (`respawnSessions`), and the routing retires it
-  // at its next turn. In flight means either:
-  //   - an agent:invoke for this conversation is still in runAgentInvoke
-  //     (`invokeInFlightFor`): a routed turn that's running, one still being
-  //     assembled or cold-spawning, or one routed but not yet bound;
-  //   - the row's `activeReqId` is bound: the host's durable "a turn may be
-  //     running", read the same way by agent:interrupt and the idle reaper.
-  //     It is the only signal for a decision continuation, which has no
-  //     agent:invoke: channel-web and (TASK-1150) channel-slack bind its
-  //     reqId at approve time. A stale binding (a refused turn, TASK-1063)
-  //     reads as busy too: that session restarts at its next turn instead of
-  //     now, which loses nothing.
-  //
-  // The routing retires a marked session at its next routed turn even while
-  // it is still busy (a second tab, or a Slack message after its reply's
-  // grace period or cap). channel-web's re-POST after a skill Connect waits
-  // for a running reply to end first (TASK-1150), so it normally meets an
-  // idle session.
-  //
-  // An idle session whose terminate fails is marked too (the failure is
-  // logged): it may have survived, still named by the row, and its next turn
-  // must not be served with the old skills. So are the conversation's warm
-  // sessions when the row can't be read at all (TASK-1150): that read is the
-  // one that tells idle from busy.
-  async function retireOrMarkForSkillGrant(
-    ctx: AgentContext,
-    conversationId: string,
-    userId: string,
-  ): Promise<void> {
-    // First, synchronously, before the lookup's first await: flag every turn
-    // of this conversation in flight now (`skillGrantDuringReqIds`). The
-    // lookup can't find a cold-spawning turn's session until it is up (warm)
-    // and the row names it, a failed lookup can't tell which session serves
-    // the conversation (its warm sessions are marked instead), and the
-    // skills a cold spawn read may predate the attach. So a flagged turn marks
-    // the session it runs on itself (markIfSkillGrantFlagged): a cold spawn
-    // as soon as its session is up, any turn as it ends. Flagged before the
-    // await, a turn that ends while the lookup runs is still flagged. The
-    // caller attaches first, so a turn that starts after this reads the skill.
-    // A turn flagged before its own skill read already has the skill, and its
-    // mark still restarts the session at the next routed turn. A turn routed in
-    // while it is still running retires it under that turn, so a spare mark
-    // can cost a running turn.
-    // The ownership check comes after this (the lookup), so for the flag this
-    // relies on the caller, which reads `conversations:get` as the user
-    // first; a flag can only restart a session, never widen one.
-    for (const [reqId, inFlight] of invokeConversationByReqId) {
-      if (inFlight === conversationId) skillGrantDuringReqIds.add(reqId);
-    }
-    const live = await activeAliveSession(ctx, conversationId, userId);
-    // The read failed, so idle can't be told from busy: mark the
-    // conversation's warm sessions (TASK-1150). Scanned even when a turn is
-    // flagged: a flagged turn not routed yet, or any turn routed in before a
-    // flagged one ends, must find the mark, or it runs without the skill.
-    if (live === 'lookup-failed') {
-      markWarmSessionsOf(ctx, conversationId, userId);
-      return;
-    }
-    // Nothing to end or mark now; each flagged turn marks the session it runs
-    // on (markIfSkillGrantFlagged).
-    if (live === null) return;
-    // Asked AFTER the lookup's awaits, so a turn that started meanwhile counts.
-    const bound = typeof live.activeReqId === 'string' && live.activeReqId.length > 0;
-    if (invokeInFlightFor(conversationId) || bound) {
-      respawnSessions.add(live.sessionId);
-      ctx.logger.info('skill_grant_restart_deferred', { sessionId: live.sessionId });
-      return;
-    }
-    try {
-      await bus.call('session:terminate', ctx, { sessionId: live.sessionId });
-    } catch (err) {
-      ctx.logger.warn('apply_capability_grant_retire_failed', {
-        conversationId,
-        err: err instanceof Error ? err : new Error(String(err)),
-      });
-      // The session may have survived, still named by the row, with the old
-      // skills: the next turn would route into it. Mark it, so that turn
-      // retires it instead (and spawns fresh even if that terminate fails too).
-      respawnSessions.add(live.sessionId);
-      ctx.logger.info('skill_grant_restart_deferred', { sessionId: live.sessionId });
-    }
-  }
-
-  // Resolve the conversation's ACTIVE + ALIVE session id (or null), with the
-  // row's bound request (`activeReqId`) from the same read, for the skill grant
-  // above (end or mark). Null: the row names no live session (with keepAlive,
-  // none this host keeps warm), or conversations:get / session:is-alive isn't on
-  // the bus. A read that throws (the row's or
-  // is-alive's) is logged and answers 'lookup-failed' (TASK-1150): the grant
-  // then marks the conversation's warm sessions, those opened for that user
-  // (markWarmSessionsOf), so the next turn restarts with the skill. It used
-  // to answer null, and an idle session's next turn ran without the skill.
-  async function activeAliveSession(
-    ctx: AgentContext,
-    conversationId: string,
-    userId: string,
-  ): Promise<{ sessionId: string; activeReqId: string | null } | null | 'lookup-failed'> {
-    if (!bus.hasService('conversations:get') || !bus.hasService('session:is-alive')) return null;
-    try {
-      const conv = await bus.call<ConversationsGetInput, ConversationsGetOutput>(
-        'conversations:get', ctx, { conversationId, userId },
-      );
-      const candidate = conv.conversation.activeSessionId;
-      if (candidate === null || candidate.length === 0) return null;
-      if (keepAlive && !warmSessions.has(candidate)) return null;
-      const alive = await bus.call<SessionIsAliveInput, SessionIsAliveOutput>(
-        'session:is-alive', ctx, { sessionId: candidate },
-      );
-      return alive.alive
-        ? { sessionId: candidate, activeReqId: conv.conversation.activeReqId }
-        : null;
-    } catch (err) {
-      ctx.logger.warn('active_session_lookup_failed', {
-        conversationId,
-        err: err instanceof Error ? err : new Error(String(err)),
-      });
-      return 'lookup-failed';
-    }
-  }
-
   return {
     runAgentInvoke,
     onChatEnd,
     onTurnEnd,
     onSessionTerminate,
-    applyCapabilityGrant,
     interruptTurn,
     onHttpEgress,
     onSystemPromptAugmentChanged,
