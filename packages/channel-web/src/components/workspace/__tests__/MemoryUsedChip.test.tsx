@@ -8,6 +8,7 @@
 import { freezeClock, thawClock } from '@/test-utils/time';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { isChatKept } from '@/lib/kept-chat';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { MemoryUsed, MemoryUsedStatement } from '@/lib/workspace-types';
 import { MemoryUsedChip } from '../MemoryUsedChip';
@@ -202,6 +203,15 @@ describe('MemoryUsedChip', () => {
     expect(await screen.findByText(MEMORY_USED_SINCE.replaced)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
+  });
+
+  it('keeps its chat on screen while a memory is being fixed', async () => {
+    render(<MemoryUsedChip used={used([boston], 'team')} agentId="a1" />);
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
+    expect(isChatKept()).toBe(true);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(isChatKept()).toBe(false));
   });
 
   it('"It was never right" flips the row to Fixed', async () => {

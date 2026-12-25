@@ -17,7 +17,7 @@
  * turn ends we re-read the detail so the server's durable thread replaces it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, CustomSection, Heading, Inline, Notice, Stack, Text, WorkspacePage, type WorkspaceAside } from '@project-ax/ui';
+import { Announcer, Button, CustomSection, Heading, Inline, Notice, Stack, Text, WorkspacePage, type WorkspaceAside } from '@project-ax/ui';
 import { usePanelPreference } from '@/lib/use-panel-preference';
 import { CompactSurfaceContext, useIsCompact } from '@/lib/use-compact';
 import {
@@ -33,6 +33,7 @@ import {
   focusFirstWhenReady,
   keyboardIsClaimed,
 } from '@/lib/focus-when-ready';
+import { isChatKept, untilChatMayGo } from '@/lib/kept-chat';
 import { agentConversationTarget } from '@/lib/new-agent-return-focus';
 import { HTTP_SESSION_ENDED, logRequestFailure } from '@/lib/http';
 import { StorageFullError } from '@/lib/storage-full';
@@ -72,6 +73,7 @@ import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { appendLiveCall, appendLiveText, liveReplyMessages, type LiveSegment } from '@/lib/live-segments';
 import { continuationActions } from '@/lib/continuation-actions';
 import type { SendableAttachment } from '@/lib/workspace-attachments';
+import { addToDraft, moveDraft } from '@/lib/workspace-draft-store';
 import type { PhaseKind } from '@/server/types';
 import { STOPPED_NOTICE, STOP_COPY, STOP_FALLBACK_MS } from './stop-copy';
 import { AgentConversation, approvalReadFrom, type ApprovalRead } from './AgentConversation';
@@ -814,6 +816,13 @@ export function AgentView({
   */
   const [failedTurns, setFailedTurns] = useState(0);
 
+  /** The chat the host no longer has, for as long as its words have to find another one. */
+  const goneChatRef = useRef<string | null>(null);
+  /** The chat a message from here began: whoever sent it knows why the page goes there. */
+  const startedChatRef = useRef<string | null>(null);
+  /** The chat the page went to by itself, in words, and how many times it has. */
+  const [arrival, setArrival] = useState<{ says: string; count: number } | null>(null);
+
   // What is on screen, for `load` and the stream's callbacks. A ref for the reason `decisionsRef` is one.
   const detailRef = useRef(detail);
   detailRef.current = detail;
@@ -869,25 +878,48 @@ export function AgentView({
         the sidebar switched). The first answer is about the chat that was
         left; applying it would put that one back, and the next message would
         start yet another chat.
+
+        An answer that would take the chat on screen away waits for a dialog
+        that is open in it, and by then it is old, so it is read again too.
       */
-      let shown: string | null;
-      let read: AgentDetail;
-      do {
-        shown = conversationRef.current;
+      let next: AgentDetail;
+      for (;;) {
+        const shown = conversationRef.current;
         readingRef.current = shown;
         if (shown !== null) draftRef.current = false;
-        read =
-          shown === null
-            ? await workspaceApi.agent(agentId)
-            : await workspaceApi.agent(agentId, shown).catch((e: unknown) => {
-                if (toReadOutcome(e) !== 'gone') throw e;
-                return workspaceApi.agent(agentId);
-              });
-      } while (seq === loadSeqRef.current && conversationRef.current !== shown);
-      // A newer read is out (a turn ended, a chat was switched): its answer
-      // is the one to show, and this older one must not land on top of it.
-      if (seq !== loadSeqRef.current) return;
-      const next = draftRef.current ? asEmptyChat(read) : read;
+        const onScreen = detailRef.current;
+        let read: AgentDetail;
+        if (shown === null) {
+          read = await workspaceApi.agent(agentId);
+        } else {
+          const holdsSend = onScreen !== null && goesElsewhere(onScreen.conversationId, shown);
+          read = await (holdsSend ? workspaceApi.agent(agentId, shown, { holdsSend }) : workspaceApi.agent(agentId, shown)).catch(
+            (e: unknown) => {
+              if (toReadOutcome(e) !== 'gone') throw e;
+              goneChatRef.current = shown;
+              return workspaceApi.agent(agentId);
+            },
+          );
+        }
+        // A newer read is out (a turn ended, a chat was switched): its answer
+        // is the one to show, and this older one must not land on top of it.
+        if (seq !== loadSeqRef.current) return;
+        if (conversationRef.current !== shown) continue;
+        next = draftRef.current ? asEmptyChat(read) : read;
+        if (!isChatKept() || detailRef.current?.conversationId === next.conversationId) break;
+        await untilChatMayGo();
+        if (seq !== loadSeqRef.current) return;
+      }
+      const left = detailRef.current?.agent.id === next.agent.id ? detailRef.current : null;
+      if (goneChatRef.current !== null) {
+        moveDraft(agentId, goneChatRef.current, next.conversationId);
+        goneChatRef.current = null;
+      }
+      if (left !== null && left.conversationId !== next.conversationId && next.conversationId !== startedChatRef.current) {
+        const name = chatsFromDetail(next).find((c) => c.id === next.conversationId)?.title;
+        const says = name === undefined ? 'Now showing a new chat.' : `Now showing another chat: ${name}`;
+        setArrival((prev) => ({ says, count: (prev?.count ?? 0) + 1 }));
+      }
       /*
         A receipt answered in this thread outlives the re-read that follows
         the answer — see `keepAnsweredApprovals`. Only within ONE
@@ -915,6 +947,12 @@ export function AgentView({
       if (turnOverRef.current) resetLiveTurn();
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
+      // Nor does an error page take away what is open in the chat.
+      if (isChatKept()) {
+        await untilChatMayGo();
+        if (seq === loadSeqRef.current) void load();
+        return;
+      }
       // The operator's half goes to the console; the reader's half is chosen
       // from the kind, not carried out of the error as a string.
       logRequestFailure(e, 'workspace-agent');
@@ -1089,6 +1127,8 @@ export function AgentView({
     setSwitchError(null);
     try {
       const next = await workspaceApi.agent(agentId, conversationId ?? undefined);
+      // It can take a while, and by now a dialog can be open in the chat that is still here.
+      await untilChatMayGo();
       // Another chat was picked while this one was opening: that one wins.
       if (epoch !== viewEpochRef.current) return;
       draftRef.current = false;
@@ -1099,7 +1139,9 @@ export function AgentView({
     } catch (e) {
       if (epoch !== viewEpochRef.current) return;
       logRequestFailure(e, 'workspace-agent-switch-chat');
-      setSwitchError({ outcome: toReadOutcome(e), conversationId });
+      const outcome = toReadOutcome(e);
+      if (outcome === 'gone') moveDraft(agentId, conversationId, detailRef.current?.conversationId ?? null);
+      setSwitchError({ outcome, conversationId });
     }
     onChanged();
   };
@@ -1657,6 +1699,7 @@ export function AgentView({
         if (epoch !== viewEpochRef.current) return;
         setSent({ text, attachments: files, resendable: false });
         const started = target === null;
+        if (started) startedChatRef.current = conversationId;
         aimAt(conversationId);
         // An empty new chat on screen is this one from now on. In the ref too: `load` below looks at it.
         const named = (d: AgentDetail | null) => (d === null || d.conversationId !== null ? d : { ...d, conversationId });
@@ -1696,7 +1739,15 @@ export function AgentView({
           re-read would point the ref straight back at it. Only while the
           composer is still aimed at the chat that refused.
         */
-        if (kind === 'gone') aimAt(null);
+        if (kind === 'gone') {
+          aimAt(null);
+          // So the words go back where they were written, and with that chat to the one that comes instead.
+          if (target !== null) {
+            addToDraft(agentId, detailRef.current?.conversationId ?? null, text);
+            goneChatRef.current = target;
+            setSent(null);
+          }
+        }
         if (e instanceof ConversationReadOnlyError) refusedReadOnlyIdRef.current = target;
         setTurnError({
           kind,
@@ -1714,9 +1765,16 @@ export function AgentView({
   /**
    * Every message from this page goes out here, with the chat it was written under. False when the next message goes to
    * another one: then nothing is sent, and whoever asked keeps the words.
+   *
+   * Unless a dialog keeps this chat: then what is sent comes from there, and there is no other way on. So this chat
+   * stays, and the other one's reply is there when somebody opens it.
    */
   const send = (from: string | null, text: string, attachments?: readonly SendableAttachment[]): boolean => {
-    if (goesElsewhere(from, conversationRef.current)) return false;
+    if (goesElsewhere(from, conversationRef.current)) {
+      if (!isChatKept()) return false;
+      leaveChat();
+      aimAt(from);
+    }
     void post(text, attachments);
     return true;
   };
@@ -1771,6 +1829,18 @@ export function AgentView({
     focusChatTitle.current = false;
     chatTitleRef.current?.focus();
   }, [settingsSection]);
+  /*
+    The page went to another chat by itself. Whoever was typing would go on typing in that one, so the keyboard goes to
+    the title, and the name of the chat is said. Not when it is somewhere else: in the sidebar, in a panel, or in a
+    dialog over the page.
+  */
+  useEffect(() => {
+    if (arrival === null) return;
+    const at = document.activeElement;
+    if (!keyboardIsClaimed(document) || (at !== null && at.closest('aside, [role="dialog"], [role="alertdialog"]') === null)) {
+      chatTitleRef.current?.focus();
+    }
+  }, [arrival]);
   useEffect(() => {
     // REPLACE: a push would leave the settings address one Back away, and Back would bounce straight here again.
     if (!canManage && settingsSection !== null) onTab('chat', { replace: true });
@@ -2411,6 +2481,7 @@ export function AgentView({
             />
           </WorkspacePage>
           <LearnedAnnouncer announcement={learned.announcement} />
+          <Announcer sequence={arrival?.count}>{arrival?.says ?? ''}</Announcer>
         </KeptMountedPage>
       </CustomSection>
     </MemoryFixesContext.Provider>

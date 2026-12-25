@@ -19,6 +19,7 @@
 import { useContext, useRef, useState } from 'react';
 import { BookOpen } from 'lucide-react';
 import { MemoryUsedScope } from '@/composites/MemoryUsedScope';
+import { useKeepsChat } from '@/lib/kept-chat';
 import { MemoryFixesContext, useFixLedger } from '@/lib/use-conversation-memory';
 import type { MemoryUsed, MemoryUsedStatement } from '@/lib/workspace-types';
 import { MemoryFixDialog, MemoryReceipt, useMemoryReceipt } from './MemoryCorrection';
@@ -48,6 +49,7 @@ const noop = () => {};
 
 export function MemoryUsedChip({ used, agentId }: { used: MemoryUsed; agentId: string }) {
   const [fixTarget, setFixTarget] = useState<MemoryUsedStatement | null>(null);
+  useKeepsChat(fixTarget !== null);
   /*
     Which rows have been fixed since this answer is the CONVERSATION's to
     know, not this chip's (TASK-643): a fix saved here has to show in the

@@ -36,6 +36,7 @@ const streamMock = vi.mocked(workspaceApi.streamReply);
 
 const HERE = 'c-here';
 const OTHER = 'c-other';
+const LAST = 'c-last';
 const GRANT = { reqId: 'r-grant', text: 'check my linear', conversationId: OTHER, attachments: [] };
 const WAITING = 'Opening another chat. Your draft stays here.';
 const EDITABLE = decisionFixture({ conversationId: HERE, preview: { meta: '', body: 'Dear Sam' } });
@@ -49,7 +50,7 @@ function chat(conversationId: string): AgentDetail {
       ...(conversationId === HERE ? [{ kind: 'approval' as const, id: 'ap', decisionId: EDITABLE.id }] : []),
     ],
     decisions: { status: 'ok' },
-    past: [],
+    past: [HERE, OTHER, LAST].map((id) => ({ id, title: `The ${id} chat`, lastActivityAt: '2026-12-25T09:00:00Z' })),
     memory: { rules: { status: 'unavailable', doc: null } },
   };
 }
@@ -228,38 +229,118 @@ describe('a permission from another chat, answered in this one', () => {
     await waitFor(() => expect(sendMock).toHaveBeenCalledWith({ agentId: 'a-quill', conversationId: OTHER, text: GRANT.text }));
   });
 
-  it('nor a draft edited on a card here, which stays as it is', async () => {
-    const onDismiss = vi.fn();
-    vi.mocked(workspaceApi.decision).mockResolvedValue({ decision: { ...EDITABLE, status: 'dismissed' } });
-    await show({ decisions: [EDITABLE], onDismiss });
-    holdOther();
-    shell.answerGrant();
-    await act(async () => stream.onDone());
-    fireEvent.click(screen.getByRole('button', { name: 'Edit first' }));
-    const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Draft'), { target: { value: 'Hi Sam' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Ask for this version' }));
-    expect(await within(dialog).findByText(/couldn’t ask for that edit/)).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Draft')).toHaveValue('Hi Sam');
-    expect(sendMock).not.toHaveBeenCalled();
-    expect(onDismiss).not.toHaveBeenCalled();
+  describe('waits for a draft that is being edited on a card here', () => {
+    const editing = () => within(screen.getByRole('dialog'));
+    const edit = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Edit first' }));
+      fireEvent.change(editing().getByLabelText('Draft'), { target: { value: 'Hi Sam' } });
+    };
+    beforeEach(() => {
+      vi.mocked(workspaceApi.decision).mockResolvedValue({ decision: { ...EDITABLE, status: 'dismissed' } });
+    });
+
+    it('and comes when that is closed, as it is by then', async () => {
+      await show({ decisions: [EDITABLE] });
+      holdOther();
+      shell.answerGrant();
+      edit();
+      await act(async () => gate!.open());
+      expect(editing().getByLabelText('Draft')).toHaveValue('Hi Sam');
+      const readsBefore = agentMock.mock.calls.length;
+      fireEvent.click(editing().getByRole('button', { name: 'Cancel' }));
+      expect(await screen.findByText(`in ${OTHER}`)).toBeInTheDocument();
+      expect(agentMock.mock.calls.slice(readsBefore).map((c) => c[1])).toEqual([OTHER]);
+    });
+
+    it('nor does a page that says it can’t be read take it away', async () => {
+      await show({ decisions: [EDITABLE] });
+      holdOther();
+      shell.answerGrant();
+      edit();
+      await act(async () => gate!.fail());
+      expect(editing().getByLabelText('Draft')).toHaveValue('Hi Sam');
+      gate = null;
+      fireEvent.click(editing().getByRole('button', { name: 'Cancel' }));
+      expect(await screen.findByText(`in ${OTHER}`)).toBeInTheDocument();
+    });
+
+    it('nor does a chat picked in the sidebar that took long to open', async () => {
+      await show({ decisions: [EDITABLE] });
+      holdOther();
+      shell.open(OTHER);
+      edit();
+      await act(async () => gate!.open());
+      expect(editing().getByLabelText('Draft')).toHaveValue('Hi Sam');
+      fireEvent.click(editing().getByRole('button', { name: 'Cancel' }));
+      expect(await screen.findByText(`in ${OTHER}`)).toBeInTheDocument();
+    });
+
+    // The dialog is over everything, so closing it would be the only other way on, and that loses the words.
+    it('and what it asks for goes to this chat, which then stays', async () => {
+      await show({ decisions: [EDITABLE], onDismiss: vi.fn() });
+      holdOther();
+      shell.answerGrant();
+      edit();
+      await act(async () => gate!.open());
+      fireEvent.click(editing().getByRole('button', { name: 'Ask for this version' }));
+      await waitFor(() => expect(sendMock).toHaveBeenCalledOnce());
+      expect(sendMock.mock.calls[0]![0]).toMatchObject({ conversationId: HERE, text: expect.stringMatching(/\n\nHi Sam$/) as string });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await act(async () => {});
+      expect(screen.getByText(`in ${HERE}`)).toBeInTheDocument();
+      expect(screen.queryByText(`in ${OTHER}`)).toBeNull();
+      // The other chat's reply, still on its way, isn't drawn in this one, and is there when that chat is opened.
+      expect(streamMock).toHaveBeenLastCalledWith('r-sent', expect.anything());
+      agentMock.mockImplementation(async (_id, conversationId = HERE) => ({ ...chat(conversationId), liveReqId: conversationId === OTHER ? GRANT.reqId : null }));
+      shell.open(OTHER);
+      await screen.findByText(`in ${OTHER}`);
+      await waitFor(() => expect(streamMock).toHaveBeenLastCalledWith(GRANT.reqId, expect.objectContaining({ resume: true })));
+    });
+
+    it('also when the permission is answered while the card asks for the draft', async () => {
+      let dismissed!: () => void;
+      const onDismiss = () => new Promise<void>((resolve) => (dismissed = resolve));
+      await show({ decisions: [EDITABLE], onDismiss });
+      edit();
+      fireEvent.click(editing().getByRole('button', { name: 'Ask for this version' }));
+      shell.answerGrant();
+      await act(async () => dismissed());
+      await waitFor(() => expect(sendMock).toHaveBeenCalledOnce());
+      expect(sendMock.mock.calls[0]![0]).toMatchObject({ conversationId: HERE });
+    });
   });
 
-  it('nor when the permission is answered while the card asks for the draft', async () => {
-    let dismissed!: () => void;
-    const onDismiss = () => new Promise<void>((resolve) => (dismissed = resolve));
-    vi.mocked(workspaceApi.decision).mockResolvedValue({ decision: { ...EDITABLE, status: 'dismissed' } });
-    await show({ decisions: [EDITABLE], onDismiss });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit first' }));
-    const dialog = screen.getByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Draft'), { target: { value: 'Hi Sam' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Ask for this version' }));
-    holdOther();
+  it('takes the keyboard out of the message box and says which chat it is', async () => {
+    await show();
+    field().focus();
+    type('half a sent');
     shell.answerGrant();
-    await act(async () => dismissed());
-    expect(await within(dialog).findByText(/couldn’t ask for that edit/)).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Draft')).toHaveValue('Hi Sam');
-    expect(sendMock).not.toHaveBeenCalled();
+    await screen.findByText(`in ${OTHER}`);
+    expect(screen.getByRole('heading', { level: 1, name: 'Quill' })).toHaveFocus();
+    expect(screen.getByText(`Now showing another chat: The ${OTHER} chat`)).toHaveAttribute('aria-live', 'polite');
+    // The next one too, by the same name.
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    const said = screen.getByText(`Now showing another chat: The ${OTHER} chat`).firstChild;
+    field().focus();
+    shell.answerGrant({ ...GRANT, reqId: 'r-second' });
+    await screen.findByText(`in ${OTHER}`);
+    expect(screen.getByRole('heading', { level: 1, name: 'Quill' })).toHaveFocus();
+    expect(screen.getByText(`Now showing another chat: The ${OTHER} chat`).firstChild).not.toBe(said);
+  });
+
+  it('leaves the keyboard alone when it is in the sidebar', async () => {
+    render(
+      <>
+        <aside><input aria-label="Search chats" /></aside>
+        <Shell />
+      </>,
+    );
+    await screen.findByText(`in ${HERE}`);
+    screen.getByLabelText('Search chats').focus();
+    shell.answerGrant();
+    await screen.findByText(`in ${OTHER}`);
+    expect(screen.getByLabelText('Search chats')).toHaveFocus();
   });
 
   it('that can’t be read makes way for a page that says so', async () => {
@@ -296,4 +377,96 @@ it('reads the other chat every time, also after a read of this one that took lon
   await screen.findByText(`in ${HERE}`);
   shell.answerGrant({ ...GRANT, reqId: 'r-second' });
   expect(await screen.findByText(`in ${OTHER}`)).toBeInTheDocument();
+});
+
+describe('a chat that is gone', () => {
+  const GONE = new WorkspaceApiError('/agents/a-quill', 404);
+  /** Someone deleted `HERE` elsewhere, and the page hears of it when it reads again. */
+  const gone = () =>
+    agentMock.mockImplementation(async (_id, conversationId = LAST) => {
+      if (conversationId === HERE) throw GONE;
+      return chat(conversationId);
+    });
+
+  it('leaves its draft to the chat shown instead, not sent', async () => {
+    const { rerender } = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    type('half a thought');
+    gone();
+    rerender(<Shell version={1} />);
+    await screen.findByText(`in ${LAST}`);
+    expect(field()).toHaveValue('half a thought');
+    expect(sendMock).not.toHaveBeenCalled();
+    WAYS.Enter();
+    await waitFor(() => expect(sendMock).toHaveBeenCalledWith({ agentId: 'a-quill', conversationId: LAST, text: 'half a thought' }));
+  });
+
+  it('puts it under what was begun there', async () => {
+    const { rerender } = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    type('begun here');
+    shell.open(HERE);
+    await screen.findByText(`in ${HERE}`);
+    type('half a thought');
+    gone();
+    rerender(<Shell version={1} />);
+    await screen.findByText(`in ${LAST}`);
+    expect(field()).toHaveValue('begun here\n\nhalf a thought');
+  });
+
+  it('leaves it to this chat when it was only going to be opened', async () => {
+    await show();
+    shell.open(OTHER);
+    await screen.findByText(`in ${OTHER}`);
+    type('half a thought');
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    agentMock.mockRejectedValueOnce(GONE);
+    shell.open(OTHER);
+    expect(await screen.findByText(/We could not open that conversation/)).toBeInTheDocument();
+    expect(field()).toHaveValue('half a thought');
+  });
+
+  it('gives back a message it could not take', async () => {
+    const { rerender } = render(<Shell />);
+    await screen.findByText(`in ${HERE}`);
+    type('is it done?');
+    sendMock.mockRejectedValueOnce(GONE);
+    WAYS.Enter();
+    expect(await screen.findByText(/this conversation is no longer available/)).toBeInTheDocument();
+    expect(field()).toHaveValue('is it done?');
+    // Once: in the box, and not also as if it had been said.
+    expect(screen.getAllByText('is it done?')).toHaveLength(1);
+    gone();
+    rerender(<Shell version={1} />);
+    await screen.findByText(`in ${LAST}`);
+    expect(field()).toHaveValue('is it done?');
+  });
+
+  it('starts another with the next message, and the keyboard stays where it is', async () => {
+    await show();
+    type('is it done?');
+    sendMock.mockRejectedValueOnce(GONE);
+    WAYS.Enter();
+    await screen.findByText(/this conversation is no longer available/);
+    field().focus();
+    WAYS.Enter();
+    await waitFor(() => expect(sendMock).toHaveBeenLastCalledWith({ agentId: 'a-quill', conversationId: null, text: 'is it done?' }));
+    await screen.findByText('in c-new');
+    expect(field()).toHaveFocus();
+    expect(screen.queryByText(/Now showing/)).toBeNull();
+  });
+});
+
+it('gives up sooner on the read that holds Send than on a chat that just opens', async () => {
+  await show();
+  expect(agentMock).toHaveBeenLastCalledWith('a-quill');
+  shell.open(LAST);
+  await screen.findByText(`in ${LAST}`);
+  expect(agentMock).toHaveBeenLastCalledWith('a-quill', LAST);
+  shell.answerGrant();
+  await screen.findByText(`in ${OTHER}`);
+  expect(agentMock).toHaveBeenLastCalledWith('a-quill', OTHER, { holdsSend: true });
 });

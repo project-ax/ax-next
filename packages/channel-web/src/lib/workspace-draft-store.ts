@@ -40,6 +40,23 @@ export function setDraft(agentId: string, conversationId: string | null, value: 
   else drafts.set(keyOf(agentId, conversationId), value);
 }
 
+/**
+ * A chat that is gone leaves its draft to the one shown instead. Under what is there already, so neither is lost, and
+ * whoever wrote it sees it before it goes anywhere.
+ */
+export function moveDraft(agentId: string, from: string | null, to: string | null): void {
+  const moved = getDraft(agentId, from);
+  if (from === to || moved === '') return;
+  setDraft(agentId, from, '');
+  addToDraft(agentId, to, moved);
+}
+
+/** Puts words back in a chat's composer, under what is typed there by now. */
+export function addToDraft(agentId: string, conversationId: string | null, words: string): void {
+  const there = getDraft(agentId, conversationId);
+  setDraft(agentId, conversationId, there.trim() === '' ? words : `${there}\n\n${words}`);
+}
+
 /** Test seam — reset between tests. */
 export function resetDraftsForTest(): void {
   drafts.clear();

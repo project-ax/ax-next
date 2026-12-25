@@ -866,10 +866,15 @@ function taskCheckinPath(agentId: string, routineId: string, conversationId: str
 }
 
 /**
- * How long the read of an agent and its chat may take. The page holds Send while it waits for another chat, so a host
- * that stops answering has to end as a failure. Longer than `REQUEST_TIMEOUT_MS`: this one brings the whole transcript.
+ * How long the read of an agent and its chat may take. Much longer than `REQUEST_TIMEOUT_MS`: this one brings the whole
+ * transcript, and a chat that always takes long still has to open.
  */
-export const AGENT_READ_TIMEOUT_MS = 15_000;
+export const AGENT_READ_TIMEOUT_MS = 60_000;
+/**
+ * The same read while the page holds Send for it: the next message goes to a chat that isn't on screen yet. A host that
+ * stops answering then has to end as a failure much sooner.
+ */
+export const HELD_SEND_READ_TIMEOUT_MS = 15_000;
 
 /**
  * `req` for a request to one task's own address (TASK-937): it gives up after
@@ -1667,15 +1672,15 @@ export const workspaceApi = {
    * not this agent's, so a stale id in the rail can never render someone
    * else's transcript.
    *
-   * It gives up after `AGENT_READ_TIMEOUT_MS`, as an ordinary failed read.
+   * It gives up after `AGENT_READ_TIMEOUT_MS`, as an ordinary failed read, and sooner when `holdsSend`.
    */
-  agent: (id: string, conversationId?: string) =>
+  agent: (id: string, conversationId?: string, { holdsSend = false }: { holdsSend?: boolean } = {}) =>
     req<AgentDetail>(
       `/agents/${encodeURIComponent(id)}` +
         (conversationId === undefined
           ? ''
           : `?conversationId=${encodeURIComponent(conversationId)}`),
-      { timeoutMs: AGENT_READ_TIMEOUT_MS, cache: 'no-store' },
+      { timeoutMs: holdsSend ? HELD_SEND_READ_TIMEOUT_MS : AGENT_READ_TIMEOUT_MS, cache: 'no-store' },
     ),
 
   /**

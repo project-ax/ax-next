@@ -851,7 +851,6 @@ export function AgentConversation({
             onApprove={onApprove}
             onDismiss={onDismiss}
             onEdit={readOnly ? undefined : async (decisionId, body) => {
-              if (sendHeld) throw new Error('Another chat is on its way');
               await onDismiss(decisionId);
               const read = await workspaceApi.decision(decisionId);
               if (read.decision.status !== 'dismissed') throw new Error('Draft was not cancelled');

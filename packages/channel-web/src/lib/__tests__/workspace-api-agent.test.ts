@@ -1,10 +1,11 @@
 /**
- * `workspaceApi.agent` when the host never answers. The page holds Send while it waits for a chat, so the wait ends.
+ * `workspaceApi.agent` when the host is slow or never answers. A long chat has to open, so the wait is long. While it
+ * holds Send, it is short.
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RequestTimeoutError } from '../http';
 import { toReadOutcome } from '../read-register';
-import { AGENT_READ_TIMEOUT_MS, workspaceApi } from '../workspace-api';
+import { workspaceApi } from '../workspace-api';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -20,11 +21,14 @@ it('asks for a chat again without waiting for an earlier answer: a browser queue
   expect(fetchSpy.mock.calls[0]![1]!.cache).toBe('no-store');
 });
 
-it('gives up on a chat after a while, as on any read that failed, and drops the request', async () => {
+it.each([
+  { what: 'a chat', options: undefined, seconds: 60 },
+  { what: 'one that holds Send', options: { holdsSend: true }, seconds: 15 },
+])('gives up on $what after $seconds seconds, as on any read that failed, and drops the request', async ({ options, seconds }) => {
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => {}));
   const failed = vi.fn();
-  workspaceApi.agent('a1', 'c1').catch(failed);
-  await vi.advanceTimersByTimeAsync(AGENT_READ_TIMEOUT_MS - 1);
+  workspaceApi.agent('a1', 'c1', options).catch(failed);
+  await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
   expect(failed).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   const [e] = failed.mock.calls[0]!;

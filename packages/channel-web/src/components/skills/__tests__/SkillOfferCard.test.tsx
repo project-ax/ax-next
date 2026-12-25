@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { List } from '@project-ax/ui';
 import { ConsentRegion } from '@/composites/ConsentRegion';
 import { currentPath } from '@/lib/app-history';
+import { isChatKept } from '@/lib/kept-chat';
 import { LeaveGuardHost } from '@/lib/leave-guard';
 import { refreshSkillOffers, resetSkillOffers, useSkillOffers } from '@/lib/skill-offers';
 import { UserProvider } from '@/lib/user-context';
@@ -671,4 +672,14 @@ it('puts no one’s words in the console', async () => {
   fireEvent.click(button('Secret.md · new'));
   await screen.findByText('We couldn’t open this just now.', { selector: 'div' });
   expect(JSON.stringify([...spies, warn].flatMap((s) => s.mock.calls.map((c) => c.map(String))))).not.toContain('Secret');
+});
+
+it('keeps its chat on screen while it is being edited', async () => {
+  await show([offer()]);
+  expect(isChatKept()).toBe(false);
+  press('Edit');
+  const dialog = within(await screen.findByRole('dialog', { name: 'Edit skill' }));
+  expect(isChatKept()).toBe(true);
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(isChatKept()).toBe(false));
 });

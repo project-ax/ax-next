@@ -17,6 +17,7 @@ import { useAskingCard } from '@/lib/asking-card';
 import { consentRegionOf } from '@/lib/consent-focus';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
+import { useKeepsChat } from '@/lib/kept-chat';
 import { leaveThen } from '@/lib/leave-guard';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
 import { holdSkillOffer, letGoOfSkillOffer, refreshSkillOffers, settleSkillOffer } from '@/lib/skill-offers';
@@ -72,6 +73,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
   const { offerId, replaces, replacesTitle } = offer;
   const [doing, setDoing] = useState<'save' | 'no' | null>(null);
   const [editing, setEditing] = useState(false);
+  useKeepsChat(editing);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   /** The skill it would change isn't the one the agent read any more. */
   const [changed, setChanged] = useState(false);
