@@ -941,8 +941,10 @@ Settings → Skills for the company's (admins only).
    and Back goes to where she was before, not to the old address.
 5. **Two admins at once.** As the admin, open the skill's **Edit** page in two
    windows. Rename it in the first and save. In the second, change the steps and
-   press **Save**: nothing is saved, and both versions are there to compare. Press
-   **Save my version**, and the list shows the second window's version.
+   press **Save**: nothing is saved, the page says that someone else changed it, and
+   what you typed is still there. **Open the latest** shows the new name in another
+   tab. Press **Save mine anyway**, and the list shows the old name again: all of the
+   second window's version took the place of the first one's.
 6. **Delete it.** As the admin, open **Edit** once more and leave it open. In another
    window, Settings → Skills → the row's menu → **Delete**. In a new conversation,
    alice's agent no longer knows it. Back on the open page, change something and

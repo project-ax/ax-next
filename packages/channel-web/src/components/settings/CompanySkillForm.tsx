@@ -2,34 +2,33 @@
  * What an admin writes for a company skill, new or not: its name, what it's for, how it's done and its files. A save goes
  * to everyone's agents at once, so what the safety check finds is said first, and so is that it couldn't look.
  *
- * SECURITY: a save goes over the version this page shows, and no other. When somebody else saved it meanwhile, both are
- * here to compare, whole, before one of them goes out. When it is gone, a save doesn't bring it back: what was typed
- * stays, and can be added as a new skill.
+ * SECURITY: a save names the version it goes over, and is refused when that isn't the one everyone has. When somebody
+ * else saved it meanwhile, the page says so, and theirs is replaced only when the admin says so again: by all that is on
+ * the page, and nothing else. When it is gone, a save doesn't bring it back: what was typed stays, and can be added as a
+ * new skill.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CompanySkill } from '@ax/skills';
-import { Form, FormActions, Notice, SaveBar, Section, TextArea, TextField } from '@project-ax/ui';
-import { compareAgain, WhatItShares } from '@/components/skills/WhatItShares';
+import { ExternalLink, Form, FormActions, Notice, SaveBar, TextArea, TextField } from '@project-ax/ui';
 import { COPY_IT } from '@/components/skills/SkillEditDialog';
 import {
-  compare, draftOf, fieldsOf, filesOf, isGuess, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, withFields, writesTheSame,
+  draftOf, fieldsOf, filesOf, isGuess, isReadable, isWhatEveryoneHas, NEW_SKILL, rawTextOf, skillMdOf, withFields, writesTheSame,
   type Draft, type RawProblem,
 } from '@/lib/company-skill-draft';
 import { HttpError, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { useLeaveGuard } from '@/lib/leave-guard';
+import { settingsRoutePath } from '@/lib/settings-route';
 import { addSkill, CompanySkillRefused, getSkill, updateSkill } from '@/lib/skills';
 import type { Concern } from '@/lib/skills-api';
 import { useIsTooSoon } from '@/lib/stray-press';
-import { CompanySkillAdvanced, useConnectorNames } from './CompanySkillAdvanced';
+import { CompanySkillAdvanced } from './CompanySkillAdvanced';
 import { CompanySkillFiles, filesNeedWork } from './CompanySkillFiles';
 
 const UNREADABLE =
   'Agents can’t use this skill, because part of it can’t be read. Saving keeps only what you see here. To see all of its text first, choose “Edit the raw text” under Advanced.';
 const GONE = 'This skill is gone: someone deleted it or stopped sharing it. Nothing was saved. What you wrote is still here.';
-const OTHERS_FIRST =
-  'Someone changed this skill while you had it open, so nothing was saved. Compare the two, then choose the one everyone gets.';
+const SOMEONE_ELSE = 'Someone else changed this skill while you had it open, so nothing was saved.';
 const MAYBE_YOURS = 'It may be yours, from when we got no answer. Look for it in Admin › Skills.';
-const COULDNT_COMPARE = 'Someone changed this skill while you had it open, so nothing was saved. We couldn’t open everyone’s version just now. Try again.';
 
 type Field = 'title' | 'description' | 'steps';
 /** The refusals about one field, shown beside it. */
@@ -47,17 +46,15 @@ type Trouble =
   | { about: 'save'; message: string };
 
 interface Props {
-  /** The version everyone has now. Null adds a skill. */
+  /** As it was when they opened it. Null adds a skill. */
   skill: CompanySkill | null;
-  /** Somebody else has saved this one since. */
-  onNewer: (skill: CompanySkill) => void;
   /** Everyone has lost it since. */
   onGone: () => void;
   onSaved: (how: 'added' | 'saved') => void;
   onCancel: () => void;
 }
 
-export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: Props) {
+export function CompanySkillForm({ skill, onGone, onSaved, onCancel }: Props) {
   const start = useMemo(() => (skill === null ? NEW_SKILL : draftOf(skill)), [skill]);
   const [draft, setDraft] = useState<Draft>(start);
   // The raw text they were given to edit. Until they change it, the fields are still what this is.
@@ -65,8 +62,8 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
   /** Why the raw text can't be the fields again. */
   const [rawProblem, setRawProblem] = useState<RawProblem | null>(null);
   const [trouble, setTrouble] = useState<Trouble | null>(null);
-  /** How often somebody else's version has turned up here. */
-  const [others, setOthers] = useState(0);
+  /** What somebody else has saved since. Read anew each time that a save is refused for it. */
+  const [latest, setLatest] = useState<CompanySkill | null>(null);
   const [isGone, setIsGone] = useState(false);
   const [busy, setBusy] = useState(false);
   // Set at once: a second press before `busy` is on screen sends nothing.
@@ -74,24 +71,21 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
   /** The names they tried to add, and what came of the first try. One without an answer may be there by now. */
   const tried = useRef(new Map<string, 'taken' | 'no answer'>());
   const said = useRef<HTMLDivElement>(null);
-  const twoVersions = useRef<HTMLHeadingElement>(null);
   const fields = { title: useRef<HTMLInputElement>(null), description: useRef<HTMLTextAreaElement>(null), steps: useRef<HTMLTextAreaElement>(null) };
-  const names = useConnectorNames();
 
   /** Null when a save makes a new one. */
   const id = skill === null || isGone ? null : skill.id;
   const isRaw = draft.raw !== null;
   const isDirty = !writesTheSame(isRaw && draft.raw === givenRaw ? { ...draft, raw: null } : draft, start, skill?.id ?? null);
   const cantBeRead = skill !== null && !isReadable(skill);
-  const comparing = others > 0 && !isGone;
   const isBlank = isRaw ? draft.raw?.trim() === '' : [draft.title, draft.description, draft.steps].some((written) => written.trim() === '');
   const isBlocked = isBlank || filesNeedWork(draft.files);
   const concern = trouble?.about === 'check' ? trouble : null;
   /** The skill everyone has, and nothing to say about it but Save. */
-  const isPlainEdit = skill !== null && !isGone && !comparing && !cantBeRead;
+  const isPlainEdit = skill !== null && !isGone && latest === null && !cantBeRead;
   const hasMore = !isPlainEdit || isDirty;
   // The same button, and another thing to say yes to.
-  const isTooSoon = useIsTooSoon(JSON.stringify([concern?.message, others, isGone]));
+  const isTooSoon = useIsTooSoon(JSON.stringify([concern?.message, latest?.revision, isGone]));
   useLeaveGuard(isDirty || busy || isGone);
 
   // What a save ran into is said above the buttons, and on a phone they are on screen while it is not.
@@ -100,16 +94,8 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
     if (isSaid) said.current?.focus();
   }, [isSaid, trouble]);
   useEffect(() => {
-    if (isGone) said.current?.focus();
-    if (isGone || others === 0) return undefined;
-    // There is a lot to read, and it begins below the buttons they pressed. The page's title stays in view above it, and
-    // has their name in it now: how tall that is, the page knows a frame later.
-    said.current?.focus({ preventScroll: true });
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => twoVersions.current?.scrollIntoView({ block: 'start' }));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [others, isGone]);
+    if (isGone || latest !== null) said.current?.focus();
+  }, [isGone, latest]);
 
   function change(changes: Partial<Draft>): void {
     setDraft((d) => ({ ...d, ...changes }));
@@ -135,7 +121,6 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
     setGivenRaw(null);
     setRawProblem(null);
     setTrouble(null);
-    setOthers(0);
   }
 
   async function save(): Promise<void> {
@@ -150,7 +135,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
         await addSkill(skillMdOf(draft, null), sent);
         onSaved('added');
       } else {
-        await updateSkill(id, skillMdOf(draft, id), { ...sent, revision: skill.revision ?? '' });
+        await updateSkill(id, skillMdOf(draft, id), { ...sent, revision: (latest ?? skill).revision ?? '' });
         onSaved('saved');
       }
     } catch (e) {
@@ -174,7 +159,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
     if (id === null && title !== undefined && came !== null && !tried.current.has(title)) tried.current.set(title, came);
     if (e instanceof CompanySkillRefused && code !== null) {
       if (code === 'unsafe' || code === 'unchecked') return setTrouble({ about: 'check', code, message: e.message });
-      if (code === 'changed' && id !== null && skill !== null) return compareWithTheirs(skill);
+      if (code === 'changed' && id !== null) return readTheLatest(id);
       const isMaybeYours = code === 'title-taken' && title !== undefined && tried.current.get(title) === 'no answer';
       const message = isMaybeYours ? `${e.message} ${MAYBE_YOURS}` : e.message;
       const field = isRaw ? undefined : FIELD[code];
@@ -191,26 +176,24 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
 
   function itIsGone(): void {
     setTrouble(null);
+    setLatest(null);
     setIsGone(true);
     onGone();
   }
 
-  async function compareWithTheirs(opened: CompanySkill): Promise<void> {
-    let theirs: CompanySkill;
+  async function readTheLatest(skillId: string): Promise<void> {
+    let now: CompanySkill;
     try {
-      theirs = await getSkill(opened.id);
+      now = await getSkill(skillId);
     } catch (e) {
       logRequestFailure(e, 'company-skill');
       if (e instanceof HttpError && e.status === 404) return itIsGone();
-      return setTrouble({ about: 'save', message: COULDNT_COMPARE });
+      return setTrouble({ about: 'save', message: `${SOMEONE_ELSE} We couldn’t open the latest just now. Try again.` });
     }
-    const mine = onTopOf(theirs, draft, opened);
     // An earlier save of this did get there, and only its answer was lost. Or they wrote the same.
-    if (isWhatEveryoneHas(mine, theirs)) return onSaved('saved');
+    if (isWhatEveryoneHas(draft, now)) return onSaved('saved');
     setTrouble(null);
-    setDraft(mine);
-    setOthers((n) => n + 1);
-    onNewer(theirs);
+    setLatest(now);
   }
 
   const field = (name: Field) => ({
@@ -219,9 +202,8 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
     error: trouble?.about === name ? trouble.message : undefined,
     readOnly: busy,
   });
-  const both = comparing && skill !== null ? compare(draft, skill, (connector) => names.get(connector) ?? connector) : null;
   const submitLabel =
-    concern !== null ? 'Save anyway' : comparing ? 'Save my version' : isGone ? 'Add as a new skill' : skill === null ? 'Add skill' : 'Save';
+    concern !== null ? 'Save anyway' : latest !== null ? 'Save mine anyway' : isGone ? 'Add as a new skill' : skill === null ? 'Add skill' : 'Save';
 
   return (
     <Form onSubmit={() => void save()}>
@@ -239,7 +221,6 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
       <CompanySkillAdvanced
         id={id}
         connectors={isGuess(draft, skill) ? null : draft.connectors}
-        names={names}
         onConnectors={(connectors) => change({ connectors })}
         isRaw={isRaw}
         onRaw={showRaw}
@@ -247,13 +228,13 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
         busy={busy}
       />
 
-      {both !== null && (
-        <Section title="Two versions" titleRef={twoVersions}>
-          <Notice tone="info" tabIndex={-1} ref={trouble === null ? said : null}>
-            {others === 1 ? OTHERS_FIRST : compareAgain(others - 1)}
-          </Notice>
-          <WhatItShares comparison={both.comparison} texts={both.texts} called="Your version" isChoice />
-        </Section>
+      {latest !== null && (
+        <Notice tone="info" tabIndex={-1} ref={trouble === null ? said : null}>
+          {SOMEONE_ELSE}{' '}
+          <ExternalLink href={window.location.origin + settingsRoutePath({ kind: 'workspace-skill-edit', skillId: latest.id })}>
+            Open the latest
+          </ExternalLink>
+        </Notice>
       )}
       {isGone && (
         <Notice tone="info" tabIndex={-1} ref={trouble === null ? said : null}>
@@ -267,19 +248,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
       )}
 
       {!isPlainEdit || concern !== null ? (
-        <FormActions
-          submitLabel={submitLabel}
-          busy={busy}
-          disabled={isBlocked}
-          {...(comparing
-            ? {
-                cancelLabel: 'Use everyone’s version',
-                onCancel: () => {
-                  if (!isTooSoon()) startAgain();
-                },
-              }
-            : { onCancel })}
-        />
+        <FormActions submitLabel={submitLabel} busy={busy} disabled={isBlocked} onCancel={onCancel} />
       ) : (
         <SaveBar dirty={isDirty} busy={busy} disabled={isBlocked} onDiscard={startAgain} />
       )}

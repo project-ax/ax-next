@@ -75,7 +75,11 @@ export function companySkillsServer(skill: CompanySkill | null) {
     if (failure !== undefined) return refused(failure);
     if (method === 'POST') return answer(201, { skillId: 'made-from-its-name' });
     if (server.skill?.id !== id) return answer(404, { error: 'not-found' });
-    return server.skill.revision === body.revision ? answer(200, { skillId: id }) : refused(CHANGED);
+    if (server.skill.revision !== body.revision) return refused(CHANGED);
+    // The steps and the files are all that a test looks at after this.
+    const bodyMd = body.skillMd.replace(/^---\n[^]*?\n---\n/, '');
+    server.skill = { ...server.skill, bodyMd, files: body.files, revision: `save ${server.writes.length}` };
+    return answer(200, { skillId: id });
   };
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => handle(String(input), init)));
   return server;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CompanySkill } from '@ax/skills';
-import { compare, draftOf, isGuess, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, storedText, withFields, type Draft } from '@/lib/company-skill-draft';
+import { draftOf, isReadable, isWhatEveryoneHas, NEW_SKILL, rawTextOf, skillMdOf, withFields, type Draft } from '@/lib/company-skill-draft';
 
 const REST = 'spec: 1.0\nsheetId: 12345678901234567890\nsince: 2024-01-01\nlicense: MIT\n';
 const skill = (more: Partial<CompanySkill> = {}): CompanySkill => ({
@@ -22,6 +22,8 @@ const skill = (more: Partial<CompanySkill> = {}): CompanySkill => ({
 const old = (manifestYaml: string) => skill({ id: 'weekly-report', title: 'Weekly report', manifestYaml });
 const ID = 'ticket-triage';
 const raw = (text: string): Draft => ({ ...NEW_SKILL, raw: text });
+/** The SKILL.md that everyone has. A manifest is stored without the new line at its end, or with it. */
+const storedText = ({ manifestYaml, bodyMd }: CompanySkill) => `---\n${manifestYaml.replace(/\n$/, '')}\n---\n${bodyMd}`;
 
 describe('what a save sends', () => {
   it('of a skill nobody touched is the skill, to the letter', () => {
@@ -179,121 +181,29 @@ describe('the fields, from the raw text', () => {
   });
 });
 
-describe('once somebody else has saved it too', () => {
-  const nameOf = (id: string) => (id === 'help-desk' ? 'Help desk' : id);
+describe('whether everyone has exactly this already', () => {
   const theirs = skill({
-    title: 'Triage',
-    bodyMd: 'Theirs.\n',
-    manifestYaml: 'name: ticket-triage\ntitle: Triage\ndescription: Sort new tickets.\nlicense: Apache-2.0\nconnectors:\n  - help-desk\n',
     connectors: ['help-desk'],
-    files: [{ path: 'form.md', contents: 'Theirs.\n' }, { path: 'extra.md', contents: 'x' }, { path: 'same.md', contents: 's' }],
-    revision: 'two',
+    manifestYaml: `name: ticket-triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n${REST}connectors:\n  - help-desk`,
+    files: [{ path: 'a.md', contents: 'a' }, { path: 'b.md', contents: 'b' }],
+  });
+  const typed: Draft = { ...draftOf(theirs), title: 'Ticket triage ', files: [...theirs.files].reverse() };
+
+  it('is told by all of it, also in the raw text', () => {
+    expect(isWhatEveryoneHas(typed, theirs)).toBe(true);
+    expect(isWhatEveryoneHas({ ...typed, raw: storedText(theirs) }, theirs)).toBe(true);
+    const others: Partial<Draft>[] = [
+      { title: 'Triage' }, { description: 'Sort.' }, { steps: 'Read it.' }, { connectors: [] }, { files: [] },
+      { files: [{ path: 'a.md', contents: 'A' }, { path: 'b.md', contents: 'b' }] },
+      // There is no field for the license, and it is still another skill.
+      { manifestYaml: typed.manifestYaml.replace('MIT', 'ISC') },
+      { raw: storedText(theirs).replace('MIT', 'ISC') },
+    ];
+    for (const other of others) expect(isWhatEveryoneHas({ ...typed, ...other }, theirs), JSON.stringify(other)).toBe(false);
   });
 
-  it('what the page has no field for is theirs, and everything else is there to compare', () => {
-    const files = [{ path: ' new.md', contents: 'n' }, { path: 'form.md', contents: 'Mine.\n' }, { path: 'same.md', contents: 's' }];
-    const mine = onTopOf(theirs, { ...draftOf(skill()), steps: 'Mine.\n', files }, skill());
-    expect(skillMdOf(mine, ID)).toBe('---\nname: ticket-triage\ntitle: Ticket triage\ndescription: Sort new tickets.\nlicense: Apache-2.0\n---\nMine.\n');
-    const { comparison, texts } = compare(mine, theirs, nameOf);
-    expect(comparison).toEqual({
-      title: 'Ticket triage',
-      description: 'Sort new tickets.',
-      steps: 'Mine.\n',
-      worksWith: [],
-      files: [
-        { path: 'extra.md', change: 'removed' },
-        { path: 'form.md', change: 'changed' },
-        { path: 'new.md', change: 'new' },
-        { path: 'same.md', change: 'same' },
-      ],
-      replacesTitle: 'Triage',
-      replacesDescription: 'Sort new tickets.',
-      replacesSteps: 'Theirs.\n',
-      replacesWorksWith: ['Help desk'],
-      replacesVersion: 'two',
-    });
-    expect([texts.files!.get('form.md'), texts.replaces!.get('form.md'), texts.replaces!.get('extra.md')]).toEqual(['Mine.\n', 'Theirs.\n', 'x']);
-  });
-
-  const inRaw = (edit: (md: string) => string = (md) => md): Draft => ({ ...draftOf(skill()), raw: edit(skillMdOf(draftOf(skill()), ID)) });
-  const changed = inRaw((md) => md.replace('MIT', 'ISC'));
-  it.each<[string, Draft]>([
-    ['is open, with the license from before theirs', onTopOf(theirs, inRaw(), skill())],
-    ['was open, with the license from before theirs', withFields(onTopOf(theirs, inRaw(), skill()), ID) as Draft],
-    ['is open, with another license', onTopOf(theirs, changed, skill())],
-    ['was open and gave it another license', withFields(onTopOf(theirs, changed, skill()), ID) as Draft],
-    ['was open and gave it another license, before theirs', onTopOf(theirs, withFields(changed, ID) as Draft, skill())],
-  ])('all of both texts is there to compare when the raw text %s', (_when, mine) => {
-    const { comparison } = compare(mine, theirs, nameOf);
-    expect(comparison).toMatchObject({
-      title: 'Ticket triage',
-      steps: skillMdOf(mine, ID),
-      replacesSteps: storedText(theirs),
-      worksWith: [],
-      replacesWorksWith: [],
-    });
-    expect(comparison.steps).toMatch(/license: (MIT|ISC)\n/);
-  });
-
-  it.each([
-    ['a comment', 'name: ticket-triage\n# Ask Dana before you change this.\ntitle: Triage\ndescription: Sort new tickets.\n'],
-    ['its own way of writing', 'name: ticket-triage\ntitle: "Triage"\ndescription: Sort new tickets.\ntags: [a, b]\n'],
-  ])('all of both is there when a save would lose %s of theirs, and only then', (_what, manifestYaml) => {
-    const dana = skill({ title: 'Triage', bodyMd: 'Theirs.\n', manifestYaml, revision: 'two' });
-    const renamed = onTopOf(dana, { ...draftOf(skill()), steps: 'Mine.\n' }, skill());
-    expect(compare(renamed, dana, nameOf).comparison).toMatchObject({ steps: skillMdOf(renamed, ID), replacesSteps: storedText(dana) });
-    expect(skillMdOf(renamed, ID)).not.toContain(manifestYaml);
-    const same = { ...renamed, title: 'Triage' };
-    expect(skillMdOf(same, ID)).toContain(manifestYaml);
-    expect(compare(same, dana, nameOf).comparison).toMatchObject({ steps: 'Mine.\n', replacesSteps: 'Theirs.\n' });
-  });
-
-  it('tells two connectors with one name apart, by their ids', () => {
-    const names = (id: string) => (id.startsWith('help-desk') ? 'Help desk' : id === 'calendar' ? 'Calendar' : id);
-    const works = (mine: string[], theirsHas: string[]) => {
-      const dana = { ...theirs, connectors: theirsHas, manifestYaml: 'name: ticket-triage\ntitle: Triage\ndescription: x\n' };
-      const { comparison } = compare({ ...draftOf(dana), connectors: mine }, dana, names);
-      return [comparison.worksWith, comparison.replacesWorksWith];
-    };
-    expect(works(['help-desk', 'calendar'], ['help-desk-2', 'calendar'])).toEqual([
-      ['Help desk (help-desk)', 'Calendar'],
-      ['Help desk (help-desk-2)', 'Calendar'],
-    ]);
-    expect(works(['help-desk'], ['help-desk', 'calendar'])).toEqual([['Help desk'], ['Help desk', 'Calendar']]);
-  });
-
-  it('all of theirs is there when we can’t read it, and it never counts as saved', () => {
-    const broken = skill({ manifestYaml: 'name: ticket-triage\nallowedHosts: [a.example]', revision: 'two' });
-    const mine = onTopOf(broken, draftOf(broken), broken);
-    expect(compare(mine, broken, nameOf).comparison).toMatchObject({ steps: skillMdOf(mine, ID), replacesSteps: storedText(broken) });
-    expect(isWhatEveryoneHas(mine, broken)).toBe(false);
-  });
-
-  it('when we can’t read theirs, mine stays what it was, with what the page has no field for', () => {
-    const broken = skill({ manifestYaml: 'name: ticket-triage\nallowedHosts: [a.example]', connectors: [], revision: 'two' });
-    const mine = onTopOf(broken, { ...draftOf(skill({ connectors: ['help-desk'] })), steps: 'Mine.\n' }, skill({ connectors: ['help-desk'] }));
-    expect(skillMdOf(mine, ID)).toBe(`---\nname: ticket-triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n${REST}connectors:\n  - help-desk\n---\nMine.\n`);
-    expect([isGuess(mine, broken), rawTextOf(mine, broken, ID)]).toEqual([false, skillMdOf(mine, ID)]);
-  });
-
-  it('when we couldn’t read the one they opened, the connectors are theirs too: nobody could choose any', () => {
-    const broken = skill({ manifestYaml: 'name: ticket-triage\nallowedHosts: [a.example]', connectors: [] });
-    expect([isGuess(draftOf(broken), broken), isGuess(draftOf(skill()), skill())]).toEqual([true, false]);
-    const mine = onTopOf(theirs, { ...draftOf(broken), steps: 'Mine.\n' }, broken);
-    expect([mine.connectors, isGuess(mine, theirs)]).toEqual([['help-desk'], false]);
-    expect(compare(mine, theirs, nameOf).comparison).toMatchObject({ steps: 'Mine.\n', worksWith: ['Help desk'], replacesWorksWith: ['Help desk'] });
-  });
-
-  it('raw text that nobody can read is still there to compare', () => {
-    const { comparison } = compare(raw('---\n['), theirs, nameOf);
-    expect(comparison).toMatchObject({ title: 'Triage', description: 'Sort new tickets.', steps: '---\n[', replacesSteps: storedText(theirs) });
-  });
-
-  it('it is told when the two are the same', () => {
-    const typed = { ...draftOf(skill()), title: 'Triage ', steps: 'Theirs.\n', connectors: ['help-desk'], files: [...theirs.files].reverse() };
-    expect(isWhatEveryoneHas(onTopOf(theirs, typed, skill()), theirs)).toBe(true);
-    for (const more of [{ steps: 'Theirs' }, { title: 'Triage 2' }, { files: [] }, { connectors: [] }]) {
-      expect(isWhatEveryoneHas(onTopOf(theirs, { ...typed, ...more }, skill()), theirs)).toBe(false);
-    }
+  it('is never so for one that can’t be read', () => {
+    const broken = skill({ manifestYaml: 'name: ticket-triage\nallowedHosts: [a.example]' });
+    expect(isWhatEveryoneHas(draftOf(broken), broken)).toBe(false);
   });
 });

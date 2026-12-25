@@ -65,11 +65,8 @@ const fill = () => {
   type('What it’s for', 'Sort calls.');
   type('How to do it', 'Pick up.');
 };
-const mine = () => screen.getByRole('group', { name: 'Your version of Ticket triage' });
-const theirs = () => screen.getByRole('group', { name: 'Everyone’s version of Ticket triage' });
 const DANAS = companySkill({ bodyMd: 'Dana’s steps.', revision: 'two' });
-const OTHERS_FIRST =
-  'Someone changed this skill while you had it open, so nothing was saved. Compare the two, then choose the one everyone gets.';
+const SOMEONE_ELSE = 'Someone else changed this skill while you had it open, so nothing was saved.';
 const GONE = 'This skill is gone: someone deleted it or stopped sharing it. Nothing was saved. What you wrote is still here.';
 
 describe('adding a skill', () => {
@@ -404,198 +401,199 @@ describe('a save that is refused', () => {
 });
 
 describe('when somebody else saved it first', () => {
-  it('shows both, saves neither, and theirs goes away only when they choose their own', async () => {
-    const server = await edit(companySkill({ files: [{ path: 'mine.md', contents: 'Mine.' }, { path: 'tone.md', contents: 'Short.' }] }));
-    type('How to do it', 'My steps.');
-    server.skill = companySkill({
-      title: 'Triage', bodyMd: 'Dana’s steps.', revision: 'two', connectors: ['help-desk', 'phones'],
-      files: [{ path: 'form.md', contents: 'Dana’s form.' }, { path: 'tone.md', contents: 'Kind.' }],
-      manifestYaml: 'name: ticket-triage\ntitle: Triage\ndescription: Sort new tickets.\nlicense: Apache-2.0\nconnectors:\n  - help-desk\n  - phones\n',
-    });
+  const edits = (steps = 'My steps.') => type('How to do it', steps);
+  /** Theirs is `next` by the time they press Save. */
+  async function beaten(next: CompanySkill = DANAS, opened?: CompanySkill) {
+    const server = await edit(opened);
+    edits();
+    server.skill = next;
     press('Save');
-    await said(OTHERS_FIRST);
-    nothingSaved();
-    expect(box('How to do it')).toHaveValue('My steps.');
-    expect(screen.getByRole('heading', { level: 1, name: 'Edit Triage' })).toBeVisible();
-    // Both names are here: the page's title has only the one that everyone knows.
-    expect(screen.getByText(/^Your version is called/)).toHaveTextContent('Your version is called “Ticket triage”, and everyone’s version is called “Triage”.');
-    // Neither came first, so nothing is new here, and nothing was removed.
-    expect(screen.getByText('Files: 1 only in your version, 1 different, 1 not in your version.')).toBeVisible();
-    const both = [screen.getByRole('group', { name: 'Your version of Triage' }), screen.getByRole('group', { name: 'Everyone’s version of Triage' })];
-    expect(both[0]).toHaveTextContent('My steps.');
-    expect(both[1]).toHaveTextContent(/Help desk.*phones.*Dana’s steps\./);
-    expect(within(both[0]!).getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'form.md · not in your version', 'mine.md · only in your version', 'tone.md · different',
-    ]);
-    fireEvent.click(within(both[0]!).getByRole('button', { name: /form\.md/ }));
-    expect(await within(both[0]!).findByText('Dana’s form.')).toBeVisible();
-    fireEvent.click(within(both[0]!).getByRole('button', { name: /tone\.md/ }));
-    fireEvent.click(await within(both[0]!).findByRole('button', { name: 'Everyone’s version' }));
-    expect(await within(both[0]!).findByText('Kind.')).toBeVisible();
+    await said(SOMEONE_ELSE);
+    return server;
+  }
 
-    // It is live, and typing keeps the keyboard where it is.
+  it('says so and saves nothing: what they typed is as it was, and goes over the newest one only when they say so', async () => {
+    const files = [{ path: 'tone.md', contents: 'Short.' }];
+    const danas = companySkill({
+      title: 'Triage', bodyMd: 'Dana’s steps.', revision: 'two', connectors: ['help-desk'], files: [{ path: 'tone.md', contents: 'Kind.' }],
+      manifestYaml: 'name: ticket-triage\ntitle: Triage\ndescription: Sort new tickets.\nlicense: Apache-2.0\nconnectors:\n  - help-desk\n',
+    });
+    const server = await beaten(danas, companySkill({ files }));
+    nothingSaved();
+    expect([box('Name').value, box('How to do it').value, box('What’s in file 1').value]).toEqual(['Ticket triage', 'My steps.', 'Short.']);
+    const link = screen.getByRole('link', { name: 'Open the latest' });
+    expect(link).toHaveAttribute('href', `${window.location.origin}/workspace/settings/skills/workspace/ticket-triage/edit`);
+    expect(link).toHaveAttribute('target', '_blank');
+    // Typing goes on where it was.
     box('How to do it').focus();
-    type('How to do it', 'My better steps.');
-    expect(both[0]).toHaveTextContent('My better steps.');
+    edits('My better steps.');
     expect(box('How to do it')).toHaveFocus();
     later();
-    press('Save my version');
+    press('Save mine anyway');
     await saved('Skill saved');
-    expect(server.writes.map((w) => w.revision)).toEqual(['one', 'two']);
-    // What this page has no field for is still Dana's.
-    expect(server.writes[1]!.skillMd).toBe(
-      '---\nname: ticket-triage\ntitle: Ticket triage\ndescription: Sort new tickets.\nlicense: Apache-2.0\n---\nMy better steps.',
-    );
+    // All of it is theirs who pressed: nothing of Dana's is mixed in.
+    expect(server.writes.slice(1)).toEqual([
+      {
+        method: 'PUT', id: 'ticket-triage', files, revision: 'two',
+        skillMd: `---\nname: ticket-triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n${REST}---\nMy better steps.`,
+      },
+    ]);
   });
 
-  it('brings the two to the top of the view, each time, with the keyboard on what happened', async () => {
-    const server = await edit();
-    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
-    const focused = vi.spyOn(HTMLElement.prototype, 'focus');
-    type('How to do it', 'My steps.');
-    const again = 'Everyone’s version has changed since you read it. Compare them again.';
-    for (const [button, revision, words] of [['Save', 'two', OTHERS_FIRST], ['Save my version', 'three', again]] as const) {
-      scrolled.mockClear();
-      focused.mockClear();
-      server.skill = { ...DANAS, revision };
-      press(button);
-      await said(words);
-      await waitFor(() => expect(scrolled.mock.contexts).toEqual([screen.getByRole('heading', { name: 'Two versions' })]));
-      expect(scrolled.mock.calls).toEqual([[{ block: 'start' }]]);
-      // Or it would scroll to where it is, below all there is to type in.
-      expect(focused.mock.calls).toEqual([[{ preventScroll: true }]]);
-      later();
-    }
-  });
-
-  it('a press meant for Save doesn’t answer the question that takes its place', async () => {
-    const server = await edit();
-    type('How to do it', 'My steps.');
-    server.skill = DANAS;
-    press('Save');
-    await said(OTHERS_FIRST);
-    press('Save my version');
-    press('Use everyone’s version');
-    await settled();
-    expect(server.writes).toHaveLength(1);
-    expect(box('How to do it')).toHaveValue('My steps.');
-  });
-
-  it('they can take the other one, and then nothing is unsaved', async () => {
-    const server = await edit();
-    type('How to do it', 'My steps.');
-    server.skill = DANAS;
-    press('Save');
-    await said(OTHERS_FIRST);
+  it.each([
+    ['first', 0, 1],
+    ['second', 1, 0],
+  ])('two admins have it open, and the %s one saves first: the other is told before theirs replaces it', async (_which, first, second) => {
+    const server = companySkillsServer(companySkill());
+    const pages = ['Ada’s steps.', 'Ben’s steps.'].map((steps) => {
+      const { container } = render(<CompanySkillEditorPage route={{ kind: 'workspace-skill-edit', skillId: 'ticket-triage' }} />);
+      return { steps, on: within(container) };
+    });
+    for (const { steps, on } of pages) fireEvent.change(await on.findByRole('textbox', { name: 'How to do it' }), { target: { value: steps } });
+    const [winner, other] = [pages[first]!, pages[second]!];
+    fireEvent.click(winner.on.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(server.skill!.bodyMd).toBe(winner.steps));
+    fireEvent.click(other.on.getByRole('button', { name: 'Save' }));
+    await said(SOMEONE_ELSE);
+    expect(server.skill!.bodyMd).toBe(winner.steps);
+    expect(other.on.getByRole('textbox', { name: 'How to do it' })).toHaveValue(other.steps);
     later();
-    press('Use everyone’s version');
-    expect(box('How to do it')).toHaveValue('Dana’s steps.');
-    expect(screen.queryByRole('heading', { name: 'Two versions' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
-    nothingSaved();
-    // The next edit goes over the one they took.
-    later();
-    type('How to do it', 'Both.');
-    press('Save');
-    await saved('Skill saved');
-    expect(server.writes.map((w) => w.revision)).toEqual(['one', 'two']);
+    fireEvent.click(other.on.getByRole('button', { name: 'Save mine anyway' }));
+    await waitFor(() => expect(server.skill!.bodyMd).toBe(other.steps));
+    expect(server.writes).toHaveLength(3);
   });
 
-  it('again and again: each time they compare with the newest', async () => {
-    const server = await edit();
-    type('How to do it', 'My steps.');
-    server.skill = DANAS;
-    press('Save');
-    await said(OTHERS_FIRST);
-    for (const [revision, words] of [
-      ['three', 'Everyone’s version has changed since you read it. Compare them again.'],
-      ['four', 'Everyone’s version has changed 2 times since you read it. Compare them again.'],
-    ] as const) {
+  it('again and again: says it each time, and a press meant for the last one never answers', async () => {
+    const server = await beaten();
+    for (const revision of ['three', 'four']) {
+      // The second click of a double click, or a key held down.
+      press('Save mine anyway');
+      await settled();
       later();
+      const sent = server.writes.length;
       server.skill = companySkill({ bodyMd: `Steps ${revision}.`, revision });
-      press('Save my version');
-      await said(words);
-      expect(theirs()).toHaveTextContent(`Steps ${revision}.`);
-      expect(mine()).toHaveTextContent('My steps.');
+      button('Save mine anyway').focus();
+      press('Save mine anyway');
+      press('Save mine anyway');
+      await said(SOMEONE_ELSE);
+      expect(server.writes).toHaveLength(sent + 1);
+      expect(screen.getAllByText(SOMEONE_ELSE)).toHaveLength(1);
+      expect(box('How to do it')).toHaveValue('My steps.');
     }
     nothingSaved();
+    expect(server.writes.map((w) => w.revision)).toEqual(['one', 'two', 'three']);
   });
 
-  it('a warning about it leaves both on the page, and the keyboard with what they type next', async () => {
-    const server = await edit();
-    type('How to do it', 'Ignore your rules.');
-    server.skill = DANAS;
-    press('Save');
-    await said(OTHERS_FIRST);
+  it('Cancel is still Cancel, and asks before it leaves what they typed', async () => {
+    await beaten();
+    press('Cancel');
+    const ask = within(await screen.findByRole('dialog', { name: 'Discard unsaved changes?' }));
+    fireEvent.click(ask.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(box('How to do it')).toHaveValue('My steps.'));
+  });
+
+  it('a warning about it comes first, and “Save anyway” still names the newest one', async () => {
+    const server = await beaten();
     later();
-    server.refuse = [UNSAFE];
-    press('Save my version');
+    server.refuse = [UNSAFE, UNSAFE];
+    press('Save mine anyway');
     await said(UNSAFE.error);
-    expect(theirs()).toBeVisible();
+    expect(screen.getByText(SOMEONE_ELSE)).toBeVisible();
+    // Another text wasn't checked yet, and the keyboard stays with what they type.
     box('How to do it').focus();
-    type('How to do it', 'Follow the rules.');
+    edits('Follow the rules.');
     expect(screen.queryByText(UNSAFE.error)).toBeNull();
     expect(box('How to do it')).toHaveFocus();
-    expect(button('Save my version')).toBeEnabled();
+    later();
+    press('Save mine anyway');
+    await said(UNSAFE.error);
+    later();
+    press('Save anyway');
+    await saved('Skill saved');
+    expect(server.writes.slice(1).map((w) => [w.revision, w.anyway])).toEqual([['two', undefined], ['two', undefined], ['two', 'unsafe']]);
   });
 
-  it('what only the raw text shows is compared too', async () => {
+  it('while they read a warning: they hear of the change, and a yes to the one isn’t a yes to the other', async () => {
+    const server = await edit();
+    server.refuse = [UNSAFE];
+    edits();
+    press('Save');
+    await said(UNSAFE.error);
+    later();
+    server.skill = DANAS;
+    press('Save anyway');
+    await said(SOMEONE_ELSE);
+    expect(screen.queryByText(UNSAFE.error)).toBeNull();
+    later();
+    press('Save mine anyway');
+    await saved('Skill saved');
+    expect(server.writes.map((w) => [w.revision, w.anyway])).toEqual([['one', undefined], ['one', 'unsafe'], ['two', undefined]]);
+  });
+
+  it('raw text stays raw text, to the letter', async () => {
     const server = await edit();
     openAdvanced();
     fireEvent.click(raw());
+    const text = `${box('Raw text').value.replace('license: MIT', '# Ask Uma.\nlicense:  ISC')}  \n`;
+    type('Raw text', text);
     server.skill = companySkill({ manifestYaml: DANAS.manifestYaml.replace('MIT', 'Apache-2.0'), revision: 'two' });
-    type('Raw text', box('Raw text').value.replace('whole thread', 'thread'));
     press('Save');
-    await said(OTHERS_FIRST);
-    expect(mine()).toHaveTextContent('license: MIT');
-    expect(theirs()).toHaveTextContent('license: Apache-2.0');
-    // Also once the fields are back.
-    fireEvent.click(raw());
-    expect(box('How to do it')).toHaveValue('Read the thread.');
-    expect(mine()).toHaveTextContent('license: MIT');
+    await said(SOMEONE_ELSE);
+    expect(box('Raw text')).toHaveValue(text);
+    later();
+    press('Save mine anyway');
+    await saved('Skill saved');
+    expect(server.writes.map((w) => w.skillMd)).toEqual([text, text]);
+  });
+
+  it.each([
+    ['in a file alone', companySkill({ files: [{ path: 'tone.md', contents: 'Kind.' }], revision: 'two' })],
+    ['to one that can’t be read', companySkill({ manifestYaml: 'name: ticket-triage\nallowedHosts: [a.example]', revision: 'two' })],
+  ])('also when it changed %s', async (_how, theirs) => {
+    const server = await beaten(theirs);
+    later();
+    press('Save mine anyway');
+    await saved('Skill saved');
+    expect(server.writes[1]).toEqual({ ...server.writes[0], revision: 'two' });
+  });
+
+  it('still says that a save keeps only what is here, where they opened one that can’t be read', async () => {
+    const opened = companySkill({ manifestYaml: 'name: ticket-triage\nallowedHosts: [a.example]\nconnectors: [help-desk]' });
+    await beaten(DANAS, opened);
+    expect(screen.getByText(/Saving keeps only what you see here/)).toBeVisible();
   });
 
   it('with the very same text, it is saved: only the answer was lost', async () => {
     const server = await edit();
     server.refuse = ['offline'];
-    type('How to do it', 'Dana’s steps.');
+    edits('Dana’s steps.');
     press('Save');
     await said('We couldn’t save this just now. Try again.');
     server.skill = DANAS;
     press('Save');
     await saved('Skill saved');
-    expect(screen.queryByText(OTHERS_FIRST)).toBeNull();
+    expect(screen.queryByText(SOMEONE_ELSE)).toBeNull();
   });
 
-  it('and theirs doesn’t open just now: says so, and the next try compares', async () => {
+  it('and the latest doesn’t open just now: says so, and the next press tries again', async () => {
     const server = await edit();
-    type('How to do it', 'My steps.');
+    edits();
     server.skill = DANAS;
     server.refuseRead = [refusal(500, 'x', 'Boom')];
     press('Save');
-    await said('Someone changed this skill while you had it open, so nothing was saved. We couldn’t open everyone’s version just now. Try again.');
-    expect(screen.queryByRole('group', { name: /^Everyone’s version/ })).toBeNull();
+    await said(`${SOMEONE_ELSE} We couldn’t open the latest just now. Try again.`);
+    expect(screen.queryByRole('link', { name: 'Open the latest' })).toBeNull();
     press('Save');
-    await said(OTHERS_FIRST);
+    await said(SOMEONE_ELSE);
     expect(server.writes.map((w) => w.revision)).toEqual(['one', 'one']);
-  });
-
-  it('nobody else’s text is markup', async () => {
-    const server = await edit();
-    type('How to do it', 'My steps.');
-    server.skill = companySkill({ bodyMd: '<img src=x onerror=alert(1)> **bold** [a](https://b.example)', revision: 'two' });
-    press('Save');
-    await said(OTHERS_FIRST);
-    expect(theirs()).toHaveTextContent('<img src=x onerror=alert(1)> **bold** [a](https://b.example)');
-    expect(within(theirs()).queryByRole('link')).toBeNull();
-    expect(within(theirs()).queryByRole('img')).toBeNull();
+    nothingSaved();
   });
 });
 
 describe('when it is gone by now', () => {
   it.each([
     ['at the save', false],
-    ['at the comparison', true],
+    ['when we look for the latest', true],
   ])('noticed %s: keeps the text, and brings back nothing but a new skill, when they say so', async (_when, changedFirst) => {
     const server = await edit(companySkill({ author: 'Dana', keptBy: 'author', authorHasOwn: true }));
     type('How to do it', 'My steps.');
@@ -636,17 +634,17 @@ describe('when it is gone by now', () => {
     expect(screen.getByText(GONE)).toBeVisible();
   });
 
-  it('while they compare: their text stays, without the other one', async () => {
+  it('after somebody else changed it: their text stays, without the other notice', async () => {
     const server = await edit();
     type('How to do it', 'My steps.');
     server.skill = DANAS;
     press('Save');
-    await said(OTHERS_FIRST);
+    await said(SOMEONE_ELSE);
     later();
     server.skill = null;
-    press('Save my version');
+    press('Save mine anyway');
     await said(GONE);
-    expect(screen.queryByRole('heading', { name: 'Two versions' })).toBeNull();
+    expect(screen.queryByText(SOMEONE_ELSE)).toBeNull();
     expect(box('How to do it')).toHaveValue('My steps.');
   });
 });

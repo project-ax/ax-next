@@ -5,15 +5,11 @@
  * the text they were read from. While none of them changes, that is the text to the letter. Once one does, it is written
  * out afresh: every line of the rest is still there with its value as it was written, but YAML comments are gone, and so
  * are quotes that nobody needs.
- *
- * SECURITY: a save replaces the whole skill. So once somebody else has saved it too, `onTopOf` makes sure that whatever
- * this one would replace is among the things that `compare` shows.
  */
-import type { BundleFile, CompanySkill, ShareComparison, ShareFile } from '@ax/skills';
+import type { BundleFile, CompanySkill } from '@ax/skills';
 // The browser-safe half of @ax/skills: it reads and writes manifests, and brings in neither the database nor node.
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import { editSkillManifest, parseSkillManifest, splitSkillMd, titleOf, type ManifestCode } from '@ax/skills/manifest';
-import type { FileTexts } from './file-texts';
 
 export interface Draft {
   title: string;
@@ -34,9 +30,6 @@ export const NEW_SKILL: Draft = { title: '', description: '', steps: '', connect
 /** With the new line that comes before the second fence. A skill is stored without it. */
 const ended = (manifestYaml: string) => (manifestYaml.endsWith('\n') ? manifestYaml : `${manifestYaml}\n`);
 const fenced = (manifestYaml: string, steps: string) => `---\n${ended(manifestYaml)}---\n${steps}`;
-
-/** The SKILL.md that everyone has now, to the letter. */
-export const storedText = (skill: CompanySkill): string => fenced(skill.manifestYaml, skill.bodyMd);
 
 /** Whether agents can use it. An older version of AX may have stored one that can't be read any more. */
 export const isReadable = (skill: CompanySkill): boolean => parseSkillManifest(skill.manifestYaml).ok;
@@ -165,67 +158,3 @@ export function fieldsOf(draft: Draft, id: string | null): Draft | null {
 /** Whether everyone has exactly this already. */
 export const isWhatEveryoneHas = (draft: Draft, skill: CompanySkill): boolean =>
   isReadable(skill) && writesTheSame(draft, draftOf(skill), skill.id);
-
-/**
- * The draft of a skill that was `opened`, to go on top of the version somebody else has saved since. What the page has
- * no field for comes from theirs, unless this one changed some of that too, in the raw text, or theirs can't be read.
- */
-export function onTopOf(theirs: CompanySkill, draft: Draft, opened: CompanySkill): Draft {
-  const isTheRestTouched = draft.raw !== null || draft.manifestYaml !== draftOf(opened).manifestYaml;
-  if (isTheRestTouched || !isReadable(theirs)) return draft;
-  const { manifestYaml, connectors } = draftOf(theirs);
-  return { ...draft, manifestYaml, ...(isGuess(draft, opened) ? { connectors } : {}) };
-}
-
-/** Whether a save of this one loses some of the manifest it goes on top of: a comment, or how something was written. */
-function losesSome(draft: Draft, id: string): boolean {
-  if (manifestOf(draft, id) === draft.manifestYaml) return false;
-  const read = parseSkillManifest(draft.manifestYaml);
-  if (!read.ok) return true;
-  // Written afresh, with nothing changed.
-  const { description } = read.value;
-  const afresh = editSkillManifest(editSkillManifest(draft.manifestYaml, { description: `${description}.` }), { description });
-  return afresh !== draft.manifestYaml;
-}
-
-const byPath = (files: readonly BundleFile[]) => new Map(files.map((f) => [f.path, f.contents]));
-
-/**
- * The draft next to what everyone has now, as an admin compares two versions on Today. Where they differ in something the
- * page has no field for, a comment too, it is the whole text of both.
- */
-export function compare(
-  draft: Draft,
-  theirs: CompanySkill,
-  nameOf: (connectorId: string) => string,
-): { comparison: ShareComparison; texts: FileTexts } {
-  const isWhole =
-    draft.raw !== null || !isReadable(theirs) || draft.manifestYaml !== draftOf(theirs).manifestYaml || losesSome(draft, theirs.id);
-  // What is said above the two. Of raw text it is what we can tell.
-  const { title, description } = fieldsOf(draft, theirs.id) ?? theirs;
-  // Two connectors can have one name.
-  const connectors = [...new Set([...draft.connectors, ...theirs.connectors])];
-  const isClear = (connector: string) => !connectors.some((other) => other !== connector && nameOf(other) === nameOf(connector));
-  const named = (connector: string) => (isClear(connector) ? nameOf(connector) : `${nameOf(connector)} (${connector})`);
-  const files = byPath(filesOf(draft));
-  const replaces = byPath(theirs.files);
-  const changes = [...new Set([...files.keys(), ...replaces.keys()])].sort().map((path): ShareFile => {
-    const change = !files.has(path) ? 'removed' : !replaces.has(path) ? 'new' : files.get(path) === replaces.get(path) ? 'same' : 'changed';
-    return { path, change };
-  });
-  return {
-    comparison: {
-      title: title.trim(),
-      description: description.trim(),
-      steps: isWhole ? skillMdOf(draft, theirs.id) : draft.steps,
-      files: changes,
-      worksWith: isWhole ? [] : draft.connectors.map(named),
-      replacesTitle: theirs.title,
-      replacesDescription: theirs.description,
-      replacesSteps: isWhole ? storedText(theirs) : theirs.bodyMd,
-      replacesWorksWith: isWhole ? [] : theirs.connectors.map(named),
-      replacesVersion: theirs.revision ?? null,
-    },
-    texts: { files, replaces, compares: true, failed: null, outdated: false, load: () => {} },
-  };
-}

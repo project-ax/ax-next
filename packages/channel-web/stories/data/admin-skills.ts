@@ -5,7 +5,7 @@ import { editSkillManifest } from '@ax/skills/manifest';
 import { status, type Answers } from '../lib/answers';
 import { ago, DAY } from '../lib/clock';
 import { connectors } from './admin';
-import { hostile as hostileOffer, long as longOffer } from './skill-offers';
+import { long as longOffer } from './skill-offers';
 
 const ID = 'ticket-triage';
 
@@ -77,45 +77,21 @@ export const longTitle = longOffer.title;
 export const long = editing({ title: longOffer.title, description: longOffer.description, bodyMd: longOffer.steps });
 
 const CHANGED = refused(409, 'changed', 'This skill changed after you opened it. Copy what you wrote, then open it again.');
-/** Somebody else has saved each of these, one after the other. An empty place is where it was gone. */
-function meanwhile(first: Partial<CompanySkill>, ...then: (Partial<CompanySkill> | null)[]): Answers {
-  let now: CompanySkill | null = skill(first);
+/** Somebody else has saved this version by the time they press Save, or has deleted it. */
+function meanwhile(theirs: Partial<CompanySkill> | null): Answers {
+  let now: CompanySkill | null = skill();
+  const gone = status(404, { error: 'not-found' });
   return {
     ...base,
-    [`GET ${at}`]: () => now ?? status(404, { error: 'not-found' }),
+    [`GET ${at}`]: () => now ?? gone,
     [`PUT ${at}`]: () => {
-      const next = then.shift();
-      now = next === undefined || next === null ? null : skill(next);
-      return now === null ? status(404, { error: 'not-found' }) : CHANGED;
+      now = theirs === null ? null : skill(theirs);
+      return now === null ? gone : CHANGED;
     },
   };
 }
-
-const danasVersion: Partial<CompanySkill> & { title: string } = {
-  revision: 'two',
-  title: 'Ticket triage and first reply',
-  description: 'Sort new support tickets, and write a first reply to the urgent ones.',
-  connectors: ['help-desk', 'team-calendar'],
-  bodyMd: '1. Read the whole thread.\n2. Put outages first.\n3. Look up who is on call.\n4. Draft a first reply.\n',
-  files: [
-    { path: 'on-call.md', contents: 'The one on call is in the team calendar.\n' },
-    { path: 'tone.md', contents: 'Short. Kind. Say what we know, and when we’ll write again.\n' },
-  ],
-};
-export const danasTitle = danasVersion.title;
-export const changedMeanwhile = meanwhile({}, danasVersion);
-export const changedTwice = meanwhile({}, danasVersion, { ...danasVersion, revision: 'three', bodyMd: `${danasVersion.bodyMd}5. Write down what you did.\n` });
-/** What the page has no field for is different too. */
-export const changedInTheRawText = meanwhile({}, {
-  ...danasVersion,
-  manifestYaml: `name: ${ID}\ntitle: Ticket triage and first reply\ndescription: Sort new support tickets, and write a first reply to the urgent ones.\nlicense: MIT\nconnectors:\n  - help-desk\n  - team-calendar\n`,
-});
-export const goneMeanwhile = meanwhile({}, null);
-/** Somebody who means harm got theirs in first. */
-export const hostileTitle = hostileOffer.title;
-export const hostileMeanwhile = meanwhile({}, {
-  revision: 'two', title: hostileOffer.title, description: hostileOffer.description, bodyMd: hostileOffer.steps, files: hostileOffer.contents, connectors: [],
-});
+export const changedMeanwhile = meanwhile({ revision: 'two', title: 'Ticket triage and first reply' });
+export const goneMeanwhile = meanwhile(null);
 
 /** Every save is answered with this. */
 const saveSays = (answer: unknown): Answers => ({ ...editing(), [`PUT ${at}`]: answer as object, 'POST /admin/skills': answer as object });

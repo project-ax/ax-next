@@ -6,7 +6,7 @@ import type { RawProblem } from '@/lib/company-skill-draft';
 import { listConnectors } from '@/lib/connectors';
 
 /** The connectors this admin can see, by id. Without them an id stands for itself, and can still be typed. */
-export function useConnectorNames(): ReadonlyMap<string, string> {
+function useConnectorNames(): ReadonlyMap<string, string> {
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
     let over = false;
@@ -42,7 +42,6 @@ interface Props {
   id: string | null;
   /** Null where we can't tell which ones it names. */
   connectors: readonly string[] | null;
-  names: ReadonlyMap<string, string>;
   onConnectors: (ids: readonly string[]) => void;
   isRaw: boolean;
   /** They want the raw text, or the fields back. */
@@ -52,7 +51,8 @@ interface Props {
   busy: boolean;
 }
 
-export function CompanySkillAdvanced({ id, connectors, names, onConnectors, isRaw, onRaw, rawProblem, busy }: Props) {
+export function CompanySkillAdvanced({ id, connectors, onConnectors, isRaw, onRaw, rawProblem, busy }: Props) {
+  const names = useConnectorNames();
   const nameOf = (connector: string) => names.get(connector) ?? connector;
   const others = [...names].filter(([connector]) => connectors?.includes(connector) !== true);
   return (

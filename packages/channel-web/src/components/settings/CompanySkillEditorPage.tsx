@@ -67,7 +67,7 @@ function EditPage({ id }: { id: string }) {
       fallback={SKILLS}
     >
       {skill !== null ? (
-        <Editor skill={skill} onNewer={setSkill} onGone={() => setIsGone(true)} />
+        <Editor skill={skill} onGone={() => setIsGone(true)} />
       ) : (
         <AsyncState
           status={failed === null ? 'loading' : 'error'}
@@ -102,16 +102,14 @@ function whoGetsIt({ authorHasOwn, keptBy, author }: CompanySkill): string {
 
 interface EditorProps {
   skill: CompanySkill | null;
-  onNewer?: (skill: CompanySkill) => void;
   onGone?: () => void;
 }
 
-function Editor({ skill, onNewer = () => {}, onGone = () => {} }: EditorProps) {
+function Editor({ skill, onGone = () => {} }: EditorProps) {
   const exit = useEditorExit();
   return (
     <CompanySkillForm
       skill={skill}
-      onNewer={onNewer}
       onGone={onGone}
       onSaved={(how) => {
         toast.show({ title: how === 'added' ? 'Skill added' : 'Skill saved' });
