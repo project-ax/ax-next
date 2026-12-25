@@ -1,0 +1,101 @@
+/**
+ * What a person can do with a finished reply, as small icons under it: copy its words, and see the memories it used.
+ * Then the reply's time.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ReplyActionRow } from '@/composites/ReplyActionRow';
+import { ReplyIcon } from '@/composites/ReplyIcon';
+import { writeClipboard } from '@/lib/clipboard';
+import { logRequestFailure } from '@/lib/http';
+import { replyWords, type ReplyGroup } from '@/lib/reply-groups';
+import { CustomSection, formatTimestamp, Timestamp, toast } from '@project-ax/ui';
+import { MemoriesUsed } from './MemoriesUsed';
+
+const COPIED = 'Copied';
+/** How long the tick stands, and the chat's voice holds the word. */
+const COPIED_MS = 2_000;
+const COPY_REFUSED = 'We couldn’t copy that. Select the text and copy it instead.';
+
+export function ReplyActions({
+  reply,
+  agentId,
+  isFinished,
+  onCopied,
+}: {
+  reply: ReplyGroup;
+  agentId: string;
+  isFinished: boolean;
+  /** Once for each copy: a screen reader hears it from the chat's own voice (`useCopiedNews`). */
+  onCopied: () => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const used = reply.memoryUsed !== undefined && reply.memoryUsed.statements.length > 0 ? reply.memoryUsed : undefined;
+  // A finished reply can go on, once an approval is answered. A memory may be half fixed by then, so an open list stays.
+  if (!isFinished && !(isOpen && used !== undefined)) return null;
+  const words = replyWords(reply);
+  const hasTime = formatTimestamp(reply.at) !== null;
+  if (words === '' && used === undefined && !hasTime) return null;
+  return (
+    <CustomSection reason="No package part is a row of icons under a message: Message has a slot for its time and none for what can be done with it.">
+      <ReplyActionRow
+        copy={words === '' ? undefined : <CopyReply words={words} onCopied={onCopied} />}
+        memories={used && <MemoriesUsed used={used} agentId={agentId} isOpen={isOpen} onOpenChange={setIsOpen} />}
+        time={hasTime ? <Timestamp value={reply.at} format="clock" /> : undefined}
+      />
+    </CustomSection>
+  );
+}
+
+function CopyReply({ words, onCopied }: { words: string; onCopied: () => void }) {
+  const [isCopied, setIsCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  // It stays up until somebody closes it, so there is never more than one, and none once a copy has worked.
+  const refusal = useRef('');
+  const copy = async () => {
+    let error: unknown = null;
+    try {
+      await writeClipboard(words);
+    } catch (e) {
+      error = e ?? new Error('refused');
+    }
+    clearTimeout(timer.current);
+    toast.dismiss(refusal.current);
+    setIsCopied(error === null);
+    if (error !== null) {
+      // The error names the refusal, never the words.
+      logRequestFailure(error, 'reply-copy');
+      refusal.current = toast.show({ title: COPY_REFUSED, tone: 'danger' });
+      return;
+    }
+    timer.current = setTimeout(() => setIsCopied(false), COPIED_MS);
+    onCopied();
+  };
+  return (
+    <CustomSection reason="IconButton draws a quiet icon in the colour of text, and nothing in the package lines an icon's drawing up with the text over it.">
+      <ReplyIcon icon={isCopied ? 'copied' : 'copy'} label={isCopied ? COPIED : 'Copy'} onClick={() => void copy()} />
+    </CustomSection>
+  );
+}
+
+interface News {
+  children: string;
+  sequence?: string;
+}
+
+/**
+ * What the chat's one voice says, with a copy in it: `Copied`, once for each press, over what stood there. Then nothing
+ * until there is news, because what stood there was heard before.
+ */
+export function useCopiedNews(news: News): [News, () => void] {
+  const [copied, setCopied] = useState<{ times: number; is: 'said' | 'over' | null }>({ times: 0, is: null });
+  const { children, sequence } = news;
+  useEffect(() => setCopied((c) => (c.is === null ? c : { ...c, is: null })), [children, sequence]);
+  useEffect(() => {
+    const end = setTimeout(() => setCopied((c) => (c.is === null ? c : { ...c, is: 'over' })), COPIED_MS);
+    return () => clearTimeout(end);
+  }, [copied.times]);
+  const sayCopied = useCallback(() => setCopied((c) => ({ times: c.times + 1, is: 'said' })), []);
+  if (copied.is === null) return [news, sayCopied];
+  return [{ children: copied.is === 'said' ? COPIED : '', sequence: `copied-${copied.times}` }, sayCopied];
+}

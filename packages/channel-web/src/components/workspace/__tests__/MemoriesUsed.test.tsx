@@ -1,29 +1,34 @@
 /**
- * The "Used N memories" chip under an answer (TASK-628).
+ * The memories a reply used, behind the icon under it (TASK-628, SKILLS-12C).
  *
- * Closed by default, a real disclosure (aria-expanded), one row per memory
- * the answer was handed, and Fix goes through the shared dialog — after which
- * the row says what happened to it instead of offering Fix again.
+ * Closed by default, one row per memory the answer was handed, and Fix goes
+ * through the shared dialog — after which the row says what happened to it
+ * instead of offering Fix again. Nothing half done goes when the list closes.
  */
+import { useState } from 'react';
 import { freezeClock, thawClock } from '@/test-utils/time';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isChatKept } from '@/lib/kept-chat';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { MemoryUsed, MemoryUsedStatement } from '@/lib/workspace-types';
-import { MemoryUsedChip } from '../MemoryUsedChip';
+import { PageCovered } from '@/lib/page-covered';
+import { MemoriesUsed } from '../MemoriesUsed';
 import {
+  MEMORIES_USED,
   MEMORY_FIX,
   MEMORY_FIX_FIELD_LABEL,
   MEMORY_FIX_HELPER_TEAM,
   MEMORY_FIX_REASON_NEVER_RIGHT,
+  MEMORY_FIX_TITLE,
+  MEMORY_FIX_UNDO_FAILED,
   MEMORY_FIX_UNDONE,
+  MEMORY_UNDO_RETRY,
   MEMORY_UPDATED,
   MEMORY_USED_SINCE,
   memoryFixLabel,
   memoryUndoFixLabel,
   memoryStatementText,
-  memoryUsedLabel,
 } from '../memory-copy';
 
 /**
@@ -72,13 +77,21 @@ const used = (statements: MemoryUsedStatement[], visibility?: 'personal' | 'team
   ...(visibility !== undefined ? { visibility } : {}),
 });
 
-function trigger(): HTMLElement {
-  const chip = screen.getByTestId('workspace-memory-used');
-  return within(chip).getByRole('button', { name: /^Used / });
+/** As a reply has it, which keeps whether the list is open. */
+function Memories({ used: of }: { used: MemoryUsed }) {
+  const [isOpen, setIsOpen] = useState(false);
+  return <MemoriesUsed used={of} agentId="a1" isOpen={isOpen} onOpenChange={setIsOpen} />;
 }
 
+const trigger = (): HTMLElement => screen.getByRole('button', { name: 'Memories used' });
+const popover = (): HTMLElement => screen.getByRole('dialog', { name: 'Memories used' });
+const queryPopover = (): HTMLElement | null => screen.queryByRole('dialog', { name: 'Memories used' });
+/** The Fix dialog. The list is a dialog too, and hidden while this one is open. */
+const fixDialog = (): Promise<HTMLElement> => screen.findByRole('dialog', { name: MEMORY_FIX_TITLE });
+const queryFixDialog = (): HTMLElement | null => screen.queryByRole('dialog', { name: MEMORY_FIX_TITLE });
+
 /**
- * Open the chip the way a keyboard does. jsdom does not synthesize a click
+ * Open the list the way a keyboard does. jsdom does not synthesize a click
  * from Enter/Space (and `user-event` is not a dependency here), so this pins
  * the part that makes the keyboard work in a browser — the trigger is a
  * focusable native `<button>`, which the browser activates on Enter and Space
@@ -104,17 +117,11 @@ beforeEach(() => {
 
 afterEach(() => thawClock());
 
-describe('MemoryUsedChip', () => {
-  it('counts one memory in the singular', () => {
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
-    expect(trigger().textContent).toContain(memoryUsedLabel(1));
-    expect(trigger().textContent).toContain('Used 1 memory');
-  });
-
+describe('MemoriesUsed', () => {
   it('lists the memories as one named list, a row each, with Fix beside the one it fixes', () => {
-    render(<MemoryUsedChip used={used([boston, tea])} agentId="a1" />);
+    render(<Memories used={used([boston, tea])} />);
     open();
-    const list = screen.getByRole('list', { name: memoryUsedLabel(2) });
+    const list = within(popover()).getByRole('list', { name: MEMORIES_USED });
     const rows = within(list).getAllByRole('listitem');
     expect(rows).toHaveLength(2);
     expect(within(rows[0]!).getByText(memoryStatementText(boston))).toBeTruthy();
@@ -124,7 +131,7 @@ describe('MemoryUsedChip', () => {
 
   it('shows a long memory in full, as wrapping text, not cut to one line', () => {
     const long = { ...boston, value: 'a very long value that a person said '.repeat(6).trim() };
-    render(<MemoryUsedChip used={used([long])} agentId="a1" />);
+    render(<Memories used={used([long])} />);
     open();
     const line = screen.getByText(memoryStatementText(long));
     expect(line.textContent).toBe(memoryStatementText(long));
@@ -132,23 +139,21 @@ describe('MemoryUsedChip', () => {
     expect(line.className).toContain('break-words');
   });
 
-  it('counts several memories in the plural', () => {
-    render(<MemoryUsedChip used={used([boston, tea])} agentId="a1" />);
-    expect(trigger().textContent).toContain('Used 2 memories');
-  });
-
   it('starts closed, and opens from the keyboard', async () => {
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText(memoryStatementText(boston))).toBeNull();
 
     open();
     expect(trigger()).toHaveAttribute('aria-expanded', 'true');
-    expect(await screen.findByText(memoryStatementText(boston))).toBeInTheDocument();
+    expect(await within(popover()).findByText(memoryStatementText(boston))).toBeInTheDocument();
+    // Its title says what the icon says, and no number.
+    expect(within(popover()).getByText('Memories used')).toBeVisible();
+    expect(popover()).toContainElement(document.activeElement as HTMLElement);
   });
 
   it('draws each memory as a list item with its text, source and date', async () => {
-    render(<MemoryUsedChip used={used([boston, tea])} agentId="a1" />);
+    render(<Memories used={used([boston, tea])} />);
     open();
     const items = await screen.findAllByRole('listitem');
     expect(items).toHaveLength(2);
@@ -162,17 +167,14 @@ describe('MemoryUsedChip', () => {
   });
 
   it('an unparseable date leaves just the source', async () => {
-    render(<MemoryUsedChip used={used([{ ...tea, when: 'not a date' }])} agentId="a1" />);
+    render(<Memories used={used([{ ...tea, when: 'not a date' }])} />);
     open();
     expect(await screen.findByText('From a chat')).toBeInTheDocument();
   });
 
   it('a memory closed since the answer says so, and offers no Fix', async () => {
     render(
-      <MemoryUsedChip
-        used={used([{ ...boston, closedSince: 'replaced' }, { ...tea, closedSince: 'retracted' }])}
-        agentId="a1"
-      />,
+      <Memories used={used([{ ...boston, closedSince: 'replaced' }, { ...tea, closedSince: 'retracted' }])} />,
     );
     open();
     expect(await screen.findByText(MEMORY_USED_SINCE.replaced)).toBeInTheDocument();
@@ -181,10 +183,10 @@ describe('MemoryUsedChip', () => {
   });
 
   it('Fix saves through the shared dialog, and the row flips to Updated', async () => {
-    render(<MemoryUsedChip used={used([boston], 'team')} agentId="a1" />);
+    render(<Memories used={used([boston], 'team')} />);
     open();
     fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await fixDialog();
     expect(within(dialog).getByText(MEMORY_FIX_HELPER_TEAM)).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL), {
       target: { value: 'Cambridge' },
@@ -201,24 +203,24 @@ describe('MemoryUsedChip', () => {
       }),
     );
     expect(await screen.findByText(MEMORY_USED_SINCE.replaced)).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(queryFixDialog()).toBeNull());
     expect(screen.queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
   });
 
   it('keeps its chat on screen while a memory is being fixed', async () => {
-    render(<MemoryUsedChip used={used([boston], 'team')} agentId="a1" />);
+    render(<Memories used={used([boston], 'team')} />);
     open();
     fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
     expect(isChatKept()).toBe(true);
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(await fixDialog()).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(isChatKept()).toBe(false));
   });
 
   it('"It was never right" flips the row to Fixed', async () => {
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     open();
     fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await fixDialog();
     fireEvent.click(within(dialog).getByRole('radio', { name: MEMORY_FIX_REASON_NEVER_RIGHT }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() =>
@@ -228,10 +230,10 @@ describe('MemoryUsedChip', () => {
   });
 
   it('Undo on the receipt takes the fix back, and the row offers Fix again (TASK-634)', async () => {
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     open();
     fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await fixDialog();
     fireEvent.change(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL), {
       target: { value: 'Cambridge' },
     });
@@ -249,12 +251,10 @@ describe('MemoryUsedChip', () => {
   });
 
   it('renders untrusted memory text literally, never as markup', async () => {
-    const { container } = render(
-      <MemoryUsedChip used={used([{ ...tea, value: '<b>x</b>' }])} agentId="a1" />,
-    );
+    render(<Memories used={used([{ ...tea, value: '<b>x</b> [y](https://example.com)' }])} />);
     open();
-    expect(await screen.findByText(/<b>x<\/b>/)).toBeInTheDocument();
-    expect(container.querySelector('b')).toBeNull();
+    expect(await screen.findByText(/<b>x<\/b> \[y\]/)).toBeInTheDocument();
+    expect(document.querySelector('b, a')).toBeNull();
   });
 });
 
@@ -265,58 +265,58 @@ function press(el: HTMLElement): void {
   fireEvent.click(el);
 }
 
-describe('MemoryUsedChip — where focus goes when the dialog closes (TASK-644)', () => {
+describe('MemoriesUsed — where focus goes when the dialog closes (TASK-644)', () => {
   it('Save lands on the receipt\'s "Updated." line — not <body> — with Undo the next stop', async () => {
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     open();
     press(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await fixDialog();
     fireEvent.change(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL), {
       target: { value: 'Cambridge' },
     });
     press(within(dialog).getByRole('button', { name: 'Save' }));
 
     const outcome = await screen.findByText(MEMORY_UPDATED);
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(queryFixDialog()).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(outcome));
     const undo = screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') });
     expect(outcome.compareDocumentPosition(undo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('Cancel returns focus to the Fix button it came from', async () => {
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     open();
     const fix = await screen.findByRole('button', { name: memoryFixLabel('Boston') });
     press(fix);
-    press(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    press(within(await fixDialog()).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(queryFixDialog()).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(fix));
   });
 
   it('Escape returns focus to the Fix button it came from', async () => {
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     open();
     const fix = await screen.findByRole('button', { name: memoryFixLabel('Boston') });
     press(fix);
-    await screen.findByRole('dialog');
+    await fixDialog();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(queryFixDialog()).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(fix));
   });
 
   it('Cancel goes back to its opener even while an earlier fix\'s receipt is showing', async () => {
-    render(<MemoryUsedChip used={used([boston, tea])} agentId="a1" />);
+    render(<Memories used={used([boston, tea])} />);
     open();
     press(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
-    press(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }));
+    press(within(await fixDialog()).getByRole('button', { name: 'Save' }));
     const outcome = await screen.findByText(MEMORY_UPDATED);
     await waitFor(() => expect(document.activeElement).toBe(outcome));
 
     // Only the close that follows a save lands on the receipt.
     const fixTea = screen.getByRole('button', { name: memoryFixLabel('tea') });
     press(fixTea);
-    press(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    press(within(await fixDialog()).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(queryFixDialog()).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(fixTea));
     expect(screen.getByText(MEMORY_UPDATED)).toBeInTheDocument();
   });
@@ -325,24 +325,24 @@ describe('MemoryUsedChip — where focus goes when the dialog closes (TASK-644)'
 /** Save a fix to Boston from the keyboard and wait for focus on "Updated.". */
 async function fixBoston(): Promise<HTMLElement> {
   press(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
-  const dialog = await screen.findByRole('dialog');
+  const dialog = await fixDialog();
   fireEvent.change(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL), {
     target: { value: 'Cambridge' },
   });
   press(within(dialog).getByRole('button', { name: 'Save' }));
   const outcome = await screen.findByText(MEMORY_UPDATED);
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(queryFixDialog()).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(outcome));
   return outcome;
 }
 
-describe('MemoryUsedChip — where focus goes after Undo or when the receipt runs out (TASK-651)', () => {
+describe('MemoriesUsed — where focus goes after Undo or when the receipt runs out (TASK-651)', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
   it('Undo lands on the row it gave back — not <body> — with its Fix button the next stop', async () => {
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     open();
     await fixBoston();
     press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
@@ -354,10 +354,10 @@ describe('MemoryUsedChip — where focus goes after Undo or when the receipt run
   });
 
   it('a memory the answer used twice: Undo lands on its first line', async () => {
-    render(<MemoryUsedChip used={used([boston, boston])} agentId="a1" />);
+    render(<Memories used={used([boston, boston])} />);
     open();
     press(screen.getAllByRole('button', { name: memoryFixLabel('Boston') })[0]!);
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await fixDialog();
     fireEvent.change(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL), {
       target: { value: 'Cambridge' },
     });
@@ -376,7 +376,7 @@ describe('MemoryUsedChip — where focus goes after Undo or when the receipt run
 
   it('a receipt that runs out while it has focus hands focus to the fixed row', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     open();
     await fixBoston();
     await act(async () => {
@@ -386,24 +386,41 @@ describe('MemoryUsedChip — where focus goes after Undo or when the receipt run
     expect(document.activeElement).toBe(screen.getByText(memoryStatementText(boston)));
   });
 
-  it("a receipt that runs out after its row is gone hands focus to the chip's summary", async () => {
+  it("a receipt that runs out after its row is gone hands focus to the list's title", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { rerender } = render(<MemoryUsedChip used={used([boston, tea])} agentId="a1" />);
+    const { rerender } = render(<Memories used={used([boston, tea])} />);
     open();
     await fixBoston();
     // The answer's list is re-drawn without the fixed row: there is no row left to land on.
-    rerender(<MemoryUsedChip used={used([tea])} agentId="a1" />);
+    rerender(<Memories used={used([tea])} />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(11_000);
     });
     await waitFor(() => expect(screen.queryByText(MEMORY_UPDATED)).toBeNull());
-    // The heading is the backstop: focus lands on the summary, never on <body>.
-    expect(document.activeElement).toBe(trigger());
+    // The title is the backstop: focus lands there, never on <body>.
+    expect(document.activeElement).toBe(within(popover()).getByText('Memories used'));
+  });
+
+  it('a receipt keeps the keyboard when its row goes and comes back, and takes it from nothing else', async () => {
+    const { rerender } = render(<Memories used={used([tea, boston])} />);
+    open();
+    await fixBoston();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText(MEMORY_UPDATED)));
+    rerender(<Memories used={used([tea])} />);
+    expect(document.activeElement).toBe(screen.getByText(MEMORY_UPDATED));
+    rerender(<Memories used={used([tea, boston])} />);
+    expect(document.activeElement).toBe(screen.getByText(MEMORY_UPDATED));
+
+    const other = screen.getByRole('button', { name: memoryFixLabel('tea') });
+    other.focus();
+    rerender(<Memories used={used([tea])} />);
+    expect(screen.getByText(MEMORY_UPDATED)).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: memoryFixLabel('tea') }));
   });
 
   it('a receipt that runs out while focus is elsewhere leaves focus alone', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     open();
     await fixBoston();
     const t = trigger();
@@ -416,10 +433,10 @@ describe('MemoryUsedChip — where focus goes after Undo or when the receipt run
   });
 
   it('says each outcome once: "Updated." by focus alone, "Fix undone." by the live region', async () => {
-    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    render(<Memories used={used([boston])} />);
     open();
-    // The receipt's announcer: the one screen-reader-only status region in the chip, taken before the action.
-    const announcers = within(screen.getByTestId('workspace-memory-used'))
+    // The receipt's announcer: the one screen-reader-only status region, taken before the action.
+    const announcers = screen
       .getAllByRole('status')
       .filter((el) => el.classList.contains('ax-sr-only'));
     expect(announcers).toHaveLength(1);
@@ -441,5 +458,147 @@ describe('MemoryUsedChip — where focus goes after Undo or when the receipt run
     for (const n of visible) {
       expect(n.closest('[role="status"],[role="alert"],[aria-live]')).toBeNull();
     }
+  });
+});
+
+/** A press outside: Radix listens from the next tick after the list opened. */
+async function pressOutside(): Promise<void> {
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  fireEvent.pointerDown(document.body, { button: 0 });
+}
+const pressEscape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+describe('MemoriesUsed — what closes the list, and what keeps it open', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('Escape closes it and gives the icon its focus back; so does nothing to a press outside', async () => {
+    render(<Memories used={used([boston])} />);
+    open();
+    pressEscape();
+    expect(queryPopover()).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    open();
+    await pressOutside();
+    expect(queryPopover()).toBeNull();
+  });
+
+  it('stays while a memory is being fixed, and Escape closes one layer at a time', async () => {
+    render(<Memories used={used([boston])} />);
+    open();
+    const fix = await screen.findByRole('button', { name: memoryFixLabel('Boston') });
+    press(fix);
+    await fixDialog();
+    pressEscape();
+    await waitFor(() => expect(queryFixDialog()).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(fix));
+    expect(popover()).toBeVisible();
+    pressEscape();
+    expect(queryPopover()).toBeNull();
+  });
+
+  it('stays while a fix can be undone, and closes as usual once the time is up', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<Memories used={used([boston])} />);
+    open();
+    await fixBoston();
+    pressEscape();
+    await pressOutside();
+    expect(popover()).toBeVisible();
+    expect(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') })).toBeVisible();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    expect(screen.queryByText(MEMORY_UPDATED)).toBeNull();
+    expect(popover()).toBeVisible();
+    pressEscape();
+    expect(queryPopover()).toBeNull();
+  });
+
+  it('its own icon still closes it, and the undo is there when it opens again', async () => {
+    render(<Memories used={used([boston])} />);
+    open();
+    await fixBoston();
+    open();
+    expect(queryPopover()).toBeNull();
+    open();
+    press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
+    await waitFor(() => expect(uncorrectMock).toHaveBeenCalledWith('a1', { id: 'mem-new', restore: 'm1' }));
+    expect(await screen.findByRole('button', { name: memoryFixLabel('Boston') })).toBeVisible();
+  });
+
+  it('time that runs out while it is closed takes the undo, and no focus', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<Memories used={used([boston])} />);
+    open();
+    await fixBoston();
+    open();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    expect(document.activeElement).toBe(trigger());
+    open();
+    expect(screen.queryByText(MEMORY_UPDATED)).toBeNull();
+    expect(screen.getByText(MEMORY_USED_SINCE.replaced)).toBeVisible();
+  });
+
+  it('an undo that failed waits for a person, so it doesn’t hold the list open, and is still there in it', async () => {
+    uncorrectMock.mockRejectedValue(new Error('no'));
+    render(<Memories used={used([boston])} />);
+    open();
+    await fixBoston();
+    press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
+    expect(await screen.findByText(MEMORY_FIX_UNDO_FAILED)).toBeVisible();
+    pressEscape();
+    expect(queryPopover()).toBeNull();
+    open();
+    expect(screen.getByRole('button', { name: MEMORY_UNDO_RETRY })).toBeVisible();
+  });
+
+  it('closes when another page covers the chat, also while a fix can be undone', async () => {
+    const page = (isCovered: boolean) => (
+      <PageCovered value={isCovered}>
+        <Memories used={used([boston])} />
+      </PageCovered>
+    );
+    const { rerender } = render(page(false));
+    open();
+    await fixBoston();
+    rerender(page(true));
+    expect(queryPopover()).toBeNull();
+    rerender(page(false));
+    expect(queryPopover()).toBeNull();
+  });
+});
+
+describe('MemoriesUsed — a long list', () => {
+  const many = Array.from({ length: 40 }, (_, i): MemoryUsedStatement => ({ ...tea, id: `m${i}`, value: `tea number ${i}` }));
+
+  it('has a row for each, and says what a fix did right under the row it fixed, in sight', async () => {
+    const scrolled = vi.fn();
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element, how) { scrolled(this, how); });
+    render(<Memories used={used(many)} />);
+    open();
+    const rows = within(popover()).getAllByRole('listitem');
+    expect(rows).toHaveLength(40);
+    press(within(rows[20]!).getByRole('button', { name: memoryFixLabel('tea number 20') }));
+    press(within(await fixDialog()).getByRole('button', { name: 'Save' }));
+    const outcome = await within(rows[20]!).findByText(MEMORY_UPDATED);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    expect(scrolled.mock.calls[0]![0]).toContainElement(outcome);
+    expect(scrolled.mock.calls[0]![1]).toEqual({ block: 'nearest' });
+  });
+
+  it('a memory listed twice says it once, under the first', async () => {
+    render(<Memories used={used([boston, tea, boston])} />);
+    open();
+    await act(async () => press(screen.getAllByRole('button', { name: memoryFixLabel('Boston') })[1]!));
+    press(within(await fixDialog()).getByRole('button', { name: 'Save' }));
+    await screen.findByText(MEMORY_UPDATED);
+    const rows = within(popover()).getAllByRole('listitem');
+    expect(within(rows[0]!).getByText(MEMORY_UPDATED)).toBeVisible();
+    expect(screen.getAllByText(MEMORY_UPDATED)).toHaveLength(1);
+    expect(screen.getAllByText(MEMORY_USED_SINCE.replaced)).toHaveLength(2);
   });
 });

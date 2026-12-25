@@ -4,7 +4,7 @@
  * `memory-copy.ts` owns every string a person reads while correcting a memory.
  * These tests render the Memory tab and compare what it SAYS with the module's
  * constants, so a later surface that imports the module (the rail's "What I
- * learned in this chat", the "Memory used" chip) cannot drift from it. The last
+ * learned in this chat", "Memories used") cannot drift from it. The last
  * block scans the components' source so a correction string cannot move back
  * inline without this file noticing.
  */
@@ -413,7 +413,7 @@ describe('memory-copy — no correction string stays inline', () => {
     'FactsMemory.tsx',
     'AgentInstructions.tsx',
     'MemoryCorrection.tsx',
-    'MemoryUsedChip.tsx',
+    'MemoriesUsed.tsx',
     'LearnedInChat.tsx',
   ]) {
     it(`${file} imports its memory-correction words`, () => {
@@ -442,10 +442,9 @@ describe('memory-copy — where a learned row came from (TASK-642)', () => {
   });
 });
 
-describe('memory-copy — the "Used N memories" chip (TASK-628)', () => {
-  it('counts one memory in the singular and more in the plural', () => {
-    expect(copy.memoryUsedLabel(1)).toBe('Used 1 memory');
-    expect(copy.memoryUsedLabel(3)).toBe('Used 3 memories');
+describe('memory-copy — "Memories used", under an answer (TASK-628)', () => {
+  it('is called that everywhere, with no number', () => {
+    expect(copy.MEMORIES_USED).toBe('Memories used');
   });
 
   it('names where a memory came from', () => {

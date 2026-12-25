@@ -8504,7 +8504,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         there would read as if the person had said it.
 
         And no `withMemoryUsed` (decisions row 6): routine runs record no
-        recall receipts, so it would add nothing, and the memory chip it adds
+        recall receipts, so it would add nothing, and the list it adds
         edits memory, which a read-only page has no business offering.
       */
       const thread = [

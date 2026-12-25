@@ -165,6 +165,17 @@ function fold(run: AgentLike[]): ReplyGroup {
 const hasSomething = (r: ReplyGroup): boolean =>
   r.parts.length + r.visuals.length + r.artifacts.length + r.attachments.length > 0 || r.memoryUsed !== undefined;
 
+/**
+ * What a reply said, as it was written (its Markdown), for a copy of it: its stretches in order with an empty line
+ * between two. The blank lines around a stretch depend on where the calls cut the reply, so they are left out, and the
+ * words are the same while the reply comes in and after a reload. A first line keeps its indent, which can be code.
+ */
+export function replyWords(r: ReplyGroup): string {
+  return r.parts
+    .flatMap((p) => (p.kind === 'text' ? [p.text.replace(/^(?:[^\S\n]*\n)+/, '').trimEnd()] : []))
+    .join('\n\n');
+}
+
 /** The thread as the conversation draws it. See the header. */
 export function groupReplies(thread: readonly ThreadMessage[]): ThreadItem[] {
   const out: ThreadItem[] = [];

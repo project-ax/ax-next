@@ -5569,7 +5569,7 @@ describe('channel-web agent-workspace BFF', () => {
   });
 
   // -------------------------------------------------------------------------
-  // TASK-628 — "Used N memories": recall receipts on the agent detail thread.
+  // TASK-628 — "Memories used": recall receipts on the agent detail thread.
   // -------------------------------------------------------------------------
 
   describe('memoryUsed on the agent detail thread (TASK-628)', () => {

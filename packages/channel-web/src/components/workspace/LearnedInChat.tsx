@@ -112,7 +112,7 @@ export function LearnedInChat({
     No re-read after an Undo: Forget's un-forgets the SAME statement
     (TASK-630), so the row on screen — still listed, still pinned — is already
     right. Fix's re-opens the row the fix replaced (TASK-634): `undoFix` swaps
-    the fixed row back for it (and tells the chip, TASK-643), and the receipt
+    the fixed row back for it (and tells the lists under the replies, TASK-643), and the receipt
     follows it.
   */
   const receipt = useMemoryReceipt(agentId, () => {}, {
@@ -313,7 +313,7 @@ export function LearnedInChat({
         onClose={() => setFixTarget(null)}
         onSaved={(reason, { id, value }) => {
           if (fixTarget !== null) {
-            // Through the shared ledger, so the chip under an answer sees it too.
+            // Through the shared ledger, so the memories under an answer show it too.
             recordFix({ row: fixTarget, id, value }, reason);
             setReceiptRowId(id);
             receipt.updated({ row: fixTarget, id, value });

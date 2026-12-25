@@ -3,7 +3,7 @@
  * Forget dialog, and the receipt that follows either one.
  *
  * They live outside `FactsMemory` so the rail's "What I learned in this chat"
- * block and the "Memory used" chip can offer the same Fix and Forget with the
+ * block and "Memories used" under a reply can offer the same Fix and Forget with the
  * same words and the same receipt, instead of growing their own. The words
  * themselves are in `memory-copy.ts`; nothing in this file spells one out.
  *
@@ -78,7 +78,7 @@ export interface MemoryLandings {
  * THE BUG. The dialogs are opened from state, so the dialog shell
  * hands focus back to the button that opened them —
  * which is right for Cancel and Escape, where that button is still there. A
- * SAVE takes it away: the chip swaps the row's Fix for a badge, the rail
+ * SAVE takes it away: "Memories used" swaps the row's Fix for a badge, the rail
  * re-keys the row to the fixed memory's new id (or, on Forget, draws the
  * receipt in its place), and the Memory tab re-reads its list. The opener is
  * detached by the time the dialog closes, and focus fell to `<body>` — with a
@@ -296,7 +296,7 @@ const LAND_WAIT_MS = 5_000;
 
 /**
  * The first of `ids` that is drawn, and of its drawn copies the first in
- * document order (one id can be drawn twice: the memory chip lists what an
+ * document order (one id can be drawn twice: "Memories used" lists what an
  * answer used, repeats and all).
  */
 function firstDrawn(drawn: ReadonlyMap<string, ReadonlySet<HTMLElement>>, ids: readonly string[]): HTMLElement | null {
@@ -315,7 +315,7 @@ function rowsAfterExpiry(r: MemoryReceiptState): string[] {
     case 'forgotten':
     case 'undo-failed':
       return [];
-    // The fixed row, under its new id (rail, Memory tab) or its old one (chip).
+    // The fixed row, under its new id (rail, Memory tab) or its old one ("Memories used").
     case 'updated':
     case 'fix-undo-failed':
       return [r.fix.id, r.fix.row.id];
@@ -338,9 +338,9 @@ function isUndoFailed(
  * `onChanged` runs after any write that changed what is in memory (either
  * Undo), so the surface can re-read. `onFixUndone` runs once a Fix's Undo has
  * worked, for a surface that keeps rows on screen itself (the rail block, the
- * chip) and has to put the old row back by hand. `element` is the receipt
+ * list under a reply) and has to put the old row back by hand. `element` is the receipt
  * drawn for the Memory tab (pinned to the bottom of the scroll area); a
- * surface with other room — the rail, an inline chip — renders
+ * surface with other room — the rail, a popover — renders
  * `MemoryReceipt` itself from `receipt`, `now`, `undo`, `undoFix` and
  * `landings`. Every surface registers each row's words with `rowRef(id)`.
  *
@@ -396,7 +396,7 @@ export function useMemoryReceipt(
   const landings = useMemo<MemoryLandings>(() => ({ receipt: receiptBox, outcomeLine }), []);
 
   // The rows drawn now, by id: each row's words register through `rowRef(id)`. One id can be drawn twice (the
-  // memory chip keys its rows by index for that), so each id holds a set. A re-read row that arrives while focus
+  // list under a reply keys its rows by index for that), so each id holds a set. A re-read row that arrives while focus
   // waits on the heading takes focus as it attaches.
   const rows = useRef(new Map<string, Set<HTMLElement>>());
   const rowRefs = useRef(new Map<string, RefCallback<HTMLElement>>());

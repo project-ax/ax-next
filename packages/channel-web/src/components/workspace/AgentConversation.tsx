@@ -61,7 +61,7 @@ import type { ResumeGrant } from '@/lib/workspace-resume';
 import { returnFocusToConsentRegion } from '@/lib/consent-focus';
 import { ApprovalCard } from './ApprovalCard';
 import { GrantRow } from './GrantRow';
-import { MemoryUsedChip } from './MemoryUsedChip';
+import { ReplyActions, useCopiedNews } from './ReplyActions';
 import {
   COMPOSER_HOLD_COPY,
   COMPOSER_OTHER_CHAT_COPY,
@@ -522,7 +522,9 @@ export function AgentConversation({
   useEffect(() => setAboutLeftOut(wentWithout), [wentWithout]);
   const isSayingIt = aboutLeftOut !== '' && words === '' && newOffer === null;
   useEffect(() => (isSayingIt ? () => setAboutLeftOut('') : undefined), [isSayingIt]);
-  const announced = newOffer === null ? { children: words || aboutLeftOut } : { children: questionOf(newOffer), sequence: newOffer.offerId };
+  const [announced, sayCopied] = useCopiedNews(
+    newOffer === null ? { children: words || aboutLeftOut } : { children: questionOf(newOffer), sequence: newOffer.offerId },
+  );
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   // Only when it goes up while this is on screen: coming back to a chat takes nobody's keyboard.
   const typedHere = useRef(typeHere);
@@ -709,6 +711,8 @@ export function AgentConversation({
           </NoteBox>
         </CustomSection>
       )}
+      {/* A check-in's page has neither the note nor the composer, and a copy is announced there too. */}
+      {readOnly && readOnlyNote === undefined && <Announcer {...announced} />}
       {!readOnly && (
         <Stack gap="sm">
           {attachments.length > 0 && (
@@ -854,6 +858,7 @@ export function AgentConversation({
               conversationId={conversationId}
               fileRecheckKey={fileRecheckKey}
               isAtWork={isAtWork}
+              onCopied={sayCopied}
               stepSkills={stepSkills}
               {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
             />
@@ -879,6 +884,7 @@ export function AgentConversation({
             conversationId={conversationId}
             fileRecheckKey={fileRecheckKey}
             isAtWork={isAtWork}
+            onCopied={sayCopied}
             {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
             decisions={decisions}
             onApprove={onApprove}
@@ -1072,6 +1078,7 @@ function ThreadRow({
   conversationId,
   fileRecheckKey,
   isAtWork,
+  onCopied,
   decisions,
   onApprove,
   onDismiss,
@@ -1094,6 +1101,7 @@ function ThreadRow({
   fileRecheckKey: number;
   /** See `AgentReply`. */
   isAtWork: boolean;
+  onCopied: () => void;
   decisions: Decision[];
   onApprove: (id: string, scope?: 'once' | 'agent-routines') => void;
   onDismiss: (id: string) => void;
@@ -1376,6 +1384,7 @@ function ThreadRow({
       conversationId={conversationId}
       fileRecheckKey={fileRecheckKey}
       isAtWork={isAtWork}
+      onCopied={onCopied}
       {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
     />
   );
@@ -1420,6 +1429,7 @@ function AgentReply({
   conversationId,
   fileRecheckKey,
   isAtWork,
+  onCopied,
   stepSkills,
   onOpenArtifact,
 }: {
@@ -1429,6 +1439,8 @@ function AgentReply({
   fileRecheckKey: number;
   /** The agent is writing in this chat, or has just stopped and the chat is being read again. */
   isAtWork: boolean;
+  /** See `ReplyActions`. */
+  onCopied: () => void;
   /** What the skills in its steps are called. */
   stepSkills?: StepSkills;
   onOpenArtifact?: (artifactId: string) => void;
@@ -1452,16 +1464,13 @@ function AgentReply({
       anchor and highlight as the person's bubble above.
 
       The turn is the package `Message` (`from="agent"`): the agent's avatar,
-      then what is below, each part on the turn's own rhythm, then the turn's
-      clock. `at` is `''` on the live streaming frame (no committed instant
-      until the turn ends) and can be an unparseable instant in principle;
-      either way `Message` drops the clock row entirely rather than drawing an
-      empty one, which used to leave a sliver of dead whitespace under the live
-      reply (TASK-435).
+      then what is below, each part on the turn's own rhythm. It isn't given the
+      turn's `time`, which `Message` would draw on a line of its own: the time
+      ends the row of icons under the reply (`ReplyActions`).
     */
     <CustomSection reason="No pattern marks a conversation turn as a jump target that flashes when a memory points at it.">
       <TurnAnchor turnId={r.id} turnIds={r.turnIds.join(' ')}>
-        <Message from="agent" author={agent.name} time={r.at}>
+        <Message from="agent" author={agent.name}>
           {/*
             A turn that only ran tools has no prose, and the step panel IS the
             reply. No text part is drawn for it, so the reader is not left with
@@ -1552,14 +1561,7 @@ function AgentReply({
               ))}
             </Inline>
           )}
-          {/*
-            What memory this answer was handed (TASK-628). Drawn only when it
-            used some, and on a tool-only turn too — that turn has no prose, but
-            it still answered from memory.
-          */}
-          {r.memoryUsed !== undefined && r.memoryUsed.statements.length > 0 && (
-            <MemoryUsedChip used={r.memoryUsed} agentId={agent.id} />
-          )}
+          <ReplyActions reply={r} agentId={agent.id} isFinished={!isWriting} onCopied={onCopied} />
         </Message>
       </TurnAnchor>
     </CustomSection>

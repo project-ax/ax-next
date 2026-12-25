@@ -976,7 +976,7 @@ export interface FactMemoryStatement {
 }
 
 /**
- * One statement under an answer's "Used N memories" chip (TASK-628): the row
+ * One of the "Memories used" under an answer (TASK-628): the row
  * as `memory_recall` rendered it for the model at the time, plus its CURRENT
  * closure when it has been closed since (absent = still in effect, or not
  * determinable).
@@ -985,7 +985,7 @@ export interface MemoryUsedStatement extends FactMemoryStatement {
   closedSince?: 'replaced' | 'forgotten' | 'retracted';
 }
 
-/** What an answer's memory chip draws (TASK-628). */
+/** What "Memories used" under an answer draws (TASK-628). */
 export interface MemoryUsed {
   statements: MemoryUsedStatement[];
   visibility?: 'personal' | 'team';
@@ -1649,7 +1649,7 @@ export interface TaskCheckin {
   checkIn: TaskUpdate;
   /** What started it. 'manual' is Check now or the agent's own start, which can't be told apart (TASK-908). */
   triggerSource: RoutineFireView['triggerSource'];
-  /** What the agent said and did, as the agent view draws it: no user-role rows, no thinking, no memory chips. */
+  /** What the agent said and did, as the agent view draws it: no user-role rows, no thinking, no memories used. */
   thread: ThreadMessage[];
   /** How the approval cards in `thread` were read, the agent view's field. */
   decisions: { status: WorkspaceReadStatus };

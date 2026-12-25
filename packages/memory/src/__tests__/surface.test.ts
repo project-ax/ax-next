@@ -25,7 +25,7 @@ describe('@ax/memory — manifest', () => {
       'memory:uncorrect',
       // The per-user "extraction paused" signal the UI reads.
       'memory:status',
-      // TASK-628: the recall receipts behind "used N memories".
+      // TASK-628: the recall receipts behind "Memories used".
       'memory:recall-receipts',
       // TASK-491, design 4.1. An OPTIONAL provider of the shared system-prompt
       // augment contract: recalled facts only. The Rules went to @ax/agents
