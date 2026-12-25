@@ -303,6 +303,7 @@ describe('skills return schemas', () => {
   it('skills:share-requests output round-trips a full request, and nothing else gets out with it', () => {
     const request: ShareRequest = {
       requestId: 'r1',
+      aboutSkill: 's1',
       title: 'Ticket triage',
       author: 'Noor',
       description: 'Sort new tickets.',

@@ -850,6 +850,8 @@ export interface ShareFile {
 /** A skill somebody wants to share, as it was when they asked. A yes publishes exactly this. */
 export interface ShareRequest {
   requestId: string;
+  /** Which skill it is about. Opaque: two requests with the same one are two versions of one skill. */
+  aboutSkill: string;
   title: string;
   /** Who asks. Null when they are gone, or have no name. */
   author: string | null;
@@ -921,6 +923,7 @@ export const SkillsShareRequestsOutputSchema = z.object({
   requests: z.array(
     z.object({
       requestId: z.string(),
+      aboutSkill: z.string(),
       title: z.string(),
       author: z.string().nullable(),
       description: z.string(),

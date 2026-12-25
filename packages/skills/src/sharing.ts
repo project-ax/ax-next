@@ -7,6 +7,7 @@
  * the skill. So an admin is shown all of what a yes publishes, and nothing else
  * is published. Only a request's author and the admins can learn that it exists.
  */
+import { createHash } from 'node:crypto';
 import { PluginError, type AgentContext, type HookBus } from '@ax/core';
 import { firstHiddenCharacter } from '@ax/core/surface-text';
 import { lookUpAuthors } from './author-names.js';
@@ -209,6 +210,7 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
           const concern = await checkRequest(ctx, request, files);
           return {
             requestId: request.requestId,
+            aboutSkill: opaque(request),
             title: request.title,
             author: names.get(request.authorUserId) ?? null,
             description: request.description,
@@ -267,6 +269,9 @@ export function createSharing({ bus, canTeach, shares, companyStore, bundleStore
     },
   };
 }
+
+const opaque = ({ authorUserId, skillId }: Own): string =>
+  createHash('sha256').update(JSON.stringify([authorUserId, skillId])).digest('hex');
 
 /** The files a yes publishes, and those that everyone would lose with it. By path. */
 function withRemoved(files: BundleFile[], existing: BundleFile[]): ShareFile[] {

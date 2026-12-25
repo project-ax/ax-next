@@ -41,6 +41,7 @@ describe('asking', () => {
     expect(await f.requests()).toEqual([
       {
         requestId,
+        aboutSkill: expect.stringMatching(/^[0-9a-f]{64}$/),
         title: 'Ticket triage',
         author: 'Noor',
         description: 'Sort new tickets.',
@@ -305,8 +306,12 @@ describe('an admin’s yes', () => {
       );
     }
     expect(await f.titles('dana')).toEqual([]);
-    expect(await f.requests()).toMatchObject([{ steps: 'Newer\n' }]);
+    // It says which skill it is about, so a page that had the old one can tell that this one is newer.
+    expect(await f.requests()).toMatchObject([{ steps: 'Newer\n', aboutSkill: old!.aboutSkill }]);
     expect(await f.refusals('noor')).toEqual([]);
+    await f.give('dana', 'triage', { title: 'Another triage' });
+    await f.asked('dana', 'triage');
+    expect(new Set((await f.requests()).map((r) => r.aboutSkill)).size).toBe(2);
   });
 
   it('does nothing once the author took it back or deleted the skill', async () => {
