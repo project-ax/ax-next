@@ -1,13 +1,13 @@
 /** Skills, from the shell's side: its two addresses, its sidebar row, and what Teach a skill starts. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { offer, shared, shareRequest, skill, skillsServer, type SkillsServer } from '@/components/skills/__tests__/skills-server';
 import { LeaveGuardHost } from '@/lib/leave-guard';
 import { resetSkillOffers } from '@/lib/skill-offers';
 import { resetSharing } from '@/lib/skill-sharing';
 import { UserProvider } from '@/lib/user-context';
 import { workspaceApi } from '@/lib/workspace-api';
-import { resetDraftsForTest, setDraft } from '@/lib/workspace-draft-store';
+import { changeDraft, chatPlace, pickSkill, readDraft, resetDraftsForTest, setDraft, START_PAGE } from '@/lib/workspace-draft-store';
 import { WorkspaceShell } from '../WorkspaceShell';
 import { rail as railFixture } from './rail-fixture';
 
@@ -33,10 +33,10 @@ const agent = (id: string, name: string) => ({ id, name, state: 'resting' as con
 const QUILL = agent('a-quill', 'Quill');
 const TERN = agent('a-tern', 'Tern');
 
-const agentDetail = async (id?: string) => ({
+const agentDetail = async (id?: string, conversationId = 'c-now') => ({
   agent: id === TERN.id ? TERN : QUILL,
-  conversationId: 'c-now',
-  thread: [{ kind: 'user' as const, id: 'n1', text: 'the live thread' }],
+  conversationId,
+  thread: conversationId === 'c-now' ? [{ kind: 'user' as const, id: 'n1', text: 'the live thread' }] : [],
   decisions: { status: 'ok' as const },
   past: [],
   memory: { rules: { status: 'unavailable' as const, doc: null } },
@@ -159,6 +159,8 @@ describe('Teach a skill', () => {
     expect(window.location.pathname).toBe('/workspace/agents/a-quill');
     await waitFor(() => expect(screen.queryByText('the live thread')).toBeNull());
     expect(await box()).toHaveValue(TEACH);
+    // The button that was pressed is gone.
+    expect(await box()).toHaveFocus();
     expect(workspaceApi.sendMessage).not.toHaveBeenCalled();
   });
 
@@ -179,6 +181,79 @@ describe('Teach a skill', () => {
     expect(screen.queryByRole('button', { name: 'Teach a skill' })).toBeNull();
     // The shell reads the offers for its badge, wherever it is.
     expect(server.requests.filter((r) => !r.endsWith('/skill-offers'))).toEqual(['GET /api/skills']);
+  });
+});
+
+describe('using a skill', () => {
+  const box = () => screen.findByRole('textbox', { name: 'Message Quill' });
+  const tags = () => screen.queryAllByRole('button', { name: /^Remove / }).map((b) => b.getAttribute('aria-label'));
+  const useIt = async () => fireEvent.click(await screen.findByRole('button', { name: 'Use it' }));
+  beforeEach(() => {
+    vi.mocked(workspaceApi.sendMessage).mockReset().mockResolvedValue({ conversationId: 'c-new', reqId: 'r-1' });
+    vi.mocked(workspaceApi.streamReply).mockReset().mockReturnValue(new Promise(() => {}));
+  });
+
+  it('opens a new chat with it picked, and nothing sent', async () => {
+    renderAt('/workspace/skills/triage');
+    await useIt();
+    await box();
+    expect(window.location.pathname).toBe('/workspace/agents/a-quill');
+    await waitFor(() => expect(screen.queryByText('the live thread')).toBeNull());
+    expect(tags()).toEqual(['Remove Ticket triage']);
+    expect(await box()).toHaveValue('');
+    expect(await box()).toHaveFocus();
+    expect(workspaceApi.sendMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(workspaceApi.sendMessage).toHaveBeenCalledWith({
+      agentId: QUILL.id, conversationId: null, text: 'Use the skill “Ticket triage”.',
+    }));
+  });
+
+  it('adds to what was begun there, once, and leaves the start page’s own message alone', async () => {
+    setDraft(QUILL.id, null, 'Can you check the');
+    changeDraft(START_PAGE, () => ({ text: 'For later' }));
+    for (const id of ['notes', 'triage', 'triage']) {
+      renderAt(`/workspace/skills/${id}`);
+      await useIt();
+      await box();
+      cleanup();
+    }
+    renderAt('/workspace/agents/a-quill');
+    await screen.findByText('the live thread');
+    // It is the new chat's, not the one on screen.
+    expect(tags()).toEqual([]);
+    expect(readDraft(chatPlace(QUILL.id, null))).toMatchObject({
+      text: 'Can you check the',
+      skills: [{ id: 'notes', mine: true, title: 'Meeting notes' }, { id: 'triage', mine: false, title: 'Ticket triage' }],
+    });
+    expect(readDraft(START_PAGE)).toMatchObject({ text: 'For later', skills: [] });
+  });
+
+  it('isn’t offered without an agent', async () => {
+    vi.mocked(workspaceApi.board).mockResolvedValue({ agents: [] });
+    renderAt('/workspace/skills/notes');
+    await title('Meeting notes');
+    expect(screen.queryByRole('button', { name: 'Use it' })).toBeNull();
+  });
+
+  it('from the start page shows the words, and what the message went without', async () => {
+    vi.mocked(workspaceApi.board).mockResolvedValue({ agents: [QUILL] });
+    pickSkill(START_PAGE, { id: 'notes', mine: true, title: 'Meeting notes' });
+    pickSkill(START_PAGE, { id: 'gone', mine: true, title: 'Old skill' });
+    renderAt('/workspace');
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Message Quill' }), { target: { value: 'Write them up.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/agents/a-quill'));
+    expect(workspaceApi.sendMessage).toHaveBeenCalledExactlyOnceWith({
+      agentId: QUILL.id, conversationId: null, text: 'Use the skill “Meeting notes”.\n\nWrite them up.',
+    });
+    await waitFor(() => expect(screen.getByText('Write them up.')).toBeInTheDocument());
+    expect(screen.queryByText(/Use the skill/)).toBeNull();
+    // Seen, and said by the chat's announcer.
+    expect(await screen.findAllByText((_t, el) => el?.textContent === '“Old skill” isn’t there any more, so your message went without it.')).not.toEqual([]);
+    expect(screen.getByText('Write them up.')).toBeInTheDocument();
+    expect(tags()).toEqual([]);
+    expect(readDraft(START_PAGE)).toMatchObject({ text: '', skills: [] });
   });
 });
 

@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { shared, skill, skillsServer, type SkillsServer } from '@/components/skills/__tests__/skills-server';
+import type { PickedSkill } from '@/lib/skill-picks';
+import { pickSkill, START_PAGE } from '@/lib/workspace-draft-store';
 import { HomeComposer } from '../HomeComposer';
 import { AgentConversation } from '../AgentConversation';
 import { ATTACHMENT_NEEDS_MESSAGE } from '@/lib/workspace-attachments';
@@ -98,8 +101,8 @@ it('shares the composer with the chat, with agent selection only on Today', () =
   expect(agentInput.className).toBe(todayInput.className);
   for (const frame of [todayFrame, agentFrame]) {
     const input = within(frame).getByRole('textbox');
-    const attach = within(frame).getByRole('button', { name: 'Attach a file' });
-    expect(input.compareDocumentPosition(attach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const add = within(frame).getByRole('button', { name: 'Add to your message' });
+    expect(input.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
   expect(within(todayFrame).getByText('Scheduler')).toBeInTheDocument();
   expect(within(agentFrame).queryByText('Scheduler')).not.toBeInTheDocument();
@@ -169,11 +172,13 @@ function uploadedAs(attachmentId: string): AttachmentUploadResult {
  * send resolves, so the name and type have to travel with the id or the
  * person's own message renders with no trace of the file they attached.
  */
-const SENT_FILE = {
-  attachmentId: 'att-1',
-  displayName: 'notes.pdf',
-  mediaType: 'application/pdf',
-};
+const withFile = (attachmentId = 'att-1') => ({
+  written: expect.objectContaining({
+    files: [expect.objectContaining({ attachmentId, name: 'notes.pdf', contentType: 'application/pdf' })],
+    skills: [],
+  }),
+  leftOut: [],
+});
 
 function sendButton() {
   return screen.getByRole('button', { name: 'Send' });
@@ -472,7 +477,7 @@ describe('attaching a file', () => {
     upload.mockResolvedValue(uploadedAs('att-1'));
     const { onSend } = setup();
 
-    expect(screen.getByRole('button', { name: 'Attach a file' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add to your message' })).toBeTruthy();
     // The picker's hint is the server's allowlist, not a hand-typed second copy.
     expect(filePicker().accept).toBe(ATTACHMENT_ACCEPT);
 
@@ -485,9 +490,7 @@ describe('attaching a file', () => {
     ask('have a look at this');
 
     await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith('scheduler', 'have a look at this', [
-        SENT_FILE,
-      ]),
+      expect(onSend).toHaveBeenCalledWith('scheduler', 'have a look at this', withFile()),
     );
     // The chips go with the words once the send resolves — otherwise the same
     // file rides along on the next message too.
@@ -518,7 +521,7 @@ describe('attaching a file', () => {
       expect(onSend).toHaveBeenCalledWith(
         'scheduler',
         'can you read this quote',
-        [SENT_FILE],
+        withFile(),
       ),
     );
   });
@@ -667,7 +670,7 @@ describe('leaving the start page and coming back', () => {
     expect(typed()).toBe('have a look');
     expect(chip('notes.pdf')).toBeInTheDocument();
     fireEvent.click(sendButton());
-    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith('scheduler', 'have a look', [SENT_FILE]));
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith('scheduler', 'have a look', withFile()));
     expect(upload).toHaveBeenCalledOnce();
     await waitFor(() => expect(typed()).toBe(''));
     expect(screen.queryByRole('button', { name: 'Remove notes.pdf' })).toBeNull();
@@ -754,5 +757,109 @@ it('sends a file up again that waited too long for its message', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByText('Ready to send');
   fireEvent.click(sendButton());
-  await waitFor(() => expect(onSend).toHaveBeenLastCalledWith('scheduler', 'have a look', [{ ...SENT_FILE, attachmentId: 'att-2' }]));
+  await waitFor(() => expect(onSend).toHaveBeenLastCalledWith('scheduler', 'have a look', withFile('att-2')));
+});
+
+describe('skills picked on the start page', () => {
+  const QUOTES = skill('compare-quotes', { title: 'Compare quotes' });
+  const VOICE = shared('brand-voice', 'Noor', { title: 'Brand voice' });
+  const tags = () => screen.queryAllByRole('button', { name: /^Remove / }).map((b) => b.getAttribute('aria-label'));
+  const picked = (...skills: PickedSkill[]) => skills.forEach((s) => pickSkill(START_PAGE, s));
+  /** Only what a pick keeps of a skill. */
+  const kept = ({ id, mine, title }: PickedSkill) => ({ id, mine, title });
+  let server: SkillsServer;
+  let warn: MockInstance;
+  beforeEach(() => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    server = skillsServer([QUOTES, VOICE]);
+  });
+  afterEach(() => {
+    warn.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it('are picked from the same menu, with the agent beside it, and go above the words', async () => {
+    const { onSend } = setup(oneAgent);
+    openMenu(screen.getByRole('button', { name: 'Add to your message' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Use a skill' }));
+    for (const name of ['Brand voice', 'Compare quotes']) fireEvent.click(await screen.findByRole('checkbox', { name }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(composer()).toHaveFocus());
+    expect(tags()).toEqual(['Remove Brand voice', 'Remove Compare quotes']);
+    ask('Which one?');
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith(
+      'scheduler',
+      'Use the skills “Brand voice” and “Compare quotes”.\n\nWhich one?',
+      { written: { text: 'Which one?', files: [], skills: [kept(VOICE), kept(QUOTES)] }, leftOut: [] },
+    ));
+    await waitFor(() => expect(tags()).toEqual([]));
+    expect(composer()).toHaveValue('');
+  });
+
+  it('are enough by themselves, and help to pick the agent', async () => {
+    routeMock.mockResolvedValue({ agentId: 'scribe', agentName: 'Scribe', why: 'it writes', confident: true });
+    picked(QUOTES);
+    const { onSend } = setup();
+    fireEvent.click(sendButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to Scribe' }));
+    expect(routeMock).toHaveBeenCalledWith('Use the skill “Compare quotes”.');
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('scribe', 'Use the skill “Compare quotes”.', expect.anything()));
+  });
+
+  it('are left out when they went away, and whoever shows the message is told which', async () => {
+    picked(QUOTES, VOICE);
+    server.skills = [QUOTES];
+    const { onSend } = setup(oneAgent);
+    ask('Which one?');
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith(
+      'scheduler', 'Use the skill “Compare quotes”.\n\nWhich one?', expect.objectContaining({ leftOut: ['Brand voice'] }),
+    ));
+  });
+
+  it('keep the message when they were all of it and went away', async () => {
+    picked(VOICE);
+    server.skills = [QUOTES];
+    const { onSend } = setup(oneAgent);
+    fireEvent.click(sendButton());
+    expect(await screen.findByText('That skill isn’t there any more, so nothing was sent.')).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Brand voice' }));
+    expect(composer()).toHaveFocus();
+    expect(screen.queryByText(/nothing was sent/)).toBeNull();
+  });
+
+  it('stay when the message didn’t go, and go once when it does', async () => {
+    picked(QUOTES);
+    const onSend = vi.fn(async () => {}).mockRejectedValueOnce(new Error('offline'));
+    render(<HomeComposer agents={oneAgent} onSend={onSend} />);
+    ask('Which one?');
+    await screen.findByText(/Nothing was sent, and your message is still here/);
+    expect(tags()).toEqual(['Remove Compare quotes']);
+    expect(composer()).toHaveValue('Which one?');
+    fireEvent.click(sendButton());
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(tags()).toEqual([]));
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
+  });
+
+  it('are still there after a look at another page, also when it was sent on the way', async () => {
+    picked(QUOTES);
+    const { unmount } = render(<HomeComposer agents={oneAgent} onSend={vi.fn()} />);
+    fireEvent.change(composer(), { target: { value: 'Which one?' } });
+    unmount();
+    let land!: () => void;
+    const onSend = vi.fn(() => new Promise<void>((resolve) => (land = resolve)));
+    const again = render(<HomeComposer agents={oneAgent} onSend={onSend} />);
+    expect(tags()).toEqual(['Remove Compare quotes']);
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    again.unmount();
+    render(<HomeComposer agents={oneAgent} onSend={onSend} />);
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Remove Compare quotes' })).toBeDisabled();
+    await act(async () => land());
+    expect(tags()).toEqual([]);
+  });
 });

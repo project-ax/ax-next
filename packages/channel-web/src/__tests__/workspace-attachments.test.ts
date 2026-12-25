@@ -9,7 +9,7 @@
  * the two behaviours worth guarding hardest are:
  *
  *  1. A file that did not upload MUST NOT be silently dropped from the send.
- *     `sendable` is asserted as an exact id array everywhere below, because
+ *     `sendableFiles` is asserted as an exact id array everywhere below, because
  *     a leaked-in id is how "we sent your message without your file" happens.
  *  2. The upload endpoint's JSON `{error}` string MUST NOT reach the DOM.
  *     `attachmentFailureSentence` maps through a fixed lookup; the
@@ -32,7 +32,9 @@ import {
   ATTACHMENT_SEND_BLOCKED_FAILED,
   ATTACHMENT_SEND_BLOCKED_UPLOADING,
   attachmentFailureSentence,
+  sendableFiles,
   useWorkspaceAttachments,
+  type WorkspaceAttachments,
 } from '@/lib/workspace-attachments';
 import { changeDraft, START_PAGE } from '@/lib/workspace-draft-store';
 
@@ -123,15 +125,15 @@ beforeEach(() => {
 });
 
 /**
- * The ids `sendable` carries, in order. TASK-424 widened that list from bare
+ * The ids `sendableFiles` carries, in order. TASK-424 widened that list from bare
  * ids to `{ attachmentId, displayName, mediaType }` — the composer's chips are
  * gone by the time the transcript has to name the file, so the name travels
  * with the id. Every assertion below is about WHICH files are sendable and in
  * what order, which is the ids, so they read through this rather than being
  * rewritten into object literals that would hide the ordering they pin.
  */
-function sendableIds(v: { sendable: readonly { attachmentId: string }[] }): string[] {
-  return v.sendable.map((a) => a.attachmentId);
+function sendableIds(v: WorkspaceAttachments): string[] {
+  return sendableFiles(v.attachments).map((a) => a.attachmentId);
 }
 
 describe('useWorkspaceAttachments — the happy path', () => {

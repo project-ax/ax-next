@@ -97,6 +97,19 @@ describe('a skill’s page', () => {
     expect((await openMenu()).map((i) => i.textContent)).toEqual(['Edit', 'Delete']);
   });
 
+  it.each([
+    ['yours', skill('notes', { title: 'Meeting notes' }), ['Share', 'More actions', 'Use it']],
+    ['a colleague’s', shared('notes', 'Noor', { title: 'Meeting notes' }), ['Use it']],
+  ])('has Use it as the one thing to do first (%s)', async (_whose, the, buttons) => {
+    skillsServer([the]);
+    const onUse = vi.fn();
+    render(<SkillPage id="notes" onNavigate={vi.fn()} onUse={onUse} />);
+    await title('Meeting notes');
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(buttons);
+    fireEvent.click(screen.getByRole('button', { name: 'Use it' }));
+    expect(onUse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'notes', title: 'Meeting notes' }));
+  });
+
   it('only offers Delete when people can’t teach here', async () => {
     skillsServer([NOTES()], { canTeach: false });
     open();

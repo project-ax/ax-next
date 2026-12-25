@@ -4,7 +4,10 @@
  */
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { signOut } from '../auth';
-import { changeDraft, changeFile, getDraft, moveDraft, chatPlace, readDraft, setDraft, START_PAGE, type DraftFile } from '../workspace-draft-store';
+import type { PickedSkill } from '../skill-picks';
+import {
+  addToDraft, changeDraft, changeFile, chatPlace, clearSent, dropSkill, getDraft, moveDraft, pickSkill, readDraft, setDraft, START_PAGE, type DraftFile,
+} from '../workspace-draft-store';
 
 const file = (id: string): DraftFile => ({
   id,
@@ -53,6 +56,55 @@ describe('workspace-draft-store', () => {
     // It was still on its way up when it moved.
     changeFile('one', { status: 'uploaded', attachmentId: 'att-1' });
     expect(readDraft(shown).files).toMatchObject([{ status: 'uploading' }, { status: 'uploaded', attachmentId: 'att-1' }]);
+  });
+});
+
+describe('the skills picked for a message', () => {
+  const QUOTES: PickedSkill = { id: 'compare-quotes', mine: true, title: 'Compare quotes' };
+  const VOICE: PickedSkill = { id: 'brand-voice', mine: false, title: 'Brand voice' };
+  const place = chatPlace('a-quill', 'c1');
+
+  test('a pick is added to what is there, and never takes its place', () => {
+    changeDraft(place, () => ({ text: 'Here they are.', files: [file('one')] }));
+    pickSkill(place, QUOTES);
+    pickSkill(place, VOICE);
+    pickSkill(place, QUOTES);
+    expect(readDraft(place)).toMatchObject({ text: 'Here they are.', files: [{ id: 'one' }], skills: [QUOTES, VOICE] });
+    dropSkill(place, QUOTES);
+    expect(readDraft(place)).toMatchObject({ text: 'Here they are.', files: [{ id: 'one' }], skills: [VOICE] });
+    expect(readDraft(chatPlace('a-quill', 'c2')).skills).toEqual([]);
+  });
+
+  test('they count as a draft by themselves', () => {
+    pickSkill(place, QUOTES);
+    setDraft('a-quill', 'c1', '');
+    expect(readDraft(place).skills).toEqual([QUOTES]);
+  });
+
+  test('what was sent goes, and what came in the meantime stays', () => {
+    const sent = { text: 'Which one?', files: [file('one')], skills: [QUOTES] };
+    changeDraft(place, () => ({ ...sent, sending: true, forAgent: 'a-quill' }));
+    pickSkill(place, VOICE);
+    changeDraft(place, ({ files }) => ({ files: [...files, file('two')] }));
+    clearSent(place, sent);
+    expect(readDraft(place)).toMatchObject({ text: '', files: [{ id: 'two' }], skills: [VOICE], sending: false, forAgent: null });
+  });
+
+  test('they go with the words when their chat is gone, or when a message comes back', () => {
+    pickSkill(place, QUOTES);
+    pickSkill(chatPlace('a-quill', 'c2'), VOICE);
+    moveDraft('a-quill', 'c1', 'c2');
+    addToDraft('a-quill', 'c2', { text: 'Again', files: [], skills: [QUOTES, VOICE] });
+    expect(readDraft(chatPlace('a-quill', 'c2'))).toMatchObject({ text: 'Again', skills: [VOICE, QUOTES] });
+    expect(readDraft(place).skills).toEqual([]);
+  });
+
+  test('why a message didn’t go is old news once it is changed', () => {
+    for (const change of [() => pickSkill(place, VOICE), () => dropSkill(place, QUOTES), () => setDraft('a-quill', 'c1', 'Which one?')]) {
+      changeDraft(place, () => ({ skills: [QUOTES], problem: 'It didn’t go.' }));
+      change();
+      expect(readDraft(place).problem).toBeNull();
+    }
   });
 });
 

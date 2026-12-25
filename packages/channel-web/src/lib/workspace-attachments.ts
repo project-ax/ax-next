@@ -81,7 +81,7 @@ export const ATTACHMENT_NEEDS_MESSAGE = 'Add a message to go with your file.';
  *
  * `sendBlock` wins because it is the more consequential of the two: a file
  * that failed, or is still on its way up, is the one whose id would drop out
- * of `sendable` and take the person's file out of the message without
+ * of `sendableFiles` and take the person's file out of the message without
  * saying so. A missing message is the milder problem — the file is fine.
  */
 export function composerSendBlock(
@@ -165,7 +165,11 @@ export interface SendableAttachment {
   mediaType: string;
 }
 
-/** The uploaded ones of these files, in pick order, as they go with a message. */
+/**
+ * The uploaded ones of these files, in pick order, as they go with a message.
+ * ONE list, not an id list beside a name list: two derivations of the same set
+ * are how a message reaches the wire with one file and the screen with another.
+ */
 export function sendableFiles(files: readonly WorkspaceAttachment[]): SendableAttachment[] {
   return files.flatMap((f) =>
     /*
@@ -189,12 +193,6 @@ export interface WorkspaceAttachments {
   add(files: readonly File[] | FileList): void;
   remove(id: string): void;
   retry(id: string): void;
-  /**
-   * The 'uploaded' ones, in pick order — what the composer sends. ONE list,
-   * not an id list beside a name list: two derivations of the same set are how
-   * a message reaches the wire with one file and the screen with another.
-   */
-  sendable: readonly SendableAttachment[];
   /** The ONE reason sending is held right now, as a sentence, or null. */
   sendBlock: string | null;
 }
@@ -278,8 +276,6 @@ export function useWorkspaceAttachments(place: Place): WorkspaceAttachments {
     [place],
   );
 
-  const sendable = useMemo(() => sendableFiles(attachments), [attachments]);
-
   const sendBlock = useMemo(() => {
     // Failure first: it needs a decision from the person, where the wait only
     // needs a second of patience.
@@ -292,5 +288,5 @@ export function useWorkspaceAttachments(place: Place): WorkspaceAttachments {
     return null;
   }, [attachments]);
 
-  return { attachments, add, remove, retry, sendable, sendBlock };
+  return { attachments, add, remove, retry, sendBlock };
 }

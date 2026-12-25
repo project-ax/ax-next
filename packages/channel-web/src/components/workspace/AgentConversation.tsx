@@ -25,6 +25,7 @@ import {
   Fragment,
   lazy,
   Suspense,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -37,7 +38,10 @@ import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
 import { askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
 import { canManageAgent } from '@/lib/agent-sharing';
-import { changeDraft, chatPlace, setDraft as saveDraft, useDraft, type DraftFile } from '@/lib/workspace-draft-store';
+import type { PickedSkill } from '@/lib/skill-picks';
+import { chatPlace, clearSent, readDraft, setDraft as saveDraft, useDraft, type DraftFile } from '@/lib/workspace-draft-store';
+import { LeftOutSkills, leftOutWords } from '../skills/LeftOutSkills';
+import { AddToMessage, PickedSkills } from './AddToMessage';
 import {
   composerSendBlock,
   useWorkspaceAttachments,
@@ -66,7 +70,6 @@ import { ArtifactCard } from './ArtifactCard';
 import { isFileDownloadLink } from '@/lib/file-download-links';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
 import { AxDesignMark } from '@/components/AxDesignMark';
-import { ATTACHMENT_ACCEPT } from '@/lib/attachment-upload';
 import pearlOrb from '@/assets/design/pearl-orb.svg';
 import { AttachmentChip } from '@/components/AttachmentChip';
 import { GeneratedFileChip } from './GeneratedFileChip';
@@ -272,11 +275,15 @@ interface Props {
    * and an id alone cannot be drawn), and the bytes a message that never went
    * takes back to the box with it. An EMPTY LIST AND AN OMITTED ONE MEAN THE
    * SAME THING: a plain text-only send, which is why the text-only path still
-   * calls this with one argument.
+   * calls this with one argument. So for `skills`, the ones that were picked.
    *
    * `false` means nothing was sent, and the words are kept.
    */
-  onSend: (text: string, files?: readonly DraftFile[]) => boolean | void;
+  onSend: (text: string, files?: readonly DraftFile[], skills?: readonly PickedSkill[]) => boolean | void;
+  /** What the last message went without: picked skills that were gone, by name. */
+  leftOut?: readonly string[];
+  /** The message box takes the keyboard each time this goes up while it is on screen. */
+  typeHere?: number;
   /**
    * The three ways out of a decision. REQUIRED: the routes behind them ship
    * with the rows, so there is no longer a state where a card is on screen with
@@ -385,6 +392,8 @@ export function AgentConversation({
   settling = false,
   failureStripShown = false,
   onSend,
+  leftOut = [],
+  typeHere = 0,
   onApprove,
   onDismiss,
   onUndo,
@@ -405,7 +414,7 @@ export function AgentConversation({
     by `agentId`), and under another chat it is that chat's own that shows.
   */
   const place = chatPlace(agent.id, conversationId);
-  const { text: draft, files } = useDraft(place);
+  const { text: draft, skills, problem } = useDraft(place);
   const setDraft = (value: string) => saveDraft(agent.id, conversationId, value);
   const { attachments, add, remove, retry, sendBlock } = useWorkspaceAttachments(place);
 
@@ -431,7 +440,7 @@ export function AgentConversation({
   */
   const attachBlock = composerSendBlock(
     sendBlock,
-    draft.trim() !== '',
+    draft.trim() !== '' || skills.length > 0,
     attachments.length,
   );
 
@@ -446,19 +455,22 @@ export function AgentConversation({
   */
   // Not beside a reply on its way: `busy` has the field then, and the chat is mostly there before it ends.
   const otherChat = sendHeld && !busy ? COMPOSER_OTHER_CHAT_COPY : null;
-  const holdReason = held ? COMPOSER_HOLD_COPY : (otherChat ?? attachBlock);
+  const holdReason = held ? COMPOSER_HOLD_COPY : (otherChat ?? attachBlock ?? problem);
 
   const send = () => {
-    const v = draft.trim();
-    if (!v || busy || held || sendHeld || attachBlock !== null) return;
+    // From the draft itself: a second press can come before the first one is drawn.
+    const { text, files, skills } = readDraft(place);
+    const v = text.trim();
+    if ((v === '' && skills.length === 0) || busy || held || sendHeld || attachBlock !== null) return;
     // One argument when nothing is attached — see the prop doc. An empty list
     // and no list are the same send, and the text-only call stays the call it
     // was before a file could ride along with it.
-    if ((files.length > 0 ? onSend(v, files) : onSend(v)) === false) return;
+    const went = skills.length > 0 ? onSend(v, files, skills) : files.length > 0 ? onSend(v, files) : onSend(v);
+    if (went === false) return;
     // The files only now. The chips stood for files that are already on the
     // server and have just been handed to the agent; leaving them would put the
-    // same file on the next message too.
-    changeDraft(place, () => ({ text: '', files: [] }));
+    // same file on the next message too. So for the skills.
+    clearSent(place, { text, files, skills });
   };
 
   /*
@@ -493,10 +505,18 @@ export function AgentConversation({
     someone who can't see it come: never the steps, and by the offer's id, so a newer version of it is said again.
     A thread that is only read here has no field to hold up, so it speaks of nothing but Stop.
   */
-  const words = stopping || readOnly ? aboutStop : held ? 'Your agent is waiting for your approval.' : (otherChat ?? attachBlock ?? aboutStop);
+  const words = stopping || readOnly ? aboutStop : held ? 'Your agent is waiting for your approval.' : (otherChat ?? attachBlock ?? problem ?? aboutStop);
   const newOffer = useNewSkillOffer(conversationId, words === '');
-  const announced = newOffer === null ? { children: words } : { children: questionOf(newOffer), sequence: newOffer.offerId };
+  const aboutLeftOut = !readOnly && leftOut.length > 0 ? leftOutWords(leftOut) : '';
+  const announced = newOffer === null ? { children: words || aboutLeftOut } : { children: questionOf(newOffer), sequence: newOffer.offerId };
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  // Only when it goes up while this is on screen: coming back to a chat takes nobody's keyboard.
+  const typedHere = useRef(typeHere);
+  useEffect(() => {
+    if (typeHere === typedHere.current) return;
+    typedHere.current = typeHere;
+    fieldRef.current?.focus();
+  }, [typeHere]);
   const actionRef = useRef<HTMLButtonElement>(null);
   const stopClicked = useRef(false);
   /*
@@ -696,6 +716,8 @@ export function AgentConversation({
             has to do anything about).
           */}
           {holdReason !== null && <Text role="meta" wrap="words">{holdReason}</Text>}
+          {holdReason === null && leftOut.length > 0 && <LeftOutSkills titles={leftOut} />}
+          <PickedSkills place={place} fieldRef={fieldRef} disabled={busy || held} />
           {/*
             The composer's voice: the package `Announcer`. Polite, in the DOM
             for as long as the composer is, and changing its words in place,
@@ -731,7 +753,7 @@ export function AgentConversation({
             // Attachment holds must leave the field available to fix the message.
             disabled={held}
             aria-describedby={composerNote !== undefined ? composerNoteId : undefined}
-            attach={{ accept: ATTACHMENT_ACCEPT, multiple: true, onFiles: add, disabled: busy || held }}
+            tools={<AddToMessage place={place} fieldRef={fieldRef} disabled={busy || held} onFiles={add} />}
             leading={<AxDesignMark small />}
             onSend={send}
             sendDisabled={held || sendHeld || attachBlock !== null}

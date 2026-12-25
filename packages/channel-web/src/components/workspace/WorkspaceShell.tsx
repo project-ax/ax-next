@@ -42,8 +42,9 @@ import { waitingOnYou } from '@/lib/today-queue';
 import { useIsAdmin } from '@/lib/user-context';
 import { continuationActions } from '@/lib/continuation-actions';
 import { grantResumeFor, resumeParkedTurn, type GrantResume } from '@/lib/workspace-resume';
-import type { SendableAttachment } from '@/lib/workspace-attachments';
-import { getDraft, setDraft } from '@/lib/workspace-draft-store';
+import { sendableFiles, type SendableAttachment } from '@/lib/workspace-attachments';
+import type { PickedSkill } from '@/lib/skill-picks';
+import { chatPlace, getDraft, pickSkill, setDraft, type Written } from '@/lib/workspace-draft-store';
 import {
   useWorkspaceGrants,
   workspaceGrantActions,
@@ -578,6 +579,10 @@ function Inner({
      * it. Absent for every message a person actually wrote.
      */
     hidden?: boolean;
+    /** What they wrote. Not there when they wrote nothing (`hidden`). */
+    written?: Written;
+    /** Skills that were picked for it and were gone when it was sent, by name. */
+    leftOut?: readonly string[];
   } | null>(null);
 
   useEffect(() => {
@@ -658,7 +663,7 @@ function Inner({
   const sendChatCommand = (
     command:
       | { kind: 'open'; agentId: string; conversationId: string | null }
-      | { kind: 'new'; agentId: string },
+      | { kind: 'new'; agentId: string; focus?: true },
   ) => {
     // The command is set only once leaving is settled: a Cancel on the
     // unsaved-changes question must not leave it waiting for the agent's next visit.
@@ -691,7 +696,12 @@ function Inner({
   const teachSkill = (agentId: string) => {
     const begun = getDraft(agentId, null);
     if (!begun.startsWith(TEACH_TEXT)) setDraft(agentId, null, begun === '' ? TEACH_TEXT : `${TEACH_TEXT}\n\n${begun}`);
-    sendChatCommand({ kind: 'new', agentId });
+    sendChatCommand({ kind: 'new', agentId, focus: true });
+  };
+  /** Use a skill: a new chat with it picked. What is begun there stays, words, files and other skills. */
+  const startWithSkill = (agentId: string, skill: PickedSkill) => {
+    pickSkill(chatPlace(agentId, null), skill);
+    sendChatCommand({ kind: 'new', agentId, focus: true });
   };
   /*
     Generic "Agent settings" from the sidebar opens the phone section list,
@@ -723,15 +733,14 @@ function Inner({
    * so `AgentView` streams the reply and draws no bubble for them.
    */
   const startTurn = useCallback(
-    // `attachments` and `opts` are optional so a plain text-only send — the
-    // home composer's, and the kickoff's before TASK-689 — keeps its short form.
+    // `opts` is optional so a plain text-only send keeps its short form.
     async (
       agentId: string,
       text: string,
-      attachments?: readonly SendableAttachment[],
-      opts?: { hidden?: boolean },
+      opts?: { hidden?: boolean; written?: Written; leftOut?: readonly string[] },
     ): Promise<void> => {
-      const files = attachments ?? [];
+      const written = opts?.written ?? { text, files: [], skills: [] };
+      const files = sendableFiles(written.files);
       const { reqId, conversationId } = await workspaceApi.sendMessage({
         agentId,
         conversationId: null,
@@ -746,7 +755,8 @@ function Inner({
         text,
         conversationId,
         attachments: files,
-        ...(opts?.hidden === true ? { hidden: true } : {}),
+        ...(opts?.hidden === true ? { hidden: true } : { written }),
+        ...(opts?.leftOut !== undefined ? { leftOut: opts.leftOut } : {}),
       });
       navigate({ kind: 'agent', id: agentId, tab: 'chat' });
     },
@@ -879,7 +889,7 @@ function Inner({
     kickedOffId.current = kickoffAgentId;
     const id = kickoffAgentId;
     onKickoffConsumed?.();
-    startTurn(id, KICKOFF_TEXT, undefined, { hidden: true })
+    startTurn(id, KICKOFF_TEXT, { hidden: true })
       .catch((e: unknown) => {
         // The operator's half (TASK-695): the toast below is for the person;
         // this is the console line `AgentView.send` leaves for the same kind
@@ -1147,7 +1157,14 @@ function Inner({
           onTeach={selectedAgentId === null ? undefined : () => teachSkill(selectedAgentId)}
         />
       )}
-      {route.kind === 'skill' && <SkillPage key={route.id} id={route.id} onNavigate={navigate} />}
+      {route.kind === 'skill' && (
+        <SkillPage
+          key={route.id}
+          id={route.id}
+          onNavigate={navigate}
+          onUse={selectedAgentId === null ? undefined : (skill) => startWithSkill(selectedAgentId, skill)}
+        />
+      )}
       {route.kind === 'skill-offer' && (
         <SkillOfferPage key={route.offerId} offerId={route.offerId} agents={board.agents} onNavigate={navigate} />
       )}
@@ -1206,17 +1223,7 @@ function Inner({
               : () => onOpenAdminSettings('providers')
           }
           version={version}
-          pendingReply={
-            pendingReply && pendingReply.agentId === route.id
-              ? {
-                  reqId: pendingReply.reqId,
-                  text: pendingReply.text,
-                  conversationId: pendingReply.conversationId,
-                  attachments: pendingReply.attachments,
-                  ...(pendingReply.hidden === true ? { hidden: true } : {}),
-                }
-              : null
-          }
+          pendingReply={pendingReply?.agentId === route.id ? pendingReply : null}
           onPendingReplyConsumed={() => setPendingReply(null)}
           onChats={setLiveChats}
           chatCommand={chatCommand !== null && chatCommand.agentId === route.id ? chatCommand : null}

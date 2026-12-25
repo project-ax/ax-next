@@ -177,7 +177,7 @@ describe('AgentConversation — attaching a file', () => {
     const onSend = vi.fn();
     renderConversation({ onSend });
 
-    expect(screen.getByRole('button', { name: 'Attach a file' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add to your message' })).toBeTruthy();
     // The picker's hint is the server's allowlist, not a hand-typed second copy.
     expect(filePicker().accept).toBe(ATTACHMENT_ACCEPT);
 
@@ -352,5 +352,19 @@ describe('AgentConversation — attaching a file', () => {
       [...row.classList].some((c) => c === 'flex-wrap' || c === 'ax-flex-wrap'),
       `the chips' row doesn't wrap: ${row.className}`,
     ).toBe(true);
+  });
+});
+
+describe('a message box that is given the keyboard', () => {
+  it('takes it when it is given, and not when it is only drawn again', () => {
+    const { rerender, unmount } = render(<AgentConversation {...props({ typeHere: 0 })} />);
+    const box = () => screen.getByRole('textbox', { name: 'Message Quill' });
+    expect(box()).not.toHaveFocus();
+    rerender(<AgentConversation {...props({ typeHere: 1 })} />);
+    expect(box()).toHaveFocus();
+    unmount();
+    // The page had to read the agent again, and somebody pressed Try again for it.
+    render(<AgentConversation {...props({ typeHere: 1 })} />);
+    expect(box()).not.toHaveFocus();
   });
 });

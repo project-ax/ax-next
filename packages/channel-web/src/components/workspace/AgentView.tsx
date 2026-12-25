@@ -73,7 +73,9 @@ import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { appendLiveCall, appendLiveText, liveReplyMessages, type LiveSegment } from '@/lib/live-segments';
 import { continuationActions } from '@/lib/continuation-actions';
 import { asExpired, sendableFiles, type SendableAttachment } from '@/lib/workspace-attachments';
-import { addToDraft, moveDraft, type Written } from '@/lib/workspace-draft-store';
+import { messageText, shownText } from '@/lib/skill-line';
+import { lookAgain, nothingLeft, type PickedSkill } from '@/lib/skill-picks';
+import { addToDraft, changeDraft, chatPlace, moveDraft, type Written } from '@/lib/workspace-draft-store';
 import type { PhaseKind } from '@/server/types';
 import { STOPPED_NOTICE, STOP_COPY, STOP_FALLBACK_MS } from './stop-copy';
 import { AgentConversation, approvalReadFrom, type ApprovalRead } from './AgentConversation';
@@ -219,6 +221,10 @@ interface Props {
      * message of theirs that was lost.
      */
     hidden?: boolean;
+    /** What they wrote, with the files and skills they picked. It goes back to the box if the host never kept it. */
+    written?: Written;
+    /** Skills that were picked for it and were gone when it was sent, by name. */
+    leftOut?: readonly string[];
   } | null;
   onPendingReplyConsumed?: () => void;
   /**
@@ -332,7 +338,7 @@ function hasDurableCopy(
     if (m.kind !== 'user' && m.kind !== 'agent' && m.kind !== 'steps') continue;
     return (
       m.kind === 'user' &&
-      m.text === sent.text &&
+      (m.asSent ?? m.text) === sent.text.trim() &&
       (m.attachments?.length ?? 0) === sent.attachments.length
     );
   }
@@ -531,6 +537,7 @@ export function AgentView({
    * Resend at all but a "re-attach your files", and that is a follow-up.
    */
   interface SentTurn {
+    /** All the agent gets (`lib/skill-line.ts`). Its bubble shows what the person typed. */
     text: string;
     /**
      * The files, NAME AND TYPE INCLUDED, not just their ids (TASK-424). Ids
@@ -568,6 +575,10 @@ export function AgentView({
     hidden?: boolean;
   }
   const [sent, setSent] = useState<SentTurn | null>(null);
+  /** Counts the times the message box was given the keyboard. */
+  const [typeHere, setTypeHere] = useState(0);
+  /** What the last message went without: skills that were picked for it and were gone when it was sent, by name. */
+  const [leftOut, setLeftOut] = useState<readonly string[]>([]);
   /**
    * TASK-689 — a finished turn's re-read is in flight. Between `onDone` (which
    * clears the streamed text and the bubble) and the re-read landing, the
@@ -1146,6 +1157,7 @@ export function AgentView({
     abortRef.current?.abort();
     abortRef.current = null;
     cancelStop();
+    setLeftOut([]);
     resetLiveTurn();
   };
 
@@ -1203,6 +1215,7 @@ export function AgentView({
     */
     if (chatCommand.kind === 'new') {
       startNewChat();
+      if (chatCommand.focus === true) setTypeHere((n) => n + 1);
       return;
     }
     // The chat already on screen: nothing to switch, and a failed send's
@@ -1660,7 +1673,9 @@ export function AgentView({
       attachments: pendingReply.attachments,
       resendable: false,
       ...(pendingReply.hidden === true ? { hidden: true } : {}),
+      ...(pendingReply.written !== undefined ? { written: { ...pendingReply.written, chat: pendingReply.conversationId } } : {}),
     });
+    setLeftOut(pendingReply.leftOut ?? []);
     onPendingReplyConsumed?.();
     void streamFrom(pendingReply.reqId);
   }, [pendingReply, streamFrom, onPendingReplyConsumed, aimAt, clearLastTurn]);
@@ -1682,24 +1697,42 @@ export function AgentView({
     void streamFrom(liveReqId, { resume: true });
   }, [detail, streaming, streamFrom]);
 
+  /** `again` is what went before, to the letter, instead of what is written now. */
   const post = useCallback(
-    async (text: string, files: readonly SendableAttachment[], written?: SentTurn['written']) => {
-      const turn = { text, attachments: files, ...(written !== undefined ? { written } : {}) };
+    async (written: NonNullable<SentTurn['written']>, again?: Pick<SentTurn, 'text' | 'attachments'>) => {
+      const files = again?.attachments ?? sendableFiles(written.files);
+      const withSkillsOf = (skills: readonly PickedSkill[]) => again?.text ?? messageText(written.text, skills.map((s) => s.title));
+      const turn = { text: withSkillsOf(written.skills), attachments: files, written };
       clearLastTurn();
       setSent({ ...turn, resendable: true });
       setTurnError(null);
       // The last turn's "you stopped this" is history the moment they say more.
       setStopNotice(null);
+      setLeftOut([]);
       const aimed = conversationRef.current;
       const target =
         aimed !== null && aimed === refusedReadOnlyIdRef.current ? null : aimed;
       const epoch = viewEpochRef.current;
       setSending(true);
+      let gone: readonly PickedSkill[] = [];
+      if (again === undefined && written.skills.length > 0) {
+        const now = await lookAgain(written.skills);
+        gone = now.gone;
+        if (written.text === '' && now.there.length === 0) {
+          setSending(false);
+          addToDraft(agentId, written.chat, written);
+          changeDraft(chatPlace(agentId, written.chat), () => ({ problem: nothingLeft(gone.length) }));
+          if (epoch === viewEpochRef.current) setSent(null);
+          return;
+        }
+        turn.text = withSkillsOf(now.there);
+        if (epoch === viewEpochRef.current) setSent({ ...turn, resendable: true });
+      }
       try {
         const { conversationId, reqId } = await workspaceApi.sendMessage({
           agentId,
           conversationId: target,
-          text,
+          text: turn.text,
           ...(files.length > 0
             ? { attachmentIds: files.map((a) => a.attachmentId) }
             : {}),
@@ -1724,7 +1757,8 @@ export function AgentView({
           that is not on screen.
         */
         if (epoch !== viewEpochRef.current) return;
-        setSent({ ...turn, resendable: false });
+        setSent({ ...turn, written: { ...written, chat: conversationId }, resendable: false });
+        setLeftOut(gone.map((s) => s.title));
         const started = target === null;
         if (started) startedChatRef.current = conversationId;
         aimAt(conversationId);
@@ -1743,18 +1777,17 @@ export function AgentView({
         setSending(false);
         setStreaming(false);
         const kind = toReadOutcome(e);
-        const back = e instanceof UploadExpiredError && written !== undefined ? { ...written, files: asExpired(written.files) } : written;
+        const back = e instanceof UploadExpiredError ? { ...written, files: asExpired(written.files) } : written;
         const shown = detailRef.current?.conversationId ?? null;
         // Nobody is there to see that it failed, so it waits for them in the chat it was written in. Is that chat gone,
         // then in the one on screen, or a new one.
         if (epoch !== viewEpochRef.current || goneFromPageRef.current) {
-          const chat = kind !== 'gone' ? back?.chat ?? null : goneFromPageRef.current ? null : shown;
-          if (back !== undefined) addToDraft(agentId, chat, back);
+          addToDraft(agentId, kind !== 'gone' ? back.chat : goneFromPageRef.current ? null : shown, back);
           return;
         }
         logRequestFailure(e, 'workspace-agent-send');
         // The files say it themselves, each with a way to try again.
-        if (e instanceof UploadExpiredError && back !== undefined) {
+        if (e instanceof UploadExpiredError) {
           addToDraft(agentId, shown, back);
           setSent(null);
           return;
@@ -1784,7 +1817,7 @@ export function AgentView({
           aimAt(null);
           // So the words go back where they were written, and with that chat to the one that comes instead.
           if (target !== null) {
-            addToDraft(agentId, shown, back ?? { text, files: [] });
+            addToDraft(agentId, shown, back);
             goneChatRef.current = target;
             setSent(null);
           }
@@ -1819,8 +1852,15 @@ export function AgentView({
   };
   const send = (from: string | null, written: Written): boolean => {
     if (!stayWith(from)) return false;
-    void post(written.text, sendableFiles(written.files), { ...written, chat: from });
+    void post({ ...written, chat: from });
     return true;
+  };
+  /** Once more, what didn't go or wasn't answered. */
+  const resend = (from: string | null, { text, attachments, written, resendable }: SentTurn) => {
+    if (!stayWith(from)) return;
+    if (resendable && written !== undefined) void post(written);
+    // It is in the chat already, with its files, or it isn't theirs.
+    else void post({ ...(written ?? { text: text.trim(), skills: [], chat: from }), files: [] }, { text, attachments: resendable ? attachments : [] });
   };
 
   /*
@@ -2060,7 +2100,7 @@ export function AgentView({
     liveThread.push({
       kind: 'user',
       id: 'pending-user',
-      text: sent.text,
+      text: shownText(sent.text),
       ...(sent.attachments.length > 0
         ? {
             attachments: sent.attachments.map((a) => ({
@@ -2379,13 +2419,7 @@ export function AgentView({
                       reached a saved message, so only the text goes
                       back and the file is not attached twice.
                     */
-                    onClick={() => {
-                      if (!stayWith(detail.conversationId)) return;
-                      const { text } = sent;
-                      const words = { text, files: [], chat: detail.conversationId };
-                      if (sent.resendable) void post(text, sent.attachments, sent.written ?? words);
-                      else void post(text, [], words);
-                    }}
+                    onClick={() => resend(detail.conversationId, sent)}
                     disabled={streaming || aimedElsewhere}
                   >
                     Resend
@@ -2502,7 +2536,9 @@ export function AgentView({
               settling={rereading}
               /* The failure strip above renders on exactly this (TASK-695). */
               failureStripShown={turnError !== null}
-              onSend={(text, files = []) => send(detail.conversationId, { text, files })}
+              onSend={(text, files = [], skills = []) => send(detail.conversationId, { text, files, skills })}
+              leftOut={leftOut}
+              typeHere={typeHere}
               onApprove={onApprove}
               onDismiss={onDismiss}
               onUndo={onUndo}

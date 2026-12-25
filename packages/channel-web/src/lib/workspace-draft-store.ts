@@ -23,6 +23,7 @@
  * finds what somebody else wrote.
  */
 import { useSyncExternalStore } from 'react';
+import { withoutSkills, withSkills, type PickedSkill } from './skill-picks';
 import type { WorkspaceAttachment } from './workspace-attachments';
 
 /** A file of the draft, with its bytes, so that an upload can be tried again without picking it again. */
@@ -34,23 +35,25 @@ export interface Draft {
   text: string;
   /** In the order they were picked. */
   files: readonly DraftFile[];
+  /** The skills to use, in the order they were picked. */
+  skills: readonly PickedSkill[];
   /** On the start page, the agent that was picked for it. Null: we pick one. */
   forAgent: string | null;
   /** On the start page, that it is on its way: whoever comes back to it then can't send it twice. */
   sending: boolean;
-  /** On the start page, why it didn't go. */
+  /** Why it didn't go. */
   problem: string | null;
 }
 
 /** What a message is made of. */
-export type Written = Pick<Draft, 'text' | 'files'>;
+export type Written = Pick<Draft, 'text' | 'files' | 'skills'>;
 
 /** Where a message is written. */
 export type Place = string;
 export const START_PAGE: Place = 'start-page';
 export const chatPlace = (agentId: string, conversationId: string | null): Place => JSON.stringify([agentId, conversationId]);
 
-const EMPTY: Draft = { text: '', files: [], forAgent: null, sending: false, problem: null };
+const EMPTY: Draft = { text: '', files: [], skills: [], forAgent: null, sending: false, problem: null };
 const drafts = new Map<Place, Draft>();
 const listeners = new Set<() => void>();
 
@@ -71,7 +74,8 @@ export function useDraft(place: Place): Draft {
 export function changeDraft(place: Place, change: (draft: Draft) => Partial<Draft>): void {
   const before = readDraft(place);
   const after = { ...before, ...change(before) };
-  const isEmpty = after.text === '' && after.files.length === 0 && after.forAgent === null && !after.sending && after.problem === null;
+  const isEmpty =
+    after.text === '' && after.files.length === 0 && after.skills.length === 0 && after.forAgent === null && !after.sending && after.problem === null;
   if (isEmpty) drafts.delete(place);
   else drafts.set(place, after);
   for (const l of listeners) l();
@@ -87,6 +91,27 @@ export function changeFile(id: string, change: Partial<WorkspaceAttachment>): vo
   }
 }
 
+/** Adds a skill to the draft. Never in place of another: the words, the files and the skills that are there stay. */
+export function pickSkill(place: Place, skill: PickedSkill): void {
+  changeDraft(place, ({ skills }) => ({ skills: withSkills(skills, [skill]), problem: null }));
+}
+
+export function dropSkill(place: Place, skill: PickedSkill): void {
+  changeDraft(place, ({ skills }) => ({ skills: withoutSkills(skills, [skill]), problem: null }));
+}
+
+/** What was sent leaves the draft. What came to it in the meantime stays. */
+export function clearSent(place: Place, sent: Written): void {
+  changeDraft(place, (now) => ({
+    text: now.text === sent.text ? '' : now.text,
+    files: now.files.filter((f) => !sent.files.some((s) => s.id === f.id)),
+    skills: withoutSkills(now.skills, sent.skills),
+    forAgent: null,
+    sending: false,
+    problem: null,
+  }));
+}
+
 /** What was typed in this chat so far. `''` if nothing was, or ever was. */
 export function getDraft(agentId: string, conversationId: string | null): string {
   return readDraft(chatPlace(agentId, conversationId)).text;
@@ -94,7 +119,7 @@ export function getDraft(agentId: string, conversationId: string | null): string
 
 /** Record the draft as the person types it. An empty one is forgotten. */
 export function setDraft(agentId: string, conversationId: string | null, value: string): void {
-  changeDraft(chatPlace(agentId, conversationId), () => ({ text: value }));
+  changeDraft(chatPlace(agentId, conversationId), () => ({ text: value, problem: null }));
 }
 
 /**
@@ -109,10 +134,11 @@ export function moveDraft(agentId: string, from: string | null, to: string | nul
 }
 
 /** Puts a message back in a chat's composer, under what is there by now. */
-export function addToDraft(agentId: string, conversationId: string | null, { text: words, files }: Written): void {
+export function addToDraft(agentId: string, conversationId: string | null, { text: words, files, skills }: Written): void {
   changeDraft(chatPlace(agentId, conversationId), (there) => ({
     text: there.text.trim() === '' ? words || there.text : words === '' ? there.text : `${there.text}\n\n${words}`,
     files: [...there.files, ...files],
+    skills: withSkills(there.skills, skills),
   }));
 }
 

@@ -34,9 +34,11 @@ const LOAD_COPY: Record<ReadOutcome, string> = {
 interface Props {
   id: string;
   onNavigate: (route: WorkspaceRoute, opts?: { replace?: boolean }) => void;
+  /** Starts a chat with it picked. Left out when there is no agent to use it. */
+  onUse?: ((skill: SkillPageData) => void) | undefined;
 }
 
-export function SkillPage({ id, onNavigate }: Props) {
+export function SkillPage({ id, onNavigate, onUse }: Props) {
   const { state, reload } = useSkill(id);
   const skill = state.kind === 'ready' ? state.data : null;
   // The skill as it was when Edit was pressed. The page behind can move on, or lose it, without touching the dialog.
@@ -128,20 +130,21 @@ export function SkillPage({ id, onNavigate }: Props) {
         title={skill?.title ?? 'Skill'}
         description={skill?.description}
         back={{ label: 'Skills', ...linkOf(routeLinkProps({ kind: 'skills' }, onNavigate)) }}
-        primaryAction={
-          skill?.mine === true && skill.canTeach && share?.state === 'private' && (
-            <Button intent="primary" ref={(node) => void (whoHasIt.current = node)} onClick={() => setSharing(skill)}>
-              Share
-            </Button>
-          )
-        }
+        primaryAction={skill !== null && onUse && <Button intent="primary" onClick={() => onUse(skill)}>Use it</Button>}
         actions={
           skill !== null && (skill.mine || canStop) && (
-            <Menu align="end" trigger={<IconButton icon={MoreHorizontal} label="More actions" intent="quiet" />}>
-              {skill.mine && skill.canTeach && <MenuItem icon={Pencil} onSelect={() => setEditing(skill)}>Edit</MenuItem>}
-              {canStop && <MenuItem icon={UserMinus} onSelect={() => setStopping(true)}>Stop sharing</MenuItem>}
-              {skill.mine && <MenuItem icon={Trash2} tone="danger" onSelect={() => setDeleting(true)}>Delete</MenuItem>}
-            </Menu>
+            <>
+              {skill.mine && skill.canTeach && share?.state === 'private' && (
+                <Button intent="secondary" ref={(node) => void (whoHasIt.current = node)} onClick={() => setSharing(skill)}>
+                  Share
+                </Button>
+              )}
+              <Menu align="end" trigger={<IconButton icon={MoreHorizontal} label="More actions" intent="quiet" />}>
+                {skill.mine && skill.canTeach && <MenuItem icon={Pencil} onSelect={() => setEditing(skill)}>Edit</MenuItem>}
+                {canStop && <MenuItem icon={UserMinus} onSelect={() => setStopping(true)}>Stop sharing</MenuItem>}
+                {skill.mine && <MenuItem icon={Trash2} tone="danger" onSelect={() => setDeleting(true)}>Delete</MenuItem>}
+              </Menu>
+            </>
           )
         }
       >
