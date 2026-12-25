@@ -75,11 +75,12 @@ const HOST_TOOL_READS_FILES: ToolDescriptor = {
   inputSchema: { type: 'object' },
   executesIn: 'host',
 };
-// A connector-backed MCP tool arrives here as an ordinary host-tool
-// descriptor — connectors are host-side in @ax/mcp-client (constraint 6).
-// There is nothing distinguishing it in the descriptor shape; that is the
-// point. We just need it to register + dispatch identically.
-const CONNECTOR_TOOL: ToolDescriptor = {
+// A host tool whose name happens to look like an MCP tool. Connector tools no
+// longer come this way: TASK-792 retired host MCP servers, and this runner
+// reaches connectors through `tools/connector-tools.ts` (TASK-826). A name is
+// not a routing signal here, so this one registers and dispatches like any
+// other host tool.
+const MCP_NAMED_HOST_TOOL: ToolDescriptor = {
   name: 'mcp__linear__search_issues',
   description: 'search Linear issues via a connected MCP server',
   inputSchema: {
@@ -114,12 +115,12 @@ describe('buildHostTools', () => {
     expect(tools).toEqual({});
   });
 
-  it('registers a connector-backed MCP tool like any other host tool (constraint 6)', async () => {
+  it('registers a host tool whose name looks like an MCP tool like any other host tool', async () => {
     const { client, calls } = mkClient(async () => ({ output: 'issue-123' }));
     const tools = buildHostTools({
       policy: fakePolicy(),
       client,
-      tools: [CONNECTOR_TOOL],
+      tools: [MCP_NAMED_HOST_TOOL],
       idGen: () => 'id-1',
       holdLatch, onHold: () => {}, onToolFailure: () => {},
     });
@@ -248,7 +249,7 @@ describe('buildHostTools', () => {
     const tools = buildHostTools({
       policy: fakePolicy(),
       client,
-      tools: [HOST_TOOL_A, HOST_TOOL_B, HOST_TOOL_READS_FILES, CONNECTOR_TOOL],
+      tools: [HOST_TOOL_A, HOST_TOOL_B, HOST_TOOL_READS_FILES, MCP_NAMED_HOST_TOOL],
       holdLatch, onHold: () => {}, onToolFailure: () => {},
     });
     const names = Object.keys(tools);
@@ -339,5 +340,25 @@ it('rejects actionable routine IPC refusals and reports failure to policy', asyn
   await expect(unwrap(tools.routine_update?.execute)({}, OPTS)).rejects.toThrow(message);
   expect(policy.postToolUse).toHaveBeenCalledWith('routine_update', 'call-1', {}, `IpcRequestError: ${message}`, false);
   // Thrown errors use the SDK error channel; this callback records returned failures only.
+  expect(onToolFailure).not.toHaveBeenCalled();
+});
+
+it('throws a host tool refusal so the model sees an error, and tells the policy (TASK-1259)', async () => {
+  const REFUSAL = { ok: false, error: 'refused', message: 'Nothing was saved.' };
+  const { client } = mkClient(async () => ({ output: REFUSAL }));
+  const policy = fakePolicy();
+  const onToolFailure = vi.fn();
+  const tools = buildHostTools({ policy, client, tools: [HOST_TOOL_A], holdLatch, onHold: () => {}, onToolFailure });
+  await expect(unwrap(tools['memory.recall']?.execute)({}, OPTS)).rejects.toThrow(JSON.stringify(REFUSAL));
+  expect(policy.postToolUse).toHaveBeenCalledWith('memory.recall', 'call-1', {}, `Error: ${JSON.stringify(REFUSAL)}`, false);
+  // A thrown executor is marked by the SDK's own channel; the returned-failure channel stays unused.
+  expect(onToolFailure).not.toHaveBeenCalled();
+});
+
+it('returns a success that says ok: true, unflagged', async () => {
+  const { client } = mkClient(async () => ({ output: { ok: true, message: 'Restarting.' } }));
+  const onToolFailure = vi.fn();
+  const tools = buildHostTools({ policy: fakePolicy(), client, tools: [HOST_TOOL_A], holdLatch, onHold: () => {}, onToolFailure });
+  await expect(unwrap(tools['memory.recall']?.execute)({}, OPTS)).resolves.toBe('{"ok":true,"message":"Restarting."}');
   expect(onToolFailure).not.toHaveBeenCalled();
 });
