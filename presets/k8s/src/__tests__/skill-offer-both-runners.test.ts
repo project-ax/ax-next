@@ -142,7 +142,12 @@ async function danaOn(runner: string) {
   const offers = async () => (await bus.call<unknown, { offers: Offer[] }>('skills:offers', setup, { ownerUserId })).offers;
   const save = ({ offerId }: Offer) =>
     bus.call<unknown, SkillsAnswerOfferOutput>('skills:answer-offer', setup, { ownerUserId, offerId, answer: 'save' });
-  return { chat, say, draft, offers, save };
+  /** Whether each step in a chat failed, as the host keeps it. */
+  const failed = async (conversationId: string): Promise<boolean[]> => {
+    const { turns } = await bus.call<unknown, { turns: Array<{ contentBlocks: Array<{ type: string; is_error?: boolean }> }> }>('conversations:get', setup, { conversationId, userId: ownerUserId });
+    return turns.flatMap((turn) => turn.contentBlocks).flatMap((block) => (block.type === 'tool_result' ? [block.is_error === true] : []));
+  };
+  return { chat, say, draft, offers, save, failed };
 }
 
 it.for(RUNNERS)('a skill offered in a chat works in its next message, on $runner', { timeout: 120_000 }, async ({ runner, propose, input }, { skip }) => {
@@ -179,16 +184,19 @@ it.for(RUNNERS)('a skill offered in a chat works in its next message, on $runner
 // Who reads the chat is the host's to know, so a runner only passes on what it says.
 it.for(RUNNERS)('where other people read the chat, the agent offers only what was asked for, and is told to keep it to itself, on $runner', { timeout: 120_000 }, async ({ runner, propose }, { skip }) => {
   if (runner === 'claude-sdk' && !HAVE_BINARY) skip('the claude binary is not installed');
-  const { chat, say, draft, offers } = await danaOn(runner);
+  const { chat, say, draft, offers, failed } = await danaOn(runner);
   const channel = await chat();
   const offerIt = async (asked: boolean): Promise<string> =>
     (await say(channel, asked ? 'make that a skill' : 'write up the call', [{ tool: propose, input: { path: draft, asked } }, { text: 'Done.' }], 'shared')).at(-1)!;
 
   expect(await offerIt(false)).toContain('Offer a skill here only when the person asks for one.');
   expect(await offers()).toEqual([]);
+  // The step isn't shown as done.
+  expect(await failed(channel)).toEqual([true]);
   // The draft is still there, for when they do ask.
   const told = await offerIt(true);
   expect(told).toContain('Don’t name the skill here or say what its steps are');
   expect(told).not.toContain('Say in one sentence that the card is there, then carry on.');
   expect(await offers()).toMatchObject([{ title: 'Weekly call', kind: 'asked' }]);
+  expect(await failed(channel)).toEqual([true, false]);
 });
