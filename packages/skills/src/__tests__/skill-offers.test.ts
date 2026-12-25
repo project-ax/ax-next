@@ -292,8 +292,8 @@ describe('the safety scan', () => {
 describe('who started it', () => {
   it('is the host’s to say: a routine’s offer is always a suggestion', async () => {
     const f = await boot();
-    await f.offered({ title: 'One', steps: 'One.', asked: true }, { source: 'routine' });
-    await f.offered({ title: 'Two', steps: 'Two.', asked: false }, { source: 'routine' });
+    await f.offered({ title: 'One', steps: 'One.', asked: true }, { source: 'routine', sessionId: 'run-1' });
+    await f.offered({ title: 'Two', steps: 'Two.', asked: false }, { source: 'routine', sessionId: 'run-2' });
     await f.offered({ title: 'Three', asked: true }, { source: 'user', conversationId: 'chat-2' });
     await f.offered({ title: 'Four', asked: false }, { conversationId: 'chat-2' });
     expect((await f.offers()).map((o) => [o.title, o.kind]).sort()).toEqual([

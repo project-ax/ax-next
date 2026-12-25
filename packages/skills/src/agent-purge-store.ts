@@ -11,9 +11,11 @@
  *   - skills_v1_authored         — old drafts, from before agents had to offer
  *   - skills_v1_approved_caps    — old per-(user, agent, subject) grants
  *   - skills_v1_offers           — skills it offered people that still wait. What
- *                                  they answered stays, with nothing in it that
- *                                  says which agent or chat it came from: a no is
- *                                  the person's, and holds for all their agents.
+ *                                  they answered stays, because a no is the
+ *                                  person's, and holds for all their agents. But
+ *                                  nothing in it says which agent, run or chat it
+ *                                  came from, or what it was called: fingerprints
+ *                                  of the title and the steps are left.
  *                                  The skills they saved are theirs, and stay
  *
  * The other skills tables (`skills_v1_skills`, `skills_v1_user_skills`,
@@ -48,7 +50,7 @@ export interface AgentPurgeStore {
    * `agentId`, for ALL owner users, in ONE transaction: either every table is
    * emptied for the agent or none is, so a failed purge leaves nothing half
    * done and a retry starts clean. An answered offer isn't deleted, it only
-   * loses the agent. Idempotent — an agent with no rows yields all-zero counts.
+   * loses the agent and its title. Idempotent — an agent with no rows yields all-zero counts.
    *
    * Throws on an empty `agentId` BEFORE any statement runs: an empty key must
    * never reach a `DELETE`.
@@ -99,7 +101,7 @@ export function createAgentPurgeStore(db: Kysely<SkillsDatabase>): AgentPurgeSto
         // One that ran out counts as answered, whether or not its text is gone yet.
         await trx
           .updateTable('skills_v1_offers')
-          .set({ agent_id: '', conversation_id: null, ...DROP_CONTENT, status: sql`CASE WHEN status = 'waiting' THEN 'expired' ELSE status END` })
+          .set({ agent_id: '', conversation_id: null, session_id: null, title: '', ...DROP_CONTENT, status: sql`CASE WHEN status = 'waiting' THEN 'expired' ELSE status END` })
           .where('agent_id', '=', agentId)
           .execute();
         return {

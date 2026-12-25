@@ -100,10 +100,10 @@ async function seedAgent(
       `.execute(db);
       // Answered or not.
       await sql`
-        INSERT INTO skills_v1_offers (offer_id, owner_user_id, agent_id, kind, status, title, description, body_md)
+        INSERT INTO skills_v1_offers (offer_id, owner_user_id, agent_id, session_id, kind, status, title, title_key, description, body_md)
         VALUES
-          (gen_random_uuid(), ${owner}, ${agentId}, 'asked', 'waiting', ${skill}, 'd', 'body'),
-          (gen_random_uuid(), ${owner}, ${agentId}, 'offered', 'saved', ${skill}, '', '')
+          (gen_random_uuid(), ${owner}, ${agentId}, NULL, 'asked', 'waiting', ${skill}, md5(${skill}), 'd', 'body'),
+          (gen_random_uuid(), ${owner}, ${agentId}, 'run-1', 'suggested', 'saved', ${skill}, md5(${skill}), '', '')
       `.execute(db);
     }
   }
@@ -174,11 +174,12 @@ describe('skills agent-purge store (TASK-718)', () => {
     });
     // What they answered stays theirs, and says nothing of the agent.
     const { rows } = await sql`
-      SELECT DISTINCT status, agent_id, conversation_id, title, body_md FROM skills_v1_offers ORDER BY title
+      SELECT DISTINCT status, agent_id, conversation_id, session_id, title, body_md FROM skills_v1_offers
     `.execute(db);
-    expect(rows).toEqual(
-      ['github', 'linear'].map((title) => ({ status: 'saved', agent_id: '', conversation_id: null, title, body_md: '' })),
-    );
+    expect(rows).toEqual([{ status: 'saved', agent_id: '', conversation_id: null, session_id: null, title: '', body_md: '' }]);
+    // A fingerprint each, the same for the same title: `github` and `linear`.
+    const { rows: keys } = await sql<{ title_key: string }>`SELECT DISTINCT title_key FROM skills_v1_offers`.execute(db);
+    expect(keys).toHaveLength(2);
   });
 
   it("leaves other agents' rows and the non-agent tables untouched", async () => {

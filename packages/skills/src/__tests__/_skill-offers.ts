@@ -35,7 +35,7 @@ import { personSkills, type PersonSkills } from './_person-skills.js';
 // GET /api/skill-offers) and answers (`skills:answer-offer`, POST /api/skill-offers/:id).
 // This is what the skill-offers*.test.ts files share.
 
-export type Turn = Partial<Pick<AgentContext, 'userId' | 'agentId' | 'source' | 'audience'>> & { conversationId?: string | null };
+export type Turn = Partial<Pick<AgentContext, 'userId' | 'agentId' | 'sessionId' | 'source' | 'audience'>> & { conversationId?: string | null };
 export type Propose = Partial<SkillsProposeInput> & { title?: string; description?: string; steps?: string };
 
 export interface Fixture {

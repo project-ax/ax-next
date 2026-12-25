@@ -26,18 +26,30 @@ const SUGGESTED_MAX = 3;
 const ranOut = sql<boolean>`(kind <> 'asked' AND created_at <= now() - interval '30 days')`;
 export const stillWaiting = sql<boolean>`(status = 'waiting' AND NOT ${ranOut})`;
 
+/** What can stay of a text when the text itself goes: enough to know it again. */
+const fingerprint = (text: string): string => createHash('sha256').update(text).digest('hex');
+
 /**
  * Steps that read the same are the same, whatever their capitals, list marks and
- * spaces: the words and numbers in their order, as a fingerprint, so that it can
- * stay when the text goes. Null when there are none.
+ * spaces: the words and numbers in their order, as a fingerprint. What stands
+ * between two digits is part of the number: `1.5` isn't `15`, and neither is
+ * `1-5`. Null when there are none.
  */
 export function stepsKey(steps: string): string | null {
   const words = withoutHiddenCharacters(steps.normalize('NFKC'))
     .toLowerCase()
     .replace(/^[ \t]*\d+[.)][ \t]/gm, '')
     // Marks too: in some scripts they are the vowels.
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
-  return words === '' ? null : createHash('sha256').update(words).digest('hex');
+    .replace(/(?<=\p{N})([^\p{L}\p{M}\p{N}]+)(?=\p{N})|[^\p{L}\p{M}\p{N}]+/gu, (_all, between?: string) =>
+      between === undefined ? '' : betweenDigits(between),
+    );
+  return words === '' ? null : fingerprint(words);
+}
+
+/** Without its spaces, and with one kind of dash. Only spaces, or a new line, is one space: two numbers. */
+function betweenDigits(text: string): string {
+  if (text.includes('\n')) return ' ';
+  return text.replace(/\s+/g, '').replace(/\p{Pd}/gu, '-') || ' ';
 }
 
 /** The text and files go once an offer stops waiting. The title stays, as in the row's own comment. */
@@ -48,6 +60,8 @@ export interface NewOffer {
   ownerUserId: string;
   agentId: string;
   conversationId: string | null;
+  /** The run that suggests it, which may do that once. Null for what an agent offers in a chat. */
+  sessionId: string | null;
   kind: OfferKind;
   title: string;
   description: string;
@@ -60,19 +74,20 @@ export interface NewOffer {
   replaces: { skillId: string; contentKey: string } | null;
 }
 
-/** An offer that waits for its answer. */
-export interface WaitingOffer extends NewOffer {
+/** An offer that waits for its answer. Pages read these, so the run it came from isn't in it. */
+export interface WaitingOffer extends Omit<NewOffer, 'sessionId'> {
   createdAt: Date;
 }
 
 /**
  * `once`: this chat has had its one offer of the agent's own accord. `full`: too
  * many are waiting in it. `crossed`: it adds a skill, but would take the place of
- * a card that changes one ({@link OffersStore.changedByCard}). The other two are
- * only about suggestions. `enough`: three wait for this person already. `repeat`:
- * they were offered this one before, or one that waits is about the same skill.
+ * a card that changes one ({@link OffersStore.changedByCard}). The others are only
+ * about suggestions. `done`: this run has made its one. `enough`: three wait for
+ * this person already. `repeat`: they were offered this one before, or one that
+ * waits is about the same skill.
  */
-export type OfferLimit = 'once' | 'full' | 'crossed' | 'enough' | 'repeat';
+export type OfferLimit = 'once' | 'full' | 'crossed' | 'done' | 'enough' | 'repeat';
 
 type Place = Pick<NewOffer, 'ownerUserId' | 'agentId' | 'conversationId' | 'title'>;
 
@@ -86,7 +101,7 @@ export interface OffersStore {
    */
   changedByCard(place: Place): Promise<string | null>;
   /** Whether there is room for it. {@link add} looks again, with the lock. */
-  limitFor(offer: Place & Pick<NewOffer, 'kind' | 'replaces' | 'steps'>): Promise<OfferLimit | null>;
+  limitFor(offer: Place & Pick<NewOffer, 'sessionId' | 'kind' | 'replaces' | 'steps'>): Promise<OfferLimit | null>;
   /**
    * Make it wait, in the place of an older version if there is one. A card the
    * person asked for stays one, so `kind` is what this offer became.
@@ -136,21 +151,23 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
     q: Kysely<SkillsDatabase>,
     offer: Parameters<OffersStore['limitFor']>[0],
     takesPlaceOf: string[],
-  ): Promise<'enough' | 'repeat' | null> {
+  ): Promise<'done' | 'enough' | 'repeat' | null> {
     const theirs = await q
       .selectFrom('skills_v1_offers')
-      .select(['offer_id', 'title', 'steps_key', 'replaces_id', 'kind', 'status', stillWaiting.as('waiting')])
+      .select(['offer_id', 'session_id', 'title_key', 'steps_key', 'replaces_id', 'kind', 'status', stillWaiting.as('waiting')])
       .where('owner_user_id', '=', offer.ownerUserId)
       // The newer version is the one they saw.
       .where('status', '<>', 'replaced')
       .execute();
     const others = theirs.filter((o) => !takesPlaceOf.includes(o.offer_id));
+    if (offer.sessionId !== null && others.some((o) => o.session_id === offer.sessionId)) return 'done';
     if (others.filter((o) => o.waiting && o.kind === 'suggested').length >= SUGGESTED_MAX) return 'enough';
 
-    const { title, steps, replaces } = offer;
-    const key = stepsKey(steps);
-    const sameTitle = (o: { title: string }) => titleKey(o.title) === titleKey(title);
-    const sameSteps = (o: { steps_key: string | null }) => key !== null && o.steps_key === key;
+    const { replaces } = offer;
+    const title = fingerprint(titleKey(offer.title));
+    const steps = stepsKey(offer.steps);
+    const sameTitle = (o: { title_key: string | null }) => o.title_key === title;
+    const sameSteps = (o: { steps_key: string | null }) => steps !== null && o.steps_key === steps;
     const before =
       replaces === null
         ? others.some((o) => sameTitle(o) || sameSteps(o))
@@ -241,6 +258,7 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
             owner_user_id: offer.ownerUserId,
             agent_id: offer.agentId,
             conversation_id: offer.conversationId,
+            session_id: offer.sessionId,
             kind: found.kind,
             title: offer.title,
             description: offer.description,
@@ -250,6 +268,7 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
             replaces_id: offer.replaces?.skillId ?? null,
             replaces_key: offer.replaces?.contentKey ?? null,
             steps_key: stepsKey(offer.steps),
+            title_key: fingerprint(titleKey(offer.title)),
           })
           .execute();
         return { limit: null, kind: found.kind };

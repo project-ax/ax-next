@@ -83,6 +83,7 @@ const LIMITS: Record<OfferLimit, string> = {
   once: 'You already offered a skill in this chat.',
   full: 'Five skills are already waiting for an answer in this chat.',
   crossed: 'Another version of this skill was offered just now. Offer yours again.',
+  done: 'You already suggested a skill this time, and one is enough. Finish now, without suggesting another.',
   enough: 'Three suggestions are already waiting for this person. Stop for this time: don’t suggest anything else.',
   repeat:
     'This person was already offered this skill, or one with the same steps. Leave it, and don’t offer it again under another name.',
@@ -173,7 +174,9 @@ export function createOffers(deps: OffersDeps): Offers {
     // Whether a routine is running is the host's to say. `asked` is only the agent's word.
     const kind = ctx.source === 'routine' ? 'suggested' : input.asked ? 'asked' : 'offered';
     const replaces = target === null ? null : { skillId: target.skill.id, contentKey: target.skill.contentKey };
-    const place = { ownerUserId, agentId, conversationId, kind, title: text.title, replaces } as const;
+    // Each run of a routine has a session of its own, also where the runs share a conversation.
+    const sessionId = kind === 'suggested' ? ctx.sessionId : null;
+    const place = { ownerUserId, agentId, conversationId, sessionId, kind, title: text.title, replaces } as const;
     // Now, so that nobody rewords a draft there is no room for. `add` looks again.
     const limit = await offers.limitFor({ ...place, steps: text.steps });
     if (limit !== null) return refused(LIMITS[limit]);

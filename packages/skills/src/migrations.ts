@@ -295,9 +295,9 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // is the skill of theirs it changes, and `replaces_key` the version of that
   // skill it was made against (`StoredSkill.contentKey`).
   //
-  // `agent_id` and `conversation_id` are opaque, with no foreign key. When the
-  // agent is deleted its waiting offers go too, and the answered ones lose both
-  // (agent-purge-store.ts).
+  // `agent_id`, `conversation_id` and `session_id` are opaque, with no foreign key.
+  // When the agent is deleted its waiting offers go too, and the answered ones lose
+  // all three, and their title (agent-purge-store.ts).
   await sql`
     CREATE TABLE IF NOT EXISTS skills_v1_offers (
       offer_id        TEXT PRIMARY KEY,
@@ -323,6 +323,11 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // A fingerprint of the steps (`stepsKey`), for not suggesting them twice. It stays
   // when the text goes. Null: from before there was one, or no words to take it from.
   await sql`ALTER TABLE skills_v1_offers ADD COLUMN IF NOT EXISTS steps_key TEXT NULL`.execute(db);
+  // And of the title (`titleKey`). The title itself goes when the agent is deleted.
+  await sql`ALTER TABLE skills_v1_offers ADD COLUMN IF NOT EXISTS title_key TEXT NULL`.execute(db);
+  // The run a suggestion came from, because each run may make one. Null for what
+  // an agent offers in a chat.
+  await sql`ALTER TABLE skills_v1_offers ADD COLUMN IF NOT EXISTS session_id TEXT NULL`.execute(db);
   // For finding the ones that ran out, whoever they belong to.
   await sql`
     CREATE INDEX IF NOT EXISTS skills_v1_offers_waiting_idx
@@ -505,6 +510,8 @@ export interface OfferRow {
   replaces_id: string | null;
   replaces_key: string | null;
   steps_key: string | null;
+  title_key: string | null;
+  session_id: string | null;
   created_at: Generated<Date>;
 }
 
