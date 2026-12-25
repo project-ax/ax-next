@@ -1321,23 +1321,12 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // re-check, and the open question AW-7 carries forward for one that spends
   // money.
   //
-  // HALF-WIRED WINDOW CLOSED (TASK-232 / AW-11, then TASK-279): the Today queue
-  // calls `decisions:list` / `:get` / `:approve` / `:dismiss` / `:undo` through
-  // channel-web's `/api/workspace/decisions*` routes, `decisions:raised`
-  // reaches a live client as an SSE frame, and the receipt half — the last one
-  // open — now lands in the Activity feed.
-  //
-  // It was closed by DELETION, which is worth recording because the note here
-  // spent three slices promising a subscriber instead. `decisions:executed` was
-  // fired and subscribed to by nothing: an approval the host performed left no
-  // row in the feed, and undo's retraction landed on nothing. The fix was not
-  // the missing subscriber. The decision ROW already carries everything a
-  // receipt says, so the fire is gone and channel-web's `activity()` READS the
-  // receipts through `decisions:recent-receipts-for-agent`, merging them with
-  // the routine fires. Undo needs no removal path — the row goes back to
-  // `pending` and the derived receipt stops existing.
-  //
-  // Every hook this plugin registers now has a caller in this preset.
+  // The Today queue calls `decisions:list` / `:get` / `:approve` / `:dismiss` /
+  // `:undo` through channel-web's `/api/workspace/decisions*` routes, and
+  // `decisions:raised` reaches a live client as an SSE frame. The decision ROW
+  // carries everything a receipt says, so nothing is fired when one is carried
+  // out. `decisions:recent-receipts-for-agent` derives the receipts from the
+  // rows; its reader, the Activity feed, is gone, and nothing calls it now.
   plugins.push(createDecisionsPlugin());
 
   // ----- 8b. credentials admin routes (optional) -------------------------

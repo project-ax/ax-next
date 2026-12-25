@@ -2,7 +2,8 @@
  * An agent's words without the links to files, which the chat doesn't show (`isFileDownloadLink`). For `Copy`.
  *
  * No address or label of such a link is left (one in code is no link), no word the chat shows is lost, and the everyday
- * shapes read well. In a rarer nest a mark, a space or an empty line may be left over. The parser that the screen uses
+ * shapes read well. One exception: `7.` or `7)` alone on a line with such a link counts as a list's number, and goes with
+ * it. In a rarer nest a mark, a space or an empty line may be left over. The parser that the screen uses
  * says where the links stand; they are cut out, and nothing is written again. The words are a model's: only read here.
  */
 import { fromMarkdown } from 'mdast-util-from-markdown';

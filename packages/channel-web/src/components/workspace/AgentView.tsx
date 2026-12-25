@@ -526,9 +526,9 @@ export function AgentView({
    * (`server/routes-chat.ts` calls it once per `attachment_ref` block). Once
    * the POST has returned, the file is already in a saved message, so naming
    * it again would attach it twice, and the only thing left worth retrying is
-   * the reply. The one exception is a refusal that came before the save
-   * (`messageNotSaved`, see `onError`): nothing of the message was saved, so
-   * Resend carries the files again (TASK-1063).
+   * the reply. The one exception is a refusal that came before any agent got
+   * the message (`messageNotSaved`, see `turnErrorMessageNotSaved`): Resend
+   * carries the files again (TASK-1063).
    *
    * The LIST itself no longer empties there, which is the TASK-424 half: the
    * turn is on screen for as long as it runs, and a bubble that forgets the

@@ -226,8 +226,9 @@ export function receiptFor(decision: Decision): DecisionReceipt | null {
 
     // Same line once the agent has actually taken it up. Until then the host
     // cannot make this call at all, the approval stands at the gate, and the
-    // agent will perform it on its next run — a promise about the future, and
-    // it says exactly that.
+    // call goes through if a later run makes it. For a stored question whose
+    // tool is gone no run can, and this line promises too much. No screen reads
+    // it; the workspace has its own words for that (`DECISION_TOOL_RETIRED`).
     case 'approved-pending-agent':
       return made
         ? { ...row, outcome: 'executed', receipt: decision.approvedText, error: null }

@@ -111,8 +111,9 @@ export const ToolPreCallResponseSchema = z.discriminatedUnion('verdict', [
   z.object({
     verdict: z.literal('reject'),
     reason: z.string().max(PRE_CALL_REJECT_REASON_MAX),
-    // Only when nothing was decided because the check could not be made, so
-    // trying again may help. Absent, it is a rule.
+    // Nothing was decided: the check could not be made, so trying again may
+    // help. Absent, the runner takes it for a rule, though a gate that failed
+    // without saying so is refused like that too.
     cause: z.literal('unavailable').optional(),
   }),
   // `hold` — a human must see this before it happens. Returns as fast as
