@@ -642,6 +642,31 @@ describe('a message on its way when another chat is picked', () => {
     nothingToSendAgain();
   });
 
+  it('begins a chat that the sidebar has too, though nobody waited for it', async () => {
+    const onChats = vi.fn<NonNullable<ComponentProps<typeof AgentView>['onChats']>>();
+    function Page() {
+      const [version, setVersion] = useState(0);
+      return <Shell version={version} onChanged={() => setVersion((n) => n + 1)} onChats={onChats} />;
+    }
+    render(<Page />);
+    await screen.findByText(`in ${HERE}`);
+    shell.newChat();
+    type('look at this');
+    let land!: () => void;
+    sendMock.mockReturnValueOnce(new Promise((resolve) => (land = () => resolve({ conversationId: 'c-new', reqId: 'r-sent' }))));
+    WAYS.Enter();
+    shell.open(LAST);
+    await screen.findByText(`in ${LAST}`);
+    agentMock.mockImplementation(async (_id, conversationId = HERE) => {
+      const read = chat(conversationId);
+      return { ...read, past: [{ id: 'c-new', title: 'look at this', lastActivityAt: '2026-12-25T10:00:00Z' }, ...read.past] };
+    });
+    await act(async () => land());
+    expect(onChats.mock.lastCall![0]?.chats.map((c) => c.title)).toContain('look at this');
+    expect(screen.getByText(`in ${LAST}`)).toBeInTheDocument();
+    expect(field()).toHaveValue('');
+  });
+
   it('opens no reply stream for a page that is gone', async () => {
     const view = render(<Shell />);
     await screen.findByText(`in ${HERE}`);

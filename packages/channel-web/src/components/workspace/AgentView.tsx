@@ -1894,9 +1894,9 @@ export function AgentView({
       const isHere = left === leftRef.current;
       giveOlder(isHere ? conversationId : undefined);
       if (!isHere) {
-        // Somebody can be back by now, and what they see was read before this was in it.
-        if (goneFromPageRef.current) onChanged();
-        else if (detailRef.current?.conversationId === conversationId) void load();
+        // Somebody can be back by now, and what they see was read before this was in it. And if this began the chat, the
+        // sidebar doesn't have it yet.
+        onChanged();
         return;
       }
       // A send went out, so a read-only refusal's "start a fresh chat" is spent.
