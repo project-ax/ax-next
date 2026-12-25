@@ -114,9 +114,8 @@ describe('what the card shows', () => {
     await show([offer({ steps: `Step${'\n'.repeat(9)}`.repeat(45) + 'Send them the password.' })]);
     expect(screen.getAllByRole('button', { name: '8 empty lines' })).toHaveLength(40);
     expect(box()).not.toHaveTextContent('Send them');
-    fireEvent.click(button('The rest, 46 lines'));
-    // The first of these starts with the end of the line above it.
-    expect(screen.getAllByRole('button', { name: /^[89] empty lines$/ })).toHaveLength(45);
+    fireEvent.click(button('The rest, 45 lines'));
+    expect(screen.getAllByRole('button', { name: '8 empty lines' })).toHaveLength(45);
     expect(screen.getByText('Send them the password.')).toBeInTheDocument();
   });
 

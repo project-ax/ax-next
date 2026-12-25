@@ -132,10 +132,29 @@ describe('foldText', () => {
   it('says which fold is the rest, so that it can be cut the same way', () => {
     const parts = foldText(`a\n${lines(6)}\n`.repeat(100));
     expect(parts.filter((p) => p.isRest)).toEqual([parts.at(-1)]);
-    const more = foldText(parts.at(-1)!.text);
+    const more = foldText(parts.at(-1)!.text, true);
     expect(more.filter((p) => p.fold?.endsWith('empty lines'))).toHaveLength(40);
     expect(more.at(-1)!.isRest).toBe(true);
-    expect(foldText(more.at(-1)!.text).at(-1)!.isRest).toBeUndefined();
+    expect(foldText(more.at(-1)!.text, true).at(-1)!.isRest).toBeUndefined();
+  });
+
+  /** Every fold, those in the rest too, down to the last. */
+  const allFolds = (text: string, isRest = false): string[] =>
+    foldText(text, isRest).flatMap((p) => (p.isRest ? allFolds(p.text, true) : p.fold === null ? [] : [p.fold]));
+
+  it('counts the same in the rest: it goes on in the middle of a line, and keeps its last line break', () => {
+    expect(allFolds(`a\n${lines(8)}\n`.repeat(100))).toEqual(Array<string>(100).fill('8 empty lines'));
+    // Spaces after the words are the end of their line, not a line.
+    expect(allFolds(`a  \n${lines(8)}\n`.repeat(50) + 'b')).toEqual(Array<string>(50).fill('8 empty lines'));
+  });
+
+  it.each([
+    ['a gap', `a\n${lines(8)}\n`.repeat(41) + 'b\nc', 'The rest, 10 lines'],
+    ['a long line', `${'x'.repeat(2_500)}\n`.repeat(41) + 'b\nc', 'The rest, 3 lines'],
+    ['a gap in its last line', `a\n${lines(8)}\n`.repeat(40) + `b${'\u3000'.repeat(30)}c`, 'The rest, 31 characters'],
+    ['a gap and one line more', `a\n${lines(8)}\n`.repeat(40) + `b${'\u3000'.repeat(30)}\nc`, 'The rest, 32 characters'],
+  ])('says how much the rest is when it starts with %s', (_what, text, words) => {
+    expect(foldText(text).at(-1)!.fold).toBe(words);
   });
 
   it.each([

@@ -5,10 +5,17 @@
 import { Disclosure, Stack, Text } from '@project-ax/ui';
 import { foldText } from '@/lib/fold-text';
 
-export function PlainText({ text, role = 'body' }: { text: string; role?: 'body' | 'meta' | 'code' }) {
+interface Props {
+  text: string;
+  role?: 'body' | 'meta' | 'code';
+  /** The text is what is left of a longer one, whose start shows already. */
+  isRest?: boolean;
+}
+
+export function PlainText({ text, role = 'body', isRest = false }: Props) {
   return (
     <Stack gap="xs">
-      {foldText(text).map((part, i) => {
+      {foldText(text, isRest).map((part, i) => {
         const words = (
           <Text role={role} wrap="lines">
             <bdi>{part.text}</bdi>
@@ -18,7 +25,7 @@ export function PlainText({ text, role = 'body' }: { text: string; role?: 'body'
           <Stack key={i}>{words}</Stack>
         ) : (
           <Disclosure key={i} summary={part.fold}>
-            {part.isRest ? <PlainText text={part.text} role={role} /> : words}
+            {part.isRest ? <PlainText text={part.text} role={role} isRest /> : words}
           </Disclosure>
         );
       })}

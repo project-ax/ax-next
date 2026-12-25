@@ -10,7 +10,7 @@ export interface TextPart {
   text: string;
   /** What is folded away here, in words. Null for text that shows. */
   fold: string | null;
-  /** This fold is all that was left after enough folds. What is in it has yet to be cut the same way. */
+  /** This fold is all that was left after enough folds. `foldText(text, true)` cuts what is in it the same way. */
   isRest?: true;
 }
 
@@ -38,9 +38,12 @@ interface Fold {
 
 const count = (n: number) => n.toLocaleString('en-US');
 
-/** The parts, in order. Put together they are the text again, but for its last line break. */
-export function foldText(text: string): TextPart[] {
-  const whole = text.replace(/\r\n?/g, '\n').replace(/\n$/, '');
+/**
+ * The parts, in order. Put together they are the text again, but for its last line break. `isRest` is for what is in a
+ * part that is the rest: it goes on in the middle of a line, and its last line break is gone already.
+ */
+export function foldText(text: string, isRest = false): TextPart[] {
+  const whole = isRest ? text : text.replace(/\r\n?/g, '\n').replace(/\n$/, '');
   const parts: TextPart[] = [];
   let at = 0;
   const add = (to: number, fold: string | null) => {
@@ -48,12 +51,14 @@ export function foldText(text: string): TextPart[] {
     at = to;
   };
   let left = FOLDS_MAX;
-  for (const { from, to, words } of foldsIn(whole)) {
+  for (const { from, to, words } of foldsIn(whole, isRest)) {
     add(from, null);
     if (left === 0) {
       const rest = whole.slice(from);
-      const lines = rest.split('\n').length;
-      const fold = lines === 1 ? `The rest, ${count(rest.length)} characters` : `The rest, ${count(lines)} lines`;
+      const [end = '', ...after] = rest.split('\n');
+      // Nothing but the end of the line that shows isn't a line more.
+      const lines = after.length + (end.replace(BLANK, '') === '' ? 0 : 1);
+      const fold = lines < 2 ? `The rest, ${count(rest.length)} characters` : `The rest, ${count(lines)} lines`;
       return [...parts, { text: rest, fold, isRest: true }];
     }
     left -= 1;
@@ -63,9 +68,9 @@ export function foldText(text: string): TextPart[] {
   return parts.length === 0 ? [{ text: '', fold: null }] : parts;
 }
 
-function* foldsIn(text: string): Generator<Fold> {
+function* foldsIn(text: string, isRest: boolean): Generator<Fold> {
   let at = 0;
-  for (const gap of gapsIn(text)) {
+  for (const gap of gapsIn(text, isRest)) {
     yield* longLinesIn(text, at, gap.from);
     yield gap;
     at = gap.to;
@@ -73,7 +78,7 @@ function* foldsIn(text: string): Generator<Fold> {
   yield* longLinesIn(text, at, text.length);
 }
 
-function* gapsIn(text: string): Generator<Fold> {
+function* gapsIn(text: string, isRest: boolean): Generator<Fold> {
   for (const { 0: blank, index: from } of text.matchAll(BLANK)) {
     const isLast = from + blank.length === text.length;
     const lastBreak = blank.lastIndexOf('\n');
@@ -83,7 +88,8 @@ function* gapsIn(text: string): Generator<Fold> {
     const gap = roomOf(blank.slice(before.length)) > SPACES_SHOWN ? blank : before;
     const breaks = gap.split('\n').length - 1;
     // Between two lines with words there is one break more than there are empty lines.
-    const emptyLines = breaks - 1 + (from === 0 ? 1 : 0) + (isLast ? 1 : 0);
+    const isFirst = from === 0 && !isRest;
+    const emptyLines = breaks - 1 + (isFirst ? 1 : 0) + (isLast ? 1 : 0);
     const to = from + gap.length;
     if (emptyLines > EMPTY_LINES_SHOWN) yield { from, to, words: `${count(emptyLines)} empty lines` };
     else if (roomOf(gap) > SPACES_SHOWN) yield { from, to, words: `${count(gap.length - breaks)} spaces in a row` };
