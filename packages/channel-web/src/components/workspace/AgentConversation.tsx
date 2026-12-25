@@ -229,8 +229,13 @@ interface Props {
    * with the note.
    */
   onNewChat?: () => void;
-  /** True while a reply is streaming — the composer waits it out. */
+  /** The composer waits: a message is on its way to the agent, or its reply is being written. */
   busy?: boolean;
+  /**
+   * A reply is being written in this chat. Not what `busy` says: with only a message on its way, a reply that broke off
+   * before it is still what it was.
+   */
+  streaming?: boolean;
   /**
    * The next message would go to another chat, which is on its way to the screen. Nothing is sent until it is there.
    * Typing goes on: it is this chat's draft.
@@ -253,11 +258,13 @@ interface Props {
   stopping?: boolean;
   /**
    * TASK-689 — a turn has just finished and the thread's re-read has not
-   * landed, so an empty `thread` is not yet the durable truth. It suppresses
-   * ONLY the "Nothing here yet" copy (the composer is untouched — `busy` is
+   * landed, so what `thread` holds is not yet the durable truth. An empty one
+   * doesn't get the "Nothing here yet" copy: a new agent's greeting would
+   * vanish, the pane say it is empty, and the greeting reappear. And a reply
+   * without a time still counts as being written (`isAtWork`): it hasn't broken
+   * off, its time comes with the read. The composer is untouched — `busy` is
    * the composer's, and extending it would disable every send for the length of
-   * a re-read). Without it a new agent's greeting vanishes, the pane says it is
-   * empty, and the greeting reappears.
+   * a re-read.
    */
   settling?: boolean;
   /**
@@ -265,7 +272,7 @@ interface Props {
    * When the thread is empty (a hidden kickoff failed: the person sent nothing
    * and the hello never came) that strip already says what to do and where to
    * do it, so the empty-thread copy stands down rather than saying the same
-   * thing in a second voice. Like `settling` it touches ONLY that copy, and it
+   * thing in a second voice. It touches ONLY that copy, and the copy
    * comes back the moment the strip is dismissed, so the pane is never left
    * with nothing on it.
    */
@@ -388,6 +395,7 @@ export function AgentConversation({
   composerNote,
   onNewChat,
   busy = false,
+  streaming = false,
   sendHeld = false,
   onStop,
   stopping = false,
@@ -425,7 +433,7 @@ export function AgentConversation({
   const stepSkills = useStepSkills(thread, conversationId, !readOnly);
   // A reply with no time of its own is still being written, but only while something is at work: one that broke off gets
   // no time either. A reply that has just ended waits for the read that brings it back.
-  const isAtWork = busy || settling;
+  const isAtWork = streaming || settling;
 
   /*
     TASK-275 — the composer holds while an approval is open IN THIS THREAD.

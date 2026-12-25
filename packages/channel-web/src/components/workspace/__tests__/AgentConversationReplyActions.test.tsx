@@ -118,7 +118,7 @@ describe('which replies have the row', () => {
 
   it('the one being written has none, nor for the moment it is being read again; then it has', () => {
     const live = agentMsg({ id: 'pending-agent-0', at: '' });
-    const { rerender } = renderThread([person, agentMsg(), { ...person, id: 'u2' }, live], { busy: true });
+    const { rerender } = renderThread([person, agentMsg(), { ...person, id: 'u2' }, live], { busy: true, streaming: true });
     expect(all()).toEqual([['Copy', 'time']]);
     rerender(conversation([person, agentMsg(), { ...person, id: 'u2' }, live], { settling: true }));
     expect(all()).toEqual([['Copy', 'time']]);

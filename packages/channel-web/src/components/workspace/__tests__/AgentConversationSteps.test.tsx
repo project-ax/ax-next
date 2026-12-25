@@ -34,7 +34,7 @@ function renderThread(
     decisions: [],
     readOnly: false,
     // As the page has it: at work for as long as a reply has no time.
-    busy: thread.some((m) => 'at' in m && m.at === ''),
+    streaming: thread.some((m) => 'at' in m && m.at === ''),
     onSend: vi.fn(),
     onApprove: vi.fn(),
     onDismiss: vi.fn(),

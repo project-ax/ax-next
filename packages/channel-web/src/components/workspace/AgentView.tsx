@@ -2627,6 +2627,7 @@ export function AgentView({
                 ? { composerNote: memorySharedWith(agent.name) }
                 : {})}
               busy={streaming || sending}
+              streaming={streaming && turnHere}
               sendHeld={aimedElsewhere}
               {...(streaming ? { onStop: () => void stop() } : {})}
               stopping={stopping}
