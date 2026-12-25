@@ -142,7 +142,8 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // skills_v1_share_requests. Nothing new comes in (old-share-requests.ts). Two
   // kinds are in it: 'share', with a snapshot of the skill as it was asked for
   // (manifest_yaml, body_md, and bundle_tree_sha for its files), and
-  // 'cold-start', a skill somebody needed that nobody had, with none of those.
+  // 'cold-start', a skill somebody needed that nobody had, with none of those
+  // (closed below).
   // `status`: 'pending' | 'admitted' | 'rejected'.
   await sql`
     CREATE TABLE IF NOT EXISTS skills_v1_catalog_requests (
@@ -398,6 +399,14 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
         SELECT 1 FROM skills_v1_skills o
         WHERE o.author_user_id = r.source_owner_user_id AND COALESCE(o.author_skill_id, o.skill_id) = r.skill_id
       )
+  `.execute(db);
+
+  // The other kind of old request was for a skill that nobody had. No page shows
+  // those any more, so nobody could ever answer one: they are closed.
+  await sql`
+    UPDATE skills_v1_catalog_requests
+    SET status = 'rejected', decided_at = now(), updated_at = now()
+    WHERE kind = 'cold-start' AND status = 'pending'
   `.execute(db);
 
   // Requests answered before the text went with the answer still have it, and their

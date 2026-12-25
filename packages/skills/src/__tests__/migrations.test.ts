@@ -778,6 +778,33 @@ describe('runSkillsMigration — sharing', () => {
     expect(await db.selectFrom('skills_v1_skills').select('author_user_id').execute()).toEqual([{ author_user_id: 'noor' }]);
   });
 
+  // Somebody once said what they needed and no skill did. No page shows those any more, so nobody can answer one.
+  it('closes the old requests for a skill nobody had, and forgets what they said', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    for (const [id, status, decided] of [['waits', 'pending', null], ['no', 'rejected', '2026-02-02']] as const) {
+      await sql`
+        INSERT INTO skills_v1_catalog_requests (request_id, kind, skill_id, requested_by_user_id, status, description, decided_at)
+        VALUES (${id}, 'cold-start', ${id}, 'noor', ${status}, 'Something that files my receipts', ${decided})
+      `.execute(db);
+    }
+    const read = () =>
+      db
+        .selectFrom('skills_v1_catalog_requests')
+        .select(['request_id', 'status', 'description', 'decided_at', 'decided_by_user_id'])
+        .orderBy('request_id')
+        .execute();
+    await runSkillsMigration(db);
+    const rows = await read();
+    expect(rows).toEqual([
+      { request_id: 'no', status: 'rejected', description: '', decided_at: new Date('2026-02-02'), decided_by_user_id: null },
+      { request_id: 'waits', status: 'rejected', description: '', decided_at: expect.any(Date), decided_by_user_id: null },
+    ]);
+    // The next start leaves them as they are.
+    await runSkillsMigration(db);
+    expect(await read()).toEqual(rows);
+  });
+
   it('lets one question wait for each skill of each person', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
