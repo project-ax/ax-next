@@ -49,6 +49,27 @@ describe('createAuthorLookup', () => {
     expect(await ask('dana')).toEqual({ dana: 'Dana O' });
   });
 
+  it.each([
+    ['a newer name', { id: 'dana', displayName: 'Dana O' }, { dana: 'Dana O' }],
+    ['that she is gone', null, {}],
+    ['that she has no name', { id: 'dana', displayName: null }, {}],
+  ])('keeps %s when the answer to an older question comes in after it', async (_what, now, kept) => {
+    const { auth, ask } = setUp();
+    let land!: () => void;
+    auth.answer = () => new Promise((resolve) => (land = () => resolve({ id: 'dana', displayName: 'Dana' })));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const older = ask('dana');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await older).toEqual({});
+    vi.useRealTimers();
+    auth.answer = async () => now;
+    await ask('dana');
+    land();
+    await new Promise((resolve) => setImmediate(resolve));
+    auth.answer = down;
+    expect(await ask('dana')).toEqual(kept);
+  });
+
   it('never says that somebody is gone from memory', async () => {
     const { auth, ask } = setUp();
     auth.answer = async () => null;

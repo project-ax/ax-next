@@ -24,19 +24,22 @@ export type LookUpAuthors = (ctx: AgentContext, userIds: ReadonlySet<string>) =>
  * what auth says now.
  */
 export function createAuthorLookup(bus: HookBus): LookUpAuthors {
-  /** Whoever we heard about longest ago is first. */
-  const known = new Map<string, string>();
+  /** Whoever we heard about longest ago is first. Somebody without a name, or gone, has '' here. */
+  const known = new Map<string, { name: string; asked: number }>();
+  let lookUps = 0;
 
-  function heard(userId: string, name: string | null): void {
+  /** An answer can take so long that a newer look-up's was here first. `asked` is the look-up's number. */
+  function heard(userId: string, name: string | null, asked: number): void {
+    if ((known.get(userId)?.asked ?? 0) > asked) return;
     known.delete(userId);
-    if (name === null || name === '') return;
-    known.set(userId, name);
+    known.set(userId, { name: name ?? '', asked });
     if (known.size > KEPT_MAX) known.delete(known.keys().next().value!);
   }
 
   return async function lookUpAuthors(ctx, userIds) {
     const answers = new Map<string, string | null>();
     if (!bus.hasService('auth:get-user')) return answers;
+    const asked = ++lookUps;
     let fault: unknown;
     const lookups = Promise.all(
       [...userIds].map(async (userId) => {
@@ -49,7 +52,7 @@ export function createAuthorLookup(bus: HookBus): LookUpAuthors {
           if (user !== null && user.id !== userId) return;
           const name = user === null ? null : cleanName(user.displayName);
           answers.set(userId, name);
-          heard(userId, name);
+          heard(userId, name, asked);
         } catch (err) {
           fault ??= err;
         }
@@ -74,7 +77,7 @@ export function createAuthorLookup(bus: HookBus): LookUpAuthors {
     // Its own map, because an answer may still arrive after the deadline.
     const names = new Map<string, string | null>();
     for (const userId of userIds) {
-      const name = answers.has(userId) ? answers.get(userId) : known.get(userId);
+      const name = answers.has(userId) ? answers.get(userId) : known.get(userId)?.name;
       if (name !== undefined && name !== '') names.set(userId, name);
     }
     return names;
