@@ -927,11 +927,11 @@ Settings → Skills for the company's (admins only).
 ### Walk
 
 1. **Add a company skill.** As the admin, open **Settings → Skills** (in the
-   Administration group) and press **Add skill**. Name it `standup-notes`, describe
-   it (`Write my standup notes.`), and in the instructions ask for a reply that
-   starts with the word `STANDUP`. Press **Create skill**. Then try to add another
-   `standup-notes`: the form says `There is already a skill called “Standup notes”.`
-   beside the name, and the first one is as it was.
+   Administration group) and press **Add skill**. Name it `Standup notes`, say what
+   it's for (`Write my standup notes.`), and under **How to do it** ask for a reply
+   that starts with the word `STANDUP`. Press **Add skill**. Then try to add another
+   `standup notes`: the page says `The company already has a skill called “Standup
+   notes”.` beside the name, and the first one is as it was.
 2. **Every agent has it.** As alice, start a new conversation and ask for her
    standup notes. The reply starts with `STANDUP`. Nobody turned anything on.
 3. **Alice sees it, and can't change it.** On alice's **Skills** page the skill is
@@ -939,12 +939,18 @@ Settings → Skills for the company's (admins only).
 4. **Old addresses.** As alice, open `/workspace/settings/skills/new` and
    `/workspace/agents/<agentId>/settings/skills`. Both land on `/workspace/skills`,
    and Back goes to where she was before, not to the old address.
-5. **Remove it.** As the admin, Settings → Skills → the row's menu → **Remove**.
-   In a new conversation, alice's agent no longer knows it.
+5. **Two admins at once.** As the admin, open the skill's **Edit** page in two
+   windows. Rename it in the first and save. In the second, change the steps and
+   press **Save**: nothing is saved, and both versions are there to compare. Press
+   **Save mine**, and the list shows the second window's version.
+6. **Delete it.** As the admin, open **Edit** once more and leave it open. In another
+   window, Settings → Skills → the row's menu → **Delete**. In a new conversation,
+   alice's agent no longer knows it. Back on the open page, change something and
+   save: it says that the skill is gone, and doesn't bring it back.
 
 ### Acceptance criteria
 
-- Steps 1 to 5 as written, light and dark, on a phone-sized window too.
+- Steps 1 to 6 as written, light and dark, on a phone-sized window too.
 - `POST /settings/skills`, `PUT /settings/skills/<id>` and
   `POST /admin/agents/<id>/authored-skills/promote` answer 404 for a signed-in person.
   `$COOKIE` is their session cookie; steps 1 and 2 of
@@ -962,7 +968,7 @@ Settings → Skills for the company's (admins only).
 
 ### Cleanup
 
-The company skill is gone after step 5. Delete the conversations if you want a clean list.
+The company skill is gone after step 6. Delete the conversations if you want a clean list.
 
 ## Scenario: Google sign-in (better-auth Google provider)
 

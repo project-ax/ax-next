@@ -137,19 +137,19 @@ export function createAdminSkillsHandlers({ bus }: { bus: HookBus }): Record<'li
     };
 
   return {
-    list: asAdmin(async ({ ctx }, _req, res) => {
+    list: asAdmin(async ({ ctx, userId }, _req, res) => {
       const skills = await listAll(ctx);
       const names = await lookUpAuthors(bus, ctx, new Set(skills.flatMap((s) => s.authorUserId ?? [])));
       const items = skills
-        .map((s): CompanySkillItem => ({ id: s.id, title: s.title, description: s.description, ...whose(s.authorUserId, names) }))
+        .map((s): CompanySkillItem => ({ id: s.id, title: s.title, description: s.description, ...whose(s.authorUserId, names, userId) }))
         .sort((a, b) => a.title.localeCompare(b.title, 'en'));
       res.status(200).json({ skills: items });
     }),
 
-    get: asAdmin(async ({ ctx }, req, res) => {
+    get: asAdmin(async ({ ctx, userId }, req, res) => {
       const { authorUserId, ...skill } = await readOne(ctx, req.params['id'] ?? '');
       const names = await lookUpAuthors(bus, ctx, new Set(authorUserId === undefined ? [] : [authorUserId]));
-      const whole: CompanySkill = { ...skill, ...whose(authorUserId, names) };
+      const whole: CompanySkill = { ...skill, ...whose(authorUserId, names, userId) };
       res.status(200).json(whole);
     }),
 
@@ -178,12 +178,12 @@ function titleTaken(res: RouteResponse, title: string): void {
   refuse(res, 409, 'title-taken', `The company already has a skill called “${title}”.`);
 }
 
-/** Who shared it, and who still has it once it is deleted. */
-function whose(authorUserId: string | undefined, names: AuthorNames): Pick<CompanySkillItem, 'author' | 'keptBy'> {
+/** Who shared it, and who still has it once it is deleted, as `userId` hears it. */
+function whose(authorUserId: string | undefined, names: AuthorNames, userId: string): Pick<CompanySkillItem, 'author' | 'keptBy'> {
   if (authorUserId === undefined) return { author: null };
   const name = names.get(authorUserId);
   // Null is somebody who left. When auth can't say, they may well still be here.
-  return { author: name ?? null, keptBy: name === null ? 'nobody' : 'author' };
+  return { author: name ?? null, keptBy: authorUserId === userId ? 'you' : name === null ? 'nobody' : 'author' };
 }
 
 export async function registerAdminSkillsRoutes(bus: HookBus, initCtx: AgentContext): Promise<Array<() => void>> {

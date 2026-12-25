@@ -578,6 +578,10 @@ it('the list says who shared each one, and whether they would keep it', async ()
     // We couldn't tell who, which isn't the same as gone.
     ['Unnamed', null, 'author'],
   ]);
+  // Asked by the one who shared it.
+  f.admins.add('noor');
+  const { body: hers } = await open(f, 'hers', 'noor');
+  expect([hers.author, hers.keptBy, hers.authorHasOwn]).toEqual(['Noor', 'you', true]);
 });
 
 it('no skill text, name or description is logged, whatever happens to it', async () => {

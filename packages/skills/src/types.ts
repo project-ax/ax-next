@@ -52,6 +52,8 @@ export interface SkillDetail extends SkillSummary {
   files: BundleFile[];
   /** Which version this is. Opaque. Only a company skill has it, for {@link SkillsUpsertInput.onlyIfRevision}. */
   revision?: string;
+  /** Only a company skill's: whether `authorUserId` has a copy of their own, which is the one their agents use. */
+  authorHasOwn?: boolean;
 }
 
 export interface ResolvedSkill {
@@ -66,8 +68,6 @@ export interface ResolvedSkill {
   manifestYaml: string;
   /** Extra (non-SKILL.md) bundle files. Empty for single-file skills. */
   files: BundleFile[];
-  /** Only a company skill's: whether `authorUserId` has a copy of their own, which is the one their agents use. */
-  authorHasOwn?: boolean;
 }
 
 export interface SkillsListInput {
@@ -189,8 +189,8 @@ export interface CompanySkillItem {
   description: string;
   /** Who shared it, by name. Null when nobody did, or when we don't know what they are called. */
   author: string | null;
-  /** Who still has it once it is deleted: see {@link SkillShare.keptBy}. Absent when nobody shared it. */
-  keptBy?: 'author' | 'nobody';
+  /** Who still has it once it is deleted: whoever shared it, unless they left. Absent when nobody did. */
+  keptBy?: 'you' | 'author' | 'nobody';
 }
 export type CompanySkill = Omit<SkillDetail, 'authorUserId'> & CompanySkillItem;
 

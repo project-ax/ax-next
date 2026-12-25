@@ -14,7 +14,7 @@ import { workspaceApi } from '@/lib/workspace-api';
 import { rail as railFixture } from '@/components/workspace/__tests__/rail-fixture';
 import { HttpError } from '@/lib/http';
 import { addSkill, getSkill, listSkills, updateSkill } from '@/lib/skills';
-import type { SkillDetail, SkillSummary } from '@ax/skills';
+import { companySkill } from './company-skills-server';
 
 vi.mock('@/lib/bootstrap-status', () => ({ fetchBootstrapStatus: vi.fn(async () => 'completed') }));
 vi.mock('@/lib/auth', async (importOriginal) => {
@@ -59,26 +59,7 @@ const ALICE: AuthSession = { user: { id: 'u2', email: 'alice@local', name: 'Alic
 const ADMIN: AuthSession = { user: { id: 'u1', email: 'root@local', name: 'Root', role: 'admin' } };
 const MENU = { button: 0, ctrlKey: false };
 
-const HELPER: SkillSummary = {
-  id: 'my-helper',
-  description: 'A company helper.',
-  version: 1,
-  scope: 'global',
-  connectors: [],
-  defaultAttached: false,
-  updatedAt: '2026-05-20T10:00:00.000Z',
-} as SkillSummary;
-
-const detail = (id: string, description: string): SkillDetail =>
-  ({
-    ...HELPER,
-    id,
-    description,
-    manifestYaml: `name: ${id}\ndescription: ${description}\nversion: 1\n`,
-    bodyMd: 'Do the helpful thing.',
-    files: [],
-    revision: 'r1',
-  }) as SkillDetail;
+const helper = (id: string) => companySkill({ id, title: 'My helper', description: 'A company helper.', bodyMd: 'Do the helpful thing.' });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -92,8 +73,8 @@ beforeEach(() => {
   vi.mocked(workspaceApi.connectors).mockResolvedValue({
     connectors: [], shared: false, manageable: true, sharedCredentials: false, connectorsSupported: true,
   } as unknown as Awaited<ReturnType<typeof workspaceApi.connectors>>);
-  vi.mocked(listSkills).mockResolvedValue([HELPER]);
-  vi.mocked(getSkill).mockImplementation(async (id: string) => detail(id, 'A company helper.'));
+  vi.mocked(listSkills).mockResolvedValue([{ id: 'my-helper', title: 'My helper', description: 'A company helper.', author: null }]);
+  vi.mocked(getSkill).mockImplementation(async (id: string) => helper(id));
   vi.mocked(addSkill).mockResolvedValue(undefined);
   vi.mocked(updateSkill).mockResolvedValue(undefined);
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -118,15 +99,16 @@ async function editFromList() {
   await openList();
   fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for My helper' }), MENU);
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
-  await heading('Edit skill: my-helper');
+  await heading('Edit My helper');
   await screen.findByDisplayValue('A company helper.');
 }
 
-/** Fill the create form with a valid skill. */
+const box = (name: string) => screen.getByRole('textbox', { name });
+const type = (name: string, value: string) => fireEvent.change(box(name), { target: { value } });
 function fillNew() {
-  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'my-skill' } });
-  fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Does a thing.' } });
-  fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'Step one.' } });
+  type('Name', 'My skill');
+  type('What it’s for', 'Does a thing.');
+  type('How to do it', 'Step one.');
 }
 
 describe('the company skill editor on a page', () => {
@@ -138,9 +120,9 @@ describe('the company skill editor on a page', () => {
     await waitFor(() => expect(document.activeElement).toBe(title));
     expect(screen.getByText('Every agent will know it.')).toBeVisible();
     fillNew();
-    const create = screen.getByRole('button', { name: 'Create skill' });
-    fireEvent.click(create);
-    fireEvent.click(create);
+    const submit = screen.getByRole('button', { name: 'Add skill' });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
     await heading('Skills');
     expect(addSkill).toHaveBeenCalledTimes(1);
     expect(window.location.pathname).toBe(LIST);
@@ -157,8 +139,7 @@ describe('the company skill editor on a page', () => {
     expect(getSkill).toHaveBeenCalledWith('my-helper');
     // Every agent knows it already.
     expect(screen.queryByText('Every agent will know it.')).toBeNull();
-    // The name identifies the skill: read-only, as in the dialog.
-    expect(screen.getByLabelText('Name')).toHaveAttribute('readonly');
+    expect(box('Name')).toHaveValue('My helper');
     expect(screen.queryByText('Unsaved changes')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     // Nothing to leave behind: back goes straight to the list.
@@ -167,27 +148,20 @@ describe('the company skill editor on a page', () => {
     expect(question()).toBeNull();
   });
 
-  it('editing shows the bar; Discard puts back the loaded skill; Save saves once and returns', async () => {
+  it('editing shows the bar; Discard puts back the loaded skill; Save saves once, says so and returns', async () => {
     await editFromList();
-    const description = screen.getByLabelText('Description');
-    fireEvent.change(description, { target: { value: 'Changed my mind.' } });
+    type('What it’s for', 'Changed my mind.');
     expect(screen.getByText('Unsaved changes')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.getByLabelText('Description')).toHaveValue('A company helper.');
+    expect(box('What it’s for')).toHaveValue('A company helper.');
     expect(screen.queryByText('Unsaved changes')).toBeNull();
 
-    // The files are part of the draft too.
-    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add file' }));
-    expect(screen.getByText('Unsaved changes')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.queryByLabelText('Bundle file path 1')).toBeNull();
-
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Sharper helper.' } });
+    type('What it’s for', 'Sharper helper.');
     const save = screen.getByRole('button', { name: 'Save' });
     fireEvent.click(save);
     fireEvent.click(save);
     await heading('Skills');
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Notifications' })).toHaveTextContent('Skill saved'));
     expect(updateSkill).toHaveBeenCalledTimes(1);
     expect(vi.mocked(updateSkill).mock.calls[0]![0]).toBe('my-helper');
     expect(vi.mocked(updateSkill).mock.calls[0]![1]).toContain('description: Sharper helper.');
@@ -195,75 +169,28 @@ describe('the company skill editor on a page', () => {
     expect(question()).toBeNull();
   });
 
-  it('a raw-mode skill is not dirty when it loads, and Discard puts raw mode back', async () => {
-    // A stored manifest that doesn't parse opens straight into the raw editor.
-    vi.mocked(getSkill).mockResolvedValue({ ...detail('my-helper', 'x'), manifestYaml: 'description: no name\n' });
-    window.history.replaceState(null, '', EDIT);
-    render(<App />);
-    await heading('Edit skill: my-helper');
-    const raw = await screen.findByLabelText('Raw SKILL.md');
-    expect(screen.queryByText('Unsaved changes')).toBeNull();
-    fireEvent.change(raw, { target: { value: '---\nname: my-helper\ndescription: fixed\n---\nBody' } });
-    expect(screen.getByText('Unsaved changes')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.getByLabelText('Raw SKILL.md')).toHaveValue('---\ndescription: no name\n---\nDo the helpful thing.');
-    expect(screen.queryByText('Unsaved changes')).toBeNull();
-  });
-
-  it('Discard after a failed save clears the save\'s error', async () => {
-    const failed = 'We couldn’t save this skill just now. Try again.';
-    vi.mocked(updateSkill).mockRejectedValueOnce(new HttpError('/admin/skills/my-helper', 500));
+  it('a save that lands after they left moves nobody', async () => {
+    let land = () => {};
+    vi.mocked(updateSkill).mockReturnValue(new Promise((resolve) => (land = () => resolve(undefined))));
     await editFromList();
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Sharper helper.' } });
+    type('What it’s for', 'Sharper helper.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText(failed)).toBeVisible();
-    expect(window.location.pathname).toBe(EDIT);
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.getByLabelText('Description')).toHaveValue('A company helper.');
-    expect(screen.queryByText('Unsaved changes')).toBeNull();
-    // A clean form shows no error from a save it no longer holds.
-    expect(screen.queryByText(failed)).toBeNull();
-  });
-
-  it('Discard after switching to raw and editing puts the form back as loaded', async () => {
-    await editFromList();
-    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Advanced — edit raw SKILL\.md/ }));
-    const raw = screen.getByLabelText('Raw SKILL.md');
-    // Switching alone is not an edit.
-    expect(screen.queryByText('Unsaved changes')).toBeNull();
-    fireEvent.change(raw, { target: { value: '---\nname: my-helper\ndescription: Edited in raw.\n---\nNew body' } });
-    expect(screen.getByText('Unsaved changes')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.queryByLabelText('Raw SKILL.md')).toBeNull();
-    expect(screen.getByLabelText('Description')).toHaveValue('A company helper.');
-    expect(screen.getByLabelText('Instructions')).toHaveValue('Do the helpful thing.');
-    expect(screen.getByRole('checkbox', { name: /Advanced — edit raw SKILL\.md/ })).not.toBeChecked();
-    expect(screen.queryByText('Unsaved changes')).toBeNull();
-  });
-
-  it('a raw-loaded skill switched to the form and edited: Discard puts raw mode back', async () => {
-    vi.mocked(getSkill).mockResolvedValue({ ...detail('my-helper', 'x'), manifestYaml: 'description: no name\n' });
-    window.history.replaceState(null, '', EDIT);
-    render(<App />);
-    await heading('Edit skill: my-helper');
-    fireEvent.change(await screen.findByLabelText('Raw SKILL.md'), {
-      target: { value: '---\nname: my-helper\ndescription: fixed\n---\nBody' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Advanced — edit raw SKILL\.md/ }));
-    expect(screen.getByLabelText('Description')).toHaveValue('fixed');
-    expect(screen.getByText('Unsaved changes')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.getByLabelText('Raw SKILL.md')).toHaveValue('---\ndescription: no name\n---\nDo the helpful thing.');
-    expect(screen.queryByLabelText('Description')).toBeNull();
-    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Back to Skills' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: DISCARD_TITLE })).getByRole('button', { name: 'Discard' }));
+    await heading('Skills');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add skill' }));
+    await heading('Add a skill');
+    type('Name', 'Another one');
+    land();
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Notifications' })).toHaveTextContent('Skill saved'));
+    expect(window.location.pathname).toBe(NEW);
+    expect(box('Name')).toHaveValue('Another one');
   });
 
   it('a reload on …/skills/workspace/<id>/edit reopens the editor; a failed load shows its error', async () => {
     window.history.replaceState(null, '', EDIT);
     const { unmount } = render(<App />);
-    await heading('Edit skill: my-helper');
+    await heading('Edit My helper');
     expect(await screen.findByDisplayValue('A company helper.')).toBeVisible();
     expect(screen.getByRole('link', { name: 'Back to Skills' })).toHaveAttribute('href', LIST);
     unmount();
@@ -271,10 +198,10 @@ describe('the company skill editor on a page', () => {
     vi.mocked(getSkill).mockRejectedValueOnce(new HttpError('/admin/skills/missing', 500));
     window.history.replaceState(null, '', `${LIST}/workspace/missing/edit`);
     render(<App />);
-    await heading('Edit skill: missing');
-    expect(await screen.findByText('We couldn’t load this skill just now. Nothing was lost.')).toBeVisible();
+    await heading('Edit skill');
+    expect(await screen.findByText('We couldn’t open this skill just now. Try again.')).toBeVisible();
     // No form to save a blank skill over the one that didn't load.
-    expect(screen.queryByLabelText('Description')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByDisplayValue('A company helper.')).toBeVisible();
     expect(getSkill).toHaveBeenLastCalledWith('missing');
@@ -282,14 +209,14 @@ describe('the company skill editor on a page', () => {
 
   it('leaving with edits asks, and Cancel keeps the draft', async () => {
     await editFromList();
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Half typed' } });
+    type('What it’s for', 'Half typed');
     // A Settings tab.
     fireEvent.click(screen.getByRole('button', { name: /^Sites$/ }));
     let ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(question()).toBeNull());
     expect(window.location.pathname).toBe(EDIT);
-    expect(screen.getByLabelText('Description')).toHaveValue('Half typed');
+    expect(box('What it’s for')).toHaveValue('Half typed');
     // The back link.
     fireEvent.click(screen.getByRole('link', { name: 'Back to Skills' }));
     ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
@@ -304,21 +231,8 @@ describe('the company skill editor on a page', () => {
     render(<App />);
     await heading('Skills');
     expect(window.location.pathname).toBe('/workspace/skills');
-    expect(screen.queryByLabelText('Instructions')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'How to do it' })).toBeNull();
     expect(getSkill).not.toHaveBeenCalled();
     expect(listSkills).not.toHaveBeenCalled();
-  });
-
-  it('Advanced is a disclosure', async () => {
-    window.history.replaceState(null, '', NEW);
-    render(<App />);
-    await heading('Add a skill');
-    const toggle = screen.getByRole('button', { name: 'Advanced' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByRole('button', { name: 'Add file' })).toBeNull();
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: 'Add file' })).toBeVisible();
-    expect(screen.getByText('No extra files. This is a single-file (SKILL.md-only) skill.')).toBeVisible();
   });
 });

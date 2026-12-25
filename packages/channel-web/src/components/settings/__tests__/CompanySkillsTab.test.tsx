@@ -4,26 +4,23 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { SkillSummary } from '@ax/skills';
+import type { CompanySkillItem } from '@ax/skills';
 import { deleteSkill, listSkills } from '@/lib/skills';
 import { CompanySkillsTab } from '../CompanySkillsTab';
 
 vi.mock('@/lib/skills', () => ({ listSkills: vi.fn(), deleteSkill: vi.fn() }));
 
-const skill = (id: string, description: string): SkillSummary => ({
-  id,
-  description,
-  version: 1,
-  scope: 'global',
-  connectors: [],
-  defaultAttached: false,
-  updatedAt: '2026-05-20T10:00:00.000Z',
+const skill = (id: string, title: string, description: string, more: Partial<CompanySkillItem> = {}): CompanySkillItem => ({
+  id, title, description, author: null, ...more,
 });
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  vi.mocked(listSkills).mockResolvedValue([skill('weekly-report', '<b>Write</b> the report.'), skill('triage', 'Sort tickets.')]);
+  vi.mocked(listSkills).mockResolvedValue([
+    skill('weekly-report', 'Weekly <b>report</b>', '<b>Write</b> the report.'),
+    skill('triage-2', 'Triage', 'Sort tickets.'),
+  ]);
   vi.mocked(deleteSkill).mockResolvedValue(undefined);
 });
 
@@ -32,9 +29,9 @@ async function openMenu(name: string): Promise<HTMLElement> {
   return screen.findByRole('menu');
 }
 
-async function askToRemove(name: string): Promise<HTMLElement> {
-  fireEvent.click(within(await openMenu(name)).getByRole('menuitem', { name: 'Remove' }));
-  return screen.findByRole('dialog', { name: `Remove ${name}?` });
+async function askToDelete(name: string): Promise<HTMLElement> {
+  fireEvent.click(within(await openMenu(name)).getByRole('menuitem', { name: 'Delete' }));
+  return screen.findByRole('dialog', { name: `Delete ${name}?` });
 }
 
 describe('CompanySkillsTab', () => {
@@ -43,46 +40,58 @@ describe('CompanySkillsTab', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Loading skills');
     const list = await screen.findByRole('list', { name: 'The company’s skills' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
-    expect(within(list).getByText('Weekly report')).toBeVisible();
+    expect(within(list).getByText('Weekly <b>report</b>')).toBeVisible();
     expect(within(list).getByText('<b>Write</b> the report.')).toBeVisible();
   });
 
-  it('offers add, edit and remove, and nothing to install, attach, share or review', async () => {
+  it('offers add, edit and delete, and nothing to install, attach, share or review', async () => {
     render(<CompanySkillsTab />);
     const menu = await openMenu('Triage');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Edit', 'Remove']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Edit', 'Delete']);
     fireEvent.keyDown(menu, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
       'Add skill',
-      'Actions for Weekly report',
+      'Actions for Weekly <b>report</b>',
       'Actions for Triage',
     ]);
     expect(screen.queryByRole('tab')).toBeNull();
   });
 
-  it('asks before it removes one, then drops the row and parks focus on Add skill', async () => {
+  it('asks before it deletes one, then drops the row and parks focus on Add skill', async () => {
     render(<CompanySkillsTab />);
-    let ask = await askToRemove('Triage');
-    expect(ask).toHaveTextContent('Everyone’s agents will forget it. If a colleague shared it, theirs keep it.');
+    let ask = await askToDelete('Triage');
+    expect(ask).toHaveTextContent('Everyone’s agents will forget it.');
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(deleteSkill).not.toHaveBeenCalled();
 
-    ask = await askToRemove('Triage');
-    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
+    ask = await askToDelete('Triage');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText('Triage')).toBeNull());
-    expect(deleteSkill).toHaveBeenCalledExactlyOnceWith('triage');
-    expect(screen.getByText('Weekly report')).toBeVisible();
+    expect(deleteSkill).toHaveBeenCalledExactlyOnceWith('triage-2');
+    expect(screen.getByText('Weekly <b>report</b>')).toBeVisible();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add skill' })).toHaveFocus());
   });
 
-  it('a removal that fails says so in the question, and the skill stays', async () => {
+  it.each([
+    ['an admin, here', { author: null }, 'Everyone’s agents will forget it.'],
+    ['this admin', { author: 'Uma', keptBy: 'you' }, 'Everyone’s agents will forget it, except yours.'],
+    ['Noor', { author: 'Noor', keptBy: 'author' }, 'Everyone’s agents will forget it, yours too. Only Noor’s keep it.'],
+    ['someone we can’t name', { author: null, keptBy: 'author' }, 'Everyone’s agents will forget it, yours too. Only its author’s keep it.'],
+    ['someone who has left', { author: null, keptBy: 'nobody' }, 'Everyone’s agents will forget it, yours too. Whoever shared it has left, so nobody keeps it.'],
+  ] as const)('says who keeps one that was added by %s', async (_who, more, words) => {
+    vi.mocked(listSkills).mockResolvedValue([skill('triage', 'Triage', 'Sort tickets.', more)]);
+    render(<CompanySkillsTab />);
+    expect(within(await askToDelete('Triage')).getByText(words)).toBeVisible();
+  });
+
+  it('a deletion that fails says so in the question, and the skill stays', async () => {
     vi.mocked(deleteSkill).mockRejectedValue(new Error('skills API 500: {"error":"internal"}'));
     render(<CompanySkillsTab />);
-    const ask = await askToRemove('Triage');
-    fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }));
-    expect(await within(ask).findByText('We couldn’t remove this skill just now. Try again.')).toBeVisible();
+    const ask = await askToDelete('Triage');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }));
+    expect(await within(ask).findByText('We couldn’t delete this just now. Try again.')).toBeVisible();
     expect(screen.queryByText(/skills API/)).toBeNull();
     expect(screen.getByText('Triage')).toBeInTheDocument();
   });

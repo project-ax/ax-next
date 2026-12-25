@@ -47,6 +47,7 @@ const OFFERS = '/api/skill-offers';
 const SHARE_REQUESTS = '/api/skill-share-requests';
 const SHARE_REFUSALS = '/api/skill-share-refusals';
 const SKILL_ID = /^[a-z][a-z0-9-]{0,63}$/;
+export const isSkillId = (id: string): boolean => SKILL_ID.test(id);
 const CSRF = { 'x-requested-with': 'ax-admin' } as const;
 
 /** As the route says it. */
@@ -67,7 +68,7 @@ export class SkillRefused extends HttpError {
 }
 
 function skillPath(id: string): string {
-  if (!SKILL_ID.test(id)) throw new HttpError(SKILLS, 404);
+  if (!isSkillId(id)) throw new HttpError(SKILLS, 404);
   return `${SKILLS}/${id}`;
 }
 

@@ -1,32 +1,24 @@
 /**
- * Skills wire client — typed wrappers around `/admin/skills*`, the skills the
- * company has. A person's own go through `lib/skills-api.ts` (`/api/skills*`).
+ * The company's skills, for the admins who look after them: the requests behind Admin › Skills
+ * (`packages/skills/src/admin-routes.ts`). A person's own go through `lib/skills-api.ts`.
  *
- * Path convention matches `lib/credentials.ts` (`/admin/...`, no `/api`
- * prefix). Server-side routes live in `@ax/skills`.
+ *   GET    /admin/skills      → { skills: CompanySkillItem[] }
+ *   GET    /admin/skills/:id  → CompanySkill
+ *   POST   /admin/skills      { skillMd, files, anyway? }
+ *   PUT    /admin/skills/:id  { skillMd, files, anyway?, revision }
+ *   DELETE /admin/skills/:id
  *
- * Wire posture:
+ * SECURITY: the server lets only admins in. What the pages hide is for convenience.
  *
- *   - `x-requested-with: ax-admin` on writes so requests pass the
- *     http-server's CSRF guard. Same posture as `lib/credentials.ts`.
- *   - A refusal with a reason throws `CompanySkillRefused`; any other non-2xx
- *     throws `HttpError`, which knows only the status.
- *
- * SECURITY NOTE — every endpoint is admin-gated server-side. UI hiding is
- * convenience; the gate is on the server.
+ * An id is checked before a path is built from it, as in `lib/skills-api.ts`.
  */
-
-import type { BundleFile, SkillDetail, SkillSummary } from '@ax/skills';
+import type { BundleFile, CompanySkill, CompanySkillItem } from '@ax/skills';
 import { HttpError, httpFetch } from './http';
+import { isSkillId, type Concern } from './skills-api';
 
-const writeHeaders = {
-  'content-type': 'application/json',
-  'x-requested-with': 'ax-admin',
-} as const;
+const CSRF = { 'x-requested-with': 'ax-admin' } as const;
 
-const csrfHeader = { 'x-requested-with': 'ax-admin' } as const;
-
-/** A write the server turned down and said why. `message` is its reason, for the admin to act on. */
+/** What the server turned down with a reason. `message` is that reason, written for the admin. */
 export class CompanySkillRefused extends HttpError {
   constructor(path: string, status: number, readonly code: string, message: string) {
     super(path, status, message);
@@ -35,7 +27,11 @@ export class CompanySkillRefused extends HttpError {
 }
 
 const SKILLS = '/admin/skills';
-const skillPath = (skillId: string) => `${SKILLS}/${encodeURIComponent(skillId)}`;
+
+function skillPath(id: string): string {
+  if (!isSkillId(id)) throw new HttpError(SKILLS, 404);
+  return `${SKILLS}/${id}`;
+}
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
   const res = await httpFetch(path, init);
@@ -57,37 +53,36 @@ async function readJson<T>(path: string): Promise<T> {
   }
 }
 
-export async function listSkills(): Promise<SkillSummary[]> {
-  return (await readJson<{ skills: SkillSummary[] }>(SKILLS)).skills;
+export async function listSkills(): Promise<CompanySkillItem[]> {
+  return (await readJson<{ skills: CompanySkillItem[] }>(SKILLS)).skills;
 }
 
-export function getSkill(skillId: string): Promise<SkillDetail> {
-  return readJson(skillPath(skillId));
+export async function getSkill(id: string): Promise<CompanySkill> {
+  return readJson(skillPath(id));
+}
+
+/** `anyway`: what they were told about exactly this, and save it in spite of. */
+interface Sent {
+  files: BundleFile[];
+  anyway?: Concern;
+}
+
+const send = (path: string, method: 'POST' | 'PUT', body: unknown) =>
+  request(path, { method, headers: { 'content-type': 'application/json', ...CSRF }, body: JSON.stringify(body) });
+
+/** Its id is made from its name. Refused with `title-taken` when the company has one called that. */
+export async function addSkill(skillMd: string, sent: Sent): Promise<void> {
+  await send(SKILLS, 'POST', { skillMd, ...sent });
 }
 
 /**
- * Add a skill from a full SKILL.md string (frontmatter fence + body). Refused
- * (`CompanySkillRefused`, code `skill-exists`) when the company has one with
- * this name. The server splits the fence and validates the manifest.
- *
- * `files` are the bundle's extra (non-SKILL.md) files. The server re-validates
- * paths/bytes via validateBundleFiles.
+ * The files replace all the ones it has. `revision` is of the version this goes on top of: refused with `changed` when
+ * everyone has another by now, and with a 404 when it is gone.
  */
-export async function addSkill(skillMd: string, { files }: { files: BundleFile[] }): Promise<void> {
-  await request(SKILLS, { method: 'POST', headers: writeHeaders, body: JSON.stringify({ skillMd, files }) });
+export async function updateSkill(id: string, skillMd: string, sent: Sent & { revision: string }): Promise<void> {
+  await send(skillPath(id), 'PUT', { skillMd, ...sent });
 }
 
-/**
- * Update an existing skill identified by `skillId`. The manifest `name`
- * field in `skillMd` must match `skillId`; the server enforces this.
- * `files` replace the ones it has, `[]` included. `revision` is of the skill
- * the editor was opened with: refused with `changed` when it is another by now,
- * and with a 404 when it is gone.
- */
-export async function updateSkill(skillId: string, skillMd: string, more: { files: BundleFile[]; revision: string }): Promise<void> {
-  await request(skillPath(skillId), { method: 'PUT', headers: writeHeaders, body: JSON.stringify({ skillMd, ...more }) });
-}
-
-export async function deleteSkill(skillId: string): Promise<void> {
-  await request(skillPath(skillId), { method: 'DELETE', headers: csrfHeader });
+export async function deleteSkill(id: string): Promise<void> {
+  await request(skillPath(id), { method: 'DELETE', headers: CSRF });
 }
