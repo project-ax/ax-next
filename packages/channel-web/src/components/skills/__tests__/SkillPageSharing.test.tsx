@@ -496,6 +496,7 @@ describe('sharing your version, when everyone has another', () => {
     expect(server.shares.map((s) => s.replacesVersion)).toEqual(['v1']);
     wait(500);
     share();
+    expect(ask.queryByText(LOOK_AGAIN)).toBeNull();
     expect(await text(HAS_IT)).toBeInTheDocument();
     expect(server.shares.map((s) => s.replacesVersion)).toEqual(['v1', 'v2']);
   });

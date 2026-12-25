@@ -69,7 +69,7 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
     id: requestId,
     list: { hold: holdShareRequest, letGo: letGoOfShareRequest },
     busy: doing !== null || outcome !== null,
-    answer: outcome ?? problem?.message ?? cantOpen ?? (nameTaken !== null ? 'taken' : changed === null ? null : `${changed} ${replacesVersion}`),
+    answer: outcome ?? problem?.message ?? cantOpen ?? (nameTaken !== null ? 'taken' : changed),
   });
 
   function end(words: string, askedAgain?: boolean): void {

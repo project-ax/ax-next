@@ -238,6 +238,7 @@ describe('everyone’s version, changed by another admin', () => {
     // Before their yes arrives.
     Object.assign(server.shareRequests[0]!, { replacesSteps: 'The steps of v3', replacesVersion: 'v3' });
     press('Share the change');
+    expect(notice()).toEqual([]);
     await waitFor(() => expect(box(NOW)).toHaveTextContent('The steps of v3'));
     await waitFor(() => expect(notice()).toHaveLength(1));
     await waitFor(() => expect(document.activeElement).toHaveTextContent(LOOK_AGAIN));
