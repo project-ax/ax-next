@@ -4,9 +4,6 @@
  * No address or label of such a link is left (one in code is no link), no word the chat shows is lost, and the everyday
  * shapes read well. In a rarer nest a mark, a space or an empty line may be left over. The parser that the screen uses
  * says where the links stand; they are cut out, and nothing is written again. The words are a model's: only read here.
- *
- * Not held in a footnote that is only such a link with a label of one word, or only its address. GFM reads a footnote
- * there, this parser alone a definition.
  */
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { isFileDownloadLink } from './file-download-links';
@@ -28,7 +25,8 @@ export function withoutFileLinks(markdown: string): string {
   const found: Extract<MarkdownNode, { type: 'link' | 'linkReference' | 'definition' }>[] = [];
   const addresses = new Map<string, string>();
   // In the order of the page, and without recursion: a thousand quotes in each other would be too deep for it.
-  const toVisit: MarkdownNode[] = [fromMarkdown(markdown)];
+  // `[^1]: …` is a footnote on screen, and a definition to this parser unless it loses a bracket. Every place stays the same.
+  const toVisit: MarkdownNode[] = [fromMarkdown(markdown.replace(/^([ \t>]*)\[\^(?=[^\]\n]+\]:)/gm, '$1^^'))];
   for (let node = toVisit.pop(); node !== undefined; node = toVisit.pop()) {
     if (node.type === 'link' || node.type === 'linkReference' || node.type === 'definition') found.push(node);
     // The first definition of a name counts.
