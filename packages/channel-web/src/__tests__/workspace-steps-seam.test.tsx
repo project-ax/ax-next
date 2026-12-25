@@ -957,6 +957,9 @@ describe('a host tool the host turned down (TASK-1259)', () => {
     const thread = await reloadThread(refusedTurns());
     const reloaded = render(<AgentConversation {...conversationProps(thread)} />);
     const onReload = readPanel(reloaded.container);
+    // The refusal's words go to the model, never into the panel. Only the
+    // reload path holds them (in the stored tool_result), so check it there.
+    const reloadedText = reloaded.container.textContent;
     reloaded.unmount();
 
     // ---- live -------------------------------------------------------------
@@ -990,8 +993,8 @@ describe('a host tool the host turned down (TASK-1259)', () => {
     });
     expect(onLive).toEqual(onReload);
     expect(live.container.textContent).not.toContain('mcp__');
-    // The refusal's words go to the model, never into the panel.
-    expect(live.container.textContent).not.toContain('Two service sets');
+    expect(reloadedText).not.toContain('Two service sets');
+    expect(reloadedText).not.toContain('mcp__');
     live.unmount();
   });
 });
