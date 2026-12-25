@@ -580,16 +580,19 @@ function stepName(call: WorkspaceToolCall, connectors: ConnectorNames | undefine
  *     every step. A turn that is still going stays in the present tense.
  *   * After, what it did, counted kind by kind in the order each came up —
  *     "Read a file, ran 2 commands", as Claude does (Vinay, 2026-11-08). A
- *     panel of one step is just that step.
+ *     panel of one step is just that step — and when that one step failed,
+ *     its whole row, status included: "Restarting with dev services — didn't
+ *     finish" (Vinay, 2026-12-24, TASK-1259).
  *   * Then ", N waiting for you" when a step is held, because that one needs
  *     the reader to act.
  *
- * A FAILED STEP IS NOT RAISED HERE, deliberately (Vinay, 2026-11-08). Agents
- * routinely run a command that errors and then try another way; a title
- * reading "…, 1 didn't finish" over a reply that worked is alarm about
- * nothing. The failure is still marked, in words and in the destructive
- * tone, on its own row inside the panel — and the reply itself says whether
- * the job got done.
+ * In a panel of two or more steps, a failed step is not raised here,
+ * deliberately (Vinay, 2026-11-08). Agents routinely run a command that errors
+ * and then try another way; a title reading "…, 1 didn't finish" over a reply
+ * that worked is alarm about nothing. The failure is still marked, in words
+ * and in the destructive tone, on its own row inside the panel — and the reply
+ * itself says whether the job got done. When a lone failed step does reach the
+ * title, it brings its words only, never a mark.
  *
  * Exported because the conversation folds several turns' steps into one panel
  * above the reply, and that panel's title has to come from the same words.
@@ -607,6 +610,7 @@ export function stepsTitle(
   // A hold outranks "live": the turn is parked on the reader, not working.
   const current = running ?? (opts.live === true && waiting === 0 ? steps[steps.length - 1] : undefined);
   if (current !== undefined) return `${current.doing ?? baseText(current)}…`;
+  if (steps.length === 1 && steps[0]!.status === 'failed') return steps[0]!.text;
   const base = steps.length === 1 ? baseText(steps[0]!) : summary(steps);
   // A comma, not an interpunct: it has to read as "and also" to somebody who
   // has never thought about typography.

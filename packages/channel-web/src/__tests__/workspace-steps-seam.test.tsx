@@ -913,3 +913,85 @@ describe('a turn that ran CONNECTOR tools (TASK-744)', () => {
     reloaded.unmount();
   });
 });
+
+describe('a host tool the host turned down (TASK-1259)', () => {
+  beforeEach(() => {
+    vi.mocked(workspaceApi.agent).mockReset();
+    vi.mocked(workspaceApi.sendMessage).mockReset();
+    vi.mocked(workspaceApi.streamReply).mockReset();
+  });
+
+  const REFUSED = {
+    id: 'tu1',
+    name: 'mcp__ax-host-tools__restart_with_services',
+    phrase: 'Restarting with dev services',
+  };
+
+  /** The refusal as the transcript stores it: a tool result flagged as an error. */
+  function refusedTurns(): unknown[] {
+    const [user, assistant, tool] = storedTurns() as Array<Record<string, unknown>>;
+    return [
+      user,
+      {
+        ...assistant,
+        contentBlocks: [toolUseBlock(REFUSED), { type: 'text', text: REPLY }],
+      },
+      {
+        ...tool,
+        contentBlocks: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'tu1',
+            content: [
+              { type: 'text', text: JSON.stringify({ ok: false, message: 'Two service sets are already running.' }) },
+            ],
+            is_error: true,
+          },
+        ],
+      },
+    ];
+  }
+
+  it('reads "— didn\'t finish" on its row and on the closed title, live and on reload', async () => {
+    // ---- reload -----------------------------------------------------------
+    const thread = await reloadThread(refusedTurns());
+    const reloaded = render(<AgentConversation {...conversationProps(thread)} />);
+    const onReload = readPanel(reloaded.container);
+    reloaded.unmount();
+
+    // ---- live -------------------------------------------------------------
+    vi.mocked(workspaceApi.agent).mockResolvedValue(liveDetail());
+    vi.mocked(workspaceApi.sendMessage).mockResolvedValue({
+      conversationId: 'c1',
+      reqId: 'r1',
+    } as never);
+    // Left in flight, as in the first seam test: `onDone` would re-read.
+    vi.mocked(workspaceApi.streamReply).mockImplementation(
+      async (_reqId: string, h): Promise<void> => {
+        h.onToolUse?.({ toolCallId: 'tu1', toolName: REFUSED.name, activityPhrase: REFUSED.phrase });
+        h.onToolResult?.({ toolCallId: 'tu1', isError: true });
+        h.onText(REPLY);
+        await new Promise<void>(() => {});
+      },
+    );
+    const live = renderLiveView();
+    const box = await screen.findByPlaceholderText('Message Quill');
+    fireEvent.change(box, { target: { value: 'file that issue' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => {
+      expect(live.container.querySelector('[data-testid="workspace-steps"]')).not.toBeNull();
+    });
+    const onLive = readPanel(live.container);
+
+    // ---- the seam ---------------------------------------------------------
+    expect(onReload).toEqual({
+      label: "Restarting with dev services — didn't finish",
+      steps: ["Restarting with dev services — didn't finish"],
+    });
+    expect(onLive).toEqual(onReload);
+    expect(live.container.textContent).not.toContain('mcp__');
+    // The refusal's words go to the model, never into the panel.
+    expect(live.container.textContent).not.toContain('Two service sets');
+    live.unmount();
+  });
+});
