@@ -128,9 +128,12 @@ export const RawTextStuck = edit(editing(), {
 export const Unreadable = edit(unreadable);
 /** What they typed is in all that is stored. */
 export const UnreadableRawText = edit(unreadable, {
-  play: then(types, showsRaw, async () => {
+  play: then(types, type('Name', ' and first reply'), press(['Advanced'], 'Edit the raw text'), async () => {
+    // Which connectors it names we can't tell.
+    await expect(body().queryByRole('combobox')).toBeNull();
+    await userEvent.click(body().getByRole('checkbox', { name: 'Edit the raw text' }));
     const { value } = await body().findByRole<HTMLTextAreaElement>('textbox', { name: 'Raw text' });
-    await expect(value).toMatch(/allowedHosts:[^]*help-desk[^]*5\. Close it/);
+    await expect(value).toMatch(/# Ask Dana[^]*allowedHosts:[^]*help-desk[^]*title: "Ticket triage and first reply"[^]*5\. Close it/);
   }),
 });
 export const Long = edit(long, { heading: `Edit ${longTitle}` });

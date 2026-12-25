@@ -65,24 +65,58 @@ function manifestOf(draft: Draft, id: string | null): string {
 }
 
 /**
- * The raw text of what is on the page. For a skill that can't be read the fields are only what we could make out, so
- * there it is what is stored, with what they typed in it.
+ * Whether the fields are only what we could make out of a skill that can't be read. We can't tell which connectors that
+ * one names, so there is no field for them then.
+ */
+export const isGuess = (draft: Draft, skill: CompanySkill | null): boolean =>
+  skill !== null && !isReadable(skill) && draft.manifestYaml === NOTHING;
+
+/**
+ * The raw text of what is on the page. Where the fields are a guess it is what is stored, with the lines they typed in
+ * it: nothing that is stored is lost, and nothing that was typed.
  */
 export function rawTextOf(draft: Draft, skill: CompanySkill | null, id: string | null): string {
-  if (skill === null || isReadable(skill) || draft.manifestYaml !== NOTHING) return skillMdOf(draft, id);
-  return fenced(withTyped(skill, draft), draft.steps);
+  if (skill === null || !isGuess(draft, skill)) return skillMdOf(draft, id);
+  // The purpose first: it is what most often can't be read, and the line of the name may stand after it.
+  const manifestYaml = (['description', 'title'] as const).reduce((stored, key) => {
+    const typed = draft[key].trim();
+    return typed === '' || typed === skill[key] ? stored : withLine(stored, key, typed);
+  }, skill.manifestYaml);
+  return fenced(manifestYaml, draft.steps);
 }
 
-function withTyped(skill: CompanySkill, { title, description, connectors }: Draft): string {
-  const read = parseSkillManifest(skill.manifestYaml);
-  const isList = read.ok || (read.code !== 'invalid-yaml' && read.code !== 'invalid-manifest');
-  // Without lines to put them in, the steps are all that can go along.
-  if (!isList) return skill.manifestYaml;
-  return editSkillManifest(skill.manifestYaml, {
-    ...(title.trim() === skill.title ? {} : { title: title.trim() }),
-    ...(description.trim() === skill.description ? {} : { description: description.trim() }),
-    ...(JSON.stringify(connectors) === JSON.stringify(skill.connectors) ? {} : { connectors }),
-  });
+/** What stands after a key when all of it is on that line, without a comment. */
+const ONE_LINE = /^(?:[ \t]+(?:"[^"\\\r]*"[ \t]*|'[^'\r]*'[ \t]*|[^\s"'#&*!|>%@`[{][^#\r]*)?)?\r?$/;
+
+/**
+ * A manifest with this line in it, and every other line as it was. It takes the place of the one that is there. When we
+ * can't be sure of that one, it goes to the end, and whoever reads the text sees both.
+ */
+function withLine(manifestYaml: string, key: string, value: string): string {
+  // Quoted, so that nothing in it means anything.
+  const line = `${key}: ${JSON.stringify(value)}`;
+  const lines = manifestYaml.split('\n');
+  const starts = new RegExp(`^${key}[ \\t]*:`);
+  const at = lines.findIndex((l) => starts.test(l));
+  const old = lines[at];
+  const isSure =
+    old !== undefined &&
+    lines.filter((l) => starts.test(l)).length === 1 &&
+    ONE_LINE.test(old.replace(starts, '')) &&
+    // The next one doesn't go on with it.
+    !/^[\s-]/.test(lines.slice(at + 1).find((l) => l.trim() !== '') ?? '') &&
+    // Nor is it in the middle of something: what comes before it can be read without it.
+    canFollow(lines.slice(0, at));
+  if (!isSure) return `${ended(manifestYaml)}${line}\n`;
+  lines[at] = old.endsWith('\r') ? `${line}\r` : line;
+  return lines.join('\n');
+}
+
+/** Whether a line after these is one of the manifest's own. */
+function canFollow(lines: readonly string[]): boolean {
+  // With a line of ours on top, words or a list can't be read either.
+  const read = parseSkillManifest(['"": 0', ...lines].join('\n'));
+  return read.ok || read.code !== 'invalid-yaml';
 }
 
 function saysTitle(manifestYaml: string): boolean {
@@ -131,11 +165,13 @@ export const isWhatEveryoneHas = (draft: Draft, skill: CompanySkill): boolean =>
 
 /**
  * The draft of a skill that was `opened`, to go on top of the version somebody else has saved since. What the page has
- * no field for comes from theirs, unless this one changed some of that too, in the raw text.
+ * no field for comes from theirs, unless this one changed some of that too, in the raw text, or theirs can't be read.
  */
 export function onTopOf(theirs: CompanySkill, draft: Draft, opened: CompanySkill): Draft {
   const isTheRestTouched = draft.raw !== null || draft.manifestYaml !== draftOf(opened).manifestYaml;
-  return isTheRestTouched ? draft : { ...draft, manifestYaml: draftOf(theirs).manifestYaml };
+  if (isTheRestTouched || !isReadable(theirs)) return draft;
+  const { manifestYaml, connectors } = draftOf(theirs);
+  return { ...draft, manifestYaml, ...(isGuess(draft, opened) ? { connectors } : {}) };
 }
 
 /** Whether a save of this one loses some of the manifest it goes on top of: a comment, or how something was written. */

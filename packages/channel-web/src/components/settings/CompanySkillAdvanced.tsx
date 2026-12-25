@@ -39,7 +39,8 @@ const PROBLEM: Partial<Record<RawProblem, string>> = {
 interface Props {
   /** Null for a new skill. */
   id: string | null;
-  connectors: readonly string[];
+  /** Null where we can't tell which ones it names. */
+  connectors: readonly string[] | null;
   names: ReadonlyMap<string, string>;
   onConnectors: (ids: readonly string[]) => void;
   isRaw: boolean;
@@ -52,12 +53,12 @@ interface Props {
 
 export function CompanySkillAdvanced({ id, connectors, names, onConnectors, isRaw, onRaw, rawProblem, busy }: Props) {
   const nameOf = (connector: string) => names.get(connector) ?? connector;
-  const others = [...names].filter(([connector]) => !connectors.includes(connector));
+  const others = [...names].filter(([connector]) => connectors?.includes(connector) !== true);
   return (
     <Disclosure summary="Advanced">
       <Stack gap="md">
         {/* In the raw text they are in there. */}
-        {!isRaw && (
+        {!isRaw && connectors !== null && (
           <Stack gap="sm">
             <Combobox
               label="Connectors it works with"

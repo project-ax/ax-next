@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CompanySkill } from '@ax/skills';
-import { compare, draftOf, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, storedText, withFields, type Draft } from '@/lib/company-skill-draft';
+import { compare, draftOf, isGuess, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, storedText, withFields, type Draft } from '@/lib/company-skill-draft';
 
 const REST = 'spec: 1.0\nsheetId: 12345678901234567890\nsince: 2024-01-01\nlicense: MIT\n';
 const skill = (more: Partial<CompanySkill> = {}): CompanySkill => ({
@@ -72,23 +72,57 @@ describe('the raw text to edit', () => {
     expect(rawTextOf(isNew, null, null)).toBe(skillMdOf(isNew, null));
   });
 
-  it('of one that can’t be read is all that is stored, with the steps they typed', () => {
-    const s = broken();
+  /** `goes`: the lines that a typed name and purpose take the place of. Every other one has to stay, and nothing else may go. */
+  const SHAPES: [what: string, stored: string, goes: string[]][] = [
+    ['an old skill’s sites', STORED, ['description: x']],
+    ['broken YAML in the description', 'name: weekly-report\ntitle: Old\ndescription: Sort tickets: urgent first\nlicense: MIT', ['title: Old', 'description: Sort tickets: urgent first']],
+    ['a quote that isn’t closed', 'name: weekly-report\ntitle: Old\ndescription: "Sort tickets\nlicense: MIT', ['title: Old']],
+    ['a bad sourceUrl', 'name: weekly-report\nsourceUrl: http://a.example\ndescription: x', ['description: x']],
+    ['a folded description', 'name: weekly-report\ntitle: Old\ndescription: >-\n  Sort new\n  tickets.\nallowedHosts: [a.example]', ['title: Old']],
+    ['a description that goes on', 'name: weekly-report\ndescription: Sort new\n\n  tickets.\ntitle: "Old"\npackages: {}', ['title: "Old"']],
+    ['a doubled key', 'name: weekly-report\ntitle: One\ndescription: x\ntitle: Two', ['description: x']],
+    ['another doubled key', 'name: weekly-report\nlicense: MIT\nlicense: ISC\ntitle: Old\ndescription: x', []],
+    ['a tab', "name: weekly-report\ntitle: 'Old'\ndescription: x\nmetadata:\n\tteam: Support", ["title: 'Old'", 'description: x']],
+    ['two documents', 'name: weekly-report\n---\ntitle: Old\ndescription: x', []],
+    ['a title in another text', 'notes: "Two lines:\ntitle: Old"\ndescription: x\ntoken: a', ['description: x']],
+    ['a comment', '# Ask Dana first.\nname: weekly-report\ntitle: Old # Dana’s\ndescription: x\n# And here.\nallowedHosts: []', ['description: x']],
+    ['an anchor', 'name: weekly-report\ntitle: &t Old\ndescription: x\nother: *t\nallowedHosts: []', ['description: x']],
+    ['CRLF', 'name: weekly-report\r\n# From before.\r\ntitle: Old\r\ndescription: x\r\nallowedHosts: [a.example]\r', ['title: Old\r', 'description: x\r']],
+    ['the line ends of an old Mac', 'name: weekly-report\rtitle: Old\rdescription: x\rallowedHosts: []', []],
+    ['one line for two', 'title: Old\rdescription: x\nname: weekly-report\nallowedHosts: []', []],
+    ['words', 'just words', []],
+    ['a list', '- a\n- b', []],
+    ['nothing', '', []],
+  ];
+  const linesOf = (text: string) => text.split('\n');
+
+  it.each(SHAPES)('of one that can’t be read, with %s, loses nothing that is stored and nothing they typed', (_what, stored, goes) => {
+    const s = broken(stored);
+    expect(isReadable(s)).toBe(false);
     expect(rawTextOf(draftOf(s), s, s.id)).toBe(storedText(s));
-    // Also when they picked a connector and took it away again.
-    expect(rawTextOf({ ...draftOf(s), steps: 'New.', connectors: [] }, s, s.id)).toBe(`---\n${STORED}\n---\nNew.`);
+    expect(rawTextOf({ ...draftOf(s), steps: 'New.' }, s, s.id)).toBe(storedText({ ...s, bodyMd: 'New.' }));
+    const title = 'Friday’s “report”: 1 #2';
+    const description = 'Sort: "urgent"\nfirst.';
+    const text = linesOf(rawTextOf({ ...draftOf(s), title: ` ${title}`, description, steps: 'New.' }, s, s.id));
+    const typed = [`title: ${JSON.stringify(title)}`, `description: ${JSON.stringify(description)}`];
+    for (const line of typed) expect(text.map((l) => l.trimEnd())).toContain(line);
+    expect(text.at(-1)).toBe('New.');
+    // What is left without those is what is stored, line for line.
+    const left = linesOf(storedText({ ...s, bodyMd: 'New.' }));
+    for (const line of goes) left.splice(left.indexOf(line), 1);
+    expect(text.filter((l) => !typed.includes(l.trimEnd()))).toEqual(left);
   });
 
-  it('has the other fields they typed in it too, wherever they can go', () => {
-    const s = broken();
-    const typed = { ...draftOf(s), title: 'Friday report ', description: 'Sort.' };
-    expect(rawTextOf(typed, s, s.id)).toBe(
-      '---\nname: weekly-report\ndescription: Sort.\nallowedHosts:\n  - a.example\nconnectors:\n  - help-desk\ntitle: Friday report\n---\nRead it.\n',
-    );
-    for (const nothingToPutItIn of ['name: "x', 'just words', '- a\n- b', '']) {
-      const b = broken(nothingToPutItIn);
-      expect(rawTextOf({ ...draftOf(b), title: 'Friday report' }, b, b.id)).toBe(storedText(b));
-    }
+  it('has the name in the place of the old one, and says just what they typed once the rest is put right', () => {
+    const s = broken('name: weekly-report\ntitle: Old\n# Ask Dana.\nallowedHosts: [a.example]\n');
+    const typed = { ...draftOf(s), title: '1: “yes” # \\ \'no\'', description: 'Sort:\t"all"\nof it.' };
+    const text = rawTextOf(typed, s, s.id);
+    expect(linesOf(text)[2]).toMatch(/^title: /);
+    const right = withFields({ ...typed, raw: text.replace('allowedHosts: [a.example]\n', '') }, s.id) as Draft;
+    expect([right.title, right.description]).toEqual([typed.title, typed.description]);
+    expect(rawTextOf(right, s, s.id)).toContain('# Ask Dana.\n');
+    // A name they emptied to write another isn't one they typed.
+    expect(rawTextOf({ ...draftOf(s), title: ' ' }, s, s.id)).toBe(storedText(s));
   });
 
   it('of one they have put right there is that, and not what is stored', () => {
@@ -232,6 +266,21 @@ describe('once somebody else has saved it too', () => {
     const mine = onTopOf(broken, draftOf(broken), broken);
     expect(compare(mine, broken, nameOf).comparison).toMatchObject({ steps: skillMdOf(mine, ID), replacesSteps: storedText(broken) });
     expect(isWhatEveryoneHas(mine, broken)).toBe(false);
+  });
+
+  it('when we can’t read theirs, mine stays what it was, with what the page has no field for', () => {
+    const broken = skill({ manifestYaml: 'name: ticket-triage\nallowedHosts: [a.example]', connectors: [], revision: 'two' });
+    const mine = onTopOf(broken, { ...draftOf(skill({ connectors: ['help-desk'] })), steps: 'Mine.\n' }, skill({ connectors: ['help-desk'] }));
+    expect(skillMdOf(mine, ID)).toBe(`---\nname: ticket-triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n${REST}connectors:\n  - help-desk\n---\nMine.\n`);
+    expect([isGuess(mine, broken), rawTextOf(mine, broken, ID)]).toEqual([false, skillMdOf(mine, ID)]);
+  });
+
+  it('when we couldn’t read the one they opened, the connectors are theirs too: nobody could choose any', () => {
+    const broken = skill({ manifestYaml: 'name: ticket-triage\nallowedHosts: [a.example]', connectors: [] });
+    expect([isGuess(draftOf(broken), broken), isGuess(draftOf(skill()), skill())]).toEqual([true, false]);
+    const mine = onTopOf(theirs, { ...draftOf(broken), steps: 'Mine.\n' }, broken);
+    expect([mine.connectors, isGuess(mine, theirs)]).toEqual([['help-desk'], false]);
+    expect(compare(mine, theirs, nameOf).comparison).toMatchObject({ steps: 'Mine.\n', worksWith: ['Help desk'], replacesWorksWith: ['Help desk'] });
   });
 
   it('raw text that nobody can read is still there to compare', () => {

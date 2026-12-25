@@ -12,7 +12,7 @@ import { Form, FormActions, Notice, SaveBar, Section, TextArea, TextField } from
 import { compareAgain, WhatItShares } from '@/components/skills/WhatItShares';
 import { COPY_IT } from '@/components/skills/SkillEditDialog';
 import {
-  compare, draftOf, fieldsOf, filesOf, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, withFields, writesTheSame,
+  compare, draftOf, fieldsOf, filesOf, isGuess, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, withFields, writesTheSame,
   type Draft, type RawProblem,
 } from '@/lib/company-skill-draft';
 import { HttpError, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
@@ -237,7 +237,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
       <CompanySkillFiles files={draft.files} onChange={(files) => change({ files })} busy={busy} />
       <CompanySkillAdvanced
         id={id}
-        connectors={draft.connectors}
+        connectors={isGuess(draft, skill) ? null : draft.connectors}
         names={names}
         onConnectors={(connectors) => change({ connectors })}
         isRaw={isRaw}

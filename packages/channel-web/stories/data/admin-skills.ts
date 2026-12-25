@@ -70,7 +70,7 @@ export const editing = (more: Partial<CompanySkill> = {}): Answers => ({ ...base
 export const danas = editing({ author: 'Dana Kim', keptBy: 'author', authorHasOwn: true });
 /** From before sites were a connector's. The server can't tell which connectors it names either. */
 export const unreadable = editing({
-  manifestYaml: `name: ${ID}\ndescription: Sort new support tickets by urgency and suggest a first reply.\nallowedHosts:\n  - help.example.com\nconnectors:\n  - help-desk\n`,
+  manifestYaml: `name: ${ID}\n# Ask Dana before you change this.\ndescription: Sort new support tickets by urgency and suggest a first reply.\nallowedHosts:\n  - help.example.com\nconnectors:\n  - help-desk\n`,
   connectors: [],
 });
 export const longTitle = longOffer.title;

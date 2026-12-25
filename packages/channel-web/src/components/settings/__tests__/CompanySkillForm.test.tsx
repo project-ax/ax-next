@@ -255,6 +255,23 @@ describe('editing one', () => {
       expect(server.writes[0]!.skillMd).toBe('---\nname: ticket-triage\ndescription: Sort new tickets.\n---\nRead the whole thread.');
     });
 
+    it('has no list of connectors, which would be a guess, until it can be read', async () => {
+      const server = await unreadable();
+      showRaw();
+      fireEvent.click(raw());
+      expect(screen.queryByRole('combobox')).toBeNull();
+      type('Name', 'Phone triage');
+      fireEvent.click(raw());
+      type('Raw text', box('Raw text').value.replace('allowedHosts: [a.example]\n', ''));
+      fireEvent.click(raw());
+      expect(screen.getByRole('combobox', { name: 'Connectors it works with' })).toBeVisible();
+      expect(await screen.findByText('Help desk')).toBeVisible();
+      expect(box('Name')).toHaveValue('Phone triage');
+      press('Save');
+      await saved('Skill saved');
+      expect(server.writes[0]!.skillMd).toMatch(/connectors: \[help-desk\]\ntitle: "Phone triage"\n/);
+    });
+
     it('has all of it in the raw text, also with steps they typed before', async () => {
       const server = await unreadable();
       showRaw();
@@ -809,6 +826,7 @@ describe('Advanced', () => {
     expect(server.writes[0]!.skillMd).toBe(text.replace('MIT', 'ISC').replace('Sort new', 'Sort all'));
   });
 
+  const LINK = 'What comes after “sourceUrl:” has to be a web address that starts with https://.';
   const FENCED = (lines: string) => `---\ntitle: X\n${lines}\n---\nz`;
   it.each([
     ['Put outages first.', 'It has to start with a line of three dashes, then “title:” and “description:”, then three dashes again.'],
@@ -819,7 +837,7 @@ describe('Advanced', () => {
     [FENCED('connectors: Help desk\ndescription: y'), 'What comes after “connectors:” has to be a list of up to 64 connector ids.'],
     [FENCED('token: abc\ndescription: y'), 'It has a line for a password, a token or a key. Those are for a connector, and never go in a skill.'],
     [FENCED('packages: {}\ndescription: y'), 'Sites, passwords and tools are for a connector now. Take out “capabilities:”, “allowedHosts:”, “credentials:”, “mcpServers:” and “packages:”.'],
-    [FENCED('sourceUrl: a.example\ndescription: y'), 'What comes after “sourceUrl:” has to be a web address that starts with https://.'],
+    [FENCED('sourceUrl: a.example\ndescription: y'), LINK],
   ])('keeps raw text that we can’t read as fields, and says what is wrong: %j', async (text, why) => {
     const server = add();
     openAdvanced();
