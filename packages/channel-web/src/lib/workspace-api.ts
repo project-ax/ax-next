@@ -866,6 +866,12 @@ function taskCheckinPath(agentId: string, routineId: string, conversationId: str
 }
 
 /**
+ * How long the read of an agent and its chat may take. The page holds Send while it waits for another chat, so a host
+ * that stops answering has to end as a failure. Longer than `REQUEST_TIMEOUT_MS`: this one brings the whole transcript.
+ */
+export const AGENT_READ_TIMEOUT_MS = 15_000;
+
+/**
  * `req` for a request to one task's own address (TASK-937): it gives up after
  * `REQUEST_TIMEOUT_MS`, so a host that stops answering ends as an ordinary
  * failure and the task page gets its buttons and its re-reads back. The Tasks
@@ -980,6 +986,8 @@ async function req<T>(
      * `RequestTimeoutError`. Without it there is none, as before.
      */
     timeoutMs?: number;
+    /** `no-store` for a read asked for again while it is out: browsers let the same cacheable reads go one by one. */
+    cache?: RequestCache;
   },
 ): Promise<T> {
   const send = async (signal?: AbortSignal): Promise<T> => {
@@ -989,6 +997,7 @@ async function req<T>(
         ? { headers: writeHeaders }
         : {}),
       ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      ...(init?.cache === undefined ? {} : { cache: init.cache }),
       ...(signal === undefined ? {} : { signal }),
     });
     if (!res.ok) {
@@ -1657,6 +1666,8 @@ export const workspaceApi = {
    * The server re-checks ownership of that id and 404s a conversation that is
    * not this agent's, so a stale id in the rail can never render someone
    * else's transcript.
+   *
+   * It gives up after `AGENT_READ_TIMEOUT_MS`, as an ordinary failed read.
    */
   agent: (id: string, conversationId?: string) =>
     req<AgentDetail>(
@@ -1664,6 +1675,7 @@ export const workspaceApi = {
         (conversationId === undefined
           ? ''
           : `?conversationId=${encodeURIComponent(conversationId)}`),
+      { timeoutMs: AGENT_READ_TIMEOUT_MS, cache: 'no-store' },
     ),
 
   /**
