@@ -25,7 +25,6 @@
 import { afterEach } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { resetDraftsForTest } from './lib/workspace-draft-store';
 
 if (typeof globalThis.ResizeObserver === 'undefined') {
   class ResizeObserverStub {
@@ -58,8 +57,10 @@ if (typeof window !== 'undefined' && typeof window.PointerEvent === 'undefined')
   (window as any).PointerEvent = window.MouseEvent;
 }
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
-  // What was typed outlives the box it was typed in, so it would be there in the next test too.
+  // What was typed outlives the box it was typed in, so it would be there in the next test too. Imported only here:
+  // whatever this file loads is there before a test's own mocks are.
+  const { resetDraftsForTest } = await import('./lib/workspace-draft-store');
   resetDraftsForTest();
 });
