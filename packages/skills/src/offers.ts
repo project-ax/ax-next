@@ -170,6 +170,7 @@ export function createOffers(deps: OffersDeps): Offers {
     const kind = ctx.source === 'routine' ? 'suggested' : input.asked ? 'asked' : 'offered';
     const replaces = target === null ? null : { skillId: target.skill.id, contentKey: target.skill.contentKey };
     // Each run of a routine has a session of its own, also where the runs share a conversation.
+    // Only one that starts there while another is still busy joins that one's session, and shares its one suggestion.
     const sessionId = kind === 'suggested' ? ctx.sessionId : null;
     const place = { ownerUserId, agentId, conversationId, sessionId, kind, title: text.title, replaces } as const;
     // Now, so that nobody rewords a draft there is no room for. `add` looks again.
