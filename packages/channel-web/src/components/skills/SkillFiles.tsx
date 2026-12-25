@@ -106,7 +106,7 @@ function TextNow({ file, ...shown }: Shown & { file: RefObject<HTMLButtonElement
   const name = useRef<HTMLButtonElement>(null);
   useKeepsKeyboard(name, () => file.current);
   return (
-    <Disclosure summary="This file now" summaryRef={name}>
+    <Disclosure summary="Before this change" summaryRef={name}>
       <FileText {...shown} of="replaces" />
     </Disclosure>
   );

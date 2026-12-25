@@ -25,7 +25,10 @@ const SHARED = 'Shared. Everyone’s agents know it.';
 const NO_ADMIN = 'Only an admin can answer this, and you aren’t one any more.';
 const NEWER = 'This is newer than the one that was here. Read it again before you answer.';
 const DELETED = 'Everyone’s version was deleted while this was open. A yes shares this one as new.';
-const UNREADABLE = 'We can’t open this one’s files, so it can’t be shared.';
+const UNREADABLE = {
+  request: 'We can’t open this one’s files, so it can’t be shared.',
+  everyones: 'We can’t open the files everyone has now, so we can’t compare them.',
+} as const;
 /** The refusals that leave it waiting, and that the card shows the reason for once the list has been read again. */
 const STILL_WAITS = ['name-taken', 'changed', 'unreadable'];
 
@@ -53,21 +56,22 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
   /** A yes replaces what everyone had when the admin compared the two, and nothing else. */
   const changes = changesSinceCompared(request);
   const changed = changes === 0 ? null : replacesVersion === null ? DELETED : compareAgain(changes);
-  // The same button, and another thing to say yes to.
-  const isTooSoon = useIsTooSoon(JSON.stringify([replacesVersion, warning, nameTaken !== null, unreadable]));
+  const cantOpen = unreadable === null ? null : UNREADABLE[unreadable];
   const texts = useFileTexts({
     read: () => readShareRequestFiles(requestId),
     // The list says whether the request is gone.
     onGone: () => void refreshShareRequests(),
     compared: { version: replacesVersion, refresh: refreshShareRequests },
   });
-  const problem = trouble?.refused === true && (changed !== null || nameTaken !== null || unreadable) ? null : trouble;
+  // The same button, and another thing to say yes to: also at the moment that the texts of its files are here.
+  const isTooSoon = useIsTooSoon(JSON.stringify([replacesVersion, warning, nameTaken !== null, unreadable, texts.outdated]));
+  const problem = trouble?.refused === true && (changed !== null || nameTaken !== null || unreadable !== null) ? null : trouble;
   const { row, land, armForResolution } = useAskingCard({
     item: request,
     id: requestId,
     list: { hold: holdShareRequest, letGo: letGoOfShareRequest },
     busy: doing !== null || outcome !== null,
-    answer: outcome ?? problem?.message ?? (unreadable ? UNREADABLE : nameTaken !== null ? 'taken' : changed === null ? null : `${changed} ${replacesVersion}`),
+    answer: outcome ?? problem?.message ?? cantOpen ?? (nameTaken !== null ? 'taken' : changed === null ? null : `${changed} ${replacesVersion}`),
   });
 
   function end(words: string, askedAgain?: boolean): void {
@@ -142,7 +146,7 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
         <Stack gap="md">
           {isNewer && <Notice tone="warning">{NEWER}</Notice>}
           {author === null && <Text role="meta">We can’t tell who asked. They may have left.</Text>}
-          <WhatItShares comparison={request} texts={texts} />
+          <WhatItShares comparison={request} texts={texts} called="The new version" />
           <Text role="meta">{REACH}</Text>
           {warning !== null && <Notice tone="warning">{warning}</Notice>}
           <Announcer sequence={replacesVersion ?? ''}>{changed ?? ''}</Announcer>
@@ -167,9 +171,9 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
               />
             </Notice>
           )}
-          {unreadable && (
+          {cantOpen !== null && (
             <Notice tone="info" tabIndex={-1} ref={land}>
-              {UNREADABLE}
+              {cantOpen}
             </Notice>
           )}
           {problem !== null && (
@@ -178,7 +182,7 @@ export function ShareRequestRow({ request }: { request: ShareRequest }) {
             </Notice>
           )}
           <Inline gap="sm" wrap>
-            {nameTaken === null && !unreadable && (
+            {nameTaken === null && unreadable === null && (
               <Button
                 intent="primary"
                 size="sm"

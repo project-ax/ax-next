@@ -15,20 +15,22 @@ import { FileRows } from './SkillFiles';
 import { WorksWith } from './WorksWith';
 
 /** Whom it reaches that nobody would think of. */
-export const REACH = 'Agents also use this when someone without access to them asks, such as in Slack.';
+export const REACH = 'Agents also follow it when they answer other people, such as in Slack.';
 
 /** What somebody hears who had both versions open while everyone's changed. Another time is other words, or nobody would notice. */
 export function compareAgain(changes: number): string {
-  return `Another admin changed everyone’s version while this was open${changes > 1 ? `, ${changes} times by now` : ''}. Compare them again.`;
+  return `Everyone’s version has changed${changes > 1 ? ` ${changes} times` : ''} since you read it. Compare them again.`;
 }
 
 interface Props {
   /** Yours or theirs, next to everyone's. */
   comparison: ShareComparison;
   texts: FileTexts;
+  /** What the one that would be shared is called, next to everyone's. */
+  called: 'The new version' | 'Your version';
 }
 
-export function WhatItShares({ comparison, texts }: Props) {
+export function WhatItShares({ comparison, texts, called }: Props) {
   const { title, description, steps, worksWith, files, replacesTitle, replacesDescription, replacesSteps, replacesWorksWith } = comparison;
   const isChange = replacesTitle !== null;
   const known = replacesTitle ?? title;
@@ -49,8 +51,8 @@ export function WhatItShares({ comparison, texts }: Props) {
         {whatChanges !== '' && <Text role="meta">{whatChanges}</Text>}
       </Stack>
       <Reading
-        label={isChange ? `The new version of ${known}` : `How to do ${known}`}
-        heading={isChange ? 'The new version' : null}
+        label={isChange ? `${called} of ${known}` : `How to do ${known}`}
+        heading={isChange ? called : null}
         more={`Scroll to read all of it.${more}`}
       >
         <PlainText text={steps} />

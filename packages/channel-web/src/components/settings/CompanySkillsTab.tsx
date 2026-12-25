@@ -100,7 +100,7 @@ export function CompanySkillsTab() {
           open
           onOpenChange={(next) => { if (!next) setRemoving(null); }}
           title={`Remove ${humanizeId(removing.id)}?`}
-          description="Everyone’s agents will forget it."
+          description="Everyone’s agents will forget it. If a colleague shared it, theirs keep it."
           confirmLabel="Remove"
           errorMessage={(err) => {
             logRequestFailure(err, 'company-skill-remove');

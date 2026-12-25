@@ -7,7 +7,7 @@ import { LeaveGuardHost } from '@/lib/leave-guard';
 import { UserProvider } from '@/lib/user-context';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { SkillPage } from '../SkillPage';
-import { COMPARE_AGAIN, refusal, shared, skill, skillsServer, UNCHECKED, type Everyones, type StoredSkill } from './skills-server';
+import { COMPARE_AGAIN, refusal, shared, skill, skillsServer, UNCHECKED, UNCHECKED_SAVE, type Everyones, type StoredSkill } from './skills-server';
 
 let warn: MockInstance;
 let waited = 0;
@@ -85,7 +85,7 @@ const text = (words: string) => screen.findByText((_t, el) => el?.tagName === 'P
 
 const WAITING = 'Waiting for an admin';
 const CHANGE_WAITS = 'Your change is waiting for an admin. Everyone else has the earlier version.';
-const SLACK = 'Agents also use this when someone without access to them asks, such as in Slack.';
+const SLACK = 'Agents also follow it when they answer other people, such as in Slack.';
 const HAS_IT = 'Everyone at Example Co has this.';
 
 describe('sharing one of your own', () => {
@@ -391,7 +391,7 @@ describe('once everyone has it', () => {
     expect(edit.getByText('Everyone gets your change as soon as you save.')).toBeInTheDocument();
     fireEvent.change(edit.getByRole('textbox', { name: 'How to do it' }), { target: { value: 'Another way' } });
     fireEvent.click(edit.getByRole('button', { name: 'Save' }));
-    expect(await edit.findByText(UNCHECKED)).toBeInTheDocument();
+    expect(await edit.findByText(UNCHECKED_SAVE)).toBeInTheDocument();
     expect(server.skills[0]!.steps).toBe('Steps for notes');
     // The model is back, and has something to say. They haven't been told that yet.
     const WARNING = 'Check this before you save. It seems to send a password or key somewhere.';
@@ -437,7 +437,7 @@ describe('once everyone has it', () => {
 });
 
 describe('sharing your version, when everyone has another', () => {
-  const NEW = 'The new version of Meeting notes';
+  const YOURS = 'Your version of Meeting notes';
   const NOW = 'What everyone has now of Meeting notes';
   /** The dialog, with both versions in it. */
   async function compare(over: Partial<StoredSkill> = {}, more: { admin?: boolean } = { admin: true }) {
@@ -446,7 +446,7 @@ describe('sharing your version, when everyone has another', () => {
     expect(names()).toContain('Share this version');
     press('Share this version');
     const ask = await dialog('Share this version?');
-    await ask.findByRole('group', { name: NEW });
+    await ask.findByRole('group', { name: YOURS });
     wait(500);
     return { server, ask, share: () => fireEvent.click(ask.getByRole('button', { name: 'Share' })) };
   }
@@ -457,13 +457,16 @@ describe('sharing your version, when everyone has another', () => {
       everyones: { ...THEIRS, files: [{ path: 'tone.md', contents: 'Kind' }, { path: 'gone.md', contents: 'Old' }] },
     });
     expect(ask.getByText('It takes the place of the one everyone else has.')).toBeInTheDocument();
-    expect(ask.getByRole('group', { name: NEW })).toHaveTextContent('Steps for notes');
+    expect(ask.getByRole('group', { name: YOURS })).toHaveTextContent('Steps for notes');
     expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('What everyone does');
+    // Everyone's may be the newer one.
+    expect(ask.getByText('Your version')).toBeInTheDocument();
+    expect(ask.queryByText('The new version')).toBeNull();
     expect(ask.getByText('Files: 1 changed, 1 removed.')).toBeInTheDocument();
     expect(ask.getByText(SLACK)).toBeInTheDocument();
     fireEvent.click(ask.getByRole('button', { name: 'tone.md · changed' }));
     expect(await ask.findByText('Short')).toBeInTheDocument();
-    fireEvent.click(ask.getByRole('button', { name: 'This file now' }));
+    fireEvent.click(ask.getByRole('button', { name: 'Before this change' }));
     expect(ask.getByText('Kind')).toBeInTheDocument();
     share();
     expect(await text(HAS_IT)).toBeInTheDocument();
@@ -501,7 +504,7 @@ describe('sharing your version, when everyone has another', () => {
     const { server, ask, share } = await compare({ files: file('Short'), everyones: { ...THEIRS, files: file('Kind') } });
     fireEvent.click(ask.getByRole('button', { name: 'tone.md · changed' }));
     expect(await ask.findByText('Short')).toBeInTheDocument();
-    fireEvent.click(ask.getByRole('button', { name: 'This file now' }));
+    fireEvent.click(ask.getByRole('button', { name: 'Before this change' }));
     server.skills[0]!.everyones = { ...THEIRS, version: 'v2', files: file('Kinder') };
     let arrive: () => void = () => {};
     const arrived = new Promise<null>((done) => (arrive = () => done(null)));
@@ -514,8 +517,62 @@ describe('sharing your version, when everyone has another', () => {
     await act(async () => arrive());
     expect(await ask.findByText('Kinder')).toBeInTheDocument();
     expect(server.shares.map((s) => s.replacesVersion)).toEqual(['v1']);
+    // Nor has anybody read what is in the file by now.
+    share();
+    await act(async () => {});
+    expect(server.shares).toHaveLength(1);
+    expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN);
+    wait(500);
     share();
     expect(await text(HAS_IT)).toBeInTheDocument();
+  });
+
+  describe('when a file they open is of a newer version', () => {
+    const file = (contents: string) => [{ path: 'tone.md', contents }];
+    /** The next reads of the files are of these versions, and so is everything after that. */
+    async function openTone(...versions: string[]) {
+      const dialog = await compare({ files: file('Short'), everyones: { ...THEIRS, files: file('Kind') } });
+      dialog.server.intercept = (_method, path) => {
+        const version = path.endsWith('/share/files') ? versions.shift() : undefined;
+        if (version !== undefined) {
+          dialog.server.skills[0]!.everyones = { ...THEIRS, version, steps: `The steps of ${version}`, files: file(`Tone of ${version}`) };
+        }
+        return null;
+      };
+      const tone = dialog.ask.getByRole('button', { name: 'tone.md · changed' });
+      tone.focus();
+      fireEvent.click(tone);
+      await dialog.ask.findByText('Short');
+      return dialog;
+    }
+
+    it('brings that up, tells them, and shares over nothing they weren’t told about', async () => {
+      const { server, ask, share } = await openTone('v2');
+      expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('The steps of v2');
+      // The words stand after all there is to read, so the keyboard goes there, and the page with it.
+      expect(document.activeElement).toHaveTextContent(COMPARE_AGAIN);
+      share();
+      await act(async () => {});
+      expect(server.shares).toEqual([]);
+      fireEvent.click(ask.getByRole('button', { name: 'Before this change' }));
+      expect(await ask.findByText('Tone of v2')).toBeInTheDocument();
+      wait(500);
+      share();
+      expect(await text(HAS_IT)).toBeInTheDocument();
+      expect(server.shares.map((s) => s.replacesVersion)).toEqual(['v2']);
+    });
+
+    it('and when it changes again', async () => {
+      const { ask } = await openTone('v2', 'v3');
+      expect(ask.getByRole('group', { name: NOW })).toHaveTextContent('The steps of v3');
+      expect(document.activeElement).toHaveTextContent('Everyone’s version has changed 2 times since you read it. Compare them again.');
+    });
+
+    it('leaves the keyboard alone when it is of the same one', async () => {
+      const { ask } = await openTone('v1');
+      expect(ask.getByRole('button', { name: 'tone.md · changed' })).toHaveFocus();
+      expect(ask.queryByText(COMPARE_AGAIN)).toBeNull();
+    });
   });
 
   it('shares it as new, when that is what they want, once everyone’s was deleted', async () => {
@@ -536,7 +593,7 @@ describe('sharing your version, when everyone has another', () => {
     Object.assign(server.skills[0]!, { steps: 'Newer steps', revision: 'r2' });
     press('Share this version');
     const ask = await dialog('Share this version?');
-    expect(await ask.findByRole('group', { name: NEW })).toHaveTextContent('Newer steps');
+    expect(await ask.findByRole('group', { name: YOURS })).toHaveTextContent('Newer steps');
     wait(500);
     fireEvent.click(ask.getByRole('button', { name: 'Share' }));
     expect(await text(HAS_IT)).toBeInTheDocument();
@@ -567,8 +624,8 @@ describe('sharing your version, when everyone has another', () => {
 
   it('is there for a change that waits too, once whoever asked is an admin', async () => {
     const { server } = await open([notes('change-waiting')], { admin: true });
-    expect(names()).toEqual(['Share this version', 'Take back the change']);
-    press('Share this version');
+    expect(names()).toEqual(['Share the change', 'Take back the change']);
+    press('Share the change');
     const ask = await dialog('Share this version?');
     await ask.findByRole('group', { name: NOW });
     wait(500);
@@ -587,17 +644,31 @@ describe('a colleague’s', () => {
   });
 
   it('can be taken from everyone by an admin, who loses it too', async () => {
-    const triage = shared('triage', 'Noor', { title: 'Ticket triage', share: { state: 'shared', nameTaken: null } });
+    const triage = shared('triage', 'Noor', { title: 'Ticket triage', share: { state: 'shared', nameTaken: null, keptBy: 'author' } });
     const { server, onNavigate } = await open([triage], { admin: true });
     expect(await text(HAS_IT)).toBeInTheDocument();
     expect(names()).toEqual([]);
     expect(await menu()).toEqual(['Stop sharing']);
     await choose('Stop sharing');
     const ask = await dialog('Stop sharing Ticket triage?');
-    expect(ask.getByText('Everyone’s agents will forget it, except Noor’s.')).toBeInTheDocument();
+    expect(ask.getByText('Everyone’s agents will forget it, yours too. Only Noor’s keep it.')).toBeInTheDocument();
     fireEvent.click(ask.getByRole('button', { name: 'Stop sharing' }));
     await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ kind: 'skills' }, { replace: true }));
     expect(server.requests).toContain('DELETE /api/skills/triage/share');
+  });
+
+  it.each([
+    ['somebody nobody can name', null, 'author', 'Everyone’s agents will forget it, yours too. Only its author’s keep it.'],
+    ['somebody who left', null, 'nobody', 'Everyone’s agents will forget it, yours too. Whoever shared it has left, so nobody keeps it.'],
+    ['whoever asks, without a copy of their own', 'Noor', undefined, 'Everyone’s agents will forget it, except yours.'],
+  ] as const)('says who keeps it when it was shared by %s, and goes to the list', async (_who, author, keptBy, words) => {
+    const share = { state: 'shared' as const, nameTaken: null, ...(keptBy === undefined ? {} : { keptBy }) };
+    const { onNavigate } = await open([shared('triage', author, { title: 'Ticket triage', share })], { admin: keptBy !== undefined });
+    await choose('Stop sharing');
+    const ask = await dialog('Stop sharing Ticket triage?');
+    expect(ask.getByText(words)).toBeInTheDocument();
+    fireEvent.click(ask.getByRole('button', { name: 'Stop sharing' }));
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ kind: 'skills' }, { replace: true }));
   });
 });
 

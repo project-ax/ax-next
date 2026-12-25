@@ -19,6 +19,14 @@ const words = (company: string): Record<State, string> => ({
   differs: 'Everyone else has another version.',
 });
 
+/** What waits is a change, and `Take back the change` is next to it. */
+const SHARE: Record<State, string> = {
+  waiting: 'Share',
+  shared: 'Share',
+  'change-waiting': 'Share the change',
+  differs: 'Share this version',
+};
+
 interface Props {
   skill: SkillPageData;
   share: SkillShare & { state: State };
@@ -55,7 +63,7 @@ export function SharingLine({ skill, share: { state, nameTaken }, lineRef, onSha
         <Inline gap="sm" wrap>
           {canAct && nameTaken !== null && <Button size="sm" onClick={onRename}>Rename</Button>}
           {canAct && nameTaken === null && canShare && (
-            <Button size="sm" onClick={onShare}>{state === 'waiting' ? 'Share' : 'Share this version'}</Button>
+            <Button size="sm" onClick={onShare}>{SHARE[state]}</Button>
           )}
           {waits && (
             <Button size="sm" busy={takingBack} onClick={() => void takeBack()}>

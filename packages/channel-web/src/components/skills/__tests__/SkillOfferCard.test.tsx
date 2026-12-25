@@ -9,7 +9,7 @@ import { refreshSkillOffers, resetSkillOffers, useSkillOffers } from '@/lib/skil
 import { UserProvider } from '@/lib/user-context';
 import { SkillOfferCard } from '../SkillOfferCard';
 import { SkillOfferRow } from '../SkillOfferRow';
-import { offer, refusal, skillsServer, UNCHECKED, type StoredOffer } from './skills-server';
+import { offer, refusal, skillsServer, UNCHECKED_SAVE, type StoredOffer } from './skills-server';
 
 let warn: MockInstance;
 beforeEach(() => {
@@ -175,7 +175,7 @@ describe('a change to a skill everyone has', () => {
     });
 
     it.each([
-      ['wasn’t looked at', 'unchecked', UNCHECKED],
+      ['wasn’t looked at', 'unchecked', UNCHECKED_SAVE],
       ['has a warning about', 'unsafe', WARNING],
     ] as const)('says so when the safety check %s it, and saves it when they say so', async (_what, code, words) => {
       const server = await showTo('admin', offer(EVERYONES));
@@ -200,12 +200,12 @@ describe('a change to a skill everyone has', () => {
       const server = await showTo('admin', offer(EVERYONES));
       server.unchecked = true;
       press('Save the change');
-      await screen.findByText(UNCHECKED);
+      await screen.findByText(UNCHECKED_SAVE);
       server.flags = () => WARNING;
       later();
       press('Save anyway');
       expect(await screen.findByText(WARNING)).toBeInTheDocument();
-      expect(screen.queryByText(UNCHECKED)).toBeNull();
+      expect(screen.queryByText(UNCHECKED_SAVE)).toBeNull();
       expect(server.offers).toHaveLength(1);
     });
 
@@ -213,7 +213,7 @@ describe('a change to a skill everyone has', () => {
       const server = await showTo('admin', offer(EVERYONES));
       server.unchecked = true;
       press('Save the change');
-      await screen.findByText(UNCHECKED);
+      await screen.findByText(UNCHECKED_SAVE);
       later();
       server.intercept = () => new Response(null, { status: 500 });
       press('Save anyway');
@@ -222,19 +222,19 @@ describe('a change to a skill everyone has', () => {
       server.intercept = null;
       later();
       press('Save the change');
-      expect(await screen.findByText(UNCHECKED)).toBeInTheDocument();
+      expect(await screen.findByText(UNCHECKED_SAVE)).toBeInTheDocument();
     });
 
     it('can still be edited or declined', async () => {
       const server = await showTo('admin', offer(EVERYONES));
       server.unchecked = true;
       press('Save the change');
-      await screen.findByText(UNCHECKED);
+      await screen.findByText(UNCHECKED_SAVE);
       later();
       press('Edit');
       const dialog = within(await screen.findByRole('dialog', { name: 'Edit skill' }));
       fireEvent.click(dialog.getByRole('button', { name: 'Save the change' }));
-      expect(await dialog.findByText(UNCHECKED)).toBeInTheDocument();
+      expect(await dialog.findByText(UNCHECKED_SAVE)).toBeInTheDocument();
       fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       press('No');

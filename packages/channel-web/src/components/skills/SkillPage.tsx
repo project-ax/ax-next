@@ -222,7 +222,8 @@ export function SkillPage({ id, onNavigate }: Props) {
           skill={skill}
           open={stopping}
           onOpenChange={setStopping}
-          // An admin who took a colleague's from everyone hasn't got it either.
+          // An admin who took a colleague's from everyone hasn't got it either. An author without a copy until now finds
+          // theirs in the list, maybe under another name.
           onStopped={() => (skill.mine ? sharingChanged('Sharing stopped') : leave('Sharing stopped'))}
         />
       )}

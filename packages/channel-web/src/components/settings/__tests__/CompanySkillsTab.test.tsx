@@ -64,7 +64,7 @@ describe('CompanySkillsTab', () => {
   it('asks before it removes one, then drops the row and parks focus on Add skill', async () => {
     render(<CompanySkillsTab />);
     let ask = await askToRemove('Triage');
-    expect(ask).toHaveTextContent('Everyone’s agents will forget it.');
+    expect(ask).toHaveTextContent('Everyone’s agents will forget it. If a colleague shared it, theirs keep it.');
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(deleteSkill).not.toHaveBeenCalled();

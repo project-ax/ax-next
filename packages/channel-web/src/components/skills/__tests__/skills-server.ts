@@ -105,7 +105,7 @@ export function shareRequest(over: Partial<StoredRequest> = {}): StoredRequest {
     replacesSteps: null,
     replacesWorksWith: null,
     replacesVersion: null,
-    unreadable: false,
+    unreadable: null,
     warning: null,
     nameTaken: null,
     createdAt: '2026-12-24T10:00:00.000Z',
@@ -194,7 +194,7 @@ export function skillsServer(
         const atOnce = server.admin && waiting.everyoneHas === 'this';
         const warning = sent.edit === undefined && !atOnce ? null : (server.flags?.(sent.edit ?? waiting) ?? null);
         if (warning !== null && sent.anyway !== 'unsafe') return refusal(422, 'unsafe', warning);
-        if (atOnce && server.unchecked && sent.anyway === undefined) return refusal(422, 'unchecked', UNCHECKED);
+        if (atOnce && server.unchecked && sent.anyway === undefined) return refusal(422, 'unchecked', UNCHECKED_SAVE);
       }
       server.offers = server.offers.filter((o) => o !== waiting);
       server.answered.add(offerId);
@@ -225,7 +225,7 @@ export function skillsServer(
       const sent = JSON.parse(String(init?.body)) as Omit<(typeof server.shareAnswers)[number], 'requestId'>;
       server.shareAnswers.push({ requestId, ...sent });
       if (sent.answer === 'yes') {
-        if (waiting.unreadable) return refusal(409, 'unreadable', UNREADABLE);
+        if (waiting.unreadable !== null) return refusal(409, 'unreadable', UNREADABLE[waiting.unreadable]);
         if (waiting.nameTaken !== null) return refusal(409, 'name-taken', 'The name is taken.');
         if (sent.replacesVersion !== waiting.replacesVersion) return refusal(409, 'changed', 'Compare them again.');
       }
@@ -279,7 +279,7 @@ export function skillsServer(
     if (revision !== found.revision) return refusal(409, 'changed', 'It changed.');
     const warning = server.flags?.(save) ?? null;
     if (warning !== null && anyway !== 'unsafe') return refusal(422, 'unsafe', warning);
-    if (server.admin && found.share?.state === 'shared' && server.unchecked && anyway === undefined) return refusal(422, 'unchecked', UNCHECKED);
+    if (server.admin && found.share?.state === 'shared' && server.unchecked && anyway === undefined) return refusal(422, 'unchecked', UNCHECKED_SAVE);
     Object.assign(found, changes, { revision: `${revision}+` });
     // A change to what everyone has, or is asked to have, goes the same way.
     if (found.share?.state === 'shared' && !server.admin) found.share = { state: 'change-waiting', nameTaken: null };
@@ -292,9 +292,13 @@ export function skillsServer(
 export type SkillsServer = ReturnType<typeof skillsServer>;
 
 /** As the server says them. */
-export const COMPARE_AGAIN = 'Another admin changed everyone’s version while this was open. Compare them again.';
+export const COMPARE_AGAIN = 'Everyone’s version has changed since you read it. Compare them again.';
 export const UNCHECKED = 'We couldn’t check this one. Read it closely before you share it.';
-export const UNREADABLE = 'We can’t open this one’s files, so it can’t be shared.';
+export const UNCHECKED_SAVE = 'We couldn’t check this one. Read it closely before you save it.';
+export const UNREADABLE = {
+  request: 'We can’t open this one’s files, so it can’t be shared.',
+  everyones: 'We can’t open the files everyone has now, so we can’t compare them.',
+};
 
 function comparisonOf({ title, description, steps, files, worksWith, revision, everyones }: StoredSkill): SharePreview {
   const theirs = everyones?.files ?? [];
