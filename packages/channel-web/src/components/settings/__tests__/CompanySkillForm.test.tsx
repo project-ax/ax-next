@@ -131,6 +131,52 @@ describe('adding a skill', () => {
   });
 });
 
+describe('an Add we got no answer to', () => {
+  const taken = (title: string) => `The company already has a skill called “${title}”.`;
+  const refused = (title: string) => refusal(409, 'title-taken', taken(title));
+  const MAYBE_YOURS = ' It may be yours, from when we got no answer. Look for it in Admin › Skills.';
+  const NO_ANSWER = 'We couldn’t save this just now. Try again.';
+
+  it.each([
+    ['is offline', 'offline' as const],
+    ['breaks', refusal(502, 'x', 'Bad gateway')],
+    ['takes too long', { status: 408, error: 'timeout' }],
+  ])('may have worked, when the server %s: a name that is taken then may be theirs', async (_what, first) => {
+    const server = add();
+    server.refuse = [first, refused('Phone triage'), refused('Phone triage')];
+    fill();
+    press('Add skill');
+    await said(NO_ANSWER);
+    // They may have looked around in it meanwhile.
+    type('How to do it', 'Pick up at once.');
+    type('Name', 'Phone triage ');
+    press('Add skill');
+    await waitFor(() => expect(box('Name')).toHaveAccessibleDescription(taken('Phone triage') + MAYBE_YOURS));
+    // In the raw text there is no field to say it beside.
+    openAdvanced();
+    fireEvent.click(raw());
+    press('Add skill');
+    await said(taken('Phone triage') + MAYBE_YOURS);
+  });
+
+  it('says nothing about another name, or one that was turned down', async () => {
+    const server = add();
+    server.refuse = [refused('Phone triage'), refused('Phone triage'), 'offline', refused('Calls')];
+    fill();
+    press('Add skill');
+    await waitFor(() => expect(box('Name')).toHaveAccessibleDescription(taken('Phone triage')));
+    press('Add skill');
+    await waitFor(() => expect(server.writes).toHaveLength(2));
+    await settled();
+    expect(box('Name')).toHaveAccessibleDescription(taken('Phone triage'));
+    press('Add skill');
+    await said(NO_ANSWER);
+    type('Name', 'Calls');
+    press('Add skill');
+    await waitFor(() => expect(box('Name')).toHaveAccessibleDescription(taken('Calls')));
+  });
+});
+
 describe('editing one', () => {
   it('shows its name and not its id, and sends what changed with the version it was opened with', async () => {
     const server = await edit();
@@ -334,15 +380,6 @@ describe('a save that is refused', () => {
     expect(box('How to do it').value).toHaveLength(500_000);
     await waitFor(() => expect(button('Save')).toBeEnabled());
   });
-
-  it('because their session ended, says that', async () => {
-    const server = await edit();
-    server.refuse = [{ status: 401, error: 'unauthenticated' }];
-    type('How to do it', 'New.');
-    press('Save');
-    expect(await screen.findByText(/session/i)).toBeVisible();
-    expect(box('How to do it')).toHaveValue('New.');
-  });
 });
 
 describe('when somebody else saved it first', () => {
@@ -487,7 +524,7 @@ describe('when somebody else saved it first', () => {
     server.skill = DANAS;
     server.refuseRead = [refusal(500, 'x', 'Boom')];
     press('Save');
-    await said('Someone changed this skill while you had it open, so nothing was saved. We couldn’t open their version just now. Try again.');
+    await said('Someone changed this skill while you had it open, so nothing was saved. We couldn’t open everyone’s version just now. Try again.');
     expect(screen.queryByRole('group', { name: /What everyone has now/ })).toBeNull();
     press('Save');
     await said(OTHERS_FIRST);

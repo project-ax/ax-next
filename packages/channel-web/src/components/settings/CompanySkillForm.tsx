@@ -8,14 +8,14 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CompanySkill } from '@ax/skills';
-import { Form, FormActions, Notice, SaveBar, Section, TextArea, TextField, type NoticeTone } from '@project-ax/ui';
+import { Form, FormActions, Notice, SaveBar, Section, TextArea, TextField } from '@project-ax/ui';
 import { compareAgain, WhatItShares } from '@/components/skills/WhatItShares';
 import { COPY_IT } from '@/components/skills/SkillEditDialog';
 import {
-  compare, draftOf, filesOf, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, withFields, writesTheSame,
+  compare, draftOf, fieldsOf, filesOf, isReadable, isWhatEveryoneHas, NEW_SKILL, onTopOf, rawTextOf, skillMdOf, withFields, writesTheSame,
   type Draft,
 } from '@/lib/company-skill-draft';
-import { HTTP_SESSION_ENDED, HttpError, isSessionEnded, logRequestFailure } from '@/lib/http';
+import { HttpError, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { useLeaveGuard } from '@/lib/leave-guard';
 import { addSkill, CompanySkillRefused, getSkill, updateSkill } from '@/lib/skills';
 import type { Concern } from '@/lib/skills-api';
@@ -28,7 +28,8 @@ const UNREADABLE =
 const GONE = 'This skill is gone: someone deleted it or stopped sharing it. Nothing was saved. What you wrote is still here.';
 const OTHERS_FIRST =
   'Someone changed this skill while you had it open, so nothing was saved. Compare the two, then choose the one everyone gets.';
-const COULDNT_COMPARE = 'Someone changed this skill while you had it open, so nothing was saved. We couldn’t open their version just now. Try again.';
+const MAYBE_YOURS = 'It may be yours, from when we got no answer. Look for it in Admin › Skills.';
+const COULDNT_COMPARE = 'Someone changed this skill while you had it open, so nothing was saved. We couldn’t open everyone’s version just now. Try again.';
 
 type Field = 'title' | 'description' | 'steps';
 /** The refusals about one field, shown beside it. */
@@ -43,7 +44,7 @@ const FIELD: Partial<Record<string, Field>> = {
 type Trouble =
   | { about: Field; message: string }
   | { about: 'check'; code: Concern; message: string }
-  | { about: 'save'; tone: NoticeTone; message: string };
+  | { about: 'save'; message: string };
 
 interface Props {
   /** The version everyone has now. Null adds a skill. */
@@ -69,6 +70,8 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
   const [busy, setBusy] = useState(false);
   // Set at once: a second press before `busy` is on screen sends nothing.
   const underWay = useRef(false);
+  /** The names of the ones they sent and got no answer about. Each may be there by now. */
+  const maybeAdded = useRef(new Set<string>());
   const said = useRef<HTMLDivElement>(null);
   const fields = { title: useRef<HTMLInputElement>(null), description: useRef<HTMLTextAreaElement>(null), steps: useRef<HTMLTextAreaElement>(null) };
   const names = useConnectorNames();
@@ -149,16 +152,23 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
     }
   }
 
+  /**
+   * Nothing here is about a session that ended: `App` has the sign-in page in the place of this one by then, and what
+   * they typed is gone.
+   */
   async function learnFrom(e: unknown): Promise<void> {
-    const say = (message: string, tone: NoticeTone = 'danger') => setTrouble({ about: 'save', tone, message });
-    if (isSessionEnded(e)) return say(HTTP_SESSION_ENDED, 'info');
+    const say = (message: string) => setTrouble({ about: 'save', message });
     const code = e instanceof CompanySkillRefused ? e.code : null;
+    const title = fieldsOf(draft, id)?.title.trim();
+    if (id === null && title !== undefined && !isConfirmedRefusal(e)) maybeAdded.current.add(title);
     if (e instanceof CompanySkillRefused && code !== null) {
       if (code === 'unsafe' || code === 'unchecked') return setTrouble({ about: 'check', code, message: e.message });
       if (code === 'changed' && id !== null && skill !== null) return compareWithTheirs(skill);
+      const isMaybeYours = code === 'title-taken' && title !== undefined && maybeAdded.current.has(title);
+      const message = isMaybeYours ? `${e.message} ${MAYBE_YOURS}` : e.message;
       const field = isRaw ? undefined : FIELD[code];
-      if (field === undefined) return say(e.message);
-      setTrouble({ about: field, message: e.message });
+      if (field === undefined) return say(message);
+      setTrouble({ about: field, message });
       return fields[field].current?.focus();
     }
     const status = e instanceof HttpError ? e.status : 0;
@@ -181,8 +191,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
     } catch (e) {
       logRequestFailure(e, 'company-skill');
       if (e instanceof HttpError && e.status === 404) return itIsGone();
-      if (isSessionEnded(e)) return setTrouble({ about: 'save', tone: 'info', message: HTTP_SESSION_ENDED });
-      return setTrouble({ about: 'save', tone: 'danger', message: COULDNT_COMPARE });
+      return setTrouble({ about: 'save', message: COULDNT_COMPARE });
     }
     const mine = onTopOf(theirs, draft, opened);
     // An earlier save of this did get there, and only its answer was lost. Or they wrote the same.
@@ -242,7 +251,7 @@ export function CompanySkillForm({ skill, onNewer, onGone, onSaved, onCancel }: 
         </Notice>
       )}
       {trouble !== null && isSaid && (
-        <Notice tone={trouble.about === 'check' ? 'warning' : trouble.about === 'save' ? trouble.tone : 'danger'} tabIndex={-1} ref={said}>
+        <Notice tone={trouble.about === 'check' ? 'warning' : 'danger'} tabIndex={-1} ref={said}>
           {trouble.message}
         </Notice>
       )}

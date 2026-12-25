@@ -111,6 +111,9 @@ export function withFields(draft: Draft, id: string | null): Draft | null {
   return { ...draft, title: written ?? (known === null ? '' : titleOf({ id: known })), description, connectors, steps, manifestYaml, raw: null };
 }
 
+/** The fields, also while the raw text is there instead. Null when that can't be read. */
+export const fieldsOf = (draft: Draft, id: string | null): Draft | null => (draft.raw === null ? draft : withFields(draft, id));
+
 function named(manifestYaml: string) {
   try {
     return parseSkillManifest(editSkillManifest(manifestYaml, { name: 'new' }));
@@ -145,7 +148,7 @@ export function compare(
 ): { comparison: ShareComparison; texts: FileTexts } {
   const isWhole = draft.raw !== null || !isReadable(theirs) || draft.manifestYaml !== draftOf(theirs).manifestYaml;
   // What is said above the two. Of raw text it is what we can tell.
-  const { title, description } = (draft.raw === null ? draft : withFields(draft, theirs.id)) ?? theirs;
+  const { title, description } = fieldsOf(draft, theirs.id) ?? theirs;
   const files = byPath(filesOf(draft));
   const replaces = byPath(theirs.files);
   const changes = [...new Set([...files.keys(), ...replaces.keys()])].sort().map((path): ShareFile => {
