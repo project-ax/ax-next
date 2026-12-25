@@ -18,7 +18,9 @@ import type { ToolDescriptor } from '@ax/core';
 // Executors never throw for a refusal: a host tool's throw reaches the model
 // as a redacted generic error, so a refusal is an `ok: false` result whose
 // message says on its own what happened (the @ax/agents identity tools'
-// convention).
+// convention). Both runners flag that shape as a failed tool result
+// (`isToolRefusal` in @ax/ipc-protocol), so we never return `ok: false` for a
+// call that worked.
 // ---------------------------------------------------------------------------
 
 export const RESTART_WITH_SERVICES = 'restart_with_services';

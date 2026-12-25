@@ -21,9 +21,10 @@
  * EXCEPTIONS ARE MARKED WHERE THEY ARE. A failed step and a held one never
  * fold into a group, and keep a mark, with a shape and a colour, and say it in
  * words (a colour alone is not a signal a colour-blind reader can read —
- * TASK-419). Shut, only a HOLD shows on the title, because only a hold needs
- * the reader to do something; a failed command the agent worked around is not
- * news.
+ * TASK-419). Shut, only a HOLD puts a mark on the title, because only a hold
+ * needs the reader to do something; a failed command the agent worked around
+ * is not news. A failure stays off the title too, except in words when it is
+ * the panel's only step (`stepsTitle`).
  *
  * UNTRUSTED TEXT STAYS TEXT. A step's words (up to 200 characters: an MCP
  * server names its own tools), its input (up to 120: tool and model input) and
@@ -159,7 +160,7 @@ function StepRow({ step }: { step: WorkspaceStep }) {
  * One summary row: "Checking for an available virtual environment." Opens
  * onto the steps it stands for, each still marked if it failed or is held.
  * A held step raises its mark on the row too, because that one needs the
- * reader; a failure stays inside, as in the title.
+ * reader; a failure's mark stays inside, as on the title.
  */
 function IntentRow({ row }: { row: Extract<ActivityRow, { kind: 'intent' }> }) {
   const waiting = row.steps.some((s) => s.status === 'waiting');
@@ -260,8 +261,9 @@ export const ActivitySteps = defineComposite({
     // Still going: the title shimmers. No dot beside it (Vinay, 2026-11-08);
     // the shimmer alone says "working", the way Claude's title does.
     const running = !waiting && (live || steps.some((s) => s.status === 'running'));
-    // Only a hold marks the title: it needs the reader. A failed step is marked
-    // on its own row inside, not raised here (see `stepsTitle`).
+    // Only a hold marks the title: it needs the reader. A failed step's mark
+    // stays on its own row inside, and a panel of that one step says so in the
+    // title's words (see `stepsTitle`).
     return (
       <div data-testid="workspace-steps">
         <Disclosure

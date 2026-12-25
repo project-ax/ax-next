@@ -70,7 +70,8 @@ interface ConnectorProposeReply extends ConnectorProposeOutput {
  * TASK-1091: the answer to an external turn, where nothing was sent. A RESULT,
  * not a throw: tool.execute-host redacts a thrown message to a generic one
  * (I9), so only a result can tell the model, in words, that nothing was sent.
- * Same shape as @ax/agents' identity tools' refusals.
+ * Same shape as @ax/agents' identity tools' refusals. Both runners flag that
+ * shape as a failed tool result (`isToolRefusal` in @ax/ipc-protocol).
  */
 interface ConnectorProposeRefusal {
   ok: false;

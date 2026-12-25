@@ -129,8 +129,22 @@ export type ToolPreCallResponse = z.infer<typeof ToolPreCallResponseSchema>;
 // ---------------------------------------------------------------------------
 // tool.execute-host
 //
-// Schema only — no runtime wiring in 6.5a. The sandbox sends this when a
-// ToolDescriptor declares `executesIn: 'host'`.
+// The runner sends this when the model calls a tool whose descriptor declares
+// `executesIn: 'host'`. ipc-core calls that tool's `tool:execute:<name>` hook
+// and hands back `{ output }` untouched.
+//
+// A host tool that throws reaches the runner redacted (only `SafeToolError`'s
+// closed templates get through), and a 5xx gets retried. So a host tool that
+// turns a request down RETURNS a refusal instead: a plain object whose own
+// `ok` is `false` and whose own `message` is a string that says, on its own,
+// what didn't happen. Other keys, such as an `error` code, ride along.
+//
+// Both runners flag a refusal as a failed tool result (`isToolRefusal`,
+// below). claude-sdk does it with MCP `isError`. aisdk throws, which reaches
+// the model as `error-text`. So the model and the person both see that the
+// step didn't happen (TASK-1259).
+//
+// Never return `ok: false` for an answer that worked.
 // ---------------------------------------------------------------------------
 
 export const ToolExecuteHostRequestSchema = z.object({
@@ -143,6 +157,23 @@ export const ToolExecuteHostResponseSchema = z.object({
   output: z.unknown(),
 });
 export type ToolExecuteHostResponse = z.infer<typeof ToolExecuteHostResponseSchema>;
+
+/**
+ * Is this `tool.execute-host` output a refusal? This is the one definition of
+ * the convention above (TASK-1259). It is true only for a plain object whose
+ * own `ok` is exactly `false` and whose own `message` is a string. Other own
+ * keys are fine.
+ *
+ * Callers key off this, never off a message's words. We never parse a string
+ * output, even one that spells a refusal.
+ */
+export function isToolRefusal(output: unknown): boolean {
+  if (typeof output !== 'object' || output === null) return false;
+  const proto: unknown = Object.getPrototypeOf(output);
+  if (proto !== Object.prototype && proto !== null) return false;
+  const o = output as Record<string, unknown>;
+  return Object.hasOwn(o, 'ok') && o['ok'] === false && Object.hasOwn(o, 'message') && typeof o['message'] === 'string';
+}
 
 // ---------------------------------------------------------------------------
 // tool.list

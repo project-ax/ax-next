@@ -34,9 +34,10 @@ export interface MemoryNoteInput {
 
 export type MemoryNoteErrorCode = 'invalid-input' | 'forbidden' | 'memory-unavailable';
 
-// A host tool can't flag its own result as an error to the model (only a
-// thrown error does, and that path redacts the message), so a failure's text
-// must say, unmistakably and on its own, that nothing was saved.
+// A thrown error reaches the model redacted, so a failure is an `ok: false`
+// result whose text must say, unmistakably and on its own, that nothing was
+// saved. Both runners flag that shape as a failed tool result (`isToolRefusal`
+// in @ax/ipc-protocol).
 export type MemoryNoteResult =
   | { ok: true }
   | { ok: false; error: MemoryNoteErrorCode; message: string };

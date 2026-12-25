@@ -60,6 +60,8 @@ let preCallVerdicts: Record<string, { verdict: 'allow' | 'reject'; reason?: stri
 let egressBlockedHosts: string[];
 /** Hosts `proxy.drain-allowed-hosts` reports (TASK-1199). */
 let allowedHosts: string[];
+/** What `tool.execute-host` answers with, as its `output` (TASK-1259). */
+let hostToolOutput: unknown;
 /** What `attachments.list` reports, and the bytes `blob.get` serves for each. */
 let uploadedFiles: AttachmentsListResponse['files'];
 let blobBytes: Map<string, Buffer>;
@@ -272,6 +274,7 @@ beforeEach(async () => {
   preCallVerdicts = {};
   egressBlockedHosts = [];
   allowedHosts = [];
+  hostToolOutput = 'host tool output';
   uploadedFiles = [];
   blobBytes = new Map();
   sentPrompts = [];
@@ -330,7 +333,7 @@ beforeEach(async () => {
           return { verdict: 'allow' };
         }
         case 'tool.execute-host':
-          return { output: 'host tool output' };
+          return { output: hostToolOutput };
         case 'proxy.drain-egress-blocks':
           return { hosts: egressBlockedHosts };
         case 'proxy.drain-allowed-hosts':
@@ -739,8 +742,8 @@ describe('aisdk runner — parity', () => {
   });
 
   it('dispatches a catalog host tool over tool.execute-host', async () => {
-    // Connector-backed MCP tools reach this runner exactly this way — they are
-    // host-side in @ax/mcp-client and arrive as ordinary host descriptors.
+    // Every `executesIn: 'host'` catalog tool reaches this runner this way.
+    // Connector tools don't: they come through `tools/connector-tools.ts`.
     toolCatalog = [
       {
         name: 'linear_search',
@@ -761,6 +764,89 @@ describe('aisdk runner — parity', () => {
     expect((exec!.payload as { call: { name: string; input: unknown } }).call).toMatchObject(
       { name: 'linear_search', input: { q: 'bug' } },
     );
+  });
+
+  // -------------------------------------------------------------------------
+  // TASK-1259. A host tool that turns a request down returns `{ ok: false,
+  // message }` (the convention beside `tool.execute-host` in @ax/ipc-protocol).
+  // Through the REAL loop and REAL ai@7, that must reach the host marked as a
+  // failure on both surfaces the person reads, AND reach the model as an error
+  // carrying the refusal's own text. The success row below is the control: a
+  // success that says `ok: true` and carries a message stays unflagged.
+  // -------------------------------------------------------------------------
+  const RESTART_CATALOG = [
+    {
+      name: 'restart_with_services',
+      description: 'restart with services',
+      inputSchema: { type: 'object', properties: { set: { type: 'string' } } },
+      executesIn: 'host',
+    },
+  ];
+
+  it('publishes a host tool refusal as a FAILED tool result, on the wire, in the turn, and to the model (TASK-1259)', async () => {
+    toolCatalog = RESTART_CATALOG;
+    hostToolOutput = { ok: false, message: 'Two service sets are already running.' };
+    const text = `Error: ${JSON.stringify(hostToolOutput)}`;
+    scriptedModel.mockReturnValue(
+      modelReplaying([toolStep('restart_with_services', { set: 'pg' }), textStep('two are running already')]),
+    );
+    inboxEntries = [userMessage('start the database')];
+
+    await expect(main()).resolves.toBe(0);
+
+    // 1. Live: what the UI renders while the turn is running.
+    expect(chunks().find((c) => c.kind === 'tool-result')).toMatchObject({
+      toolCallId: 'c1',
+      isError: true,
+      output: text,
+    });
+
+    // 2. Durable: what a reload, and the model resuming from the thread, reads.
+    expect(turnEnds().find((t) => t.role === 'tool')!.contentBlocks).toEqual([
+      expect.objectContaining({ type: 'tool_result', tool_use_id: 'c1', is_error: true, content: text }),
+    ]);
+
+    // 3. Model: the next provider call carries the refusal as an error result.
+    const toolMessage = (sentPrompts[1] as Array<{ role: string; content: unknown }>).find(
+      (m) => m.role === 'tool',
+    );
+    expect(toolMessage!.content).toEqual([
+      expect.objectContaining({
+        type: 'tool-result',
+        toolCallId: 'c1',
+        output: { type: 'error-text', value: text },
+      }),
+    ]);
+  });
+
+  it('publishes a host tool success that says ok: true with no failure flag on any surface', async () => {
+    toolCatalog = RESTART_CATALOG;
+    hostToolOutput = { ok: true, message: 'Restarting.' };
+    scriptedModel.mockReturnValue(
+      modelReplaying([toolStep('restart_with_services', { set: 'pg' }), textStep('two are running already')]),
+    );
+    inboxEntries = [userMessage('start the database')];
+
+    await expect(main()).resolves.toBe(0);
+
+    const resultChunk = chunks().find((c) => c.kind === 'tool-result');
+    expect(resultChunk).toBeDefined();
+    expect(resultChunk).not.toHaveProperty('isError');
+
+    const okBlock = (turnEnds().find((t) => t.role === 'tool')!.contentBlocks as Array<Record<string, unknown>>)[0];
+    expect(okBlock).toBeDefined();
+    expect(okBlock).not.toHaveProperty('is_error');
+
+    const toolMessage = (sentPrompts[1] as Array<{ role: string; content: unknown }>).find(
+      (m) => m.role === 'tool',
+    );
+    expect(toolMessage!.content).toEqual([
+      expect.objectContaining({
+        type: 'tool-result',
+        toolCallId: 'c1',
+        output: { type: 'text', value: '{"ok":true,"message":"Restarting."}' },
+      }),
+    ]);
   });
 
   // The upload + attachment-translation row. This one exercises the whole

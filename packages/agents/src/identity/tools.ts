@@ -37,10 +37,10 @@ import {
 // They call the `agents:identity:*` hooks on the bus — the same registered
 // surface, checks and `returns` schemas a person's editor goes through — so
 // the agent's writes are scanned, capped and compare-and-set exactly like a
-// person's. Executors never throw: a host tool cannot mark its own result as
-// an error to the model (only a throw does, and that path redacts the
-// message), so every failure is an `ok: false` result whose message says, on
-// its own, that nothing was saved. A hook's `forbidden`, `not-found` or
+// person's. Executors never throw: a throw reaches the model redacted, so
+// every failure is an `ok: false` result whose message says, on its own, that
+// nothing was saved. Both runners flag that shape as a failed tool result
+// (`isToolRefusal` in @ax/ipc-protocol). A hook's `forbidden`, `not-found` or
 // `invalid-payload` throw is `not-allowed` (retrying cannot help); any other
 // throw is `unavailable` (it may).
 //

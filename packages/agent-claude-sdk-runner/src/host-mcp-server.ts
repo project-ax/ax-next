@@ -34,6 +34,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import {
   ToolExecuteHostResponseSchema,
+  isToolRefusal,
   type IpcClient,
   type ToolDescriptor,
 } from '@ax/ipc-protocol';
@@ -153,7 +154,10 @@ export function buildHostToolEntries(
           // Defensive re-parse — the IpcClient already validates, but we
           // want a narrowed local type + to never trust the shape blindly.
           const parsed = ToolExecuteHostResponseSchema.parse(raw);
-          return renderOutput(parsed.output);
+          const rendered = renderOutput(parsed.output);
+          // The CLI turns `isError` into a `tool_result` with `is_error: true` and the
+          // same text (TASK-1259). host-tool-refusal-real-sdk.e2e.test.ts pins that.
+          return isToolRefusal(parsed.output) ? { ...rendered, isError: true } : rendered;
         } catch (err) {
           const message =
             err instanceof Error ? err.message : String(err);
