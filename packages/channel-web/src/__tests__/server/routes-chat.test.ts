@@ -1541,6 +1541,41 @@ describe('@ax/channel-web POST /api/chat/messages', () => {
     expect(got.conversation.activeReqId).toBe(body.reqId);
   });
 
+  it('12b. a follow-up turn whose session was replaced after the route read the row keeps the new one', async () => {
+    const booted = await boot({
+      user: { id: 'userA', isAdmin: false },
+      allowedFor: new Set(['userA']),
+    });
+    harnesses.push(booted.harness);
+    const { bus } = booted.harness;
+    const asOwner = booted.harness.ctx({ userId: 'userA' });
+    const { conversationId } = await bus.call<ConvCreateInput, ConvCreateOutput>(
+      'conversations:create', asOwner, { userId: 'userA', agentId: 'agt_test' },
+    );
+    await bus.call('conversations:bind-session', asOwner, { conversationId, sessionId: 'sess_old', reqId: 'req-priorprior01' });
+
+    // Right before the route's bind, another message's turn names the next sandbox.
+    const realCall = bus.call.bind(bus) as (...a: unknown[]) => Promise<unknown>;
+    let replaced = false;
+    const callSpy = vi.spyOn(bus, 'call').mockImplementation(async (hookName: string, ...rest: unknown[]) => {
+      if (hookName === 'conversations:bind-session' && !replaced) {
+        replaced = true;
+        await realCall(hookName, asOwner, { conversationId, sessionId: 'sess_new', reqId: 'req-otherother01' });
+      }
+      return realCall(hookName, ...rest);
+    });
+    const r = await postMessage(booted.port, {
+      conversationId, agentId: 'agt_test', contentBlocks: [{ type: 'text', text: 'follow-up' }],
+    });
+    callSpy.mockRestore();
+    expect(r.status).toBe(202);
+    const { reqId } = (await r.json()) as { reqId: string };
+    const got = await bus.call<unknown, { conversation: { activeSessionId: string | null; activeReqId: string | null } }>(
+      'conversations:get', asOwner, { conversationId, userId: 'userA' },
+    );
+    expect(got.conversation).toMatchObject({ activeSessionId: 'sess_new', activeReqId: reqId });
+  });
+
   it('13. (TASK-89) happy path: active_req_id is bound BEFORE the 202, binding exactly once (no added latency)', async () => {
     // The early bind is authoritative but must not cost the common case
     // anything: when the bind lands first try, the route calls

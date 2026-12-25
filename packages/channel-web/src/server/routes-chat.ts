@@ -302,47 +302,86 @@ const BIND_TOTAL_BUDGET_MS = 400;
 const BIND_BACKOFF_INITIAL_MS = 25;
 const BIND_BACKOFF_MAX_MS = 150;
 
+/** Why a message isn't taken, as the browser is told. */
+interface Refusal {
+  status: number;
+  error: string;
+}
+/** What a message needs of its conversation: the session it names (null: none), or why it can't have it. */
+type RowForMessage = { activeSessionId: string | null } | Refusal;
+
+const BIND_UNAVAILABLE: Refusal = { status: 503, error: 'bind-unavailable' };
+
 /**
- * Bind `active_req_id` (+ the chosen sessionId) on the conversation row,
+ * Bind `active_req_id` (+ the session) on the conversation row,
  * authoritatively: retry within `BIND_TOTAL_BUDGET_MS` of capped-exponential
- * backoff. Returns `true` once the bind lands, `false` if it can't be
- * established within the budget (caller 503s the POST).
+ * backoff. Returns null once the bind lands, else why the POST is refused:
+ * `BIND_UNAVAILABLE` (503) if it can't be established within the budget.
+ *
+ * It binds the session the row named when it was read (`seenSessionId`), and
+ * only while the row still names it. Meanwhile (saving files takes a while) the
+ * orchestrator may have closed that session's sandbox and named the next one.
+ * Writing the old one back would give this conversation two sandboxes. So on
+ * `conflict` we read the row again, at once, and go by what it names now. That
+ * is ordinary and isn't logged. It also covers a bind that landed though it was
+ * reported as failed: the row then names what we wrote.
  *
  * `conversations:bind-session` is gated via `bus.hasService` (NOT a manifest
  * call — same convention the orchestrator uses for this hook). When it's
- * absent the bind can NEVER land, so we return `false` immediately: a 202 for
+ * absent the bind can NEVER land, so we refuse immediately: a 202 for
  * an un-openable reqId is exactly the failure this closes. In prod the k8s
  * preset always co-deploys @ax/conversations, so this branch is unreachable
  * there; it's the contract-honoring fallback for a degenerate preset.
  *
  * The `chat_bind_session_failed` telemetry is preserved — it fires on every
- * failed attempt (so a flaky bind that eventually succeeds still leaves a
- * trail), with the attempt count for triage.
+ * attempt that fails for another reason (so a flaky bind that eventually
+ * succeeds still leaves a trail), with the attempt count for triage.
  */
 export async function bindActiveReqIdAuthoritative(
   bus: HookBus,
   ctx: AgentContext,
-  bind: { conversationId: string; sessionId: string; reqId: string },
-): Promise<boolean> {
+  bind: {
+    conversationId: string;
+    reqId: string;
+    seenSessionId: string | null;
+    /** Bound when the row names no session. */
+    placeholderSessionId: string;
+  },
+  readRow: () => Promise<RowForMessage>,
+): Promise<Refusal | null> {
   if (!bus.hasService('conversations:bind-session')) {
-    return false;
+    return BIND_UNAVAILABLE;
   }
   const deadline = Date.now() + BIND_TOTAL_BUDGET_MS;
   let backoff = BIND_BACKOFF_INITIAL_MS;
   let attempt = 0;
+  let seen = bind.seenSessionId;
+  let rowChanged = false;
   for (;;) {
     attempt += 1;
     try {
+      if (rowChanged) {
+        const row = await readRow();
+        if ('error' in row) return row;
+        seen = row.activeSessionId;
+        rowChanged = false;
+      }
       await bus.call<
-        { conversationId: string; sessionId: string; reqId: string },
+        { conversationId: string; sessionId: string; reqId: string; expectedSessionId: string | null },
         unknown
       >('conversations:bind-session', ctx, {
         conversationId: bind.conversationId,
-        sessionId: bind.sessionId,
+        sessionId: seen ?? bind.placeholderSessionId,
         reqId: bind.reqId,
+        expectedSessionId: seen,
       });
-      return true;
+      return null;
     } catch (err) {
+      if (err instanceof PluginError && err.code === 'conflict') {
+        if (Date.now() >= deadline) return BIND_UNAVAILABLE;
+        rowChanged = true;
+        continue;
+      }
       ctx.logger.warn('chat_bind_session_failed', {
         plugin: PLUGIN_NAME,
         conversationId: bind.conversationId,
@@ -353,7 +392,7 @@ export async function bindActiveReqIdAuthoritative(
             : String(err),
       });
       const remaining = deadline - Date.now();
-      if (remaining <= 0) return false;
+      if (remaining <= 0) return BIND_UNAVAILABLE;
       const wait = Math.min(backoff, remaining);
       await new Promise<void>((resolve) => setTimeout(resolve, wait));
       backoff = Math.min(backoff * 2, BIND_BACKOFF_MAX_MS);
@@ -529,6 +568,47 @@ export function createChatRouteHandlers(deps: ChatRouteDeps) {
       // bind below preserves it instead of clobbering with a placeholder
       // (would defeat the orchestrator's J6 routing — see comment there).
       let existingActiveSessionId: string | null = null;
+      // Asked again when the bind finds that the row has changed, so a message
+      // isn't let through that this would refuse.
+      const readRow = async (conversationId: string): Promise<RowForMessage> => {
+        try {
+          const { conversation } = await bus.call<
+            ConversationsGetInput,
+            ConversationsGetOutput
+          >('conversations:get', initCtx, { conversationId, userId });
+          if (conversation.origin !== 'web') {
+            // Routine histories and Slack DM threads cannot become interactive
+            // chats here: their turns come from somewhere else, and a web turn
+            // would fork the thread. Missing or malformed provider metadata
+            // cannot grant that capability either.
+            //
+            // TASK-1093: refused with its OWN code, not as "not found". The
+            // conversation is the caller's (conversations:get checked), so
+            // saying it exists leaks nothing, and a page that still offers a
+            // composer over it can then say why instead of "it may have been
+            // deleted". 409, like `not-authored`: the request conflicts with
+            // the conversation's state, not with who is asking (that is 403).
+            return { status: 409, error: 'conversation-read-only' };
+          }
+          if (conversation.agentId !== body.agentId) {
+            // I10 — session-agent immutability. The conversation's agent
+            // was frozen at create; sending a different agentId on a
+            // follow-up turn is a client bug or a tampered request.
+            return { status: 400, error: 'agent-mismatch' };
+          }
+          return { activeSessionId: conversation.activeSessionId };
+        } catch (err) {
+          if (err instanceof PluginError) {
+            // not-found OR forbidden BOTH collapse to 404 — we never tell
+            // a foreign caller "this conversation exists but isn't yours."
+            // (J9 — same posture as the SSE handler.)
+            if (err.code === 'not-found' || err.code === 'forbidden') {
+              return { status: 404, error: 'conversation-not-found' };
+            }
+          }
+          throw err;
+        }
+      };
       /*
         This message is creating its chat. If a later step refuses it (a file
         that is not there, storage full, a bind that cannot land), the chat is
@@ -574,50 +654,13 @@ export function createChatRouteHandlers(deps: ChatRouteDeps) {
         conversationId = created.conversationId;
         createdHere = true;
       } else {
-        try {
-          const got = await bus.call<
-            ConversationsGetInput,
-            ConversationsGetOutput
-          >('conversations:get', initCtx, {
-            conversationId: body.conversationId,
-            userId,
-          });
-          if (got.conversation.origin !== 'web') {
-            // Routine histories and Slack DM threads cannot become interactive
-            // chats here: their turns come from somewhere else, and a web turn
-            // would fork the thread. Missing or malformed provider metadata
-            // cannot grant that capability either.
-            //
-            // TASK-1093: refused with its OWN code, not as "not found". The
-            // conversation is the caller's (conversations:get checked), so
-            // saying it exists leaks nothing, and a page that still offers a
-            // composer over it can then say why instead of "it may have been
-            // deleted". 409, like `not-authored`: the request conflicts with
-            // the conversation's state, not with who is asking (that is 403).
-            res.status(409).json({ error: 'conversation-read-only' });
-            return;
-          }
-          if (got.conversation.agentId !== body.agentId) {
-            // I10 — session-agent immutability. The conversation's agent
-            // was frozen at create; sending a different agentId on a
-            // follow-up turn is a client bug or a tampered request.
-            res.status(400).json({ error: 'agent-mismatch' });
-            return;
-          }
-          conversationId = got.conversation.conversationId;
-          existingActiveSessionId = got.conversation.activeSessionId;
-        } catch (err) {
-          if (err instanceof PluginError) {
-            // not-found OR forbidden BOTH collapse to 404 — we never tell
-            // a foreign caller "this conversation exists but isn't yours."
-            // (J9 — same posture as the SSE handler.)
-            if (err.code === 'not-found' || err.code === 'forbidden') {
-              res.status(404).json({ error: 'conversation-not-found' });
-              return;
-            }
-          }
-          throw err;
+        const row = await readRow(body.conversationId);
+        if ('error' in row) {
+          res.status(row.status).json({ error: row.error });
+          return;
         }
+        conversationId = body.conversationId;
+        existingActiveSessionId = row.activeSessionId;
       }
 
       // 4.5) Commit any attachment_ref blocks. The wire allows them as
@@ -745,6 +788,8 @@ export function createChatRouteHandlers(deps: ChatRouteDeps) {
       //     a live sandbox or fresh-spawn. A placeholder makes
       //     `session:is-alive` return false and forces fresh-spawn even
       //     when the live session is reachable.
+      // Only while the row still names what we read: see
+      // bindActiveReqIdAuthoritative.
       //
       // TASK-89 — the bind is AUTHORITATIVE: it retries within a small
       // budget, and if it still can't land we 503 the POST (the client
@@ -752,15 +797,15 @@ export function createChatRouteHandlers(deps: ChatRouteDeps) {
       // whose stream can never open. The happy path binds first try, so no
       // added latency — 202 as before. We have NOT dispatched agent:invoke
       // yet, so a 503 here starts no turn (nothing to duplicate).
-      const sessionIdToBind = existingActiveSessionId ?? placeholderSessionId;
-      const bound = await bindActiveReqIdAuthoritative(bus, agentInvokeCtx, {
-        conversationId,
-        sessionId: sessionIdToBind,
-        reqId,
-      });
-      if (!bound) {
+      const refusal = await bindActiveReqIdAuthoritative(
+        bus,
+        agentInvokeCtx,
+        { conversationId, reqId, seenSessionId: existingActiveSessionId, placeholderSessionId },
+        () => readRow(conversationId),
+      );
+      if (refusal !== null) {
         await dropCreated();
-        res.status(503).json({ error: 'bind-unavailable' });
+        res.status(refusal.status).json({ error: refusal.error });
         return;
       }
 

@@ -1894,7 +1894,7 @@ describe('restart_with_services (dev services on demand)', () => {
       });
 
       // A retry that bound is R19 bound, late: N2 is strict over the new
-      // session again. A stale writer (a POST that read the old session) that
+      // session again. A stale writer (a message just joining the old session) that
       // binds the old session after the terminate is newer, and keeps the row.
       it('(guard) a retry that bound makes the moved-request bind strict again', async () => {
         let release!: () => void;

@@ -3458,8 +3458,9 @@ export function createOrchestrator(
   const openingSessions = new Map<string, Promise<void>>();
   // The same when the routing retires a session: from that decision until the
   // message that caused it is in the new sandbox. By conversation, not by session:
-  // the web app writes back whatever it read a moment before, so the row can name
-  // the old session by then, or none, or one that never opened.
+  // a message that was just joining the old session can still put it back on the
+  // row (the routed path's bind has no condition), and closing that session then
+  // leaves the row naming none.
   const retiringConversations = new Map<string, Promise<void>>();
   /** Turns that find `id` in `holds` wait, until the function this returns is called. */
   function holdRouting(holds: Map<string, Promise<void>>, id: string): () => void {
@@ -4174,9 +4175,9 @@ export function createOrchestrator(
       // Stop during the swap past the note.
       // TASK-1226 — and only over the new session, which R19 bound. Anything
       // else on the row is newer, an unbound row included: it means a stale
-      // writer (a POST that read the old session) bound the old session after
-      // R19, and the old session's terminate cleared it. That newer request is
-      // opening its own sandbox and must own the row, so N2 leaves it.
+      // writer (a message that was just joining the old session) bound it after
+      // R19, and the old session's terminate cleared it. A message that reads
+      // the row then opens its own sandbox and must own it, so N2 leaves it.
       // Unless R19 failed (not a conflict: a database error, say) and so did
       // its retry after the old session's terminate (TASK-1258). Then N2
       // binds as R19 would have, over the old session or an unbound row: if
@@ -4743,8 +4744,7 @@ export function createOrchestrator(
     // Undefined when routing never read the row: step 7 binds as it always did.
     let rowSessionSeen: string | null | undefined;
     // The session this turn retired, if it did. The late bind writes over that one
-    // too: a message that waits for this turn may have written back what it read
-    // before (the web app does).
+    // too: a message that was just joining it can have put it back.
     let retiredSessionId: string | null = null;
     // Gate on the peer hooks being actually registered. CLI canary and
     // mcp-client e2e drive the orchestrator without @ax/conversations

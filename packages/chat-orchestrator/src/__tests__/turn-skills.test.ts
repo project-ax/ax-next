@@ -130,6 +130,7 @@ async function setup(opts: SetupOptions = {}) {
       const { sessionId, entry } = input as { sessionId: string; entry: { type: string; reqId: string } };
       if (entry.type === 'user-message') {
         await arriveAt('queue', entry.reqId);
+        if (!live.has(sessionId)) throw new Error('unknown session');
         queued.push({ sessionId, reqId: entry.reqId });
       }
       return { cursor: 0 };
@@ -269,7 +270,7 @@ async function setup(opts: SetupOptions = {}) {
   };
 
   let n = 0;
-  return {
+  const api = {
     list, takesMs, asked, agentRow, opened, queued, terminated, resolvedConnectors, turnErrors, logs, endTurn, endUnnamedTurn, answerDecision, h,
     /** Send the next message. It would open a sandbox called `s-<n>`, and its request is `req-<n>`. */
     send(o: Sender = {}) {
@@ -290,8 +291,8 @@ async function setup(opts: SetupOptions = {}) {
     },
     /** Send a message, let the runner answer it, and say which sandbox did. */
     async turn(o: Sender = {}): Promise<string> {
-      const { reqId, outcome } = this.send(o);
-      const sessionId = await this.sandboxOf(reqId);
+      const { reqId, outcome } = api.send(o);
+      const sessionId = await api.sandboxOf(reqId);
       await endTurn(sessionId, reqId, [], o.conversationId);
       expect(await outcome).toEqual({ kind: 'complete', messages: [] });
       return sessionId;
@@ -312,9 +313,29 @@ async function setup(opts: SetupOptions = {}) {
       stops.set(`${step} ${reqId}`, { reach, until });
       return { reached, goOn, fail };
     },
-    /** As the web app does when a message comes in: it writes back the sandbox it read a moment ago. */
     conversationNames: (sessionId: string) => { activeSession.set('conv-1', sessionId); },
-    conversationNamesNone: () => { activeSession.delete('conv-1'); },
+    conversationNow: () => activeSession.get('conv-1') ?? null,
+    /**
+     * A message from the web app. It reads what the conversation names now, and
+     * writes that back in `send`, if it is still true. If not, it reads again.
+     */
+    webMessage: () => {
+      const read = () => activeSession.get('conv-1') ?? null;
+      let seen = read();
+      return {
+        send: async () => {
+          const { sessionId, reqId } = { sessionId: `s-${n + 1}`, reqId: `req-${n + 1}` };
+          const bind = () => h.bus.call('conversations:bind-session', ctxFor({ sessionId, reqId }), {
+            conversationId: 'conv-1', sessionId: seen ?? sessionId, reqId, expectedSessionId: seen,
+          });
+          await bind().catch(() => {
+            seen = read();
+            return bind();
+          });
+          return api.send();
+        },
+      };
+    },
     /** Until a message is in some sandbox, or says that it waits for one. Nothing more happens to it then. */
     async settled(reqId: string): Promise<void> {
       await vi.waitFor(() => {
@@ -325,6 +346,7 @@ async function setup(opts: SetupOptions = {}) {
     respawnReasons: () => logs.filter((l) => l.msg === 'stale_session_respawn').map((l) => l.reason),
     close: () => { for (const exit of exits) exit(); },
   };
+  return api;
 }
 
 /** Do this as if so many minutes had passed. */
@@ -642,10 +664,8 @@ describe("a changed skill list reaches the agent at its next message", () => {
     it.each<[string, { step: Step; names?: Change; change?: Change }]>([
       ['the conversation still names the old one', { step: 'bind' }],
       ['the conversation names the new one', { step: 'terminate' }],
-      ['the message itself wrote the old one back', { step: 'terminate', names: (t) => t.conversationNames('s-1') }],
+      ['the old one was put back', { step: 'terminate', names: (t) => t.conversationNames('s-1') }],
       ['the new one is still opening', { step: 'open' }],
-      ['the message wrote the old one back, and closing that one took it off again', { step: 'open', names: (t) => t.conversationNamesNone() }],
-      ['the message wrote the old one back after it was closed', { step: 'open', names: (t) => t.conversationNames('s-1') }],
       ['it closes for another reason: the agent was given a connector', { step: 'bind', change: addConnector }],
     ])('%s', async (_when, { step, names, change = editSkill }) => {
       const t = await setup();
@@ -700,7 +720,7 @@ describe("a changed skill list reaches the agent at its next message", () => {
       closes.goOn();
       const sandboxes = [await t.sandboxOf(first.reqId), await t.sandboxOf(second.reqId)];
       expect(t.queued.map((q) => q.reqId)).toEqual(['req-1', 'req-3', 'req-2']);
-      expect(sandboxes[0]).toBe('s-3');
+      expect(sandboxes).toEqual(['s-3', 's-3']);
       await t.endTurn(sandboxes[0]!, first.reqId);
       await t.endTurn(sandboxes[1]!, second.reqId);
       const complete = { kind: 'complete', messages: [] };
@@ -734,21 +754,101 @@ describe("a changed skill list reaches the agent at its next message", () => {
       t.close();
     });
 
-    it.each<[string, { step: Step; writtenBack?: true; sandbox: string }]>([
+    // The web app reads the conversation, saves the message's files, and writes back
+    // what it read, if that is still true.
+    it.each<[string, Step | 'after']>([
+      ['the conversation names the new one', 'terminate'],
+      ['the new one is opening', 'open'],
+      ['the new one is about to get the message that opened it', 'queue'],
+      ['all is done', 'after'],
+    ])('a web message that came before the closing, and is sent when %s', async (_when, step) => {
+      const t = await setup();
+      await t.turn();
+      editSkill(t);
+      const web = t.webMessage();
+      const stop = t.stopAt(step === 'after' ? 'queue' : step, 'req-2');
+      const first = t.send();
+      await stop.reached;
+      if (step === 'after') {
+        stop.goOn();
+        await t.sandboxOf(first.reqId);
+      }
+      const second = await web.send();
+      await t.settled(second.reqId);
+      stop.goOn();
+      expect([await t.sandboxOf(first.reqId), await t.sandboxOf(second.reqId)]).toEqual(['s-2', 's-2']);
+      expect(t.opened.map((o) => o.sessionId)).toEqual(['s-1', 's-2']);
+      t.close();
+    });
+
+    // A message that joins a sandbox puts its request on the conversation, with that
+    // sandbox. It doesn't look whether it is still named: here the write is slow.
+    it.each<[string, Step, string | null]>([
+      ['while that one is closed, which takes it off again', 'terminate', null],
+      ['after that one was closed', 'open', 's-1'],
+    ])('a message that was just joining the old one writes it back %s', async (_when, step, named) => {
+      const t = await setup();
+      await t.turn();
+      const joining = t.send();
+      const joins = t.stopAt('bind', joining.reqId);
+      await joins.reached;
+      addConnector(t);
+      const opens = t.stopAt('open', 'req-3');
+      const at = step === 'open' ? opens : t.stopAt(step, 'req-3');
+      const first = t.send();
+      await at.reached;
+      joins.goOn();
+      await vi.waitFor(() => expect(t.conversationNow()).toBe('s-1'));
+      if (at !== opens) at.goOn();
+      await opens.reached;
+      expect(t.conversationNow()).toBe(named);
+      const next = t.send();
+      await t.settled(next.reqId);
+      opens.goOn();
+      expect([await t.sandboxOf(first.reqId), await t.sandboxOf(next.reqId)]).toEqual(['s-3', 's-3']);
+      expect(t.opened.map((o) => o.sessionId)).toEqual(['s-1', 's-3']);
+      // Its own sandbox was closed under it, as for any message that had joined.
+      expect(await joining.outcome).toMatchObject({ kind: 'terminated' });
+      t.close();
+    });
+
+    it('three web messages at once: the first closes the old one, the second came before that, the third while it closes', async () => {
+      const t = await setup();
+      await t.turn();
+      editSkill(t);
+      const early = t.webMessage();
+      const closes = t.stopAt('terminate', 'req-2');
+      const opens = t.stopAt('open', 'req-2');
+      const first = await t.webMessage().send();
+      await closes.reached;
+      const second = await early.send();
+      closes.goOn();
+      await opens.reached;
+      const third = await t.webMessage().send();
+      await t.settled(second.reqId);
+      await t.settled(third.reqId);
+      opens.goOn();
+      const all = [first, second, third];
+      expect(await Promise.all(all.map((m) => t.sandboxOf(m.reqId)))).toEqual(['s-2', 's-2', 's-2']);
+      expect(t.opened.map((o) => o.sessionId)).toEqual(['s-1', 's-2']);
+      t.close();
+    });
+
+    it.each<[string, { step: Step; putBack?: true; sandbox: string }]>([
       ['the old one cannot be closed', { step: 'terminate', sandbox: 's-2' }],
-      ['the old one cannot be closed, and the message wrote it back', { step: 'terminate', writtenBack: true, sandbox: 's-2' }],
+      ['the old one cannot be closed, and it was put back', { step: 'terminate', putBack: true, sandbox: 's-2' }],
       ['the conversation cannot be written', { step: 'bind', sandbox: 's-2' }],
       ['the new one does not open', { step: 'open', sandbox: 's-3' }],
       // It still runs, but it is being killed: nobody may join it.
       ['the new one does not take the message', { step: 'queue', sandbox: 's-3' }],
-    ])('and it does not wait for ever when %s', async (_what, { step, writtenBack, sandbox }) => {
+    ])('and it does not wait for ever when %s', async (_what, { step, putBack, sandbox }) => {
       const t = await setup();
       await t.turn();
       editSkill(t);
       const stop = t.stopAt(step, 'req-2');
       const first = t.send();
       await stop.reached;
-      if (writtenBack) t.conversationNames('s-1');
+      if (putBack) t.conversationNames('s-1');
       const second = t.send();
       await t.settled(second.reqId);
       stop.fail();
@@ -768,7 +868,7 @@ describe("a changed skill list reaches the agent at its next message", () => {
     });
 
     // It may still run, but with nothing it needs.
-    it('a sandbox that could not be closed is never joined again, even when a message writes it back later', async () => {
+    it('a sandbox that could not be closed is never joined again, even when it is put back later', async () => {
       const t = await setup();
       await t.turn();
       editSkill(t);
