@@ -3,7 +3,9 @@
  * without pushing the buttons under it out of view.
  *
  * It has the page's own colour behind it and not `InsetBlock`'s: in the dark theme that one is the colour of the cards and
- * dialogs this stands in, and nothing would tell somebody else's words from ours.
+ * dialogs this stands in, and nothing would tell somebody else's words from ours. It is a little see-through only because
+ * a composite can't use the plain colour: that class would come after the package's own, and undo what its parts do for
+ * high contrast (`composites-css.test.ts`).
  *
  * It is a named group, and a Tab stop only while there is more in it than it shows: then the keyboard has to reach it to
  * scroll it. Some systems hide the scrollbar until something moves, so a line under the box says there is more.
@@ -35,7 +37,7 @@ export const ReadingBox = defineComposite({
     const overflows = useOverflows(box);
     return (
       <Stack gap="xs">
-        <div className="ax-box-border ax-break-words ax-rounded-md ax-bg-canvas ax-p-md ax-font-sans ax-text-fg">
+        <div className="ax-box-border ax-break-words ax-rounded-md ax-bg-canvas/90 ax-p-md ax-font-sans ax-text-fg">
           <div
             ref={box}
             role="group"
