@@ -168,6 +168,18 @@ describe('looking for a skill', () => {
     expect(titles()).toEqual(all);
   });
 
+  it('takes each word by itself, wherever it is', async () => {
+    skillsServer(NINE);
+    open();
+    await ready();
+    type('triage noor');
+    expect(titles()).toEqual(['Ticket triage']);
+    type('customers  brand');
+    expect(titles()).toEqual(['Brand voice']);
+    type('brand noor');
+    expect(titles()).toEqual([]);
+  });
+
   it('says when nothing matches, and keeps the field', async () => {
     skillsServer(NINE);
     open();

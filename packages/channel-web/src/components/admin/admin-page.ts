@@ -10,7 +10,7 @@ export const ADMIN_PAGES: Record<AdminTabId, { title: string; description: strin
   },
   skills: {
     title: 'Skills',
-    description: 'The company’s skills, which every agent has. Everyone’s own are in the workspace, under Skills.',
+    description: 'The company’s skills, which every agent has.',
   },
   sites: {
     title: 'Sites',

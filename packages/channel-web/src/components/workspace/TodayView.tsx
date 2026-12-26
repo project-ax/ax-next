@@ -351,7 +351,8 @@ export function TodayView({
           : `${WORDS[waiting] ?? `${waiting} things`} ${waiting === 1 ? 'is' : 'are'} waiting on you.`;
 
   /*
-    A COUNT IS ONLY RENDERED WHEN IT IS POSITIVE.
+    A COUNT IS ONLY RENDERED WHEN IT IS POSITIVE, and how many wait on you is in
+    the headline already, over the list of them.
 
     This line used to read "0 agents working · 0 waiting on you" beside a green
     tick whenever the workspace was quiet — a reassuring report on a system we
@@ -362,14 +363,7 @@ export function TodayView({
     is happening": it is "we did not look". A zero is a claim; an absent line
     is the truth.
   */
-  const summary: string[] = [];
-  if (working.length > 0) {
-    summary.push(
-      `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working`,
-    );
-  }
-  if (waiting > 0) summary.push(`${waiting} waiting on you`);
-
+  const summary = working.length === 0 ? null : `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working`;
 
   /*
     The hint describes an action on a row that exists. Rendered over an empty
@@ -446,10 +440,10 @@ export function TodayView({
       actions={filterControl}
       footer={composer}
     >
-      {readable && summary.length > 0 && (
+      {readable && summary !== null && (
         <Inline gap="sm">
           <Icon icon={CheckCircle2} tone="accent" />
-          <Text role="meta">{summary.join(' · ')}</Text>
+          <Text role="meta">{summary}</Text>
         </Inline>
       )}
 

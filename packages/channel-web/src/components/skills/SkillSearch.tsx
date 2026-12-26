@@ -7,8 +7,10 @@ import { Text, TextField } from '@project-ax/ui';
 /** With more skills than this, the list gets a search field. */
 const A_LOT = 8;
 
-function matches(skill: SkillItem, words: string): boolean {
-  return [skill.title, skill.description, skill.author ?? ''].some((text) => text.toLowerCase().includes(words));
+/** Each word is looked for by itself, so they can be of its name, what it's for and whose it is. */
+function matches(skill: SkillItem, words: readonly string[]): boolean {
+  const texts = [skill.title, skill.description, skill.author ?? ''].map((text) => text.toLowerCase());
+  return words.every((word) => texts.some((text) => text.includes(word)));
 }
 
 export interface FoundSkills {
@@ -22,7 +24,7 @@ export interface FoundSkills {
 export function useSkillSearch(skills: readonly SkillItem[]): FoundSkills {
   const [search, setSearch] = useState('');
   const many = skills.length > A_LOT;
-  const found = many ? skills.filter((s) => matches(s, search.trim().toLowerCase())) : skills;
+  const found = many ? skills.filter((s) => matches(s, search.trim().toLowerCase().split(/\s+/))) : skills;
   return {
     field: many && (
       <>
