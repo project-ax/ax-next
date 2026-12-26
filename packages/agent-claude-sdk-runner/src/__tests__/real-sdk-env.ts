@@ -28,7 +28,10 @@ export const OFFLINE_ENV = {
  * `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX` or `CLAUDE_CODE_ENTRYPOINT` would also
  * reroute or re-identify the CLI.
  *
- * That is a three-prefix denylist, not everything the CLI reads. Other
+ * And minus `XDG_CONFIG_HOME`, which sends the CLI to another folder than the
+ * test's home for a login. GitHub's machines set it. A sandbox has none.
+ *
+ * That is a denylist, not everything the CLI reads. Other
  * variables it honours pass through untouched: `ENABLE_TOOL_SEARCH`,
  * `MAX_THINKING_TOKENS`, `DISABLE_*`, `MCP_*` and the like. A test that
  * depends on one of those being unset has to delete it itself.
@@ -40,7 +43,7 @@ export function stripClaudeCodeEnv(
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(env)) {
-    if (k === 'CLAUDECODE' || k.startsWith('CLAUDE_') || k.startsWith('ANTHROPIC_')) continue;
+    if (k === 'CLAUDECODE' || k === 'XDG_CONFIG_HOME' || k.startsWith('CLAUDE_') || k.startsWith('ANTHROPIC_')) continue;
     out[k] = v;
   }
   return out;

@@ -4,6 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { OFFLINE_ENV, stripClaudeCodeEnv } from './real-sdk-env.js';
 
 describe('stripClaudeCodeEnv', () => {
+  // Where the CLI looks for a login. GitHub's machines set it, our sandboxes don't.
+  it('drops XDG_CONFIG_HOME, so that the CLI looks in the home the test gives it', () => {
+    expect(stripClaudeCodeEnv({ XDG_CONFIG_HOME: '/home/runner/.config', HOME: '/files' })).toEqual({ HOME: '/files' });
+  });
+
   it('drops CLAUDECODE, CLAUDE_* and ANTHROPIC_* and keeps the rest', () => {
     const out = stripClaudeCodeEnv({
       CLAUDECODE: '1',
