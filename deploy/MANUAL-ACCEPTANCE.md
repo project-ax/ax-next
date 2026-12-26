@@ -1116,9 +1116,10 @@ talk yourself into it.
       message box, and nothing is sent.
     - Back on its page, open the menu (`More actions`), then **Edit**. Change a line and
       press **Save**. The page has the new line, and a note says `Skill saved`.
-    - Menu, **Stop sharing**. It asks `Stop sharing Harbour note?` and says `Everyone’s
-      agents will forget it, except yours.` Say yes. It's gone from Sam's page and his
-      agents, and still on Dana's.
+    - Menu, **Stop sharing**. It asks `Stop sharing Harbour note?` and says `Everyone
+      else’s agents will forget it. Yours keep your own version.`, because the line she
+      just changed is only in hers. Say yes. It's gone from Sam's page and his agents, and
+      still on Dana's.
     - Menu, **Delete**. It asks `Delete Harbour note?` and says `Your agents will forget
       it.` Say yes. She's back on the list without it, and in a chat that was open all
       along Fern doesn't know it at the next message.

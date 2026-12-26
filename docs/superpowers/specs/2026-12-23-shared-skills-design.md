@@ -157,7 +157,7 @@ readable name is stored too, and the slug is made from it.
 
 1. **Share** asks "Share with everyone? Every agent at {company} will know it, once an admin says yes."
 2. Admins get a question on Today with the full steps. The first answer counts. An admin sharing their own skill
-   doesn't wait.
+   doesn't wait, and as nobody else reads it, their dialog has all that goes out, as plain text.
 3. On yes, that exact text goes live for everyone, with the author's name on it. On no, it stays private and the
    author is told.
 4. **Editing a shared skill:** you get your new version straight away. Everyone else keeps the last approved version
