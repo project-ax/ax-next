@@ -406,6 +406,33 @@ it('preserves the new stream binding while retiring the previous host session', 
   expect(reqIdDuringOpen).toBe('restart-request');
 });
 
+it('listens in the sandboxes it opened until they are gone, and in none from before a restart', async () => {
+  const hdl = makeHandle();
+  const h = await createTestHarness({ services: {
+    'agents:resolve': async () => ({ agent: { ...TEST_AGENT } }),
+    'session:queue-work': async () => ({ cursor: 0 }),
+    'session:terminate': async () => ({}),
+    'sandbox:open-session': async () => {
+      // Its inbox is there from inside the open.
+      duringOpen = await listening('mine');
+      return { runnerEndpoint: 'unix:///tmp/listening.sock', handle: hdl.handle };
+    },
+    'proxy:open-session': async () => ({ proxyEndpoint: 'tcp://127.0.0.1:1', caCertPem: 'CA', envMap: {}, proxyAuthToken: 'a'.repeat(32) }),
+    'proxy:close-session': async () => ({}),
+  }, plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/runner' }, keepAlive: true, chatTimeoutMs: 100, idleWindowMs: 60000 })] });
+  let duringOpen: boolean | undefined;
+  const listening = async (sessionId: string): Promise<boolean> =>
+    (await h.bus.call<{ sessionId: string }, { listening: boolean }>('agent:is-listening', ctxWith({}), { sessionId })).listening;
+
+  expect(await listening('previous-host-session')).toBe(false);
+  fireTurnEnd(h.bus, 'mine', 'r1');
+  await h.bus.call('agent:invoke', ctxWith({ sessionId: 'mine', reqId: 'r1' }), { message: { role: 'user', content: 'hi' } });
+  expect(duringOpen).toBe(true);
+  expect(await listening('mine')).toBe(true);
+  hdl.forceExit();
+  await vi.waitFor(async () => expect(await listening('mine')).toBe(false));
+});
+
 // TASK-811 — a connector attached to (or detached from) the agent mid-chat must
 // reach that chat's WARM session on its next turn. The runner loads its MCP
 // servers once, at spawn, so routing the next message into the old session

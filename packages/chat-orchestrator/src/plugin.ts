@@ -52,6 +52,9 @@ export function createChatOrchestratorPlugin(
         // (same convention as the conversations:* peers above), so they stay
         // OUT of `calls`.
         'agent:interrupt',
+        // Whether a session's agent is there to read its inbox. @ax/decisions
+        // asks before it leaves an approved call to the agent. Host-side only.
+        'agent:is-listening',
         // Dev services on demand (spec §3.2) — the two host tools' executors.
         `tool:execute:${RESTART_WITH_SERVICES}`,
         `tool:execute:${STOP_SERVICES}`,
@@ -313,6 +316,12 @@ export function createChatOrchestratorPlugin(
         'agent:interrupt',
         PLUGIN_NAME,
         async (ctx, input) => orch.interruptTurn(ctx, input),
+      );
+
+      bus.registerService<{ sessionId: string }, { listening: boolean }>(
+        'agent:is-listening',
+        PLUGIN_NAME,
+        async (_ctx, { sessionId }) => ({ listening: orch.isListening(sessionId) }),
       );
 
       bus.subscribe<{ outcome: AgentOutcome }>(

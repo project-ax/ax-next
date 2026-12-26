@@ -130,6 +130,48 @@ export async function conversationChannel(
   }
 }
 
+/** Whether a session's agent is there to read its inbox. Named once, like {@link CONVERSATION_METADATA_HOOK}. */
+export const IS_LISTENING_HOOK = 'agent:is-listening';
+
+/**
+ * The session that will read an answer to a call held in this conversation, or
+ * null when nobody will.
+ *
+ * The conversation's row alone can't say. It names its session until that ends
+ * in the open, and a host restart loses its sandboxes without a word: the row
+ * then names one that is gone, an answer queued there is read by nobody, and
+ * the page waits for the reply forever. So we ask the one that runs them. When
+ * it can't say, the session counts as gone, the safe direction above. Without
+ * one (`@ax/chat-orchestrator` isn't loaded) the row is all there is.
+ *
+ * Asked with `hasService` and not declared in the manifest: nothing here needs
+ * it at boot, and a declared edge to the orchestrator closes a cycle as soon as
+ * something it reaches calls us (TASK-759, `@ax/usage-limits`).
+ */
+export async function listeningSession(
+  bus: HookBus,
+  ctx: AgentContext,
+  conversationId: string,
+): Promise<string | null> {
+  const sessionId = (await conversationChannel(bus, ctx, conversationId))?.activeSessionId ?? null;
+  if (sessionId === null || !bus.hasService(IS_LISTENING_HOOK)) return sessionId;
+  try {
+    const { listening } = await bus.call<{ sessionId: string }, { listening: boolean }>(
+      IS_LISTENING_HOOK,
+      ctx,
+      { sessionId },
+    );
+    return listening === true ? sessionId : null;
+  } catch (err) {
+    ctx.logger.warn('decision_listening_lookup_failed', {
+      plugin: PLUGIN_NAME,
+      conversationId,
+      err: err instanceof Error ? err : new Error(String(err)),
+    });
+    return null;
+  }
+}
+
 /**
  * An external turn (or one whose source this build doesn't know) →
  * unattended, whatever the channel, and checked first. Otherwise the channel

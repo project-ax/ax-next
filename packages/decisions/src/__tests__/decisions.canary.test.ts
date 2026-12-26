@@ -1737,6 +1737,78 @@ describe('decisions canary — attendance and delivery', () => {
     expect(isHold(await h.bus.fire('tool:pre-call', ctx, SANDBOX_CALL))).toBe(true);
   });
 
+  describe('a session the chat still names, and nobody runs any more', () => {
+    // A host restart loses its sandboxes, and the rows still name them. An answer
+    // queued there is read by nobody, and the page waits for a reply forever.
+    const lost = async (): Promise<TestHarness & { delivered: DeliveredEntry[]; asked: string[] }> => {
+      const h = await boot();
+      const asked: string[] = [];
+      h.bus.registerService('agent:is-listening', 'stub-orchestrator', async (_c, input) => {
+        asked.push((input as { sessionId: string }).sessionId);
+        return { listening: false };
+      });
+      return Object.assign(h, { asked });
+    };
+
+    it('the host makes the approved call, and promises no reply', async () => {
+      const h = await lost();
+      const executor = recordExecutor(h, HOLD_RULE.match.tool);
+      const id = await holdAndId(h, userCtx(h), CALL);
+
+      const out = await h.bus.call<unknown, DecisionsApproveOutput>('decisions:approve', userCtx(h), {
+        decisionId: id,
+        userId: 'u1',
+        continuationReqId: 'req-0123456789ab',
+      });
+      expect(out).toMatchObject({ path: 'host-replays', executed: true, streamReqId: null });
+      expect(executor.calls).toEqual([CALL]);
+      expect(h.delivered).toEqual([]);
+      expect(h.asked).toEqual(['sess-warm']);
+    });
+
+    it('a call only a sandbox can make waits for the agent, rather than reading executed', async () => {
+      const h = await lost();
+      const id = await holdAndId(h, userCtx(h), SANDBOX_CALL);
+      const out = await approve(h, userCtx(h), id);
+      expect(out).toMatchObject({ path: null, executed: false, streamReqId: null });
+      expect(out.decision!.status).toBe('approved-pending-agent');
+      expect(h.delivered).toEqual([]);
+    });
+
+    it('a no is not left with it either', async () => {
+      const h = await lost();
+      const id = await holdAndId(h, userCtx(h), CALL);
+      await h.bus.call('decisions:dismiss', userCtx(h), { decisionId: id, userId: 'u1' });
+      expect(h.delivered).toEqual([]);
+    });
+
+    it('one that is lost inside the undo window falls back to the host too', async () => {
+      const clock = movableClock();
+      const h = await boot({ now: clock.now });
+      let listening = true;
+      h.bus.registerService('agent:is-listening', 'stub-orchestrator', async () => ({ listening }));
+      const executor = recordExecutor(h, HOLD_RULE.match.tool);
+      const id = await holdAndId(h, userCtx(h), CALL);
+      expect((await approve(h, userCtx(h), id)).path).toBe('agent-executes');
+      listening = false;
+      clock.pastWindow();
+      await sweepNow(h);
+      expect(h.delivered).toEqual([]);
+      expect(executor.calls).toEqual([CALL]);
+    });
+
+    it('counts as gone when nobody can say', async () => {
+      const h = await boot();
+      h.bus.registerService('agent:is-listening', 'stub-orchestrator', async () => {
+        throw new Error('boom');
+      });
+      const executor = recordExecutor(h, HOLD_RULE.match.tool);
+      const id = await holdAndId(h, userCtx(h), CALL);
+      expect((await approve(h, userCtx(h), id)).path).toBe('host-replays');
+      expect(executor.calls).toEqual([CALL]);
+    });
+  });
+
   it('an idle-expired irreversible decision gets the undo window it was owed', async () => {
     // An irreversible call raised on a web thread never used to get a grace
     // period at all: the attended branch hands the decision straight back to

@@ -373,7 +373,14 @@ These carry `returns` zod schemas (ARCH-6/12) and have at least one real produce
 and consumer. Treat their *shape* as a contract; changing it is a boundary review.
 
 - **`models:get-policy`** (`@ax/model-policy`) — which models may be chosen and which is the Default, `{} → { allowed, default, source: 'admin' | 'builtin', version }`. Soft-consumed by `@ax/agents` for write validation, the picker and the lazy swap in `agents:resolve`; absent, agents use their built-in list. **`models:list-available:<provider>`** (`@ax/llm-anthropic`, `@ax/llm-openrouter`) — the live admin catalog, `{} → { status: 'live' | 'no-key' | 'error', models: { ref, label }[] }`, called by `@ax/model-policy`.
-- **Orchestration:** `agent:invoke`, `agent:interrupt` (`@ax/chat-orchestrator`).
+- **Orchestration:** `agent:invoke`, `agent:interrupt`, `agent:is-listening`
+  (`@ax/chat-orchestrator`). The last is `{ sessionId } → { listening }`: whether
+  what is put in that session's inbox now will be read. A session's row says it is
+  alive until somebody ends it, and nobody does for one that a host restart lost.
+  `@ax/decisions` asks before it leaves an approved call to the agent; with nobody
+  listening the host makes the call, or it waits for the agent's next run. Asked
+  with `hasService`, not declared, for the reason `@ax/usage-limits` gives for
+  `agent:interrupt`. Host-side only, not an IPC action.
 - **Agent files:** there are no `workspace:*` hooks any more (TASK-995 deleted
   `read`, `list`, `apply`, `diff`, `pre-apply`, `applied`, `deleted`, `usage` and
   the bundle fast-path pair, plus `@ax/workspace-bundle-protocol`). The mount

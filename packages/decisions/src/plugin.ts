@@ -17,7 +17,7 @@ import {
 } from '@ax/core';
 import type { Kysely } from 'kysely';
 import {
-  conversationChannel,
+  listeningSession,
   createAttendanceResolver,
   CONVERSATION_METADATA_HOOK,
 } from './attendance.js';
@@ -721,8 +721,9 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           // gated on the stored value, so a routine-origin row costs nothing
           // extra — it can never be attended.
           //
-          // `conversationChannel` answers null for every "we do not know": no
-          // conversations store, an unreadable row, a throw. Null means
+          // `listeningSession` answers null for every "we do not know": no
+          // conversations store, an unreadable row, a throw, a session the row
+          // still names and nobody runs since the host restarted. Null means
           // unattended, which means the host replays, which means THE CALL
           // STILL HAPPENS — the recoverable one of the two mistakes. See the
           // asymmetry at the top of `attendance.ts`.
@@ -745,8 +746,7 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
           // -----------------------------------------------------------------
           const liveSessionId =
             current.attendance === 'attended'
-              ? ((await conversationChannel(bus, replayContext(current), current.conversationId))
-                  ?.activeSessionId ?? null)
+              ? await listeningSession(bus, replayContext(current), current.conversationId)
               : null;
           const attended = liveSessionId !== null;
           // Review F2: a connector call reaches the host only on an approval

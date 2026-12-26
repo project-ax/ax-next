@@ -1909,6 +1909,7 @@ export function createOrchestrator(
   onTurnSegmentEnd(ctx: AgentContext, payload: unknown): void;
   onToolPreCall(ctx: AgentContext, call: ToolCall): Promise<Rejection | undefined>;
   onChatResume(ctx: AgentContext, payload: unknown): void;
+  isListening(sessionId: string): boolean;
   restartWithServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
   stopServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
 } {
@@ -2697,6 +2698,15 @@ export function createOrchestrator(
   // conversation to it, so a turn routed while it opens must see its mode.
   // Dropped wherever `augmentGenBySession` is. Same single-replica posture.
   const spawnModeBySession = new Map<string, SpawnMode>();
+
+  // Whether what is put in a session's inbox now will be read. The store calls a
+  // session alive until somebody ends it, and nobody does for one whose sandbox
+  // went with a host restart, or that an earlier host process ran (a message
+  // reopens those, `host-session-lost`). So it has to be one that this process
+  // opened and hasn't seen end, and that isn't being closed.
+  function isListening(sessionId: string): boolean {
+    return spawnModeBySession.has(sessionId) && !respawnSessions.has(sessionId);
+  }
 
   /**
    * TASK-1091 — true when `sessionId` must not serve this turn: it was spawned
@@ -7022,6 +7032,7 @@ export function createOrchestrator(
     onTurnSegmentEnd,
     onToolPreCall,
     onChatResume,
+    isListening,
     restartWithServices,
     stopServices,
   };
