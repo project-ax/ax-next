@@ -116,7 +116,6 @@ describe('skill_propose', () => {
     expect(call.mock.calls[0]![1]).toMatchObject({ asked });
   });
 
-  // A call held for a yes before this release has no `asked`. Its yes makes the agent call again.
   it('takes a missing `asked` for a no, and nothing but true or false otherwise', async () => {
     await write({ 'SKILL.md': SKILL_MD });
     await expect(propose({ asked: 'yes' }).out).rejects.toThrow(/`asked`/);

@@ -17,7 +17,10 @@
 // backtick), so that a CLI that takes more stays harmless.
 //
 // Known cost: an agent that copies `awk '{ print $1 }'` from the steps into a
-// command may copy the joiner too, and that command fails.
+// command may copy the joiner too, and that command fails. So does one with
+// `${CLAUDE_SKILL_DIR}` copied from them, which now stays as it is written: the CLI
+// names the skill's folder in the first line it gives the model, so an agent can
+// still find it. The AI SDK runner never filled that one in.
 // `skill-text-real-sdk.e2e.test.ts` in the Claude runner holds this against the real CLI.
 // ---------------------------------------------------------------------------
 

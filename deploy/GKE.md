@@ -1773,6 +1773,10 @@ it doesn't undo the move:
   release, and all of those start together. So there's time for no. 4 below, but
   don't forget it.
 
+**In a new shell, set `KCTX`, `NS` and `PROJECT_ID` again first**, as at the top of
+this section. `kubectl` takes an empty `--context ""` as "the current one", and that
+can be another cluster.
+
 In this order:
 
 **1. The runner pods.** A new runner can't get its skills from the old host. With
@@ -1819,6 +1823,9 @@ kubectl --context "$KCTX" scale deploy/ax-next-host -n "$NS" --replicas=0
 kubectl --context "$KCTX" wait --for=delete pod -l app.kubernetes.io/name=ax-next-host -n "$NS" --timeout=180s
 ```
 
+Delete the runner pods once more, as in no. 1. The old host has been serving since
+no. 2, so there can be new ones, and nothing sweeps a runner pod that is still running.
+
 Restore into a new instance and point the `ax-next-db` Secret at it, as the end of
 [Restoring for real](#restoring-for-real) says. **We have never rehearsed that half
 of a restore**, so read it twice. Then start the host, which is the old one by now:
@@ -1831,6 +1838,9 @@ kubectl --context "$KCTX" rollout status deploy/ax-next-host -n "$NS"
 In that database the look-back is as it was before the release.
 
 #### Going forward again
+
+**In a new shell, set `KCTX`, `NS` and `PROJECT_ID` again first**, for the same reason
+as on the way back.
 
 After a database restore, begin at Step 1: the move runs as if for the first time.
 
@@ -1877,13 +1887,15 @@ too, and give agents back the ones people have taken off them.
 the same place. The release does that only once.
 
 **4. Connectors, by hand.** If somebody added a skill to an agent while the old
-release was back, that agent doesn't get the skill's connectors. Its owner adds them
-on the agent's Connectors page, or the agent asks when it needs one.
+release was back, or an agent wrote one, that agent doesn't get the skill's
+connectors. Its owner adds them on the agent's Connectors page, or the agent asks when
+it needs one.
 
 **What people see then:** a skill an agent wrote in between is on their Skills page.
 If the agent rewrote one that had already moved, both are there: the one they had,
-unchanged, and the new version beside it, named after the agent, like "Weekly report
-(Fern)". They keep the one they want and delete the other.
+unchanged, and the new version beside it. That one is named after the agent, or gets a
+number: "Weekly report (Fern)" or "Weekly report (2)". They keep the one they want and
+delete the other.
 
 #### Databases that ran this branch before it was released
 

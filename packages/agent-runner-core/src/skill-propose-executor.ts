@@ -68,7 +68,8 @@ const wrong = (what: string): Error => new Error(`skill_propose: ${what}`);
 export function createSkillProposeExecutor({ scratchRoot, client, toldSkills }: CreateSkillProposeExecutorOptions) {
   return async function execute(call: ToolCall): Promise<SkillProposeResponse> {
     const input = (call.input ?? {}) as Record<string, unknown>;
-    // A call that was held for a yes before this release has no `asked`.
+    // Without `asked` it counts as not asked for. A call that was held for a yes before this release has none, but it
+    // names the old folder, in the agent's home, so it is refused below all the same.
     const { path: draft, asked: said = false, replaces } = input;
     if (typeof draft !== 'string' || draft === '') {
       throw wrong('`path` has to be the folder of your draft.');
