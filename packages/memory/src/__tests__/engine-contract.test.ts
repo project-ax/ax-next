@@ -75,10 +75,22 @@ describe('@ax/memory — a null engine response is an error, not an empty memory
   });
 
   it('memory:forget tolerates a void supersede response', async () => {
-    // `supersede`'s return is not read — the refusal is enforcement, not a
-    // signal — so an engine that returns nothing must not break forget.
-    const { bus } = await busWithEngine({ supersede: undefined });
+    // `supersede`'s return only says whether an older copy came back — the
+    // refusal is enforcement, not a signal — so an engine that returns
+    // nothing must not break forget.
+    const { bus } = await busWithEngine({
+      recall: { statements: [], degraded: [] },
+      supersede: undefined,
+    });
     await expect(bus.call('memory:forget', ctx(), { ids: ['x'] })).resolves.toEqual({});
+  });
+
+  it('memory:forget refuses, with nothing written, when the store cannot be read', async () => {
+    const { bus, seen } = await busWithEngine({ recall: undefined, supersede: {} });
+    await expect(bus.call('memory:forget', ctx(), { ids: ['x'] })).rejects.toThrow(
+      /memory:facts:recall returned no result/,
+    );
+    expect(seen.map((s) => s.hook)).toEqual(['recall']);
   });
 });
 
@@ -98,8 +110,12 @@ describe('@ax/memory — what actually goes down the wire', () => {
     const record = seen[1]!.input as { statements: Array<Record<string, unknown>> };
     expect(record.statements[0]!.ownerUserId).toBe('user-alice');
     expect(record.statements[0]!.provenance).toBe('human');
-    const supersede = seen[2]!.input as Record<string, unknown>;
-    expect(supersede.ownerUserId).toBe('user-alice');
+    // Forget reads before it closes; both are scoped to the owner.
+    const forget = seen.slice(2);
+    expect(forget.map((s) => s.hook)).toEqual(['recall', 'supersede']);
+    for (const { input } of forget) {
+      expect((input as Record<string, unknown>).ownerUserId).toBe('user-alice');
+    }
 
     // The tenant is ambient — it rides on ctx and must never appear as a
     // payload field, or a caller could name one.

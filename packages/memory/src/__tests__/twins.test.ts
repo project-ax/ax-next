@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   dropTwins,
   findActiveExtractedTwin,
+  forgottenTwins,
   hasActiveTwin,
   hasRetractedTwin,
   isTwin,
@@ -277,5 +278,35 @@ describe('hasRetractedTwin — a value the person said was never right (TASK-654
     expect(hasRetractedTwin(s, [retracted('visited', 'Denver, in November 2026')])).toBe(false);
     const bob: PriorRow = { ...retracted('relocating to', 'Denver, in November 2026'), about: 'user:bob' };
     expect(hasRetractedTwin(s, [bob])).toBe(false);
+  });
+});
+
+describe('forgottenTwins — a value the person forgot', () => {
+  const CLOSED = '2026-09-28T00:00:00Z';
+  const s = { about: ME, relation: 'relocating_to', value: 'Relocating to Denver in November' };
+  const denver = agent('relocating to', 'Denver, in November 2026');
+
+  it('a forgotten row saying the same thing is one, whoever saved it', () => {
+    const byAgent: PriorRow = { ...denver, until: CLOSED };
+    const extracted: PriorRow = { ...byAgent, provenance: 'extracted' };
+    expect(forgottenTwins(s, [byAgent, extracted])).toEqual([byAgent, extracted]);
+  });
+
+  it('an active, a replaced and a never-right row are not', () => {
+    const replaced: PriorRow = { ...denver, until: CLOSED, closedBy: 'x' };
+    const neverRight: PriorRow = { ...denver, until: CLOSED, neverTrue: true };
+    expect(forgottenTwins(s, [denver, replaced, neverRight])).toEqual([]);
+  });
+
+  it('the same slot under another relation counts, only when the value matches', () => {
+    const home = (value: string): PriorRow => ({
+      ...agent('lives in', value),
+      slot: 'lives_in',
+      until: CLOSED,
+    });
+    const said = { about: ME, relation: 'resides_in', value: 'Denver', slot: 'lives_in' };
+    expect(forgottenTwins(said, [home('Denver, Colorado')])).toHaveLength(1);
+    expect(forgottenTwins(said, [home('Boston')])).toEqual([]);
+    expect(forgottenTwins(said, [{ ...home('Denver'), about: 'user:bob' }])).toEqual([]);
   });
 });

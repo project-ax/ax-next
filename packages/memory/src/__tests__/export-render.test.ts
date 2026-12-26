@@ -74,8 +74,7 @@ describe('buildFactsExport — file inventory', () => {
 
 describe('buildFactsExport — never-true rows (TASK-624)', () => {
   // A row a person said was NEVER right must not be readable as a past truth
-  // from any export file, while a replaced row keeps its "(until …)" line and
-  // a forgotten row is unchanged.
+  // from any export file, while a replaced row keeps its "(until …)" line.
   it('drops a never-true row from every file and keeps the replaced one', () => {
     const out = buildFactsExport(
       [
@@ -83,7 +82,6 @@ describe('buildFactsExport — never-true rows (TASK-624)', () => {
         row({ value: 'Seattle', slot: 'lives_in', until: '2026-09-21T00:00:00.000Z', neverTrue: true, conversationId: 'c1' }),
         row({ about: 'acme-corp', value: 'Seattle-HQ', until: '2026-09-21T00:00:00.000Z', neverTrue: true }),
         row({ about: 'assistant', value: 'Seattle-note', until: '2026-09-21T00:00:00.000Z', neverTrue: true }),
-        row({ value: 'Forgotten-one', until: '2026-09-22T00:00:00.000Z' }),
         row({ id: 'd', value: 'Denver', slot: 'lives_in' }),
       ],
       PERSONAL,
@@ -99,18 +97,45 @@ describe('buildFactsExport — never-true rows (TASK-624)', () => {
       [...out.keys()].find((k) => String(k) === `${ROOT}/user/2026-09.md`)!,
     )!;
     expect(journal).toMatch(/Boston \(until 2026-09-20\)/);
-    expect(journal).toMatch(/Forgotten-one \(until 2026-09-22\)/);
     expect(journal).toContain('Denver');
   });
 
   it('a row with neverTrue absent or false is exported as before', () => {
     const out = buildFactsExport(
-      [row({ value: 'Kept', until: '2026-09-21T00:00:00.000Z', neverTrue: false })],
+      [row({ value: 'Kept', until: '2026-09-21T00:00:00.000Z', closedBy: 'x', neverTrue: false })],
       PERSONAL,
     );
     expect(out.get([...out.keys()].find((k) => String(k) === `${ROOT}/user/2026-09.md`)!)).toContain(
       'Kept (until 2026-09-21)',
     );
+  });
+});
+
+describe('buildFactsExport — forgotten rows', () => {
+  // The agent can read every one of these files, so a memory a person forgot
+  // may not sit in any of them, not even as a dated "(until …)" line.
+  it('drops a forgotten row from every file and keeps the replaced one', () => {
+    const gone = { until: '2026-09-22T00:00:00.000Z', conversationId: 'c1' };
+    const out = buildFactsExport(
+      [
+        row({ value: 'Boston', slot: 'lives_in', until: '2026-09-20T00:00:00.000Z', closedBy: 'd', conversationId: 'c1' }),
+        row({ id: 'd', value: 'Denver', slot: 'lives_in', conversationId: 'c1' }),
+        row({ value: 'Forgotten-home', slot: 'lives_in', ...gone }),
+        row({ value: 'Forgotten-note', ...gone }),
+        row({ about: 'assistant', value: 'Forgotten-answer', ...gone }),
+        row({ about: 'acme-corp', value: 'Forgotten-client', ...gone }),
+      ],
+      PERSONAL,
+    );
+    for (const [path, text] of out) {
+      expect(text, String(path)).not.toContain('Forgotten');
+    }
+    // Their only rows were forgotten, so these files are not made at all.
+    expect(paths(out).some((p) => p.includes('acme-corp'))).toBe(false);
+    expect(paths(out).some((p) => p.includes('/assistant/'))).toBe(false);
+    const journal = out.get([...out.keys()].find((k) => String(k) === `${ROOT}/user/2026-09.md`)!)!;
+    expect(journal).toContain('Boston (until 2026-09-20)');
+    expect(journal).toContain('Denver');
   });
 });
 

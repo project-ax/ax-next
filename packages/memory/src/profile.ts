@@ -80,6 +80,21 @@ export function isRetracted(row: Pick<SlotGroupRow, 'until' | 'neverTrue'>): boo
 }
 
 /**
+ * A row a person FORGOT: closed, with no successor and no never-right mark.
+ *
+ * The rules in this file don't read it: a forgotten value is not a stale one,
+ * so the person can say it again and see it. What it does stop is the value
+ * coming back without them. The export leaves the row out of every file
+ * (`export-render.ts`), and the observer drops a later restatement before it
+ * is written (`twins.ts`'s `forgottenTwins`).
+ *
+ * The row an Undo-for-Fix takes back looks the same, and is treated the same.
+ */
+export function isForgotten(row: Pick<SlotGroupRow, 'until' | 'closedBy' | 'neverTrue'>): boolean {
+  return row.until !== undefined && row.closedBy === undefined && row.neverTrue !== true;
+}
+
+/**
  * The retracted values of each `(about, slot)` chain, keyed by `key`.
  *
  * TASK-639 ruling (Vinay, 2026-09-28): a value a person marked never right

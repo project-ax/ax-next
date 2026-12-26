@@ -277,6 +277,16 @@ export interface MemoryCorrectOutput {
   id: string;
 }
 
+/**
+ * `memory:forget` input. Besides closing the named memories, a Forget:
+ *
+ * - closes the older copies of the same fact it would otherwise bring back;
+ * - takes them out of the files an agent can read (`export-render.ts`);
+ * - keeps them from being learned again, unless the person says it themselves
+ *   afterwards (`observer.ts`'s `withoutRetractedTwins`).
+ *
+ * The rows stay in the store as `closure: 'forgotten'`, for Undo and History.
+ */
 export interface MemoryForgetInput {
   ids: string[];
 }

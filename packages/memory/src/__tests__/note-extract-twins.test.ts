@@ -62,7 +62,7 @@ interface Env {
   extract: (facts: Fact[]) => void;
   note: (input: { about: string; relation: string; value: string }, ctx?: AgentContext) => Promise<void>;
   /** A user message and its reply, then the assistant turn-end. */
-  exchange: (user: string, assistant: string, reqId: string) => Promise<void>;
+  exchange: (user: string, assistant: string, reqId: string, saidAt?: string) => Promise<void>;
   /** Let the idle pass run and settle. */
   idle: () => Promise<void>;
   /** The conversation feed: this conversation's ACTIVE rows. */
@@ -111,13 +111,13 @@ async function setup(): Promise<Env> {
       storage.set(key, value);
     },
   );
-  const say = (role: 'user' | 'assistant', text: string): void => {
+  const say = (role: 'user' | 'assistant', text: string, saidAt = '2026-09-27T00:00:00Z'): void => {
     turns.push({
       turnId: `${turns.length}`,
       turnIndex: turns.length,
       role,
       contentBlocks: [{ type: 'text', text }],
-      createdAt: '2026-09-27T00:00:00Z',
+      createdAt: saidAt,
     });
   };
   const ctx: Env['ctx'] = (source) =>
@@ -133,9 +133,9 @@ async function setup(): Promise<Env> {
       const out = await h.bus.call<unknown, MemoryNoteResult>(MEMORY_NOTE_TOOL_HOOK, c, { input });
       expect(out).toEqual({ ok: true });
     },
-    exchange: async (user, assistant, reqId) => {
-      say('user', user);
-      say('assistant', assistant);
+    exchange: async (user, assistant, reqId, saidAt) => {
+      say('user', user, saidAt);
+      say('assistant', assistant, saidAt);
       await h.bus.fire('chat:turn-end', ctx(), { role: 'assistant', reqId, reason: 'user-message-wait' });
     },
     idle: async () => {
@@ -808,22 +808,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     expect(extracted(env).map((r) => r.value)).toEqual(['Relocating to Denver in November']);
   });
 
-  it('a Forget is not "never right": a re-extraction is stored', async () => {
-    vi.useFakeTimers();
-    const env = await setup();
-    const old = env.h.ctx({ conversationId: OLD });
-    await env.note(DENVER_NOTE, old);
-    const [noted] = (await env.h.recall({ conversationId: OLD }, old)).statements;
-    await env.h.forget({ ids: [noted!.id] }, old);
-
-    env.extract([DENVER_EXTRACTED]);
-    await env.exchange('When is my move again?', 'You are relocating to Denver in November.', 'r1');
-    await env.idle();
-
-    expect(extracted(env).map((r) => r.value)).toEqual(['Relocating to Denver in November']);
-  });
-
-  it('a Fix as "it changed" is not "never right" either: a re-extraction is stored', async () => {
+  it('a Fix as "it changed" is not "never right": a re-extraction is stored', async () => {
     vi.useFakeTimers();
     const env = await setup();
     const old = env.h.ctx({ conversationId: OLD });
@@ -1040,5 +1025,109 @@ describe('a slot-less value marked never right is not re-extracted from the agen
         'Boston, Massachusetts',
       ]);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A FORGOTTEN memory is not learned again. Forget used to only close the row,
+// so the next chat where the agent repeated the value saved it afresh. Now a
+// pass drops it, unless the person says it themselves after the Forget.
+// ---------------------------------------------------------------------------
+
+describe('a forgotten memory is not learned again', () => {
+  const OLD = 'conv-old';
+  const active = async (env: Env): Promise<string[]> =>
+    values((await env.h.recall({ activeOnly: true }, env.ctx())).statements);
+  const minutesFromNow = (n: number): string => new Date(Date.now() + n * 60_000).toISOString();
+
+  /** In another conversation: the agent noted it, and the person forgot it. */
+  async function forgotten(env: Env, note = DENVER_NOTE): Promise<string> {
+    const old = env.h.ctx({ conversationId: OLD });
+    await env.note(note, old);
+    const [noted] = (await env.h.recall({ conversationId: OLD }, old)).statements;
+    await env.h.forget({ ids: [noted!.id] }, old);
+    return noted!.id;
+  }
+
+  it("the agent's reply repeating it is not stored, and the drop is counted", async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env);
+    env.extract([DENVER_EXTRACTED, { subject: 'user', predicate: 'has_pet', object: 'a cat named Miso' }]);
+    await env.exchange(
+      'I have a cat named Miso. When is my move again?',
+      'You are relocating to Denver in November.',
+      'r1',
+      minutesFromNow(5),
+    );
+    await env.idle();
+
+    expect(await active(env)).toEqual(['a cat named Miso']);
+    const run = eventsNamed(env.h.logs, OBSERVER_RUN_EVENT).at(-1);
+    expect(run?.bindings).toMatchObject({ outcome: 'recorded', recorded: 1, retracted: 1 });
+  });
+
+  it('a forgotten home is not stored again under another wording of the same slot', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, { about: 'user', relation: 'lives in', value: 'Denver, Colorado' });
+    env.extract([{ subject: 'user', predicate: 'resides_in', object: 'Denver, Colorado' }]);
+    await env.exchange('Where do I live?', 'You live in Denver, Colorado.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual([]);
+    expect(env.rows().map((r) => r.provenance)).toEqual(['agent']);
+  });
+
+  it('a different value in the forgotten slot is still learned', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, { about: 'user', relation: 'lives in', value: 'Portland, Maine' });
+    env.extract([{ subject: 'user', predicate: 'lives_in', object: 'Portland, Oregon' }]);
+    await env.exchange('Where do I live?', 'You live in Portland, Oregon.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual(['Portland, Oregon']);
+  });
+
+  it('the person saying it again after the Forget brings it back', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env);
+    env.extract([DENVER_EXTRACTED]);
+    await env.exchange('I am relocating to Denver in November.', 'Got it.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual(['Relocating to Denver in November']);
+  });
+
+  // "Forget that I'm relocating to Denver", then the Forget button: the pass
+  // over that message runs minutes later, and must not undo the Forget.
+  it('what the person said BEFORE the Forget does not bring it back', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env);
+    env.extract([DENVER_EXTRACTED]);
+    await env.exchange(
+      'Please forget that I am relocating to Denver in November.',
+      'Okay.',
+      'r1',
+      minutesFromNow(-5),
+    );
+    await env.idle();
+
+    expect(await active(env)).toEqual([]);
+  });
+
+  it('after an Undo it can be learned from the agent again', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    const id = await forgotten(env);
+    await env.h.unforget({ ids: [id] }, env.ctx());
+    env.extract([DENVER_EXTRACTED]);
+    await env.exchange('When is my move?', 'You are relocating to Denver in November.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual(['Denver, in November 2026', 'Relocating to Denver in November']);
   });
 });

@@ -118,6 +118,12 @@ export interface IdentifiedTurn extends DialogueTurn {
   turnId: string;
   /** Position in the canonical transcript. The cursor is kept in these units. */
   turnIndex: number;
+  /**
+   * When the turn was said. Read only to tell a restatement made after a
+   * Forget from one made before it. Absent when the transcript gave no
+   * readable time.
+   */
+  createdAt?: string;
 }
 
 /**
@@ -145,7 +151,7 @@ export function filterTranscriptTurns(turns: readonly unknown[]): IdentifiedTurn
   const out: IdentifiedTurn[] = [];
   for (const turn of turns) {
     if (turn === null || typeof turn !== 'object') continue;
-    const { role, turnId, turnIndex, contentBlocks } = turn as Record<string, unknown>;
+    const { role, turnId, turnIndex, contentBlocks, createdAt } = turn as Record<string, unknown>;
     if (role !== 'user' && role !== 'assistant') continue;
     if (typeof turnId !== 'string' || turnId === '') continue;
     if (typeof turnIndex !== 'number' || !Number.isInteger(turnIndex) || turnIndex < 0) continue;
@@ -159,7 +165,14 @@ export function filterTranscriptTurns(turns: readonly unknown[]): IdentifiedTurn
       texts.push(text);
     }
     if (texts.length === 0) continue;
-    out.push({ role, content: texts.join('\n'), turnId, turnIndex });
+    const said = typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt));
+    out.push({
+      role,
+      content: texts.join('\n'),
+      turnId,
+      turnIndex,
+      ...(said ? { createdAt } : {}),
+    });
   }
   return out;
 }

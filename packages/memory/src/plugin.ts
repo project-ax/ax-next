@@ -42,7 +42,7 @@ import {
   type RetractedRowsFn,
   type RetractedValueFn,
 } from './observer.js';
-import type { PriorRow } from './twins.js';
+import { restatesRow, type PriorRow } from './twins.js';
 import {
   canExtractIncrementally,
   CHAT_TURN_END_HOOK,
@@ -1423,12 +1423,45 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           // check still refuses ids from another agent. We do not report
           // which ids were refused — see `MemoryForgetOutput`; reporting it
           // would hand a hostile caller an existence oracle.
-          await bus.call<unknown, unknown>(FACTS_SUPERSEDE_HOOK, ctx, {
-            ids: input.ids,
-            ...memoryReadScope(access),
-          });
+          const close = async (ids: string[]): Promise<{ closed: string[]; resettled: string[] }> => {
+            const out = await bus.call<unknown, { closed?: unknown; resettled?: unknown } | null>(
+              FACTS_SUPERSEDE_HOOK,
+              ctx,
+              { ids, ...memoryReadScope(access) },
+            );
+            // An answer without the lists means nothing more to do, not an
+            // error: the close itself is done, and a Forget must not fail
+            // over what the engine says about it.
+            return { closed: stringsIn(out?.closed), resettled: stringsIn(out?.resettled) };
+          };
 
-          onFactsChanged(ctx);
+          // Closing a slot's current row re-opens the one it had closed
+          // (TASK-448). When that older row says the SAME thing, the person
+          // pressed Forget and the memory is still there, so it goes too,
+          // and the next older one, until what comes back says something
+          // else or nothing does. Read BEFORE the close: afterwards an id no
+          // longer says what it was about, and a store that can't be read
+          // refuses the Forget with nothing written, so a retry starts clean.
+          // The rows are the newest page of active slot rows; past that, an
+          // older copy comes back as before.
+          const before = await readActiveSlotRows(bus, ctx, access);
+          try {
+            let { closed, resettled } = await close(input.ids);
+            const gone = before.filter((row) => closed.includes(row.id));
+            while (gone.length > 0 && resettled.length > 0) {
+              const reopened = resettled;
+              const copies = (await readActiveSlotRows(bus, ctx, access)).filter(
+                (row) => reopened.includes(row.id) && gone.some((g) => restatesRow(row, g)),
+              );
+              if (copies.length === 0) break;
+              ({ closed, resettled } = await close(copies.map((row) => row.id)));
+              gone.push(...copies);
+            }
+          } finally {
+            // Even when a later step failed: something may be forgotten
+            // already, and the files must not keep it.
+            onFactsChanged(ctx);
+          }
           return {};
         },
       );
@@ -2304,6 +2337,41 @@ async function readRetractedValue(
 }
 
 /**
+ * The active rows in single-valued slots that this caller may change: what
+ * `memory:forget` compares to tell an older copy of the forgotten fact from an
+ * older, different value. The scope is the one the Forget itself is sent with.
+ */
+async function readActiveSlotRows(
+  bus: HookBus,
+  ctx: AgentContext,
+  access: MemoryAccess,
+): Promise<EngineFactRecord[]> {
+  const out = requireEngineResult(
+    await recallFacts<EngineRecallOutput>(bus, ctx, access, FACTS_RECALL_HOOK, {
+      ...memoryReadScope(access),
+      slots: [...SLOTS],
+      activeOnly: true,
+      limit: PRIOR_ROWS_PER_ABOUT,
+    }),
+    MEMORY_FORGET_HOOK,
+    FACTS_RECALL_HOOK,
+  );
+  if (!Array.isArray(out.statements)) {
+    throw new PluginError({
+      code: 'invalid-return',
+      plugin: PLUGIN_NAME,
+      hookName: MEMORY_FORGET_HOOK,
+      message: `${FACTS_RECALL_HOOK} returned a non-array statements; memory cannot tell what to forget`,
+    });
+  }
+  return out.statements;
+}
+
+function stringsIn(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
+}
+
+/**
  * The retracted-twin check's read (TASK-654): every row — active AND closed,
  * with its never-right mark — about each subject, owned by this owner, in
  * EVERY conversation (the Fix may have been made anywhere). The newest
@@ -2332,14 +2400,19 @@ async function readRetractedRows(
     }
     for (const row of raw.statements as unknown[]) {
       if (row === null || typeof row !== 'object') continue;
-      const { about: a, relation, value, provenance, until, neverTrue } = row as Record<string, unknown>;
+      const { about: a, relation, value, slot, provenance, until, closedBy, neverTrue } = row as Record<
+        string,
+        unknown
+      >;
       if (typeof a !== 'string' || typeof relation !== 'string' || typeof value !== 'string') continue;
       rows.push({
         about: a,
         relation,
         value,
+        ...(typeof slot === 'string' ? { slot } : {}),
         ...(typeof provenance === 'string' ? { provenance } : {}),
         ...(typeof until === 'string' ? { until } : {}),
+        ...(typeof closedBy === 'string' ? { closedBy } : {}),
         ...(neverTrue === true ? { neverTrue: true } : {}),
       });
     }

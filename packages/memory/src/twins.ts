@@ -60,7 +60,7 @@
  * a plain object with it.
  */
 
-import { isRetracted } from './profile.js';
+import { isForgotten, isRetracted } from './profile.js';
 
 /** Provenance tiers that suppress an extracted twin. */
 const HIGHER_TIERS: ReadonlySet<string> = new Set(['agent', 'human']);
@@ -80,6 +80,8 @@ export interface TwinCandidate {
   about: string;
   relation: string;
   value: string;
+  /** Read only by {@link restatesRow}; the twin rule above keys on the relation. */
+  slot?: string;
 }
 
 /** A row already stored for the conversation, as the twin check reads it. */
@@ -88,6 +90,8 @@ export interface PriorRow extends TwinCandidate {
   provenance?: string;
   /** Set when the row is closed (fixed, forgotten, replaced). Absent = active. */
   until?: string;
+  /** The row that replaced this one. Absent on a closed row a person retracted. */
+  closedBy?: string;
   /** Closed by a person's "it was never right" (TASK-624) — see {@link hasRetractedTwin}. */
   neverTrue?: boolean;
 }
@@ -145,7 +149,16 @@ function sameFact(statement: TwinCandidate, prior: TwinCandidate): boolean {
   if (statement.about !== prior.about) return false;
   const key = relationKey(statement.relation);
   if (key === '' || key !== relationKey(prior.relation)) return false;
-  const exclude = new Set([...words(key), ...words(statement.about)]);
+  return sharesValue(statement, prior);
+}
+
+/** The shared-value-words half of the rule, for two rows about one subject. */
+function sharesValue(statement: TwinCandidate, prior: TwinCandidate): boolean {
+  const exclude = new Set([
+    ...words(relationKey(statement.relation)),
+    ...words(relationKey(prior.relation)),
+    ...words(statement.about),
+  ]);
   const mine = valueWords(statement.value, exclude);
   const theirs = valueWords(prior.value, exclude);
   let shared = 0;
@@ -183,6 +196,32 @@ export function hasActiveTwin(statement: TwinCandidate, prior: readonly PriorRow
  */
 export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorRow[]): boolean {
   return rows.some((row) => isRetracted(row) && sameFact(statement, row));
+}
+
+/**
+ * Whether two rows say the same thing, for a Forget: the twin rule above, or
+ * the same single-valued slot under another relation (`lives in` and
+ * `resides_in` are both `lives_in`) with the same shared-words check. Forgetting
+ * "lives in Seattle" must not leave "resides in Seattle" behind, and must
+ * leave "lives in Boston" alone.
+ */
+export function restatesRow(statement: TwinCandidate, row: TwinCandidate): boolean {
+  if (sameFact(statement, row)) return true;
+  return (
+    statement.about === row.about &&
+    statement.slot !== undefined &&
+    statement.slot === row.slot &&
+    sharesValue(statement, row)
+  );
+}
+
+/**
+ * The rows a person FORGOT that `statement` restates, in any conversation the
+ * caller read. The observer drops such a statement unless the person said it
+ * themselves after the Forget: see `observer.ts`'s `withoutRetractedTwins`.
+ */
+export function forgottenTwins(statement: TwinCandidate, rows: readonly PriorRow[]): PriorRow[] {
+  return rows.filter((row) => isForgotten(row) && restatesRow(statement, row));
 }
 
 /**

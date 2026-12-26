@@ -98,6 +98,25 @@ describe('memory facts export — real engine + real volume', () => {
     expect(profile).toContain('Seattle');
   });
 
+  it('Forget takes the memory out of every file; Undo puts it back', async () => {
+    const { h, flush, listPaths, readText } = await makeExportHarness();
+    const { id } = await h.remember({ about: 'user', relation: 'allergic to', value: 'penicillin' });
+    await h.remember({ about: 'user', relation: 'has a pet', value: 'a cat named Miso' });
+    const allText = async (): Promise<string> =>
+      (await Promise.all((await listPaths()).map((path) => readText(path)))).join('\n');
+    await flush();
+    expect(await allText()).toContain('penicillin');
+
+    await h.forget({ ids: [id] });
+    await flush();
+    expect(await allText()).not.toContain('penicillin');
+    expect(await allText()).toContain('Miso');
+
+    await h.unforget({ ids: [id] });
+    await flush();
+    expect(await allText()).toContain('penicillin');
+  });
+
   it('exports more than one scan page — no hidden recall limit', async () => {
     const { h, flush, listPaths, readText } = await makeExportHarness();
     const statements = Array.from({ length: 250 }, (_, i) => ({

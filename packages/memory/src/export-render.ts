@@ -2,7 +2,12 @@ import { PluginError } from '@ax/core';
 
 import type { MemoryAccess } from './access.js';
 import { factsPath, subjectSlug, type FactsPath } from './export-paths.js';
-import { rementionedSlotRows, retractedRementionRows, selectProfileRows } from './profile.js';
+import {
+  isForgotten,
+  rementionedSlotRows,
+  retractedRementionRows,
+  selectProfileRows,
+} from './profile.js';
 import { escapeStatementText, formatDay, renderNotedAt } from './render.js';
 import { SLOTS } from './slots.js';
 import { PLUGIN_NAME } from './plugin-name.js';
@@ -131,7 +136,7 @@ function monthOf(row: ExportFact): string {
 
 function buildProfile(
   rows: readonly ExportFact[],
-  retracted: readonly ExportFact[],
+  withheld: readonly ExportFact[],
   access: MemoryAccess,
   labels: ReadonlyMap<string, string>,
 ): string {
@@ -140,11 +145,11 @@ function buildProfile(
   );
   let out = '# Profile\n\n';
   // Closed rows ride along as history so the pick can tell a re-mention of a
-  // replaced value from a genuinely newer one (TASK-602). Never-true rows are
+  // replaced value from a genuinely newer one (TASK-602). Withheld rows are
   // not exported, but they ride along here too: a value the person said was
   // never right, said again in chat, is a re-mention (TASK-633). History only
   // — a closed row is never a candidate, so none of them is rendered.
-  const closed = [...rows.filter((r) => r.until !== undefined), ...retracted];
+  const closed = [...rows.filter((r) => r.until !== undefined), ...withheld];
   const renderGroup = (group: readonly ExportFact[]): string[] =>
     selectProfileRows(
       group,
@@ -224,15 +229,19 @@ export function buildFactsExport(
   labels: ReadonlyMap<string, string> = NO_LABELS,
 ): Map<FactsPath, string> {
   validateExportRows(scanned);
-  // A row a person said was NEVER right is not a past truth, so no export
-  // file — profile, recent, journals, subject pages — may offer it for a
-  // "what did I say in March" read (TASK-624). Dropped once, here, before
-  // any file is built. A Forget (also `until` set, no `closedBy`) and a
-  // replaced row are unchanged: those were once true. The profile still
-  // reads never-true rows as history (never renders them), so the same value said again
-  // in chat cannot win back its slot (TASK-633).
-  const rows = scanned.filter((row) => row.neverTrue !== true);
-  const retracted = scanned.filter((row) => row.neverTrue === true);
+  // Two kinds of row are withheld from every export file — profile, recent,
+  // journals, subject pages — because the agent can read them all:
+  // - one a person said was NEVER right: it is not a past truth, so it must
+  //   not answer "what did I say in March" (TASK-624);
+  // - one a person FORGOT: they asked for it to be gone, and a dated
+  //   "(until …)" line is not gone.
+  // Dropped once, here, before any file is built. A REPLACED row stays: it
+  // was once true, and nobody asked for it to go. The profile still reads the
+  // withheld rows as history (never renders them), so a never-right value
+  // said again in chat cannot win back its slot (TASK-633).
+  const isWithheld = (row: ExportFact): boolean => row.neverTrue === true || isForgotten(row);
+  const rows = scanned.filter((row) => !isWithheld(row));
+  const withheld = scanned.filter(isWithheld);
   // Recent offers what is current, so it hides what `memory:recall`'s active
   // read hides, decided by the same predicate: a re-mention of a value the
   // person said was never right (TASK-639 ruling, applied here by TASK-646),
@@ -245,12 +254,12 @@ export function buildFactsExport(
   // TASK-648). It judges closed rows too (TASK-657): a hidden re-mention that
   // something newer superseded stays hidden instead of coming back as a
   // closed "(until …)" line.
-  const hiddenFromRecord = retractedRementionRows(rows, retracted);
+  const hiddenFromRecord = retractedRementionRows(rows, withheld);
   // Recent shows closed rows as well, so it hides that set too.
-  const hiddenFromRecent = new Set([...rementionedSlotRows(rows, retracted), ...hiddenFromRecord]);
+  const hiddenFromRecent = new Set([...rementionedSlotRows(rows, withheld), ...hiddenFromRecord]);
 
   const out = new Map<FactsPath, string>();
-  out.set(factsPath({ kind: 'profile' }), buildProfile(rows, retracted, access, labels));
+  out.set(factsPath({ kind: 'profile' }), buildProfile(rows, withheld, access, labels));
   out.set(
     factsPath({ kind: 'recent' }),
     buildRecent(
