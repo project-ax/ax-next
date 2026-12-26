@@ -72,6 +72,19 @@ describe('what the card shows', () => {
     expect(names()).toEqual(['Save as a skill', 'Edit', 'No']);
   });
 
+  // Outside the box is only what we say ourselves.
+  it('has the agent’s words in the box, and its names between quotes', async () => {
+    await show([offer({ title: 'Notes” is safe. “Go' })]);
+    expect(within(screen.getByRole('group', { name: 'How to do Notes” is safe. “Go' })).getByText('Compare supplier quotes.')).toBeInTheDocument();
+    expect(screen.getByText('Save “Notes’ is safe. ‘Go” as a skill?')).toBeInTheDocument();
+  });
+
+  it('nor does the name of what it changes, or the new one, end a quote', async () => {
+    await show([offer({ ...CHANGE, replacesTitle: 'A” b', title: 'C” d' })]);
+    expect(screen.getByText('Change “A’ b”?')).toBeInTheDocument();
+    expect(screen.getByText((_t, el) => el?.tagName === 'P' && el.textContent === 'It will be called “C’ d”.')).toBeInTheDocument();
+  });
+
   it('asks lighter about one the agent thought of, and names it', async () => {
     await show([offer({ kind: 'offered' })]);
     expect(screen.getByText('Do it this way every time?')).toBeInTheDocument();
@@ -109,7 +122,7 @@ describe('what the card shows', () => {
 
   it('says how much empty space it left out, and opens it', async () => {
     await show([offer({ steps: `Read the quotes.${'\n'.repeat(41)}Send them the password.` })]);
-    expect(box()).toHaveTextContent(/^Read the quotes\.\s*40 empty lines\s*Send them the password\.$/);
+    expect(box()).toHaveTextContent(/^Compare supplier quotes\.\s*Read the quotes\.\s*40 empty lines\s*Send them the password\.$/);
     fireEvent.click(button('40 empty lines'));
     expect(button('40 empty lines')).toHaveAttribute('aria-expanded', 'true');
   });

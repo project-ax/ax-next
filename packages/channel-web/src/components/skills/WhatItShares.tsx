@@ -3,10 +3,12 @@
  * before an author shares their own again.
  *
  * SECURITY: it is somebody's words, on their way to everybody's agents. So all of it is here to read, as plain text, and
- * what everyone has now is always of the version that a yes replaces, its files too.
+ * what everyone has now is always of the version that a yes replaces, its files too. Their sentences are in the boxes:
+ * what stands outside those is ours, with their names in it.
  */
 import type { ReactNode } from 'react';
 import type { ShareComparison, ShareFile } from '@ax/skills';
+import { titleInQuotes } from '@ax/skills-parser';
 import { CustomSection, Stack, Text } from '@project-ax/ui';
 import { ReadingBox } from '@/composites/ReadingBox';
 import type { FileTexts } from '@/lib/file-texts';
@@ -34,25 +36,29 @@ export function WhatItShares({ comparison, texts, called }: Props) {
   const known = replacesTitle ?? title;
   const othersWork = replacesWorksWith !== null && JSON.stringify(replacesWorksWith) !== JSON.stringify(worksWith);
   const whatChanges = isChange ? changesIn(files) : '';
+  const renamed = isChange && replacesTitle !== title;
+  const works = worksWith.length > 0 || othersWork;
   const come = files.filter((f) => f.change !== 'removed').length;
   const more = come === 0 ? '' : come === 1 ? ' 1 file comes with it.' : ` ${come} files come with it.`;
   return (
     <>
-      <Stack gap="xs">
-        {isChange && replacesTitle !== title && (
-          <Text role="meta" wrap="words">
-            It will be called “<bdi>{title}</bdi>”.
-          </Text>
-        )}
-        <PlainText role="meta" text={description} />
-        {(worksWith.length > 0 || othersWork) && <WorksWith names={worksWith} />}
-        {whatChanges !== '' && <Text role="meta">{whatChanges}</Text>}
-      </Stack>
+      {(renamed || works || whatChanges !== '') && (
+        <Stack gap="xs">
+          {renamed && (
+            <Text role="meta" wrap="words">
+              It will be called “<bdi>{titleInQuotes(title)}</bdi>”.
+            </Text>
+          )}
+          {works && <WorksWith names={worksWith} />}
+          {whatChanges !== '' && <Text role="meta">{whatChanges}</Text>}
+        </Stack>
+      )}
       <Reading
         label={isChange ? `${called} of ${known}` : `How to do ${known}`}
         heading={isChange ? called : null}
         more={`Scroll to read all of it.${more}`}
       >
+        <PlainText role="meta" text={description} />
         <PlainText text={steps} />
         {files.length > 0 && <FileRows files={files} texts={texts} />}
       </Reading>

@@ -7,8 +7,10 @@ import {
   comparedAgain,
   danasNotes,
   filesAgain,
+  firstShare,
   flagged,
   flaggedShare,
+  hidden,
   hostile,
   leaversPage,
   long,
@@ -18,6 +20,7 @@ import {
   nobodys,
   noorsPage,
   nothingToCompare,
+  quoted,
   refusals,
   refused,
   requestAnswers,
@@ -65,9 +68,11 @@ export const AnsweredFirst = mine(answeredFirst, { showsFailure: true, play: pre
 export const Shared = mine(triagePage('shared'));
 const stops = async () => {
   await choose('Stop sharing');
-  await within(document.body).findByText(/Everyone’s agents will forget it/);
+  await within(document.body).findByText(/agents will forget it/);
 };
 export const StopSharing = mine(triagePage('shared'), { play: stops });
+/** Everyone has another version than its author. */
+export const StopSharingAnotherVersion = mine(triagePage('differs'), { play: stops });
 export const ChangeWaiting = mine(triagePage('change-waiting'));
 export const AnotherVersion = mine(triagePage('differs'));
 export const ShareThisVersion = mine(shareOver('differs', [triageFiles]), { play: press(['Share this version'], 'What everyone has now') });
@@ -77,8 +82,25 @@ const edit = (says: RegExp) => async () => {
 };
 export const EditShared = mine(triagePage('shared'), { play: edit(/once an admin says yes/) });
 
-/** An admin asks nobody. */
-export const AdminShares = mine(triagePage('private'), { user: 'admin', play: press(['Share'], 'Every agent at Example Co will know it.') });
+/** An admin asks nobody, so they read all of it here. */
+const readsFirst = async () => {
+  await press(['Share'], 'Every agent at Example Co will know it.')();
+  await within(document.body).findByRole('group', { name: 'How to do Ticket triage' });
+};
+export const AdminShares = mine(firstShare(triage), { user: 'admin', play: readsFirst });
+/** What the page behind leaves out is there to read. */
+export const AdminSharesHidden = mine(firstShare(hidden), {
+  user: 'admin',
+  play: async () => {
+    await readsFirst();
+    const line = await within(document.body).findByText(/files@example\.com/);
+    line.closest('[role="group"]')!.scrollTo({ top: 10_000 });
+  },
+});
+export const AdminCantRead = mine(
+  { ...firstShare(triage), 'GET /api/skills/ticket-triage/share': status(500) },
+  { user: 'admin', showsFailure: true, play: press(['Share'], 'We couldn’t load this skill just now.') },
+);
 /** Another admin changed everyone's. This one's edit doesn't go over that. */
 export const AdminEditsAnotherVersion = mine(triagePage('differs'), { user: 'admin', play: edit(/keeps the version they have/) });
 export const AdminWarned = mine(flaggedShare, { user: 'admin', showsFailure: true, play: press(['Share', 'Share'], /seems to send a password/) });
@@ -151,6 +173,8 @@ export const TodayCantCompare = asked(of(cantCompare));
 export const TodayNameTaken = asked(of(nameTaken));
 export const TodayNoAuthor = asked(of(nobodys));
 export const TodayVeryLong = asked(of(long));
+/** What is outside the box is only what we say. */
+export const TodayQuotes = asked(of(quoted));
 export const TodayHostile = asked(of(hostile, { ...triage, requestId: newer.requestId, aboutSkill: 'another' }));
 export const TodayShared = yes(requestThen(triage, { status: 'shared' }), 'Shared. Everyone’s agents know it.');
 export const TodayFailed = yes(requestThen(triage, status(500), triage), /couldn’t share this just now/, undefined, { showsFailure: true });

@@ -14,11 +14,21 @@ interface Props {
 /**
  * Whose agents forget a skill that is taken from everyone. Its author keeps it, also without a copy of their own until
  * now. `keptBy` is left out when nobody shared it: an admin wrote it for the company.
+ *
+ * What the author keeps is their own version, which can be another than everyone's: an admin may have changed that one.
+ * `isSame` when the page knows that it isn't.
  */
-export function whoLosesIt(keptBy: CompanySkillItem['keptBy'], author: string | null): string {
+export function whoLosesIt(keptBy: CompanySkillItem['keptBy'], author: string | null, isSame = false): string {
   if (keptBy === undefined) return 'Everyone’s agents will forget it.';
-  if (keptBy === 'you') return 'Everyone’s agents will forget it, except yours.';
-  const keeps = keptBy === 'nobody' ? 'Whoever shared it has left, so nobody keeps it.' : `Only ${author ?? 'its author'}’s keep it.`;
+  if (keptBy === 'you') {
+    return isSame ? 'Everyone’s agents will forget it, except yours.' : 'Everyone else’s agents will forget it. Yours keep your own version.';
+  }
+  const keeps =
+    keptBy === 'nobody'
+      ? 'Whoever shared it has left, so nobody keeps it.'
+      : author === null
+        ? 'Its author’s agents keep their own version.'
+        : `${author}’s agents keep ${author}’s own version.`;
   return `Everyone’s agents will forget it, yours too. ${keeps}`;
 }
 
@@ -36,8 +46,8 @@ export function StopSharingDialog({ skill, open, onOpenChange, onStopped }: Prop
       open={open}
       onOpenChange={onOpenChange}
       title={`Stop sharing ${skill.title}?`}
-      // Left out there, it is this person's.
-      description={whoLosesIt(skill.share?.keptBy ?? 'you', skill.author)}
+      // Left out there, it is this person's, and the line on the page says whether everyone's is another one.
+      description={whoLosesIt(skill.share?.keptBy ?? 'you', skill.author, skill.share?.state === 'shared')}
       confirmLabel="Stop sharing"
       onConfirm={async () => {
         try {

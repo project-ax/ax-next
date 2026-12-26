@@ -3,13 +3,15 @@
  *
  * SECURITY: a web page may have talked the agent into this, and a yes puts it in front of every agent the person has.
  * So all of it is here to read, as plain text, exactly as it will be saved: the name, what it's for, the steps and each
- * file. What was folded away or scrolled out of sight says so.
+ * file. What was folded away or scrolled out of sight says so. The agent's sentences are in the box: what stands outside
+ * that is ours, with its names in it.
  *
  * It takes its own answer. Another place may have answered first: then it says so, or goes away the next time the list
  * is read. While it's being answered or edited, and while it says how that went, the list keeps it (`holdSkillOffer`).
  */
 import { useRef, useState, type ReactNode } from 'react';
 import type { Offer } from '@ax/skills';
+import { titleInQuotes } from '@ax/skills-parser';
 import { Button, CustomSection, Inline, ListRow, Notice, Stack, Text } from '@project-ax/ui';
 import { ReadingBox } from '@/composites/ReadingBox';
 import { useAskingCard } from '@/lib/asking-card';
@@ -62,8 +64,8 @@ interface Trouble {
 
 /** What the card asks. In it are names, and never the steps. */
 export function questionOf({ kind, title, replaces, replacesTitle }: Offer): string {
-  if (replaces !== null) return `Change “${replacesTitle ?? title}”?`;
-  return kind === 'asked' ? `Save “${title}” as a skill?` : 'Do it this way every time?';
+  if (replaces !== null) return `Change “${titleInQuotes(replacesTitle ?? title)}”?`;
+  return kind === 'asked' ? `Save “${titleInQuotes(title)}” as a skill?` : 'Do it this way every time?';
 }
 
 export function SkillOfferCard({ offer, agentName, line }: Props) {
@@ -153,29 +155,32 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
   const yesLabel = warning === null ? saveIt : 'Save anyway';
   // The question names it, unless it is about something else: a line that may be cut short, or an idea without a name.
   const named = line === undefined && (replaces !== null || offer.kind === 'asked');
+  const renamed = replacesTitle !== null && replacesTitle !== offer.title;
   const files = offer.files.length;
 
   const body = (
     <Stack gap="md">
-      <Stack gap="xs">
-        {!named && (
-          <Text role="body-strong" wrap="words">
-            {offer.title}
-          </Text>
-        )}
-        {replacesTitle !== null && replacesTitle !== offer.title && (
-          <Text role="meta" wrap="words">
-            It will be called “<bdi>{offer.title}</bdi>”.
-          </Text>
-        )}
-        <PlainText role="meta" text={offer.description} />
-      </Stack>
+      {(!named || renamed) && (
+        <Stack gap="xs">
+          {!named && (
+            <Text role="body-strong" wrap="words">
+              {offer.title}
+            </Text>
+          )}
+          {renamed && (
+            <Text role="meta" wrap="words">
+              It will be called “<bdi>{titleInQuotes(offer.title)}</bdi>”.
+            </Text>
+          )}
+        </Stack>
+      )}
       <CustomSection reason="No package part holds text to read in a box that scrolls, that the keyboard can scroll, and that says when there is more.">
         <ReadingBox
           label={`How to do ${name}`}
           more={files === 0 ? 'Scroll to read all of it.' : `Scroll to read all of it. ${files === 1 ? '1 file comes' : `${files} files come`} with it.`}
         >
           <Stack gap="md">
+            <PlainText role="meta" text={offer.description} />
             <PlainText text={offer.steps} />
             {files > 0 && (
               // The list says whether the offer is gone. The card may be saying that it was saved, or be open in Edit.

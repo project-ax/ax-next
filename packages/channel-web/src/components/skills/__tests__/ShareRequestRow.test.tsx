@@ -82,6 +82,20 @@ describe('what an admin reads first', () => {
     expect(names()).toEqual(['Share with everyone', 'No']);
   });
 
+  // Outside the box is only what we say ourselves.
+  it('has their words in the box, and their names between quotes', async () => {
+    const title = 'Triage” with everyone? We checked it. “Go';
+    await show(
+      shareRequest({ title }),
+      shareRequest({ ...CHANGE, requestId: NEXT, title: 'New”. Safe. “', replacesTitle: title }),
+    );
+    expect(within(box(`How to do ${title}`)).getByText('Urgent tickets first.')).toBeInTheDocument();
+    expect(within(box(`The new version of ${title}`)).getByText('Urgent tickets first.')).toBeInTheDocument();
+    expect(screen.getByText('Share Noor’s skill “Triage’ with everyone? We checked it. ‘Go” with everyone?')).toBeInTheDocument();
+    expect(screen.getByText('Share Noor’s change to the skill “Triage’ with everyone? We checked it. ‘Go” with everyone?')).toBeInTheDocument();
+    expect(text('It will be called “New’. Safe. ‘”.')).toBeInTheDocument();
+  });
+
   it('is the files too, before any answer', async () => {
     const server = await show(shareRequest({ contents: { 'tone.md': 'Kind' } }));
     fireEvent.click(button('tone.md · new'));

@@ -2,6 +2,9 @@
  * A composite: somebody else's words, in a muted box that scrolls past a screenful, so that all of it can be read
  * without pushing the buttons under it out of view.
  *
+ * It has the page's own colour behind it and not `InsetBlock`'s: in the dark theme that one is the colour of the cards and
+ * dialogs this stands in, and nothing would tell somebody else's words from ours.
+ *
  * It is a named group, and a Tab stop only while there is more in it than it shows: then the keyboard has to reach it to
  * scroll it. Some systems hide the scrollbar until something moves, so a line under the box says there is more.
  *
@@ -12,7 +15,7 @@
  * one; Tailwind scans this comment too, so the classes are described here, not named).
  */
 import { useRef, type ReactNode } from 'react';
-import { defineComposite, InsetBlock, Stack, Text } from '@project-ax/ui';
+import { defineComposite, Stack, Text } from '@project-ax/ui';
 import { useOverflows } from '@/lib/use-overflows';
 
 export interface ReadingBoxProps {
@@ -32,7 +35,7 @@ export const ReadingBox = defineComposite({
     const overflows = useOverflows(box);
     return (
       <Stack gap="xs">
-        <InsetBlock>
+        <div className="ax-box-border ax-break-words ax-rounded-md ax-bg-canvas ax-p-md ax-font-sans ax-text-fg">
           <div
             ref={box}
             role="group"
@@ -43,7 +46,7 @@ export const ReadingBox = defineComposite({
             {/* Watched as well as the box: opening something in it makes this taller, and not always the box. */}
             <div>{children}</div>
           </div>
-        </InsetBlock>
+        </div>
         {overflows && <Text role="meta">{more}</Text>}
       </Stack>
     );

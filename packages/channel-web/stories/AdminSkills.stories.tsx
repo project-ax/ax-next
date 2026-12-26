@@ -46,8 +46,8 @@ const asks = (name: string, says: RegExp) =>
     },
   });
 export const Delete = asks('Brand voice', /^Everyone’s agents will forget it\.$/);
-export const DeleteYours = asks('Expense check', /except yours/);
-export const DeleteColleagues = asks('Ticket triage', /Only Dana Kim’s keep it/);
+export const DeleteYours = asks('Expense check', /Yours keep your own version/);
+export const DeleteColleagues = asks('Ticket triage', /Dana Kim’s agents keep Dana Kim’s own version/);
 export const DeleteLeavers = asks('Quarterly business review: slides and talking points for all', /nobody keeps it/);
 
 export const CouldntDelete = screen({

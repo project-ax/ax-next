@@ -77,9 +77,9 @@ describe('CompanySkillsTab', () => {
 
   it.each([
     ['an admin, here', { author: null }, 'Everyone’s agents will forget it.'],
-    ['this admin', { author: 'Uma', keptBy: 'you' }, 'Everyone’s agents will forget it, except yours.'],
-    ['Noor', { author: 'Noor', keptBy: 'author' }, 'Everyone’s agents will forget it, yours too. Only Noor’s keep it.'],
-    ['someone we can’t name', { author: null, keptBy: 'author' }, 'Everyone’s agents will forget it, yours too. Only its author’s keep it.'],
+    ['this admin', { author: 'Uma', keptBy: 'you' }, 'Everyone else’s agents will forget it. Yours keep your own version.'],
+    ['Noor', { author: 'Noor', keptBy: 'author' }, 'Everyone’s agents will forget it, yours too. Noor’s agents keep Noor’s own version.'],
+    ['someone we can’t name', { author: null, keptBy: 'author' }, 'Everyone’s agents will forget it, yours too. Its author’s agents keep their own version.'],
     ['someone who has left', { author: null, keptBy: 'nobody' }, 'Everyone’s agents will forget it, yours too. Whoever shared it has left, so nobody keeps it.'],
   ] as const)('says who keeps one that was added by %s', async (_who, more, words) => {
     vi.mocked(listSkills).mockResolvedValue([skill('triage', 'Triage', 'Sort tickets.', more)]);

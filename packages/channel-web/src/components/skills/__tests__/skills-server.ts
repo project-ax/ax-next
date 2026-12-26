@@ -301,7 +301,7 @@ export const UNREADABLE = {
   everyones: 'We can’t open the files everyone has now, so we can’t compare them.',
 };
 
-function comparisonOf({ title, description, steps, files, worksWith, revision, everyones }: StoredSkill): SharePreview {
+export function comparisonOf({ title, description, steps, files, worksWith, revision, everyones }: StoredSkill): SharePreview {
   const theirs = everyones?.files ?? [];
   const change = (path: string, contents: string) => {
     const before = theirs.find((f) => f.path === path);

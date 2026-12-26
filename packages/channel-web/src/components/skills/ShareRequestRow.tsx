@@ -9,6 +9,7 @@
  */
 import { useState } from 'react';
 import type { ShareRequest } from '@ax/skills';
+import { titleInQuotes } from '@ax/skills-parser';
 import { Announcer, Button, Inline, ListRow, Notice, Stack, Text } from '@project-ax/ui';
 import { useAskingCard } from '@/lib/asking-card';
 import { useFileTexts } from '@/lib/file-texts';
@@ -40,8 +41,8 @@ interface Trouble {
 
 /** What the card asks. In it are names, and never the steps. */
 export function shareQuestionOf({ title, author, replacesTitle }: ShareRequest): string {
-  if (replacesTitle === null) return `Share ${author === null ? 'the' : `${author}’s`} skill “${title}” with everyone?`;
-  return `Share ${author === null ? 'a' : `${author}’s`} change to the skill “${replacesTitle}” with everyone?`;
+  if (replacesTitle === null) return `Share ${author === null ? 'the' : `${author}’s`} skill “${titleInQuotes(title)}” with everyone?`;
+  return `Share ${author === null ? 'a' : `${author}’s`} change to the skill “${titleInQuotes(replacesTitle)}” with everyone?`;
 }
 
 export function ShareRequestRow({ request }: { request: ShareRequest }) {
