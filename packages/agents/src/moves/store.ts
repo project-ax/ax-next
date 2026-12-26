@@ -183,8 +183,10 @@ export function createMoveStore(db: Kysely<AgentsDatabase>): MoveStore {
 }
 
 /**
- * An agent's list with these connectors added, and what became of each, in the
- * order they come. `since` says what happened to one after it was planned.
+ * An agent's list with these connectors added, and what became of each. `since` says
+ * what happened to one after it was planned. When the list gets full, the first ones
+ * by name are on it. They are sorted here, for the move and its preview alike: a
+ * database can have another idea of what comes first.
  */
 export function addToList(
   { attachments, exclusions }: { attachments: readonly string[]; exclusions: readonly string[] },
@@ -198,7 +200,7 @@ export function addToList(
     if (exclusions.includes(id)) return 'excluded';
     return since(id) ?? (next.length >= CONNECTOR_ATTACHMENTS_MAX ? 'attachment-cap' : 'attached');
   };
-  for (const id of connectorIds) {
+  for (const id of [...connectorIds].sort()) {
     const outcome = outcomeOf(id);
     if (outcome === 'attached') next.push(id);
     outcomes.set(id, outcome);

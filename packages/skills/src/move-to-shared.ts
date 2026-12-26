@@ -106,6 +106,8 @@ export type MovePreview = ConnectorPlan & {
   /** `hadAlready`: its person has that skill, so no new one is made. */
   drafts: Array<Pick<DraftMove, 'ownerUserId' | 'agentId' | 'skillId' | 'newSkillId'> & { hadAlready: boolean }>;
   skipped: Skip[];
+  /** Drafts the safety check had stopped. The move leaves them where they are. */
+  stopped: number;
 };
 
 /**
@@ -124,6 +126,11 @@ export async function previewMoveToShared(
     ) AS there
   `.execute(db);
   const plan = await planMove(db, agents, { knowsRenames: rows[0]?.there === true });
+  const stopped = await db
+    .selectFrom('skills_v1_authored')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('status', '=', 'quarantined')
+    .executeTakeFirstOrThrow();
   return {
     connectors: plan.connectors,
     leftOut: plan.leftOut,
@@ -136,6 +143,7 @@ export async function previewMoveToShared(
       hadAlready: 'twin' in becomes,
     })),
     skipped: plan.skipped,
+    stopped: Number(stopped.n),
   };
 }
 

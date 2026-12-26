@@ -191,7 +191,7 @@ function aboutConnectors({ agents, unreadable }: Extract<SharedSkillsMovePreview
   return lines;
 }
 
-function aboutSkills({ drafts, renames, skipped }: MovePreview): string[] {
+function aboutSkills({ drafts, renames, skipped, stopped }: MovePreview): string[] {
   const whose = (ownerUserId: string | null) => ownerUserId ?? 'the company';
   const lines = [
     ...drafts.map((d) => {
@@ -212,6 +212,7 @@ function aboutSkills({ drafts, renames, skipped }: MovePreview): string[] {
     ...lines,
     ...(lines.length === 0 ? [] : ['']),
     `Drafts to move: ${drafts.length}, of which their person has ${hadAlready} already. New ids: ${renames.length}. Can't be read: ${skipped.length}.`,
+    `Stopped by the safety check, and left behind: ${stopped}.`,
   ];
 }
 

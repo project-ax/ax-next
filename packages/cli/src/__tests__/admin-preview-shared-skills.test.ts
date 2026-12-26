@@ -33,6 +33,9 @@ const files = mockBlobStoreServices();
 /** Agent ids by the name they are seeded with. */
 const agents: Record<string, string> = {};
 
+/** In the order of code. A database can sort them as words, where `-` and `_` count last: mail2, maila, mail-in, mail_out. */
+const SORTED_EITHER_WAY = ['mail-in', 'mail2', 'mail_out', 'maila'];
+
 /** Undoes what the release with the move adds to these tables. */
 const BEFORE_THE_RELEASE = `
   DROP TABLE agents_v1_moves, skills_v1_offers, skills_v1_share_requests;
@@ -138,7 +141,7 @@ async function seed(): Promise<void> {
         services: [],
       },
     });
-  for (const id of ['open', 'wiki', 'mail', 'taken-off', 'broken-row']) await connector(id, 'personal');
+  for (const id of ['open', 'wiki', 'mail', 'taken-off', 'broken-row', ...SORTED_EITHER_WAY]) await connector(id, 'personal');
   await connector('own-key', 'personal', [{ slot: 'TOKEN', kind: 'api-key' }]);
   await connector('shared-key', 'workspace', [{ slot: 'TOKEN', kind: 'api-key' }]);
   await connector('sign-in', 'personal', [{ slot: 'TOKEN', kind: 'oauth', server: 'sign-in' }]);
@@ -216,6 +219,8 @@ async function seed(): Promise<void> {
   await draft('dana', 'Everyones', 'notes', manifest('notes', ['wiki']), 'Secret other body');
   await draft('dana', 'Everyones', 'report', manifest('report', ['shared-key']));
   await draft('dana', 'Everyones', 'spoiled', 'Secret: [unreadable');
+  await draft('dana', 'Everyones', 'stopped', 'Secret: [unreadable');
+  await client.query("UPDATE skills_v1_authored SET status = 'quarantined' WHERE skill_id = 'stopped'");
 }
 
 interface Run {
@@ -402,6 +407,26 @@ describe('ax-next admin preview-shared-skills', () => {
     expect(did.skipped).toEqual(['dana compact invalid-yaml', 'dana spoiled invalid-yaml']);
   });
 
+  it('names the same connectors as left out when an agent has too many, however the database sorts', async () => {
+    const { url, client } = await copy(async (c) => {
+      await c.query('DELETE FROM agents_v1_moves');
+      await c.query('ALTER TABLE agents_v1_moves ALTER COLUMN name TYPE text COLLATE "en-US-x-icu"');
+      await c.query(`UPDATE skills_v1_skills SET manifest_yaml = $1 WHERE skill_id = 'triage'`, [
+        `name: triage\ndescription: Secret description\nversion: 1\nconnectors: [${SORTED_EITHER_WAY.join(', ')}]\n`,
+      ]);
+      await c.query('UPDATE agents_v1_agents SET connector_attachments = $2 WHERE agent_id = $1', [
+        agents.Full,
+        JSON.stringify(Array.from({ length: 48 }, (_, i) => `c-${i}`)),
+      ]);
+    });
+    const { out } = await preview(url);
+    const did = await release(url, client);
+    expect(listed(out)).toEqual(did);
+    expect(did.leavesOut.filter((l) => l.startsWith(agents.Full!))).toEqual(
+      ['mail_out', 'maila', 'shared-key'].map((c) => `${agents.Full} ${c}: attachment-cap`),
+    );
+  });
+
   it('says what every reason means, and nothing of what a skill says', async () => {
     const { url } = await copy(async (client) => {
       await client.query('DELETE FROM agents_v1_moves');
@@ -415,6 +440,7 @@ describe('ax-next admin preview-shared-skills', () => {
     }
     expect(out).toContain("THESE AGENTS CAN'T BE READ.");
     expect(out).toContain('dana: spoiled of agent');
+    expect(out).toContain('Stopped by the safety check, and left behind: 1.');
     expect(out).toContain(`Plain (${agents.Plain}, owner bo)`);
     expect(out).toContain(`Team (${agents.Team}, a team's)`);
     expect(out).not.toContain('Secret');
