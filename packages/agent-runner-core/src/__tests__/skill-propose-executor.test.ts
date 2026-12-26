@@ -8,15 +8,14 @@ import { parseSkillManifest } from '@ax/skills-parser';
 import { breakUpPlaceholders } from '../cli-placeholders.js';
 import { createSkillProposeExecutor } from '../skill-propose-executor.js';
 
-// Drafts live under `<home>/.skill-draft/<id>/`, where the home is the agent's
-// own files (`userFilesRoot`).
+// Drafts live under `<scratch>/.skill-draft/<id>/`. The scratch root is the session's own.
 
-let home: string;
+let scratch: string;
 beforeEach(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-skill-propose-'));
+  scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-skill-propose-'));
 });
 afterEach(async () => {
-  await fs.rm(home, { recursive: true, force: true });
+  await fs.rm(scratch, { recursive: true, force: true });
 });
 
 const FRONTMATTER = 'title: Commit style\ndescription: How we write commits.';
@@ -29,7 +28,7 @@ const TOLD = [
   { id: 'compare-quotes', title: 'Supplier check', description: 'Compares quotes.' },
 ];
 
-const dirOf = (id = 'commit-style') => path.join(home, '.skill-draft', id);
+const dirOf = (id = 'commit-style') => path.join(scratch, '.skill-draft', id);
 
 async function write(files: Record<string, string | Uint8Array>, id?: string): Promise<void> {
   for (const [name, contents] of Object.entries(files)) {
@@ -42,11 +41,11 @@ async function write(files: Record<string, string | Uint8Array>, id?: string): P
 /** Call the tool. `answer` is what the host says. */
 function propose(input: Record<string, unknown> = {}, answer: unknown = { status: 'offered' }) {
   const call = vi.fn(async (_action: string, _payload: unknown) => answer);
-  const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never, toldSkills: TOLD });
+  const execute = createSkillProposeExecutor({ scratchRoot: scratch, client: { call } as never, toldSkills: TOLD });
   return { call, out: execute({ id: 't1', name: 'skill_propose', input: { path: dirOf(), asked: true, ...input } }) };
 }
 
-const drafts = () => fs.readdir(path.join(home, '.skill-draft'));
+const drafts = () => fs.readdir(path.join(scratch, '.skill-draft'));
 
 describe('skill_propose', () => {
   it('sends the draft as it was written, and tells the agent what the host says and nothing else', async () => {
@@ -152,7 +151,7 @@ describe('skill_propose', () => {
       const call = vi.fn(async () => {
         throw new Error('host is gone');
       });
-      const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never, toldSkills: TOLD });
+      const execute = createSkillProposeExecutor({ scratchRoot: scratch, client: { call } as never, toldSkills: TOLD });
       await expect(execute({ id: 't1', name: 'skill_propose', input: { path: dirOf(), asked: true } })).rejects.toThrow('host is gone');
       expect(await drafts()).toEqual(['commit-style']);
     });
@@ -162,7 +161,7 @@ describe('skill_propose', () => {
         await fs.rm(dirOf(), { recursive: true });
         return { status: 'offered' };
       });
-      const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never, toldSkills: TOLD });
+      const execute = createSkillProposeExecutor({ scratchRoot: scratch, client: { call } as never, toldSkills: TOLD });
       expect(await execute({ id: 't1', name: 'skill_propose', input: { path: dirOf(), asked: true } })).toMatchObject({ status: 'offered' });
     });
   });
@@ -182,7 +181,7 @@ describe('skill_propose', () => {
       ['a folder in the draft', '/files/.skill-draft/x/y'],
     ])('%s', (_what, p) => refuses({ path: p }, /path/));
 
-    it('a draft in another home', async () => {
+    it('a draft in another folder', async () => {
       const other = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-skill-propose-other-'));
       try {
         await fs.mkdir(path.join(other, '.skill-draft', 'x'), { recursive: true });
@@ -224,12 +223,12 @@ describe('skill_propose', () => {
     });
   });
 
-  // The agent's own commands can put a link anywhere under its home. Following
+  // The agent's own commands can put a link anywhere in its folders. Following
   // one would send a file the sandbox can read, but the agent was not given.
   describe('never follows a link', () => {
     let secret: string;
     beforeEach(async () => {
-      secret = path.join(home, 'secret');
+      secret = path.join(scratch, 'secret');
       await fs.mkdir(secret);
       await fs.writeFile(path.join(secret, 'SKILL.md'), SKILL_MD);
     });
@@ -254,7 +253,7 @@ describe('skill_propose', () => {
       ['the folder of drafts', async () => {
         await fs.mkdir(path.join(secret, 'commit-style'));
         await fs.writeFile(path.join(secret, 'commit-style', 'SKILL.md'), SKILL_MD);
-        await fs.symlink(secret, path.join(home, '.skill-draft'));
+        await fs.symlink(secret, path.join(scratch, '.skill-draft'));
       }],
     ])('for %s', async (_what, link) => {
       await link();

@@ -36,7 +36,7 @@ let client: pg.Client;
 const harnesses: TestHarness[] = [];
 const servers: nodeHttp.Server[] = [];
 /** The agent's files. */
-let home: string;
+let scratch: string;
 
 beforeAll(async () => {
   container = await startTestContainer(new PostgreSqlContainer('postgres:16-alpine'));
@@ -47,13 +47,13 @@ beforeAll(async () => {
 }, 180_000);
 
 beforeEach(async () => {
-  home = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-skill-offers-'));
+  scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-skill-offers-'));
 });
 
 afterEach(async () => {
   while (servers.length > 0) servers.pop()!.close();
   while (harnesses.length > 0) await harnesses.pop()!.close({ onError: () => {} });
-  await fs.rm(home, { recursive: true, force: true });
+  await fs.rm(scratch, { recursive: true, force: true });
 });
 
 afterAll(async () => {
@@ -113,7 +113,7 @@ async function agentOf(h: TestHarness, userId: string) {
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as AddressInfo;
   const execute = createSkillProposeExecutor({
-    userFilesRoot: home,
+    scratchRoot: scratch,
     toldSkills: [],
     client: {
       async call(action: string, payload: unknown) {
@@ -131,7 +131,7 @@ async function agentOf(h: TestHarness, userId: string) {
   return {
     ctx,
     async write(id: string, skillMd: string): Promise<string> {
-      const draft = path.join(home, '.skill-draft', id);
+      const draft = path.join(scratch, '.skill-draft', id);
       await fs.mkdir(draft, { recursive: true });
       await fs.writeFile(path.join(draft, 'SKILL.md'), skillMd);
       return draft;

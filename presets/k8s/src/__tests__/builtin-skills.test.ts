@@ -2,7 +2,8 @@ import { it, expect, describe } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { splitSkillMd, parseSkillManifest } from '@ax/skills-parser';
-import { SKILL_PROPOSE_DESCRIPTOR } from '@ax/tool-skill-propose';
+import { checkDraftPath, SKILL_PROPOSE_DESCRIPTOR } from '@ax/tool-skill-propose';
+import { POD_SCRATCH_ROOT } from '../../../../packages/sandbox-protocol/src/bootstrap.js';
 import { loadBuiltinSkills } from '../builtin-skills/index.js';
 
 // Every builtin is pure know-how — it declares NO capabilities (TASK-100 removed
@@ -79,6 +80,12 @@ describe('ax-skill-creator', () => {
     expect(body()).toMatch(/skill_propose\(\{ path: '[^']+', asked: true \}\)/);
     expect(body()).toContain('replaces');
     expect(Object.keys(SKILL_PROPOSE_DESCRIPTOR.inputSchema.properties as object)).toEqual(['path', 'asked', 'replaces']);
+  });
+
+  it('has the agent write a draft where the tool reads it in a pod', () => {
+    const paths = [...body().matchAll(/[^\s`']*\/\.skill-draft\/[^\s`']+/g)].map(([p]) => p.replace('<id>', 'an-id').replace(/\/SKILL\.md$/, ''));
+    expect(paths).toHaveLength(3);
+    for (const p of paths) expect(checkDraftPath(p, POD_SCRATCH_ROOT)).toMatchObject({ ok: true });
   });
 
   it('never teaches the agent that a skill is saved, or ready, before the person said yes', () => {

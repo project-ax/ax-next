@@ -80,7 +80,7 @@ describe('JIT capability-handoff note', () => {
 
 describe('skill-offer note', () => {
   it('says when to offer, how often, and that only the person’s yes saves it', () => {
-    const note = skillOfferNote(HOME);
+    const note = skillOfferNote(SCRATCH);
     expect(note).toContain('`skill_propose`');
     expect(note).toMatch(/they ask/);
     expect(note).toMatch(/did a job well/);
@@ -94,15 +94,15 @@ describe('skill-offer note', () => {
   });
 
   it('never has a job done just to write it down', () => {
-    const note = skillOfferNote(HOME);
+    const note = skillOfferNote(SCRATCH);
     expect(note).toMatch(/what they told you/);
     expect(note).toMatch(/don't do the job just to write it down/i);
     expect(note).not.toMatch(/job first/i);
   });
 
-  it('gives the path of a draft under the home', () => {
-    expect(skillOfferNote('/files')).toContain('`/files/.skill-draft/<id>/SKILL.md`');
-    expect(skillOfferNote('/srv/home-7')).toContain('`/srv/home-7/.skill-draft/<id>/SKILL.md`');
+  it('gives the path of a draft under the scratch root', () => {
+    expect(skillOfferNote('/tmp')).toContain('`/tmp/.skill-draft/<id>/SKILL.md`');
+    expect(skillOfferNote('/srv/scratch-7')).toContain('`/srv/scratch-7/.skill-draft/<id>/SKILL.md`');
   });
 });
 
@@ -176,7 +176,7 @@ describe('readOnlyFilesNote / operationalNotes with a read-only home (TASK-1122)
       filesNote(HOME, SCRATCH),
       userFilesNote(HOME),
       fileOutputNote(HOME),
-      skillOfferNote(HOME),
+      skillOfferNote(SCRATCH),
     ]) {
       expect(notes).not.toContain(note);
     }
@@ -197,7 +197,7 @@ describe('readOnlyFilesNote / operationalNotes with a read-only home (TASK-1122)
         filesNote(HOME, SCRATCH),
         userFilesNote(HOME),
         fileOutputNote(HOME),
-        skillOfferNote(HOME),
+        skillOfferNote(SCRATCH),
       ]) {
         expect(notes).toContain(note);
       }
@@ -216,7 +216,7 @@ describe('operationalNotes — the single assembly point', () => {
       fileOutputNote(HOME),
       ephemeralScratchNote(SCRATCH),
       capabilityHandoffNote(),
-      skillOfferNote(HOME),
+      skillOfferNote(SCRATCH),
       clarifyingQuestionsNote(),
     ]) {
       expect(notes).toContain(note);
@@ -235,10 +235,11 @@ describe('operationalNotes — the single assembly point', () => {
     expect(notes).toContain('If a skill and your Instructions disagree, follow your Instructions.');
   });
 
-  it('drafts skills under the home, never under the scratch root', () => {
+  // An outsider's turn reads the home too, and a draft can have a private skill in it.
+  it('drafts skills under the scratch root, never under the home', () => {
     const notes = operationalNotes(HOME, SCRATCH);
-    expect(notes).toContain(skillOfferNote(HOME));
-    expect(notes).not.toContain(`${SCRATCH}/.skill-draft`);
+    expect(notes).toContain(skillOfferNote(SCRATCH));
+    expect(notes).not.toContain(`${HOME}/.skill-draft`);
   });
 
   it('includes the memory-export note only when a memory root is mounted (TASK-494)', () => {
@@ -280,7 +281,7 @@ describe('operationalNotes — the single assembly point', () => {
       memoryExportNote('/memory'),
       capabilityHandoffNote(),
       skillPrecedenceNote(),
-      skillOfferNote(HOME),
+      skillOfferNote(SCRATCH),
       clarifyingQuestionsNote(),
     ].map((note) => notes.indexOf(note));
     for (const i of at) expect(i).toBeGreaterThanOrEqual(0);
@@ -413,7 +414,7 @@ describe('agent-facing vocabulary', () => {
       ephemeralScratchNote(SCRATCH),
       userFilesNote(HOME),
       fileOutputNote(HOME),
-      skillOfferNote(HOME),
+      skillOfferNote(SCRATCH),
       pythonVenvNote(),
       capabilityHandoffNote(),
       clarifyingQuestionsNote(),

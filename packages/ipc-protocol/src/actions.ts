@@ -718,8 +718,8 @@ export type SessionGetDisplayHistoryResponse = z.infer<
 // skill.propose — the agent offers its person a skill. Nothing is saved until
 // they say yes.
 //
-// The agent writes a draft into `<home>/.skill-draft/<id>/` (its home, the
-// durable per-agent files mount — TASK-165) and calls the `skill_propose` tool.
+// The agent writes a draft into `<scratch>/.skill-draft/<id>/` (the session's own
+// scratch root, which nobody else reads) and calls the `skill_propose` tool.
 // Its executor reads the draft and posts THIS envelope. It is an ordinary JSON
 // `call()` action: the extra files ride `files[]` inline (at most 512 KiB in
 // all, far under the 4 MiB `MAX_FRAME`), unlike artifact_publish, whose bytes

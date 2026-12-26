@@ -289,7 +289,7 @@ describe('runRunner — fetched skills', () => {
       run: async () => {
         const told = readFileSync(path.join(SKILLS, 'meeting-notes', 'SKILL.md'), 'utf8');
         expect(told).toContain('Weekly notes: Writes them up.');
-        const draft = path.join(HOME, '.skill-draft', 'meeting-notes');
+        const draft = path.join(SCRATCH, '.skill-draft', 'meeting-notes');
         await fs.mkdir(draft, { recursive: true });
         await fs.writeFile(path.join(draft, 'SKILL.md'), told);
         await localDispatcher.execute({ id: 't1', name: 'skill_propose', input: { path: draft, asked: true, replaces: 'meeting-notes' } });
@@ -298,6 +298,51 @@ describe('runRunner — fetched skills', () => {
     }), seams(fakeEnv));
     expect(code).toBe(0);
     expect(proposed).toEqual([expect.objectContaining({ manifestYaml: 'name: meeting-notes\ndescription: Writes them up.\n' })]);
+  });
+
+  // Drafts used to be in the home, which an outsider's turn can read.
+  describe('and what is left of old drafts in the home', () => {
+    const OLD = path.join(HOME, '.skill-draft');
+    const ELSEWHERE = path.join(SANDBOX, 'elsewhere');
+    const leftAfter = async (env = fakeEnv()): Promise<string[]> => {
+      expect(await runRunner(() => ({ run: async () => 0 }), seams(() => env))).toBe(0);
+      return (await fs.readdir(HOME)).filter((name) => name === '.skill-draft');
+    };
+    afterEach(async () => {
+      await fs.chmod(OLD, 0o755).catch(() => undefined);
+      await fs.rm(OLD, { recursive: true, force: true });
+      await fs.rm(ELSEWHERE, { recursive: true, force: true });
+    });
+
+    it('goes when a session that may write there starts', async () => {
+      await fs.mkdir(path.join(OLD, 'meeting-notes'), { recursive: true });
+      await fs.writeFile(path.join(OLD, 'meeting-notes', 'SKILL.md'), 'private');
+      expect(await leftAfter({ ...fakeEnv(), userFilesReadOnly: true })).toEqual(['.skill-draft']);
+      expect(await leftAfter()).toEqual([]);
+    });
+
+    it('goes without what a link points to', async () => {
+      await fs.mkdir(ELSEWHERE);
+      await fs.writeFile(path.join(ELSEWHERE, 'taxes.txt'), 'keep');
+      await fs.symlink(ELSEWHERE, OLD);
+      expect(await leftAfter()).toEqual([]);
+      await fs.mkdir(OLD);
+      await fs.symlink(ELSEWHERE, path.join(OLD, 'inside'));
+      expect(await leftAfter()).toEqual([]);
+      expect(await fs.readdir(ELSEWHERE)).toEqual(['taxes.txt']);
+    });
+
+    it('stops no chat when it can’t be removed, and the log names no file', async () => {
+      await fs.mkdir(path.join(OLD, 'the-merger'), { recursive: true });
+      await fs.chmod(OLD, 0o555);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(await leftAfter()).toEqual(['.skill-draft']);
+      const lines = stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('old_skill_drafts_not_removed'));
+      stderr.mockRestore();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('"code":"EACCES"');
+      expect(lines[0]).not.toContain('merger');
+    });
   });
 
   it('are fetched while the rest of the start-up goes on, not after it', async () => {

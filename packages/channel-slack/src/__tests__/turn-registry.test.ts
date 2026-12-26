@@ -504,9 +504,9 @@ describe('createTurnRegistry', () => {
   });
 
   it.each([
-    ['the offer itself', 'mcp__ax-sandbox-tools__skill_propose', { path: '/files/.skill-draft/quotes', asked: true }, true],
+    ['the offer itself', 'mcp__ax-sandbox-tools__skill_propose', { path: '/tmp/.skill-draft/quotes', asked: true }, true],
     ['the offer, by its plain name', 'skill_propose', {}, true],
-    ['writing it down', 'Write', { file_path: '/files/.skill-draft/quotes/SKILL.md', content: 'steps' }, true],
+    ['writing it down', 'Write', { file_path: '/tmp/.skill-draft/quotes/SKILL.md', content: 'steps' }, true],
     ['a script that writes it down', 'Bash', { command: 'mkdir -p "$HOME/.skill-draft/quotes"' }, true],
     ['looking up how to write one', 'Skill', { skill: 'ax-skill-creator' }, true],
     ['looking it up on the other runner', 'Skill', { name: 'ax-skill-creator' }, true],

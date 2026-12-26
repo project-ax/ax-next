@@ -1205,9 +1205,9 @@ describe('main()', () => {
   // discovery source. It's granted to the file TOOLS via `additionalDirectories`
   // (so the agent can read/write it), but `settingSources` stays `['user']` — the
   // sole skill-discovery path is the host's read-only `$CLAUDE_CONFIG_DIR/skills`
-  // projection. A draft on /files/.skill-draft/ does nothing by itself: the agent
-  // offers it, and only its person's yes saves it. If a regression added /files as
-  // a skill source, a draft on durable SHARED NFS would be discovered + executed
+  // projection. A file there that looks like a skill does nothing: the agent offers
+  // a draft, and only its person's yes saves it. If a regression added /files as a
+  // skill source, a SKILL.md on durable SHARED NFS would be discovered + executed
   // un-gated — this guards it.
   it('with AX_USERFILES_ROOT set, /files reaches the file tools but is NEVER a skill/setting source (HR1)', async () => {
     // The home must exist (the runner refuses to start otherwise), so this is
@@ -1273,9 +1273,10 @@ describe('main()', () => {
     // way HR1 holds: reachable by tools, never a source.
     expect(queryArg.options.cwd).toBe(HOME_DIR);
     expect(queryArg.options.additionalDirectories).toEqual([COMPLETE_ENV.AX_EPHEMERAL_ROOT]);
-    // The skill-draft prefix advertised to the model is rooted at the DURABLE
-    // mount (drafts persist), not the ephemeral tier.
-    expect(queryArg.options.systemPrompt).toContain(`${HOME_DIR}/.skill-draft/<id>/`);
+    // Drafts of skills are for the session's own scratch root. Other people's turns
+    // can read the home.
+    expect(queryArg.options.systemPrompt).toContain(`${COMPLETE_ENV.AX_EPHEMERAL_ROOT}/.skill-draft/<id>/`);
+    expect(queryArg.options.systemPrompt).not.toContain(`${HOME_DIR}/.skill-draft`);
   });
 
   it('the per-turn transcript ship waits for the turn FINAL assistant line (not the intermediate tool_use line) (TASK-11 / keepalive durability)', async () => {

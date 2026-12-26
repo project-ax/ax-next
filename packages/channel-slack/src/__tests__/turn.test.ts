@@ -1575,7 +1575,7 @@ describe('runTurn: a skill the agent offered gets a link to it after the reply',
 
   describe('while it is written up', () => {
     const WRITES_IT_UP = [
-      { kind: 'tool-use', toolCallId: 't1', toolName: 'Write', input: { file_path: '/files/.skill-draft/quotes/SKILL.md' }, activityPhrase: 'Writing a skill' },
+      { kind: 'tool-use', toolCallId: 't1', toolName: 'Write', input: { file_path: '/tmp/.skill-draft/quotes/SKILL.md' }, activityPhrase: 'Writing a skill' },
       { kind: 'step-summary', toolCallId: 't1', text: 'Writing down how to compare quotes.' },
       { kind: 'tool-use', toolCallId: 't2', toolName: 'mcp__ax-sandbox-tools__skill_propose', input: {}, activityPhrase: 'Offering a skill' },
       { kind: 'step-summary', toolCallId: 't2', text: 'Offering to keep the quotes skill.' },

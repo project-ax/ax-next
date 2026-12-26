@@ -36,7 +36,7 @@ well. A skill written before that is a guess.
 
 ## 2. Write the draft
 
-Write it to `/files/.skill-draft/<id>/SKILL.md`. The `<id>` is only a folder
+Write it to `/tmp/.skill-draft/<id>/SKILL.md`. The `<id>` is only a folder
 name: lowercase letters, digits and dashes.
 
 ```markdown
@@ -73,8 +73,8 @@ your files.
   out how to connect to it. That is set up on the Connectors tab. If it isn't
   there yet, the `ax-connector-creator` skill can ask for it.
 - Leave out passwords, keys, and anything private that the job doesn't need.
-- Don't mention files under `/files`. Put what is in them in the steps, or bring
-  the file along.
+- Don't mention files under `/files`, or the folder of your draft. Put what is in
+  them in the steps, or bring the file along.
 - Keep it short. If you can take a line out without losing anything, do.
 
 ### Extra files
@@ -88,7 +88,7 @@ person can read them before they answer, so name them for what they are.
 ## 3. Offer it
 
 ```
-skill_propose({ path: '/files/.skill-draft/meeting-notes', asked: true })
+skill_propose({ path: '/tmp/.skill-draft/meeting-notes', asked: true })
 ```
 
 `asked` is `true` when they asked for the skill, and `false` when it was your
@@ -109,7 +109,7 @@ only the part that is different. Then set `replaces` to the skill's id, as your
 list of skills shows it:
 
 ```
-skill_propose({ path: '/files/.skill-draft/meeting-notes', asked: true, replaces: 'meeting-notes' })
+skill_propose({ path: '/tmp/.skill-draft/meeting-notes', asked: true, replaces: 'meeting-notes' })
 ```
 
 They see the new text and say yes or no, as with a new one. Files that you don't

@@ -375,8 +375,8 @@ function whatNobodySees(text: SkillText, files: BundleFile[]): string | null {
   return `There are ${count} characters that nobody can see${which}. Take out just those, then offer it again.`;
 }
 
-/** `/files/x` as a path, but not `https://example.com/files/x`, `src/files` or `./agent`. */
-const PRIVATE_FOLDER = /(?:(?<![\w.~/}*-])|(?<=file:\/\/))(\/(?:files|agent|workspace))(?![\w-])/;
+/** `/files/x` as a path, but not `https://example.com/files/x`, `src/files` or `./agent`. Or the draft's own folder. */
+const PRIVATE_FOLDER = /(?:(?<![\w.~/}*-])|(?<=file:\/\/))(\/(?:files|agent|workspace|tmp\/\.skill-draft))(?![\w-])/;
 
 /** The first mention of a folder that only the agent who wrote this has, and which part it is in. */
 function privateMention(text: SkillText, files: BundleFile[]): { where: string; folder: string } | null {

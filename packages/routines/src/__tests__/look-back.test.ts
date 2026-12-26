@@ -386,7 +386,7 @@ describe('the weekly look-back through the running plugin', () => {
   });
 
   describe('what a pass may use', () => {
-    const DRAFT = '/files/.skill-draft/weekly-report/SKILL.md';
+    const DRAFT = '/tmp/.skill-draft/weekly-report/SKILL.md';
     const ONLY = 'A look back can only search your memory, open your skills, write a draft in `.skill-draft` and suggest it. Go on without this.';
     const TRY_AGAIN = 'We couldn’t check just now whether this run may use that. Try again.';
     const BASH = { name: 'Bash', input: { command: 'ls' } };
@@ -430,7 +430,7 @@ describe('the weekly look-back through the running plugin', () => {
         for (const call of [
           BASH, { name: 'web_extract' }, { name: 'mcp.c0123456789.send_mail' }, { name: 'request_connector' },
           { name: 'restart_with_services' }, { name: 'routine_create' }, { name: 'something_new' },
-          { name: 'Write', input: { file_path: '/files/notes.md' } }, { name: 'Edit', input: { file_path: '/files/.skill-draft/../notes.md' } }, { name: 'Write' },
+          { name: 'Write', input: { file_path: '/files/notes.md' } }, { name: 'Edit', input: { file_path: '/tmp/.skill-draft/../notes.md' } }, { name: 'Write' },
         ]) expect(await verdict(h, ctx, call), call.name).toBe(ONLY);
         // Refused before anything could be held for them.
         expect((await sql<{ n: string }>`SELECT count(*) AS n FROM decisions_v1_decisions`.execute(h.db)).rows[0]!.n).toBe('0');

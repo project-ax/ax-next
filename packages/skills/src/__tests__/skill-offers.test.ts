@@ -150,6 +150,7 @@ describe('a draft that can’t be offered', () => {
 
   it.each<[string, Propose]>([
     ['steps', { steps: 'Open /files/prices.csv first.' }],
+    ['steps', { steps: 'Fill in /tmp/.skill-draft/quotes/table.md.' }],
     ['steps', { steps: 'Look in `/workspace`.' }],
     ['steps', { steps: 'Read file:///agent/notes.md' }],
     ['description', { description: 'Uses /agent/identity' }],
@@ -158,7 +159,7 @@ describe('a draft that can’t be offered', () => {
   ])('a mention of files only this agent has, in the %s', async (where, draft) => {
     const f = await boot();
     const { reason } = await f.propose(draft);
-    expect(reason).toMatch(/\/(files|workspace|agent)\b/);
+    expect(reason).toMatch(/\/(files|workspace|agent|tmp\/\.skill-draft)\b/);
     expect(reason).toContain(where);
     expect(await f.offers()).toEqual([]);
   });
@@ -166,7 +167,7 @@ describe('a draft that can’t be offered', () => {
   it('but an address or a folder that only looks like one is fine', async () => {
     const f = await boot();
     await f.offered({
-      steps: 'See https://example.com/files/42, src/files/a.ts, ./agent/x, ~/workspace/y, /filesystem and /agent-notes.',
+      steps: 'See https://example.com/files/42, src/files/a.ts, ./agent/x, ~/workspace/y, /filesystem, /agent-notes and /tmp/report.pdf.',
     });
   });
 

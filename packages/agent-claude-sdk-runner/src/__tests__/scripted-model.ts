@@ -52,8 +52,12 @@ function nativeBinaryInstalled(): boolean {
 /** False when the platform's native `claude` binary is not installed; the e2e files skip then. */
 export const HAVE_BINARY = nativeBinaryInstalled();
 
-/** One scripted agent-loop answer. Anything else (or no step left) is the text `ok`. */
-export type Step = { tool: string; input: Record<string, unknown> } | { text: string } | Record<string, never>;
+type Input = Record<string, unknown>;
+/**
+ * One scripted agent-loop answer. Anything else (or no step left) is the text `ok`.
+ * An input can be worked out from the request, for what only the model was told.
+ */
+export type Step = { tool: string; input: Input | ((request: string) => Input) } | { text: string } | Record<string, never>;
 
 export type Call = {
   /** `Date.now()` when the request arrived. */
@@ -151,8 +155,9 @@ export async function startScriptedServer(
         },
       });
       if (step !== undefined && 'tool' in step) {
+        const input = typeof step.input === 'function' ? step.input(body) : step.input;
         sse('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_t1217_${(toolSeq += 1)}`, name: step.tool, input: {} } });
-        sse('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(step.input) } });
+        sse('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } });
         sse('content_block_stop', { type: 'content_block_stop', index: 0 });
         sse('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } });
       } else {

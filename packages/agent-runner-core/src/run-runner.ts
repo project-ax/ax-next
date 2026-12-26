@@ -34,7 +34,7 @@ import { buildSystemPrompt } from './prompt-engine.js';
 import { writeProxyCaFromEnv } from './proxy-ca-from-env.js';
 import { setupProxy, type ProxyStartup } from './proxy-startup.js';
 import { scaffoldPythonVenv } from './python-venv.js';
-import { createSkillProposeExecutor } from './skill-propose-executor.js';
+import { createSkillProposeExecutor, removeOldDrafts } from './skill-propose-executor.js';
 import {
   replaceWholeTranscript,
   restoreTranscriptForResume,
@@ -592,6 +592,9 @@ async function runRunnerInner(
     (err: unknown) => ({ err }),
   );
 
+  // An outsider's turn can't write there, and reads what is left until one that can.
+  if (env.userFilesReadOnly !== true) await removeOldDrafts(env.userFilesRoot);
+
   // Create a session-scoped Python venv in the scratch root so the agent's
   // `pip install` + `import` Just Work. The image bakes a relocatable, pre-
   // seeded venv template; scaffoldPythonVenv copies it into the scratch root
@@ -785,14 +788,13 @@ async function runRunnerInner(
     );
   }
   // TASK-74 — skill_propose executor (sandbox-executed, like artifact_publish):
-  // reads the agent's draft under `<home>/.skill-draft/<id>/`, validates it, and
-  // offers it to the person over the skill.propose IPC action. The draft root is
-  // the agent's home, so drafts persist across sessions (TASK-165 / §7); scope is
-  // host-derived.
+  // reads the agent's draft under `<scratch>/.skill-draft/<id>/`, validates it, and
+  // offers it to the person over the skill.propose IPC action. Never the agent's
+  // home, which other people's turns can read. Scope is host-derived.
   if (tools.some((t) => t.name === SKILL_PROPOSE_TOOL_NAME && t.executesIn === 'sandbox')) {
     localDispatcher.register(
       SKILL_PROPOSE_TOOL_NAME,
-      createSkillProposeExecutor({ userFilesRoot: env.userFilesRoot, client, toldSkills: fetchedSkills.told }),
+      createSkillProposeExecutor({ scratchRoot: env.ephemeralRoot, client, toldSkills: fetchedSkills.told }),
     );
   }
 

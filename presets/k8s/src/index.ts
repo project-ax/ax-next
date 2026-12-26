@@ -1456,7 +1456,7 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   plugins.push(createToolArtifactPublishPlugin());
   // TASK-74 (out-of-git Part D): registers the `skill_propose` tool descriptor —
   // gated on open mode (allow_user_installed_skills), like people's own skills.
-  // The sandbox-side executor (runner) reads <home>/.skill-draft/<id>/ and sends
+  // The sandbox-side executor (runner) reads <scratch>/.skill-draft/<id>/ and sends
   // skill.propose → the host's skills:propose (above), which scans the draft
   // (validator-skill) and keeps it as an offer. Only the person's yes saves it
   // (POST /api/skill-offers/:offerId). The orchestrator adds the tool to an agent

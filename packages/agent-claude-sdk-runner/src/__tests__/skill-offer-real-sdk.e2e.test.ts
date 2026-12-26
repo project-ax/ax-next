@@ -26,9 +26,12 @@ let server: ScriptedServer;
 let tmp: string;
 let files: string;
 let cfg: string;
+/** Where `openSession` puts the session's own. */
+let scratch: string;
 
 beforeEach(async () => {
   ({ tmp, files, cfg } = await makeSandboxDirs('ax-skill-offer-'));
+  scratch = path.join(path.dirname(files), 'scratch');
   server = await startScriptedServer();
 });
 afterEach(async () => {
@@ -43,7 +46,7 @@ it.skipIf(!HAVE_BINARY)('an agent writes a draft and offers it, and reads what t
   dispatcher.register(
     SKILL_PROPOSE_DESCRIPTOR.name,
     createSkillProposeExecutor({
-      userFilesRoot: files,
+      scratchRoot: scratch,
       toldSkills: [],
       client: {
         call: async (action: string, payload: unknown) => {
@@ -53,7 +56,7 @@ it.skipIf(!HAVE_BINARY)('an agent writes a draft and offers it, and reads what t
       } as never,
     }),
   );
-  const draft = path.join(files, '.skill-draft', 'meeting-notes');
+  const draft = path.join(scratch, '.skill-draft', 'meeting-notes');
   const SKILL_MD = '---\ntitle: Meeting notes\ndescription: Writes them up.\n---\n1. List the decisions.\n';
   server.setScript([
     // The CLI gives the model only the names of AX's tools, until it looks one up.

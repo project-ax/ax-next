@@ -1,22 +1,27 @@
 // ---------------------------------------------------------------------------
 // The `skill_propose` tool, sandbox side. The agent writes a skill into
-// `<home>/.skill-draft/<id>/` and calls the tool with that folder. We read the
+// `<scratch>/.skill-draft/<id>/` and calls the tool with that folder. We read the
 // draft and send it to the host, which checks it, scans it, and shows it to the
 // person on a card. Nothing is saved until they say yes there.
 //
+// The scratch root and not the agent's home: the home is one folder for everybody
+// the agent answers, and a draft can have the whole text of a private skill. A
+// refused one stays where it is, and an outsider's turn could read it there.
+//
 // The host decides everything, and says what the agent should do next: it knows
 // who reads the chat, and a runner doesn't. What this file has to get right is what it READS:
-// the agent's own commands can put anything under its home, so a link is never
+// the agent's own commands can put anything in its folders, so a link is never
 // followed, only plain text files are sent, and sizes are checked before a file
 // is read. The limits are the host's (`skill.propose` in @ax/ipc-protocol,
 // `validateBundleFiles` in @ax/skills), told here in words the agent can act on.
 //
 // The draft goes once it is offered: the host has its own copy. After a refusal
-// it stays, so that the agent can fix it and offer it again.
+// it stays until the sandbox closes, so that the agent can fix it and offer it again.
 // ---------------------------------------------------------------------------
 
 import { constants as fsConstants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { faultLogFields } from '@ax/core';
 import type { IpcClient, SkillProposeRequest, SkillProposeResponse, ToolCall } from '@ax/ipc-protocol';
 import { checkDraftPath } from '@ax/tool-skill-propose';
 import { mendPlaceholders } from './cli-placeholders.js';
@@ -27,7 +32,7 @@ const MAX_FILES = 16;
 const MAX_FILE_BYTES = 256 * KIB;
 const MAX_TOTAL_BYTES = 512 * KIB;
 const MAX_PATH_LEN = 256;
-/** Folders and files. A draft has far fewer; this keeps a home full of them from holding up the turn. */
+/** Folders and files. A draft has far fewer; this keeps a folder full of them from holding up the turn. */
 const MAX_ENTRIES = 100;
 const MAX_FRONTMATTER = 64 * KIB;
 const MAX_STEPS = 512 * KIB;
@@ -38,16 +43,29 @@ const PATH_RE = /^[a-z0-9._-]+(\/[a-z0-9._-]+)*$/;
 const RESERVED = ['.mcp.json', '.claude', '.git'];
 
 export interface CreateSkillProposeExecutorOptions {
-  /** The agent's home (`AX_USERFILES_ROOT`). Drafts are read from `.skill-draft/` in it, and from nowhere else. */
-  userFilesRoot: string;
+  /** The session's own scratch root (`AX_EPHEMERAL_ROOT`). Drafts are read from `.skill-draft/` in it, and from nowhere else. */
+  scratchRoot: string;
   client: Pick<IpcClient, 'call'>;
   /** The skills this agent was told about, as the host listed them. Their titles are in the descriptions it copies from. */
   toldSkills: readonly ToldSkill[];
 }
 
+/**
+ * Drafts used to be in the agent's home, and a refused one is still there. A link in the
+ * folder's place goes, and what it points to stays. The chat goes on if this fails: the
+ * next session that may write there tries again.
+ */
+export async function removeOldDrafts(home: string): Promise<void> {
+  try {
+    await fs.rm(path.join(home, '.skill-draft'), { recursive: true, force: true });
+  } catch (err) {
+    process.stderr.write(`${JSON.stringify({ event: 'old_skill_drafts_not_removed', ...faultLogFields(err) })}\n`);
+  }
+}
+
 const wrong = (what: string): Error => new Error(`skill_propose: ${what}`);
 
-export function createSkillProposeExecutor({ userFilesRoot, client, toldSkills }: CreateSkillProposeExecutorOptions) {
+export function createSkillProposeExecutor({ scratchRoot, client, toldSkills }: CreateSkillProposeExecutorOptions) {
   return async function execute(call: ToolCall): Promise<SkillProposeResponse> {
     const input = (call.input ?? {}) as Record<string, unknown>;
     // A call that was held for a yes before this release has no `asked`.
@@ -63,10 +81,10 @@ export function createSkillProposeExecutor({ userFilesRoot, client, toldSkills }
     if (replaces !== undefined && (typeof replaces !== 'string' || replaces === '')) {
       throw wrong('`replaces` has to be the id of the skill to change. Leave it out to offer a new one.');
     }
-    const checked = checkDraftPath(draft, userFilesRoot);
+    const checked = checkDraftPath(draft, scratchRoot);
     if (!checked.ok) throw new Error(checked.reason);
 
-    const draftDir = path.join(userFilesRoot, checked.relativeDir);
+    const draftDir = path.join(scratchRoot, checked.relativeDir);
     // `.skill-draft` first: a link there would take the draft's folder with it.
     await mustBeFolder(path.dirname(draftDir), '.skill-draft');
     await mustBeFolder(draftDir, checked.relativeDir);

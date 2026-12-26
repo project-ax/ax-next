@@ -4,14 +4,14 @@ export const SKILL_PROPOSE_TOOL_NAME = 'skill_propose' as const;
 
 /**
  * How an agent offers its person a skill. It writes the draft into
- * `<home>/.skill-draft/<id>/` and calls this tool; the runner's executor reads the
+ * `<scratch>/.skill-draft/<id>/` and calls this tool; the runner's executor reads the
  * draft and sends it to the host, which shows it on a card. The tool saves
  * nothing, so the policy lets it run without a question: the question is the card.
  *
  * It runs in the sandbox because only the sandbox can read the draft. This
  * package registers the descriptor, so that the catalog has the tool.
  *
- * The home's path is a setting of the sandbox, so it isn't in here: the agent's
+ * The scratch root's path is a setting of the sandbox, so it isn't in here: the agent's
  * operating notes have it (`skillOfferNote` in @ax/agent-runner-core).
  */
 export const SKILL_PROPOSE_DESCRIPTOR: ToolDescriptor = {

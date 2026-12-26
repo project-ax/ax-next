@@ -22,7 +22,7 @@ import { createK8sPlugins } from '../index.js';
 // and each real runner in a process of its own. Only the cluster and the model are
 // stand-ins.
 
-type Script = Parameters<ScriptedServer['setScript']>[0];
+export type Script = Parameters<ScriptedServer['setScript']>[0];
 type Json = Record<string, unknown>;
 
 /** What a sandbox was started with, and where it is. */
@@ -35,6 +35,8 @@ export interface Sandbox {
   socketPath: string;
   /** Where the runner keeps the skills it fetched. */
   skillsDir: string;
+  /** Its own scratch folder, which goes away with it. */
+  scratch: string;
 }
 
 export interface Chat {
@@ -69,6 +71,26 @@ export interface WholePreset {
   /** Runs a file through Postgres's own psql, as a runbook does. */
   psql(file: string): Promise<{ exitCode: number; output: string }>;
 }
+
+/** The folder for a draft that this request's operating notes name. */
+const draftFolder = (request: string, id: string): string => {
+  const told = /Write it to `([^`]+)<id>\/SKILL\.md`/.exec(request)?.[1];
+  if (told === undefined) throw new Error('the model was told no folder for a draft');
+  return told + id;
+};
+
+/** The model writes a draft where its operating notes say. */
+export const writeDraft = (id: string, files: Record<string, string>): Script =>
+  Object.entries(files).map(([name, content]) => ({
+    tool: 'Write',
+    input: (request) => ({ file_path: `${draftFolder(request, id)}/${name}`, content }),
+  }));
+
+/** And offers it. `propose` is the tool's name on that runner. */
+export const offerDraft = (propose: string, id: string, input: { asked: boolean; replaces?: string }): Script => [
+  { tool: propose, input: (request) => ({ path: draftFolder(request, id), ...input }) },
+  { text: 'Done.' },
+];
 
 /** Call once, at the top of a test file. Every `boot` starts on an empty database. */
 export function useWholePreset(): { boot(): Promise<WholePreset> } {
@@ -266,6 +288,7 @@ function watchSandboxes(bus: HookBus): Map<string, Sandbox[]> {
         token: tokens.get(sessionId)!,
         socketPath,
         skillsDir: path.join(path.dirname(socketPath), 'home/.ax/session/skills'),
+        scratch: path.join(path.dirname(socketPath), 'ephemeral'),
       };
       seen.set(of, [...(seen.get(of) ?? []), sandbox]);
     }

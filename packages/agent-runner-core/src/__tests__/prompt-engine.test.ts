@@ -306,7 +306,7 @@ describe('buildSystemPrompt — normal mode (identity from the session config)',
     expect(out).toContain(pythonVenvNote());
     expect(out).toContain(capabilityHandoffNote());
     // Skills are drafted under the home.
-    expect(out).toContain(skillOfferNote(HOME));
+    expect(out).toContain(skillOfferNote(SCRATCH));
     expect(out.indexOf('I am Pip.')).toBeLessThan(out.indexOf(filesNote(HOME, SCRATCH)));
   });
 
@@ -357,7 +357,7 @@ describe('buildSystemPrompt — read-only home (TASK-1122)', () => {
     expect(out).toContain(ephemeralScratchNote(SCRATCH));
     expect(out).not.toContain(userFilesNote(HOME));
     expect(out).not.toContain(filesNote(HOME, SCRATCH));
-    expect(out).not.toContain(skillOfferNote(HOME));
+    expect(out).not.toContain(skillOfferNote(SCRATCH));
   });
 
   it('a writable home (the default) is unchanged', async () => {

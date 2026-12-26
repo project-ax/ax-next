@@ -279,16 +279,16 @@ export function skillPrecedenceNote(): string {
 /**
  * When to offer a skill, and what an offer is: a card, not a save. The tool's own
  * description has the rest. The path is the one the executor accepts
- * (`draftPrefix`), under the home, so a draft is still there after a refusal.
+ * (`draftPrefix`), under the scratch root: other people's turns can read the home.
  *
  * Harmless when there is no skill_propose tool.
  */
-export function skillOfferNote(home: string): string {
+export function skillOfferNote(scratch: string): string {
   return [
     `Offering a skill: when they ask for one or want to teach you one, write down what they told you and ask`,
     `about what is missing. Don't do the job just to write it down. When it is your own idea, offer one only after`,
     `you did a job well that they will want again, and only once.`,
-    `Write it to \`${draftPrefix(home)}<id>/SKILL.md\` and call \`skill_propose\`.`,
+    `Write it to \`${draftPrefix(scratch)}<id>/SKILL.md\` and call \`skill_propose\`.`,
     `They get a card with the skill to read, and it is saved only if they say yes there.`,
     `The \`next\` in its answer says what to tell them. Never say that the skill is saved, and don't try to use it in this turn.`,
   ].join(' ');
@@ -369,10 +369,10 @@ export function operationalNotes(
   // the corresponding tools aren't wired.
   notes.push(capabilityHandoffNote());
   notes.push(skillPrecedenceNote());
-  // TASK-165: drafts stage under the home, the same root the skill_propose
-  // executor reads, so the model is told the exact path the tool accepts.
-  // A read-only home has nowhere to stage a draft, so the note is dropped.
-  if (!filesReadOnly) notes.push(skillOfferNote(home));
+  // Drafts stage under the scratch root, the same one the skill_propose executor
+  // reads, so the model is told the exact path the tool accepts. A read-only home
+  // is an outsider's turn, and nobody there could say yes to a skill.
+  if (!filesReadOnly) notes.push(skillOfferNote(scratch));
   notes.push(clarifyingQuestionsNote());
   return notes.join('\n\n');
 }

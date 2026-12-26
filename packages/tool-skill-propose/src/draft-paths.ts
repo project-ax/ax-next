@@ -1,17 +1,15 @@
 /**
- * `skill_propose` draft-dir path allowlist (TASK-74, out-of-git Part D / §D1;
- * filestore-user-files Phase 3 / TASK-165).
+ * `skill_propose` draft-dir path allowlist (TASK-74, out-of-git Part D / §D1).
  *
  * Pure-function path validation. No filesystem access. Reused by the runner-side
  * executor (for actual enforcement) and available to the host descriptor for the
  * model-facing `description`.
  *
  * Skill authoring is confined to `<root>/.skill-draft/<id>/`, where `<root>` is the
- * agent's DURABLE per-agent user-files mount when one is wired (`AX_USERFILES_ROOT`,
- * e.g. `/files`) and the ephemeral scratch tier otherwise (graceful fallback).
- * On the durable mount a half-finished draft now PERSISTS across sessions (design
- * §7 / D8) instead of evaporating with the per-pod emptyDir. The model passes the
- * draft DIRECTORY (not a file); the executor then reads `SKILL.md` + extra files
+ * session's own scratch root (`AX_EPHEMERAL_ROOT`, e.g. `/tmp`). Not the agent's
+ * home: that is one folder for everybody the agent answers, and a draft can have
+ * the whole text of a private skill. So an unfinished draft goes with its sandbox.
+ * The model passes the draft DIRECTORY (not a file); the executor then reads `SKILL.md` + extra files
  * from it. The active `<root>` is dynamic per deployment, so the prefix is computed
  * from it rather than hard-coded — the model is told the live prefix in the
  * skill-offer system-prompt note.
@@ -28,15 +26,14 @@
 // import). If that grammar changes, update here.
 const SKILL_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
-// Dotted scratch subdir under the active root. Dotted so it reads as agent-
-// internal scaffolding (and, on the durable `/files` mount, isn't mistaken
-// for a user file). The subdir name is fixed; only the parent `<root>` varies.
+// Dotted subdir under the active root. Dotted so it reads as agent-internal
+// scaffolding. The subdir name is fixed; only the parent `<root>` varies.
 const DRAFT_SUBDIR = '.skill-draft';
 
 /**
  * The model-facing draft-dir prefix for a given active root: `<root>/.skill-draft/`.
- * A trailing slash on `root` is normalized away so `draftPrefix('/files/')`
- * and `draftPrefix('/files')` agree. Used by `checkDraftPath` and surfaced to
+ * A trailing slash on `root` is normalized away so `draftPrefix('/tmp/')`
+ * and `draftPrefix('/tmp')` agree. Used by `checkDraftPath` and surfaced to
  * the model in the descriptor + system-prompt note.
  */
 export function draftPrefix(root: string): string {
@@ -50,8 +47,7 @@ export type DraftPathCheckResult =
 
 /**
  * Validate a model-supplied draft directory path against the ACTIVE draft `root`
- * (the executor passes the same root it will read from — durable `AX_USERFILES_ROOT`
- * when wired, else the ephemeral scratch root). On success returns the skill `<id>`
+ * (the executor passes the same root it will read from). On success returns the skill `<id>`
  * (the single path segment under the prefix) and the `relativeDir`
  * (`.skill-draft/<id>`) the executor maps under `<root>`.
  *
