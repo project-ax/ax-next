@@ -1003,6 +1003,7 @@ describe('a message is in its chat or in the box, not in both', () => {
       let fail!: () => void;
       sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(failed))));
       fireEvent.click(screen.getByRole('button', RESEND));
+      await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
       shell.open(LAST);
       await screen.findByText(`in ${LAST}`);
       await act(async () => fail());
@@ -1037,6 +1038,7 @@ describe('a message is in its chat or in the box, not in both', () => {
       let fail!: () => void;
       sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(new WorkspaceApiError('/api/chat/messages', 404)))));
       fireEvent.click(screen.getByRole('button', RESEND));
+      await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
       if (where === 'with another one') {
         shell.open(LAST);
         await screen.findByText(`in ${LAST}`);
@@ -1068,6 +1070,7 @@ describe('a message is in its chat or in the box, not in both', () => {
     let fail!: () => void;
     sendMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(failed))));
     fireEvent.click(screen.getByRole('button', RESEND));
+    await waitFor(() => expect(sendMock).toHaveBeenCalledOnce());
     shell.open(LAST);
     await screen.findByText(`in ${LAST}`);
     await act(async () => fail());
@@ -1078,8 +1081,8 @@ describe('a message is in its chat or in the box, not in both', () => {
 
   describe('when it is the same words again, on purpose, and only the first ones arrived', () => {
     const second = async (rerender: (ui: ReactElement) => void) => {
-      await loseAnswer('go on');
       saved('go on', {}, [{ kind: 'agent', id: 'a-1', text: 'First half.', at: '' }]);
+      await loseAnswer('go on');
       rerender(<Shell version={1} />);
       await act(async () => {});
       expect(places('go on')).toEqual({ chat: 2, box: '' });
@@ -1129,9 +1132,9 @@ describe('a message is in its chat or in the box, not in both', () => {
       let fail!: () => void;
       agentMock.mockReturnValueOnce(new Promise((_, reject) => (fail = () => reject(new WorkspaceApiError('/agents/a-quill', 500)))));
       rerender(<Shell version={1} />);
+      saved('go on');
       if (how === 'couldn’t read') await act(async () => fail());
       await loseAnswer('go on');
-      saved('go on');
       await act(async () => fail());
       await awayAndBack();
       expect(places('go on')).toEqual({ chat: 1, box: 'go on' });
@@ -1179,7 +1182,7 @@ describe('a message is in its chat or in the box, not in both', () => {
       type('and this');
       saved('look at this');
       await awayAndBack();
-      expect(box()).toBe('look at this\n\nand this');
+      expect(places('look at this')).toEqual({ chat: 1, box: 'and this' });
     });
 
     it.each(['before', 'only while'])('but it is in the box of another chat that has the same words, when its own was gone %s it went', async (when) => {

@@ -31,13 +31,16 @@ export interface DraftFile extends WorkspaceAttachment {
   file: File;
 }
 
-/** A message that went out and seemed to be lost: all the agent gets, its files, and what was in its chat before it. */
+/** A message that went out and seemed to be lost: all the agent gets, its files, and how to know it if it did arrive. */
 export interface Lost {
   text: string;
   attachments: readonly unknown[];
-  /** By id. Not there when the page was behind, and couldn't say. */
+  /** What was in its chat before it, by id. Not there when the page was behind, and couldn't say. */
   notThis?: ReadonlySet<string> | undefined;
-  written?: Written;
+  /** Only when it was to begin a chat: the chats there were already, by id. */
+  notIn?: ReadonlySet<string> | undefined;
+  /** What it was written as, and in which chat. */
+  written?: Written & { chat: string | null };
 }
 
 export interface Draft {
@@ -54,8 +57,8 @@ export interface Draft {
   sending: boolean;
   /** Why it didn't go. */
   problem: string | null;
-  /** The message these words were, for as long as they are the same ones. Its chat can turn out to have it. */
-  lost: Lost | null;
+  /** The messages among these words, each for as long as it stands there whole. One can turn out to have arrived. */
+  lost: readonly Lost[];
 }
 
 /** What a message is made of. */
@@ -70,7 +73,7 @@ export type Place = string;
 export const START_PAGE: Place = 'start-page';
 export const chatPlace = (agentId: string, conversationId: string | null): Place => JSON.stringify([agentId, conversationId]);
 
-const EMPTY: Draft = { text: '', begun: 0, files: [], skills: [], forAgent: null, sending: false, problem: null, lost: null };
+const EMPTY: Draft = { text: '', begun: 0, files: [], skills: [], forAgent: null, sending: false, problem: null, lost: [] };
 const drafts = new Map<Place, Draft>();
 const listeners = new Set<() => void>();
 
@@ -126,9 +129,32 @@ export function clearSent(place: Place, sent: Written): void {
     forAgent: null,
     sending: false,
     problem: null,
-    lost: null,
+    lost: [],
   }));
 }
+
+/** Words without those of one message among them, as {@link addToDraft} puts them together. */
+const without = (words: string, message: string): string =>
+  message === '' ? words : `\n\n${words}\n\n`.replace(`\n\n${message}\n\n`, () => '\n\n').slice(2, -2);
+
+/** A message that turns out to have arrived leaves whichever box of its agent it is in. What is there besides stays. */
+export function dropArrived(agentId: string, hasArrived: (lost: Lost) => boolean): void {
+  const itsPlaces = `${JSON.stringify([agentId]).slice(0, -1)},`;
+  for (const [place, draft] of [...drafts]) {
+    if (!place.startsWith(itsPlaces)) continue;
+    for (const lost of draft.lost.filter(hasArrived)) {
+      changeDraft(place, (now) => ({
+        text: without(now.text, lost.written?.text ?? ''),
+        files: now.files.filter((f) => lost.written?.files.some((s) => s.id === f.id) !== true),
+        skills: withoutSkills(now.skills, lost.written?.skills ?? []),
+        lost: now.lost.filter((l) => l !== lost),
+      }));
+    }
+  }
+}
+
+/** Why a message is still in the box when nobody can say whether it arrived. */
+export const maybeArrived = (agentName: string): string => `We couldn’t tell whether that reached ${agentName}. Check its chats before sending again.`;
 
 /** What was typed in this chat so far. `''` if nothing was, or ever was. */
 export function getDraft(agentId: string, conversationId: string | null): string {
@@ -137,7 +163,11 @@ export function getDraft(agentId: string, conversationId: string | null): string
 
 /** Record the draft as the person types it. An empty one is forgotten. */
 export function setDraft(agentId: string, conversationId: string | null, value: string): void {
-  changeDraft(chatPlace(agentId, conversationId), () => ({ text: value, problem: null, lost: null }));
+  changeDraft(chatPlace(agentId, conversationId), ({ lost }) => ({
+    text: value,
+    problem: null,
+    lost: lost.filter(({ written }) => written !== undefined && without(value, written.text) !== value),
+  }));
 }
 
 /**
@@ -148,7 +178,7 @@ export function moveDraft(agentId: string, from: string | null, to: string | nul
   if (from === to) return;
   const left = readDraft(chatPlace(agentId, from));
   drafts.delete(chatPlace(agentId, from));
-  addToDraft(agentId, to, { ...left, lost: null });
+  addToDraft(agentId, to, left);
 }
 
 /** Puts a message back in a chat's composer, with what is there by now. The older words come first. */
@@ -160,7 +190,7 @@ export function addToDraft(agentId: string, conversationId: string | null, back:
       begun: words[0]?.begun ?? there.begun,
       files: [...there.files, ...back.files],
       skills: withSkills(there.skills, back.skills),
-      lost: words.length > 1 ? null : (back.lost ?? null),
+      lost: [...there.lost, ...(back.lost ?? [])],
     };
   });
 }

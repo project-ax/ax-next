@@ -23,6 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Avatar, Button, Card, Composer, Icon, Inline, Menu, MenuItem, Notice, Stack, Text } from '@project-ax/ui';
+import { isConfirmedRefusal } from '@/lib/http';
 import { StorageFullError } from '@/lib/storage-full';
 import { UploadExpiredError, workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import {
@@ -32,7 +33,7 @@ import {
 } from '@/lib/workspace-attachments';
 import { messageText } from '@/lib/skill-line';
 import { lookAgain, nothingLeft } from '@/lib/skill-picks';
-import { changeDraft, clearSent, readDraft, START_PAGE, useDraft, type Written } from '@/lib/workspace-draft-store';
+import { changeDraft, clearSent, maybeArrived, readDraft, START_PAGE, useDraft, type Written } from '@/lib/workspace-draft-store';
 import { AddToMessage, PickedSkills } from './AddToMessage';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
 import { AxDesignMark } from '@/components/AxDesignMark';
@@ -160,9 +161,12 @@ export function HomeComposer({
         sending: false,
         // A full storage is not a blip: "try again in a moment" would be a
         // false hope. The refusal carries its own sentence (TASK-690) — what
-        // happened, and who can give more room.
+        // happened, and who can give more room. And without an answer from the
+        // host the message can have arrived.
         problem: e instanceof StorageFullError
           ? e.sentence
+          : !isConfirmedRefusal(e)
+          ? maybeArrived(nameOf(agentId))
           : `We could not get that to ${nameOf(agentId)}. Nothing was sent, and your message is still here — try again in a moment.`,
       }));
     } finally {

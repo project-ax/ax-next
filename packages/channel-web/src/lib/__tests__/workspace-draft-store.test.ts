@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { signOut } from '../auth';
 import type { PickedSkill } from '../skill-picks';
 import {
-  addToDraft, changeDraft, changeFile, chatPlace, clearSent, dropSkill, getDraft, moveDraft, nextMoment, pickSkill, readDraft, setDraft, START_PAGE, type DraftFile,
+  addToDraft, changeDraft, changeFile, chatPlace, clearSent, dropArrived, dropSkill, getDraft, moveDraft, nextMoment, pickSkill, readDraft, setDraft, START_PAGE, type DraftFile,
 } from '../workspace-draft-store';
 
 const file = (id: string): DraftFile => ({
@@ -74,17 +74,55 @@ describe('workspace-draft-store', () => {
     expect(getDraft('a-quill', 'c4')).toBe('first now\n\nthen this');
   });
 
-  test('words are known to be a lost message only for as long as they are the same ones, in its chat', () => {
-    const back = { text: 'Which one?', files: [], skills: [], begun: nextMoment(), lost: { text: 'Which one?', attachments: [] } };
-    const lostIn = (id: string) => readDraft(chatPlace('a-quill', id)).lost;
-    for (const id of ['c1', 'c2', 'c3', 'c4']) addToDraft('a-quill', id, back);
-    expect(lostIn('c1')).toBe(back.lost);
-    setDraft('a-quill', 'c1', 'Which one is it?');
-    clearSent(chatPlace('a-quill', 'c2'), back);
-    addToDraft('a-quill', 'c3', { text: 'And why?', files: [], skills: [], begun: nextMoment(), lost: back.lost });
-    moveDraft('a-quill', 'c4', 'c5');
-    expect(['c1', 'c2', 'c3', 'c5'].map(lostIn)).toEqual([null, null, null, null]);
-    expect(getDraft('a-quill', 'c5')).toBe('Which one?');
+  describe('a message that seemed to be lost, and arrived', () => {
+    const QUOTES: PickedSkill = { id: 'compare-quotes', mine: true, title: 'Compare quotes' };
+    const VOICE: PickedSkill = { id: 'brand-voice', mine: false, title: 'Brand voice' };
+    /** Puts it back in `c1`. */
+    const giveBack = (text: string, more: { files?: DraftFile[]; skills?: PickedSkill[] } = {}) => {
+      const written = { text, files: more.files ?? [], skills: more.skills ?? [], chat: 'c1' };
+      addToDraft('a-quill', 'c1', { ...written, begun: nextMoment(), lost: [{ text, attachments: [], written }] });
+    };
+    const arrived = (...texts: string[]) => dropArrived('a-quill', (lost) => texts.includes(lost.text));
+
+    test('leaves the box, with its files and its skills, and what else is there stays', () => {
+      giveBack('Which\n\none?', { files: [file('one')], skills: [QUOTES] });
+      setDraft('a-quill', 'c1', `${getDraft('a-quill', 'c1')}\n\nThat costs $& or more.`);
+      changeDraft(chatPlace('a-quill', 'c1'), ({ files }) => ({ files: [...files, file('two')] }));
+      pickSkill(chatPlace('a-quill', 'c1'), VOICE);
+      giveBack('And why?');
+      arrived('Which\n\none?');
+      expect(readDraft(chatPlace('a-quill', 'c1'))).toMatchObject({ text: 'That costs $& or more.\n\nAnd why?', files: [{ id: 'two' }], skills: [VOICE] });
+      arrived('And why?');
+      expect(getDraft('a-quill', 'c1')).toBe('That costs $& or more.');
+      // It is known no more: these are somebody's new words.
+      setDraft('a-quill', 'c1', 'And why?');
+      arrived('And why?');
+      expect(getDraft('a-quill', 'c1')).toBe('And why?');
+    });
+
+    test('also when it was all there was, and when it went to another box, but not to another agent’s', () => {
+      giveBack('Which one?');
+      moveDraft('a-quill', 'c1', null);
+      giveBack('Which one?');
+      dropArrived('a-quil', () => true);
+      dropArrived('a-tern', () => true);
+      expect([null, 'c1'].map((id) => getDraft('a-quill', id))).toEqual(['Which one?', 'Which one?']);
+      arrived('Which one?');
+      expect([null, 'c1'].map((id) => getDraft('a-quill', id))).toEqual(['', '']);
+    });
+
+    test('stays once somebody changed it, and is no part of what was sent', () => {
+      giveBack('Which one?');
+      setDraft('a-quill', 'c1', 'Which one? The blue one');
+      arrived('Which one?');
+      expect(getDraft('a-quill', 'c1')).toBe('Which one? The blue one');
+      setDraft('a-quill', 'c1', '');
+      giveBack('Which one?');
+      clearSent(chatPlace('a-quill', 'c1'), readDraft(chatPlace('a-quill', 'c1')));
+      setDraft('a-quill', 'c1', 'Which one?');
+      arrived('Which one?');
+      expect(getDraft('a-quill', 'c1')).toBe('Which one?');
+    });
   });
 
   test('a skill or a file without words doesn’t make the words that come after it older', () => {

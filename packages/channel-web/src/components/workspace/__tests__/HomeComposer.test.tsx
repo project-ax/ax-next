@@ -6,6 +6,7 @@ import { pickSkill, START_PAGE } from '@/lib/workspace-draft-store';
 import { HomeComposer } from '../HomeComposer';
 import { AgentConversation } from '../AgentConversation';
 import { ATTACHMENT_NEEDS_MESSAGE } from '@/lib/workspace-attachments';
+import { HttpError } from '@/lib/http';
 import { StorageFullError } from '@/lib/storage-full';
 import { STORAGE_FULL_SEND } from '@/lib/storage-copy';
 import { UploadExpiredError, workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
@@ -349,7 +350,7 @@ describe('a roster of one', () => {
   });
 
   it('keeps the draft when the send fails', async () => {
-    const onSend = vi.fn().mockRejectedValue(new Error('send message → 500'));
+    const onSend = vi.fn().mockRejectedValue(new HttpError('/api/chat/messages', 400));
     render(<HomeComposer agents={oneAgent} onSend={onSend} />);
 
     ask('draft the reply to Dana');
@@ -382,7 +383,7 @@ describe('when the send does not go through', () => {
   });
 
   it('keeps the draft and says so when the send itself fails', async () => {
-    const onSend = vi.fn().mockRejectedValue(new Error('send message → 500'));
+    const onSend = vi.fn().mockRejectedValue(new HttpError('/api/chat/messages', 403));
     render(<HomeComposer agents={twoAgents} onSend={onSend} />);
 
     // Pick the agent explicitly so the send is the only call in play.
@@ -392,6 +393,19 @@ describe('when the send does not go through', () => {
 
     expect(await screen.findByText(/could not get that to/i)).toBeTruthy();
     expect((composer() as HTMLInputElement).value).toBe('draft the reply to Dana');
+  });
+
+  // The host can have it, with the agent at work on it: only the answer didn't come through.
+  it.each([
+    ['nobody answered', new TypeError('Failed to fetch')],
+    ['something on the way did', new HttpError('/api/chat/messages', 502)],
+    ['the answer couldn’t be read', new SyntaxError('Unexpected token <')],
+  ])('doesn’t say that nothing was sent when %s', async (_name, error) => {
+    render(<HomeComposer agents={oneAgent} onSend={vi.fn().mockRejectedValue(error)} />);
+    ask('draft the reply to Dana');
+    expect(await screen.findByText('We couldn’t tell whether that reached Scheduler. Check its chats before sending again.')).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was sent/)).toBeNull();
+    expect(composer()).toHaveValue('draft the reply to Dana');
   });
 
   /*
@@ -436,7 +450,7 @@ describe('when the send does not go through', () => {
       why: 'it is about your calendar',
       confident: true,
     });
-    const onSend = vi.fn().mockRejectedValue(new Error('send message → 500'));
+    const onSend = vi.fn().mockRejectedValue(new HttpError('/api/chat/messages', 400));
     render(<HomeComposer agents={twoAgents} onSend={onSend} />);
 
     ask('find me a slot on Thursday');
@@ -710,7 +724,7 @@ describe('leaving the start page and coming back', () => {
     const first = open(vi.fn(() => new Promise<void>((_, reject) => (fail = reject))), oneAgent);
     ask('book the room');
     first.unmount();
-    await act(async () => fail(new Error('503')));
+    await act(async () => fail(new HttpError('/api/chat/messages', 400)));
 
     const onSend = vi.fn(async () => {});
     open(onSend, oneAgent);
@@ -830,7 +844,7 @@ describe('skills picked on the start page', () => {
 
   it('stay when the message didn’t go, and go once when it does', async () => {
     picked(QUOTES);
-    const onSend = vi.fn(async () => {}).mockRejectedValueOnce(new Error('offline'));
+    const onSend = vi.fn(async () => {}).mockRejectedValueOnce(new HttpError('/api/chat/messages', 400));
     render(<HomeComposer agents={oneAgent} onSend={onSend} />);
     ask('Which one?');
     await screen.findByText(/Nothing was sent, and your message is still here/);
