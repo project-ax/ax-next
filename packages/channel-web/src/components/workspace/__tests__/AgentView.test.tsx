@@ -26,11 +26,13 @@ import {
 import type { AgentConnectorRow, AgentConnectorsRead } from '@/lib/workspace-types';
 import { AgentView } from '../AgentView';
 import type { SidebarChatCommand, SidebarChatList } from '@/lib/sidebar-chats';
+import { continuationActions } from '@/lib/continuation-actions';
 import {
   DECISION_SESSION_EXPIRED,
   DECISION_THREAD_READ_FAILED,
 } from '../decision-copy';
 import { uploadAttachment } from '@/lib/attachment-upload';
+import { getDraft, resetDraftsForTest } from '@/lib/workspace-draft-store';
 import { StorageFullError } from '@/lib/storage-full';
 import {
   CONVERSATION_IN_SLACK,
@@ -335,6 +337,60 @@ describe('older chats', () => {
   });
 });
 
+describe('what is typed in a chat and not sent', () => {
+  const field = () => screen.getByRole('textbox', { name: 'Message Quill' });
+  const open = async (chat: string, words: string) => {
+    fireEvent.click(screen.getByRole('button', { name: chat }));
+    await screen.findByText(words);
+  };
+  const toMarch = () => open('March', 'the March question');
+  const back = () => open('Current conversation', 'what is on today');
+
+  beforeEach(async () => {
+    withPast();
+    renderView();
+    await screen.findByText('what is on today');
+  });
+  afterEach(resetDraftsForTest);
+
+  it('stays with that chat', async () => {
+    fireEvent.change(field(), { target: { value: 'for today' } });
+    await toMarch();
+    expect(field()).toHaveValue('');
+    fireEvent.change(field(), { target: { value: 'for March' } });
+    await back();
+    expect(field()).toHaveValue('for today');
+    await toMarch();
+    expect(field()).toHaveValue('for March');
+  });
+
+  it('and so do the files with it', async () => {
+    uploadMock.mockResolvedValue({ attachmentId: 'att-1' } as Awaited<ReturnType<typeof uploadAttachment>>);
+    sendMock.mockImplementation(async ({ conversationId }) => ({ conversationId: conversationId!, reqId: 'r1' }));
+    streamMock.mockImplementation(async (_reqId, h) => h.onDone());
+    const file = () => screen.queryByRole('button', { name: 'Remove plan.txt' });
+    const say = async (text: string) => {
+      fireEvent.change(field(), { target: { value: text } });
+      await act(async () => {
+        fireEvent.keyDown(field(), { key: 'Enter' });
+      });
+    };
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['x'], 'plan.txt', { type: 'text/plain' })] },
+    });
+    await screen.findByText('Ready to send');
+    await toMarch();
+    expect(file()).toBeNull();
+    await say('no file here');
+    expect(sendMock).toHaveBeenLastCalledWith({ agentId: 'a-quill', conversationId: 'c-old', text: 'no file here' });
+
+    await back();
+    expect(file()).not.toBeNull();
+    await say('have a look');
+    expect(sendMock).toHaveBeenLastCalledWith({ agentId: 'a-quill', conversationId: 'c-now', text: 'have a look', attachmentIds: ['att-1'] });
+  });
+});
+
 describe('the agent will not load', () => {
   it('offers a Try again that actually re-runs the load', async () => {
     agentMock.mockRejectedValueOnce(new Error('workspace /agents/ag_x → 404'));
@@ -412,6 +468,223 @@ describe('the agent will not load', () => {
     expect(await screen.findByText(/session has ended/i)).toBeTruthy();
     expect(screen.queryByText(/may have been removed/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+});
+
+/*
+  The chat is read again and again while it is open: after a reply, after an approval, when something else changed. One
+  of those reads failing says nothing about what is on screen, and what is on screen may be half typed.
+*/
+describe('a chat that is open and can’t be read again', () => {
+  const NOTICE = 'We couldn’t refresh this chat just now.';
+  const FAILS = () => agentMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill', 500));
+
+  it('stays as it was, says so, and tries again', async () => {
+    agentMock.mockResolvedValue(detail());
+    const { rerender } = renderView();
+    await screen.findByText('what is on today');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Quill' }), { target: { value: 'half a thought' } });
+
+    FAILS();
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    const said = (await screen.findByText(NOTICE)).closest('[role="status"]');
+    expect(said).not.toBeNull();
+    expect(screen.getByText('what is on today')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Message Quill' })).toHaveValue('half a thought');
+    expect(screen.queryByText(/could not load this agent/)).toBeNull();
+
+    // Again without luck: the button is still there, and still has the keyboard.
+    const retry = within(said as HTMLElement).getByRole('button', { name: 'Try again' });
+    retry.focus();
+    const reads = agentMock.mock.calls.length;
+    fireEvent.click(retry);
+    await waitFor(() => expect(agentMock.mock.calls.length).toBe(reads + 1));
+    expect(retry).toHaveFocus();
+
+    agentMock.mockResolvedValue(detail({ thread: [{ kind: 'user', id: 't2', text: 'and tomorrow' }] }));
+    fireEvent.click(retry);
+    expect(await screen.findByText('and tomorrow')).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Quill' })).toHaveFocus());
+  });
+
+  it('keeps a reply that is coming in, and one that has just ended', async () => {
+    agentMock.mockResolvedValue(detail());
+    sendMock.mockResolvedValue({ conversationId: 'c-now', reqId: 'r1' });
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation(async (_reqId, h) => {
+      stream = h;
+    });
+    const { rerender } = renderView();
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    fireEvent.change(field, { target: { value: 'compare these' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(streamMock).toHaveBeenCalled());
+    act(() => stream.onText('Here is the table'));
+
+    FAILS();
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    await screen.findByText(NOTICE);
+    expect(screen.getByText('Here is the table')).toBeInTheDocument();
+    act(() => stream.onText(', with totals'));
+    expect(screen.getByText('Here is the table, with totals')).toBeInTheDocument();
+
+    const reads = agentMock.mock.calls.length;
+    await act(async () => stream.onDone());
+    await waitFor(() => expect(agentMock.mock.calls.length).toBeGreaterThan(reads));
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(screen.getByText('compare these')).toBeInTheDocument();
+    expect(screen.getByText('Here is the table, with totals')).toBeInTheDocument();
+    // It has ended all the same: nothing to stop.
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+
+    // The server's copy takes its place, and isn't drawn beside it.
+    agentMock.mockResolvedValue(
+      detail({
+        thread: [
+          { kind: 'user', id: 't2', text: 'compare these' },
+          { kind: 'agent', id: 't3', text: 'Here is the table, with totals', at: '2026-12-24T10:00:00.000Z' },
+        ],
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+    expect(screen.getAllByText('compare these')).toHaveLength(1);
+    expect(screen.getAllByText('Here is the table, with totals')).toHaveLength(1);
+  });
+
+  it('goes back into the thread as soon as the next message is sent', async () => {
+    const asked = (id: string, text: string) => ({ kind: 'user' as const, id, text });
+    const said = (id: string, text: string) => ({ kind: 'agent' as const, id, text, at: '2026-12-24T10:00:00.000Z' });
+    agentMock.mockResolvedValue(detail());
+    sendMock.mockResolvedValue({ conversationId: 'c-now', reqId: 'r1' });
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation((_reqId, h) => {
+      stream = h;
+      return new Promise(() => {});
+    });
+    renderView();
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    const say = async (text: string, nth: number) => {
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.keyDown(field, { key: 'Enter' });
+      await waitFor(() => expect(streamMock).toHaveBeenCalledTimes(nth));
+    };
+    await say('compare these', 1);
+    act(() => stream.onText('Here is the table'));
+    FAILS();
+    await act(async () => stream.onDone());
+    await screen.findByText(NOTICE);
+
+    // It can be read again, and the next reply hasn't said a word yet.
+    agentMock.mockResolvedValue(
+      detail({ thread: [asked('t2', 'compare these'), said('t3', 'Here is the table')] }),
+    );
+    await say('now sort it', 2);
+    expect(await screen.findByText('Here is the table')).toBeInTheDocument();
+    expect(screen.getAllByText('compare these')).toHaveLength(1);
+    expect(screen.getAllByText('now sort it')).toHaveLength(1);
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    // The new reply is still coming.
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+  });
+
+  it('stays when it is a new one, that has yet to be read with its first message in it', async () => {
+    agentMock.mockResolvedValue(detail({ conversationId: null, thread: [] }));
+    sendMock.mockResolvedValue({ conversationId: 'c-new', reqId: 'r1' });
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation((_reqId, h) => {
+      stream = h;
+      return new Promise(() => {});
+    });
+    renderView();
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    FAILS();
+    fireEvent.change(field, { target: { value: 'compare these' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await screen.findByText(NOTICE);
+    act(() => stream.onText('Here is the table'));
+    expect(screen.getByText('compare these')).toBeInTheDocument();
+    expect(screen.getByText('Here is the table')).toBeInTheDocument();
+  });
+
+  it('is read again when an answer given here starts the next reply', async () => {
+    agentMock.mockResolvedValue(detail());
+    streamMock.mockImplementation(() => new Promise(() => {}));
+    const { rerender } = renderView();
+    await screen.findByText('what is on today');
+    FAILS();
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    await screen.findByText(NOTICE);
+    let land!: (d: AgentDetail) => void;
+    agentMock.mockImplementation(() => new Promise((resolve) => (land = resolve)));
+    const reads = agentMock.mock.calls.length;
+    const pendingReply = { reqId: 'r-grant', text: 'check my linear', conversationId: 'c-now', attachments: [] };
+    rerender(<SidebarStandIn {...viewProps({ version: 1, pendingReply })} />);
+    await waitFor(() => expect(streamMock).toHaveBeenCalled());
+    // Once is enough.
+    expect(agentMock.mock.calls.length).toBe(reads + 1);
+    await act(async () => land(detail({ thread: [{ kind: 'user', id: 't2', text: 'and tomorrow' }] })));
+    expect(screen.getByText('and tomorrow')).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it('and when an action approved here does', async () => {
+    agentMock.mockResolvedValue(detail());
+    sendMock.mockResolvedValue({ conversationId: 'c-now', reqId: 'r1' });
+    let stream!: Parameters<typeof workspaceApi.streamReply>[1];
+    streamMock.mockImplementation((_reqId, h) => {
+      stream = h;
+      return new Promise(() => {});
+    });
+    renderView();
+    const field = await screen.findByRole('textbox', { name: 'Message Quill' });
+    fireEvent.change(field, { target: { value: 'compare these' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(streamMock).toHaveBeenCalled());
+    act(() => stream.onText('May I send it?'));
+    FAILS();
+    await act(async () => stream.onDone());
+    await screen.findByText(NOTICE);
+    expect(screen.getByText('May I send it?')).toBeInTheDocument();
+
+    agentMock.mockResolvedValue(
+      detail({
+        thread: [
+          { kind: 'user', id: 't2', text: 'compare these' },
+          { kind: 'agent', id: 't3', text: 'May I send it?', at: '2026-12-24T10:00:00.000Z' },
+        ],
+      }),
+    );
+    act(() => continuationActions.continueApprovedTurn({ conversationId: 'c-now' }, 'r-approved'));
+    await waitFor(() => expect(streamMock).toHaveBeenCalledWith('r-approved', expect.anything()));
+    expect(await screen.findByText('May I send it?')).toBeInTheDocument();
+    expect(screen.getByText('compare these')).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+  });
+
+  it('forgets about it once another chat is on screen', async () => {
+    withPast();
+    const { rerender } = renderView();
+    await screen.findByText('what is on today');
+    FAILS();
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    await screen.findByText(NOTICE);
+    withPast();
+    fireEvent.click(screen.getByRole('button', { name: 'March' }));
+    await screen.findByText('the March question');
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it('makes way when the agent is gone', async () => {
+    agentMock.mockResolvedValue(detail());
+    const { rerender } = renderView();
+    await screen.findByText('what is on today');
+    agentMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill', 404));
+    rerender(<SidebarStandIn {...viewProps({ version: 1 })} />);
+    expect(await screen.findByText(/may have been removed/)).toBeInTheDocument();
+    expect(screen.queryByText('what is on today')).toBeNull();
   });
 });
 
@@ -937,11 +1210,10 @@ describe('a grant raised on a pending reply', () => {
         h: { onPermissionRequest?: (r: PermissionRequest) => void },
       ) => {
         h.onPermissionRequest?.({
-          kind: 'skill',
-          skillId: 'linear',
-          description: '',
-          hosts: [],
-          slots: [],
+          kind: 'connector',
+          connectorId: 'linear',
+          name: 'Linear',
+          needs: 'nothing',
         });
       },
     );
@@ -2554,7 +2826,9 @@ describe('a Slack DM thread', () => {
     await act(async () => {
       refuse(new ConversationReadOnlyError('/api/chat/messages'));
     });
-    await screen.findByText(CONVERSATION_READ_ONLY);
+    // It isn't true of the chat on screen. What was refused waits in a new one.
+    expect(screen.queryByText(CONVERSATION_READ_ONLY)).toBeNull();
+    expect(getDraft('a-quill', null)).toBe('answering from the browser');
 
     sendMock.mockResolvedValueOnce({ conversationId: 'c-web-b', reqId: 'r3' });
     streamMock.mockImplementation(() => new Promise(() => {}));

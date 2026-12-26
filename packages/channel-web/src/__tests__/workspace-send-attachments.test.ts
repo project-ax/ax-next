@@ -8,7 +8,7 @@
  * only way to catch a block silently dropped, mis-ordered, or mis-spelled.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { workspaceApi } from '../lib/workspace-api';
+import { UploadExpiredError, workspaceApi } from '../lib/workspace-api';
 import { HttpError } from '../lib/http';
 import { StorageFullError } from '../lib/storage-full';
 import { STORAGE_FULL_SEND } from '../lib/storage-copy';
@@ -200,5 +200,24 @@ describe('workspaceApi.sendMessage — conversation-read-only refusal', () => {
     const err = await send().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HttpError);
     expect(err).not.toBeInstanceOf(ConversationReadOnlyError);
+  });
+});
+
+// The server lets go of an upload after some minutes. A bare 400 read as "try again", which could never work.
+describe('workspaceApi.sendMessage — a file that waited too long', () => {
+  const send = (attachmentIds: string[]) =>
+    workspaceApi.sendMessage({ agentId: 'agt_a', conversationId: null, text: 'have a look', attachmentIds });
+
+  it.each([
+    { status: 400, body: { error: 'attachment-not-found' }, attachmentIds: ['att-1'], expired: true },
+    { status: 400, body: { error: 'invalid-content-block' }, attachmentIds: ['att-1'], expired: false },
+    { status: 400, body: null, attachmentIds: ['att-1'], expired: false },
+    { status: 404, body: { error: 'attachment-not-found' }, attachmentIds: ['att-1'], expired: false },
+    { status: 400, body: { error: 'attachment-not-found' }, attachmentIds: [], expired: false },
+  ])('$status $body.error: $expired', async ({ status, body, attachmentIds, expired }) => {
+    mockJson(status, body);
+    const err = await send(attachmentIds).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect(err instanceof UploadExpiredError).toBe(expired);
   });
 });

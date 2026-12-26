@@ -23,6 +23,7 @@ const AGENT_KEYED_TABLES = [
   'skills_v1_quarantine',
   'skills_v1_authored',
   'skills_v1_approved_caps',
+  'skills_v1_offers',
 ] as const;
 
 /** Tables with NO agent column — the purge must never touch them. */
@@ -97,6 +98,13 @@ async function seedAgent(
           (${owner}, ${agentId}, ${skill}, '', 'host', 'api.example.com'),
           (${owner}, ${agentId}, '', ${skill}, 'host', 'api.example.com')
       `.execute(db);
+      // Answered or not.
+      await sql`
+        INSERT INTO skills_v1_offers (offer_id, owner_user_id, agent_id, session_id, kind, status, title, title_key, description, body_md)
+        VALUES
+          (gen_random_uuid(), ${owner}, ${agentId}, NULL, 'asked', 'waiting', ${skill}, md5(${skill}), 'd', 'body'),
+          (gen_random_uuid(), ${owner}, ${agentId}, 'run-1', 'suggested', 'saved', ${skill}, md5(${skill}), '', '')
+      `.execute(db);
     }
   }
 }
@@ -133,7 +141,7 @@ async function countsFor(db: Kysely<SkillsDatabase>, agentId: string) {
 }
 
 describe('skills agent-purge store (TASK-718)', () => {
-  it('deletes every row keyed on the agent, across owners and skills, in all four tables', async () => {
+  it('deletes every row keyed on the agent, across owners and skills, in all five tables', async () => {
     const { db, store } = await fresh();
     // A team agent: several owner users, several skill ids.
     await seedAgent(db, 'agt_A', ['u1', 'u2', 'u3'], ['linear', 'github']);
@@ -145,6 +153,7 @@ describe('skills agent-purge store (TASK-718)', () => {
       skills_v1_quarantine: 6,
       skills_v1_authored: 6,
       skills_v1_approved_caps: 12,
+      skills_v1_offers: 12,
     });
 
     const removed = await store.deleteAllForAgent('agt_A');
@@ -154,13 +163,23 @@ describe('skills agent-purge store (TASK-718)', () => {
       skills_v1_quarantine: 0,
       skills_v1_authored: 0,
       skills_v1_approved_caps: 0,
+      skills_v1_offers: 0,
     });
     expect(removed).toEqual({
       userAttachments: 6,
       quarantine: 6,
       authored: 6,
       approvedCaps: 12,
+      offers: 6,
     });
+    // What they answered stays theirs, and says nothing of the agent.
+    const { rows } = await sql`
+      SELECT DISTINCT status, agent_id, conversation_id, session_id, title, body_md FROM skills_v1_offers
+    `.execute(db);
+    expect(rows).toEqual([{ status: 'saved', agent_id: '', conversation_id: null, session_id: null, title: '', body_md: '' }]);
+    // A fingerprint each, the same for the same title: `github` and `linear`.
+    const { rows: keys } = await sql<{ title_key: string }>`SELECT DISTINCT title_key FROM skills_v1_offers`.execute(db);
+    expect(keys).toHaveLength(2);
   });
 
   it("leaves other agents' rows and the non-agent tables untouched", async () => {
@@ -181,6 +200,7 @@ describe('skills agent-purge store (TASK-718)', () => {
       skills_v1_quarantine: 0,
       skills_v1_authored: 0,
       skills_v1_approved_caps: 0,
+      skills_v1_offers: 0,
     });
     expect(await countsFor(db, 'agt_B')).toEqual(bBefore);
     expect(await countsFor(db, 'agt_A2')).toEqual(a2Before);
@@ -196,7 +216,7 @@ describe('skills agent-purge store (TASK-718)', () => {
 
     const removed = await store.deleteAllForAgent('agt_never_had_rows');
 
-    expect(removed).toEqual({ userAttachments: 0, quarantine: 0, authored: 0, approvedCaps: 0 });
+    expect(removed).toEqual({ userAttachments: 0, quarantine: 0, authored: 0, approvedCaps: 0, offers: 0 });
     expect(await countsFor(db, 'agt_B')).toEqual(bBefore);
   });
 
@@ -215,10 +235,10 @@ describe('skills agent-purge store (TASK-718)', () => {
     expect(await countsFor(db, 'agt_B')).toEqual(bBefore);
   });
 
-  // ONE transaction: a failure in ANY of the four deletes must roll back the
+  // ONE transaction: a failure in ANY of the five deletes must roll back the
   // others, so a retry starts from the same state instead of stranding a
   // half-purged agent. Order-independent: make each table in turn the one that
-  // blows up and check that ALL four still hold their rows.
+  // blows up and check that ALL five still hold their rows.
   for (const boomTable of AGENT_KEYED_TABLES) {
     it(`rolls every delete back when the delete on ${boomTable} fails`, async () => {
       const { db, store } = await fresh();

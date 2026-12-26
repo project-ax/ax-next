@@ -185,6 +185,19 @@ describe('createPreToolUseHook', () => {
     });
   });
 
+  it('adds nothing to the host’s words when the host could not check', async () => {
+    const reason = 'We couldn’t check just now whether this run may use that. Try again.';
+    const { client } = mkClient(async () => ({ verdict: 'reject', reason, cause: 'unavailable' }));
+    const out = await createPreToolUseHook({ client })(
+      preToolUseInput({ tool_name: 'Bash', tool_input: { command: 'ls' } }),
+      'tu_abc',
+      HOOK_OPTS,
+    );
+    expect(out).toEqual({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+    });
+  });
+
   it('denies disabled tool names without touching IPC', async () => {
     const { client, calls } = mkClient(async () => {
       throw new Error('IPC should not be reached for disabled tools');

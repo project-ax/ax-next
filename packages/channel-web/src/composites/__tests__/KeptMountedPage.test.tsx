@@ -1,6 +1,8 @@
 /** KeptMountedPage: a page kept mounted, hidden from sight and the accessibility tree, while another page covers it. */
+import { useContext } from 'react';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { PageCovered } from '@/lib/page-covered';
 import { KeptMountedPage } from '../KeptMountedPage';
 
 const child = <button type="button">Send</button>;
@@ -28,5 +30,13 @@ describe('KeptMountedPage', () => {
     const before = screen.getByText('Send');
     rerender(<KeptMountedPage hidden={false}>{child}</KeptMountedPage>);
     expect(screen.getByRole('button', { name: 'Send' })).toBe(before);
+  });
+
+  it('tells what is on it whether it is covered', () => {
+    const Told = () => (useContext(PageCovered) ? 'covered' : 'in sight');
+    const { container, rerender } = render(<KeptMountedPage hidden><Told /></KeptMountedPage>);
+    expect(container).toHaveTextContent('covered');
+    rerender(<KeptMountedPage hidden={false}><Told /></KeptMountedPage>);
+    expect(container).toHaveTextContent('in sight');
   });
 });

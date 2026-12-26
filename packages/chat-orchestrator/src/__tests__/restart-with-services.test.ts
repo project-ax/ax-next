@@ -490,6 +490,28 @@ describe('restart_with_services (dev services on demand)', () => {
     expect(t.activeReqClears).toEqual([]);
   });
 
+  // An answer to a held question is for whoever the conversation names, and that is the new sandbox by now.
+  it('listens in the new sandbox while the old one still closes, and no longer in the old one', async () => {
+    let releaseTerminate!: () => void;
+    const t = await setup({ terminateGate: new Promise<void>((r) => { releaseTerminate = r; }) });
+    const listening = async (sessionId: string): Promise<boolean> =>
+      (await t.h.bus.call<{ sessionId: string }, { listening: boolean }>('agent:is-listening', makeAgentContext({ sessionId: 'host', agentId: AGENT.id, userId: AGENT.ownerId }), { sessionId })).listening;
+    const p = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.type === 'user-message'), 'the first message');
+    expect(await listening('s-1')).toBe(true);
+    await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' });
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.row('conv-1').activeSessionId !== 's-1', 'the rebind');
+    const fresh = t.row('conv-1').activeSessionId!;
+    expect([t.opens.length, await listening(fresh)]).toEqual([1, true]);
+
+    releaseTerminate();
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    expect([await listening('s-1'), await listening(fresh)]).toEqual([false, true]);
+    await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+    expect(await p).toEqual({ kind: 'complete', messages: [] });
+  });
+
   it('a restart from a routed (warm) turn swaps without a turn-error (R19)', async () => {
     const t = await setup();
     const p1 = t.invoke('s-1', 'conv-1', 'req-1');
@@ -1894,7 +1916,7 @@ describe('restart_with_services (dev services on demand)', () => {
       });
 
       // A retry that bound is R19 bound, late: N2 is strict over the new
-      // session again. A stale writer (a POST that read the old session) that
+      // session again. A stale writer (a message just joining the old session) that
       // binds the old session after the terminate is newer, and keeps the row.
       it('(guard) a retry that bound makes the moved-request bind strict again', async () => {
         let release!: () => void;

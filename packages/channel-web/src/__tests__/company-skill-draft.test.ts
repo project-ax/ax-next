@@ -1,0 +1,207 @@
+import { describe, expect, it } from 'vitest';
+import type { CompanySkill } from '@ax/skills';
+import { draftOf, isReadable, isWhatEveryoneHas, NEW_SKILL, rawTextOf, skillMdOf, withFields, type Draft } from '@/lib/company-skill-draft';
+
+const REST = 'spec: 1.0\nsheetId: 12345678901234567890\nsince: 2024-01-01\nlicense: MIT\n';
+const skill = (more: Partial<CompanySkill> = {}): CompanySkill => ({
+  id: 'ticket-triage',
+  title: 'Ticket triage',
+  description: 'Sort new tickets.',
+  bodyMd: 'Read it.\n',
+  manifestYaml: `name: ticket-triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n${REST}`,
+  connectors: [],
+  files: [{ path: 'form.md', contents: 'Fill this in.\n' }],
+  version: 0,
+  updatedAt: '2026-12-25T00:00:00.000Z',
+  revision: 'one',
+  author: null,
+  ...more,
+});
+const old = (manifestYaml: string) => skill({ id: 'weekly-report', title: 'Weekly report', manifestYaml });
+const ID = 'ticket-triage';
+const raw = (text: string): Draft => ({ ...NEW_SKILL, raw: text });
+/** The SKILL.md that everyone has. A manifest is stored without the new line at its end, or with it. */
+const storedText = ({ manifestYaml, bodyMd }: CompanySkill) => `---\n${manifestYaml.replace(/\n$/, '')}\n---\n${bodyMd}`;
+
+describe('what a save sends', () => {
+  it('of a skill nobody touched is the skill, to the letter', () => {
+    for (const s of [skill(), old('name: weekly-report\n# By hand.\ndescription: Sort new tickets.\n')]) {
+      expect(skillMdOf(draftOf(s), s.id)).toBe(storedText(s));
+    }
+  });
+
+  it('has the changed fields in it, and the rest as it was', () => {
+    const changed = { ...draftOf(skill()), title: ' Phone triage ', connectors: ['help-desk'], steps: 'Pick up.' };
+    expect(skillMdOf(changed, ID)).toBe(
+      `---\nname: ticket-triage\ntitle: Phone triage\ndescription: Sort new tickets.\n${REST}connectors:\n  - help-desk\n---\nPick up.`,
+    );
+  });
+
+  it('of a new skill has its name and no id', () => {
+    const md = skillMdOf({ ...NEW_SKILL, title: '1: “yes”', description: 'no', steps: 'x' }, null);
+    expect(md).toBe('---\ntitle: \'1: “yes”\'\ndescription: \'no\'\n---\nx');
+  });
+
+  it.each([
+    ['says none', 'name: weekly-report\ndescription: Sort new tickets.\n', false],
+    ['says one that won’t do', `name: weekly-report\ntitle: ${'x'.repeat(80)}\ndescription: Sort new tickets.\n`, true],
+    ['can’t be read', 'name: [', false],
+  ])('names an old skill whose manifest %s only when it has to', (_what, manifestYaml, isNamed) => {
+    const s = old(manifestYaml);
+    const md = skillMdOf({ ...draftOf(s), steps: 'New.' }, s.id);
+    expect(md.includes('title: Weekly report\n')).toBe(isNamed);
+    expect(md).toContain('name: weekly-report\n');
+    expect(skillMdOf({ ...draftOf(s), title: 'Friday report' }, s.id)).toContain('title: Friday report\n');
+  });
+
+  it('of one that can’t be read is a new manifest with what we do know', () => {
+    const s = old('name: weekly-report\ndescription: x\nallowedHosts: [a.example]\n');
+    expect([isReadable(s), isReadable(skill())]).toEqual([false, true]);
+    expect(skillMdOf(draftOf(s), s.id)).toBe('---\nname: weekly-report\ndescription: Sort new tickets.\n---\nRead it.\n');
+  });
+});
+
+describe('the raw text to edit', () => {
+  const STORED = 'name: weekly-report\n# From before.\ndescription: x\nallowedHosts: [a.example]\nconnectors: [help-desk]';
+  const broken = (manifestYaml = STORED) => ({ ...old(manifestYaml), connectors: [] });
+
+  it('is what a save sends', () => {
+    const typed = { ...draftOf(skill()), title: 'Phone triage' };
+    expect(rawTextOf(typed, skill(), ID)).toBe(skillMdOf(typed, ID));
+    const isNew = { ...NEW_SKILL, title: 'Phone triage' };
+    expect(rawTextOf(isNew, null, null)).toBe(skillMdOf(isNew, null));
+  });
+
+  /** `goes`: the lines that a typed name and purpose take the place of. Every other one has to stay, and nothing else may go. */
+  const SHAPES: [what: string, stored: string, goes: string[]][] = [
+    ['an old skill’s sites', STORED, ['description: x']],
+    ['broken YAML in the description', 'name: weekly-report\ntitle: Old\ndescription: Sort tickets: urgent first\nlicense: MIT', ['title: Old', 'description: Sort tickets: urgent first']],
+    ['a quote that isn’t closed', 'name: weekly-report\ntitle: Old\ndescription: "Sort tickets\nlicense: MIT', ['title: Old']],
+    ['a bad sourceUrl', 'name: weekly-report\nsourceUrl: http://a.example\ndescription: x', ['description: x']],
+    ['a folded description', 'name: weekly-report\ntitle: Old\ndescription: >-\n  Sort new\n  tickets.\nallowedHosts: [a.example]', ['title: Old']],
+    ['a description that goes on', 'name: weekly-report\ndescription: Sort new\n\n  tickets.\ntitle: "Old"\npackages: {}', ['title: "Old"']],
+    ['a doubled key', 'name: weekly-report\ntitle: One\ndescription: x\ntitle: Two', ['description: x']],
+    ['another doubled key', 'name: weekly-report\nlicense: MIT\nlicense: ISC\ntitle: Old\ndescription: x', []],
+    ['a tab', "name: weekly-report\ntitle: 'Old'\ndescription: x\nmetadata:\n\tteam: Support", ["title: 'Old'", 'description: x']],
+    ['two documents', 'name: weekly-report\n---\ntitle: Old\ndescription: x', []],
+    ['a title in another text', 'notes: "Two lines:\ntitle: Old"\ndescription: x\ntoken: a', ['description: x']],
+    ['a comment', '# Ask Dana first.\nname: weekly-report\ntitle: Old # Dana’s\ndescription: x\n# And here.\nallowedHosts: []', ['description: x']],
+    ['an anchor', 'name: weekly-report\ntitle: &t Old\ndescription: x\nother: *t\nallowedHosts: []', ['description: x']],
+    ['CRLF', 'name: weekly-report\r\n# From before.\r\ntitle: Old\r\ndescription: x\r\nallowedHosts: [a.example]\r', ['title: Old\r', 'description: x\r']],
+    ['the line ends of an old Mac', 'name: weekly-report\rtitle: Old\rdescription: x\rallowedHosts: []', []],
+    ['one line for two', 'title: Old\rdescription: x\nname: weekly-report\nallowedHosts: []', []],
+    ['words', 'just words', []],
+    ['a list', '- a\n- b', []],
+    ['nothing', '', []],
+  ];
+  const linesOf = (text: string) => text.split('\n');
+
+  it.each(SHAPES)('of one that can’t be read, with %s, loses nothing that is stored and nothing they typed', (_what, stored, goes) => {
+    const s = broken(stored);
+    expect(isReadable(s)).toBe(false);
+    expect(rawTextOf(draftOf(s), s, s.id)).toBe(storedText(s));
+    expect(rawTextOf({ ...draftOf(s), steps: 'New.' }, s, s.id)).toBe(storedText({ ...s, bodyMd: 'New.' }));
+    const title = 'Friday’s “report”: 1 #2';
+    const description = 'Sort: "urgent"\nfirst.';
+    const text = linesOf(rawTextOf({ ...draftOf(s), title: ` ${title}`, description, steps: 'New.' }, s, s.id));
+    const typed = [`title: ${JSON.stringify(title)}`, `description: ${JSON.stringify(description)}`];
+    for (const line of typed) expect(text.map((l) => l.trimEnd())).toContain(line);
+    expect(text.at(-1)).toBe('New.');
+    // What is left without those is what is stored, line for line.
+    const left = linesOf(storedText({ ...s, bodyMd: 'New.' }));
+    for (const line of goes) left.splice(left.indexOf(line), 1);
+    expect(text.filter((l) => !typed.includes(l.trimEnd()))).toEqual(left);
+  });
+
+  it('has the name in the place of the old one, and says just what they typed once the rest is put right', () => {
+    const s = broken('name: weekly-report\ntitle: Old\n# Ask Dana.\nallowedHosts: [a.example]\n');
+    const typed = { ...draftOf(s), title: '1: “yes” # \\ \'no\'', description: 'Sort:\t"all"\nof it.' };
+    const text = rawTextOf(typed, s, s.id);
+    expect(linesOf(text)[2]).toMatch(/^title: /);
+    const right = withFields({ ...typed, raw: text.replace('allowedHosts: [a.example]\n', '') }, s.id) as Draft;
+    expect([right.title, right.description]).toEqual([typed.title, typed.description]);
+    expect(rawTextOf(right, s, s.id)).toContain('# Ask Dana.\n');
+    // A name they emptied to write another isn't one they typed.
+    expect(rawTextOf({ ...draftOf(s), title: ' ' }, s, s.id)).toBe(storedText(s));
+  });
+
+  it('of one they have put right there is that, and not what is stored', () => {
+    const s = broken();
+    const right = { ...draftOf(s), raw: '---\nname: weekly-report\ndescription: Sort.\nlicense: MIT\n---\nNew.' };
+    const back = withFields(right, s.id) as Draft;
+    expect(rawTextOf(back, s, s.id)).toBe(right.raw);
+  });
+});
+
+describe('the fields, from the raw text', () => {
+  it('are what they were, whatever else is in there', () => {
+    const d = draftOf(skill({ connectors: ['help-desk'], manifestYaml: `name: ticket-triage\ntitle: Ticket triage\ndescription: Sort new tickets.\nconnectors: [help-desk]\n${REST}` }));
+    expect(withFields({ ...d, raw: skillMdOf(d, ID) }, ID)).toEqual(d);
+    // As it is stored, without a new line at its end.
+    const stored = draftOf(skill({ connectors: ['help-desk'], manifestYaml: d.manifestYaml.trimEnd() }));
+    expect(withFields({ ...stored, raw: skillMdOf(stored, ID) }, ID)).toEqual(stored);
+  });
+
+  it.each([
+    ['its title', 'title: Ticket triage\n', 'Ticket triage'],
+    ['a title that won’t do, to be put right', `title: ${'x'.repeat(61)}\n`, 'x'.repeat(61)],
+    ['its id in words', 'name: phone-triage\n', 'Phone triage'],
+    ['nothing', 'license: MIT\n', ''],
+  ])('of a new skill: its name is %s', (_what, lines, title) => {
+    expect(withFields(raw(`---\n${lines}description: Sort.\n---\nRead it.`), null)).toMatchObject({ title, description: 'Sort.', steps: 'Read it.', raw: null });
+  });
+
+  it('never change the id of a skill', () => {
+    const back = withFields({ ...draftOf(skill()), raw: '---\nname: other\ntitle: Other\ndescription: x\n---\ny' }, ID) as Draft;
+    expect(skillMdOf(back, ID)).toContain('name: ticket-triage\n');
+  });
+
+  it.each([
+    ['no fence', 'no-fence'],
+    ['---\n---\ny', 'no-fence'],
+    ['---\n\n---\ny', 'invalid-manifest'],
+    ['---\njust words\n---\ny', 'invalid-manifest'],
+    ['---\ntitle: "x\n---\ny', 'invalid-yaml'],
+    ['---\ntitle: X\ndescription: Sort tickets: urgent first\n---\ny', 'invalid-yaml'],
+    ['---\ntitle: X\ntitle: Y\ndescription: x\n---\ny', 'doubled'],
+    ['---\ntitle: No description\n---\ny', 'invalid-description'],
+    [`---\ntitle: X\ndescription: ${'x'.repeat(300)}\n---\ny`, 'invalid-description'],
+    ['---\ntitle: X\ndescription: x\nversion: 1.5\n---\ny', 'invalid-version'],
+    ['---\ntitle: X\ndescription: x\nconnectors: Help desk\n---\ny', 'invalid-connector'],
+    ['---\ntitle: X\ndescription: x\ntoken: abc\n---\ny', 'inline-secret-forbidden'],
+    ['---\ntitle: X\ndescription: x\nallowedHosts: [a.example]\n---\ny', 'capability-block-forbidden'],
+    ['---\ntitle: X\ndescription: x\nsourceUrl: http://a.example\n---\ny', 'bad-link'],
+  ])('can’t be had from %j, and we know why: %s', (text, why) => {
+    expect(withFields(raw(text), null)).toBe(why);
+    expect(withFields(raw(text), ID)).toBe(why);
+    // With an id that would do, too.
+    expect(withFields(raw(text.replace('---\ntitle: X\n', '---\nname: x\ntitle: X\n')), ID)).toBe(why);
+  });
+});
+
+describe('whether everyone has exactly this already', () => {
+  const theirs = skill({
+    connectors: ['help-desk'],
+    manifestYaml: `name: ticket-triage\ntitle: Ticket triage\ndescription: Sort new tickets.\n${REST}connectors:\n  - help-desk`,
+    files: [{ path: 'a.md', contents: 'a' }, { path: 'b.md', contents: 'b' }],
+  });
+  const typed: Draft = { ...draftOf(theirs), title: 'Ticket triage ', files: [...theirs.files].reverse() };
+
+  it('is told by all of it, also in the raw text', () => {
+    expect(isWhatEveryoneHas(typed, theirs)).toBe(true);
+    expect(isWhatEveryoneHas({ ...typed, raw: storedText(theirs) }, theirs)).toBe(true);
+    const others: Partial<Draft>[] = [
+      { title: 'Triage' }, { description: 'Sort.' }, { steps: 'Read it.' }, { connectors: [] }, { files: [] },
+      { files: [{ path: 'a.md', contents: 'A' }, { path: 'b.md', contents: 'b' }] },
+      // There is no field for the license, and it is still another skill.
+      { manifestYaml: typed.manifestYaml.replace('MIT', 'ISC') },
+      { raw: storedText(theirs).replace('MIT', 'ISC') },
+    ];
+    for (const other of others) expect(isWhatEveryoneHas({ ...typed, ...other }, theirs), JSON.stringify(other)).toBe(false);
+  });
+
+  it('is never so for one that can’t be read', () => {
+    const broken = skill({ manifestYaml: 'name: ticket-triage\nallowedHosts: [a.example]' });
+    expect(isWhatEveryoneHas(draftOf(broken), broken)).toBe(false);
+  });
+});

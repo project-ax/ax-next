@@ -14,7 +14,7 @@ describe('registered routine services with real agents', () => {
     expect(row.permissions).toEqual({ edit: true, stop: true, fire: true, manageSecret: true });
     const { routines } = await h.bus.call<unknown, { routines: RoutineView[] }>('routines:list', h.owner, { agentId: h.agentId });
     expect(routines.filter(r => r.origin === 'authored')).toEqual([{ ...row, delivery: { active: 0, waiting: 0 } }]);
-    expect(routines.filter(r => r.origin === 'default').map(r => r.name)).toEqual(['heartbeat']);
+    expect(routines.filter(r => r.origin === 'default').map(r => r.name)).toEqual(['heartbeat', 'skill-reflection']);
     await expect(h.bus.call('routines:get', h.owner, { agentId: h.teamAgentId, routineId: row.routineId })).rejects.toMatchObject({ toolCode: 'not-found' });
     await expect(h.bus.call('routines:list', h.teamAdmin, { agentId: h.agentId })).rejects.toMatchObject({ code: 'forbidden' });
   });
@@ -27,7 +27,7 @@ describe('registered routine services with real agents', () => {
     await materializePersonalDefaults(h);
     const { routines } = await h.bus.call<unknown, { routines: RoutineView[] }>('routines:list', h.owner, { agentId: h.agentId });
     expect(routines.filter(r => r.origin === 'authored')).toEqual([{ ...created, delivery: null }]);
-    expect(routines.filter(r => r.origin === 'default')).toEqual([expect.objectContaining({ name: 'heartbeat', kind: 'repeat', goodWhen: null })]);
+    expect(routines.filter(r => r.origin === 'default')).toEqual(['heartbeat', 'skill-reflection'].map(name => expect.objectContaining({ name, kind: 'repeat', goodWhen: null })));
     const agentCtx = makeAgentContext({ ...h.owner, agentId: h.agentId });
     await expect(h.bus.call('tool:execute:routine_get', agentCtx, { id: 'get', name: 'routine_get', input: { routineId: created.routineId } })).resolves.toEqual({ ...created, delivery: null });
   });
@@ -102,7 +102,7 @@ describe('registered routine services with real agents', () => {
     await expect(h.bus.call('routines:get-default', h.teamAdmin, { defaultRoutineId: saved.defaultRoutineId })).resolves.toMatchObject(defaultFields);
     await expect(h.bus.call('routines:list-defaults', h.teamAdmin, {})).resolves.toHaveProperty('defaults');
     await expect(h.bus.call('routines:set-agent-default-enabled', h.owner, { agentId: h.agentId, defaultRoutineId: saved.defaultRoutineId, enabled: false })).resolves.toEqual({});
-    await expect(h.bus.call('routines:list-agent-defaults', h.owner, { agentId: h.agentId })).resolves.toMatchObject({ defaults: expect.arrayContaining([{ defaultRoutineId: saved.defaultRoutineId, name: definition.name, enabled: false }]) });
+    await expect(h.bus.call('routines:list-agent-defaults', h.owner, { agentId: h.agentId })).resolves.toMatchObject({ defaults: expect.arrayContaining([{ defaultRoutineId: saved.defaultRoutineId, name: definition.name, enabled: false, workspaceEnabled: true, available: true }]) });
     await expect(h.bus.call('routines:delete-default', h.teamAdmin, { defaultRoutineId: saved.defaultRoutineId })).resolves.toEqual({});
   });
 });

@@ -12,9 +12,20 @@ import {
   teamAnswers,
   usage,
 } from './data/admin';
+import { companySkills, danas, noCompanySkills } from './data/admin-skills';
 import { slackConnected, slackNotSetUp } from './data/slack';
 
 export default { title: 'Admin' } satisfies Meta;
+
+export const Skills = screen({ path: '/workspace/settings/skills', heading: 'Skills', answers: companySkills });
+
+export const SkillsEmpty = screen({ path: '/workspace/settings/skills', heading: 'Skills', answers: noCompanySkills });
+
+export const SkillEditor = screen({
+  path: '/workspace/settings/skills/workspace/ticket-triage/edit',
+  heading: 'Edit Ticket triage',
+  answers: danas,
+});
 
 export const Connectors = screen({
   path: '/workspace/settings/connectors',

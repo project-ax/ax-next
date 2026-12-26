@@ -54,7 +54,7 @@ describe('groupAgentTools', () => {
 describe('unknownTools', () => {
   it('names only what neither list has, matching exactly like the dispatcher', () => {
     expect(
-      unknownTools(['Bash', 'routines', 'routine_create', 'search_catalog', 'bash', 'read_file', 'routines'], ok),
+      unknownTools(['Bash', 'routines', 'routine_create', 'request_connector', 'bash', 'read_file', 'routines'], ok),
     ).toEqual(['routines', 'bash', 'read_file']);
   });
 

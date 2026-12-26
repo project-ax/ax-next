@@ -46,6 +46,7 @@ function renderRoster(
         pendingCount={0}
         onToday={vi.fn()}
         onTasks={vi.fn()}
+        onSkills={vi.fn()}
         onAgent={vi.fn()}
         chats={null}
         chatsError={false}
@@ -142,18 +143,21 @@ describe('WorkspaceSidebar switcher — agent state is not colour-only (TASK-485
 describe('the Tasks row (TASK-909)', () => {
   const workspaceNav = () => screen.getByRole('navigation', { name: 'Workspace' });
 
-  it('lists Today, Tasks, then the agent switcher, and opens Tasks', () => {
+  it('lists Today, Tasks, Skills, then the agent switcher, and opens Tasks and Skills', () => {
     const onTasks = vi.fn();
-    renderRoster(AGENTS, { onTasks });
+    const onSkills = vi.fn();
+    renderRoster(AGENTS, { onTasks, onSkills });
     const names = within(workspaceNav())
       .getAllByRole('button')
-      .slice(0, 3)
+      .slice(0, 4)
       .map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim());
-    expect(names).toEqual(['Today', 'Tasks', 'Ada, working, another agent is waiting on you. Switch agent']);
+    expect(names).toEqual(['Today', 'Tasks', 'Skills', 'Ada, working, another agent is waiting on you. Switch agent']);
     expect(within(workspaceNav()).queryByRole('button', { name: /^Agents/ })).toBeNull();
 
     fireEvent.click(within(workspaceNav()).getByRole('button', { name: 'Tasks' }));
     expect(onTasks).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(workspaceNav()).getByRole('button', { name: 'Skills' }));
+    expect(onSkills).toHaveBeenCalledTimes(1);
   });
 
   it('marks Tasks active on the Tasks page', () => {
@@ -178,14 +182,16 @@ describe('the Tasks row (TASK-909)', () => {
     expect(nav.getByRole('button', { name: 'Today' })).not.toHaveAttribute('aria-current');
   });
 
-  it('puts Tasks between Today and the switcher in the icon rail', () => {
-    renderRoster(AGENTS, { collapsed: true });
+  it('puts Tasks and Skills between Today and the switcher in the icon rail', () => {
+    renderRoster(AGENTS, { collapsed: true, route: 'skills' });
+    expect(within(workspaceNav()).getByRole('button', { name: 'Skills' })).toHaveAttribute('aria-current', 'page');
     const labels = within(workspaceNav())
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label'));
     expect(labels).toEqual([
       'Today',
       'Tasks',
+      'Skills',
       'Ada, working, another agent is waiting on you. Switch agent',
       'New chat',
       'Search chats',
@@ -234,6 +240,7 @@ describe('the sidebar chat list', () => {
           pendingCount={0}
           onToday={vi.fn()}
           onTasks={vi.fn()}
+        onSkills={vi.fn()}
           onAgent={vi.fn()}
           chats={chats}
           chatsError={false}

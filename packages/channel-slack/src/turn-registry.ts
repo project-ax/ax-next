@@ -23,10 +23,17 @@ import type { TurnMode } from './turn.js';
  *
  *   - `chat:permission-request` (a card asking the person's OK): a `host` card
  *     names its turn by the payload's `reqId` (the firing ctx is the egress
- *     proxy's, not the turn's); a `skill` card is matched by the firing ctx's
- *     conversation (the broker fires it from the runner's IPC ctx: a fresh
- *     reqId, the real conversation), to every sink in it. Any other `kind` is
- *     dropped. channel-web `sse.ts:590-619` does the same.
+ *     proxy's, not the turn's); a `connector` card is matched by the firing
+ *     ctx's conversation (the broker fires it from the runner's IPC ctx: a
+ *     fresh reqId, the real conversation), to every sink in it. Any other
+ *     `kind` is dropped. channel-web's `sse.ts` does the same.
+ *
+ *   - `skills:offered` (the agent offered the turn's person a skill): the
+ *     payload's own conversation. To the turns in it that have begun, or to
+ *     every one when none has: after an Allow, the turn it wakes and the
+ *     person's next message can be registered together, and the offer is
+ *     only the running one's. A sink gets the offer's id and whose it is,
+ *     and checks the owner itself (turn.ts).
  *
  * That last condition is ours, not channel-web's. A dark turn-end before a
  * turn has begun is another turn's: a warm agent's reaction to a Deny runs
@@ -40,47 +47,39 @@ import type { TurnMode } from './turn.js';
  * Payloads are runner output: every field is checked with typeof, and a
  * chunk is handed on with only the fields named in StreamChunkIn, a
  * turn-error with only those in TurnErrorIn. A sink that throws never breaks
- * the registry or the bus. Its end, error or permission throwing is logged
+ * the registry or the bus. Its end, error, permission or skill offer throwing is logged
  * (`slack_turn_sink_failed`, the stage and the error's code only: never its
  * message, the card or an id). A chunk's is logged once per sink: the
  * busiest path must leave a trace when a reply is lost, but one broken sink
  * would log once per streamed piece.
  */
 
-/** The chat events the registry needs, in the order it subscribes to them. */
+/** The events the registry needs, in the order it subscribes to them. */
 export const TURN_EVENT_HOOKS = [
   'chat:stream-chunk',
   'chat:turn-end',
   'chat:turn-error',
   'chat:permission-request',
+  'skills:offered',
 ] as const;
-
-/**
- * What a skill card says the skill will reach, the same two fields the web
- * app's grant row draws: the hosts it needs, and whether it downloads any
- * packages (never which: the web app doesn't name them either).
- */
-export interface SkillReach {
-  readonly hosts: readonly string[];
-  readonly downloads: boolean;
-}
 
 /**
  * A `chat:permission-request` card as channel-slack reads it: only the fields
  * it needs, each checked with typeof. Strings pass through untouched
- * (a `host` is whatever the sandbox tried to reach, and a skill's hosts are
- * outside text too: validating them is the prompt's job, not the
- * registry's). `needsKey` is true unless the card has a `slots` array whose
- * every slot is an object with `haveExisting === true`: Slack never collects
- * a key, so anything not provably key-free needs the web. `reach` is null
- * when the card's `hosts` or `packages` isn't the broker's shape (an array of
- * strings; a record whose `npm` and `pypi` are arrays): the card is still
- * kept, and its prompt sends the person to the web app, since Slack offers
- * Allow only on a reach it can show (permission-prompts.ts).
+ * (a `host` is whatever the sandbox tried to reach: validating it is the
+ * prompt's job, not the registry's). A connector's `needs` is what adding it
+ * takes besides a yes; a card that doesn't say is dropped, and so is a card
+ * of any other kind.
  */
 export type PermissionIn =
   | { kind: 'host'; host: string; sessionId: string }
-  | { kind: 'skill'; skillId: string; description: string; needsKey: boolean; reach: SkillReach | null };
+  | { kind: 'connector'; connectorId: string; name: string; needs: 'nothing' | 'sign-in' | 'key' };
+
+/** A skill an agent offered: where it is and whose it is. What it says stays in the web app. */
+export interface SkillOfferIn {
+  offerId: string;
+  ownerUserId: string;
+}
 
 /**
  * A `chat:stream-chunk` payload as channel-slack reads it: a structural
@@ -96,6 +95,8 @@ export interface StreamChunkIn {
   toolName?: string;
   /** Host-authored activity label for a tool use, already fenced at IPC ingress. */
   activityPhrase?: string;
+  /** A tool use that looks up how to write a skill, writes one down to offer, or offers it (`aboutSkillOffer`). */
+  aboutSkillOffer?: true;
   isError?: boolean;
   /** The call is held, waiting for a person. */
   held?: boolean;
@@ -122,8 +123,10 @@ export interface TurnSink {
   end(): void;
   /** The turn's `chat:turn-error`, with only its string `reason` and `detail`. */
   error(e: TurnErrorIn): void;
-  /** A card asking for the person's OK, for this turn (host) or conversation (skill). */
+  /** A card asking for the person's OK, for this turn (host) or conversation (connector). */
   permission?(p: PermissionIn): void;
+  /** The agent offered someone a skill in this turn's conversation. */
+  skillOffer?(o: SkillOfferIn): void;
 }
 
 export interface TurnRegistry {
@@ -133,6 +136,7 @@ export interface TurnRegistry {
   onTurnEnd(ctx: Pick<AgentContext, 'conversationId'>, payload: unknown): void;
   onTurnError(payload: unknown): void;
   onPermissionRequest(ctx: Pick<AgentContext, 'conversationId'>, payload: unknown): void;
+  onSkillOffered(payload: unknown): void;
   /** The mode of the turn registered under `reqId`, only when it is `conversationId`'s; else null. */
   modeOf(reqId: string, conversationId: string | undefined): TurnMode | null;
   /** Sinks registered now. 0 once every turn has ended: each one unregisters however it ends. */
@@ -156,34 +160,36 @@ function narrowChunk(reqId: string, payload: Record<string, unknown>): StreamChu
     const value = payload[key];
     if (typeof value === 'boolean') chunk[key] = value;
   }
+  if (aboutSkillOffer(payload)) chunk.aboutSkillOffer = true;
   return chunk;
+}
+
+/** `skill_propose` in both spellings: the runner serves it over its sandbox MCP server. */
+const OFFERS_A_SKILL = new Set(['skill_propose', 'mcp__ax-sandbox-tools__skill_propose']);
+/**
+ * What else a call about a skill to offer names: the folder in its home where
+ * an agent writes one first (@ax/tool-skill-propose `draft-paths.ts`), and AX's
+ * own guide to writing one (the preset's `ax-skill-creator`), which the two
+ * runners name under different keys.
+ */
+const NAMED_FOR_AN_OFFER = ['.skill-draft', 'ax-skill-creator'];
+
+/**
+ * Whether a tool use is about a skill to offer. An offer is one person's, and
+ * a channel sees every step (turn.ts). Only the answer is handed on, never
+ * the call's input. The input is all the host has to go by until the offer
+ * itself: a skill is opened when the sandbox starts, not when it is used, and
+ * nothing tells the host what is written in the agent's home.
+ */
+function aboutSkillOffer(payload: Record<string, unknown>): boolean {
+  if (payload['kind'] !== 'tool-use') return false;
+  if (OFFERS_A_SKILL.has(String(payload['toolName']))) return true;
+  const input = JSON.stringify(payload['input'] ?? null);
+  return NAMED_FOR_AN_OFFER.some((name) => input.includes(name));
 }
 
 function nonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
-}
-
-function keyFree(slots: unknown): boolean {
-  return Array.isArray(slots) && slots.every((s) => isRecord(s) && s['haveExisting'] === true);
-}
-
-function isString(value: unknown): value is string {
-  return typeof value === 'string';
-}
-
-/**
- * A skill card's reach (SkillReach), or null unless `hosts` is an array of
- * strings and `packages` a record whose `npm` and `pypi` are arrays. The
- * hosts are copied before they are checked, so what is checked is what is
- * kept; only the packages' count is read, never their names.
- */
-function reachOf(hosts: unknown, packages: unknown): SkillReach | null {
-  if (!Array.isArray(hosts) || !isRecord(packages)) return null;
-  const kept: unknown[] = [...hosts];
-  if (!kept.every(isString)) return null;
-  const { npm, pypi } = packages;
-  if (!Array.isArray(npm) || !Array.isArray(pypi)) return null;
-  return { hosts: kept, downloads: npm.length + pypi.length > 0 };
 }
 
 /** The card's own fields, or null for any other kind or a field of the wrong type. */
@@ -192,27 +198,23 @@ function narrowPermission(payload: Record<string, unknown>): PermissionIn | null
     const { host, sessionId } = payload;
     return nonEmptyString(host) && nonEmptyString(sessionId) ? { kind: 'host', host, sessionId } : null;
   }
-  if (payload['kind'] === 'skill') {
-    const { skillId, description } = payload;
-    if (!nonEmptyString(skillId)) return null;
-    if (description !== undefined && typeof description !== 'string') return null;
-    return {
-      kind: 'skill',
-      skillId,
-      description: description ?? '',
-      needsKey: !keyFree(payload['slots']),
-      // A reach it can't read keeps the card: its prompt goes to the web app instead (PermissionIn).
-      reach: reachOf(payload['hosts'], payload['packages']),
-    };
+  if (payload['kind'] === 'connector') {
+    const { connectorId, name, needs } = payload;
+    if (!nonEmptyString(connectorId) || typeof name !== 'string') return null;
+    if (needs !== 'nothing' && needs !== 'sign-in' && needs !== 'key') return null;
+    return { kind: 'connector', connectorId, name, needs };
   }
   return null;
 }
 
+/** An offer's id goes in a link, so it is one or it is nothing. */
+const OFFER_ID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
 /** Where a sink threw: the registry call that handed it something. */
-type SinkStage = 'chunk' | 'end' | 'error' | 'permission';
+type SinkStage = 'chunk' | 'end' | 'error' | 'permission' | 'skill-offer';
 
 export interface TurnRegistryDeps {
-  /** Hears a sink's end, error or permission throwing, and its FIRST chunk throw, by stage and code. */
+  /** Hears a sink's end, error, permission or skill offer throwing, and its FIRST chunk throw, by stage and code. */
   logger: Pick<Logger, 'warn'>;
 }
 
@@ -326,6 +328,19 @@ export function createTurnRegistry(d: TurnRegistryDeps): TurnRegistry {
       }
     },
 
+    onSkillOffered(payload) {
+      if (!isRecord(payload)) return;
+      const { offerId, ownerUserId, conversationId } = payload;
+      if (typeof offerId !== 'string' || !OFFER_ID_RE.test(offerId) || !nonEmptyString(ownerUserId)) return;
+      const here = [...byReqId.values()].filter((e) => e.sink.conversationId === conversationId);
+      const running = here.filter((e) => e.begun);
+      for (const { sink } of running.length > 0 ? running : here) {
+        if (sink.skillOffer === undefined) continue;
+        const deliver = sink.skillOffer.bind(sink);
+        safely('skill-offer', () => deliver({ offerId, ownerUserId }));
+      }
+    },
+
     size() {
       return byReqId.size;
     },
@@ -333,7 +348,7 @@ export function createTurnRegistry(d: TurnRegistryDeps): TurnRegistry {
 }
 
 /**
- * Subscribe `registry` to the four chat events under `key` (the subscriber's
+ * Subscribe `registry` to the five events under `key` (the subscriber's
  * name on the bus). Returns the undo. Each subscriber only buffers into a
  * sink and returns: chunk subscribers are fired without being awaited by
  * their producers, so nothing here waits on Slack.
@@ -353,6 +368,10 @@ export function subscribeTurnEvents(bus: HookBus, registry: TurnRegistry, key: s
   });
   bus.subscribe<unknown>('chat:permission-request', key, async (ctx, payload) => {
     registry.onPermissionRequest(ctx, payload);
+    return undefined;
+  });
+  bus.subscribe<unknown>('skills:offered', key, async (_ctx, payload) => {
+    registry.onSkillOffered(payload);
     return undefined;
   });
   return () => {

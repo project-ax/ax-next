@@ -30,7 +30,7 @@ const OWN_VOICES = '[data-thread], [data-consent-region], [role="note"]';
 /** Drawn for screen readers only. */
 const UNDRAWN = '.sr-only, .ax-sr-only';
 
-/** The same query as `composerAnnouncer`, or null when there is none (a read-only thread). Throws on more than one. */
+/** The same query as `composerAnnouncer`, or null when there is none (a Slack thread, whose note has it). Throws on more than one. */
 export function queryComposerAnnouncer(): HTMLElement | null {
   // The package `Thread` renders the transcript and its footer as the two children of one root.
   const conversations = Array.from(document.querySelectorAll('[data-thread]'), (t) => t.parentElement);

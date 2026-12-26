@@ -84,7 +84,7 @@ import {
 import { readSseFrames, type FrameVerdict, type SeqCursor } from './sse-frames';
 // The ONE producer of a step row's qualifier, shared with the reload path so
 // the same call cannot read two ways (TASK-419).
-import { STEP_INTENT_MAX_CHARS, stepDetail } from './workspace-steps';
+import { STEP_INTENT_MAX_CHARS, stepDetail, stepSkill } from './workspace-steps';
 import { fenceLine } from './fence-line';
 import { isShowVisualToolName, visualFromToolResult } from './visual-result';
 import { claimedArtifactId, isArtifactPublishToolName } from './published-artifact';
@@ -301,6 +301,13 @@ export interface AgentDetail {
   /** Reconstructed from the real turns of that conversation. */
   thread: ThreadMessage[];
   /**
+   * The connectors the agent asked to use in that conversation, and whether
+   * the person has said anything since (`resumeParkedTurn`). Not a row in the
+   * thread: the cards come from `workspaceApi.grants()`. Optional: an older
+   * host omits it, which reads as "we can't tell".
+   */
+  connectorAsks?: { connectorId: string; followed: boolean }[];
+  /**
    * How the server's approval read for this thread went.
    *
    * `failed` means the thread's approval cards are MISSING, not absent — the
@@ -343,6 +350,9 @@ const writeHeaders = {
   'content-type': 'application/json',
   'x-requested-with': 'ax-admin',
 };
+
+/** Nothing was sent: the server let go of a file of this message, which it only keeps for some minutes. */
+export class UploadExpiredError extends HttpError {}
 
 /**
  * A failed workspace call, carrying the status.
@@ -859,6 +869,17 @@ function taskCheckinPath(agentId: string, routineId: string, conversationId: str
 }
 
 /**
+ * How long the read of an agent and its chat may take. Much longer than `REQUEST_TIMEOUT_MS`: this one brings the whole
+ * transcript, and a chat that always takes long still has to open.
+ */
+export const AGENT_READ_TIMEOUT_MS = 60_000;
+/**
+ * The same read while the page holds Send for it: the next message goes to a chat that isn't on screen yet. A host that
+ * stops answering then has to end as a failure much sooner.
+ */
+export const HELD_SEND_READ_TIMEOUT_MS = 15_000;
+
+/**
  * `req` for a request to one task's own address (TASK-937): it gives up after
  * `REQUEST_TIMEOUT_MS`, so a host that stops answering ends as an ordinary
  * failure and the task page gets its buttons and its re-reads back. The Tasks
@@ -973,6 +994,8 @@ async function req<T>(
      * `RequestTimeoutError`. Without it there is none, as before.
      */
     timeoutMs?: number;
+    /** `no-store` for a read asked for again while it is out: browsers let the same cacheable reads go one by one. */
+    cache?: RequestCache;
   },
 ): Promise<T> {
   const send = async (signal?: AbortSignal): Promise<T> => {
@@ -982,6 +1005,7 @@ async function req<T>(
         ? { headers: writeHeaders }
         : {}),
       ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      ...(init?.cache === undefined ? {} : { cache: init.cache }),
       ...(signal === undefined ? {} : { signal }),
     });
     if (!res.ok) {
@@ -1123,13 +1147,15 @@ export interface StreamHandlers {
    * `detail` is the ONE bounded line derived from that input (TASK-419) —
    * `stepDetail` runs HERE, at the edge, so the raw arguments stop at this
    * function exactly as they always have. Without it two `Bash` calls in a
-   * turn draw two rows reading `Bash`.
+   * turn draw two rows reading `Bash`. `skill` is the id of the skill the
+   * call opens, taken from the input the same way (`stepSkill`).
    */
   onToolUse?: (call: {
     toolCallId: string;
     toolName: string;
     activityPhrase?: string | undefined;
     detail?: string | undefined;
+    skill?: string | undefined;
   }) => void;
   /**
    * A tool call came back (TASK-352). NON-TERMINAL.
@@ -1202,10 +1228,9 @@ export interface StreamHandlers {
    * NON-TERMINAL FOR THIS READER: more frames follow, and one of them is the
    * `done` that ends the turn. That is the whole of the claim, and it used to
    * say more — that the turn "is parked" and the rest of it follows once the
-   * person answers, like a decision. For a `skill` or `connector` that is not
-   * what happens: `request_capability` returns to the model, the model says it
-   * has asked, the turn ENDS, and answering the grant retires the warm session
-   * so the capability is there for the NEXT turn. Somebody has to start that
+   * person answers, like a decision. For a `connector` that is not what
+   * happens: `request_connector` returns to the model, the model says it has
+   * asked, the turn ENDS, and the connector is there for the NEXT turn. Somebody has to start that
    * turn — `lib/workspace-resume.ts` (TASK-374) is who; the deleted chat UI's
    * own `resumeActions` → `regenerate()` made the same admission over there.
    *
@@ -1215,12 +1240,17 @@ export interface StreamHandlers {
    * failed CLOSED, not open — but the person was never asked, so the turn
    * dead-ended with no path forward.
    *
-   * Carries the request verbatim. It is public manifest data by construction —
-   * hostnames, slot NAMES, an opaque sessionId — and never a secret: a key the
+   * Carries the request verbatim. It is public data by construction — a
+   * hostname, an id, a name, an opaque sessionId — and never a secret: a key the
    * person types posts straight to the host credential store and reaches
    * neither the model nor the transcript.
    */
   onPermissionRequest?: (request: PermissionRequest) => void;
+  /**
+   * The agent offered this person a skill. NON-TERMINAL. Only the offer's id: what it
+   * says is read over HTTP (`refreshSkillOffers`), so none of its words ride this wire.
+   */
+  onSkillOffer?: (offerId: string) => void;
   signal?: AbortSignal;
   /**
    * How long to wait before each same-reqId reconnect (TASK-27), and so how
@@ -1289,29 +1319,26 @@ function decisionPost<T>(id: string, action: string): Promise<T> {
   });
 }
 
-let warnedRetiredConnectorGrant = false;
+let warnedRetiredGrant = false;
 
 /**
- * Slice 2c removed the in-chat connector card: an agent-proposed connector
- * goes to the workspace admins. A server from before that may still answer
- * `/grants` with a `kind:'connector'` row. That kind is KNOWN and retired, so
- * the row is dropped (with one warning) rather than failing the whole read;
- * a kind this build has never heard of still fails it, as before.
+ * Two cards an older server may still answer `/grants` with: the one that asked
+ * for a skill (every agent has its people's skills now), and the one that
+ * PROPOSED a connector (slice 2c), which is `kind:'connector'` like today's
+ * card but has no `needs`. Both shapes are KNOWN and retired, so the row is
+ * dropped (with one warning) rather than failing the whole read; a kind this
+ * build has never heard of still fails it, as before.
  */
-function dropRetiredConnectorGrants(body: unknown): unknown {
+function dropRetiredGrants(body: unknown): unknown {
   if (!isRecord(body) || !Array.isArray(body.grants)) return body;
-  const kept = body.grants.filter(
-    (g) =>
-      !(
-        isRecord(g) &&
-        isRecord((g as { request?: unknown }).request) &&
-        ((g as { request: Record<string, unknown> }).request.kind === 'connector')
-      ),
-  );
+  const retired = (request: unknown): boolean =>
+    isRecord(request) &&
+    (request.kind === 'skill' || (request.kind === 'connector' && !isRenderableGrant(request)));
+  const kept = body.grants.filter((g) => !(isRecord(g) && retired((g as { request?: unknown }).request)));
   if (kept.length === body.grants.length) return body;
-  if (!warnedRetiredConnectorGrant) {
-    warnedRetiredConnectorGrant = true;
-    console.warn('[workspace] dropping in-chat connector cards (retired in slice 2c)');
+  if (!warnedRetiredGrant) {
+    warnedRetiredGrant = true;
+    console.warn('[workspace] dropping retired skill and connector cards');
   }
   return { ...body, grants: kept };
 }
@@ -1560,7 +1587,7 @@ export const workspaceApi = {
    * per-conversation card cap and holds only PENDING grants.
    */
   grants: async () => {
-    const body = dropRetiredConnectorGrants(await req<unknown>('/grants'));
+    const body = dropRetiredGrants(await req<unknown>('/grants'));
     // Same shape guard as the queue read, at the boundary the two share: what
     // must never happen is a malformed body being mistaken for an empty list.
     // `request`, `conversationId` and `agentId` are checked because the merge
@@ -1581,8 +1608,8 @@ export const workspaceApi = {
     //
     // (The store refuses an unknown kind as well, which is what covers the SSE
     // stream — that path has no shape guard at all. Here it is a WHOLE-page
-    // failure on purpose — except for the one RETIRED kind, `connector`, which
-    // `dropRetiredConnectorGrants` takes out first (slice 2c): a server answering `/grants` with a row we cannot
+    // failure on purpose — except for the one RETIRED card, which
+    // `dropRetiredGrants` takes out first (slice 2c): a server answering `/grants` with a row we cannot
     // read is news about the server, and the mount path already knows how to
     // say "I could not check" without pretending the day is empty.)
     return checkedRead<GrantsPage>(
@@ -1649,13 +1676,16 @@ export const workspaceApi = {
    * The server re-checks ownership of that id and 404s a conversation that is
    * not this agent's, so a stale id in the rail can never render someone
    * else's transcript.
+   *
+   * It gives up after `AGENT_READ_TIMEOUT_MS`, as an ordinary failed read, and sooner when `holdsSend`.
    */
-  agent: (id: string, conversationId?: string) =>
+  agent: (id: string, conversationId?: string, { holdsSend = false }: { holdsSend?: boolean } = {}) =>
     req<AgentDetail>(
       `/agents/${encodeURIComponent(id)}` +
         (conversationId === undefined
           ? ''
           : `?conversationId=${encodeURIComponent(conversationId)}`),
+      { timeoutMs: holdsSend ? HELD_SEND_READ_TIMEOUT_MS : AGENT_READ_TIMEOUT_MS, cache: 'no-store' },
     ),
 
   /**
@@ -2001,9 +2031,8 @@ export const workspaceApi = {
    *
    * `host` grants never come here. They are turn-scoped and the server does not
    * enumerate them, so a host refusal cannot be replayed and recording one would
-   * wrongly answer a later session's question in advance — hence `kind` is only
-   * `skill` rather than the full `PermissionRequest['kind']` (slice 2c removed the
-   * in-chat connector card).
+   * wrongly answer a later session's question in advance — hence `kind` is
+   * `connector` rather than the full `PermissionRequest['kind']`.
    *
    * No storage key and no timestamp on the wire (invariant 1): the three ids are
    * product vocabulary, and the server stamps the instant itself. The `agentId`
@@ -2015,7 +2044,7 @@ export const workspaceApi = {
    * write it. Both are worth reporting: a refusal we failed to record is one
    * the person will be asked again.
    */
-  declineGrant: (agentId: string, kind: 'skill', subjectId: string) =>
+  declineGrant: (agentId: string, kind: 'connector', subjectId: string) =>
     req<{ declined: boolean }>('/grants/decline', {
       method: 'POST',
       body: { agentId, kind, subjectId },
@@ -2202,6 +2231,11 @@ export const workspaceApi = {
       if (full !== null) throw full;
       const readOnly = await readConversationReadOnly('/api/chat/messages', res);
       if (readOnly !== null) throw readOnly;
+      // And a 400 for a file it no longer has: sending that again can only fail again.
+      if (res.status === 400 && attachmentIds.length > 0) {
+        const body: unknown = await res.json().catch(() => null);
+        if (isRecord(body) && body.error === 'attachment-not-found') throw new UploadExpiredError('/api/chat/messages', 400);
+      }
       // Was `send message → ${res.status}`, which `AgentView` rendered.
       throw new HttpError('/api/chat/messages', res.status);
     }
@@ -2400,6 +2434,7 @@ async function streamReply(
     onPhase,
     onDecisionRaised,
     onPermissionRequest,
+    onSkillOffer,
     signal,
     reconnectDelaysMs = STREAM_RECONNECT_DELAYS_MS,
     resume = false,
@@ -2515,6 +2550,7 @@ async function streamReply(
           toolName: frame.toolName,
           activityPhrase: frame.activityPhrase,
           detail: stepDetail(frame.input),
+          skill: stepSkill(frame.toolName, frame.input),
         });
       }
       return 'continue';
@@ -2569,14 +2605,13 @@ async function streamReply(
       The agent is asking for a capability. Non-terminal in the sense that
       matters HERE — keep reading, there are more frames — and NOT for the
       reason a decision is. A decision genuinely parks the turn and the rest of
-      it follows once the person answers; a `skill` or `connector` grant does
-      not, and the very next frames are the agent saying it has asked and the
+      it follows once the person answers; a `connector` grant does not, and the very next frames are the agent saying it has asked and the
       `done` that ends the turn. Re-issuing it is `lib/workspace-resume.ts`
       (TASK-374). See `StreamHandlers.onPermissionRequest` above.
 
       Forwarded verbatim rather than reshaped — the row renders every kind
-      (`skill`, `connector`, `host`), and a reader that understood one of them
-      would leave the other two dead-ending, which is the bug.
+      (`connector`, `host`), and a reader that understood one of them would leave
+      the other dead-ending, which is the bug.
     */
     if (onPermissionRequest && 'permissionRequest' in frame && frame.permissionRequest) {
       onPermissionRequest(frame.permissionRequest);
@@ -2597,6 +2632,10 @@ async function streamReply(
       if (typeof decisionId === 'string' && typeof summary === 'string') {
         onDecisionRaised({ decisionId, summary });
       }
+      return 'continue';
+    }
+    if (onSkillOffer && 'skillOffer' in frame && typeof frame.skillOffer?.offerId === 'string') {
+      onSkillOffer(frame.skillOffer.offerId);
     }
     return 'continue';
   };

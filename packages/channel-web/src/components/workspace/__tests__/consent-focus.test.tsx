@@ -71,9 +71,8 @@ import { grantLanding } from './grant-landing';
 // The region the surfaces draw, not a copy of its attributes: the harnesses below test the real one.
 import { ConsentRegion } from '@/composites/ConsentRegion';
 import { grantKey, type WorkspaceGrant } from '@/lib/workspace-grant-store';
-import { resetGrantDraftsForTest } from '@/lib/workspace-grant-drafts';
 import {
-  GRANT_CONNECT_LABEL,
+  CONNECTOR_ADD_LABEL,
   GRANT_NOT_RESUMED,
   GRANT_NOT_RESUMED_BUSY,
   GRANT_NOT_RESUMED_DISMISS,
@@ -170,12 +169,11 @@ const hostReq: PermissionRequest = {
   sessionId: 's-1',
 };
 
-const skillReq: PermissionRequest = {
-  kind: 'skill',
-  skillId: 'linear-issues',
-  description: 'File and read Linear issues',
-  hosts: ['api.linear.app'],
-  slots: [{ slot: 'api_key', kind: 'api-key' }],
+const connectorReq: PermissionRequest = {
+  kind: 'connector',
+  connectorId: 'linear',
+  name: 'Linear',
+  needs: 'nothing',
 };
 
 /**
@@ -260,9 +258,7 @@ function visibleAlert(text: string): HTMLElement {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  // A key typed into one grant row must not be waiting in the next test's row (the drafts outlive the row on purpose,
-  // TASK-389), and an answered host grant leaves a toast with a timer behind.
-  resetGrantDraftsForTest();
+  // An answered host grant leaves a toast with a timer behind.
   toast.dismissAll();
 });
 
@@ -830,8 +826,9 @@ describe('the host grant turned down (site 4)', () => {
         <Decoys />
         <ConsentRegion label="Your queue">
           <GrantRow
+            agentName={null}
             grant={{
-              key: grantKey(hostReq),
+              key: grantKey(hostReq, 'scheduler'),
               request: hostReq,
               conversationId: 'c1',
               agentId: 'scheduler',
@@ -874,7 +871,7 @@ describe('the host grant turned down (site 4)', () => {
     function TodayHarness() {
       const [grants, setGrants] = useState([
         {
-          key: grantKey(hostReq),
+          key: grantKey(hostReq, 'scheduler'),
           request: hostReq,
           conversationId: 'c1',
           agentId: 'scheduler',
@@ -937,7 +934,7 @@ describe('the host grant turned down (site 4)', () => {
     function ThreadGrantHarness() {
       const [grants, setGrants] = useState([
         {
-          key: grantKey(hostReq),
+          key: grantKey(hostReq, 'scheduler'),
           request: hostReq,
           conversationId: 'c1',
           agentId: 'scheduler',
@@ -992,8 +989,9 @@ describe('the host grant turned down (site 4)', () => {
         <Decoys />
         <ConsentRegion label="Your queue">
           <GrantRow
+            agentName={null}
             grant={{
-              key: grantKey(hostReq),
+              key: grantKey(hostReq, 'scheduler'),
               request: hostReq,
               conversationId: 'c1',
               agentId: 'scheduler',
@@ -1047,9 +1045,10 @@ describe('the host grant turned down (site 4)', () => {
         <Decoys />
         <ConsentRegion label="Your queue">
           <GrantRow
+            agentName={null}
             grant={{
-              key: grantKey(skillReq),
-              request: skillReq,
+              key: grantKey(connectorReq, 'scheduler'),
+              request: connectorReq,
               conversationId: 'c1',
               agentId: 'scheduler',
             }}
@@ -1060,13 +1059,10 @@ describe('the host grant turned down (site 4)', () => {
       </div>,
     );
 
-    fireEvent.change(screen.getByLabelText(/API key/i), {
-      target: { value: 'sk-test' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
+    fireEvent.click(screen.getByRole('button', { name: CONNECTOR_ADD_LABEL }));
 
-    const line = await waitFor(() => grantLanding(grantKey(skillReq)));
-    expect(line.textContent).toBe(GRANT_NOT_RESUMED);
+    const line = await waitFor(() => grantLanding(grantKey(connectorReq, 'scheduler')));
+    expect(line.textContent).toBe(`Added. ${GRANT_NOT_RESUMED}`);
     expect(document.activeElement).toBe(line);
     expect(document.activeElement).not.toBe(document.body);
   });
@@ -1106,9 +1102,10 @@ describe('the host grant turned down (site 4)', () => {
         <Decoys />
         <ConsentRegion label="Your queue">
           <GrantRow
+            agentName={null}
             grant={{
-              key: grantKey(skillReq),
-              request: skillReq,
+              key: grantKey(connectorReq, 'scheduler'),
+              request: connectorReq,
               conversationId: 'c1',
               agentId: 'scheduler',
             }}
@@ -1126,7 +1123,7 @@ describe('the host grant turned down (site 4)', () => {
     */
     const sentence = (): HTMLElement | null =>
       Array.from(document.querySelectorAll<HTMLElement>('[tabindex="-1"]')).find(
-        (el) => el.textContent === GRANT_NOT_RESUMED,
+        (el) => el.textContent === `Added. ${GRANT_NOT_RESUMED}`,
       ) ?? null;
 
     // Where focus was standing the first time the sentence was observable.
@@ -1141,10 +1138,7 @@ describe('the host grant turned down (site 4)', () => {
     observer.observe(document.body, { childList: true, subtree: true });
 
     try {
-      fireEvent.change(screen.getByLabelText(/API key/i), {
-        target: { value: 'sk-test' },
-      });
-      fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
+      fireEvent.click(screen.getByRole('button', { name: CONNECTOR_ADD_LABEL }));
 
       const line = await waitFor(() => {
         const said = sentence();
@@ -1187,7 +1181,8 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
         <ConsentRegion label="Your queue">
           {open ? (
             <GrantRow
-              grant={{ key: grantKey(request), request, conversationId: 'c1', agentId: 'scheduler' }}
+              agentName={null}
+              grant={{ key: grantKey(request, 'scheduler'), request, conversationId: 'c1', agentId: 'scheduler' }}
               onResolved={() => setOpen(false)}
               onGranted={onGranted}
             />
@@ -1210,7 +1205,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
 
   /** The row went, and focus is on the region that outlived it. */
   async function expectLandsOnRegion(request: PermissionRequest): Promise<void> {
-    await waitFor(() => expect(screen.queryByTestId(`grant-${grantKey(request)}`)).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId(`grant-${grantKey(request, 'scheduler')}`)).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Your queue' }));
   }
 
@@ -1219,7 +1214,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole('alert').closest('[tabindex="-1"]'));
     });
-    expect(document.activeElement).toBe(grantLanding(grantKey(request)));
+    expect(document.activeElement).toBe(grantLanding(grantKey(request, 'scheduler')));
   }
 
   /** Every request answers `status`, with a fresh JSON body per call (a body reads once). */
@@ -1229,21 +1224,16 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
       .mockImplementation(async () => new Response(JSON.stringify(body), { status }));
   }
 
-  /** The key write answers 200; the decision answers each of `statuses` in turn, then 200. */
-  function decisionAnswers(...statuses: number[]) {
+  /** The Add answers each of `statuses` in turn, then 200. */
+  function addAnswers(...statuses: number[]) {
     const left = [...statuses];
-    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const status = String(input) === '/api/chat/permission-decision' ? (left.shift() ?? 200) : 200;
-      return new Response(JSON.stringify({ ok: true }), { status });
-    });
-  }
-
-  function typeKey(): void {
-    fireEvent.change(screen.getByLabelText(/API key/i), { target: { value: 'sk-test' } });
+    return vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify({ ok: true }), { status: left.shift() ?? 200 }));
   }
 
   describe('a host grant', () => {
-    const key = grantKey(hostReq);
+    const key = grantKey(hostReq, 'scheduler');
 
     it('"Just this once" lands on the region', async () => {
       answerAll(200, { added: true });
@@ -1295,76 +1285,71 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
     });
   });
 
-  describe('a skill grant', () => {
-    const key = grantKey(skillReq);
+  describe('a connector grant', () => {
+    const key = grantKey(connectorReq, 'scheduler');
 
-    it('Connect lands on the region when the agent starts again', async () => {
+    it('Add lands on the region when the agent starts again', async () => {
       answerAll(200);
-      renderGrant(skillReq, async () => true);
-      typeKey();
-      press(GRANT_CONNECT_LABEL);
-      await expectLandsOnRegion(skillReq);
+      renderGrant(connectorReq, async () => true);
+      press(CONNECTOR_ADD_LABEL);
+      await expectLandsOnRegion(connectorReq);
     });
 
-    it('a Connect whose decision fails lands on the failure', async () => {
-      decisionAnswers(500);
-      renderGrant(skillReq);
-      typeKey();
-      press(GRANT_CONNECT_LABEL);
-      await expectLandsOnFailure(skillReq);
+    it('an Add that fails lands on the failure', async () => {
+      addAnswers(500);
+      renderGrant(connectorReq);
+      press(CONNECTOR_ADD_LABEL);
+      await expectLandsOnFailure(connectorReq);
     });
 
     it.each([
       ['the agent may still be replying', 'reply-when-done', GRANT_NOT_RESUMED_BUSY],
       ['the conversation is in Slack', 'reply-elsewhere', GRANT_NOT_RESUMED_ELSEWHERE],
-    ] as const)('Connect lands on the stalled line when %s', async (_why, resume, said) => {
+    ] as const)('Add lands on the stalled line when %s', async (_why, resume, said) => {
       answerAll(200);
-      renderGrant(skillReq, async () => resume);
-      typeKey();
-      press(GRANT_CONNECT_LABEL);
+      renderGrant(connectorReq, async () => resume);
+      press(CONNECTOR_ADD_LABEL);
 
       await waitFor(() => expect(document.activeElement).toBe(grantLanding(key)));
-      expect(grantLanding(key).textContent).toBe(said);
+      expect(grantLanding(key).textContent).toBe(`Added. ${said}`);
     });
 
-    it('a failed Connect, then a retry that stalls, lands on the stalled line', async () => {
-      decisionAnswers(500);
-      renderGrant(skillReq, async () => false);
-      typeKey();
-      press(GRANT_CONNECT_LABEL);
-      await expectLandsOnFailure(skillReq);
+    it('a failed Add, then a retry that stalls, lands on the stalled line', async () => {
+      addAnswers(500);
+      renderGrant(connectorReq, async () => false);
+      press(CONNECTOR_ADD_LABEL);
+      await expectLandsOnFailure(connectorReq);
 
-      press(GRANT_CONNECT_LABEL);
+      press(CONNECTOR_ADD_LABEL);
 
-      await waitFor(() => expect(grantLanding(key).textContent).toBe(GRANT_NOT_RESUMED));
+      await waitFor(() => expect(grantLanding(key).textContent).toBe(`Added. ${GRANT_NOT_RESUMED}`));
       expect(document.activeElement).toBe(grantLanding(key));
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
     it('"Not now" lands on the region', async () => {
       answerAll(200, { declined: true });
-      renderGrant(skillReq);
+      renderGrant(connectorReq);
       press(GRANT_REJECT_LABEL);
-      await expectLandsOnRegion(skillReq);
+      await expectLandsOnRegion(connectorReq);
     });
 
     it('a "Not now" the server never heard lands on the failure', async () => {
       answerAll(503);
-      renderGrant(skillReq);
+      renderGrant(connectorReq);
       press(GRANT_REJECT_LABEL);
-      await expectLandsOnFailure(skillReq);
+      await expectLandsOnFailure(connectorReq);
     });
 
     it('"Got it" on the stalled line lands on the region', async () => {
       answerAll(200);
-      renderGrant(skillReq, async () => false);
-      typeKey();
-      press(GRANT_CONNECT_LABEL);
+      renderGrant(connectorReq, async () => false);
+      press(CONNECTOR_ADD_LABEL);
       await waitFor(() => expect(document.activeElement).toBe(grantLanding(key)));
 
       press(GRANT_NOT_RESUMED_DISMISS);
 
-      await expectLandsOnRegion(skillReq);
+      await expectLandsOnRegion(connectorReq);
     });
   });
 });

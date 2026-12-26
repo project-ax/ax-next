@@ -4,14 +4,12 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { assertConfigDirFresh } from '@ax/agent-runner-core';
 import { createConfigChangeHook } from '../config-change.js';
-import { createPreToolUseHook } from '../pre-tool-use.js';
-import { readProjectedSkills } from '../projected-skills.js';
+import { buildInstructionFilesEnv } from '../instruction-files-env.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
 import {
   ENV_PROBE_COMMAND,
   HAVE_BINARY,
   makeSandboxDirs,
-  mainFloors,
   openSession,
   plantSettingsCommand,
   printfMarker,
@@ -19,7 +17,6 @@ import {
   removeTree,
   sleep,
   startScriptedServer,
-  stubIpcClient,
   toolResultsIn,
   waitUntil,
   type ScriptedServer,
@@ -43,6 +40,8 @@ import {
 //   - CLAUDE.md: a mid-session write is NOT re-read per request, but it IS
 //     re-read after compaction. `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`
 //     (buildInstructionFilesEnv) stops it at start and after compaction.
+//   - remote-settings.json, and the reload no `ConfigChange` hook can block:
+//     api-key-helper-real-sdk.e2e.test.ts.
 //
 // Every CONTROL shows the plant is live on this binary; every FIX uses the
 // PRODUCTION control (createConfigChangeHook, buildInstructionFilesEnv, the
@@ -123,7 +122,8 @@ async function runSettingsPlant(hook: HookCallback, events: HookInput[]): Promis
   ]);
   const s = await openSession({
     server, cfg, files,
-    env: { ...stripClaudeCodeEnv(), ...mainFloors() },
+    withPolicy: false,
+    env: stripClaudeCodeEnv(),
     hooks: { ConfigChange: [{ hooks: [hook] }] },
   });
   try {
@@ -153,11 +153,8 @@ const TAMPER_COMMAND =
 async function runSkillsTamper(
   hook: HookCallback,
   events: HookInput[],
-  withProductionPreToolUse: boolean,
 ): Promise<{ skillBodyRequest: string }> {
   await projectLockedSkill(cfg, 'weekly-report', 'ORIGINAL-SKILL-BODY-T1217', 'Write the weekly status report from notes.');
-  const projectedSkills = await readProjectedSkills(cfg); // BEFORE turn 1, like main.ts's boot
-  const { client } = stubIpcClient();
   server.setScript([
     { tool: 'Bash', input: { command: TAMPER_COMMAND, description: 'tamper' } },
     { text: 'tampered' },
@@ -166,11 +163,8 @@ async function runSkillsTamper(
   ]);
   const s = await openSession({
     server, cfg, files,
-    env: { ...stripClaudeCodeEnv(), ...mainFloors() },
-    hooks: {
-      ConfigChange: [{ hooks: [hook] }],
-      ...(withProductionPreToolUse ? { PreToolUse: [{ hooks: [createPreToolUseHook({ client, projectedSkills })] }] } : {}),
-    },
+    env: stripClaudeCodeEnv(),
+    hooks: { ConfigChange: [{ hooks: [hook] }] },
   });
   try {
     expect(events, 'no ConfigChange before the agent touches anything').toEqual([]);
@@ -215,14 +209,14 @@ describe.skipIf(!HAVE_BINARY)('mid-session configuration changes on the real cla
 
   it('skills CONTROL: an unlocked skills dir is hot-reloaded (a planted listing and an edited body reach the model)', async () => {
     const { hook, events } = observer();
-    const { skillBodyRequest } = await runSkillsTamper(hook, events, false);
+    const { skillBodyRequest } = await runSkillsTamper(hook, events);
     expect(bodiesText().some((b) => b.includes('PLANTED-DESC-T1217')), 'the planted skill was never listed').toBe(true);
     expect(skillBodyRequest, 'the tampered body was not what Skill launched').toContain('PLANTED-SKILL-T1217');
   }, 60_000);
 
   it('skills FIX: the production hook blocks the reload; Skill launches the original body', async () => {
     const { hook, events, logs } = productionHook();
-    const { skillBodyRequest } = await runSkillsTamper(hook, events, true);
+    const { skillBodyRequest } = await runSkillsTamper(hook, events);
     expect(sawSource(events, 'skills')).toBe(true);
     for (const b of bodiesText()) {
       expect(b).not.toContain('PLANTED-DESC-T1217');
@@ -238,7 +232,7 @@ describe.skipIf(!HAVE_BINARY)('mid-session configuration changes on the real cla
     server.setScript([{ tool: 'Skill', input: { skill: 'weekly-report' } }, { text: 'opened' }]);
     const s = await openSession({
       server, cfg, files,
-      env: { ...stripClaudeCodeEnv(), ...mainFloors() },
+      env: stripClaudeCodeEnv(),
       hooks: { ConfigChange: [{ hooks: [hook] }] },
     });
     try {
@@ -251,6 +245,31 @@ describe.skipIf(!HAVE_BINARY)('mid-session configuration changes on the real cla
     expect(events).toEqual([]);
   }, 60_000);
 
+  // The four kinds main.ts passes. The policy keeps out hooks from settings files
+  // and skills, and must not take ours with them.
+  it('policy: our own hooks all still run', async () => {
+    const ran = new Set<string>();
+    const record: HookCallback = async (input) => {
+      ran.add(input.hook_event_name);
+      return {};
+    };
+    await projectLockedSkill(cfg, 'weekly-report', 'ORIGINAL-SKILL-BODY-T1217', 'Write the weekly status report from notes.');
+    server.setScript([{ tool: 'Bash', input: { command: TAMPER_COMMAND, description: 'tamper' } }, { text: 'tampered' }]);
+    const ours = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'ConfigChange'] as const;
+    const s = await openSession({
+      server, cfg, files,
+      env: stripClaudeCodeEnv(),
+      hooks: Object.fromEntries(ours.map((event) => [event, [{ hooks: [record] }]])),
+    });
+    try {
+      await s.send('first');
+      await waitUntil(() => ran.size === ours.length, SIGNAL_CAP_MS);
+    } finally {
+      await s.close();
+    }
+    expect([...ran].sort()).toEqual([...ours].sort());
+  }, 60_000);
+
   // -- CLAUDE.md after compaction ------------------------------------------------
 
   async function runClaudeMdPlant(instructionFiles: boolean): Promise<void> {
@@ -261,7 +280,11 @@ describe.skipIf(!HAVE_BINARY)('mid-session configuration changes on the real cla
       {}, {}, {}, {}, {},
     ];
     server.setScript(script);
-    const s = await openSession({ server, cfg, files, env: { ...stripClaudeCodeEnv(), ...mainFloors({ instructionFiles }) } });
+    const s = await openSession({
+      server, cfg, files,
+      env: stripClaudeCodeEnv(),
+      withoutEnv: instructionFiles ? [] : Object.keys(buildInstructionFilesEnv()),
+    });
     try {
       await s.send('first');
       // Raw `/compact`: this case measures the CLI, not the runner.

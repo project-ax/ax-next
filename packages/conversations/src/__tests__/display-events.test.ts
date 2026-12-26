@@ -307,6 +307,34 @@ describe('TASK-66 display event log — persist + read', () => {
     expect(cards[0]!.payload).toMatchObject({ status: 'approved' });
   });
 
+  it('two connector cards stay two cards, and one asked for again folds onto its own', async () => {
+    const h = await makeHarness();
+    const userId = 'userA';
+    const conversationId = await createConv(h, userId);
+    const cctx = h.ctx({ userId, conversationId });
+    const card = (connectorId: string, needs: string) => ({
+      kind: 'connector',
+      connectorId,
+      name: 'Help desk',
+      needs,
+    });
+
+    await h.bus.fire('chat:permission-request', cctx, card('help-desk', 'key'));
+    await h.bus.fire('chat:permission-request', cctx, card('calendar', 'sign-in'));
+    await h.bus.fire('chat:permission-request', cctx, card('help-desk', 'nothing'));
+
+    const got = await h.bus.call<GetInput, GetOutput>(
+      'conversations:get',
+      h.ctx({ userId }),
+      { conversationId, userId },
+    );
+    const cards = got.displayEvents.filter((e) => e.kind === 'permission-card');
+    expect(cards.map((c) => [c.key, c.payload])).toEqual([
+      ['connector:calendar', card('calendar', 'sign-in')],
+      ['connector:help-desk', card('help-desk', 'nothing')],
+    ]);
+  });
+
   it('orders folded display events by the TERMINAL event seq, not the first appearance', async () => {
     const h = await makeHarness();
     const userId = 'userA';

@@ -3,7 +3,7 @@
  *
  * Correcting a memory is about to show up in three places: the Memory tab
  * (`FactsMemory`), the "What I learned in this chat" block in the agent rail,
- * and the "Memory used" chip under an answer. If each of them picked its own
+ * and the "Memories used" list under an answer. If each of them picked its own
  * words, a person would meet "Edit" in one, "That's wrong" in another and
  * "Undo" as a row button in a third — three vocabularies for two operations —
  * and would reasonably wonder whether they do three different things. So the
@@ -103,14 +103,13 @@ export function memoryForgetHelper(visibility: MemoryVisibility): string {
 export const MEMORY_FORGOTTEN = 'Forgotten';
 export const MEMORY_UNDO = 'Undo';
 
-/** The receipt's button, counting down: "Undo 9s". */
-export function memoryUndoText(secondsLeft: number): string {
-  return `${MEMORY_UNDO} ${secondsLeft}s`;
+/** The time left, beside the receipt's button: as it is shown, and in words for a screen reader that comes to it. */
+export function memoryUndoTime(secondsLeft: number): { shown: string; spoken: string } {
+  return { shown: `${secondsLeft}s`, spoken: `${secondsLeft} ${secondsLeft === 1 ? 'second' : 'seconds'} left` };
 }
 
 /**
- * The receipt button's accessible name. Stable while the visible text ticks,
- * so a screen reader hears what it undoes rather than a number every second.
+ * The receipt button's accessible name: the word on it, and what it undoes.
  */
 export function memoryUndoLabel(subject: string): string {
   return `${MEMORY_UNDO} forgetting: ${subject}`;
@@ -129,7 +128,7 @@ export const MEMORY_UNDO_RETRY = 'Try again';
 
 /**
  * The Fix receipt's Undo button, named by the new value it takes back
- * (TASK-634). Stable while the visible "Undo 9s" ticks, like the Forget one.
+ * (TASK-634). The time left stands beside the button and isn't in its name, like the Forget one's.
  */
 export function memoryUndoFixLabel(subject: string): string {
   return `${MEMORY_UNDO} fix: ${subject}`;
@@ -148,7 +147,7 @@ export const MEMORY_FIX_UNDO_FAILED =
 /**
  * Whole seconds of Undo left on a receipt that started at `since`, or 0 once
  * the offer is over. The same window `ApprovalCard` counts down. Clamped to
- * the window: a clock read from before `since` must not promise "Undo 73s".
+ * the window: a clock read from before `since` must not promise "73s".
  */
 export function memoryUndoSecondsLeft(since: number, now: number = Date.now()): number {
   const left = Math.min(UNDO_WINDOW_MS, UNDO_WINDOW_MS - (now - since));
@@ -225,23 +224,21 @@ export function memorySlotText(row: FactMemoryStatement): string {
   return words(row.slot ?? row.relation);
 }
 
-// ── The "Used N memories" chip (TASK-628) ────────────────────────────────────
+// ── "Memories used", under an answer (TASK-628) ─────────────────────────────
 
 /**
- * The chip under an answer counts only the retrieved evidence selected with `memory_use`
- * for THAT answer — not everything the agent remembers, and not what it might
- * have looked at. A row that has been closed since says how, in words that
- * match what happened to it:
+ * The icon under an answer, the list it opens, and the list's title. It holds
+ * only the retrieved evidence selected with `memory_use` for THAT answer — not
+ * everything the agent remembers, and not what it might have looked at. A row
+ * that has been closed since says how, in words that match what happened to it:
  *
  *   - `retracted` — someone fixed it with "It was never right": Fixed.
  *   - `replaced` — a newer version replaced it. That is a person's "It
- *     changed" fix OR a later chat learning something new, and the chip
+ *     changed" fix OR a later chat learning something new, and the list
  *     cannot honestly tell the two apart, so it says "Updated", not "Fixed".
  *   - `forgotten` — someone forgot it.
  */
-export function memoryUsedLabel(n: number): string {
-  return n === 1 ? 'Used 1 memory' : `Used ${n} memories`;
-}
+export const MEMORIES_USED = 'Memories used';
 
 /** Where a used memory came from. Extracted rows carry no `savedBy`. */
 export function memoryUsedSource(row: FactMemoryStatement): string {

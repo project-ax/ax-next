@@ -1,137 +1,14 @@
-import type { AuthoredSkillListing, CatalogRequest, SkillDetail, SkillSummary } from '@ax/skills';
-import type { AdminAgent, AgentIdentity, AgentModelList, AgentToolCatalog, AuthoredSkill, Team } from '@/lib/admin';
-import type { ChatAgentSummary } from '@/lib/agents';
-import type { AllAllowedSite, CatalogSkillListing, ConnectionSkill, ConnectionsResponse } from '@/lib/connections';
-import type { ConnectorSummary } from '@/lib/connectors';
+import type { AdminAgent, AgentIdentity, AgentModelList, AgentToolCatalog, Team } from '@/lib/admin';
+import type { AllAllowedSite } from '@/lib/connections';
 import type { DefaultRoutineSummary } from '@/lib/default-routines';
 import type { RememberedSite } from '@/lib/remembered-sites';
 import type { AgentDefaultState, Routine, RoutineListPage } from '@/lib/routines';
 import { BYTES_PER_MB, type AdminStorage, type MyStorage, type StorageOwner, type UnusedFiles } from '@/lib/storage-api';
 import type { Answers, SampleRequest } from '../lib/answers';
 import { ago, DAY, HOUR } from '../lib/clock';
-import { FERN, HAZEL, JUNIPER, PEOPLE, SAGE } from './base';
+import { FERN, HAZEL, JUNIPER, PEOPLE } from './base';
 
 const lastSegment = ({ url }: SampleRequest): string => url.pathname.split('/').at(-1)!;
-
-const connectors = [
-  { id: 'calendar', name: 'Calendar', description: 'Read and add events.' },
-  { id: 'help-desk', name: 'Help desk', description: 'Read and answer customer tickets.' },
-  { id: 'team-drive', name: 'Team drive', description: 'Find and read shared documents.' },
-].map((c) => ({ ...c, usageNote: '', keyMode: 'workspace', createdAt: ago(60 * DAY), updatedAt: ago(20 * DAY) })) satisfies ConnectorSummary[];
-
-/* Skills */
-
-const catalog: CatalogSkillListing[] = [
-  { skillId: 'brand-voice', description: 'Write in our voice: short sentences, plain words, no exclamation marks.', defaultAttached: true, connectors: [] },
-  { skillId: 'meeting-notes', description: 'Turn a transcript into decisions, owners and dates.', defaultAttached: false, connectors: ['calendar'] },
-  { skillId: 'ticket-triage', description: 'Sort new support tickets by urgency and suggest a first reply.', defaultAttached: false, connectors: ['help-desk'] },
-  {
-    skillId: 'quarterly-business-review-slides-and-talking-points',
-    description: 'Build the quarterly review from the shared numbers: one slide per team, a page of talking points, and a list of the questions people are likely to ask.',
-    defaultAttached: false,
-    connectors: ['team-drive'],
-  },
-  { skillId: 'expense-check', description: 'Check a receipt against the travel policy before it is filed.', defaultAttached: false, connectors: [] },
-];
-
-const listing = (id: string) => catalog.find((c) => c.skillId === id)!;
-const installed: ConnectionSkill[] = [
-  { skillId: 'brand-voice', description: listing('brand-voice').description, source: 'default', removable: false },
-  { skillId: 'meeting-notes', description: listing('meeting-notes').description, source: 'user', removable: true },
-  { skillId: 'ticket-triage', description: listing('ticket-triage').description, source: 'agent', removable: false },
-  {
-    skillId: 'weekly-customer-update',
-    description: 'Collect the week’s shipped work and draft the Friday email to customers.',
-    source: 'user',
-    removable: true,
-  },
-];
-
-const ownSkill: SkillSummary = {
-  id: 'weekly-customer-update',
-  description: 'Collect the week’s shipped work and draft the Friday email to customers.',
-  version: 3,
-  connectors: ['team-drive'],
-  defaultAttached: false,
-  updatedAt: ago(2 * DAY),
-  scope: 'user',
-  ownerUserId: PEOPLE.admin.id,
-};
-
-const ownSkills: SkillSummary[] = [
-  ownSkill,
-  {
-    ...ownSkill,
-    id: 'supplier-comparison-for-the-new-office-kitchen-and-meeting-rooms',
-    description: 'Compare quotes on price, delivery time and warranty, and say which one to pick.',
-    version: 1,
-    connectors: [],
-    updatedAt: ago(9 * DAY),
-  },
-];
-
-const authored: AuthoredSkillListing[] = [
-  { skillId: 'invoice-follow-up', agentId: FERN, description: 'Chase an overdue invoice politely, three times at most.', status: 'active' },
-  { skillId: 'room-booking', agentId: JUNIPER, description: 'Find a free room and hold it for an hour.', status: 'pending' },
-];
-
-const requests: CatalogRequest[] = [
-  {
-    requestId: 'request-onboarding',
-    kind: 'share',
-    skillId: 'new-starter-checklist',
-    requestedByUserId: PEOPLE.member.id,
-    sourceOwnerUserId: PEOPLE.member.id,
-    status: 'pending',
-    description: 'Prepare accounts, a desk and a first-week plan for a new starter.',
-    createdAt: ago(5 * HOUR),
-    manifestYaml: 'name: new-starter-checklist\ndescription: Prepare a first-week plan.\nversion: 1\n',
-    bodyMd: 'Ask for the start date, then work through the list.',
-    files: [],
-  },
-];
-
-const skillAnswers = (skills: {
-  installed: ConnectionSkill[];
-  catalog: CatalogSkillListing[];
-  own: SkillSummary[];
-  authored: AuthoredSkillListing[];
-  requests: CatalogRequest[];
-}): Answers => ({
-  'GET /api/chat/connections/:agentId': (req: SampleRequest) =>
-    ({ agentId: lastSegment(req), skills: skills.installed }) satisfies ConnectionsResponse,
-  'GET /api/chat/catalog-skills': { skills: skills.catalog },
-  'GET /settings/skills': { skills: skills.own },
-  'GET /settings/skills/authored': { skills: skills.authored },
-  'GET /admin/catalog/requests': { requests: skills.requests },
-});
-
-export const manySkills = skillAnswers({ installed, catalog, own: ownSkills, authored, requests });
-export const noSkills = skillAnswers({ installed: [], catalog: [], own: [], authored: [], requests: [] });
-
-/** What Noor sees: an agent and a skill of Noor's own, and no admin requests answered. */
-export const memberSkills: Answers = {
-  'GET /api/chat/agents': [{ agentId: SAGE, displayName: 'Sage', visibility: 'personal' }] satisfies ChatAgentSummary[],
-  'GET /api/chat/connections/:agentId': { agentId: SAGE, skills: installed } satisfies ConnectionsResponse,
-  'GET /api/chat/catalog-skills': { skills: catalog },
-  'GET /settings/skills': { skills: ownSkills.map((s) => ({ ...s, ownerUserId: PEOPLE.member.id })) },
-  'GET /settings/skills/authored': { skills: [] },
-};
-
-export const editSkill: Answers = {
-  'GET /settings/connectors': { connectors },
-  'GET /settings/skills/:skillId': {
-    ...ownSkill,
-    manifestYaml: `name: ${ownSkill.id}\ndescription: ${ownSkill.description}\nversion: 3\nconnectors:\n  - team-drive\n`,
-    bodyMd: [
-      '1. Read this week’s notes in the shared drive.',
-      '2. Pick the three changes customers will notice most.',
-      '3. Write one short paragraph for each, with the benefit first.',
-      '4. Leave the draft for review. Never send it yourself.',
-    ].join('\n'),
-    files: [{ path: 'references/last-update.md', contents: 'Last week: faster search, and a clearer invoice page.' }],
-  } satisfies SkillDetail,
-};
 
 /* Sites */
 
@@ -178,10 +55,6 @@ const juniper: AdminAgent = {
   allowedTools: ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'web_search', 'web_extract', 'memory_search', 'artifact_publish'],
   mcpConfigIds: [],
   model: 'anthropic/claude-sonnet-4-6',
-  skillAttachments: [
-    { skillId: 'meeting-notes', credentialBindings: {} },
-    { skillId: 'ticket-triage', credentialBindings: {} },
-  ],
   connectorAttachments: ['calendar', 'help-desk'],
   createdAt: ago(90 * DAY),
   updatedAt: ago(3 * DAY),
@@ -189,8 +62,8 @@ const juniper: AdminAgent = {
 
 const adminAgents: AdminAgent[] = [
   juniper,
-  { ...juniper, id: FERN, displayName: 'Fern', ownerId: 'team-finance', ownerType: 'team', visibility: 'team', skillAttachments: [], connectorAttachments: [] },
-  { ...juniper, id: HAZEL, displayName: 'Hazel', skillAttachments: [], connectorAttachments: [] },
+  { ...juniper, id: FERN, displayName: 'Fern', ownerId: 'team-finance', ownerType: 'team', visibility: 'team', connectorAttachments: [] },
+  { ...juniper, id: HAZEL, displayName: 'Hazel', connectorAttachments: [] },
   { ...juniper, id: 'agent-front-desk', displayName: 'Front desk', ownerId: 'team-office', ownerType: 'team', visibility: 'team' },
   { ...juniper, id: 'agent-board', displayName: 'Board report preparation, follow-up questions and meeting scheduling' },
 ];
@@ -204,17 +77,6 @@ export const editAgent: Answers = {
     identity: 'I’m Juniper. I look after customer updates, meeting notes and the shared calendar for the team.',
     soul: 'Be brief and kind. Say when you are not sure. Ask before anything goes to a customer.',
   } satisfies AgentIdentity,
-  'GET /admin/agents/:agentId/authored-skills': {
-    skills: [
-      {
-        id: 'room-booking',
-        description: 'Find a free room and hold it for an hour.',
-        version: 1,
-        bodyMd: 'Check the calendar first, then hold the smallest room that fits.',
-        hasForbiddenCapabilities: false,
-      },
-    ] satisfies AuthoredSkill[],
-  },
   'GET /admin/agents/models': models,
   'GET /admin/agents/tools': {
     tools: [
@@ -225,17 +87,6 @@ export const editAgent: Answers = {
   } satisfies AgentToolCatalog,
   'GET /admin/teams': {
     teams: [{ id: 'team-office', displayName: 'Office', createdBy: PEOPLE.admin.id, createdAt: ago(200 * DAY) }] satisfies Team[],
-  },
-  'GET /admin/skills': {
-    skills: catalog.map((c) => ({
-      id: c.skillId,
-      description: c.description,
-      version: 1,
-      connectors: c.connectors,
-      defaultAttached: c.defaultAttached,
-      updatedAt: ago(14 * DAY),
-      scope: 'global' as const,
-    })) satisfies SkillSummary[],
   },
 };
 
@@ -311,7 +162,7 @@ const routineAnswers = (byAgent: Record<string, Routine[]>, defaults: DefaultRou
   'GET /settings/routines/:agentId': (req: SampleRequest) =>
     ({ routines: byAgent[lastSegment(req)] ?? [], unreadable: [] }) satisfies RoutineListPage,
   'GET /settings/routines/:agentId/defaults': {
-    defaults: defaults.map((d) => ({ defaultRoutineId: d.defaultRoutineId, name: d.name, enabled: d.enabled })) satisfies AgentDefaultState[],
+    defaults: defaults.map((d) => ({ defaultRoutineId: d.defaultRoutineId, name: d.name, enabled: true, workspaceEnabled: d.enabled, available: true })) satisfies AgentDefaultState[],
   },
   'GET /admin/routines/defaults': { defaults },
 });
@@ -320,8 +171,8 @@ export const manyRoutines = routineAnswers(routinesByAgent, [
   {
     defaultRoutineId: 'skill-reflection',
     name: 'skill-reflection',
-    description: 'Review recent work and write a skill for anything repeated.',
-    trigger: { kind: 'interval', every: '24h' },
+    description: 'Once a week, each agent that only one person uses looks back at repeated work and may suggest a skill to them.',
+    trigger: { kind: 'interval', every: '7d' },
     enabled: true,
     updatedAt: ago(12 * DAY),
   },

@@ -8,9 +8,12 @@ import {
 import type { RunnerEnv } from '../env.js';
 import type { EndTurnInput, Loop, LoopContext, RunnerDeps, RunnerSeams, TranscriptSource } from '../index.js';
 import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { splitSkillMd } from '@ax/skills-parser';
+import { skillMdWithToldSteps } from '../told-steps.js';
 
 // ---------------------------------------------------------------------------
 // Unit test for the runner shell's exit-code contract:
@@ -217,6 +220,8 @@ beforeEach(() => {
       // Each person's message drains the hosts allowed since the last turn
       // (TASK-1199). None by default, so no "now allowed" line.
       if (action === 'proxy.drain-allowed-hosts') return { hosts: [] };
+      // Every boot fetches the person's skills. None by default.
+      if (action === 'skill.list') return { skills: [] };
       throw new Error(`unexpected call: ${action}`);
     }),
     callGet: vi.fn(),
@@ -226,6 +231,181 @@ beforeEach(() => {
     event: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
   } as unknown as FakeClient;
+});
+
+describe('runRunner — fetched skills', () => {
+  const SKILLS = path.join(CONFIG_DIR, 'skills');
+  const SKILL_MD = '---\nname: meeting-notes\ndescription: Writes them up.\n---\nKeep it short.\n';
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    const kind = await fs.stat(SKILLS).catch(() => null);
+    if (kind?.isDirectory()) {
+      await fs.chmod(SKILLS, 0o755);
+      for (const name of await fs.readdir(SKILLS)) await fs.chmod(path.join(SKILLS, name), 0o755);
+    }
+    await fs.rm(SKILLS, { recursive: true, force: true });
+  });
+
+  /** Answers these actions this way, and everything else as before. */
+  function answer(answers: Record<string, () => Promise<unknown> | unknown>): void {
+    const original = fakeClient.call.getMockImplementation()!;
+    fakeClient.call.mockImplementation(async (action: string, ...args: unknown[]) =>
+      answers[action] !== undefined ? answers[action]() : original(action, ...args));
+  }
+  const oneSkill = {
+    'skill.list': () => ({
+      skills: [{ id: 'meeting-notes', title: 'Meeting notes', description: 'Writes them up.', connectors: [], revision: 'r1' }],
+    }),
+    'skill.open': () => ({ id: 'meeting-notes', files: [{ path: 'SKILL.md', contents: SKILL_MD }] }),
+  };
+  const calls = (): string[] => fakeClient.call.mock.calls.map((c) => c[0] as string);
+
+  it('are on disk, in a locked folder, before the loop is made', async () => {
+    answer(oneSkill);
+    let seen: { text: string; mode: number } | undefined;
+    const code = await runRunner(() => {
+      seen = {
+        text: readFileSync(path.join(SKILLS, 'meeting-notes', 'SKILL.md'), 'utf8'),
+        mode: statSync(SKILLS).mode & 0o777,
+      };
+      return { run: async () => 0 };
+    }, seams(fakeEnv));
+    expect(code).toBe(0);
+    expect(seen).toEqual({ text: skillMdWithToldSteps([], SKILL_MD), mode: 0o555 });
+  });
+
+  it('and a draft made from what the agent was told goes out without what we put in front of its description and its steps', async () => {
+    const proposed: unknown[] = [];
+    const original = fakeClient.call.getMockImplementation()!;
+    fakeClient.call.mockImplementation(async (action: string, input: unknown) => {
+      if (action === 'skill.list') {
+        return { skills: [{ id: 'meeting-notes', title: 'Weekly notes', description: 'Writes them up.', connectors: [], revision: 'r1' }] };
+      }
+      if (action === 'skill.open') return oneSkill['skill.open']();
+      if (action === 'tool.list') return { tools: [{ name: 'skill_propose', executesIn: 'sandbox', inputSchema: {} }] };
+      if (action === 'skill.propose') return proposed.push(input), { status: 'offered' };
+      return original(action, input);
+    });
+    const code = await runRunner(({ localDispatcher }) => ({
+      run: async () => {
+        const told = readFileSync(path.join(SKILLS, 'meeting-notes', 'SKILL.md'), 'utf8');
+        expect(told).toContain('Weekly notes: Writes them up.');
+        expect(told).toContain('open the skill again with the Skill tool');
+        const draft = path.join(SCRATCH, '.skill-draft', 'meeting-notes');
+        await fs.mkdir(draft, { recursive: true });
+        await fs.writeFile(path.join(draft, 'SKILL.md'), told);
+        await localDispatcher.execute({ id: 't1', name: 'skill_propose', input: { path: draft, asked: true, replaces: 'meeting-notes' } });
+        return 0;
+      },
+    }), seams(fakeEnv));
+    expect(code).toBe(0);
+    expect(proposed).toEqual([
+      expect.objectContaining({ manifestYaml: 'name: meeting-notes\ndescription: Writes them up.\n', bodyMd: splitSkillMd(SKILL_MD)!.bodyMd }),
+    ]);
+  });
+
+  // Drafts used to be in the home, which an outsider's turn can read.
+  describe('and what is left of old drafts in the home', () => {
+    const OLD = path.join(HOME, '.skill-draft');
+    const ELSEWHERE = path.join(SANDBOX, 'elsewhere');
+    const leftAfter = async (env = fakeEnv()): Promise<string[]> => {
+      expect(await runRunner(() => ({ run: async () => 0 }), seams(() => env))).toBe(0);
+      return (await fs.readdir(HOME)).filter((name) => name === '.skill-draft');
+    };
+    afterEach(async () => {
+      await fs.chmod(OLD, 0o755).catch(() => undefined);
+      await fs.rm(OLD, { recursive: true, force: true });
+      await fs.rm(ELSEWHERE, { recursive: true, force: true });
+    });
+
+    it('goes when a session that may write there starts', async () => {
+      await fs.mkdir(path.join(OLD, 'meeting-notes'), { recursive: true });
+      await fs.writeFile(path.join(OLD, 'meeting-notes', 'SKILL.md'), 'private');
+      expect(await leftAfter({ ...fakeEnv(), userFilesReadOnly: true })).toEqual(['.skill-draft']);
+      expect(await leftAfter()).toEqual([]);
+    });
+
+    it('goes without what a link points to', async () => {
+      await fs.mkdir(ELSEWHERE);
+      await fs.writeFile(path.join(ELSEWHERE, 'taxes.txt'), 'keep');
+      await fs.symlink(ELSEWHERE, OLD);
+      expect(await leftAfter()).toEqual([]);
+      await fs.mkdir(OLD);
+      await fs.symlink(ELSEWHERE, path.join(OLD, 'inside'));
+      expect(await leftAfter()).toEqual([]);
+      expect(await fs.readdir(ELSEWHERE)).toEqual(['taxes.txt']);
+    });
+
+    it('stops no chat when it can’t be removed, and the log names no file', async () => {
+      await fs.mkdir(path.join(OLD, 'the-merger'), { recursive: true });
+      await fs.chmod(OLD, 0o555);
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      expect(await leftAfter()).toEqual(['.skill-draft']);
+      const lines = stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('old_skill_drafts_not_removed'));
+      stderr.mockRestore();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('"code":"EACCES"');
+      expect(lines[0]).not.toContain('merger');
+    });
+  });
+
+  it('are fetched while the rest of the start-up goes on, not after it', async () => {
+    let uploadsAsked = (): void => undefined;
+    const uploads = new Promise<void>((resolve) => (uploadsAsked = resolve));
+    const original = fakeClient.call.getMockImplementation()!;
+    answer({
+      ...oneSkill,
+      'session.get-config': async () => ({ ...await original('session.get-config'), conversationId: 'c1' }),
+      'attachments.list': () => {
+        uploadsAsked();
+        return { files: [] };
+      },
+      // Answers only once the uploads step is under way.
+      'skill.list': async () => {
+        await uploads;
+        return oneSkill['skill.list']();
+      },
+    });
+    expect(await runRunner(() => ({ run: async () => 0 }), seams(fakeEnv))).toBe(0);
+    expect(await fs.readdir(SKILLS)).toEqual(['meeting-notes']);
+  });
+
+  it('a host that cannot answer does not stop the chat', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    answer({
+      'skill.list': () => {
+        throw new IpcRequestError('NOT_FOUND', 404, 'unknown action');
+      },
+    });
+    const run = vi.fn(async () => 0);
+    expect(await runRunner(() => ({ run }), seams(fakeEnv))).toBe(0);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(stderr.mock.calls.map(([line]) => String(line)).join('')).toContain('"event":"skill_list_failed"');
+  });
+
+  it('are never asked for by a runner that has no session to work for', async () => {
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    answer({
+      'session.get-config': () => {
+        throw new IpcRequestError('SESSION_INVALID', 401, 'no session');
+      },
+    });
+    expect(await runRunner(() => ({ run: async () => 0 }), seams(fakeEnv))).toBe(2);
+    expect(calls()).not.toContain('skill.list');
+  });
+
+  it('a skills folder that cannot be used is fatal, like the connectors in it', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    answer(oneSkill);
+    const makeLoop = vi.fn(() => ({ run: async () => 0 }));
+    // After the boot's own check of the config folder, which would refuse this.
+    const prepareSession = () => fs.writeFile(SKILLS, 'not a folder');
+    expect(await runRunner(makeLoop, { ...seams(fakeEnv), prepareSession })).toBe(2);
+    expect(makeLoop).not.toHaveBeenCalled();
+    expect(fakeClient.close).toHaveBeenCalledTimes(1);
+    expect(stderr.mock.calls.map(([line]) => String(line)).join('')).toContain('"event":"skills_folder_failed","code":"ENOTDIR"');
+  });
 });
 
 /** The auto-attach notes a tool turn-end can carry (generated-files.ts). */
@@ -2333,12 +2513,13 @@ describe('runRunner — no workspace tier (TASK-995)', () => {
     expect(await oneTurn()).toBe(0);
     expect(actions.filter((a) => a.startsWith('workspace.'))).toEqual([]);
     expect(actions).not.toContain('conversation.drain-save-refusals');
-    // Not vacuous: the run went the whole way — boot, the uploads copy, the
-    // person's message (which drains the hosts allowed since the last turn,
+    // Not vacuous: the run went the whole way — boot, the skills list, the uploads
+    // copy, the person's message (which drains the hosts allowed since the last turn,
     // TASK-1199), the transcript ship and the bind, both turn-ends, the final
     // ship and the one chat-end.
     expect(actions).toEqual([
       'session.get-config',
+      'skill.list',
       'attachments.list',
       'tool.list',
       'proxy.drain-allowed-hosts',
@@ -2417,27 +2598,107 @@ describe('runRunner — no workspace tier (TASK-995)', () => {
     expect(chatEnd[1]).toMatchObject({ outcome: { kind: 'terminated' } });
   });
 
+  /** The conversation has a session, and the host has its transcript. */
+  function resumable(): void {
+    const call = fakeClient.call.getMockImplementation()!;
+    fakeClient.call.mockImplementation(async (action: string, ...args: unknown[]) => {
+      const out = await call(action, ...args);
+      return action === 'session.get-config' ? { ...(out as object), runnerSessionId: 'sess-old' } : out;
+    });
+    const binary = fakeClient.callBinary.getMockImplementation()!;
+    fakeClient.callBinary.mockImplementation(async (action: string, ...args: unknown[]) => {
+      if (action !== 'session.get-transcript') return binary(action, ...args);
+      actions.push(action);
+      const tmp = path.join(SANDBOX, `restore-${Math.random().toString(16).slice(2)}.jsonl`);
+      await fs.writeFile(tmp, transcriptBytes);
+      return { path: tmp, bytes: transcriptBytes.length };
+    });
+  }
+
+  // The host takes a transcript that doesn't start with its own rows as one the loop
+  // rewrote, and puts it in their place (`resync-required`). So a session that started
+  // without the history because we couldn't get it must not send one.
+  describe('a conversation whose history could not be put back', () => {
+    /** Two turns, with the transcript replaced before the second, as a loop that summarizes does. */
+    async function twoTurns(): Promise<{ code: number; resumed: string | null; log: string[] }> {
+      scriptInbox([
+        { type: 'user-message', payload: { role: 'user', content: 'one' }, reqId: 'req-1', cursor: 1 },
+        { type: 'user-message', payload: { role: 'user', content: 'two' }, reqId: 'req-2', cursor: 2 },
+      ]);
+      const run = async (ctx: LoopContext): Promise<number> => {
+        ctx.setTranscriptSessionId('sess-new');
+        while ((await ctx.nextMessage()) !== null) {
+          await ctx.replaceTranscript();
+          await ctx.endTurn({
+            contentBlocks: [{ type: 'text', text: 'done' }], toolResultBlocks: [], readTurnId: async () => undefined, usage: null,
+          });
+        }
+        return 0;
+      };
+      const makeLoop = vi.fn((_deps: RunnerDeps): Loop => ({ run }));
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      try {
+        const code = await runRunner(makeLoop, { ...seams(fakeEnv), createTranscriptSource: () => source });
+        const log = stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('transcript_not_restored'));
+        return { code, resumed: makeLoop.mock.calls[0]![0].resumeSessionId, log };
+      } finally {
+        stderr.mockRestore();
+      }
+    }
+    const answered = () =>
+      fakeClient.event.mock.calls.filter(([name, p]) => name === 'event.turn-end' && (p as { role?: string }).role === 'assistant');
+    const chatEnd = () => fakeClient.event.mock.calls.find(([name]) => name === 'event.chat-end')![1];
+
+    beforeEach(() => {
+      resumable();
+      const upload = (fakeClient as unknown as { callBinaryUpload: Mock }).callBinaryUpload;
+      const append = upload.getMockImplementation()!;
+      upload.mockImplementation(async (action: string, body: Buffer, query: unknown) => {
+        if (action !== 'session.replace-transcript') return append(action, body, query);
+        uploads.push({ action, query });
+        return { maxSeq: 2 };
+      });
+    });
+
+    it.each([
+      ['the host did not answer', () => {
+        const binary = fakeClient.callBinary.getMockImplementation()!;
+        fakeClient.callBinary.mockImplementation(async (action: string, ...args: unknown[]) => {
+          if (action === 'session.get-transcript') throw new IpcRequestError('INTERNAL', 503, 'no answer');
+          return binary(action, ...args);
+        });
+      }],
+      ['the loop could not take it', () => vi.mocked(source.write).mockRejectedValue(new Error('ENOSPC'))],
+    ])('answers without it when %s, and sends nothing in its place', async (_why, fail) => {
+      fail();
+      const ran = await twoTurns();
+      expect(uploads).toEqual([]);
+      expect(ran).toEqual({ code: 0, resumed: null, log: ['{"event":"transcript_not_restored"}\n'] });
+      expect(answered()).toHaveLength(2);
+      expect(chatEnd()).toMatchObject({ outcome: { kind: 'complete' } });
+    });
+
+    it.each([
+      ['the host has none', () => (transcriptBytes = Buffer.alloc(0))],
+      ['another runner wrote it', () => vi.mocked(source.write).mockResolvedValue('unusable')],
+    ])('sends the new one when %s', async (_why, arrange) => {
+      arrange();
+      vi.mocked(source.read).mockResolvedValue(Buffer.from('{"type":"user"}\n{"type":"assistant"}\n'));
+      expect(await twoTurns()).toEqual({ code: 0, resumed: null, log: [] });
+      // Each turn's own two, and the one at the end.
+      expect(uploads.map((u) => u.action)).toEqual([
+        'session.replace-transcript', 'session.append-transcript',
+        'session.replace-transcript', 'session.append-transcript',
+        'session.append-transcript',
+      ]);
+    });
+  });
+
   // `prepareSession` is where a loop lays down what it needs before it starts —
   // the claude-sdk loop links the SDK's projects dir to the transcripts root.
   // It must run before the resume restore writes the rebuilt transcript there
   // (#1085), and a failure is fatal before the loop exists.
   describe('prepareSession', () => {
-    function resumable(): void {
-      const call = fakeClient.call.getMockImplementation()!;
-      fakeClient.call.mockImplementation(async (action: string, ...args: unknown[]) => {
-        const out = await call(action, ...args);
-        return action === 'session.get-config' ? { ...(out as object), runnerSessionId: 'sess-old' } : out;
-      });
-      const binary = fakeClient.callBinary.getMockImplementation()!;
-      fakeClient.callBinary.mockImplementation(async (action: string, ...args: unknown[]) => {
-        if (action !== 'session.get-transcript') return binary(action, ...args);
-        actions.push(action);
-        const tmp = path.join(SANDBOX, `restore-${Math.random().toString(16).slice(2)}.jsonl`);
-        await fs.writeFile(tmp, transcriptBytes);
-        return { path: tmp, bytes: transcriptBytes.length };
-      });
-    }
-
     it('runs before the resume restore writes the transcript', async () => {
       resumable();
       const order: string[] = [];
@@ -2648,6 +2909,35 @@ describe('runRunner — disallowedTools catalog filter', () => {
 });
 
 
+describe('runRunner — the agent’s tool scope, checked again on what the host answered', () => {
+  const NATIVE = ['web_search', 'skill_propose', 'routine_create'];
+  const LINEAR = 'mcp.linear.create_issue';
+
+  it.each<[string, string[], string[], string[]]>([
+    ['neither list: no limit', [], [], [...NATIVE, LINEAR, 'mcp.other.x', 'mcp.linear']],
+    // An outsider's turn: the orchestrator leaves the broker tools out, so the list is empty.
+    ['only connections, no tools listed', [], ['linear'], [LINEAR]],
+    // The same agent's own people get those tools added.
+    ['only connections, with a tool the orchestrator added', ['skill_propose'], ['linear'], ['skill_propose', LINEAR]],
+    ['only tools', ['web_search'], [], ['web_search']],
+  ])('%s', async (_scope, allowedTools, mcpConfigIds, expected) => {
+    const original = fakeClient.call.getMockImplementation()!;
+    fakeClient.call.mockImplementation(async (action: string, ...args: unknown[]) => {
+      if (action === 'tool.list') {
+        // As if the host's own filter had been skipped.
+        const names = [...NATIVE, LINEAR, 'mcp.other.x', 'mcp.linear'];
+        return { tools: names.map((name) => ({ name, executesIn: 'host', inputSchema: {} })) };
+      }
+      const result = (await original(action, ...args)) as { agentConfig: object };
+      if (action !== 'session.get-config') return result;
+      return { ...result, agentConfig: { ...result.agentConfig, allowedTools, mcpConfigIds } };
+    });
+    const makeLoop = vi.fn((_deps: RunnerDeps) => ({ run: async () => 0 }));
+    expect(await runRunner(makeLoop, seams(fakeEnv))).toBe(0);
+    expect(makeLoop.mock.calls[0]?.[0].tools.map((t) => t.name)).toEqual(expected);
+  });
+});
+
 describe('routine prompt availability from filtered catalog', () => {
   it.each(['claude-sdk', 'aisdk'])('uses filtered tools for %s', async runner => {
     const original = fakeClient.call.getMockImplementation()!;
@@ -2708,7 +2998,7 @@ describe('identity prompt inputs (TASK-989)', () => {
 
   it('passes no identity when the session config has none, so the engine default applies', async () => {
     const args = await promptArgs({}, []);
-    expect(args).toHaveLength(11);
+    expect(args).toHaveLength(12);
     expect(args[8]).toBeUndefined();
   });
 

@@ -1,11 +1,13 @@
 import type { Meta } from '@storybook/react-vite';
 import { status } from './lib/answers';
 import { screen } from './lib/screen';
-import { busyToday } from './data/workspace';
+import { busyToday, connectorsAsked } from './data/workspace';
 
 export default { title: 'Workspace/Today' } satisfies Meta;
 
 export const NeedsYou = screen({ path: '/workspace', heading: 'Today', answers: busyToday });
+
+export const ConnectorsAsked = screen({ path: '/workspace', heading: 'Today', answers: connectorsAsked });
 
 export const Empty = screen({ path: '/workspace', heading: 'Today' });
 

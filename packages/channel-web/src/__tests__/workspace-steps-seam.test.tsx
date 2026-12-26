@@ -25,8 +25,8 @@
  * satisfies its `waitFor`.
  */
 import type { ComponentProps, ReactElement } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   HookBus,
   PluginError,
@@ -41,7 +41,7 @@ import { workspaceApi } from '@/lib/workspace-api';
 // The REAL derivation, standing in for the frame reader that `workspaceApi` is
 // mocked out of here. `workspace-api-stream-tools.test.ts` pins that the live
 // reader actually calls it; this file pins what the two paths DRAW.
-import { stepDetail } from '@/lib/workspace-steps';
+import { stepDetail, stepSkill } from '@/lib/workspace-steps';
 import type {
   AgentDetail,
   Decision,
@@ -50,6 +50,7 @@ import type {
 } from '@/lib/workspace-api';
 import { rail as railFixture } from '@/components/workspace/__tests__/rail-fixture';
 import { decisionFixture } from '@/components/workspace/__tests__/decision-fixture';
+import { shared, skill, skillsServer } from '@/components/skills/__tests__/skills-server';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
@@ -263,6 +264,7 @@ async function reloadThread(
     name: string;
     tools?: Array<{ name: string; title: string }>;
   }>,
+  displayEvents: unknown[] = [],
 ): Promise<ThreadMessage[]> {
   const bus = new HookBus();
   if (connectorLabels !== undefined) {
@@ -308,6 +310,7 @@ async function reloadThread(
       lastActivityAt: null,
     },
     turns,
+    displayEvents,
   }));
 
   const handlers = makeWorkspaceHandlers({ bus, initCtx });
@@ -996,5 +999,181 @@ describe('a host tool the host turned down (TASK-1259)', () => {
     expect(reloadedText).not.toContain('Two service sets');
     expect(reloadedText).not.toContain('mcp__');
     live.unmount();
+  });
+});
+
+describe('a turn that used skills and memories', () => {
+  beforeEach(() => {
+    vi.mocked(workspaceApi.agent).mockReset();
+    vi.mocked(workspaceApi.sendMessage).mockReset();
+    vi.mocked(workspaceApi.streamReply).mockReset();
+    skillsServer([skill('friday-client-update', { title: 'Friday note' }), shared('ticket-triage', 'Noor Haddad', { title: 'Ticket triage' })]);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  interface Did {
+    id: string;
+    name: string;
+    input: Record<string, unknown>;
+    phrase?: string;
+    /** The host's summary of why. */
+    why?: string;
+    ended?: { is_error?: boolean };
+    /** What the agent said before it. */
+    said?: string;
+  }
+  /** One call to a turn, as the SDK stores them; the Claude SDK's Skill takes `skill`, the other runner's `name`. */
+  const DID: Did[] = [
+    { id: 'm1', name: 'mcp__ax-host-tools__memory_recall', phrase: 'Searching memory', input: { query: 'the client' }, why: 'Checking what we know.' },
+    { id: 'b1', name: 'Bash', input: { command: 'ls' } },
+    { id: 's1', name: 'Skill', input: { skill: 'friday-client-update' }, why: 'Getting the steps.' },
+    { id: 'b2', name: 'Bash', input: { command: 'pwd' } },
+    { id: 's2', name: 'Skill', input: { name: 'ticket-triage' }, ended: { is_error: true } },
+    { id: 'm2', name: 'memory_use', phrase: 'Choosing memory sources', input: {}, why: 'Picking.' },
+    { id: 'x1', name: 'Skill', input: { skill: 'cx-help-desk' } },
+    { id: 's3', name: 'Skill', input: { name: 'ticket-triage' }, said: 'Now the tickets.' },
+    { id: 'p1', name: 'mcp__ax-sandbox-tools__skill_propose', phrase: 'Working', input: { title: 'x' } },
+    { id: 'b3', name: 'Bash', input: { command: 'date' } },
+  ];
+
+  const ASKED = { turnId: 'u1', turnIndex: 0, role: 'user', contentBlocks: [{ type: 'text', text: 'go' }], createdAt: '2026-12-25T10:00:00.000Z' };
+  const at = (n: number) => new Date(Date.parse('2026-12-25T10:00:00.000Z') + n * 1000).toISOString();
+  const stored = (did: Did[], reply: string | null) => [
+    ASKED,
+    ...did.flatMap((c, i) => [
+      {
+        turnId: `a${i}`,
+        turnIndex: 2 * i + 1,
+        role: 'assistant',
+        contentBlocks: [...(c.said === undefined ? [] : [{ type: 'text', text: c.said }]), toolUseBlock(c)],
+        createdAt: at(2 * i + 1),
+      },
+      {
+        turnId: `r${i}`,
+        turnIndex: 2 * i + 2,
+        role: 'tool',
+        contentBlocks: [{ type: 'tool_result', tool_use_id: c.id, content: 'ok', ...c.ended }],
+        createdAt: at(2 * i + 2),
+      },
+    ]),
+    ...(reply === null ? [] : [{ turnId: 'end', turnIndex: 99, role: 'assistant', contentBlocks: [{ type: 'text', text: reply }], createdAt: at(90) }]),
+  ];
+  const summaries = (did: Did[]) =>
+    did.flatMap((c) => (c.why === undefined ? [] : [{ kind: 'step-summary', key: c.id, payload: { toolCallId: c.id, text: c.why }, createdAt: at(1) }]));
+
+  type Stream = Parameters<typeof workspaceApi.streamReply>[1];
+  const stream = (h: Stream, did: Did[]): void => {
+    for (const c of did) {
+      if (c.said !== undefined) h.onText(c.said);
+      h.onToolUse?.({ toolCallId: c.id, toolName: c.name, activityPhrase: c.phrase, detail: stepDetail(c.input), skill: stepSkill(c.name, c.input) });
+      if (c.why !== undefined) h.onStepSummary?.({ toolCallId: c.id, text: c.why });
+      h.onToolResult?.({ toolCallId: c.id, isError: c.ended?.is_error });
+    }
+  };
+  const goLive = (run: (h: Stream) => void | Promise<void>) => {
+    vi.mocked(workspaceApi.streamReply).mockImplementation(async (_reqId, h) => {
+      await run(h);
+      await new Promise<void>(() => {});
+    });
+    // Opened while the reply is being written: what a reload in the middle does.
+    vi.mocked(workspaceApi.agent).mockResolvedValue({ ...liveDetail(), liveReqId: 'r1' } as AgentDetail);
+    return renderLiveView();
+  };
+  /** Until the page knows what the skills are called. */
+  const named = (container: HTMLElement) =>
+    waitFor(() => expect(readPanels(container).at(-1)?.steps[0]).toBe('Used Ticket triage, from Noor Haddad'));
+  /** Everything there is to read in the line, opened all the way. */
+  const everything = (container: HTMLElement) =>
+    readPanels(container).map(({ label, steps }, i) => {
+      const panel = container.querySelectorAll('[data-testid="workspace-steps"]')[i]!;
+      const shut = [...panel.querySelectorAll<HTMLElement>('li button[aria-expanded="false"]')];
+      shut.forEach((b) => fireEvent.click(b));
+      return { label, steps, opened: [...panel.querySelectorAll('li')].map((li) => li.textContent), links: [...panel.querySelectorAll('a')].map((a) => a.getAttribute('href')) };
+    });
+
+  it('reads the same live, after a reload in the middle and at the end, however the transcript splits it', async () => {
+    const thread = await reloadThread(stored(DID, REPLY), undefined, summaries(DID));
+    const reloaded = render(<AgentConversation {...conversationProps(thread)} />);
+    const read = [
+      {
+        label: 'Used a skill, ran 2 commands',
+        steps: ['Checking what we know.', 'Used Friday note', 'Getting the steps.', "Using Ticket triage — didn't finish"],
+        opened: ['Checking what we know.ls', 'ls', 'Used Friday note', 'Getting the steps.pwd', 'pwd', "Using Ticket triage — didn't finish"],
+        links: ['/workspace/skills/friday-client-update', '/workspace/skills/ticket-triage'],
+      },
+      {
+        label: 'Used a skill, ran a command',
+        steps: ['Used Ticket triage, from Noor Haddad', 'Ran a command'],
+        opened: ['Used Ticket triage, from Noor Haddad', 'Ran a commanddate'],
+        links: ['/workspace/skills/ticket-triage'],
+      },
+    ];
+    await named(reloaded.container);
+    expect(everything(reloaded.container)).toEqual(read);
+    reloaded.unmount();
+
+    const live = goLive((h) => {
+      stream(h, DID);
+      h.onText(REPLY);
+    });
+    await named(live.container);
+    expect(everything(live.container)).toEqual(read);
+    live.unmount();
+  });
+
+  it('says what it is doing all along, and never falls back to "Thinking…" between two steps', async () => {
+    let step!: (did: Did[]) => void;
+    const live = goLive((h) => { step = (did) => stream(h, did); });
+    await screen.findByText('Thinking…');
+    const now = () => live.container.querySelector('[data-testid="workspace-steps"] button')?.textContent ?? (screen.queryByText('Thinking…') === null ? null : 'Thinking…');
+    const seen: Array<string | null> = [];
+    const next = async (did: Did) => {
+      await act(async () => step([did]));
+      seen.push(now());
+    };
+    const plain = DID.map(({ why: _why, said: _said, ...rest }) => rest);
+    // Nothing yet, and the offer has no words: still thinking.
+    await next({ ...plain[8]!, id: 'p0' });
+    for (const did of plain) await next(did);
+    expect(seen).toEqual([
+      'Thinking…',
+      'Searching memory…',
+      'Running a command…',
+      'Using Friday note…',
+      'Running a command…',
+      'Using Ticket triage…',
+      'Choosing memory sources…',
+      'Choosing memory sources…',
+      'Using Ticket triage…',
+      'Using Ticket triage…',
+      'Running a command…',
+    ]);
+    live.unmount();
+  });
+
+  it('is thinking again when only blank lines came after a search', async () => {
+    let say!: (h: (stream: Stream) => void) => void;
+    const live = goLive((h) => { say = (run) => run(h); });
+    await screen.findByText('Thinking…');
+    await act(async () => say((h) => stream(h, [DID[5]!].map(({ why: _why, ...rest }) => rest))));
+    expect(readPanel(live.container).label).toBe('Choosing memory sources…');
+    await act(async () => say((h) => h.onText('\n\n')));
+    expect(live.container.querySelector('[data-testid="workspace-steps"]')).toBeNull();
+    expect(screen.getByText('Thinking…')).toBeInTheDocument();
+    live.unmount();
+  });
+
+  it('has a call that never came back as still going', async () => {
+    const turns = stored(DID.slice(0, 3), null).slice(0, -1);
+    const reloaded = render(<AgentConversation {...conversationProps(await reloadThread(turns))} />);
+    await waitFor(() => expect(readPanel(reloaded.container).label).toBe('Using Friday note…'));
+    expect(readPanel(reloaded.container).steps).toEqual(['Ran a command', 'Using Friday note — in progress']);
+    reloaded.unmount();
+  });
+
+  it('puts an id on the wire only for a skill of a person’s, and no memory’s question', async () => {
+    const wire = (await reloadThread(stored(DID, REPLY))).flatMap((m) => (m.kind === 'steps' ? m.steps : []));
+    expect(wire.map((s) => s.skill)).toEqual([undefined, undefined, 'friday-client-update', undefined, 'ticket-triage', undefined, undefined, 'ticket-triage', undefined, undefined]);
+    expect(JSON.stringify(wire)).not.toMatch(/the client|cx-help-desk/);
   });
 });

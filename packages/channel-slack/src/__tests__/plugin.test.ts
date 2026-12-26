@@ -827,15 +827,15 @@ describe('@ax/channel-slack plugin', () => {
           hook: 'host-grants:grant',
           degradation: 'a website allowed from Slack is let through for the live session only, not kept for the agent',
         },
-        // A catalog skill the agent asked to use: attached from Slack once its conversation is read back.
-        ...['agent:apply-capability-grant', 'conversations:get'].map((hook) => ({
+        // A connector the agent asked to use: her conversation and the connector read back, then added from Slack.
+        ...['conversations:get', 'connectors:get', 'agents:attach-connector'].map((hook) => ({
           hook,
-          degradation: 'a skill request in a Slack turn links to the web app instead of showing buttons',
+          degradation: 'a connector request in a Slack turn links to the web app instead of showing buttons',
         })),
         // A continuation an Allow woke is bound to its conversation, as the web app binds it (TASK-1150).
         {
           hook: 'conversations:bind-session',
-          degradation: "an Allow's continuation isn't bound to its conversation, so a skill Allow or the idle reaper can end it, and the 15-minute cap can't stop it",
+          degradation: "an Allow's continuation isn't bound to its conversation, so the idle reaper can end it, and the 15-minute cap can't stop it",
         },
       ],
       subscribes: [
@@ -846,6 +846,7 @@ describe('@ax/channel-slack plugin', () => {
         'chat:turn-end',
         'chat:turn-error',
         'chat:permission-request',
+        'skills:offered',
       ],
     });
   });
@@ -1316,67 +1317,50 @@ describe('@ax/channel-slack plugin', () => {
     expect(update.body['text']).toBe(COPY.hostAllowed);
   });
 
-  it("an Allow on a skill prompt attaches the catalog skill for the asker, once her conversation is read back, through the plugin wiring (TASK-1095)", async () => {
-    // The skill answer (`createSkillAnswer`) is plugin.ts's to wire: without it
-    // the click closes the prompt, and nothing is attached.
+  it('an Allow on a connector prompt adds the connector to her agent, as her, through the plugin wiring', async () => {
+    // The connector answer (`createConnectorAnswer`) is plugin.ts's to wire:
+    // without it the click closes the prompt, and nothing is added.
     const slack = fakeSlackFetch();
     const { s, harness, call } = await boot({ fetchImpl: slack.fetchImpl });
     await insertActiveInstall();
     s.vault.set(secretRef(INSTALL_ID, 'signing-secret'), SIGNING_SECRET);
     s.vault.set(secretRef(INSTALL_ID, 'bot-token'), BOT_TOKEN);
-    const bus = harness.bus;
-    // Alice's agent asks for a catalog skill: @ax/skill-broker fires request_capability's
-    // card under the runner's ctx, whose conversation is her turn's, and no reqId.
     let conversation = '';
     s.turnScript = async (b, ctx) => {
       conversation = ctx.conversationId ?? '';
-      const runner = makeAgentContext({ sessionId: 'sess_live', agentId: ctx.agentId, userId: ctx.userId, conversationId: conversation });
-      await b.fire('chat:stream-chunk', ctx, { reqId: ctx.reqId, kind: 'text', text: 'I need one more thing.' });
-      await b.fire('chat:permission-request', runner, {
-        kind: 'skill',
-        skillId: 'gmail-sender',
-        description: 'Reads and sends email.',
-        hosts: ['gmail.googleapis.com'],
-        slots: [],
-        packages: { npm: [], pypi: [] },
-      });
+      // request_connector fires its card under the runner's ctx: her conversation, and no reqId of hers.
+      const runner = makeAgentContext({ sessionId: 'sess_live', agentId: ctx.agentId, userId: ctx.userId, conversationId: ctx.conversationId! });
+      await b.fire('chat:stream-chunk', ctx, { reqId: ctx.reqId, kind: 'text', text: "I've asked." });
+      await b.fire('chat:permission-request', runner, { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'nothing' });
       await b.fire('chat:turn-end', ctx, { reqId: ctx.reqId, reason: 'user-message-wait' });
     };
     const called: Array<{ hook: string; userId: string; input: unknown }> = [];
-    bus.registerService('conversations:get', 'fake-conversations', async (ctx, input) => {
-      called.push({ hook: 'conversations:get', userId: ctx.userId, input });
-      return { conversation: { conversationId: conversation, userId: 'usr_alice', agentId: 'agt_alice' }, turns: [] };
-    });
-    bus.registerService('agent:apply-capability-grant', 'fake-chat-orchestrator', async (ctx, input) => {
-      called.push({ hook: 'agent:apply-capability-grant', userId: ctx.userId, input });
-      return { attached: true };
-    });
+    const answers: Record<string, unknown> = {
+      'conversations:get': { conversation: { agentId: 'agt_alice' } },
+      'connectors:get': { connector: { keyMode: 'workspace', capabilities: { credentials: [] } } },
+      'agents:attach-connector': { changed: true },
+    };
+    for (const [hook, answer] of Object.entries(answers)) {
+      harness.bus.registerService(hook, 'fake', async (ctx, input) => {
+        called.push({ hook, userId: ctx.userId, input });
+        return answer;
+      });
+    }
 
-    const dmBody = eventBody('message', 'Email Bob the notes');
+    const dmBody = eventBody('message', 'Any open tickets?');
     await call(
       'POST',
       '/slack/events/:installId',
       request('POST', `/slack/events/${INSTALL_ID}`, { params: { installId: INSTALL_ID }, body: dmBody, headers: signed(dmBody) }),
     );
     await vi.waitFor(() => expect(slack.calls.map((c) => c.method)).toContain('chat.postMessage'));
-    const posted = slack.calls.find((c) => c.method === 'chat.postMessage')!;
-    const blocks = posted.body['blocks'] as Array<Record<string, unknown>>;
-    // It names the host the card says the skill reaches, before the description (TASK-1135).
-    expect(blocks[0]).toEqual({
-      type: 'section',
-      text: {
-        type: 'plain_text',
-        text: 'Wants to start using the gmail-sender skill, which needs to reach gmail.googleapis.com. Reads and sends email.',
-        emoji: false,
-      },
-    });
+    const blocks = slack.calls.find((c) => c.method === 'chat.postMessage')!.body['blocks'] as Array<Record<string, unknown>>;
+    expect(blocks[0]).toMatchObject({ text: { type: 'plain_text', text: 'Wants to use Help desk. Once allowed, it stays added.' } });
     const actions = blocks.find((b) => b['type'] === 'actions')!;
-    const promptId = (actions['elements'] as Array<{ value: string }>)[0]!.value;
-    const promptTs = '1763039999.000002';
-    // Asking attached nothing.
+    // Asking added nothing.
     expect(called).toEqual([]);
 
-    // Alice clicks Allow, signed as Slack signs a click.
+    const promptTs = '1763039999.000002';
     const payload = {
       type: 'block_actions',
       api_app_id: APP_ID,
@@ -1385,11 +1369,10 @@ describe('@ax/channel-slack plugin', () => {
       channel: { id: DM_CHANNEL },
       container: { type: 'message', message_ts: promptTs, channel_id: DM_CHANNEL },
       message: { ts: promptTs, thread_ts: DM_TS },
-      actions: [{ type: 'button', action_id: 'ax_prompt_allow', value: promptId }],
+      actions: [{ type: 'button', action_id: 'ax_prompt_allow', value: (actions['elements'] as Array<{ value: string }>)[0]!.value }],
     };
     const clickBody = Buffer.from(new URLSearchParams({ payload: JSON.stringify(payload) }).toString());
-    const mark = slack.calls.length;
-    const clicked = await call(
+    await call(
       'POST',
       '/slack/interactions/:installId',
       request('POST', `/slack/interactions/${INSTALL_ID}`, {
@@ -1398,20 +1381,19 @@ describe('@ax/channel-slack plugin', () => {
         headers: { ...signed(clickBody), 'content-type': 'application/x-www-form-urlencoded' },
       }),
     );
-    expect(clicked.status).toBe(200);
-    await vi.waitFor(() => expect(slack.calls.slice(mark).map((c) => c.method)).toContain('chat.update'));
-    // Her own conversation read back first, then the skill attached for her, on her agent, in it.
+    await vi.waitFor(() => expect(slack.calls.map((c) => c.method)).toContain('chat.update'));
+    // Her own conversation and the connector read back first, then it is added as her, to her agent.
     expect(conversation).not.toBe('');
     expect(called).toEqual([
       { hook: 'conversations:get', userId: 'usr_alice', input: { conversationId: conversation, userId: 'usr_alice' } },
+      { hook: 'connectors:get', userId: 'usr_alice', input: { userId: 'usr_alice', connectorId: 'help-desk' } },
       {
-        hook: 'agent:apply-capability-grant',
+        hook: 'agents:attach-connector',
         userId: 'usr_alice',
-        input: { conversationId: conversation, userId: 'usr_alice', agentId: 'agt_alice', skillId: 'gmail-sender' },
+        input: { actor: { userId: 'usr_alice', isAdmin: false }, agentId: 'agt_alice', connectorId: 'help-desk' },
       },
     ]);
-    const update = slack.calls.slice(mark).find((c) => c.method === 'chat.update')!;
-    expect(update.body['text']).toBe(COPY.skillAllowed);
+    expect(slack.calls.find((c) => c.method === 'chat.update')!.body['text']).toBe(COPY.connectorAllowed);
   });
 
   /**

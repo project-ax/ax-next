@@ -25,7 +25,7 @@
  * approval came to be consumed with nothing behind it.
  */
 import type { AgentContext, HookBus } from '@ax/core';
-import { conversationChannel } from './attendance.js';
+import { listeningSession } from './attendance.js';
 import { PLUGIN_NAME } from './pre-call.js';
 import { replayContext } from './replay.js';
 import { decisionApprovedNote, decisionDismissedNote } from './templates.js';
@@ -49,8 +49,9 @@ export const SESSION_QUEUE_HOOK = 'session:queue-work';
  * continuation id the entry carries, which the woken turn emits under. False
  * when the turn runs dark (no id, or a malformed one): the ctx then carries a
  * stand-in reqId that `makeAgentContext` minted and that no turn-end ever
- * names. @ax/chat-orchestrator records only streamed resumes, so a services
- * restart can tell a caller that its reply won't come (TASK-1263).
+ * names. A services restart tells only a streamed resume's caller that its
+ * reply won't come (TASK-1263); @ax/chat-orchestrator counts a dark one too,
+ * so that a changed skill list doesn't close the sandbox under its reply.
  */
 export const CHAT_RESUME_HOOK = 'chat:resume';
 
@@ -143,10 +144,9 @@ export async function deliverResolution({
   // passes the same user for both would still be green.
   const deliveryCtx = replayContext(decision);
 
-  // The SAME single indexed read the attendance lookup used, for the same
-  // reason: the answer to "is anyone there" and "who is there" is one row.
-  const channel = await conversationChannel(bus, deliveryCtx, decision.conversationId);
-  if (channel === null || channel.activeSessionId === null) {
+  // The SAME lookup the approve path used, so the two agree on what "there" means.
+  const sessionId = await listeningSession(bus, deliveryCtx, decision.conversationId);
+  if (sessionId === null) {
     ctx.logger.info('decision_delivery_skipped_no_session', {
       plugin: PLUGIN_NAME,
       decisionId: decision.id,
@@ -197,7 +197,7 @@ export async function deliverResolution({
 
   try {
     await bus.call(SESSION_QUEUE_HOOK, deliveryCtx, {
-      sessionId: channel.activeSessionId,
+      sessionId,
       entry: {
         type: 'decision-resolved',
         decisionId: decision.id,

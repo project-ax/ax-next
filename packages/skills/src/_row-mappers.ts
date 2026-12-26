@@ -9,38 +9,50 @@
  *
  * DO NOT import this file from outside the @ax/skills package.
  */
+import { createHash } from 'node:crypto';
+import { titleOf } from '@ax/skills-parser';
+import { sql } from 'kysely';
 import { parseSkillManifest } from './manifest.js';
+import type { StoredSkill } from './turn-list.js';
 import type {
   BundleFile,
-  ResolvedSkill,
   SkillDetail,
   SkillSummary,
 } from './types.js';
 
+const loggedCorrupt = new Set<string>();
+
 /**
- * Derive the skill's connector-id reference list from its manifest YAML
- * (connectors-first-class design). The manifest YAML is the single source of
- * truth, re-parsed on read — there is no stored `connectors` column. A corrupt
- * manifest degrades to `[]` (logged once so a bad row never breaks list/resolve).
- * A manifest with no `connectors:` parses to `[]`.
- *
- * TASK-100 — this is the ONLY reach a skill declares now (the capability block
- * was removed): the connectors a skill names are resolved into sandbox caps by
- * the orchestrator (the skill→connector bridge). The manifest YAML stays the
- * single source of truth, re-parsed on read (no stored column).
+ * Log a corrupt manifest by its code and a hash that tells one from another: the
+ * parser's message can quote the skill's text, and its id is made from its name. Once
+ * per process, because these rows are read on every turn. The manifest is part of the
+ * hash because two people's skills can share an id.
  */
-export function parseConnectors(
-  manifestYaml: string,
-  skillId: string,
-): string[] {
-  const result = parseSkillManifest(manifestYaml);
-  if (!result.ok) {
-    process.stderr.write(
-      `[@ax/skills/store] corrupt_manifest skillId=${JSON.stringify(skillId)} code=${result.code} message=${JSON.stringify(result.message)}\n`,
-    );
-    return [];
+function logCorruptManifest(skillId: string, manifestYaml: string, code: string): void {
+  const key = createHash('sha256').update(JSON.stringify([skillId, manifestYaml])).digest('hex');
+  if (loggedCorrupt.has(key)) return;
+  loggedCorrupt.add(key);
+  process.stderr.write(
+    `[@ax/skills/store] corrupt_manifest skill=${key.slice(0, 12)} code=${code}\n`,
+  );
+}
+
+/**
+ * What a skill's manifest says: the one place its title and connectors are
+ * stored, read again each time. Null when it can't be read, which is logged once,
+ * so a bad row never breaks a list.
+ *
+ * Connectors are names only: an agent whose skill names one it lacks doesn't get
+ * it (TASK-1391).
+ */
+function readManifest(row: { skill_id: string; manifest_yaml: string }): { title: string; description: string; connectors: string[] } | null {
+  const parsed = parseSkillManifest(row.manifest_yaml);
+  if (!parsed.ok) {
+    logCorruptManifest(row.skill_id, row.manifest_yaml, parsed.code);
+    return null;
   }
-  return result.value.connectors;
+  const { description, connectors } = parsed.value;
+  return { title: titleOf({ ...parsed.value, id: row.skill_id }), description, connectors };
 }
 
 // ---------------------------------------------------------------------------
@@ -52,96 +64,118 @@ export interface BaseSkillRow {
   manifest_yaml: string;
   body_md: string;
   version: number;
-  default_attached: boolean;
   source_url: string | null;
   updated_at: Date;
 }
 
+/**
+ * The columns that repeat what a manifest says, for every write of a skill. They
+ * can't hold all it may say: `version` is a 32-bit integer, and Postgres takes no
+ * NUL in a text. So they get the nearest thing they can. The manifest itself is
+ * stored in its own words.
+ */
+export function manifestColumns(manifest: {
+  version: number;
+  sourceUrl?: string | null | undefined;
+}): { version: number; source_url: string | null } {
+  return {
+    version: Math.min(manifest.version, 2_147_483_647),
+    source_url: manifest.sourceUrl?.replaceAll('\0', '') ?? null,
+  };
+}
+
 // ---------------------------------------------------------------------------
-// Global mappers — scope is always 'global'
+// Turn-list mapper — the same for both scopes
 // ---------------------------------------------------------------------------
 
-export function rowToGlobalSummary(row: BaseSkillRow): SkillSummary {
+/**
+ * A digest of the body, worked out by the database. The list is built on every
+ * turn, and again each time a skill is opened, and needs to know only whether a
+ * body changed, so the bodies themselves stay put.
+ */
+export const bodyDigest = sql<string>`encode(sha256(convert_to(body_md, 'UTF8')), 'hex')`.as('body_digest');
+
+export interface TurnSkillRow {
+  skill_id: string;
+  manifest_yaml: string;
+  body_digest: string;
+  bundle_tree_sha: string | null;
+  author_user_id?: string | null;
+  author_skill_id?: string | null;
+}
+
+/** `StoredSkill.contentKey`: which version of a skill this is. */
+export const contentKey = (row: Pick<TurnSkillRow, 'manifest_yaml' | 'body_digest' | 'bundle_tree_sha'>): string =>
+  digest([row.manifest_yaml, row.body_digest, row.bundle_tree_sha]);
+
+const digest = (parts: unknown[]): string => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
+/** `StoredSkill.readsKey`, for a skill in the table or one that is only asked about. */
+export function readsKey(skill: {
+  title: string;
+  description: string;
+  connectors: readonly string[];
+  bodyDigest: string;
+  filesRef: string | null;
+}): string {
+  return digest([skill.title, skill.description, skill.connectors, skill.bodyDigest, skill.filesRef]);
+}
+
+/** The rows a turn can use. One with a corrupt manifest is left out and logged. */
+export function rowsToStoredSkills(rows: readonly TurnSkillRow[]): StoredSkill[] {
+  return rows.flatMap((row) => {
+    const manifest = readManifest(row);
+    if (manifest === null) return [];
+    const { title, description, connectors } = manifest;
+    return [{
+      id: row.skill_id,
+      title,
+      description,
+      connectors,
+      contentKey: contentKey(row),
+      filesRef: row.bundle_tree_sha,
+      readsKey: readsKey({ title, description, connectors, bodyDigest: row.body_digest, filesRef: row.bundle_tree_sha }),
+      ...(row.author_user_id != null
+        ? { authorUserId: row.author_user_id, authorSkillId: row.author_skill_id ?? row.skill_id }
+        : {}),
+    }];
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The company's
+// ---------------------------------------------------------------------------
+
+/** What a person's and the company's have alike. One nobody can read is called what its id says. */
+function rowToSummary(row: BaseSkillRow, manifest = readManifest(row)): SkillSummary {
   return {
     id: row.skill_id,
+    title: manifest?.title ?? titleOf({ id: row.skill_id }),
     description: row.description,
     version: row.version,
-    connectors: parseConnectors(row.manifest_yaml, row.skill_id),
-    defaultAttached: row.default_attached,
+    connectors: manifest?.connectors ?? [],
     ...(row.source_url !== null ? { sourceUrl: row.source_url } : {}),
     updatedAt: row.updated_at.toISOString(),
-    scope: 'global',
   };
 }
 
-export function rowToGlobalDetail(
-  row: BaseSkillRow,
-  files: BundleFile[] = [],
-): SkillDetail {
+export function rowToGlobalSummary(row: BaseSkillRow & { author_user_id: string | null }): SkillSummary {
+  const manifest = readManifest(row);
   return {
-    ...rowToGlobalSummary(row),
-    bodyMd: row.body_md,
-    manifestYaml: row.manifest_yaml,
-    files,
+    ...rowToSummary(row, manifest),
+    // Nobody gets one back that can't be read, so it is nobody's.
+    ...(manifest !== null && row.author_user_id !== null ? { authorUserId: row.author_user_id } : {}),
   };
 }
 
-export function rowToGlobalResolved(
-  row: BaseSkillRow,
-  files: BundleFile[] = [],
-): ResolvedSkill {
-  return {
-    id: row.skill_id,
-    connectors: parseConnectors(row.manifest_yaml, row.skill_id),
-    bodyMd: row.body_md,
-    manifestYaml: row.manifest_yaml,
-    files,
-  };
+export function rowToGlobalDetail(row: Parameters<typeof rowToGlobalSummary>[0], files: BundleFile[] = []): SkillDetail {
+  return { ...rowToGlobalSummary(row), bodyMd: row.body_md, manifestYaml: row.manifest_yaml, files };
 }
 
 // ---------------------------------------------------------------------------
-// User-scoped mappers — scope is always 'user', ownerUserId is always set
+// A person's
 // ---------------------------------------------------------------------------
 
-export function rowToUserSummary(
-  row: BaseSkillRow,
-  ownerUserId: string,
-): SkillSummary {
-  return {
-    id: row.skill_id,
-    description: row.description,
-    version: row.version,
-    connectors: parseConnectors(row.manifest_yaml, row.skill_id),
-    defaultAttached: row.default_attached,
-    ...(row.source_url !== null ? { sourceUrl: row.source_url } : {}),
-    updatedAt: row.updated_at.toISOString(),
-    scope: 'user',
-    ownerUserId,
-  };
-}
-
-export function rowToUserDetail(
-  row: BaseSkillRow,
-  ownerUserId: string,
-  files: BundleFile[] = [],
-): SkillDetail {
-  return {
-    ...rowToUserSummary(row, ownerUserId),
-    bodyMd: row.body_md,
-    manifestYaml: row.manifest_yaml,
-    files,
-  };
-}
-
-export function rowToUserResolved(
-  row: BaseSkillRow,
-  files: BundleFile[] = [],
-): ResolvedSkill {
-  return {
-    id: row.skill_id,
-    connectors: parseConnectors(row.manifest_yaml, row.skill_id),
-    bodyMd: row.body_md,
-    manifestYaml: row.manifest_yaml,
-    files,
-  };
+export function rowToUserDetail(row: BaseSkillRow, files: BundleFile[] = []): SkillDetail {
+  return { ...rowToSummary(row), bodyMd: row.body_md, manifestYaml: row.manifest_yaml, files };
 }

@@ -378,17 +378,11 @@ const hostGrant = {
   conversationId: 'c1',
   request: { kind: 'host' as const, host: 'example.org', sessionId: 's-1' },
 };
-const skillGrant = {
-  key: 'skill:linear',
+const connectorGrant = {
+  key: 'connector:a-quill:linear',
   agentId: 'a-quill',
   conversationId: 'c1',
-  request: {
-    kind: 'skill' as const,
-    skillId: 'linear',
-    description: '',
-    hosts: [],
-    slots: [],
-  },
+  request: { kind: 'connector' as const, connectorId: 'linear', name: 'Linear', needs: 'nothing' as const },
 };
 
 describe('the heading counts grants as well as decisions', () => {
@@ -414,13 +408,15 @@ describe('the heading counts grants as well as decisions', () => {
     expect(screen.getByText('Two things are waiting on you.')).toBeTruthy();
   });
 
-  it('counts both in the summary line too', () => {
+  // The headline has the number, and the list is right below it.
+  it('says how many once', () => {
     const { container } = renderToday({
       decisions: [decision()],
-      grants: [hostGrant, skillGrant],
+      grants: [hostGrant, connectorGrant],
     });
 
-    expect(container.textContent).toMatch(/3 waiting on you/);
+    expect(screen.getByText('Three things are waiting on you.')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\d waiting on you/);
   });
 });
 
@@ -430,6 +426,21 @@ describe('a grant in the queue', () => {
 
     expect(screen.getByText('Allow access to example.org?')).toBeTruthy();
     expect(screen.getByRole('button', { name: /just this once/i })).toBeTruthy();
+  });
+
+  it('a connector is asked about by the name of the agent that wants it', () => {
+    renderToday({
+      agents: [agent(), agent({ id: 'a-juniper', name: 'Juniper' })],
+      grants: [
+        {
+          key: 'connector:a-juniper:help-desk',
+          agentId: 'a-juniper',
+          conversationId: 'c2',
+          request: { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'nothing' },
+        },
+      ],
+    });
+    expect(screen.getByText('Let Juniper use Help desk?')).toBeTruthy();
   });
 
   it('suppresses the empty state — the list is not empty', () => {
@@ -729,7 +740,7 @@ describe('what tasks need from you (TASK-933)', () => {
   });
 
   it('counts each task that needs you and each approval once', () => {
-    const { container } = renderToday({
+    renderToday({
       tasks: [needsYouTask()],
       decisions: [
         heldDuring('t1', TASK_NAME, { id: 'd1', summary: 'Close ticket #4410?' }),
@@ -737,7 +748,6 @@ describe('what tasks need from you (TASK-933)', () => {
       ],
     });
     expect(screen.getByText('Three things are waiting on you.')).toBeInTheDocument();
-    expect(container.textContent).toMatch(/3 waiting on you/);
   });
 
   it('a task there only for its approvals adds nothing to the count', () => {
@@ -1000,7 +1010,6 @@ describe('the changes agents made to themselves', () => {
     const first = renderToday({ selfChanges: [soulChange] });
     expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
-    expect(screen.queryByText(/\d waiting on you/)).toBeNull();
     // Positive control: the row really rendered, so "not waiting" is meaningful.
     expect(screen.getByText('changed its personality')).toBeInTheDocument();
     first.unmount();
@@ -1008,7 +1017,6 @@ describe('the changes agents made to themselves', () => {
     renderToday({ decisions: [decision()], selfChanges: [soulChange] });
     expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
     expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
-    expect(screen.getByText('1 waiting on you')).toBeInTheDocument();
     expect(screen.getByText('changed its personality')).toBeInTheDocument();
   });
 

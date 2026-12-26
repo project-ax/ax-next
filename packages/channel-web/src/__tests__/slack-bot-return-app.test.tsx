@@ -39,6 +39,7 @@ vi.mock('../lib/slack-admin', async (importOriginal) => {
   return { ...actual, fetchSlackStatus: vi.fn() };
 });
 
+vi.mock('../lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('../lib/workspace-api', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

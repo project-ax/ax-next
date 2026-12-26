@@ -22,6 +22,7 @@ import type { PermissionRequest } from '../../../server/types';
 
 import { rail as railFixture } from './rail-fixture';
 
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     '@/lib/workspace-api',
@@ -63,15 +64,9 @@ const tasksMock = vi.mocked(workspaceApi.tasks);
 const sendTaskReplyMock = vi.mocked(workspaceApi.sendTaskReply);
 const agentMock = vi.mocked(workspaceApi.agent);
 
-/** A skill grant, as the wire carries it — the subject the tests raise twice. */
-function linearSkill(): PermissionRequest {
-  return {
-    kind: 'skill',
-    skillId: 'linear',
-    description: 'File and read Linear issues',
-    hosts: ['api.linear.app'],
-    slots: [],
-  };
+/** A connector grant, as the wire carries it — the subject the tests raise twice. */
+function linear(): PermissionRequest {
+  return { kind: 'connector', connectorId: 'linear', name: 'Linear', needs: 'nothing' };
 }
 
 const user = {
@@ -167,14 +162,14 @@ describe('WorkspaceShell', () => {
     boardMock.mockResolvedValue({ agents: [] });
     grantsMock.mockResolvedValue({
       grants: [
-        { conversationId: 'cnv-1', agentId: 'a-quill', request: linearSkill() },
+        { conversationId: 'cnv-1', agentId: 'a-quill', request: linear() },
       ],
     });
 
     renderShell();
 
-    expect(await screen.findByTestId('grant-skill:linear')).toBeTruthy();
-    expect(screen.getByText('Connect Linear')).toBeTruthy();
+    expect(await screen.findByTestId('grant-connector:a-quill:linear')).toBeTruthy();
+    expect(screen.getByText('Let this agent use Linear?')).toBeTruthy();
     // And it counts: one grant means the headline does not claim an empty day.
     expect(screen.getByText('One thing is waiting on you.')).toBeTruthy();
   });
@@ -190,23 +185,23 @@ describe('WorkspaceShell', () => {
     boardMock.mockResolvedValue({ agents: [] });
     grantsMock.mockResolvedValue({
       grants: [
-        { conversationId: 'cnv-1', agentId: 'a-quill', request: linearSkill() },
+        { conversationId: 'cnv-1', agentId: 'a-quill', request: linear() },
       ],
     });
 
     renderShell();
-    await screen.findByTestId('grant-skill:linear');
+    await screen.findByTestId('grant-connector:a-quill:linear');
 
     act(() => {
       // Same subject, a fresher payload — what `AgentView` does when the
       // stream (or a reconnect replay) delivers the card it buffered.
-      workspaceGrantActions.raise(linearSkill(), {
+      workspaceGrantActions.raise(linear(), {
         conversationId: 'cnv-1',
         agentId: 'a-quill',
       });
     });
 
-    expect(screen.getAllByTestId('grant-skill:linear')).toHaveLength(1);
+    expect(screen.getAllByTestId('grant-connector:a-quill:linear')).toHaveLength(1);
   });
 
   it('never claims the day is empty when the GRANTS read fails', async () => {
@@ -271,7 +266,7 @@ describe('WorkspaceShell', () => {
       .mockRejectedValueOnce(new Error('workspace /grants → 503'))
       .mockResolvedValue({
         grants: [
-          { conversationId: 'cnv-1', agentId: 'a-quill', request: linearSkill() },
+          { conversationId: 'cnv-1', agentId: 'a-quill', request: linear() },
         ],
       });
 
@@ -280,7 +275,7 @@ describe('WorkspaceShell', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
-    expect(await screen.findByTestId('grant-skill:linear')).toBeTruthy();
+    expect(await screen.findByTestId('grant-connector:a-quill:linear')).toBeTruthy();
     expect(screen.queryByText(GRANT_READ_FAILED)).toBeNull();
   });
 

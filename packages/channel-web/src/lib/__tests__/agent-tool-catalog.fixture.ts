@@ -1,10 +1,9 @@
 import type { AgentToolCatalog } from '../admin';
 
-/** The deployed memory preset's tool catalog as of 2026-11-23. */
+/** The deployed memory preset's tool catalog as of 2026-11-23, with `request_connector` in place of the two skill tools it replaced. */
 export const PROD_TOOL_CATALOG: AgentToolCatalog = {
   tools: [
-    'search_catalog',
-    'request_capability',
+    'request_connector',
     'skill_propose',
     'connector_propose',
     'artifact_publish',

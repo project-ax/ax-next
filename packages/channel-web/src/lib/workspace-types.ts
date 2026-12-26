@@ -200,6 +200,10 @@ export type RoutineDecisionOperation = (typeof ROUTINE_DECISION_OPERATIONS)[numb
 export interface Decision {
   /** Server-derived operation identity; carries no input or execution authority. */
   routineOperation?: RoutineDecisionOperation | null;
+  /** Server-derived: the call names a tool we no longer have, so a yes changes nothing. */
+  toolRetired?: boolean;
+  /** Server-derived: about saving a skill, from before agents put skills on a card to read. A yes to it saves nothing. */
+  oldSkillQuestion?: boolean;
   approvalScopes: ('once' | 'agent-routines')[];
   approvalScope?: 'once' | 'agent-routines';
   consentDeliveryState?: 'none' | 'pending' | 'delivered' | 'failed';
@@ -754,10 +758,12 @@ export type ThreadMessage =
        * (TASK-435) — the client formats it, the server never does (see that
        * type's doc comment for why: "a display string is a rendering
        * decision, and rendering decisions do not belong on the wire"). The
-       * empty string means "no committed instant yet": the LIVE streaming
-       * frame has no server-assigned `createdAt` until the turn commits, and
-       * a renderer must draw no clock at all for it rather than a clock
-       * reading midnight-UTC-epoch or an empty row.
+       * empty string means "no committed instant": the server gives a reply its
+       * `createdAt` when the turn commits, so a LIVE one has none yet, and one
+       * that broke off never got one. Which of the two it is, this doesn't say
+       * (`AgentConversation`'s `isAtWork` does). A renderer must draw no clock
+       * at all for it rather than a clock reading midnight-UTC-epoch or an
+       * empty row.
        */
       at: string;
       /**
@@ -777,7 +783,13 @@ export type ThreadMessage =
   | {
       kind: 'user';
       id: string;
+      /** What they typed. */
       text: string;
+      /**
+       * All the agent got, when that is more: the line that asks for the skills
+       * they picked is above it (`lib/skill-line.ts`).
+       */
+      asSent?: string;
       /**
        * Files this message carried. Omitted / empty on the overwhelming
        * majority of turns — a plain text message is byte-identical to before.
@@ -966,7 +978,7 @@ export interface FactMemoryStatement {
 }
 
 /**
- * One statement under an answer's "Used N memories" chip (TASK-628): the row
+ * One of the "Memories used" under an answer (TASK-628): the row
  * as `memory_recall` rendered it for the model at the time, plus its CURRENT
  * closure when it has been closed since (absent = still in effect, or not
  * determinable).
@@ -975,7 +987,7 @@ export interface MemoryUsedStatement extends FactMemoryStatement {
   closedSince?: 'replaced' | 'forgotten' | 'retracted';
 }
 
-/** What an answer's memory chip draws (TASK-628). */
+/** What "Memories used" under an answer draws (TASK-628). */
 export interface MemoryUsed {
   statements: MemoryUsedStatement[];
   visibility?: 'personal' | 'team';
@@ -1639,7 +1651,7 @@ export interface TaskCheckin {
   checkIn: TaskUpdate;
   /** What started it. 'manual' is Check now or the agent's own start, which can't be told apart (TASK-908). */
   triggerSource: RoutineFireView['triggerSource'];
-  /** What the agent said and did, as the agent view draws it: no user-role rows, no thinking, no memory chips. */
+  /** What the agent said and did, as the agent view draws it: no user-role rows, no thinking, no memories used. */
   thread: ThreadMessage[];
   /** How the approval cards in `thread` were read, the agent view's field. */
   decisions: { status: WorkspaceReadStatus };

@@ -48,8 +48,7 @@ describe('tool-policy canary', () => {
       // are deliberate and documented on both types.
       effect: holdRule.effect ?? [],
       // Derived the same way: present on a hold only when its rule sets it
-      // (TASK-1135). The first hold rule today is `skills.request-capability`,
-      // which does.
+      // (TASK-1135).
       ...(holdRule.holdsOnlyUnattended === true ? { holdsOnlyUnattended: true } : {}),
     });
 
@@ -65,7 +64,7 @@ describe('tool-policy canary', () => {
 
   it('holdsOnlyUnattended survives the bus returns parse', async () => {
     /*
-      TASK-1135. `@ax/decisions` lets an attended `request_capability` run
+      TASK-1135. `@ax/decisions` lets an attended `request_connector` run
       because this answer says its hold applies only when nobody is there. A
       `z.object` STRIPS what it does not declare: delete the
       `holdsOnlyUnattended` line from `EvaluateResultSchema` and this fails,
@@ -77,7 +76,7 @@ describe('tool-policy canary', () => {
     const answer = await h.bus.call<unknown, EvaluateResult>(
       'tool-policy:evaluate',
       h.ctx(),
-      { call: { name: 'request_capability', input: { skillId: 'x' } }, agentId: 'a1' },
+      { call: { name: 'request_connector', input: { connectorId: 'x' } }, agentId: 'a1' },
     );
     expect(answer.verdict).toBe('hold');
     expect(answer.holdsOnlyUnattended).toBe(true);

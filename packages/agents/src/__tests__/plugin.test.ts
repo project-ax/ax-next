@@ -11,7 +11,9 @@ import {
 } from '@ax/test-harness';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { PluginError } from '@ax/core';
+import type { AgentsDatabase } from '../migrations.js';
 import { createAgentsPlugin } from '../plugin.js';
+import { createSharingStore } from '../sharing/store.js';
 import type {
   AgentInput,
   AgentsConfig,
@@ -22,6 +24,7 @@ import type {
   DeleteInput,
   ListForUserInput,
   ListForUserOutput,
+  ListPersonalOwnersOutput,
   ResolveInput,
   ResolveOutput,
   UpdateInput,
@@ -139,8 +142,6 @@ describe('@ax/agents plugin manifest + lifecycle', () => {
         'agents:rotate-webhook-token',
         'agents:ensure-webhook-token',
         'agents:can-manage-webhook-token',
-        'agents:any-attached-to-skill',
-        'agents:set-skill-attachments',
         'agents:attach-connector',
         'agents:detach-connector',
         'agents:can-manage-routines',
@@ -149,8 +150,6 @@ describe('@ax/agents plugin manifest + lifecycle', () => {
         'agents:list-ids',
         'agents:get-display-name',
         'agents:list-personal-owners',
-        'agents:list-authored-skills',
-        'agents:resolve-authored-skills',
         // TASK-989 — identity, soul, Instructions and onboarding state, and
         // the agent's own two host tools.
         'agents:identity:get',
@@ -165,9 +164,6 @@ describe('@ax/agents plugin manifest + lifecycle', () => {
       // hard. teams:is-member is graceful (handled inside checkAccess via
       // try/catch) and intentionally NOT declared in calls.
       calls: ['database:get-instance', 'http:register-route', 'auth:require-user'],
-      // Soft deps for the authored-skill discovery hooks (TASK-74): they read
-      // the @ax/skills DB store (skills:list-authored) — the .ax/draft-skills
-      // workspace scan is retired, so workspace:list/read are no longer deps.
       optionalCalls: [
         {
           hook: 'teams:list-for-user',
@@ -175,13 +171,15 @@ describe('@ax/agents plugin manifest + lifecycle', () => {
             'team agents the user belongs to are omitted from GET /admin/agents (personal agents only)',
         },
         {
-          hook: 'skills:list-authored',
-          degradation: 'authored-skill discovery is skipped (no skills store)',
+          // The one-time move to shared skills (shared-skills-move.ts).
+          hook: 'skills:move-to-shared',
+          degradation:
+            'skills and connectors from before shared skills are not moved (nothing to move without @ax/skills)',
         },
         {
           hook: 'connectors:resolve',
           degradation:
-            "a newly attached connector cannot copy its per-tool defaults",
+            "a newly attached connector cannot copy its per-tool defaults, and an agent keeps none of the connectors a skill brought it",
         },
         {
           hook: 'tool-policy:snapshot-connector-for-agent',
@@ -764,43 +762,6 @@ describe('@ax/agents service hooks (round trip)', () => {
     expect((caught as PluginError).hookName).toBe('agents:resolve');
   });
 
-  it('agents:any-attached-to-skill returns false when no agent has the skill', async () => {
-    const h = await makeHarness();
-    const r = await h.bus.call<{ skillId: string }, { attached: boolean }>(
-      'agents:any-attached-to-skill',
-      h.ctx(),
-      { skillId: 'unattached-skill' },
-    );
-    expect(r).toEqual({ attached: false });
-  });
-
-  it('agents:any-attached-to-skill returns true when at least one agent has the skill', async () => {
-    const h = await makeHarness();
-    const created = await h.bus.call<CreateInput, CreateOutput>('agents:create', h.ctx(), {
-      actor: { userId: 'u1', isAdmin: false },
-      input: makeInput(),
-    });
-    // Seed skill_attachments directly — the dedicated PATCH route ships in Phase 1.4.3.
-    const { db } = await h.bus.call<unknown, { db: import('kysely').Kysely<unknown> }>(
-      'database:get-instance',
-      h.ctx(),
-      {},
-    );
-    const { sql } = await import('kysely');
-    await sql`
-      UPDATE agents_v1_agents
-         SET skill_attachments = ${JSON.stringify([{ skillId: 'github', credentialBindings: { GITHUB_TOKEN: 'cred-ref-1' } }])}::jsonb
-       WHERE agent_id = ${created.agent.id}
-    `.execute(db);
-
-    const r = await h.bus.call<{ skillId: string }, { attached: boolean }>(
-      'agents:any-attached-to-skill',
-      h.ctx(),
-      { skillId: 'github' },
-    );
-    expect(r).toEqual({ attached: true });
-  });
-
   it('agents:list-ids returns every agent id (no ACL filtering, all owners)', async () => {
     const h = await makeHarness();
     // Empty state — must succeed and return an empty array.
@@ -862,37 +823,41 @@ describe('@ax/agents service hooks (round trip)', () => {
     >('agents:list-personal-owners', h.ctx(), {});
     expect(r.agents.sort((x, y) => x.agentId.localeCompare(y.agentId))).toEqual(
       [
-        { agentId: personalA.agent.id, ownerUserId: 'u_alice' },
-        { agentId: personalB.agent.id, ownerUserId: 'u_bob' },
+        { agentId: personalA.agent.id, ownerUserId: 'u_alice', usedByOthers: false },
+        { agentId: personalB.agent.id, ownerUserId: 'u_bob', usedByOthers: false },
       ].sort((x, y) => x.agentId.localeCompare(y.agentId)),
     );
   });
 
-  it('agents:any-attached-to-skill returns false when an agent has a DIFFERENT skill attached', async () => {
+  // The routines tick starts the weekly look-back only for an agent nobody else can use, and asks each time.
+  it('agents:list-personal-owners says whether anybody else can use the agent, as it is right now', async () => {
     const h = await makeHarness();
-    const created = await h.bus.call<CreateInput, CreateOutput>('agents:create', h.ctx(), {
-      actor: { userId: 'u1', isAdmin: false },
+    const { agent } = await h.bus.call<CreateInput, CreateOutput>('agents:create', h.ctx(), {
+      actor: { userId: 'u_alice', isAdmin: false },
       input: makeInput(),
     });
-    // Attach 'github' — then query for 'openai'.
-    const { db } = await h.bus.call<unknown, { db: import('kysely').Kysely<unknown> }>(
-      'database:get-instance',
-      h.ctx(),
-      {},
-    );
-    const { sql } = await import('kysely');
-    await sql`
-      UPDATE agents_v1_agents
-         SET skill_attachments = ${JSON.stringify([{ skillId: 'github', credentialBindings: { GITHUB_TOKEN: 'cred-ref-1' } }])}::jsonb
-       WHERE agent_id = ${created.agent.id}
-    `.execute(db);
+    const { db } = await h.bus.call<unknown, { db: import('kysely').Kysely<AgentsDatabase> }>('database:get-instance', h.ctx(), {});
+    const sharing = createSharingStore(db);
+    const usedByOthers = async () => {
+      const { agents } = await h.bus.call<Record<string, never>, ListPersonalOwnersOutput>('agents:list-personal-owners', h.ctx(), {});
+      return agents.find((a) => a.agentId === agent.id)?.usedByOthers;
+    };
 
-    const r = await h.bus.call<{ skillId: string }, { attached: boolean }>(
-      'agents:any-attached-to-skill',
-      h.ctx(),
-      { skillId: 'openai' },
-    );
-    expect(r).toEqual({ attached: false });
+    expect(await usedByOthers()).toBe(false);
+    await sharing.setAudience(agent.id, { kind: 'everyone' });
+    expect(await usedByOthers()).toBe(true);
+    await sharing.setAudience(agent.id, { kind: 'list', members: [{ type: 'user', id: 'u_bob' }] });
+    expect(await usedByOthers()).toBe(true);
+    await sharing.setAudience(agent.id, { kind: 'just-me' });
+    expect(await usedByOthers()).toBe(false);
+    // "Just me", but there are two of them.
+    await sharing.setOwners(agent.id, ['u_alice', 'u_bob']);
+    expect(await usedByOthers()).toBe(true);
+    // One owner, who isn't the person it belongs to.
+    await sharing.setOwners(agent.id, ['u_bob']);
+    expect(await usedByOthers()).toBe(true);
+    await sharing.setOwners(agent.id, ['u_alice']);
+    expect(await usedByOthers()).toBe(false);
   });
 });
 

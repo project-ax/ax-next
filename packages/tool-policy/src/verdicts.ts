@@ -67,7 +67,7 @@ export function isPolicyVerdict(v: unknown): v is PolicyVerdict {
 /**
  * The host-wide abilities a person may switch off for one agent (design §3:
  * "Ability toggles are agent-level tighten-only overrides"). A closed list on
- * purpose: `WebFetch`, `Task`, `request_capability`, the `*_propose` tools and
+ * purpose: `WebFetch`, `Task`, `request_connector`, the `*_propose` tools and
  * every other static rule are NOT overridable at all, so there is no row a
  * person could write against them even in principle.
  */
@@ -130,7 +130,7 @@ export function isMcpToolKey(key: unknown): key is string {
 
 /**
  * Whether an agent override may be stored under this key: an ability, or an
- * `mcp.*` tool. Everything else — `WebFetch`, `Task`, `request_capability`,
+ * `mcp.*` tool. Everything else — `WebFetch`, `Task`, `request_connector`,
  * a sandbox builtin other than `Bash` — is refused.
  */
 export function isOverridableKey(key: unknown): key is string {

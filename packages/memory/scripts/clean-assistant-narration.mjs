@@ -122,7 +122,7 @@
 // AFTERWARDS
 //   - The agent's /memory files keep showing deleted rows until its next
 //     memory write re-renders them.
-//   - Old "Used N memories" chips in past chats keep their text: a recall
+//   - "Memories used" under old replies keeps its text: a recall
 //     receipt keeps its own copy of the rows it used.
 
 /* global classifyAgentFact */

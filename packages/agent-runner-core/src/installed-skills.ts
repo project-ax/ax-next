@@ -21,39 +21,7 @@
 
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-
-const SKILL_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
-
-// JIT Phase 1a — extra-file path safety, re-validated at the runner's extract
-// boundary (defense in depth, the validateMcpEntry pattern). A buggy or
-// compromised host could otherwise write outside the skill dir or smuggle an
-// SDK-config file (`.mcp.json` is generated from mcpServers, NOT supplied;
-// `.claude/*` / `.git/*` are auto-config). `SKILL.md` is the one allowed
-// uppercase path (the bundle root). Mirrors @ax/skills bundle-files.ts and
-// @ax/sandbox-protocol's InstalledSkillSchema, kept independent per invariant
-// I2 (no cross-plugin import across the trust boundary).
-const SKILL_FILE_PATH_RE = /^[a-z0-9._-]+(\/[a-z0-9._-]+)*$/;
-const RESERVED_RUNNER_NAMES = ['.mcp.json', '.claude', '.git'];
-
-function assertSafeRelPath(p: unknown): asserts p is string {
-  if (typeof p !== 'string' || p.length === 0 || p.length > 256) {
-    throw new Error(`invalid skill file path: ${String(p)}`);
-  }
-  if (p.includes('..') || p.startsWith('/') || !(p === 'SKILL.md' || SKILL_FILE_PATH_RE.test(p))) {
-    throw new Error(`invalid skill file path (traversal/charset): ${p}`);
-  }
-  // Reject `.` / `..` path SEGMENTS — the charset allows a bare `.`, but
-  // path.join normalizes it (`.` → the skill dir itself; `a/./b` → `a/b`).
-  if (p.split('/').some((seg) => seg === '.' || seg === '..')) {
-    throw new Error(`invalid skill file path ('.' or '..' segment): ${p}`);
-  }
-  // Reserved names vetoed BOTH as an exact path and as a directory prefix —
-  // `.mcp.json/foo` would otherwise force `.mcp.json` to be a dir and collide
-  // with the generated MCP config; `.claude`/`.git` are auto-config trees.
-  if (RESERVED_RUNNER_NAMES.some((r) => p === r || p.startsWith(r + '/'))) {
-    throw new Error(`reserved skill file path: ${p}`);
-  }
-}
+import { checkSkillFiles, lockDirsReadOnly, SKILL_ID_RE, writeSkillFiles } from './skill-files.js';
 
 // Phase B (capabilities.mcpServers) — translate the parsed McpServerSpec
 // into the Anthropic SDK's `.mcp.json` shape: { url, type: 'http', headers? }
@@ -201,53 +169,15 @@ export async function materializeInstalledSkillsFromEnv(): Promise<void> {
         `installed skill '${String(obj['id'])}' has non-array mcpServers`,
       );
     }
-    const e: {
-      id: string;
-      files: unknown[];
-      mcpServers?: unknown[];
-    } = {
-      id: obj['id'] as string,
-      files: Array.isArray(obj['files']) ? obj['files'] : [],
-      ...(obj['mcpServers'] !== undefined
-        ? { mcpServers: obj['mcpServers'] as unknown[] }
-        : {}),
-    };
-    if (!SKILL_ID_RE.test(e.id)) {
-      throw new Error(`installed skill id '${e.id}' has invalid shape`);
+    const id = obj['id'];
+    const mcpServers = obj['mcpServers'] as unknown[] | undefined;
+    if (!SKILL_ID_RE.test(id)) {
+      throw new Error(`installed skill id '${id}' has invalid shape`);
     }
-    if (!Array.isArray(obj['files']) || e.files.length === 0) {
-      throw new Error(`installed skill '${e.id}' must carry a non-empty files array`);
-    }
-    const skillDir = path.join(skillsDir, e.id);
+    const files = checkSkillFiles(id, obj['files']);
+    const skillDir = path.join(skillsDir, id);
     await fs.mkdir(skillDir, { recursive: true, mode: 0o755 });
-
-    // JIT Phase 1a — materialize the bundle's file tree. Re-validate every path
-    // at this trust boundary (defense in depth) and add a post-join containment
-    // guard (belt-and-suspenders over the regex) so nothing escapes skillDir.
-    // Files are written read-only (0o444) — no exec bit; scripts run via their
-    // interpreter, never by exec permission.
-    let sawSkillMd = false;
-    for (const rawFile of e.files) {
-      if (typeof rawFile !== 'object' || rawFile === null || Array.isArray(rawFile)) {
-        throw new Error(`installed skill '${e.id}' has a non-object file entry`);
-      }
-      const fileObj = rawFile as Record<string, unknown>;
-      assertSafeRelPath(fileObj['path']);
-      const filePath = fileObj['path'];
-      if (typeof fileObj['contents'] !== 'string') {
-        throw new Error(`installed skill '${e.id}' file '${filePath}' contents must be a string`);
-      }
-      if (filePath === 'SKILL.md') sawSkillMd = true;
-      const full = path.join(skillDir, filePath);
-      if (full !== skillDir && !full.startsWith(skillDir + path.sep)) {
-        throw new Error(`skill file '${filePath}' escapes skill dir`);
-      }
-      await fs.mkdir(path.dirname(full), { recursive: true, mode: 0o755 });
-      await fs.writeFile(full, fileObj['contents'], { mode: 0o444, encoding: 'utf-8' });
-    }
-    if (!sawSkillMd) {
-      throw new Error(`installed skill '${e.id}' is missing SKILL.md`);
-    }
+    await writeSkillFiles(skillDir, files);
 
     // Phase B — write `.mcp.json` alongside SKILL.md. The SDK does NOT pick
     // this up by itself (no setting source reads a skill dir's `.mcp.json`);
@@ -255,8 +185,8 @@ export async function materializeInstalledSkillsFromEnv(): Promise<void> {
     // (TASK-760). Validate each entry first (defense-in-depth: even though
     // sandbox-k8s ran zod upstream, a buggy host could otherwise spawn
     // arbitrary commands inside the sandbox).
-    if (e.mcpServers !== undefined && e.mcpServers.length > 0) {
-      const validated = e.mcpServers.map(validateMcpEntry);
+    if (mcpServers !== undefined && mcpServers.length > 0) {
+      const validated = mcpServers.map(validateMcpEntry);
       const mcpJsonContent = JSON.stringify(
         {
           mcpServers: Object.fromEntries(
@@ -273,27 +203,8 @@ export async function materializeInstalledSkillsFromEnv(): Promise<void> {
       );
     }
 
-    // Lock the WHOLE bundle tree read-only — files are already 0o444; chmod
-    // every directory (this skill dir + any nested subdirs) to 0o555 so the
-    // model (which runs as the dir owner) can't unlink + recreate a
-    // supposedly read-only bundled file inside an otherwise-writable subdir.
-    // Deepest-first so traversal still works as we lock.
+    // Last, so `.mcp.json` is inside the lock too.
     await lockDirsReadOnly(skillDir);
   }
   await fs.chmod(skillsDir, 0o555);
-}
-
-/**
- * Recursively chmod every directory in the tree (deepest-first) to 0o555 so a
- * read-only skill bundle can't have its files swapped out from under it. Files
- * are written 0o444 separately; this only touches directories.
- */
-async function lockDirsReadOnly(dir: string): Promise<void> {
-  const entries = await fs.readdir(dir, { withFileTypes: true });
-  for (const ent of entries) {
-    if (ent.isDirectory()) {
-      await lockDirsReadOnly(path.join(dir, ent.name));
-    }
-  }
-  await fs.chmod(dir, 0o555);
 }

@@ -286,6 +286,8 @@ export function composeNormalModePrompt(input: ComposeNormalModeInput): string {
  *   (`AX_USERFILES_READONLY`, TASK-1122): the notes say so instead of telling
  *   the agent to keep files there. Normal mode only; an outsider's turn never
  *   bootstraps.
+ * @param skillsMissing true when the host didn't say which skills there are, so
+ *   the notes say that some may be missing. Normal mode only.
  */
 export async function buildSystemPrompt(
   displayName: string,
@@ -299,6 +301,7 @@ export async function buildSystemPrompt(
   identity: Readonly<PromptIdentity> = NO_PROMPT_IDENTITY,
   identityToolAvailable = false,
   filesReadOnly = false,
+  skillsMissing = false,
 ): Promise<SdkSystemPrompt> {
   // Bootstrap mode is exclusive: the canonical script IS the prompt, behind the
   // runner-authored name preamble (the script doesn't encode the agent's
@@ -320,7 +323,7 @@ export async function buildSystemPrompt(
 
   // Normal mode — the ONLY other mode. An agent with no identity text yet falls
   // back to the displayName line, so it still gets a coherent "who am I".
-  const notes = operationalNotes(home, scratch, pythonVenvActive, memoryRoot, filesReadOnly);
+  const notes = operationalNotes(home, scratch, pythonVenvActive, memoryRoot, filesReadOnly, skillsMissing);
   return composeNormalModePrompt({
     prepend: augment,
     instructions: identity.instructions,

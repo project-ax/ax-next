@@ -48,6 +48,9 @@ export const DECISION_NOTHING_YET = 'Nothing happens until you choose';
 export const COMPOSER_HOLD_COPY =
   "We're waiting on your approval above — send is paused until you choose.";
 
+/** Above the composer after a permission from another chat was answered, until that chat is on screen. */
+export const COMPOSER_OTHER_CHAT_COPY = 'Opening another chat. Your draft stays here.';
+
 /**
  * What Always Allow still leaves to the person (TASK-906). One copy for the
  * three places that say it: under the Always Allow button on the in-thread
@@ -141,6 +144,12 @@ export const DECISION_PENDING_AGENT =
   'Approved — it can do this the next time it tries.';
 export const DECISION_PENDING_AGENT_NOTE =
   'Nothing has happened yet. It can only do this during one of its own runs. If a later run makes exactly this request, it goes ahead without asking you again.';
+
+/** The same yes, to a question asked before we took its tool out (`Decision.toolRetired`): no run can ever make that call. */
+export const DECISION_TOOL_RETIRED = 'This kind of request is gone, so nothing changed.';
+
+/** The same yes, to a question about a skill from before agents offered them on a card (`Decision.oldSkillQuestion`). */
+export const DECISION_ASK_FOR_SKILL_AGAIN = 'Ask your agent for this skill again. You’ll get to read it first.';
 
 /**
  * Approved, irreversible, and the grace period has not run out yet.
@@ -423,6 +432,8 @@ export function decisionOutcome(
         ? { line: DECISION_GOING_OUT, note: DECISION_GOING_OUT_NOTE, tone: 'quiet' }
         : { line: d.approvedText, note: null, tone: 'done' };
     case 'approved-pending-agent':
+      if (d.toolRetired === true) return { line: DECISION_TOOL_RETIRED, note: null, tone: 'quiet' };
+      if (d.oldSkillQuestion === true) return { line: DECISION_ASK_FOR_SKILL_AGAIN, note: null, tone: 'quiet' };
       return {
         line: DECISION_PENDING_AGENT,
         note: DECISION_PENDING_AGENT_NOTE,

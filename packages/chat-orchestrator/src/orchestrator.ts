@@ -30,20 +30,17 @@ import {
   type ToolCall,
 } from '@ax/core';
 // Shared `sandbox:open-session` contract. The orchestrator CONSTRUCTS the
-// payload (it doesn't validate — trust comes from skills:resolve / agents:resolve
-// having parsed upstream), so it imports the inferred TYPES only. Type-only
+// payload (it doesn't validate — trust comes from the peer hooks having parsed
+// upstream), so it imports the inferred TYPES only. Type-only
 // imports across plugins are allowed (erased at compile time); this keeps the
 // orchestrator's `AgentConfig` / `ProxyConfig` shapes pinned to the same
 // definition the sandbox backends validate against. See @ax/sandbox-protocol.
 import { formatServiceDiagnosis } from '@ax/sandbox-protocol';
 import type { AgentConfig, ProxyConfig, ServiceDescriptorParsed } from '@ax/sandbox-protocol';
-import {
-  skillCredentialEnvName,
-  projectEnvMapToBareNames,
-} from './credential-namespace.js';
+import { buildSkillMd } from '@ax/skills-parser';
+import { projectEnvMapToBareNames } from './credential-namespace.js';
 import {
   resolveEffectiveConnectors,
-  resolveSkillReferencedConnectors,
   copyConnectorDefaultsForSession,
   partitionConnectorsBySignIn,
   skipConnectorsNeedingReconnect,
@@ -334,9 +331,10 @@ export interface ChatOrchestratorConfig {
    * number ≥ 0 (0 never holds); anything else is refused at init.
    */
   reapHoldMaxMs?: number;
-  /** System/built-in skills materialized into every session at LOWEST precedence
-   *  (an explicit or default-attached skill of the same id wins). Empty by default. */
-  builtinSkills?: ResolvedSkillForOrch[];
+  /** The skills AX itself ships, put into every sandbox when it opens. Empty by
+   *  default. A person's and the company's skills are not here: the runner lists
+   *  those itself. */
+  builtinSkills?: BuiltinSkill[];
   /**
    * Dev services on demand (spec §3). `enabled` (default FALSE: a preset
    * turns them on only when its sandbox backend can run a set): on-demand
@@ -367,22 +365,6 @@ export interface AgentInvokeInput {
   maxTurns?: number;
 }
 
-// JIT (design §7/§11.5) — apply a user-approved capability grant. All fields
-// are domain identifiers (a `skillId` is a catalog id); NO backend vocabulary
-// (sha/pod/socket/bucket/generation/session-row) and NO secret. The grant
-// widens only the user's OWN sandbox by exactly the vetted skill's declared
-// hosts/slots (decision #3); the secret lives in the host credential store
-// (TASK-35) and never enters this payload, the model, the transcript, or SSE.
-export interface ApplyCapabilityGrantInput {
-  conversationId: string;
-  userId: string;
-  agentId: string;
-  skillId: string;
-}
-export interface ApplyCapabilityGrantOutput {
-  attached: boolean;
-}
-
 // TASK-688 — Stop cancels the in-flight turn. Domain identifiers in, a boolean
 // out: NO backend vocabulary (session ids, inbox cursors, pod names) crosses
 // this hook. `interrupted:true` means "a stop is on its way to the turn" (queued
@@ -396,45 +378,6 @@ export interface AgentInterruptInput {
 export interface AgentInterruptOutput {
   interrupted: boolean;
 }
-
-// Phase 4 PR-B — authored-grant I/O. Structurally mirrors channel-web's local
-// copy (no cross-plugin import, I2). `applied:false, reason:'not-authored'`
-// signals the channel-web route to fall back to the catalog grant path.
-//
-// `shown?` is what the card displayed. Since TASK-100 a skill declares no
-// capabilities, so this grant only flips the authored draft to active and
-// never reads `shown`. The field stays on the input so the channel-web routes
-// keep their wire shape.
-export interface ApplyAuthoredCapabilityGrantInput {
-  /**
-   * The conversation whose session this grant ends (idle) or marks to restart
-   * at its next turn (a turn in flight, TASK-1127), so the next turn
-   * re-spawns with the now-approved caps. OPTIONAL (TASK-83): the in-chat card
-   * always supplies it, but the My Skills "approve early" path has no
-   * conversation — it approves a pending cap-skill BEFORE first use. When absent,
-   * the grant still writes the approval rows + flips the skill active; it simply
-   * skips the warm-session retire / live-widen (there's nothing live to widen),
-   * and the user's next turn cold-spawns with the skill already approved.
-   */
-  conversationId?: string;
-  userId: string;
-  agentId: string;
-  skillId: string;
-  /** What the card displayed. Unread: see the note above. */
-  shown?: { hosts: string[]; slots: string[]; npm: string[]; pypi: string[] };
-}
-export type ApplyAuthoredCapabilityGrantOutput =
-  | {
-      applied: true;
-      /**
-       * True when the conversation's session was ended now or will restart at
-       * its next turn (marked now, also when ending it failed, or by a turn
-       * in flight, on the session it runs on; TASK-1127); false when there
-       * was no session and no turn in flight.
-       */
-      respawned: boolean;
-    }
-  | { applied: false; reason: 'not-authored' };
 
 // Shapes of the peer hooks we bus.call. Duplicated structurally on purpose —
 // I2 forbids cross-plugin imports. Drift would surface as a runtime shape
@@ -550,18 +493,6 @@ interface AgentRecord extends AgentLimitSettings {
    */
   requiredCredentials?: Record<string, { ref: string; kind: string }>;
   /**
-   * Phase 1 (skill-install) — admin-managed skills attached to this agent.
-   * The orchestrator resolves each via `skills:resolve` before
-   * `proxy:open-session` and unions their allowedHosts + merges
-   * credentialBindings into the proxy call. Empty/absent means no
-   * installed skills (back-compat for older agent rows that pre-date
-   * the skill_attachments column).
-   */
-  skillAttachments?: Array<{
-    skillId: string;
-    credentialBindings: Record<string, string>;
-  }>;
-  /**
    * TASK-107 — the connector ids this agent is attached to (the agent row's
    * `connector_attachments` store, replacing TASK-98's `mcpConfigIds` stopgap).
    * Forwarded to `connectors:list-effective`, which resolves each; the
@@ -617,18 +548,21 @@ function parseIdentityAtSpawn(raw: unknown): AgentIdentityAtSpawn | null {
   return { identity, soul, instructions, bootstrap: state };
 }
 
-// skills:resolve — registered by @ax/skills. Duplicated structurally per I2
-// (no @ax/skills import). The orchestrator calls this when the agent has
-// skillAttachments and the service is registered.
-interface SkillsResolveInput {
-  skillIds: string[];
-  /** When provided, user-scoped skills for this user override same-id globals. */
-  ownerUserId?: string;
+// skills:for-turn — registered by @ax/skills: the skills of the person a turn
+// runs for plus the company's, or only the company's when an outsider asked.
+// The runner lists them itself; here only a change matters, so the mirror (I2,
+// no @ax/skills import) has just the fields that show one.
+interface SkillsForTurnInput {
+  userId: string;
+  outsider: boolean;
 }
-// Structural mirror of @ax/skills McpServerSpec (I2 — no cross-plugin imports).
-// The orchestrator does NOT re-validate; trust comes from skills:resolve having
-// already parsed the manifest. The sandbox schemas (k8s + subprocess) do the
-// boundary re-validation downstream.
+interface SkillsForTurnOutput {
+  skills: Array<{ id: string; revision: string; title: string }>;
+}
+
+// Structural mirror of the shared MCP server spec (I2 — no cross-plugin
+// imports). The orchestrator does NOT re-validate; the sandbox schemas (k8s +
+// subprocess) do the boundary re-validation downstream.
 interface McpServerSpecForOrch {
   name: string;
   transport: 'http';
@@ -637,65 +571,14 @@ interface McpServerSpecForOrch {
   credentials: Array<{ slot: string; kind: string; description?: string; account?: string }>;
   headers?: Record<string, string>;
 }
-export interface ResolvedSkillForOrch {
+
+/** A skill AX itself ships (`ChatOrchestratorConfig.builtinSkills`). */
+export interface BuiltinSkill {
   id: string;
   bodyMd: string;
   manifestYaml: string;
-  // JIT Phase 1a — extra (non-SKILL.md) bundle files from skills:resolve.
-  // Optional + `?? []` at the construction site for back-compat with a
-  // skills:resolve impl that predates the bundle field.
+  /** Its other files, besides SKILL.md. */
   files?: { path: string; contents: string }[];
-  // TASK-92 / TASK-111 — the skill's top-level `connectors[]` soft-dependency
-  // reference list (a flat list of opaque connector-id slugs). @ax/skills'
-  // `skills:resolve` returns this (ResolvedSkill.connectors); the mirror surfaces
-  // it so the orchestrator resolves each referenced connector into sandbox caps
-  // via `connectors:resolve` (the skill→connector cap-resolution bridge — see
-  // resolveSkillReferencedConnectors). TASK-100 — this is the ONLY reach a skill
-  // declares now (the capability block was removed). Optional + `?? []` at the
-  // read site for back-compat with a projection that predates the field. NEVER
-  // carries backing-mechanism vocab (just connector-id slugs).
-  connectors?: string[];
-}
-interface SkillsResolveOutput {
-  skills: ResolvedSkillForOrch[];
-}
-
-// agents:resolve-authored-skills — registered by @ax/agents (Phase 3 A2).
-// Returns the agent's own self-authored draft skills (quarantine-filtered).
-// Duplicated structurally per I2 (no @ax/agents import). Conditionally called via
-// bus.hasService — NOT declared in the manifest, same convention as
-// skills:resolve / skills:list-defaults.
-/** Authored-draft projection mirror (structurally mirrors @ax/agents'
- * AuthoredResolvedSkill — NOT an import, per invariant #2). Adds `description`
- * (used for context/logging).
- *
- * TASK-100 — a skill declares no capabilities, so there is no per-skill
- * `proposalDelta` and no per-skill capability approval card: a model-authored
- * skill is zero-reach instruction scaffolding, and its connectors' reach is
- * an admin defines when it creates the connector. The skill's connectors[] (inherited from
- * ResolvedSkillForOrch) feed the skill→connector bridge. */
-export interface AuthoredResolvedSkillForOrch extends ResolvedSkillForOrch {
-  description: string;
-  /** Gate verdict (TASK-76, §D3). Only `active` skills materialize their bytes
-   * into the spawn union; a `pending` skill projects NOTHING (no body, no
-   * name/description in context). Optional for back-compat with an agents
-   * projection that predates the field (defaults to `active`). */
-  status?: 'active' | 'pending';
-}
-interface AgentsResolveAuthoredSkillsOutput {
-  skills: AuthoredResolvedSkillForOrch[];
-}
-
-// skills:list-user-attachments — registered by @ax/skills (TASK-33).
-// Duplicated structurally per I2 (no @ax/skills import). Conditionally called
-// via bus.hasService — NOT declared in the manifest, same convention as
-// skills:resolve / skills:list-defaults.
-interface SkillsListUserAttachmentsInput {
-  userId: string;
-  agentId: string;
-}
-interface SkillsListUserAttachmentsOutput {
-  attachments: Array<{ skillId: string; credentialBindings: Record<string, string> }>;
 }
 
 // host-grants:list — duplicated structurally per I2 (no @ax/host-grants
@@ -795,18 +678,6 @@ interface HttpEgressEventLike {
     | 'tls-error'
     | 'request-body-too-large'
     | 'proxy-auth';
-}
-
-// TASK-74 — the `skills:proposed` notify the host fires after a successful
-// skills:propose write. Storage-agnostic ids; the orchestrator marks the
-// PROPOSING session (read from ctx.sessionId, stamped by the IPC server from the
-// runner's bearer token) for re-spawn next turn. Re-declared here per I2 (no
-// @ax/skills import); the field shape mirrors @ax/skills' SkillsProposedEvent.
-interface SkillsProposedLike {
-  ownerUserId: string;
-  agentId: string;
-  skillId: string;
-  status: 'active' | 'pending' | 'quarantined';
 }
 
 // AgentConfig (sent through sandbox:open-session and persisted on the session
@@ -1123,42 +994,39 @@ interface InstalledSkillForSandbox {
   id: string;
   /**
    * JIT Phase 1a — the skill bundle as a FILE TREE. The first file is the
-   * reconstructed `SKILL.md` ('---\n' + manifestYaml + '---\n' + bodyMd);
-   * any extra (non-SKILL.md) files resolved from the store ride after it.
+   * `SKILL.md`, made from the manifest and body by `buildSkillMd`, which leaves
+   * out every manifest key an agent CLI could act on. Any extra (non-SKILL.md)
+   * files ride after it.
    * Replaces the former single `skillMd` string so a skill can carry scripts /
    * data / templates, not just instructions.
    */
   files: { path: string; contents: string }[];
   /**
-   * Phase B (capabilities.mcpServers) — bundled MCP servers declared by the
-   * skill's manifest. Sandbox plugins materialize one `.mcp.json` per skill
-   * alongside SKILL.md so the SDK auto-discovers bundled MCP servers via
-   * its `'project'` setting source. Empty array when the manifest omits
-   * `capabilities.mcpServers` — every entry stays grouped per-skill (no
-   * cross-skill union; the `.mcp.json` shape is per-directory).
+   * The MCP servers a connector's entry brings. A skill's entry has none
+   * (TASK-1391). The sandbox writes them to a `.mcp.json` next to that entry's
+   * SKILL.md, and the runner loads them from there itself
+   * (agent-runner-core/projected-mcp-servers.ts).
    */
   mcpServers: McpServerSpecForOrch[];
   /**
-   * TASK-14 (CLI-1 part 2) — the skill's top-level `capabilities.allowedHosts`
-   * + `capabilities.credentials` slots, forwarded so the runner can wire
-   * skill-declared credentials into `git`'s HTTP Basic auth (a host-scoped
+   * TASK-14 (CLI-1 part 2) — the connector's `capabilities.allowedHosts` +
+   * `capabilities.credentials` slots, forwarded so the runner can wire its
+   * credentials into `git`'s HTTP Basic auth (a host-scoped
    * `url.<base>.insteadOf` rewrite carrying the `ax-cred:<hex>` placeholder for
    * each credentialed host). Without this, `git clone https://<host>/...` over
    * the proxy bails with "could not read Username" because git — unlike the
    * model's explicit `$SLOT` curl usage — never sends the placeholder. Only the
    * opaque placeholder is wired (real secrets stay host-side, I1); the rewrite
-   * is scoped to the declared hosts only (I5). The orchestrator already has
-   * both arrays from `skills:resolve`; threading them avoids re-parsing the
-   * SKILL.md YAML at the runner's trust boundary.
+   * is scoped to the declared hosts only (I5). A skill's entry has none.
    */
   allowedHosts: string[];
   /**
-   * TASK-86 — `slot` is the BARE env-var name the skill reads (e.g.
-   * `LINEAR_API_KEY`); `placeholder` is the skill's OWN resolved
-   * `ax-cred:<hex>` token, threaded so git HTTP-Basic wiring uses the skill's
-   * own credential even when another skill won the flat-env stamp for the same
-   * bare name. Optional + back-compat: when absent, git wiring falls back to
-   * `envMap[slot]` (the pre-TASK-86 path).
+   * TASK-86 — `slot` is the BARE env-var name (e.g. `LINEAR_API_KEY`);
+   * `placeholder` is the connector's OWN resolved `ax-cred:<hex>` token,
+   * threaded so git HTTP-Basic wiring uses its own credential even when another
+   * connector won the flat-env stamp for the same bare name. Optional +
+   * back-compat: when absent, git wiring falls back to `envMap[slot]` (the
+   * pre-TASK-86 path).
    */
   credentials: Array<{ slot: string; kind: 'api-key'; placeholder?: string | undefined }>;
 }
@@ -1214,11 +1082,12 @@ interface OpenSessionInput {
    */
   proxyConfig: ProxyConfig;
   /**
-   * Phase 1 (skill-install) — installed-skill SKILL.md files to materialize
-   * inside the sandbox at $CLAUDE_CONFIG_DIR/skills/<id>/SKILL.md. The
-   * sandbox plugin writes them BEFORE spawning the runner; the SDK's
-   * 'user' source discovers them at boot. Empty/absent means no skills
-   * to materialize (Phase 0's empty skills/ dir is left as-is).
+   * SKILL.md files to materialize inside the sandbox at
+   * $CLAUDE_CONFIG_DIR/skills/<id>/SKILL.md: AX's built-in skills, and one per
+   * connector. The sandbox plugin writes them BEFORE spawning the runner; the
+   * SDK's 'user' source discovers them at boot. Empty/absent means none. A
+   * person's and the company's skills don't come this way: the runner lists
+   * those itself.
    */
   installedSkills?: InstalledSkillForSandbox[];
   /**
@@ -1539,7 +1408,7 @@ export const CHAT_START_SUBSCRIBER_TIMEOUT_MS = 60_000;
  * turn to settle instead of reading on return (the TASK-514 trap).
  *
  * WHAT IS NOT BOUNDED, on purpose, because something else already bounds it:
- * @ax/skill-broker's request_capability card (inside a tool with a 30 s
+ * @ax/skill-broker's request_connector card (inside a tool with a 30 s
  * service timeout) and @ax/channel-web's dispatch-failed turn-error
  * (fire-and-forget; nobody awaits it).
  *
@@ -1690,27 +1559,23 @@ function resolveRunnerBinary(
 // ---------------------------------------------------------------------------
 // JIT smart-defaults (Part II §P4, TASK-51) — the always-on broker host-tools.
 //
-// `search_catalog` (read-only catalog search) + `request_capability`
-// (shape-validated, human-in-the-loop capability request) ship in
-// `@ax/skill-broker` (TASK-34/35) and are wired into presets/k8s. To make
-// just-in-time capability acquisition a real DEFAULT, we lock them into every
-// MULTI-TENANT agent's effective `allowedTools` at session-open below.
+// `request_connector` ships in `@ax/skill-broker` and is wired into
+// presets/k8s. Asking for a connector it lacks is something every agent can do,
+// so we lock it into every MULTI-TENANT agent's effective `allowedTools` at
+// session-open below.
 //
 // I2 (no cross-plugin imports): the orchestrator deps are only `@ax/core` +
 // `@ax/sandbox-protocol`, so these are a LOCAL mirror of the broker's
-// `SEARCH_CATALOG_DESCRIPTOR.name` / `REQUEST_CAPABILITY_DESCRIPTOR.name` and
-// @ax/tool-skill-propose's `SKILL_PROPOSE_TOOL_NAME` (the sources of truth) —
-// duplicated structurally with this comment, the same posture TASK-34 used to
-// mirror the candidate shape. `install_authored_skill` (the broker's open-mode
-// 3rd tool, gated behind allow_user_installed_skills) is intentionally EXCLUDED.
+// `REQUEST_CONNECTOR_DESCRIPTOR.name` and @ax/tool-skill-propose's
+// `SKILL_PROPOSE_TOOL_NAME` (the sources of truth).
 //
 // TASK-76: `skill_propose` is added here so a NON-WILDCARD tenant agent can
-// author skills too. The descriptor is registered host-side via tool:register;
+// offer skills too. The descriptor is registered host-side via tool:register;
 // a wildcard agent already sees the whole catalog (incl. skill_propose), but a
 // non-wildcard agent sees only its explicit list + these always-on tools — so
-// without this it could never invoke skill_propose. The host `skills:propose`
-// gate (re-validate + scan + classify) is the real boundary; tool visibility
-// isn't a grant.
+// without this it could never call skill_propose. The tool saves nothing: the
+// host's `skills:propose` checks the draft, and only the person's own yes saves
+// it. Tool visibility isn't a grant.
 //
 // TASK-95: `connector_propose` joins for the SAME reason — a non-wildcard tenant
 // agent must be able to author CONNECTORS (the access the connectors-first-class
@@ -1718,31 +1583,32 @@ function resolveRunnerBinary(
 // (persists a PENDING draft for the admins' queue, zero reach) is the real
 // boundary; tool visibility isn't a grant. Mirror of the skill_propose addition.
 // Mirrored in packages/channel-web/src/lib/agent-tool-areas.ts AUTOMATIC_TOOLS (hidden from the agent form's picker because the orchestrator adds them).
-const ALWAYS_ON_BROKER_TOOLS = [
-  'search_catalog',
-  'request_capability',
-  'skill_propose',
-  'connector_propose',
-] as const;
+const ALWAYS_ON_BROKER_TOOLS = ['request_connector', 'skill_propose', 'connector_propose'] as const;
 
-// TASK-1091 — the two broker tools that act for the agent's people: a clean
-// authored skill goes live with no human, and a connector request lands in the
-// admins' queue in the owner's name. An EXTERNAL turn (a person with no access
-// to the agent is present) is offered neither: withBrokerDefaults leaves them
-// out of a listed scope and outsiderToolScope hides them from the rest. The
-// host refuses both from such a turn anyway (the `skill.propose` IPC handler
-// and the `connector_propose` executor); this is catalog hygiene. A routine
-// keeps both: the skill-reflection routine's whole job is proposing skills.
-const PROPOSAL_TOOLS: readonly string[] = ['skill_propose', 'connector_propose'];
+// TASK-1091 — the broker tools that act for the agent's people: an offered
+// skill puts a card in front of the owner, a connector request lands in the
+// admins' queue in the owner's name, and `request_connector` puts a question in
+// front of the owner (its call is held on an unattended turn, so an outsider
+// could otherwise file one on the owner's Today). An EXTERNAL turn (a person
+// with no access to the agent is present) is offered none of them:
+// withBrokerDefaults leaves them out of a listed scope and outsiderToolScope
+// hides them from the rest. For the two proposals this is catalog hygiene: the
+// host refuses them from such a turn anyway (the `skill.propose` IPC handler and
+// the `connector_propose` executor). For `request_connector` hiding is what keeps
+// it off the owner's Today: a call on an unattended turn is held before its
+// executor runs, so the executor's own refusal only covers a call that skips the
+// hold. A routine keeps them: the skill-reflection routine's whole job is
+// offering skills.
+const PROPOSAL_TOOLS: readonly string[] = ['skill_propose', 'connector_propose', 'request_connector'];
 
-// TASK-1122 — everything an outsider's turn is offered no use for: the two
+// TASK-1122 — everything an outsider's turn is offered no use for: the
 // proposal tools plus the writes that persist for the agent's people, a routine
-// create/update/delete/fire and a published artifact or visual. Each is refused
-// host-side from an outsider's turn (the `@ax/routines` pre-call/execute gate,
-// the `artifact.publish` handler); hiding them here is catalog hygiene, never
-// the gate. A routine run and an attended turn (including a member's channel
-// turn) keep all of them. The routine names are a local mirror (I2: no import
-// from @ax/routines-contract), like ROUTINE_RUN_TOOLS.
+// create/update/delete/fire and a published artifact or visual. Each of those
+// writes is refused host-side from an outsider's turn (the `@ax/routines`
+// pre-call/execute gate, the `artifact.publish` handler); hiding them here is
+// catalog hygiene, never the gate. A routine run and an attended turn (including
+// a member's channel turn) keep all of them. The routine names are a local
+// mirror (I2: no import from @ax/routines-contract), like ROUTINE_RUN_TOOLS.
 const OUTSIDER_REFUSED_TOOLS: readonly string[] = [
   ...PROPOSAL_TOOLS,
   'routine_create',
@@ -1771,9 +1637,10 @@ const OUTSIDER_REFUSED_TOOLS: readonly string[] = [
 // - An agent made through the admin API can't be a wildcard
 //   (`rejectsWildcardScope` in packages/agents/src/admin-routes.ts refuses an
 //   empty-empty scope), so a team agent always carries an explicit list.
-// - `allowedTools` filters host tools at `tool:list` (@ax/mcp-client
-//   `filterByAgentScope`) and again in the runner (@ax/agent-runner-core's
-//   run-runner). Without this, a team agent's check-ins could never report.
+// - The agent's scope (`allowedTools` with `mcpConfigIds`) filters host tools
+//   at `tool:list` (@ax/mcp-client `filterByAgentScope`) and again, by the same
+//   rule, in the runner (@ax/agent-runner-core's run-runner). Without this, a
+//   team agent's check-ins could never report.
 // - Visibility isn't a grant. routine_report's host gate (TASK-907: @ax/routines
 //   `prepareReport`, checked again under locks by `routines:report`) refuses
 //   anywhere but a task's own check-in, so a repeat routine's run that calls
@@ -1798,7 +1665,7 @@ const ROUTINE_RUN_TOOLS = ['routine_report', 'routine_read_update'] as const;
  * the tool-dispatcher scope filter (`@ax/mcp-client` `filterByAgentScope`)
  * already reads as "expose the entire catalog" (incl. the broker tools). For
  * a wildcard agent we return `allowedTools` UNCHANGED — injecting the names
- * would flip "see everything" into "see only the two broker tools", shrinking
+ * would flip "see everything" into "see only the broker tools", shrinking
  * the dev/single-tenant loop's reachable catalog (a regression).
  *
  * So: inject iff the scope is already non-wildcard. That is exactly the gap —
@@ -1817,9 +1684,12 @@ const ROUTINE_RUN_TOOLS = ['routine_report', 'routine_read_update'] as const;
  *
  * `opts.external` (TASK-1091) is true only for an outsider's turn: the call
  * site passes `isOutsiderTurn(ctx)` (external, or a source this build doesn't
- * know). It leaves PROPOSAL_TOOLS out of the union. A proposal tool the agent
- * lists itself stays listed (removing it could empty the list into the
- * wildcard); outsiderToolScope hides it.
+ * know). It leaves PROPOSAL_TOOLS out of the union, which is all of today's
+ * broker tools. An agent scoped by mcpConfigIds alone keeps an empty list
+ * then, which both scope filters (`tool:list`'s and the runner's) read as "no
+ * native tools", never as the wildcard. A proposal tool the agent lists itself
+ * stays listed (removing it could empty the list into the wildcard);
+ * outsiderToolScope hides it.
  */
 export function withBrokerDefaults(
   allowedTools: readonly string[],
@@ -2025,22 +1895,13 @@ export function createOrchestrator(
 ): {
   runAgentInvoke(ctx: AgentContext, input: AgentInvokeInput): Promise<AgentOutcome>;
   onChatEnd(ctx: AgentContext, payload: { outcome: AgentOutcome }): Promise<void>;
-  onTurnEnd(ctx: AgentContext, payload?: { reqId?: string; foldedReqIds?: unknown }): void;
+  onTurnEnd(ctx: AgentContext, payload?: { reqId?: string; foldedReqIds?: unknown; role?: unknown }): void;
   onSessionTerminate(ctx: AgentContext, payload: { sessionId?: string }): Promise<void>;
-  applyCapabilityGrant(
-    ctx: AgentContext,
-    input: ApplyCapabilityGrantInput,
-  ): Promise<ApplyCapabilityGrantOutput>;
   interruptTurn(
     ctx: AgentContext,
     input: AgentInterruptInput,
   ): Promise<AgentInterruptOutput>;
-  applyAuthoredCapabilityGrant(
-    ctx: AgentContext,
-    input: ApplyAuthoredCapabilityGrantInput,
-  ): Promise<ApplyAuthoredCapabilityGrantOutput>;
   onHttpEgress(ctx: AgentContext, payload: HttpEgressEventLike): Promise<void>;
-  onSkillsProposed(ctx: AgentContext, event: SkillsProposedLike): Promise<void>;
   onSystemPromptAugmentChanged(ctx: AgentContext, payload: unknown): void;
   onAgentDeleted(ctx: AgentContext, payload: unknown): Promise<void>;
   onConnectorDeleted(ctx: AgentContext, payload: unknown): void;
@@ -2048,6 +1909,7 @@ export function createOrchestrator(
   onTurnSegmentEnd(ctx: AgentContext, payload: unknown): void;
   onToolPreCall(ctx: AgentContext, call: ToolCall): Promise<Rejection | undefined>;
   onChatResume(ctx: AgentContext, payload: unknown): void;
+  isListening(sessionId: string): boolean;
   restartWithServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
   stopServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
 } {
@@ -2106,30 +1968,21 @@ export function createOrchestrator(
   const stopRequestedReqIds = new Set<string>();
   // TASK-1127 — the conversation of every agent:invoke in flight: reqId →
   // ctx.conversationId, from the runAgentInvoke wrapper's first instruction
-  // to its finally. A skill grant asks `invokeInFlightFor` before it ends the
-  // conversation's session (retireOrMarkForSkillGrant). It must see a turn
-  // that the session-level signals can't see yet: one still being assembled
-  // or cold-spawning (no waiter before registerWaiter), and one routed into
-  // the session but not yet bound to the conversation (no active_req_id
-  // before its bind). Bounded by the wrapper's finally, like the two sets
-  // above, and in-memory + single-replica like them.
+  // to its finally. Before a changed skill list ends the conversation's
+  // session, it asks `invokeInFlightFor` about the conversation's OTHER
+  // requests (`replyRunning`). It must see a turn that the session-level
+  // signals can't see yet: one still being assembled or cold-spawning (no
+  // waiter before registerWaiter), and one routed into the session but not
+  // yet bound to the conversation (no active_req_id before its bind).
+  // Bounded by the wrapper's finally, like the two sets above, and in-memory
+  // + single-replica like them.
   const invokeConversationByReqId = new Map<string, string>();
-  function invokeInFlightFor(conversationId: string): boolean {
-    for (const inFlight of invokeConversationByReqId.values()) {
-      if (inFlight === conversationId) return true;
+  function invokeInFlightFor(conversationId: string | undefined, exceptReqId: string): boolean {
+    for (const [reqId, inFlight] of invokeConversationByReqId) {
+      if (inFlight === conversationId && reqId !== exceptReqId) return true;
     }
     return false;
   }
-  // TASK-1127 — reqIds of the agent:invokes that were in flight when a skill
-  // grant landed for their conversation (retireOrMarkForSkillGrant flags each
-  // one). The grant may have had no session to mark: it can't find a turn's
-  // session until that session is up (warm) and the row names it, and a
-  // failed row lookup marks only the sessions already warm (TASK-1150,
-  // markWarmSessionsOf). So a flagged turn marks the session it runs on
-  // itself (markIfSkillGrantFlagged): a cold spawn as soon as its session is
-  // up, any turn as it ends. Only ever holds reqIds of the registry above,
-  // and cleared by the same finally, so it is bounded the same way.
-  const skillGrantDuringReqIds = new Set<string>();
   // Reactive egress wall (TASK-37) — dedup raised host-grant cards per
   // (sessionId, host) so repeated 403s to the same blocked host don't spam the
   // stream with duplicate cards. Cleared per session in onSessionTerminate (the
@@ -2336,14 +2189,12 @@ export function createOrchestrator(
   ): Promise<void> {
     const sessionId = payload?.sessionId;
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
-    // If this session was marked to restart at its next turn (a skill proposed
-    // there, or a skill granted while a turn was in flight: TASK-1127), prune
-    // it now — the session is gone, so the entry would never be consumed and
+    // If no message may join this session any more (respawnSessions), prune the
+    // mark now — the session is gone, so the entry would never be consumed and
     // would leak indefinitely. BEFORE the waiter check below: a marked session
-    // usually goes idle, with no waiter left (the idle reaper; a grant ending
-    // it once its turn is over), and that early return would skip this. Both
-    // session stores refuse a second `session:create` for an id, so the mark
-    // of a live session is never pruned by an old session's teardown.
+    // usually has no waiter left, and that early return would skip this. Both
+    // session stores refuse a second `session:create` for an id, so the mark of
+    // a live session is never pruned by an old session's teardown.
     respawnSessions.delete(sessionId);
     // Dev services on demand — a terminated sandbox gives back its cap slot,
     // busy or idle (before the waiter check's early return, like the mark).
@@ -2369,6 +2220,7 @@ export function createOrchestrator(
     skippedConnectorsBySession.delete(sessionId);
     rotationFailedSessions.delete(sessionId);
     forgetSessionConnectors(sessionId);
+    turnSkillsBySession.delete(sessionId);
   }
 
   // Reactive egress wall (TASK-37) — turn an allowlist-MISS 403 into the
@@ -2418,46 +2270,6 @@ export function createOrchestrator(
         reqId,
       });
     }
-  }
-
-  // TASK-74 — skills:proposed subscriber. The host fires this after a successful
-  // skills:propose write (the agent authored a skill THIS turn). A skill becomes
-  // visible only at the NEXT spawn (the runner freezes the projection at spawn,
-  // design §D6), so we MARK the proposing session dirty and let the next turn's
-  // routing retire it + fresh-spawn (safe between turns; a mid-turn terminate
-  // would hang the SSE — the Fault-A class bug). This REPLACES the old
-  // trigger on committed draft-skill files (TASK-74 moved skill authoring to
-  // the skills store).
-  //
-  // The proposing session is `ctx.sessionId` — the IPC server stamped the
-  // runner's bearer-resolved session onto ctx before the skill.propose handler
-  // ran, and skills:propose fires this notify on that same ctx. We mark on ANY
-  // status: an `active` free-path skill must re-spawn to load; a `pending` skill
-  // re-spawns after the approval grant, which ALSO restarts the session
-  // (belt-and-suspenders — the approval grant ends an idle session or marks a
-  // busy one, and marking here covers the case where the human approves on the
-  // SAME turn boundary). A `quarantined` skill won't project, but a harmless
-  // re-spawn is cheaper than special-casing.
-  async function onSkillsProposed(
-    ctx: AgentContext,
-    _event: SkillsProposedLike,
-  ): Promise<void> {
-    const sid = ctx.sessionId;
-    // TASK-411: the third arm used to be `sid !== 'ipc-server'`. It never
-    // matched anything — 'ipc-server' was one IPC listener's placeholder
-    // AGENT id, never a sessionId (@ax/ipc-server's pre-auth ctx carries the
-    // listener's real owning sessionId), and @ax/ipc-http's sibling literal
-    // 'ipc-http' was not covered either way. Dropped rather than "fixed":
-    // guarding a session id against an agent-id literal is the same
-    // one-transport census that let the real pooling bug through. An
-    // owner-less session is refused upstream, at the handlers that need an
-    // owner; a harmless re-spawn mark is not one of them.
-    if (sid !== undefined && sid.length > 0) {
-      respawnSessions.add(sid);
-    }
-    // TASK-100 — a proposed skill no longer fires a per-skill capability card
-    // (a skill declares no caps), so there is no proposing-conversation to
-    // remember; the re-spawn mark above is the whole effect.
   }
 
   const chatTimeoutMs = config.chatTimeoutMs ?? DEFAULT_CHAT_TIMEOUT_MS;
@@ -2697,6 +2509,9 @@ export function createOrchestrator(
           'session:queue-work', ctx, { sessionId, entry: { type: 'cancel' } },
         )
         .catch((err) => {
+          // Nothing tells the runner to stop, so it still reads its inbox. The kill below ends it, unless a
+          // message comes first, and then it goes on answering.
+          cancelledSessions.delete(sessionId);
           ctx.logger.warn('keepalive_reap_cancel_failed', { sessionId, err });
         });
     }
@@ -2711,13 +2526,13 @@ export function createOrchestrator(
 
   // TASK-1150 — the request the conversation's row binds to this session, or
   // null. That binding is the host's durable "a turn may be running"
-  // (agent:interrupt and the skill grant read it the same way), and the only
-  // sign of a decision continuation, which has no agent:invoke. Host-written
-  // only: a channel binds it when it posts a turn or approves a continuation,
-  // this orchestrator when it routes or spawns one, and @ax/conversations
-  // clears it when that turn ends. Read with the entry's spawn-time
-  // conversation and user, never the arming ctx's. Null with no conversation
-  // on the entry or no conversations:get. Throws what the read throws.
+  // (agent:interrupt reads it the same way), and the only sign of a decision
+  // continuation, which has no agent:invoke. Host-written only: a channel
+  // binds it when it posts a turn or approves a continuation, this
+  // orchestrator when it routes or spawns one, and @ax/conversations clears it
+  // when that turn ends. Read with the entry's spawn-time conversation and
+  // user, never the arming ctx's. Null with no conversation on the entry or no
+  // conversations:get. Throws what the read throws.
   async function turnBoundTo(
     ctx: AgentContext,
     sessionId: string,
@@ -2841,56 +2656,14 @@ export function createOrchestrator(
     return () => clearInterval(interval);
   }
 
-  // Sessions whose skills changed must re-spawn next turn (the runner reads
-  // skills only at spawn, "frozen at spawn", design §D6). Two producers, both
-  // MARK-ONLY: the skills:proposed subscriber, for a session that proposed a
-  // skill this turn (see onSkillsProposed; TASK-74 replaced the old trigger on
-  // committed draft-skill files), and a skill grant that lands while a turn
-  // is in flight (retireOrMarkForSkillGrant, TASK-1127; a grant ends an idle
-  // session at once instead, and a turn it flagged marks the session it runs
-  // on itself: markIfSkillGrantFlagged). Consumed (terminate + fresh spawn) at
-  // the next turn's routing decision. In-memory + single-replica — same
-  // posture as the warm-session map.
+  // Warm sessions that are being closed but may still run, and still be named by
+  // their conversation: one whose terminate failed, and one that is killed
+  // because it didn't take the message that opened it. No message may join one;
+  // the next that is routed there gets a fresh sandbox instead. In-memory +
+  // single-replica — same posture as the warm-session map. A skill a person
+  // saved needs no mark: every message compares the turn's skill list with the
+  // one its session opened with (changedTurnSkillsKey).
   const respawnSessions = new Set<string>();
-
-  // TASK-1127 — a turn a skill grant flagged (skillGrantDuringReqIds) marks
-  // the session it runs on, because the grant may not have been able to.
-  // Asked when a cold spawn's session comes up, before any turn can be routed
-  // into it, and when any turn ends. A session already marked is left alone,
-  // so a flagged turn never re-marks it (the grant's own mark logs on its own
-  // path, so one grant can still log twice). Only a warm session: its handle.exited
-  // cleanup prunes the mark when it goes, so a mark can't outlive it.
-  function markIfSkillGrantFlagged(ctx: AgentContext, sessionId: string): void {
-    if (!skillGrantDuringReqIds.has(ctx.reqId)) return;
-    if (!warmSessions.has(sessionId) || respawnSessions.has(sessionId)) return;
-    respawnSessions.add(sessionId);
-    ctx.logger.info('skill_grant_restart_deferred', { sessionId });
-  }
-
-  // TASK-1150 — a skill grant whose row read failed (retireOrMarkForSkillGrant)
-  // can't tell which session serves the conversation, or whether it's busy.
-  // So it marks every warm session this host opened for that conversation AND
-  // that user, by the ids the entry recorded at spawn: a mark restarts a
-  // session only at its next routed turn, and never cuts the turn running
-  // there. The user filter keeps the grant from marking anyone else's session,
-  // even for a caller that skipped its ownership check (its own ACL'd read is
-  // the one that failed). A session already marked is left alone, so it logs
-  // once. True when such a session is marked, now or already.
-  function markWarmSessionsOf(
-    ctx: AgentContext,
-    conversationId: string,
-    userId: string,
-  ): boolean {
-    let found = false;
-    for (const [sessionId, entry] of warmSessions) {
-      if (entry.conversationId !== conversationId || entry.userId !== userId) continue;
-      found = true;
-      if (respawnSessions.has(sessionId)) continue;
-      respawnSessions.add(sessionId);
-      ctx.logger.info('skill_grant_restart_deferred', { sessionId });
-    }
-    return found;
-  }
 
   // TASK-612 — the second reason a warm session is retired at its next turn:
   // its system prompt is older than something it carries. @ax/agents fires
@@ -2928,6 +2701,20 @@ export function createOrchestrator(
   // conversation to it, so a turn routed while it opens must see its mode.
   // Dropped wherever `augmentGenBySession` is. Same single-replica posture.
   const spawnModeBySession = new Map<string, SpawnMode>();
+
+  // The session an invoke will open its sandbox under, from the invoke's first
+  // moment until the open starts. The conversation can name it all that time.
+  const sessionsToOpen = new Set<string>();
+
+  // Whether what is put in a session's inbox will be read. The store calls a
+  // session alive until somebody ends it, and nobody does for one whose sandbox
+  // went with a host restart, or that an earlier host process ran (a message
+  // reopens those, `host-session-lost`). So it has to be one that this process
+  // opened and hasn't seen end, or is about to open, and that isn't being closed.
+  function isListening(sessionId: string): boolean {
+    const isOurs = spawnModeBySession.has(sessionId) || sessionsToOpen.has(sessionId) || openingSessions.has(sessionId);
+    return isOurs && !respawnSessions.has(sessionId) && !cancelledSessions.has(sessionId);
+  }
 
   /**
    * TASK-1091 — true when `sessionId` must not serve this turn: it was spawned
@@ -3039,11 +2826,9 @@ export function createOrchestrator(
   // TASK-833 — the row cannot see a connector DELETED, its capabilities EDITED,
   // or the owner's legacy-owned set changing. So the session also records a
   // fingerprint of the connectors it actually FOLDED at spawn, and a routed
-  // turn re-resolves the same set (the row's attachments / exclusions plus the
-  // skill-referenced ids it folded) and compares — one `connectors:list-
-  // effective` read per warm turn, asked only when nothing cheaper already
-  // retires the session. A failed skill `connectors:resolve` yields fewer
-  // connectors, so it reads as "changed" and costs one extra re-spawn.
+  // turn resolves the row's attachments / exclusions again and compares — one
+  // `connectors:list-effective` read per warm turn, asked only when nothing
+  // cheaper already retires the session.
   // TASK-1266 — a `connectors:list-effective` read that throws is "unknown",
   // not "changed": a session whose spawn listed connectors keeps them for that
   // one turn, unverified, and is retired if the next routed read throws too.
@@ -3056,12 +2841,8 @@ export function createOrchestrator(
     selectionKey: string;
     /** TASK-833 — `connectorSetFingerprint` of every connector resolved at spawn. */
     fingerprint: string;
-    /** Skill-referenced connector ids the spawn resolved (re-resolved per turn). */
-    skillConnectorIds: string[];
     /** Connector id → its tool namespaces, for matching `connectors:deleted`. */
     connectors: Map<string, Set<string>>;
-    /** TASK-1266 — the spawn's `connectors:list-effective` listed at least one connector (false: none, or the read threw). */
-    listedAtSpawn: boolean;
     /** TASK-1266 — the last routed read threw and the session was kept, unverified. */
     keptOverFailedRead: boolean;
   }
@@ -3091,8 +2872,6 @@ export function createOrchestrator(
     sessionId: string,
     agent: AgentRecord,
     connectors: readonly ResolvedConnectorForOrch[],
-    skillConnectorIds: Iterable<string>,
-    listedAtSpawn: boolean,
   ): void {
     const byId = new Map<string, Set<string>>();
     for (const c of connectors) {
@@ -3105,9 +2884,7 @@ export function createOrchestrator(
     connectorStateBySession.set(sessionId, {
       selectionKey: connectorSelectionKey(agent),
       fingerprint: connectorSetFingerprint(connectors),
-      skillConnectorIds: [...new Set(skillConnectorIds)],
       connectors: byId,
-      listedAtSpawn,
       keptOverFailedRead: false,
     });
   }
@@ -3134,16 +2911,13 @@ export function createOrchestrator(
    * A read that works clears the mark and compares as usual, so a change made
    * while the read was failing is caught then.
    *
-   * When the spawn listed nothing (its read threw, or the agent had none), a
-   * failed read resolves exactly what the spawn resolved: the skill-referenced
-   * connectors, deduped against nothing. So it is compared as before. That
-   * still checks everything the sandbox holds, and costs no cold start.
+   * When the spawn listed nothing (its read threw, or the agent had none), the
+   * sandbox holds no connector to be unsure about, and a failed read compares
+   * equal to it. So the session stays, at no cold start.
    *
-   * Only a thrown list read is "unknown": a failed skill `connectors:resolve`
-   * still yields fewer connectors and reads as changed (TASK-1234). Whatever
-   * the read does, a kept turn still gets the other checks: `connectors:deleted`,
-   * the agent row's selection (`connectorSelectionChanged`) and the TASK-860
-   * credential re-resolve.
+   * Whatever the read does, a kept turn still gets the other checks:
+   * `connectors:deleted`, the agent row's selection (`connectorSelectionChanged`)
+   * and the TASK-860 credential re-resolve.
    */
   async function foldedConnectorsChanged(
     ctx: AgentContext,
@@ -3161,22 +2935,122 @@ export function createOrchestrator(
       agent.connectorExclusions ?? [],
       () => { read.failed = true; },
     );
-    if (read.failed && atSpawn.listedAtSpawn) {
-      // Unknown. No skill-referenced resolve: against a spawn that deduped the
-      // listed ids, its result can't be compared. Marked before the log line.
+    if (read.failed && atSpawn.connectors.size > 0) {
+      // Unknown. Marked before the log line.
       const retired = atSpawn.keptOverFailedRead;
       atSpawn.keptOverFailedRead = true;
       ctx.logger.warn('connectors_routing_read_failed', { sessionId, retired });
       return retired;
     }
     if (!read.failed) atSpawn.keptOverFailedRead = false;
-    const skillReferenced = await resolveSkillReferencedConnectors(
-      bus,
-      ctx,
-      atSpawn.skillConnectorIds,
-      new Set(effective.map((c) => c.id)),
+    return connectorSetFingerprint(effective) !== atSpawn.fingerprint;
+  }
+
+  // Skills are read when a sandbox opens: the runner lists the turn's skills
+  // once, as it starts. So one that is added, edited or removed later reaches
+  // the agent only in a new sandbox. Each session keeps the key of the list it
+  // opened with, and a routed turn reads the list again and compares.
+  //
+  // The runner reads its list a moment after we read ours. A skill saved in
+  // between leaves the older list on record here, so the next message opens one
+  // sandbox more than it needed to. That is the safe way round: the other one
+  // would leave an agent with an old list, and us sure it had the new one.
+  //
+  // A title can have its author's name in it, and looking that up can fail.
+  // `skills:for-turn` then gives the last name it knew, so a name that is in our
+  // list is in the runner's too.
+  interface SessionTurnSkills {
+    /** `readTurnSkillsKey` when the session opened. */
+    key: string | null;
+    /** `resumeSeq` at that point: the continuations after it run in this session. */
+    resumeSeq: number;
+  }
+  // Same lifetime as `connectorStateBySession`.
+  const turnSkillsBySession = new Map<string, SessionTurnSkills>();
+
+  /**
+   * One string for the skills of this turn: their ids, revisions and titles, in no
+   * particular order. The agent is told the title too, and it can change without the
+   * skill: its author gets another name, or somebody shares one called the same.
+   *
+   * Null when we can't tell, which is not the same as no skills: the read failed, or
+   * nothing here has skills at all (a preset without @ax/skills). It never throws: a
+   * chat runs either way.
+   */
+  async function readTurnSkillsKey(ctx: AgentContext): Promise<string | null> {
+    if (!bus.hasService('skills:for-turn')) return null;
+    try {
+      const { skills } = await bus.call<SkillsForTurnInput, SkillsForTurnOutput>('skills:for-turn', ctx, {
+        userId: ctx.userId,
+        outsider: isOutsiderTurn(ctx),
+      });
+      return JSON.stringify(skills.map((s) => JSON.stringify([s.id, s.revision, s.title])).sort());
+    } catch (err) {
+      // Name and code only: a message could carry somebody's skill text.
+      ctx.logger.warn('turn_skills_read_failed', { ...errorLogFields(err) });
+      return null;
+    }
+  }
+
+  /**
+   * True while this session may be writing a reply, or be about to.
+   *
+   * One of the conversation's other messages is being answered, or is on its
+   * way here. On its way counts: it may have read the conversation already, and
+   * would still come to this session after we closed it. So of two messages
+   * sent at once, neither closes it, and the one after them does.
+   *
+   * Or the agent carries on after a decision, which no message of ours waits
+   * for: an approval (`resumedContinuations`) or a No (`unfollowedResumes`).
+   * forgetEndedContinuations hears when such a reply ends. Two never say so by
+   * themselves: one that never ran, because we record it before it is delivered
+   * and that can fail, and a No that was answered in a reply already running,
+   * because it has no request id to be named by. Both are over at the latest when a
+   * later message has its answer.
+   *
+   * Until then they count for a while. By default that is 15 minutes for a No, 45
+   * for an approval: `turnMs` for a reply before it, then `idleMs` until the idle
+   * reaper ends the sandbox, which holds off for `reapHoldMs` when the conversation
+   * names the request, as it can only for an approval. We chose that, it is no
+   * proof: a message that joins starts the reaper's times again. The agent's turn
+   * limit does not end such a reply.
+   */
+  function replyRunning(ctx: AgentContext, sessionId: string, limits: EffectiveLimits): boolean {
+    if (invokeInFlightFor(ctx.conversationId, ctx.reqId)) return true;
+    const openedAtResumeSeq = turnSkillsBySession.get(sessionId)?.resumeSeq ?? Infinity;
+    const mayRunFor = (longestMs: number) => (r: ResumedReply) =>
+      r.conversationId === ctx.conversationId &&
+      r.agentId === ctx.agentId &&
+      r.seq > openedAtResumeSeq &&
+      r.at > performance.now() - longestMs;
+    // The times the reaper goes by here, not the ones this message comes with.
+    const { idleMs, reapHoldMs } = warmSessions.get(sessionId) ?? limits;
+    const unheldMs = limits.turnMs + idleMs;
+    return (
+      unfollowedResumes.some(mayRunFor(unheldMs)) ||
+      [...resumedContinuations.values()].some(mayRunFor(unheldMs + reapHoldMs))
     );
-    return connectorSetFingerprint([...effective, ...skillReferenced]) !== atSpawn.fingerprint;
+  }
+
+  /**
+   * The key of the turn's skills when they are not the ones this session opened
+   * with, else null.
+   *
+   * A list we can't read changes nothing: the session keeps the skills it has.
+   * A session that opened while the list couldn't be read has no key, so the
+   * first read that works counts as a change. The caller opens the next
+   * sandbox with the key this returns, so that happens once, not at every
+   * message.
+   *
+   * We never cut a reply for this (`replyRunning`, which the caller asks). The
+   * message then joins it here, with this session's skills, and the one after
+   * compares again.
+   */
+  async function changedTurnSkillsKey(ctx: AgentContext, sessionId: string): Promise<string | null> {
+    const opened = turnSkillsBySession.get(sessionId);
+    if (opened === undefined) return null;
+    const key = await readTurnSkillsKey(ctx);
+    return key === opened.key ? null : key;
   }
 
   // TASK-877 — revoke a connector-deleted session's credentials the moment it
@@ -3527,8 +3401,31 @@ export function createOrchestrator(
   // conversation meanwhile finds that id on the row; it must neither retire
   // it (it isn't warm on this host yet) nor spawn a second sandbox beside it
   // (it isn't alive yet). It waits for this promise, which always resolves,
-  // then reads the row again (routeCandidateAfterOpening).
+  // then reads the row again.
   const openingSessions = new Map<string, Promise<void>>();
+  // The same when the routing retires a session: from that decision until the
+  // message that caused it is in the new sandbox. By conversation, not by session:
+  // a message that was just joining the old session can still put it back on the
+  // row (the routed path's bind has no condition), and closing that session then
+  // leaves the row naming none.
+  const retiringConversations = new Map<string, Promise<void>>();
+  /** Turns that find `id` in `holds` wait, until the function this returns is called. */
+  function holdRouting(holds: Map<string, Promise<void>>, id: string): () => void {
+    const held = newDeferred<void>();
+    holds.set(id, held.promise);
+    return () => {
+      if (holds.get(id) === held.promise) holds.delete(id);
+      held.resolve();
+    };
+  }
+  /** How often one message waits, at most, for sandboxes that others open. */
+  const ROUTING_WAITS_MAX = 4;
+  // By reqId: what a retire holds. Released by the wrapper's finally at the latest.
+  const retireHolds = new Map<string, () => void>();
+  function releaseRetireHold(reqId: string): void {
+    retireHolds.get(reqId)?.();
+    retireHolds.delete(reqId);
+  }
   // TASK-1224 — the requests the runner folded into a held segment, by the
   // sandbox the restart continues in. They were named only on the held
   // segment's turn-ends, which no caller saw, and the continuation's runner
@@ -3550,7 +3447,7 @@ export function createOrchestrator(
   // (forgetEndedContinuations): that request has ended; or once a swap claims
   // it, so two restarts whose runners both name it never both tell it.
   //
-  // What this records is a resume that a caller follows and that every gate
+  // What this map holds is a resume that a caller follows and that every gate
   // let through (TASK-1263). A resume whose payload isn't `streamed` runs
   // dark: its reqId is a stand-in that no caller follows and no turn-end
   // names, so a turn-error for it would only leave an error in the thread.
@@ -3572,24 +3469,44 @@ export function createOrchestrator(
   // Each entry also carries `seq`, the order it was recorded in (a repeat
   // resume gets the next one), so a swap can find the continuations resumed
   // while the restarting request ran and before its swap began, which the
-  // runner didn't fold (resumedBetween, TASK-1263).
+  // runner didn't fold (resumedBetween, TASK-1263). And `at`, when it was
+  // recorded (performance.now()), for replyRunning.
+  interface ResumedReply {
+    conversationId: string;
+    agentId: string;
+    seq: number;
+    at: number;
+  }
   const RESUMED_CONTINUATIONS_MAX = 256;
-  const resumedContinuations = new Map<string, { conversationId: string; agentId: string; seq: number }>();
+  const resumedContinuations = new Map<string, ResumedReply>();
   let resumeSeq = 0;
+  // The resumes that run dark (above), oldest first. A No always is one. The
+  // agent still writes a reply, and its text is saved only when the turn ends,
+  // so a changed skill list must not close the sandbox under it. That is all
+  // this is for: only replyRunning reads it, never a services restart. Same
+  // limit as the map. An entry goes when a turn that names no request ends
+  // (forgetEndedContinuations).
+  let unfollowedResumes: ResumedReply[] = [];
   // The last `seq` recorded when each agent:invoke started (runAgentInvoke),
   // by reqId: where the resumes its swap tells once the old runner is cut
-  // off begin. Dropped when the invoke ends.
+  // off begin, and which ones are over once its turn ends
+  // (forgetEndedContinuations). Dropped when the invoke ends.
   const resumeSeqAtInvokeStart = new Map<string, number>();
   // `chat:resume`: observation only (usage-limits is the gate), so it never vetoes.
   function onChatResume(ctx: AgentContext, payload: unknown): void {
-    // Only a streamed resume (above). A producer that doesn't say is taken as dark.
     if (typeof payload !== 'object' || payload === null) return;
-    if ((payload as { streamed?: unknown }).streamed !== true) return;
     const { reqId, conversationId, agentId } = ctx;
-    if (typeof reqId !== 'string' || reqId.length === 0) return;
     if (typeof conversationId !== 'string' || conversationId.length === 0) return;
+    const resumed: ResumedReply = { conversationId, agentId, seq: ++resumeSeq, at: performance.now() };
+    // A producer that doesn't say is taken as dark.
+    if ((payload as { streamed?: unknown }).streamed !== true) {
+      unfollowedResumes.push(resumed);
+      if (unfollowedResumes.length > RESUMED_CONTINUATIONS_MAX) unfollowedResumes.shift();
+      return;
+    }
+    if (typeof reqId !== 'string' || reqId.length === 0) return;
     resumedContinuations.delete(reqId);
-    resumedContinuations.set(reqId, { conversationId, agentId, seq: ++resumeSeq });
+    resumedContinuations.set(reqId, resumed);
     while (resumedContinuations.size > RESUMED_CONTINUATIONS_MAX) {
       const oldest = resumedContinuations.keys().next();
       if (oldest.done === true) break;
@@ -3599,8 +3516,26 @@ export function createOrchestrator(
   // A chat:turn-end ends its own request and every one it names as folded.
   // Both lists are the runner's, so only an entry of the turn's own
   // conversation (host-stamped on its ctx) goes.
-  function forgetEndedContinuations(ctx: AgentContext, payload?: { reqId?: string; foldedReqIds?: unknown }): void {
-    if (resumedContinuations.size === 0 || ctx.conversationId === undefined) return;
+  //
+  // One that names no request ends a dark resume: the oldest that this session
+  // can be running, which is one recorded after it opened. Not the turn-end
+  // with the tool results (role `tool`): the reply's own always follows it.
+  //
+  // And one that ends a message of ours ends every resume recorded before that
+  // message came: both runners take their inbox in order, one after the other or
+  // all that waits in one turn.
+  function forgetEndedContinuations(
+    ctx: AgentContext,
+    payload?: { reqId?: string; foldedReqIds?: unknown; role?: unknown },
+  ): void {
+    if (ctx.conversationId === undefined) return;
+    const opened = turnSkillsBySession.get(ctx.sessionId);
+    if (payload?.reqId === undefined && payload?.role !== 'tool' && opened !== undefined) {
+      const oldest = unfollowedResumes.findIndex(
+        (r) => r.conversationId === ctx.conversationId && r.seq > opened.resumeSeq,
+      );
+      if (oldest !== -1) unfollowedResumes.splice(oldest, 1);
+    }
     const folded = payload?.foldedReqIds;
     const ended = [payload?.reqId, ...(Array.isArray(folded) ? folded : [])].filter(
       (id): id is string => typeof id === 'string',
@@ -3610,6 +3545,10 @@ export function createOrchestrator(
         resumedContinuations.delete(reqId);
       }
     }
+    const before = Math.max(0, ...ended.map((reqId) => resumeSeqAtInvokeStart.get(reqId) ?? 0));
+    const isOver = (r: ResumedReply) => r.conversationId === ctx.conversationId && r.seq <= before;
+    unfollowedResumes = unfollowedResumes.filter((r) => !isOver(r));
+    for (const [reqId, r] of resumedContinuations) if (isOver(r)) resumedContinuations.delete(reqId);
   }
   // The decision continuations a services restart tells itself, of the
   // requests its runner named. The ids are the runner's, so one is kept only
@@ -4016,6 +3955,7 @@ export function createOrchestrator(
     skippedConnectorsBySession.delete(oldSessionId);
     rotationFailedSessions.delete(oldSessionId);
     forgetSessionConnectors(oldSessionId);
+    turnSkillsBySession.delete(oldSessionId);
     forgetSessionServices(oldSessionId);
     const oldCtx: AgentContext = { ...ctx, sessionId: oldSessionId };
     const revoke = async (): Promise<void> => {
@@ -4182,9 +4122,9 @@ export function createOrchestrator(
       // Stop during the swap past the note.
       // TASK-1226 — and only over the new session, which R19 bound. Anything
       // else on the row is newer, an unbound row included: it means a stale
-      // writer (a POST that read the old session) bound the old session after
-      // R19, and the old session's terminate cleared it. That newer request is
-      // opening its own sandbox and must own the row, so N2 leaves it.
+      // writer (a message that was just joining the old session) bound it after
+      // R19, and the old session's terminate cleared it. A message that reads
+      // the row then opens its own sandbox and must own it, so N2 leaves it.
       // Unless R19 failed (not a conflict: a database error, say) and so did
       // its retry after the old session's terminate (TASK-1258). Then N2
       // binds as R19 would have, over the old session or an unbound row: if
@@ -4247,14 +4187,7 @@ export function createOrchestrator(
     };
     // C1 — opening from here (before the rebind below names it on the row)
     // until the note and the moved messages are queued, or the restart ends.
-    const opening = newDeferred<void>();
-    openingSessions.set(restartCtx.sessionId, opening.promise);
-    const openingDone = (): void => {
-      if (openingSessions.get(restartCtx.sessionId) === opening.promise) {
-        openingSessions.delete(restartCtx.sessionId);
-      }
-      opening.resolve();
-    };
+    const openingDone = holdRouting(openingSessions, restartCtx.sessionId);
     // A Stop clicked during the swap waits behind the note (afterUserMessageQueued).
     pendingMessageReqIds.add(ctx.reqId);
     // The try starts before R19: since `detach` cleared their turn timers
@@ -4459,14 +4392,14 @@ export function createOrchestrator(
   // reqId is "pending" from the very first instruction (before chat:start,
   // before any await) until its user message is queued
   // (`afterUserMessageQueued`), and "in flight" for its conversation over the
-  // same span until the invoke ends. All of it, a skill grant's flag on the
-  // reqId included, is cleared on every exit — early return, throw, or a
-  // normal end — so it stays bounded.
+  // same span until the invoke ends. All of it is cleared on every exit —
+  // early return, throw, or a normal end — so it stays bounded.
   async function runAgentInvoke(
     ctx: AgentContext,
     input: AgentInvokeInput,
   ): Promise<AgentOutcome> {
     pendingMessageReqIds.add(ctx.reqId);
+    sessionsToOpen.add(ctx.sessionId);
     if (ctx.conversationId !== undefined) {
       invokeConversationByReqId.set(ctx.reqId, ctx.conversationId);
     }
@@ -4504,10 +4437,11 @@ export function createOrchestrator(
       return outcome;
     } finally {
       pendingMessageReqIds.delete(ctx.reqId);
+      sessionsToOpen.delete(ctx.sessionId);
       stopRequestedReqIds.delete(ctx.reqId);
       invokeConversationByReqId.delete(ctx.reqId);
       resumeSeqAtInvokeStart.delete(ctx.reqId);
-      skillGrantDuringReqIds.delete(ctx.reqId);
+      releaseRetireHold(ctx.reqId);
       // A cap slot no sandbox took (a refused or failed spawn, a restart
       // called off) goes back now, however the request ended.
       serviceRestarts.endInvoke(ctx.reqId);
@@ -4593,15 +4527,11 @@ export function createOrchestrator(
     //    leaking through — agent:invoke's contract is "always returns a
     //    AgentOutcome", and we'd rather degrade visibly than 500 the
     //    whole bus.call chain.
-    let agent: AgentRecord;
-    try {
-      const resolved = await bus.call<AgentsResolveInput, AgentsResolveOutput>(
-        'agents:resolve',
-        ctx,
-        { agentId: ctx.agentId, userId: ctx.userId },
-      );
-      agent = resolved.agent;
-    } catch (err) {
+    const resolveAgent = async (): Promise<AgentRecord> =>
+      (await bus.call<AgentsResolveInput, AgentsResolveOutput>('agents:resolve', ctx, {
+        agentId: ctx.agentId, userId: ctx.userId,
+      })).agent;
+    const refuseWithoutAgent = async (err: unknown): Promise<AgentOutcome> => {
       const code = err instanceof PluginError ? err.code : 'internal';
       // @ax/routines keys off the `agent-resolve:` prefix (a pre-assembly refusal).
       const outcome: AgentOutcome = {
@@ -4615,17 +4545,23 @@ export function createOrchestrator(
       await fireTurnError(ctx, ctx.reqId, outcome.reason);
       await fireChatEvent('chat:end', ctx, { outcome });
       return outcome;
+    };
+    let agent: AgentRecord;
+    try {
+      agent = await resolveAgent();
+    } catch (err) {
+      return refuseWithoutAgent(err);
     }
 
     // §6.2 — this agent's turn limit, idle window, reap hold and runner size,
     // clamped to the chart's caps (never refused).
-    const limits: EffectiveLimits = effectiveLimits(agent, limitCaps);
+    let limits: EffectiveLimits = effectiveLimits(agent, limitCaps);
 
     // 3. Build the agent config snapshot we'll freeze on the session.
     //    Per Invariant I10: this is captured ONCE at session creation;
     //    live edits to the agent row (via /admin/agents PATCH in Task 9)
     //    do not affect in-flight sessions.
-    const agentConfig: AgentConfig = {
+    const configOf = (agent: AgentRecord): AgentConfig => ({
       // The runner's fallback identity line, used when the agent has no saved
       // identity (or the host has no identity store). The identity itself —
       // with the soul, the people's Instructions and bootstrap mode — is read
@@ -4680,7 +4616,8 @@ export function createOrchestrator(
       // loudly at spawn instead of silently running the wrong harness under
       // the operator's chosen runner id.
       runner: agent.runner,
-    };
+    });
+    let agentConfig = configOf(agent);
 
     // TASK-66 (out-of-git Part B / B1): persist the USER turn into the display
     // event log (the redisplay SoT) host-side, ONCE per agent:invoke, before
@@ -4745,6 +4682,9 @@ export function createOrchestrator(
     // busy; the turn is refused right after this block (outside the lookup's
     // catch, so a fault in the refusal can never fall through to a spawn).
     let busyInOtherMode = false;
+    // Set when the agent can't be read again after a wait. Refused after this
+    // block too. A holder object, so the closure's write isn't narrowed away.
+    const reread: { failed?: { err: unknown } } = {};
     // TASK-1212 — when the agent last spoke in this conversation, read from the
     // same row the routing reads. A fresh spawn tells the agent about the kept
     // sites granted after it (see the host-grants load). Null with no
@@ -4756,6 +4696,9 @@ export function createOrchestrator(
     // unbound row, so it never takes the row back from a newer request.
     // Undefined when routing never read the row: step 7 binds as it always did.
     let rowSessionSeen: string | null | undefined;
+    // The session this turn retired, if it did. The late bind writes over that one
+    // too: a message that was just joining it can have put it back.
+    let retiredSessionId: string | null = null;
     // Gate on the peer hooks being actually registered. CLI canary and
     // mcp-client e2e drive the orchestrator without @ax/conversations
     // loaded; in those presets we skip routing entirely. See
@@ -4768,42 +4711,72 @@ export function createOrchestrator(
     // with the row below (a restart passes the one it just recorded). Null
     // when the row can't be read, or on-demand sets are off on this host.
     let conversationServiceSet: string | null = restart?.serviceSet ?? null;
-    if (restart === undefined && ctx.conversationId !== undefined && conversationsLoaded) {
+    // The skills list that retired this conversation's session, for the sandbox
+    // that replaces it. Null when that isn't why, or nothing was retired.
+    let changedSkillsKey: string | null = null;
+    // Once through. After a wait (`held` below) again from the start, because all
+    // of it was read before.
+    for (
+      let waits = 0;
+      restart === undefined && ctx.conversationId !== undefined && conversationsLoaded && reread.failed === undefined;
+      waits++
+    ) {
+      changedSkillsKey = null;
       // Look up the conversation row. If it's gone or foreign, fall through
       // to the fresh-sandbox path; the channel-web layer's get-or-create
       // already runs at request entry, so a not-found here is unusual but
       // not load-bearing for the orchestrator's logic.
       try {
-        const readConversation = (): Promise<ConversationsGetOutput> =>
-          bus.call<ConversationsGetInput, ConversationsGetOutput>('conversations:get', ctx, {
-            conversationId: ctx.conversationId!,
-            userId: ctx.userId,
-          });
-        let conv = await readConversation();
+        const conv = await bus.call<ConversationsGetInput, ConversationsGetOutput>('conversations:get', ctx, {
+          conversationId: ctx.conversationId,
+          userId: ctx.userId,
+        });
+        const candidate = conv.conversation.activeSessionId;
         // C1 — the row names a sandbox a service restart is still opening:
         // wait for it (its note goes in first), then read the row again, so
         // this turn routes in behind the note, or, if the restart failed,
-        // opens fresh from the row as the failure left it. Bounded: a row
-        // that keeps naming a newer opening sandbox is followed a few times.
-        for (let hops = 0; hops < 4; hops++) {
-          const opening = openingSessions.get(conv.conversation.activeSessionId ?? '');
-          if (opening === undefined) break;
-          ctx.logger.info('route_waits_for_opening_sandbox', {
-            sessionId: conv.conversation.activeSessionId,
-          });
-          await opening;
-          conv = await readConversation();
+        // opens fresh from the row as the failure left it. The same when another
+        // message is closing this conversation's sandbox and opening the next.
+        //
+        // Asked again after everything we await below, right before we act on it:
+        // a message can start closing the sandbox while we read. Bounded: every
+        // hold ends, and after a few waits we take the row as it is.
+        const { conversationId } = ctx;
+        const held = (): Promise<void> | undefined =>
+          waits < ROUTING_WAITS_MAX
+            ? openingSessions.get(candidate ?? '') ?? retiringConversations.get(conversationId)
+            : undefined;
+        const untilFree = async (): Promise<void> => {
+          ctx.logger.info('route_waits_for_opening_sandbox', { sessionId: candidate });
+          await held();
+          // That sandbox can be newer than what we know of the agent. Judged by
+          // that, it would be closed again under the message we waited for. And the
+          // person may have lost the agent meanwhile.
+          try {
+            agent = await resolveAgent();
+            limits = effectiveLimits(agent, limitCaps);
+            agentConfig = configOf(agent);
+          } catch (err) {
+            reread.failed = { err };
+          }
+        };
+        if (held() !== undefined) {
+          await untilFree();
+          continue;
         }
         const lastActivityAt = conv.conversation.lastActivityAt;
         priorActivityAt = typeof lastActivityAt === 'string' ? lastActivityAt : null;
         conversationServiceSet = onDemandServicesEnabled ? (conv.conversation.serviceSet ?? null) : null;
-        const candidate = conv.conversation.activeSessionId;
         rowSessionSeen = candidate !== null && candidate.length > 0 ? candidate : null;
         if (candidate !== null && candidate.length > 0) {
           const aliveResult = await bus.call<
             SessionIsAliveInput,
             SessionIsAliveOutput
           >('session:is-alive', ctx, { sessionId: candidate });
+          if (held() !== undefined) {
+            await untilFree();
+            continue;
+          }
           // TASK-1091 — a session serves only turns of the mode it was spawned
           // for (see spawnModeBySession). Asked first: a BUSY session of
           // another mode can be neither retired (that would cut the turn it
@@ -4814,7 +4787,7 @@ export function createOrchestrator(
           if (modeChanged && sessionBusy(candidate)) {
             busyInOtherMode = true;
           } else if (aliveResult.alive) {
-            const skillsDirty = respawnSessions.has(candidate);
+            const closing = respawnSessions.has(candidate);
             const augmentStale = isAugmentStale(candidate, ctx.agentId);
             // A database row can outlive the host's runner handle and proxy
             // registration. Reopen the durable conversation after restart;
@@ -4866,6 +4839,15 @@ export function createOrchestrator(
             // TASK-806 — asked only when nothing else already retires it, and
             // only for a session that skipped a connector at spawn.
             let rotationFailed = rotationFailedSessions.has(candidate);
+            const alreadyRetired =
+              modeChanged ||
+              routineRetire ||
+              lifetimeShort ||
+              serviceSetChanged ||
+              closing ||
+              augmentStale ||
+              hostSessionMissing ||
+              rotationFailed;
             // TASK-811 — a connector attached / detached since this session
             // spawned. TASK-833 — or one it folded was deleted (marked by
             // `connectors:deleted`), or no longer resolves to what it folded
@@ -4875,74 +4857,45 @@ export function createOrchestrator(
             const connectorsChanged =
               connectorDeletedSessions.has(candidate) ||
               connectorSelectionChanged(candidate, agent) ||
-              (!(
-                modeChanged ||
-                routineRetire ||
-                lifetimeShort ||
-                serviceSetChanged ||
-                skillsDirty ||
-                augmentStale ||
-                hostSessionMissing ||
-                rotationFailed
-              ) &&
-                (await foldedConnectorsChanged(ctx, candidate, agent)));
+              (!alreadyRetired && (await foldedConnectorsChanged(ctx, candidate, agent)));
+            // The turn's skills aren't the ones this session opened with. Also a
+            // store read, so asked only of a session that is staying so far.
+            if (!alreadyRetired && !connectorsChanged) {
+              changedSkillsKey = await changedTurnSkillsKey(ctx, candidate);
+              // Asked after the read, because a reply can start while we read. When
+              // none is running, nothing is awaited from here until the conversation
+              // is held below (holdRouting), so none can start in between.
+              if (changedSkillsKey !== null && replyRunning(ctx, candidate, limits)) changedSkillsKey = null;
+            }
+            const skillListChanged = changedSkillsKey !== null;
             const connectorSignedIn =
-              !(
-                modeChanged ||
-                routineRetire ||
-                lifetimeShort ||
-                serviceSetChanged ||
-                skillsDirty ||
-                augmentStale ||
-                hostSessionMissing ||
-                rotationFailed ||
-                connectorsChanged
-              ) && (await skippedConnectorSignedIn(ctx, candidate));
+              !(alreadyRetired || connectorsChanged || skillListChanged) &&
+              (await skippedConnectorSignedIn(ctx, candidate));
             // TASK-860 — the session is staying: re-resolve its credentials so
             // a key replaced since the last turn is the one this turn injects.
             // Last, because a session retired for any reason above closes its
             // proxy session anyway. A failure retires it (secure direction).
             if (
-              !(
-                modeChanged ||
-                routineRetire ||
-                lifetimeShort ||
-                serviceSetChanged ||
-                skillsDirty ||
-                augmentStale ||
-                hostSessionMissing ||
-                rotationFailed ||
-                connectorsChanged ||
-                connectorSignedIn
-              ) &&
+              !(alreadyRetired || connectorsChanged || skillListChanged || connectorSignedIn) &&
               !(await refreshWarmSessionCredentials(ctx, candidate))
             ) {
               rotationFailed = true;
             }
-            if (
-              modeChanged ||
-              routineRetire ||
-              lifetimeShort ||
-              serviceSetChanged ||
-              skillsDirty ||
-              augmentStale ||
-              hostSessionMissing ||
-              rotationFailed ||
-              connectorsChanged ||
-              connectorSignedIn
-            ) {
-              // B3: this session's skills changed since it spawned (the runner
-              // freezes the projection at spawn): a skill was proposed there,
-              // or (TASK-1127) granted while a turn was in flight. Retire it
-              // and fall through to a fresh spawn that re-derives the
-              // projection.
+            if (held() !== undefined) {
+              await untilFree();
+              continue;
+            }
+            if (alreadyRetired || rotationFailed || connectorsChanged || skillListChanged || connectorSignedIn) {
+              // B3: something this session froze at spawn has changed, or it was
+              // being closed already (respawnSessions). Retire it and fall
+              // through to a fresh spawn that reads everything again.
               //
               // This usually runs between turns, but not always. A turn routed
               // here while the session still runs another one retires it under
               // that turn: a second tab, or a Slack message after the grace
               // period or the cap already ended its reply. The running turn
               // ends `sandbox-terminated`, and a continuation just stops.
-              // channel-web's re-POST after a skill Connect waits for a running
+              // channel-web's re-POST after a Connect waits for a running
               // reply to end first, and sends nothing if it outlasts the wait
               // (TASK-1150). (The routine-turn and mode-change reasons fire
               // only on an idle session, see above. A routine turn routed into
@@ -4975,6 +4928,10 @@ export function createOrchestrator(
               // TASK-1266: and when its connectors couldn't be read at two
               // routed turns in a row. One failed read alone keeps it.
               //
+              // And when a skill was added, edited or removed, for this person
+              // or the company, and no reply is running here (see
+              // changedTurnSkillsKey). The fresh sandbox lists them again.
+              //
               // §6.4(5): and when it is idle and too near its lifetime ceiling
               // for this turn's limit (see lifetimeShort above).
               //
@@ -4984,6 +4941,12 @@ export function createOrchestrator(
               // TASK-1091: and when it is idle and was spawned for another turn
               // mode (see modeChanged above). The fresh spawn writes this
               // turn's source and audience onto its own session record.
+              //
+              // Held first, in the same step as the last look (`held`) and the
+              // decision. From here every other message of this conversation waits
+              // for this one, so none joins this session, or opens a sandbox beside
+              // the one that follows.
+              retireHolds.set(ctx.reqId, holdRouting(retiringConversations, ctx.conversationId));
               ctx.logger.info('stale_session_respawn', {
                 sessionId: candidate,
                 reason: modeChanged
@@ -4996,15 +4959,17 @@ export function createOrchestrator(
                         ? 'host-session-lost'
                         : serviceSetChanged
                           ? 'service-set-changed'
-                          : skillsDirty
-                            ? 'skills-changed'
+                          : closing
+                            ? 'session-closing'
                             : augmentStale
                               ? 'system-prompt-augment-changed'
                               : rotationFailed
                                 ? 'credential-rotation-failed'
                                 : connectorsChanged
                                   ? 'connectors-changed'
-                                  : 'connector-signed-in',
+                                  : skillListChanged
+                                    ? 'skill-list-changed'
+                                    : 'connector-signed-in',
               });
               // The channel has already bound this request to the conversation.
               // Move that binding before terminating the old session: its
@@ -5019,6 +4984,7 @@ export function createOrchestrator(
                 },
               );
               rowSessionSeen = ctx.sessionId;
+              retiredSessionId = candidate;
               respawnSessions.delete(candidate);
               augmentGenBySession.delete(candidate);
               // NOT spawnModeBySession: the old session stays alive across the
@@ -5030,6 +4996,7 @@ export function createOrchestrator(
               skippedConnectorsBySession.delete(candidate);
               rotationFailedSessions.delete(candidate);
               forgetSessionConnectors(candidate);
+              turnSkillsBySession.delete(candidate);
               forgetSessionServices(candidate);
               // TASK-871 — revoke the retired session's credentials HERE, not
               // via terminate. A warm session's proxy close is otherwise
@@ -5054,6 +5021,11 @@ export function createOrchestrator(
                 // The runner may have survived, so keep the mode: a turn that
                 // still reaches it is judged against what it really is. Its
                 // handle.exited cleanup drops the entry when it does exit.
+                // And mark it: its proxy session is closed, so a turn whose row
+                // still names it must retire it again, not join it. Only a warm
+                // one, for the same cleanup drops the mark; any other is retired
+                // again anyway (hostSessionMissing).
+                if (warmSessions.has(candidate)) respawnSessions.add(candidate);
                 ctx.logger.warn('respawn_terminate_failed', {
                   sessionId: candidate,
                   err: err instanceof Error ? err.message : String(err),
@@ -5078,7 +5050,10 @@ export function createOrchestrator(
           err: err instanceof Error ? err : new Error(String(err)),
         });
       }
+      break;
     }
+
+    if (reread.failed !== undefined) return refuseWithoutAgent(reread.failed.err);
 
     // TASK-1091 — this conversation's live session is busy with a turn of
     // another mode (decided above). The turn ends here, before anything is
@@ -5360,11 +5335,6 @@ export function createOrchestrator(
         }
         await fireChatEvent('chat:end', ctx, { outcome });
       }
-      // TASK-1127 — a skill grant flagged this turn but couldn't mark the
-      // session it runs on (belt and braces: since TASK-1150 a grant whose
-      // read fails marks the conversation's warm sessions itself). Mark it
-      // now: its next turn restarts it.
-      if (waitSessionId !== '') markIfSkillGrantFlagged(ctx, waitSessionId);
       // No handle.kill() — we did not open this sandbox.
       return outcome;
     }
@@ -5475,8 +5445,8 @@ export function createOrchestrator(
       augmentUnknownClassLogged,
     );
     if (augment !== null) {
-      // Mutate the struct's fields, not the binding: agentConfig is still a
-      // const reference to the same object, frozen later on the new session.
+      // Mutate the struct's fields, not the binding: it is one object, frozen
+      // later on the new session.
       // Only set when non-empty so an un-augmented snapshot is unchanged.
       if (augment.normal.length > 0) {
         agentConfig.systemPromptAugment = augment.normal;
@@ -5754,92 +5724,6 @@ export function createOrchestrator(
       };
     }
 
-    // Phase 1 (skill-install): resolve installed skills attached to this agent
-    // and union their declared allowedHosts + credentialBindings into the
-    // proxy open-session call. Skills are the v1 primary path by which an
-    // agent gains access to a new credentialed host; see
-    // docs/plans/2026-05-17-skill-install-workflow-design.md.
-    let resolvedSkills: ResolvedSkillForOrch[] = [];
-
-    // TASK-33 — per-user skill attachments: a self-serve layer above the
-    // admin-managed agent-global attachments, fetched per (user, agent).
-    // Union precedence is per-user > agent-global > default-attached. Gated by
-    // hasService (same convention as skills:resolve / skills:list-defaults —
-    // conditionally called, NOT declared in the manifest): stripped presets
-    // without @ax/skills no-op.
-    //
-    // This read is CREDENTIAL-BEARING: it decides which credential refs reach
-    // proxy:open-session and the per-user > agent-global precedence on slot
-    // collision. So a throw FAILS CLOSED (terminate the turn), matching the
-    // skills:resolve precedent below — NOT the skills:list-defaults fail-open
-    // path (defaults are instruction-only and can't carry credentials). Failing
-    // open here could silently spawn the session with the agent-global ref for a
-    // slot the user activated a per-user override on — a credential the user
-    // never chose for their session. (Codex P1.)
-    let userAttachments: Array<{
-      skillId: string;
-      credentialBindings: Record<string, string>;
-    }> = [];
-    if (bus.hasService('skills:list-user-attachments')) {
-      try {
-        const r = await bus.call<
-          SkillsListUserAttachmentsInput,
-          SkillsListUserAttachmentsOutput
-        >('skills:list-user-attachments', ctx, {
-          userId: ctx.userId,
-          agentId: agent.id,
-        });
-        userAttachments = r.attachments;
-      } catch (err) {
-        const outcome: AgentOutcome = {
-          kind: 'terminated',
-          reason: 'user-attachments-failed',
-          error: err,
-        };
-        // TASK-22 — pre-waiter early-return: surface on the SSE so the client
-        // doesn't hang (coarse `reason` only; the raw `err` stays on the audit
-        // chat:end outcome — same pattern as skill-resolve-failed below).
-        await fireTurnError(ctx, ctx.reqId, outcome.reason);
-        await fireChatEvent('chat:end', ctx, { outcome });
-        return outcome;
-      }
-    }
-
-    // Per-user wins over agent-global on skill-id collision: drop any
-    // agent-global attachment whose skillId a per-user attachment already
-    // covers, then list per-user FIRST so the credential/host merge loop below
-    // resolves it as the slot owner. The downstream resolve + credential loop +
-    // defaults filter all key off this single `attachments` list unchanged, so
-    // the three-source union and per-user-binding-wins precedence fall out here.
-    const userAttachedSkillIds = new Set(userAttachments.map((a) => a.skillId));
-    const attachments = [
-      ...userAttachments,
-      ...(agent.skillAttachments ?? []).filter(
-        (a) => !userAttachedSkillIds.has(a.skillId),
-      ),
-    ];
-    if (attachments.length > 0 && bus.hasService('skills:resolve')) {
-      try {
-        const r = await bus.call<SkillsResolveInput, SkillsResolveOutput>(
-          'skills:resolve', ctx, { skillIds: attachments.map((a) => a.skillId), ownerUserId: ctx.userId },
-        );
-        resolvedSkills = r.skills;
-      } catch (err) {
-        const outcome: AgentOutcome = {
-          kind: 'terminated',
-          reason: 'skill-resolve-failed',
-          error: err,
-        };
-        // TASK-22 — pre-waiter early-return: surface on the SSE so the client
-        // doesn't hang (see the proxy-hooks-misconfigured note above). Only the
-        // coarse `reason` crosses to the client; the raw `err` stays on the
-        // audit chat:end outcome.
-        await fireTurnError(ctx, ctx.reqId, outcome.reason);
-        await fireChatEvent('chat:end', ctx, { outcome });
-        return outcome;
-      }
-    }
-
     // Build the union allowlist + credentials, starting from agent defaults.
     // PR 4 — `providerDefaults` is set iff `useProviderDefaults` (both agent-row
     // fields absent); the unknown-provider return above guarantees it is
@@ -5867,12 +5751,12 @@ export function createOrchestrator(
           );
 
     // TASK-86 — the bare env-var names a TRUSTED source owns (agent defaults).
-    // These ALWAYS win the sandbox flat-env stamp; a skill can never overwrite
-    // them. Skill slots are namespaced (`skill:<id>:<slot>`) so they coexist in
-    // the host-side credential map instead of fatally colliding.
+    // These ALWAYS win the sandbox flat-env stamp; a connector can never
+    // overwrite them. Connector slots are namespaced (`connector:<id>:<slot>`) so
+    // they coexist in the host-side credential map instead of fatally colliding.
     const trustedBareNames = new Set<string>(Object.keys(baseCreds));
 
-    // Track slot ownership (now keyed by the NAMESPACED env name for skill slots,
+    // Track slot ownership (keyed by the NAMESPACED env name for connector slots,
     // the bare name for trusted base creds) — diagnostic / idempotence, and
     // (TASK-783) how a failed proxy:open-session is attributed to the
     // connector that owns the credential it failed on.
@@ -5880,126 +5764,29 @@ export function createOrchestrator(
       [...trustedBareNames].map((slot) => [slot, AGENT_SLOT_OWNER]),
     );
 
-    // TASK-86 — ordered (highest precedence first) skill-slot descriptors driving
-    // the namespaced→bare env projection. Connector slots (folded below) append
-    // after the agent defaults, so the FIRST writer of a shared bare name wins
-    // the flat-env stamp.
-    //
-    // TASK-100 — a skill manifest declares NO capabilities (hosts / credentials /
-    // mcp / packages), so an attachment no longer folds any reach here: a skill's
-    // reach is the connectors it references, folded through foldConnectorCaps
-    // below (the skill→connector bridge). The attachment still records WHICH skill
-    // is materialized (the union below); it carries no credential bindings.
-    const skillSlotEnvNames: Array<{ envName: string; bareSlot: string }> = [];
-
     const unionedCreds = baseCreds;
 
-    // 2026-05-19 defaults — union admin-curated default skills into the
-    // installedSkills set. Soft-coupled via hasService: stripped presets
-    // without @ax/skills no-op (I-S6). Throws are non-fatal (I-S5) — log
-    // + treat as empty; the session still opens. Explicit attachments win
-    // on id collision (I-S4) — we filter defaults by ids already present
-    // in resolvedSkills.
-    //
-    // Phase 3 — self-authored workspace drafts are the highest-precedence
-    // discovery source (the agent's own current authoring wins over a stale
-    // catalog/default of the same id). Instruction-only here (empty caps; lazy
-    // approval is Phase 4), so a throw FAILS OPEN — fewer skills, never wider
-    // reach (same posture as skills:list-defaults below).
-    let authoredDraftSkills: AuthoredResolvedSkillForOrch[] = [];
-    if (bus.hasService('agents:resolve-authored-skills')) {
-      try {
-        const r = await bus.call<
-          { ownerUserId: string; agentId: string },
-          AgentsResolveAuthoredSkillsOutput
-        >('agents:resolve-authored-skills', ctx, { ownerUserId: ctx.userId, agentId: agent.id });
-        authoredDraftSkills = r.skills;
-      } catch (err) {
-        ctx.logger.warn('resolve_authored_skills_failed', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        authoredDraftSkills = [];
-      }
-    }
+    // The skills this sandbox opens with, read before it opens (see
+    // turnSkillsBySession). When they are what retired the last one, use that
+    // read: reading again could fail, and a session with no key is retired at
+    // the next message.
+    const turnSkillsAtSpawn: SessionTurnSkills = {
+      key: changedSkillsKey ?? (await readTurnSkillsKey(ctx)),
+      resumeSeq,
+    };
 
-    // §D3 "no bytes project, no caps inject" (TASK-76). A `pending` authored
-    // skill — one whose declared caps a human hasn't approved yet — must
-    // contribute NOTHING to this spawn: not its SKILL.md body, not its
-    // name/description in context. Only `active` skills materialize. A projection
-    // that predates the `status` field (back-compat) defaults to active.
-    //
-    // TASK-100 — a skill declares no capabilities, so there is no per-skill cap
-    // fold or per-skill slot append here: an authored skill's reach is the
-    // connectors it references, folded through the SINGLE foldConnectorCaps path
-    // below (the skill→connector bridge) like every other skill's connectors.
-    const activeAuthoredDraftSkills = authoredDraftSkills.filter(
-      (s) => (s.status ?? 'active') === 'active',
-    );
-
-    let defaultSkillsForUnion: ResolvedSkillForOrch[] = [];
-    if (bus.hasService('skills:list-defaults')) {
-      try {
-        const r = await bus.call<
-          { ownerUserId?: string },
-          { skills: ResolvedSkillForOrch[] }
-        >('skills:list-defaults', ctx, { ownerUserId: ctx.userId });
-        defaultSkillsForUnion = r.skills;
-      } catch (err) {
-        // Matches the existing `ctx.logger.warn(event, fields)` convention in
-        // this file (see e.g. proxy_close_session_failed).
-        ctx.logger.warn('skills_list_defaults_failed', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        defaultSkillsForUnion = [];
-      }
-    }
-    // §D3 (TASK-76): only ACTIVE authored skills enter the union (and therefore
-    // shadow same-id attachments). A `pending` draft must project nothing — and
-    // it must NOT suppress an explicit/default skill of the same id either (else
-    // an unapproved draft would blank out a real attachment), so the shadow set
-    // is the ACTIVE ids, not the full authored list.
-    const authoredIds = new Set(activeAuthoredDraftSkills.map((s) => s.id));
-    // Union construction order: authored drafts (highest) → explicit
-    // attachments → defaults → builtins (lowest). De-duped by id so the
-    // higher-precedence entry wins.
-    //
-    // M2 — shadowed-id caps note: when an authored draft shares an id with
-    // an explicit/global attachment, the DRAFT wins this union (the model
-    // reads the draft's SKILL.md body) but creds/hosts are still wired from
-    // the attachment's resolved capabilities (the credential loop above keys
-    // off `resolvedSkills` / `attachments`, independent of `unionedSkills`).
-    // So this union decides only which instruction BODY the model sees
-    // (precedence). Egress hosts/creds are separate: an authored draft's
-    // APPROVED caps were already folded into baseAllowSet/baseCreds by
-    // foldAuthoredSkillCaps (PC-1, just above), so its egress is live
-    // regardless of what shadows its body here.
-    const withAuthored = [
-      ...activeAuthoredDraftSkills,
-      ...resolvedSkills.filter((s) => !authoredIds.has(s.id)),
-    ];
-    const explicitIds = new Set(withAuthored.map((s) => s.id));
-    const withDefaults = [
-      ...withAuthored,
-      ...defaultSkillsForUnion.filter((s) => !explicitIds.has(s.id)),
-    ];
-    const presentIds = new Set(withDefaults.map((s) => s.id));
-    const unionedSkills = [
-      ...withDefaults,
-      ...(config.builtinSkills ?? []).filter((s) => !presentIds.has(s.id)),
-    ];
-
-    // TASK-97/107/739 — CONNECTOR union. Resolve the agent's effective connector
-    // set via connectors:list-effective (the agent's per-agent ATTACHMENTS ∪
-    // the owner's legacy connectors, minus the agent's EXCLUSIONS) and fold each
-    // connector's Capabilities through the SAME materialization path skills use: hosts → baseAllowSet, credential slots →
-    // baseCreds (namespaced `connector:<id>:<slot>`), packages → the registry
-    // auto-allow below, mcpServers → installed-skill entries (synthetic SKILL.md +
-    // per-dir `.mcp.json`). Deduped against skill caps: hosts via the shared Set,
-    // slots via the per-subject namespace. NON-FATAL throughout — a connector
-    // resolve failure yields fewer connectors, never terminates (connectors are
+    // TASK-97/107/739 — an agent's connectors are its own: the ones attached to
+    // it plus the owner's legacy ones, minus the agent's EXCLUSIONS
+    // (`connectors:list-effective`). Nothing else brings one. A skill may name a
+    // connector, and that is only text (TASK-1391).
+    // Each one's Capabilities are folded into the session: hosts → baseAllowSet,
+    // credential slots → baseCreds (namespaced `connector:<id>:<slot>`), packages
+    // → the registry auto-allow below, mcpServers → installed-skill entries
+    // (synthetic SKILL.md + per-dir `.mcp.json`). NON-FATAL throughout — a
+    // failed read yields fewer connectors, never terminates (connectors are
     // additive reach). TASK-107 — the per-agent attachment ids (the agent row's
-    // `connector_attachments` store, replacing TASK-98's `mcpConfigIds` stopgap)
-    // and exclusions are forwarded; an agent row predating a column reads [].
+    // `connector_attachments` store) and exclusions are forwarded; an agent row
+    // predating a column reads [].
     // TASK-1234 — a holder object, not a `let`, so the closure's write isn't narrowed away.
     const connectorRead = { failed: false };
     const effectiveConnectors = await resolveEffectiveConnectors(
@@ -6010,41 +5797,13 @@ export function createOrchestrator(
       () => { connectorRead.failed = true; },
     );
 
-    // TASK-111 — the skill→connector cap-resolution bridge. A skill declares the
-    // connectors it uses via its top-level `connectors[]` reference list (TASK-92);
-    // until now that list was parsed + stored but never resolved into reach
-    // ("dead-on-arrival"). Collect every materialized skill's references (the FULL
-    // spawn union: attachments + defaults + builtins + ACTIVE authored drafts —
-    // every skill the model can see), resolve the ones the agent effective set
-    // didn't already fold, and append them so the SINGLE foldConnectorCaps call
-    // below folds skill-referenced connectors through the EXACT SAME path. No
-    // second materialization path (invariant #4). Deduped by id against the
-    // effective set. NON-FATAL (a resolve failure skips that connector).
-    //
-    // The skill's OWN `capabilities` block stays authoritative + materializes in
-    // parallel during the half-wired window (TASK-100 closes it) — both paths
-    // work this card (invariant #3 — no half-wired).
-    const skillConnectorIds = new Set<string>();
-    for (const skill of unionedSkills) {
-      for (const cid of skill.connectors ?? []) skillConnectorIds.add(cid);
-    }
-    const alreadyResolvedConnectorIds = new Set(effectiveConnectors.map((c) => c.id));
-    const skillReferencedConnectors = await resolveSkillReferencedConnectors(
-      bus,
-      ctx,
-      skillConnectorIds,
-      alreadyResolvedConnectorIds,
-    );
-    const allConnectors = [...effectiveConnectors, ...skillReferencedConnectors];
-
     // TASK-754 — a connector that reached this agent without an attach (a
-    // skill-referenced connector or a legacy-owned row) copies its per-tool
-    // defaults now, on first sight; attached ones were copied at attach and
-    // are a cached no-op here.
+    // legacy-owned row) copies its per-tool defaults now, on first sight;
+    // attached ones were copied at attach and are a cached no-op here.
     // NON-FATAL (see the helper). Runs over EVERY connector, skipped ones
     // included: the copy is about the agent getting the connector, not about
     // this caller's sign-in.
-    await copyConnectorDefaultsForSession(bus, ctx, allConnectors);
+    await copyConnectorDefaultsForSession(bus, ctx, effectiveConnectors);
 
     // TASK-806 (owner decision A) — a connector this caller has never signed
     // in to / added a key for is SKIPPED for this session instead of failing
@@ -6065,7 +5824,7 @@ export function createOrchestrator(
     // error is what tells the person to sign in again. (@ax/decisions' replay
     // also stamps source:'routine', but it calls `tool:execute:<name>` directly
     // and never reaches agent:invoke, so it never gets here.)
-    let connectorSignIn = await partitionConnectorsBySignIn(bus, ctx, allConnectors);
+    let connectorSignIn = await partitionConnectorsBySignIn(bus, ctx, effectiveConnectors);
     if (!isAttendedTurn(ctx)) {
       connectorSignIn = await skipConnectorsNeedingReconnect(
         bus,
@@ -6124,8 +5883,8 @@ export function createOrchestrator(
     // `terminated` outcome (NOT an uncaught throw — runAgentInvoke must always
     // return an AgentOutcome; an uncaught throw here would hang the SSE, the same
     // failure mode TASK-22 fixed for proxy-open). I8 — only ADMIN-APPROVED
-    // connectors reach `allConnectors`: `connectors:resolve` reads only the LIVE
-    // owner-scoped table, so a pending/unapproved connector resolves to nothing
+    // connectors get here: `connectors:list-effective` reads only the LIVE
+    // owner-scoped table, so a pending/unapproved connector isn't on the list
     // and contributes zero services.
     // Dev services on demand (§3.1–§3.4) — which on-demand set this sandbox
     // folds: the conversation's, when one of the kept connectors still offers
@@ -6333,20 +6092,9 @@ export function createOrchestrator(
           : serviceSetFailureLine;
     }
 
-    // Append connector slots AFTER the skill slots so the bare-env projection's
-    // first-writer-wins keeps SKILL precedence on a shared bare name (a connector
-    // and a skill both reading `LINEAR_API_KEY` → the skill wins the flat-env
-    // stamp; the connector's own credential still reaches the proxy under its
-    // namespaced placeholder).
-    for (const slot of connectorFold.connectorSlotEnvNames) {
-      skillSlotEnvNames.push(slot);
-    }
-
     // D: auto-allowlist public package registries when a CONNECTOR in the union
     // declares npm/pypi packages. Specific hosts only, gated on installation (I5 —
-    // no blanket egress). TASK-100 — a SKILL declares no packages of its own (its
-    // reach is the connectors it references), so only the connector fold drives
-    // the registry auto-allow now.
+    // no blanket egress).
     const needsNpmRegistry = connectorFold.needsNpmRegistry;
     const needsPypiRegistry = connectorFold.needsPypiRegistry;
     if (needsNpmRegistry) baseAllowSet.add('registry.npmjs.org');
@@ -6362,9 +6110,8 @@ export function createOrchestrator(
     // an outsider's turn (run as the bot's requester) and a routine run load the
     // same list. On a personal agent only its owners add to it, and on a
     // shared personal agent anyone who can use it does (TASK-1248). Gated by
-    // hasService (conditionally called, NOT declared in the manifest — same
-    // convention as skills:list-user-attachments above): stripped presets without
-    // @ax/host-grants no-op. CREDENTIAL-FREE (hosts only), so a throw still FAILS
+    // hasService (conditionally called, NOT declared in the manifest): stripped
+    // presets without @ax/host-grants no-op. CREDENTIAL-FREE (hosts only), so a throw still FAILS
     // OPEN (log + empty) — an empty result yields FEWER hosts (the person re-hits
     // the wall), never more, so it can't widen egress.
     //
@@ -6404,41 +6151,23 @@ export function createOrchestrator(
     }
     const unionedAllowlist = [...baseAllowSet];
 
-    const installedSkillsForSandbox: InstalledSkillForSandbox[] = unionedSkills.map((s) => ({
+    // A skill has no reach of its own (TASK-100), so its entry is only its files.
+    const builtinSkillEntries: InstalledSkillForSandbox[] = (config.builtinSkills ?? []).map((s) => ({
       id: s.id,
-      // JIT Phase 1a — the bundle as a file tree: SKILL.md (reconstructed from
-      // the manifest columns) first, then any extra files resolved from the
-      // store, verbatim. `?? []` is the back-compat defense for a skills:resolve
-      // that predates the `files` field.
       files: [
-        {
-          path: 'SKILL.md',
-          contents:
-            '---\n' +
-            s.manifestYaml +
-            (s.manifestYaml.endsWith('\n') ? '' : '\n') +
-            '---\n' +
-            s.bodyMd,
-        },
+        { path: 'SKILL.md', contents: buildSkillMd(s.manifestYaml, s.bodyMd) },
         ...(s.files ?? []).map((f) => ({ path: f.path, contents: f.contents })),
       ],
-      // TASK-100 — a skill declares NO MCP servers / hosts / credentials of its
-      // own: all of a skill's reach is the connectors it references, materialized
-      // as CONNECTOR installed-entries below (synthetic SKILL.md + per-dir
-      // `.mcp.json`, namespaced `connector:<id>:<slot>` credentials). A skill's
-      // own sandbox entry is just its SKILL.md + bundle files (instruction
-      // content), so these are empty.
       mcpServers: [],
       allowedHosts: [],
       credentials: [],
     }));
 
     // TASK-97 — connector installed-skill entries (synthetic SKILL.md +
-    // mcpServers) from the connector fold. Kept SEPARATE from the skill entries
-    // because a connector entry's credential placeholders key off
-    // `connector:<connectorId>:<slot>` (not `skill:<id>:<slot>`), so they need
-    // their own stamping loop below. The entry `id` is the sandbox-safe derived
-    // dir id; `connectorId` is the original id used for the namespaced lookup.
+    // mcpServers) from the connector fold. Kept SEPARATE from the built-in
+    // skills because a connector entry's credentials get their placeholders
+    // stamped below. The entry `id` is the sandbox-safe derived dir id;
+    // `connectorId` is the original id used for the namespaced lookup.
     const connectorInstalledEntries: Array<
       InstalledSkillForSandbox & { connectorId: string; headerBindings?: Array<{ server: string; name: string; slot: string; bearer: boolean }> }
     > = connectorFold.installedEntries.map((e) => ({
@@ -6480,19 +6209,10 @@ export function createOrchestrator(
       // unrecognized scheme, and we still owe the proxy a close in that
       // case (the session was minted before the throw).
       proxyOpened = true;
-      // TASK-86 — stamp each skill's OWN placeholder onto its sandbox credential
-      // entry (looked up by the skill's namespaced env name), so per-skill git
-      // wiring resolves the right credential regardless of the flat-env winner.
-      for (const skill of installedSkillsForSandbox) {
-        for (const cred of skill.credentials) {
-          const ph = opened.envMap[skillCredentialEnvName(skill.id, cred.slot)];
-          if (typeof ph === 'string') cred.placeholder = ph;
-        }
-      }
-      // TASK-97 — connector twin of the above: stamp each connector's OWN
-      // placeholder (keyed `connector:<connectorId>:<slot>`) onto its sandbox
-      // credential entry, so connector git HTTP-Basic wiring resolves the right
-      // credential regardless of which subject won the flat-env stamp.
+      // TASK-97 — stamp each connector's OWN placeholder (keyed
+      // `connector:<connectorId>:<slot>`) onto its sandbox credential entry, so
+      // connector git HTTP-Basic wiring resolves the right credential regardless
+      // of which connector won the flat-env stamp.
       for (const entry of connectorInstalledEntries) {
         stampConnectorHeaders(entry, opened.envMap);
         for (const cred of entry.credentials) {
@@ -6501,9 +6221,9 @@ export function createOrchestrator(
         }
       }
       // TASK-86 — project the proxy's NAMESPACED envMap back to BARE env-var
-      // names for the flat sandbox env (the skill reads `$LINEAR_API_KEY`, not
-      // `$skill:linear:LINEAR_API_KEY`). Trusted base names win; among skills
-      // sharing a bare name the first writer wins (catalog > authored). The proxy
+      // names for the flat sandbox env (a script reads `$LINEAR_API_KEY`, not
+      // `$connector:linear:LINEAR_API_KEY`). Trusted base names win; among
+      // connectors sharing a bare name the first one folded wins. The proxy
       // substitution is value-based, so the env-var NAME is only a placeholder
       // vehicle — the dropped duplicates' credentials still reach the proxy.
       //
@@ -6516,7 +6236,7 @@ export function createOrchestrator(
       const bareEnvMap = projectEnvMapToBareNames({
         namespacedEnvMap: opened.envMap,
         trustedBareNames,
-        skillSlots: skillSlotEnvNames,
+        connectorSlots: connectorFold.connectorSlotEnvNames,
         onReservedSlot: ({ envName, bareSlot }) => {
           reservedSlots.push(
             bareSlot.length <= 64 ? envName : `${envName.slice(0, -bareSlot.length)}<name over 64 characters>`,
@@ -6613,6 +6333,8 @@ export function createOrchestrator(
     // turn of another mode routed here meanwhile is refused, not queued in.
     // The finally below drops it if the open fails.
     spawnModeBySession.set(sessionId, spawnModeOf(ctx));
+    // From here its record says it is there, and is dropped when it ends.
+    sessionsToOpen.delete(sessionId);
 
     // 6. Open the sandbox. sandbox:open-session internally calls
     //    session:create (minting the session + token AND writing the v2
@@ -6621,11 +6343,11 @@ export function createOrchestrator(
     //    returns here — it flows only into the child env (I9).
     let handle: OpenSessionHandle;
     try {
-      // TASK-97 — the sandbox materializes skill AND connector entries through
+      // TASK-97 — the sandbox materializes built-in skills AND connectors through
       // the same `installedSkills` field. Strip the connector entries' internal
       // `connectorId` (a stamping-loop join key, not part of the wire shape).
       const allInstalledSkills: InstalledSkillForSandbox[] = [
-        ...installedSkillsForSandbox,
+        ...builtinSkillEntries,
         ...connectorInstalledEntries.map(({ connectorId: _cid, headerBindings: _headers, ...e }) => e),
       ];
       const sandboxInput: OpenSessionInput = {
@@ -6706,7 +6428,8 @@ export function createOrchestrator(
       if (serviceSet !== null) serviceRestarts.transfer(ctx.reqId, sessionId);
       // TASK-811/833 — every connector resolved for this spawn, skipped ones
       // included (a skipped connector's edit or delete matters as much).
-      recordSessionConnectors(sessionId, agent, allConnectors, skillConnectorIds, effectiveConnectors.length > 0);
+      recordSessionConnectors(sessionId, agent, effectiveConnectors);
+      turnSkillsBySession.set(sessionId, turnSkillsAtSpawn);
       // Only not-signed-in skips carry refs: a needs-reconnect skip (unattended
       // turns, slice 6) has a row, so re-asking presence would answer yes and
       // retire the session on every turn. Harmless: only an unattended turn
@@ -6760,8 +6483,9 @@ export function createOrchestrator(
             skippedConnectorsBySession.delete(sessionId);
             rotationFailedSessions.delete(sessionId);
             forgetSessionConnectors(sessionId);
+            turnSkillsBySession.delete(sessionId);
             forgetSessionServices(sessionId);
-            // And its restart mark (TASK-1127). The session:terminate
+            // And its restart mark (respawnSessions). The session:terminate
             // subscriber prunes it too, but only when that event arrives: a
             // backend whose terminate on exit fails never sends it.
             respawnSessions.delete(sessionId);
@@ -6770,13 +6494,6 @@ export function createOrchestrator(
             }
           })
           .catch(() => undefined);
-        // TASK-1127 — the session is up: a turn can be routed into it from
-        // here whenever the row already names it (channel-web binds the row
-        // at POST; a routing retire rebinds it before the open), ahead of this
-        // turn's own bind below. A skill grant that flagged this turn while it
-        // was cold-spawning found no session to mark, so mark it now, in the
-        // same step that made it warm.
-        markIfSkillGrantFlagged(ctx, sessionId);
       }
     } catch (err) {
       unregisterWaiter(sessionId, ctx.reqId);
@@ -6841,7 +6558,7 @@ export function createOrchestrator(
       return outcome;
     }
 
-    // No upfront approval card fires here. A model-authored skill declares no
+    // No upfront approval card fires here. A skill declares no
     // capabilities (TASK-100), and an agent-proposed connector goes to the
     // workspace admins' queue, not to an in-chat card (slice 2c).
 
@@ -6861,10 +6578,11 @@ export function createOrchestrator(
     //    TASK-1226 — this bind can land long after routing read the row (a
     //    cold open takes minutes), so it passes `expectedSessionId`: it writes
     //    only while the row still names the session routing saw (or its own
-    //    retire bind wrote), or is unbound (that session's terminate cleared
-    //    it, e.g. the idle reaper during the open). A newer request that
-    //    bound its own sandbox meanwhile keeps the row. When routing never
-    //    read the row (the read failed), the bind is unconditional as before.
+    //    retire bind wrote, or the one it retired), or is unbound (that
+    //    session's terminate cleared it, e.g. the idle reaper during the open).
+    //    A newer request that bound its own sandbox meanwhile keeps the row.
+    //    When routing never read the row (the read failed), the bind is
+    //    unconditional as before.
     if (restart === undefined && ctx.conversationId !== undefined && conversationsLoaded) {
       const bindInput = {
         conversationId: ctx.conversationId,
@@ -6880,7 +6598,7 @@ export function createOrchestrator(
       };
       if (rowSessionSeen !== undefined) {
         await compareAndBind(ctx, bindInput, {
-          expected: [rowSessionSeen, null],
+          expected: [rowSessionSeen, null, retiredSessionId],
           site: 'fresh',
           failLog: 'conversation_bind_failed_fresh',
           failFields: { conversationId: ctx.conversationId, sessionId },
@@ -6941,6 +6659,9 @@ export function createOrchestrator(
       );
     } catch (err) {
       unregisterWaiter(sessionId, ctx.reqId);
+      // On k8s `kill` answers before the sandbox is gone. A message that waits for
+      // it (holdRouting) goes on next, and must not join it.
+      if (warmSessions.has(sessionId)) respawnSessions.add(sessionId);
       try {
         await handle.kill();
       } catch {
@@ -6960,6 +6681,7 @@ export function createOrchestrator(
     // TASK-688 — the message is in the inbox; a Stop clicked during the cold
     // spawn goes in right behind it.
     await afterUserMessageQueued(ctx, sessionId);
+    releaseRetireHold(ctx.reqId);
     // R30 — a restart moves the other requests that were waiting on the old
     // sandbox here, behind the note.
     if (restart?.afterNoteQueued !== undefined) await restart.afterNoteQueued(sessionId);
@@ -7060,14 +6782,6 @@ export function createOrchestrator(
     //    session:terminate is fired by the sandbox provider's own exit
     //    handler, so we don't call it here — that would double-fire.
     const keepWarm = keepAlive && outcome.kind === 'complete';
-    // TASK-1127 — a skill grant flagged this turn after its session came up
-    // and still couldn't mark it: the row didn't name the session yet (the
-    // grant landed before this turn's bind, on a channel that doesn't bind at
-    // POST). (Since TASK-1150 a grant whose row read fails marks the
-    // conversation's warm sessions itself.) Mark it now: its next turn
-    // restarts it with the skill. Only a session kept warm: a killed one
-    // restarts anyway.
-    if (keepWarm) markIfSkillGrantFlagged(ctx, sessionId);
     if (!keepWarm) {
       try {
         await handle.kill();
@@ -7104,6 +6818,7 @@ export function createOrchestrator(
         skippedConnectorsBySession.delete(ctx.sessionId);
         rotationFailedSessions.delete(ctx.sessionId);
         forgetSessionConnectors(ctx.sessionId);
+        turnSkillsBySession.delete(ctx.sessionId);
         forgetSessionServices(ctx.sessionId);
       }
     }
@@ -7140,13 +6855,15 @@ export function createOrchestrator(
       await fireTurnError(ctx, resolvedReqId, payload.outcome.reason);
     }
     // Forget any cancel bookkeeping for this session (set stays bounded in a
-    // long-lived host).
-    cancelledSessions.delete(ctx.sessionId);
+    // long-lived host). A warm one keeps it until its sandbox is gone, which
+    // forgets it too: the sandbox is still there for a moment, and reads nothing
+    // any more (`agent:is-listening`).
+    if (!warmSessions.has(ctx.sessionId)) cancelledSessions.delete(ctx.sessionId);
   }
 
   function onTurnEnd(
     ctx: AgentContext,
-    payload?: { reqId?: string; foldedReqIds?: unknown },
+    payload?: { reqId?: string; foldedReqIds?: unknown; role?: unknown },
   ): void {
     // I10 — rotate proxy credentials BEFORE the one-shot cancel, so that any
     // tool-call follow-ups inside the same turn (model→tool→model) pick up
@@ -7162,7 +6879,8 @@ export function createOrchestrator(
     // sign-in as `connector-needs-reconnect` naming the connector, rather than
     // the turn failing later at the provider with a bare 401.
     rotateSessionCredentials(ctx, ctx.sessionId);
-    // TASK-1257 — a continuation this turn-end ends needs no turn-error later.
+    // TASK-1257 — a continuation this turn-end ends needs no turn-error later,
+    // and no longer holds a changed skill list back.
     forgetEndedContinuations(ctx, payload);
 
     if (keepAlive) {
@@ -7230,62 +6948,6 @@ export function createOrchestrator(
       });
   }
 
-  // JIT (design §7/§11.5): apply a user-approved capability grant, then make
-  // the conversation's session restart so the NEXT turn re-spawns with the
-  // skill and resumes (the runner reads skills only at session init — main.ts
-  // "frozen at spawn"). The session is ended now when it's idle, and marked to
-  // restart at its next turn when a turn is in flight there (TASK-1127,
-  // retireOrMarkForSkillGrant). Host-side only; never an IPC action. This hook
-  // is the control-plane prep, not the answer turn: after a successful
-  // Connect, channel-web's workspace re-POSTs the person's last message
-  // (`resumeAfterGrant`); Slack asks them to send it again.
-  async function applyCapabilityGrant(
-    ctx: AgentContext,
-    input: ApplyCapabilityGrantInput,
-  ): Promise<ApplyCapabilityGrantOutput> {
-    // TASK-100 — a catalog skill declares NO credential slots (its reach is the
-    // connectors it references), so the attachment carries no credential
-    // bindings: "granting" a skill simply attaches it for the user (the skill's
-    // body materializes next spawn). A referenced connector's credentials are
-    // bound by the connector connect/approval flow, not here.
-    const credentialBindings: Record<string, string> = {};
-
-    // 3. Attach for the user (TASK-33). Errors propagate as PluginError — the
-    //    caller (the decision endpoint) maps them to an HTTP error.
-    let attached = false;
-    if (bus.hasService('skills:attach-for-user')) {
-      const r = await bus.call<
-        {
-          userId: string;
-          agentId: string;
-          skillId: string;
-          credentialBindings: Record<string, string>;
-        },
-        { created: boolean }
-      >('skills:attach-for-user', ctx, {
-        userId: input.userId,
-        agentId: input.agentId,
-        skillId: input.skillId,
-        credentialBindings,
-      });
-      attached = r.created;
-    }
-
-    // 4. End the conversation's live session if it's idle, or mark it to
-    //    restart at its next turn if a turn is in flight, so the next turn
-    //    takes the fresh path → fresh sandbox + options.resume (it reads the
-    //    now-attached skill). session:terminate clears active_session_id (not
-    //    runner_session_id), so resume survives.
-    await retireOrMarkForSkillGrant(
-      ctx,
-      input.conversationId,
-      input.userId,
-      'apply_capability_grant_retire_failed',
-    );
-
-    return { attached };
-  }
-
   // TASK-688 — Stop. Interrupt the conversation's in-flight turn: queue
   // `{ type: 'interrupt' }` into its live session's inbox. The runner stops the
   // running model call / tool and STAYS WARM for the next message — that is the
@@ -7295,9 +6957,8 @@ export function createOrchestrator(
   //
   // ACL: `conversations:get` filters by userId (then agents:resolve), so a
   // foreign or unknown conversation throws not-found/forbidden. Those
-  // PluginErrors PROPAGATE on purpose (unlike activeAliveSession, which
-  // swallows) — the route maps them to a 404 and must never see a bare `false`
-  // for a conversation the caller doesn't own.
+  // PluginErrors PROPAGATE on purpose — the route maps them to a 404 and must
+  // never see a bare `false` for a conversation the caller doesn't own.
   async function interruptTurn(
     ctx: AgentContext,
     input: AgentInterruptInput,
@@ -7371,245 +7032,13 @@ export function createOrchestrator(
     return { interrupted: true };
   }
 
-  // TASK-1127 — what a skill grant does to the conversation's session. Both
-  // grant hooks call this after the skill is attached (or activated).
-  //
-  // Why: a session reads its skills only at spawn, so it must restart to pick
-  // the skill up — but ending it under a running turn loses that turn. The
-  // runner's posts get 401 and it exits at its next inbox pull, an
-  // agent:invoke waiter gets `sandbox-terminated` (which @ax/conversations
-  // saves into the thread), and a decision continuation's follower just waits.
-  //
-  // So the session is ended now only when it's idle. While a turn is in
-  // flight it is MARKED instead (`respawnSessions`, as skills:proposed does),
-  // and the routing retires it at its next turn. In flight means either:
-  //   - an agent:invoke for this conversation is still in runAgentInvoke
-  //     (`invokeInFlightFor`): a routed turn that's running, one still being
-  //     assembled or cold-spawning, or one routed but not yet bound;
-  //   - the row's `activeReqId` is bound: the host's durable "a turn may be
-  //     running", read the same way by agent:interrupt and the idle reaper.
-  //     It is the only signal for a decision continuation, which has no
-  //     agent:invoke: channel-web and (TASK-1150) channel-slack bind its
-  //     reqId at approve time. A stale binding (a refused turn, TASK-1063)
-  //     reads as busy too: that session restarts at its next turn instead of
-  //     now, which loses nothing.
-  //
-  // The routing retires a marked session at its next routed turn even while
-  // it is still busy (a second tab, or a Slack message after its reply's
-  // grace period or cap). channel-web's re-POST after a skill Connect waits
-  // for a running reply to end first (TASK-1150), so it normally meets an
-  // idle session.
-  //
-  // An idle session whose terminate fails is marked too (the failure is
-  // logged as `retireFailedLog`): it may have survived, still named by the
-  // row, and its next turn must not be served with the old skills. So are the
-  // conversation's warm sessions when the row can't be read at all
-  // (TASK-1150): that read is the one that tells idle from busy.
-  //
-  // 'retired': ended now. 'marked': restarts at its next turn (marked now, or
-  // by a flagged turn in flight, on the session it runs on), which covers a
-  // failed read that found a warm session of the conversation. 'none': no
-  // live session and no turn in flight.
-  async function retireOrMarkForSkillGrant(
-    ctx: AgentContext,
-    conversationId: string,
-    userId: string,
-    retireFailedLog: 'apply_capability_grant_retire_failed' | 'authored_grant_retire_failed',
-  ): Promise<'retired' | 'marked' | 'none'> {
-    // First, synchronously, before the lookup's first await: flag every turn
-    // of this conversation in flight now (`skillGrantDuringReqIds`). The
-    // lookup can't find a cold-spawning turn's session until it is up (warm)
-    // and the row names it, a failed lookup can't tell which session serves
-    // the conversation (its warm sessions are marked instead), and the
-    // skills a cold spawn read may predate the attach. So a flagged turn marks
-    // the session it runs on itself (markIfSkillGrantFlagged): a cold spawn
-    // as soon as its session is up, any turn as it ends. Flagged before the
-    // await, a turn that ends while the lookup runs is still flagged. Both
-    // callers attach first, so a turn that starts after this reads the skill.
-    // A turn flagged before its own skill read already has the skill, and its
-    // mark still restarts the session at the next routed turn. A turn routed in
-    // while it is still running retires it under that turn, so a spare mark
-    // can cost a running turn.
-    // The ownership check comes after this (the lookup), so for the flag this
-    // relies on the callers, which both read `conversations:get` as the user
-    // first; a flag can only restart a session, never widen one.
-    let flagged = false;
-    for (const [reqId, inFlight] of invokeConversationByReqId) {
-      if (inFlight !== conversationId) continue;
-      skillGrantDuringReqIds.add(reqId);
-      flagged = true;
-    }
-    const live = await activeAliveSession(ctx, conversationId, userId);
-    // The read failed, so idle can't be told from busy: mark the
-    // conversation's warm sessions (TASK-1150). Scanned even when a turn is
-    // flagged: a flagged turn not routed yet, or any turn routed in before a
-    // flagged one ends, must find the mark, or it runs without the skill.
-    if (live === 'lookup-failed') {
-      const marked = markWarmSessionsOf(ctx, conversationId, userId);
-      return marked || flagged ? 'marked' : 'none';
-    }
-    // Nothing to end or mark now; each flagged turn marks the session it runs
-    // on (markIfSkillGrantFlagged).
-    if (live === null) return flagged ? 'marked' : 'none';
-    // Asked AFTER the lookup's awaits, so a turn that started meanwhile counts.
-    const bound = typeof live.activeReqId === 'string' && live.activeReqId.length > 0;
-    if (invokeInFlightFor(conversationId) || bound) {
-      respawnSessions.add(live.sessionId);
-      ctx.logger.info('skill_grant_restart_deferred', { sessionId: live.sessionId });
-      return 'marked';
-    }
-    try {
-      await bus.call('session:terminate', ctx, { sessionId: live.sessionId });
-      return 'retired';
-    } catch (err) {
-      ctx.logger.warn(retireFailedLog, {
-        conversationId,
-        err: err instanceof Error ? err : new Error(String(err)),
-      });
-      // The session may have survived, still named by the row, with the old
-      // skills: the next turn would route into it. Mark it, so that turn
-      // retires it instead (and spawns fresh even if that terminate fails too).
-      respawnSessions.add(live.sessionId);
-      ctx.logger.info('skill_grant_restart_deferred', { sessionId: live.sessionId });
-      return 'marked';
-    }
-  }
-
-  // Resolve the conversation's ACTIVE + ALIVE session id (or null), with the
-  // row's bound request (`activeReqId`) from the same read. Shared by the
-  // catalog + authored grant paths (end or mark). Null: the row names no live
-  // session (with keepAlive, none this host keeps warm), or conversations:get
-  // / session:is-alive isn't on the bus. A read that throws (the row's or
-  // is-alive's) is logged and answers 'lookup-failed' (TASK-1150): the grant
-  // then marks the conversation's warm sessions, those opened for that user
-  // (markWarmSessionsOf), so the next turn restarts with the skill. It used
-  // to answer null, and an idle session's next turn ran without the skill.
-  async function activeAliveSession(
-    ctx: AgentContext,
-    conversationId: string,
-    userId: string,
-  ): Promise<{ sessionId: string; activeReqId: string | null } | null | 'lookup-failed'> {
-    if (!bus.hasService('conversations:get') || !bus.hasService('session:is-alive')) return null;
-    try {
-      const conv = await bus.call<ConversationsGetInput, ConversationsGetOutput>(
-        'conversations:get', ctx, { conversationId, userId },
-      );
-      const candidate = conv.conversation.activeSessionId;
-      if (candidate === null || candidate.length === 0) return null;
-      if (keepAlive && !warmSessions.has(candidate)) return null;
-      const alive = await bus.call<SessionIsAliveInput, SessionIsAliveOutput>(
-        'session:is-alive', ctx, { sessionId: candidate },
-      );
-      return alive.alive
-        ? { sessionId: candidate, activeReqId: conv.conversation.activeReqId }
-        : null;
-    } catch (err) {
-      ctx.logger.warn('active_session_lookup_failed', {
-        conversationId,
-        err: err instanceof Error ? err : new Error(String(err)),
-      });
-      return 'lookup-failed';
-    }
-  }
-
-  // Phase 4 PR-B — apply a user-approved authored-skill capability grant. The
-  // host re-derives authored-ness (D-B7: server-authoritative); a skillId not
-  // found in the agent's drafted skills signals not-authored → the channel-web
-  // route falls back to the catalog grant. When it IS a draft, approve its
-  // proposalDelta (hosts/slots/packages; mcp deferred — D-B2), write approval
-  // rows, then activate: credential delta → re-spawn; host/pkg-only → live widen.
-  async function applyAuthoredCapabilityGrant(
-    ctx: AgentContext,
-    input: ApplyAuthoredCapabilityGrantInput,
-  ): Promise<ApplyAuthoredCapabilityGrantOutput> {
-    // 1. Re-resolve the agent's authored drafts — the HOST is the authority on
-    //    which path runs (D-B7). A skillId that is not a draft is a catalog
-    //    skill; signal not-authored so the route falls back to the catalog grant.
-    //
-    //    FIX 2 (catalog isolation): wrap the bus.call in try/catch. If
-    //    agents:resolve-authored-skills throws (a skills-store read hiccup,
-    //    quarantine-get error, etc.) we return not-authored so the route falls
-    //    back to the independent catalog grant — catalog approvals must not be
-    //    broken by store or DB outages that are unrelated to the catalog path.
-    let drafts: AuthoredResolvedSkillForOrch[] = [];
-    if (bus.hasService('agents:resolve-authored-skills')) {
-      try {
-        const r = await bus.call<
-          { ownerUserId: string; agentId: string },
-          AgentsResolveAuthoredSkillsOutput
-        >('agents:resolve-authored-skills', ctx, {
-          ownerUserId: input.userId,
-          agentId: input.agentId,
-        });
-        drafts = r.skills;
-      } catch (err) {
-        // Resolve failure: treat as "not an authored skill" so the catalog grant
-        // path stays available. A store/DB hiccup here must not block
-        // catalog-skill approvals (they are independent).
-        ctx.logger.warn('authored_grant_resolve_failed', {
-          agentId: input.agentId,
-          skillId: input.skillId,
-          err: err instanceof Error ? err.message : String(err),
-        });
-        return { applied: false, reason: 'not-authored' };
-      }
-    }
-    const draft = drafts.find((s) => s.id === input.skillId);
-    if (draft === undefined) return { applied: false, reason: 'not-authored' };
-
-    // TASK-100 — a skill declares NO capabilities, so there is nothing per-skill
-    // to approve into the caps wall: "approving" an authored skill simply flips
-    // its pending draft to active so its instruction body materializes next
-    // spawn. (A skill's connector reach comes from the connectors it references,
-    // which an admin defines — not from here.)
-    //
-    // Flip the authored row pending→active (TASK-76, §D3). Status-guarded in the
-    // store (only a pending row flips; quarantined stays quarantined). Fail-loud:
-    // a flip error propagates rather than silently leaving the skill stuck
-    // pending. hasService-guarded — a preset without @ax/skills (CLI stub) no-ops.
-    if (bus.hasService('skills:authored-activate')) {
-      await bus.call('skills:authored-activate', ctx, {
-        ownerUserId: input.userId,
-        agentId: input.agentId,
-        skillId: input.skillId,
-      });
-    }
-
-    // The My Skills "approve early" path has no conversation, so the session
-    // step below is skipped when absent.
-    const convId = input.conversationId;
-
-    // A freshly-active instruction-only skill has no credential/host reach of
-    // its own, so there is nothing to live-widen here: the skill's body
-    // materializes on the next turn's spawn. (Its referenced connectors' reach
-    // is wired by the skill→connector bridge.) So the conversation's session
-    // is ended now when it's idle, or marked to restart at its next turn when
-    // a turn is in flight there (TASK-1127, retireOrMarkForSkillGrant). Either
-    // way the next turn cold-spawns with the now-active skill's body in the
-    // union, which is what `respawned` reports.
-    let respawned = false;
-    if (convId !== undefined) {
-      respawned =
-        (await retireOrMarkForSkillGrant(
-          ctx,
-          convId,
-          input.userId,
-          'authored_grant_retire_failed',
-        )) !== 'none';
-    }
-    return { applied: true, respawned };
-  }
-
   return {
     runAgentInvoke,
     onChatEnd,
     onTurnEnd,
     onSessionTerminate,
-    applyCapabilityGrant,
     interruptTurn,
-    applyAuthoredCapabilityGrant,
     onHttpEgress,
-    onSkillsProposed,
     onSystemPromptAugmentChanged,
     onAgentDeleted,
     onConnectorDeleted,
@@ -7617,6 +7046,7 @@ export function createOrchestrator(
     onTurnSegmentEnd,
     onToolPreCall,
     onChatResume,
+    isListening,
     restartWithServices,
     stopServices,
   };

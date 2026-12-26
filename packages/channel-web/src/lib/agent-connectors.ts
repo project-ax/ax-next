@@ -7,9 +7,41 @@
  * less reach than the agent really has.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isAlreadyAdded } from './add-connector';
 import { HttpError, logRequestFailure } from './http';
 import { workspaceApi } from './workspace-api';
-import type { AgentConnectorRow } from './workspace-types';
+import { workspaceGrantActions } from './workspace-grant-store';
+import type { AgentConnectorRow, AgentConnectorsRead } from './workspace-types';
+
+/**
+ * An agent's connectors, read from the server. Every page reads them through
+ * here: a card still asking for one of them is answered, so it goes.
+ */
+export async function readAgentConnectors(agentId: string): Promise<AgentConnectorsRead> {
+  const read = await workspaceApi.connectors(agentId);
+  workspaceGrantActions.connectorsAdded(agentId, read.connectors.map((c) => c.id));
+  return read;
+}
+
+/**
+ * Add a connector to an agent. Every page adds one through here, for the same
+ * reason. `true` when this is what added it, `false` when the agent already
+ * had it. A refusal is thrown, `already-attached` included.
+ */
+export async function addAgentConnector(
+  ...request: Parameters<typeof workspaceApi.attachConnector>
+): Promise<boolean> {
+  const [agentId, connectorId] = request;
+  const answered = (): void => workspaceGrantActions.connectorsAdded(agentId, [connectorId]);
+  try {
+    const { changed } = await workspaceApi.attachConnector(...request);
+    answered();
+    return changed;
+  } catch (e) {
+    if (isAlreadyAdded(e)) answered();
+    throw e;
+  }
+}
 
 export type AgentConnectorsStatus = 'loading' | 'ok' | 'unavailable' | 'failed';
 
@@ -98,7 +130,7 @@ export function useAgentConnectors(agentId: string): AgentConnectorsState {
       }
       return (async () => {
         try {
-          const out = await workspaceApi.connectors(agentId);
+          const out = await readAgentConnectors(agentId);
           if (scope.current !== id) return null;
           setConnectors(out.connectors);
           setShared(out.shared === true);

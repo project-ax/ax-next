@@ -75,17 +75,18 @@ export function turnErrorOpensConnectors(reason: string | null | undefined): boo
 }
 
 /**
- * True when the turn was refused before the person's message was saved
+ * True when the turn was refused before any agent got the person's message
  * (TASK-1063), so Resend must send their files again as well as their words.
  *
- * The set is exactly the refusals that come before the save: a `chat:start`
- * veto, an `agents:resolve` refusal, and the save failing itself. It depends on
- * the order in the orchestrator's agent-invoke turn: it runs `chat:start`, then
- * `agents:resolve`, THEN saves the person's message. A message that was saved
- * shows its files in the transcript, so Resend must not attach them twice.
- * Every other reason (`system-prompt:*`, `chat-run-*`, a dropped stream)
- * happens after the save and stays out. A guard in the orchestrator's
- * `route-by-conversation.test.ts` fails if the save moves earlier.
+ * The set: a `chat:start` veto, an `agents:resolve` refusal, and the save of the
+ * message failing itself. The orchestrator runs `chat:start`, then
+ * `agents:resolve`, THEN saves the message, so nothing was saved. One case is
+ * different: a message that waited for a new sandbox looks its agent up again,
+ * and `agent-resolve:*` can then come after the save. Resend sends the files
+ * again there too, and the transcript shows them twice; the agent never got the
+ * first ones. Every other reason (`system-prompt:*`, `chat-run-*`, a dropped
+ * stream) happens after the save and stays out. A guard in the orchestrator's
+ * `route-by-conversation.test.ts` fails if the save moves before the first look.
  *
  * `conversation:message-not-saved` means the save threw, not that it is proven
  * unsaved: in the rare case a write landed after hand-over, Resend can repeat

@@ -570,8 +570,9 @@ export interface K8sPresetConfig {
   credentialsAdmin?: boolean;
   /**
    * JIT open-mode gate (design decision #5, §10). When `true`, the deployment
-   * loads the built-in starter skills into the chat orchestrator (lowest-
-   * precedence materialization). OFF by default — opt-in per deployment.
+   * loads the built-in starter skills into the chat orchestrator, and people can
+   * teach and edit skills on the Skills page. OFF by default — opt-in per
+   * deployment.
    *
    * Set by `loadK8sConfigFromEnv` from `AX_ALLOW_USER_INSTALLED_SKILLS`
    * (the chart's `skills.allowUserInstalled=true`).
@@ -847,9 +848,9 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   plugins.push(auditLogPlugin());
 
   // validator-skill registers `skills:scan`, the content scan @ax/skills runs
-  // on every proposed skill (accept-but-annotate: a hit quarantines). Push
-  // order isn't load-bearing; we keep it next to audit-log because both are
-  // small plugins with no dependencies of their own.
+  // on every skill an agent offers (a hit is refused) or a person writes (a hit
+  // is a warning). Push order isn't load-bearing; we keep it next to audit-log
+  // because both are small plugins with no dependencies of their own.
   plugins.push(createValidatorSkillPlugin());
   // validator-identity registers `identity:scan` (TASK-989): the pure,
   // write-time injection check @ax/agents runs on every identity, soul and
@@ -864,7 +865,8 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // the validator + the `services` schema field exist, but nothing folds a
   // service descriptor onto a session yet.
   plugins.push(createValidatorServicePlugin());
-  plugins.push(createRoutinesPlugin());
+  // The weekly look-back suggests skills, so it needs to know whether people may teach any here.
+  plugins.push(createRoutinesPlugin({ allowUserInstalledSkills: config.allowUserInstalledSkills === true }));
 
   // Phase D: admin routes for the Routines modal. Mounts /settings/routines/*
   // against the same http listener. Loaded unconditionally alongside @ax/routines
@@ -1186,39 +1188,32 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
 
 
   // ----- 8a. skills ------------------------------------------------------
-  // @ax/skills registers skills:* service hooks (list/get/upsert/delete/
-  // resolve) backed by the skills_v1_skills table + mounts /admin/skills*
-  // HTTP CRUD. The chat-orchestrator (loaded above) soft-couples via
-  // bus.hasService('skills:resolve') so an admin can install skills and
-  // attach them to agents; session-open will then union the skill's
-  // allowedHosts + merge credentialBindings into proxy:open-session, and
-  // the sandbox plugin will materialize SKILL.md files under
-  // $CLAUDE_CONFIG_DIR/skills/<id>/ before the runner spawns.
+  // @ax/skills keeps the skills of people and of the company, and serves
+  // /admin/skills* and the Skills page's /api/skills*. `skills:for-turn` is the
+  // list of skills a turn has: the runner reads it over IPC, and the
+  // chat-orchestrator (loaded above, soft-coupled) reads it to start a fresh
+  // sandbox when it changes.
   //
-  // skills:delete soft-couples to agents:any-attached-to-skill (registered
-  // by @ax/agents above) so a delete that would orphan an attachment 409s.
   // Bundle EXTRA-file bytes now live in the shared blob store (out-of-git Part
   // D2 — the TASK-40 git-tree backing + AX_SKILLS_BUNDLE_ROOT are retired), so
   // the plugin takes no byte-store config: it hard-deps blob:put/blob:get,
   // which the blob backend (loaded above) registers.
-  plugins.push(createSkillsPlugin());
+  plugins.push(
+    createSkillsPlugin({ allowUserInstalledSkills: config.allowUserInstalledSkills === true }),
+  );
 
   // ----- 8a'. skill broker ----------------------------------------------
-  // @ax/skill-broker — always-on host tools (search_catalog +
-  // request_capability) that surface catalog skills to the agent (JIT
-  // surfacing spine, design §6A/§11 #1). Hard-depends on the tool-dispatcher
-  // (tool:register) + @ax/skills (skills:search-catalog / skills:get); both
-  // are loaded above. Pushed unconditionally — it needs no API key (unlike
-  // @ax/web-tools), and consumes only untrusted intent text in-memory.
+  // @ax/skill-broker — the always-on host tool `request_connector`, which asks
+  // for a connector the agent doesn't have. Hard-depends on the tool-dispatcher
+  // (tool:register), loaded above; the connector, agent and vault reads are
+  // optional. Pushed unconditionally — it needs no API key (unlike
+  // @ax/web-tools).
   //
-  // TASK-228 (AW-7): it also registers the FRESHNESS PAIR for
-  // `request_capability` — the AW-3 rule table holds that call when nobody is
-  // there to answer its card (a routine's own run, an outsider's turn: since
-  // TASK-1135 an attended one runs, and its card is the question), and the host
-  // replays it verbatim on approval, so a human can approve at 1pm a catalog
-  // entry they were shown at 7am. The predicate is one `skills:get` read, which
-  // is why this is the cheap-and-obvious half of AW-7's pair. Its absence would
-  // not fail a boot (see @ax/decisions below), so preset.test.ts asserts it.
+  // The AW-3 rule table holds the call when nobody is there to answer its card
+  // (a routine's own run, an outsider's turn: since TASK-1135 an attended one
+  // runs, and its card is the question), and the host replays it verbatim on
+  // approval. Nothing is re-checked first: a replay raises the card again, and
+  // the card reads the connector as it is then.
   plugins.push(createSkillBrokerPlugin());
 
   // ----- 8a''. host grants ----------------------------------------------
@@ -1291,7 +1286,7 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // decision owner's access first. A call with neither, such as a tool that
   // runs in the sandbox, cannot be replayed after the turn ended, so it
   // resolves to `approved-pending-agent` and goes ahead only if a later run
-  // makes exactly the same request. @ax/skill-broker's `request_capability`
+  // makes exactly the same request. @ax/skill-broker's `request_connector`
   // (pushed unconditionally above) is the host-executed case the canary
   // exercises, on the unattended path: an attended one is no longer held
   // (TASK-1135).
@@ -1317,48 +1312,21 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // matter for either (both are resolved at call time, and @ax/conversations
   // is pushed below).
   //
-  // TASK-228 (AW-7) makes the FRESHNESS GUARD real. A hold now asks the tool
-  // for a predicate (`tool-freshness:capture:<tool>`) and an approval re-reads
-  // it (`tool-freshness:check:<tool>`) before anything is claimed or run; a
-  // predicate that moved re-opens the decision as `stale` and executes NOTHING.
+  // THE FRESHNESS GUARD (TASK-228 / AW-7) answers only for stored rows. A tool
+  // could once record what its held call was checked against, and an approval
+  // re-reads that before anything is claimed or run. No tool here records
+  // anything today: `request_connector` raises its card again on replay, and
+  // `connector_propose` only files an admin request. So a new decision executes
+  // unguarded on approval. That is right for a call with nothing meaningful to
+  // re-check, and the open question AW-7 carries forward for one that spends
+  // money.
   //
-  // Both hook names are DYNAMIC — built from the recorded call — so, like
-  // `tool:execute:<name>`, @ax/decisions can declare nothing about them in its
-  // manifest, not even an `optionalCalls` entry. That means a producer quietly
-  // disappearing from this preset would silently unguard every decision for
-  // that tool with nothing failing. `preset.test.ts` asserts the producer
-  // AW-7 ships is loaded here and that neither ever ships as a half-pair;
-  // that assertion IS the safety net.
-  //
-  // The producers themselves live with their tools, above and below:
-  // `request_capability` in @ax/skill-broker (unconditional). `connector_propose`
-  // has none: a replay only files an admin request. Every
-  // other tool produces no predicate and its decisions execute unguarded on
-  // approval — right for a call with nothing meaningful to re-check, and the
-  // open question AW-7 carries forward for the rest of the catalog.
-  //
-  // ORDER NOTE: @ax/tool-connector-propose is pushed AFTER this plugin, so its
-  // pair is not on the bus when @ax/decisions inits. That is why the plugin's
-  // pairing audit runs a second time on its first maintenance sweep, by which
-  // point the whole boot is done.
-  //
-  // HALF-WIRED WINDOW CLOSED (TASK-232 / AW-11, then TASK-279): the Today queue
-  // calls `decisions:list` / `:get` / `:approve` / `:dismiss` / `:undo` through
-  // channel-web's `/api/workspace/decisions*` routes, `decisions:raised`
-  // reaches a live client as an SSE frame, and the receipt half — the last one
-  // open — now lands in the Activity feed.
-  //
-  // It was closed by DELETION, which is worth recording because the note here
-  // spent three slices promising a subscriber instead. `decisions:executed` was
-  // fired and subscribed to by nothing: an approval the host performed left no
-  // row in the feed, and undo's retraction landed on nothing. The fix was not
-  // the missing subscriber. The decision ROW already carries everything a
-  // receipt says, so the fire is gone and channel-web's `activity()` READS the
-  // receipts through `decisions:recent-receipts-for-agent`, merging them with
-  // the routine fires. Undo needs no removal path — the row goes back to
-  // `pending` and the derived receipt stops existing.
-  //
-  // Every hook this plugin registers now has a caller in this preset.
+  // The Today queue calls `decisions:list` / `:get` / `:approve` / `:dismiss` /
+  // `:undo` through channel-web's `/api/workspace/decisions*` routes, and
+  // `decisions:raised` reaches a live client as an SSE frame. The decision ROW
+  // carries everything a receipt says, so nothing is fired when one is carried
+  // out. `decisions:recent-receipts-for-agent` derives the receipts from the
+  // rows; its reader, the Activity feed, is gone, and nothing calls it now.
   plugins.push(createDecisionsPlugin());
 
   // ----- 8b. credentials admin routes (optional) -------------------------
@@ -1487,21 +1455,18 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // calls once the runner's allowedTools includes `artifact_publish`.
   plugins.push(createToolArtifactPublishPlugin());
   // TASK-74 (out-of-git Part D): registers the `skill_propose` tool descriptor —
-  // gated on open mode (allow_user_installed_skills), the design's tie for
-  // agent skill authoring. The sandbox-side executor (runner) reads
-  // <home>/.skill-draft/<id>/ and ships skill.propose → the host's
-  // skills:propose gate (above). The gate + the skills:scan veto
-  // (validator-skill) + the skills:list-authored projection (re-backing
-  // agents:resolve-authored-skills) are all wired, so the authoring chokepoint
-  // is reachable end-to-end. A wildcard-scope agent (dev/single-tenant) sees the
-  // descriptor via the catalog wildcard; a non-wildcard tenant agent needs it in
-  // its allowedTools (follow-up — same broker-injection shape as TASK-51).
+  // gated on open mode (allow_user_installed_skills), like people's own skills.
+  // The sandbox-side executor (runner) reads <scratch>/.skill-draft/<id>/ and sends
+  // skill.propose → the host's skills:propose (above), which scans the draft
+  // (validator-skill) and keeps it as an offer. Only the person's yes saves it
+  // (POST /api/skill-offers/:offerId). The orchestrator adds the tool to an agent
+  // with a listed scope.
   if (config.allowUserInstalledSkills) {
     plugins.push(createToolSkillProposePlugin());
   }
 
   // Registers the `connector_propose` HOST-executed tool (mirror of
-  // @ax/skill-broker's request_capability — pure-JSON args, no sandbox
+  // @ax/skill-broker's request_connector — pure-JSON args, no sandbox
   // executor). It calls the `connectors:install-authored` hook (registered by
   // @ax/connectors above), which files a PENDING request for a workspace admin
   // to set up in Admin > Connectors. Gated on the SAME open-mode flag as the

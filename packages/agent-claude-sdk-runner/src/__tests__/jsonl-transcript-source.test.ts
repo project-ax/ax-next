@@ -1,11 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { restoreTranscriptForResume, shipTranscriptDelta } from '@ax/agent-runner-core';
+import type { IpcClient } from '@ax/ipc-protocol';
 import {
   createJsonlTranscriptSource,
   encodeProjectSlug,
   locateJsonl,
+  type Restored,
 } from '../jsonl-transcript-source.js';
 
 describe('createJsonlTranscriptSource', () => {
@@ -54,6 +58,93 @@ describe('createJsonlTranscriptSource', () => {
     // The next read() for the same session returns exactly what write() wrote.
     const roundTripped = await source.read('sess-resume');
     expect(roundTripped?.equals(bytes)).toBe(true);
+  });
+
+  it('writes what `restored` made of a transcript, and asks it nothing about another runner’s', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'jsonl-src-'));
+    const asked: string[] = [];
+    const source = createJsonlTranscriptSource(join(root, 'transcripts'), root, async (bytes) => {
+      asked.push(bytes.toString('utf8'));
+      return { transcript: Buffer.from('shorter\n') };
+    });
+    await expect(source.write('sess', Buffer.from('as it came\n'))).resolves.toBe('accepted');
+    expect((await source.read('sess'))?.toString('utf8')).toBe('shorter\n');
+    await expect(source.write('other', Buffer.from('{"v":1,"runner":"aisdk"}\n'))).resolves.toBe('unusable');
+    expect(asked).toEqual(['as it came\n']);
+  });
+
+  describe('keeps the record of a chat', () => {
+    const RECORD = '{"n":1}\n{"n":2}\n';
+    /** A host with that record, and what a turn leaves of it. */
+    async function chat(restored: (bytes: Buffer) => Promise<Restored>) {
+      const root = await mkdtemp(join(tmpdir(), 'jsonl-src-'));
+      const transcripts = join(root, 'transcripts');
+      const source = createJsonlTranscriptSource(transcripts, root, restored);
+      const sent: string[] = [];
+      let stored = RECORD;
+      const client = {
+        callBinary: async () => {
+          await writeFile(join(root, 'fetched'), stored);
+          return { path: join(root, 'fetched'), bytes: stored.length };
+        },
+        callBinaryUpload: async (action: string, body: Buffer, query?: Record<string, string>) => {
+          sent.push(action);
+          const same = createHash('sha256').update(stored).digest('hex') === query?.['prefixHash'];
+          if (action === 'session.append-transcript' && !same) return { outcome: 'resync-required', maxSeq: 2 };
+          stored = action === 'session.append-transcript' ? stored + body.toString() : body.toString();
+          return { outcome: 'appended', maxSeq: stored.split('\n').length - 1 };
+        },
+      } as unknown as IpcClient;
+      const resume = () => restoreTranscriptForResume({ client, source, sessionId: 'sess-1' });
+      /** The end of a turn that left `text` in its session's file. */
+      const end = async (sessionId: string, text: string, state = { sentOffset: 0, sentSeq: 0 }) => {
+        const dir = join(transcripts, encodeProjectSlug(await realpath(root)));
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, `${sessionId}.jsonl`), text);
+        const { outcome, ...next } = await shipTranscriptDelta({ client, source, sessionId, state });
+        return { outcome, next };
+      };
+      const onDisk = async () => (await readFile((await locateJsonl(transcripts, 'sess-1'))!)).toString();
+      return { transcripts, resume, end, onDisk, stored: () => stored, sent };
+    }
+
+    it('sends only what came after a stand-in, turn after turn', async () => {
+      const c = await chat(async () => ({ standIn: Buffer.from('{}\n{"n":2}\n') }));
+      const { written, state } = await c.resume();
+      expect(written).toBe(true);
+      expect(await c.onDisk()).toBe('{}\n{"n":2}\n');
+      const first = await c.end('sess-1', '{}\n{"n":2}\n{"n":3}\n{"n":', state);
+      expect(first.outcome).toBe('appended');
+      const second = await c.end('sess-1', '{}\n{"n":2}\n{"n":3}\n{"n":4}\n', first.next);
+      expect(second.outcome).toBe('appended');
+      expect(c.stored()).toBe(`${RECORD}{"n":3}\n{"n":4}\n`);
+      expect(c.sent).not.toContain('session.replace-transcript');
+    });
+
+    it('sends nothing when the file no longer starts with the stand-in, and says so once', async () => {
+      const log = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      onTestFinished(() => log.mockRestore());
+      const c = await chat(async () => ({ standIn: Buffer.from('{}\n{"n":2}\n') }));
+      const { state } = await c.resume();
+      for (const text of ['{}\n{"n":3}\n', '{}\n{"n":3}\n{"n":4}\n']) {
+        expect((await c.end('sess-1', text, state)).outcome).toBe('no-transcript');
+        expect(log.mock.calls).toEqual([['{"event":"transcript_not_sent","code":"stand-in-changed"}\n']]);
+      }
+      expect([c.stored(), c.sent]).toEqual([RECORD, []]);
+    });
+
+    // The shell sends nothing at all then: "a conversation whose history could not be put
+    // back" in @ax/agent-runner-core's run-runner.test.ts.
+    it('fails, rather than let the SDK start without it, when it cannot be made or written', async () => {
+      const unmade = await chat(() => Promise.reject(new Error('No.')));
+      await expect(unmade.resume()).rejects.toThrow('No.');
+      for (const restored of [{ standIn: Buffer.from('{}\n') }, { transcript: Buffer.from('{"n":2}\n') }]) {
+        const c = await chat(async () => restored);
+        // A file where the folder should go.
+        await writeFile(c.transcripts, '');
+        await expect(c.resume()).rejects.toThrow();
+      }
+    });
   });
 
   it('write keys the project dir on the SDK cwd, not on the transcript directory', async () => {

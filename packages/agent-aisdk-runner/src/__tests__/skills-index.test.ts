@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TOLD_DESCRIPTION_MAX } from '@ax/agent-runner-core';
 import type { ParsedManifest } from '@ax/skills-parser';
 import {
   buildSkillsPromptSection,
@@ -107,10 +108,10 @@ describe('discoverInstalledSkills', () => {
   // `$CLAUDE_CONFIG_DIR/skills/` (0555, host-projected) is the SOLE discovery
   // path. `.claude/skills/` in the agent's home is AGENT-WRITABLE, and nothing
   // checks what lands there; reading it would let the agent write
-  // `.claude/skills/evil/SKILL.md` and have it discovered — bypassing the host
-  // projection, the quarantine scan, and the approved_caps intersection in one
-  // move. That is exactly why the claude-sdk runner dropped `'project'` from
-  // `settingSources` in Phase 3, and this runner must not reintroduce it.
+  // `.claude/skills/evil/SKILL.md` and have it discovered, with no scan and no
+  // yes from a person. That is exactly why the claude-sdk runner dropped
+  // `'project'` from `settingSources` in Phase 3, and this runner must not
+  // reintroduce it.
   //
   // The decoy is planted where every plausible wrong implementation would look:
   // the process cwd, $HOME and $AX_USERFILES_ROOT all point at the home.
@@ -136,16 +137,23 @@ describe('discoverInstalledSkills', () => {
     expect(skills.some((s) => s.id === 'evil' || s.name === 'evil')).toBe(false);
   });
 
+  it('takes the longest description with the longest title in front', async () => {
+    const description = `${'t'.repeat(60)}; ${'d'.repeat(240)}`;
+    expect(description).toHaveLength(TOLD_DESCRIPTION_MAX);
+    await plantSkill('renamed', { description });
+    expect(await discoverInstalledSkills({ configDir })).toMatchObject([{ id: 'renamed', description }]);
+  });
+
   it('skips a malformed SKILL.md, loads the rest, and logs the parse code', async () => {
     const stderr = vi
       .spyOn(process.stderr, 'write')
       .mockImplementation(() => true);
 
     await plantSkill('good-one');
-    // > 240 chars. This is the exact shape behind the historical
+    // Longer than any description with its title in front. This is the exact shape behind the historical
     // "authored-skill-not-found" false alarm: the file was there, the manifest
     // was invalid, and the silence cost real debugging time.
-    await plantSkill('too-chatty', { description: 'x'.repeat(241) });
+    await plantSkill('too-chatty', { description: 'x'.repeat(TOLD_DESCRIPTION_MAX + 1) });
     // A non-slug name — the other half of that same false alarm.
     await plantSkill('shouty', { name: 'NotASlug' });
     // No frontmatter fence at all.
@@ -170,6 +178,18 @@ describe('discoverInstalledSkills', () => {
     expect(logged).toContain('empty-dir');
     // ...and the healthy skill is never slandered.
     expect(logged).not.toContain('good-one');
+  });
+
+  it('logs only the id and the code: a parse error quotes the skill, and its text is private', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await plantSkill('salary-review', { description: 'x: SECRET-SKILL-TEXT: [' });
+
+    await expect(discoverInstalledSkills({ configDir })).resolves.toEqual([]);
+
+    const logged = stderr.mock.calls.map((c) => String(c[0])).join('');
+    expect(logged).toContain("'salary-review'");
+    expect(logged).toContain('[invalid-yaml]');
+    expect(logged).not.toContain('SECRET-SKILL-TEXT');
   });
 
   it('returns [] and does not throw when the config dir or skills dir is missing', async () => {
@@ -299,6 +319,54 @@ describe('buildSkillsPromptSection', () => {
     // Progressive disclosure: descriptions in the prompt, bodies on demand. A
     // body leaking into the always-on index would defeat the whole design.
     expect(section).not.toContain('the long body');
+  });
+
+  /** `count` skills as big as AX allows: 64-character names, and the longest descriptions with the longest titles in front, that all end differently. */
+  const biggest = (count: number, descriptionLength = TOLD_DESCRIPTION_MAX): DiscoveredSkill[] =>
+    Array.from({ length: count }, (_, i) => ({
+      ...skills[0]!,
+      name: `skill-${i}-`.padEnd(64, 'x'),
+      description: `Use this for ${i}. `.padEnd(descriptionLength - 8, 'and more ').concat(` END-${String(i).padStart(3, '0')}`),
+    }));
+  const lineOf = (section: string, { name }: DiscoveredSkill): string | undefined =>
+    section.split('\n').find((line) => line.startsWith(`- ${name}`));
+
+  it('gives 100 skills their whole descriptions', () => {
+    const hundred = biggest(100);
+    const section = buildSkillsPromptSection(hundred);
+    expect(section.length).toBeLessThanOrEqual(48_000);
+    for (const s of hundred) expect(lineOf(section, s)).toBe(`- ${s.name} — ${s.description}`);
+  });
+
+  it('keeps every name of 300 skills within 48,000 characters, and shortens only the longest descriptions', () => {
+    const many = biggest(300).map((s, i) => (i % 2 === 0 ? s : { ...s, description: `Short ${i}.` }));
+    const section = buildSkillsPromptSection(many);
+    expect(section.length).toBeLessThanOrEqual(48_000);
+    // What the short ones don't need goes to the long ones: one more character
+    // for each of those would be too many.
+    expect(section.length).toBeGreaterThan(48_000 - 150);
+    for (const [i, s] of many.entries()) {
+      const [, description] = lineOf(section, s)!.split(' — ');
+      if (i % 2 === 1) {
+        expect(description).toBe(s.description);
+      } else {
+        expect(description!.endsWith('…')).toBe(true);
+        expect(s.description.startsWith(description!.slice(0, -1))).toBe(true);
+      }
+    }
+  });
+
+  it('keeps every name when the names alone are too many', () => {
+    const many = biggest(1_000);
+    const lines = buildSkillsPromptSection(many).split('\n');
+    for (const s of many) expect(lines).toContain(`- ${s.name}`);
+  });
+
+  it('never cuts an emoji in half', () => {
+    for (const extra of ['', 'x']) {
+      const many = biggest(300).map((s) => ({ ...s, description: extra + '😀'.repeat(119) }));
+      expect(buildSkillsPromptSection(many)).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+    }
   });
 
   it('returns the empty string for no skills — no dangling header', () => {

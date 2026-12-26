@@ -75,7 +75,7 @@ const harnesses: TestHarness[] = [];
  */
 async function boot(
   decisions: DecisionsPluginOptions = {},
-  policy?: ToolPolicyPluginOptions,
+  policy: ToolPolicyPluginOptions = { rules: [...BUILTIN_RULES, SANDBOX_HOLD_RULE] },
   channels: Record<string, Channel> = liveChannels(),
   /**
    * Makes `session:queue-work` refuse, the way the real one does when the
@@ -178,11 +178,11 @@ function liveChannels(): Record<string, Channel> {
 
 /**
  * The rule `HOLD_RULE` and `IRREVERSIBLE_RULES` are built from: the first hold
- * in the table that holds WHOEVER is there. `skills.request-capability` comes
+ * in the table that holds WHOEVER is there. `connectors.request` comes
  * first, but since TASK-1135 it holds only when nobody is there to answer its
  * own card (`holdsOnlyUnattended`), and most tests here hold on the attended
  * path. Its own block, over the real table, is
- * `request_capability over the real rule table (TASK-1135)` below.
+ * `request_connector over the real rule table (TASK-1135)` below.
  */
 const holdsWhoeverIsThere = (r: PolicyRule): boolean =>
   r.verdict === 'hold' && r.holdsOnlyUnattended !== true;
@@ -219,13 +219,21 @@ const HOLD_RULE = BUILTIN_RULES.find(holdsWhoeverIsThere)!;
 const DENY_RULE = BUILTIN_RULES.find((r) => r.verdict === 'deny')!;
 const ALLOW_RULE = BUILTIN_RULES.find((r) => r.verdict === 'allow')!;
 /**
- * A SECOND held tool, and the one the host can never replay. `skill_propose`
- * is `executesIn: 'sandbox'`, so no `tool:execute:skill_propose` hook exists —
- * which is exactly the fourth row of AW-5's table, not a gap in the harness.
+ * A SECOND held tool, and the one the host can never replay. It runs in the
+ * sandbox, so no `tool:execute:<tool>` hook exists — which is exactly the fourth
+ * row of AW-5's table, not a gap in the harness. No built-in rule holds such a
+ * tool any more, so the table gets one of its own. A person still can: "Ask
+ * first" on `Bash`.
  */
-const SANDBOX_HOLD_RULE = BUILTIN_RULES.find(
-  (r) => r.verdict === 'hold' && r.match.tool === 'skill_propose',
-)!;
+const SANDBOX_HOLD_RULE: PolicyRule = {
+  id: 'test.sandbox-only',
+  match: { tool: 'sandbox_only' },
+  providedBy: 'sandbox',
+  verdict: 'hold',
+  capability: 'make a digest in its own workspace',
+  subject: 'agent',
+  provenance: 'rule',
+};
 
 /** The ATTENDED path: a live web thread with a warm session behind it. */
 function userCtx(h: TestHarness): AgentContext {
@@ -929,8 +937,8 @@ describe('decisions canary — execute on approve', () => {
   });
 
   it('parks a sandbox-only tool instead of pretending to send it', async () => {
-    // The fourth row of AW-5's table. `skill_propose` runs in the sandbox, the
-    // turn is over, and there is no `tool:execute:skill_propose` hook — so the
+    // The fourth row of AW-5's table. The tool runs in the sandbox, the turn
+    // is over, and there is no `tool:execute:sandbox_only` hook — so the
     // host does not try, does not fail, and does not fabricate a receipt.
     const h = await boot();
     const id = await holdAndId(h, routineCtx(h), SANDBOX_CALL);
@@ -1695,8 +1703,8 @@ describe('decisions canary — attendance and delivery', () => {
   });
 
   it('an idle-expired decision the host cannot replay parks, rather than reading executed', async () => {
-    // The same dead session, but for `skill_propose` — `executesIn: 'sandbox'`,
-    // so there is no `tool:execute:skill_propose` hook and no sandbox left to
+    // The same dead session, but for a tool that runs in the sandbox, so there
+    // is no `tool:execute:sandbox_only` hook and no sandbox left to
     // run in. Nothing can run here whichever branch is taken, which is exactly
     // why the STATUS is the thing to assert: `executed` would be a claim that
     // the call went out, and `approved-pending-agent` is the honest answer that
@@ -1727,6 +1735,78 @@ describe('decisions canary — attendance and delivery', () => {
     expect((await h.bus.fire('tool:pre-call', ctx, SANDBOX_CALL)).rejected).toBe(false);
     // …exactly once.
     expect(isHold(await h.bus.fire('tool:pre-call', ctx, SANDBOX_CALL))).toBe(true);
+  });
+
+  describe('a session the chat still names, and nobody runs any more', () => {
+    // A host restart loses its sandboxes, and the rows still name them. An answer
+    // queued there is read by nobody, and the page waits for a reply forever.
+    const lost = async (): Promise<TestHarness & { delivered: DeliveredEntry[]; asked: string[] }> => {
+      const h = await boot();
+      const asked: string[] = [];
+      h.bus.registerService('agent:is-listening', 'stub-orchestrator', async (_c, input) => {
+        asked.push((input as { sessionId: string }).sessionId);
+        return { listening: false };
+      });
+      return Object.assign(h, { asked });
+    };
+
+    it('the host makes the approved call, and promises no reply', async () => {
+      const h = await lost();
+      const executor = recordExecutor(h, HOLD_RULE.match.tool);
+      const id = await holdAndId(h, userCtx(h), CALL);
+
+      const out = await h.bus.call<unknown, DecisionsApproveOutput>('decisions:approve', userCtx(h), {
+        decisionId: id,
+        userId: 'u1',
+        continuationReqId: 'req-0123456789ab',
+      });
+      expect(out).toMatchObject({ path: 'host-replays', executed: true, streamReqId: null });
+      expect(executor.calls).toEqual([CALL]);
+      expect(h.delivered).toEqual([]);
+      expect(h.asked).toEqual(['sess-warm']);
+    });
+
+    it('a call only a sandbox can make waits for the agent, rather than reading executed', async () => {
+      const h = await lost();
+      const id = await holdAndId(h, userCtx(h), SANDBOX_CALL);
+      const out = await approve(h, userCtx(h), id);
+      expect(out).toMatchObject({ path: null, executed: false, streamReqId: null });
+      expect(out.decision!.status).toBe('approved-pending-agent');
+      expect(h.delivered).toEqual([]);
+    });
+
+    it('a no is not left with it either', async () => {
+      const h = await lost();
+      const id = await holdAndId(h, userCtx(h), CALL);
+      await h.bus.call('decisions:dismiss', userCtx(h), { decisionId: id, userId: 'u1' });
+      expect(h.delivered).toEqual([]);
+    });
+
+    it('one that is lost inside the undo window falls back to the host too', async () => {
+      const clock = movableClock();
+      const h = await boot({ now: clock.now });
+      let listening = true;
+      h.bus.registerService('agent:is-listening', 'stub-orchestrator', async () => ({ listening }));
+      const executor = recordExecutor(h, HOLD_RULE.match.tool);
+      const id = await holdAndId(h, userCtx(h), CALL);
+      expect((await approve(h, userCtx(h), id)).path).toBe('agent-executes');
+      listening = false;
+      clock.pastWindow();
+      await sweepNow(h);
+      expect(h.delivered).toEqual([]);
+      expect(executor.calls).toEqual([CALL]);
+    });
+
+    it('counts as gone when nobody can say', async () => {
+      const h = await boot();
+      h.bus.registerService('agent:is-listening', 'stub-orchestrator', async () => {
+        throw new Error('boom');
+      });
+      const executor = recordExecutor(h, HOLD_RULE.match.tool);
+      const id = await holdAndId(h, userCtx(h), CALL);
+      expect((await approve(h, userCtx(h), id)).path).toBe('host-replays');
+      expect(executor.calls).toEqual([CALL]);
+    });
   });
 
   it('an idle-expired irreversible decision gets the undo window it was owed', async () => {
@@ -1848,7 +1928,7 @@ describe('decisions canary — attendance and delivery', () => {
   it('the fallback parks a sandbox-only tool rather than leaving the row reading executed', async () => {
     // The fallback's SECOND landing. The delivery failed, so the host takes
     // over — and then finds it cannot make this call either, because
-    // `skill_propose` runs in the sandbox and the turn is over.
+    // the tool runs in the sandbox and the turn is over.
     //
     // The row has already been claimed `executed` by the time we get here: the
     // attended branch had no reason to check for an executor, since it was not
@@ -2241,15 +2321,15 @@ describe('decisions canary — whose yes it is (TASK-1095)', () => {
 
 /**
  * TASK-1135, over the real rule table and the real attendance read rather than
- * an injected answer. `request_capability` does nothing but fire its own skill
- * card, and Allow on that card is what grants, so `skills.request-capability`
- * holds only when nobody is there to answer the card. A member's own turn, on
+ * an injected answer. `request_connector` does nothing but fire its own
+ * card, and Add on that card is what grants, so `connectors.request` holds
+ * only when nobody is there to answer the card. A member's own turn, on
  * the web or in Slack, runs it, and the card is the one question. A turn
  * nobody is there for is held as before: an outsider's waits for its user in
  * Today, and a routine's own run is made by the host once its owner says yes.
  */
-describe('decisions canary — request_capability over the real rule table (TASK-1135)', () => {
-  const CAP_CALL = { id: 'c-cap', name: 'request_capability', input: { skillId: 'walk-weather-report' } };
+describe('decisions canary — request_connector over the real rule table (TASK-1135)', () => {
+  const CAP_CALL = { id: 'c-cap', name: 'request_connector', input: { connectorId: 'walk-weather' } };
 
   /** Every `decisions:raised` heard on `h` from now on, as the SSE subscriber hears it. */
   function raisedOn(h: TestHarness): DecisionRaisedPayload[] {
@@ -2294,7 +2374,7 @@ describe('decisions canary — request_capability over the real rule table (TASK
     const id = await holdAndId(h, slackCtx(h, 'external'), CAP_CALL);
     expect(await readDecision(h, userCtx(h), id)).toMatchObject({
       attendance: 'unattended',
-      ruleId: 'skills.request-capability',
+      ruleId: 'connectors.request',
       status: 'pending',
       call: CAP_CALL,
     });
@@ -2303,10 +2383,10 @@ describe('decisions canary — request_capability over the real rule table (TASK
 
   it("a routine's own run is still held, and its owner's yes has the host make it exactly once", async () => {
     const h = await boot({}, undefined, slackChannels());
-    const executor = recordExecutor(h, 'request_capability');
+    const executor = recordExecutor(h, 'request_connector');
     const id = await holdAndId(h, routineCtx(h), CAP_CALL);
     const stored = await readDecision(h, userCtx(h), id);
-    expect(stored).toMatchObject({ attendance: 'unattended', ruleId: 'skills.request-capability' });
+    expect(stored).toMatchObject({ attendance: 'unattended', ruleId: 'connectors.request' });
 
     const out = await approve(h, userCtx(h), id);
     expect(out.path).toBe('host-replays');
@@ -2317,47 +2397,181 @@ describe('decisions canary — request_capability over the real rule table (TASK
 });
 
 /**
- * A decision drafted at 7am and approved at 1pm may be approving a world that
- * no longer exists (design §3.4, AW-7).
- *
- * `world` below is a mutable box the test moves BETWEEN the hold and the
- * approval. That is the whole scenario, and it is why these live in the canary
- * rather than beside the pure machine: the machine already knows what to do
- * with a moved predicate — what has to be proved here is that a real hold
- * really captures one, a real approval really re-reads it, and a tripped guard
- * really stops the host executor from running.
+ * What a held call was checked against, as an older release stored it on the row. Nothing writes
+ * one any more, so these tests write it straight to the database.
+ */
+const FRESH_LABEL = "Priya's thread, last message 8:41 AM";
+
+async function storePredicate(decisionId: string, value: string): Promise<void> {
+  const c = new pg.Client({ connectionString });
+  await c.connect();
+  try {
+    const { rowCount } = await c.query(
+      'UPDATE decisions_v1_decisions SET freshness_json = $2 WHERE decision_id = $1',
+      [decisionId, JSON.stringify({ kind: 'thread-head', value, label: FRESH_LABEL })],
+    );
+    expect(rowCount).toBe(1);
+  } finally {
+    await c.end().catch(() => {});
+  }
+}
+
+/**
+ * `world` is a mutable box a test moves between the hold and the approval. The machine already
+ * knows what to do with a moved predicate. What has to be proved here is that a real approval
+ * really re-reads the stored one, and that a tripped guard really stops the host executor.
  */
 interface FreshWorld {
   value: string;
   changed?: string;
-  captureThrows?: boolean;
   checkThrows?: boolean;
 }
 
-const FRESH_LABEL = "Priya's thread, last message 8:41 AM";
-
-function freshnessProducer(h: TestHarness, toolName: string, world: FreshWorld): void {
-  h.bus.registerService(
-    `tool-freshness:capture:${toolName}`,
-    '@ax/decisions/test/freshness',
-    async () => {
-      if (world.captureThrows === true) throw new Error('the mailbox is unreachable');
-      return {
-        predicate: { kind: 'thread-head', value: world.value, label: FRESH_LABEL },
-      };
-    },
-  );
-  h.bus.registerService(
-    `tool-freshness:check:${toolName}`,
-    '@ax/decisions/test/freshness',
-    async () => {
-      if (world.checkThrows === true) throw new Error('the mailbox is unreachable');
-      return world.changed === undefined
-        ? { value: world.value }
-        : { value: world.value, changed: world.changed };
-    },
-  );
+function freshnessCheck(h: TestHarness, toolName: string, world: FreshWorld): void {
+  h.bus.registerService(`tool-freshness:check:${toolName}`, '@ax/decisions/test/freshness', async () => {
+    if (world.checkThrows === true) throw new Error('the mailbox is unreachable');
+    return world.changed === undefined
+      ? { value: world.value }
+      : { value: world.value, changed: world.changed };
+  });
 }
+
+/**
+ * A QUESTION ASKED BEFORE THE RELEASE THAT RETIRED ITS TOOL.
+ *
+ * `request_capability` asked to install a skill. Nothing is installed any more, so no agent is
+ * offered it, no rule names it, and nothing registers it or its freshness check. A row it left
+ * behind still belongs to somebody. The names below are the old ones on purpose: they are what
+ * the database holds. Everything the card says is stored on the row, so it draws without the rule.
+ */
+describe('decisions canary — a stored question whose tool is gone', () => {
+  const OLD_TOOL = 'request_capability';
+  const OLD_CALL = { id: 'c-old', name: OLD_TOOL, input: { skillId: 'walk-weather-report' } };
+  const OLD_RULE: PolicyRule = {
+    id: 'skills.request-capability',
+    match: { tool: OLD_TOOL },
+    providedBy: 'host',
+    verdict: 'hold',
+    capability: 'gain access to a new service or key',
+    subject: 'agent',
+    provenance: 'rule',
+    holdsOnlyUnattended: true,
+  };
+
+  /** The old build holds the call, then this build starts on the same database. */
+  async function storedByTheOldBuild(): Promise<{ h: TestHarness; id: string }> {
+    const old = await boot({}, { rules: [OLD_RULE] });
+    const id = await holdAndId(old, routineCtx(old), OLD_CALL);
+    await storePredicate(id, 'walk-weather-report@d1');
+    harnesses.splice(harnesses.indexOf(old), 1);
+    await old.close({ onError: () => {} });
+    return { h: await boot(), id };
+  }
+
+  async function open(h: TestHarness): Promise<Decision[]> {
+    const { decisions } = await h.bus.call<unknown, DecisionsListOutput>('decisions:list', userCtx(h), { userId: 'u1' });
+    return decisions;
+  }
+
+  it('is still listed, with everything its card says', async () => {
+    const { h, id } = await storedByTheOldBuild();
+    expect(await open(h)).toEqual([
+      expect.objectContaining({
+        id,
+        status: 'pending',
+        ruleId: 'skills.request-capability',
+        call: OLD_CALL,
+        summary: 'Wants to gain access to a new service or key',
+      }),
+    ]);
+  });
+
+  it('can be dismissed, and then it is gone from the list', async () => {
+    const { h, id } = await storedByTheOldBuild();
+    await h.bus.call<unknown, DecisionsDismissOutput>('decisions:dismiss', userCtx(h), { decisionId: id, userId: 'u1' });
+    expect((await readDecision(h, userCtx(h), id)).status).toBe('dismissed');
+    expect(await open(h)).toEqual([]);
+  });
+
+  it('can be answered yes: it says once that it could not re-check, then takes the yes, and nothing runs', async () => {
+    const { h, id } = await storedByTheOldBuild();
+    const first = await approve(h, userCtx(h), id);
+    expect(first).toMatchObject({ executed: false, decision: { status: 'stale' } });
+    expect(first.decision!.staleReason).toMatch(/could not re-check/i);
+
+    const second = await approve(h, userCtx(h), id);
+    expect(second).toMatchObject({ executed: false, decision: { status: 'approved-pending-agent' } });
+    expect(await open(h)).toEqual([]);
+  });
+});
+
+/**
+ * A QUESTION ASKED BEFORE THE RELEASE THAT STOPPED ASKING IT.
+ *
+ * `skill_propose` used to be held as "Wants to install a skill it wrote for itself". Now it runs
+ * without a question, because it only puts a card in front of the person with the skill to read.
+ * So a yes to an old question saves nothing by itself. An agent that is still there calls the tool
+ * again. When it isn't, nothing more happens until the person asks for the skill again, as the
+ * k8s preset's `skill-offers` test shows.
+ */
+describe('decisions canary — a stored question about a skill the agent wrote', () => {
+  /** As the old build stored it: only a path. */
+  const OLD_CALL = { id: 'c-skill', name: 'skill_propose', input: { path: '/files/.skill-draft/weekly-digest' } };
+  const OLD_RULE: PolicyRule = {
+    id: 'skills.propose',
+    match: { tool: 'skill_propose' },
+    providedBy: 'host',
+    verdict: 'hold',
+    capability: 'install a skill it wrote for itself',
+    subject: 'agent',
+    provenance: 'rule',
+  };
+
+  /** The old build holds the call, then this build starts on the same database. */
+  async function storedByTheOldBuild(
+    ctxOf: (h: TestHarness) => AgentContext,
+    options: DecisionsPluginOptions = {},
+  ): Promise<{ h: Awaited<ReturnType<typeof boot>>; id: string }> {
+    const old = await boot(options, { rules: [OLD_RULE] });
+    const id = await holdAndId(old, ctxOf(old), OLD_CALL);
+    harnesses.splice(harnesses.indexOf(old), 1);
+    await old.close({ onError: () => {} });
+    return { h: await boot(options), id };
+  }
+
+  it('a yes with the agent still there tells it to make the call again, and the host runs nothing', async () => {
+    const clock = movableClock();
+    const { h, id } = await storedByTheOldBuild(userCtx, { now: clock.now });
+    expect((await readDecision(h, userCtx(h), id)).summary).toBe('Wants to install a skill it wrote for itself');
+
+    expect(await approve(h, userCtx(h), id)).toMatchObject({ executed: false, path: 'agent-executes' });
+    clock.pastWindow();
+    expect((await sweepNow(h)).delivered).toBe(1);
+    expect(h.delivered[0]!.entry).toMatchObject({ type: 'decision-resolved', decisionId: id, outcome: 'approved' });
+
+    // The call it was held for goes through. So does one that says whether it was asked for.
+    expect((await h.bus.fire('tool:pre-call', userCtx(h), OLD_CALL)).rejected).toBe(false);
+    const again = { ...OLD_CALL, input: { ...OLD_CALL.input, asked: true } };
+    expect((await h.bus.fire('tool:pre-call', userCtx(h), again)).rejected).toBe(false);
+  });
+
+  it('a yes with nobody running waits for the agent, and the host runs nothing', async () => {
+    const { h, id } = await storedByTheOldBuild(routineCtx);
+    expect(await approve(h, userCtx(h), id)).toMatchObject({
+      executed: false,
+      path: null,
+      error: null,
+      decision: { status: 'approved-pending-agent' },
+    });
+  });
+
+  it('asks no new question like it', async () => {
+    const h = await boot();
+    for (const ctx of [userCtx(h), routineCtx(h)]) {
+      expect((await h.bus.fire('tool:pre-call', ctx, OLD_CALL)).rejected).toBe(false);
+    }
+  });
+});
 
 describe('decisions canary — the attended undo window (TASK-574)', () => {
   /** The questions still waiting on this person — what the queue shows. */
@@ -2532,16 +2746,17 @@ describe('decisions canary — the attended undo window (TASK-574)', () => {
   });
 });
 
-describe('decisions canary — the freshness guard', () => {
-  it('captures a predicate at hold time and executes when the world has not moved', async () => {
+describe('decisions canary — the freshness guard on a stored row', () => {
+  it('executes when the world has not moved', async () => {
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
-    // The row carries what the tool captured, and the clause a human reads.
+    // The row still answers with it, and with the clause a human reads.
     const held = await readDecision(h, ctx, id);
     expect(held.freshness).toEqual({
       kind: 'thread-head',
@@ -2557,10 +2772,11 @@ describe('decisions canary — the freshness guard', () => {
   it('re-opens instead of executing when the predicate moved', async () => {
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     // Six hours pass. Priya replies again.
     world.value = 'msg-9002';
@@ -2581,28 +2797,30 @@ describe('decisions canary — the freshness guard', () => {
     // Repeating it under an alert saying the opposite is worse than silence.
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     world.value = 'msg-9002';
     const { decision } = await approve(h, userCtx(h), id);
     expect(decision!.freshness!.label).toBeNull();
-    // The predicate itself SURVIVES, re-captured at the new value — dropping
+    // The predicate itself SURVIVES, re-recorded at the new value — dropping
     // the sentence is not dropping the guard.
     expect(decision!.freshness!.value).toBe('msg-9002');
   });
 
-  it('re-captures so a second approval proceeds', async () => {
+  it('records the new value, so a second approval proceeds', async () => {
     // Annoying but honest, once. A guard that could never be satisfied would
     // be a decision nobody can ever act on.
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     world.value = 'msg-9002';
     const first = await approve(h, userCtx(h), id);
@@ -2615,9 +2833,7 @@ describe('decisions canary — the freshness guard', () => {
     expect(executor.calls).toEqual([CALL]);
   });
 
-  it('executes with no guard when the tool produced no predicate', async () => {
-    // No producer at all — the overwhelmingly common case, and the designed
-    // one. An unguarded row claims nothing and runs on approval.
+  it('a call held today carries nothing to re-check, claims nothing, and runs on a yes', async () => {
     const h = await boot();
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
@@ -2632,10 +2848,11 @@ describe('decisions canary — the freshness guard', () => {
   it('treats a check that THROWS as changed — an unreadable world is a changed world', async () => {
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const executor = recordExecutor(h, HOLD_RULE.match.tool);
     const ctx = routineCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     world.checkThrows = true;
     const out = await approve(h, userCtx(h), id);
@@ -2651,26 +2868,6 @@ describe('decisions canary — the freshness guard', () => {
     expect(executor.calls).toEqual([CALL]);
   });
 
-  it('leaves the row UNGUARDED when capture throws, rather than turning the hold into a deny', async () => {
-    // The other asymmetry. Capture runs inside the pre-call gate, whose catch
-    // turns a throw into a REJECT — so a broken producer must not be allowed
-    // to propagate, or one tool takes the whole approval surface down.
-    const h = await boot();
-    const world: FreshWorld = { value: 'msg-8841', captureThrows: true };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
-    const executor = recordExecutor(h, HOLD_RULE.match.tool);
-    const ctx = routineCtx(h);
-
-    // Still a HOLD, not a deny.
-    const id = await holdAndId(h, ctx, CALL);
-    // And the row claims nothing: no predicate means no "checked against…".
-    expect((await readDecision(h, ctx, id)).freshness).toBeNull();
-
-    const out = await approve(h, userCtx(h), id);
-    expect(out.executed).toBe(true);
-    expect(executor.calls).toEqual([CALL]);
-  });
-
   it('guards the ATTENDED path too, and hands nothing to the warm agent', async () => {
     // Attended staleness is a seconds-long risk rather than an hours-long one,
     // but the guard is not special-cased away: a moved predicate stops the
@@ -2678,9 +2875,10 @@ describe('decisions canary — the freshness guard', () => {
     // to go ahead with something the human would not have approved.
     const h = await boot();
     const world: FreshWorld = { value: 'msg-8841' };
-    freshnessProducer(h, HOLD_RULE.match.tool, world);
+    freshnessCheck(h, HOLD_RULE.match.tool, world);
     const ctx = userCtx(h);
     const id = await holdAndId(h, ctx, CALL);
+    await storePredicate(id, 'msg-8841');
 
     world.value = 'msg-9002';
     const out = await approve(h, ctx, id);

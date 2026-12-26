@@ -1,11 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { shared, skill, skillsServer, type SkillsServer } from '@/components/skills/__tests__/skills-server';
+import type { PickedSkill } from '@/lib/skill-picks';
+import { pickSkill, START_PAGE } from '@/lib/workspace-draft-store';
 import { HomeComposer } from '../HomeComposer';
 import { AgentConversation } from '../AgentConversation';
 import { ATTACHMENT_NEEDS_MESSAGE } from '@/lib/workspace-attachments';
+import { HttpError } from '@/lib/http';
 import { StorageFullError } from '@/lib/storage-full';
 import { STORAGE_FULL_SEND } from '@/lib/storage-copy';
-import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
+import { UploadExpiredError, workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import {
   ATTACHMENT_ACCEPT,
   AttachmentUploadError,
@@ -13,6 +17,7 @@ import {
   type AttachmentUploadResult,
 } from '@/lib/attachment-upload';
 import {
+  ATTACHMENT_FAILED_EXPIRED,
   ATTACHMENT_FAILED_UNSUPPORTED,
   ATTACHMENT_SEND_BLOCKED_FAILED,
 } from '@/lib/workspace-attachments';
@@ -97,8 +102,8 @@ it('shares the composer with the chat, with agent selection only on Today', () =
   expect(agentInput.className).toBe(todayInput.className);
   for (const frame of [todayFrame, agentFrame]) {
     const input = within(frame).getByRole('textbox');
-    const attach = within(frame).getByRole('button', { name: 'Attach a file' });
-    expect(input.compareDocumentPosition(attach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const add = within(frame).getByRole('button', { name: 'Add to your message' });
+    expect(input.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
   expect(within(todayFrame).getByText('Scheduler')).toBeInTheDocument();
   expect(within(agentFrame).queryByText('Scheduler')).not.toBeInTheDocument();
@@ -168,11 +173,13 @@ function uploadedAs(attachmentId: string): AttachmentUploadResult {
  * send resolves, so the name and type have to travel with the id or the
  * person's own message renders with no trace of the file they attached.
  */
-const SENT_FILE = {
-  attachmentId: 'att-1',
-  displayName: 'notes.pdf',
-  mediaType: 'application/pdf',
-};
+const withFile = (attachmentId = 'att-1') => ({
+  written: expect.objectContaining({
+    files: [expect.objectContaining({ attachmentId, name: 'notes.pdf', contentType: 'application/pdf' })],
+    skills: [],
+  }),
+  leftOut: [],
+});
 
 function sendButton() {
   return screen.getByRole('button', { name: 'Send' });
@@ -343,7 +350,7 @@ describe('a roster of one', () => {
   });
 
   it('keeps the draft when the send fails', async () => {
-    const onSend = vi.fn().mockRejectedValue(new Error('send message → 500'));
+    const onSend = vi.fn().mockRejectedValue(new HttpError('/api/chat/messages', 400));
     render(<HomeComposer agents={oneAgent} onSend={onSend} />);
 
     ask('draft the reply to Dana');
@@ -376,7 +383,7 @@ describe('when the send does not go through', () => {
   });
 
   it('keeps the draft and says so when the send itself fails', async () => {
-    const onSend = vi.fn().mockRejectedValue(new Error('send message → 500'));
+    const onSend = vi.fn().mockRejectedValue(new HttpError('/api/chat/messages', 403));
     render(<HomeComposer agents={twoAgents} onSend={onSend} />);
 
     // Pick the agent explicitly so the send is the only call in play.
@@ -386,6 +393,19 @@ describe('when the send does not go through', () => {
 
     expect(await screen.findByText(/could not get that to/i)).toBeTruthy();
     expect((composer() as HTMLInputElement).value).toBe('draft the reply to Dana');
+  });
+
+  // The host can have it, with the agent at work on it: only the answer didn't come through.
+  it.each([
+    ['nobody answered', new TypeError('Failed to fetch')],
+    ['something on the way did', new HttpError('/api/chat/messages', 502)],
+    ['the answer couldn’t be read', new SyntaxError('Unexpected token <')],
+  ])('doesn’t say that nothing was sent when %s', async (_name, error) => {
+    render(<HomeComposer agents={oneAgent} onSend={vi.fn().mockRejectedValue(error)} />);
+    ask('draft the reply to Dana');
+    expect(await screen.findByText('We couldn’t tell whether that reached Scheduler. Check its chats before sending again.')).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was sent/)).toBeNull();
+    expect(composer()).toHaveValue('draft the reply to Dana');
   });
 
   /*
@@ -430,7 +450,7 @@ describe('when the send does not go through', () => {
       why: 'it is about your calendar',
       confident: true,
     });
-    const onSend = vi.fn().mockRejectedValue(new Error('send message → 500'));
+    const onSend = vi.fn().mockRejectedValue(new HttpError('/api/chat/messages', 400));
     render(<HomeComposer agents={twoAgents} onSend={onSend} />);
 
     ask('find me a slot on Thursday');
@@ -471,7 +491,7 @@ describe('attaching a file', () => {
     upload.mockResolvedValue(uploadedAs('att-1'));
     const { onSend } = setup();
 
-    expect(screen.getByRole('button', { name: 'Attach a file' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add to your message' })).toBeTruthy();
     // The picker's hint is the server's allowlist, not a hand-typed second copy.
     expect(filePicker().accept).toBe(ATTACHMENT_ACCEPT);
 
@@ -484,9 +504,7 @@ describe('attaching a file', () => {
     ask('have a look at this');
 
     await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith('scheduler', 'have a look at this', [
-        SENT_FILE,
-      ]),
+      expect(onSend).toHaveBeenCalledWith('scheduler', 'have a look at this', withFile()),
     );
     // The chips go with the words once the send resolves — otherwise the same
     // file rides along on the next message too.
@@ -517,7 +535,7 @@ describe('attaching a file', () => {
       expect(onSend).toHaveBeenCalledWith(
         'scheduler',
         'can you read this quote',
-        [SENT_FILE],
+        withFile(),
       ),
     );
   });
@@ -639,5 +657,223 @@ describe('a file that fails while Auto is proposing', () => {
     // nothing is dispatched. `aria-disabled` alone is a claim, not a guard.
     fireEvent.click(item);
     expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
+/** Looking at another page takes the start page away, and coming back makes a new one. */
+describe('leaving the start page and coming back', () => {
+  const open = (onSend: (...sent: unknown[]) => Promise<void> = vi.fn(async () => {}), agents = twoAgents) =>
+    render(<HomeComposer agents={agents} onSend={onSend} />);
+  const typed = () => (composer() as HTMLTextAreaElement).value;
+  const chip = (name: string) => screen.getByRole('button', { name: `Remove ${name}` });
+
+  it('finds the words, the files and the agent it was for', async () => {
+    let finish!: (r: AttachmentUploadResult) => void;
+    upload.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const first = open();
+    openMenu(screen.getByRole('button', { name: /Auto/ }));
+    await pickScheduler();
+    fireEvent.change(composer(), { target: { value: 'have a look' } });
+    pickFile();
+    first.unmount();
+    // It gets there while nobody is looking, and once is enough.
+    await act(async () => finish(uploadedAs('att-1')));
+
+    const onSend = vi.fn(async () => {});
+    open(onSend);
+    expect(typed()).toBe('have a look');
+    expect(chip('notes.pdf')).toBeInTheDocument();
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith('scheduler', 'have a look', withFile()));
+    expect(upload).toHaveBeenCalledOnce();
+    await waitFor(() => expect(typed()).toBe(''));
+    expect(screen.queryByRole('button', { name: 'Remove notes.pdf' })).toBeNull();
+  });
+
+  it('can try a file again that did not go up', async () => {
+    upload.mockRejectedValueOnce(new AttachmentUploadError('unsupported-media-type', 'http', 415)).mockResolvedValueOnce(uploadedAs('att-1'));
+    const first = open();
+    pickFile();
+    await screen.findByText(ATTACHMENT_FAILED_UNSUPPORTED);
+    first.unmount();
+
+    open();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(ATTACHMENT_FAILED_UNSUPPORTED)).toBeNull());
+    expect((upload.mock.calls[1]![0] as File).name).toBe('notes.pdf');
+  });
+
+  it('can’t send a message again that is on its way, and has an empty box once it is there', async () => {
+    let arrive!: () => void;
+    const onSend = vi.fn(() => new Promise<void>((resolve) => (arrive = resolve)));
+    const first = open(onSend, oneAgent);
+    ask('book the room');
+    first.unmount();
+
+    open(onSend, oneAgent);
+    expect(typed()).toBe('book the room');
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    fireEvent.click(sendButton());
+    expect(onSend).toHaveBeenCalledOnce();
+    await act(async () => arrive());
+    expect(typed()).toBe('');
+  });
+
+  it('has the words, and why they did not go, when it failed in the meantime', async () => {
+    let fail!: (e: Error) => void;
+    const first = open(vi.fn(() => new Promise<void>((_, reject) => (fail = reject))), oneAgent);
+    ask('book the room');
+    first.unmount();
+    await act(async () => fail(new HttpError('/api/chat/messages', 400)));
+
+    const onSend = vi.fn(async () => {});
+    open(onSend, oneAgent);
+    expect(typed()).toBe('book the room');
+    expect(screen.getByText(/We could not get that to Scheduler/)).toBeInTheDocument();
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+  });
+});
+
+it('sends what the box says by the time Auto’s choice is confirmed, and nothing when it says nothing', async () => {
+  routeMock.mockResolvedValue({ agentId: 'scribe', agentName: 'Scribe', why: 'it writes', confident: true });
+  const { onSend } = setup();
+  ask('write to Dana');
+  const confirm = await screen.findByRole('button', { name: 'Send to Scribe' });
+  fireEvent.change(composer(), { target: { value: '' } });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(composer(), { target: { value: 'write to Dana and Noor' } });
+  fireEvent.click(confirm);
+  await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith('scribe', 'write to Dana and Noor'));
+  await waitFor(() => expect((composer() as HTMLTextAreaElement).value).toBe(''));
+});
+
+it('sends once when Auto’s choice is confirmed twice', async () => {
+  routeMock.mockResolvedValue({ agentId: 'scribe', agentName: 'Scribe', why: 'it writes', confident: true });
+  const onSend = vi.fn(() => new Promise<void>(() => {}));
+  render(<HomeComposer agents={twoAgents} onSend={onSend} />);
+  ask('write to Dana');
+  const confirm = await screen.findByRole('button', { name: 'Send to Scribe' });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(onSend).toHaveBeenCalledOnce();
+});
+
+it('sends a file up again that waited too long for its message', async () => {
+  upload.mockResolvedValueOnce(uploadedAs('att-1')).mockResolvedValueOnce(uploadedAs('att-2'));
+  const onSend = vi.fn(async () => {}).mockRejectedValueOnce(new UploadExpiredError('/api/chat/messages', 400));
+  render(<HomeComposer agents={oneAgent} onSend={onSend} />);
+  pickFile();
+  await screen.findByText('Ready to send');
+  ask('have a look');
+  expect(await screen.findByText(ATTACHMENT_FAILED_EXPIRED)).toBeInTheDocument();
+  expect((composer() as HTMLTextAreaElement).value).toBe('have a look');
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByText('Ready to send');
+  fireEvent.click(sendButton());
+  await waitFor(() => expect(onSend).toHaveBeenLastCalledWith('scheduler', 'have a look', withFile('att-2')));
+});
+
+describe('skills picked on the start page', () => {
+  const QUOTES = skill('compare-quotes', { title: 'Compare quotes' });
+  const VOICE = shared('brand-voice', 'Noor', { title: 'Brand voice' });
+  const tags = () => screen.queryAllByRole('button', { name: /^Remove / }).map((b) => b.getAttribute('aria-label'));
+  const picked = (...skills: PickedSkill[]) => skills.forEach((s) => pickSkill(START_PAGE, s));
+  /** Only what a pick keeps of a skill. */
+  const kept = ({ id, mine, title }: PickedSkill) => ({ id, mine, title });
+  let server: SkillsServer;
+  let warn: MockInstance;
+  beforeEach(() => {
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    server = skillsServer([QUOTES, VOICE]);
+  });
+  afterEach(() => {
+    warn.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it('are picked from the same menu, with the agent beside it, and go above the words', async () => {
+    const { onSend } = setup(oneAgent);
+    openMenu(screen.getByRole('button', { name: 'Add to your message' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Use a skill' }));
+    for (const name of ['Brand voice', 'Compare quotes']) fireEvent.click(await screen.findByRole('checkbox', { name }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(composer()).toHaveFocus());
+    expect(tags()).toEqual(['Remove Brand voice', 'Remove Compare quotes']);
+    ask('Which one?');
+    await waitFor(() => expect(onSend).toHaveBeenCalledExactlyOnceWith(
+      'scheduler',
+      'Use the skills “Brand voice” and “Compare quotes”.\n\nWhich one?',
+      { written: { text: 'Which one?', files: [], skills: [kept(VOICE), kept(QUOTES)] }, leftOut: [] },
+    ));
+    await waitFor(() => expect(tags()).toEqual([]));
+    expect(composer()).toHaveValue('');
+  });
+
+  it('are enough by themselves, and help to pick the agent', async () => {
+    routeMock.mockResolvedValue({ agentId: 'scribe', agentName: 'Scribe', why: 'it writes', confident: true });
+    picked(QUOTES);
+    const { onSend } = setup();
+    fireEvent.click(sendButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to Scribe' }));
+    expect(routeMock).toHaveBeenCalledWith('Use the skill “Compare quotes”.');
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('scribe', 'Use the skill “Compare quotes”.', expect.anything()));
+  });
+
+  it('are left out when they went away, and whoever shows the message is told which', async () => {
+    picked(QUOTES, VOICE);
+    server.skills = [QUOTES];
+    const { onSend } = setup(oneAgent);
+    ask('Which one?');
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith(
+      'scheduler', 'Use the skill “Compare quotes”.\n\nWhich one?', expect.objectContaining({ leftOut: ['Brand voice'] }),
+    ));
+  });
+
+  it('keep the message when they were all of it and went away', async () => {
+    picked(VOICE);
+    server.skills = [QUOTES];
+    const { onSend } = setup(oneAgent);
+    fireEvent.click(sendButton());
+    expect(await screen.findByText('That skill isn’t there any more, so nothing was sent.')).toBeInTheDocument();
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Brand voice' }));
+    expect(composer()).toHaveFocus();
+    expect(screen.queryByText(/nothing was sent/)).toBeNull();
+  });
+
+  it('stay when the message didn’t go, and go once when it does', async () => {
+    picked(QUOTES);
+    const onSend = vi.fn(async () => {}).mockRejectedValueOnce(new HttpError('/api/chat/messages', 400));
+    render(<HomeComposer agents={oneAgent} onSend={onSend} />);
+    ask('Which one?');
+    await screen.findByText(/Nothing was sent, and your message is still here/);
+    expect(tags()).toEqual(['Remove Compare quotes']);
+    expect(composer()).toHaveValue('Which one?');
+    fireEvent.click(sendButton());
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(tags()).toEqual([]));
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
+  });
+
+  it('are still there after a look at another page, also when it was sent on the way', async () => {
+    picked(QUOTES);
+    const { unmount } = render(<HomeComposer agents={oneAgent} onSend={vi.fn()} />);
+    fireEvent.change(composer(), { target: { value: 'Which one?' } });
+    unmount();
+    let land!: () => void;
+    const onSend = vi.fn(() => new Promise<void>((resolve) => (land = resolve)));
+    const again = render(<HomeComposer agents={oneAgent} onSend={onSend} />);
+    expect(tags()).toEqual(['Remove Compare quotes']);
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+    again.unmount();
+    render(<HomeComposer agents={oneAgent} onSend={onSend} />);
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Remove Compare quotes' })).toBeDisabled();
+    await act(async () => land());
+    expect(tags()).toEqual([]);
   });
 });

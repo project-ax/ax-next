@@ -320,13 +320,7 @@ describe('@ax/ipc-http: owner-less sessions do not share an agent partition', ()
       manifestYaml: 'name: demo\ndescription: demo skill\n',
       bodyMd: '# demo',
       files: [],
-      capabilityProposal: {
-        allowedHosts: [],
-        credentials: [],
-        mcpServers: [],
-        packages: { npm: [], pypi: [] },
-      },
-      origin: 'authored',
+      asked: false,
     });
     expect(res.status).toBe(400);
     expect(res.body).toContain('not bound to a user+agent');
@@ -343,13 +337,7 @@ describe('@ax/ipc-http: owner-less sessions do not share an agent partition', ()
       manifestYaml: 'name: demo\ndescription: demo skill\n',
       bodyMd: '# demo',
       files: [],
-      capabilityProposal: {
-        allowedHosts: [],
-        credentials: [],
-        mcpServers: [],
-        packages: { npm: [], pypi: [] },
-      },
-      origin: 'authored',
+      asked: false,
     });
     // It fails for a DIFFERENT reason (no skills:propose service on this bus),
     // which is what proves the gate above is about the scope and not about

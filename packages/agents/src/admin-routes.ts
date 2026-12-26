@@ -9,12 +9,7 @@ import {
   type AgentContext,
   type HookBus,
 } from '@ax/core';
-import { buildSkillManifestYaml, MANIFEST_CODES } from '@ax/skills-parser';
 import { z } from 'zod';
-import {
-  validateNewAttachments,
-  type NewAttachmentInput,
-} from './skill-attachments-validation.js';
 import {
   DISPLAY_NAME_FORBIDDEN,
   DISPLAY_NAME_FORBIDDEN_MESSAGE,
@@ -23,8 +18,6 @@ import type {
   Actor,
   Agent,
   AgentInput,
-  AgentsListAuthoredSkillsInput,
-  AgentsListAuthoredSkillsOutput,
   CreateInput,
   CreateOutput,
   DeleteInput,
@@ -32,7 +25,6 @@ import type {
   ListForUserOutput,
   ResolveInput,
   ResolveOutput,
-  SkillAttachment,
   UpdateInput,
   UpdateOutput,
 } from './types.js';
@@ -230,69 +222,6 @@ const updateBodySchema = z
   })
   .strict();
 
-// Slot identifiers: UPPER_SNAKE_CASE, 1-64 chars.
-const SLOT_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
-// Skill identifiers: lower-kebab-case, 1-64 chars.
-const SKILL_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
-
-const skillAttachmentSchema = z
-  .object({
-    skillId: z.string().regex(SKILL_ID_RE, 'skillId has invalid shape'),
-    credentialBindings: z.record(
-      z.string().regex(SLOT_RE, 'slot has invalid shape'),
-      z.string().min(1).max(256),
-    ),
-  })
-  .strict();
-
-/**
- * Body schema for `PATCH /admin/agents/:id/skill-attachments`. Replaces the
- * entire skill_attachments array. An empty array detaches all skills.
- */
-const patchAttachmentsBodySchema = z
-  .object({
-    skillAttachments: z.array(skillAttachmentSchema).max(20),
-  })
-  .strict();
-
-/**
- * The manifest parser's codes: the `skills:upsert` failures promote answers
- * with a 400 of its own. (`invalid-payload` is a 400 too, via
- * writeServiceError.) Everything else from that call is a host fault — see
- * the promote handler's catch.
- */
-const MANIFEST_CODE_SET: ReadonlySet<string> = new Set<string>(MANIFEST_CODES);
-
-/**
- * Body schema for `POST /admin/agents/:id/authored-skills/promote`.
- *
- * TASK-100 — a promoted skill carries NO capability block; its reach is the
- * connectors it references. The legacy admin-supplied `grants` (hosts /
- * credentials / mcpServers baked into the skill) are DEPRECATED and IGNORED: a
- * skill can no longer hold capabilities, so there is nothing for an admin grant
- * to replace. The field is kept OPTIONAL on the wire so the existing review
- * dialog keeps compiling; the promoted manifest is built body + connectors only.
- */
-const promoteAuthoredSkillBodySchema = z
-  .object({
-    skillId: z.string().min(1),
-    targetScope: z.enum(['global', 'user']),
-    // @deprecated TASK-100 — ignored (a skill declares no capabilities).
-    grants: z
-      .object({
-        allowedHosts: z.array(z.string()),
-        credentials: z.array(
-          z.object({
-            slot: z.string(),
-            kind: z.literal('api-key'),
-          }),
-        ),
-        mcpServers: z.array(z.unknown()),
-      })
-      .optional(),
-  })
-  .strict();
-
 // --- helpers ---------------------------------------------------------------
 
 /**
@@ -410,7 +339,6 @@ function serializeAgent(a: Agent): Record<string, unknown> {
     model: a.model,
     runner: a.runner,
     ...(a.requestedModel !== undefined ? { requestedModel: a.requestedModel } : {}),
-    skillAttachments: a.skillAttachments,
     connectorAttachments: a.connectorAttachments,
     connectorExclusions: a.connectorExclusions,
     turnLimitMinutes: a.turnLimitMinutes ?? null,
@@ -910,305 +838,6 @@ export function createAdminAgentRouteHandlers(deps: AdminRouteDeps) {
       }
     },
 
-    /** PATCH /admin/agents/:id/skill-attachments */
-    async setSkillAttachments(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const actor = await requireUser(deps.bus, ctx, req, res);
-      if (actor === null) return;
-      // Owner-scoped (agent ownership enforced by the hook's assertWriteAllowed).
-      // The validator below rejects any credential binding. A skill that pulls
-      // in a shared-key connector is allowed for anyone (TASK-827): anyone may
-      // attach that connector directly, and reading its shared key is decided
-      // at read time (credentials:authorize-global:account, TASK-697).
-      const agentId = req.params.id;
-      if (typeof agentId !== 'string' || agentId.length === 0) {
-        res.status(400).json({ error: 'missing-agent-id' });
-        return;
-      }
-      const parsed = parseAndValidate(req.body, patchAttachmentsBodySchema);
-      if (!parsed.ok) {
-        res.status(parsed.status).json({ error: parsed.message });
-        return;
-      }
-      const attachments = parsed.value.skillAttachments as NewAttachmentInput[];
-      // Collect unique skill ids to resolve in one call.
-      const uniqueSkillIds = [...new Set(attachments.map((a) => a.skillId))];
-      // Resolve referenced skills via the bus. A missing skills plugin surfaces
-      // as 'no-service'; treat it the same as zero skills found.
-      // TASK-100 — a skill declares no capabilities; skills:resolve returns id +
-      // body + manifest + connector references only. The attachment validator
-      // confirms the skill exists and rejects any credential binding.
-      let resolvedSkills: Array<{
-        id: string;
-        connectors?: string[];
-        bodyMd: string;
-        manifestYaml: string;
-      }> = [];
-      if (uniqueSkillIds.length > 0) {
-        try {
-          // Resolve against the ACTOR'S scope: skills:resolve unions the global
-          // catalog with the caller's USER-SCOPED skills only when ownerUserId is
-          // passed (user-wins on id collision). A non-admin attaches their OWN
-          // user-scoped skills (from /settings/skills), so we must pass it or
-          // those ids resolve to nothing → spurious skill-not-found. Passing it
-          // for admins too is a superset (global catalog + their own). Mirrors
-          // the orchestrator's runtime resolve.
-          const result = await deps.bus.call<
-            { skillIds: string[]; ownerUserId: string },
-            { skills: typeof resolvedSkills }
-          >('skills:resolve', ctx, {
-            skillIds: uniqueSkillIds,
-            ownerUserId: actor.id,
-          });
-          resolvedSkills = result.skills;
-        } catch (err) {
-          if (err instanceof PluginError && err.code === 'no-service') {
-            // @ax/skills not loaded — any attachment reference is not-found.
-            resolvedSkills = [];
-          } else {
-            throw err;
-          }
-        }
-      }
-      // TODO(orchestrator-grows-requiredCredentials): pass agent.requiredCredentials
-      // keys here once Phase 1.5 plumbs that field through the agent shape. For
-      // Phase 1.4 the only seed is the attachments themselves.
-      const reservedAgentSlots: readonly string[] = [];
-      const validation = validateNewAttachments(attachments, resolvedSkills, reservedAgentSlots);
-      if (!validation.ok) {
-        res.status(400).json({ error: validation.message, code: validation.code });
-        return;
-      }
-      try {
-        const out = await deps.bus.call<
-          { actor: Actor; agentId: string; attachments: SkillAttachment[] },
-          { agent: Agent }
-        >('agents:set-skill-attachments', ctx, {
-          actor: { userId: actor.id, isAdmin: actor.isAdmin } satisfies Actor,
-          agentId,
-          attachments: validation.validated as SkillAttachment[],
-        });
-        res.status(200).json({ agent: serializeAgent(out.agent) });
-      } catch (err) {
-        if (writeServiceError(res, err)) return;
-        throw err;
-      }
-    },
-
-    /** GET /admin/agents/:id/authored-skills */
-    async listAuthoredSkills(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const actor = await requireUser(deps.bus, ctx, req, res);
-      if (actor === null) return;
-      if (!actor.isAdmin) {
-        res.status(403).json({ error: 'forbidden' });
-        return;
-      }
-      const agentId = req.params.id;
-      if (typeof agentId !== 'string' || agentId.length === 0) {
-        res.status(400).json({ error: 'missing-agent-id' });
-        return;
-      }
-      const out = await deps.bus.call<AgentsListAuthoredSkillsInput, AgentsListAuthoredSkillsOutput>(
-        'agents:list-authored-skills',
-        ctx,
-        { agentId },
-      );
-      res.status(200).json(out);
-    },
-
-    /** POST /admin/agents/:id/authored-skills/promote */
-    async promoteAuthoredSkill(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const actor = await requireUser(deps.bus, ctx, req, res);
-      if (actor === null) return;
-      if (!actor.isAdmin) {
-        res.status(403).json({ error: 'forbidden' });
-        return;
-      }
-      const agentId = req.params.id;
-      if (typeof agentId !== 'string' || agentId.length === 0) {
-        res.status(400).json({ error: 'missing-agent-id' });
-        return;
-      }
-
-      // Check that skills:upsert is available — soft dep, do not add to manifest.
-      if (!deps.bus.hasService('skills:upsert')) {
-        res.status(503).json({ error: 'skills-plugin-not-loaded' });
-        return;
-      }
-
-      const parsed = parseAndValidate(req.body, promoteAuthoredSkillBodySchema);
-      if (!parsed.ok) {
-        res.status(parsed.status).json({ error: parsed.message });
-        return;
-      }
-      const body = parsed.value;
-
-      // For user-scope promotion, resolve the agent owner BEFORE checking
-      // authored skills so we give a clear "team-agent-user-scope-unsupported"
-      // response rather than a confusing "authored-skill-not-found" (team agents
-      // have no single owner, so agents:list-authored-skills returns []).
-      let userScopeOwnerId: string | undefined;
-      if (body.targetScope === 'user') {
-        const { agents: personalOwners } = await deps.bus.call<
-          Record<string, never>,
-          { agents: Array<{ agentId: string; ownerUserId: string }> }
-        >('agents:list-personal-owners', ctx, {});
-        const ownerEntry = personalOwners.find((a) => a.agentId === agentId);
-        if (ownerEntry === undefined) {
-          // Agent not found in personal owners: it's a team agent or nonexistent.
-          res.status(400).json({ error: 'team-agent-user-scope-unsupported' });
-          return;
-        }
-        userScopeOwnerId = ownerEntry.ownerUserId;
-      }
-
-      // Load the agent's authored skills and find the target.
-      const { skills } = await deps.bus.call<AgentsListAuthoredSkillsInput, AgentsListAuthoredSkillsOutput>(
-        'agents:list-authored-skills',
-        ctx,
-        { agentId },
-      );
-      const target = skills.find((s) => s.id === body.skillId);
-      if (target === undefined) {
-        res.status(404).json({ error: 'authored-skill-not-found' });
-        return;
-      }
-
-      // TASK-100 — a promoted skill carries NO capability block; its reach is the
-      // connectors it references (preserved from the authored draft). The legacy
-      // admin `grants` are ignored (a skill can't hold capabilities). A connector's
-      // reach is gated by the connector approval wall, not baked into the skill.
-      const manifestYaml = buildSkillManifestYaml({
-        id: target.id,
-        description: target.description,
-        version: target.version,
-        connectors: target.connectors,
-      });
-
-      try {
-        if (body.targetScope === 'global') {
-          await deps.bus.call<
-            { manifestYaml: string; bodyMd: string; scope: 'global' },
-            { skillId: string; created: boolean }
-          >('skills:upsert', ctx, {
-            manifestYaml,
-            bodyMd: target.bodyMd,
-            scope: 'global',
-          });
-        } else {
-          // userScopeOwnerId is guaranteed non-undefined here: we checked above
-          // and returned early if it was missing.
-          await deps.bus.call<
-            { manifestYaml: string; bodyMd: string; scope: 'user'; ownerUserId: string },
-            { skillId: string; created: boolean }
-          >('skills:upsert', ctx, {
-            manifestYaml,
-            bodyMd: target.bodyMd,
-            scope: 'user',
-            ownerUserId: userScopeOwnerId!,
-          });
-        }
-      } catch (err) {
-        if (writeServiceError(res, err)) return;
-        // skills:upsert re-runs the manifest parser. Its failures (an inline
-        // secret, a malformed connector reference, …) are the caller's to fix,
-        // so they're a 400 with the parser's own message. Keyed off the
-        // parser's exported list (TASK-1024) rather than a hand-kept copy.
-        if (err instanceof PluginError && MANIFEST_CODE_SET.has(err.code)) {
-          res.status(400).json({ error: err.message, code: err.code });
-          return;
-        }
-        // Anything else is a host fault: a store error, a missing owner, a
-        // plugin bug. Log the detail where an operator can find it, and answer
-        // with the same generic body the http-server catch-all uses. The
-        // message can carry internals, so we never echo it.
-        // The logger keeps only name/message/stack of `err`, so the code,
-        // plugin and hook ride alongside: they're what tell a missing owner
-        // from a timeout from a store crash.
-        ctx.logger.error('agents_admin_promote_failed', {
-          agentId,
-          skillId: body.skillId,
-          targetScope: body.targetScope,
-          ...(err instanceof PluginError
-            ? {
-                pluginErrorCode: err.code,
-                plugin: err.plugin,
-                ...(err.hookName !== undefined ? { hookName: err.hookName } : {}),
-              }
-            : {}),
-          err: err instanceof Error ? err : new Error(String(err)),
-        });
-        res.status(500).json({ error: 'internal' });
-        return;
-      }
-
-      res.status(200).json({
-        promoted: true,
-        skillId: target.id,
-        targetScope: body.targetScope,
-      });
-    },
-
-    /** DELETE /admin/agents/:id/authored-skills/:skillId
-     *
-     * Hard-delete an agent-authored draft (the Delete affordance on the admin
-     * AuthoredSkillsSection). Admin-only. Authored drafts are keyed by the
-     * agent's single owner, so we resolve it the same way promote does
-     * (`agents:list-personal-owners`) and hand the owner to @ax/skills'
-     * `skills:delete-authored` hook — @ax/agents never touches the skills store
-     * directly (I4). A team/nonexistent agent has no personal authored namespace
-     * → 404. Idempotent: deleting an already-gone draft still returns 204. */
-    async deleteAuthoredSkill(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const actor = await requireUser(deps.bus, ctx, req, res);
-      if (actor === null) return;
-      if (!actor.isAdmin) {
-        res.status(403).json({ error: 'forbidden' });
-        return;
-      }
-      const agentId = req.params.id;
-      const skillId = req.params.skillId;
-      if (typeof agentId !== 'string' || agentId.length === 0) {
-        res.status(400).json({ error: 'missing-agent-id' });
-        return;
-      }
-      if (typeof skillId !== 'string' || skillId.length === 0) {
-        res.status(400).json({ error: 'missing-skill-id' });
-        return;
-      }
-
-      // Soft dep — the skills plugin owns the authored store. Mirror promote's
-      // skills:upsert guard (503, not added to the manifest).
-      if (!deps.bus.hasService('skills:delete-authored')) {
-        res.status(503).json({ error: 'skills-plugin-not-loaded' });
-        return;
-      }
-
-      // Resolve the agent's owner (authored drafts are per-(owner, agent)). A
-      // team/nonexistent agent isn't a personal owner → no such authored draft.
-      const { agents: personalOwners } = await deps.bus.call<
-        Record<string, never>,
-        { agents: Array<{ agentId: string; ownerUserId: string }> }
-      >('agents:list-personal-owners', ctx, {});
-      const ownerEntry = personalOwners.find((a) => a.agentId === agentId);
-      if (ownerEntry === undefined) {
-        res.status(404).json({ error: 'authored-skill-not-found' });
-        return;
-      }
-
-      try {
-        await deps.bus.call<
-          { ownerUserId: string; agentId: string; skillId: string },
-          { deleted: boolean }
-        >('skills:delete-authored', ctx, {
-          ownerUserId: ownerEntry.ownerUserId,
-          agentId,
-          skillId,
-        });
-        res.status(204).end();
-      } catch (err) {
-        if (writeServiceError(res, err)) return;
-        throw err;
-      }
-    },
   };
 }
 
@@ -1242,33 +871,10 @@ export async function registerAdminAgentRoutes(
     { method: 'GET', path: '/admin/agents/:id', handler: handlers.show },
     { method: 'PATCH', path: '/admin/agents/:id', handler: handlers.update },
     { method: 'DELETE', path: '/admin/agents/:id', handler: handlers.destroy },
-    {
-      method: 'PATCH',
-      path: '/admin/agents/:id/skill-attachments',
-      handler: handlers.setSkillAttachments,
-    },
     // TASK-1246 — owners-only sharing writes. CSRF stays on (no bypassCsrf),
     // and the handlers cap the body at ADMIN_BODY_MAX_BYTES.
     { method: 'PUT', path: '/admin/agents/:id/audience', handler: handlers.setAudience },
     { method: 'PUT', path: '/admin/agents/:id/owners', handler: handlers.setOwners },
-    {
-      method: 'GET',
-      path: '/admin/agents/:id/authored-skills',
-      handler: handlers.listAuthoredSkills,
-    },
-    // DELETE /admin/agents/:id/authored-skills/:skillId — a 5-segment DELETE
-    // pattern. Patterns are segregated by method, so it never collides with the
-    // 5-segment POST .../promote, nor with the 3-segment DELETE /admin/agents/:id.
-    {
-      method: 'DELETE',
-      path: '/admin/agents/:id/authored-skills/:skillId',
-      handler: handlers.deleteAuthoredSkill,
-    },
-    {
-      method: 'POST',
-      path: '/admin/agents/:id/authored-skills/promote',
-      handler: handlers.promoteAuthoredSkill,
-    },
   ];
   const unregisters: Array<() => void> = [];
   for (const route of routes) {

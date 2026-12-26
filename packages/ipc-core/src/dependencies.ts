@@ -84,6 +84,12 @@ export const DISPATCHER_DEPENDENCIES: DispatcherDependencies = {
       degradation: 'runner blob.put charges the session person',
     },
     {
+      // skill.propose, for what a routine offers. Every deployment with people has
+      // @ax/agents; the single-session CLI has nobody to share an agent with.
+      hook: 'agents:list-personal-owners',
+      degradation: 'a skill a routine offers is kept without asking whether somebody else can use the agent by now',
+    },
+    {
       // NOT required: the dispatcher calls this unconditionally on the
       // /conversation.store-runner-session route, but the route is only
       // exercised by conversation-scoped deployments. The local CLI is
@@ -136,14 +142,26 @@ export const DISPATCHER_DEPENDENCIES: DispatcherDependencies = {
         'POST /attachments.list returns 500 — the runner cannot enumerate a conversation\'s uploads to copy into the scratch uploads directory — and POST /blob.get answers 404 for every sha, since it serves only blobs the bound conversation\'s uploads reference (TASK-1009); unreachable in single-session deployments.',
     },
     {
-      // TASK-74 (out-of-git Part D): the skill authoring chokepoint. Reached on
+      // How an agent offers its person a skill. Reached on
       // the /skill.propose route, but only in a deployment that loaded @ax/skills
       // (which registers skills:propose). The single-session CLI has no skills
       // store and never reaches it, so making it required would fail the CLI's
       // bootstrap verifyCalls.
       hook: 'skills:propose',
       degradation:
-        'POST /skill.propose returns 500 — the runner cannot propose an authored skill; unreachable in deployments without a skills store.',
+        'POST /skill.propose returns 500 — the agent cannot offer its person a skill; unreachable in deployments without a skills store.',
+    },
+    {
+      // Reached by every runner at startup, so the handlers check hasService
+      // first: the single-session CLI has no skills store.
+      hook: 'skills:for-turn',
+      degradation:
+        'POST /skill.list returns { skills: [] } without calling the hook, and the runner starts with no skills beyond the ones the sandbox was started with.',
+    },
+    {
+      hook: 'skills:open',
+      degradation:
+        'POST /skill.open returns 404 without calling the hook. The list is empty in the same deployments, so no runner asks.',
     },
     {
       // Agent-visible egress-block note. Reached on /proxy.drain-egress-blocks,

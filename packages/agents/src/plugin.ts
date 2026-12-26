@@ -15,8 +15,8 @@ import {
   makeConnectorDeletedHandler,
 } from './connector-cleanup.js';
 import { convertLegacyConnectorDefaults } from './legacy-default-conversion.js';
-import { listAuthoredSkills } from './authored-skills.js';
-import { projectAuthoredBundle } from './authored-caps.js';
+import { createMoveStore } from './moves/store.js';
+import { startSharedSkillsMove, type SharedSkillsMove } from './shared-skills-move.js';
 import { registerAdminAgentRoutes } from './admin-routes.js';
 import { runAgentsMigration, type AgentsDatabase } from './migrations.js';
 import {
@@ -32,7 +32,7 @@ import { createIdentityService } from './identity/service.js';
 import { createIdentityStore } from './identity/store.js';
 import { registerIdentityTools } from './identity/tools.js';
 import { createSharingService } from './sharing/service.js';
-import { createSharingStore } from './sharing/store.js';
+import { createSharingStore, isOnlyUsedBy } from './sharing/store.js';
 import {
   AGENTS_IDENTITY_COMPLETE_BOOTSTRAP_HOOK,
   AGENTS_IDENTITY_GET_HOOK,
@@ -44,7 +44,6 @@ import {
   CanManageRoutinesOutputSchema,
   CanManageWebhookTokenInputSchema,
   CanManageWebhookTokenOutputSchema,
-  AgentsResolveAuthoredSkillsOutputSchema,
   IdentityCompleteBootstrapOutputSchema,
   IdentityGetOutputSchema,
   IdentitySelfChangesForUserOutputSchema,
@@ -57,15 +56,10 @@ import type {
   AgentsConfig,
   AgentsCreatedEvent,
   AgentsDeletedEvent,
-  AgentsListAuthoredSkillsInput,
-  AgentsListAuthoredSkillsOutput,
-  AgentsResolveAuthoredSkillsInput,
-  AgentsResolveAuthoredSkillsOutput,
   AgentsResolvedEvent,
   AgentsWebhookTokenRotatedEvent,
   AttachConnectorInput,
   AttachConnectorOutput,
-  AuthoredResolvedSkill,
   AgentIdentityRecord,
   CanManageConnectorsInput,
   CanManageConnectorsOutput,
@@ -92,7 +86,6 @@ import type {
   ResolveOutput,
   RotateWebhookTokenInput,
   RotateWebhookTokenOutput,
-  SkillAttachment,
   UpdateInput,
   UpdateOutput,
 } from './types.js';
@@ -143,6 +136,7 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
   // doesn't flag it; re-init reassigns it via init().
   let _store: AgentStore | undefined;
   let busRef: HookBus | undefined;
+  let sharedSkillsMove: SharedSkillsMove | undefined;
   const allowedModels = resolveAllowedModels(config.allowedModels);
   const bootPolicy = builtinPolicy(allowedModels);
   const deletedSubscriberTimeoutMs =
@@ -163,8 +157,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         'agents:rotate-webhook-token',
         'agents:ensure-webhook-token',
         'agents:can-manage-webhook-token',
-        'agents:any-attached-to-skill',
-        'agents:set-skill-attachments',
         'agents:attach-connector',
         'agents:detach-connector',
         'agents:can-manage-routines',
@@ -173,8 +165,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         'agents:list-ids',
         'agents:get-display-name',
         'agents:list-personal-owners',
-        'agents:list-authored-skills',
-        'agents:resolve-authored-skills',
         // TASK-989 — identity, soul, Instructions and onboarding state, and
         // the agent's own two host tools (identity/tools.ts).
         'agents:identity:get',
@@ -192,11 +182,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
       // (handled inside checkAccess via try/catch) and intentionally NOT
       // declared.
       calls: ['database:get-instance', 'http:register-route', 'auth:require-user'],
-      // Soft deps used via hasService by the authored-skill discovery hooks
-      // (agents:list-authored-skills + agents:resolve-authored-skills). TASK-74:
-      // these read the @ax/skills DB store (skills:list-authored), the one
-      // place authored skills live. A preset that strips @ax/skills degrades
-      // to no authored skills (the safe default).
       optionalCalls: [
         {
           // GET /admin/agents surfaces team agents the user belongs to by
@@ -208,13 +193,15 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
             'team agents the user belongs to are omitted from GET /admin/agents (personal agents only)',
         },
         {
-          hook: 'skills:list-authored',
-          degradation: 'authored-skill discovery is skipped (no skills store)',
+          // The one-time move to shared skills (shared-skills-move.ts).
+          hook: 'skills:move-to-shared',
+          degradation:
+            'skills and connectors from before shared skills are not moved (nothing to move without @ax/skills)',
         },
         {
           hook: 'connectors:resolve',
           degradation:
-            "a newly attached connector cannot copy its per-tool defaults",
+            "a newly attached connector cannot copy its per-tool defaults, and an agent keeps none of the connectors a skill brought it",
         },
         // TASK-809 — the attach-time seed for an OAuth connector's tools asks
         // `connectors:describe-tools` (@ax/mcp-client). That hook is deliberately
@@ -456,14 +443,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         { returns: CanManageWebhookTokenOutputSchema },
       );
 
-      bus.registerService<{ skillId: string }, { attached: boolean }>(
-        'agents:any-attached-to-skill',
-        PLUGIN_NAME,
-        async (_ctx, input) => ({
-          attached: await localStore.anyAttachedToSkill(input.skillId),
-        }),
-      );
-
       // Read-only enumeration of agent ids. The @ax/routines tick loop
       // calls this to drive lazy materialization of default-sourced
       // per-agent rows. Background-loop caller, not user-facing — no ACL
@@ -496,34 +475,22 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
       // so that `agents:resolve` (called from fire.ts) finds a real
       // user. Team agents are deliberately excluded; routing a default
       // fire under a team is a policy question, not a lookup.
+      //
+      // `usedByOthers` is read fresh on every call: a sharing change counts
+      // from the next one.
       bus.registerService<ListPersonalOwnersInput, ListPersonalOwnersOutput>(
         'agents:list-personal-owners',
         PLUGIN_NAME,
-        async () => ({ agents: await localStore.listPersonalAgentOwners() }),
-      );
-
-      bus.registerService<
-        { actor: Actor; agentId: string; attachments: SkillAttachment[] },
-        { agent: Agent }
-      >(
-        'agents:set-skill-attachments',
-        PLUGIN_NAME,
-        async (ctx, input) => {
-          const existing = await localStore.getById(input.agentId);
-          if (existing === null) {
-            throw new PluginError({
-              code: 'not-found',
-              plugin: PLUGIN_NAME,
-              message: `agent '${input.agentId}' not found`,
-            });
-          }
-          // ACL: same as agents:update — one of its owners, or an admin.
-          await assertWriteAllowed(existing, bus, ctx, input.actor, callerFacts);
-          const updated = await localStore.setSkillAttachments(
-            input.agentId,
-            input.attachments,
-          );
-          return { agent: updated };
+        async () => {
+          const agents = await localStore.listPersonalAgentOwners();
+          const ownersOf = await sharing.listAllOwners();
+          return {
+            agents: agents.map(({ agentId, ownerUserId, shared }) => ({
+              agentId,
+              ownerUserId,
+              usedByOthers: !isOnlyUsedBy(ownerUserId, { shared }, ownersOf.get(agentId) ?? []),
+            })),
+          };
         },
       );
 
@@ -677,100 +644,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         },
       );
 
-      // Read-side hook for the "promote authored skill" Phase E flow. Reads the
-      // agent's self-authored skill drafts from the @ax/skills DB store
-      // (skills:list-authored, a hasService-guarded soft dep). Personal agents
-      // only: a team agent has no single owner to look its drafts up under
-      // (deferred). A preset without @ax/skills degrades to no authored skills.
-      bus.registerService<AgentsListAuthoredSkillsInput, AgentsListAuthoredSkillsOutput>(
-        'agents:list-authored-skills',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          const agent = await localStore.getById(input.agentId);
-          // Personal agents only: skills:list-authored is keyed by the owning
-          // user, and a team-owned agent has no single canonical owner userId
-          // to pass it. Return [] until that policy lands.
-          if (agent === null || agent.ownerType !== 'user') {
-            return { skills: [] };
-          }
-          return {
-            skills: await listAuthoredSkills(bus, agent.ownerId, input.agentId),
-          };
-        },
-      );
-
-      // Authored-skill discovery projection (TASK-74 re-backing). The source is
-      // the @ax/skills DB store (skills:list-authored). The shape returned feeds
-      // the orchestrator union.
-      //
-      // TASK-100 — a skill manifest carries NO capability block; its only
-      // declared reach is the `connectors` it references (resolved into sandbox
-      // caps by the orchestrator's skill→connector bridge; a connector exists only
-      // once an admin creates it — an agent's request is a held tool call that
-      // an admin approves by creating the connector). So there is no per-skill
-      // capability proposal to intersect with an approved set, no
-      // proposalDelta, and no per-skill capability approval card — we project
-      // the skill's connector references verbatim.
-      //
-      // QUARANTINE is the row's `status === 'quarantined'` (set by the
-      // skills:propose gate when skills:scan flagged it) — a quarantined skill is
-      // OMITTED so the model never sees its name/description. `pending` / `active`
-      // both project; a `pending` skill's bytes are withheld by the orchestrator
-      // until it flips to `active`. skills:list-authored is a soft dep
-      // (hasService-guarded): a preset without the skills store yields no authored
-      // skills — the safe default.
-      bus.registerService<AgentsResolveAuthoredSkillsInput, AgentsResolveAuthoredSkillsOutput>(
-        'agents:resolve-authored-skills',
-        PLUGIN_NAME,
-        async (_ctx, input) => {
-          if (!bus.hasService('skills:list-authored')) {
-            return { skills: [] };
-          }
-          // Structural mirror of @ax/skills' SkillsListAuthoredOutput (I2 — no
-          // @ax/skills import).
-          interface AuthoredRow {
-            skillId: string;
-            description: string;
-            manifestYaml: string;
-            bodyMd: string;
-            files: Array<{ path: string; contents: string }>;
-            status: 'active' | 'pending' | 'quarantined';
-            reason?: string;
-          }
-          const { skills: rows } = await bus.call<
-            { ownerUserId: string; agentId: string },
-            { skills: AuthoredRow[] }
-          >('skills:list-authored', _ctx, {
-            ownerUserId: input.ownerUserId,
-            agentId: input.agentId,
-          });
-
-          const skills: AuthoredResolvedSkill[] = [];
-          for (const b of rows) {
-            if (b.status === 'quarantined') continue; // omit — model never sees it
-
-            const proj = projectAuthoredBundle(b.manifestYaml);
-            if (proj === null) continue; // unparseable — skip (defensive)
-
-            skills.push({
-              id: b.skillId,
-              description: proj.description,
-              connectors: proj.connectors,
-              bodyMd: b.bodyMd,
-              manifestYaml: proj.manifestYaml,
-              files: b.files,
-              // TASK-76 (§D3): forward the gate verdict so the orchestrator
-              // materializes only `active` skills' bytes into the spawn; a
-              // `pending` skill projects nothing until a human approves. The row
-              // is `active` | `pending` here (quarantined was `continue`d above).
-              status: b.status === 'active' ? 'active' : 'pending',
-            });
-          }
-          return { skills };
-        },
-        { returns: AgentsResolveAuthoredSkillsOutputSchema },
-      );
-
       // TASK-989 — identity, soul, people's Instructions and onboarding state.
       // Inputs are validated inside the service (they arrive unnarrowed);
       // `returns` schemas pin the outcome shapes callers map without parsing
@@ -879,9 +752,29 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         store: localStore,
         logger: initCtx.logger,
       });
+
+      // The one-time move to shared skills. After the conversion, whose connectors
+      // the agents then have already. After the sweep, which also drops what an
+      // unfinished move was still to add: once this goes on, it could add a new
+      // connector that has the id of a deleted one. Never throws, and stops being
+      // waited for after a while.
+      sharedSkillsMove = startSharedSkillsMove(
+        {
+          bus,
+          agents: localStore,
+          owners: sharing,
+          moves: createMoveStore(localDb),
+          logger: initCtx.logger,
+        },
+        config.sharedSkillsMove,
+      );
+      await sharedSkillsMove.started;
     },
 
     async shutdown() {
+      // While its database is still there.
+      await sharedSkillsMove?.stop();
+      sharedSkillsMove = undefined;
       // Drop admin routes first so a subsequent re-init can re-register
       // without colliding. unregister is idempotent (http-server's
       // contract); we still wrap in try/catch so a transport error
@@ -1156,10 +1049,10 @@ async function deleteAgent(
 // Write-side authz: stricter than read-side.
 //
 // A personal agent (TASK-1246):
-//   - its settings (update, skill attachments, connectors): any of its owners,
-//     the creator or a co-owner, as the owners table says (`isAgentOwner`), or
-//     a workspace admin. The identity a person writes: its owners only
-//     (identity/service.ts; no admin bypass there);
+//   - its settings (update, connectors): any of its owners, the creator or a
+//     co-owner, as the owners table says (`isAgentOwner`), or a workspace admin.
+//     The identity a person writes: its owners only (identity/service.ts; no
+//     admin bypass there);
 //   - delete, routines and the webhook token: its creator only (`ownerId`),
 //     plus the workspace-admin bypasses that already existed (delete and the
 //     token, not routines). Routines on a personal agent run as its creator,

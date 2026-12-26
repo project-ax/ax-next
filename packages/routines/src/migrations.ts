@@ -1,12 +1,19 @@
+import { DEFAULT_COPY_PREFIX } from './look-back.js';
 import { retireAuthoredRoutines } from './retirement-migration.js';
 import { sql, type Kysely, type Generated, type ColumnType } from 'kysely';
 import type { CheckInMiss, RoutineKind, RoutineReportStatus } from '@ax/routines-contract';
 import {
+  SKILL_REFLECTION_DESCRIPTION,
+  SKILL_REFLECTION_EVERY,
   SKILL_REFLECTION_PROMPT,
   SKILL_REFLECTION_ROUTINE_NAME,
+  SKILL_REFLECTION_SECONDS,
   SKILL_REFLECTION_SEED_HASH,
 } from './reflection-prompt.js';
 import {
+  SKILL_REFLECTION_DAILY_DESCRIPTION,
+  SKILL_REFLECTION_DAILY_PROMPT,
+  SKILL_REFLECTION_DAILY_SEED_HASH,
   SKILL_REFLECTION_MARKER_PROMPT,
   SKILL_REFLECTION_MARKER_SEED_HASH,
 } from './reflection-prompt-history.js';
@@ -242,6 +249,13 @@ export interface DispatchesRow {
   trigger_source: 'tick' | 'manual' | 'webhook';
   /** Version 16 (TASK-919). Accepted kind, immutable; NULL means history cannot prove it. */
   kind: ColumnType<string | null, string | null | undefined, string | null>;
+  /**
+   * Version 23. Whether the run is a look-back, written when it is accepted and
+   * never after, so that what may be done in it doesn't follow a definition an
+   * admin renames or deletes meanwhile. NULL means nobody wrote it down, and
+   * counts as one. Anything that accepts a run has to say which it is.
+   */
+  look_back: ColumnType<boolean | null, boolean, never>;
   /** Version 4 (TASK-907). The run's conversation, bound once before its agent starts. */
   conversation_id: ColumnType<string | null, string | null | undefined, string | null>;
   /** Version 4 (TASK-907). The run's latest report as JSON, until its fire row takes it. Written as `JSON.stringify(...)`. */
@@ -416,6 +430,15 @@ export async function runRoutinesMigration(db: Kysely<RoutinesDatabase>): Promis
       await refreshReflectionSeed(trx);
       await sql`INSERT INTO routines_schema_versions(version) VALUES(21)`.execute(trx);
     }
+    if (!await done(22)) {
+      await turnOnReflectionSeed(trx);
+      await sql`INSERT INTO routines_schema_versions(version) VALUES(22)`.execute(trx);
+    }
+    if (!await done(23)) {
+      await addLookBackColumn(trx);
+      await letGoOfStuckDefaults(trx);
+      await sql`INSERT INTO routines_schema_versions(version) VALUES(23)`.execute(trx);
+    }
   });
 }
 
@@ -434,10 +457,78 @@ export async function runRoutinesMigration(db: Kysely<RoutinesDatabase>): Promis
 async function refreshReflectionSeed(db: Kysely<RoutinesDatabase>): Promise<void> {
   await sql`
     UPDATE default_routines_v1
-       SET prompt_body = ${SKILL_REFLECTION_PROMPT},
-           spec_hash = CASE WHEN spec_hash = ${SKILL_REFLECTION_MARKER_SEED_HASH} THEN ${SKILL_REFLECTION_SEED_HASH} ELSE spec_hash END,
+       SET prompt_body = ${SKILL_REFLECTION_DAILY_PROMPT},
+           spec_hash = CASE WHEN spec_hash = ${SKILL_REFLECTION_MARKER_SEED_HASH} THEN ${SKILL_REFLECTION_DAILY_SEED_HASH} ELSE spec_hash END,
            updated_at = now()
      WHERE name = ${SKILL_REFLECTION_ROUTINE_NAME} AND prompt_body = ${SKILL_REFLECTION_MARKER_PROMPT}
+  `.execute(db);
+}
+
+/** Version 23. Which runs are look-backs (`DispatchesRow.look_back`). Only a copy of
+ * a workspace default can be one, so a routine somebody wrote is `false`. For the
+ * copies, the receipt says what each run was accepted as, whatever its definition
+ * is called by now (version 16 found the kinds the same way). Without a receipt it
+ * stays NULL. That matters for a run that is under way across the release; any
+ * other has ended. No default, so a run an older binary accepts is NULL too. The
+ * column may be there already, and a mark that was written down is never changed.
+ */
+async function addLookBackColumn(db: Kysely<RoutinesDatabase>): Promise<void> {
+  await sql`ALTER TABLE routines_v1_dispatches ADD COLUMN IF NOT EXISTS look_back BOOLEAN`.execute(db);
+  await sql`
+    UPDATE routines_v1_dispatches d
+       SET look_back = CASE WHEN d.routine_id NOT LIKE ${`${DEFAULT_COPY_PREFIX}%`} THEN false ELSE (
+             SELECT bool_or(q.result #>> '{row,name}' = ${SKILL_REFLECTION_ROUTINE_NAME})
+               FROM routines_v1_requests q
+              WHERE q.agent_id = d.agent_id AND q.operation = 'dispatch'
+                AND q.result->>'dispatchId' = d.dispatch_id
+                AND q.result #>> '{row,routineId}' = d.routine_id
+           ) END
+     WHERE d.look_back IS NULL
+  `.execute(db);
+}
+
+/** Version 22. The look-back is on for everyone, once a week, with words that
+ * only ever suggest. A row that still carries our seed hash is the one we seeded,
+ * so it becomes the new seed. An admin who saved the row has their own hash: their
+ * switch and their rhythm stay, and only words they never edited are ours to
+ * change (version 21's rule). A prompt of their own is left alone, whole row.
+ * `updated_at` moves, so `refreshStale` copies the result to every agent. An
+ * agent's own "off" is in another table, and stays.
+ */
+async function turnOnReflectionSeed(db: Kysely<RoutinesDatabase>): Promise<void> {
+  const ours = sql<boolean>`spec_hash = ${SKILL_REFLECTION_DAILY_SEED_HASH}`;
+  await sql`
+    UPDATE default_routines_v1
+       SET prompt_body = ${SKILL_REFLECTION_PROMPT},
+           description = CASE WHEN description = ${SKILL_REFLECTION_DAILY_DESCRIPTION} THEN ${SKILL_REFLECTION_DESCRIPTION} ELSE description END,
+           enabled = enabled OR ${ours},
+           trigger_spec = CASE WHEN ${ours} THEN ${REFLECTION_TRIGGER}::jsonb ELSE trigger_spec END,
+           interval_seconds = CASE WHEN ${ours} THEN ${SKILL_REFLECTION_SECONDS} ELSE interval_seconds END,
+           spec_hash = CASE WHEN ${ours} THEN ${SKILL_REFLECTION_SEED_HASH} ELSE spec_hash END,
+           updated_at = now()
+     WHERE name = ${SKILL_REFLECTION_ROUTINE_NAME} AND prompt_body = ${SKILL_REFLECTION_DAILY_PROMPT}
+  `.execute(db);
+}
+const REFLECTION_TRIGGER = JSON.stringify({ kind: 'interval', every: SKILL_REFLECTION_EVERY });
+
+/** Version 23. Until now `refreshStale` copied a default's `updated_at` through a JS
+ * Date, which cuts the microseconds off. The copy never caught up with its source, so
+ * once an admin had saved a default, no agent that had it already ran it again. Those
+ * copies are right but for that time. It moves to now, not to the source's, because
+ * their last run can be weeks ago: `claimDue` spreads what was overdue when its
+ * definition changed over one interval, by agent, and without that all of them would
+ * start in the first minute. Two milliseconds, not one, for a Date made from a
+ * rounded-down fraction. A copy that is really old isn't touched: the next
+ * `refreshStale` makes that one again.
+ */
+async function letGoOfStuckDefaults(db: Kysely<RoutinesDatabase>): Promise<void> {
+  await sql`
+    UPDATE routines_v1_definitions r
+       SET definition_updated_at = now()
+      FROM default_routines_v1 d
+     WHERE d.default_routine_id = r.definition_id
+       AND r.definition_updated_at < d.updated_at
+       AND r.definition_updated_at >= d.updated_at - interval '2 milliseconds'
   `.execute(db);
 }
 
@@ -1013,11 +1104,11 @@ async function createFreshSchema(db: Kysely<RoutinesDatabase>): Promise<void> {
        conversation, prompt_body, enabled)
     VALUES
       (${SKILL_REFLECTION_ROUTINE_NAME}, ${SKILL_REFLECTION_ROUTINE_NAME},
-       'Autonomously graduate recurring procedures from memory into durable skills.',
+       ${SKILL_REFLECTION_DESCRIPTION},
        ${SKILL_REFLECTION_SEED_HASH},
-       'interval', ${'{"kind":"interval","every":"24h"}'}::jsonb, 86400,
+       'interval', ${REFLECTION_TRIGGER}::jsonb, ${SKILL_REFLECTION_SECONDS},
        'REFLECTION_DONE', 4000, 'per-fire',
-       ${SKILL_REFLECTION_PROMPT}, false)
+       ${SKILL_REFLECTION_PROMPT}, true)
     ON CONFLICT (name) DO NOTHING
   `.execute(db);
 

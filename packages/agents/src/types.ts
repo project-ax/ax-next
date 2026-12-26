@@ -14,10 +14,10 @@ import type { Transaction } from 'kysely';
  * bindings. `credentialBindings` maps each slot name declared by the skill
  * to the credential ref (opaque string) the agent uses to satisfy it.
  *
- * Written exclusively via PATCH /admin/agents/:id/skill-attachments — never
- * via agents:create or agents:update. Validated at attach-time by
- * validateNewAttachments (missing/orphan bindings + malformed-slot rejection;
- * two skills sharing a slot name coexist via per-skill credential namespacing).
+ * Kept from when a skill had to be attached. Every agent has its person's skills
+ * now, and nothing writes these. The one-time move to shared skills still reads
+ * them, and the workspace looks up what a person once approved for an agent by
+ * them.
  */
 export interface SkillAttachment {
   skillId: string;
@@ -152,7 +152,8 @@ export interface Agent {
    * derives from keyMode→scope, TASK-96). Written only via
    * agents:attach-connector / agents:detach-connector (one id per call), never
    * agents:create / agents:update. Empty/absent ⟹ no attached connectors.
-   * The orchestrator resolves each via connectors:resolve into sandbox reach.
+   * The orchestrator turns the list into sandbox reach through
+   * connectors:list-effective.
    */
   connectorAttachments: string[];
   /**
@@ -458,7 +459,16 @@ export interface EnsureWebhookTokenOutput {
  */
 export type ListPersonalOwnersInput = Record<string, never>;
 export interface ListPersonalOwnersOutput {
-  agents: Array<{ agentId: string; ownerUserId: string }>;
+  agents: Array<{
+    agentId: string;
+    ownerUserId: string;
+    /**
+     * Whether anybody but `ownerUserId` can use the agent right now: its
+     * audience is wider than "just me", or it has another owner. A caller that
+     * finds the field missing has to take it as `true`.
+     */
+    usedByOthers: boolean;
+  }>;
 }
 
 // --- agents:attach-connector / agents:detach-connector (TASK-739) -----------
@@ -897,96 +907,6 @@ export interface AgentsDeletedEvent {
   ownerType: 'user' | 'team';
 }
 
-// --- agents:list-authored-skills ---------------------------------------------
-
-/**
- * An agent-authored skill, returned by `agents:list-authored-skills` for the
- * human-reviewed promote UI.
- *
- * TASK-100 — a skill manifest can no longer declare capabilities: the parser
- * REJECTS any capabilities block, so a cap-bearing draft never parses and is
- * skipped. `hasForbiddenCapabilities` is therefore always `false` (kept for the
- * promote UI's gate, which can no longer trip). A skill's reach is the
- * `connectors` it references, carried here so a promoted skill preserves them.
- */
-export interface AuthoredSkillSummary {
-  id: string;
-  description: string;
-  version: number;
-  bodyMd: string;
-  /** The connector ids this skill references (TASK-92). Preserved on promote. */
-  connectors: string[];
-  /** @deprecated TASK-100 — always false (a skill can't declare capabilities). */
-  hasForbiddenCapabilities: boolean;
-}
-
-export interface AgentsListAuthoredSkillsInput {
-  agentId: string;
-}
-
-export interface AgentsListAuthoredSkillsOutput {
-  skills: AuthoredSkillSummary[];
-}
-
-// --- agents:resolve-authored-skills (Phase 4) --------------------------------
-//
-// Returns the agent's self-authored drafts in the resolved-skill projection
-// shape, projecting only the human-approved subset of the frontmatter
-// capability proposal. No @ax/skills import (invariant #2) — the shape is
-// defined structurally here.
-
-/** Resolved-skill projection shape (structurally mirrors the orchestrator's
- * ResolvedSkillForOrch — NOT an @ax/skills import, per invariant #2).
- *
- * TASK-100 — a skill carries no capability block; its only declared reach is the
- * `connectors` it references (resolved into sandbox caps by the orchestrator's
- * skill→connector bridge). A model-authored skill is therefore always zero-
- * reach instruction scaffolding — there is no per-skill capability proposal or
- * delta, and so no per-skill capability approval card (a connector's reach is
- * gated instead by the held `connector_propose` call plus an admin creating the
- * connector). `manifestYaml` is the authored
- * SKILL.md verbatim (already cap-free — the parser rejects a capabilities
- * block). */
-export interface AuthoredResolvedSkill {
-  id: string;
-  description: string;
-  /** The connector ids this authored skill references (TASK-92). A NAME only —
-   * a pending/unapproved connector grants ZERO reach (connectors:resolve reads
-   * the live human-approved/curated table). */
-  connectors: string[];
-  bodyMd: string;
-  manifestYaml: string;
-  files: Array<{ path: string; contents: string }>;
-  /** The gate verdict (TASK-76, §D3). `quarantined` is already omitted upstream;
-   * the orchestrator consumes this to MATERIALIZE only `active` skills' bytes
-   * into the spawn (a `pending` skill projects nothing until a human action
-   * flips it to `active`). */
-  status: 'active' | 'pending';
-}
-
-export interface AgentsResolveAuthoredSkillsInput {
-  ownerUserId: string;
-  agentId: string;
-}
-
-export interface AgentsResolveAuthoredSkillsOutput {
-  skills: AuthoredResolvedSkill[];
-}
-
-export const AgentsResolveAuthoredSkillsOutputSchema = z.object({
-  skills: z.array(
-    z.object({
-      id: z.string(),
-      description: z.string(),
-      connectors: z.array(z.string()),
-      bodyMd: z.string(),
-      manifestYaml: z.string(),
-      files: z.array(z.object({ path: z.string(), contents: z.string() })),
-      status: z.union([z.literal('active'), z.literal('pending')]),
-    }),
-  ),
-}) as unknown as ZodType<AgentsResolveAuthoredSkillsOutput>;
-
 // --- Plugin config -----------------------------------------------------------
 
 export interface AgentsConfig {
@@ -1005,6 +925,12 @@ export interface AgentsConfig {
    * it; production has no reason to.
    */
   deletedSubscriberTimeoutMs?: number;
+  /**
+   * The one-time move to shared skills: how long a start waits for it before it
+   * goes on beside it (20 s), and how long until a failed try is repeated (a
+   * minute). Tests shrink them; production has no reason to.
+   */
+  sharedSkillsMove?: { waitMs?: number; retryMs?: number };
 }
 
 /** HOST-ONLY: any agent's display name, no ACL. Never an IPC action or HTTP route. */

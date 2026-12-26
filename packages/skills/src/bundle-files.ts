@@ -84,3 +84,27 @@ export function validateBundleFiles(files: BundleFile[]): void {
     }
   }
 }
+
+/** What {@link validateBundleFiles} says about these, or null when they will do. */
+export function problemWithFiles(files: BundleFile[]): string | null {
+  try {
+    validateBundleFiles(files);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : 'they can’t be read';
+  }
+}
+
+/** Each of these files next to the ones there are now, by path. */
+export function compareFiles(
+  files: readonly BundleFile[],
+  existing: readonly BundleFile[],
+): Array<{ path: string; change: 'new' | 'changed' | 'same' }> {
+  const now = new Map(existing.map((f) => [f.path, f.contents]));
+  return files
+    .map(({ path, contents }) => ({
+      path,
+      change: !now.has(path) ? ('new' as const) : now.get(path) === contents ? ('same' as const) : ('changed' as const),
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : 1));
+}

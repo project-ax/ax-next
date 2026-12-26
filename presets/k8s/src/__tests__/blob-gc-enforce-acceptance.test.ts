@@ -39,7 +39,7 @@ import { createK8sPlugins, type K8sPresetConfig } from '../index.js';
 //
 // Real: @ax/database-postgres, @ax/storage-postgres, @ax/blob-store-fs (on a
 // real directory, so "retired" and "purged" are checked on disk), the holders
-// @ax/attachments and @ax/branding, and @ax/blob-gc re-created from its factory
+// @ax/attachments, @ax/branding and @ax/skills, and @ax/blob-gc re-created from its factory
 // with an injected clock and no timer (manifest asserted identical to the
 // preset's). Enforce is switched on the way an admin's PUT lands: the
 // `settings:blob-gc` row in storage.
@@ -48,7 +48,8 @@ import { createK8sPlugins, type K8sPresetConfig } from '../index.js';
 // with its sha: the assertions are about what it was ASKED to move or free.
 //
 // Stubbed: `http:register-route` (routes are captured; branding's real
-// PUT /admin/branding handler is invoked directly), `auth:require-user`
+// PUT /admin/branding handler and an admin's answer to a skill request are
+// invoked directly), `auth:require-user`
 // (always an admin), and `conversations:get` (attachments downloads, unused).
 // ---------------------------------------------------------------------------
 
@@ -60,6 +61,7 @@ const KEEP = new Set<string>([
   BLOB_BACKEND,
   '@ax/attachments',
   '@ax/branding',
+  '@ax/skills',
 ]);
 
 const SEC = 1000;
@@ -295,20 +297,26 @@ describe('@ax/preset-k8s blob GC enforce-mode canary (TASK-778)', () => {
     return out.sha256;
   }
 
-  /** Branding's real `PUT /admin/branding`, as an admin. Resolves the status. */
-  async function putLightLogo(bytes: Buffer): Promise<number> {
-    const route = routes.find((r) => r.method === 'PUT' && r.path === '/admin/branding');
-    if (route === undefined) throw new Error('branding did not register PUT /admin/branding');
-    let status = 200;
+  /** One of the preset's own routes, as an admin. */
+  async function web(
+    method: string,
+    routePath: string,
+    { params = {}, body }: { params?: Record<string, string>; body?: unknown } = {},
+  ): Promise<{ status: number; body: unknown }> {
+    const route = routes.find((r) => r.method === method && r.path === routePath);
+    if (route === undefined) throw new Error(`nothing registered ${method} ${routePath}`);
+    const answer: { status: number; body: unknown } = { status: 200, body: undefined };
     const res: FakeRes = {
       status(n) {
-        status = n;
+        answer.status = n;
         return res;
       },
       header() {
         return res;
       },
-      json() {},
+      json(v) {
+        answer.body = v;
+      },
       text() {},
       body() {},
       end() {},
@@ -316,17 +324,21 @@ describe('@ax/preset-k8s blob GC enforce-mode canary (TASK-778)', () => {
     await route.handler(
       {
         headers: {},
-        body: Buffer.from(
-          JSON.stringify({ light: { contentType: 'image/png', dataBase64: bytes.toString('base64') } }),
-        ),
+        body: Buffer.from(body === undefined ? '' : JSON.stringify(body)),
         cookies: {},
         query: {},
-        params: {},
+        params,
         signedCookie: () => null,
       },
       res,
     );
-    return status;
+    return answer;
+  }
+
+  /** Branding's real `PUT /admin/branding`, as an admin. Resolves the status. */
+  async function putLightLogo(bytes: Buffer): Promise<number> {
+    const light = { contentType: 'image/png', dataBase64: bytes.toString('base64') };
+    return (await web('PUT', '/admin/branding', { body: { light } })).status;
   }
 
   async function setEnforce(): Promise<void> {
@@ -395,6 +407,7 @@ describe('@ax/preset-k8s blob GC enforce-mode canary (TASK-778)', () => {
     const d = await db();
     await sql`TRUNCATE blob_gc_v1_blobs, blob_gc_v1_roster`.execute(d);
     await sql`TRUNCATE attachments_v1_files, attachments_v1_artifacts, attachments_v1_artifact_versions`.execute(d);
+    await sql`TRUNCATE skills_v1_catalog_requests, skills_v1_share_requests`.execute(d);
     // The GC settings, the GC report and branding's pointers all live here.
     await sql`TRUNCATE storage_postgres_v1_kv`.execute(d);
     await fs.rm(blobRoot, { recursive: true, force: true });
@@ -550,6 +563,33 @@ describe('@ax/preset-k8s blob GC enforce-mode canary (TASK-778)', () => {
     );
     expect(current.version).toBe(21);
     expect(Buffer.from(current.bytes)).toEqual(kept[kept.length - 1]!.bytes);
+  });
+
+  // A request from before skills were shared as they are now. An answer used to leave
+  // its files there for good, and whoever asked went on paying for them.
+  it('the files of an old request to share a skill are freed once an admin has said no', async () => {
+    const files = (path: string): Buffer => Buffer.from(JSON.stringify([{ path, contents: 'Fill this in.' }]));
+    const [answered, waiting] = [files('a.md'), files('b.md')];
+    for (const [id, bytes] of [['1', answered], ['2', waiting]] as const) {
+      await sql`
+        INSERT INTO skills_v1_catalog_requests
+          (request_id, kind, skill_id, requested_by_user_id, source_owner_user_id, manifest_yaml, body_md, bundle_tree_sha)
+        VALUES (${`0000000${id}-0000-4000-8000-000000000000`}, 'share', ${`form-${id}`}, ${USER_A}, ${USER_A},
+          ${`name: form-${id}\ndescription: Fill in a form.\nversion: 1\n`}, 'Fill it in.', ${await putBlob(bytes)})
+      `.execute(await db());
+    }
+    expect(await web('POST', '/api/skill-share-requests/:requestId', {
+      params: { requestId: '00000001-0000-4000-8000-000000000000' },
+      body: { answer: 'no' },
+    })).toEqual({ status: 200, body: { status: 'declined' } });
+
+    await setEnforce();
+    clockSkewMs = T_RETIRE;
+    expect(await live().gc.sweep()).toMatchObject({ report: { candidates: 2, held: 1, retired: 1 } });
+    clockSkewMs = T_PURGE;
+    expect(await live().gc.sweep()).toMatchObject({ report: { purged: 1, bytesPurged: answered.length } });
+    expect(await getBytes(shaOf(answered))).toBeUndefined();
+    expect(await getBytes(shaOf(waiting))).toEqual(waiting);
   });
 
   it('a read restores a retired blob; the purge pass then frees nothing and re-lives the row; it is retired again later and purging it frees real bytes', async () => {

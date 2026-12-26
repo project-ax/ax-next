@@ -1,13 +1,15 @@
 import { SERVICE_RESTART_ALLOWED_TOOLS } from '@ax/chat-orchestrator';
 import { HookBus, makeAgentContext, type ToolDescriptor } from '@ax/core';
 import { DISPATCHER_DEPENDENCIES } from '@ax/ipc-core';
-import { REQUEST_CAPABILITY_DESCRIPTOR, SEARCH_CATALOG_DESCRIPTOR } from '@ax/skill-broker';
+import { REQUEST_CONNECTOR_DESCRIPTOR } from '@ax/skill-broker';
 import { ARTIFACT_PUBLISH_DESCRIPTOR, SHOW_VISUAL_DESCRIPTOR } from '@ax/tool-artifact-publish';
 import { CONNECTOR_PROPOSE_DESCRIPTOR } from '@ax/tool-connector-propose';
 // Derived, not copied: the assertions below check that the preset applies THE
 // DEFAULT. A literal makes a deliberate model-policy change look like a broken
 // preset.
 import { DEFAULT_TITLE_MODEL } from '@ax/conversation-titles';
+import { createRoutinesPlugin } from '@ax/routines';
+import { createSkillsPlugin } from '@ax/skills';
 import { SKILL_PROPOSE_DESCRIPTOR } from '@ax/tool-skill-propose';
 import { WEB_EXTRACT_DESCRIPTOR, WEB_SEARCH_DESCRIPTOR } from '@ax/web-tools';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,6 +19,10 @@ import {
   loadK8sConfigFromEnv,
   type K8sPresetConfig,
 } from '../index.js';
+
+// The real plugin, watched: what the preset sets on it can't be read back off it.
+vi.mock('@ax/skills', { spy: true });
+vi.mock('@ax/routines', { spy: true });
 
 // ---------------------------------------------------------------------------
 // Wiring smoke test for @ax/preset-k8s.
@@ -567,12 +573,11 @@ describe('@ax/preset-k8s wiring', () => {
       // TASK-972: bounded authoritative outcomes in the originating conversation.
       'decisions:recent-for-conversation',
       // TASK-266: the workspace rail's counter, in ONE read. Its caller is
-      // @ax/channel-web's rail route, in this preset, which is what keeps this
-      // list honest — every hook in it has a caller here.
+      // @ax/channel-web's rail route, in this preset.
       'decisions:count',
       'decisions:get',
-      // Retain the existing receipt service. Tasks' originating-thread history
-      // now reads decisions:recent-for-conversation above.
+      // Nothing calls this one now. Tasks' originating-thread history reads
+      // decisions:recent-for-conversation above.
       'decisions:recent-receipts-for-agent',
       'decisions:approve',
       'decisions:authorize-routine-call',
@@ -592,7 +597,7 @@ describe('@ax/preset-k8s wiring', () => {
     // — the hook name depends on the recorded call, so no manifest can name it
     // — exactly as `tool.execute-host` does.
     expect(d!.manifest.calls).toEqual(['database:get-instance', 'tool-policy:evaluate']);
-    expect(d!.manifest.calls).not.toContain('tool:execute:request_capability');
+    expect(d!.manifest.calls).not.toContain('tool:execute:request_connector');
     // `agents:deleted` (TASK-718): a deleted agent's decisions go with it. The
     // gate is still the only `tool:pre-call` subscriber.
     expect(d!.manifest.subscribes).toEqual(['tool:pre-call', 'agents:deleted']);
@@ -614,6 +619,7 @@ describe('@ax/preset-k8s wiring', () => {
       // agent is there to make it. Named, unlike `tool:execute:<name>`.
       'connectors:call-tool',
       'conversations:get-metadata',
+      'agent:is-listening',
       'session:queue-work',
     ]);
   });
@@ -647,30 +653,22 @@ describe('@ax/preset-k8s wiring', () => {
     expect(registered.has('conversations:bind-session')).toBe(true);
   });
 
-  it('loads the freshness producers the guard has nothing to guard without (TASK-228)', () => {
-    // THE REASON THIS TEST EXISTS. `tool-freshness:capture:<tool>` /
-    // `tool-freshness:check:<tool>` are reached through the dynamic-hook
-    // exception, so @ax/decisions can declare NOTHING about them — not a
-    // `call`, not even an `optionalCalls` entry, because there is no name to
-    // write. Nothing fails when a producer disappears: every decision for that
-    // tool silently becomes unguarded and the surface looks completely fine.
-    //
-    // This assertion is the whole of that safety net.
+  it('no tool registers a freshness hook (TASK-228)', () => {
+    // Nothing records what a held call was checked against any more: @ax/decisions only
+    // re-checks rows stored while something did. A check hook here would guard nothing and say
+    // nothing, so a tool that needs the guard brings back both halves.
     const plugins = createK8sPlugins({ ...stubConfig, allowUserInstalledSkills: true });
-    const registered = new Set(plugins.flatMap((p) => p.manifest.registers));
+    const hooks = plugins.flatMap((p) => p.manifest.registers).filter((hook) => hook.startsWith('tool-freshness:'));
+    expect(hooks).toEqual([]);
+  });
 
-    // The cheap-and-obvious producer: one catalog read, always loaded because
-    // @ax/skill-broker is pushed unconditionally.
-    expect(registered.has('tool-freshness:capture:request_capability')).toBe(true);
-    expect(registered.has('tool-freshness:check:request_capability')).toBe(true);
-
-    // `connector_propose` has no freshness pair: a replayed call only files a
-    // request for an admin and cannot replace a live connector.
-    expect(registered.has('tool-freshness:capture:connector_propose')).toBe(false);
-    expect(registered.has('tool-freshness:check:connector_propose')).toBe(false);
-
-    // And the world the producer reads.
-    expect(registered.has('skills:get')).toBe(true);
+  // Every agent has its skills already: nothing here lets one look for a skill or ask for it.
+  it('registers no tool for finding or asking for a skill', () => {
+    const plugins = createK8sPlugins({ ...stubConfig, allowUserInstalledSkills: true });
+    const tools = plugins.flatMap((p) => p.manifest.registers).filter((hook) => hook.startsWith('tool:execute:'));
+    expect(tools).toContain('tool:execute:request_connector');
+    expect(tools).not.toContain('tool:execute:request_capability');
+    expect(tools).not.toContain('tool:execute:search_catalog');
   });
 
   it('loads the connector tool inventory and the producers it calls (TASK-735)', () => {
@@ -715,22 +713,6 @@ describe('@ax/preset-k8s wiring', () => {
     expect(registered.has('connectors:resolve')).toBe(true);
     expect(registered.has('agents:resolve')).toBe(true);
     expect(registered.has('credentials:get')).toBe(true);
-  });
-
-  it('never ships a freshness half-pair (TASK-228)', () => {
-    // A `check` with no `capture` guards nothing and says nothing: nothing
-    // writes the predicate it exists to re-read. @ax/decisions logs it at boot,
-    // but a log line in a cluster is a poor substitute for a red build.
-    for (const cfg of [stubConfig, { ...stubConfig, allowUserInstalledSkills: true }]) {
-      const registered = createK8sPlugins(cfg).flatMap((p) => p.manifest.registers);
-      const captures = registered
-        .filter((h) => h.startsWith('tool-freshness:capture:'))
-        .map((h) => h.slice('tool-freshness:capture:'.length));
-      const checks = registered
-        .filter((h) => h.startsWith('tool-freshness:check:'))
-        .map((h) => h.slice('tool-freshness:check:'.length));
-      expect([...captures].sort()).toEqual([...checks].sort());
-    }
   });
 
   it('registers @ax/decisions LAST among the tool:pre-call subscribers (TASK-225)', () => {
@@ -811,8 +793,7 @@ describe('@ax/preset-k8s wiring', () => {
   // from a third party, so they get no phrase and fall to T0 by design.
   // -------------------------------------------------------------------------
   const BUILTIN_TOOL_DESCRIPTORS: ToolDescriptor[] = [
-    SEARCH_CATALOG_DESCRIPTOR,
-    REQUEST_CAPABILITY_DESCRIPTOR,
+    REQUEST_CONNECTOR_DESCRIPTOR,
     WEB_SEARCH_DESCRIPTOR,
     WEB_EXTRACT_DESCRIPTOR,
     ARTIFACT_PUBLISH_DESCRIPTOR,
@@ -1380,16 +1361,16 @@ describe('@ax/preset-k8s wiring', () => {
         hook: 'host-grants:grant',
         degradation: 'a website allowed from Slack is let through for the live session only, not kept for the agent',
       },
-      // A catalog skill the agent asked to use gets Allow and Deny too: its conversation is read back
-      // (@ax/conversations), then the skill is attached (@ax/chat-orchestrator), as the web app does.
-      ...['agent:apply-capability-grant', 'conversations:get'].map((hook) => ({
+      // A connector the agent asked to use gets Allow and Deny too: its conversation and the
+      // connector are read back, then it is added to the agent, as the web app does.
+      ...['conversations:get', 'connectors:get', 'agents:attach-connector'].map((hook) => ({
         hook,
-        degradation: 'a skill request in a Slack turn links to the web app instead of showing buttons',
+        degradation: 'a connector request in a Slack turn links to the web app instead of showing buttons',
       })),
       // A continuation an Allow woke is bound to its conversation, as the web app binds it (TASK-1150).
       {
         hook: 'conversations:bind-session',
-        degradation: "an Allow's continuation isn't bound to its conversation, so a skill Allow or the idle reaper can end it, and the 15-minute cap can't stop it",
+        degradation: "an Allow's continuation isn't bound to its conversation, so the idle reaper can end it, and the 15-minute cap can't stop it",
       },
     ]);
     expect(slack!.manifest.subscribes).toEqual([
@@ -1404,6 +1385,8 @@ describe('@ax/preset-k8s wiring', () => {
       'chat:turn-error',
       // A card asking the person's OK (a blocked host, a skill): Slack turns hear them too (TASK-1095).
       'chat:permission-request',
+      // A skill the agent offered the person who wrote: they get a link to it.
+      'skills:offered',
     ]);
     // Every hard call has a producer in this preset, and so do the optional ones.
     const registered = new Set(plugins.flatMap((p) => p.manifest.registers));
@@ -1457,25 +1440,54 @@ describe('@ax/preset-k8s wiring', () => {
     ]);
   });
 
-  it('loads @ax/skills and registers the quarantine services (Phase 2)', () => {
-    const plugins = createK8sPlugins(stubConfig);
-    const registers = plugins.flatMap((p) => p.manifest.registers);
-    for (const h of [
-      'skills:quarantine-set',
-      'skills:quarantine-clear',
-      'skills:quarantine-get',
-      'skills:quarantine-list',
-    ]) {
-      expect(registers).toContain(h);
-    }
-  });
-
   it('loads @ax/skills and registers the approved-caps list + revoke services (Phase 4 PR-B)', () => {
     const plugins = createK8sPlugins(stubConfig);
     const registers = plugins.flatMap((p) => p.manifest.registers);
     expect(registers).toContain('skills:approved-caps-list');
     expect(registers).toContain('skills:approved-caps-revoke');
-    expect(registers).toContain('agent:apply-authored-capability-grant');
+  });
+
+  // Skills belong to people and the company, not to an agent: it offers one, and only
+  // the person's yes saves it. Nothing here may answer, call or listen for what an
+  // agent's own drafts used, or for what gave a skill to one agent.
+  it.each([
+    'agent:apply-capability-grant',
+    'agent:apply-authored-capability-grant',
+    'skills:attach-for-user',
+    'skills:detach-for-user',
+    'skills:list-user-attachments',
+    'skills:list-defaults',
+    'skills:resolve',
+    'skills:check-for-updates',
+    'agents:set-skill-attachments',
+    'agents:any-attached-to-skill',
+    'skills:proposed',
+    'agents:list-authored-skills',
+    'agents:resolve-authored-skills',
+    'skills:list-authored',
+    'skills:authored-activate',
+    'skills:adopt-authored',
+    'skills:delete-authored',
+    'skills:quarantine-set',
+    'skills:quarantine-clear',
+    'skills:quarantine-get',
+    'skills:quarantine-list',
+    // Reading and answering an offer, and sharing a skill, are only for whoever is
+    // signed in: @ax/skills does them in its own routes.
+    'skills:offers',
+    'skills:answer-offer',
+    'skills:share',
+    'skills:stop-sharing',
+    'skills:share-requests',
+    'skills:answer-share',
+  ])('%s is gone', (hook) => {
+    for (const { manifest } of createK8sPlugins(stubConfig)) {
+      const named = [
+        ...manifest.registers, ...manifest.calls, ...manifest.subscribes,
+        ...(manifest.optionalCalls ?? []).map((c) => c.hook),
+      ];
+      expect(named, manifest.name).not.toContain(hook);
+    }
   });
 
   it('includes @ax/skill-broker and its calls are satisfied (TASK-34)', () => {
@@ -1485,7 +1497,7 @@ describe('@ax/preset-k8s wiring', () => {
 
     const broker = plugins.find((p) => p.manifest.name === '@ax/skill-broker')!;
     const allRegisters = new Set(plugins.flatMap((p) => p.manifest.registers));
-    // tool:register, skills:search-catalog, skills:get
+    // tool:register, and no more: what request_connector reads is optional.
     for (const dep of broker.manifest.calls) {
       expect(allRegisters.has(dep)).toBe(true);
     }
@@ -2614,6 +2626,18 @@ describe('@ax/preset-k8s — builtin skills gate (TASK-7)', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it.each([true, false, undefined])('tells the Skills page whether people may teach skills (%s)', (allowed) => {
+    vi.mocked(createSkillsPlugin).mockClear();
+    createK8sPlugins({ ...stubConfig, ...(allowed === undefined ? {} : { allowUserInstalledSkills: allowed }) });
+    expect(vi.mocked(createSkillsPlugin).mock.calls).toEqual([[{ allowUserInstalledSkills: allowed === true }]]);
+  });
+
+  it.each([true, false, undefined])('and the weekly look-back, which could suggest nothing otherwise (%s)', (allowed) => {
+    vi.mocked(createRoutinesPlugin).mockClear();
+    createK8sPlugins({ ...stubConfig, ...(allowed === undefined ? {} : { allowUserInstalledSkills: allowed }) });
+    expect(vi.mocked(createRoutinesPlugin).mock.calls).toEqual([[{ allowUserInstalledSkills: allowed === true }]]);
   });
 
   it('does NOT call loadBuiltinSkills() when allowUserInstalledSkills is false', () => {

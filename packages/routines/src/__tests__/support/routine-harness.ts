@@ -19,7 +19,7 @@ export type RoutineHarness = {
   routes: HttpRegisterRouteInput[];
   shutdownRoutines(): Promise<void>;
   shutdownKernel(): Promise<void>;
-  restart(): Promise<RoutineHarness>; setAttended(value: boolean): void; descriptors: ToolDescriptor[]; advance(ms: number): void; bus: HookBus; owner: AgentContext; teamAdmin: AgentContext; teamMember: AgentContext;
+  restart(): Promise<RoutineHarness>; /** The next host on the same database, with this one still up: what a crashed one leaves is there. */ successor(): Promise<RoutineHarness>; setAttended(value: boolean): void; descriptors: ToolDescriptor[]; advance(ms: number): void; bus: HookBus; owner: AgentContext; teamAdmin: AgentContext; teamMember: AgentContext;
   agentId: string; teamAgentId: string; credentialCalls: Array<{ operation: string; ref: string }>;
   cleanupWarnings: Array<{ message: string; fields: Record<string, unknown> | undefined }>;
   failNextCredentialDelete(): void; seedSecret(key: { agentId: string; routineId: string }, value?: string): void; drainCleanup(): Promise<void>; close(): Promise<void>;
@@ -70,6 +70,10 @@ export async function moveAgentToOwner(db: Kysely<RoutinesDatabase>, agentId: st
 export async function createRoutineHarness(options: { clock?: Clock; authenticatedUserId?: string; shutdownTimeoutMs?: number; onShutdownError?: (name: string, error: unknown) => void; credentialTimeoutMs?: number; invokeTimeoutMs?: number; dispatch?: boolean;
   /** Stands in for agent:invoke. `input` is what the caller sent: fire.ts sends the run's user message (TASK-908). */
   invoke?: (ctx: AgentContext, bus: HookBus, input: unknown) => Promise<unknown>;
+  /** Whether people may teach their agents skills here. They may, unless a test says otherwise. */
+  allowUserInstalledSkills?: boolean;
+  /** Answers `conversations:list`. Without it the hook has no producer. */
+  conversations?: () => unknown[];
   reuse?: { connectionString: string; agentId: string; teamAgentId: string; clock: number; secrets?: Map<string, Uint8Array>; blobs?: Map<string, Uint8Array> } } = {}): Promise<RoutineHarness> {
   const connectionString = options.reuse?.connectionString ?? await server.database();
   let clock = options.reuse?.clock ?? Date.parse('2026-10-09T12:00:00Z');
@@ -95,7 +99,7 @@ export async function createRoutineHarness(options: { clock?: Clock; authenticat
   let firstTickDone!: () => void;
   const firstTick = new Promise<void>(resolve => { firstTickDone = resolve; });
   const tickClock: Clock = { now: () => baseClock.now(), sleep: (ms, signal) => { firstTickDone(); return baseClock.sleep(ms, signal); } };
-  const routinesPlugin = createRoutinesPlugin({ tickIntervalMs: 3_600_000 }, tickClock, options.dispatch ? {
+  const routinesPlugin = createRoutinesPlugin({ tickIntervalMs: 3_600_000, allowUserInstalledSkills: options.allowUserInstalledSkills ?? true }, tickClock, options.dispatch ? {
       dispatch: async accepted => {
         const runCtx = makeAgentContext({ userId: accepted.row.ownerUserId, agentId: accepted.row.agentId, sessionId: 'routine', reqId: accepted.reqId });
         await liveBus.call('agent:invoke', runCtx, {});
@@ -124,6 +128,7 @@ export async function createRoutineHarness(options: { clock?: Clock; authenticat
       'conversations:create': async () => ({ conversationId: 'conversation' }),
       'conversations:drop-turn': async () => undefined,
       'conversations:hide': async () => undefined,
+      ...(options.conversations === undefined ? {} : { 'conversations:list': async () => options.conversations!() }),
       'credentials:get': async (_ctx, raw) => {
         const value = secrets.get((raw as { ref: string }).ref);
         if (value) return Buffer.from(value).toString('utf8');
@@ -180,7 +185,8 @@ export async function createRoutineHarness(options: { clock?: Clock; authenticat
   const agentId = options.reuse?.agentId ?? await create(false), teamAgentId = options.reuse?.teamAgentId ?? await create(true);
   const { db } = await harness.bus.call<unknown, { db: Kysely<RoutinesDatabase> }>('database:get-instance', owner, {});
   const liveBus = harness.bus; const liveStore = createRoutinesStore(db);
-  return { routes, shutdownRoutines: async () => { await routinesPlugin.shutdown?.(); }, shutdownKernel: () => kernel.shutdown(), async restart() { await kernel.shutdown(); await harness.close(); return createRoutineHarness({ ...options, reuse: { connectionString, agentId, teamAgentId, clock, secrets, blobs } }); }, setAttended(value) { attended = value; }, descriptors, advance(ms) { clock += ms; }, cleanupWarnings, invokeCalls, setTeamFailure(mode) { teamFailure = mode; }, setTeamRole(userId, role) { if (role === null) teamRoles.delete(userId); else teamRoles.set(userId, role); }, bus: harness.bus, owner, teamAdmin, teamMember, agentId, teamAgentId, credentialCalls, db,
+  const successor = () => createRoutineHarness({ ...options, reuse: { connectionString, agentId, teamAgentId, clock, secrets, blobs } });
+  return { routes, shutdownRoutines: async () => { await routinesPlugin.shutdown?.(); }, shutdownKernel: () => kernel.shutdown(), async restart() { await kernel.shutdown(); await harness.close(); return successor(); }, successor, setAttended(value) { attended = value; }, descriptors, advance(ms) { clock += ms; }, cleanupWarnings, invokeCalls, setTeamFailure(mode) { teamFailure = mode; }, setTeamRole(userId, role) { if (role === null) teamRoles.delete(userId); else teamRoles.set(userId, role); }, bus: harness.bus, owner, teamAdmin, teamMember, agentId, teamAgentId, credentialCalls, db,
     failNextCredentialDelete() { failDelete = true; },
     seedSecret(key, value = 'test-secret') { secrets.set(credentialRef(key), new TextEncoder().encode(value)); },
     holdCredentialSet() { let release!: () => void; gate = new Promise(resolve => { release = resolve; }); const entered = new Promise<void>(resolve => { started = resolve; }); return { started: entered, release }; },

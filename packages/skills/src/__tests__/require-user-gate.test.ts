@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HookBus, PluginError, makeAgentContext, type Logger } from '@ax/core';
-import { requireAdmin, requireAuthenticated, type RouteRequest, type RouteResponse } from '../_routes-shared.js';
+import { requireAuthenticated, signedInAdmin, type RouteRequest, type RouteResponse } from '../_routes-shared.js';
 
 // TASK-1030: only 'unauthenticated' is a 401. A session-store fault is a
 // logged 500, never "signed out".
@@ -55,11 +55,11 @@ describe('skills auth gate (TASK-1030)', () => {
     expect((err.cause as Error).message).toBe('pg down at 10.0.0.7');
   });
 
-  it('requireAdmin passes the same answer through (no 403, no 401, for a fault)', async () => {
+  it('signedInAdmin passes the same answer through (no 403, no 401, for a fault)', async () => {
     const f = fixture(async () => {
       throw new Error('pg down at 10.0.0.7');
     });
-    expect(await requireAdmin(f.bus, f.ctx, f.req, f.res)).toBeNull();
+    expect(await signedInAdmin(f.bus, f.req, f.res)).toBeNull();
     expect(f.read().status).toBe(500);
   });
 });

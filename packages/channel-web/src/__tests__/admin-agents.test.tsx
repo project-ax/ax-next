@@ -474,8 +474,6 @@ describe('AdminSettings — agents tab', () => {
           jsonOk({ teams: [{ id: 'team_1', displayName: 'Eng', createdBy: 'u', createdAt: '2026-01-01T00:00:00.000Z' }] }),
         );
       }
-      if (/\/admin\/skills(\?|$)/.test(url)) return Promise.resolve(jsonOk({ skills: [] }));
-      if (/authored-skills/.test(url)) return Promise.resolve(jsonOk({ skills: [] }));
       if (url === '/admin/agents/tools') return Promise.resolve(jsonOk(PROD_TOOL_CATALOG));
       return Promise.resolve(jsonOk({ agents: [teamAgent] }));
     });
@@ -515,9 +513,6 @@ describe('AdminSettings — agents tab', () => {
         agents: [sampleAgent({ displayName: 'probe', allowedTools: ['Bash', 'routine_list'] })],
       }),
     );
-    // The edit view also renders SkillAttachmentsSection (fetches /admin/skills)
-    // + AuthoredSkillsSection (fetches authored-skills); return empty shapes so
-    // neither crashes.
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/admin/agents/agt-1') {
@@ -525,8 +520,6 @@ describe('AdminSettings — agents tab', () => {
           displayName: 'probe', allowedTools: ['Bash', 'routine_list'],
         }) }));
       }
-      if (/\/admin\/skills(\?|$)/.test(url)) return Promise.resolve(jsonOk({ skills: [] }));
-      if (/authored-skills/.test(url)) return Promise.resolve(jsonOk({ skills: [] }));
       // TASK-142 — the edit view loads the agent's identity and soul.
       if (/\/identity$/.test(url)) {
         return Promise.resolve(jsonOk({ identity: 'I am probe.', soul: '' }));
@@ -588,9 +581,9 @@ describe('AdminSettings — agents tab', () => {
       if (/\/admin\/credentials(\?|$)/.test(url) || /\/settings\/credentials(\?|$)/.test(url)) {
         return Promise.resolve(jsonOk({ credentials: [] }));
       }
-      // SkillsTab (the default tab) lists the user's skills on mount.
-      if (/\/settings\/skills(\/authored)?(\?|$)/.test(url)) {
-        return Promise.resolve(jsonOk({ skills: [] }));
+      // Sites (the default tab) reads the person's two site lists on mount.
+      if (/\/api\/chat\/(allowed|remembered)-sites(\?|$)/.test(url)) {
+        return Promise.resolve(jsonOk({ grants: [], sites: [] }));
       }
       if (/\/api\/chat\/agents(\?|$)/.test(url)) {
         return Promise.resolve(jsonOk([]));

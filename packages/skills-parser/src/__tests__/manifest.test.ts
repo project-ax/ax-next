@@ -38,6 +38,17 @@ describe('parseSkillManifest', () => {
     }
   });
 
+  it('says what a name or a connector id may be in words, not as a pattern', () => {
+    const NAME = 'A skill needs a name that starts with a letter and uses only lowercase letters, numbers and dashes, 64 characters at most.';
+    for (const bad of ['name: 0github\n', 'name: Weekly report\n', "name: ''\n", '']) {
+      expect(parseSkillManifest(`${bad}description: x`)).toMatchObject({ code: 'invalid-name', message: NAME });
+    }
+    expect(parseSkillManifest('name: x\ndescription: x\nconnectors: [Help Desk]')).toMatchObject({
+      code: 'invalid-connector',
+      message: '"Help Desk" can’t be a connector id. One starts with a lowercase letter or a number, and has only lowercase letters, numbers, dashes and underscores.',
+    });
+  });
+
   it('rejects description over 240 chars', () => {
     const r = parseSkillManifest(`name: ok\ndescription: ${'x'.repeat(241)}`);
     expect(r.ok).toBe(false);
@@ -213,6 +224,38 @@ describe('parseSkillManifest', () => {
       const r = parseSkillManifest(`name: x\ndescription: x\nconnectors: [${many}]`);
       expect(r.ok).toBe(false);
       if (!r.ok) expect(r.code).toBe('invalid-connector');
+    });
+  });
+
+  describe('title', () => {
+    const withTitle = (line: string) =>
+      parseSkillManifest(`name: weekly-report\ndescription: d\n${line}\n`);
+
+    it('is optional, and trimmed', () => {
+      const none = withTitle('version: 1');
+      expect(none.ok && 'title' in none.value).toBe(false);
+      const r = withTitle('title: "  Friday client update "');
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(r.value.title).toBe('Friday client update');
+      expect(r.value.extra).toEqual({});
+    });
+
+    // Skills imported before titles existed may carry a `title:` nobody checked.
+    it('leaves an unusable one where it was, and the skill still parses', () => {
+      for (const [line, raw] of [
+        ['title: 2024', 2024],
+        ['title: ""', ''],
+        [`title: ${'x'.repeat(61)}`, 'x'.repeat(61)],
+        ['title: "a\\u202Eb"', 'a\u202Eb'],
+        ['title: [a, b]', ['a', 'b']],
+      ] as const) {
+        const r = withTitle(line);
+        expect(r.ok, line).toBe(true);
+        if (!r.ok) continue;
+        expect('title' in r.value, line).toBe(false);
+        expect(r.value.extra, line).toEqual({ title: raw });
+      }
     });
   });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decisionFixture, resolvedFixture } from '../../components/workspace/__tests__/decision-fixture.js';
+import { offer } from '../../components/skills/__tests__/skills-server.js';
 import { todayQueue, waitingOnYou } from '../today-queue.js';
 import type { Decision, TaskRow, TaskRowReport } from '../workspace-types.js';
 
@@ -70,13 +71,22 @@ describe('waitingOnYou', () => {
       row({ routineId: 't2', task: report('on-track') }),
       row({ routineId: 't3', enabled: false, task: report('needs-you') }),
     ];
-    expect(waitingOnYou({ decisions, grants: [{}], tasks })).toBe(4);
+    expect(waitingOnYou({ decisions, grants: [{}], tasks, offers: [], shareRequests: [] })).toBe(4);
+  });
+
+  it('counts a skill you asked for, and not one an agent thought of itself', () => {
+    const offers = [offer({ kind: 'asked' }), offer({ kind: 'offered' }), offer({ kind: 'suggested' })];
+    expect(waitingOnYou({ decisions: [], grants: [], tasks: [], offers, shareRequests: [] })).toBe(1);
+  });
+
+  it('counts every skill somebody asks an admin to share', () => {
+    expect(waitingOnYou({ decisions: [], grants: [], tasks: [], offers: [], shareRequests: [{}, {}] })).toBe(2);
   });
 
   it('adds nothing for a task that is there only for its approvals', () => {
     const tasks = [row({ routineId: 't2', task: report('on-track') })];
     expect(
-      waitingOnYou({ decisions: [open('d1', { checkIn: under('t2') })], grants: [], tasks }),
+      waitingOnYou({ decisions: [open('d1', { checkIn: under('t2') })], grants: [], tasks, offers: [], shareRequests: [] }),
     ).toBe(1);
   });
 });
@@ -84,7 +94,7 @@ describe('waitingOnYou', () => {
 describe('todayQueue', () => {
   it('a task that thinks it’s done counts once and makes one done-claimed block (TASK-950)', () => {
     const tasks = [row({ routineId: 't1', task: { ...report('needs-you'), doneClaimed: true } })];
-    expect(waitingOnYou({ decisions: [], grants: [], tasks })).toBe(1);
+    expect(waitingOnYou({ decisions: [], grants: [], tasks, offers: [], shareRequests: [] })).toBe(1);
     const out = todayQueue({ tasks, decisions: [], agents: AGENTS, now: NOW });
     expect(out.groups.map((g) => [g.routineId, g.reason])).toEqual([['t1', 'done-claimed']]);
   });
@@ -211,7 +221,7 @@ describe('todayQueue', () => {
     const agents = [...AGENTS];
     const before = JSON.stringify({ tasks, decisions, agents });
     todayQueue({ tasks, decisions, agents, now: NOW });
-    waitingOnYou({ tasks, decisions, grants: [] });
+    waitingOnYou({ tasks, decisions, grants: [], offers: [], shareRequests: [] });
     expect(JSON.stringify({ tasks, decisions, agents })).toBe(before);
   });
 });

@@ -2,6 +2,8 @@ import { it, expect, describe } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { splitSkillMd, parseSkillManifest } from '@ax/skills-parser';
+import { checkDraftPath, SKILL_PROPOSE_DESCRIPTOR } from '@ax/tool-skill-propose';
+import { POD_SCRATCH_ROOT } from '../../../../packages/sandbox-protocol/src/bootstrap.js';
 import { loadBuiltinSkills } from '../builtin-skills/index.js';
 
 // Every builtin is pure know-how — it declares NO capabilities (TASK-100 removed
@@ -11,19 +13,16 @@ import { loadBuiltinSkills } from '../builtin-skills/index.js';
 describe.each([['ax-skill-creator'], ['ax-connector-creator']])(
   'builtin skill %s',
   (id) => {
-    it('loads cap-free, with no files, and surfaces its connectors[]', () => {
+    it('loads as text only: no capabilities, no connectors, no files', () => {
       const skills = loadBuiltinSkills();
       const s = skills.find((x) => x.id === id);
       expect(s).toBeDefined();
       // TASK-100 — the loader no longer carries a capabilities field at all.
       expect('capabilities' in s!).toBe(false);
-      expect(s!.files).toEqual([]);
+      expect(s!.files ?? []).toEqual([]);
       expect(s!.bodyMd.length).toBeGreaterThan(0);
-      // The loader surfaces the manifest's connectors[] (the shipped builtins
-      // reference none, so []). The field must be present (not dropped) so a
-      // builtin that ever references a connector folds its reach via the
-      // skill→connector bridge.
-      expect(s!.connectors).toEqual([]);
+      // A skill brings no connector, so the loader hands on none.
+      expect('connectors' in s!).toBe(false);
     });
   },
 );
@@ -68,16 +67,62 @@ it('ax-connector-creator drives the connector_propose authoring loop', () => {
   expect(s!.bodyMd).not.toMatch(/approval card|approves? (one|the) card/i);
 });
 
-it('ax-skill-creator is narrowed to know-how: no capabilities block, uses skill_propose + connectors[]', () => {
-  const s = loadBuiltinSkills().find((x) => x.id === 'ax-skill-creator');
-  expect(s).toBeDefined();
-  const body = s!.bodyMd;
-  // Narrowed to the LIVE authoring tool (skill_propose), not the deleted
-  // install_authored_skill.
-  expect(body).toContain('skill_propose');
-  expect(body).not.toContain('install_authored_skill');
-  // References connectors instead of authoring capability blocks.
-  expect(body).toContain('connectors');
-  expect(body).toContain('ax-connector-creator');
-  expect(body).not.toMatch(/approval card|inline card|connect-and-approve/i);
+it('ax-connector-creator says how a skill and a connector meet: the skill names the service', () => {
+  const { bodyMd } = loadBuiltinSkills().find((x) => x.id === 'ax-connector-creator')!;
+  expect(bodyMd).toMatch(/names\s+the\s+service\s+in\s+words/);
+  expect(bodyMd).not.toMatch(/references\s+this\s+connector|by\s+id\. Connector/);
+});
+
+describe('ax-skill-creator', () => {
+  const body = () => loadBuiltinSkills().find((x) => x.id === 'ax-skill-creator')!.bodyMd;
+
+  it('offers the skill through the real tool, with the arguments it takes', () => {
+    expect(body()).toMatch(/skill_propose\(\{ path: '[^']+', asked: true \}\)/);
+    expect(body()).toContain('replaces');
+    expect(Object.keys(SKILL_PROPOSE_DESCRIPTOR.inputSchema.properties as object)).toEqual(['path', 'asked', 'replaces']);
+  });
+
+  it('has the agent write a draft where the tool reads it in a pod', () => {
+    const paths = [...body().matchAll(/[^\s`']*\/\.skill-draft\/[^\s`']+/g)].map(([p]) => p.replace('<id>', 'an-id').replace(/\/SKILL\.md$/, ''));
+    expect(paths).toHaveLength(3);
+    for (const p of paths) expect(checkDraftPath(p, POD_SCRATCH_ROOT)).toMatchObject({ ok: true });
+  });
+
+  it('never teaches the agent that a skill is saved, or ready, before the person said yes', () => {
+    expect(body()).toMatch(/nothing is saved\s+(until|unless)/i);
+    expect(body()).not.toMatch(/next\s+turn|ready\s+on\s+their\s+next|becomes\s+available/i);
+  });
+
+  // **Teach a skill** opens a chat with "I want to teach you a skill." An agent that
+  // did the job then would send the email it was only told about.
+  it('writes down a job it is taught without doing it', () => {
+    const skill = loadBuiltinSkills().find((x) => x.id === 'ax-skill-creator')!;
+    expect(skill.manifestYaml).toContain('teach you a skill');
+    expect(body()).toMatch(/use what they told you/i);
+    expect(body()).toMatch(/don't do\s+the\s+job\s+just\s+to\s+write\s+it\s+down/i);
+    expect(body()).toMatch(/your\s+own\s+idea[^.]*only\s+after/i);
+    expect(body()).not.toMatch(/do it first/i);
+  });
+
+  it('leaves how to change a waiting card to the tool, and forbids it nowhere', () => {
+    expect(body()).not.toMatch(/offer it once/i);
+    expect(SKILL_PROPOSE_DESCRIPTOR.description).toMatch(/same title/);
+  });
+
+  // Who else reads the chat decides that, and only the host knows who does.
+  it('leaves what to tell the person about the card to the answer', () => {
+    expect(body()).toMatch(/\*\*offered\*\*:[^*]*`next`\s+says\s+what\s+to\s+tell\s+them/);
+    expect(body()).not.toMatch(/say\s+so\s+in\s+one\s+sentence/i);
+  });
+
+  // The frontmatter an agent writes is a title and a description. The rest isn't on the card, so it isn't saved.
+  it('writes only what the card shows', () => {
+    const drafts = [...body().matchAll(/^---\n([\s\S]*?)\n---$/gm)].map((m) => m[1]!);
+    expect(drafts.length).toBeGreaterThan(0);
+    for (const draft of drafts) {
+      const keys = [...draft.matchAll(/^([a-z]+):/gm)].map((m) => m[1]);
+      expect(keys).toEqual(['title', 'description']);
+    }
+    expect(body()).not.toMatch(/connectors:|version:|capabilities/);
+  });
 });

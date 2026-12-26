@@ -120,8 +120,8 @@ describe('AgentSettings — "See everything it can do"', () => {
             }),
             describedRow({
               verdict: 'hold',
-              capability: 'install a skill it wrote for itself',
-              source: 'rule:skills.propose',
+              capability: 'request a new connection from your workspace admin',
+              source: 'rule:connectors.propose',
             }),
             describedRow({
               verdict: 'deny',
@@ -138,9 +138,9 @@ describe('AgentSettings — "See everything it can do"', () => {
     await screen.findByText(/search the web/);
     const text = container.textContent ?? '';
     expect(text.indexOf('search the web')).toBeLessThan(
-      text.indexOf('install a skill it wrote for itself'),
+      text.indexOf('request a new connection from your workspace admin'),
     );
-    expect(text.indexOf('install a skill it wrote for itself')).toBeLessThan(
+    expect(text.indexOf('request a new connection from your workspace admin')).toBeLessThan(
       text.indexOf('start a hidden helper agent'),
     );
   });

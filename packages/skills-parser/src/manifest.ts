@@ -1,4 +1,5 @@
 import { load as yamlLoad, YAMLException } from 'js-yaml';
+import { isUsableTitle, SKILL_DESCRIPTION_MAX } from './skill-names.js';
 
 /**
  * Every code `parseSkillManifest` can fail with — the one list (TASK-1018).
@@ -25,6 +26,13 @@ export type ManifestCode = (typeof MANIFEST_CODES)[number];
 
 export interface ParsedManifest {
   id: string;
+  /**
+   * The name people see ({@link isUsableTitle}), trimmed. Unset when the
+   * manifest has none, or one we can't use: that one stays in `extra` and never
+   * fails the skill, because a skill imported before titles existed may carry a
+   * `title:` nobody checked. `titleOf` gives the name to show either way.
+   */
+  title?: string;
   description: string;
   version: number;
   sourceUrl?: string;       // optional metadata pointer for refresh
@@ -34,16 +42,16 @@ export interface ParsedManifest {
    * absent. This is a DECLARED REFERENCE only — the connector definitions
    * (allowedHosts / credentials / mcpServers / packages) live in the
    * @ax/connectors store, NOT here. A skill no longer carries a capability
-   * block at all (TASK-100 closed the half-wired window); ALL of a skill's
-   * reach flows from the connectors it references, resolved through
-   * `connectors:resolve` (the human-approved/curated table — a pending connector
-   * grants ZERO reach). Backing-mechanism vocab never appears in this list — it
+   * block at all (TASK-100 closed the half-wired window), and naming a connector
+   * doesn't bring it: an agent's connectors are its own (TASK-1391).
+   * Backing-mechanism vocab never appears in this list — it
    * is a flat list of opaque connector-id slugs.
    */
   connectors: string[];
   /**
    * Unknown frontmatter keys — every top-level key the parser does NOT model
-   * (i.e. everything except name/description/version/sourceUrl/connectors).
+   * (i.e. everything except name/title/description/version/sourceUrl/connectors;
+   * a `title` we can't use stays here).
    * Always present; `{}` when there are none (TASK-133).
    *
    * Why: the form-first skill editor round-trips a manifest through this parser
@@ -61,7 +69,8 @@ export interface ParsedManifest {
 }
 
 // Top-level keys the parser models directly. Anything outside this set is
-// collected into `extra` for round-trip preservation.
+// collected into `extra` for round-trip preservation. `title` is modeled only
+// when it is usable (Step 8).
 const MODELED_KEYS = new Set(['name', 'description', 'version', 'sourceUrl', 'connectors']);
 
 export type ParseResult =
@@ -121,7 +130,7 @@ const CONNECTORS_MAX = 64;
 
 // Capability keys that USED to live under the (now-removed) `capabilities:`
 // mapping. After TASK-100 a skill manifest carries NO capability block: reach
-// lives only on the connectors a skill references. These keys are REJECTED
+// lives only on connectors, attached to an agent. These keys are REJECTED
 // (hard fail) wherever they appear — both at the top level and nested under a
 // stray `capabilities:` mapping — so an author who still writes them gets a
 // structural error instead of silently-stranded reach (invariant #4, one source
@@ -155,14 +164,15 @@ function parseConnectors(raw: unknown): ConnectorsResult {
       return { ok: false, code: 'invalid-connector', message: `Each "connectors" entry must be a 1-${CONNECTOR_ID_LEN_MAX} char connector id string, got: ${JSON.stringify(entry)}` };
     }
     if (!CONNECTOR_ID_RE.test(entry)) {
-      return { ok: false, code: 'invalid-connector', message: `"connectors" entry must match ${CONNECTOR_ID_RE.source} (lowercase slug), got: ${JSON.stringify(entry)}` };
+      return { ok: false, code: 'invalid-connector', message: `${JSON.stringify(entry)} can’t be a connector id. One starts with a lowercase letter or a number, and has only lowercase letters, numbers, dashes and underscores.` };
     }
     out.push(entry);
   }
   return { ok: true, value: out };
 }
 
-export function parseSkillManifest(yaml: string): ParseResult {
+/** `descriptionMax` is for a SKILL.md in a sandbox, whose description can have the skill's title in front. */
+export function parseSkillManifest(yaml: string, { descriptionMax = SKILL_DESCRIPTION_MAX } = {}): ParseResult {
   // Step 1: parse YAML
   let parsed: unknown;
   try {
@@ -182,7 +192,7 @@ export function parseSkillManifest(yaml: string): ParseResult {
   const doc = parsed as Record<string, unknown>;
 
   // Step 2.5 (TASK-100, SECURITY): a skill manifest carries NO capability block.
-  // Reach lives only on the connectors a skill references (resolved through the
+  // Reach lives only on connectors, attached to an agent (the
   // human-approved/curated connectors table). REJECT any leftover `capabilities:`
   // mapping AND any of the capability keys at the top level — fail loud, never
   // silently drop. The human scope decision was REJECT (not ignore-with-warning):
@@ -213,7 +223,10 @@ export function parseSkillManifest(yaml: string): ParseResult {
   // Step 4: name
   const rawName = doc['name'];
   if (typeof rawName !== 'string' || !NAME_RE.test(rawName)) {
-    return err('invalid-name', `"name" must match /^[a-z][a-z0-9-]{0,63}$/, got: ${JSON.stringify(rawName)}`);
+    return err(
+      'invalid-name',
+      'A skill needs a name that starts with a letter and uses only lowercase letters, numbers and dashes, 64 characters at most.',
+    );
   }
   const name = rawName;
 
@@ -222,8 +235,8 @@ export function parseSkillManifest(yaml: string): ParseResult {
   if (typeof rawDesc !== 'string' || rawDesc.length === 0) {
     return err('invalid-description', '"description" must be a non-empty string.');
   }
-  if (rawDesc.length > 240) {
-    return err('invalid-description', `"description" must be ≤ 240 characters, got ${rawDesc.length}.`);
+  if (rawDesc.length > descriptionMax) {
+    return err('invalid-description', `"description" must be ≤ ${descriptionMax} characters, got ${rawDesc.length}.`);
   }
   const description = rawDesc;
 
@@ -271,10 +284,9 @@ export function parseSkillManifest(yaml: string): ParseResult {
   // Step 7: top-level `connectors` reference list (connectors-first-class
   // design). Additive + storage-agnostic: a soft-dependency list of opaque
   // connector-id slugs, parsed from the manifest YAML (the source of truth).
-  // Defaults to [] when absent so a pre-connector skill loads unchanged. This is
-  // the ONLY way a skill declares reach now — the connectors it names are
-  // resolved into sandbox caps by the orchestrator (the skill→connector bridge,
-  // TASK-111) and the human-approved/curated table is the source of truth.
+  // Defaults to [] when absent so a pre-connector skill loads unchanged. Names
+  // only: an agent whose skill names a connector it lacks doesn't get it
+  // (TASK-1391).
   const connectorsResult = parseConnectors(doc['connectors']);
   if (!connectorsResult.ok) return err(connectorsResult.code, connectorsResult.message);
   const connectors = connectorsResult.value;
@@ -284,15 +296,20 @@ export function parseSkillManifest(yaml: string): ParseResult {
   // parser doesn't surface as a typed field. The forbidden capability keys and
   // inline-secret keys were already hard-rejected above, so `extra` is reach-free
   // and secret-free by construction.
+  // A usable `title` is the exception: it is surfaced, trimmed, as its own field.
+  const rawTitle = doc['title'];
+  const title = isUsableTitle(rawTitle) ? rawTitle.trim() : undefined;
   const extra: Record<string, unknown> = {};
   for (const k of Object.keys(doc)) {
-    if (!MODELED_KEYS.has(k)) extra[k] = doc[k];
+    if (MODELED_KEYS.has(k) || (k === 'title' && title !== undefined)) continue;
+    extra[k] = doc[k];
   }
 
   return {
     ok: true,
     value: {
       id: name,
+      ...(title !== undefined ? { title } : {}),
       description,
       version,
       ...(sourceUrl !== undefined ? { sourceUrl } : {}),

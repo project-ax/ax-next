@@ -42,7 +42,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Notice } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
-import { workspaceApi } from '@/lib/workspace-api';
+import { readAgentConnectors } from '@/lib/agent-connectors';
 
 /** Longest connector name drawn in the sentence, in characters. */
 const MAX_NAME_CHARS = 40;
@@ -126,7 +126,7 @@ export function useSkippedConnectors(
     void (async () => {
       let next: Skipped[] = [];
       try {
-        const read = await workspaceApi.connectors(agentId);
+        const read = await readAgentConnectors(agentId);
         // An agent whose runner loads no connectors at all skips nothing — they
         // are all "off", and the Connectors tab says so itself.
         if (read.connectorsSupported !== false) {

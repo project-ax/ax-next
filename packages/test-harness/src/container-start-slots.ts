@@ -96,6 +96,16 @@ function code(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | undefined)?.code;
 }
 
+/** True when nothing is there, or a slot: what `readlink` just refused has gone, and maybe come again. */
+async function mayBeSlot(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isSymbolicLink();
+  } catch (error) {
+    return code(error) === 'ENOENT';
+  }
+}
+
+/** Undefined when the slot is gone, or goes while we read it. macOS then says EINVAL ("not a symlink") at times. */
 async function readSlot(path: string): Promise<{ token: string; ageMs: number } | undefined> {
   try {
     const token = await readlink(path);
@@ -103,6 +113,7 @@ async function readSlot(path: string): Promise<{ token: string; ageMs: number } 
     return { token, ageMs: Date.now() - mtimeMs };
   } catch (error) {
     if (code(error) === 'ENOENT') return undefined;
+    if (code(error) === 'EINVAL' && (await mayBeSlot(path))) return undefined;
     throw error;
   }
 }

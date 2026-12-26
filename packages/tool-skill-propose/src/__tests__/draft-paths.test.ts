@@ -1,29 +1,27 @@
 import { describe, it, expect } from 'vitest';
 import { checkDraftPath, draftPrefix } from '../draft-paths.js';
 
-// The draft root is now dynamic (filestore-user-files Phase 3, design §7): drafts
-// stage under `<root>/.skill-draft/<id>/` where `root` = AX_USERFILES_ROOT (durable
-// per-agent mount, e.g. `/files`) ?? the ephemeral scratch root (fallback). The
-// executor passes the active root; checkDraftPath validates the model path against it.
+// Drafts stage under `<root>/.skill-draft/<id>/`, where `root` is the session's own
+// scratch root, a setting of the sandbox (`/tmp` in a pod). The executor passes the
+// root it reads from; checkDraftPath validates the model's path against it.
 
-const WORKSPACE = '/files';
-const EPHEMERAL = '/ephemeral';
+const HOME = '/files';
+const POD = '/tmp';
+const SUBPROCESS = '/var/ax-ipc-1/ephemeral';
 
 describe('draftPrefix', () => {
   it('builds the dotted `.skill-draft/` prefix under the active root', () => {
-    expect(draftPrefix(WORKSPACE)).toBe('/files/.skill-draft/');
-    expect(draftPrefix(EPHEMERAL)).toBe('/ephemeral/.skill-draft/');
+    expect(draftPrefix(POD)).toBe('/tmp/.skill-draft/');
+    expect(draftPrefix(SUBPROCESS)).toBe('/var/ax-ipc-1/ephemeral/.skill-draft/');
   });
 
   it('normalizes a trailing slash on the root', () => {
-    expect(draftPrefix('/files/')).toBe('/files/.skill-draft/');
+    expect(draftPrefix('/tmp/')).toBe('/tmp/.skill-draft/');
   });
 });
 
 describe('checkDraftPath', () => {
-  // Run the full battery under BOTH a durable (/files) and ephemeral
-  // (/ephemeral) root so the parameterized prefix is exercised on each.
-  for (const root of [WORKSPACE, EPHEMERAL]) {
+  for (const root of [POD, SUBPROCESS]) {
     describe(`under root ${root}`, () => {
       const prefix = draftPrefix(root);
 
@@ -76,11 +74,8 @@ describe('checkDraftPath', () => {
     });
   }
 
-  it('rejects a /files draft path when the active root is /ephemeral (and vice versa)', () => {
-    // A draft validated against the wrong root must be rejected — the executor
-    // always validates against the root it will read from, so a path under a
-    // DIFFERENT root never resolves.
-    expect(checkDraftPath('/files/.skill-draft/linear', EPHEMERAL).ok).toBe(false);
-    expect(checkDraftPath('/ephemeral/.skill-draft/linear', WORKSPACE).ok).toBe(false);
+  // A refused draft would stay there, and other people's turns can read the home.
+  it('rejects a draft in the agent’s home', () => {
+    expect(checkDraftPath(`${HOME}/.skill-draft/linear`, POD).ok).toBe(false);
   });
 });

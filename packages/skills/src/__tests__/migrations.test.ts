@@ -9,6 +9,7 @@ import {
   type StartedPostgreSqlContainer,
 } from '@testcontainers/postgresql';
 import pg from 'pg';
+import { collectBundleRefs } from '../blob-refs-store.js';
 import { runSkillsMigration, type SkillsDatabase } from '../migrations.js';
 
 let container: StartedPostgreSqlContainer;
@@ -35,6 +36,16 @@ afterEach(async () => {
     const k = opened.pop()!;
     try {
       await k.schema.dropTable('skills_v1_catalog_requests').ifExists().execute();
+    } catch {
+      /* drained pool — ignore */
+    }
+    try {
+      await k.schema.dropTable('skills_v1_offers').ifExists().execute();
+    } catch {
+      /* drained pool — ignore */
+    }
+    try {
+      await k.schema.dropTable('skills_v1_share_requests').ifExists().execute();
     } catch {
       /* drained pool — ignore */
     }
@@ -530,7 +541,7 @@ describe('runSkillsMigration — skills_v1_user_attachments side-table', () => {
   });
 });
 
-describe('runSkillsMigration — skills_v1_catalog_requests admit queue', () => {
+describe('runSkillsMigration — skills_v1_catalog_requests, the queue before share requests', () => {
   it('creates skills_v1_catalog_requests; one pending request per skill_id', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);
@@ -634,14 +645,197 @@ describe('runSkillsMigration — skills_v1_catalog_requests admit queue', () => 
   });
 });
 
+describe('runSkillsMigration — sharing', () => {
+  it('leaves the author’s copy unnamed on the company skills there are: it has the same id', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    await sql`ALTER TABLE skills_v1_skills DROP COLUMN author_skill_id`.execute(db);
+    await sql`
+      INSERT INTO skills_v1_skills (skill_id, description, manifest_yaml, body_md, author_user_id)
+      VALUES ('notes', 'd', 'name: notes', '', 'noor')
+    `.execute(db);
+    await runSkillsMigration(db);
+    await runSkillsMigration(db);
+    expect(await db.selectFrom('skills_v1_skills').select(['skill_id', 'author_user_id', 'author_skill_id']).execute()).toEqual([
+      { skill_id: 'notes', author_user_id: 'noor', author_skill_id: null },
+    ]);
+  });
+
+  it('names whose request brought a company skill its text, from the old queue', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    const skill = (id: string, added: string, author: string | null = null) => sql`
+      INSERT INTO skills_v1_skills (skill_id, description, manifest_yaml, body_md, author_user_id, created_at)
+      VALUES (${id}, 'd', ${`name: ${id}`}, '', ${author}, ${added})
+    `.execute(db);
+    const admitted = (id: string, who: string | null, decided: string, status = 'admitted', kind = 'share') => sql`
+      INSERT INTO skills_v1_catalog_requests (request_id, kind, skill_id, requested_by_user_id, source_owner_user_id, status, decided_at)
+      VALUES (${`${id}-${who}-${decided}`}, ${kind}, ${id}, 'x', ${who}, ${status}, ${decided})
+    `.execute(db);
+    await skill('last-one', '2026-01-01');
+    await admitted('last-one', 'noor', '2026-01-02');
+    await admitted('last-one', 'dana', '2026-02-02');
+    await admitted('last-one', 'sam', '2026-03-03', 'rejected');
+    // Added again by an admin after Noor's was deleted.
+    await skill('added-again', '2026-05-05');
+    await admitted('added-again', 'noor', '2026-01-02');
+    await skill('has-one', '2026-01-01', 'sam');
+    await admitted('has-one', 'noor', '2026-01-02');
+    await skill('asked-for', '2026-01-01');
+    await admitted('asked-for', null, '2026-01-02', 'admitted', 'cold-start');
+    await skill('an-admins', '2026-01-01');
+    for (let twice = 0; twice < 2; twice++) await runSkillsMigration(db);
+    const rows = await db.selectFrom('skills_v1_skills').select(['skill_id', 'author_user_id']).orderBy('skill_id').execute();
+    expect(rows.map((r) => [r.skill_id, r.author_user_id])).toEqual([
+      ['added-again', null],
+      ['an-admins', null],
+      ['asked-for', null],
+      ['has-one', 'sam'],
+      ['last-one', 'dana'],
+    ]);
+  });
+
+  it('names nobody for a request the new code answered, nor somebody whose skill is there already', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    const skill = (id: string, author: string | null = null, theirs: string | null = null) => sql`
+      INSERT INTO skills_v1_skills (skill_id, description, manifest_yaml, body_md, author_user_id, author_skill_id, created_at)
+      VALUES (${id}, 'd', ${`name: ${id}`}, '', ${author}, ${theirs}, '2026-01-01')
+    `.execute(db);
+    const admitted = (request: string, id: string, who: string, decided: string) => sql`
+      INSERT INTO skills_v1_catalog_requests (request_id, kind, skill_id, requested_by_user_id, source_owner_user_id, status, decided_at)
+      VALUES (${request}, 'share', ${id}, ${who}, ${who}, 'admitted', ${decided})
+    `.execute(db);
+    /** What the new code leaves of an old request it has answered. */
+    const answered = (request: string, id: string, who: string) => sql`
+      INSERT INTO skills_v1_share_requests (request_id, author_user_id, skill_id, status, title, description, body_md, decided_at)
+      VALUES (${request}, ${who}, ${id}, 'shared', '', '', '', now())
+    `.execute(db);
+    // An admin's. Noor's, with the same id and another name, went out as `triage-2`.
+    await skill('triage');
+    await admitted('r1', 'triage', 'noor', '2026-02-02');
+    await answered('r1', 'triage', 'noor');
+    await skill('triage-2', 'noor', 'triage');
+    // Sam's request brought this one its text, long before the new code answered Noor's.
+    await skill('notes');
+    await admitted('r2', 'notes', 'sam', '2026-01-02');
+    await admitted('r3', 'notes', 'noor', '2026-02-02');
+    await answered('r3', 'notes', 'noor');
+    // Dana shared hers again before anything named her as the author of the first one.
+    await skill('plan');
+    await admitted('r4', 'plan', 'dana', '2026-01-02');
+    await skill('plan-2', 'dana', 'plan');
+    // The same, where the later one has the id of its own.
+    await skill('plan-3', 'dana');
+    await skill('report');
+    await admitted('r5', 'report', 'dana', '2026-01-02');
+    for (let twice = 0; twice < 2; twice++) await runSkillsMigration(db);
+    const rows = await db.selectFrom('skills_v1_skills').select(['skill_id', 'author_user_id']).orderBy('skill_id').execute();
+    expect(rows.map((r) => [r.skill_id, r.author_user_id])).toEqual([
+      ['notes', 'sam'],
+      ['plan', null],
+      ['plan-2', 'dana'],
+      ['plan-3', 'dana'],
+      ['report', 'dana'],
+      ['triage', null],
+      ['triage-2', 'noor'],
+    ]);
+  });
+
+  // An answer from before the text went with it. Nobody reads it again, and its
+  // author would go on paying for the files.
+  it('forgets the text and files of old requests that were answered, and keeps those that wait', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    await sql`
+      INSERT INTO skills_v1_skills (skill_id, description, manifest_yaml, body_md, created_at)
+      VALUES ('yes', 'd', 'name: yes', '', '2026-01-01')
+    `.execute(db);
+    for (const [id, status] of [['yes', 'admitted'], ['no', 'rejected'], ['waits', 'pending']] as const) {
+      await sql`
+        INSERT INTO skills_v1_catalog_requests
+          (request_id, kind, skill_id, requested_by_user_id, source_owner_user_id, status, description, manifest_yaml, body_md, bundle_tree_sha, decided_at)
+        VALUES (${id}, 'share', ${id}, 'noor', 'noor', ${status}, 'about it', ${`name: ${id}`}, 'steps', ${`sha-${id}`}, '2026-02-02')
+      `.execute(db);
+    }
+    for (let twice = 0; twice < 2; twice++) await runSkillsMigration(db);
+    const rows = await db
+      .selectFrom('skills_v1_catalog_requests')
+      .select(['request_id', 'status', 'description', 'manifest_yaml', 'body_md', 'bundle_tree_sha', 'source_owner_user_id'])
+      .orderBy('request_id')
+      .execute();
+    const forgotten = { description: '', manifest_yaml: null, body_md: null, bundle_tree_sha: null, source_owner_user_id: 'noor' };
+    expect(rows).toEqual([
+      { request_id: 'no', status: 'rejected', ...forgotten },
+      {
+        request_id: 'waits', status: 'pending', description: 'about it', manifest_yaml: 'name: waits', body_md: 'steps',
+        bundle_tree_sha: 'sha-waits', source_owner_user_id: 'noor',
+      },
+      { request_id: 'yes', status: 'admitted', ...forgotten },
+    ]);
+    expect(await collectBundleRefs(db, ['sha-yes', 'sha-no', 'sha-waits'])).toEqual([{ sha256: 'sha-waits', userIds: ['noor'] }]);
+    // Whose text the company's skill had is still known.
+    expect(await db.selectFrom('skills_v1_skills').select('author_user_id').execute()).toEqual([{ author_user_id: 'noor' }]);
+  });
+
+  // Somebody once said what they needed and no skill did. No page shows those any more, so nobody can answer one.
+  it('closes the old requests for a skill nobody had, and forgets what they said', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    for (const [id, status, decided] of [['waits', 'pending', null], ['no', 'rejected', '2026-02-02']] as const) {
+      await sql`
+        INSERT INTO skills_v1_catalog_requests (request_id, kind, skill_id, requested_by_user_id, status, description, decided_at)
+        VALUES (${id}, 'cold-start', ${id}, 'noor', ${status}, 'Something that files my receipts', ${decided})
+      `.execute(db);
+    }
+    const read = () =>
+      db
+        .selectFrom('skills_v1_catalog_requests')
+        .select(['request_id', 'status', 'description', 'decided_at', 'decided_by_user_id'])
+        .orderBy('request_id')
+        .execute();
+    await runSkillsMigration(db);
+    const rows = await read();
+    expect(rows).toEqual([
+      { request_id: 'no', status: 'rejected', description: '', decided_at: new Date('2026-02-02'), decided_by_user_id: null },
+      { request_id: 'waits', status: 'rejected', description: '', decided_at: expect.any(Date), decided_by_user_id: null },
+    ]);
+    // The next start leaves them as they are.
+    await runSkillsMigration(db);
+    expect(await read()).toEqual(rows);
+  });
+
+  it('lets one question wait for each skill of each person', async () => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    const ask = (request_id: string, author_user_id: string) =>
+      db
+        .insertInto('skills_v1_share_requests')
+        .values({
+          request_id, author_user_id, skill_id: 'notes', title: 't', description: 'd', connectors: '["a"]',
+          body_md: 'b', bundle_tree_sha: null, decided_at: null, decided_by_user_id: null,
+        })
+        .execute();
+    await ask('1', 'noor');
+    await ask('2', 'dana');
+    await expect(ask('3', 'noor')).rejects.toMatchObject({ code: '23505' });
+    await db.updateTable('skills_v1_share_requests').set({ status: 'declined' }).where('request_id', '=', '1').execute();
+    await ask('3', 'noor');
+    const rows = await db.selectFrom('skills_v1_share_requests').selectAll().where('request_id', '=', '3').execute();
+    expect(rows).toMatchObject([{ status: 'waiting', connectors: ['a'], was_change: false, decided_at: null }]);
+  });
+});
+
 describe('runSkillsMigration — blob reference columns (TASK-776)', () => {
   // TASK-776 (blob-gc design D7): @ax/skills answers `blob:collect-refs` with
-  // `WHERE bundle_tree_sha = ANY($1)` over four tables, once per sweep batch.
+  // `WHERE bundle_tree_sha = ANY($1)` over six tables, once per sweep batch.
   it.each([
     'skills_v1_skills',
     'skills_v1_user_skills',
     'skills_v1_authored',
     'skills_v1_catalog_requests',
+    'skills_v1_offers',
+    'skills_v1_share_requests',
   ])('indexes %s.bundle_tree_sha for the blob:collect-refs holder lookup', async (table) => {
     const db = makeKysely();
     await runSkillsMigration(db);

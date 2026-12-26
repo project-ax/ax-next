@@ -215,8 +215,8 @@ describe('createPromptRegistry: add', () => {
     const { prompts, sizes } = registry();
     for (const unknown of [
       { kind: 'routine', decisionId: 'dec_0001' },
-      // An authored skill is not a kind: request_capability fires cards for catalog skills only.
-      { kind: 'authored-skill', skillId: 'skl_0001' },
+      // A skill is not a kind: every agent has them already, so nothing asks for one.
+      { kind: 'skill', skillId: 'gmail-sender' },
     ]) {
       const subject = unknown as unknown as PromptSubject;
       expect(refused(() => prompts.add(MEL, subject, SUMMARY)).code, unknown.kind).toBe('prompt-subject-unknown');
@@ -231,12 +231,12 @@ describe('createPromptRegistry: add', () => {
     const kept = prompts.add(MEL, host, 'Wants to connect to api.example.com').subject;
     expect(kept).toEqual({ kind: 'host', host: 'api.example.com', sessionId: 'ses_0001' });
     expect(Object.isFrozen(kept)).toBe(true);
-    // A catalog skill the agent asked to use (permission-prompts.ts): its id only. The card's
-    // description is the subject text, and nothing else of the card is kept.
-    const skill = { kind: 'skill', skillId: 'gmail-sender', description: 'Sends email', extra: 1 } as PromptSubject;
-    const keptSkill = prompts.add(MEL, skill, COPY.skillSubject('gmail-sender', 'Sends email')).subject;
-    expect(keptSkill).toEqual({ kind: 'skill', skillId: 'gmail-sender' });
-    expect(Object.isFrozen(keptSkill)).toBe(true);
+    // A connector the agent asked to use (permission-prompts.ts): its id only. The card's name is in the
+    // subject text, and nothing else of the card is kept.
+    const connector = { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', extra: 1 } as PromptSubject;
+    const keptConnector = prompts.add(MEL, connector, COPY.connectorSubject('help-desk', 'Help desk')).subject;
+    expect(keptConnector).toEqual({ kind: 'connector', connectorId: 'help-desk' });
+    expect(Object.isFrozen(keptConnector)).toBe(true);
   });
 
   it('reads the mode once: a mode that changes between reads keeps the value it was checked as', () => {
@@ -298,10 +298,10 @@ describe('createPromptRegistry: add', () => {
       { subject: { kind: 'decision', decisionId: 'dec_0001' }, field: 'decisionId', cap: AGENT_ID_MAX },
       { subject: { kind: 'host', host: 'api.example.com', sessionId: 'ses_0001' }, field: 'host', cap: PROMPT_HOST_MAX },
       { subject: { kind: 'host', host: 'api.example.com', sessionId: 'ses_0001' }, field: 'sessionId', cap: AGENT_ID_MAX },
-      // The catalog's own bound on a skill id (skill-broker SKILL_ID_RE, channel-web's skillId max) is 128.
-      { subject: { kind: 'skill', skillId: 'gmail-sender' }, field: 'skillId', cap: AGENT_ID_MAX },
+      // A connector's own bound on its id (skill-broker CONNECTOR_ID_RE) is 128.
+      { subject: { kind: 'connector', connectorId: 'help-desk' }, field: 'connectorId', cap: AGENT_ID_MAX },
     ];
-    // Every catalog skill id fits: a prompt never refuses one the catalog has.
+    // Every connector id fits: a prompt never refuses one there is.
     expect(AGENT_ID_MAX).toBeGreaterThanOrEqual(128);
     for (const { subject, field, cap } of subjects) {
       for (const bad of [undefined, null, 7, ['dec_0001'], { toString: () => 'dec_0001' }, '', 'x'.repeat(cap + 1)]) {

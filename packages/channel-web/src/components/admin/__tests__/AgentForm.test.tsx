@@ -26,21 +26,6 @@ vi.mock('@/lib/admin', () => ({
   listAgentModelOptions: vi.fn(),
   listAgentToolOptions: vi.fn(),
 }));
-// The attachment sections only render on the edit page; stub them so these
-// tests stay on the form. The skill stub keeps its last
-// `onSaved` so a test can play a skill-attachment save.
-const skillSection = vi.hoisted(() => ({
-  onSaved: undefined as undefined | ((next: never[]) => void),
-}));
-vi.mock('../SkillAttachmentsSection', () => ({
-  SkillAttachmentsSection: (props: { onSaved?: (next: never[]) => void }) => {
-    skillSection.onSaved = props.onSaved;
-    return null;
-  },
-}));
-vi.mock('../AuthoredSkillsSection', () => ({
-  AuthoredSkillsSection: () => null,
-}));
 
 import {
   listAdminAgents,
@@ -85,7 +70,6 @@ const AGENT: AdminAgent = {
   allowedTools: ['Bash'],
   mcpConfigIds: [],
   model: 'anthropic/claude-sonnet-4-6',
-  skillAttachments: [],
   connectorAttachments: [],
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
@@ -834,23 +818,6 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     expect(await screen.findByRole('checkbox', { name: 'Bash' })).toBeTruthy();
     expect(screen.queryByText(/couldn’t load the list of tools/)).toBeNull();
     expect(listAgentToolOptions).toHaveBeenCalledTimes(2);
-  });
-
-  // A skill-attachment save swaps in a new `editing` object. Re-reading the
-  // tool list then would blank the picker to "Loading…" mid-edit, so the read
-  // is keyed on the form being open, not on `editing`.
-  it('a skill-attachment save does not read the tool list again', async () => {
-    await openEdit(AGENT);
-    expect(await screen.findByRole('checkbox', { name: 'Bash' })).toBeTruthy();
-    expect(listAgentToolOptions).toHaveBeenCalledTimes(1);
-
-    act(() => skillSection.onSaved!([]));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.getByRole('checkbox', { name: 'Bash' })).toBeTruthy();
-    expect(screen.queryByText('Loading the list of tools…')).toBeNull();
-    expect(listAgentToolOptions).toHaveBeenCalledTimes(1);
   });
 
   it('saving while the tool list is still loading keeps the saved list', async () => {

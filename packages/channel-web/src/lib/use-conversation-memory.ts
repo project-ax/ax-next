@@ -19,12 +19,12 @@
  * both have to work exactly then, so the stream cannot live in that tree.
  *
  * FIXES ARE KEPT HERE TOO (TASK-643). A Fix can be saved from the rail or from
- * the "Used N memories" chip under an answer, and each surface has to show it
- * the moment it saves — the chip by saying the row changed since that answer,
+ * the "Memories used" list under an answer, and each surface has to show it
+ * the moment it saves — the list by saying the row changed since that answer,
  * the rail by swapping the row for its fixed form. Before this, each surface
- * kept its own overlay, so a fix from the chip left the rail showing the old
+ * kept its own overlay, so a fix from the list left the rail showing the old
  * row until a reload. Now there is one ledger (`fixes`), written through
- * `recordFix` / `undoFix` by both surfaces, and the chip reads it through
+ * `recordFix` / `undoFix` by both surfaces, and the list reads it through
  * `MemoryFixesContext`, which `AgentView` provides.
  */
 import { createContext, useCallback, useEffect, useRef, useState } from 'react';
@@ -61,7 +61,7 @@ export interface SavedFix {
   value: string;
 }
 
-/** What a Fix did to the row it closed, as the chip words it. */
+/** What a Fix did to the row it closed, as "Memories used" words it. */
 export interface FixEntry {
   /** `retracted` = "It was never right"; `replaced` = "It changed". */
   kind: 'replaced' | 'retracted';
@@ -84,14 +84,14 @@ export interface MemoryFixes {
 }
 
 /**
- * The conversation's fixes, for a surface below `AgentView` (the chip). Null
- * outside it — a chip drawn on its own keeps a ledger of its own.
+ * The conversation's fixes, for a surface below `AgentView` ("Memories used"). Null
+ * outside it — a list drawn on its own keeps a ledger of its own.
  */
 export const MemoryFixesContext = createContext<MemoryFixes | null>(null);
 
 /**
  * The ledger itself, with nothing else attached. `useConversationMemory`
- * builds on it; a chip with no `MemoryFixesContext` above it uses it alone.
+ * builds on it; a "Memories used" with no `MemoryFixesContext` above it uses it alone.
  * It starts over whenever `resetKey` changes.
  */
 export function useFixLedger(resetKey: string): MemoryFixes {
@@ -387,7 +387,7 @@ export function useConversationMemory({
   /*
     The ledger, plus what the rail does about it: a fixed row that is listed
     is swapped for its fixed form, and an Undo swaps it back. The rail's own
-    copy of a row is what goes back (a chip hands in the copy the answer was
+    copy of a row is what goes back ("Memories used" hands in the copy the answer was
     given, which is not the feed's), so it is kept by the fixed row's id.
     The ledger lasts as long as the conversation on screen, a retry included:
     a retry re-reads the list, it does not take back a saved fix.

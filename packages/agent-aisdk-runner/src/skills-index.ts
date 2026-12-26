@@ -1,37 +1,40 @@
 // ---------------------------------------------------------------------------
 // Skill discovery — the last mile the Anthropic SDK used to do for us.
 //
-// Everything UPSTREAM of this file already works and is runner-agnostic:
-// `materializeInstalledSkillsFromEnv` (k8s, `@ax/agent-runner-core`) and
-// sandbox-subprocess's `open-session` (subprocess) both write each installed
-// skill bundle to `$CLAUDE_CONFIG_DIR/skills/<id>/`, re-validate every path at
-// the extract boundary, chmod files to 0444 and the tree to 0555, and — when
-// the skill's connectors resolved to MCP servers — drop a `.mcp.json` next to
-// `SKILL.md`.
+// Everything UPSTREAM of this file already works and is runner-agnostic.
+// Connectors and AX's built-in skills are written by
+// `materializeInstalledSkillsFromEnv` (k8s, `@ax/agent-runner-core`) or
+// sandbox-subprocess's `open-session` (subprocess); a person's and the
+// company's own skills are fetched from the host at startup by
+// `materializeFetchedSkills` (`@ax/agent-runner-core`). All of them write each
+// skill to `$CLAUDE_CONFIG_DIR/skills/<id>/`, re-validate every path at the
+// extract boundary, and chmod files to 0444 and the tree to 0555. When a
+// connector resolved to MCP servers there is a `.mcp.json` next to `SKILL.md`.
 //
 // Only the last mile was SDK-specific: `settingSources: ['user']` (discovery)
 // and the built-in `Skill` tool (progressive load). `ai@7` has neither, so this
 // module is the discovery half and `tools/skill-tool.ts` is the load half.
 //
 // WHY WE WALK A DIRECTORY, NOT `AX_INSTALLED_SKILLS_JSON`
-// The env var is only the k8s transport. The subprocess sandbox writes the same
-// tree directly and never sets it. The projection on disk is what both paths
-// agree on, so the projection is what we read.
+// The env var is only the k8s transport, and only for connectors and built-ins.
+// The subprocess sandbox writes the same tree directly and never sets it. The
+// projection on disk is what every path agrees on, so it is what we read.
 //
 // I₃ — SECURITY, the constraint that outranks everything else here:
 // `$CLAUDE_CONFIG_DIR/skills/` is the SOLE discovery path. We never read
 // `.claude/skills/` from the agent's home. That directory is AGENT-WRITABLE,
 // and nothing on the host checks what lands there — reading it would let an
-// agent write `.claude/skills/evil/SKILL.md` and have it discovered, walking straight past
-// the host projection, the quarantine scan, and the `approved_caps`
-// intersection. It is exactly why the claude-sdk runner dropped `'project'`
-// from `settingSources` in Phase 3, and this runner must not reintroduce the
-// hole by another door. `skills-index.test.ts` plants a decoy there and asserts
-// it never appears.
+// agent write `.claude/skills/evil/SKILL.md` and have it discovered, with no
+// scan and no yes from a person. It is exactly why the claude-sdk runner dropped
+// `'project'` from `settingSources` in Phase 3, and this runner must not
+// reintroduce the hole by another door. `skills-index.test.ts` plants a decoy
+// there and asserts it never appears.
 // ---------------------------------------------------------------------------
 
 import { promises as fs, type Dirent } from 'node:fs';
 import * as path from 'node:path';
+import { TOLD_DESCRIPTION_MAX } from '@ax/agent-runner-core';
+import { clampCodeUnits } from '@ax/core';
 import { parseSkillManifest, splitSkillMd } from '@ax/skills-parser';
 import type { ParsedManifest } from '@ax/skills-parser';
 
@@ -40,7 +43,7 @@ export interface DiscoveredSkill {
   id: string;
   /** `name:` from the manifest. Usually equal to `id`, but not guaranteed. */
   name: string;
-  /** `description:` from the manifest. Always ≤ 240 chars (parser-enforced). */
+  /** `description:` from the manifest, with the skill's title in front if its id doesn't say it (`told-title.ts`). */
   description: string;
   /** Absolute path to the bundle dir, so the model can Read/Bash inside it. */
   dir: string;
@@ -162,16 +165,15 @@ async function loadSkill(
     return undefined;
   }
 
-  const parsed = parseSkillManifest(split.manifestYaml);
+  const parsed = parseSkillManifest(split.manifestYaml, { descriptionMax: TOLD_DESCRIPTION_MAX });
   if (!parsed.ok) {
     // The parse CODE is the payload here. Repo history: an
     // "authored-skill-not-found" symptom turned out to be an *invalid*
-    // SKILL.md (a description over 240 chars, or a non-slug name), not a
+    // SKILL.md (a description that is too long, or a non-slug name), not a
     // missing file — and the silence around it cost real debugging time. Say
-    // which skill and say which rule it broke.
-    log(
-      `skipping '${id}': invalid ${SKILL_MANIFEST_FILE} [${parsed.code}] ${parsed.message}`,
-    );
+    // which skill and say which rule it broke. Not the message: it quotes the
+    // skill, which is somebody's private text.
+    log(`skipping '${id}': invalid ${SKILL_MANIFEST_FILE} [${parsed.code}]`);
     return undefined;
   }
 
@@ -203,12 +205,23 @@ function errText(err: unknown): string {
 }
 
 /**
+ * The most the section below may take, in characters. The claude-sdk runner gives
+ * the CLI's own listing the same (`skill-listing-env.ts`): room for 100 skills at
+ * the longest name, title and description we allow, and some connectors.
+ */
+const SECTION_MAX_CHARS = 48_000;
+
+/**
  * The compact index appended to the composed system prompt.
  *
- * PROGRESSIVE DISCLOSURE — the whole design in one function: descriptions are
- * always present (cheap, ≤ 240 chars each), bodies are on demand via the
- * `Skill` tool. Putting bodies here would blow the prompt budget on skills the
- * turn never uses, which is precisely what the SDK's own `Skill` tool avoids.
+ * PROGRESSIVE DISCLOSURE — the whole design in one function: names and
+ * descriptions are always present, bodies are on demand via the `Skill` tool.
+ * Putting bodies here would blow the prompt budget on skills the turn never uses,
+ * which is precisely what the SDK's own `Skill` tool avoids.
+ *
+ * Descriptions are whole while they all fit. Past that the longest are shortened
+ * first. Every name stays, even when the names alone are over the limit: a skill
+ * that isn't listed is one the agent doesn't know it has.
  *
  * Returns `''` for an empty list — a header with nothing under it reads to the
  * model as "skills exist but are broken", which is worse than silence.
@@ -216,12 +229,36 @@ function errText(err: unknown): string {
 export function buildSkillsPromptSection(skills: DiscoveredSkill[]): string {
   if (skills.length === 0) return '';
 
-  const lines = skills.map((s) => `- ${s.name} — ${s.description}`);
-  return [
-    '## Available skills',
-    '',
-    ...lines,
-    '',
-    `Each line above is a summary. To load a skill's full instructions, call the \`Skill\` tool with that skill's name (for example: \`Skill({"name": "${skills[0]?.name ?? ''}"})\`). Do this before following a skill, not after.`,
-  ].join('\n');
+  const section = (describe: (s: DiscoveredSkill) => string): string =>
+    [
+      '## Available skills',
+      '',
+      ...skills.map((s) => `- ${s.name}${describe(s)}`),
+      '',
+      `Each line above is a summary. To load a skill's full instructions, call the \`Skill\` tool with that skill's name (for example: \`Skill({"name": "${skills[0]?.name ?? ''}"})\`). Do this before following a skill, not after.`,
+    ].join('\n');
+
+  const whole = section((s) => ` — ${s.description}`);
+  if (whole.length <= SECTION_MAX_CHARS) return whole;
+
+  const room = SECTION_MAX_CHARS - section(() => ' — ').length;
+  const max = longestThatFits(skills.map((s) => s.description.length), room);
+  // One character would be only the `…`.
+  if (max <= 1) return section(() => '');
+  return section(({ description }) =>
+    description.length <= max ? ` — ${description}` : ` — ${clampCodeUnits(description, max - 1)}…`,
+  );
+}
+
+/** How long a description may be so that all of them, cut to that, fit in `room`. They don't as they are. */
+function longestThatFits(lengths: number[], room: number): number {
+  let left = room;
+  let share = 0;
+  // Shortest first: what one doesn't need goes to the longer ones after it.
+  for (const [i, length] of lengths.sort((a, b) => a - b).entries()) {
+    share = Math.floor(left / (lengths.length - i));
+    if (length > share) break;
+    left -= length;
+  }
+  return share;
 }

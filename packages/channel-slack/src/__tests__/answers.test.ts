@@ -6,7 +6,7 @@ import type { ChannelCheckResult } from '../channel-check.js';
 import type { ChannelStore } from '../channel-store.js';
 import { COPY } from '../copy.js';
 import { createDecisionAnswer } from '../decision-answer.js';
-import { createHostAnswer, createSkillAnswer } from '../permission-prompts.js';
+import { createConnectorAnswer, createHostAnswer } from '../permission-prompts.js';
 import type { ButtonClick } from '../interactions.js';
 import { PROMPT_MAX, PROMPT_STEP_TIMEOUT_MS, PROMPT_TTL_MS } from '../limits.js';
 import {
@@ -2000,152 +2000,109 @@ describe('the click gate: a host prompt, answered with the real host answer', ()
   });
 });
 
-// ── A catalog skill the agent asked to use (TASK-1095 PR B) ────────────────
+// ── A connector the agent asked to use ─────────────────────────────────────
 
-describe('the click gate: a skill prompt, answered with the real skill answer', () => {
-  const SKILL_ID = 'gmail-sender';
-  const SKILL_SUBJECT: PromptSubject = { kind: 'skill', skillId: SKILL_ID };
-  const ASKED = COPY.skillSubject(SKILL_ID, 'Reads and sends email from your Gmail account.');
-  const GRANT = 'agent:apply-capability-grant';
-  const CONVERSATION_GET = 'conversations:get';
+describe('the click gate: a connector prompt, answered with the real connector answer', () => {
+  const ASKED = COPY.connectorSubject('help-desk', 'Help desk');
 
-  /**
-   * A world whose `conversations:get` answers as @ax/conversations does (each
-   * conversation its owner's, with its frozen agent) and whose
-   * `agent:apply-capability-grant` attaches the skill. Both record each call.
-   */
-  async function skillWorld(o: { conversationGet?: Fault | 'other-agent' } = {}) {
-    const calls: Array<{ hook: string; ctx: AgentContext; input: unknown }> = [];
-    const conversations: Record<string, { userId: string; agentId: string }> = {
-      conv_mel_dm: { userId: 'usr_mel', agentId: 'agt_mel' },
-      conv_mel_support: { userId: 'usr_mel', agentId: o.conversationGet === 'other-agent' ? 'agt_ops' : 'agt_support' },
-    };
+  async function connectorWorld(o: { conversationGet?: Fault | 'other-agent' } = {}) {
+    const calls: Array<{ hook: string; userId: string; input: unknown }> = [];
     const w = await world({
       services: (bus) => {
-        bus.registerService(CONVERSATION_GET, 'fake-conversations', async (ctx, input) => {
-          calls.push({ hook: CONVERSATION_GET, ctx, input: JSON.parse(JSON.stringify(input)) as unknown });
-          if (o.conversationGet === 'fails') throw fault('fake-conversations');
-          const { conversationId, userId } = input as { conversationId: string; userId: string };
-          const row = conversations[conversationId];
-          if (row === undefined || row.userId !== userId) {
-            throw new PluginError({ code: 'not-found', plugin: 'fake-conversations', message: 'conversation not found' });
-          }
-          return { conversation: { conversationId, ...row }, turns: [] };
-        });
-        bus.registerService(GRANT, 'fake-chat-orchestrator', async (ctx, input) => {
-          calls.push({ hook: GRANT, ctx, input: JSON.parse(JSON.stringify(input)) as unknown });
-          return { attached: true };
-        });
+        const service = (hook: string, answer: unknown) =>
+          bus.registerService(hook, 'fake', async (ctx, input) => {
+            calls.push({ hook, userId: ctx.userId, input: JSON.parse(JSON.stringify(input)) as unknown });
+            if (hook === 'conversations:get' && o.conversationGet === 'fails') throw fault('fake-conversations');
+            return answer;
+          });
+        service('conversations:get', { conversation: { agentId: o.conversationGet === 'other-agent' ? 'agt_ops' : 'agt_support' } });
+        service('connectors:get', { connector: { keyMode: 'workspace', capabilities: { credentials: [] } } });
+        service('agents:attach-connector', { changed: true });
       },
-      answersOn: (bus) => ({ skill: createSkillAnswer({ bus, publicOrigin: PUBLIC_ORIGIN }) }),
+      answersOn: (bus) => ({ connector: createConnectorAnswer({ bus, publicOrigin: PUBLIC_ORIGIN }) }),
     });
-    const open = (c: PromptContext = MEL_SUPPORT) => w.open(c, { subject: SKILL_SUBJECT, subjectText: ASKED });
-    /** The skill prompt redrawn with `line`: its subject, then the line, and nothing to click. */
-    const redrawnSkill = (channel: string, line: string) => ({
-      channel,
-      ts: PROMPT_TS,
-      text: line,
-      blocks: [
-        { type: 'section', text: { type: 'plain_text', text: ASKED, emoji: false } },
-        { type: 'context', elements: [{ type: 'mrkdwn', text: line }] },
-      ],
+    const prompt = w.open(MEL_SUPPORT, {
+      subject: { kind: 'connector', connectorId: 'help-desk' },
+      subjectText: ASKED,
     });
-    return { w, calls, open, redrawnSkill, hooks: () => calls.map((c) => c.hook) };
+    /** The prompt redrawn with `line`: its subject, then the line, and nothing to click. */
+    const redrawn = (line: string) => ({
+      method: 'updateMessage',
+      token: BOT_TOKEN,
+      args: {
+        channel: SUPPORT,
+        ts: PROMPT_TS,
+        text: line,
+        blocks: [
+          { type: 'section', text: { type: 'plain_text', text: ASKED, emoji: false } },
+          { type: 'context', elements: [{ type: 'mrkdwn', text: line }] },
+        ],
+      },
+    });
+    return { w, calls, prompt, redrawn, hooks: () => calls.map((c) => c.hook) };
   }
 
-  it("Mel's Allow on her skill prompt in #support: once the gate has re-proved her, her conversation is read back, then the skill is attached for exactly the prompt's conversation, user, agent and skill", async () => {
-    const { w, calls, open, redrawnSkill, hooks } = await skillWorld();
-    const prompt = open();
-
+  it("Mel's Allow on her own prompt in #support adds it to that agent, as her", async () => {
+    const { w, calls, prompt, redrawn, hooks } = await connectorWorld();
     await w.onClick(INSTALL, w.clickOn(prompt));
-
-    // agents:resolve already ran in the gate (step 7), before the answer's own checks.
+    // The gate asked agents:resolve about her first (step 7).
     expect(w.resolved.map((r) => r.input)).toEqual([{ agentId: 'agt_support', userId: 'usr_mel' }]);
-    expect(hooks()).toEqual([CONVERSATION_GET, GRANT]);
+    expect(hooks()).toEqual(['conversations:get', 'connectors:get', 'agents:attach-connector']);
     expect(calls[0]!.input).toEqual({ conversationId: 'conv_mel_support', userId: 'usr_mel' });
-    expect(calls[1]!.input).toEqual({
-      conversationId: 'conv_mel_support',
+    expect(calls.at(-1)).toEqual({
+      hook: 'agents:attach-connector',
       userId: 'usr_mel',
-      agentId: 'agt_support',
-      skillId: SKILL_ID,
+      input: { actor: { userId: 'usr_mel', isAdmin: false }, agentId: 'agt_support', connectorId: 'help-desk' },
     });
-    expect(calls[1]!.ctx.userId).toBe('usr_mel');
-    expect(w.slack.calls).toEqual([
-      MEL_LOOKED_UP,
-      { method: 'updateMessage', token: BOT_TOKEN, args: redrawnSkill(SUPPORT, COPY.skillAllowed) },
-    ]);
+    expect(w.slack.calls).toEqual([MEL_LOOKED_UP, redrawn(COPY.connectorAllowed)]);
     expect(w.state(prompt)).toBe('gone');
     expect(w.logged('slack_prompt_answered')).toEqual([
-      { installId: INSTALL_ID, kind: 'skill', action: 'allow', settled: true },
+      { installId: INSTALL_ID, kind: 'connector', action: 'allow', settled: true },
     ]);
-  });
-
-  it("Ada's click on Mel's skill prompt: told privately it isn't hers, and nothing is read or attached", async () => {
-    const { w, calls, open } = await skillWorld();
-    const prompt = open();
-
-    await w.onClick(INSTALL, w.clickOn(prompt, { slackUserId: ADA }));
-
-    expect(calls).toEqual([]);
-    expect(w.slack.calls).toEqual([told(SUPPORT, ADA, COPY.promptOnlyAsker)]);
-    expect(w.state(prompt)).toBe('open');
   });
 
   it("Mel's Deny: nothing is called, and the prompt says so", async () => {
-    const { w, calls, open, redrawnSkill } = await skillWorld();
-    const prompt = open(MEL_DM);
-
+    const { w, calls, prompt, redrawn } = await connectorWorld();
     await w.onClick(INSTALL, w.clickOn(prompt, { action: 'deny' }));
-
     expect(calls).toEqual([]);
-    expect(w.slack.calls).toEqual([
-      MEL_LOOKED_UP,
-      { method: 'updateMessage', token: BOT_TOKEN, args: redrawnSkill(DM_MEL, COPY.skillDenied) },
-    ]);
+    expect(w.slack.calls).toEqual([MEL_LOOKED_UP, redrawn(COPY.connectorDenied)]);
     expect(w.state(prompt)).toBe('gone');
   });
 
-  it("the conversation read fails: the gate's 'try again', the prompt open again, and nothing attached", async () => {
-    const { w, open, hooks } = await skillWorld({ conversationGet: 'fails' });
-    const prompt = open();
-
+  it("the conversation read fails: the gate's 'try again', the prompt open again, and nothing added", async () => {
+    const { w, prompt, hooks } = await connectorWorld({ conversationGet: 'fails' });
     await w.onClick(INSTALL, w.clickOn(prompt));
-
-    expect(hooks()).toEqual([CONVERSATION_GET]);
+    expect(hooks()).toEqual(['conversations:get']);
     expect(w.slack.calls).toEqual([MEL_LOOKED_UP, told(SUPPORT, MEL, COPY.promptFailed)]);
     expect(w.state(prompt)).toBe('open');
     expect(w.logged('slack_prompt_failed')).toEqual([
-      { installId: INSTALL_ID, kind: 'skill', stage: 'answer', code: 'store-unavailable' },
+      { installId: INSTALL_ID, kind: 'connector', stage: 'answer', code: 'store-unavailable' },
     ]);
   });
 
-  it("the conversation is another agent's: nothing attached, and the prompt sends Mel to the web app", async () => {
-    const { w, open, redrawnSkill, hooks } = await skillWorld({ conversationGet: 'other-agent' });
-    const prompt = open();
-
+  it("the conversation is another agent's: nothing added, and the prompt sends Mel to the web app", async () => {
+    const { w, prompt, redrawn, hooks } = await connectorWorld({ conversationGet: 'other-agent' });
     await w.onClick(INSTALL, w.clickOn(prompt));
-
-    expect(hooks()).toEqual([CONVERSATION_GET]);
-    expect(w.slack.calls).toEqual([
-      MEL_LOOKED_UP,
-      { method: 'updateMessage', token: BOT_TOKEN, args: redrawnSkill(SUPPORT, COPY.skillFailed(TODAY)) },
-    ]);
+    expect(hooks()).toEqual(['conversations:get']);
+    expect(w.slack.calls).toEqual([MEL_LOOKED_UP, redrawn(COPY.connectorFailed(TODAY))]);
     expect(w.state(prompt)).toBe('gone');
   });
 
-  it('a channel disconnected since the turn (Review Focus 5): the prompt closes, and nothing is read or attached', async () => {
-    const { w, calls, open, redrawnSkill } = await skillWorld();
-    const prompt = open();
+  it('a channel disconnected since the turn (Review Focus 5): the prompt closes, and nothing is read or added', async () => {
+    const { w, calls, prompt, redrawn } = await connectorWorld();
     await w.channels.store.remove(INSTALL_ID, SUPPORT, SUPPORT_AGENT.id);
-
     await w.onClick(INSTALL, w.clickOn(prompt));
-
     expect(calls).toEqual([]);
-    expect(w.slack.calls).toEqual([
-      MEL_LOOKED_UP,
-      { method: 'updateMessage', token: BOT_TOKEN, args: redrawnSkill(SUPPORT, COPY.promptClosed) },
-    ]);
+    expect(w.slack.calls).toEqual([MEL_LOOKED_UP, redrawn(COPY.promptClosed)]);
     expect(w.state(prompt)).toBe('gone');
+  });
+
+  it("Ada's click on Mel's prompt: told privately it isn't hers; nothing is read or added, and it stays open for Mel", async () => {
+    const { w, calls, prompt } = await connectorWorld();
+    await w.onClick(INSTALL, w.clickOn(prompt, { slackUserId: ADA }));
+    expect(calls).toEqual([]);
+    expect(w.slack.calls).toEqual([told(SUPPORT, ADA, COPY.promptOnlyAsker)]);
+    expect(w.state(prompt)).toBe('open');
   });
 });
 

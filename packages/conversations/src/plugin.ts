@@ -735,15 +735,16 @@ interface TurnErrorPayload {
   detail?: string;
 }
 
-// The fired card shape is a discriminated union ('skill' | 'host'); the
+// The fired card shape is a discriminated union (`kind`); the
 // orchestrator strips routing fields (reqId) before the browser sees it but
 // they may still be on the fired payload. We persist the whole frame opaquely
 // and derive a stable fold key from the card identity so a later resolution
 // frame for the same card folds onto the earlier one.
 interface PermissionRequestPayload {
-  kind?: 'skill' | 'host';
+  kind?: 'skill' | 'host' | 'connector';
   skillId?: string;
   host?: string;
+  connectorId?: string;
   [k: string]: unknown;
 }
 
@@ -1262,9 +1263,10 @@ async function persistTurnError(
 
 /**
  * Persist a permission-request (approval card) display event. Folds on the
- * card identity (skillId for the skill variant, host for the reactive-wall
- * variant) so a later resolution frame for the same card folds onto it on
- * replay — no special final-state bookkeeping. ctx-less fires are skipped.
+ * card identity (skillId for the skill variant, connectorId for the connector
+ * variant, host for the reactive-wall variant) so a later resolution frame for
+ * the same card folds onto it on replay — no special final-state bookkeeping.
+ * ctx-less fires are skipped.
  * MUST NOT throw.
  * The hook retries a checkout that never got a connection; a row still lost
  * is logged once at error, codes only.
@@ -1284,7 +1286,9 @@ async function persistPermissionCard(
       ? `skill:${payload.skillId}`
       : payload.kind === 'host' && typeof payload.host === 'string'
         ? `host:${payload.host}`
-        : '';
+        : payload.kind === 'connector' && typeof payload.connectorId === 'string'
+          ? `connector:${payload.connectorId}`
+          : '';
   try {
     await bus.call<AppendEventInput, AppendEventOutput>(
       'conversations:append-event',

@@ -451,11 +451,8 @@ spec:
 
             # Built-in skill-creator gate. When set, the orchestrator's
             # loadBuiltinSkills() ships the ax-skill-creator starter skill so
-            # agents get authoring capability out of the box. Self-authored draft
-            # discovery (agents:resolve-authored-skills) is UNCONDITIONAL — it is
-            # gated only by the read-only host projection + the Phase-2 quarantine
-            # scan, NOT by this flag. Set skills.allowUserInstalled=false to omit
-            # the starter skill (curated mode); discovery still runs.
+            # agents get authoring capability out of the box. Set
+            # skills.allowUserInstalled=false to omit it (curated mode).
             {{- if (include "ax-next.bool" .Values.skills.allowUserInstalled) }}
             - name: AX_ALLOW_USER_INSTALLED_SKILLS
               value: "true"

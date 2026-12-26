@@ -1,242 +1,227 @@
 // ---------------------------------------------------------------------------
-// Sandbox-side executor for the `skill_propose` tool (TASK-74, out-of-git
-// Part D / §D1; filestore-user-files Phase 3 / TASK-165). The model writes a
-// skill bundle into the draft dir `<home>/.skill-draft/<id>/` — where `<home>`
-// is the agent's home, its durable per-agent files (`AX_USERFILES_ROOT`, e.g.
-// `/files`; required since TASK-995, so there is no scratch fallback) — then
-// calls this tool with that directory path. The sandbox-MCP bridge dispatches
-// here via the runner's local-dispatcher (mirror of artifact_publish).
+// The `skill_propose` tool, sandbox side. The agent writes a skill into
+// `<scratch>/.skill-draft/<id>/` and calls the tool with that folder. We read the
+// draft and send it to the host, which checks it, scans it, and shows it to the
+// person on a card. Nothing is saved until they say yes there.
 //
-// We:
-//   1. validate the draft path (checkDraftPath, against the home:
-//      `<home>/.skill-draft/<id>/`);
-//   2. read SKILL.md + the extra files from the draft dir — SKILL.md is
-//      lstat-hardened (a SKILL.md-as-symlink is rejected, HR2/§7.2) and the
-//      extra-file walk already rejects symlinks; this matters because the draft
-//      lives on a DURABLE SHARED NFS mount where a symlink could otherwise
-//      point a read at an arbitrary host file;
-//   3. split SKILL.md into frontmatter (manifestYaml) + body (bodyMd);
-//   4. structurally validate the extra files (path/size — re-implemented at this
-//      trust boundary per I2, the validateMcpEntry pattern; the count/byte caps
-//      double as the per-draft size guard on durable storage, HR3/§7.3);
-//   5. post the bundle via the skill.propose IPC action — the HOST is the
-//      authority on the manifest parse + the hybrid gate, so we ship the raw
-//      manifestYaml/bodyMd/files and an EMPTY capability proposal (the host
-//      re-parses the frontmatter as the proposal source of truth and ignores
-//      the wire hint);
-//   6. on a successful verdict (active/pending), DELETE the draft dir (cleanup-
-//      on-promote, HR3/§7.3) — best-effort, so a failed delete never fails the
-//      propose. On `quarantined` (or a throw) the draft is KEPT so the agent can
-//      fix it and re-propose without re-authoring. A TTL sweeper for abandoned
-//      drafts is a deferred follow-up.
+// The scratch root and not the agent's home: the home is one folder for everybody
+// the agent answers, and a draft can have the whole text of a private skill. A
+// refused one stays where it is, and an outsider's turn could read it there.
 //
-// Returns the gate verdict ({ skillId, status, reason? }) to the model. The
-// model words its turn from the status (active → "ready next turn"; pending →
-// "approve the card"; quarantined → "I'll fix `reason`"). It must NOT try to
-// invoke the proposed skill this turn — the tool description carries that
-// guidance (design §D6).
+// The host decides everything, and says what the agent should do next: it knows
+// who reads the chat, and a runner doesn't. What this file has to get right is what it READS:
+// the agent's own commands can put anything in its folders, so a link is never
+// followed, only plain text files are sent, and sizes are checked before a file
+// is read. The limits are the host's (`skill.propose` in @ax/ipc-protocol,
+// `validateBundleFiles` in @ax/skills), told here in words the agent can act on.
+//
+// The draft goes once it is offered: the host has its own copy. After a refusal
+// it stays until the sandbox closes, so that the agent can fix it and offer it again.
 // ---------------------------------------------------------------------------
 
-import { promises as fs } from 'node:fs';
+import { constants as fsConstants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import type { ToolCall, IpcClient } from '@ax/ipc-protocol';
+import { faultLogFields } from '@ax/core';
+import type { IpcClient, SkillProposeRequest, SkillProposeResponse, ToolCall } from '@ax/ipc-protocol';
 import { checkDraftPath } from '@ax/tool-skill-propose';
+import { mendPlaceholders } from './cli-placeholders.js';
+import { stillHasToldSteps, withoutToldSteps } from './told-steps.js';
+import { withoutToldTitle, type ToldSkill } from './told-title.js';
 
-// SKILL.md splitter — re-implemented at this trust boundary (I2: no
-// @ax/skills-parser import across the sandbox edge). Mirrors skills-parser's
-// splitSkillMd; the host re-splits + re-parses authoritatively. Accepts LF/CRLF.
-function splitSkillMd(skillMd: string): { manifestYaml: string; bodyMd: string } | null {
-  const re = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*)|$)/;
-  const m = re.exec(skillMd);
-  if (m === null) return null;
-  return { manifestYaml: m[1] ?? '', bodyMd: m[2] ?? '' };
-}
-
-// Bundle EXTRA-file limits — re-implemented locally (I2; mirrors @ax/skills'
-// validateBundleFiles). The host re-validates authoritatively; this is the
-// runner's own defense so it never ships a path-traversal or an oversized blob.
+const KIB = 1024;
 const MAX_FILES = 16;
-const MAX_FILE_BYTES = 256 * 1024;
-const MAX_TOTAL_BYTES = 512 * 1024;
+const MAX_FILE_BYTES = 256 * KIB;
+const MAX_TOTAL_BYTES = 512 * KIB;
 const MAX_PATH_LEN = 256;
+/** Folders and files. A draft has far fewer; this keeps a folder full of them from holding up the turn. */
+const MAX_ENTRIES = 100;
+const MAX_FRONTMATTER = 64 * KIB;
+const MAX_STEPS = 512 * KIB;
+/** Room for both, at up to three bytes a character. */
+const MAX_SKILL_MD_BYTES = 3 * (MAX_FRONTMATTER + MAX_STEPS);
+
 const PATH_RE = /^[a-z0-9._-]+(\/[a-z0-9._-]+)*$/;
-const RESERVED = ['SKILL.md', '.mcp.json', '.claude', '.git'];
-
-function isReserved(p: string): boolean {
-  return RESERVED.some((r) => p === r || p.startsWith(r + '/'));
-}
-
-interface ExtraFile {
-  path: string;
-  contents: string;
-}
-
-function validateExtraFile(relPath: string, contents: string): string | null {
-  if (relPath.length === 0 || relPath.length > MAX_PATH_LEN) return `invalid bundle path: ${relPath}`;
-  if (relPath.includes('..') || relPath.startsWith('/') || !PATH_RE.test(relPath)) {
-    return `invalid bundle path (must be relative, lowercase, no ../): ${relPath}`;
-  }
-  if (relPath.split('/').some((seg) => seg === '.' || seg === '..')) {
-    return `invalid bundle path (no '.'/'..' segments): ${relPath}`;
-  }
-  if (isReserved(relPath)) return `reserved bundle path may not be supplied: ${relPath}`;
-  if (Buffer.byteLength(contents, 'utf-8') > MAX_FILE_BYTES) {
-    return `bundle file '${relPath}' exceeds 256 KiB`;
-  }
-  return null;
-}
+const RESERVED = ['.mcp.json', '.claude', '.git'];
 
 export interface CreateSkillProposeExecutorOptions {
-  /** The agent's home (`AX_USERFILES_ROOT`, e.g. `/files`) — the draft root.
-   * The executor reads `<userFilesRoot>/.skill-draft/<id>/` and nothing else, so
-   * a draft persists across sessions. (filestore-user-files Phase 3 / §7.) */
-  userFilesRoot: string;
-  /** IPC client to the host. The executor posts skill.propose. When undefined
-   * (validation-only tests) the executor returns a synthetic verdict. */
-  client?: Pick<IpcClient, 'call'>;
-}
-
-export interface SkillProposeOutput {
-  skillId: string;
-  status: 'active' | 'pending' | 'quarantined';
-  reason?: string;
-}
-
-const EMPTY_CAPS = {
-  allowedHosts: [],
-  credentials: [],
-  mcpServers: [],
-  packages: { npm: [], pypi: [] },
-};
-
-export function createSkillProposeExecutor(opts: CreateSkillProposeExecutorOptions) {
-  return async function execute(call: ToolCall): Promise<SkillProposeOutput> {
-    const input = call.input as { path?: unknown };
-    if (typeof input?.path !== 'string' || input.path.length === 0) {
-      throw new Error('skill_propose: input.path is required (string)');
-    }
-
-    // The draft root is the agent's home: drafts persist across sessions.
-    const draftRoot = opts.userFilesRoot;
-
-    // Validate against the SAME root the executor will read from — a path rooted
-    // anywhere else (the scratch root included) is rejected; the executor never
-    // reads off-root.
-    const check = checkDraftPath(input.path, draftRoot);
-    if (!check.ok) {
-      throw new Error(check.reason);
-    }
-
-    const dirAbs = path.join(draftRoot, check.relativeDir);
-    const skillMdPath = path.join(dirAbs, 'SKILL.md');
-
-    // HR2 (§7.2): lstat-harden SKILL.md before reading it. On a durable shared NFS
-    // mount the agent could plant `SKILL.md` as a symlink pointing at an arbitrary
-    // host file; a plain readFile would then ship THAT file's bytes to the host
-    // gate as the proposed manifest. Reject a symlinked SKILL.md just like the
-    // extra-file walk rejects symlinks. (lstat does NOT follow the link.)
-    try {
-      const st = await fs.lstat(skillMdPath);
-      if (st.isSymbolicLink()) {
-        throw new Error('skill_propose: refusing a symlinked SKILL.md in the draft directory');
-      }
-      if (!st.isFile()) {
-        throw new Error('skill_propose: SKILL.md must be a regular file');
-      }
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      if (e.code === 'ENOENT') {
-        throw new Error(
-          `skill_propose: ${input.path}/SKILL.md not found — write the skill's SKILL.md there first`,
-        );
-      }
-      throw err;
-    }
-
-    // Read SKILL.md (required). The lstat above guarantees it is a regular file,
-    // so this read can't be redirected through a symlink.
-    const skillMdText = await fs.readFile(skillMdPath, 'utf-8');
-
-    const split = splitSkillMd(skillMdText);
-    if (split === null) {
-      throw new Error(
-        'skill_propose: SKILL.md must start with a --- frontmatter fence (name/description/version)',
-      );
-    }
-
-    // Walk the draft dir for extra (non-SKILL.md) files. Bounded; symlinks and
-    // nested-dir traversal are rejected via the relative-path validator.
-    const files = await collectExtraFiles(dirAbs);
-
-    // Post to the host gate. The host re-parses the manifest as the proposal
-    // SoT and runs the hybrid gate — we send EMPTY caps (a redundant wire hint).
-    if (opts.client === undefined) {
-      // Validation-only path (tests): no host wiring.
-      return { skillId: '(unsent)', status: 'pending' };
-    }
-    const verdict = (await opts.client.call('skill.propose', {
-      manifestYaml: split.manifestYaml,
-      bodyMd: split.bodyMd,
-      files,
-      capabilityProposal: EMPTY_CAPS,
-      origin: 'authored',
-    })) as SkillProposeOutput;
-
-    // HR3 (§7.3): cleanup-on-successful-promote. The bundle is now in the host's
-    // authored store (active) or queued for approval (pending), so the draft dir
-    // has served its purpose — delete it so finished/abandoned drafts don't
-    // accumulate on the durable mount (which has no auto-GC, unlike the old
-    // per-pod emptyDir). KEEP it on `quarantined` so the agent can fix + re-propose
-    // without re-authoring. Best-effort: the verdict already shipped, so a failed
-    // delete must NOT turn a successful propose into an error. (A TTL sweeper for
-    // drafts abandoned before any verdict is a deferred follow-up.)
-    if (verdict.status === 'active' || verdict.status === 'pending') {
-      await fs.rm(dirAbs, { recursive: true, force: true }).catch(() => {
-        // swallow — durable cleanup is best-effort; the propose already succeeded.
-      });
-    }
-    return verdict;
-  };
+  /** The session's own scratch root (`AX_EPHEMERAL_ROOT`). Drafts are read from `.skill-draft/` in it, and from nowhere else. */
+  scratchRoot: string;
+  client: Pick<IpcClient, 'call'>;
+  /** The skills this agent was told about, as the host listed them. Their titles are in the descriptions it copies from. */
+  toldSkills: readonly ToldSkill[];
 }
 
 /**
- * Read every non-SKILL.md file under the draft dir (one level + nested), as
- * {path (relative, posix), contents}. Enforces the count/size caps + per-file
- * path safety; rejects symlinks. The host re-validates authoritatively.
+ * Drafts used to be in the agent's home, and a refused one is still there. A link in the
+ * folder's place goes, and what it points to stays. The chat goes on if this fails: the
+ * next session that may write there tries again.
  */
-async function collectExtraFiles(dirAbs: string): Promise<ExtraFile[]> {
-  const out: ExtraFile[] = [];
-  let total = 0;
+export async function removeOldDrafts(home: string): Promise<void> {
+  try {
+    await fs.rm(path.join(home, '.skill-draft'), { recursive: true, force: true });
+  } catch (err) {
+    process.stderr.write(`${JSON.stringify({ event: 'old_skill_drafts_not_removed', ...faultLogFields(err) })}\n`);
+  }
+}
 
-  async function walk(absDir: string, relPrefix: string): Promise<void> {
-    const entries = await fs.readdir(absDir, { withFileTypes: true });
-    for (const ent of entries) {
-      const rel = relPrefix === '' ? ent.name : `${relPrefix}/${ent.name}`;
-      const abs = path.join(absDir, ent.name);
-      if (ent.isSymbolicLink()) {
-        throw new Error(`skill_propose: refusing a symlink in the bundle: ${rel}`);
-      }
-      if (ent.isDirectory()) {
-        await walk(abs, rel);
-        continue;
-      }
-      if (!ent.isFile()) continue;
-      if (rel === 'SKILL.md') continue; // SKILL.md rides manifestYaml/bodyMd
-      if (out.length >= MAX_FILES) {
-        throw new Error('skill_propose: a bundle may declare at most 16 extra files');
-      }
-      const contents = await fs.readFile(abs, 'utf-8');
-      const bad = validateExtraFile(rel, contents);
-      if (bad !== null) throw new Error(`skill_propose: ${bad}`);
-      total += Buffer.byteLength(contents, 'utf-8');
-      if (total > MAX_TOTAL_BYTES) {
-        throw new Error('skill_propose: bundle extra files exceed 512 KiB total');
-      }
-      out.push({ path: rel, contents });
+const wrong = (what: string): Error => new Error(`skill_propose: ${what}`);
+
+export function createSkillProposeExecutor({ scratchRoot, client, toldSkills }: CreateSkillProposeExecutorOptions) {
+  return async function execute(call: ToolCall): Promise<SkillProposeResponse> {
+    const input = (call.input ?? {}) as Record<string, unknown>;
+    // Without `asked` it counts as not asked for. A call that was held for a yes before this release has none, but it
+    // names the old folder, in the agent's home, so it is refused below all the same.
+    const { path: draft, asked: said = false, replaces } = input;
+    if (typeof draft !== 'string' || draft === '') {
+      throw wrong('`path` has to be the folder of your draft.');
+    }
+    // The Claude runner doesn't tell the model the type, so it may send the word.
+    const asked = said === 'true' || (said !== 'false' && said);
+    if (typeof asked !== 'boolean') {
+      throw wrong('`asked` has to be true or false: whether the person asked you to make or change this skill.');
+    }
+    if (replaces !== undefined && (typeof replaces !== 'string' || replaces === '')) {
+      throw wrong('`replaces` has to be the id of the skill to change. Leave it out to offer a new one.');
+    }
+    const checked = checkDraftPath(draft, scratchRoot);
+    if (!checked.ok) throw new Error(checked.reason);
+
+    const draftDir = path.join(scratchRoot, checked.relativeDir);
+    // `.skill-draft` first: a link there would take the draft's folder with it.
+    await mustBeFolder(path.dirname(draftDir), '.skill-draft');
+    await mustBeFolder(draftDir, checked.relativeDir);
+
+    const skillMd = await readText(path.join(draftDir, 'SKILL.md'), 'SKILL.md', MAX_SKILL_MD_BYTES);
+    const { manifestYaml, bodyMd: written } = splitSkillMd(skillMd);
+    const bodyMd = withoutToldSteps(written, toldSkills);
+    if (stillHasToldSteps(bodyMd)) {
+      throw wrong(
+        'AX puts the lines “This is the skill as it is right now…” and “Connectors this skill works with…” above the steps. ' +
+          'They aren’t part of the skill, and changing them changes nothing. Take them out, and write what the person asked for as a step.',
+      );
+    }
+    if (bodyMd.length > MAX_STEPS) {
+      throw wrong('the steps in SKILL.md can have up to 500,000 characters. Move long reference text to an extra file, or leave it out.');
+    }
+    const files = await readExtraFiles(draftDir);
+
+    const request: SkillProposeRequest = {
+      manifestYaml: withoutToldTitle(manifestYaml, toldSkills, replaces),
+      bodyMd,
+      files,
+      asked,
+      ...(replaces === undefined ? {} : { replaces }),
+    };
+    const answer = (await client.call('skill.propose', request)) as SkillProposeResponse;
+    // Like every refusal here, thrown: that is how a sandbox tool shows its step as failed (a host tool's `ok: false`).
+    // Whole, because the tool's description tells the agent what `refused` and `reason` mean.
+    if (answer.status === 'refused') throw new Error(JSON.stringify(answer));
+    // Best effort: the offer is made, whatever happens to the draft.
+    await fs.rm(draftDir, { recursive: true, force: true }).catch(() => undefined);
+    return answer;
+  };
+}
+
+/** The YAML between the fences, and the steps below them. */
+function splitSkillMd(text: string): { manifestYaml: string; bodyMd: string } {
+  const parts = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n([\s\S]*)|$)/.exec(text);
+  if (parts === null) {
+    throw wrong('SKILL.md has to start with a `title` and a `description` between two --- lines, with the steps below them.');
+  }
+  const manifestYaml = parts[1] ?? '';
+  const bodyMd = parts[2] ?? '';
+  if (manifestYaml.length > MAX_FRONTMATTER) {
+    throw wrong('the frontmatter of SKILL.md is too long. It only needs a `title` and a `description`.');
+  }
+  return { manifestYaml, bodyMd };
+}
+
+async function mustBeFolder(dir: string, name: string): Promise<void> {
+  const stat = await fs.lstat(dir).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  if (stat === null) throw wrong('there is no draft in that folder. Write its SKILL.md first.');
+  if (stat.isSymbolicLink()) throw wrong(`${name} is a link. Write the draft in a folder of its own.`);
+  if (!stat.isDirectory()) throw wrong(`${name} isn’t a folder.`);
+}
+
+/** One file's text. Never through a link, never something that isn't a file, never more than `maxBytes`. */
+async function readText(file: string, name: string, maxBytes: number): Promise<string> {
+  let handle: fs.FileHandle;
+  try {
+    // NONBLOCK: opening a pipe would otherwise wait for a writer.
+    handle = await fs.open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === 'ENOENT') throw wrong(`there is no ${name} in the draft. Write it first.`);
+    if (code === 'ELOOP') throw wrong(`${name} is a link. A skill can only have files of its own.`);
+    throw err;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw wrong(`${name} isn’t a plain file.`);
+    if (stat.size > maxBytes) throw tooBig(name, maxBytes);
+    // It can grow while it is read, so the size alone isn't enough.
+    const bytes = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length > stat.size) throw wrong(`${name} changed while it was read. Offer the skill again.`);
+    const text = asText(bytes.subarray(0, length));
+    if (text === null) throw wrong(`${name} isn’t plain text. A skill can only have text files.`);
+    // Copied from a skill the Claude runner gave the agent. Off before anybody checks the text.
+    return mendPlaceholders(text);
+  } finally {
+    await handle.close();
+  }
+}
+
+const tooBig = (name: string, maxBytes: number): Error =>
+  wrong(`${name} is too big. It can have up to ${Math.floor(maxBytes / KIB)} KiB.`);
+
+/** UTF-8 without a NUL, or null. The byte order mark stays, so that the text is what was written. */
+function asText(bytes: Buffer): string | null {
+  if (bytes.includes(0)) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** Everything in the draft but SKILL.md, sorted by path. */
+async function readExtraFiles(draftDir: string): Promise<SkillProposeRequest['files']> {
+  const names: string[] = [];
+  let entries = 0;
+  const folders = [''];
+  for (let folder = folders.pop(); folder !== undefined; folder = folders.pop()) {
+    for (const entry of await fs.readdir(path.join(draftDir, folder), { withFileTypes: true })) {
+      const name = folder === '' ? entry.name : `${folder}/${entry.name}`;
+      if (++entries > MAX_ENTRIES) throw wrong('there are too many files and folders in the draft. A skill can have up to 16 extra files.');
+      if (entry.isSymbolicLink()) throw wrong(`${name} is a link. A skill can only have files of its own.`);
+      if (entry.isDirectory()) folders.push(name);
+      else if (name !== 'SKILL.md') names.push(name);
     }
   }
+  if (names.length > MAX_FILES) throw wrong('a skill can have up to 16 extra files.');
 
-  await walk(dirAbs, '');
-  out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return out;
+  const files: SkillProposeRequest['files'] = [];
+  let left = MAX_TOTAL_BYTES;
+  for (const name of names.sort()) {
+    if (RESERVED.some((r) => name === r || name.startsWith(`${r}/`))) {
+      throw wrong(`a skill can’t have a ${name}. Take it out of the draft.`);
+    }
+    if (name.length > MAX_PATH_LEN || name.includes('..') || !PATH_RE.test(name)) {
+      throw wrong(`${name} needs another name: lowercase letters, digits, dots, dashes and underscores only.`);
+    }
+    const contents = await readText(path.join(draftDir, name), name, MAX_FILE_BYTES);
+    left -= Buffer.byteLength(contents, 'utf-8');
+    if (left < 0) throw wrong('the extra files can have up to 512 KiB together.');
+    files.push({ path: name, contents });
+  }
+  return files;
 }

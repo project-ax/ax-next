@@ -2,7 +2,7 @@
  * The Workspace defaults editor on a page (S6b-3a): Create a default routine at `…/routines/defaults/new`, Edit at
  * `…/defaults/<id>/edit`, inside Settings. They were `DefaultRoutinesSection`'s create and edit dialogs.
  *
- * The real `App` mounts with only the data calls mocked and the Routines tab's other two panels stubbed. Pages are
+ * The real `App` mounts with only the data calls mocked and the Routines tab's other panel stubbed. Pages are
  * checked for what they do, not how they look.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +28,7 @@ vi.mock('@/lib/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth')>();
   return { ...actual, getSession: vi.fn(async () => null) };
 });
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -58,10 +59,6 @@ vi.mock('@/lib/routines', async (original) => ({
     list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), recentFires: vi.fn(),
     getReceiverAccess: vi.fn(), getReceiver: vi.fn(),
   },
-}));
-vi.mock('@/components/routines/AgentSelfImprovementSection', () => ({
-  AgentSelfImprovementSection: () => null,
-  AgentDefaultControls: () => null,
 }));
 
 const ROUTINES = '/workspace/settings/routines';

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from 'vitest';
 import { CompiledQuery, Kysely, PostgresDialect, sql } from 'kysely';
 import pg from 'pg';
@@ -8,7 +9,10 @@ import { runRoutinesMigration, type RoutinesDatabase } from '../migrations.js';
 import { createRoutinesStore, taskConversationQuery } from '../store.js';
 import { runRoutinesMigration as legacyMigration } from './fixtures/legacy-migration.js';
 import { SKILL_REFLECTION_PROMPT, SKILL_REFLECTION_SEED_HASH, SKILL_REFLECTION_STRATA_SEED_HASH } from '../reflection-prompt.js';
-import { SKILL_REFLECTION_MARKER_PROMPT, SKILL_REFLECTION_MARKER_SEED_HASH } from '../reflection-prompt-history.js';
+import {
+  SKILL_REFLECTION_DAILY_DESCRIPTION, SKILL_REFLECTION_DAILY_PROMPT, SKILL_REFLECTION_DAILY_SEED_HASH,
+  SKILL_REFLECTION_MARKER_PROMPT, SKILL_REFLECTION_MARKER_SEED_HASH,
+} from '../reflection-prompt-history.js';
 let container: StartedPostgreSqlContainer; let db: Kysely<RoutinesDatabase>;
 beforeAll(async () => { container = await startTestContainer(new PostgreSqlContainer('postgres:16-alpine')); db = new Kysely({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: container.getConnectionUri() }) }) }); }, 120_000);
 afterAll(async () => { await db?.destroy(); if (container) await stopPostgresContainer(container); }, 60_000);
@@ -32,6 +36,9 @@ const rewindToVersion3 = async () => {
   await sql`DELETE FROM routines_schema_versions WHERE version = 4`.execute(db);
 };
 const insertTask = (extraColumns = sql``, extraValues = sql``, routineId = 'r_task') => sql`INSERT INTO routines_v1_definitions (agent_id,routine_id,revision,owner_user_id,name,description,spec_hash,schedule_spec,webhook_spec,conversation,prompt_body,kind,good_when${extraColumns}) VALUES ('a',${routineId},'rev_task','owner','task','','hash','{"kind":"interval","every":"15m"}',NULL,'per-fire','body','stay-on-top','Nothing waits a day.'${extraValues})`.execute(db);
+/** What the look-back's row holds of its rhythm. The column is a bigint, which pg answers as text. */
+const WEEKLY = { kind: 'interval', every: '7d' };
+const WEEK = '604800';
 const MISS_REASON_CHECK = 'routines_v1_definitions_task_miss_reason_chk';
 const FINISH_BY_CHECK = 'routines_v1_definitions_finish_by_chk';
 const missColumns = async () => (await sql`SELECT task_misses_in_a_row, task_miss_reason, task_miss_at, task_auto_paused_at FROM routines_v1_definitions WHERE routine_id='r_task'`.execute(db)).rows;
@@ -41,23 +48,24 @@ const reportColumns = async () => ({
   fires: (await sql`SELECT dispatch_id, report_status, report_update, report_ask FROM routines_v1_fires ORDER BY dispatch_id`.execute(db)).rows,
 });
 describe('versioned routines migration', () => {
-  it('seeds canonical defaults once, leaves reflection off, and creates required indexes', async () => {
+  it('seeds canonical defaults once, the look-back on and weekly, and creates required indexes', async () => {
     await runRoutinesMigration(db); await runRoutinesMigration(db);
     const defaults = await db.selectFrom('default_routines_v1').selectAll().orderBy('name').execute();
     expect(defaults).toHaveLength(2); expect(defaults[0]?.name).toBe('heartbeat'); expect(defaults[0]?.enabled).toBe(true);
-    expect(defaults[1]).toMatchObject({ name: 'skill-reflection', enabled: false, prompt_body: SKILL_REFLECTION_PROMPT, spec_hash: SKILL_REFLECTION_SEED_HASH });
+    expect(defaults[1]).toMatchObject({ name: 'skill-reflection', enabled: true, trigger_spec: WEEKLY, interval_seconds: WEEK, prompt_body: SKILL_REFLECTION_PROMPT, spec_hash: SKILL_REFLECTION_SEED_HASH });
     const indexes = (await sql<{ indexname: string }>`SELECT indexname FROM pg_indexes WHERE tablename IN ('routines_v1_definitions','routines_v1_fires')`.execute(db)).rows.map(r => r.indexname);
     expect(indexes).toEqual(expect.arrayContaining(['routines_v1_due', 'routines_v1_fires_by_agent', 'routines_v1_webhook_path_unique', 'routines_v1_fires_dispatch_id_key']));
     await db.deleteFrom('default_routines_v1').where('name', '=', 'heartbeat').execute(); await runRoutinesMigration(db);
     expect(await db.selectFrom('default_routines_v1').selectAll().execute()).toHaveLength(1);
   });
-  it.each([false, true])('preserves guarded legacy seed update with prior fire=%s', async (fired) => {
+  it.each([false, true])('a Strata-era seed ends on and weekly, with prior fire=%s', async (fired) => {
     await legacyMigration(db as never);
     await sql`UPDATE default_routines_v1 SET spec_hash=${SKILL_REFLECTION_STRATA_SEED_HASH},source_md='seed',prompt_body='old',enabled=false WHERE name='skill-reflection'`.execute(db);
     if (fired) await sql`INSERT INTO routines_v1_fires(agent_id,path,trigger_source,status) VALUES ('a','default:skill-reflection','tick','silenced')`.execute(db);
     await runRoutinesMigration(db);
     const row = await db.selectFrom('default_routines_v1').selectAll().where('name', '=', 'skill-reflection').executeTakeFirstOrThrow();
-    expect(row.prompt_body).toBe(SKILL_REFLECTION_PROMPT); expect(row.spec_hash).toBe(SKILL_REFLECTION_SEED_HASH); expect(row.enabled).toBe(fired);
+    expect(row.prompt_body).toBe(SKILL_REFLECTION_PROMPT); expect(row.spec_hash).toBe(SKILL_REFLECTION_SEED_HASH); expect(row.enabled).toBe(true);
+    expect(row).toMatchObject({ trigger_spec: WEEKLY, interval_seconds: WEEK });
     expect(await definitionColumns()).toEqual(expect.arrayContaining(['kind', 'good_when']));
   });
   it('does not overwrite a customized legacy seed even when its old hash remains', async () => {
@@ -74,7 +82,7 @@ describe('versioned routines migration', () => {
     await runRoutinesMigration(db); await runRoutinesMigration(db);
     expect((await sql`SELECT kind, good_when FROM routines_v1_definitions WHERE routine_id='r_old'`.execute(db)).rows).toEqual([{ kind: 'repeat', good_when: null }]);
     expect(await createRoutinesStore(db).findOne({ agentId: 'a', routineId: 'r_old' })).toMatchObject({ kind: 'repeat', goodWhen: null });
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
   });
   it('refuses an unknown kind at the database', async () => {
     await runRoutinesMigration(db);
@@ -87,7 +95,7 @@ describe('versioned routines migration', () => {
     if (dropCheck) await sql`ALTER TABLE routines_v1_definitions DROP CONSTRAINT routines_v1_definitions_kind_chk`.execute(db);
     await sql`DELETE FROM routines_schema_versions WHERE version = 3`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await kindChecks()).toBe(1);
     expect((await sql`SELECT kind, good_when FROM routines_v1_definitions`.execute(db)).rows).toEqual([{ kind: 'stay-on-top', good_when: 'Nothing waits a day.' }]);
   });
@@ -99,7 +107,7 @@ describe('versioned routines migration', () => {
     await sql`INSERT INTO routines_v1_dispatches (dispatch_id,agent_id,routine_id,revision,req_id,accepted_at,completed_at,trigger_source) VALUES ('d_open','a','r_task','rev_task','req_open','2031-01-01T00:00:00Z',NULL,'tick')`.execute(db);
     await sql`INSERT INTO routines_v1_fires (agent_id,routine_id,dispatch_id,fired_at,trigger_source,conversation_id,status) VALUES ('a','r_task','d_done','2030-12-31T23:45:00Z','tick','c_done','ok')`.execute(db);
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await reportColumns()).toEqual({
       dispatches: [{ dispatch_id: 'd_open', conversation_id: null, report: null }],
       definitions: [{ task_status: null, task_update: null, task_ask: null, task_reported_at: null, task_report_accepted_at: null, agent_notes: null }],
@@ -122,7 +130,7 @@ describe('versioned routines migration', () => {
     await sql`DROP INDEX routines_v1_dispatches_conversation`.execute(db);
     await sql`DELETE FROM routines_schema_versions WHERE version = 5`.execute(db);
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect((await sql`SELECT 1 FROM pg_indexes WHERE indexname='routines_v1_dispatches_conversation'`.execute(db)).rows).toHaveLength(1);
     expect((await sql`SELECT dispatch_id FROM routines_v1_dispatches`.execute(db)).rows).toEqual([{ dispatch_id: 'd_done' }]);
     // The planner may still pick a scan on a tiny table; with scans priced out, the store's own query reads the index.
@@ -157,7 +165,7 @@ describe('versioned routines migration', () => {
     const before = await reportColumns();
     await sql`DELETE FROM routines_schema_versions WHERE version = 4`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await constraintCount('routines_v1_definitions_task_status_chk', 'routines_v1_definitions')).toBe(1);
     expect(await constraintCount('routines_v1_fires_report_status_chk', 'routines_v1_fires')).toBe(1);
     expect((await sql`SELECT 1 FROM pg_indexes WHERE indexname='routines_v1_dispatches_open_conversation'`.execute(db)).rows).toHaveLength(1);
@@ -173,14 +181,14 @@ describe('versioned routines migration', () => {
     // A version-5 task whose check-in left notes.
     await insertTask(sql`,agent_notes`, sql`,'Order 1234 waits on a refund.'`);
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await cleared()).toEqual([{ agent_notes: 'Order 1234 waits on a refund.', agent_notes_cleared_at: null }]);
     expect(await createRoutinesStore(db).findOne({ agentId: 'a', routineId: 'r_task' })).toMatchObject({ routineId: 'r_task', kind: 'stay-on-top' });
     // Finishing version 6 over the column it added keeps the column's values.
     await sql`UPDATE routines_v1_definitions SET agent_notes = NULL, agent_notes_cleared_at = '2031-01-01T00:00:00Z' WHERE routine_id='r_task'`.execute(db);
     await sql`DELETE FROM routines_schema_versions WHERE version = 6`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await cleared()).toEqual([{ agent_notes: null, agent_notes_cleared_at: new Date('2031-01-01T00:00:00Z') }]);
   });
   it('version 7 adds the miss columns; existing rows read back with none (TASK-930)', async () => {
@@ -192,7 +200,7 @@ describe('versioned routines migration', () => {
     // A version-6 task.
     await insertTask();
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await missColumns()).toEqual([{ task_misses_in_a_row: 0, task_miss_reason: null, task_miss_at: null, task_auto_paused_at: null }]);
     expect(await constraintCount(MISS_REASON_CHECK, 'routines_v1_definitions')).toBe(1);
     expect((await createRoutinesStore(db).findOne({ agentId: 'a', routineId: 'r_task' }))?.noRecentUpdate).toBeNull();
@@ -203,7 +211,7 @@ describe('versioned routines migration', () => {
       if (dropCheck) await sql`ALTER TABLE routines_v1_definitions DROP CONSTRAINT routines_v1_definitions_task_miss_reason_chk`.execute(db);
       await sql`DELETE FROM routines_schema_versions WHERE version = 7`.execute(db);
       await runRoutinesMigration(db);
-      expect(await versions(), `check dropped=${dropCheck}`).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+      expect(await versions(), `check dropped=${dropCheck}`).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
       expect(await constraintCount(MISS_REASON_CHECK, 'routines_v1_definitions'), `check dropped=${dropCheck}`).toBe(1);
       expect(await missColumns(), `check dropped=${dropCheck}`).toEqual([{ task_misses_in_a_row: 2, task_miss_reason: 'interrupted', task_miss_at: at, task_auto_paused_at: null }]);
     }
@@ -216,7 +224,7 @@ describe('versioned routines migration', () => {
     // A version-7 task.
     await insertTask();
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect((await sql`SELECT column_name, data_type, is_nullable FROM information_schema.columns
       WHERE table_schema=current_schema() AND table_name='routines_v1_replies' ORDER BY ordinal_position`.execute(db)).rows).toEqual([
       { column_name: 'reply_id', data_type: 'text', is_nullable: 'NO' },
@@ -240,7 +248,7 @@ describe('versioned routines migration', () => {
     // Finishing version 8 over the table it made keeps its rows.
     await sql`DELETE FROM routines_schema_versions WHERE version = 8`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect((await sql`SELECT reply_id, body FROM routines_v1_replies`.execute(db)).rows).toEqual([{ reply_id: 'reply_1', body: 'I answered Acme.' }]);
     expect(await createRoutinesStore(db).findOne({ agentId: 'a', routineId: 'r_task' })).toMatchObject({ routineId: 'r_task', kind: 'stay-on-top' });
   });
@@ -255,7 +263,7 @@ describe('versioned routines migration', () => {
     await sql`INSERT INTO routines_v1_fires (agent_id,routine_id,dispatch_id,fired_at,trigger_source,conversation_id,status,report_status,report_update) VALUES ('a','r_task','d_done','2030-12-31T23:45:00Z','tick','c_done','ok','on-track','Queue is empty.')`.execute(db);
     await sql`INSERT INTO routines_v1_fires (agent_id,routine_id,dispatch_id,fired_at,trigger_source,conversation_id,status) VALUES ('a','r_gone','d_gone','2030-12-31T23:30:00Z','tick','c_gone','ok')`.execute(db);
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect((await sql`SELECT table_name, data_type, is_nullable FROM information_schema.columns
       WHERE table_schema=current_schema() AND column_name='run_as_user_id' ORDER BY table_name`.execute(db)).rows).toEqual([
       { table_name: 'routines_v1_dispatches', data_type: 'text', is_nullable: 'YES' },
@@ -274,7 +282,7 @@ describe('versioned routines migration', () => {
     await sql`UPDATE routines_v1_definitions SET owner_user_id = 'someone-else' WHERE routine_id = 'r_task'`.execute(db);
     await sql`DELETE FROM routines_schema_versions WHERE version = 9`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await runAs()).toEqual(backfilled);
   });
   it('version 10 adds the reading columns; existing rows read back with none, and a re-run keeps values (TASK-952)', async () => {
@@ -292,7 +300,7 @@ describe('versioned routines migration', () => {
     // A version-9 row.
     await insertTask();
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect((await sql`SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns
       WHERE table_schema=current_schema() AND column_name LIKE '%reading%' ORDER BY table_name, column_name`.execute(db)).rows).toEqual([
       { table_name: 'routines_v1_definitions', column_name: 'task_reading_label', data_type: 'text', is_nullable: 'YES' },
@@ -310,7 +318,7 @@ describe('versioned routines migration', () => {
     await sql`UPDATE routines_v1_definitions SET task_reading_value = 3, task_reading_label = 'Open tickets', task_reading_reported_at = ${at} WHERE routine_id='r_task'`.execute(db);
     await sql`DELETE FROM routines_schema_versions WHERE version = 10`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await reading()).toEqual([{ task_reading_value: 3, task_reading_label: 'Open tickets', task_reading_reported_at: at }]);
   });
   it('version 11 lets a task be get-done and gives every task an empty checklist; a re-run keeps both (TASK-948)', async () => {
@@ -324,7 +332,7 @@ describe('versioned routines migration', () => {
     await insertTask();
     await expect(insertKind('r_early', 'get-done')).rejects.toMatchObject({ code: '23514', constraint: 'routines_v1_definitions_kind_chk' });
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await kindChecks()).toBe(1);
     expect((await sql`SELECT data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='routines_v1_definitions' AND column_name='task_steps'`.execute(db)).rows)
       .toEqual([{ data_type: 'jsonb', is_nullable: 'NO', column_default: "'[]'::jsonb" }]);
@@ -336,7 +344,7 @@ describe('versioned routines migration', () => {
     await sql`UPDATE routines_v1_definitions SET task_steps = ${JSON.stringify(kept)}::jsonb WHERE routine_id = 'r_get_done'`.execute(db);
     await sql`DELETE FROM routines_schema_versions WHERE version = 11`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await kindChecks()).toBe(1);
     expect(await stepsOf('r_get_done')).toEqual(kept);
     await expect(insertKind('r_nope_2', 'nope')).rejects.toMatchObject({ code: '23514', constraint: 'routines_v1_definitions_kind_chk' });
@@ -350,7 +358,7 @@ describe('versioned routines migration', () => {
     // A version-11 task.
     await insertTask();
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect((await sql`SELECT data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='routines_v1_definitions' AND column_name='finish_by'`.execute(db)).rows)
       .toEqual([{ data_type: 'text', is_nullable: 'YES', column_default: null }]);
     expect(await constraintCount(FINISH_BY_CHECK, 'routines_v1_definitions')).toBe(1);
@@ -360,7 +368,7 @@ describe('versioned routines migration', () => {
     await sql`UPDATE routines_v1_definitions SET finish_by = '2026-11-14' WHERE routine_id='r_task'`.execute(db);
     await sql`DELETE FROM routines_schema_versions WHERE version = 12`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await constraintCount(FINISH_BY_CHECK, 'routines_v1_definitions')).toBe(1);
     expect(await finishBy()).toEqual([{ finish_by: '2026-11-14' }]);
   });
@@ -390,7 +398,7 @@ describe('versioned routines migration', () => {
     // A version-12 row.
     await insertTask();
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect((await sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
       WHERE table_schema=current_schema() AND table_name='routines_v1_definitions'
         AND column_name IN ('task_done_claimed_at', 'task_completed_at', 'task_completed_by_user_id') ORDER BY column_name`.execute(db)).rows).toEqual([
@@ -405,7 +413,7 @@ describe('versioned routines migration', () => {
     await sql`UPDATE routines_v1_definitions SET task_done_claimed_at = ${at}, task_completed_at = ${at}, task_completed_by_user_id = 'owner' WHERE routine_id='r_task'`.execute(db);
     await sql`DELETE FROM routines_schema_versions WHERE version = 13`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await doneColumns()).toEqual([{ task_done_claimed_at: at, task_completed_at: at, task_completed_by_user_id: 'owner' }]);
   });
   it('version 14 gives a finish date the zone it was set from, nullable with no default or check; a re-run keeps every value (TASK-955)', async () => {
@@ -417,7 +425,7 @@ describe('versioned routines migration', () => {
     // A version-13 row.
     await insertTask();
     await runRoutinesMigration(db); await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect((await sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
       WHERE table_schema=current_schema() AND table_name='routines_v1_definitions' AND column_name='finish_by_time_zone'`.execute(db)).rows)
       .toEqual([{ column_name: 'finish_by_time_zone', data_type: 'text', is_nullable: 'YES', column_default: null }]);
@@ -426,7 +434,7 @@ describe('versioned routines migration', () => {
     await sql`UPDATE routines_v1_definitions SET finish_by = '2026-10-25', finish_by_time_zone = 'America/Los_Angeles' WHERE routine_id='r_task'`.execute(db);
     await sql`DELETE FROM routines_schema_versions WHERE version = 14`.execute(db);
     await runRoutinesMigration(db);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
     expect(await zoneOf('r_task')).toEqual([{ finish_by: '2026-10-25', finish_by_time_zone: 'America/Los_Angeles' }]);
     // No check of any kind. A zone no calendar has goes in: the read refuses it instead (`storedFinishByTimeZone`,
     // store.ts). So does a zone beside no date: code from before this version clears the date alone (its Remove date,
@@ -516,7 +524,7 @@ describe('version 16 immutable dispatch kinds (TASK-919)', () => {
     await runRoutinesMigration(db);
     expect((await sql`SELECT kind FROM routines_v1_dispatches WHERE dispatch_id='known-stay-on-top'`.execute(db)).rows)
       .toEqual([{ kind: 'stay-on-top' }]);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
   });
 
   it('allows an older binary to omit kind, leaving unknown history refused without a repeat default', async () => {
@@ -534,7 +542,7 @@ describe('version 21 refreshes the untouched skill-reflection seed (TASK-991)', 
   // In the PAST on purpose: the container's now() is real time, so a moved updated_at is later than this.
   const PAST = '2020-01-01T00:00:00Z';
   const reflection = () => db.selectFrom('default_routines_v1').selectAll().where('name', '=', 'skill-reflection').executeTakeFirstOrThrow();
-  /** A version-20 database whose catalog row `shape` has set, upgraded again; returns the row as v21 found it. */
+  /** A version-20 database whose catalog row `shape` has set, taken through version 21 alone; returns the row as v21 found it. */
   const upgradeFromVersion20 = async (shape: () => Promise<unknown>) => {
     await runRoutinesMigration(db);
     await shape();
@@ -546,15 +554,15 @@ describe('version 21 refreshes the untouched skill-reflection seed (TASK-991)', 
 
   it('version 21 swaps the untouched 2026-09-27 reflection seed and moves its seed hash (TASK-991)', async () => {
     await upgradeFromVersion20(() => sql`UPDATE default_routines_v1
-      SET prompt_body=${SKILL_REFLECTION_MARKER_PROMPT}, spec_hash=${SKILL_REFLECTION_MARKER_SEED_HASH}, updated_at=${PAST}
+      SET prompt_body=${SKILL_REFLECTION_MARKER_PROMPT}, spec_hash=${SKILL_REFLECTION_MARKER_SEED_HASH}, enabled=false, updated_at=${PAST}
       WHERE name='skill-reflection'`.execute(db));
     const row = await reflection();
-    expect(row.prompt_body).toBe(SKILL_REFLECTION_PROMPT);
-    expect(row.spec_hash).toBe(SKILL_REFLECTION_SEED_HASH);
+    expect(row.prompt_body).toBe(SKILL_REFLECTION_DAILY_PROMPT);
+    expect(row.spec_hash).toBe(SKILL_REFLECTION_DAILY_SEED_HASH);
     // Moved, so refreshStale re-copies the prompt into every agent's materialized row.
     expect(row.updated_at.getTime()).toBeGreaterThan(Date.parse(PAST));
     expect(row.enabled).toBe(false);
-    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(await versions()).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
   });
 
   it('a pre-v2 database still holding the 2026-09-27 seed ends at the current prompt and seed hash (TASK-991)', async () => {
@@ -566,7 +574,7 @@ describe('version 21 refreshes the untouched skill-reflection seed (TASK-991)', 
     const row = await reflection();
     expect(row.prompt_body).toBe(SKILL_REFLECTION_PROMPT);
     expect(row.spec_hash).toBe(SKILL_REFLECTION_SEED_HASH);
-    expect(row.enabled).toBe(false);
+    expect(row).toMatchObject({ enabled: true, trigger_spec: WEEKLY, interval_seconds: WEEK });
   });
 
   it('version 21 swaps a re-sent seed but keeps the operator\'s hash and switch', async () => {
@@ -576,7 +584,7 @@ describe('version 21 refreshes the untouched skill-reflection seed (TASK-991)', 
       SET prompt_body=${SKILL_REFLECTION_MARKER_PROMPT}, spec_hash='h_operator', enabled=true, updated_at=${PAST}
       WHERE name='skill-reflection'`.execute(db));
     const row = await reflection();
-    expect(row.prompt_body).toBe(SKILL_REFLECTION_PROMPT);
+    expect(row.prompt_body).toBe(SKILL_REFLECTION_DAILY_PROMPT);
     expect(row.spec_hash).toBe('h_operator');
     expect(row.enabled).toBe(true);
     expect(row.updated_at.getTime()).toBeGreaterThan(Date.parse(PAST));
@@ -591,5 +599,230 @@ describe('version 21 refreshes the untouched skill-reflection seed (TASK-991)', 
     expect(row.prompt_body).toBe('my prompt');
     expect(row.spec_hash).toBe(SKILL_REFLECTION_MARKER_SEED_HASH);
     expect(row.updated_at.toISOString()).toBe(new Date(PAST).toISOString());
+  });
+});
+
+describe('version 22 turns the untouched look-back on, once a week', () => {
+  // In the PAST on purpose, as above.
+  const PAST = '2020-01-01T00:00:00Z';
+  const reflection = () => db.selectFrom('default_routines_v1').selectAll().where('name', '=', 'skill-reflection').executeTakeFirstOrThrow();
+  /** A version-21 database whose row is the 2026-10-30 seed with `shape` on top, upgraded. Returns the row before and after. */
+  const upgradeFromVersion21 = async (shape: Partial<{ prompt_body: string; spec_hash: string; enabled: boolean; description: string; every: string; seconds: number }> = {}) => {
+    await runRoutinesMigration(db);
+    const row = {
+      prompt_body: SKILL_REFLECTION_DAILY_PROMPT, spec_hash: SKILL_REFLECTION_DAILY_SEED_HASH, enabled: false,
+      description: SKILL_REFLECTION_DAILY_DESCRIPTION, every: '24h', seconds: 86400, ...shape,
+    };
+    await sql`UPDATE default_routines_v1
+      SET prompt_body=${row.prompt_body}, spec_hash=${row.spec_hash}, enabled=${row.enabled}, description=${row.description},
+          trigger_spec=${JSON.stringify({ kind: 'interval', every: row.every })}::jsonb, interval_seconds=${row.seconds}, updated_at=${PAST}
+      WHERE name='skill-reflection'`.execute(db);
+    await sql`DELETE FROM routines_schema_versions WHERE version = 22`.execute(db);
+    const before = await reflection();
+    await runRoutinesMigration(db);
+    return { before, after: await reflection() };
+  };
+
+  it('knows the released 2026-10-30 seed by its exact text', () => {
+    // The hash of the text that was released, so an edit to the frozen copy can't go unseen.
+    expect(createHash('sha256').update(SKILL_REFLECTION_DAILY_PROMPT).digest('hex'))
+      .toBe('c636b0c946c6349de2587b121de1b6233c9f7805dada6e185355c823b32284aa');
+  });
+
+  it.each([false, true])('a row that is still ours becomes the new seed (enabled=%s before)', async (enabled) => {
+    const { after } = await upgradeFromVersion21({ enabled });
+    expect(after).toMatchObject({
+      enabled: true, trigger_spec: WEEKLY, interval_seconds: WEEK,
+      prompt_body: SKILL_REFLECTION_PROMPT, spec_hash: SKILL_REFLECTION_SEED_HASH,
+      silence_token: 'REFLECTION_DONE', conversation: 'per-fire',
+    });
+    expect(after.description).not.toBe(SKILL_REFLECTION_DAILY_DESCRIPTION);
+    // Moved, so that refreshStale copies it into every agent's own row.
+    expect(after.updated_at.getTime()).toBeGreaterThan(Date.parse(PAST));
+  });
+
+  it('an upgraded row and a fresh one are the same', async () => {
+    const { after } = await upgradeFromVersion21();
+    await sql`DROP SCHEMA public CASCADE; CREATE SCHEMA public`.execute(db);
+    await runRoutinesMigration(db);
+    const { created_at: _a, updated_at: _b, ...fresh } = await reflection();
+    expect(after).toMatchObject(fresh);
+  });
+
+  // Saving the row in Admin sends the whole definition, so the hash is theirs even when the words are ours.
+  it.each([
+    { enabled: true, every: '24h', seconds: 86400 },
+    { enabled: false, every: '48h', seconds: 172800 },
+  ])('an admin who saved the row keeps their switch and rhythm ($enabled, $every), and gets the new words', async (theirs) => {
+    const { after } = await upgradeFromVersion21({ ...theirs, spec_hash: 'h_admin' });
+    expect(after).toMatchObject({
+      enabled: theirs.enabled, trigger_spec: { kind: 'interval', every: theirs.every }, interval_seconds: String(theirs.seconds),
+      spec_hash: 'h_admin', prompt_body: SKILL_REFLECTION_PROMPT,
+    });
+    expect(after.updated_at.getTime()).toBeGreaterThan(Date.parse(PAST));
+  });
+
+  it('leaves an admin’s own description alone', async () => {
+    const { after } = await upgradeFromVersion21({ spec_hash: 'h_admin', description: 'Our weekly look-back.' });
+    expect(after.description).toBe('Our weekly look-back.');
+  });
+
+  it.each([
+    { enabled: true, spec_hash: 'h_admin' },
+    { enabled: false, spec_hash: 'h_admin' },
+    { enabled: false, spec_hash: SKILL_REFLECTION_DAILY_SEED_HASH },
+  ])('leaves an admin’s own prompt alone, whole row ($enabled, $spec_hash)', async (theirs) => {
+    const { before, after } = await upgradeFromVersion21({ ...theirs, prompt_body: 'my prompt' });
+    expect(after).toEqual(before);
+  });
+
+  it('doesn’t bring it back for an admin who deleted it', async () => {
+    await runRoutinesMigration(db);
+    await db.deleteFrom('default_routines_v1').where('name', '=', 'skill-reflection').execute();
+    await sql`DELETE FROM routines_schema_versions WHERE version = 22`.execute(db);
+    await runRoutinesMigration(db);
+    expect(await db.selectFrom('default_routines_v1').select('name').execute()).toEqual([{ name: 'heartbeat' }]);
+  });
+
+  it('an agent whose owner switched it off stays off, through the migration and the refresh after it', async () => {
+    await runRoutinesMigration(db);
+    await sql`INSERT INTO agent_default_routine_overrides_v1 (agent_id,default_routine_id,owner_user_id,enabled) VALUES ('off','skill-reflection','owner',false)`.execute(db);
+    await upgradeFromVersion21();
+    const store = createRoutinesStore(db);
+    const now = new Date();
+    await store.materializeMissing({ agents: [{ agentId: 'off', ownerUserId: 'owner' }, { agentId: 'on', ownerUserId: 'owner' }], now });
+    await store.refreshStale({ now });
+    expect(await store.isAgentDefaultEnabled({ agentId: 'off', defaultRoutineId: 'skill-reflection' })).toBe(false);
+    const names = async (agentId: string) => (await store.list({ agentId })).map(r => r.name).sort();
+    expect(await names('off')).toEqual(['heartbeat']);
+    expect(await names('on')).toEqual(['heartbeat', 'skill-reflection']);
+  });
+});
+
+describe('version 23 marks the runs that are a look-back', () => {
+  // This branch's version 22 had the column for a while, so a development database may have it.
+  it.each([
+    ['a database from version 21', 21, false],
+    ['one with version 22', 22, false],
+    ['one with version 22 and the column', 22, true],
+  ])('%s: by what each was accepted as. One it can’t place stays unknown', async (_name, from, hasColumn) => {
+    await runRoutinesMigration(db);
+    const store = createRoutinesStore(db);
+    const now = new Date();
+    await store.materializeMissing({ agents: ['a', 'b', 'c'].map(agentId => ({ agentId, ownerUserId: 'owner' })), now });
+    const defaults = (await sql<{ agent_id: string; routine_id: string; name: string; revision: string }>`SELECT agent_id, routine_id, name, revision FROM routines_v1_definitions`.execute(db)).rows;
+    const accept = async (agentId: string, name: string) => {
+      const row = defaults.find(d => d.agent_id === agentId && d.name === name)!;
+      return (await store.acceptDispatch({ agentId, routineId: row.routine_id, expectedRevision: row.revision, actorUserId: 'owner', requestId: `${agentId}-${name}`, source: 'tick', now }))!.accepted.dispatchId;
+    };
+    const lookBack = await accept('a', 'skill-reflection');
+    const heartbeat = await accept('a', 'heartbeat');
+    const noReceipt = await accept('b', 'skill-reflection');
+    const theirs = 'theirs';
+    await sql`INSERT INTO routines_v1_dispatches (dispatch_id, agent_id, routine_id, revision, req_id, accepted_at, trigger_source) VALUES (${theirs}, 'a', 'rtn_1', 'rev', 'r', ${now}, 'tick')`.execute(db);
+    const marks = async () => Object.fromEntries((await db.selectFrom('routines_v1_dispatches').select(['dispatch_id', 'look_back']).execute()).map(row => [row.dispatch_id, row.look_back]));
+    // Written down when it is accepted.
+    expect(await marks()).toEqual({ [lookBack]: true, [heartbeat]: false, [noReceipt]: true, [theirs]: null });
+
+    // As that version left them, with names that say something else by now.
+    await sql`DELETE FROM routines_v1_requests WHERE agent_id='b'`.execute(db);
+    await sql`UPDATE routines_v1_definitions SET name='weekly-news' WHERE agent_id='a' AND name='skill-reflection'`.execute(db);
+    await sql`UPDATE routines_v1_definitions SET name='skill-reflection' WHERE agent_id='a' AND name='heartbeat'`.execute(db);
+    if (!hasColumn) await sql`ALTER TABLE routines_v1_dispatches DROP COLUMN look_back`.execute(db);
+    await sql`DELETE FROM routines_schema_versions WHERE version > ${from}`.execute(db);
+    await runRoutinesMigration(db);
+    // What was written down when it was accepted is never worked out again.
+    const expected = { [lookBack]: true, [heartbeat]: false, [noReceipt]: hasColumn ? true : null, [theirs]: false };
+    expect(await marks()).toEqual(expected);
+    // And a run can be accepted.
+    const c = defaults.find(d => d.agent_id === 'c' && d.name === 'heartbeat')!;
+    await sql`UPDATE routines_v1_definitions SET definition_updated_at=now() WHERE agent_id='c'`.execute(db);
+    const { dispatchId } = (await store.acceptDispatch({ agentId: 'c', routineId: c.routine_id, expectedRevision: c.revision, actorUserId: 'owner', requestId: 'later', source: 'tick', now }))!.accepted;
+    expect(await marks()).toEqual({ ...expected, [dispatchId]: false });
+
+    // A second pass changes nothing.
+    await sql`DELETE FROM routines_schema_versions WHERE version > ${from}`.execute(db);
+    await runRoutinesMigration(db);
+    expect(await marks()).toEqual({ ...expected, [dispatchId]: false });
+  });
+});
+
+describe('version 23 lets go of the defaults that were never due again', () => {
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  const REFLECTION = 'skill-reflection';
+  const HEARTBEAT = 'heartbeat';
+  /** The agents whose `name` is due at `now`, and has its run then. */
+  const claim = async (name: string, now: Date) => {
+    const store = createRoutinesStore(db);
+    await store.refreshStale({ now });
+    const due = await store.claimDue({ now, limit: 1000, claimWindowMinutes: 5, lookBackAgentIds: agents });
+    for (const row of due) await store.advance({ agentId: row.agentId, routineId: row.routineId, expectedRevision: row.revision, nextRunAt: null, lastRunAt: now });
+    return due.filter(row => row.name === name).map(row => row.agentId);
+  };
+  const agents = Array.from({ length: 96 }, (_unused, i) => `agent-${i}`);
+  /**
+   * Version 22 with 96 agents that have both defaults, last run 40 days ago. An admin
+   * saved `name` since, and the copy each agent has is as old hosts wrote it: its time
+   * went through a JS Date, so it is short of the microseconds.
+   */
+  const stuck = async (name: string) => {
+    await runRoutinesMigration(db);
+    const store = createRoutinesStore(db);
+    const then = new Date(Date.now() - 40 * DAY);
+    await store.materializeMissing({ agents: agents.map(agentId => ({ agentId, ownerUserId: 'owner' })), now: then });
+    await sql`UPDATE routines_v1_definitions SET last_run_at=${then}`.execute(db);
+    await sql`UPDATE default_routines_v1 SET prompt_body='theirs', spec_hash='h_admin', updated_at=date_trunc('milliseconds', now() - interval '39 days') + interval '456 microseconds' WHERE name=${name}`.execute(db);
+    await sql`UPDATE routines_v1_definitions r SET prompt_body='theirs', spec_hash='h_admin', definition_updated_at=date_trunc('milliseconds', d.updated_at)
+      FROM default_routines_v1 d WHERE d.default_routine_id=r.definition_id AND d.name=${name}`.execute(db);
+    await sql`DELETE FROM routines_schema_versions WHERE version = 23`.execute(db);
+  };
+
+  it.each([[HEARTBEAT, 24], [REFLECTION, 168]])('%s: each agent has one run, spread over its %i hours, and then its own rhythm', async (name, hours) => {
+    await stuck(name);
+    await runRoutinesMigration(db);
+    const released = Date.now();
+    const at = (hour: number) => new Date(released + hour * HOUR);
+    const first = await claim(name, at(0));
+    expect(first.length).toBeLessThan(8);
+    const ran = [...first];
+    let most = first.length;
+    const step = hours / 24;
+    for (let i = 1; i <= 24; i++) {
+      const now = await claim(name, at(i * step));
+      most = Math.max(most, now.length);
+      ran.push(...now);
+    }
+    expect([...ran].sort()).toEqual([...agents].sort());
+    expect(most).toBeLessThan(14);
+    // From here on they run a full interval after that first one, as ever.
+    expect((await claim(name, at(hours + step))).length).toBeLessThan(14);
+  });
+
+  it('leaves alone a copy that is right, and one that is really old', async () => {
+    await runRoutinesMigration(db);
+    const store = createRoutinesStore(db);
+    await store.materializeMissing({ agents: [{ agentId: 'a', ownerUserId: 'owner' }], now: new Date() });
+    // Saved after the copy was made: this one is for the next refresh, with the new words.
+    await sql`UPDATE default_routines_v1 SET prompt_body='theirs', updated_at=now() + interval '1 second' WHERE name=${HEARTBEAT}`.execute(db);
+    const copies = async () => (await sql`SELECT name, definition_updated_at::text, prompt_body FROM routines_v1_definitions ORDER BY name`.execute(db)).rows;
+    const before = await copies();
+    await sql`DELETE FROM routines_schema_versions WHERE version = 23`.execute(db);
+    await runRoutinesMigration(db);
+    expect(await copies()).toEqual(before);
+  });
+
+  it('versions 22 and 23 together: an agent that had the look-back already gets the new one, and runs it', async () => {
+    await runRoutinesMigration(db);
+    const store = createRoutinesStore(db);
+    // An admin had turned the old one on, so its agent has a copy.
+    await sql`UPDATE default_routines_v1 SET prompt_body=${SKILL_REFLECTION_DAILY_PROMPT}, spec_hash='h_admin', enabled=true WHERE name=${REFLECTION}`.execute(db);
+    await store.materializeMissing({ agents: [{ agentId: 'a', ownerUserId: 'owner' }], now: new Date(Date.now() - 40 * DAY) });
+    await sql`DELETE FROM routines_schema_versions WHERE version > 21`.execute(db);
+    await runRoutinesMigration(db);
+    const now = new Date(Date.now() + 7 * DAY);
+    await store.refreshStale({ now });
+    const [due] = (await store.claimDue({ now, limit: 10, claimWindowMinutes: 5, lookBackAgentIds: ['a'] })).filter(row => row.name === REFLECTION);
+    expect(due).toMatchObject({ agentId: 'a', promptBody: SKILL_REFLECTION_PROMPT });
   });
 });

@@ -22,9 +22,8 @@
  *
  * SECURITY: the keys are password fields, never rendered or logged.
  */
-import { useEffect, useState } from 'react';
-import { getConnector, type Connector } from '@/lib/connectors';
 import { HttpError } from '@/lib/http';
+import { useConnector } from '@/lib/use-connector';
 import { workspaceApi, type AgentConnectorKey } from '@/lib/workspace-api';
 import { AddKeyDialog } from './AddKeyDialog';
 
@@ -54,26 +53,7 @@ export function AgentKeyDialog({
   onOpenChange,
   onSaved,
 }: AgentKeyDialogProps) {
-  const base = isAdmin ? '/admin/connectors' : '/settings/connectors';
-  const [connector, setConnector] = useState<Connector | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    setConnector(null);
-    setFailed(false);
-    getConnector(connectorId, base)
-      .then((c) => {
-        if (!cancelled) setConnector(c);
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [connectorId, base, attempt]);
+  const { connector, failed, retry } = useConnector(connectorId, isAdmin);
 
   async function save(keys: AgentConnectorKey[]) {
     try {
@@ -98,7 +78,7 @@ export function AgentKeyDialog({
       connector={connector}
       connectorName={connectorName}
       failed={failed}
-      onRetry={() => setAttempt((n) => n + 1)}
+      onRetry={retry}
       agentName={agentName}
       teamAgent={teamAgent}
       open

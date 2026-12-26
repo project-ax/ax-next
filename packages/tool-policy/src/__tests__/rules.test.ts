@@ -38,25 +38,50 @@ describe('BUILTIN_RULES', () => {
     expect(BUILTIN_RULES.some((r) => r.verdict === 'hold')).toBe(true);
   });
 
-  it('holds request_capability when nobody is there to answer its own card', () => {
-    // The call's only effect is a card, and Allow on that card is what grants.
+  it('holds request_connector only when nobody is there to answer its card', () => {
+    // The call's only effect is a card, and Add on that card is what grants.
     // When someone is there to answer it, the card asks, and `@ax/decisions`
     // lets the call run (TASK-1135). The hold is for a turn nobody is there to
     // answer: a routine's own run, or an outsider's turn. So AW-4's canary no
     // longer builds on this rule: it takes the first hold rule WITHOUT the
     // flag.
-    const rule = BUILTIN_RULES.find((r) => r.match.tool === 'request_capability');
-    expect(rule).toBeDefined();
-    expect(rule!.verdict).toBe('hold');
-    expect(rule!.holdsOnlyUnattended).toBe(true);
+    const rule = BUILTIN_RULES.find((r) => r.match.tool === 'request_connector');
+    expect(rule).toMatchObject({
+      id: 'connectors.request',
+      providedBy: 'host',
+      verdict: 'hold',
+      capability: 'use a connector it doesn\'t have yet',
+      holdsOnlyUnattended: true,
+    });
   });
 
-  it('holdsOnlyUnattended is on skills.request-capability alone, and only a hold may carry it', () => {
+  it('lets skill_propose run: it saves nothing, and the card it makes is the question', () => {
+    // A hold here would ask twice, the first time without showing the skill.
+    expect(BUILTIN_RULES.filter((r) => r.match.tool === 'skill_propose')).toEqual([
+      {
+        id: 'skills.propose',
+        match: { tool: 'skill_propose' },
+        providedBy: 'host',
+        verdict: 'allow',
+        capability: 'offer you a skill to read and save',
+        subject: 'agent',
+        provenance: 'rule',
+      },
+    ]);
+  });
+
+  it('has no rule for finding or asking for a skill: no agent is offered those tools', () => {
+    const tools = BUILTIN_RULES.map((r) => r.match.tool);
+    expect(tools).not.toContain('request_capability');
+    expect(tools).not.toContain('search_catalog');
+  });
+
+  it('holdsOnlyUnattended is on the one card-raising request alone, and only a hold may carry it', () => {
     // The flag RELAXES a hold, so the list of rules carrying it is pinned
     // exactly. A new entry is a new tool whose hold an attended turn skips,
     // and that needs a reviewed change here, not a quiet one-line flag.
     const flagged = BUILTIN_RULES.filter((r) => r.holdsOnlyUnattended === true);
-    expect(flagged.map((r) => r.id)).toEqual(['skills.request-capability']);
+    expect(flagged.map((r) => r.id)).toEqual(['connectors.request']);
     for (const rule of flagged) {
       expect(rule.verdict, rule.id).toBe('hold');
     }
@@ -80,7 +105,6 @@ describe('BUILTIN_RULES', () => {
       'web.search',
       'memory.note',
       'memory.recall',
-      'skills.search-catalog',
       'artifacts.publish',
       'visuals.show',
     ]);
@@ -327,8 +351,7 @@ describe('BUILTIN_RULES', () => {
         'memory_note',
         'memory_recall',
         'memory_use',
-        'request_capability',
-        'search_catalog',
+        'request_connector',
         'show_visual',
         'skill_propose',
         'web_extract',

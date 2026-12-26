@@ -1,4 +1,5 @@
 import { dump as yamlDump } from 'js-yaml';
+import { dumpAsWritten, loadAsWritten } from './as-written.js';
 
 /**
  * Serialize a skill manifest (the YAML that goes BETWEEN the --- fences).
@@ -17,6 +18,8 @@ import { dump as yamlDump } from 'js-yaml';
  */
 export function buildSkillManifestYaml(input: {
   id: string;
+  /** The name people see. When given, it wins over a leftover `extra.title`. */
+  title?: string;
   description: string;
   version: number;
   /** Soft-dependency connector-id reference list (defaults to none). */
@@ -30,6 +33,7 @@ export function buildSkillManifestYaml(input: {
   // source of truth and always wins, so a crafted `extra.name` can't shadow it.
   const doc: Record<string, unknown> = {
     name: input.id,
+    ...(input.title !== undefined ? { title: input.title } : {}),
     description: input.description,
     version: input.version,
   };
@@ -42,8 +46,44 @@ export function buildSkillManifestYaml(input: {
   // round-trips it THROUGH `extra` (parseSkillManifest surfaces it as the typed
   // `sourceUrl`, the editor folds it back into `extra` before rebuilding).
   const canonical = new Set(['name', 'description', 'version', 'connectors']);
+  if (input.title !== undefined) canonical.add('title');
   for (const [k, v] of Object.entries(input.extra ?? {})) {
     if (!canonical.has(k)) doc[k] = v;
   }
   return yamlDump(doc, { noRefs: true });
+}
+
+/**
+ * The same manifest with these keys changed. Every other key is kept, whether we
+ * model it or not, and so is its value, down to `1.0` and long numbers. YAML
+ * comments are dropped, because the text is written out afresh. It comes back
+ * untouched when nothing changes.
+ *
+ * YAML aliases stay aliases (no `noRefs`, unlike above). Skill text is
+ * untrusted, and written out in full a few nested aliases are gigabytes.
+ */
+export function editSkillManifest(
+  manifestYaml: string,
+  changes: { name?: string; title?: string; description?: string; connectors?: readonly string[] },
+): string {
+  const doc = loadAsWritten(manifestYaml) as Record<string, unknown>;
+  const { connectors, ...rest } = changes;
+  const sameConnectors = connectors === undefined || sameList(doc['connectors'] ?? [], connectors);
+  if (sameConnectors && Object.entries(rest).every(([key, value]) => doc[key] === value)) return manifestYaml;
+  const edited: Record<string, unknown> = { ...doc, ...rest };
+  if (!sameConnectors) {
+    // A skill that names none leaves the key out, as `buildSkillManifestYaml` does.
+    delete edited['connectors'];
+    if (connectors.length > 0) edited['connectors'] = [...connectors];
+  }
+  return dumpAsWritten(edited);
+}
+
+function sameList(value: unknown, list: readonly string[]): boolean {
+  return Array.isArray(value) && value.length === list.length && list.every((item, i) => value[i] === item);
+}
+
+/** {@link editSkillManifest} for another `name:`, and another `title:` if you give one. */
+export function renameSkillManifest(manifestYaml: string, id: string, title?: string): string {
+  return editSkillManifest(manifestYaml, { name: id, ...(title === undefined ? {} : { title }) });
 }

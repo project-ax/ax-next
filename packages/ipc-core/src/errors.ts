@@ -1,4 +1,4 @@
-import { PluginError } from '@ax/core';
+import { faultLogFields, PluginError } from '@ax/core';
 import type { IpcErrorCode } from '@ax/ipc-protocol';
 import type { HandlerErr } from './handlers/types.js';
 
@@ -156,6 +156,25 @@ export function logInternalError(
     base.err = new Error(String(err));
   }
   logger.error('ipc_dispatch_internal_error', base);
+}
+
+/**
+ * The answer for a service hook that failed, plus one log line with codes only.
+ * For hooks that handle people's own text: a failure's message can quote it, and
+ * `logInternalError` writes the message out. An expected refusal (4xx) is a
+ * warning; anything else is an error.
+ */
+export function hookFault(
+  logger: Record<'warn' | 'error', (msg: string, bindings?: Record<string, unknown>) => void>,
+  action: string,
+  err: unknown,
+  fields: Record<string, unknown> = {},
+): HandlerErr {
+  const answer = err instanceof PluginError ? mapPluginError(err) : internalError();
+  const line = { action, ...fields, ...faultLogFields(err) };
+  if (answer.status >= 500) logger.error('ipc_dispatch_internal_error', line);
+  else logger.warn('ipc_dispatch_refused', line);
+  return answer;
 }
 
 // Internal re-exports so handlers don't need to know which file the type

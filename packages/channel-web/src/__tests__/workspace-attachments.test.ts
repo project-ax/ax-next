@@ -9,7 +9,7 @@
  * the two behaviours worth guarding hardest are:
  *
  *  1. A file that did not upload MUST NOT be silently dropped from the send.
- *     `sendable` is asserted as an exact id array everywhere below, because
+ *     `sendableFiles` is asserted as an exact id array everywhere below, because
  *     a leaked-in id is how "we sent your message without your file" happens.
  *  2. The upload endpoint's JSON `{error}` string MUST NOT reach the DOM.
  *     `attachmentFailureSentence` maps through a fixed lookup; the
@@ -32,8 +32,11 @@ import {
   ATTACHMENT_SEND_BLOCKED_FAILED,
   ATTACHMENT_SEND_BLOCKED_UPLOADING,
   attachmentFailureSentence,
+  sendableFiles,
   useWorkspaceAttachments,
+  type WorkspaceAttachments,
 } from '@/lib/workspace-attachments';
+import { changeDraft, START_PAGE } from '@/lib/workspace-draft-store';
 
 vi.mock('@/lib/attachment-upload', async (importOriginal) => {
   // Only `uploadAttachment` is faked. `AttachmentUploadError` stays the REAL
@@ -122,20 +125,20 @@ beforeEach(() => {
 });
 
 /**
- * The ids `sendable` carries, in order. TASK-424 widened that list from bare
+ * The ids `sendableFiles` carries, in order. TASK-424 widened that list from bare
  * ids to `{ attachmentId, displayName, mediaType }` — the composer's chips are
  * gone by the time the transcript has to name the file, so the name travels
  * with the id. Every assertion below is about WHICH files are sendable and in
  * what order, which is the ids, so they read through this rather than being
  * rewritten into object literals that would hide the ordering they pin.
  */
-function sendableIds(v: { sendable: readonly { attachmentId: string }[] }): string[] {
-  return v.sendable.map((a) => a.attachmentId);
+function sendableIds(v: WorkspaceAttachments): string[] {
+  return sendableFiles(v.attachments).map((a) => a.attachmentId);
 }
 
 describe('useWorkspaceAttachments — the happy path', () => {
   it('shows an uploading chip immediately, then the server-minted id', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     const file = textFile();
 
     act(() => result.current.add([file]));
@@ -167,7 +170,7 @@ describe('useWorkspaceAttachments — the happy path', () => {
   });
 
   it('keeps a file with no MIME type sendable as a generic binary', () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([new File(['x'], 'mystery', { type: '' })]));
     expect(result.current.attachments[0]!.contentType).toBe(
       'application/octet-stream',
@@ -175,7 +178,7 @@ describe('useWorkspaceAttachments — the happy path', () => {
   });
 
   it('moves progress as the upload reports it', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
     expect(result.current.attachments[0]!.progress).toBe(0);
 
@@ -187,7 +190,7 @@ describe('useWorkspaceAttachments — the happy path', () => {
   });
 
   it('sends ids in pick order, not upload-completion order', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile('first.txt'), textFile('second.txt')]));
     expect(result.current.attachments.map((a) => a.name)).toEqual([
       'first.txt',
@@ -206,7 +209,7 @@ describe('useWorkspaceAttachments — the happy path', () => {
   });
 
   it('accepts a FileList, which is what a real <input type=file> hands over', () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add(fileList(textFile('picked.txt'))));
     expect(result.current.attachments.map((a) => a.name)).toEqual([
       'picked.txt',
@@ -216,7 +219,7 @@ describe('useWorkspaceAttachments — the happy path', () => {
 
 describe('useWorkspaceAttachments — a failed upload', () => {
   it('marks the chip failed and keeps its id out of the send', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
 
     await act(async () => {
@@ -241,7 +244,7 @@ describe('useWorkspaceAttachments — a failed upload', () => {
   });
 
   it('never puts the server’s own error string on the chip', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
     await act(async () => {
       pending[0]!.reject(
@@ -331,7 +334,7 @@ describe('attachmentFailureSentence', () => {
 
 describe('useWorkspaceAttachments — retry', () => {
   it('re-uploads the same File under the same id and clears the message', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     const file = textFile();
     act(() => result.current.add([file]));
     const id = result.current.attachments[0]!.id;
@@ -365,7 +368,7 @@ describe('useWorkspaceAttachments — retry', () => {
   });
 
   it('is a no-op for an id that is not failed', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
     const id = result.current.attachments[0]!.id;
     act(() => result.current.retry(id)); // still uploading
@@ -377,7 +380,7 @@ describe('useWorkspaceAttachments — retry', () => {
 
 describe('useWorkspaceAttachments — remove', () => {
   it('drops the chip', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
     const id = result.current.attachments[0]!.id;
     act(() => result.current.remove(id));
@@ -387,7 +390,7 @@ describe('useWorkspaceAttachments — remove', () => {
   });
 
   it('a late upload for a removed chip does not resurrect it', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
     const id = result.current.attachments[0]!.id;
     act(() => result.current.remove(id));
@@ -402,7 +405,7 @@ describe('useWorkspaceAttachments — remove', () => {
   it('a late upload for a removed chip does not clobber a surviving one', async () => {
     // The discriminating version: a positional write (`next[i] = …`) rather
     // than an id lookup survives the single-chip case above and dies here.
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile('doomed.txt'), textFile('kept.txt')]));
     const doomedId = result.current.attachments[0]!.id;
     const keptId = result.current.attachments[1]!.id;
@@ -423,7 +426,7 @@ describe('useWorkspaceAttachments — remove', () => {
   });
 
   it('a late FAILURE for a removed chip does not resurrect it either', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
     const id = result.current.attachments[0]!.id;
     act(() => result.current.remove(id));
@@ -442,18 +445,18 @@ describe('useWorkspaceAttachments — remove', () => {
 
 describe('useWorkspaceAttachments — sendBlock', () => {
   it('is null with nothing attached', () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     expect(result.current.sendBlock).toBeNull();
   });
 
   it('reports the wait while an upload is in flight', () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
     expect(result.current.sendBlock).toBe(ATTACHMENT_SEND_BLOCKED_UPLOADING);
   });
 
   it('prefers the failure over the wait, because the failure needs a decision', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile('bad.txt'), textFile('slow.txt')]));
 
     await act(async () => {
@@ -470,7 +473,7 @@ describe('useWorkspaceAttachments — sendBlock', () => {
   });
 
   it('clears once everything has landed', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile('a.txt'), textFile('b.txt')]));
     await act(async () => {
       pending[0]!.resolve(serverResult('att-a'));
@@ -497,9 +500,11 @@ describe('useWorkspaceAttachments — sendBlock', () => {
   });
 });
 
-describe('useWorkspaceAttachments — clear', () => {
+describe('useWorkspaceAttachments — once the message is sent', () => {
+  const sent = () => changeDraft(START_PAGE, () => ({ files: [] }));
+
   it('empties the chips and the ids', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile('a.txt'), textFile('b.txt')]));
     await act(async () => {
       pending[0]!.resolve(serverResult('att-a'));
@@ -509,7 +514,7 @@ describe('useWorkspaceAttachments — clear', () => {
       expect(sendableIds(result.current)).toEqual(['att-a', 'att-b']),
     );
 
-    act(() => result.current.clear());
+    act(sent);
 
     expect(result.current.attachments).toEqual([]);
     expect(sendableIds(result.current)).toEqual([]);
@@ -517,10 +522,10 @@ describe('useWorkspaceAttachments — clear', () => {
   });
 
   it('leaves nothing behind that a later retry could re-upload', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add([textFile()]));
     const id = result.current.attachments[0]!.id;
-    act(() => result.current.clear());
+    act(sent);
     act(() => result.current.retry(id));
     expect(upload).toHaveBeenCalledTimes(1);
     expect(result.current.attachments).toEqual([]);
@@ -543,7 +548,7 @@ describe('useWorkspaceAttachments — clear', () => {
 */
 describe('useWorkspaceAttachments — a response with no attachment id', () => {
   it('fails the chip instead of calling it ready, and keeps the id off the wire', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add(fileList(textFile())));
     await waitFor(() => expect(pending).toHaveLength(1));
 
@@ -573,7 +578,7 @@ describe('useWorkspaceAttachments — a response with no attachment id', () => {
     is guarding above it.
   */
   it('never puts a non-string id on the wire, whatever settled the chip', async () => {
-    const { result } = renderHook(() => useWorkspaceAttachments());
+    const { result } = renderHook(() => useWorkspaceAttachments(START_PAGE));
     act(() => result.current.add(fileList(textFile())));
     await waitFor(() => expect(pending).toHaveLength(1));
 

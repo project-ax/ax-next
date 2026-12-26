@@ -21,16 +21,17 @@ import { grantKey, type WorkspaceGrant } from '../workspace-grant-store';
 import type { PermissionRequest } from '../../server/types';
 import type { WorkspaceRoute } from '../workspace-route';
 
-const skill = (skillId = 'linear'): PermissionRequest => ({
-  kind: 'skill',
-  skillId,
-  description: 'File and read Linear issues',
-  hosts: ['api.linear.app'],
-  slots: [],
+const connector = (connectorId = 'linear'): PermissionRequest => ({
+  kind: 'connector',
+  connectorId,
+  name: 'Linear',
+  needs: 'sign-in',
 });
 
-const grant = (agentId = 'a-quill', request = skill()): WorkspaceGrant => ({
-  key: grantKey(request),
+const host = (name = 'example.org'): PermissionRequest => ({ kind: 'host', host: name, sessionId: 's-1' });
+
+const grant = (agentId = 'a-quill', request = host()): WorkspaceGrant => ({
+  key: grantKey(request, agentId),
   request,
   agentId,
   conversationId: 'cnv-1',
@@ -84,6 +85,17 @@ describe('the thread is the exception', () => {
   });
 });
 
+describe('a connector grant stays put behind another tab', () => {
+  // Its answer is given in more than one place: a sign-in opens over (or in
+  // front of) this tab, and a key is copied out of another one. Dropping the
+  // row then would drop the sign-in we are waiting for, or the open form.
+  test('hidden or not, its own agent’s thread keeps it', () => {
+    const at = (id: string) => ({ route: { kind: 'agent', id, tab: 'chat' } as WorkspaceRoute, visible: false });
+    expect(grantBelongsInThread(grant('a-quill', connector()), at('a-quill'))).toBe(true);
+    expect(grantBelongsInThread(grant('a-quill', connector()), at('a-scout'))).toBe(false);
+  });
+});
+
 describe('threadGrants — a filter, never a copy', () => {
   test('it hands back the very same row objects', () => {
     // If this were a map/clone, the card in the thread and the row in the queue
@@ -98,15 +110,15 @@ describe('threadGrants — a filter, never a copy', () => {
   });
 
   test('it picks only the open thread’s own grants out of a mixed queue', () => {
-    const mine = grant('a-quill', skill('linear'));
-    const theirs = grant('a-scout', skill('github'));
+    const mine = grant('a-quill', connector('linear'));
+    const theirs = grant('a-scout', connector('github'));
 
     expect(threadGrants([mine, theirs], there('a-quill'))).toEqual([mine]);
     expect(threadGrants([mine, theirs], there('a-scout'))).toEqual([theirs]);
   });
 
   test('it takes nothing at all when nobody is looking', () => {
-    const rows = [grant('a-quill'), grant('a-scout', skill('github'))];
+    const rows = [grant('a-quill'), grant('a-scout', host('example.net'))];
 
     expect(
       threadGrants(rows, {

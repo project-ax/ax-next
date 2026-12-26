@@ -27,6 +27,7 @@ import {
 } from '../../server/routes-workspace.js';
 import type { RouteRequest, RouteResponse } from '../../server/routes-chat.js';
 import type { DecisionTask } from '../../lib/workspace-types.js';
+import { messageText } from '../../lib/skill-line.js';
 import { describeCheckIns } from '../../lib/task-schedule.js';
 import {
   ROUTINE_DEFINITION_MAX_BYTES,
@@ -2151,6 +2152,74 @@ describe('channel-web agent-workspace BFF', () => {
   });
 
   /*
+    A connector card can be answered in one place and still be on screen in
+    another. Pressing Add there must not re-send a request that was already
+    finished, so the page asks whether the person has said anything since.
+  */
+  describe('connectorAsks: has the person said anything since the agent asked?', () => {
+    const said = (turnIndex: number, at: string, role: 'user' | 'assistant' = 'user') => ({
+      turnId: `t${turnIndex}`,
+      turnIndex,
+      role,
+      contentBlocks: [{ type: 'text', text: `turn ${turnIndex}` }],
+      createdAt: `2026-08-01T10:${at}.000Z`,
+    });
+    const asked = (connectorId: string, at: string, over: Record<string, unknown> = {}) => ({
+      kind: 'permission-card',
+      key: `connector:${connectorId}`,
+      payload: { kind: 'connector', connectorId, name: 'Help desk', needs: 'nothing', ...over },
+      createdAt: `2026-08-01T10:${at}.000Z`,
+    });
+    async function asksIn(turns: unknown[], events: unknown[]): Promise<unknown> {
+      registerAuth({ id: 'u1', isAdmin: false });
+      conversations = [conv({ conversationId: 'c1', agentId: 'a1' })];
+      turnsByConversation.set('c1', turns);
+      eventsByConversation.set('c1', events);
+      const { res, captured } = mkRes();
+      await makeWorkspaceHandlers({ bus, initCtx }).agentDetail(mkReq({ agentId: 'a1' }), res);
+      expect(captured.statusCode).toBe(200);
+      return (captured.body as { connectorAsks?: unknown }).connectorAsks;
+    }
+
+    it('nothing after the ask but the agent: not followed', async () => {
+      expect(
+        await asksIn([said(0, '00:00'), said(1, '00:09', 'assistant')], [asked('help-desk', '00:05')]),
+      ).toEqual([{ connectorId: 'help-desk', followed: false }]);
+    });
+
+    it('a message of theirs after it: followed, each ask on its own', async () => {
+      expect(
+        await asksIn(
+          [said(0, '00:00'), said(1, '00:09', 'assistant'), said(2, '05:00'), said(3, '05:09', 'assistant')],
+          [asked('help-desk', '00:05'), asked('calendar', '05:05')],
+        ),
+      ).toEqual([
+        { connectorId: 'help-desk', followed: true },
+        { connectorId: 'calendar', followed: false },
+      ]);
+    });
+
+    it('nothing is said about a card that is not a connector, or one it cannot date', async () => {
+      expect(
+        await asksIn(
+          [said(0, '00:00')],
+          [
+            { kind: 'permission-card', key: 'skill:linear', payload: { kind: 'skill', skillId: 'linear' }, createdAt: '2026-08-01T10:00:05.000Z' },
+            asked('../x', '00:05'),
+            { ...asked('help-desk', '00:05'), createdAt: 'yesterday' },
+          ],
+        ),
+      ).toEqual([]);
+    });
+
+    it('a turn it cannot date counts as one: when unsure, nothing is re-sent', async () => {
+      expect(
+        await asksIn([said(0, '00:00'), { ...said(1, '00:01'), createdAt: '' }], [asked('help-desk', '00:05')]),
+      ).toEqual([{ connectorId: 'help-desk', followed: true }]);
+    });
+  });
+
+  /*
     A `permission-card` rides the SAME array and must NOT become a row here.
     The in-thread approval card is built from the decisions queue
     (`approvalMessages`), and a second producer for one row is the two-sources
@@ -2356,6 +2425,58 @@ describe('channel-web agent-workspace BFF', () => {
     const web = mkRes();
     await h.agentDetail({ ...mkReq({ agentId: 'a1' }), query: { [CONVERSATION_ID_QUERY_KEY]: 'c-web' } }, web.res);
     expect(web.captured.body).toMatchObject({ conversationId: 'c-web', origin: 'web' });
+  });
+
+  /*
+    Skills by name: the line that asks for them goes to the agent above the
+    person's words (`lib/skill-line.ts`), and their own message shows the words.
+  */
+  describe('a message that asks for skills', () => {
+    const read = async (texts: string[], origin: 'web' | 'slack' | 'routine' = 'web') => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      conversations = [conv({ conversationId: 'c1', agentId: 'a1', origin })];
+      turnsByConversation.set(
+        'c1',
+        texts.map((text, i) => ({
+          turnId: `t${i}`,
+          turnIndex: i,
+          role: 'user',
+          contentBlocks: [{ type: 'text', text }],
+          createdAt: `2026-08-01T10:00:0${i}.000Z`,
+        })),
+      );
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h.agentDetail(mkReq({ agentId: 'a1' }), res);
+      return (captured.body as { thread: Array<Record<string, unknown>> }).thread;
+    };
+
+    it('shows what the person typed, and keeps all the agent got', async () => {
+      const text = messageText('Here are the two quotes.\n\nWhich one?', ['Compare quotes', 'Brand voice']);
+      const [message] = await read([text]);
+      expect(message).toMatchObject({ kind: 'user', text: 'Here are the two quotes.\n\nWhich one?', asSent: text });
+    });
+
+    it('shows the line itself when they typed nothing', async () => {
+      const [message] = await read([messageText('', ['Compare quotes'])]);
+      expect(message).toMatchObject({ kind: 'user', text: 'Use the skill “Compare quotes”.' });
+      expect(message).not.toHaveProperty('asSent');
+    });
+
+    it('shows all of what somebody typed by hand, also when it looks like ours', async () => {
+      const typed = 'Use the skill “Compare quotes”.\n\nIs this how I ask for one?';
+      const [message, other] = await read([messageText(typed, []), 'Use the skill Compare quotes.\n\nPlease.']);
+      expect(message).toMatchObject({ text: typed });
+      expect(message).not.toHaveProperty('asSent');
+      expect(other).toMatchObject({ text: 'Use the skill Compare quotes.\n\nPlease.' });
+    });
+
+    it.each(['slack', 'routine'] as const)('takes nothing off a message in a %s chat, where nobody picks skills', async (origin) => {
+      const typed = 'Use the skill “Compare quotes”.\n\nPlease.';
+      const [message] = await read([typed], origin);
+      expect(message).toMatchObject({ text: typed });
+      expect(message).not.toHaveProperty('asSent');
+    });
   });
 
   it('names no origin when there is no conversation, or the store answered none', async () => {
@@ -3011,6 +3132,8 @@ describe('channel-web agent-workspace BFF', () => {
     /** Every key the browser is allowed to see, and no others. */
     const WIRE_KEYS = [
       'approvalScopes', 'approvalScope', 'consentDeliveryState', 'consentGranted', 'routineOperation', 'routineOutcome',
+      'toolRetired',
+      'oldSkillQuestion',
       'id',
       'agentId',
       'conversationId',
@@ -4302,6 +4425,16 @@ describe('channel-web agent-workspace BFF', () => {
     // --- the projection itself ---------------------------------------------
 
     describe('toWireDecision', () => {
+      it('says so when the call names a tool we no longer have', () => {
+        const retired = (name: string) => toWireDecision(stored(decision({ id: 'd1', call: { id: 'c1', name, input: {} } }))).toolRetired;
+        expect([retired('request_capability'), retired('search_catalog'), retired('gmail_send')]).toEqual([true, true, false]);
+      });
+
+      it('says so when the question is from when a skill was saved by a yes to the call', () => {
+        const old = (name: string) => toWireDecision(stored(decision({ id: 'd1', call: { id: 'c1', name, input: {} } }))).oldSkillQuestion;
+        expect([old('skill_propose'), old('connector_propose'), old('request_capability')]).toEqual([true, false, false]);
+      });
+
       it('is undoable for a freshly-approved row', () => {
         const out = toWireDecision(
           stored(decision({ id: 'd1', status: 'executed', resolvedAt: RESOLVED_AT })),
@@ -5436,7 +5569,7 @@ describe('channel-web agent-workspace BFF', () => {
   });
 
   // -------------------------------------------------------------------------
-  // TASK-628 — "Used N memories": recall receipts on the agent detail thread.
+  // TASK-628 — "Memories used": recall receipts on the agent detail thread.
   // -------------------------------------------------------------------------
 
   describe('memoryUsed on the agent detail thread (TASK-628)', () => {

@@ -107,43 +107,8 @@ export async function bootStack(
     allowedOrigins: [],
   });
   const harness = await createTestHarness({
-    // Stub skills:resolve so the PATCH /skill-attachments route can resolve
-    // skill ids without needing the full @ax/skills plugin in this test scope.
-    // TASK-100 — a skill declares NO capabilities; it resolves to id + body +
-    // manifest only (its reach is the connectors it references).
     services: {
       ...extraServices,
-      'skills:resolve': async (
-        _ctx: unknown,
-        input: { skillIds: string[]; ownerUserId?: string },
-      ) => {
-        // GLOBAL catalog skills — resolvable to anyone (no ownerUserId needed).
-        const globalSkills = new Set(['github', 'openai', 'linear-a', 'linear-b']);
-        // USER-SCOPED skills — only resolvable when ownerUserId is passed
-        // (mirrors prod: skills:resolve unions the caller's user store ONLY then).
-        // 'my-skill' is cap-free; 'ws-skill' references a WORKSPACE connector
-        // (the transitive-grant guard must reject attaching it as a non-admin).
-        const userSkills: Record<string, { connectors?: string[] }> = {
-          'my-skill': {},
-          'ws-skill': { connectors: ['workspace-conn'] },
-        };
-        const skills: Array<{
-          id: string;
-          bodyMd: string;
-          manifestYaml: string;
-          connectors?: string[];
-        }> = [];
-        for (const id of input.skillIds) {
-          const base = { id, bodyMd: 'body', manifestYaml: `name: ${id}\n` };
-          if (globalSkills.has(id)) {
-            skills.push(base);
-          } else if (input.ownerUserId !== undefined && userSkills[id] !== undefined) {
-            const conns = userSkills[id]!.connectors;
-            skills.push(conns ? { ...base, connectors: conns } : base);
-          }
-        }
-        return { skills };
-      },
       // Owner-scoped connector resolve stub. 'personal-conn' is the user's own
       // (keyMode personal); 'workspace-conn' is a shared-key connector, which
       // anyone may attach since TASK-827; anything else "isn't owned" (throws).

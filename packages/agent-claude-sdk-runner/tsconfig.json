@@ -10,6 +10,7 @@
     { "path": "../agent-runner-core" },
     { "path": "../core" },
     { "path": "../ipc-protocol" },
+    { "path": "../skills-parser" },
     { "path": "../tool-artifact-publish" }
   ]
 }

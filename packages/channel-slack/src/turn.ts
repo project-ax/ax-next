@@ -21,15 +21,15 @@ import {
   TURN_HARD_CAP_MS,
 } from './limits.js';
 import { logCode } from './log-code.js';
-import { ADD_HOST, hostSubject, skillPromptFor } from './permission-prompts.js';
-import { postLine, postLinkOnly, postPrompt } from './prompt-post.js';
+import { ADD_HOST, connectorPromptFor, hostSubject } from './permission-prompts.js';
+import { postLine, postLinkOnly, postPrivateLine, postPrompt } from './prompt-post.js';
 import type { Prompt, PromptContext, PromptRegistry, PromptSubject } from './prompts.js';
 import { createReplyStream, type ReplyClock, type ReplyOutcome } from './reply-stream.js';
 import type { SlackApi } from './slack-api.js';
 import type { InstallRow } from './store.js';
 import { turnFailureLine } from './turn-error-line.js';
 import { SLACK_NOT_REMEMBERED_LINE } from './turn-note.js';
-import type { PermissionIn, StreamChunkIn, TurnErrorIn, TurnRegistry } from './turn-registry.js';
+import type { PermissionIn, SkillOfferIn, StreamChunkIn, TurnErrorIn, TurnRegistry } from './turn-registry.js';
 
 /**
  * One Slack turn: a person's message to an agent, the reply streamed back
@@ -71,24 +71,23 @@ import type { PermissionIn, StreamChunkIn, TurnErrorIn, TurnRegistry } from './t
  *     agent's owner), whom they can't reach: the reply says the owner was
  *     asked, and nothing is looked up or posted.
  *
- * The two `chat:permission-request` cards get a prompt too, in a DM or an
+ * The `chat:permission-request` cards get a prompt too, in a DM or an
  * attended turn only (permission-prompts.ts): after the reply, and after a
- * held call's prompt, in the order the cards came, one per host and one per
- * skill, at most PERMISSION_PROMPTS_PER_TURN_MAX between them. Skills past
- * the cap get one line after the prompts instead, saying how many more wait
- * in Today (TASK-1155); hosts past it get nothing.
+ * held call's prompt, in the order the cards came, one per host or
+ * connector, at most PERMISSION_PROMPTS_PER_TURN_MAX between them.
+ * Connectors past the cap get one line after the prompts instead, saying how
+ * many more wait in Today (TASK-1155); hosts past it get nothing.
  *
  *   - A host the sandbox was refused while the turn ran (the egress wall's
  *     card) is shown only once it passes the egress proxy's own HOST_RE,
  *     and its prompt links nowhere (nothing about a blocked host waits in
  *     Today).
- *   - A catalog skill the agent asked to use (request_capability's card,
- *     which comes in the turn itself: tool-policy holds that call only when
- *     nobody is there to answer the card) is asked about with its id, the
- *     hosts it reaches and its description, and its prompt links Today,
- *     where the same card waits. One that needs a key, one whose reach the
- *     subject can't name whole, or a bus without what its Allow calls, gets
- *     a link to the web app instead, with nothing to click.
+ *   - A connector the agent asked to use (request_connector's card, which
+ *     comes in the turn itself: tool-policy holds that call only when nobody
+ *     is there to answer the card) is asked about by name, and its prompt
+ *     links Today, where the same card waits. One that takes a sign-in or a
+ *     key, or a bus without what its Allow calls, gets a link to the web app
+ *     instead, with nothing to click.
  *
  * Should a prompt or a link for something that waits in Today not be
  * posted, the line that sends the person to Today follows instead, as for a
@@ -96,9 +95,19 @@ import type { PermissionIn, StreamChunkIn, TurnErrorIn, TurnRegistry } from './t
  * and count once the turn has ended (`slack_permission_skipped`):
  * `outsider` (the turn's writer can't answer it here), `unavailable`
  * (nothing to call on a host's Allow: no `proxy:add-host`), `invalid-host`,
- * or `cap` (each host or skill past the cap once, however many cards asked
- * for it). A woken turn's cards are asked about even when it said nothing
- * else, or never began: a card is all some continuations have to say.
+ * or `cap` (each host or connector past the cap once, however many
+ * cards asked for it). A woken turn's cards are asked about even when it
+ * said nothing else, or never began: a card is all some continuations have
+ * to say.
+ *
+ * A skill the agent offered the person who wrote (`skills:offered`) gets one
+ * line after all of these, with a link to it in the web app (`linkToSkill`).
+ * It is theirs alone: in a channel only they see the line, and in an
+ * outsider's turn nobody is told. For the same reason a channel's status
+ * card reads "Working" for a call that writes a skill down or offers it, and
+ * from the first of those on it says what no step did (`hushed`): a summary is
+ * a model's words, and any later one can mention the skill. The agent is told
+ * to keep the skill out of its reply there (turn-note.ts).
  *
  * The reply ends at the first of:
  *
@@ -353,18 +362,19 @@ type PermissionSkip = 'outsider' | 'unavailable' | 'invalid-host' | 'cap';
  * (`askInThread`):
  *
  *   - `prompt`: Allow and Deny (prompt-post.ts). `inToday`: the same request
- *     waits in their Today too (a held call, a skill), so the prompt links
+ *     waits in their Today too (a held call, a connector), so the prompt links
  *     it, and should the prompt not be posted, the line that sends them
  *     there follows instead. A host doesn't (channel-web keeps host cards
  *     out of Today): its prompt links nowhere, and has nothing to fall back
  *     to.
- *   - `web`: a request Slack can't take (a skill that needs a key): its
- *     subject and a line sending them to the web app, nothing to click,
- *     nothing opened. It waits in Today too, so it falls back the same way.
+ *   - `web`: a request Slack can't take (a connector that needs a key or a
+ *     sign-in): its subject and a line sending them to
+ *     the web app, nothing to click, nothing opened. It waits in Today too,
+ *     so it falls back the same way.
  */
 type Ask =
   | { kind: 'prompt'; subject: PromptSubject; subjectText: string; inToday: boolean }
-  | { kind: 'web'; subjectText: string };
+  | { kind: 'web'; subjectText: string; line: string };
 
 interface Decision {
   outcome: ReplyOutcome;
@@ -647,6 +657,8 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
 
   /** Every call's tool name by id: a result finds its artifact tool here, and a step summary its plumbing call. */
   const toolNames = new Map<string, string>();
+  /** A call was about a skill to offer, in a room where other people read the status card: no step summary goes there now. */
+  let hushed = false;
   /**
    * The first call the turn held, when its writer can answer it here
    * (`asking`): whose line ends the reply waits until the turn has ended and
@@ -704,10 +716,15 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
         if (c.toolCallId !== undefined && c.toolName !== undefined) toolNames.set(c.toolCallId, c.toolName);
         if (isPlumbing(c.toolName)) return;
         said = true;
+        if (c.aboutSkillOffer === true && s.mode !== 'dm') {
+          hushed = true;
+          stream.status(COPY.statusDefault);
+          return;
+        }
         stream.status(c.activityPhrase ?? COPY.statusDefault);
         return;
       case 'step-summary':
-        if (c.toolCallId !== undefined && isPlumbing(toolNames.get(c.toolCallId))) return;
+        if (hushed || (c.toolCallId !== undefined && isPlumbing(toolNames.get(c.toolCallId)))) return;
         if (c.text !== undefined) {
           said = true;
           stream.status(c.text);
@@ -744,16 +761,17 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
   */
   const permissions: Array<{ key: string; ask: Ask }> = [];
   /*
-    The skills asked about past the cap (TASK-1155): no prompt each, but one
-    line after the prompts saying how many more wait in Today, where every
-    skill card waits too. Without it the agent's reply says it asked and the
-    thread shows nothing. Telling the agent instead can't work from here: the
-    card is a fire-only event, with no path back to request_capability's
-    result, and the request does wait in Today, so "I asked" is true; it's
-    the person who needs telling. A host past the cap gets no line: nothing
-    about a blocked host waits in Today, and the agent never said it asked.
+    The connectors asked about past the cap (TASK-1155): no prompt
+    each, but one line after the prompts saying how many more wait in Today,
+    where every such card waits too. Without it the agent's reply says it
+    asked and the thread shows nothing. Telling the agent instead can't work
+    from here: the card is a fire-only event, with no path back to the asking
+    tool's result, and the request does wait in Today, so "I asked" is true;
+    it's the person who needs telling. A host past the cap gets no line:
+    nothing about a blocked host waits in Today, and the agent never said it
+    asked.
   */
-  const moreSkills = new Set<string>();
+  const moreInToday = new Set<string>();
   const overCap = new Set<string>();
   const skipped = new Map<PermissionSkip, number>();
   const skip = (reason: PermissionSkip): void => {
@@ -761,15 +779,15 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
   };
   /** What to ask about one card, keyed by what it asks for; null when it is not asked about (counted). */
   const askFor = (p: PermissionIn): { key: string; ask: Ask } | null => {
-    if (p.kind === 'skill') {
-      // Buttons only for a skill that needs nothing but a yes, its reach named whole: anything else, the web app.
-      const shown = skillPromptFor(p, d.bus);
+    if (p.kind === 'connector') {
+      // Buttons only when adding it takes nothing but a yes: a sign-in or a key, the web app.
+      const { kind, subjectText } = connectorPromptFor(p, d.bus);
       return {
-        key: `skill:${p.skillId}`,
+        key: `connector:${p.connectorId}`,
         ask:
-          shown.kind === 'buttons'
-            ? { kind: 'prompt', subject: { kind: 'skill', skillId: p.skillId }, subjectText: shown.subjectText, inToday: true }
-            : { kind: 'web', subjectText: shown.subjectText },
+          kind === 'buttons'
+            ? { kind: 'prompt', subject: { kind: 'connector', connectorId: p.connectorId }, subjectText, inToday: true }
+            : { kind: 'web', subjectText, line: COPY.connectorNeedsWeb(todayLink) },
       };
     }
     if (!d.bus.hasService(ADD_HOST)) {
@@ -794,13 +812,13 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
     }
     const card = askFor(p);
     if (card === null) return;
-    // One prompt per host, one per skill: a repeat is that prompt, never one over the cap.
+    // One prompt per host or connector: a repeat is that prompt, never one over the cap.
     if (permissions.some((q) => q.key === card.key)) return;
     if (permissions.length >= PERMISSION_PROMPTS_PER_TURN_MAX) {
       // A repeat of one already past the cap is that one, counted once.
       if (overCap.has(card.key)) return;
       overCap.add(card.key);
-      if (p.kind === 'skill') moreSkills.add(card.key);
+      if (p.kind !== 'host') moreInToday.add(card.key);
       skip('cap');
       return;
     }
@@ -810,17 +828,46 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
   const askPermissions = async (): Promise<void> => {
     if (asking === null) return;
     for (const { ask } of permissions) await askInThread(d, asking.prompts, s.botToken, asking.context, ask, todayLink);
-    if (moreSkills.size > 0) {
+    if (moreInToday.size > 0) {
       try {
         await postLine(
           { api: d.api, botToken: s.botToken, clock: d.clock },
           asking.context,
-          COPY.moreSkillsInToday(moreSkills.size, todayLink),
+          COPY.moreInToday(moreInToday.size, todayLink),
         );
       } catch (err) {
-        quietly(() => d.logger.warn('slack_reply_failed', { installId, stage: 'more-skills', code: logCode(err) }));
+        quietly(() => d.logger.warn('slack_reply_failed', { installId, stage: 'more-in-today', code: logCode(err) }));
       }
     }
+  };
+
+  /** The skills the agent offered the person who wrote while the turn ran. */
+  const skillOffers = new Set<string>();
+  const onSkillOffer = (o: SkillOfferIn): void => {
+    if (asking !== null && o.ownerUserId === s.userId) skillOffers.add(o.offerId);
+  };
+  /**
+   * Where to read it and save it. Never its name or its steps: Slack isn't
+   * where it is answered. A second one may have taken the first one's place
+   * (it says so nowhere here), so for several the link is Today, which shows
+   * the ones that still wait.
+   */
+  const linkToSkill = async (): Promise<void> => {
+    const [offerId] = skillOffers;
+    if (asking === null || offerId === undefined) return;
+    const link = skillOffers.size === 1 ? `${todayLink}/skill-offers/${offerId}` : todayLink;
+    const posting = { api: d.api, botToken: s.botToken, clock: d.clock };
+    try {
+      if (s.mode === 'dm') await postLine(posting, asking.context, COPY.skillOffer(link));
+      else await postPrivateLine(posting, asking.context, COPY.skillOfferPrivate(link));
+    } catch (err) {
+      quietly(() => d.logger.warn('slack_reply_failed', { installId, stage: 'skill-offer', code: logCode(err) }));
+    }
+  };
+  /** What the turn leaves for the person who wrote, once its reply is out. */
+  const askTheRest = async (): Promise<void> => {
+    await askPermissions();
+    await linkToSkill();
   };
 
   // Registered before agent:invoke: a fast turn's first chunk can beat the
@@ -835,6 +882,7 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
     end: () => decide(terminated === null ? { outcome: 'complete' } : endTerminated(terminated)),
     error: (e) => decide({ outcome: 'error', fail: { reason: 'turn-error' }, turnError: e }),
     permission: onPermission,
+    skillOffer: onSkillOffer,
   });
   // 👀 on the sender's message while a cold runner starts, not a blank thread
   // (walk on kind, 2026-11-13); it comes off once the reply shows. A woken
@@ -964,7 +1012,7 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
   if (notStarted === true) {
     quietly(() => d.logger.info('slack_continuation_missed', { installId, reason: 'not-started' }));
     if (start.kind === 'woken') await start.missed(ctx);
-    await askPermissions();
+    await askTheRest();
     return;
   }
   if (fail !== undefined) {
@@ -979,9 +1027,9 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
   if (start.kind === 'woken' && outcome === 'complete' && !said) {
     quietly(() => d.logger.info('slack_continuation_missed', { installId, reason: 'said-nothing' }));
     await start.missed(ctx);
-    // A continuation whose only output was a card (a skill the woken agent
-    // asked for): no reply to put it after, so it is asked about on its own.
-    await askPermissions();
+    // A continuation whose only output was a card (a connector the woken
+    // agent asked for) or a skill: no reply to put it after, so it is asked about on its own.
+    await askTheRest();
     return;
   }
   /*
@@ -1017,8 +1065,8 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
         todayLink,
       );
     }
-    // Then the cards', in the order they came.
-    await askPermissions();
+    // Then the cards', in the order they came, and a skill it offered.
+    await askTheRest();
   } finally {
     // The sender has their reply; the lane waits for the stop (see `interrupting`).
     if (interrupting !== null) await interrupting;
@@ -1044,7 +1092,7 @@ async function askInThread(
   const posting = { api: d.api, botToken, logger: d.logger, clock: d.clock };
   const posted =
     ask.kind === 'web'
-      ? await postLinkOnly(posting, c, ask.subjectText, COPY.skillNeedsWeb(todayLink))
+      ? await postLinkOnly(posting, c, ask.subjectText, ask.line)
       : await postPrompt({ ...posting, prompts, todayLink: ask.inToday ? todayLink : null }, c, ask.subject, ask.subjectText);
   // Nothing about a blocked host waits in Today: nothing to send them to.
   if (posted || (ask.kind === 'prompt' && !ask.inToday)) return;

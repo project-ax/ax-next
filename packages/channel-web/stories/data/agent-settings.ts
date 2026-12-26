@@ -1,8 +1,6 @@
-import type { AuthoredSkillListing, SkillSummary } from '@ax/skills';
 import type { AgentAppsRead } from '@ax/apps-bridge-contract';
 import type { AdminAgent } from '@/lib/admin';
 import type { } from '@/lib/agent-slack';
-import type { CatalogSkillListing, ConnectionsResponse } from '@/lib/connections';
 import type { AgentDefaultState, RoutineConsent, RoutineListPage } from '@/lib/routines';
 import type { AgentDetail } from '@/lib/workspace-api';
 import type {
@@ -14,7 +12,7 @@ import type {
 } from '@/lib/workspace-types';
 import type { Answers } from '../lib/answers';
 import { ago, DAY, HOUR } from '../lib/clock';
-import { JUNIPER, PEOPLE, quietAgent } from './base';
+import { HAZEL, JUNIPER, PEOPLE, quietAgent } from './base';
 
 const juniper: AdminAgent = {
   id: JUNIPER,
@@ -25,7 +23,6 @@ const juniper: AdminAgent = {
   allowedTools: [],
   mcpConfigIds: [],
   model: 'default',
-  skillAttachments: [],
   connectorAttachments: ['calendar', 'mail', 'tracker'],
   shared: true,
   isOwner: true,
@@ -217,81 +214,37 @@ export const memoryAnswers: Answers = {
   } satisfies FactMemoryPage,
 };
 
-export const skillsAnswers: Answers = {
-  [`GET /api/chat/connections/${JUNIPER}`]: {
-    agentId: JUNIPER,
-    skills: [
-      {
-        skillId: 'customer-email',
-        description: 'Write customer email in our voice, and check the list before sending.',
-        source: 'agent',
-        removable: true,
-      },
-      {
-        skillId: 'meeting-notes',
-        description: 'Turn rough notes into decisions, owners and dates.',
-        source: 'default',
-        removable: false,
-      },
-      {
-        skillId: 'quarterly-report-for-the-whole-company',
-        description:
-          'Pull the numbers from the shared sheet, compare them with last quarter, explain anything that moved by more than a tenth, and lay it all out on two pages.',
-        source: 'user',
-        removable: true,
-      },
-    ],
-  } satisfies ConnectionsResponse,
-  'GET /api/chat/catalog-skills': {
-    skills: [
-      {
-        skillId: 'invoice-check',
-        description: 'Match invoices to payments and list what is missing.',
-        defaultAttached: false,
-        connectors: [],
-      },
-      {
-        skillId: 'travel-plans',
-        description: 'Compare trains, flights and hotels for a trip.',
-        defaultAttached: false,
-        connectors: ['calendar'],
-      },
-    ] satisfies CatalogSkillListing[],
+const provided = (defaultRoutineId: string, name: string, state: Partial<AgentDefaultState> = {}): AgentDefaultState => ({
+  defaultRoutineId,
+  name,
+  enabled: true,
+  workspaceEnabled: true,
+  available: true,
+  ...state,
+});
+const agentDefaults = (state: Partial<AgentDefaultState> = {}) => [provided('skill-reflection', 'skill-reflection', state)];
+
+/** Hazel is Sam’s alone, so it may suggest skills. */
+const advanced = (state: Partial<AgentDefaultState> = {}): Answers => ({
+  [`GET /settings/routines/${HAZEL}/consent`]: { enabled: true, revision: 'revision-1' } satisfies RoutineConsent,
+  [`GET /settings/routines/${HAZEL}/defaults`]: { defaults: [...agentDefaults(state), provided('tidy-files', 'Tidy up old files')] },
+  [`GET /settings/routines/${HAZEL}`]: { routines: [], unreadable: [] } satisfies RoutineListPage,
+  [`GET /admin/agents/${HAZEL}`]: {
+    agent: { ...juniper, id: HAZEL, displayName: 'Hazel', shared: false, sharing: { audience: { kind: 'just-me' }, owners: juniper.sharing!.owners.slice(0, 1) } } satisfies AdminAgent,
   },
-  'GET /settings/skills': {
-    skills: [
-      {
-        id: 'quarterly-report-for-the-whole-company',
-        description: 'Pull the numbers from the shared sheet and lay them out on two pages.',
-        version: 3,
-        connectors: [],
-        defaultAttached: false,
-        updatedAt: ago(8 * DAY),
-        scope: 'user',
-        ownerUserId: PEOPLE.admin.id,
-      },
-    ] satisfies SkillSummary[],
-  },
-  'GET /settings/skills/authored': {
-    skills: [
-      {
-        skillId: 'launch-checklist',
-        agentId: JUNIPER,
-        description: 'Walk through everything that has to be ready before a launch.',
-        status: 'active',
-      },
-    ] satisfies AuthoredSkillListing[],
-  },
-};
+});
+export const advancedAnswers = advanced();
+export const suggestionsOffForAll = advanced({ workspaceEnabled: false });
 
 export const housekeepingAnswers: Answers = {
   [`GET /settings/routines/${JUNIPER}/consent`]: { enabled: true, revision: 'revision-2' } satisfies RoutineConsent,
   [`GET /settings/routines/${JUNIPER}/defaults`]: {
     defaults: [
-      { defaultRoutineId: 'skill-reflection', name: 'Skill self-improvement', enabled: true },
-      { defaultRoutineId: 'tidy-files', name: 'Tidy up old files', enabled: true },
-      { defaultRoutineId: 'weekly-look-back', name: 'Look back over the week and note anything worth remembering', enabled: false },
-    ] satisfies AgentDefaultState[],
+      // `skill-reflection` is the look-back behind `Suggest skills`: this page doesn't list it.
+      ...agentDefaults({ available: false }),
+      provided('tidy-files', 'Tidy up old files'),
+      provided('meeting-agendas', 'Check that this week’s meetings have an agenda, and list the ones without', { enabled: false }),
+    ],
   },
   [`GET /settings/routines/${JUNIPER}`]: {
     routines: [

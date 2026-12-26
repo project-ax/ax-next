@@ -88,8 +88,7 @@ export function createHostGrantsStore(db: Kysely<HostGrantsDatabase>): HostGrant
         });
       }
 
-      // Accepted races (mirrors @ax/skills user-attachments-store), fine at
-      // user scale. The same person adding one host twice at once surfaces as
+      // Accepted races, fine at user scale. The same person adding one host twice at once surfaces as
       // a PK violation. Two people adding one host at once may leave two rows:
       // harmless, because reads group by host and revoke deletes every row for
       // it. Concurrent adds of different hosts can overshoot the cap by a few.

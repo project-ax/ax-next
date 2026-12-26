@@ -89,19 +89,19 @@ function base(over: Partial<Decision> = {}): Decision {
     status: 'pending',
     call: {
       id: 'call-1',
-      name: 'request_capability',
+      name: 'request_connector',
       // Model-authored, stored verbatim. The round-trip test below is what
       // makes "the replay is byte-faithful" more than an intention.
       input: { reason: 'I need the Linear key', nested: { b: 2, a: [1, 2] } },
     },
     callFingerprint: 'fp-1',
-    ruleId: 'skills.request-capability',
+    ruleId: 'connectors.request',
     // Captured at hold time. A reversible call replays as soon as it is
     // approved; an irreversible one waits out the undo window first.
     irreversible: false,
     freshness: null,
     summary: 'Wants to gain access to a new service or key',
-    detail: 'It stopped before running request_capability.',
+    detail: 'It stopped before running request_connector.',
     preview: null,
     primaryLabel: 'Yes, go ahead',
     secondaryLabel: 'Show me the details',

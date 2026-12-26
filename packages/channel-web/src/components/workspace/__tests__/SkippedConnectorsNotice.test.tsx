@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { AgentConnectorRow, AgentConnectorsRead } from '@/lib/workspace-types';
 import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
+import { getWorkspaceGrantSnapshot, workspaceGrantActions } from '@/lib/workspace-grant-store';
 import {
   SkippedConnectorsNotice,
   skippedConnectorsSentence,
@@ -136,6 +137,21 @@ describe('SkippedConnectorsNotice', () => {
     ).toBeTruthy();
     expect(screen.queryByText(/Notion/)).toBeNull();
     expect(connectorsMock).toHaveBeenCalledWith('a-quill');
+  });
+
+  it('a list that has a connector answers the card still asking for it', async () => {
+    workspaceGrantActions.resetForTest();
+    for (const connectorId of ['notion', 'help-desk']) {
+      workspaceGrantActions.raise(
+        { kind: 'connector', connectorId, name: connectorId, needs: 'nothing' },
+        { agentId: 'a-quill', conversationId: 'cnv-1' },
+      );
+    }
+    connectorsMock.mockResolvedValue(read([NOTION]));
+    mount();
+    await waitFor(() =>
+      expect(getWorkspaceGrantSnapshot().grants.map((g) => g.key)).toEqual(['connector:a-quill:help-desk']),
+    );
   });
 
   it('names two together', async () => {

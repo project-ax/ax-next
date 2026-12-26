@@ -262,7 +262,7 @@ function validateMcpConfigIds(value: unknown): string[] {
 // — it simply never resolves at session open).
 const CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
 const CONNECTOR_ID_MAX = 128;
-const CONNECTOR_ATTACHMENTS_MAX = 50;
+export const CONNECTOR_ATTACHMENTS_MAX = 50;
 // TASK-739 — exclusions hide legacy-owned connectors (TASK-808 retired connector
 // defaults; an old exclusion of one is kept and simply matches nothing — the
 // boot-time conversion skips an agent that excluded the default). Bounded so a
@@ -515,6 +515,9 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return true;
 }
 
+/** Whether a personal agent's audience reaches past its owners. A value nobody knows does. */
+const isShared = (audience: string): boolean => audience !== 'just-me';
+
 function rowToAgent(row: AgentsRow): Agent {
   // JSONB columns return parsed JS values from `pg`'s default casts —
   // narrow them defensively. A row that fails this cast is corrupt.
@@ -580,7 +583,7 @@ function rowToAgent(row: AgentsRow): Agent {
       });
     }
     const audience = row.audience as AudienceKind;
-    sharing = { audience, shared: audience !== 'just-me' };
+    sharing = { audience, shared: isShared(audience) };
   }
   const skillAttachmentsRaw = row.skill_attachments;
   if (
@@ -714,7 +717,8 @@ export interface AgentStore {
   /**
    * Idempotent — no row → returns false. ONE transaction: the agent row is
    * locked first, then its sharing rows (owners and list members, TASK-1246),
-   * its identity row (TASK-989) and the agent row are deleted together.
+   * its identity row (TASK-989), what a one-time move has open for it, and the
+   * agent row are deleted together.
    */
   deleteById(agentId: string): Promise<boolean>;
   /**
@@ -736,20 +740,6 @@ export interface AgentStore {
    * token surface as a constraint error from the driver.
    */
   setWebhookToken(agentId: string, token: string): Promise<void>;
-  /**
-   * Returns true if at least one agent row has an entry in
-   * skill_attachments[] whose skillId matches the given skillId.
-   * Used by the skill-delete-guard in @ax/skills to prevent removing
-   * a skill that an agent is currently relying on.
-   */
-  anyAttachedToSkill(skillId: string): Promise<boolean>;
-  /**
-   * Replace the skill_attachments array wholesale for an agent. The caller
-   * (agents:set-skill-attachments) is responsible for pre-validating the
-   * attachments with validateNewAttachments before calling this method.
-   * Throws PluginError(not-found) when the agent row doesn't exist.
-   */
-  setSkillAttachments(agentId: string, attachments: SkillAttachment[]): Promise<Agent>;
   /**
    * TASK-739 — attach ONE connector: append to connector_attachments if absent
    * (max 50 → invalid-payload) and drop it from connector_exclusions. ONE
@@ -774,16 +764,17 @@ export interface AgentStore {
   ): Promise<ConnectorEditResult>;
   /**
    * A connector was deleted for good: drop its id from EVERY agent's
-   * connector_attachments and connector_exclusions. ONE UPDATE statement
-   * touching only rows that contain the id, so it is atomic, and it takes the
-   * same row lock the per-agent attach / detach path takes (an UPDATE locks each row it changes): a
-   * concurrent edit either runs first (and this sees its result) or waits for
-   * this and then re-reads. `agents` is how many rows changed.
+   * connector_attachments and connector_exclusions, and from what a one-time
+   * move still has to add. ONE transaction, changing only rows that contain the
+   * id. It takes the row lock the per-agent attach / detach path takes, on those
+   * agents and on the ones a move still has to give it to: a concurrent edit
+   * either runs first (and this sees its result) or waits for this and then
+   * re-reads. `agents` is how many agents' lists changed.
    */
   removeConnectorEverywhere(connectorId: string): Promise<{ agents: number }>;
   /**
-   * Every distinct connector id named by any agent's attachments or exclusions
-   * (the boot sweep's input).
+   * Every distinct connector id named by any agent's attachments or exclusions,
+   * or still to be added by a one-time move (the boot sweep's input).
    */
   listReferencedConnectorIds(): Promise<string[]>;
   /**
@@ -797,15 +788,17 @@ export interface AgentStore {
   /**
    * Full hydration of EVERY agent row. A background, no-ACL enumeration (same
    * trust posture as listAllIds — the caller is a boot-time loop, not a user
-   * request).
+   * request). A row that no longer validates throws `corrupt-row`, or is left
+   * out and told to `onSkip` when there is one.
    */
-  listAll(): Promise<Agent[]>;
+  listAll(onSkip?: (agentId: string, err: PluginError) => void): Promise<Agent[]>;
   /**
    * Personal-agent (owner_type='user') ids paired with their owner user
-   * ids. Backs `agents:list-personal-owners` — same trust posture as
-   * listAllIds (background-loop caller, no ACL). Excludes team agents.
+   * ids, and whether the audience is wider than "just me". Backs
+   * `agents:list-personal-owners` — same trust posture as listAllIds
+   * (background-loop caller, no ACL). Excludes team agents.
    */
-  listPersonalAgentOwners(): Promise<Array<{ agentId: string; ownerUserId: string }>>;
+  listPersonalAgentOwners(): Promise<Array<{ agentId: string; ownerUserId: string; shared: boolean }>>;
 }
 
 /** The agent row's INSERT, on whichever executor `create` hands it. */
@@ -994,6 +987,7 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
           .execute();
         await trx.deleteFrom('agents_v1_owners').where('agent_id', '=', agentId).execute();
         await trx.deleteFrom('agents_v1_identity').where('agent_id', '=', agentId).execute();
+        await trx.deleteFrom('agents_v1_moves').where('agent_id', '=', agentId).execute();
         const result = await trx
           .deleteFrom('agents_v1_agents')
           .where('agent_id', '=', agentId)
@@ -1038,30 +1032,38 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
       }
     },
 
-    async anyAttachedToSkill(skillId) {
-      // JSONB containment: skill_attachments array contains an object with
-      // the given skillId. Returns on the first match (LIMIT 1).
-      const row = await db
-        .selectFrom('agents_v1_agents')
-        .select(sql<number>`1`.as('one'))
-        .where(sql<boolean>`skill_attachments @> ${JSON.stringify([{ skillId }])}::jsonb`)
-        .limit(1)
-        .executeTakeFirst();
-      return Boolean(row);
-    },
-
     async removeConnectorEverywhere(connectorId) {
       const idArr = sql`jsonb_build_array(${connectorId}::text)`;
       const without = (col: ReturnType<typeof sql.ref>) =>
         sql`COALESCE((SELECT jsonb_agg(e.v ORDER BY e.n) FROM jsonb_array_elements(${col}) WITH ORDINALITY AS e(v, n) WHERE e.v <> to_jsonb(${connectorId}::text)), '[]'::jsonb)`;
-      const res = await sql`
-        UPDATE agents_v1_agents
-        SET connector_attachments = ${without(sql.ref('connector_attachments'))},
-            connector_exclusions = ${without(sql.ref('connector_exclusions'))},
-            updated_at = now()
-        WHERE connector_attachments @> ${idArr} OR connector_exclusions @> ${idArr}
-      `.execute(db);
-      return { agents: Number(res.numAffectedRows ?? 0) };
+      const hasIt = sql`(connector_attachments @> ${idArr} OR connector_exclusions @> ${idArr})`;
+      return db.transaction().execute(async (trx) => {
+        // The agents first, as every other change to an agent does. One that holds
+        // its agent and wants the pair next would otherwise wait for this, while
+        // this waits for it. Not only the agents that have it: one a move is still
+        // to give it can be given it by hand before the lists are changed below.
+        await sql`
+          SELECT agent_id FROM agents_v1_agents
+          WHERE ${hasIt} OR agent_id IN (
+            SELECT agent_id FROM agents_v1_moves WHERE connector_id = ${connectorId} AND done_at IS NULL
+          )
+          ORDER BY agent_id FOR UPDATE
+        `.execute(trx);
+        // The pairs before the lists: what a move adds until this has closed them,
+        // is in the lists by the time those are read.
+        await sql`
+          UPDATE agents_v1_moves SET done_at = now()
+          WHERE connector_id = ${connectorId} AND done_at IS NULL
+        `.execute(trx);
+        const res = await sql`
+          UPDATE agents_v1_agents
+          SET connector_attachments = ${without(sql.ref('connector_attachments'))},
+              connector_exclusions = ${without(sql.ref('connector_exclusions'))},
+              updated_at = now()
+          WHERE ${hasIt}
+        `.execute(trx);
+        return { agents: Number(res.numAffectedRows ?? 0) };
+      });
     },
 
     async listReferencedConnectorIds() {
@@ -1070,6 +1072,8 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
           SELECT jsonb_array_elements_text(connector_attachments) AS v FROM agents_v1_agents
           UNION ALL
           SELECT jsonb_array_elements_text(connector_exclusions) AS v FROM agents_v1_agents
+          UNION ALL
+          SELECT connector_id AS v FROM agents_v1_moves WHERE connector_id IS NOT NULL AND done_at IS NULL
         ) t ORDER BY id
       `.execute(db);
       return res.rows.map((r) => r.id);
@@ -1084,13 +1088,21 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
       return rows.map((r) => r.agent_id);
     },
 
-    async listAll() {
+    async listAll(onSkip) {
       const rows = await db
         .selectFrom('agents_v1_agents')
         .selectAll('agents_v1_agents')
         .orderBy('agent_id')
         .execute();
-      return rows.map(rowToAgent);
+      return rows.flatMap((row) => {
+        try {
+          return [rowToAgent(row)];
+        } catch (err) {
+          if (onSkip === undefined || !(err instanceof PluginError)) throw err;
+          onSkip(row.agent_id, err);
+          return [];
+        }
+      });
     },
 
     async countByModel(models) {
@@ -1108,55 +1120,15 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
     async listPersonalAgentOwners() {
       const rows = await db
         .selectFrom('agents_v1_agents')
-        .select(['agent_id', 'owner_id'])
+        .select(['agent_id', 'owner_id', 'audience'])
         .where('owner_type', '=', 'user')
         .orderBy('agent_id')
         .execute();
-      return rows.map((r) => ({ agentId: r.agent_id, ownerUserId: r.owner_id }));
-    },
-
-    async setSkillAttachments(agentId, attachments) {
-      const row = await db
-        .updateTable('agents_v1_agents')
-        .set({
-          skill_attachments: JSON.stringify(attachments) as unknown,
-          updated_at: new Date(),
-        } as never)
-        .where('agent_id', '=', agentId)
-        .returning([
-          'agent_id',
-          'owner_id',
-          'owner_type',
-          'visibility',
-          'display_name',
-          'allowed_tools',
-          'mcp_config_ids',
-          'model',
-          'runner',
-          'webhook_token',
-          'skill_attachments',
-          'connector_attachments',
-          'connector_exclusions',
-          'turn_limit_minutes',
-          'idle_minutes',
-          'runner_size',
-          'audience',
-          'created_at',
-          'updated_at',
-        ])
-        .executeTakeFirst();
-      if (row === undefined) {
-        throw new PluginError({
-          code: 'not-found',
-          plugin: PLUGIN_NAME,
-          message: `agent '${agentId}' not found`,
-        });
-      }
-      return rowToAgent(row as AgentsRow);
+      return rows.map((r) => ({ agentId: r.agent_id, ownerUserId: r.owner_id, shared: isShared(r.audience) }));
     },
 
     async attachConnector(agentId, connectorId) {
-      return editConnectorLists(db, agentId, (attachments, exclusions) => {
+      return editConnectorLists(db, agentId, ({ attachments, exclusions }) => {
         const nextAttachments = attachments.includes(connectorId)
           ? attachments
           : [...attachments, connectorId];
@@ -1173,7 +1145,15 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
     },
 
     async detachConnector(agentId, connectorId, exclude) {
-      return editConnectorLists(db, agentId, (attachments, exclusions) => {
+      return editConnectorLists(db, agentId, async ({ attachments, exclusions }, trx) => {
+        // A one-time move that has yet to add it, no longer should.
+        await trx
+          .updateTable('agents_v1_moves')
+          .set({ done_at: new Date() })
+          .where('agent_id', '=', agentId)
+          .where('connector_id', '=', connectorId)
+          .where('done_at', 'is', null)
+          .execute();
         const nextExclusions =
           exclude && !exclusions.includes(connectorId)
             ? [...exclusions, connectorId]
@@ -1192,6 +1172,11 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
   };
 }
 
+interface ConnectorLists {
+  attachments: string[];
+  exclusions: string[];
+}
+
 /**
  * TASK-739 — the one read-modify-write path for the two connector id lists.
  * `SELECT … FOR UPDATE` inside a transaction holds the row lock until commit,
@@ -1199,13 +1184,13 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
  * (no lost update). The next arrays are computed in JS by `compute`; the row is
  * only written when something changed.
  */
-async function editConnectorLists(
+export async function editConnectorLists(
   db: Kysely<AgentsDatabase>,
   agentId: string,
   compute: (
-    attachments: string[],
-    exclusions: string[],
-  ) => { attachments: string[]; exclusions: string[] },
+    now: ConnectorLists & { agent: Agent },
+    trx: Transaction<AgentsDatabase>,
+  ) => ConnectorLists | Promise<ConnectorLists>,
 ): Promise<ConnectorEditResult> {
   return db.transaction().execute(async (trx) => {
     const row = await trx
@@ -1222,7 +1207,8 @@ async function editConnectorLists(
       });
     }
     const current = rowToAgent(row);
-    const next = compute(current.connectorAttachments, current.connectorExclusions);
+    const { connectorAttachments: attachments, connectorExclusions: exclusions } = current;
+    const next = await compute({ agent: current, attachments, exclusions }, trx);
     const changed =
       !sameList(next.attachments, current.connectorAttachments) ||
       !sameList(next.exclusions, current.connectorExclusions);

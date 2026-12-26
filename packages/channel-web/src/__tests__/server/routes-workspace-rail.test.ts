@@ -88,7 +88,7 @@ function notFound(): PluginError {
  */
 const RULE_TOOL: Record<string, string> = {
   'rule:web.search': 'web_search',
-  'rule:skills.request-capability': 'request_capability',
+  'rule:connectors.request': 'request_connector',
   'rule:sandbox.read': 'Read',
   'rule:builtins.task': 'Task',
 };
@@ -104,7 +104,7 @@ const RULE_TOOL: Record<string, string> = {
  * the rule table declares `providedBy` instead of the rail guessing from the
  * catalog alone.
  */
-const HOST_PROVIDED: readonly string[] = ['web_search', 'request_capability'];
+const HOST_PROVIDED: readonly string[] = ['web_search', 'request_connector'];
 
 interface AgentRecord {
   id: string;
@@ -948,17 +948,17 @@ describe('GET /api/workspace/agents/:agentId/rail', () => {
     policyRows = [
       { verdict: 'allow', capability: 'search the web', source: 'rule:web.search', provenance: 'catalog', described: true },
       { verdict: 'allow', capability: 'read files in its own workspace', source: 'rule:sandbox.read', provenance: 'catalog', described: true },
-      { verdict: 'hold', capability: 'gain access to a new service or key', source: 'rule:skills.request-capability', provenance: 'rule', described: true },
+      { verdict: 'hold', capability: "use a connector it doesn't have yet", source: 'rule:connectors.request', provenance: 'rule', described: true },
       { verdict: 'deny', capability: 'start a hidden helper agent', source: 'rule:builtins.task', provenance: 'rule', described: true },
     ];
     catalog = [
       { name: 'web_search', executesIn: 'host' },
-      { name: 'request_capability', executesIn: 'host' },
+      { name: 'request_connector', executesIn: 'host' },
     ];
     ruledTools.set('web_search', { verdict: 'allow', ruleId: 'web.search' });
-    ruledTools.set('request_capability', {
+    ruledTools.set('request_connector', {
       verdict: 'hold',
-      ruleId: 'skills.request-capability',
+      ruleId: 'connectors.request',
     });
     agents.set('a1', agent({ id: 'a1', allowedTools: ['Read'], mcpConfigIds: [] }));
 
@@ -967,7 +967,7 @@ describe('GET /api/workspace/agents/:agentId/rail', () => {
 
     // Both reach claims for host tools this agent cannot call are GONE.
     expect(sources).not.toContain('rule:web.search');
-    expect(sources).not.toContain('rule:skills.request-capability');
+    expect(sources).not.toContain('rule:connectors.request');
     // The deny stays. A deny for a tool it could not reach anyway is still
     // true, and it is reassurance rather than reach — dropping it would
     // understate our restrictions, which costs information and endangers
@@ -1022,7 +1022,7 @@ describe('GET /api/workspace/agents/:agentId/rail', () => {
     policyRows = [
       { verdict: 'allow', capability: 'search the web', source: 'rule:web.search', provenance: 'catalog', described: true },
       { verdict: 'allow', capability: 'read files in its own workspace', source: 'rule:sandbox.read', provenance: 'catalog', described: true },
-      { verdict: 'hold', capability: 'gain access to a new service or key', source: 'rule:skills.request-capability', provenance: 'rule', described: true },
+      { verdict: 'hold', capability: "use a connector it doesn't have yet", source: 'rule:connectors.request', provenance: 'rule', described: true },
       { verdict: 'deny', capability: 'start a hidden helper agent', source: 'rule:builtins.task', provenance: 'rule', described: true },
     ];
     policyHostTools = new Set(HOST_PROVIDED);
@@ -1034,13 +1034,13 @@ describe('GET /api/workspace/agents/:agentId/rail', () => {
       `Read` here and delete its row, and a mock that left `Read` out of the
       coverage answer could not tell that fix from this one.
     */
-    policyFullyDescribes = new Set(['web_search', 'Read', 'Task', 'request_capability']);
+    policyFullyDescribes = new Set(['web_search', 'Read', 'Task', 'request_connector']);
     // @ax/skill-broker loaded and registered its tool. @ax/web-tools did not
     // load at all, so nothing in this deployment answers to `web_search`.
-    catalog = [{ name: 'request_capability', executesIn: 'host' }];
-    ruledTools.set('request_capability', {
+    catalog = [{ name: 'request_connector', executesIn: 'host' }];
+    ruledTools.set('request_connector', {
       verdict: 'hold',
-      ruleId: 'skills.request-capability',
+      ruleId: 'connectors.request',
     });
 
     const body = (await railFor()).body as AgentRailData;
@@ -1062,7 +1062,7 @@ describe('GET /api/workspace/agents/:agentId/rail', () => {
 
     // The installed host tool keeps its row, and so does the deny: a deny for
     // a tool nobody can reach is reassurance, not a reach claim.
-    expect(sources).toContain('rule:skills.request-capability');
+    expect(sources).toContain('rule:connectors.request');
     expect(sources).toContain('rule:builtins.task');
 
     // Not a partial read. Nothing failed here — the catalog answered, and it

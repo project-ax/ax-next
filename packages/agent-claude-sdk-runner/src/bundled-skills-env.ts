@@ -47,15 +47,15 @@
 //     initialize request, and `query()` in SDK 0.2.119 never sends it.
 //   - CLAUDE_CODE_ENTRYPOINT=local-agent drops every bundled skill, but it
 //     also switches on the CLI's subprocess env scrub and MCP env allowlist,
-//     and changes the API client id.
+//     and gives Anthropic another client's name.
 //   - Bare mode (CLAUDE_CODE_SIMPLE=1) drops AX's own skills too.
 //
 // Capability minimization (invariant #5): this only removes CLI features. It
 // adds no reach. One of the features it removes (the cron scheduler) is reach
 // the agent should never have had.
 //
-// Ordering contract: main.ts spreads buildBundledSkillsEnv() right AFTER
-// ...buildTelemetryEnv(), which is after ...proxyStartup.providerEnv, so these
+// Ordering contract: session-options.ts spreads buildBundledSkillsEnv() right AFTER
+// ...buildTelemetryEnv(), which is after ...providerEnv, so these
 // are part of the same non-negotiable FLOOR: nothing forwarded can turn a
 // skill back on. Neither var is in proxy-startup's ENV_ALLOWLIST today; the
 // placement guards against a future allowlist change forwarding one.
@@ -66,8 +66,8 @@
  * `claude-api` skills, and the CLI's own cron scheduler (which would otherwise
  * run prompts planted in `<cwd>/.claude/scheduled_tasks.json`). The cron var is
  * load-bearing for the rail row `builtins.cron-create`; never drop it. Pure and constant: takes no input and returns a fresh
- * object each call. Spread right after `...buildTelemetryEnv()` in the main.ts
- * SDK `query()` env literal (a floor, not an overridable default).
+ * object each call. Spread right after `...buildTelemetryEnv()` in the SDK
+ * env (session-options.ts; a floor, not an overridable default).
  */
 export function buildBundledSkillsEnv(): Record<string, string> {
   return {

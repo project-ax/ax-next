@@ -30,10 +30,12 @@ const AGENT_KEYED_TABLES = [
   'skills_v1_quarantine',
   'skills_v1_authored',
   'skills_v1_approved_caps',
+  'skills_v1_offers',
 ] as const;
 
 const ALL_TABLES = [
   'skills_v1_catalog_requests',
+  'skills_v1_share_requests',
   'skills_v1_user_attachments',
   'skills_v1_skill_files',
   'skills_v1_user_skills',
@@ -41,6 +43,7 @@ const ALL_TABLES = [
   'skills_v1_quarantine',
   'skills_v1_approved_caps',
   'skills_v1_authored',
+  'skills_v1_offers',
 ];
 
 interface LogCall {
@@ -142,6 +145,11 @@ async function seedAgent(
                 ($1,$2,'',$3,'host','api.example.com')`,
         [owner, agentId, skill],
       );
+      await c.query(
+        `INSERT INTO skills_v1_offers (offer_id, owner_user_id, agent_id, kind, title, description, body_md)
+         VALUES (gen_random_uuid(),$1,$2,'asked',$3,'d','body')`,
+        [owner, agentId, skill],
+      );
     }
   }
 }
@@ -160,6 +168,7 @@ const EMPTY_COUNTS = {
   skills_v1_quarantine: 0,
   skills_v1_authored: 0,
   skills_v1_approved_caps: 0,
+  skills_v1_offers: 0,
 };
 
 const deletedPayload = (agentId: string) => ({ agentId, ownerId: 'u1', ownerType: 'user' });
@@ -206,6 +215,7 @@ describe('@ax/skills agents:deleted subscriber (TASK-718)', () => {
       quarantine: 6,
       authored: 6,
       approvedCaps: 12,
+      offers: 6,
     });
   });
 

@@ -111,6 +111,10 @@ export const ToolPreCallResponseSchema = z.discriminatedUnion('verdict', [
   z.object({
     verdict: z.literal('reject'),
     reason: z.string().max(PRE_CALL_REJECT_REASON_MAX),
+    // Nothing was decided: the check could not be made, so trying again may
+    // help. Absent, the runner takes it for a rule, though a gate that failed
+    // without saying so is refused like that too.
+    cause: z.literal('unavailable').optional(),
   }),
   // `hold` — a human must see this before it happens. Returns as fast as
   // `reject` (the 10 s ceiling in IPC_TIMEOUTS_MS makes waiting for a person
@@ -711,123 +715,108 @@ export type SessionGetDisplayHistoryResponse = z.infer<
 >;
 
 // ---------------------------------------------------------------------------
-// skill.propose — TASK-74 (out-of-git Part D / §D1–D2). The runner-side skill
-// authoring chokepoint.
+// skill.propose — the agent offers its person a skill. Nothing is saved until
+// they say yes.
 //
-// The agent writes a bundle into `<home>/.skill-draft/<id>/` (its home, the
-// durable per-agent files mount — TASK-165) then calls the `skill_propose`
-// sandbox tool. Its executor reads + structurally validates the draft dir, then
-// posts THIS
-// envelope so the host's `skills:propose` hook gates + stores it (DB row +
-// blob). This is an ordinary JSON `call()` action — the bundle EXTRA files ride
-// `files[]` inline (validateBundleFiles caps them at ≤16 files / ≤512 KiB total,
-// far under the 4 MiB JSON `MAX_FRAME`), so there is NO raw-octet-stream channel
-// here (unlike artifact_publish, whose bytes are unbounded). The host writes the
-// files to the blob store itself, reusing the same byte-store path skills:upsert
-// uses — one storage path (I4).
+// The agent writes a draft into `<scratch>/.skill-draft/<id>/` (the session's own
+// scratch root, which nobody else reads) and calls the `skill_propose` tool.
+// Its executor reads the draft and posts THIS envelope. It is an ordinary JSON
+// `call()` action: the extra files ride `files[]` inline (at most 512 KiB in
+// all, far under the 4 MiB `MAX_FRAME`), unlike artifact_publish, whose bytes
+// are unbounded.
 //
-// SECURITY: there is intentionally NO conversationId / agentId / ownerUserId in
-// the request body. The host derives the (user, agent) scope from the runner's
-// session row (bearer token → ctx → session:get-config), exactly as
-// session.get-config / session.append-transcript do — so a runner cannot aim a
-// proposal at a foreign agent. `origin` is FIXED to 'authored' on the wire (the
-// schema is a single-literal enum): the runner only ever proposes a bundle IT
-// composed; `imported`/`attached` are host-side admin/catalog actions that never
-// come from the untrusted runner (I5 — the runner can't claim a more-trusted
-// provenance to dodge the gate).
+// SECURITY: the body doesn't say whose skill it is, which agent or chat it comes
+// from, or whether a routine is running. The host reads all of that from the
+// session behind the bearer token, and any other key is a 400. `asked` is the
+// agent's word and proves nothing: no limit is lifted because of it alone.
 //
-// Field names are skill-domain, not backend vocabulary (I1): `manifestYaml` /
-// `bodyMd` / `files` / `capabilityProposal` are the skill bundle shape;
-// `origin` is a trust-provenance enum, not a storage id. The bundle bytes that
-// land in the blob store are keyed by a content sha256 INSIDE the host hook —
-// never surfaced on this wire. `manifestYaml` / `bodyMd` / file contents are
-// UNTRUSTED, adversarial model output: stored as opaque bytes, structurally
-// validated, scanned, and gated — never executed or shell-interpolated.
+// `manifestYaml`, `bodyMd` and the files are UNTRUSTED model output. The host
+// checks and scans them, shows them as text, and never runs them.
 // ---------------------------------------------------------------------------
-
-/**
- * Per-list limits on the `capabilityProposal` hint (TASK-945). The host has
- * ignored the hint since TASK-100 and the runner sends empty lists, so these
- * only refuse garbage. They match @ax/connectors' write limits for the same
- * Capabilities shape: 64 hosts, 32 credential slots and 8 MCP servers (the
- * sandbox wire's per-skill limits), and 64 packages per npm/pypi list. An MCP
- * server's own hosts and slots use the same numbers.
- */
-export const SKILL_PROPOSE_CAPABILITY_LIMITS = {
-  allowedHosts: 64,
-  credentials: 32,
-  mcpServers: 8,
-  packages: 64,
-} as const;
-
-// Mirror of skills-parser CapabilitySlot — re-declared at the wire boundary
-// (I2: ipc-protocol must not import @ax/skills-parser, the host kernel layer).
-// Kept structurally in sync; if skills-parser's shape drifts, reconcile here.
-const SkillProposeSlotSchema = z.object({
-  slot: z.string(),
-  kind: z.literal('api-key'),
-  description: z.string().optional(),
-  account: z.string().optional(),
-});
-const SkillProposeMcpSchema = z.object({
-  name: z.string(),
-  transport: z.literal('http'),
-  url: z.string().optional(),
-  allowedHosts: z.array(z.string()).max(SKILL_PROPOSE_CAPABILITY_LIMITS.allowedHosts),
-  credentials: z.array(SkillProposeSlotSchema).max(SKILL_PROPOSE_CAPABILITY_LIMITS.credentials),
-});
-const SkillProposeCapabilitiesSchema = z.object({
-  allowedHosts: z.array(z.string()).max(SKILL_PROPOSE_CAPABILITY_LIMITS.allowedHosts),
-  credentials: z.array(SkillProposeSlotSchema).max(SKILL_PROPOSE_CAPABILITY_LIMITS.credentials),
-  mcpServers: z.array(SkillProposeMcpSchema).max(SKILL_PROPOSE_CAPABILITY_LIMITS.mcpServers),
-  packages: z.object({
-    npm: z.array(z.string()).max(SKILL_PROPOSE_CAPABILITY_LIMITS.packages),
-    pypi: z.array(z.string()).max(SKILL_PROPOSE_CAPABILITY_LIMITS.packages),
-  }),
-});
 
 export const SkillProposeRequestSchema = z
   .object({
-    // The raw YAML frontmatter (between the `---` fences), verbatim. The host
-    // re-parses + re-validates it (defense-in-depth at the trust boundary).
+    /** The YAML between the `---` fences, verbatim. The host reads the title and description from it. */
     manifestYaml: z.string().min(1).max(64 * 1024),
     bodyMd: z.string().max(512 * 1024),
-    // Bundle EXTRA (non-SKILL.md) files. Bounded by the host's validateBundleFiles
-    // (≤16 files / ≤512 KiB total) — re-validated host-side; the wire cap here is
-    // a coarse sanity wall so a malformed runner can't blow the JSON frame.
+    // A coarse wall, so that a malformed runner can't blow the JSON frame. The
+    // host checks paths and sizes itself.
     files: z
       .array(z.object({ path: z.string().max(256), contents: z.string() }))
       .max(16),
-    // A DEPRECATED, ignored hint (TASK-100): a skill declares no capabilities,
-    // the runner sends empty lists, and the host gate keys only on origin and
-    // the safety scan. Kept on the wire for schema stability, and bounded.
-    capabilityProposal: SkillProposeCapabilitiesSchema,
-    // FIXED to 'authored' — the runner only proposes bundles it composed.
-    origin: z.literal('authored'),
+    /** Whether the agent says the person asked for this skill. */
+    asked: z.boolean(),
+    /** The id, on this session's own list, of the skill it changes. */
+    replaces: z.string().min(1).max(256).optional(),
   })
   .strict();
 export type SkillProposeRequest = z.infer<typeof SkillProposeRequestSchema>;
 
 /**
- * Ceiling on `skill.propose`'s `reason`, in UTF-16 code units. The reason
- * comes from the skill safety scan (plugin/validator text), so the host
- * handler clamps to this before it parses its response; the schema cap is the
- * wire boundary for anything that does not go through that handler.
+ * Ceiling on `skill.propose`'s `reason` and `next`, in UTF-16 code units. The host handler
+ * clamps to this before it parses its response; the schema cap is the wire
+ * boundary for anything that does not go through that handler.
  */
 export const SKILL_PROPOSE_REASON_MAX = HOLD_NOTE_MAX;
 
+/** Without the offer's id: an agent can't answer an offer, so it has no use for one. */
 export const SkillProposeResponseSchema = z.object({
-  skillId: z.string(),
-  // The gate verdict (design §D3). `active` = materializes next spawn; `pending`
-  // = awaits the approval card; `quarantined` = a scan hit, omitted from the
-  // projection (reason carried separately to the agent via the tool result).
-  status: z.enum(['active', 'pending', 'quarantined']),
-  // On a quarantine (or a structural/scan reason worth surfacing) the host
-  // returns a short, model-safe reason so the agent can tell the user what to
-  // fix. Absent on a clean active/pending.
+  status: z.enum(['offered', 'refused']),
+  /** With `refused`: what the agent should change before it offers this again, or that it should leave it. */
   reason: z.string().max(SKILL_PROPOSE_REASON_MAX).optional(),
+  /** With `offered`: what the agent should do and say now. The host knows who reads the chat; a runner doesn't. */
+  next: z.string().max(SKILL_PROPOSE_REASON_MAX).optional(),
 });
 export type SkillProposeResponse = z.infer<typeof SkillProposeResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// skill.list and skill.open: the runner fetches its turn's skills at startup.
+//
+// Skill text used to reach a sandbox in one startup variable, so enough of it
+// stopped the sandbox starting. Now the runner asks for the list, then for each
+// skill's files. Connectors and AX's own two skills still use the variable.
+//
+// SECURITY: neither body says who is asking. The host reads the person, and
+// whether an outsider asked, from the session behind the bearer token, so any
+// other key is a 400. A skill that isn't on that session's own list is a 404,
+// worded the same whether it is someone else's or doesn't exist.
+//
+// Titles, descriptions and file contents were written by people or models, so
+// they are untrusted. The runner checks every id and path again before it
+// writes a file. The answers carry no length limits here: one skill that broke
+// a limit would lose the whole list, and the JSON frame cap bounds the total.
+// ---------------------------------------------------------------------------
+
+export const SkillListRequestSchema = z.object({}).strict();
+export type SkillListRequest = z.infer<typeof SkillListRequestSchema>;
+
+export const SkillListResponseSchema = z.object({
+  skills: z.array(
+    z.object({
+      id: z.string(),
+      /** What people call it. */
+      title: z.string(),
+      description: z.string(),
+      /** Ids of the connectors it works with. Information, not access. None on an outsider's turn. */
+      connectors: z.array(z.string()).default([]),
+      /** Opaque: changes when the skill's text or files do. */
+      revision: z.string(),
+    }),
+  ),
+});
+export type SkillListResponse = z.infer<typeof SkillListResponseSchema>;
+
+export const SkillOpenRequestSchema = z
+  .object({ id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/) })
+  .strict();
+export type SkillOpenRequest = z.infer<typeof SkillOpenRequestSchema>;
+
+export const SkillOpenResponseSchema = z.object({
+  id: z.string(),
+  /** `SKILL.md` and the skill's other text files. */
+  files: z.array(z.object({ path: z.string(), contents: z.string() })),
+});
+export type SkillOpenResponse = z.infer<typeof SkillOpenResponseSchema>;
 
 // `reqId` on `user-message` is the server-minted request identifier (J9)
 // that the host stamped onto the message when it called

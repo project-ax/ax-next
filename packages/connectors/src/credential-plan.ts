@@ -99,9 +99,9 @@ export function serviceTagForSlot(_slot: CapabilitySlot, connectorId: string): s
 
 /**
  * Build the per-agent / company vault ref for a service. Re-derived locally (no
- * @ax/credentials import) — identical to `refForDestination({kind:'account', …})`
- * and to the ref `applyCapabilityGrant` binds for an `account`-tagged slot, so the
- * key a connector resolves and the key a skill stored always address the same row.
+ * @ax/credentials import) — identical to `refForDestination({kind:'account', …})`,
+ * so the key a connector resolves and the key a person stored always address the
+ * same row.
  *
  * TASK-124 — adaptive per-slot ref. Pass `slot` (the connector's declared
  * SCREAMING_SNAKE capability slot) for a multi-slot connector → the distinct

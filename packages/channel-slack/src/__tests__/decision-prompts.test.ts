@@ -54,9 +54,9 @@ function row(over: Record<string, unknown> = {}): Record<string, unknown> {
     kind: 'action',
     attendance: 'attended',
     status: 'pending',
-    call: { id: CALL_ID, name: 'request_capability', input: { capability: 'calendar' } },
+    call: { id: CALL_ID, name: 'request_connector', input: { connectorId: 'calendar' } },
     callFingerprint: 'a'.repeat(64),
-    ruleId: 'request-capability',
+    ruleId: 'connectors.request',
     irreversible: false,
     freshness: null,
     summary: SUMMARY,
@@ -198,7 +198,7 @@ describe("findHeldDecision: the held call's pending decision", () => {
   });
 
   it('a held result with no call id names no decision: nothing is asked', async () => {
-    const d = decisions({ rows: [row({ call: { id: '', name: 'request_capability', input: {} } })] });
+    const d = decisions({ rows: [row({ call: { id: '', name: 'request_connector', input: {} } })] });
     expect(await d.find({ ...QUERY, toolCallId: '' })).toBeNull();
     expect(d.asked).toEqual([]);
   });
@@ -227,7 +227,7 @@ describe("findHeldDecision: the held call's pending decision", () => {
         row({ call: null }),
         row({ call: CALL_ID }),
         row({ call: { id: 7 } }),
-        row({ call: { name: 'request_capability' } }),
+        row({ call: { name: 'request_connector' } }),
         row({ id: 'dec_readable' }),
       ],
     });

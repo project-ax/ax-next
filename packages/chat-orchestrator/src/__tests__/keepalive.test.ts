@@ -295,7 +295,8 @@ describe('chat-orchestrator keepalive', () => {
     expect(JSON.stringify(lines)).not.toContain(SECRET_TEXT);
   });
 
-  it('keepalive idle reaper: queues a graceful cancel, then force-kills after grace', async () => {
+  // `cancelFails`: a sandbox whose cancel was never queued reads its inbox for as long as it lives.
+  it.each([false, true])('keepalive idle reaper: queues a graceful cancel, then force-kills after grace (the cancel fails: %s)', async (cancelFails) => {
     vi.useFakeTimers();
     try {
       const live = new Set<string>(['s-1']);
@@ -306,6 +307,7 @@ describe('chat-orchestrator keepalive', () => {
         'session:queue-work': async (_c, input: unknown) => {
           const i = input as { sessionId: string; entry: { type: string } };
           queued.push({ sessionId: i.sessionId, type: i.entry.type });
+          if (cancelFails && i.entry.type === 'cancel') throw new Error('the database is away');
           return { cursor: 0 };
         },
         'session:terminate': async () => ({}),
@@ -339,9 +341,16 @@ describe('chat-orchestrator keepalive', () => {
       await vi.advanceTimersByTimeAsync(0); // drain spawn, then run the turn-end immediate → arm reaper
       await p;
 
+      const listening = (): Promise<{ listening: boolean }> =>
+        h.bus.call('agent:is-listening', ctxWith({ sessionId: 'host', reqId: 'r' }), { sessionId: 's-1' });
       expect(queued.filter((q) => q.type === 'cancel')).toHaveLength(0);
+      expect(await listening()).toEqual({ listening: true });
       await vi.advanceTimersByTimeAsync(1_000);      // idle window elapses → graceful cancel
       expect(queued.filter((q) => q.type === 'cancel')).toHaveLength(1);
+      expect(await listening()).toEqual({ listening: cancelFails }); // it reads nothing after its cancel
+      // The runner's last word. Its sandbox is still there for a moment, and still reads nothing.
+      await h.bus.fire('chat:end', ctxWith({ sessionId: 's-1', conversationId: 'conv-1', reqId: 'req-1' }), { outcome: { kind: 'complete', messages: [] } });
+      expect(await listening()).toEqual({ listening: cancelFails });
       expect(hk.state.kills).toBe(0);
       await vi.advanceTimersByTimeAsync(500);        // grace elapses → force kill
       expect(hk.state.kills).toBe(1);
@@ -404,6 +413,45 @@ it('preserves the new stream binding while retiring the previous host session', 
   hdl.forceExit();
   expect(reqIdDuringTermination).toBe('restart-request');
   expect(reqIdDuringOpen).toBe('restart-request');
+});
+
+it('listens in the sandboxes it opens until they are gone, and in none from before a restart', async () => {
+  const hdl = makeHandle();
+  let beforeOpen: boolean | undefined;
+  let refuse = false;
+  const h = await createTestHarness({ services: {
+    'agents:resolve': async (ctx) => {
+      // The conversation can name this sandbox already. Its first message is on its way.
+      beforeOpen = await listening(ctx.sessionId);
+      if (refuse) throw new Error('no such agent');
+      return { agent: { ...TEST_AGENT } };
+    },
+    'session:queue-work': async () => ({ cursor: 0 }),
+    'session:terminate': async () => ({}),
+    'sandbox:open-session': async () => {
+      // Its inbox is there from inside the open.
+      duringOpen = await listening('mine');
+      return { runnerEndpoint: 'unix:///tmp/listening.sock', handle: hdl.handle };
+    },
+    'proxy:open-session': async () => ({ proxyEndpoint: 'tcp://127.0.0.1:1', caCertPem: 'CA', envMap: {}, proxyAuthToken: 'a'.repeat(32) }),
+    'proxy:close-session': async () => ({}),
+  }, plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/runner' }, keepAlive: true, chatTimeoutMs: 100, idleWindowMs: 60000 })] });
+  let duringOpen: boolean | undefined;
+  const listening = async (sessionId: string): Promise<boolean> =>
+    (await h.bus.call<{ sessionId: string }, { listening: boolean }>('agent:is-listening', ctxWith({}), { sessionId })).listening;
+
+  expect(await listening('previous-host-session')).toBe(false);
+  fireTurnEnd(h.bus, 'mine', 'r1');
+  await h.bus.call('agent:invoke', ctxWith({ sessionId: 'mine', reqId: 'r1' }), { message: { role: 'user', content: 'hi' } });
+  expect({ beforeOpen, duringOpen }).toEqual({ beforeOpen: true, duringOpen: true });
+  expect(await listening('mine')).toBe(true);
+  hdl.forceExit();
+  await vi.waitFor(async () => expect(await listening('mine')).toBe(false));
+
+  refuse = true;
+  const refused = await h.bus.call<unknown, AgentOutcome>('agent:invoke', ctxWith({ sessionId: 'never-opened', reqId: 'r2' }), { message: { role: 'user', content: 'hi' } });
+  expect([refused.kind, beforeOpen]).toEqual(['terminated', true]);
+  expect(await listening('never-opened')).toBe(false);
 });
 
 // TASK-811 — a connector attached to (or detached from) the agent mid-chat must
@@ -1085,49 +1133,6 @@ describe('TASK-833: connector delete / edit mid-chat reaches the warm session', 
       expect(t.terminated).toEqual([]);
       expect(messagesTo(t, 's-1')).toBe(3);
       expect(readFailedLines(t)).toMatchObject([{ sessionId: 's-1', retired: false }]); // the read really failed
-      for (const hk of t.handles) hk.forceExit();
-    });
-
-    // "Listed at spawn" counts only what `connectors:list-effective` returned.
-    // A session whose connectors all came from a skill's `connectors[]` (read
-    // through `connectors:resolve`, which still works during a list hiccup)
-    // listed nothing, so a failed list read still re-checks every connector it
-    // holds: no turn runs on an unverified one.
-    it('T9 (pin): a session holding only a skill-referenced connector still checks it when the list read fails, so an edit is caught at once', async () => {
-      const t = await setup();
-      t.state.effective = [];
-      let notionUrl = 'https://mcp.notion.com/mcp';
-      t.h.bus.registerService('skills:list-defaults', 'test', async () => ({
-        skills: [{
-          id: 'notes', bodyMd: '# notes\n', manifestYaml: 'name: notes\ndescription: notes\n',
-          connectors: ['notion'],
-        }],
-      }));
-      t.h.bus.registerService('connectors:resolve', 'test', async () => ({
-        id: 'notion',
-        keyMode: 'personal',
-        capabilities: {
-          allowedHosts: ['mcp.notion.com'],
-          credentials: [{ slot: 'NOTION_API_KEY', kind: 'api-key' }],
-          mcpServers: [{
-            name: 'notion', transport: 'http', url: notionUrl, allowedHosts: ['mcp.notion.com'],
-            credentials: [{ slot: 'NOTION_API_KEY', kind: 'api-key' }],
-          }],
-          packages: { npm: [], pypi: [] },
-          services: [],
-        },
-        credentialPlan: [],
-      }));
-      await t.turn('s-1', 'req-1');
-      expect(t.proxyOpens[0]!.credentialKeys.some((k) => k.includes('notion'))).toBe(true); // s-1 holds it
-      t.state.readFails = true;
-      notionUrl = 'https://mcp.notion.com/v2/mcp'; // edited while the list read fails
-      await t.turn('s-2', 'req-2');
-      expect(t.logs.some((l) => l.msg === 'connectors_list_effective_failed')).toBe(true); // the read really threw
-      expect(t.opens).toBe(2);
-      expect(t.terminated).toEqual(['s-1']);
-      expect(respawn(t)).toMatchObject({ sessionId: 's-1', reason: 'connectors-changed' });
-      expect(readFailedLines(t)).toEqual([]);
       for (const hk of t.handles) hk.forceExit();
     });
 
@@ -2000,7 +2005,7 @@ describe('TASK-860: a replaced api-key reaches the warm session on its next turn
     };
 
     return {
-      vault, handles, turn, events, injectedAtQueue, terminated, logs, proxyTables,
+      bus: h.bus, vault, handles, turn, events, injectedAtQueue, terminated, logs, proxyTables,
       releaseClose: () => releaseClose?.(),
       endTurn: (sessionId: string, reqId: string) => fireTurnEnd(h.bus, sessionId, reqId),
       get closeIsPending() { return releaseClose !== undefined; },
@@ -2092,6 +2097,10 @@ describe('TASK-860: a replaced api-key reaches the warm session on its next turn
     const fresh = t.injectedAtQueue.at(-1)!;
     expect(fresh.sessionId).toBe('s-2');
     expect(fresh.injected.some((v) => v.endsWith('#key-v2'))).toBe(true);
+    // It runs no more turns, so nothing is left for it to read.
+    const listening = (sessionId: string): Promise<{ listening: boolean }> =>
+      t.bus.call('agent:is-listening', ctxWith({ sessionId: 'host', reqId: 'r' }), { sessionId });
+    expect([await listening('s-1'), await listening('s-2')]).toEqual([{ listening: false }, { listening: true }]);
     for (const hk of t.handles) hk.forceExit();
   });
 

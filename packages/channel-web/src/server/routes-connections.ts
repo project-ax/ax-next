@@ -1,22 +1,15 @@
 /**
- * GET    /api/chat/connections/:agentId
- * DELETE /api/chat/connections/:agentId/skills/:skillId
+ * The sites an agent may always reach (Settings › Sites):
  *
- * The Settings "Connections" surface (TASK-42) — a per-(user, agent) read of
- * "what this agent can do," merged from three sources via the bus:
- *   - default-attached (locked)   — skills:list, defaultAttached === true
- *   - agent-global    (locked)    — agents:resolve → agent.skillAttachments
- *   - per-user        (removable) — skills:list-user-attachments
- * Precedence on id collision mirrors the orchestrator union: user > agent >
- * default (a higher-precedence source claims a colliding id).
+ * GET    /api/chat/allowed-sites
+ * GET    /api/chat/allowed-sites/:agentId
+ * POST   /api/chat/allowed-sites/:agentId
+ * DELETE /api/chat/allowed-sites/:agentId/:host
  *
  * Security: identity is the AUTHENTICATED user (auth:require-user); agents:resolve
  * enforces the agent ACL (a not-accessible agent → 404, no existence leak). The
- * per-user reads/writes are SERVER-FORCED to the resolved actor id — a caller
- * can never read or detach another user's row (IDOR guard). I2 — no cross-plugin
- * import; every hook is a duck-typed bus call. The detach hook
- * (`skills:detach-for-user`) is host-internal, NOT an IPC action: this
- * authenticated, CSRF-gated route is its only caller.
+ * user id on a read or a write is SERVER-FORCED to the resolved actor. I2 — no
+ * cross-plugin import; every hook is a duck-typed bus call.
  */
 import { answerRequireUserFailure, PluginError, type AgentContext, type HookBus } from '@ax/core';
 import { ownsPersonalAgent } from './agent-ownership.js';
@@ -33,14 +26,9 @@ interface AgentsResolveInput {
   agentId: string;
   userId: string;
 }
-interface AgentSkillAttachment {
-  skillId: string;
-  credentialBindings: Record<string, string>;
-}
 interface AgentsResolveOutput {
   agent: {
     id: string;
-    skillAttachments: AgentSkillAttachment[];
     /** Optional: a duck-typed read. Only an explicit `personal` counts as one. */
     visibility?: 'personal' | 'team';
     /**
@@ -49,27 +37,6 @@ interface AgentsResolveOutput {
      */
     isOwner?: boolean;
   };
-}
-
-interface SkillsListInput {
-  scope: 'all';
-  ownerUserId: string;
-}
-interface SkillCapabilitySlotLite {
-  slot: string;
-  /** JIT P2 — when set, the slot binds the user's shared `account:<service>` vault. */
-  account?: string;
-}
-interface SkillSummaryLite {
-  id: string;
-  description: string;
-  defaultAttached: boolean;
-  /** Declared connector-id references (TASK-100: a skill's reach is its connectors). */
-  connectors?: string[];
-  capabilities?: { credentials?: SkillCapabilitySlotLite[] };
-}
-interface SkillsListOutput {
-  skills: SkillSummaryLite[];
 }
 
 // TASK-54 — host-grants ("always allow" sites). Host-internal hooks shipped by
@@ -113,52 +80,6 @@ interface HostGrantsGrantOutput {
   created: boolean;
 }
 
-interface ListUserAttachmentsInput {
-  userId: string;
-  agentId: string;
-}
-interface ListUserAttachmentsOutput {
-  attachments: Array<{ skillId: string }>;
-}
-
-interface DetachInput {
-  userId: string;
-  agentId: string;
-  skillId: string;
-}
-interface DetachOutput {
-  removed: boolean;
-}
-
-// TASK-126 (Skills app-store) — self-install. The attach HOOK
-// (`skills:attach-for-user`) is host-internal (NOT an IPC action — the untrusted
-// runner must never self-attach a skill); this authenticated, CSRF-gated route
-// is its only browser caller. A skill declares no capability block (TASK-100) —
-// its reach is the connectors it references — so a self-install needs NO
-// credential bindings (`{}`). The skillId is validated to be a real GLOBAL
-// catalog id before the attach, so a browser can only ever install one of the
-// workspace's vetted catalog skills (capability-minimization, invariant #5).
-interface AttachInput {
-  userId: string;
-  agentId: string;
-  skillId: string;
-  credentialBindings: Record<string, string>;
-}
-interface AttachOutput {
-  created: boolean;
-}
-
-export interface ConnectionSkill {
-  skillId: string;
-  description: string;
-  source: 'default' | 'agent' | 'user';
-  removable: boolean;
-}
-export interface ConnectionsResponse {
-  agentId: string;
-  skills: ConnectionSkill[];
-}
-
 export interface AllowedSitesResponse {
   agentId: string;
   hosts: Array<{ host: string; grantedAt: string }>;
@@ -169,17 +90,6 @@ export interface AllowedSitesResponse {
  *  which agents it applies to. */
 export interface AllAllowedSitesResponse {
   grants: Array<{ host: string; agentId: string; grantedAt: string }>;
-}
-
-/** One installable global-catalog skill for the app-store "Not installed" shelf. */
-export interface CatalogSkillListing {
-  skillId: string;
-  description: string;
-  defaultAttached: boolean;
-  connectors: string[];
-}
-export interface CatalogSkillsResponse {
-  skills: CatalogSkillListing[];
 }
 
 /** Resolve the authenticated caller, or write 401 and return null. */
@@ -261,184 +171,8 @@ function refusedUnlessOwnedPersonal(
 export function makeConnectionsHandlers(deps: { bus: HookBus; initCtx: AgentContext }) {
   const { bus, initCtx } = deps;
   return {
-    /** GET /api/chat/connections/:agentId */
-    async get(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const userId = await authOr401(bus, initCtx, req, res);
-      if (userId === null) return;
-      const agentId = req.params.agentId ?? '';
-      if (agentId.length === 0) {
-        res.status(400).json({ error: 'missing-agent-id' });
-        return;
-      }
-
-      const agent = await resolveAgentOr404(bus, initCtx, agentId, userId, res);
-      if (agent === null) return;
-
-      const [userAtt, listed] = await Promise.all([
-        bus.call<ListUserAttachmentsInput, ListUserAttachmentsOutput>(
-          'skills:list-user-attachments',
-          initCtx,
-          { userId, agentId },
-        ),
-        bus.call<SkillsListInput, SkillsListOutput>('skills:list', initCtx, {
-          scope: 'all',
-          ownerUserId: userId,
-        }),
-      ]);
-
-      const descById = new Map(listed.skills.map((s) => [s.id, s.description]));
-      const defaultIds = new Set(
-        listed.skills.filter((s) => s.defaultAttached).map((s) => s.id),
-      );
-      const userIds = new Set(userAtt.attachments.map((a) => a.skillId));
-      const agentIds = new Set(agent.skillAttachments.map((a) => a.skillId));
-
-      const skills: ConnectionSkill[] = [];
-      const pushAll = (ids: string[], source: ConnectionSkill['source']) => {
-        for (const id of [...ids].sort()) {
-          skills.push({
-            skillId: id,
-            description: descById.get(id) ?? '',
-            source,
-            removable: source === 'user',
-          });
-        }
-      };
-      // Precedence user > agent > default: subtract higher-precedence ids.
-      pushAll(
-        [...defaultIds].filter((id) => !userIds.has(id) && !agentIds.has(id)),
-        'default',
-      );
-      pushAll(
-        [...agentIds].filter((id) => !userIds.has(id)),
-        'agent',
-      );
-      pushAll([...userIds], 'user');
-
-      res.status(200).json({ agentId, skills } satisfies ConnectionsResponse);
-    },
-
-    /** DELETE /api/chat/connections/:agentId/skills/:skillId */
-    async detach(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const userId = await authOr401(bus, initCtx, req, res);
-      if (userId === null) return;
-      const agentId = req.params.agentId ?? '';
-      const skillId = req.params.skillId ?? '';
-      if (agentId.length === 0 || skillId.length === 0) {
-        res.status(400).json({ error: 'missing-id' });
-        return;
-      }
-      // ACL: a not-accessible agent → 404 (no cross-user detach, no leak).
-      const agent = await resolveAgentOr404(bus, initCtx, agentId, userId, res);
-      if (agent === null) return;
-      // userId is SERVER-FORCED from auth — never from the request.
-      await bus.call<DetachInput, DetachOutput>('skills:detach-for-user', initCtx, {
-        userId,
-        agentId,
-        skillId,
-      });
-      res.status(204).end(); // idempotent — 204 whether or not a row existed
-    },
-
-    /**
-     * GET /api/chat/catalog-skills — the every-user read backing the Skills
-     * app-store "Not installed · available in your workspace" shelf (TASK-126).
-     * Returns the GLOBAL catalog as installable listings (id + description +
-     * default flag + the connector-id references a skill declares).
-     *
-     * Why not reuse `/admin/skills`? That route is admin-gated (defense in depth
-     * stays). The app-store shelf is every-user (a non-admin can self-install),
-     * so it needs its own non-admin read. The data is metadata-only (no secrets,
-     * no manifest bytes) — the public catalog surface.
-     */
-    async listCatalog(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const userId = await authOr401(bus, initCtx, req, res);
-      if (userId === null) return;
-      const listed = await bus.call<SkillsListInput, SkillsListOutput>(
-        'skills:list',
-        initCtx,
-        // The store's `scope:'global'` overload returns only admin-curated rows;
-        // ownerUserId is unused for a pure-global read but required by the type.
-        { scope: 'global' } as unknown as SkillsListInput,
-      );
-      const skills: CatalogSkillListing[] = listed.skills.map((s) => ({
-        skillId: s.id,
-        description: s.description,
-        defaultAttached: s.defaultAttached,
-        connectors: s.connectors ?? [],
-      }));
-      res.status(200).json({ skills } satisfies CatalogSkillsResponse);
-    },
-
-    /**
-     * POST /api/chat/connections/:agentId/skills  body: { skillId }
-     *
-     * Self-install (TASK-126): attach a vetted GLOBAL catalog skill to the
-     * caller's accessible agent (a per-(user, agent) user-scoped attachment).
-     * The out-of-band twin of the in-chat grant — but for an admin-vetted catalog
-     * item, so no approval wall (decision §#5): the UI shows a consent card and
-     * this writes the attachment directly.
-     *
-     * Security (invariant #5): identity is SERVER-FORCED from auth (never the
-     * body); the agent ACL is enforced via agents:resolve (404, no existence
-     * leak); and the skillId must resolve in the global catalog or the caller’s own
-     * private scope (404 otherwise). A skill declares no capability block
-     * (TASK-100), so the attachment carries empty credentialBindings.
-     */
-    async attach(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const userId = await authOr401(bus, initCtx, req, res);
-      if (userId === null) return;
-      const agentId = req.params.agentId ?? '';
-      if (agentId.length === 0) {
-        res.status(400).json({ error: 'missing-agent-id' });
-        return;
-      }
-      // ACL: a not-accessible agent → 404 (no cross-user attach, no leak).
-      const agent = await resolveAgentOr404(bus, initCtx, agentId, userId, res);
-      if (agent === null) return;
-
-      let skillId: string;
-      try {
-        const raw =
-          req.body.length === 0
-            ? {}
-            : (JSON.parse(req.body.toString('utf8')) as unknown);
-        const candidate = (raw as { skillId?: unknown }).skillId;
-        if (typeof candidate !== 'string' || candidate.trim().length === 0) {
-          res.status(400).json({ error: 'missing-skill-id' });
-          return;
-        }
-        skillId = candidate.trim();
-      } catch {
-        res.status(400).json({ error: 'invalid-payload' });
-        return;
-      }
-
-      // Only workspace-vetted skills or this caller's own private skills.
-      // Ownership is forced from auth, matching the existing read/resolve path.
-      const listed = await bus.call<SkillsListInput, SkillsListOutput>(
-        'skills:list',
-        initCtx,
-        { scope: 'all', ownerUserId: userId },
-      );
-      if (!listed.skills.some((s) => s.id === skillId)) {
-        res.status(404).json({ error: 'skill-not-found' });
-        return;
-      }
-
-      // userId is SERVER-FORCED from auth — never from the request. A skill
-      // declares no caps (TASK-100) → empty bindings.
-      const out = await bus.call<AttachInput, AttachOutput>(
-        'skills:attach-for-user',
-        initCtx,
-        { userId, agentId, skillId, credentialBindings: {} },
-      );
-      res.status(201).json({ created: out.created });
-    },
-
     // TASK-54 — Allowed-sites panel (design P3/P6/P7.3). The Settings mirror of
-    // the reactive wall's "Always for this agent" choice (TASK-44). Same posture
-    // as the connections reads: auth → agents:resolve ACL (404, no leak) →
+    // the reactive wall's "Always for this agent" choice (TASK-44): auth → agents:resolve ACL (404, no leak) →
     // host-grants:*. A site is the AGENT's (TASK-1212): list and revoke are
     // keyed by agent, and grant's ownerUserId (SERVER-FORCED from auth) records
     // who added it. host-grants checks no ACL, so add and remove here are for

@@ -79,7 +79,7 @@ next.
 
 ```text
 - #8(c) FAIL  → real bug (read-path chip download). Hand to k8s-acceptance-loop + regression test.
-- #4 SKIP     → environment (no skill attached to the test agent). Re-run after attaching one.
+- #4 SKIP     → environment (the Skills page is empty). Re-run after adding one.
 - C  GLITCH   → real bug (provider error shows raw stack instead of friendly Alert copy).
 ```
 

@@ -89,6 +89,8 @@ describe('selected active days through real durable storage and tick', () => {
     const saved = await f.store.upsertDefault({ ...defaultDefinition(), name: 'night-default', enabled: true,
       activeHours: { ...hours, days: ['sun', 'mon'] },
     });
+    // Saved on this test's own clock. The database's is real, and a change after a run was due spreads it.
+    await sql`UPDATE default_routines_v1 SET updated_at=${monday} WHERE name='night-default'`.execute(f.db);
     await f.store.materializeMissing({ agents: [{ agentId: 'a', ownerUserId: 'owner' }], now: monday });
     const row = (await f.store.list({ agentId: 'a' })).find(value => value.definitionId === saved.defaultRoutineId)!;
     expect(row.activeHours?.days).toEqual(['mon', 'sun']);

@@ -1090,10 +1090,12 @@ describe('chat-orchestrator route-by-conversationId (Task 16, J6)', () => {
   }
 
   // TASK-1063 — channel-web's Resend sends a refused turn's files again only
-  // when the person's message was NOT saved (turnErrorMessageNotSaved). That is
-  // true only while chat:start and agents:resolve run BEFORE the user-turn
-  // save. If the save moves above them, these fail: a resend would otherwise
-  // attach files to a message that was already saved.
+  // when no agent got the person's message (turnErrorMessageNotSaved). Nothing
+  // is saved either, as long as chat:start and the first agents:resolve run
+  // BEFORE the user-turn save. If the save moves above them, these fail: a
+  // resend would otherwise attach files to a message that was already saved.
+  // (A message that waited for a new sandbox is looked up again after its save,
+  // and can still lose its agent there.)
   it('TASK-1063) a chat:start veto saves no user turn, so channel-web may resend its files', async () => {
     const mocks = buildMocks({
       conversations: { 'conv-g': { activeSessionId: null } },

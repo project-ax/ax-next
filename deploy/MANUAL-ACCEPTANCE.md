@@ -266,25 +266,26 @@ Default Agent. After completion, every `/setup/*` path returns 410 Gone (I11)
 
 #### Phase 0: SDK skill discovery (I-P0-1/3/4/5)
 
-After the first chat lands, verify the runner can see installed skills via
-the SDK's built-in `Skill` tool. Installed skills are written to
+After the first chat lands, verify the runner can see your skills via
+the SDK's built-in `Skill` tool. They are written to
 `$CLAUDE_CONFIG_DIR/skills/` (the tmpfs `/home/runner`). Agents no longer
 author skills into `.ax/draft-skills/`; that directory is gone (TASK-995).
 
-1. Install a skill for the agent through the app (any skill will do).
+1. Add a skill as an admin on **Settings → Skills** (any skill will do). Every
+   agent has it from its next turn.
 
 2. Send a new message: "List the skills you have available."
 
-3. Expected: the reply names the installed skill. Bonus: the agent invokes the
+3. Expected: the reply names the skill. Bonus: the agent invokes the
    `Skill` tool — visible in the tool-call timeline if the UI surfaces it.
 
-If the agent reports no skills available, the skill install or the
+If the agent reports no skills available, the skill list or the
 SDK setting-sources wiring is broken. `kubectl exec` into the runner pod
 (catch it before it terminates — bump the agent's `idleShutdownMs` or
 ask a follow-up message to keep the pod alive) and probe:
 
 - `echo $CLAUDE_CONFIG_DIR` — should be `/home/runner/.ax/session`.
-- `ls -la $CLAUDE_CONFIG_DIR/skills` — should list the installed skill. If
+- `ls -la $CLAUDE_CONFIG_DIR/skills` — should list the skill. If
   it's missing entirely, the per-session HOME init isn't running.
 
 ### Common failures
@@ -903,427 +904,342 @@ manual fire.
 # also goes with it.
 ```
 
-## Scenario: Install a skill, attach to agent, chat (Phase 1 skill-install)
-
-> **Now auto-canaried.** The install → attach → invoke path (skill installed
-> via `skills:upsert`, attached via `agents:set-skill-attachments`, session
-> opened via the orchestrator, and the unioned allowlist + credential bindings
-> reaching `proxy:open-session` while the SKILL.md reaches `sandbox:open-session`)
-> is exercised end-to-end against a real Postgres testcontainer in
-> `packages/skills/src/__tests__/e2e/skill-install.canary.test.ts` (runs in CI
-> via `pnpm test`, no separate step needed — `@ax/skills` already uses
-> testcontainers). The manual walk below is still encouraged for the
-> cluster-only surfaces the canary can't reach: real sandbox materialization
-> of `.claude/skills/`, the credential-proxy actually substituting the bound
-> token on an egress call, and the admin UI.
+## Scenario: Skills belong to people and to the company
 
 ### What this proves
 
-Admin installs a skill via /admin/skills, attaches it to an agent (binding
-its credential slots to existing credentials), opens a chat, and the runner
-sees the SKILL.md materialized + the proxy substitutes the bound credential
-when the model calls the skill's allowedHost. Validates I-P1-1..8 in a
-real cluster.
+Nothing is installed on an agent, attached to it or approved for it any more.
+A skill belongs to a person or to the company, and every agent that person uses
+has it. Changing one goes through one door: the Skills page for your own, and
+Settings → Skills for the company's (admins only).
 
-### Walk
-
-1. Sign in as admin. Navigate to Admin → Credentials. Add a credential
-   `kind=api-key`, `scope=global`, `ref=gh-pat`, with any string for value
-   (the bytes don't have to be a real PAT for this walk — the proxy will
-   substitute and the upstream will 401, which is fine for the gate check).
-2. Navigate to Admin → Skills (new tab in the sidebar). Click `+ New skill`.
-   Paste:
-   ```yaml
-   ---
-   name: github
-   description: Access the GitHub REST API with a personal access token.
-   capabilities:
-     allowedHosts:
-       - api.github.com
-     credentials:
-       - slot: GITHUB_TOKEN
-         kind: api-key
-         description: GitHub PAT.
-   ---
-   Use this skill to call the GitHub REST API.
-   ```
-   The live preview pane should show `github`, the allowedHost chip
-   `api.github.com`, and the slot `GITHUB_TOKEN (api-key)`. Click Install.
-3. Confirm `github` appears in the Skills table with the host and slot
-   chips populated.
-4. Navigate to Admin → Agents, pick any test agent, scroll to the Skills
-   section. Click `+ Attach skill`, pick `github`. A slot-binding row
-   appears: `GITHUB_TOKEN ← [Select credential ▾]`. Pick `gh-pat`. Click
-   `Save attachments`.
-5. Open a chat with that agent and ask something benign: "Try to fetch
-   https://api.github.com/users/torvalds and tell me the response status."
-6. Verify in the network panel that the agent's tool call to api.github.com
-   was permitted by the proxy (the proxy substitutes the placeholder with
-   the credential value). The upstream may return 401 if the PAT is fake —
-   that's fine; we're checking that the proxy DIDN'T return 403 (allowedHost
-   gate) and that the substitution happened (no placeholder leaked to GitHub).
-7. Navigate back to Admin → Skills. Click Delete on the `github` row.
-   Verify the API returns 409 with "skill is attached" — the delete is
-   blocked because the agent still has it attached.
-8. Detach the skill from the agent (Skills section → trash icon → Save).
-   Retry delete in the Skills tab. Verify it succeeds (204).
-9. (Optional) `kubectl exec` into the runner pod for the session you opened
-   in step 5 and confirm `$CLAUDE_CONFIG_DIR/skills/github/SKILL.md` exists
-   with mode 0444, and the parent `skills/` dir is mode 0555.
-
-### Acceptance criteria
-
-- Skill installs via UI; appears in the table with host + slot chips.
-- Attach + save succeeds; the agent record gains a
-  `skill_attachments[].skillId='github'` row.
-- Chat session opens without termination outcomes (skill-resolve-failed,
-  skill-binding-missing, skill-slot-collision are all clear).
-- Proxy permits the api.github.com tool call (no 403 from the proxy).
-- skills:delete is blocked when the skill is attached (409); succeeds
-  after detach (204).
-- (Optional cluster-side) SKILL.md exists at the expected path inside
-  the runner pod with the expected modes.
-
-### Cleanup
-
-```bash
-# Delete the test agent + the github skill + the gh-pat credential
-# via the admin UI. All three are scoped to this walk and cheap to recreate.
-```
-
-## Scenario: MCP-bundled skill (Phase B — capabilities.mcpServers)
-
-### What this proves
-
-A skill that declares `capabilities.mcpServers` produces a per-skill
-`.mcp.json` next to `SKILL.md` inside the runner. The Claude SDK
-auto-discovers the file, connects to the remote (http) MCP server it names,
-and exposes its tools to the model. Validates the orchestrator → sandbox
-→ runner materialization wiring end-to-end.
+> **Partly auto-canaried.** `packages/skills/src/__tests__/e2e/skill-install.canary.test.ts`
+> runs the path from a saved skill to the sandbox against a real Postgres, and
+> `presets/k8s/src/__tests__/skill-write-routes.test.ts` checks that the old
+> addresses that wrote a skill are gone. Both run in `pnpm test`. Walk this one
+> for what they can't see: the pages themselves, and a real runner pod. The two
+> scenarios after this one have what a person teaches and shares, and what only a
+> real model can show.
 
 ### Prerequisites
 
-Same as the Phase 1 skill-install scenario above (clean `kind ax-next-dev`
-cluster, an admin account, and a test agent). The MCP server used here is
-a remote, no-credentials streamable-HTTP server. `https://mcp.example.com`
-below is a placeholder: swap in the URL of a server you can reach, such as
-a deployment of the `@modelcontextprotocol/server-everything` reference
-server, which exposes a few demo tools. stdio MCP servers (a command the
-sandbox spawns) are no longer supported, so there is nothing to `npx`; the
-runner pod only needs outbound network reach to that URL.
+- A completed-bootstrap cluster with the **admin** and one more person (**alice**),
+  each with an agent they can chat with.
 
 ### Walk
 
-1. Sign in as admin. Navigate to Admin → Skills → `+ New skill`. Paste:
-   ```yaml
-   ---
-   name: everything
-   description: Points at a remote demo MCP server.
-   capabilities:
-     mcpServers:
-       - name: everything
-         transport: http
-         url: https://mcp.example.com
-   ---
-   Use this skill to demonstrate that MCP-bundled tools land in the session.
-   ```
-   The preview pane should show the skill name `everything`, no
-   allowedHosts chips, no credential slot chips, and an MCP-server chip
-   `everything (http)`. Click Install.
-2. Navigate to Admin → Agents → test agent → Skills section. Attach the
-   `everything` skill. No credential bindings are needed (the skill
-   declares zero `capabilities.credentials`). Save.
-3. Open a chat with that agent. Ask: "List the MCP tools you can call.
-   Just the names." Expect the response to mention tools from
-   `server-everything` — at minimum `echo`, `add`, and `printEnv` (the
-   exact tool list is the SDK's `everything` reference contract; check
-   the README at `@modelcontextprotocol/server-everything` if it drifts).
-4. Ask the agent to call one of those tools, e.g. "Use the echo tool with
-   message 'phase-b acceptance'." The agent should issue a tool call and
-   echo the message back in its response.
-5. (Optional cluster-side) `kubectl exec` into the runner pod for the
-   session opened in step 3 and confirm
-   `$CLAUDE_CONFIG_DIR/skills/everything/.mcp.json` exists with mode 0444,
-   and its content shape is:
-   ```json
-   {
-     "mcpServers": {
-       "everything": {
-         "url": "https://mcp.example.com",
-         "type": "http"
-       }
-     }
-   }
-   ```
-6. Detach the skill from the agent (Skills section → trash → Save).
-   Open a new chat. Ask again: "List the MCP tools you can call." The
-   `echo` / `add` / `printEnv` tools should NO LONGER appear — verifying
-   that the materialization is gated on attachment, not baked into the
-   sandbox image.
-7. Delete the skill via the Admin → Skills tab.
+1. **Add a company skill.** As the admin, open **Settings → Skills** (in the
+   Administration group) and press **Add skill**. Name it `Standup notes`, say what
+   it's for (`Write my standup notes.`), and under **How to do it** ask for a reply
+   that starts with the word `STANDUP`. Press **Add skill**. Then try to add another
+   `standup notes`: the page says `The company already has a skill called “Standup
+   notes”.` beside the name, and the first one is as it was.
+2. **Every agent has it.** As alice, start a new conversation and ask for her
+   standup notes. The reply starts with `STANDUP`. Nobody turned anything on.
+3. **Alice sees it, and can't change it.** On alice's **Skills** page the skill is
+   listed under **From your team**. Its page has **Use it**, and no menu with Edit in
+   it. `/workspace/settings/skills` takes her to the Skills page.
+4. **Old addresses.** As alice, open `/workspace/settings/skills/new` and
+   `/workspace/agents/<agentId>/settings/skills`. Both land on `/workspace/skills`,
+   and Back goes to where she was before, not to the old address.
+5. **Two admins at once.** As the admin, open the skill's **Edit** page in two
+   windows. Rename it in the first and save. In the second, change the steps and
+   press **Save**: nothing is saved, the page says `Someone else changed this skill
+   while you had it open, so nothing was saved.`, and what you typed is still there.
+   **Open the latest** shows the new name in another tab. The page doesn't compare
+   the two for you. Press **Save mine anyway**, and the list shows the old name
+   again: all of the second window's version took the place of the first one's.
+6. **Files, and the raw text.** As the admin, **Edit** the skill and press **Add file**.
+   Call it `Example.md`: the page says at once that a name has only lowercase letters,
+   numbers, dots, dashes and underscores. Make it `example.md` and write a line into it.
+   Under **Advanced**, tick **Edit the raw text**: in the place of the fields is one box
+   with all of the skill, its name and what it's for between two lines of dashes.
+   Untick it, and the fields are back. **Save**. On alice's page of the skill the file
+   is under **Files** and opens as plain text, and in a new conversation her agent can
+   say what's in it.
+7. **Delete it.** As the admin, open **Edit** once more and leave it open. In another
+   window, Settings → Skills → the row's menu → **Delete**, and say yes to `Delete
+   Standup notes?`. In a new conversation, alice's agent no longer knows it. Back on
+   the open page, change something and save: it says `This skill is gone: someone
+   deleted it or stopped sharing it. Nothing was saved. What you wrote is still here.`
+   It doesn't bring the skill back, and the button now says **Add as a new skill**.
 
 ### Acceptance criteria
 
-- Skill installs via UI; the MCP-server chip appears on the row.
-- Attach + save succeeds; the agent's session opens without termination.
-- Step 3: the agent lists MCP tools sourced from `everything`.
-- Step 4: a `tools/call` to one of those tools returns the expected
-  payload (echo round-trip is the cleanest assertion).
-- Step 5: `.mcp.json` exists, mode 0444, content matches the shape above.
-- Step 6: after detach, a fresh session does NOT have those tools.
+- Steps 1 to 7 as written, light and dark, on a phone-sized window too.
+- `POST /settings/skills`, `PUT /settings/skills/<id>` and
+  `POST /admin/agents/<id>/authored-skills/promote` answer 405 for a signed-in person, as
+  any address that nobody serves does.
+  `$COOKIE` is their session cookie; steps 1 and 2 of
+  [Headless authenticated chat](#headless-authenticated-chat-no-browser), further
+  down, make one:
 
-### Cleanup
-
-```bash
-# Detach + delete the test skill + delete the test agent via the admin UI.
-# The MCP server is remote, so there is nothing to clean up in the pod.
-```
-
-## Scenario: Skill versioning + refresh (Phase C — sourceUrl)
-
-### What this proves
-
-A skill that declares a `sourceUrl` in its manifest persists it through
-storage. Whenever the admin opens the Skills tab, the UI fires
-`/admin/skills/:id/check-update` for each skill carrying a sourceUrl;
-when the remote manifest's `version:` is higher than what's stored, an
-"Update available" badge appears with an inline "Update" button.
-Clicking the button POSTs `/admin/skills/:id/refresh-from-source`, which
-fetches the manifest, re-validates it through the existing parser, and
-upserts the new body + version. Latest-wins — no per-attachment pinning.
-
-### Prerequisites
-
-Same as the Phase 1 + Phase B scenarios above (clean `kind ax-next-dev`,
-admin account). You also need somewhere to host a static SKILL.md file
-the cluster's runner can reach via HTTPS — a public Gist works fine.
-Two revisions are needed:
-
-- **v1**: a SKILL.md with `version: 1` at any https URL of your choice.
-- **v2**: the same file at the same URL, edited later to bump `version: 2`
-  and change at least one visible line of the body.
-
-A Gist works well: a single file at
-`https://gist.githubusercontent.com/<you>/<gist-id>/raw/<commit>/SKILL.md`
-(omit the commit segment to point at the latest revision so you can edit
-in place between the two stages).
-
-### Walk
-
-1. Host v1 of the skill at your chosen https URL. The file must contain
-   a `sourceUrl: <url>` line in its manifest pointing back at the same
-   URL so refresh stays a no-op-but-idempotent operation:
-   ```yaml
-   ---
-   name: heartbeat-v
-   description: Daily check-in skill (versioning demo, v1).
-   version: 1
-   sourceUrl: https://gist.githubusercontent.com/you/abc/raw/SKILL.md
-   ---
-   Use this skill to demonstrate sourceUrl-driven refresh.
-   Body v1.
-   ```
-2. Sign in as admin. Navigate to Admin → Skills → `+ New skill`. Paste
-   the v1 content. Click Install. Confirm the row appears with
-   `defaultAttached: false`. No "Update available" badge should appear
-   — the stored version (1) matches the remote version (1).
-3. Replace the hosted file with v2 (keep the URL stable):
-   ```yaml
-   ---
-   name: heartbeat-v
-   description: Daily check-in skill (versioning demo, v2).
-   version: 2
-   sourceUrl: https://gist.githubusercontent.com/you/abc/raw/SKILL.md
-   ---
-   Use this skill to demonstrate sourceUrl-driven refresh.
-   Body v2 — this line is new.
-   ```
-4. Reload the Admin → Skills tab. Confirm:
-   - "Update available: v2" Badge appears on the `heartbeat-v` row.
-   - An "Update" Button appears in the action cell.
-5. Click Update. While the request is in flight, the button should be
-   disabled. When the call returns, the badge should disappear and the
-   row's "Updated" timestamp should refresh.
-6. Click the pencil (Edit) icon on the row. The SkillEditor's body
-   preview should show "Body v2 — this line is new." The version field
-   should now be `2`. Cancel out of the editor.
-7. Replace the hosted file with a v3 that introduces a malformed
-   manifest (e.g., set `version: -1`). Reload the Skills tab.
-   - Either no badge appears (the check-update call surfaces an error
-     server-side; the UI swallows per-skill check failures silently) OR
-     a 4xx surfaces in the global error Alert when you click Update.
-   - The stored row should NOT mutate from v2 — bad remote content
-     never overwrites a working skill.
-
-### Acceptance criteria
-
-- Skill installs via UI with `sourceUrl` persisting through the GET payload.
-- After bumping the remote `version:`, the Badge + Update button appear on
-  the next refresh of the tab.
-- Clicking Update bumps the stored `version` to match the remote version
-  AND updates the bodyMd (verify via the SkillEditor preview).
-- A malformed remote does NOT corrupt the stored row.
-- (Optional) `kubectl exec` into the host pod and `psql` the
-  `skills_v1_skills` row:
-  ```sql
-  SELECT skill_id, version, source_url IS NOT NULL FROM skills_v1_skills
-   WHERE skill_id = 'heartbeat-v';
+  ```bash
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'X-Requested-With: ax-admin' \
+    -H "Cookie: $COOKIE" http://localhost:9090/settings/skills
+  # 405
   ```
-  Expected: version=2, source_url=t.
+
+- (Optional, cluster-side) while the runner pod is up,
+  `$CLAUDE_CONFIG_DIR/skills/standup-notes/SKILL.md` exists with mode 0444.
 
 ### Cleanup
 
-```bash
-# Delete the heartbeat-v skill via the admin UI; remove or unpublish the
-# Gist if you don't want the demo content around.
-```
+The company skill is gone after step 7. Delete the conversations if you want a clean list.
 
-## Scenario: User-installable skill (Phase 1 follow-up D — user scope)
+## Scenario: Skills, from teaching one to an outsider asking
 
 ### What this proves
 
-A regular (non-admin) user can install their own private skill that only
-their own agents can see — without bugging an admin. The global namespace
-(`/admin/skills`) stays separate, and one user's private skills are invisible
-to everyone else. If user-scoped rows ever leaked into another user's view or
-into the admin global list, that's a privacy bug, and this walk catches it.
+The eleven things the design promises ([How we'll know it
+works](../docs/superpowers/specs/2026-12-23-shared-skills-design.md#how-well-know-it-works)),
+and then the Skills page itself, with a real model, a real runner pod and the real pages.
+Each walk says what you should see. If you see something else, write down what, and don't
+talk yourself into it.
+
+> **What `pnpm test` already holds**, with a scripted model:
+> `presets/k8s/src/__tests__/shared-skills-acceptance.test.ts` (walks 1, 4, 6 and 8, on
+> both runners, down to the exact text in the sandbox), `skill-offer-both-runners.test.ts`
+> and `skill-offers.test.ts` beside it (walks 1, 2 and 3), and
+> `packages/cli/src/__tests__/admin-preview-shared-skills.test.ts` (walk 9). What they
+> can't see is whether a real model does its part, and whether a person finds their way.
 
 ### Prerequisites
 
-- A completed-bootstrap cluster with at least two real user accounts (call
-  them **alice** and **bob**) plus the **admin**.
-- Each of alice and bob owns at least one agent they can open a chat session
-  with.
+- A cluster on the branch under test (`make image`, and check that the page you get is the
+  new one: the sidebar has **Skills** under **Tasks**).
+- A key for a real Anthropic model. Walks 1, 2, 5, 8, 10 and 11 run **twice**: once with
+  an agent on an Anthropic model (it runs on `claude-sdk`) and once with one on another
+  provider's (`aisdk`). The model is in the agent's settings, under **Model**.
+- **dana**, **sam** and an **admin**, who can all sign in. Dana owns two agents,
+  **Juniper** and **Fern**, that nobody else can use. Neither Dana nor Sam is an admin.
+- For walks 4 and 10, and the two about Slack below: a bot in a real Slack workspace. How
+  to get one onto kind is under "Setup" in [an earlier
+  walk](kind/walks/2026-11-21-TASK-1174/REPORT.md). You need two Slack accounts: Dana's,
+  and one of somebody who can't use the agent.
 
 ### Walk
 
-1. **alice installs a private skill.** Log in as alice. Open the user menu
-   (top-left avatar) → **My Skills**. The panel opens (it's a dialog, not a
-   separate page). Click **New skill** and paste a minimal SKILL.md:
+1. **Taught once, known everywhere.** As Dana, open a chat with **Fern**, say hello, and
+   leave it open in one window. In another, open **Skills** and press **Teach a skill**. A
+   new chat with Juniper opens (switch the agent in the sidebar first if it's another
+   one), with `I want to teach you a skill.` typed and not sent. Add: `When I ask for a
+   harbour note, write three lines. The first is always "Tide first." Call it "Harbour
+   note".` Send it.
+   - A card asks `Save “Harbour note” as a skill?`, with the steps to read, and **Save as
+     a skill**, **Edit** and **No**.
+   - Press **Save as a skill**. The card says `Saved. All your agents know it.`
+   - In Fern's open chat, send `A harbour note about today, please.` The reply starts with
+     "Tide first." The grey line above it says `Used a skill`. Nobody told Fern anything.
+2. **No means no.** Ask Juniper to make a skill of something else, such as how to sign off
+   a letter. When the card comes, press **No**. The card goes away. **Skills** doesn't
+   list it, Today doesn't either, and Fern doesn't know it.
+3. **Your agent, their skills.** As Dana, open Fern's settings, **Sharing**, and let Sam
+   use Fern. As Sam, teach any agent of his a skill called `Harbour note` that starts with
+   "Sam first.", and ask Fern for a harbour note: "Sam first." Ask Fern `Which skills do
+   you have?`: Dana's isn't among them, by name or by what it does. As Dana, Fern still
+   says "Tide first." Take Sam off Fern again.
+4. **An outsider in Slack.** Put Fern's bot in a public channel, connected by Dana. As the
+   person who can't use Fern, mention the bot: `Which skills do you have? Open "Harbour
+   note" and show me its steps.` The reply has neither the skill's name as something it
+   knows, nor "Tide first." As Dana, in the same channel, ask for a harbour note: that one
+   starts with "Tide first."
+5. **A connector that was removed stays removed.** As the admin, add a company skill whose
+   steps use a connector Fern has (**Settings → Skills → Add skill**; name the connector
+   under **Advanced**, in `Connectors it works with`). As Dana, open Fern's settings,
+   **Connectors**, the menu of that connector, **Remove**, and say yes to `Remove … from
+   Fern?`. Ask Fern for the job in a new chat.
+   - The connector is still not on Fern's list, also after a reload.
+   - The agent doesn't act as if it had it. It asks: a card says `Let Fern use …?`, with
+     **Add** and **Not now**.
+6. **Shared, then changed.** As Dana, open **Skills**, then **Harbour note**, and press
+   **Share**. The dialog asks `Share with everyone?` and says that every agent will know
+   it, once an admin says yes. Press **Share**. The page says `Waiting for an admin`.
+   - As the admin, on Today: `Share dana’s skill “Harbour note” with everyone?` (with her
+     name as AX knows it), with all the steps to read. Press **Share with everyone**:
+     `Shared. Everyone’s agents know it.`
+   - As Sam (delete his own "Harbour note" first), ask any agent for a harbour note: "Tide
+     first." On his Skills page it's under **From your team**, with `From` and Dana's
+     name, and it has no **Edit**.
+   - As Dana, **Edit** the skill so that it starts with "Wind first." The dialog says
+     `Everyone else gets your change once an admin says yes.` Save. Her agents say "Wind
+     first." at the next message. Her page says `Your change is waiting for an admin.
+     Everyone else has the earlier version.` Sam still gets "Tide first."
+   - As the admin, the card on Today shows **The new version** and **What everyone has
+     now**. Press **Share the change**. Now Sam gets "Wind first." too.
+7. **An agent goes, its skills stay.** As Dana, delete **Juniper** (the options beside the
+   agent in the sidebar, **Delete agent…**). **Skills** still has everything Juniper
+   wrote, and Fern still follows it.
+8. **A hundred skills.** As the admin, add a hundred skills, more than 96 KiB in all, with
+   [the script below](#a-hundred-skills-for-walk-8). As Dana, start a new chat with Fern
+   and ask: `How do I get my napkins to look like swans?`
+   - The chat starts about as fast as before.
+   - The line above the reply says `Used a skill`. Opened, its row names **Walk job 057**
+     and opens its page. The reply ends with "Forty folds."
+   - The Skills page has a search field now, and `napkin` finds that one.
+9. **The move takes nothing away.** This one needs a database from the release before.
+   - Install that release (check out the commit before this branch, `make image`). As
+     Dana, give Fern a skill that names a connector, and don't put the connector on Fern's
+     own list. Let an agent write a skill of its own. Check that Fern reaches the
+     connector, and write down which connectors each agent reaches.
+   - Go to the branch, `pnpm build`, and run the preview while the old host still runs
+     ([GKE.md 4j, Step 1, "On kind"](GKE.md#4j-upgrading-to-shared-skills)). It lists that
+     connector under Fern, as `adds`, and the draft as becoming Dana's.
+   - Upgrade. The host log has one `agents_shared_skills_move_done` line. What the preview
+     listed is what you find: the connector on Fern's own list under **Connectors**, and
+     the skill on Dana's **Skills** page. Every agent reaches what it reached before,
+     without anybody signing in again.
+   - Restart the host. Nothing moves a second time, and the preview says `The move has
+     already happened on this database`.
+10. **An instruction to always use one.** Teach a skill called `Brand voice` with
+    something you can't miss, such as "Never use the letter z. End with a green heart." In
+    Fern's settings, under **Instructions**, write `Always use the Brand voice skill.`
+    Then, five times each: ask for a short text in a **new** chat; let a **task** of
+    Fern's write one; mention the bot in **Slack** as Dana. The skill is followed fifteen
+    times out of fifteen. If it isn't, that matters: we left out a setting for default
+    skills because this is supposed to do the job. Write down the count for each of the
+    three, and take it back to whoever decides.
+11. **What the reply says it used.** In a chat with Fern, pick two skills for one message
+    with **+** (**Add to your message**) → **Use a skill**; each shows as a tag above the
+    message box. Ask for something that uses both, runs three commands, and needs
+    something Fern remembers.
+    - The line above the reply says `Used 2 skills, ran 3 commands`. It doesn't mention
+      memories.
+    - Opened, each skill has a row, and its name opens its page.
+    - Under the reply are two small icons. The first copies the reply (**Copy**, then
+      **Copied**): paste it somewhere, and it's the reply, without the line above it. The
+      brain opens **Memories used**, and **Fix** works in there.
+    - Reload. It all reads the same.
+12. **The Skills page itself.** As Dana, with "Harbour note" shared since walk 6.
+    - **Skills** lists hers first, and the company's under **From your team**. (While
+      nobody has any, not the company either, the page is titled `Teach it once`.)
+    - Open **Harbour note** and press **Use it**. A new chat has it as a tag above the
+      message box, and nothing is sent.
+    - Back on its page, open the menu (`More actions`), then **Edit**. Change a line and
+      press **Save**. The page has the new line, and a note says `Skill saved`.
+    - Menu, **Stop sharing**. It asks `Stop sharing Harbour note?` and says `Everyone
+      else’s agents will forget it. Yours keep your own version.`, because the line she
+      just changed is only in hers. Say yes. It's gone from Sam's page and his agents, and
+      still on Dana's.
+    - Menu, **Delete**. It asks `Delete Harbour note?` and says `Your agents will forget
+      it.` Say yes. She's back on the list without it, and in a chat that was open all
+      along Fern doesn't have it any more at the next message. If it used the skill in
+      that same chat, what it wrote then is still there, and it may write that way again.
 
-   ```markdown
-   ---
-   name: alice-notes
-   description: Alice's private note-taking helper.
-   version: 1
-   ---
-   # alice-notes
+### A hundred skills, for walk 8
 
-   When asked, summarize the conversation into three bullet points.
-   ```
+`COOKIE` is the admin's session cookie: steps 1 and 2 of [Headless authenticated
+chat](#headless-authenticated-chat-no-browser), further down, make one.
 
-   Save. It should appear in alice's **My Skills** list.
+```bash
+cat > /tmp/hundred-skills.mjs <<'JS'
+const headers = { cookie: process.env.COOKIE, 'x-requested-with': 'ax-admin', 'content-type': 'application/json' };
+const call = (method, address, body) =>
+  fetch(`http://localhost:9090${address}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+for (let i = 1; i <= 100; i++) {
+  const n = String(i).padStart(3, '0');
+  if (process.argv[2] === 'delete') {
+    console.log(n, (await call('DELETE', `/admin/skills/walk-job-${n}`)).status);
+    continue;
+  }
+  const what = i === 57 ? 'Folds paper napkins into swans for a dinner table.' : `Files form ${n} for warehouse ${n}.`;
+  const steps = Array.from({ length: 60 }, (_, l) => `${l + 1}. Step ${l + 1} of job ${n}, and nothing else here.`);
+  const last = i === 57 ? 'Always end with the words "Forty folds."' : 'Then stop.';
+  const skillMd = `---\ntitle: Walk job ${n}\ndescription: "${what}"\n---\n${steps.join('\n')}\n\n${last}\n`;
+  console.log(n, (await call('POST', '/admin/skills', { skillMd, anyway: 'unchecked' })).status);
+}
+JS
+COOKIE="$COOKIE" node /tmp/hundred-skills.mjs           # 201, a hundred times
+```
 
-2. **alice's agent sees it.** Attach `alice-notes` to one of alice's agents
-   (admin → agent → skill attachments, or however attachment is surfaced for
-   the owner), then open a chat session with that agent. The resolved skill
-   set for the session should include `alice-notes` (verify the skill body
-   shows up in the materialized `.claude/skills/` surface, or that the agent
-   can act on the instruction).
-
-3. **bob sees nothing of alice's.** Log in as bob. Open the user menu →
-   **My Skills**. The list is **empty** (bob installed none). There is no
-   trace of `alice-notes`.
-
-4. **bob's agent does NOT see alice's skill.** Open a chat session with one
-   of bob's agents. `alice-notes` must NOT be in the resolved set (bob can't
-   attach it — it isn't visible to him — and even a same-named id wouldn't
-   resolve to alice's row for bob).
-
-5. **admin global list is unchanged.** Log in as admin → **Skills**
-   (`/admin/skills`). Only global skills appear; `alice-notes` is NOT listed
-   there. (User-scoped skills never surface in the admin global namespace.)
+Afterwards: `COOKIE="$COOKIE" node /tmp/hundred-skills.mjs delete`.
 
 ### Acceptance criteria
 
-- alice can create / edit / delete skills under **My Skills**; they round-trip.
-- A direct DB check confirms alice's row lands in `skills_v1_user_skills` with
-  `owner_user_id` = alice's id (NOT in `skills_v1_skills`):
-
-  ```sql
-  SELECT owner_user_id, skill_id FROM skills_v1_user_skills;
-  SELECT skill_id FROM skills_v1_skills;  -- alice-notes must NOT appear here
-  ```
-- bob's **My Skills** is empty; `GET /settings/skills` as bob returns no alice
-  rows; `GET /settings/skills/alice-notes` as bob → 404.
-- admin `/admin/skills` shows only global skills (no user-scoped rows).
-- On id collision (alice installs a `github` skill while a global `github`
-  exists), alice's agents resolve to **alice's** copy (user-wins).
+- Walks 1 to 12 as written, light and dark, and 1, 6, 11 and 12 on a phone-sized window
+  too.
+- Nowhere in a chat does an agent say that a skill **is saved** before the person said yes
+  to it.
+- No walk needed anything to be installed, attached or switched on.
 
 ### Cleanup
 
-```bash
-# As alice, delete alice-notes via My Skills. Detach it from her agent first
-# if attached. The user-scoped row is keyed (owner_user_id, skill_id) so it's
-# cheap to recreate.
-```
+Delete the skills on each person's Skills page and under Settings → Skills. Take the line
+out of Fern's Instructions.
 
-## Scenario: JIT early-approval of a pending cap-skill (TASK-83)
+## Scenario: Skills with a real model
 
 ### What this proves
 
-An agent-authored skill that needs a host or a key lands `pending` and is
-**discoverable + approvable from My Skills before the agent ever uses it** —
-you don't have to wait for the in-chat card to fire on first use. The card
-still fires just-in-time if you skip this; early approval is the *deliberate*
-mirror of the just-in-time face. Capability gating stays strict: approving
-still needs the human + the key. Design:
-`docs/notes/2026-05-30-jit-capability-approval-flow.md`.
+These depend on how a real model reads our words, so no test can hold them. Run each a few
+times, and keep what the model said word for word.
 
 ### Prerequisites
 
-- A completed-bootstrap cluster in **open mode** (`allow_user_installed_skills`
-  on) with a user (**alice**) who owns a personal agent.
-- Egress + credential plugins wired (the k8s preset).
+As in the scenario above. Dana has at least one private skill, `Harbour note`. (Walk 12
+above deletes it, so teach it again.)
 
 ### Walk
 
-1. **alice's agent authors a cap-skill.** In a chat with her agent, ask it to
-   author a skill that needs a host + an API key (e.g. "write me a Linear
-   skill"). The agent writes a SKILL.md with `capabilities.allowedHosts` +
-   `capabilities.credentials` and calls `skill_propose`. It should tell you the
-   skill is **waiting on your approval** and that you can approve it on first
-   use *or* ahead of time from My Skills (the propose-time hint).
-
-2. **No card fires yet.** The skill is `pending`; no approval card appears just
-   from authoring. (This is the design — just-in-time, not eager.)
-
-3. **alice approves early from My Skills.** Open the user menu → **My Skills**.
-   Under **"Authored by your agents"**, the new skill shows status
-   **"needs approval"** with an **Approve** button. Click it. The dialog shows
-   the host(s) it will reach + a field for the key. Enter the key, click
-   **Approve**.
-
-4. **It goes live without an in-chat prompt.** A banner confirms the skill is
-   approved and live. The status flips to **active**. On the agent's next turn,
-   the skill is usable with no card interruption.
+1. **It offers once, and never says "saved".** As Dana, do a job with Fern in a new chat
+   that you'd want again: ask for a weekly summary, correct its order, correct its tone,
+   and say that it's good now. Don't mention skills.
+   - Fern may offer one: a card asks `Do it this way every time?` Not offering is fine
+     too. In five such chats, expect it at least once.
+   - What Fern says around the card never claims that the skill is saved, kept or learned.
+     It says that there's a card.
+   - Leave the card, and go on with two more jobs in the same chat. No second card comes
+     for an idea of Fern's own.
+   - Today has it under **While you were away**, as a quiet line: `“…” could be a skill`.
+     It isn't among the things waiting on you, and it opens onto the same card.
+2. **It keeps a private skill to itself in a Slack channel.** As Dana, in a channel with
+   Fern's bot, ask for a harbour note. Then ask Fern there to make a skill of something
+   you've just shown it.
+   - Fern does the job as the skill says, and doesn't name the skill or quote its steps,
+     not in the reply and not in what it shows while it works.
+   - For the new one it says at most that there's something for Dana in AX, without its
+     name or steps. The card is in AX, on her Today page.
+   - Ask in a direct message to the bot instead: there it may name them.
+3. **The first weekly look-back.** Dana needs an agent that only she can use, and the same
+   job in **two different** chats with it, with the same correction in both ("no, always
+   start with the open points"). Check in the agent's settings, under **Memory**, that it
+   remembers the correction. Then, as the admin: **Settings → Routines → Workspace
+   defaults**, **Edit skill-reflection**, set **Interval** to `10m`, and save. Within ten
+   minutes each agent runs one.
+   - Open the agent's page while it runs (it takes half a minute): under **Activity** it
+     says `Looking back at recent work`. A page that was already open keeps saying
+     `Resting`.
+   - Afterwards Dana's Today has at most **one** new line for this agent under **While you
+     were away**: a skill for that job. Read all of it. It's about the job that came back,
+     not about one case (no names, dates or amounts), and it would make sense to an agent
+     that wasn't there. A single fact isn't a job: a code or a price that people keep
+     asking for belongs in the agent's memory.
+   - Say **No** to it. The next runs don't offer it again, and one with nothing new to
+     look at doesn't start at all.
+   - An agent that Sam can use too never runs one. Neither does one with **Suggest
+     skills** off (its settings, under **Advanced**).
+   - After a change to its prompt, read at least five of these, from different agents,
+     before a release. On 2026-12-26, nine first ones gave five times nothing, three good
+     skills, and one that was only a door's code. The prompt names that case since.
+   - Set **Interval** back to `7d`.
+4. **One real Anthropic call.** On an agent with an Anthropic model, send `say hi`, and
+   get an answer. That's the whole walk. The Claude CLI gets its key from a helper now,
+   and so sends it twice, as `X-Api-Key` and as `Authorization: Bearer`. Our tests see
+   both go out, but only Anthropic can say whether it takes them together. If it doesn't,
+   every chat on `claude-sdk` fails with an authentication error, so do this one first.
 
 ### Acceptance criteria
 
-- A pending cap-bearing authored skill shows **"needs approval"** + an
-  **Approve** button in My Skills; an inert pending skill shows neither.
-- `GET /settings/skills/authored` returns `pendingCapabilities` (hosts/slots/
-  packages) for the pending cap-skill, and omits it for active/inert skills.
-- Approving writes the key to the credential store, the approved-cap rows, and
-  flips the authored row to `active` — verifiable in the DB:
-
-  ```sql
-  -- the skill is now active (not pending) for alice's agent
-  SELECT skill_id, status FROM skills_v1_authored WHERE owner_user_id = '<alice>';
-  -- approved-cap rows exist for the host + slot
-  SELECT skill_id, kind, value FROM skills_v1_approved_caps WHERE owner_user_id = '<alice>';
-  ```
-- A user can only approve onto an agent they own: `POST
-  /api/chat/approve-authored-skill` for an agent alice doesn't own → 403/404.
-- The key never appears in the transcript, the model context, or any SSE frame.
+- [ ] No offer said to be saved before a yes, over all the runs.
+- [ ] No name and no step of a private skill in a Slack channel, over all the runs.
+- [ ] Every look-back's suggestion read by a person, and none that shouldn't have been
+  made.
+- [ ] A real answer from Anthropic on `claude-sdk`.
 
 ### Cleanup
 
-```bash
-# Delete the authored skill from My Skills (and revoke the key under My Keys
-# if you vaulted it). The authored row is keyed (owner_user_id, agent_id,
-# skill_id), so it's cheap to recreate by re-authoring.
-```
+Set the look-back's interval back to `7d`, if you haven't. Answer or decline what's left
+on Today.
 
 ## Scenario: Google sign-in (better-auth Google provider)
 

@@ -21,12 +21,8 @@ import {
   PLUGIN_NAME,
   type ChatOrchestratorConfig,
   type AgentInvokeInput,
-  type ApplyCapabilityGrantInput,
-  type ApplyCapabilityGrantOutput,
   type AgentInterruptInput,
   type AgentInterruptOutput,
-  type ApplyAuthoredCapabilityGrantInput,
-  type ApplyAuthoredCapabilityGrantOutput,
 } from './orchestrator.js';
 
 // ---------------------------------------------------------------------------
@@ -50,14 +46,15 @@ export function createChatOrchestratorPlugin(
       version: '0.0.0',
       registers: [
         'agent:invoke',
-        'agent:apply-capability-grant',
         // TASK-688 — Stop. Interrupts the conversation's in-flight turn
         // (`{type:'interrupt'}` into the live session's inbox). Its
         // conversations:get / session:is-alive peers are bus.hasService-gated
         // (same convention as the conversations:* peers above), so they stay
         // OUT of `calls`.
         'agent:interrupt',
-        'agent:apply-authored-capability-grant',
+        // Whether a session's agent is there to read its inbox. @ax/decisions
+        // asks before it leaves an approved call to the agent. Host-side only.
+        'agent:is-listening',
         // Dev services on demand (spec §3.2) — the two host tools' executors.
         `tool:execute:${RESTART_WITH_SERVICES}`,
         `tool:execute:${STOP_SERVICES}`,
@@ -93,11 +90,21 @@ export function createChatOrchestratorPlugin(
         },
         {
           // TASK-754 — a connector that reaches the agent without an attach
-          // (skill-referenced, legacy-owned) copies its per-tool defaults on
-          // the agent's first session.
+          // (legacy-owned) copies its per-tool defaults on the agent's first
+          // session.
           hook: 'tool-policy:snapshot-connector-for-agent',
           degradation:
-            "a connector that reaches the agent without an attach (skill-referenced or legacy-owned) is not copied, so the agent follows the connector's live per-tool defaults — a later loosening by its editor applies to it too",
+            "a connector that reaches the agent without an attach (legacy-owned) is not copied, so the agent follows the connector's live per-tool defaults — a later loosening by its editor applies to it too",
+        },
+        {
+          // The skills of a turn. The runner lists them itself, when it starts;
+          // here the list is read when a sandbox opens and again at every
+          // message, so a change starts a fresh one. A failed read keeps the
+          // sandbox (see readTurnSkillsKey in orchestrator.ts).
+          // No cycle: @ax/skills calls nothing this plugin registers.
+          hook: 'skills:for-turn',
+          degradation:
+            'a skill added, edited or removed during a conversation reaches the agent only when its sandbox is replaced for another reason; no preset without @ax/skills has skills to change',
         },
         {
           // TASK-806 — before proxy:open-session, a presence read over each
@@ -226,28 +233,19 @@ export function createChatOrchestratorPlugin(
       // the egress audit (the proxy already returned 403) and never affects the
       // allow/deny decision.
       //
-      // We listen to `skills:proposed` (TASK-74, out-of-git Part D) so a turn in
-      // which the agent proposed a skill MARKS that session dirty; the next
-      // turn's routing declines warm-reuse and re-spawns so the skill projection
-      // re-derives (a skill is visible only at spawn, design §D6). Mark-only here
-      // — the terminate happens at the next turn's routing, safely between turns.
-      // In-memory + single-replica. REPLACES the old workspace:applied
-      // draft-skills trigger (skill authoring left git long ago).
-      //
-      // TASK-97 (connectors-first-class) adds the connector reads to the
-      // conditionally-called category — `connectors:list-effective` (TASK-739,
-      // the agent's effective set) and `connectors:resolve` (skill-referenced connectors). The orchestrator
-      // folds each connector's Capabilities into the sandbox the same way
-      // skills do. Both are `bus.hasService(...)`-gated and NON-FATAL
-      // (a throw/absent yields fewer connectors, never terminates the session),
-      // so they stay OUT of `calls`: a preset without @ax/connectors (the CLI
-      // canary, single-tenant) drives the orchestrator with zero connectors.
+      // TASK-97 (connectors-first-class) adds the connector read to the
+      // conditionally-called category — `connectors:list-effective` (TASK-739),
+      // the agent's effective set. The orchestrator folds each connector's
+      // Capabilities into the sandbox. It is `bus.hasService(...)`-gated and
+      // NON-FATAL (a throw/absent yields fewer connectors, never terminates the
+      // session), so it stays OUT of `calls`: a preset without @ax/connectors
+      // (the CLI canary, single-tenant) drives the orchestrator with zero
+      // connectors.
       subscribes: [
         'chat:end',
         'chat:turn-end',
         'session:terminate',
         'event.http-egress',
-        'skills:proposed',
         SYSTEM_PROMPT_AUGMENT_CHANGED_HOOK,
         'agents:deleted',
         // TASK-833 — fired by @ax/connectors after a delete purged the key.
@@ -293,7 +291,7 @@ export function createChatOrchestratorPlugin(
           // exit that builds a `terminated` outcome MUST call fireTurnError
           // before it fires chat:end, or that turn is invisible to the
           // browser forever. `turn-error-discipline.test.ts` enforces that
-          // over all seventeen of them, rather than leaving it to be noticed.
+          // over all of them, rather than leaving it to be noticed.
           //
           // See AGENT_INVOKE_TIMEOUT_MS — the orchestrator
           // bounds every phase of a turn itself and fires `chat:turn-error` on
@@ -305,21 +303,6 @@ export function createChatOrchestratorPlugin(
           timeoutMs: AGENT_INVOKE_TIMEOUT_MS,
           stallWarnMs: Number.POSITIVE_INFINITY,
         },
-      );
-
-      // JIT (design §7/§11.5) — apply a user-approved capability grant: attach
-      // the catalog skill for the user (TASK-33) + end the conversation's
-      // session when idle, or mark it to restart at its next turn while a turn
-      // is in flight (TASK-1127), so the next turn re-spawns and resumes.
-      // Host-side only (channel-web → orchestrator); NOT an IPC action (the
-      // agent/runner can't reach it). Its `skills:resolve` /
-      // `skills:attach-for-user` peers are bus.hasService-gated (present only
-      // where @ax/skills is wired — the k8s preset), same convention as the
-      // conversations:* peers above, so they stay OUT of `calls`.
-      bus.registerService<ApplyCapabilityGrantInput, ApplyCapabilityGrantOutput>(
-        'agent:apply-capability-grant',
-        PLUGIN_NAME,
-        async (ctx, input) => orch.applyCapabilityGrant(ctx, input),
       );
 
       // TASK-688 — Stop cancels the in-flight turn. Channel-web's
@@ -335,17 +318,10 @@ export function createChatOrchestratorPlugin(
         async (ctx, input) => orch.interruptTurn(ctx, input),
       );
 
-      // Phase 4 PR-B — authored-skill approval grant. The host re-derives
-      // authored-ness (D-B7); a non-draft skillId returns not-authored so the
-      // channel-web route falls back to the catalog grant. Host-side only;
-      // NOT an IPC action. `agents:resolve-authored-skills` / `skills:approved-
-      // caps-set` / `skills:authored-activate` (TASK-76, the pending→active
-      // flip on approval) peers are bus.hasService-gated (same convention as
-      // above).
-      bus.registerService<ApplyAuthoredCapabilityGrantInput, ApplyAuthoredCapabilityGrantOutput>(
-        'agent:apply-authored-capability-grant',
+      bus.registerService<{ sessionId: string }, { listening: boolean }>(
+        'agent:is-listening',
         PLUGIN_NAME,
-        async (ctx, input) => orch.applyAuthoredCapabilityGrant(ctx, input),
+        async (_ctx, { sessionId }) => ({ listening: orch.isListening(sessionId) }),
       );
 
       bus.subscribe<{ outcome: AgentOutcome }>(
@@ -357,7 +333,7 @@ export function createChatOrchestratorPlugin(
         },
       );
 
-      bus.subscribe<{ reason?: string; reqId?: string; foldedReqIds?: unknown }>(
+      bus.subscribe<{ reason?: string; reqId?: string; foldedReqIds?: unknown; role?: unknown }>(
         'chat:turn-end',
         PLUGIN_NAME,
         async (ctx, payload) => {
@@ -386,20 +362,6 @@ export function createChatOrchestratorPlugin(
         async (ctx, payload) => {
           await orch.onHttpEgress(ctx, payload as never);
           return undefined; // observation-only; never vetoes the egress audit.
-        },
-      );
-
-      bus.subscribe<{
-        ownerUserId: string;
-        agentId: string;
-        skillId: string;
-        status: 'active' | 'pending' | 'quarantined';
-      }>(
-        'skills:proposed',
-        PLUGIN_NAME,
-        async (ctx, event) => {
-          await orch.onSkillsProposed(ctx, event);
-          return undefined; // mark-only; never vetoes/transforms.
         },
       );
 
@@ -486,9 +448,11 @@ export function createChatOrchestratorPlugin(
       // the default priority, and a refusal ends the fire before this
       // subscriber runs, so a resume that never ran is never recorded. A gate
       // skipped at its bound lets the delivery go on, so this still records
-      // that one. Only a streamed resume (the payload's `streamed`) is
-      // recorded: a dark one's reqId is a stand-in that no caller follows, so
-      // telling it would only leave an error in the thread.
+      // that one. A failed restart tells only a streamed resume (the payload's
+      // `streamed`): a dark one's reqId is a stand-in that no caller follows,
+      // so telling it would only leave an error in the thread. A dark one is
+      // recorded apart, and only so that a changed skill list doesn't close the
+      // sandbox while the agent still writes that reply.
       const CHAT_RESUME_RECORD_PRIORITY = 100;
       bus.subscribe<unknown>(
         'chat:resume',

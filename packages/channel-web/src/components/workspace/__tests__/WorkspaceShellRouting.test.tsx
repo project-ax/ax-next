@@ -25,6 +25,7 @@ import { rail as railFixture } from './rail-fixture';
 import { clearViewport, setViewport } from './viewport';
 import { openAgentOptions, pickAgent, switcherTrigger } from './sidebar-helpers';
 
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     '@/lib/workspace-api',
@@ -511,14 +512,6 @@ describe('agent settings page (TASK-888)', () => {
     );
     expect(screen.getByRole('link', {name:'Open Tasks'})).toHaveAttribute('href','/workspace/tasks');
     expect(navItem('Housekeeping')).toHaveAttribute('aria-current', 'page');
-  });
-
-  it('opens this agent\'s Skills section from routine self-improvement', async () => {
-    const open = vi.fn();
-    renderAt('/workspace/agents/a-quill/settings/routines', open);
-    fireEvent.click(await screen.findByRole('button', {name:'View skills'}));
-    await waitFor(() => expect(window.location.pathname).toBe('/workspace/agents/a-quill/settings/skills'));
-    expect(open).not.toHaveBeenCalled();
   });
 
   /** The sidebar's ⋮ beside the agent switcher → Agent settings. */

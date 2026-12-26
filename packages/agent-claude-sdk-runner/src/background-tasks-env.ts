@@ -18,7 +18,7 @@
 //   - a command past its timeout is killed (exit 143) instead of moved;
 //   - no unprompted turn happens.
 // A model that needs a long command can pass a longer `timeout` (up to the
-// agent's turn limit when the host sent one — main.ts sets
+// agent's turn limit when the host sent one — session-options.ts sets
 // BASH_MAX_TIMEOUT_MS from it; the CLI's own 10-minute cap otherwise), or
 // start it with a shell `&` and Read its output later. Neither wakes the
 // model.
@@ -32,9 +32,9 @@
 // Capability minimization (invariant #5): this only removes a CLI feature. It
 // adds no reach.
 //
-// Ordering contract: main.ts spreads buildBackgroundTasksEnv() right after
+// Ordering contract: session-options.ts spreads buildBackgroundTasksEnv() right after
 // ...buildInstructionFilesEnv(), in the same non-negotiable FLOOR after
-// ...proxyStartup.providerEnv. The var is not in proxy-startup's
+// ...providerEnv. The var is not in proxy-startup's
 // ENV_ALLOWLIST, and since TASK-894 proxy-startup also drops a credential
 // placeholder under any CLAUDE* name; the placement is the second layer, so
 // such a slot still can't switch background tasks back on.
@@ -45,7 +45,7 @@
  * `run_in_background`, no moving a command to the background at its timeout,
  * and so no `<task-notification>` turns. Pure and constant: takes no input
  * and returns a fresh object each call. Spread right after
- * `...buildInstructionFilesEnv()` in the main.ts SDK `query()` env literal (a
+ * `...buildInstructionFilesEnv()` in the SDK env (session-options.ts; a
  * floor, not an overridable default).
  */
 export function buildBackgroundTasksEnv(): Record<string, string> {

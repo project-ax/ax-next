@@ -49,6 +49,7 @@ vi.mock('../lib/auto-create-agent', () => ({
 
 // The REAL `WorkspaceShell` mounts — the subject is the row its real sidebar
 // renders. Only its data layer is mocked.
+vi.mock('../lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('../lib/workspace-api', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
