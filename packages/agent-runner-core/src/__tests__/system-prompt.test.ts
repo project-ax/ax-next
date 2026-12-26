@@ -85,8 +85,12 @@ describe('skill-offer note', () => {
     const note = skillOfferNote(SCRATCH);
     expect(note).toContain('`skill_propose`');
     expect(note).toMatch(/they ask/);
-    expect(note).toMatch(/did a job well/);
-    expect(note).toMatch(/only once/);
+    // The moment, and not only a limit: told just when not to, Haiku never offered one.
+    expect(note).toMatch(/corrected how you do a job.*say that it is right.*same reply.*once in a chat.*comes back/i);
+    // Asked in words, it takes them two answers instead of one, and most chats ended there.
+    expect(note).toMatch(/without asking in words first: .*call `skill_propose`\. The card is the question/);
+    // It said that it had changed the card when it had only changed its draft.
+    expect(note).toMatch(/card shows a change only after you call `skill_propose` again/);
     expect(note).toMatch(/card/);
     // Who else reads the chat decides what to tell them, and only the host knows who does.
     expect(note).toMatch(/`next` in its answer says what to tell them/);

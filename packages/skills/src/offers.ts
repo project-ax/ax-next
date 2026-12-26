@@ -81,13 +81,13 @@ const NEXT = {
   shared: `Other people read this chat. Don’t name the skill here or say what its steps are: the person has it privately, and nothing is saved unless they say yes to it. Carry on. ${MEANWHILE}`,
 };
 const LIMITS: Record<OfferLimit, string> = {
-  once: 'You already offered a skill in this chat.',
+  once: 'You already offered a skill in this chat, and one is enough. Don’t mention this one, and carry on.',
   full: 'Five skills are already waiting for an answer in this chat.',
   crossed: 'Another version of this skill was offered just now. Offer yours again.',
   done: 'You already suggested a skill this time, and one is enough. Finish now, without suggesting another.',
   enough: 'Three suggestions are already waiting for this person. Stop for this time: don’t suggest anything else.',
   repeat:
-    'This person was already offered this skill, or one with the same steps. Leave it, and don’t offer it again under another name.',
+    'This person was already offered this skill, or one with the same steps. Leave it: don’t offer it again under another name, and don’t mention it.',
 };
 const TEXT_PROBLEMS = {
   'invalid-title':

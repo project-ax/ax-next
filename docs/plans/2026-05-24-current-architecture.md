@@ -935,7 +935,8 @@ creates one from nothing. The agent calls `skill_propose`, the runner sends
 `/skill.propose`, and `skills:propose` checks the draft, has it scanned and keeps it
 as an *offer*. The person sees a card with all of it, and only their yes saves it:
 what the card showed, or their own edit of it. An agent may bring one up by itself at
-most once per chat. Any routine may suggest one too, at most one per run and only on an
+most once per chat, and none that the person was offered in another chat already, or that
+still waits for their answer. Any routine may suggest one too, at most one per run and only on an
 agent nobody else can use; the weekly look-back (`@ax/routines`) is there for just that.
 On an outsider's turn there are no offers. Admins write the company's skills themselves,
 at `/admin/skills`.

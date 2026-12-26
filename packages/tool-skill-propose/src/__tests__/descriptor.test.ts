@@ -34,13 +34,20 @@ describe('the skill_propose descriptor', () => {
     expect(description).toMatch(/what they told you/i);
     expect(description).toMatch(/ask about .*missing/i);
     expect(description).toMatch(/don’t do the job just to write it down/i);
-    expect(description).toMatch(/your own idea.*only after you did the job well.*once/i);
+    expect(description).toMatch(/your own idea.*corrected how you do a job.*said that it is right.*will come back.*same reply.*without asking in words.*card is the question.*once in a chat/i);
     expect(everyWord).not.toMatch(/job .*first/i);
+  });
+
+  it('liking the result is not asking for a skill', () => {
+    // What a person asked for waits on them on Today. The agent's own idea is a quiet line there.
+    const { asked } = SKILL_PROPOSE_DESCRIPTOR.inputSchema.properties as { asked: { description: string } };
+    expect(asked.description).toMatch(/true only if.*asked for a skill.*liked how you did the job.*false/i);
   });
 
   it('says how to change a card that is waiting, and when to leave it', () => {
     expect(description).toMatch(/if they say no, or say nothing, leave it/i);
-    expect(description).toMatch(/want it different.*same title.*place of the card/i);
+    // Changing the draft alone changes nothing that the person sees.
+    expect(description).toMatch(/if they want it different, or correct the job again.*call this again with the same title.*card shows it only then/i);
     // Without it, a card that changes a saved skill would become one that adds a second.
     expect(description).toMatch(/same title, and the same `replaces` if it had one/i);
     expect(properties['replaces']?.description).toMatch(/they have saved/i);

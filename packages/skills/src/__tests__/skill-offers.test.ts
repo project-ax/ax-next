@@ -297,7 +297,7 @@ describe('who started it', () => {
     await f.offered({ title: 'One', steps: 'One.', asked: true }, { source: 'routine', sessionId: 'run-1' });
     await f.offered({ title: 'Two', steps: 'Two.', asked: false }, { source: 'routine', sessionId: 'run-2' });
     await f.offered({ title: 'Three', asked: true }, { source: 'user', conversationId: 'chat-2' });
-    await f.offered({ title: 'Four', asked: false }, { conversationId: 'chat-2' });
+    await f.offered({ title: 'Four', steps: 'Four.', asked: false }, { conversationId: 'chat-2' });
     expect((await f.offers()).map((o) => [o.title, o.kind]).sort()).toEqual([
       ['Four', 'offered'],
       ['One', 'suggested'],
@@ -308,14 +308,36 @@ describe('who started it', () => {
 
   it('lets an agent offer one skill of its own accord in a chat, answered or not', async () => {
     const f = await boot();
-    const ONCE = { status: 'refused', reason: 'You already offered a skill in this chat.' };
+    const ONCE = { status: 'refused', reason: 'You already offered a skill in this chat, and one is enough. Don’t mention this one, and carry on.' };
     const offerId = await f.offered({ title: 'One', asked: false });
     expect(await f.propose({ title: 'Two', asked: false })).toEqual(ONCE);
     await f.answer(offerId, 'no');
     expect(await f.propose({ title: 'Two', asked: false })).toEqual(ONCE);
     // One the person asked for is another matter, and so is another chat.
     await f.offered({ title: 'Three', asked: true });
-    await f.offered({ title: 'Two', asked: false }, { conversationId: 'chat-2' });
+    await f.offered({ title: 'Two', steps: 'Two.', asked: false }, { conversationId: 'chat-2' });
+  });
+
+  // The job comes back every week in a new chat, and each time Today got the same line again.
+  it.each(['waiting', 'no'])('offers an idea of the agent’s own once, in whatever chat and by whichever agent: %s', async (answer) => {
+    const f = await boot();
+    const offerId = await f.offered({ title: 'Weekly summary', steps: 'Open points first.', asked: false });
+    if (answer === 'no') await f.answer(offerId, 'no');
+    const REPEAT = { status: 'refused', reason: expect.stringMatching(/already offered this skill.*don’t mention it/i) };
+    const later = { conversationId: 'chat-2', agentId: 'fern' };
+    expect(await f.propose({ title: 'Weekly summary', steps: 'Open points, then the rest.', asked: false }, later)).toEqual(REPEAT);
+    expect(await f.propose({ title: 'Team summary', steps: 'Open points first.', asked: false }, later)).toEqual(REPEAT);
+    // Asking for it is another matter, and so is another idea.
+    await f.offered({ title: 'Weekly summary', asked: true }, later);
+    await f.offered({ title: 'Door note', steps: 'The reason first.', asked: false }, later);
+  });
+
+  it('a newer version of a card in the same chat isn’t a repeat, whatever waits elsewhere', async () => {
+    const f = await boot();
+    await f.offered({ title: 'Weekly summary', asked: false });
+    await f.offered({ title: 'Weekly summary', asked: true }, { conversationId: 'chat-2' });
+    await f.offered({ title: 'Weekly summary', steps: 'Newer', asked: false });
+    expect(await f.offers()).toHaveLength(2);
   });
 
   it('counts that per person, so nobody learns what a colleague was offered', async () => {
@@ -652,7 +674,7 @@ describe('the files of an offer', () => {
     const newer = await f.offered({ files: FILES });
     expect(await f.files(offerId)).toEqual(NOT_FOUND);
     const declined = await f.offered({ title: 'Two', files: FILES });
-    const old = await f.offered({ title: 'Three', asked: false, files: FILES });
+    const old = await f.offered({ title: 'Three', steps: 'Three.', asked: false, files: FILES });
     await f.answer(newer, 'save');
     await f.answer(declined, 'no');
     await age(f, old, 31);
@@ -884,7 +906,7 @@ describe('answering', () => {
   it('forgets an offer of the agent’s own after 30 days, but never one the person asked for', async () => {
     const f = await boot();
     const asked = await f.offered({ title: 'Asked' });
-    const offered = await f.offered({ title: 'Offered', asked: false });
+    const offered = await f.offered({ title: 'Offered', steps: 'Offered.', asked: false });
     const suggested = await f.offered({ title: 'Suggested', steps: 'Suggested.' }, { source: 'routine' });
     for (const id of [asked, offered, suggested]) await age(f, id, 29);
     expect(await f.offers()).toHaveLength(3);

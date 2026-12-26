@@ -14,7 +14,7 @@ const ENOUGH = {
 };
 const REPEAT = {
   status: 'refused',
-  reason: 'This person was already offered this skill, or one with the same steps. Leave it, and don’t offer it again under another name.',
+  reason: 'This person was already offered this skill, or one with the same steps. Leave it: don’t offer it again under another name, and don’t mention it.',
 };
 
 const DONE = {
@@ -217,8 +217,8 @@ describe('what isn’t suggested a second time', () => {
   it('but they can ask for it, and an agent can offer it when it does the job in a chat', async () => {
     const f = await boot();
     await f.answer(await f.offered(first, pass()), 'no');
-    await f.offered({ ...first, asked: true }, { conversationId: 'chat-1' });
-    await f.offered(first, { conversationId: 'chat-2' });
+    await f.offered(first, { conversationId: 'chat-1' });
+    await f.offered({ ...first, asked: true }, { conversationId: 'chat-2' });
   });
 
   it('and one that only a newer version took the place of was never answered', async () => {

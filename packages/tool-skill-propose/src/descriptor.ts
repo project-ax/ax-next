@@ -21,8 +21,8 @@ export const SKILL_PROPOSE_DESCRIPTOR: ToolDescriptor = {
     '',
     'When:',
     '- They ask for a skill, or want to teach you one. Write down what they told you and what this chat shows, and ask about anything that is missing. Don’t do the job just to write it down: it may send or change something.',
-    '- It is your own idea. Only after you did the job well here, if they will want it again, and only once in a chat.',
-    'If they say no, or say nothing, leave it. If they want it different, write the draft again and offer it with the same title, and the same `replaces` if it had one. It takes the place of the card.',
+    '- It is your own idea: they corrected how you do a job, then said that it is right, and the job will come back. Offer it in that same reply without asking in words, because the card is the question. Only once in a chat.',
+    'If they say no, or say nothing, leave it. If they want it different, or correct the job again, write the draft again and call this again with the same title, and the same `replaces` if it had one. The card shows it only then.',
     '',
     'First write the draft, .skill-draft/<id>/SKILL.md (the full path is in your operating notes):',
     '---',
@@ -55,7 +55,7 @@ export const SKILL_PROPOSE_DESCRIPTOR: ToolDescriptor = {
       },
       asked: {
         type: 'boolean',
-        description: 'true if this person asked you to make or change this skill. false if it is your idea.',
+        description: 'true only if this person asked for a skill, or for a change to one. If they only liked how you did the job, it is your idea: false.',
       },
       replaces: {
         type: 'string',

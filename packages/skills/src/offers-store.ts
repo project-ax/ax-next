@@ -83,10 +83,10 @@ export interface WaitingOffer extends Omit<NewOffer, 'sessionId'> {
 /**
  * `once`: this chat has had its one offer of the agent's own accord. `full`: too
  * many are waiting in it. `crossed`: it adds a skill, but would take the place of
- * a card that changes one ({@link OffersStore.changedByCard}). The others are only
- * about suggestions. `done`: this run has made its one. `enough`: three wait for
- * this person already. `repeat`: they were offered this one before, or one that
- * waits is about the same skill.
+ * a card that changes one ({@link OffersStore.changedByCard}). `repeat`: they were
+ * offered this one before, or one that waits is about the same skill. The others are
+ * only about suggestions. `done`: this run has made its one. `enough`: three wait
+ * for this person already.
  */
 export type OfferLimit = 'once' | 'full' | 'crossed' | 'done' | 'enough' | 'repeat';
 
@@ -144,40 +144,41 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
   }
 
   /**
-   * Why an agent may not suggest this, or null. Over all the person's agents and
-   * chats, because the answer they gave to one is an answer to all of them. What
-   * they were offered in a chat, or asked for, counts as offered before too.
+   * What this person was offered, by all their agents and in all their chats,
+   * because the answer they gave to one is an answer to all of them. Without the
+   * cards that this offer takes the place of.
    */
-  async function suggestionLimit(
-    q: Kysely<SkillsDatabase>,
-    offer: Parameters<OffersStore['limitFor']>[0],
-    takesPlaceOf: string[],
-  ): Promise<'done' | 'enough' | 'repeat' | null> {
+  async function offeredBefore(q: Kysely<SkillsDatabase>, ownerUserId: string, takesPlaceOf: string[]) {
     const theirs = await q
       .selectFrom('skills_v1_offers')
       .select(['offer_id', 'session_id', 'title_key', 'steps_key', 'replaces_id', 'kind', 'status', stillWaiting.as('waiting')])
-      .where('owner_user_id', '=', offer.ownerUserId)
+      .where('owner_user_id', '=', ownerUserId)
       // The newer version is the one they saw.
       .where('status', '<>', 'replaced')
       .execute();
-    const others = theirs.filter((o) => !takesPlaceOf.includes(o.offer_id));
+    return theirs.filter((o) => !takesPlaceOf.includes(o.offer_id));
+  }
+  type Before = Awaited<ReturnType<typeof offeredBefore>>;
+
+  /** Whether they were offered this one already. What they asked for counts too. */
+  function isRepeat(others: Before, { title, steps, replaces }: Pick<NewOffer, 'title' | 'steps' | 'replaces'>): boolean {
+    const key = { title: fingerprint(titleKey(title)), steps: stepsKey(steps) };
+    const sameTitle = (o: Before[number]) => o.title_key === key.title;
+    const sameSteps = (o: Before[number]) => key.steps !== null && o.steps_key === key.steps;
+    return replaces === null
+      ? others.some((o) => sameTitle(o) || sameSteps(o))
+      : // A skill they have may be changed more than once, just not in a way they
+        // didn't want, nor while they still have a card about it to answer.
+        others.some(
+          (o) => (o.status !== 'saved' && sameSteps(o)) || (o.waiting && (sameTitle(o) || o.replaces_id === replaces.skillId)),
+        );
+  }
+
+  /** Why an agent may not suggest this while nobody is there, or null. */
+  function suggestionLimit(others: Before, offer: Parameters<OffersStore['limitFor']>[0]): 'done' | 'enough' | 'repeat' | null {
     if (offer.sessionId !== null && others.some((o) => o.session_id === offer.sessionId)) return 'done';
     if (others.filter((o) => o.waiting && o.kind === 'suggested').length >= SUGGESTED_MAX) return 'enough';
-
-    const { replaces } = offer;
-    const title = fingerprint(titleKey(offer.title));
-    const steps = stepsKey(offer.steps);
-    const sameTitle = (o: { title_key: string | null }) => o.title_key === title;
-    const sameSteps = (o: { steps_key: string | null }) => steps !== null && o.steps_key === steps;
-    const before =
-      replaces === null
-        ? others.some((o) => sameTitle(o) || sameSteps(o))
-        : // A skill they have may be changed more than once, just not in a way they
-          // didn't want, nor while they still have a card about it to answer.
-          others.some(
-            (o) => (o.status !== 'saved' && sameSteps(o)) || (o.waiting && (sameTitle(o) || o.replaces_id === replaces.skillId)),
-          );
-    return before ? 'repeat' : null;
+    return isRepeat(others, offer) ? 'repeat' : null;
   }
 
   /** The waiting offers this one takes the place of, or the limit it would pass. */
@@ -198,8 +199,17 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
       if (waiting.length >= WAITING_MAX) return { limit: 'full' };
     }
     const takesPlaceOf = same.map((o) => o.offer_id);
-    const limit = kind === 'suggested' ? await suggestionLimit(q, offer, takesPlaceOf) : null;
-    if (limit !== null) return { limit };
+    if (kind === 'suggested') {
+      const limit = suggestionLimit(await offeredBefore(q, offer.ownerUserId, takesPlaceOf), offer);
+      if (limit !== null) return { limit };
+    }
+    // An idea of the agent's own in a chat. The job comes back in other chats, and the idea with it. A newer
+    // version of a card that is here is one they're talking about. A no to what an agent suggested while nobody
+    // was there doesn't count: here they just did the job together, and it went well.
+    if (kind === 'offered' && same.length === 0) {
+      const others = await offeredBefore(q, offer.ownerUserId, []);
+      if (isRepeat(others.filter((o) => o.waiting || o.kind !== 'suggested'), offer)) return { limit: 'repeat' };
+    }
     return {
       limit: null,
       takesPlaceOf,
