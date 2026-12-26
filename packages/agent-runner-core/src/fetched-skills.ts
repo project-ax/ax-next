@@ -7,7 +7,7 @@
 // loops find skills by looking in the folder.
 //
 // Trouble with a skill never stops a chat:
-//   - no list: the chat starts without fetched skills.
+//   - no list: the chat starts without fetched skills, and the prompt says so.
 //   - one skill that won't load: a short note takes its place, under the skill's
 //     real name, so the agent can say so instead of acting as if it isn't there.
 //   - a slow host: after FETCH_LIMIT_MS we go on with what arrived.
@@ -57,6 +57,8 @@ export interface FetchedSkills {
   failed: string[];
   /** What the agent finds in the folder, loaded or as a note, as the host listed it. */
   told: ToldSkill[];
+  /** The host didn't say which skills there are, so there may be some that nobody can name. */
+  listFailed?: true;
 }
 
 export async function materializeFetchedSkills(
@@ -71,7 +73,7 @@ export async function materializeFetchedSkills(
       ({ skills } = (await clock.within(() => client.call('skill.list', {}))) as SkillListResponse);
     } catch (err) {
       log('skill_list_failed', err);
-      return { loaded: 0, failed: [], told: [] };
+      return { loaded: 0, failed: [], told: [], listFailed: true };
     }
 
     const withIds = skills.filter((s) => SKILL_ID_RE.test(s.id));

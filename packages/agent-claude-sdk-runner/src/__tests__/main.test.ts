@@ -75,6 +75,7 @@ let fakeClient: FakeClient;
 let fakeInbox: FakeInbox;
 let createIpcClientMock: Mock;
 let createInboxLoopMock: Mock;
+let skillListFails = false;
 
 vi.mock('@ax/ipc-protocol', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@ax/ipc-protocol')>();
@@ -86,8 +87,11 @@ vi.mock('@ax/ipc-protocol', async (importOriginal) => {
       // own tests in @ax/agent-runner-core.
       return {
         ...fakeClient,
-        call: async (action, ...rest) =>
-          action === 'skill.list' ? { skills: [] } : fakeClient.call(action, ...rest),
+        call: async (action, ...rest) => {
+          if (action !== 'skill.list') return fakeClient.call(action, ...rest);
+          if (skillListFails) throw new Error('no list now');
+          return { skills: [] };
+        },
       };
     },
   };
@@ -5222,6 +5226,16 @@ describe('main()', () => {
         hookSpecificOutput: { permissionDecision: 'allow' },
       });
       expect(askedHostAbout).toEqual(['weekly-report']);
+    });
+
+    // Without it the agent would say that a skill the person uses every day doesn't exist.
+    it.each([true, false])('a session that starts without its list of skills knows that some may be missing (%s)', async (fails) => {
+      setEnv({ ...COMPLETE_ENV });
+      skillListFails = fails;
+      onTestFinished(() => void (skillListFails = false));
+      await bootAndFireSkillCalls([]);
+      const { systemPrompt } = (queryMock.mock.calls.at(-1)![0] as { options: { systemPrompt: string } }).options;
+      expect(systemPrompt.includes("We couldn't load the list of your skills just now")).toBe(fails);
     });
 
     // The k8s shape: the projection does not exist until runRunner's

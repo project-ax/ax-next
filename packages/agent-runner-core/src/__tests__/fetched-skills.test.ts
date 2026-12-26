@@ -439,7 +439,7 @@ describe('a host that is failing or slow', () => {
       },
     } as unknown as IpcClient;
 
-    expect(await materializeFetchedSkills(client, root)).toMatchObject({ loaded: 0, failed: [] });
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: [], told: [], listFailed: true });
     expect(await fs.readdir(path.join(root, 'skills'))).toEqual(['mail']);
     expect(await modeOf(path.join(root, 'skills'))).toBe(0o555);
     expect(logs()).toEqual([{ event: 'skill_list_failed', code: 'INTERNAL', name: 'IpcRequestError' }]);

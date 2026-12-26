@@ -62,6 +62,7 @@ let egressBlockedHosts: string[];
 let allowedHosts: string[];
 /** What `skill.list` reports, and each skill's `SKILL.md` for `skill.open`. */
 let fetchableSkills: Map<string, { description: string; skillMd: string }>;
+let skillListFails: boolean;
 /** What `tool.execute-host` answers with, as its `output` (TASK-1259). */
 let hostToolOutput: unknown;
 /** What `attachments.list` reports, and the bytes `blob.get` serves for each. */
@@ -277,6 +278,7 @@ beforeEach(async () => {
   egressBlockedHosts = [];
   allowedHosts = [];
   fetchableSkills = new Map();
+  skillListFails = false;
   hostToolOutput = 'host tool output';
   uploadedFiles = [];
   blobBytes = new Map();
@@ -342,6 +344,7 @@ beforeEach(async () => {
         case 'proxy.drain-allowed-hosts':
           return { hosts: allowedHosts };
         case 'skill.list':
+          if (skillListFails) throw new Error('no list now');
           return {
             skills: [...fetchableSkills].map(([id, { description }]) => ({
               id, title: `Title of ${id}`, description, revision: 'r1',
@@ -1066,6 +1069,20 @@ describe('aisdk runner — parity', () => {
     expect(JSON.stringify(shippedEntries().find((e) => e.role === 'tool'))).toContain(
       "We couldn't load this skill just now. Tell the person, and carry on without it.",
     );
+  });
+
+  // Without it the agent would say that a skill the person uses every day doesn't exist.
+  it('a session that starts without its list of skills knows that some may be missing', async () => {
+    const promptOf = async (): Promise<string> => {
+      scriptedModel.mockReturnValue(modelReplaying([textStep('ok')]));
+      inboxEntries = [userMessage('use my meeting notes skill')];
+      await expect(main()).resolves.toBe(0);
+      return JSON.stringify(sentPrompts.at(-1));
+    };
+    skillListFails = true;
+    expect(await promptOf()).toContain("We couldn't load the list of your skills just now");
+    skillListFails = false;
+    expect(await promptOf()).not.toContain('load the list of your skills');
   });
 
   // TASK-826 — connectors on this runner. The real main(): projection →

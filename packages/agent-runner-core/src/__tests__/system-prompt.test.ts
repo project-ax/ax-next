@@ -11,6 +11,7 @@ import {
   pythonVenvNote,
   readOnlyFilesNote,
   skillOfferNote,
+  skillsMissingNote,
   skillPrecedenceNote,
   userFilesNote,
   workPolicyNote,
@@ -233,6 +234,13 @@ describe('operationalNotes — the single assembly point', () => {
   ])('says the Instructions win over a skill, with %s', (_home, filesReadOnly) => {
     const notes = operationalNotes(HOME, SCRATCH, false, undefined, filesReadOnly).split('\n\n');
     expect(notes).toContain('If a skill and your Instructions disagree, follow your Instructions.');
+  });
+
+  it('says that skills may be missing only when their list couldn’t be loaded', () => {
+    expect(operationalNotes(HOME, SCRATCH)).not.toContain(skillsMissingNote());
+    for (const filesReadOnly of [false, true]) {
+      expect(operationalNotes(HOME, SCRATCH, false, undefined, filesReadOnly, true).split('\n\n')).toContain(skillsMissingNote());
+    }
   });
 
   // An outsider's turn reads the home too, and a draft can have a private skill in it.

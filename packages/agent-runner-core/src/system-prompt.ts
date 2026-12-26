@@ -277,6 +277,14 @@ export function skillPrecedenceNote(): string {
 }
 
 /**
+ * For a session that started without its list of skills. It gets none until its sandbox
+ * closes, and would tell the person that a skill they use every day doesn't exist.
+ */
+export function skillsMissingNote(): string {
+  return `We couldn't load the list of your skills just now, so some may be missing here. If they ask for one that isn't there, say that it couldn't be loaded and that it may work in a new chat, and carry on without it.`;
+}
+
+/**
  * When to offer a skill, and what an offer is: a card, not a save. The tool's own
  * description has the rest. The path is the one the executor accepts
  * (`draftPrefix`), under the scratch root: other people's turns can read the home.
@@ -323,7 +331,7 @@ export function memoryExportNote(root: string): string {
 /**
  * Assemble the runner-authored operational notes block, in order:
  *   files → keeping-files → output → scratch → (python-venv?) → (memory?) →
- *   capability-handoff → skill-precedence → skill-offer →
+ *   capability-handoff → skill-precedence → (skills-missing?) → skill-offer →
  *   clarifying-questions.
  *
  * With `filesReadOnly` (AX_USERFILES_READONLY) the files, keeping-files and
@@ -333,8 +341,9 @@ export function memoryExportNote(root: string): string {
  * required, so the notes about them are always present. The keeping-files and
  * output notes follow the files note IMMEDIATELY: all three describe the home,
  * and splitting them made the block introduce it twice with an unrelated
- * paragraph in between. The python-venv and memory notes are conditional on
- * the venv being ready / a memory export being mounted. The capability-handoff,
+ * paragraph in between. The python-venv, memory and skills-missing notes are
+ * conditional on the venv being ready / a memory export being mounted / the list
+ * of skills having failed to load. The capability-handoff,
  * skill-precedence and skill-offer notes are always present (harmless when
  * there are no skills or the corresponding tools aren't wired). Returns a single
  * string joined by blank lines — always non-empty.
@@ -348,6 +357,7 @@ export function operationalNotes(
   pythonVenvActive = false,
   memoryRoot: string | undefined = undefined,
   filesReadOnly = false,
+  skillsMissing = false,
 ): string {
   // A read-only home (TASK-1122) swaps the three writable-home notes for one:
   // none of "keep files there" can be true.
@@ -369,6 +379,7 @@ export function operationalNotes(
   // the corresponding tools aren't wired.
   notes.push(capabilityHandoffNote());
   notes.push(skillPrecedenceNote());
+  if (skillsMissing) notes.push(skillsMissingNote());
   // Drafts stage under the scratch root, the same one the skill_propose executor
   // reads, so the model is told the exact path the tool accepts. A read-only home
   // is an outsider's turn, and nobody there could say yes to a skill.

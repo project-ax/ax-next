@@ -2993,7 +2993,7 @@ describe('identity prompt inputs (TASK-989)', () => {
 
   it('passes no identity when the session config has none, so the engine default applies', async () => {
     const args = await promptArgs({}, []);
-    expect(args).toHaveLength(11);
+    expect(args).toHaveLength(12);
     expect(args[8]).toBeUndefined();
   });
 
