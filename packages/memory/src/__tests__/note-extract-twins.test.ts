@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NOTE_FAILED_EVENT, OBSERVER_FAILED_EVENT, OBSERVER_RUN_EVENT } from '../failure.js';
 import { MEMORY_NOTE_TOOL_HOOK, NOTE_TWIN_EVENT, type MemoryNoteResult } from '../note-tool.js';
 import type { MemoryStatement } from '../types.js';
-import { eventsNamed, makeMemoryHarness, type MemoryHarness } from './harness.js';
+import { ALICE, BOB, eventsNamed, makeMemoryHarness, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
 
 /**
  * TASK-641 — an agent note and the extracted copy of the same fact.
@@ -62,7 +62,13 @@ interface Env {
   extract: (facts: Fact[]) => void;
   note: (input: { about: string; relation: string; value: string }, ctx?: AgentContext) => Promise<void>;
   /** A user message and its reply, then the assistant turn-end. */
-  exchange: (user: string, assistant: string, reqId: string, saidAt?: string) => Promise<void>;
+  exchange: (
+    user: string,
+    assistant: string,
+    reqId: string,
+    saidAt?: string,
+    c?: AgentContext,
+  ) => Promise<void>;
   /** Let the idle pass run and settle. */
   idle: () => Promise<void>;
   /** The conversation feed: this conversation's ACTIVE rows. */
@@ -76,7 +82,7 @@ interface Env {
   }>;
 }
 
-async function setup(): Promise<Env> {
+async function setup(options: MemoryHarnessOptions = {}): Promise<Env> {
   let facts: Fact[] = [];
   const llm = (_input: LlmCallInput) => ({
     text: JSON.stringify({
@@ -90,7 +96,10 @@ async function setup(): Promise<Env> {
     stopReason: 'end_turn' as const,
     usage: { inputTokens: 1, outputTokens: 1 },
   });
-  const h = await makeMemoryHarness({ incremental: { idleMs: IDLE_MS, everyUserTurns: 4 } }, { llm });
+  const h = await makeMemoryHarness(
+    { incremental: { idleMs: IDLE_MS, everyUserTurns: 4 } },
+    { llm, ...options },
+  );
   harness = h;
 
   const turns: Array<Record<string, unknown>> = [];
@@ -133,10 +142,10 @@ async function setup(): Promise<Env> {
       const out = await h.bus.call<unknown, MemoryNoteResult>(MEMORY_NOTE_TOOL_HOOK, c, { input });
       expect(out).toEqual({ ok: true });
     },
-    exchange: async (user, assistant, reqId, saidAt) => {
+    exchange: async (user, assistant, reqId, saidAt, c = ctx()) => {
       say('user', user, saidAt);
       say('assistant', assistant, saidAt);
-      await h.bus.fire('chat:turn-end', ctx(), { role: 'assistant', reqId, reason: 'user-message-wait' });
+      await h.bus.fire('chat:turn-end', c, { role: 'assistant', reqId, reason: 'user-message-wait' });
     },
     idle: async () => {
       await vi.advanceTimersByTimeAsync(IDLE_MS);
@@ -1129,5 +1138,151 @@ describe('a forgotten memory is not learned again', () => {
     await env.idle();
 
     expect(await active(env)).toEqual(['Denver, in November 2026', 'Relocating to Denver in November']);
+  });
+
+  // The person clears an out-of-date memory. The new value must not go with it.
+  const MOVED: Array<[string, typeof DENVER_NOTE, Fact, string]> = [
+    [
+      'a date moved by a week',
+      { about: 'user', relation: 'product go-live date', value: 'October 14, 2026' },
+      { subject: 'user', predicate: 'product_go_live_date', object: 'October 21, 2026' },
+      'Our product go-live moved to October 21, 2026.',
+    ],
+    [
+      'a date moved by a month',
+      { about: 'user', relation: 'product go-live date', value: 'October 14, 2026' },
+      { subject: 'user', predicate: 'product_go_live_date', object: 'November 14, 2026' },
+      'Our product go-live moved to November 14, 2026.',
+    ],
+    [
+      'a promotion',
+      { about: 'user', relation: 'job title', value: 'Senior Software Engineer' },
+      { subject: 'user', predicate: 'job_title', object: 'Staff Software Engineer' },
+      'I got promoted, I am a Staff Software Engineer now.',
+    ],
+    [
+      'a move across town',
+      { about: 'user', relation: 'lives at', value: '12 Oak Street, Portland, Oregon' },
+      { subject: 'user', predicate: 'lives_at', object: '98 Pine Street, Portland, Oregon' },
+      'We moved, my address is 98 Pine Street, Portland, Oregon.',
+    ],
+  ];
+  it.each(MOVED)('%s: the new value, said before the Forget, is stored', async (_n, note, fact, said) => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, note);
+    env.extract([fact]);
+    await env.exchange(said, 'Congratulations, noted.', 'r1', minutesFromNow(-1));
+    await env.idle();
+
+    expect(await active(env)).toEqual([fact.object]);
+  });
+
+  it.each(MOVED)('%s: the new value from the agent is stored', async (_n, note, fact) => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, note);
+    env.extract([fact]);
+    await env.exchange('What does the latest email say?', `It says ${fact.object}.`, 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual([fact.object]);
+  });
+
+  // The reply says it more fully than the person did, so the fact is credited
+  // to the agent's turn. The person still said it.
+  it('the person says it again in few words and the agent fills in the rest', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env);
+    env.extract([DENVER_EXTRACTED]);
+    await env.exchange(
+      'Change of plans: we are moving to Denver after all.',
+      'Great, so you are relocating to Denver in November.',
+      'r1',
+      minutesFromNow(5),
+    );
+    await env.idle();
+
+    expect(await active(env)).toEqual(['Relocating to Denver in November']);
+  });
+
+  it('a passing mention after the Forget does not revive what they said before it', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env);
+    env.extract([DENVER_EXTRACTED]);
+    await env.exchange('I am relocating to Denver in November.', 'Okay.', 'r1', minutesFromNow(-5));
+    await env.exchange('Find a Denver steakhouse for the client dinner.', 'On it.', 'r2', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual([]);
+  });
+
+  it.each([
+    'Am I still relocating to Denver in November?',
+    'Did you forget that I am relocating to Denver in November?',
+    'Thanks. When am I moving to Denver?',
+  ])('asking about it is not saying it: "%s"', async (question) => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env);
+    env.extract([DENVER_EXTRACTED]);
+    await env.exchange(question, 'You are relocating to Denver in November.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual([]);
+  });
+
+  it.each([
+    ['made of common words', 'pronouns', 'she/her', 'Actually, my pronouns are she/her.'],
+    ['already in its label', 'likes thai food', 'thai food', 'I do like Thai food after all.'],
+  ])('the person can say again a value %s', async (_n, relation, value, said) => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, { about: 'user', relation, value });
+    env.extract([{ subject: 'user', predicate: relation.replaceAll(' ', '_'), object: value }]);
+    await env.exchange(said, 'Got it.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual([value]);
+  });
+
+  it('naming the client is not saying when they launch', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, { about: 'acme', relation: 'launch date', value: 'October 14' });
+    env.extract([{ subject: 'acme', predicate: 'launch_date', object: 'Acme launches October 14' }]);
+    await env.exchange('File the Acme invoice.', 'Filed. Acme launches October 14.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual([]);
+  });
+
+  // One memory for everyone who uses the agent, so one Forget for everyone.
+  describe.each([
+    ['a team agent', { visibility: 'team' as const }],
+    ['a shared personal agent', { shared: true }],
+  ])('%s', (_name, agent) => {
+    it.each([
+      ["another member's memory", ALICE, BOB],
+      ['their own memory', BOB, BOB],
+      ["a memory, then it comes up in another member's chat", BOB, ALICE],
+    ])('a member forgets %s', async (_what, saver, chatter) => {
+      vi.useFakeTimers();
+      const env = await setup({ agent });
+      const launch = { about: 'acme', relation: 'launch date', value: 'October 14' };
+      await env.note(launch, env.h.ctx({ conversationId: OLD, userId: saver }));
+      const bob = env.h.ctx({ conversationId: OLD, userId: BOB });
+      const [row] = (await env.h.recall({ about: 'acme' }, bob)).statements;
+      await env.h.forget({ ids: [row!.id] }, bob);
+
+      env.extract([{ subject: 'acme', predicate: 'launch_date', object: 'October 14' }]);
+      const chat = env.h.ctx({ conversationId: CONV, userId: chatter });
+      await env.exchange('When does Acme launch?', 'Acme launches October 14.', 'r1', minutesFromNow(5), chat);
+      await env.idle();
+
+      expect(values((await env.h.recall({ about: 'acme' }, bob)).statements)).toEqual([]);
+    });
   });
 });

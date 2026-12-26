@@ -1,17 +1,16 @@
 import { PluginError, type AgentContext, type HookBus } from '@ax/core';
 
 import { memoryReadScope, resolveMemoryAccess } from './access.js';
-import { buildFactsExport, validateExportRows, type ExportFact } from './export-render.js';
+import { buildFactsExport, validateExportRows } from './export-render.js';
 import { syncFactsVolume, type MemoryVolumeConfig } from './export-volume.js';
+import { scanFacts } from './facts-scan.js';
 import { memberLabels } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 
-export const FACTS_SCAN_HOOK = 'memory:facts:scan';
 export const MEMORY_EXPORT_FLUSH_HOOK = 'memory:export:flush';
 export const MEMORY_EXPORT_FAILED_EVENT = 'memory_export_failed';
 
 const DEFAULT_DEBOUNCE_MS = 250;
-const SCAN_PAGE_LIMIT = 200;
 
 export interface MemoryExportConfig {
   debounceMs?: number;
@@ -22,11 +21,6 @@ export interface MemoryExportConfig {
   volume: MemoryVolumeConfig;
 }
 
-interface EngineScanOutput {
-  statements?: unknown;
-  nextAfter?: unknown;
-}
-
 interface AgentExportState {
   key: string;
   ctx: AgentContext;
@@ -35,15 +29,6 @@ interface AgentExportState {
   running: Promise<void> | undefined;
   drainedChanged: boolean;
   lastError: unknown;
-}
-
-function invalidReturn(message: string): PluginError {
-  return new PluginError({
-    code: 'invalid-return',
-    plugin: PLUGIN_NAME,
-    hookName: FACTS_SCAN_HOOK,
-    message,
-  });
 }
 
 export function createMemoryExporter(bus: HookBus, config: MemoryExportConfig) {
@@ -101,44 +86,11 @@ export function createMemoryExporter(bus: HookBus, config: MemoryExportConfig) {
     }
   }
 
-  async function scanAll(ctx: AgentContext, accessScope: { ownerUserId?: string }): Promise<ExportFact[]> {
-    const rows: ExportFact[] = [];
-    const seen = new Set<string>();
-    let after: string | undefined;
-    for (;;) {
-      const input: { ownerUserId?: string; after?: string; limit: number } = {
-        ...accessScope,
-        limit: SCAN_PAGE_LIMIT,
-      };
-      if (after !== undefined) input.after = after;
-      const page = await bus.call<typeof input, EngineScanOutput | null>(
-        FACTS_SCAN_HOOK,
-        ctx,
-        input,
-      );
-      if (page === null || typeof page !== 'object' || !Array.isArray(page.statements)) {
-        throw invalidReturn(`${FACTS_SCAN_HOOK} returned no statements page; refusing a partial export`);
-      }
-      if (page.nextAfter !== undefined) {
-        if (typeof page.nextAfter !== 'string' || page.nextAfter === '') {
-          throw invalidReturn(`${FACTS_SCAN_HOOK} returned a malformed cursor; refusing a partial export`);
-        }
-        if (seen.has(page.nextAfter)) {
-          throw invalidReturn(`${FACTS_SCAN_HOOK} repeated a cursor; refusing a partial export`);
-        }
-        seen.add(page.nextAfter);
-      }
-      for (const row of page.statements) rows.push(row as ExportFact);
-      if (page.nextAfter === undefined) return rows;
-      after = page.nextAfter;
-    }
-  }
-
   // One pass, no retry: a failure is logged by `fail()` and the next schedule
   // or flush tries again. The volume sync works out what changed by itself.
   async function runPass(ctx: AgentContext): Promise<{ changed: boolean }> {
     const access = await resolveMemoryAccess(bus, ctx);
-    const rows = await scanAll(ctx, memoryReadScope(access));
+    const rows = await scanFacts(bus, ctx, memoryReadScope(access));
     // An unreadable row is refused by code before a subject is read below.
     validateExportRows(rows);
     // How each member's key reads in the file (TASK-1213): the names recall

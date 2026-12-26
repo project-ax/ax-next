@@ -137,6 +137,53 @@ describe('buildFactsExport — forgotten rows', () => {
     expect(journal).toContain('Boston (until 2026-09-20)');
     expect(journal).toContain('Denver');
   });
+
+  // "Seattle (until …)" is still Seattle.
+  describe('an older line holding the forgotten value goes too', () => {
+    const FORGOT = '2026-09-22T00:00:00.000Z';
+    const replaced = { until: '2026-09-15T00:00:00.000Z', closedBy: 'x' };
+    const all = (rows: ExportFact[]): string => [...buildFactsExport(rows, PERSONAL).values()].join('\n');
+
+    it('the same place, before and after living somewhere else', () => {
+      const text = all([
+        row({ value: 'Seattle, Washington', slot: 'lives_in', ...replaced }),
+        row({ value: 'Boston', slot: 'lives_in' }),
+        row({ value: 'Seattle', slot: 'lives_in', until: FORGOT }),
+      ]);
+      expect(text).toContain('Boston');
+      expect(text).not.toContain('Seattle');
+    });
+
+    it('the wording a Fix replaced, whichever of the two said more', () => {
+      const treated = (value: string, over: Partial<ExportFact>) =>
+        row({ relation: 'being treated for', value, ...over });
+      for (const [old, now] of [
+        ['depression', 'depression, since 2024'],
+        ['depression, since 2024', 'depression'],
+      ] as const) {
+        expect(all([treated(old, replaced), treated(now, { until: FORGOT })])).not.toContain('depression');
+      }
+    });
+
+    it('a different value, another subject and a memory saved after the Forget stay', () => {
+      const text = all([
+        row({ value: 'Boston', slot: 'lives_in', ...replaced }),
+        row({ about: 'sam', value: 'Seattle-of-Sam', slot: 'lives_in', ...replaced }),
+        row({ about: 'sam', value: 'Seattle', slot: 'works_in', ...replaced }),
+        row({ value: 'Seattle', slot: 'lives_in', until: FORGOT }),
+        row({
+          value: 'Seattle',
+          slot: 'lives_in',
+          recordedAt: '2026-09-25T00:00:00.000Z',
+          until: '2026-09-28T00:00:00.000Z',
+          closedBy: 'x',
+        }),
+      ]);
+      expect(text).toContain('Boston (until 2026-09-15)');
+      expect(text).toContain('Seattle-of-Sam');
+      expect(text).toContain('Seattle (until 2026-09-28)');
+    });
+  });
 });
 
 describe('buildFactsExport — escaping', () => {

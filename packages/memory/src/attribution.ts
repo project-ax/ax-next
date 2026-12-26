@@ -1,5 +1,6 @@
 import type { ExtractedFact } from './extract.js';
 import type { DialogueTurn, IdentifiedTurn } from './transcript.js';
+import { contextWords, valueWords, words as allWords, type TwinCandidate } from './twins.js';
 
 /**
  * Which turn a fact came from — TASK-625.
@@ -210,4 +211,42 @@ export function attributeSpeakers(
     if (best === undefined || best.score === 0) return { ...fact };
     return { ...fact, sourceRole: best.turn.role };
   });
+}
+
+/**
+ * The PERSON's turn that best supports a statement: the one holding the most
+ * words of its value, the later on a tie. `undefined` when none holds any.
+ *
+ * Asked by the Forget check (`observer.ts`), which needs to know when the
+ * person themselves last said it. `sourceTurnId` can't answer that: it goes
+ * to the turn with the most words, and a reply often says it more fully
+ * ("moving to Denver" / "so you're relocating to Denver in November").
+ *
+ * Their questions don't count. "Am I still moving to Denver?" asks for the
+ * memory, it doesn't state it. Nor do the words of the statement's subject
+ * and relation, which "When does Acme launch?" shares with any launch date.
+ */
+export function personTurn<T extends DialogueTurn>(
+  statement: TwinCandidate,
+  turns: readonly T[],
+): T | undefined {
+  let want = valueWords(statement.value, new Set(contextWords(statement)));
+  // A value can be nothing but such words ("she/her", or "Thai food" under
+  // `likes_thai_food`). Then they are all there is to go by.
+  if (want.size === 0) want = new Set(allWords(statement.value));
+  let best: { turn: T; score: number } | undefined;
+  for (const turn of turns) {
+    if (turn.role !== 'user') continue;
+    const score = overlap(want, new Set(allWords(withoutQuestions(turn.content))));
+    if (score > 0 && (best === undefined || score >= best.score)) best = { turn, score };
+  }
+  return best?.turn;
+}
+
+/** The text minus its questions. Split at sentence ends, so it stays linear. */
+function withoutQuestions(text: string): string {
+  return text
+    .split(/(?<=[.!?\n？؟。])/u)
+    .filter((sentence) => !/[?？؟]$/u.test(sentence))
+    .join('');
 }

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { attributeFacts, attributeSpeakers } from './attribution.js';
+import { attributeFacts, attributeSpeakers, personTurn } from './attribution.js';
 import { speakerSubject, type SpeakerScope } from './audience.js';
 import { extractFacts, type ExtractedFact, type LlmCallFn } from './extract.js';
 import { dropNegatedFacts } from './negation.js';
@@ -55,8 +55,12 @@ export interface ObserverStatement {
   slot?: Slot;
 }
 
-/** When the turn with this id was said, if the transcript gave a readable time. */
-type SaidAtFn = (turnId: string) => string | undefined;
+/**
+ * The person's own turn that says a statement, if one does (`attribution.ts`'s
+ * `personTurn`). Its `createdAt` is absent when the transcript gave no
+ * readable time, as on the legacy path.
+ */
+type PersonSaidFn = (statement: ObserverStatement) => { createdAt?: string } | undefined;
 
 /** Where an extracted fact came from, as `attribution.ts` decided it. */
 type SourceTurn = { sourceTurnId?: string; sourceRole?: 'user' | 'assistant' };
@@ -250,15 +254,13 @@ export type RetractedValueFn = (query: {
 }) => Promise<boolean>;
 
 /**
- * Reads the owner's rows about these subjects in EVERY conversation, active
- * and closed, for the retracted-twin check (TASK-654). `neverTrue`, `closedBy`
- * and `slot` included: they tell a never-right row, a forgotten one and a
+ * Reads the rows about these subjects in EVERY conversation, active and
+ * closed, for the retracted-twin check (TASK-654): everyone's on an agent
+ * whose memory is shared, the owner's otherwise. `neverTrue`, `closedBy` and
+ * `slot` included: they tell a never-right row, a forgotten one and a
  * replaced one apart.
  */
-export type RetractedRowsFn = (query: {
-  abouts: string[];
-  ownerUserId: string;
-}) => Promise<PriorRow[]>;
+export type RetractedRowsFn = (query: { abouts: string[] }) => Promise<PriorRow[]>;
 
 export interface RunObserverInput {
   /** `chat:end`'s `outcome.messages`, untrusted and unfiltered. */
@@ -335,6 +337,8 @@ export async function runObserver(input: RunObserverInput): Promise<ObserverResu
   return extractAndRecord(input, dialogue, {
     // No turn ids here, so no `sourceTurnId` — but the speaker (TASK-661).
     attribute: (facts) => ({ facts: attributeSpeakers(facts, turns), contextOnly: 0 }),
+    // Nor a time for the person's words.
+    personSaid: (statement) => (personTurn(statement, turns) === undefined ? undefined : {}),
     batchKey: () =>
       buildBatchKey({
         conversationId: input.conversationId,
@@ -388,7 +392,7 @@ export async function runTurnObserver(input: RunTurnObserverInput): Promise<Obse
         firstTurnId: first.turnId,
         lastTurnId: last.turnId,
       }),
-    saidAt: (turnId) => input.fresh.find((turn) => turn.turnId === turnId)?.createdAt,
+    personSaid: (statement) => personTurn(statement, input.fresh),
   });
 }
 
@@ -401,8 +405,7 @@ async function extractAndRecord(
       contextOnly: number;
     };
     batchKey: () => string;
-    /** When a turn was said. Absent on the legacy path, which has no turn ids. */
-    saidAt?: SaidAtFn;
+    personSaid: PersonSaidFn;
   },
 ): Promise<ObserverResult> {
   const now = input.now.toISOString();
@@ -458,7 +461,7 @@ async function extractAndRecord(
   const { statements, twins, retracted, twinCheck, twinCheckError } = await withoutTwins(
     input,
     mapped.statements,
-    how.saidAt,
+    how.personSaid,
   );
   if (statements.length === 0) {
     return {
@@ -512,7 +515,7 @@ async function withoutTwins(
     'priorRows' | 'retractedValue' | 'retractedRows' | 'ownerUserId' | 'statementConversationId'
   >,
   statements: ObserverStatement[],
-  saidAt?: SaidAtFn,
+  personSaid: PersonSaidFn,
 ): Promise<{
   statements: ObserverStatement[];
   twins: number;
@@ -521,7 +524,7 @@ async function withoutTwins(
   twinCheckError?: Error;
 }> {
   const same = await withoutConversationTwins(input, statements);
-  const never = await withoutRetractedTwins(input, same.statements, saidAt);
+  const never = await withoutRetractedTwins(input, same.statements, personSaid);
   const twinCheckError = same.twinCheckError ?? never.error;
   const twinCheck: TwinCheck =
     twinCheckError !== undefined
@@ -547,8 +550,7 @@ async function withoutTwins(
  * re-extraction is usually paraphrased, so no read can match it — the walk's
  * "Denver" / "Oct 14" rows came straight back. So, before writing, a
  * slot-less statement that twins (`twins.ts`'s `hasRetractedTwin`) a
- * never-right row of the owner's — any conversation, any provenance — is
- * dropped.
+ * never-right row — any conversation, any provenance — is dropped.
  *
  * Kept when the person said it in their own turn (`sourceRole: 'user'`, the
  * TASK-648 ruling): nothing on read hides a slot-less row, so writing it is
@@ -565,47 +567,47 @@ async function withoutTwins(
  * A statement restating a row the person FORGOT is dropped too, slotted or
  * not: no read hides a forgotten value, so this is the only thing between a
  * Forget and the agent's next mention of it (ruling, Vinay 2026-12-25). Kept
- * only when the person said it themselves AFTER the Forget. Their own words
- * from before it are what they asked to forget, and a pass can run minutes
- * after they were said ("forget that I'm moving to Denver", then the button).
- * With no known time (the legacy path) the person's word is kept.
+ * only when the person said it themselves AFTER the Forget, in whichever of
+ * their turns says it best ({@link PersonSaidFn}), even if the reply said it
+ * more fully. Their own words from before it are what they asked to forget,
+ * and a pass can run minutes after they were said ("forget that I'm moving to
+ * Denver", then the button). With no known time (the legacy path) the
+ * person's word is kept.
  *
  * Fails OPEN like the rest of the twin check: a read error keeps every
- * statement and is reported. Known limit: the read is the owner's newest
+ * statement and is reported. Known limit: the read is the newest
  * {@link RetractedRowsFn} page per subject; a retraction older than that page
  * is not seen, and the statement is written (the pre-TASK-654 behaviour).
  */
 async function withoutRetractedTwins(
-  input: Pick<RunObserverInput, 'retractedRows' | 'ownerUserId'>,
+  input: Pick<RunObserverInput, 'retractedRows'>,
   statements: ObserverStatement[],
-  saidAt: SaidAtFn = () => undefined,
+  personSaid: PersonSaidFn,
 ): Promise<{ statements: ObserverStatement[]; retracted: number; ran: boolean; error?: Error }> {
-  const personSaidAt = (s: ObserverStatement): string | undefined =>
-    s.sourceTurnId === undefined ? undefined : saidAt(s.sourceTurnId);
-  const candidates = statements.filter(
-    (s) => s.sourceRole !== 'user' || personSaidAt(s) !== undefined,
-  );
-  if (input.retractedRows === undefined || candidates.length === 0) {
+  if (input.retractedRows === undefined || statements.length === 0) {
     return { statements, retracted: 0, ran: false };
   }
   let rows: PriorRow[];
   try {
-    rows = await input.retractedRows({
-      abouts: [...new Set(candidates.map((s) => s.about))],
-      ownerUserId: input.ownerUserId,
-    });
+    rows = await input.retractedRows({ abouts: [...new Set(statements.map((s) => s.about))] });
   } catch (err) {
     return { statements, retracted: 0, ran: false, error: asError(err) };
   }
   const isDropped = (s: ObserverStatement): boolean => {
     const forgotten = forgottenTwins(s, rows);
-    if (s.sourceRole === 'user') {
-      const said = Date.parse(personSaidAt(s)!);
-      return forgotten.some((row) => said <= Date.parse(row.until!));
+    if (forgotten.length > 0) {
+      const said = personSaid(s);
+      if (said === undefined) return true;
+      if (
+        said.createdAt !== undefined &&
+        forgotten.some((row) => Date.parse(said.createdAt!) <= Date.parse(row.until!))
+      ) {
+        return true;
+      }
     }
-    return forgotten.length > 0 || (s.slot === undefined && hasRetractedTwin(s, rows));
+    return s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows);
   };
-  const drop = new Set(candidates.filter(isDropped));
+  const drop = new Set(statements.filter(isDropped));
   return {
     statements: statements.filter((s) => !drop.has(s)),
     retracted: drop.size,

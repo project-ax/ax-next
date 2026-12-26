@@ -31,6 +31,7 @@ async function busWithEngine(responses: {
   recall?: unknown;
   record?: unknown;
   supersede?: unknown;
+  scan?: unknown;
 }): Promise<{ bus: HookBus; seen: Array<{ hook: string; input: unknown }> }> {
   const bus = new HookBus();
   const seen: Array<{ hook: string; input: unknown }> = [];
@@ -43,6 +44,7 @@ async function busWithEngine(responses: {
   bus.registerService('memory:facts:recall', 'stub', stub('recall', responses.recall));
   bus.registerService('memory:facts:record', 'stub', stub('record', responses.record));
   bus.registerService('memory:facts:supersede', 'stub', stub('supersede', responses.supersede));
+  bus.registerService('memory:facts:scan', 'stub', stub('scan', responses.scan));
   bus.registerService('tool:register', 'stub-catalog', async () => ({}));
   registerMemoryAgents(bus);
   await createMemoryPlugin().init({ bus, config: {} });
@@ -79,18 +81,18 @@ describe('@ax/memory — a null engine response is an error, not an empty memory
     // refusal is enforcement, not a signal — so an engine that returns
     // nothing must not break forget.
     const { bus } = await busWithEngine({
-      recall: { statements: [], degraded: [] },
+      scan: { statements: [] },
       supersede: undefined,
     });
     await expect(bus.call('memory:forget', ctx(), { ids: ['x'] })).resolves.toEqual({});
   });
 
   it('memory:forget refuses, with nothing written, when the store cannot be read', async () => {
-    const { bus, seen } = await busWithEngine({ recall: undefined, supersede: {} });
+    const { bus, seen } = await busWithEngine({ scan: undefined, supersede: {} });
     await expect(bus.call('memory:forget', ctx(), { ids: ['x'] })).rejects.toThrow(
-      /memory:facts:recall returned no result/,
+      /memory:facts:scan returned no statements page/,
     );
-    expect(seen.map((s) => s.hook)).toEqual(['recall']);
+    expect(seen.map((s) => s.hook)).toEqual(['scan']);
   });
 });
 
@@ -99,6 +101,7 @@ describe('@ax/memory — what actually goes down the wire', () => {
     const { bus, seen } = await busWithEngine({
       recall: { statements: [], degraded: [] },
       record: { records: [{ id: 'x' }] },
+      scan: { statements: [] },
       supersede: {},
     });
     await bus.call('memory:recall', ctx(), {});
@@ -112,7 +115,7 @@ describe('@ax/memory — what actually goes down the wire', () => {
     expect(record.statements[0]!.provenance).toBe('human');
     // Forget reads before it closes; both are scoped to the owner.
     const forget = seen.slice(2);
-    expect(forget.map((s) => s.hook)).toEqual(['recall', 'supersede']);
+    expect(forget.map((s) => s.hook)).toEqual(['scan', 'supersede']);
     for (const { input } of forget) {
       expect((input as Record<string, unknown>).ownerUserId).toBe('user-alice');
     }

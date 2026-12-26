@@ -280,7 +280,7 @@ export interface MemoryCorrectOutput {
 /**
  * `memory:forget` input. Besides closing the named memories, a Forget:
  *
- * - closes the older copies of the same fact it would otherwise bring back;
+ * - closes every other copy of the same fact, and leaves a different value alone;
  * - takes them out of the files an agent can read (`export-render.ts`);
  * - keeps them from being learned again, unless the person says it themselves
  *   afterwards (`observer.ts`'s `withoutRetractedTwins`).
@@ -306,7 +306,8 @@ export type MemoryForgetOutput = Record<string, never>;
  * memories back AS THEY WERE: same id, and the same "who saved it" — an
  * agent-saved memory comes back agent-saved, not re-saved as the person who
  * pressed Undo. Scoped exactly like `memory:forget`: whoever could forget a
- * memory can bring it back, and nobody else.
+ * memory can bring it back, and nobody else. The copies that Forget closed
+ * come back with it.
  */
 export interface MemoryUnforgetInput {
   ids: string[];

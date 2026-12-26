@@ -6,6 +6,7 @@ import {
   forgottenTwins,
   hasActiveTwin,
   hasRetractedTwin,
+  isCopyOf,
   isTwin,
   relationKey,
   type PriorRow,
@@ -308,5 +309,52 @@ describe('forgottenTwins — a value the person forgot', () => {
     expect(forgottenTwins(said, [home('Denver, Colorado')])).toHaveLength(1);
     expect(forgottenTwins(said, [home('Boston')])).toEqual([]);
     expect(forgottenTwins(said, [{ ...home('Denver'), about: 'user:bob' }])).toEqual([]);
+  });
+
+  it('the same words with different numbers or another month are different facts', () => {
+    const date = (value: string): PriorRow => ({ ...agent('go-live date', value), until: CLOSED });
+    const said = (value: string) => ({ about: ME, relation: 'go-live_date', value });
+    const forgot = [date('October 14, 2026')];
+    expect(forgottenTwins(said('October 21, 2026'), forgot)).toEqual([]);
+    expect(forgottenTwins(said('November 14, 2026'), forgot)).toEqual([]);
+    expect(forgottenTwins(said('October 14'), forgot)).toEqual(forgot);
+    expect(forgottenTwins(said('Go-live is on October 14th'), forgot)).toEqual(forgot);
+  });
+
+  it('two relations still waiting for a slot are not one slot', () => {
+    const waiting = { slot: 'pending' };
+    const row: PriorRow = { ...agent('mentor', 'Sam Lee'), ...waiting, until: CLOSED };
+    expect(forgottenTwins({ about: ME, relation: 'landlord', value: 'Sam Lee', ...waiting }, [row])).toEqual([]);
+  });
+});
+
+describe('isCopyOf — a stored row that goes when another is forgotten', () => {
+  const fact = (value: string, slot?: string) => ({
+    about: ME,
+    relation: 'where',
+    value,
+    ...(slot !== undefined ? { slot } : {}),
+  });
+
+  it.each([
+    ['Seattle', 'seattle.', true],
+    ['Seattle, Washington', 'Seattle', true],
+    ['Seattle (WA)', 'Seattle', true],
+    ['Seattle', 'Seattle, Washington', true],
+    ['Google DeepMind', 'Google', false],
+    ['$1,000', '$1', false],
+    ['Portland, Maine', 'Portland, Oregon', false],
+  ])('in one slot: "%s" when "%s" is forgotten: %s', (value, forgot, expected) => {
+    expect(isCopyOf(fact(value, 'lives_in'), fact(forgot, 'lives_in'))).toBe(expected);
+  });
+
+  it('in no slot, only when it says no more than the forgotten one', () => {
+    expect(isCopyOf(fact('Thai'), fact('Thai, spicy'))).toBe(true);
+    expect(isCopyOf(fact('Thai, spicy'), fact('Thai'))).toBe(false);
+  });
+
+  it('needs the same subject, and the same relation or slot', () => {
+    expect(isCopyOf({ ...fact('Seattle'), about: 'user:bob' }, fact('Seattle'))).toBe(false);
+    expect(isCopyOf({ ...fact('Seattle'), relation: 'born in' }, fact('Seattle'))).toBe(false);
   });
 });

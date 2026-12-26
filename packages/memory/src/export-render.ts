@@ -11,6 +11,7 @@ import {
 import { escapeStatementText, formatDay, renderNotedAt } from './render.js';
 import { SLOTS } from './slots.js';
 import { PLUGIN_NAME } from './plugin-name.js';
+import { holdsForgottenValue } from './twins.js';
 
 export interface ExportFact {
   id: string;
@@ -234,12 +235,16 @@ export function buildFactsExport(
   // - one a person said was NEVER right: it is not a past truth, so it must
   //   not answer "what did I say in March" (TASK-624);
   // - one a person FORGOT: they asked for it to be gone, and a dated
-  //   "(until …)" line is not gone.
-  // Dropped once, here, before any file is built. A REPLACED row stays: it
-  // was once true, and nobody asked for it to go. The profile still reads the
+  //   "(until …)" line is not gone. That takes the older REPLACED rows
+  //   holding the same value with it ("Seattle (until …)", from before
+  //   Boston). Decided here on each build, so an Undo brings them back.
+  // Dropped once, here, before any file is built. Any other REPLACED row
+  // stays: it was once true, and nobody asked for it to go. The profile still reads the
   // withheld rows as history (never renders them), so a never-right value
   // said again in chat cannot win back its slot (TASK-633).
-  const isWithheld = (row: ExportFact): boolean => row.neverTrue === true || isForgotten(row);
+  const forgotten = scanned.filter(isForgotten);
+  const isWithheld = (row: ExportFact): boolean =>
+    row.neverTrue === true || isForgotten(row) || holdsForgottenValue(row, forgotten);
   const rows = scanned.filter((row) => !isWithheld(row));
   const withheld = scanned.filter(isWithheld);
   // Recent offers what is current, so it hides what `memory:recall`'s active

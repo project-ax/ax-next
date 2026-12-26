@@ -221,7 +221,7 @@ export function retractedRementionRows<T extends SlotGroupRow>(
 const TRAILING_PUNCTUATION = new Set(['.', '!', ',', ';', ':']);
 
 /** Case, whitespace and trailing punctuation don't make a value different. */
-function sameValue(value: string): string {
+export function sameValue(value: string): string {
   const collapsed = value.toLowerCase().replace(/\s+/g, ' ').trim();
   // Trailing punctuation stripped by a backwards scan, not `/[.!,;:]+$/`:
   // that regex backtracks quadratically on a long punctuation run that is

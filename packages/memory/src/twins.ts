@@ -60,7 +60,8 @@
  * a plain object with it.
  */
 
-import { isForgotten, isRetracted } from './profile.js';
+import { isForgotten, isRetracted, sameValue } from './profile.js';
+import { PENDING_SLOT } from './slots.js';
 
 /** Provenance tiers that suppress an extracted twin. */
 const HIGHER_TIERS: ReadonlySet<string> = new Set(['agent', 'human']);
@@ -80,7 +81,7 @@ export interface TwinCandidate {
   about: string;
   relation: string;
   value: string;
-  /** Read only by {@link restatesRow}; the twin rule above keys on the relation. */
+  /** Read only by the Forget rules below; the twin rule above keys on the relation. */
   slot?: string;
 }
 
@@ -103,12 +104,12 @@ export function relationKey(relation: string): string {
   return relation.toLowerCase().replace(/[\s_-]+/g, ' ').trim();
 }
 
-function words(text: string): string[] {
+export function words(text: string): string[] {
   return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
 /** The identity-bearing words of a value, minus the given ones. */
-function valueWords(value: string, exclude: ReadonlySet<string>): Set<string> {
+export function valueWords(value: string, exclude: ReadonlySet<string>): Set<string> {
   const out = new Set<string>();
   for (const w of words(value)) {
     if (STOPWORDS.has(w) || exclude.has(w)) continue;
@@ -152,13 +153,14 @@ function sameFact(statement: TwinCandidate, prior: TwinCandidate): boolean {
   return sharesValue(statement, prior);
 }
 
+/** The words a row's relation and subject already carry. */
+export function contextWords(row: TwinCandidate): string[] {
+  return [...words(relationKey(row.relation)), ...words(row.about)];
+}
+
 /** The shared-value-words half of the rule, for two rows about one subject. */
 function sharesValue(statement: TwinCandidate, prior: TwinCandidate): boolean {
-  const exclude = new Set([
-    ...words(relationKey(statement.relation)),
-    ...words(relationKey(prior.relation)),
-    ...words(statement.about),
-  ]);
+  const exclude = new Set([...contextWords(statement), ...contextWords(prior)]);
   const mine = valueWords(statement.value, exclude);
   const theirs = valueWords(prior.value, exclude);
   let shared = 0;
@@ -198,21 +200,99 @@ export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorR
   return rows.some((row) => isRetracted(row) && sameFact(statement, row));
 }
 
-/**
- * Whether two rows say the same thing, for a Forget: the twin rule above, or
- * the same single-valued slot under another relation (`lives in` and
- * `resides_in` are both `lives_in`) with the same shared-words check. Forgetting
- * "lives in Seattle" must not leave "resides in Seattle" behind, and must
- * leave "lives in Boston" alone.
+/*
+ * ## The Forget rules
+ *
+ * Shared words are too blunt to close a stored row with, or to judge a slot
+ * that holds one value at a time: "98 Pine Street, Portland, Oregon" shares
+ * two words with the address before it, and "Staff Software Engineer" with
+ * the old job title. So those compare the values themselves. Only a
+ * slot-less statement about to be LEARNED is still matched on words, because
+ * its next mention is usually a paraphrase.
  */
-export function restatesRow(statement: TwinCandidate, row: TwinCandidate): boolean {
-  if (sameFact(statement, row)) return true;
-  return (
-    statement.about === row.about &&
-    statement.slot !== undefined &&
-    statement.slot === row.slot &&
-    sharesValue(statement, row)
+
+/** The single-valued slot a row is in. One still waiting for a slot has none. */
+function slotOf(row: TwinCandidate): string | undefined {
+  return row.slot === PENDING_SLOT ? undefined : row.slot;
+}
+
+/** The same slot, or the same relation: `lives in` and `resides_in` are both `lives_in`. */
+function sameQuestion(a: TwinCandidate, b: TwinCandidate): boolean {
+  if (a.about !== b.about) return false;
+  const slot = slotOf(a);
+  if (slot !== undefined && slot === slotOf(b)) return true;
+  const key = relationKey(a.relation);
+  return key !== '' && key === relationKey(b.relation);
+}
+
+/**
+ * Whether `long` is `short` and then some detail: "Seattle" opens "Seattle,
+ * Washington" and "Seattle (WA)". The punctuation is what makes it detail:
+ * "Google" doesn't open "Google DeepMind", nor "$1" "$1,000".
+ */
+function opens(short: string, long: string): boolean {
+  return short !== '' && long.startsWith(short) && /^(?:[,;]\s|\s?\()/.test(long.slice(short.length));
+}
+
+/** The same value, give or take the detail after it. */
+function sameWithDetail(a: TwinCandidate, b: TwinCandidate): boolean {
+  if (!sameQuestion(a, b)) return false;
+  const [x, y] = [sameValue(a.value), sameValue(b.value)];
+  return x === y || opens(x, y) || opens(y, x);
+}
+
+/**
+ * Whether the stored `row` goes when a person forgets `named`: it says the
+ * same thing. Forgetting "Seattle" must not leave "Seattle, Washington"
+ * behind, and must leave "Boston" alone.
+ *
+ * Outside a slot, a row that says MORE than the named one stays. A relation
+ * there can hold a list, and forgetting "Thai" must not take "Thai, Italian
+ * and Greek food" with it. The person sees that row and can forget it too.
+ */
+export function isCopyOf(row: TwinCandidate, named: TwinCandidate): boolean {
+  if (!sameWithDetail(row, named)) return false;
+  if (slotOf(row) !== undefined) return true;
+  return !opens(sameValue(named.value), sameValue(row.value));
+}
+
+/**
+ * Whether the CLOSED `row` still holds a value the person forgot, and was
+ * already stored when they forgot it. A replaced row can't be closed again,
+ * so the export leaves it out instead (`export-render.ts`).
+ */
+export function holdsForgottenValue(
+  row: PriorRow & { recordedAt: string },
+  forgotten: readonly PriorRow[],
+): boolean {
+  if (row.until === undefined) return false;
+  return forgotten.some(
+    (f) => Date.parse(row.recordedAt) <= Date.parse(f.until!) && sameWithDetail(row, f),
   );
+}
+
+/** Digit runs, so "14th" and "14" are one number. */
+function numbers(text: string): Set<string> {
+  return new Set(text.match(/\p{N}+/gu) ?? []);
+}
+
+/**
+ * The twin rule for a slot-less paraphrase, except that numbers are not
+ * wording: "October 21, 2026" is not "October 14, 2026". They differ when
+ * each value has one the other lacks, and they never count as shared words
+ * (or "November 14, 2026" would match on "14" and "2026").
+ */
+function paraphrases(statement: TwinCandidate, row: TwinCandidate): boolean {
+  const [mine, theirs] = [numbers(statement.value), numbers(row.value)];
+  const extra = (a: Set<string>, b: Set<string>): boolean => [...a].some((n) => !b.has(n));
+  if (extra(mine, theirs) && extra(theirs, mine)) return false;
+  const wordsOnly = <T extends TwinCandidate>(c: T): T => ({
+    ...c,
+    value: words(c.value)
+      .filter((w) => !/\p{N}/u.test(w))
+      .join(' '),
+  });
+  return sameFact(wordsOnly(statement), wordsOnly(row));
 }
 
 /**
@@ -221,7 +301,12 @@ export function restatesRow(statement: TwinCandidate, row: TwinCandidate): boole
  * themselves after the Forget: see `observer.ts`'s `withoutRetractedTwins`.
  */
 export function forgottenTwins(statement: TwinCandidate, rows: readonly PriorRow[]): PriorRow[] {
-  return rows.filter((row) => isForgotten(row) && restatesRow(statement, row));
+  return rows.filter(
+    (row) =>
+      isForgotten(row) &&
+      (sameWithDetail(statement, row) ||
+        (slotOf(statement) === undefined && slotOf(row) === undefined && paraphrases(statement, row))),
+  );
 }
 
 /**
