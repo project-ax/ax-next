@@ -90,7 +90,7 @@ Approved 2026-12-23:
 | Skill | Which agents have it | Who can change it |
 |---|---|---|
 | Yours | Any agent, whenever it is working for you | You |
-| The company's | Every agent | The author; admins can remove it |
+| The company's | Every agent | The author and admins; admins can remove it |
 | The company's, with no author (added by an admin) | Every agent | Admins |
 
 "Working for you" is decided by who a turn runs as, which AX already knows:
@@ -247,9 +247,8 @@ marked below.
    working, and that person can read, edit or delete them on the Skills page. Ones the safety scan stopped are left
    behind.
 5. **Share requests waiting for an admin** carry over.
-6. **An old "install a skill it wrote" question** still open saves nothing if someone says yes. If the agent is still
-   there, it offers the skill again and the card appears. If not, the row says to ask the agent again. These questions
-   end by themselves within two days.
+6. **An old "install a skill it wrote" question** still open saves nothing if someone says yes. It says to ask the
+   agent for the skill again, and then the new card appears. These questions end by themselves within two days.
 7. **Same name, same text:** kept once. **Same name, different text:** both kept, the second as
    "Meeting notes (Fern)", after the agent it came from.
 8. Old tables stay in place, unread, following the additive-only migration rule.
