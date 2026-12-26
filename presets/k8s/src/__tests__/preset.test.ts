@@ -573,12 +573,11 @@ describe('@ax/preset-k8s wiring', () => {
       // TASK-972: bounded authoritative outcomes in the originating conversation.
       'decisions:recent-for-conversation',
       // TASK-266: the workspace rail's counter, in ONE read. Its caller is
-      // @ax/channel-web's rail route, in this preset, which is what keeps this
-      // list honest — every hook in it has a caller here.
+      // @ax/channel-web's rail route, in this preset.
       'decisions:count',
       'decisions:get',
-      // Retain the existing receipt service. Tasks' originating-thread history
-      // now reads decisions:recent-for-conversation above.
+      // Nothing calls this one now. Tasks' originating-thread history reads
+      // decisions:recent-for-conversation above.
       'decisions:recent-receipts-for-agent',
       'decisions:approve',
       'decisions:authorize-routine-call',

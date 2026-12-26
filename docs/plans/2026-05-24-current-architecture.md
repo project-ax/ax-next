@@ -634,11 +634,11 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
 
 ### Stable — covered by ARCH-13's long-tail rollout
 
-`returns` schemas now also cover skills (16), routines (7), teams (5), the storage
+`returns` schemas now also cover skills (10), routines (7), teams (5), the storage
 backends, `llm:call:anthropic` + `models:list-supported`, mcp `tool:register` /
 `tool:list`, `http:register-route`, `memory:index:search` (both backends; deleted with Strata in TASK-608),
 `bootstrap:status`/`reset`, attachments (3), and `eventbus:subscribe` (both
-backends) — ~40 hooks. Live-handle hooks (`http:register-route`,
+backends) — ~34 hooks. Live-handle hooks (`http:register-route`,
 `eventbus:subscribe`) use a bare `z.object({}).passthrough()` so the capability
 object rides through by reference (modeling it with `z.function()` breaks identity).
 `void`-returning hooks (`eventbus:emit`, `storage:set`, `db:transact`, …) are
@@ -917,9 +917,10 @@ creates one from nothing. The agent calls `skill_propose`, the runner sends
 `/skill.propose`, and `skills:propose` checks the draft, has it scanned and keeps it
 as an *offer*. The person sees a card with all of it, and only their yes saves it:
 what the card showed, or their own edit of it. An agent may bring one up by itself at
-most once per chat, and in the weekly look-back (`@ax/routines`), which runs only for
-an agent nobody else can use. On an outsider's turn there are no offers. Admins write
-the company's skills themselves, at `/admin/skills`.
+most once per chat. Any routine may suggest one too, at most one per run and only on an
+agent nobody else can use; the weekly look-back (`@ax/routines`) is there for just that.
+On an outsider's turn there are no offers. Admins write the company's skills themselves,
+at `/admin/skills`.
 
 **Sharing.** A person can share their skill with everyone. An admin sees all of it and
 says yes or no, and a yes publishes a **copy**. The author keeps using their own.
@@ -934,12 +935,15 @@ have keep working, and they can still delete them and stop sharing.
 
 **What is left of the old way.** Skills used to be attached to agents, and what they
 could reach was approved agent by agent. The first start after the upgrade adds the
-connectors an agent had only through a skill to the agent itself, and turns the drafts
-agents were using into skills of their people (`shared-skills-move.ts` in `@ax/agents`,
-`skills:move-to-shared`). The old tables, and the columns `skill_attachments` and
-`default_attached`, are kept for that move; nothing new goes into them. Old approvals
-give nothing any more. The agent's page shows them until someone takes them back. A
-request to share that still waits in the old queue can be answered like any other.
+connectors an agent had only through a skill to the agent itself. A connector on an agent
+works for everyone who uses it, so where other people do, only those from the company's
+skills are added; the ones from one person's skill are left out, and the log lists them.
+The same start turns the drafts agents were using into skills of their people
+(`shared-skills-move.ts` in `@ax/agents`, `skills:move-to-shared`). The old tables, and
+the columns `skill_attachments` and `default_attached`, are kept for that move; nothing
+new goes into them. Old approvals give nothing any more. The agent's page shows them
+until someone takes them back. A request to share that still waits in the old queue can
+be answered like any other.
 
 ---
 

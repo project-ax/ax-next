@@ -1049,10 +1049,10 @@ async function deleteAgent(
 // Write-side authz: stricter than read-side.
 //
 // A personal agent (TASK-1246):
-//   - its settings (update, skill attachments, connectors): any of its owners,
-//     the creator or a co-owner, as the owners table says (`isAgentOwner`), or
-//     a workspace admin. The identity a person writes: its owners only
-//     (identity/service.ts; no admin bypass there);
+//   - its settings (update, connectors): any of its owners, the creator or a
+//     co-owner, as the owners table says (`isAgentOwner`), or a workspace admin.
+//     The identity a person writes: its owners only (identity/service.ts; no
+//     admin bypass there);
 //   - delete, routines and the webhook token: its creator only (`ownerId`),
 //     plus the workspace-admin bypasses that already existed (delete and the
 //     token, not routines). Routines on a personal agent run as its creator,

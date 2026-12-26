@@ -38,7 +38,7 @@ import {
 // TASK-1246 — who may change a personal agent, through the @ax/agents hooks
 // (the plan's "Who may do what" table):
 //   - its owners (the creator and co-owners) change its settings: update,
-//     skill attachments, connectors (attach, detach, can-manage-connectors);
+//     connectors (attach, detach, can-manage-connectors);
 //   - only its creator deletes it, manages its routines and touches its
 //     webhook token. Routines on a personal agent run as the creator
 //     (routines/src/services.ts stamps `agent.ownerId`), the token fires them,
