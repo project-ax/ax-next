@@ -295,7 +295,8 @@ describe('chat-orchestrator keepalive', () => {
     expect(JSON.stringify(lines)).not.toContain(SECRET_TEXT);
   });
 
-  it('keepalive idle reaper: queues a graceful cancel, then force-kills after grace', async () => {
+  // `cancelFails`: a sandbox whose cancel was never queued reads its inbox for as long as it lives.
+  it.each([false, true])('keepalive idle reaper: queues a graceful cancel, then force-kills after grace (the cancel fails: %s)', async (cancelFails) => {
     vi.useFakeTimers();
     try {
       const live = new Set<string>(['s-1']);
@@ -306,6 +307,7 @@ describe('chat-orchestrator keepalive', () => {
         'session:queue-work': async (_c, input: unknown) => {
           const i = input as { sessionId: string; entry: { type: string } };
           queued.push({ sessionId: i.sessionId, type: i.entry.type });
+          if (cancelFails && i.entry.type === 'cancel') throw new Error('the database is away');
           return { cursor: 0 };
         },
         'session:terminate': async () => ({}),
@@ -345,7 +347,10 @@ describe('chat-orchestrator keepalive', () => {
       expect(await listening()).toEqual({ listening: true });
       await vi.advanceTimersByTimeAsync(1_000);      // idle window elapses → graceful cancel
       expect(queued.filter((q) => q.type === 'cancel')).toHaveLength(1);
-      expect(await listening()).toEqual({ listening: false }); // it reads nothing after its cancel
+      expect(await listening()).toEqual({ listening: cancelFails }); // it reads nothing after its cancel
+      // The runner's last word. Its sandbox is still there for a moment, and still reads nothing.
+      await h.bus.fire('chat:end', ctxWith({ sessionId: 's-1', conversationId: 'conv-1', reqId: 'req-1' }), { outcome: { kind: 'complete', messages: [] } });
+      expect(await listening()).toEqual({ listening: cancelFails });
       expect(hk.state.kills).toBe(0);
       await vi.advanceTimersByTimeAsync(500);        // grace elapses → force kill
       expect(hk.state.kills).toBe(1);

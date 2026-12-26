@@ -2509,6 +2509,9 @@ export function createOrchestrator(
           'session:queue-work', ctx, { sessionId, entry: { type: 'cancel' } },
         )
         .catch((err) => {
+          // Nothing tells the runner to stop, so it still reads its inbox. The kill below ends it, unless a
+          // message comes first, and then it goes on answering.
+          cancelledSessions.delete(sessionId);
           ctx.logger.warn('keepalive_reap_cancel_failed', { sessionId, err });
         });
     }
@@ -6852,8 +6855,10 @@ export function createOrchestrator(
       await fireTurnError(ctx, resolvedReqId, payload.outcome.reason);
     }
     // Forget any cancel bookkeeping for this session (set stays bounded in a
-    // long-lived host).
-    cancelledSessions.delete(ctx.sessionId);
+    // long-lived host). A warm one keeps it until its sandbox is gone, which
+    // forgets it too: the sandbox is still there for a moment, and reads nothing
+    // any more (`agent:is-listening`).
+    if (!warmSessions.has(ctx.sessionId)) cancelledSessions.delete(ctx.sessionId);
   }
 
   function onTurnEnd(
