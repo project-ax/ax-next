@@ -145,10 +145,10 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
 
   /**
    * What this person was offered, by all their agents and in all their chats,
-   * because the answer they gave to one is an answer to all of them. Without the
-   * cards that this offer takes the place of.
+   * because the answer they gave to one is an answer to all of them. Without `not`,
+   * such as the cards that this offer takes the place of.
    */
-  async function offeredBefore(q: Kysely<SkillsDatabase>, ownerUserId: string, takesPlaceOf: string[]) {
+  async function offeredBefore(q: Kysely<SkillsDatabase>, ownerUserId: string, not: string[]) {
     const theirs = await q
       .selectFrom('skills_v1_offers')
       .select(['offer_id', 'session_id', 'title_key', 'steps_key', 'replaces_id', 'kind', 'status', stillWaiting.as('waiting')])
@@ -156,7 +156,7 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
       // The newer version is the one they saw.
       .where('status', '<>', 'replaced')
       .execute();
-    return theirs.filter((o) => !takesPlaceOf.includes(o.offer_id));
+    return theirs.filter((o) => !not.includes(o.offer_id));
   }
   type Before = Awaited<ReturnType<typeof offeredBefore>>;
 
@@ -203,11 +203,11 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
       const limit = suggestionLimit(await offeredBefore(q, offer.ownerUserId, takesPlaceOf), offer);
       if (limit !== null) return { limit };
     }
-    // An idea of the agent's own in a chat. The job comes back in other chats, and the idea with it. A newer
-    // version of a card that is here is one they're talking about. A no to what an agent suggested while nobody
-    // was there doesn't count: here they just did the job together, and it went well.
+    // An idea of the agent's own in a chat. The job comes back in other chats, and the idea with it. What was
+    // offered in this one doesn't count: they're talking about it, and may have said more since. Nor does a no to
+    // what an agent suggested while nobody was there: here they just did the job together, and it went well.
     if (kind === 'offered' && same.length === 0) {
-      const others = await offeredBefore(q, offer.ownerUserId, []);
+      const others = await offeredBefore(q, offer.ownerUserId, all.map((o) => o.offer_id));
       if (isRepeat(others.filter((o) => o.waiting || o.kind !== 'suggested'), offer)) return { limit: 'repeat' };
     }
     return {

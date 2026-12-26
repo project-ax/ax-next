@@ -6,6 +6,11 @@ const properties = inputSchema.properties as Record<string, { type: string; desc
 const everyWord = [description, ...Object.values(properties).map((p) => p.description)].join('\n');
 
 describe('the skill_propose descriptor', () => {
+  it('is short enough to arrive whole', () => {
+    // Claude's CLI passes on the first 2,048 characters, and the end of this one says what an answer means.
+    expect(description.length).toBeLessThanOrEqual(2048);
+  });
+
   it('is a sandbox tool that takes a draft, whether it was asked for, and what it replaces', () => {
     expect([name, SKILL_PROPOSE_TOOL_NAME]).toEqual(['skill_propose', 'skill_propose']);
     expect(executesIn).toBe('sandbox');

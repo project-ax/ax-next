@@ -176,7 +176,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         },
         {
           hook: 'connectors:list',
-          degradation: "the Skills page doesn't say which connectors a skill works with",
+          degradation: "the Skills page doesn't say which connectors a skill works with, and agents aren't told, so they don't ask for a missing one",
         },
       ],
       // TASK-718 — `@ax/agents` fires `agents:deleted` after the agent row is

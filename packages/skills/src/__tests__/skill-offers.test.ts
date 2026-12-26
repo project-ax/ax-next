@@ -332,6 +332,24 @@ describe('who started it', () => {
     await f.offered({ title: 'Door note', steps: 'The reason first.', asked: false }, later);
   });
 
+  it('nor while what an agent suggested in the background still waits', async () => {
+    const f = await boot();
+    await f.offered({ title: 'Weekly summary' }, { source: 'routine', conversationId: 'run-1' });
+    expect((await f.propose({ title: 'Weekly summary', steps: 'Other steps.', asked: false })).status).toBe('refused');
+  });
+
+  it('what they said no to in this chat can come again here, once the job is right', async () => {
+    const f = await boot();
+    await f.answer(await f.offered({ title: 'Weekly summary', asked: true }), 'no');
+    await f.offered({ title: 'Weekly summary', steps: 'As they want it now.', asked: false });
+  });
+
+  it('a skill that came from an offer can be changed by another one', async () => {
+    const f = await boot();
+    const { skillId } = (await f.answer(await f.offered({ title: 'Weekly summary', asked: false }), 'save')) as { skillId: string };
+    await f.offered({ title: 'Weekly summary', steps: 'Open points first.', replaces: skillId, asked: false }, { conversationId: 'chat-2' });
+  });
+
   it('a newer version of a card in the same chat isn’t a repeat, whatever waits elsewhere', async () => {
     const f = await boot();
     await f.offered({ title: 'Weekly summary', asked: false });

@@ -62,7 +62,10 @@ export function withoutToldSteps(steps: string, told: readonly { connectors: rea
   return kept.join('');
 }
 
+/** How each of our lines starts, up to where a person's own could no longer be the same. */
+const OURS_ALONE = [OPEN_AGAIN.slice(0, OPEN_AGAIN.indexOf(',')), `${CONNECTORS}\``];
+
 /** Whether a draft has a line of ours that isn't as we wrote it: in a list, in bold, with another connector in it. */
 export function stillHasToldSteps(steps: string): boolean {
-  return steps.includes(OPEN_AGAIN.slice(0, OPEN_AGAIN.indexOf('.'))) || steps.includes(CONNECTORS.trim());
+  return OURS_ALONE.some((start) => steps.includes(start));
 }

@@ -53,6 +53,11 @@ describe('what an agent reads above a skill’s steps', () => {
       expect(left).toBe(`${line}\n\n${STEPS}`);
       expect(stillHasToldSteps(left)).toBe(true);
     }
-    expect(stillHasToldSteps(`This is the skill for storms.\nConnectors: weather.\n${STEPS}`)).toBe(false);
+  });
+
+  it('a line of their own that starts like ours is theirs', () => {
+    const own = ['Connectors this skill works with: the weather one. Ask Dana for access.', 'This is the skill as it is right now. We will add storms later.'].join('\n');
+    expect(withoutToldSteps(`${own}\n${STEPS}`, TOLD)).toBe(`${own}\n${STEPS}`);
+    expect(stillHasToldSteps(`${own}\n${STEPS}`)).toBe(false);
   });
 });
