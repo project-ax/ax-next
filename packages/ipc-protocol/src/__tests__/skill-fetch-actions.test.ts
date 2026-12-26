@@ -8,7 +8,7 @@ import {
   SkillOpenResponseSchema,
 } from '../index.js';
 
-const listed = { id: 'meeting-notes', title: 'Meeting notes', description: 'Writes them up.', revision: 'r1' };
+const listed = { id: 'meeting-notes', title: 'Meeting notes', description: 'Writes them up.', connectors: ['mail'], revision: 'r1' };
 
 describe('skill.list and skill.open schemas', () => {
   it('skill.list takes only an empty body', () => {
@@ -33,7 +33,7 @@ describe('skill.list and skill.open schemas', () => {
   });
 
   it('a list answer keeps only what a runner may know about a skill', () => {
-    const hostSide = { ...listed, from: 'company', authorUserId: 'usr_dana', connectors: ['mail'] };
+    const hostSide = { ...listed, from: 'company', authorUserId: 'usr_dana' };
     expect(SkillListResponseSchema.parse({ skills: [hostSide] })).toEqual({ skills: [listed] });
   });
 

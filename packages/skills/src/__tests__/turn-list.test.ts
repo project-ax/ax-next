@@ -86,6 +86,14 @@ describe('buildTurnList', () => {
     ]);
   });
 
+  // Their agent can't ask for one, and what the company uses isn't theirs to know.
+  it('tells an outsider nothing about connectors', () => {
+    const ours = stored('ours', { connectors: ['mail'] });
+    const connectors = (outsider: boolean): string[][] =>
+      buildTurnList([], [ours], { userId: 'noor', outsider }, NAMES).map((e) => e.skill.connectors);
+    expect([connectors(false), connectors(true)]).toEqual([[['mail']], [[]]]);
+  });
+
   it('orders by title, yours first', () => {
     const skills = list(
       [stored('p1', { title: 'zebra' }), stored('p2', { title: 'Apple' })],

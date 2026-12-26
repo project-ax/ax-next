@@ -134,8 +134,8 @@ describe('skill.list and skill.open', () => {
 
     expect(await client.call('skill.list', {})).toEqual({
       skills: [
-        { id: OWN, title: `Title of ${OWN}`, description: `Does ${OWN}.`, revision: `rev-${OWN}` },
-        { id: COMPANY, title: `Title of ${COMPANY}`, description: `Does ${COMPANY}.`, revision: `rev-${COMPANY}` },
+        { id: OWN, title: `Title of ${OWN}`, description: `Does ${OWN}.`, connectors: ['mail'], revision: `rev-${OWN}` },
+        { id: COMPANY, title: `Title of ${COMPANY}`, description: `Does ${COMPANY}.`, connectors: ['mail'], revision: `rev-${COMPANY}` },
       ],
     });
     expect(await client.call('skill.open', { id: OWN })).toEqual({
@@ -198,14 +198,14 @@ describe('skill.list and skill.open', () => {
 
 // The client drops fields it doesn't know, so only the handler's own answer
 // shows what the host puts on the wire.
-it("skill.list never sends whose skill it is, who shares it, or its connectors", async () => {
+it('skill.list never sends whose skill it is, or who shares it', async () => {
   const bus = new HookBus();
   bus.registerService('skills:for-turn', '@ax/skills', skillsService().services['skills:for-turn']!);
   const ctx = makeAgentContext({ sessionId: 's1', agentId: 'a1', userId: 'u-1' });
   const { body } = (await skillListHandler({}, ctx, bus)) as { body: { skills: object[] } };
   expect(body.skills.map((s) => Object.keys(s).sort())).toEqual([
-    ['description', 'id', 'revision', 'title'],
-    ['description', 'id', 'revision', 'title'],
+    ['connectors', 'description', 'id', 'revision', 'title'],
+    ['connectors', 'description', 'id', 'revision', 'title'],
   ]);
 });
 

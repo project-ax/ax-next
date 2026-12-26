@@ -347,7 +347,7 @@ beforeEach(async () => {
           if (skillListFails) throw new Error('no list now');
           return {
             skills: [...fetchableSkills].map(([id, { description }]) => ({
-              id, title: `Title of ${id}`, description, revision: 'r1',
+              id, title: `Title of ${id}`, description, connectors: [], revision: 'r1',
             })),
           };
         case 'skill.open': {

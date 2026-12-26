@@ -797,6 +797,8 @@ export const SkillListResponseSchema = z.object({
       /** What people call it. */
       title: z.string(),
       description: z.string(),
+      /** Ids of the connectors it works with. Information, not access. None on an outsider's turn. */
+      connectors: z.array(z.string()),
       /** Opaque: changes when the skill's text or files do. */
       revision: z.string(),
     }),

@@ -93,7 +93,8 @@ export function buildTurnList(
     taken.add(id);
     // Names are for the person and their own agents. An outsider's has the ids to tell two apart.
     const title = !viewer.outsider && (clash || sharesTitle(s)) ? titleWithOwner(s.title, name ?? 'company') : s.title;
-    return entry(s, 'company', id, title, author);
+    // Nor can an outsider's agent ask for a connector, and which ones the company has isn't theirs to know.
+    return entry(viewer.outsider ? { ...s, connectors: [] } : s, 'company', id, title, author);
   });
 
   return [

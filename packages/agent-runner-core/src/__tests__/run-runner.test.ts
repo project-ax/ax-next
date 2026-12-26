@@ -12,6 +12,8 @@ import { readFileSync, statSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { splitSkillMd } from '@ax/skills-parser';
+import { skillMdWithToldSteps } from '../told-steps.js';
 
 // ---------------------------------------------------------------------------
 // Unit test for the runner shell's exit-code contract:
@@ -253,7 +255,7 @@ describe('runRunner — fetched skills', () => {
   }
   const oneSkill = {
     'skill.list': () => ({
-      skills: [{ id: 'meeting-notes', title: 'Meeting notes', description: 'Writes them up.', revision: 'r1' }],
+      skills: [{ id: 'meeting-notes', title: 'Meeting notes', description: 'Writes them up.', connectors: [], revision: 'r1' }],
     }),
     'skill.open': () => ({ id: 'meeting-notes', files: [{ path: 'SKILL.md', contents: SKILL_MD }] }),
   };
@@ -270,15 +272,15 @@ describe('runRunner — fetched skills', () => {
       return { run: async () => 0 };
     }, seams(fakeEnv));
     expect(code).toBe(0);
-    expect(seen).toEqual({ text: SKILL_MD, mode: 0o555 });
+    expect(seen).toEqual({ text: skillMdWithToldSteps([], SKILL_MD), mode: 0o555 });
   });
 
-  it('and a draft made from what the agent was told goes out without the title we put in front', async () => {
+  it('and a draft made from what the agent was told goes out without what we put in front of its description and its steps', async () => {
     const proposed: unknown[] = [];
     const original = fakeClient.call.getMockImplementation()!;
     fakeClient.call.mockImplementation(async (action: string, input: unknown) => {
       if (action === 'skill.list') {
-        return { skills: [{ id: 'meeting-notes', title: 'Weekly notes', description: 'Writes them up.', revision: 'r1' }] };
+        return { skills: [{ id: 'meeting-notes', title: 'Weekly notes', description: 'Writes them up.', connectors: [], revision: 'r1' }] };
       }
       if (action === 'skill.open') return oneSkill['skill.open']();
       if (action === 'tool.list') return { tools: [{ name: 'skill_propose', executesIn: 'sandbox', inputSchema: {} }] };
@@ -289,6 +291,7 @@ describe('runRunner — fetched skills', () => {
       run: async () => {
         const told = readFileSync(path.join(SKILLS, 'meeting-notes', 'SKILL.md'), 'utf8');
         expect(told).toContain('Weekly notes: Writes them up.');
+        expect(told).toContain('open the skill again with the Skill tool');
         const draft = path.join(SCRATCH, '.skill-draft', 'meeting-notes');
         await fs.mkdir(draft, { recursive: true });
         await fs.writeFile(path.join(draft, 'SKILL.md'), told);
@@ -297,7 +300,9 @@ describe('runRunner — fetched skills', () => {
       },
     }), seams(fakeEnv));
     expect(code).toBe(0);
-    expect(proposed).toEqual([expect.objectContaining({ manifestYaml: 'name: meeting-notes\ndescription: Writes them up.\n' })]);
+    expect(proposed).toEqual([
+      expect.objectContaining({ manifestYaml: 'name: meeting-notes\ndescription: Writes them up.\n', bodyMd: splitSkillMd(SKILL_MD)!.bodyMd }),
+    ]);
   });
 
   // Drafts used to be in the home, which an outsider's turn can read.

@@ -277,6 +277,18 @@ export function skillPrecedenceNote(): string {
 }
 
 /**
+ * An agent answers from what it has: the skill as it read it earlier in the chat, or
+ * a memory of what the skill said. The person changed it since, and is told that every
+ * chat follows the new text from its next message.
+ */
+export function skillFreshNote(): string {
+  return [
+    `Open a skill with the Skill tool each time you do what it is for, also when you used it earlier in this chat or remember what it says.`,
+    `It may have changed since then, and only what it says now counts.`,
+  ].join(' ');
+}
+
+/**
  * For a session that started without its list of skills. It gets none until its sandbox
  * closes, and would tell the person that a skill they use every day doesn't exist.
  */
@@ -331,8 +343,8 @@ export function memoryExportNote(root: string): string {
 /**
  * Assemble the runner-authored operational notes block, in order:
  *   files → keeping-files → output → scratch → (python-venv?) → (memory?) →
- *   capability-handoff → skill-precedence → (skills-missing?) → skill-offer →
- *   clarifying-questions.
+ *   capability-handoff → skill-precedence → skill-fresh → (skills-missing?) →
+ *   skill-offer → clarifying-questions.
  *
  * With `filesReadOnly` (AX_USERFILES_READONLY) the files, keeping-files and
  * output notes become one `readOnlyFilesNote` and skill-offer is dropped.
@@ -343,10 +355,10 @@ export function memoryExportNote(root: string): string {
  * and splitting them made the block introduce it twice with an unrelated
  * paragraph in between. The python-venv, memory and skills-missing notes are
  * conditional on the venv being ready / a memory export being mounted / the list
- * of skills having failed to load. The capability-handoff,
- * skill-precedence and skill-offer notes are always present (harmless when
- * there are no skills or the corresponding tools aren't wired). Returns a single
- * string joined by blank lines — always non-empty.
+ * of skills having failed to load. The capability-handoff, skill-precedence,
+ * skill-fresh and skill-offer notes are always present (harmless when there are
+ * no skills or the corresponding tools aren't wired). Returns a single string
+ * joined by blank lines — always non-empty.
  *
  * Consumed by the prompt-engine's normal mode (`prompt-engine.ts`), so the
  * operational notes are assembled in exactly one place.
@@ -373,12 +385,13 @@ export function operationalNotes(
   if (memoryRoot !== undefined) notes.push(memoryExportNote(memoryRoot));
   // Always-present tail: the JIT capability-handoff note (design §7) so the
   // agent doesn't narrate a mid-conversation connect/approval handoff, who wins
-  // when a skill and the Instructions disagree, how to offer a skill, and the
-  // clarifying-questions note (which replaces the disabled AskUserQuestion
-  // tool — see clarifyingQuestionsNote / DISABLED_BUILTINS). All harmless when
-  // the corresponding tools aren't wired.
+  // when a skill and the Instructions disagree, to open a skill each time, how
+  // to offer one, and the clarifying-questions note (which replaces the disabled
+  // AskUserQuestion tool — see clarifyingQuestionsNote / DISABLED_BUILTINS). All
+  // harmless when the corresponding tools aren't wired.
   notes.push(capabilityHandoffNote());
   notes.push(skillPrecedenceNote());
+  notes.push(skillFreshNote());
   if (skillsMissing) notes.push(skillsMissingNote());
   // Drafts stage under the scratch root, the same one the skill_propose executor
   // reads, so the model is told the exact path the tool accepts. A read-only home

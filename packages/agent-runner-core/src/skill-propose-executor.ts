@@ -25,6 +25,7 @@ import { faultLogFields } from '@ax/core';
 import type { IpcClient, SkillProposeRequest, SkillProposeResponse, ToolCall } from '@ax/ipc-protocol';
 import { checkDraftPath } from '@ax/tool-skill-propose';
 import { mendPlaceholders } from './cli-placeholders.js';
+import { withoutToldSteps } from './told-steps.js';
 import { withoutToldTitle, type ToldSkill } from './told-title.js';
 
 const KIB = 1024;
@@ -96,7 +97,7 @@ export function createSkillProposeExecutor({ scratchRoot, client, toldSkills }: 
 
     const request: SkillProposeRequest = {
       manifestYaml: withoutToldTitle(manifestYaml, toldSkills, replaces),
-      bodyMd,
+      bodyMd: withoutToldSteps(bodyMd),
       files,
       asked,
       ...(replaces === undefined ? {} : { replaces }),

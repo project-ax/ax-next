@@ -39,8 +39,8 @@ export const skillListHandler: ActionHandler = async (rawPayload, ctx, bus) => {
     return hookFault(ctx.logger, 'skill.list', err);
   }
 
-  // Parsing also drops what a runner has no use for: who shared a skill, whose
-  // it is, and the connectors it names.
+  // Parsing also drops what a runner has no use for: who shared a skill, and
+  // whose it is.
   const answer = SkillListResponseSchema.safeParse(listed);
   if (!answer.success) {
     logInternalError(

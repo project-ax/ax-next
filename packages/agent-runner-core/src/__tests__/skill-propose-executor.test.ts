@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillProposeRequestSchema } from '@ax/ipc-protocol';
 import { parseSkillManifest } from '@ax/skills-parser';
 import { breakUpPlaceholders } from '../cli-placeholders.js';
+import { skillMdWithToldSteps } from '../told-steps.js';
 import { createSkillProposeExecutor } from '../skill-propose-executor.js';
 
 // Drafts live under `<scratch>/.skill-draft/<id>/`. The scratch root is the session's own.
@@ -82,6 +83,14 @@ describe('skill_propose', () => {
     await out;
     const { manifestYaml } = call.mock.calls[0]![1] as { manifestYaml: string };
     expect(parseSkillManifest(`name: x\n${manifestYaml}`)).toMatchObject({ value: { title: 'Vendor check', description } });
+  });
+
+  // More of it in told-steps.test.ts.
+  it('takes the lines we put above a skill’s steps out again', async () => {
+    await write({ 'SKILL.md': skillMdWithToldSteps(['weather'], SKILL_MD) });
+    const { call, out } = propose({ replaces: 'commit-style' });
+    await out;
+    expect(call.mock.calls[0]![1]).toMatchObject({ bodyMd: STEPS });
   });
 
   // An agent on the Claude runner reads its skills with a joiner in every `$50`, and copies it (cli-placeholders.ts).

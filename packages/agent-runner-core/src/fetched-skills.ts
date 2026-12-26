@@ -34,6 +34,7 @@ import {
   writeSkillFiles,
   type SkillFile,
 } from './skill-files.js';
+import { skillMdWithToldSteps } from './told-steps.js';
 import { skillMdWithToldTitle, withToldTitle, type ToldSkill } from './told-title.js';
 
 const OPENS_AT_ONCE = 8;
@@ -97,7 +98,7 @@ export async function materializeFetchedSkills(
       )) as SkillOpenResponse | null;
       if (answer?.id !== id) throw new SkillFilesError('the answer is for another skill');
       const files = checkSkillFiles(id, answer.files).map((file) =>
-        file.path === 'SKILL.md' ? { ...file, contents: skillMdWithToldTitle(skill, file.contents) } : file,
+        file.path === 'SKILL.md' ? { ...file, contents: asTold(skill, file.contents) } : file,
       );
       arrivedBytes += bytesIn(files);
       return files;
@@ -190,6 +191,11 @@ async function addSkill(skillsDir: string, id: string, files: SkillFile[]): Prom
     await fs.rm(skillDir, { recursive: true, force: true });
     throw err;
   }
+}
+
+/** A skill's SKILL.md as the agent opens it: with what people call it, and with our lines above its steps. */
+function asTold(skill: ListedSkill, skillMd: string): string {
+  return skillMdWithToldSteps(skill.connectors, skillMdWithToldTitle(skill, skillMd));
 }
 
 /** What the agent finds where a skill should have been. */

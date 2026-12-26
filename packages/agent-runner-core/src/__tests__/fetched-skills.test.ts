@@ -13,6 +13,7 @@ import {
 import { parseSkillManifest, splitSkillMd, titleOf } from '@ax/skills-parser';
 import { materializeFetchedSkills } from '../fetched-skills.js';
 import { materializeInstalledSkillsFromEnv } from '../installed-skills.js';
+import { skillMdWithToldSteps } from '../told-steps.js';
 
 type Listed = SkillListResponse['skills'][number];
 type Files = SkillOpenResponse['files'];
@@ -46,10 +47,13 @@ const listed = (id: string, over: Partial<Listed> = {}): Listed => ({
   id,
   title: titleOf({ id }),
   description: `Does ${id}.`,
+  connectors: [],
   revision: 'r1',
   ...over,
 });
 const skillMd = (id: string): string => `---\nname: ${id}\ndescription: Does ${id}.\n---\nBody of ${id}.\n`;
+/** The same with our line above its steps (told-steps.ts), as the agent finds it. */
+const toldMd = (id: string): string => skillMdWithToldSteps([], skillMd(id));
 const textOnly = (id: string): Files => [{ path: 'SKILL.md', contents: skillMd(id) }];
 
 /** The host, as this module sees it: a list, and what opening each id does. */
@@ -105,7 +109,7 @@ async function fromEnvironment(configDir: string, skills: Array<{ id: string; fi
 }
 
 describe('materializeFetchedSkills', () => {
-  it('writes exactly what the startup variable would have written', async () => {
+  it('writes what the startup variable would have written, with our line above the steps', async () => {
     const files: Files = [
       ...textOnly('meeting-notes'),
       { path: 'references/style.md', contents: 'Short.' },
@@ -113,13 +117,25 @@ describe('materializeFetchedSkills', () => {
     ];
     const viaEnv = path.join(root, 'env');
     const viaAx = path.join(root, 'ax');
-    await fromEnvironment(viaEnv, [{ id: 'meeting-notes', files }]);
+    const told = files.map((f) => (f.path === 'SKILL.md' ? { ...f, contents: toldMd('meeting-notes') } : f));
+    await fromEnvironment(viaEnv, [{ id: 'meeting-notes', files: told }]);
 
     const { client } = host([listed('meeting-notes')], (id) => ({ id, files }));
     expect(await materializeFetchedSkills(client, viaAx)).toMatchObject({ loaded: 1, failed: [] });
 
     expect(await tree(viaAx)).toEqual(await tree(viaEnv));
     expect((await tree(viaAx))['skills/']).toBe('555');
+  });
+
+  // An agent followed the old steps, from earlier in the chat, after the skill had changed.
+  // And without its connectors it did the job another way, and never asked for the one it lacks.
+  it('says above the steps to open the skill again next time, and which connectors it works with', async () => {
+    const { client } = host([listed('wind-check', { connectors: ['weather'] }), listed('meeting-notes')]);
+    await materializeFetchedSkills(client, root);
+    expect(await skillText('wind-check')).toMatch(
+      /\n---\n.*open the skill again with the Skill tool.*\n\nConnectors this skill works with: `weather`\. .*`request_connector`.*\n\nBody of wind-check\.\n$/,
+    );
+    expect(await skillText('meeting-notes')).toMatch(/\n---\n.*open the skill again with the Skill tool.*\n\nBody of meeting-notes\.\n$/);
   });
 
   it('adds skills beside connectors and built-ins, and locks the folder again', async () => {
@@ -182,10 +198,10 @@ describe('what the agent is told a skill is called', () => {
       ok: true,
       value: { description: 'Supplier check (Noor Haddad): Does compare-quotes.' },
     });
-    expect(splitSkillMd(await skillText('compare-quotes'))!.bodyMd).toBe('Body of compare-quotes.\n');
+    expect(splitSkillMd(await skillText('compare-quotes'))!.bodyMd).toBe(splitSkillMd(toldMd('compare-quotes'))!.bodyMd);
     expect(await fs.readFile(path.join(root, 'skills/compare-quotes/references/style.md'), 'utf8')).toBe('Short.');
     // Not a byte of the others is touched.
-    expect(await skillText('meeting-notes')).toBe(skillMd('meeting-notes'));
+    expect(await skillText('meeting-notes')).toBe(toldMd('meeting-notes'));
   });
 
   it('is on record as it was told: every skill of the list that is in the folder now, as a note too', async () => {
@@ -216,7 +232,7 @@ describe('a skill that cannot be loaded', () => {
     expect(bodyMd.trim()).toBe(STUB_TEXT);
     expect(await modeOf(path.join(root, 'skills', 'salary-review'))).toBe(0o555);
     expect(await modeOf(path.join(root, 'skills', 'salary-review', 'SKILL.md'))).toBe(0o444);
-    expect(await skillText('meeting-notes')).toBe(skillMd('meeting-notes'));
+    expect(await skillText('meeting-notes')).toBe(toldMd('meeting-notes'));
 
     expect(logs()).toEqual([
       { event: 'skill_open_failed', skillId: 'salary-review', code: 'INTERNAL', name: 'IpcRequestError' },
@@ -350,7 +366,7 @@ describe('a skill that cannot be loaded', () => {
       await new Promise((resolve) => server.close(resolve));
     }
     await expectStub('huge');
-    expect(await skillText('meeting-notes')).toBe(skillMd('meeting-notes'));
+    expect(await skillText('meeting-notes')).toBe(toldMd('meeting-notes'));
     expect(logs()).toEqual([
       { event: 'skill_open_failed', skillId: 'huge', code: 'response-too-large', name: 'HostUnavailableError' },
     ]);
@@ -366,12 +382,12 @@ describe('more skills than there is room for', () => {
     return [
       { path: 'SKILL.md', contents: md },
       { path: 'a.md', contents: 'é'.repeat(250) },
-      { path: 'b.md', contents: 'x'.repeat(500 - md.length) },
+      { path: 'b.md', contents: 'x'.repeat(500 - toldMd(id).length) },
     ];
   };
   const loadedIds = async (): Promise<string[]> => {
     const texts = await Promise.all(ids.map(async (id) => [id, await skillText(id)] as const));
-    return texts.filter(([id, text]) => text === skillMd(id)).map(([id]) => id);
+    return texts.filter(([id, text]) => text === toldMd(id)).map(([id]) => id);
   };
 
   it('loads them in list order until the room is used up, and leaves the note for the rest', async () => {
@@ -422,7 +438,7 @@ describe('more skills than there is room for', () => {
       id,
       // 512 KiB each, SKILL.md included: 64 of them are 32 MiB.
       files: [
-        { path: 'SKILL.md', contents: skillMd(id).padEnd(256 * 1024, ' ') },
+        { path: 'SKILL.md', contents: skillMd(id).padEnd(256 * 1024 - (toldMd(id).length - skillMd(id).length), ' ') },
         { path: 'a.md', contents: quarter },
       ],
     }));
@@ -473,7 +489,7 @@ describe('a host that is failing or slow', () => {
     expect(await done).toMatchObject({ loaded: 1, failed: ids.slice(1) });
 
     expect(opened).toHaveLength(9);
-    expect(await skillText('skill-0')).toBe(skillMd('skill-0'));
+    expect(await skillText('skill-0')).toBe(toldMd('skill-0'));
     // An answer that comes in afterwards changes nothing.
     for (const answer of late) answer();
     await new Promise((resolve) => setImmediate(resolve));

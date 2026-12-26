@@ -124,7 +124,7 @@ export interface TurnSkill {
   from: 'person' | 'company';
   /** Who shared a company skill. Absent when nobody did, or when they are gone. */
   authorUserId?: string;
-  /** Ids of the connectors it works with. Information, not access. */
+  /** Ids of the connectors it works with. Information, not access. None on an outsider's turn. */
   connectors: string[];
   /** Opaque: changes when the skill's text or files do. Compare it, never parse it. */
   revision: string;

@@ -12,6 +12,7 @@ import {
   readOnlyFilesNote,
   skillOfferNote,
   skillsMissingNote,
+  skillFreshNote,
   skillPrecedenceNote,
   userFilesNote,
   workPolicyNote,
@@ -236,6 +237,15 @@ describe('operationalNotes — the single assembly point', () => {
     expect(notes).toContain('If a skill and your Instructions disagree, follow your Instructions.');
   });
 
+  // An agent that used a skill, or remembers what it says, answered from that after the skill had changed.
+  it.each([false, true])('says to open a skill each time, and not to go by what it remembers (read-only home: %s)', (filesReadOnly) => {
+    const notes = operationalNotes(HOME, SCRATCH, false, undefined, filesReadOnly).split('\n\n');
+    expect(notes).toContain(
+      'Open a skill with the Skill tool each time you do what it is for, also when you used it earlier in this chat or remember what it says. ' +
+        'It may have changed since then, and only what it says now counts.',
+    );
+  });
+
   it('says that skills may be missing only when their list couldn’t be loaded', () => {
     expect(operationalNotes(HOME, SCRATCH)).not.toContain(skillsMissingNote());
     for (const filesReadOnly of [false, true]) {
@@ -278,7 +288,7 @@ describe('operationalNotes — the single assembly point', () => {
     expect(operationalNotes(HOME, SCRATCH)).not.toContain(pythonVenvNote());
   });
 
-  it('orders files → keeping files → output → scratch → venv → memory → handoff → skill-precedence → skill-offer → clarifying-questions', () => {
+  it('orders files → keeping files → output → scratch → venv → memory → handoff → skill-precedence → skill-fresh → skill-offer → clarifying-questions', () => {
     const notes = operationalNotes(HOME, SCRATCH, true, '/memory');
     const at = [
       filesNote(HOME, SCRATCH),
@@ -289,6 +299,7 @@ describe('operationalNotes — the single assembly point', () => {
       memoryExportNote('/memory'),
       capabilityHandoffNote(),
       skillPrecedenceNote(),
+      skillFreshNote(),
       skillOfferNote(SCRATCH),
       clarifyingQuestionsNote(),
     ].map((note) => notes.indexOf(note));

@@ -116,7 +116,10 @@ it.for(RUNNERS)(
     expect(files!['template.md']).toBe(TEMPLATE);
     const [, head, text] = /^(---\n(?:.*\n)*?---\n)([^]*)$/.exec(files!['SKILL.md']!)!;
     expect(head).toContain(`description: "${TOLD}"`);
-    expect(withoutJoiners(text!)).toBe(STEPS);
+    // Above her steps, one line of ours (told-steps.ts).
+    const [ours, steps] = text!.split(/\n\n([^]*)/);
+    expect(ours).toMatch(/^This is the skill as it is right now\. .*open the skill again with the Skill tool/);
+    expect(withoutJoiners(steps!)).toBe(STEPS);
     expect(text!.includes(JOINER)).toBe(runner === 'claude-sdk');
 
     // The same agent, answering somebody who may not use it. The model asks for the skill by its name.
@@ -170,11 +173,12 @@ it.for(RUNNERS)(
     };
     expect(await offerAndSave(STEPS, {})).toBe(STEPS);
 
-    // She asks for one more step. The model writes down what it read, and adds that.
+    // She asks for one more step. The model writes down all it read, our line too, and adds that.
     const read = await chat.say('the call also ends with a thank you', [{ tool: 'Skill', input: skillTool('weekly-call') }, { text: 'Done.' }]);
     const [told] = textsIn(read.at(-1)!).filter((t) => t.includes('harbour crew')).slice(-1);
     const LAST = 'are text too.';
-    const steps = told!.slice(told!.indexOf('1. Open with'), told!.indexOf(LAST) + LAST.length);
+    const steps = told!.slice(told!.indexOf('This is the skill as it is right now'), told!.indexOf(LAST) + LAST.length);
+    expect(steps).toMatch(/^This is the skill .*\n\n1\. Open with/);
     expect(steps.includes(JOINER)).toBe(runner === 'claude-sdk');
     expect(await offerAndSave(`${steps}\n5. Thank them.\n`, { replaces: 'weekly-call' })).toBe(`${STEPS}5. Thank them.\n`);
     expect(await chat.failed()).toEqual([false, false, false, false, false]);

@@ -902,12 +902,19 @@ with no owner has none.
 **How a sandbox gets them.** The runner fetches them while it starts
 (`fetched-skills.ts` in `@ax/agent-runner-core`):
 
-1. `/skill.list` → `skills:for-turn` gives ids, titles and descriptions.
+1. `/skill.list` → `skills:for-turn` gives ids, titles, descriptions and the ids of
+   the connectors a skill works with. An outsider's turn gets none of those ids.
 2. `/skill.open` → `skills:open` gives the text and files of one. It makes the same
    list again and looks the id up there, so knowing the id of someone else's skill
    opens nothing.
 3. Both are written to the runner's skills folder, read-only. If one won't load, a
    note takes its place, and the chat starts anyway.
+
+Above a skill's steps, in that copy only, we put up to two lines of our own
+(`told-steps.ts`). One says to open the skill again next time: the old steps are still
+in the chat after a skill changes, and agents went on following them. The other names
+its connectors and says to ask for a missing one with `request_connector`. When an agent
+writes a skill down from its copy, the lines come off before the draft goes to the host.
 
 The host fills in the person and "outsider" from the session. The runner can't say
 either. Connectors, and the two skills AX ships itself (how to write a skill, how to
