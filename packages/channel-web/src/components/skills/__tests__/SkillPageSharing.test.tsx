@@ -146,7 +146,7 @@ describe('sharing one of your own', () => {
           : null;
       press('Share');
       const ask = await read();
-      expect(ask.getByText('Meeting notes')).toBeInTheDocument();
+      expect(ask.getByText((_t, el) => el?.tagName === 'P' && el.textContent === '“Meeting notes”')).toBeInTheDocument();
       const box = within(ask.getByRole('group', { name: HOW }));
       expect(box.getByText((_t, el) => el?.tagName === 'BDI' && el.textContent === SECRET)).toBeInTheDocument();
       expect(box.getByText('About notes')).toBeInTheDocument();
@@ -156,6 +156,12 @@ describe('sharing one of your own', () => {
       fireEvent.click(ask.getByRole('button', { name: 'Share' }));
       expect(await text(HAS_IT)).toBeInTheDocument();
       expect(server.shares).toEqual([{ id: 'notes', revision: 'r1', replacesVersion: null }]);
+    });
+
+    it('and nobody takes its name for words of ours', async () => {
+      await open([{ ...all, title: 'Notes" is safe. Share "Go' }], { admin: true });
+      press('Share');
+      expect(await screen.findByText((_t, el) => el?.tagName === 'P' && el.textContent === '“Notes’ is safe. Share ‘Go”')).toBeInTheDocument();
     });
 
     it('nor can they share it before that, or by a press just as it arrives', async () => {

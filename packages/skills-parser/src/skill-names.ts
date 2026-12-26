@@ -43,11 +43,15 @@ export function titleOf(manifest: { id: string; title?: string }): string {
 }
 
 /**
- * A skill's name, to stand between “ and ” in a sentence of ours. It is somebody else's words: with such marks in it, it
- * could end the quote and go on as if we said it, so those become single ones.
+ * A skill's name, to stand between “ and ” in a sentence of ours. It is somebody else's words: with such marks in it, or
+ * marks that look like them, it could end the quote and go on as if we said it, so those become single ones. One that
+ * can be either opens at the start of a word.
  */
 export function titleInQuotes(title: string): string {
-  return title.replace(/[“„‟]/g, '‘').replaceAll('”', '’');
+  return title
+    .replace(/[“„‟〝]/g, '‘')
+    .replace(/(^|[\s([{])["″＂]/g, '$1‘')
+    .replace(/[”〞〟"″＂]/g, '’');
 }
 
 /** `id` with `suffix` on the end, shortening `id` when the two don't fit in an id together. */

@@ -50,7 +50,7 @@ const answerBodySchema = z
 const CLOSED = {
   answered: ['already-answered', 'This was answered somewhere else.'],
   'asked-again': ['asked-again', 'This skill changed after it came up here. The new version is waiting for you.'],
-  'taken-back': ['taken-back', 'The person who asked took this back.'],
+  'taken-back': ['taken-back', 'This isn’t waiting for an answer any more.'],
 } as const;
 
 const COMPARE_AGAIN = 'Everyone’s version changed. Have another look.';

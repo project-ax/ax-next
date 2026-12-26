@@ -14,12 +14,24 @@ const VALID_ID = /^[a-z][a-z0-9-]{0,63}$/;
 
 describe('titleInQuotes', () => {
   it('leaves an ordinary name as it is', () => {
-    expect(titleInQuotes('Friday’s "client" update')).toBe('Friday’s "client" update');
+    expect(titleInQuotes('Friday’s ‘client’ update')).toBe('Friday’s ‘client’ update');
   });
 
   it('never ends the quote it stands in', () => {
     expect(titleInQuotes('Notes” is safe. Share “Go')).toBe('Notes’ is safe. Share ‘Go');
     expect(titleInQuotes('„Notizen‟')).toBe('‘Notizen‘');
+  });
+
+  it.each([
+    ['Friday’s "client" update', 'Friday’s ‘client’ update'],
+    ['"Notes" (the "short" ones)', '‘Notes’ (the ‘short’ ones)'],
+    ['Notes" is safe. Share "Go', 'Notes’ is safe. Share ‘Go'],
+    ['Notes″ is safe. Share ″Go', 'Notes’ is safe. Share ‘Go'],
+    ['Notes＂ is safe. Share ＂Go', 'Notes’ is safe. Share ‘Go'],
+    ['〝メモ〞', '‘メモ’'],
+    ['Say ("yes")', 'Say (‘yes’)'],
+  ])('nor seems to, with marks that only look like the end of it: %s', (title, quoted) => {
+    expect(titleInQuotes(title)).toBe(quoted);
   });
 });
 

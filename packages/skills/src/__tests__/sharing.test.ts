@@ -314,7 +314,7 @@ describe('an admin’s yes', () => {
 
   it('does nothing once the author took it back or deleted the skill', async () => {
     const f = await boot();
-    const no = refused(409, 'taken-back', 'The person who asked took this back.');
+    const no = refused(409, 'taken-back', 'This isn’t waiting for an answer any more.');
     await f.give('noor', 'triage');
     const one = await f.asked('noor', 'triage');
     expect(await f.stop('noor', 'triage', 'only')).toEqual(DONE);

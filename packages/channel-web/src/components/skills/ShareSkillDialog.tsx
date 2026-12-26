@@ -11,6 +11,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { SharePreview, SkillPageData } from '@ax/skills';
+import { titleInQuotes } from '@ax/skills-parser';
 import { Announcer, AsyncState, FormDialog, Notice, Text, type DialogFailure } from '@project-ax/ui';
 import { useCompanyName } from '@/lib/branding-context';
 import { useFileTexts } from '@/lib/file-texts';
@@ -134,7 +135,7 @@ export function ShareSkillDialog({ skill, onShared, onRename, onChanged, onClose
       )}
       {shown !== null && shown.replacesVersion === null && (
         <Text role="body-strong" wrap="words">
-          {shown.title}
+          “<bdi>{titleInQuotes(shown.title)}</bdi>”
         </Text>
       )}
       {shown !== null && <WhatItShares comparison={shown} texts={texts} called="Your version" />}

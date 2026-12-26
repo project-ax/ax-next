@@ -185,8 +185,8 @@ export const TodayAnsweredElsewhere = yes(
   { showsFailure: true },
 );
 export const TodayTakenBack = yes(
-  requestThen(triage, refused('taken-back', 'The person who asked took this back.')),
-  'The person who asked took this back.',
+  requestThen(triage, refused('taken-back', 'This isn’t waiting for an answer any more.')),
+  'This isn’t waiting for an answer any more.',
   undefined,
   { showsFailure: true },
 );

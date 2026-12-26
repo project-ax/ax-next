@@ -600,7 +600,7 @@ describe('yes', () => {
 
   it.each([
     ['already-answered', 'This was answered somewhere else.'],
-    ['taken-back', 'The person who asked took this back.'],
+    ['taken-back', 'This isn’t waiting for an answer any more.'],
   ])('that comes too late (%s) says so', async (code, words) => {
     const server = await show(shareRequest());
     server.shareRequests = [];
