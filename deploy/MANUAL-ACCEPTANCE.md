@@ -968,7 +968,8 @@ Settings → Skills for the company's (admins only).
 
 - Steps 1 to 7 as written, light and dark, on a phone-sized window too.
 - `POST /settings/skills`, `PUT /settings/skills/<id>` and
-  `POST /admin/agents/<id>/authored-skills/promote` answer 404 for a signed-in person.
+  `POST /admin/agents/<id>/authored-skills/promote` answer 405 for a signed-in person, as
+  any address that nobody serves does.
   `$COOKIE` is their session cookie; steps 1 and 2 of
   [Headless authenticated chat](#headless-authenticated-chat-no-browser), further
   down, make one:
@@ -976,7 +977,7 @@ Settings → Skills for the company's (admins only).
   ```bash
   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'X-Requested-With: ax-admin' \
     -H "Cookie: $COOKIE" http://localhost:9090/settings/skills
-  # 404
+  # 405
   ```
 
 - (Optional, cluster-side) while the runner pod is up,
