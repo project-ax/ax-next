@@ -60,8 +60,10 @@ import {
 import { createAgentsPlugin } from '@ax/agents';
 import { createChatOrchestratorPlugin } from '@ax/chat-orchestrator';
 import { createSkillsPlugin } from '../../plugin.js';
+import { createFakeWeb } from '../_fake-web.js';
 import { givePersonSkill } from '../_person-skills.js';
 import type {
+  ShareRequest,
   SkillsUpsertInput,
   SkillsUpsertOutput,
   SkillsGetInput,
@@ -70,7 +72,6 @@ import type {
   SkillsForTurnOutput,
   SkillsOpenInput,
   SkillsOpenOutput,
-  SkillsShareRequestsOutput,
 } from '../../types.js';
 
 // ---------------------------------------------------------------------------
@@ -361,10 +362,11 @@ describe('skill-install canary: install → chat → edit (real plugins)', () =>
 
 describe('skill-install canary: sharing with everyone (real plugins)', () => {
   it('an admin’s yes gives everyone the skill, and the author keeps their own', async () => {
+    const web = createFakeWeb();
+    web.admins.add('admin');
     const h = await createTestHarness({
       services: {
-        'http:register-route': httpRegisterRouteStub,
-        'auth:require-user': authRequireUserStub,
+        ...web.services,
         ...blobStoreFakeServices(),
       },
       plugins: [
@@ -385,17 +387,12 @@ describe('skill-install canary: sharing with everyone (real plugins)', () => {
     expect((await skillsForTurn(h, 'alice')).map((s) => [s.id, s.from])).toEqual([['github', 'person']]);
 
     // 2. She asks, and an admin who reads it says yes.
-    const asked = await h.bus.call('skills:share', h.ctx(), { userId: 'alice', isAdmin: false, skillId: 'github' });
-    expect(asked).toEqual({ status: 'waiting' });
+    expect(await web.send('alice', 'POST', '/api/skills/github/share', {})).toEqual({ status: 200, body: { status: 'waiting' } });
     expect(await skillsForTurn(h, 'bob')).toEqual([]);
-    const { requests } = await h.bus.call<unknown, SkillsShareRequestsOutput>('skills:share-requests', h.ctx(), {});
+    const { requests } = (await web.send('admin', 'GET', '/api/skill-share-requests')).body as { requests: ShareRequest[] };
     expect(requests).toMatchObject([{ steps: 'Body.', files: [{ path: 'scripts/run.py', change: 'new' }] }]);
-    const answered = await h.bus.call('skills:answer-share', h.ctx(), {
-      requestId: requests[0]!.requestId,
-      adminUserId: 'admin',
-      answer: 'yes',
-    });
-    expect(answered).toEqual({ status: 'shared' });
+    const answered = await web.send('admin', 'POST', `/api/skill-share-requests/${requests[0]!.requestId}`, { answer: 'yes' });
+    expect(answered).toEqual({ status: 200, body: { status: 'shared' } });
 
     // 3. A colleague's agents have the company's, and hers have her own, once.
     expect((await skillsForTurn(h, 'bob')).map((s) => [s.id, s.from])).toEqual([['github', 'company']]);
@@ -403,7 +400,7 @@ describe('skill-install canary: sharing with everyone (real plugins)', () => {
     expect((await skillsForTurn(h, 'alice')).map((s) => [s.id, s.from])).toEqual([['github', 'person']]);
 
     // 4. She stops sharing it.
-    await h.bus.call('skills:stop-sharing', h.ctx(), { userId: 'alice', isAdmin: false, skillId: 'github' });
+    expect(await web.send('alice', 'DELETE', '/api/skills/github/share')).toMatchObject({ status: 204 });
     expect(await skillsForTurn(h, 'bob')).toEqual([]);
     expect((await skillsForTurn(h, 'alice')).map((s) => s.id)).toEqual(['github']);
   }, 60_000);

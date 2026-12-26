@@ -1472,6 +1472,14 @@ describe('@ax/preset-k8s wiring', () => {
     'skills:quarantine-clear',
     'skills:quarantine-get',
     'skills:quarantine-list',
+    // Reading and answering an offer, and sharing a skill, are only for whoever is
+    // signed in: @ax/skills does them in its own routes.
+    'skills:offers',
+    'skills:answer-offer',
+    'skills:share',
+    'skills:stop-sharing',
+    'skills:share-requests',
+    'skills:answer-share',
   ])('%s is gone', (hook) => {
     for (const { manifest } of createK8sPlugins(stubConfig)) {
       const named = [

@@ -15,11 +15,11 @@ import { createSkillsPlugin } from '../plugin.js';
 import type {
   BundleFile,
   Offer,
+  OfferRefusal,
   SkillsAnswerOfferInput,
   SkillsAnswerOfferOutput,
   SkillsForTurnInput,
   SkillsForTurnOutput,
-  SkillsOffersInput,
   SkillsOffersOutput,
   SkillsOpenInput,
   SkillsOpenOutput,
@@ -31,9 +31,8 @@ import { createFakeWeb, type Answer } from './_fake-web.js';
 import { companySkills, type CompanySkills } from './_company-skills.js';
 import { personSkills, type PersonSkills } from './_person-skills.js';
 
-// An agent offers a skill (`skills:propose`), its person reads it (`skills:offers`,
-// GET /api/skill-offers) and answers (`skills:answer-offer`, POST /api/skill-offers/:id).
-// This is what the skill-offers*.test.ts files share.
+// An agent offers a skill (`skills:propose`), and its person reads it (GET /api/skill-offers)
+// and answers (POST /api/skill-offers/:id). This is what the skill-offers*.test.ts files share.
 
 export type Turn = Partial<Pick<AgentContext, 'userId' | 'agentId' | 'sessionId' | 'source' | 'audience'>> & { conversationId?: string | null };
 export type Propose = Partial<SkillsProposeInput> & { title?: string; description?: string; steps?: string };
@@ -47,10 +46,12 @@ export interface Fixture {
   propose(draft?: Propose, turn?: Turn): Promise<SkillsProposeOutput>;
   /** {@link propose}, which must work. Gives the offer's id. */
   offered(draft?: Propose, turn?: Turn): Promise<string>;
+  /** GET /api/skill-offers */
   offers(who?: string): Promise<Offer[]>;
   /** GET /api/skill-offers/:offerId/files */
   files(offerId: string, who?: string | null): Promise<Answer>;
-  answer(offerId: string, answer: 'save' | 'no', more?: Partial<SkillsAnswerOfferInput>): Promise<SkillsAnswerOfferOutput>;
+  /** POST /api/skill-offers/:offerId, and what the rules said, read back from its answer. Throws for one that isn't there. */
+  answer(offerId: string, answer: 'save' | 'no', more?: Pick<SkillsAnswerOfferInput, 'edit' | 'anyway'>, who?: string): Promise<SkillsAnswerOfferOutput>;
   /** The titles a turn of this person has. */
   titles(who?: string): Promise<string[]>;
   forTurn(who?: string): Promise<SkillsForTurnOutput['skills']>;
@@ -142,16 +143,14 @@ export function useOffers(): { boot(options?: BootOptions): Promise<Fixture>; co
         expect(out).toEqual({ status: 'offered', offerId: expect.any(String), next: expect.any(String) });
         return out.offerId!;
       },
-      offers: async (who = 'noor') =>
-        (await h.bus.call<SkillsOffersInput, SkillsOffersOutput>('skills:offers', h.ctx(), { ownerUserId: who })).offers,
+      offers: async (who = 'noor') => {
+        const { status, body } = await web.send(who, 'GET', '/api/skill-offers');
+        expect(status).toBe(200);
+        return (body as SkillsOffersOutput).offers;
+      },
       files: (offerId, who = 'noor') => web.send(who, 'GET', `/api/skill-offers/${encodeURIComponent(offerId)}/files`),
-      answer: (offerId, answer, more = {}) =>
-        h.bus.call<SkillsAnswerOfferInput, SkillsAnswerOfferOutput>('skills:answer-offer', h.ctx(), {
-          ownerUserId: 'noor',
-          offerId,
-          answer,
-          ...more,
-        }),
+      answer: async (offerId, answer, more = {}, who = 'noor') =>
+        whatWasSaid(await web.send(who, 'POST', `/api/skill-offers/${encodeURIComponent(offerId)}`, { answer, ...more })),
       forTurn,
       titles: async (who) => (await forTurn(who)).map((s) => s.title),
       open: async (id, who = 'noor') =>
@@ -162,6 +161,14 @@ export function useOffers(): { boot(options?: BootOptions): Promise<Fixture>; co
   }
 
   return { boot, connectionString: () => connectionString };
+}
+
+function whatWasSaid({ status, body }: Answer): SkillsAnswerOfferOutput {
+  if (status === 200) return body as SkillsAnswerOfferOutput;
+  const { error, code } = body as { error: string; code?: OfferRefusal | 'already-answered' };
+  if (status === 403) return { status: 'refused', code: 'forbidden' };
+  if (code === undefined) throw Object.assign(new Error(`${status}: ${error}`), { code: error });
+  return code === 'already-answered' ? { status: code } : { status: 'refused', code, reason: error };
 }
 
 const database = (h: TestHarness) =>

@@ -4,10 +4,12 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import pg from 'pg';
 import { bootstrap, HookBus, makeAgentContext, type AgentOutcome, type KernelHandle, type Plugin } from '@ax/core';
+import { signCookieValue, type HttpServerPlugin } from '@ax/http-server';
 import { createIpcServerPlugin } from '@ax/ipc-server';
 import { createSandboxSubprocessPlugin } from '@ax/sandbox-subprocess';
-import type { Offer, SkillsAnswerOfferOutput } from '@ax/skills';
+import type { Offer } from '@ax/skills';
 import { startTestContainer, stopPostgresContainer } from '@ax/test-harness';
 import { createWorkspaceLocaldirPlugin } from '@ax/workspace-localdir';
 import {
@@ -70,7 +72,9 @@ function scriptedProxy(real: Plugin): Plugin {
   };
 }
 
-async function boot(): Promise<HookBus> {
+const COOKIE_KEY = randomBytes(32);
+
+async function boot(): Promise<{ bus: HookBus; base: string }> {
   const connectionString = container.getConnectionUri();
   const plugins = createK8sPlugins({
     database: { connectionString },
@@ -80,7 +84,7 @@ async function boot(): Promise<HookBus> {
     sandbox: { namespace: 'ax-next', image: 'ax-next/agent:stub' },
     ipc: { host: '127.0.0.1', port: 0, hostIpcUrl: 'http://127.0.0.1:80' },
     chat: { chatTimeoutMs: 60_000 },
-    http: { host: '127.0.0.1', port: 0, cookieKey: randomBytes(32).toString('hex'), allowedOrigins: [] },
+    http: { host: '127.0.0.1', port: 0, cookieKey: COOKIE_KEY.toString('hex'), allowedOrigins: [] },
     onboarding: { publicBaseUrl: 'http://127.0.0.1:0' },
     allowUserInstalledSkills: true,
   });
@@ -98,7 +102,25 @@ async function boot(): Promise<HookBus> {
       createIpcServerPlugin(),
     ],
   });
-  return bus;
+  const web = plugins.find((p) => p.manifest.name === '@ax/http-server') as HttpServerPlugin;
+  return { bus, base: `http://127.0.0.1:${web.boundPort()}` };
+}
+
+/** A person with a session. Gives what their browser sends with every request. */
+async function signedIn(userId: string): Promise<Record<string, string>> {
+  const token = randomBytes(24).toString('base64url');
+  const db = new pg.Client({ connectionString: container.getConnectionUri() });
+  await db.connect();
+  try {
+    await db.query('INSERT INTO auth_better_v1_users (id, email, name) VALUES ($1, $2, $1)', [userId, `${userId}@example.com`]);
+    await db.query(
+      `INSERT INTO auth_better_v1_sessions (id, user_id, token, expires_at) VALUES ($1, $1, $2, NOW() + INTERVAL '1 hour')`,
+      [userId, token],
+    );
+  } finally {
+    await db.end();
+  }
+  return { cookie: `ax_auth_session=${signCookieValue(COOKIE_KEY, token)}`, 'x-requested-with': 'ax-admin' };
 }
 
 const TOLD = 'Writes up the weekly call.';
@@ -112,8 +134,9 @@ const RUNNERS = [
 let danas = 0;
 /** Dana's agent on one of the runners, with a draft of a skill in its home. The tests share a database, so each has a Dana of its own. */
 async function danaOn(runner: string) {
-  const bus = await boot();
+  const { bus, base } = await boot();
   const ownerUserId = `dana-${(danas += 1)}`;
+  const headers = await signedIn(ownerUserId);
   const setup = makeAgentContext({ sessionId: 'setup', agentId: 'setup', userId: ownerUserId });
   const { agent } = await bus.call<unknown, { agent: { id: string } }>('agents:create', setup, {
     actor: { userId: ownerUserId, isAdmin: false },
@@ -139,9 +162,14 @@ async function danaOn(runner: string) {
   const draft = path.join(tmp, 'homes', agent.id, '.skill-draft', 'weekly-call');
   await fs.mkdir(draft, { recursive: true });
   await fs.writeFile(path.join(draft, 'SKILL.md'), `---\ntitle: Weekly call\ndescription: ${TOLD}\n---\n${STEPS}\n`);
-  const offers = async () => (await bus.call<unknown, { offers: Offer[] }>('skills:offers', setup, { ownerUserId })).offers;
-  const save = ({ offerId }: Offer) =>
-    bus.call<unknown, SkillsAnswerOfferOutput>('skills:answer-offer', setup, { ownerUserId, offerId, answer: 'save' });
+  /** Dana's, on her pages. */
+  const web = async (address: string, init: RequestInit = {}): Promise<unknown> => {
+    const answer = await fetch(base + address, { ...init, headers });
+    expect(answer.status).toBe(200);
+    return answer.json();
+  };
+  const offers = async () => ((await web('/api/skill-offers')) as { offers: Offer[] }).offers;
+  const save = ({ offerId }: Offer) => web(`/api/skill-offers/${offerId}`, { method: 'POST', body: JSON.stringify({ answer: 'save' }) });
   /** Whether each step in a chat failed, as the host keeps it. */
   const failed = async (conversationId: string): Promise<boolean[]> => {
     const { turns } = await bus.call<unknown, { turns: Array<{ contentBlocks: Array<{ type: string; is_error?: boolean }> }> }>('conversations:get', setup, { conversationId, userId: ownerUserId });

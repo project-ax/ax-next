@@ -63,7 +63,7 @@ export interface SkillsGetInput {
 }
 export type SkillsGetOutput = SkillDetail;
 
-/** Only the company's skills. A person's come from their yes to an offer (`skills:answer-offer`) or their own edit. */
+/** Only the company's skills. A person's come from their yes to an offer or their own edit. */
 export type SkillsUpsertInput = SkillsUpsertText & (SkillsUpsertNew | SkillsUpsertChange);
 interface SkillsUpsertText {
   manifestYaml: string;
@@ -375,10 +375,9 @@ export const SkillsApprovedCapsRevokeOutputSchema = z.object({
 
 // ---- Offers ---------------------------------------------------------------
 //
-// An agent can't save a skill. It offers one (`skills:propose`), its person
-// reads the whole of it (`skills:offers`, and its files over HTTP) and says yes
-// or no (`skills:answer-offer`). Alternate impl: the same three over any inbox
-// that keeps an item for one person until they answer it.
+// An agent can't save a skill. It offers one (`skills:propose`), and its person
+// reads the whole of it and says yes or no over HTTP (offer-routes.ts). Alternate
+// impl: any inbox that keeps an item for one person until they answer it.
 //
 // An offer's title, description, steps and files are untrusted: a web page may
 // have talked the agent into them. Show them as text, and never log them.
@@ -443,9 +442,6 @@ export interface Offer {
   createdAt: string;
 }
 
-export interface SkillsOffersInput {
-  ownerUserId: string;
-}
 export interface SkillsOffersOutput {
   /** The newest first. */
   offers: Offer[];
@@ -509,8 +505,6 @@ export interface SkillsOfferedEvent {
   kind: OfferKind;
 }
 
-const OfferKindSchema = z.enum(['asked', 'offered', 'suggested']);
-
 export const SkillsProposeOutputSchema = z.object({
   status: z.enum(['offered', 'refused']),
   offerId: z.string().optional(),
@@ -518,44 +512,12 @@ export const SkillsProposeOutputSchema = z.object({
   next: z.string().optional(),
 }) as unknown as ZodType<SkillsProposeOutput>;
 
-export const SkillsOffersOutputSchema = z.object({
-  offers: z.array(
-    z.object({
-      offerId: z.string(),
-      ownerUserId: z.string(),
-      agentId: z.string(),
-      conversationId: z.string().nullable(),
-      kind: OfferKindSchema,
-      title: z.string(),
-      description: z.string(),
-      steps: z.string(),
-      files: z.array(z.object({ path: z.string(), change: z.enum(['new', 'changed', 'same']) })),
-      replaces: z.string().nullable(),
-      replacesTitle: z.string().nullable(),
-      everyoneHas: z.enum(['this', 'another']).nullable(),
-      createdAt: z.string(),
-    }),
-  ),
-}) as unknown as ZodType<SkillsOffersOutput>;
-
-export const SkillsAnswerOfferOutputSchema = z.object({
-  status: z.enum(['saved', 'declined', 'already-answered', 'refused']),
-  skillId: z.string().optional(),
-  code: z
-    .enum(['forbidden', 'invalid-title', 'invalid-description', 'invalid-steps', 'title-taken', 'changed', 'unsafe', 'unchecked', 'invalid-payload'])
-    .optional(),
-  reason: z.string().optional(),
-  category: z.string().optional(),
-}) as unknown as ZodType<SkillsAnswerOfferOutput>;
-
 // ---- Sharing --------------------------------------------------------------
 //
-// A person shares one of their skills with everyone (`skills:share`), and an admin
-// reads the whole of it (`skills:share-requests`, and its files over HTTP) and says
-// yes or no (`skills:answer-share`). `skills:stop-sharing` takes it back. All four
-// are for the host's own pages, which know who is signed in; no runner can call
-// them. Alternate impl: the same four over a company's document store, where a yes
-// moves a page into a shared folder.
+// A person shares one of their skills with everyone, or takes that back, and an
+// admin reads the whole of it and says yes or no. All of it goes over HTTP
+// (share-routes.ts), where the host knows who is signed in. No hook does it, so
+// nothing else in the host can say yes for an admin, and no runner can.
 //
 // The text is untrusted, whoever wrote it, and a yes makes every agent follow it.
 // Show it as text, and never log it.
@@ -658,11 +620,6 @@ export interface ShareRequest extends ShareComparison {
   nameTaken: NameTaken | null;
   createdAt: string;
 }
-export type SkillsShareRequestsInput = Record<string, never>;
-export interface SkillsShareRequestsOutput {
-  /** The one that has waited longest first. */
-  requests: ShareRequest[];
-}
 
 export interface SkillsAnswerShareInput {
   requestId: string;
@@ -694,50 +651,6 @@ export interface ShareRefusal {
   /** It was a change to a skill everyone has. They keep the earlier version. */
   wasChange: boolean;
 }
-
-export const SkillsShareOutputSchema = z.object({
-  status: z.enum(['waiting', 'shared', 'name-taken', 'changed', 'too-many', 'unsafe', 'unchecked']),
-  what: z.enum(['own', 'everyones']).optional(),
-  takenBy: z.string().optional(),
-  title: z.string().optional(),
-  category: z.string().optional(),
-}) as unknown as ZodType<SkillsShareOutput>;
-
-export const SkillsStopSharingOutputSchema = z.object({
-  status: z.enum(['stopped', 'changed']),
-}) as unknown as ZodType<SkillsStopSharingOutput>;
-
-export const SkillsShareRequestsOutputSchema = z.object({
-  requests: z.array(
-    z.object({
-      requestId: z.string(),
-      aboutSkill: z.string(),
-      title: z.string(),
-      author: z.string().nullable(),
-      description: z.string(),
-      steps: z.string(),
-      files: z.array(z.object({ path: z.string(), change: z.enum(['new', 'changed', 'same', 'removed']) })),
-      worksWith: z.array(z.string()),
-      replacesTitle: z.string().nullable(),
-      replacesDescription: z.string().nullable(),
-      replacesSteps: z.string().nullable(),
-      replacesWorksWith: z.array(z.string()).nullable(),
-      replacesVersion: z.string().nullable(),
-      unreadable: z.enum(['request', 'everyones']).nullable(),
-      warning: z.string().nullable(),
-      nameTaken: z.object({ title: z.string(), by: z.string().nullable() }).nullable(),
-      createdAt: z.string(),
-    }),
-  ),
-}) as unknown as ZodType<SkillsShareRequestsOutput>;
-
-export const SkillsAnswerShareOutputSchema = z.object({
-  status: z.enum(['shared', 'declined', 'already-answered', 'name-taken', 'changed', 'unreadable']),
-  why: z.enum(['answered', 'asked-again', 'taken-back']).optional(),
-  whose: z.enum(['request', 'everyones']).optional(),
-  title: z.string().optional(),
-  takenBy: z.string().optional(),
-}) as unknown as ZodType<SkillsAnswerShareOutput>;
 
 // `skills:move-to-shared` — the one-time move from skills an agent had to skills
 // people and the company have. Host-only: @ax/agents calls it after its start,

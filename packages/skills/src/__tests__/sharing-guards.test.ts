@@ -752,7 +752,7 @@ describe('the log', () => {
     const out = await logged(async () => {
       for (const [who, title] of [['noor', 'Zebra plan'], ['dana', 'Zebra party']] as const) {
         const offerId = await f.offered({ title, steps: 'Read it.\n' }, { userId: who });
-        const saved = await f.answer(offerId, 'save', { ownerUserId: who });
+        const saved = await f.answer(offerId, 'save', {}, who);
         expect(saved).toMatchObject({ status: 'saved', skillId: expect.stringMatching(/^zebra/) });
       }
       expect(await f.edit('noor', 'zebra-plan', { steps: FLAGGED }, 'unsafe')).toEqual(DONE);

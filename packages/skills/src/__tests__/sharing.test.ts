@@ -80,10 +80,11 @@ describe('asking', () => {
     expect(await f.requests()).toEqual([]);
   });
 
-  it('whether someone is an admin is never what the page says', async () => {
+  it('who someone is, and whether they are an admin, is never what the page says', async () => {
     const f = await boot();
     await f.give('noor', 'triage');
     expect(await f.share('noor', 'triage', { isAdmin: true })).toMatchObject({ status: 400 });
+    expect(await f.share('dana', 'triage', { userId: 'noor' })).toMatchObject({ status: 400 });
     expect(await f.titles('dana')).toEqual([]);
   });
 
@@ -346,6 +347,7 @@ describe('an admin’s yes', () => {
       expect(await f.answers(who, requestId, 'yes')).toMatchObject({ status });
       expect(await f.answers(who, requestId, 'no')).toMatchObject({ status });
     }
+    expect(await f.stop(null, 'triage')).toMatchObject({ status: 401 });
     expect(await f.stop('dana', 'triage')).toEqual(NOT_FOUND);
     expect(await f.stop('dana', 'triage', 'only')).toEqual(NOT_FOUND);
     expect(await f.requests()).toHaveLength(1);

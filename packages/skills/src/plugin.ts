@@ -38,12 +38,6 @@ import {
   SkillsApprovedCapsListOutputSchema,
   SkillsApprovedCapsRevokeOutputSchema,
   SkillsProposeOutputSchema,
-  SkillsOffersOutputSchema,
-  SkillsAnswerOfferOutputSchema,
-  SkillsShareOutputSchema,
-  SkillsStopSharingOutputSchema,
-  SkillsShareRequestsOutputSchema,
-  SkillsAnswerShareOutputSchema,
   SkillsMoveToSharedOutputSchema,
 } from './types.js';
 import type {
@@ -65,36 +59,12 @@ import type {
   SkillsApprovedCapsRevokeOutput,
   SkillsProposeInput,
   SkillsProposeOutput,
-  SkillsOffersInput,
-  SkillsOffersOutput,
-  SkillsAnswerOfferInput,
-  SkillsAnswerOfferOutput,
-  SkillsShareInput,
-  SkillsShareOutput,
-  SkillsStopSharingInput,
-  SkillsStopSharingOutput,
-  SkillsShareRequestsInput,
-  SkillsShareRequestsOutput,
-  SkillsAnswerShareInput,
-  SkillsAnswerShareOutput,
   SkillDetail,
   SkillsMoveToSharedInput,
   SkillsMoveToSharedOutput,
 } from './types.js';
 
 const PLUGIN_NAME = '@ax/skills';
-
-/** The person a call is for. A caller that names nobody gets an error, never everybody's or somebody else's. */
-function requireOwner(ownerUserId: string | undefined): string {
-  if (!ownerUserId) {
-    throw new PluginError({
-      code: 'missing-owner',
-      plugin: PLUGIN_NAME,
-      message: 'this call has to say whose skills it is about',
-    });
-  }
-  return ownerUserId;
-}
 
 /**
  * A caller that doesn't say who is asking, or whether they are an outsider, gets
@@ -179,15 +149,9 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         'skills:open',
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
-        // An agent offers a skill; its person reads it and says yes or no.
+        // An agent offers a skill. Only this package's own routes answer an offer or
+        // share a skill: they know who is signed in, and who is an admin.
         'skills:propose',
-        'skills:offers',
-        'skills:answer-offer',
-        // A person shares a skill with everyone, and an admin says yes or no. Host-only.
-        'skills:share',
-        'skills:stop-sharing',
-        'skills:share-requests',
-        'skills:answer-share',
         // The one-time move to shared skills. Host-only.
         'skills:move-to-shared',
       ],
@@ -527,8 +491,8 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       );
 
       // -----------------------------------------------------------------------
-      // skills:propose / skills:offers / skills:answer-offer: an agent offers a
-      // skill, and only its person's yes saves it. offers.ts has the rules.
+      // skills:propose: an agent offers a skill, and only its person's yes saves
+      // it. offers.ts has the rules.
       // -----------------------------------------------------------------------
       const offers = createOffers({
         bus,
@@ -549,23 +513,9 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         (ctx, input) => offers.propose(ctx, input),
         { returns: SkillsProposeOutputSchema },
       );
-      bus.registerService<SkillsOffersInput, SkillsOffersOutput>(
-        'skills:offers',
-        PLUGIN_NAME,
-        async (_ctx, input) => ({ offers: await offers.list(requireOwner(input.ownerUserId)) }),
-        { returns: SkillsOffersOutputSchema },
-      );
-      bus.registerService<SkillsAnswerOfferInput, SkillsAnswerOfferOutput>(
-        'skills:answer-offer',
-        PLUGIN_NAME,
-        (ctx, input) => offers.answer(ctx, { ...input, ownerUserId: requireOwner(input.ownerUserId) }),
-        { returns: SkillsAnswerOfferOutputSchema },
-      );
 
       // -----------------------------------------------------------------------
-      // skills:share / skills:stop-sharing / skills:share-requests /
-      // skills:answer-share: one person's skill for everyone. sharing.ts has the
-      // rules.
+      // One person's skill for everyone. sharing.ts has the rules.
       // -----------------------------------------------------------------------
       const sharing = createSharing({
         bus,
@@ -577,30 +527,6 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         skillsOf: (ctx, userId) => listFor(ctx, { userId, outsider: false }),
         readSkill,
       });
-      bus.registerService<SkillsShareInput, SkillsShareOutput>(
-        'skills:share',
-        PLUGIN_NAME,
-        (ctx, input) => sharing.share(ctx, { ...input, userId: requireOwner(input.userId) }),
-        { returns: SkillsShareOutputSchema },
-      );
-      bus.registerService<SkillsStopSharingInput, SkillsStopSharingOutput>(
-        'skills:stop-sharing',
-        PLUGIN_NAME,
-        (ctx, input) => sharing.stop(ctx, { ...input, userId: requireOwner(input.userId) }),
-        { returns: SkillsStopSharingOutputSchema },
-      );
-      bus.registerService<SkillsShareRequestsInput, SkillsShareRequestsOutput>(
-        'skills:share-requests',
-        PLUGIN_NAME,
-        async (ctx) => ({ requests: await sharing.requests(ctx) }),
-        { returns: SkillsShareRequestsOutputSchema },
-      );
-      bus.registerService<SkillsAnswerShareInput, SkillsAnswerShareOutput>(
-        'skills:answer-share',
-        PLUGIN_NAME,
-        (ctx, input) => sharing.answer(ctx, { ...input, adminUserId: requireOwner(input.adminUserId) }),
-        { returns: SkillsAnswerShareOutputSchema },
-      );
 
       const movable = db;
       bus.registerService<SkillsMoveToSharedInput, SkillsMoveToSharedOutput>(

@@ -76,9 +76,9 @@ import {
 import { createAgentsPlugin } from '@ax/agents';
 import { createSkillsPlugin } from '../plugin.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
+import { createFakeWeb } from './_fake-web.js';
 import type {
   SkillsForTurnOutput,
-  SkillsOffersOutput,
   SkillsProposeInput,
   SkillsProposeOutput,
 } from '../types.js';
@@ -223,7 +223,8 @@ afterAll(async () => {
 
 describe('skill-crystallization wiring canary (TASK-178)', () => {
   it('reflection fire → an offer for the agent’s real owner, always a suggestion, and nothing saved', async () => {
-    const h = await makeSkillsHarness();
+    const web = createFakeWeb();
+    const h = await makeSkillsHarness(web.services);
     let out: SkillsProposeOutput | undefined;
     const fire = await makeFireBus(async (ctx) => {
       // What the host does for a runner's skill.propose. The model's claim that
@@ -240,10 +241,10 @@ describe('skill-crystallization wiring canary (TASK-178)', () => {
     await fireReflection(fire);
 
     expect(out).toEqual({ status: 'offered', offerId: expect.any(String), next: expect.any(String) });
-    const { offers } = await h.bus.call<unknown, SkillsOffersOutput>('skills:offers', h.ctx(), { ownerUserId: 'u1' });
-    expect(offers).toMatchObject([
-      { offerId: out!.offerId, ownerUserId: 'u1', agentId: fire.agentId, kind: 'suggested', title: 'Commit style' },
-    ]);
+    expect(await web.send('u1', 'GET', '/api/skill-offers')).toMatchObject({
+      status: 200,
+      body: { offers: [{ offerId: out!.offerId, ownerUserId: 'u1', agentId: fire.agentId, kind: 'suggested', title: 'Commit style' }] },
+    });
     const { skills } = await h.bus.call<unknown, SkillsForTurnOutput>('skills:for-turn', h.ctx(), { userId: 'u1', outsider: false });
     expect(skills).toEqual([]);
   });

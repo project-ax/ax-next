@@ -1640,14 +1640,13 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
       );
       await turnFiring(() => [])(ctx);
     };
-    const offersOf = async (userId: string) =>
-      (
-        await theBus!.call<unknown, { offers: Array<{ offerId: string; title: string }> }>(
-          'skills:offers',
-          makeAgentContext({ sessionId: 'test', agentId: '', userId }),
-          { ownerUserId: userId },
-        )
-      ).offers.map(({ offerId, title }) => ({ offerId, title }));
+    const offersOf = async (id: string) => {
+      actor = { id, isAdmin: false };
+      const { status, body } = await callRoute('GET', '/api/skill-offers');
+      actor = null;
+      expect(status).toBe(200);
+      return (body as { offers: Array<{ offerId: string; title: string }> }).offers.map(({ offerId, title }) => ({ offerId, title }));
+    };
     try {
       const melTs = nextTs();
       let mark = slackCalls.length;

@@ -135,12 +135,6 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
         'skills:propose',
-        'skills:offers',
-        'skills:answer-offer',
-        'skills:share',
-        'skills:stop-sharing',
-        'skills:share-requests',
-        'skills:answer-share',
         'skills:move-to-shared',
       ],
       calls: [

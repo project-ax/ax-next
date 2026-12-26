@@ -1,6 +1,6 @@
 /**
  * The rules for an agent's offers: what may be offered (`skills:propose`), and
- * what a person's answer does (`skills:answer-offer`). offers-store.ts keeps them.
+ * what a person's answer does (offer-routes.ts). offers-store.ts keeps them.
  *
  * A draft is hostile until its person has read it: a web page may have talked
  * the agent into it. So what the card doesn't show is dropped, and a yes saves

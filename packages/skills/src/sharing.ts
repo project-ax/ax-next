@@ -95,7 +95,7 @@ export interface Sharing {
   previewFiles(ctx: AgentContext, userId: string, skillId: string): Promise<ComparedFiles>;
   share(ctx: AgentContext, input: SkillsShareInput): Promise<SkillsShareOutput>;
   stop(ctx: AgentContext, input: SkillsStopSharingInput): Promise<SkillsStopSharingOutput>;
-  /** For admins. The connectors are called what `ctx.userId` knows them as. */
+  /** For admins, the one that has waited longest first. The connectors are called what `ctx.userId` knows them as. */
   requests(ctx: AgentContext): Promise<ShareRequest[]>;
   /** For admins: what is in the files of a request. */
   files(requestId: string): Promise<ComparedFiles>;

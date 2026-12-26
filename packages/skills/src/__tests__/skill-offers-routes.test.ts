@@ -21,8 +21,10 @@ describe('/api/skill-offers', () => {
     const one = await f.offered({ title: 'One' });
     await age(f, one, 1);
     const two = await f.offered({ title: 'Two' });
-    expect(await f.web('noor', 'GET', '/api/skill-offers')).toEqual({ status: 200, body: { offers: await f.offers() } });
-    expect((await f.offers()).map((o) => o.title)).toEqual(['Two', 'One']);
+    expect(await f.web('noor', 'GET', '/api/skill-offers')).toMatchObject({
+      status: 200,
+      body: { offers: [{ offerId: two, title: 'Two' }, { offerId: one, title: 'One' }] },
+    });
     expect(await f.web('dana', 'GET', '/api/skill-offers')).toEqual({ status: 200, body: { offers: [] } });
 
     expect(await send(f, 'noor', one, { answer: 'save' })).toEqual({ status: 200, body: { status: 'saved', skillId: 'one' } });
