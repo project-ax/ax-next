@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillProposeRequestSchema } from '@ax/ipc-protocol';
 import { parseSkillManifest } from '@ax/skills-parser';
+import { breakUpPlaceholders } from '../cli-placeholders.js';
 import { createSkillProposeExecutor } from '../skill-propose-executor.js';
 
 // Drafts live under `<home>/.skill-draft/<id>/`, where the home is the agent's
@@ -82,6 +83,23 @@ describe('skill_propose', () => {
     await out;
     const { manifestYaml } = call.mock.calls[0]![1] as { manifestYaml: string };
     expect(parseSkillManifest(`name: x\n${manifestYaml}`)).toMatchObject({ value: { title: 'Vendor check', description } });
+  });
+
+  // An agent on the Claude runner reads its skills with a joiner in every `$50`, and copies it (cli-placeholders.ts).
+  it('takes the joiners we put in a skill’s text out again, everywhere, and leaves any other hidden character for the host to find', async () => {
+    const told = breakUpPlaceholders('Over $50 asks Dana. !`date` `awk "{print $1}"`');
+    expect(told).toContain('\u2060');
+    await write({
+      'SKILL.md': `---\ntitle: ${breakUpPlaceholders('The $50 rule')}\ndescription: ${breakUpPlaceholders('For $50 and up.')}\n---\n${told} And \u2060 this.`,
+      'total.sh': breakUpPlaceholders('echo "$1"\n'),
+    });
+    const { call, out } = propose();
+    await out;
+    expect(call.mock.calls[0]![1]).toMatchObject({
+      manifestYaml: 'title: The $50 rule\ndescription: For $50 and up.',
+      bodyMd: 'Over $50 asks Dana. !`date` `awk "{print $1}"` And \u2060 this.',
+      files: [{ path: 'total.sh', contents: 'echo "$1"\n' }],
+    });
   });
 
   it('takes Windows line ends and a byte order mark', async () => {

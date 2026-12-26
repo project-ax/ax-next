@@ -33,6 +33,7 @@ import { loadProjectedMcpServers } from './projected-mcp-servers.js';
 import { readProjectedSkills } from './projected-skills.js';
 import { keepCliMarkupAsText } from './cli-markup-text.js';
 import { buildSessionOptions } from './session-options.js';
+import { keepSkillTextAsWritten } from './skill-text.js';
 import { keepSlashAsText } from './slash-text.js';
 import { keepSkillListCurrent } from './told-skills.js';
 import { activityPhraseForSdkName } from './tool-names.js';
@@ -158,6 +159,9 @@ export function createClaudeSdkLoop(deps: RunnerDeps): Loop {
       // and passes them explicitly below. See projected-mcp-servers.ts for the
       // trust shape.
       const connectorMcp = await loadProjectedMcpServers(configDir);
+
+      // The CLI would replace `$50` and the like in a skill's steps. Before it starts.
+      await keepSkillTextAsWritten(configDir);
 
       // TASK-1207: the skills AX installed, by folder name. The PreToolUse hook
       // refuses a `Skill` call for anything else, which is how the CLI's own

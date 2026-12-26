@@ -19,6 +19,7 @@ import { constants as fsConstants, promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { IpcClient, SkillProposeRequest, SkillProposeResponse, ToolCall } from '@ax/ipc-protocol';
 import { checkDraftPath } from '@ax/tool-skill-propose';
+import { mendPlaceholders } from './cli-placeholders.js';
 import { withoutToldTitle, type ToldSkill } from './told-title.js';
 
 const KIB = 1024;
@@ -145,7 +146,8 @@ async function readText(file: string, name: string, maxBytes: number): Promise<s
     if (length > stat.size) throw wrong(`${name} changed while it was read. Offer the skill again.`);
     const text = asText(bytes.subarray(0, length));
     if (text === null) throw wrong(`${name} isn’t plain text. A skill can only have text files.`);
-    return text;
+    // Copied from a skill the Claude runner gave the agent. Off before anybody checks the text.
+    return mendPlaceholders(text);
   } finally {
     await handle.close();
   }

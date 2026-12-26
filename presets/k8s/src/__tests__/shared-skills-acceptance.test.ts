@@ -28,17 +28,25 @@ const STEPS = `1. Open with what the harbour crew agreed.
 ---
 2. Keep “quotes”, naïve ideas, 日本 and a tab:\tas they are.
 3. {{name}} and <b>tags</b> & \\backslashes\\ stay text.
+4. A fee over $50 needs a yes from Dana, up to $5 is fine, and $1,200 never is. $ARGUMENTS, $1 and !\`date\` are text too.
 `;
 const TEMPLATE = '# Weekly call\n\n| Who | What |\n|---|---|\n\n\nThe last line has no end';
 
-/** Whether anything the model was sent has this text, as text. */
-function says(requests: string | string[], text: string): boolean {
-  const has = (value: unknown): boolean =>
-    typeof value === 'string'
-      ? value.includes(text)
-      : typeof value === 'object' && value !== null && Object.values(value).some(has);
-  return [requests].flat().some((body) => has(JSON.parse(body)));
+/**
+ * The Claude runner puts one of these into each `$50`, so that the CLI doesn't take it for
+ * an argument. Nobody sees it, and it is never stored.
+ */
+const JOINER = '\u2060';
+const withoutJoiners = (text: string): string => text.replaceAll(JOINER, '');
+
+/** Every text in what the model was sent. */
+function textsIn(requests: string | string[]): string[] {
+  const from = (value: unknown): string[] =>
+    typeof value === 'string' ? [value] : typeof value === 'object' && value !== null ? Object.values(value).flatMap(from) : [];
+  return [requests].flat().flatMap((body) => from(JSON.parse(body)));
 }
+/** Whether anything the model was sent has this text, as text. */
+const says = (requests: string | string[], text: string): boolean => textsIn(requests).some((t) => withoutJoiners(t).includes(text));
 
 /** The files of a skill in a sandbox. Null when it isn't there. */
 async function onDisk({ skillsDir }: Sandbox, id: string): Promise<Record<string, string> | null> {
@@ -111,7 +119,8 @@ it.for(RUNNERS)(
     expect(files!['template.md']).toBe(TEMPLATE);
     const [, head, text] = /^(---\n(?:.*\n)*?---\n)([^]*)$/.exec(files!['SKILL.md']!)!;
     expect(head).toContain(`description: "${TOLD}"`);
-    expect(text).toBe(STEPS);
+    expect(withoutJoiners(text!)).toBe(STEPS);
+    expect(text!.includes(JOINER)).toBe(runner === 'claude-sdk');
 
     // The same agent, answering somebody who may not use it. The model asks for the skill by its name.
     const forOutsiders = await outsiders.say('write up the call', useIt);
@@ -140,6 +149,39 @@ it.for(RUNNERS)(
     expect(says(shared[0]!, TOLD)).toBe(true);
     expect(says(shared.at(-1)!, STEPS.trim())).toBe(true);
     expect(await outsiders.failed()).toEqual([true, false]);
+  },
+);
+
+it.for(RUNNERS)(
+  'an agent that is asked to change a skill offers it with every amount in it, just as it was, on $runner',
+  { timeout: 120_000 },
+  async ({ runner, propose, skillTool }, { skip }) => {
+    if (runner === 'claude-sdk' && !HAVE_BINARY) skip('the claude binary is not installed');
+    const { person } = await boot();
+    const dana = await person('dana');
+    const { home, chat: open } = await dana.agent('Fern', runner);
+    const chat = await open();
+    const draft = path.join(home, '.skill-draft/weekly-call');
+    /** Fern offers a skill with these steps, and Dana saves what is on the card. Gives back the steps that are stored. */
+    const offerAndSave = async (steps: string, replaces: { replaces?: string }): Promise<string> => {
+      await fs.mkdir(draft, { recursive: true });
+      await fs.writeFile(path.join(draft, 'SKILL.md'), `---\ntitle: Weekly call\ndescription: ${TOLD}\n---\n${steps}`);
+      await chat.say('make that a skill', [{ tool: propose, input: { path: draft, asked: true, ...replaces } }, { text: 'The card is there.' }]);
+      const { offers } = (await dana.web('/api/skill-offers')) as { offers: Offer[] };
+      expect(offers).toHaveLength(1);
+      await dana.web(`/api/skill-offers/${offers[0]!.offerId}`, { method: 'POST', body: { answer: 'save' } });
+      return (await dana.web('/api/skills/weekly-call'))['steps'] as string;
+    };
+    expect(await offerAndSave(STEPS, {})).toBe(STEPS);
+
+    // She asks for one more step. The model writes down what it read, and adds that.
+    const read = await chat.say('the call also ends with a thank you', [{ tool: 'Skill', input: skillTool('weekly-call') }, { text: 'Done.' }]);
+    const [told] = textsIn(read.at(-1)!).filter((t) => t.includes('harbour crew')).slice(-1);
+    const LAST = 'are text too.';
+    const steps = told!.slice(told!.indexOf('1. Open with'), told!.indexOf(LAST) + LAST.length);
+    expect(steps.includes(JOINER)).toBe(runner === 'claude-sdk');
+    expect(await offerAndSave(`${steps}\n5. Thank them.\n`, { replaces: 'weekly-call' })).toBe(`${STEPS}5. Thank them.\n`);
+    expect(await chat.failed()).toEqual([false, false, false]);
   },
 );
 

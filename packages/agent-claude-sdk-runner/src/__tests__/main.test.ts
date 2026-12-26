@@ -5248,7 +5248,7 @@ describe('main()', () => {
           // emits it: folder and frontmatter name are both the derived dir id.
           {
             id: 'cx-linear-1a2b3c4d',
-            files: [{ path: 'SKILL.md', contents: '---\nname: cx-linear-1a2b3c4d\ndescription: Connector linear\n---\nUse the Linear tools.\n' }],
+            files: [{ path: 'SKILL.md', contents: '---\nname: cx-linear-1a2b3c4d\ndescription: Connector linear\n---\nAsk before spending $50.\n' }],
           },
         ]),
       });
@@ -5263,6 +5263,8 @@ describe('main()', () => {
         hookSpecificOutput: { permissionDecision: 'deny' },
       });
       expect(askedHostAbout).toEqual(['weekly-report', 'cx-linear-1a2b3c4d']);
+      // The CLI would take `$50` for an argument (skill-text.ts), also in a connector's note.
+      expect(await fs.readFile(nodePath.join(cfg, 'skills/cx-linear-1a2b3c4d/SKILL.md'), 'utf8')).toContain('spending $\u206050.\n');
     });
   });
 
