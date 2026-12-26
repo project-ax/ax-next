@@ -923,6 +923,9 @@ importers:
       '@ax/chat-orchestrator':
         specifier: workspace:*
         version: link:../chat-orchestrator
+      '@ax/connectors':
+        specifier: workspace:*
+        version: link:../connectors
       '@ax/core':
         specifier: workspace:*
         version: link:../core
@@ -968,6 +971,9 @@ importers:
       '@ax/session-inmemory':
         specifier: workspace:*
         version: link:../session-inmemory
+      '@ax/skills':
+        specifier: workspace:*
+        version: link:../skills
       '@ax/storage-postgres':
         specifier: workspace:*
         version: link:../storage-postgres

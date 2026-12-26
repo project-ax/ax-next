@@ -1,8 +1,24 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { faultLogFields, makeAgentContext, PluginError, type HookBus, type Logger } from '@ax/core';
-import type { MovePair, MoveStore, PlannedPair } from './moves/store.js';
-import { isOnlyUsedBy, type SharingStore } from './sharing/store.js';
-import type { AgentStore } from './store.js';
+import {
+  createLogger,
+  faultLogFields,
+  makeAgentContext,
+  PluginError,
+  type HookBus,
+  type Logger,
+} from '@ax/core';
+import type { Kysely } from 'kysely';
+import type { AgentsDatabase } from './migrations.js';
+import {
+  addToList,
+  createMoveStore,
+  keepsMoves,
+  type MovePair,
+  type MoveStore,
+  type PlannedPair,
+} from './moves/store.js';
+import { createSharingStore, isOnlyUsedBy, type SharingStore } from './sharing/store.js';
+import { createAgentStore, type AgentStore } from './store.js';
 import type { Agent } from './types.js';
 
 // ---------------------------------------------------------------------------
@@ -55,9 +71,12 @@ interface MoveToSharedInput {
   signal?: AbortSignal;
 }
 
+type Addition = PlannedPair & { onlyFromDraft: boolean };
+type LeftOut = MovePair & { reason: string };
+
 interface MoveToSharedOutput {
-  connectors: Array<PlannedPair & { onlyFromDraft: boolean }>;
-  leftOut: Array<MovePair & { reason: string }>;
+  connectors: Addition[];
+  leftOut: LeftOut[];
   skillsMoved: number;
   skipped: number;
   failed: number;
@@ -76,6 +95,9 @@ export interface SharedSkillsMoveDeps {
   moves: MoveStore;
   logger: Logger;
 }
+
+/** What working out the plan needs. Nothing in it writes. */
+type PlanningDeps = Omit<SharedSkillsMoveDeps, 'moves'>;
 
 export interface SharedSkillsMove {
   /** The first try is over, or has taken long enough and goes on by itself. */
@@ -147,7 +169,9 @@ async function moveOn(deps: SharedSkillsMoveDeps, signal: AbortSignal): Promise<
 
   const { agents, unreadable } = await readAgents(deps);
   if (state === 'new') {
-    await moves.savePlan(MOVE, await planConnectors(deps, agents));
+    const plan = await planConnectors(deps, agents);
+    logPlan(logger, agents.length, plan);
+    await moves.savePlan(MOVE, plan.pairs);
   }
   const skills = await bus.call<MoveToSharedInput, MoveToSharedOutput>(
     'skills:move-to-shared',
@@ -184,7 +208,7 @@ async function readAgents({
   agents,
   owners,
   logger,
-}: SharedSkillsMoveDeps): Promise<{ agents: ReadAgent[]; unreadable: Set<string> }> {
+}: PlanningDeps): Promise<{ agents: ReadAgent[]; unreadable: Set<string> }> {
   const ownersOf = await owners.listAllOwners();
   const unreadable = new Set<string>();
   const all = await agents.listAll((agentId, err) => {
@@ -208,13 +232,13 @@ async function readAgents({
 }
 
 /**
- * The connectors to add, before anything moves. Changes nothing. Every one is
- * logged with whether only a draft names it, and every one left out with why.
+ * The connectors to add, before anything moves, and the ones left out with why.
+ * Changes nothing.
  */
 async function planConnectors(
-  { bus, logger }: SharedSkillsMoveDeps,
+  { bus, logger }: PlanningDeps,
   agents: readonly ReadAgent[],
-): Promise<PlannedPair[]> {
+): Promise<{ pairs: Addition[]; leftOut: LeftOut[] }> {
   const plan = await bus.call<MoveToSharedInput, MoveToSharedOutput>(
     'skills:move-to-shared',
     contextFor('system', logger),
@@ -226,23 +250,31 @@ async function planConnectors(
     agentOf.get(c.agentId)?.connectorAttachments.includes(c.connectorId) === false;
   const isExcluded = (c: MovePair) => agentOf.get(c.agentId)!.connectorExclusions.includes(c.connectorId);
   const missing = plan.connectors.filter(isMissing);
-  const pairs = missing.filter((c) => !isExcluded(c));
-  const leftOut = [
-    ...plan.leftOut.filter(isMissing),
-    ...missing.filter(isExcluded).map((c) => ({ ...c, reason: 'excluded' })),
-  ];
+  return {
+    pairs: missing.filter((c) => !isExcluded(c)),
+    leftOut: [
+      ...plan.leftOut.filter(isMissing),
+      ...missing.filter(isExcluded).map((c) => ({ ...c, reason: 'excluded' })),
+    ],
+  };
+}
 
+/** Every connector to add, with whether only a draft names it, and every one left out, with why. */
+function logPlan(
+  logger: Logger,
+  agents: number,
+  { pairs, leftOut }: { pairs: readonly Addition[]; leftOut: readonly LeftOut[] },
+): void {
   for (const { agentId, connectorId, onlyFromDraft } of pairs) {
     logger.info(`${EVENT}planned`, { agentId, connectorId, onlyFromDraft });
   }
   for (const { agentId, connectorId, reason } of leftOut) logLeftOut(logger, { agentId, connectorId }, reason);
   logger.info(`${EVENT}plan`, {
-    agents: agents.length,
+    agents,
     connectors: pairs.length,
     onlyFromDrafts: pairs.filter((p) => p.onlyFromDraft).length,
     leftOut: leftOut.length,
   });
-  return pairs;
 }
 
 const logLeftOut = (logger: Logger, pair: MovePair, reason: string): void =>
@@ -301,8 +333,7 @@ async function addConnectors(
         for (const id of connectorIds) leaveOut(agentId, id, unreadable.has(agentId) ? 'agent-corrupt' : 'agent-gone');
         continue;
       }
-      // As nobody in particular, for a team's agent.
-      const ready = await prepare(agentId, owner ?? 'system', connectorIds);
+      const ready = await prepare(agentId, lookedUpAs(owner), connectorIds);
       for (const [connectorId, outcome] of await moves.addConnectors(MOVE, agentId, ready)) {
         if (outcome === 'attached') count.added += 1;
         else if (outcome !== 'present') leaveOut(agentId, connectorId, outcome);
@@ -314,12 +345,15 @@ async function addConnectors(
   return count;
 }
 
+/** Who a connector is looked up as: nobody in particular, for a team's agent. */
+const lookedUpAs = (ownerUserId: string | null): string => ownerUserId ?? 'system';
+
 /**
  * Looks a connector up as the agent's owner, once per owner. Answers why it
  * can't be added when that would be the same the next time, and throws when it
  * might not be.
  */
-function connectorReader({ bus, logger }: SharedSkillsMoveDeps) {
+function connectorReader({ bus, logger }: Pick<PlanningDeps, 'bus' | 'logger'>) {
   const read = async (userId: string, connectorId: string): Promise<ResolvedConnector | string> => {
     try {
       const connector = await bus.call<{ userId: string; connectorId: string }, ResolvedConnector>(
@@ -371,3 +405,89 @@ async function copySettings(
 
 const contextFor = (userId: string, logger: Logger) =>
   makeAgentContext({ sessionId: 'init', agentId: PLUGIN_NAME, userId, logger });
+
+// ---------------------------------------------------------------------------
+// Looking at it before it happens
+// ---------------------------------------------------------------------------
+
+export type SharedSkillsMovePreview =
+  /** An earlier start drew up the plan. What is left of it is the host's to do. */
+  | { state: 'planned' | 'done' }
+  | {
+      state: 'new';
+      /** Whether a release that has this move ever started on the database. */
+      releaseStarted: boolean;
+      agents: AgentPreview[];
+      /** Agents whose row can't be read. The move passes them by, and doesn't come back to them. */
+      unreadable: string[];
+    };
+
+export interface AgentPreview {
+  agentId: string;
+  displayName: string;
+  /** Null for a team's agent. */
+  ownerUserId: string | null;
+  adds: Array<{ connectorId: string; onlyFromDraft: boolean }>;
+  leavesOut: Array<{ connectorId: string; reason: string }>;
+}
+
+/**
+ * What the move would do to the agents' connectors if it began now, worked out by
+ * its own code. It only reads, and works on a database that no release with this
+ * move has started on. Give it a read-only transaction all the same.
+ *
+ * It asks `bus` what the move asks: `skills:move-to-shared` with `planOnly`, and
+ * `connectors:resolve`.
+ */
+export async function previewSharedSkillsMove(
+  database: Kysely<unknown>,
+  bus: HookBus,
+): Promise<SharedSkillsMovePreview> {
+  const db = database as Kysely<AgentsDatabase>;
+  const releaseStarted = await keepsMoves(db);
+  const state = releaseStarted ? await createMoveStore(db).state(MOVE) : 'new';
+  if (state !== 'new') return { state };
+
+  const deps: PlanningDeps = {
+    bus,
+    agents: createAgentStore(db),
+    owners: createSharingStore(db),
+    // Everything it would log is in the answer.
+    logger: createLogger({ reqId: 'preview', writer: () => {} }),
+  };
+  const { agents, unreadable } = await readAgents(deps);
+  const plan = await planConnectors(deps, agents);
+  const lookUp = connectorReader(deps);
+
+  const previewOf = async ({ agent, facts }: ReadAgent): Promise<AgentPreview> => {
+    const planned = plan.pairs.filter((p) => p.agentId === agent.id);
+    const why = new Map<string, string>();
+    const ready: string[] = [];
+    for (const { connectorId } of planned) {
+      const connector = await lookUp(lookedUpAs(facts.ownerUserId), connectorId);
+      if (typeof connector === 'string') why.set(connectorId, connector);
+      else ready.push(connectorId);
+    }
+    const lists = { attachments: agent.connectorAttachments, exclusions: agent.connectorExclusions };
+    for (const [connectorId, outcome] of addToList(lists, ready).outcomes) {
+      if (outcome !== 'attached') why.set(connectorId, outcome);
+    }
+    return {
+      agentId: agent.id,
+      displayName: agent.displayName,
+      ownerUserId: facts.ownerUserId,
+      adds: planned
+        .filter((p) => !why.has(p.connectorId))
+        .map(({ connectorId, onlyFromDraft }) => ({ connectorId, onlyFromDraft })),
+      leavesOut: [
+        ...plan.leftOut
+          .filter((p) => p.agentId === agent.id)
+          .map(({ connectorId, reason }) => ({ connectorId, reason })),
+        ...[...why].map(([connectorId, reason]) => ({ connectorId, reason })),
+      ],
+    };
+  };
+  const previews: AgentPreview[] = [];
+  for (const agent of agents) previews.push(await previewOf(agent));
+  return { state: 'new', releaseStarted, agents: previews, unreadable: [...unreadable] };
+}

@@ -34,7 +34,7 @@ import { readPersonsSkills } from './user-store.js';
 
 type MovingAgent = SkillsMoveToSharedInput['agents'][number];
 
-/** Everything here but the ids is for `applyMove`. To list a plan, print the ids. */
+/** Everything here but the ids is for `applyMove`. To list a plan, see `previewMoveToShared`. */
 export type MovePlan = ConnectorPlan & SkillPlan;
 
 export type ConnectorPlan = Pick<SkillsMoveToSharedOutput, 'connectors' | 'leftOut'>;
@@ -83,8 +83,9 @@ export interface Skip {
 export async function planMove(
   db: Kysely<SkillsDatabase>,
   agents: readonly MovingAgent[],
+  options?: Parameters<typeof readSkills>[1],
 ): Promise<MovePlan> {
-  const old = await readSkills(db);
+  const old = await readSkills(db, options);
   const attached = await db
     .selectFrom('skills_v1_user_attachments')
     .select(['owner_user_id', 'agent_id', 'skill_id'])
@@ -99,9 +100,49 @@ export async function planSkills(
   return moveSkills(agents, await readSkills(db));
 }
 
+/** A plan by its ids: nothing of what a skill says. */
+export type MovePreview = ConnectorPlan & {
+  renames: Array<Pick<Rename, 'ownerUserId' | 'skillId' | 'newSkillId'>>;
+  /** `hadAlready`: its person has that skill, so no new one is made. */
+  drafts: Array<Pick<DraftMove, 'ownerUserId' | 'agentId' | 'skillId' | 'newSkillId'> & { hadAlready: boolean }>;
+  skipped: Skip[];
+};
+
+/**
+ * What the move would do if it began now, worked out by its own code. It only
+ * reads, and works on a database that no release with this move has started on.
+ */
+export async function previewMoveToShared(
+  database: Kysely<unknown>,
+  agents: readonly MovingAgent[],
+): Promise<MovePreview> {
+  const db = database as Kysely<SkillsDatabase>;
+  const { rows } = await sql<{ there: boolean }>`
+    SELECT EXISTS (
+      SELECT FROM pg_attribute
+      WHERE attrelid = 'skills_v1_user_skills'::regclass AND attname = 'renamed_from' AND NOT attisdropped
+    ) AS there
+  `.execute(db);
+  const plan = await planMove(db, agents, { knowsRenames: rows[0]?.there === true });
+  return {
+    connectors: plan.connectors,
+    leftOut: plan.leftOut,
+    renames: plan.renames.map(({ ownerUserId, skillId, newSkillId }) => ({ ownerUserId, skillId, newSkillId })),
+    drafts: plan.drafts.map(({ ownerUserId, agentId, skillId, newSkillId, becomes }) => ({
+      ownerUserId,
+      agentId,
+      skillId,
+      newSkillId,
+      hadAlready: 'twin' in becomes,
+    })),
+    skipped: plan.skipped,
+  };
+}
+
 type OldSkills = Awaited<ReturnType<typeof readSkills>>;
 
-async function readSkills(db: Kysely<SkillsDatabase>) {
+/** `knowsRenames` is false only before the release that brings the move, which is the first to rename any. */
+async function readSkills(db: Kysely<SkillsDatabase>, { knowsRenames = true } = {}) {
   const text = ['skill_id', 'manifest_yaml', 'bundle_tree_sha', bodyDigest] as const;
   return {
     company: await db
@@ -111,7 +152,8 @@ async function readSkills(db: Kysely<SkillsDatabase>) {
       .execute(),
     personal: await db
       .selectFrom('skills_v1_user_skills')
-      .select([...text, 'owner_user_id', 'default_attached', 'renamed_from'])
+      .select([...text, 'owner_user_id', 'default_attached'])
+      .$if(knowsRenames, (q) => q.select('renamed_from'))
       .orderBy('skill_id')
       .execute(),
     // The oldest first: when two have the same name, that one keeps it.

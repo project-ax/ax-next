@@ -1,4 +1,4 @@
-export { createConnectorsPlugin } from './plugin.js';
+export { createConnectorsPlugin, resolveConnector } from './plugin.js';
 export type { ConnectorsConfig } from './plugin.js';
 export {
   AuthorizeAgentOutputSchema,

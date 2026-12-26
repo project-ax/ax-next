@@ -54,3 +54,5 @@ export { parseSkillManifest } from './manifest.js';
 export type { ManifestCode, ParsedManifest, ParseResult } from './manifest.js';
 
 export { createSkillsPlugin, type SkillsPluginConfig } from './plugin.js';
+// For `ax-next admin preview-shared-skills`, which has no plugin running to ask.
+export { previewMoveToShared, type MovePreview } from './move-to-shared.js';

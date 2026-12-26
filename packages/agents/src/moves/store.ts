@@ -76,6 +76,14 @@ const pairName = (move: string, agentId: string, connectorId: string): string =>
 
 const isPairOf = (move: string) => sql<boolean>`starts_with(name, ${`${move}:`})`;
 
+/** False on a database that no release with a move has started on. */
+export async function keepsMoves(db: Kysely<AgentsDatabase>): Promise<boolean> {
+  const { rows } = await sql<{ there: boolean }>`
+    SELECT to_regclass('agents_v1_moves') IS NOT NULL AS there
+  `.execute(db);
+  return rows[0]?.there === true;
+}
+
 export function createMoveStore(db: Kysely<AgentsDatabase>): MoveStore {
   return {
     async underLock(move, run) {
@@ -145,23 +153,11 @@ export function createMoveStore(db: Kysely<AgentsDatabase>): MoveStore {
         const owners = await createSharingStore(trx).listOwners(agentId);
         const mayHave = (onlyFor: string | null | undefined) =>
           onlyFor == null || isOnlyUsedBy(onlyFor, agent, owners);
-        const next = [...attachments];
-        for (const id of connectorIds) {
-          const outcome = next.includes(id)
-            ? 'present'
-            : exclusions.includes(id)
-              ? 'excluded'
-              : !open.has(id)
-                ? 'removed'
-                : !mayHave(open.get(id))
-                  ? 'others-use-agent'
-                  : next.length >= CONNECTOR_ATTACHMENTS_MAX
-                    ? 'attachment-cap'
-                    : 'attached';
-          if (outcome === 'attached') next.push(id);
-          outcomes.set(id, outcome);
-        }
-        return { attachments: next, exclusions };
+        const added = addToList({ attachments, exclusions }, connectorIds, (id) =>
+          !open.has(id) ? 'removed' : !mayHave(open.get(id)) ? 'others-use-agent' : undefined,
+        );
+        for (const [id, outcome] of added.outcomes) outcomes.set(id, outcome);
+        return { attachments: added.attachments, exclusions };
       });
       try {
         await edit;
@@ -184,6 +180,30 @@ export function createMoveStore(db: Kysely<AgentsDatabase>): MoveStore {
       });
     },
   };
+}
+
+/**
+ * An agent's list with these connectors added, and what became of each, in the
+ * order they come. `since` says what happened to one after it was planned.
+ */
+export function addToList(
+  { attachments, exclusions }: { attachments: readonly string[]; exclusions: readonly string[] },
+  connectorIds: readonly string[],
+  since: (connectorId: string) => 'removed' | 'others-use-agent' | undefined = () => undefined,
+): { attachments: string[]; outcomes: Map<string, AddOutcome> } {
+  const next = [...attachments];
+  const outcomes = new Map<string, AddOutcome>();
+  const outcomeOf = (id: string): AddOutcome => {
+    if (next.includes(id)) return 'present';
+    if (exclusions.includes(id)) return 'excluded';
+    return since(id) ?? (next.length >= CONNECTOR_ATTACHMENTS_MAX ? 'attachment-cap' : 'attached');
+  };
+  for (const id of connectorIds) {
+    const outcome = outcomeOf(id);
+    if (outcome === 'attached') next.push(id);
+    outcomes.set(id, outcome);
+  }
+  return { attachments: next, outcomes };
 }
 
 /** Close pairs, and answer which of them were still open, each with whom it is only for. */

@@ -1,4 +1,6 @@
 export { createAgentsPlugin } from './plugin.js';
+// For `ax-next admin preview-shared-skills`, which has no plugin running to ask.
+export { previewSharedSkillsMove, type SharedSkillsMovePreview } from './shared-skills-move.js';
 export {
   runAgentsMigration,
   type AgentsDatabase,
