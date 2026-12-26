@@ -10,7 +10,8 @@
 //
 // Part of a title can be the name somebody gave themselves. It becomes one line of
 // visible text here, whatever the host sent, and `buildSkillMd` keeps it from ending
-// the frontmatter.
+// the frontmatter. A description becomes one line too: the list has a line for each
+// skill, so a second one could pass for another skill, or for a heading of the prompt.
 // ---------------------------------------------------------------------------
 
 import { clampCodeUnits } from '@ax/core';
@@ -46,9 +47,11 @@ function frontOf({ id, title }: Pick<ToldSkill, 'id' | 'title'>): string {
   return told === '' || told.toLowerCase() === titleOf({ id }).toLowerCase() ? '' : `${told}${AFTER_TITLE}`;
 }
 
-/** `Supplier check: Compares…`, or just the description when the id says the title already. */
+const onOneLine = (text: string): string => text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+
+/** `Supplier check: Compares…`, or just the description when the id says the title already. On one line. */
 export function withToldTitle(skill: Pick<ToldSkill, 'id' | 'title'>, description: string): string {
-  return `${frontOf(skill)}${description}`;
+  return `${frontOf(skill)}${onOneLine(description)}`;
 }
 
 /** A skill's SKILL.md with its listed title in front of its own description. As it is when there is none to change. */
@@ -76,7 +79,7 @@ export function withoutToldTitle(manifestYaml: string, told: readonly ToldSkill[
     .filter((skill) => replaces === undefined || skill.id === replaces)
     .map((skill) => ({ skill, front: frontOf(skill) }))
     // Some begin their own words like that. Then only the first of two is ours.
-    .filter(({ skill, front }) => description.startsWith(skill.description.startsWith(front) ? `${front}${front}` : front))
+    .filter(({ skill, front }) => description.startsWith(onOneLine(skill.description).startsWith(front) ? `${front}${front}` : front))
     .reduce((longest, { front }) => (front.length > longest.length ? front : longest), '');
   const own = description.slice(front.length);
   return front === '' || own.trim() === '' ? manifestYaml : editSkillManifest(manifestYaml, { description: own });
