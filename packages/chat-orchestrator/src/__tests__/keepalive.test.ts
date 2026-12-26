@@ -339,9 +339,13 @@ describe('chat-orchestrator keepalive', () => {
       await vi.advanceTimersByTimeAsync(0); // drain spawn, then run the turn-end immediate → arm reaper
       await p;
 
+      const listening = (): Promise<{ listening: boolean }> =>
+        h.bus.call('agent:is-listening', ctxWith({ sessionId: 'host', reqId: 'r' }), { sessionId: 's-1' });
       expect(queued.filter((q) => q.type === 'cancel')).toHaveLength(0);
+      expect(await listening()).toEqual({ listening: true });
       await vi.advanceTimersByTimeAsync(1_000);      // idle window elapses → graceful cancel
       expect(queued.filter((q) => q.type === 'cancel')).toHaveLength(1);
+      expect(await listening()).toEqual({ listening: false }); // it reads nothing after its cancel
       expect(hk.state.kills).toBe(0);
       await vi.advanceTimersByTimeAsync(500);        // grace elapses → force kill
       expect(hk.state.kills).toBe(1);
@@ -406,10 +410,17 @@ it('preserves the new stream binding while retiring the previous host session', 
   expect(reqIdDuringOpen).toBe('restart-request');
 });
 
-it('listens in the sandboxes it opened until they are gone, and in none from before a restart', async () => {
+it('listens in the sandboxes it opens until they are gone, and in none from before a restart', async () => {
   const hdl = makeHandle();
+  let beforeOpen: boolean | undefined;
+  let refuse = false;
   const h = await createTestHarness({ services: {
-    'agents:resolve': async () => ({ agent: { ...TEST_AGENT } }),
+    'agents:resolve': async (ctx) => {
+      // The conversation can name this sandbox already. Its first message is on its way.
+      beforeOpen = await listening(ctx.sessionId);
+      if (refuse) throw new Error('no such agent');
+      return { agent: { ...TEST_AGENT } };
+    },
     'session:queue-work': async () => ({ cursor: 0 }),
     'session:terminate': async () => ({}),
     'sandbox:open-session': async () => {
@@ -427,10 +438,15 @@ it('listens in the sandboxes it opened until they are gone, and in none from bef
   expect(await listening('previous-host-session')).toBe(false);
   fireTurnEnd(h.bus, 'mine', 'r1');
   await h.bus.call('agent:invoke', ctxWith({ sessionId: 'mine', reqId: 'r1' }), { message: { role: 'user', content: 'hi' } });
-  expect(duringOpen).toBe(true);
+  expect({ beforeOpen, duringOpen }).toEqual({ beforeOpen: true, duringOpen: true });
   expect(await listening('mine')).toBe(true);
   hdl.forceExit();
   await vi.waitFor(async () => expect(await listening('mine')).toBe(false));
+
+  refuse = true;
+  const refused = await h.bus.call<unknown, AgentOutcome>('agent:invoke', ctxWith({ sessionId: 'never-opened', reqId: 'r2' }), { message: { role: 'user', content: 'hi' } });
+  expect([refused.kind, beforeOpen]).toEqual(['terminated', true]);
+  expect(await listening('never-opened')).toBe(false);
 });
 
 // TASK-811 — a connector attached to (or detached from) the agent mid-chat must
@@ -1984,7 +2000,7 @@ describe('TASK-860: a replaced api-key reaches the warm session on its next turn
     };
 
     return {
-      vault, handles, turn, events, injectedAtQueue, terminated, logs, proxyTables,
+      bus: h.bus, vault, handles, turn, events, injectedAtQueue, terminated, logs, proxyTables,
       releaseClose: () => releaseClose?.(),
       endTurn: (sessionId: string, reqId: string) => fireTurnEnd(h.bus, sessionId, reqId),
       get closeIsPending() { return releaseClose !== undefined; },
@@ -2076,6 +2092,10 @@ describe('TASK-860: a replaced api-key reaches the warm session on its next turn
     const fresh = t.injectedAtQueue.at(-1)!;
     expect(fresh.sessionId).toBe('s-2');
     expect(fresh.injected.some((v) => v.endsWith('#key-v2'))).toBe(true);
+    // It runs no more turns, so nothing is left for it to read.
+    const listening = (sessionId: string): Promise<{ listening: boolean }> =>
+      t.bus.call('agent:is-listening', ctxWith({ sessionId: 'host', reqId: 'r' }), { sessionId });
+    expect([await listening('s-1'), await listening('s-2')]).toEqual([{ listening: false }, { listening: true }]);
     for (const hk of t.handles) hk.forceExit();
   });
 

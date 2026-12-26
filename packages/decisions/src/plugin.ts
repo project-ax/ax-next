@@ -20,6 +20,7 @@ import {
   listeningSession,
   createAttendanceResolver,
   CONVERSATION_METADATA_HOOK,
+  IS_LISTENING_HOOK,
 } from './attendance.js';
 import { deliverResolution, SESSION_QUEUE_HOOK, validContinuationReqId } from './delivery.js';
 import { reclaimStrandedReplays, runDueDeliveries, runDueReplays, sweepExpired } from './expiry.js';
@@ -311,6 +312,12 @@ export function createDecisionsPlugin(opts?: DecisionsPluginOptions): Plugin {
             'Attendance cannot be derived from the conversation channel; every held ' +
             'call is treated as unattended (the fail-safe) and approvals replay ' +
             'host-side instead of returning to a warm agent.',
+        },
+        {
+          hook: IS_LISTENING_HOOK,
+          degradation:
+            'A session counts as there when the conversation names it. One lost with a ' +
+            'host restart is still named, so an answer queued for it is read by nobody.',
         },
         {
           hook: SESSION_QUEUE_HOOK,

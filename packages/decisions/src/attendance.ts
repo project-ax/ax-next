@@ -143,10 +143,6 @@ export const IS_LISTENING_HOOK = 'agent:is-listening';
  * the page waits for the reply forever. So we ask the one that runs them. When
  * it can't say, the session counts as gone, the safe direction above. Without
  * one (`@ax/chat-orchestrator` isn't loaded) the row is all there is.
- *
- * Asked with `hasService` and not declared in the manifest: nothing here needs
- * it at boot, and a declared edge to the orchestrator closes a cycle as soon as
- * something it reaches calls us (TASK-759, `@ax/usage-limits`).
  */
 export async function listeningSession(
   bus: HookBus,

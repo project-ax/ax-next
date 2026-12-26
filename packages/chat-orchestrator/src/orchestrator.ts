@@ -2699,13 +2699,18 @@ export function createOrchestrator(
   // Dropped wherever `augmentGenBySession` is. Same single-replica posture.
   const spawnModeBySession = new Map<string, SpawnMode>();
 
-  // Whether what is put in a session's inbox now will be read. The store calls a
+  // The session an invoke will open its sandbox under, from the invoke's first
+  // moment until the open starts. The conversation can name it all that time.
+  const sessionsToOpen = new Set<string>();
+
+  // Whether what is put in a session's inbox will be read. The store calls a
   // session alive until somebody ends it, and nobody does for one whose sandbox
   // went with a host restart, or that an earlier host process ran (a message
   // reopens those, `host-session-lost`). So it has to be one that this process
-  // opened and hasn't seen end, and that isn't being closed.
+  // opened and hasn't seen end, or is about to open, and that isn't being closed.
   function isListening(sessionId: string): boolean {
-    return spawnModeBySession.has(sessionId) && !respawnSessions.has(sessionId);
+    const isOurs = spawnModeBySession.has(sessionId) || sessionsToOpen.has(sessionId) || openingSessions.has(sessionId);
+    return isOurs && !respawnSessions.has(sessionId) && !cancelledSessions.has(sessionId);
   }
 
   /**
@@ -4391,6 +4396,7 @@ export function createOrchestrator(
     input: AgentInvokeInput,
   ): Promise<AgentOutcome> {
     pendingMessageReqIds.add(ctx.reqId);
+    sessionsToOpen.add(ctx.sessionId);
     if (ctx.conversationId !== undefined) {
       invokeConversationByReqId.set(ctx.reqId, ctx.conversationId);
     }
@@ -4428,6 +4434,7 @@ export function createOrchestrator(
       return outcome;
     } finally {
       pendingMessageReqIds.delete(ctx.reqId);
+      sessionsToOpen.delete(ctx.sessionId);
       stopRequestedReqIds.delete(ctx.reqId);
       invokeConversationByReqId.delete(ctx.reqId);
       resumeSeqAtInvokeStart.delete(ctx.reqId);
@@ -6323,6 +6330,8 @@ export function createOrchestrator(
     // turn of another mode routed here meanwhile is refused, not queued in.
     // The finally below drops it if the open fails.
     spawnModeBySession.set(sessionId, spawnModeOf(ctx));
+    // From here its record says it is there, and is dropped when it ends.
+    sessionsToOpen.delete(sessionId);
 
     // 6. Open the sandbox. sandbox:open-session internally calls
     //    session:create (minting the session + token AND writing the v2

@@ -619,6 +619,7 @@ describe('@ax/preset-k8s wiring', () => {
       // agent is there to make it. Named, unlike `tool:execute:<name>`.
       'connectors:call-tool',
       'conversations:get-metadata',
+      'agent:is-listening',
       'session:queue-work',
     ]);
   });
