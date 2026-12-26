@@ -1123,7 +1123,8 @@ talk yourself into it.
       still on Dana's.
     - Menu, **Delete**. It asks `Delete Harbour note?` and says `Your agents will forget
       it.` Say yes. She's back on the list without it, and in a chat that was open all
-      along Fern doesn't know it at the next message.
+      along Fern doesn't have it any more at the next message. If it used the skill in
+      that same chat, what it wrote then is still there, and it may write that way again.
 
 ### A hundred skills, for walk 8
 
