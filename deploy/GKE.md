@@ -1664,9 +1664,10 @@ in full.
 
 - **`== 1. Company skills, which everyone's agents will have`.** Where
   `every_agent_has_it` is `f`, only the agents it was attached to had it until
-  now. Go through those with an admin. One that isn't fit for everyone can be
-  deleted under Settings → Skills before the release. If only one agent should do
-  it, its steps belong in that agent's Instructions.
+  now. Go through those with an admin. One that isn't fit for everyone has to go
+  before the release: take it off its agents, then delete it under Settings →
+  Skills (the old release refuses while an agent still has it). If only one agent
+  should do that job, its steps belong in that agent's Instructions.
 - **`== 2. Bots in Slack channels that lose a private skill when someone from outside asks`.**
   One row for each skill of the person the bot runs as (`runs_as`).
   `has_answered_outsiders` is `t` where that has really happened. Ask that person

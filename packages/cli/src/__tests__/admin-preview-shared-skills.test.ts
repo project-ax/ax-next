@@ -49,7 +49,7 @@ beforeAll(async () => {
   await server.query('CREATE DATABASE seeded');
   await seed();
   await closeAll();
-}, 180_000);
+}, 120_000);
 
 afterEach(closeAll);
 
