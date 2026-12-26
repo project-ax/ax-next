@@ -338,7 +338,7 @@ describe('skill-crystallization wiring canary (TASK-178)', () => {
     // A real model made a skill of a door's code, because it was asked for in many
     // chats. A skill can be shared with everyone.
     expect(p).toContain('- A plain fact, however often they ask for it: a code, a price, a phone number, an address.');
-    expect(p).toContain("If the steps come down to giving one answer, it's a fact.");
+    expect(p).toContain("If all there is to do is give an answer you already know, it's a fact.");
     expect(p).toContain('Never include a password, a key, or a code that opens something.');
 
     // Nothing new since the last completed pass: stop after one search. "On or

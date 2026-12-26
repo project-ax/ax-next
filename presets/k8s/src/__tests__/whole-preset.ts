@@ -74,7 +74,7 @@ export interface WholePreset {
 
 /** The folder for a draft that this request's operating notes name. */
 const draftFolder = (request: string, id: string): string => {
-  const told = /Write it to `([^`]+)<id>\/SKILL\.md`/.exec(request)?.[1];
+  const told = /`(\/[^`]+)<id>\/SKILL\.md`/.exec(request)?.[1];
   if (told === undefined) throw new Error('the model was told no folder for a draft');
   return told + id;
 };

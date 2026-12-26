@@ -1206,17 +1206,21 @@ above deletes it, so teach it again.)
    remembers the correction. Then, as the admin: **Settings → Routines → Workspace
    defaults**, **Edit skill-reflection**, set **Interval** to `10m`, and save. Within ten
    minutes each agent runs one.
-   - While it runs, the agent's page says `Looking back at recent work`.
+   - Open the agent's page while it runs (it takes half a minute): under **Activity** it
+     says `Looking back at recent work`. A page that was already open keeps saying
+     `Resting`.
    - Afterwards Dana's Today has at most **one** new line for this agent under **While you
      were away**: a skill for that job. Read all of it. It's about the job that came back,
      not about one case (no names, dates or amounts), and it would make sense to an agent
-     that wasn't there.
+     that wasn't there. A single fact isn't a job: a code or a price that people keep
+     asking for belongs in the agent's memory.
    - Say **No** to it. The next runs don't offer it again, and one with nothing new to
      look at doesn't start at all.
    - An agent that Sam can use too never runs one. Neither does one with **Suggest
      skills** off (its settings, under **Advanced**).
-   - Read at least five of these, from different agents, before a release. Nobody has seen
-     what a real model does with this prompt yet.
+   - After a change to its prompt, read at least five of these, from different agents,
+     before a release. On 2026-12-26, nine first ones gave five times nothing, three good
+     skills, and one that was only a door's code. The prompt names that case since.
    - Set **Interval** back to `7d`.
 4. **One real Anthropic call.** On an agent with an Anthropic model, send `say hi`, and
    get an answer. That's the whole walk. The Claude CLI gets its key from a helper now,
