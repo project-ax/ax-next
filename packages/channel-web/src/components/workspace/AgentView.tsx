@@ -75,7 +75,7 @@ import { continuationActions } from '@/lib/continuation-actions';
 import { asExpired, sendableFiles, type SendableAttachment } from '@/lib/workspace-attachments';
 import { messageText, shownText } from '@/lib/skill-line';
 import { lookAgain, nothingLeft, type PickedSkill } from '@/lib/skill-picks';
-import { addToDraft, changeDraft, chatPlace, clearSent, dropArrived, maybeArrived, moveDraft, nextMoment, readDraft, type Draft, type Lost, type Written } from '@/lib/workspace-draft-store';
+import { addToDraft, changeDraft, changeLost, chatPlace, clearSent, dropArrived, maybeArrived, moveDraft, nextMoment, readDraft, type Draft, type Lost, type Written } from '@/lib/workspace-draft-store';
 import type { PhaseKind } from '@/server/types';
 import { STOPPED_NOTICE, STOP_COPY, STOP_FALLBACK_MS } from './stop-copy';
 import { AgentConversation, approvalReadFrom, type ApprovalRead } from './AgentConversation';
@@ -98,7 +98,7 @@ import type {
   ThreadMessage,
   ThreadVisual,
 } from '@/lib/workspace-api';
-import type { ThreadArtifact } from '@/lib/workspace-types';
+import type { ThreadArtifact, ThreadAttachment } from '@/lib/workspace-types';
 import {
   workspaceGrantActions,
   type WorkspaceGrant,
@@ -328,31 +328,48 @@ const KICKOFF_FAILED_COPY =
 
   The failure direction is the cosmetic one: a miss leaves the doubling we had
   before; a false hit needs an unanswered identical message directly above the
-  new one, and still shows that message once. Same words AND the same number of
-  files, because a message that carried a file is not the file-less one before it.
+  new one, and still shows that message once. Same words AND the same files,
+  because a message that carried a file is not the one before it without it, or
+  with another. The chat knows a file by the id it went out with.
 */
 function hasDurableCopy(thread: readonly ThreadMessage[], sent: Lost): boolean {
   const last = thread.findLast((m) => m.kind === 'user' || m.kind === 'agent' || m.kind === 'steps');
   return last !== undefined && isLike(last, sent);
 }
 
-const isLike = (m: ThreadMessage, sent: Lost): boolean =>
-  m.kind === 'user' && (m.asSent ?? m.text) === sent.text.trim() && (m.attachments?.length ?? 0) === sent.attachments.length;
+/** The same words with the same files, not only as many: another file is never taken for one that got lost. */
+const isSame = (text: string, files: readonly Pick<ThreadAttachment, 'attachmentId'>[], sent: Lost): boolean =>
+  text === sent.text.trim() && files.length === sent.attachments.length && files.every((f) => sent.attachments.some((s) => s.attachmentId === f.attachmentId));
+const isLike = (m: ThreadMessage, sent: Lost): boolean => m.kind === 'user' && isSame(m.asSent ?? m.text, m.attachments ?? [], sent);
+/** What is known of one that seemed lost, once `next` goes out after it. From then on that one can be `next`. */
+const afterNext = (next: Lost) => (lost: Lost): Lost =>
+  lost.written?.chat === next.written?.chat && isSame(next.text.trim(), next.attachments, lost) ? { ...lost, since: (lost.since ?? 0) + 1 } : lost;
 
 /**
  * Where a message that went out is in a chat, whatever came after it: the one like it that wasn't there when it was
- * sent. In a chat it was to begin, that is the first one. -1 when it isn't there, or when nobody can say.
+ * sent. In a chat it was to begin, that is the first one. -1 when it isn't there, or when nobody can say: one that this
+ * page sent later is never taken for it.
  */
 function placeIn({ conversationId, thread }: Pick<AgentDetail, 'conversationId' | 'thread'>, sent: Lost): number {
-  const { notThis, notIn, written } = sent;
+  const { notThis, notIn, written, since = 0 } = sent;
   if (conversationId === null || written === undefined) return -1;
   if (notIn !== undefined) {
     const first = thread.findIndex((m) => m.kind === 'user');
-    return first !== -1 && !notIn.has(conversationId) && isLike(thread[first]!, sent) ? first : -1;
+    return first !== -1 && since === 0 && !notIn.has(conversationId) && isLike(thread[first]!, sent) ? first : -1;
   }
   if (notThis === undefined || written.chat !== conversationId) return -1;
-  return thread.findLastIndex((m) => isLike(m, sent) && !notThis.has(m.id));
+  const like = thread.flatMap((m, at) => (isLike(m, sent) && !notThis.has(m.id) ? [at] : []));
+  return like.length > since ? like.at(-1)! : -1;
 }
+
+/**
+ * Whether one that isn't found in a chat that was just read (`placeIn`) can have arrived all the same: there is one like
+ * it there that can be it, or a chat has begun since that it can have begun. Whoever wrote it knows.
+ */
+const canHaveArrived = (read: AgentDetail, sent: Lost): boolean =>
+  sent.notIn !== undefined
+    ? chatsFromDetail(read).some((c) => sent.notIn?.has(c.id) === false)
+    : read.thread.some((m) => isLike(m, sent) && sent.notThis?.has(m.id) !== true);
 
 /** What came of the message at `at`. A reply that broke off leaves an error, whatever there is of it. */
 function cameOf(thread: readonly ThreadMessage[], at: number): 'a reply' | 'half a reply' | 'nothing yet' {
@@ -1758,17 +1775,20 @@ export function AgentView({
       the list is carried across rather than emptied here. `post` below is what
       makes the ids unusable for a resend; see `sent`.
     */
+    const { text, attachments, written, conversationId } = pendingReply;
+    // What they wrote there has begun this chat. One like it from here, that seemed lost, hasn't.
+    if (written !== undefined) changeLost(agentId, afterNext({ text, attachments, written: { ...written, chat: null } }));
     putSent({
-      text: pendingReply.text,
-      attachments: pendingReply.attachments,
+      text,
+      attachments,
       resendable: false,
       ...(pendingReply.hidden === true ? { hidden: true } : {}),
-      ...(pendingReply.written !== undefined ? { notThis: new Set<string>(), written: { ...pendingReply.written, begun: nextMoment(), chat: pendingReply.conversationId } } : {}),
+      ...(written !== undefined ? { notThis: new Set<string>(), written: { ...written, begun: nextMoment(), chat: conversationId } } : {}),
     });
     setLeftOut(pendingReply.leftOut ?? []);
     onPendingReplyConsumed?.();
     void streamFrom(pendingReply.reqId);
-  }, [pendingReply, streamFrom, onPendingReplyConsumed, aimAt, clearLastTurn, giveBack, putSent]);
+  }, [agentId, pendingReply, streamFrom, onPendingReplyConsumed, aimAt, clearLastTurn, giveBack, putSent]);
 
   /*
     A page opened or reloaded mid-turn. The runner stores a reply only when it
@@ -1794,7 +1814,7 @@ export function AgentView({
         One that didn't go out makes way for this one. It goes back in the box once this one is out of it, or it would
         be part of it, and then to the box on screen: this message can be what starts a chat.
       */
-      const older = takeUnsent();
+      let older = takeUnsent();
       // One that did, and whose reply broke off, is in the chat. The page may not have read it from there yet.
       if (again === undefined && sentRef.current?.resendable === false) readAimed();
       const giveOlder = (chat = older?.chat ?? null) => {
@@ -1845,6 +1865,8 @@ export function AgentView({
         turn = { ...(shownNow() ?? turn), text: withSkillsOf(now.there) };
         if (isShown) putSent(turn);
       }
+      older = older && { ...older, lost: older.lost.map(afterNext(turn)) };
+      changeLost(agentId, afterNext(turn));
       let reply: Awaited<ReturnType<typeof workspaceApi.sendMessage>>;
       try {
         reply = await workspaceApi.sendMessage({
@@ -2013,13 +2035,9 @@ export function AgentView({
     setSending(false);
     if (left !== leftRef.current || read === 'old') return;
     if (read === null) return changeDraft(place, () => ({ problem: NOT_RESENT_COPY }));
-    const { agent, thread, liveReqId } = read;
-    const chats = chatsFromDetail(read);
+    const { agent, liveReqId } = read;
     const now = readDraft(place).lost;
-    // One that was to begin a chat isn't looked for in those that have begun since.
-    const canBeThere = (m: Lost) =>
-      m.notIn !== undefined ? chats.some((c) => m.notIn?.has(c.id) === false) : m.notThis === undefined && thread.some((t) => isLike(t, m));
-    if (now.some(canBeThere)) return changeDraft(place, () => ({ problem: maybeArrived(agent.name), lost: [] }));
+    if (now.some((m) => canHaveArrived(read, m))) return changeDraft(place, () => ({ problem: maybeArrived(agent.name), lost: [] }));
     // A reply this page has never followed begins by itself now, and it can be the answer to this.
     if (now.length !== box.lost.length || (liveReqId != null && !followed.has(liveReqId))) return;
     clearSent(place, box);
@@ -2070,11 +2088,11 @@ export function AgentView({
       void post({ ...(turn.written ?? { text: turn.text.trim(), skills: [], begun: nextMoment(), chat: from }), files: [] }, turn);
       return;
     }
-    if (turn.notThis === undefined && read.thread.some((m) => isLike(m, turn))) {
-      // The page was behind when it went out, so this can be that one or one before it. Whoever wrote it knows.
+    if (canHaveArrived(read, turn)) {
       giveBack();
       setTurnError(null);
-      changeDraft(chatPlace(agentId, turn.written.chat), () => ({ problem: maybeArrived(read.agent.name) }));
+      // The next Send is their answer.
+      changeDraft(chatPlace(agentId, turn.written.chat), () => ({ problem: maybeArrived(read.agent.name), lost: [] }));
       return;
     }
     putSent(null);

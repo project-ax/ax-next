@@ -24,7 +24,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { withoutSkills, withSkills, type PickedSkill } from './skill-picks';
-import type { WorkspaceAttachment } from './workspace-attachments';
+import type { SendableAttachment, WorkspaceAttachment } from './workspace-attachments';
 
 /** A file of the draft, with its bytes, so that an upload can be tried again without picking it again. */
 export interface DraftFile extends WorkspaceAttachment {
@@ -34,13 +34,15 @@ export interface DraftFile extends WorkspaceAttachment {
 /** A message that went out and seemed to be lost: all the agent gets, its files, and how to know it if it did arrive. */
 export interface Lost {
   text: string;
-  attachments: readonly unknown[];
+  attachments: readonly SendableAttachment[];
   /** What was in its chat before it, by id. Not there when the page was behind, and couldn't say. */
   notThis?: ReadonlySet<string> | undefined;
   /** Only when it was to begin a chat: the chats there were already, by id. */
   notIn?: ReadonlySet<string> | undefined;
   /** What it was written as, and in which chat. */
   written?: Written & { chat: string | null };
+  /** How many just like it this page has sent there since. That many of those the chat has aren't this one. */
+  since?: number;
 }
 
 export interface Draft {
@@ -57,7 +59,7 @@ export interface Draft {
   sending: boolean;
   /** Why it didn't go. */
   problem: string | null;
-  /** The messages among these words, each for as long as it stands there whole. One can turn out to have arrived. */
+  /** The messages among these words, each for as long as its own are all there. One can turn out to have arrived. */
   lost: readonly Lost[];
 }
 
@@ -133,16 +135,33 @@ export function clearSent(place: Place, sent: Written): void {
   }));
 }
 
+/** All the message boxes of an agent that have something in them. */
+const boxesOf = (agentId: string): [Place, Draft][] => {
+  const itsPlaces = `${JSON.stringify([agentId]).slice(0, -1)},`;
+  return [...drafts].filter(([place]) => place.startsWith(itsPlaces));
+};
+
+/** Changes what is known of the messages in an agent's boxes that seemed to be lost. */
+export function changeLost(agentId: string, change: (lost: Lost) => Lost): void {
+  for (const [place, draft] of boxesOf(agentId)) if (draft.lost.length > 0) changeDraft(place, ({ lost }) => ({ lost: lost.map(change) }));
+}
+
 /** Words without those of one message among them, as {@link addToDraft} puts them together. */
 const without = (words: string, message: string): string =>
   message === '' ? words : `\n\n${words}\n\n`.replace(`\n\n${message}\n\n`, () => '\n\n').slice(2, -2);
 
-/** A message that turns out to have arrived leaves whichever box of its agent it is in. What is there besides stays. */
+/** Whether a message that came back stands among these words as it was sent. Not when somebody has written on in it. */
+const isWhole = (words: string, { written }: Lost): boolean =>
+  written !== undefined && (written.text === '' || without(words, written.text) !== words);
+
+/**
+ * A message that turns out to have arrived leaves whichever box of its agent it is in. What is there besides stays, and
+ * so does all of it when somebody has written on in it: then it is theirs to say whether it goes out.
+ */
 export function dropArrived(agentId: string, hasArrived: (lost: Lost) => boolean): void {
-  const itsPlaces = `${JSON.stringify([agentId]).slice(0, -1)},`;
-  for (const [place, draft] of [...drafts]) {
-    if (!place.startsWith(itsPlaces)) continue;
+  for (const [place, draft] of boxesOf(agentId)) {
     for (const lost of draft.lost.filter(hasArrived)) {
+      if (!isWhole(readDraft(place).text, lost)) continue;
       changeDraft(place, (now) => ({
         text: without(now.text, lost.written?.text ?? ''),
         files: now.files.filter((f) => lost.written?.files.some((s) => s.id === f.id) !== true),
@@ -166,7 +185,7 @@ export function setDraft(agentId: string, conversationId: string | null, value: 
   changeDraft(chatPlace(agentId, conversationId), ({ lost }) => ({
     text: value,
     problem: null,
-    lost: lost.filter(({ written }) => written !== undefined && without(value, written.text) !== value),
+    lost: lost.filter(({ written }) => written !== undefined && written.text !== '' && value.includes(written.text)),
   }));
 }
 

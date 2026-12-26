@@ -9,7 +9,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useState } from 'react';
 import { workspaceApi, WorkspaceApiError, type AgentDetail, type ThreadMessage } from '@/lib/workspace-api';
 import { uploadAttachment } from '@/lib/attachment-upload';
-import { getDraft, resetDraftsForTest, setDraft } from '@/lib/workspace-draft-store';
+import { chatPlace, getDraft, pickSkill, readDraft, resetDraftsForTest, setDraft } from '@/lib/workspace-draft-store';
 import type { SidebarChatCommand } from '@/lib/sidebar-chats';
 import { AgentView } from '../AgentView';
 
@@ -100,7 +100,7 @@ beforeEach(() => {
     if (conversationId === null) chats.push({ id, thread: [], live: null });
     newest(id).live = reqId;
     const save = () =>
-      chat(id).thread.push({ kind: 'user', id: `u-${reqId}`, text, ...(attachmentIds.length > 0 ? { attachments: attachmentIds.map((attachmentId) => ({ attachmentId, displayName: 'notes.pdf', mediaType: 'application/pdf' })) } : {}) } as ThreadMessage);
+      chat(id).thread.push({ kind: 'user', id: `u-${reqId}`, text, ...(attachmentIds.length > 0 ? { attachments: attachmentIds.map((attachmentId) => ({ attachmentId, displayName: attachmentId, mediaType: 'application/pdf' })) } : {}) } as ThreadMessage);
     if (savesAtOnce) save();
     else later = save;
     if (how !== 'answered') throw lost;
@@ -117,7 +117,8 @@ afterEach(() => vi.restoreAllMocks());
 let open!: (command: { kind: 'open'; conversationId: string } | { kind: 'new' }) => Promise<void>;
 /** What the sidebar and the page show is read again, as it is whenever something happens. */
 let readAgain!: () => Promise<void>;
-function Shell() {
+/** `fromToday` is the chat a message from there has begun, and its words. */
+function Shell({ fromToday }: { fromToday?: { conversationId: string; text: string } }) {
   const [command, setCommand] = useState<SidebarChatCommand | null>(null);
   const [version, setVersion] = useState(0);
   readAgain = () => act(async () => setVersion((n) => n + 1));
@@ -130,6 +131,7 @@ function Shell() {
       agentId="a-quill" tab="chat" onTab={() => {}} decisions={[]} threadGrants={[]} onGrantResolved={() => {}} onGranted={async () => true}
       onApprove={() => {}} onDismiss={() => {}} onUndo={() => {}} onBack={() => {}} decisionsError={null} version={version} onChanged={() => {}}
       chatCommand={command} onChatCommandConsumed={() => setCommand(null)}
+      {...(fromToday === undefined ? {} : { pendingReply: { reqId: 'req-today', attachments: [], written: { text: fromToday.text, files: [], skills: [] }, ...fromToday } })}
     />
   );
 }
@@ -153,6 +155,22 @@ const show = async () => {
   await screen.findByText(`About ${BOATS}.`);
 };
 const UNREAD = 'We couldn’t refresh this chat just now, so we didn’t send anything again. Try again in a moment.';
+const COULDNT_TELL = 'We couldn’t tell whether that reached Quill. Check its chats before sending again.';
+const asked = () => screen.queryAllByText(COULDNT_TELL).length > 0;
+const press = async () => {
+  fireEvent.keyDown(field(), { key: 'Enter' });
+  await act(async () => {});
+};
+/** The reply the page follows is over, and its chat is read again. */
+const done = () => act(async () => streams.get(followed()!)!.onDone());
+/** A file has its name for an id. */
+const attach = async (name: string) => {
+  vi.mocked(uploadAttachment).mockResolvedValueOnce({ attachmentId: name, sizeBytes: 1, mediaType: 'application/pdf', displayName: name, expiresAt: '' });
+  fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], name, { type: 'application/pdf' })] } });
+  await screen.findByText('Ready to send');
+};
+/** The files in the box. */
+const attached = (chatId: string | null = BOATS) => readDraft(chatPlace('a-quill', chatId)).files.map((f) => f.name);
 
 describe('Resend, for a message whose answer got lost', () => {
   it('sends it when it never arrived', async () => {
@@ -309,6 +327,11 @@ describe('Resend, for a message whose answer got lost', () => {
     expect(screen.getByText('First half.')).toBeInTheDocument();
     expect(places('go on')).toEqual({ chat: 1, box: 'go on' });
     expect(strip()).toBe(0);
+    // They have been asked. Send is their answer.
+    expect(asked()).toBe(true);
+    await press();
+    expect(sendMock).toHaveBeenCalledTimes(3);
+    expect(field()).toHaveValue('');
   });
 });
 
@@ -407,6 +430,29 @@ describe('Resend, for a message that was to begin a chat', () => {
     await resend();
     expect(sendMock).toHaveBeenCalledTimes(3);
     expect(chats).toHaveLength(3);
+  });
+
+  it.each([
+    ['asks once whether it began a chat they aren’t shown', 'arrives, and its answer is lost'],
+    ['just sends it when no chat has begun since', 'lost on the way'],
+  ] as const)('%s, with another chat the newest', async (_what, how) => {
+    await show();
+    await send('A long one');
+    await open({ kind: 'new' });
+    await send(QUESTION, how);
+    // The other chat's answer is in by now.
+    newest(BOATS);
+    reply(BOATS, 'The long answer.');
+    await resend();
+    if (how === 'arrives, and its answer is lost') {
+      expect(sendMock).toHaveBeenCalledTimes(2);
+      expect(asked()).toBe(true);
+      expect(places()).toEqual({ chat: 0, box: QUESTION });
+      expect(strip()).toBe(0);
+      await press();
+    }
+    expect(sendMock).toHaveBeenCalledTimes(3);
+    expect(getDraft('a-quill', null)).toBe('');
   });
 
   it('is out of the box once the chat it began is opened', async () => {
@@ -518,10 +564,6 @@ describe('a message whose answer got lost, when they go on without Resend', () =
 
 // The box says nothing of what became of it, so there Send is what Resend is above.
 describe('Send, once a message whose answer got lost is back in the box', () => {
-  const press = async () => {
-    fireEvent.keyDown(field(), { key: 'Enter' });
-    await act(async () => {});
-  };
   /** Another one was sent instead, and has its answer. */
   const back = async (how: typeof next) => {
     await show();
@@ -530,8 +572,6 @@ describe('Send, once a message whose answer got lost is back in the box', () => 
     await send('And the quote?');
     reply(BOATS, 'That too.');
   };
-  const done = () => act(async () => streams.get(followed()!)!.onDone());
-  const COULDNT_TELL = 'We couldn’t tell whether that reached Quill. Check its chats before sending again.';
 
   it('doesn’t send what is in the chat already, though the page hasn’t read that yet', async () => {
     await back('arrives, and its answer is lost');
@@ -563,6 +603,28 @@ describe('Send, once a message whose answer got lost is back in the box', () => 
     type(`${QUESTION}\n\nToday, please.`);
     await press();
     expect(said(BOATS).slice(1)).toEqual(['And the quote?', `${QUESTION}\n\nToday, please.`]);
+    expect(field()).toHaveValue('');
+  });
+
+  it.each([
+    ['asks them once when they wrote on in it and it is in the chat', 'arrives, and its answer is lost', 1],
+    ['has nothing to ask when they wrote on in it and it isn’t', 'lost on the way', 0],
+  ] as const)('%s', async (_what, how, asks) => {
+    vi.mocked(uploadAttachment).mockReset();
+    await show();
+    await attach('march.pdf');
+    await send(QUESTION, how);
+    if (how !== 'lost on the way') reply(BOATS, 'The invoice is out.');
+    await open({ kind: 'open', conversationId: APPLES });
+    act(() => setDraft('a-quill', BOATS, `${QUESTION} today`));
+    await open({ kind: 'open', conversationId: BOATS });
+    // It is theirs as they wrote it, with its file.
+    expect([field().value, attached()]).toEqual([`${QUESTION} today`, ['march.pdf']]);
+    await press();
+    expect(sendMock).toHaveBeenCalledTimes(asks === 1 ? 1 : 2);
+    expect(asked()).toBe(asks === 1);
+    if (asks === 1) await press();
+    expect(sendMock).toHaveBeenCalledTimes(2);
     expect(field()).toHaveValue('');
   });
 
@@ -625,5 +687,115 @@ describe('Send, once a message whose answer got lost is back in the box', () => 
     expect(sendMock).toHaveBeenCalledTimes(after);
     if (after === 1) expect(screen.getAllByText(COULDNT_TELL).length).toBeGreaterThan(0);
     expect(field()).toHaveValue(after === 1 ? QUESTION : '');
+  });
+});
+
+// Only what is in the chat for sure leaves the box. A message twice is there to be seen, and one that is gone isn't.
+describe('a message that never arrived, with one like it sent after it', () => {
+  const FILE_IT = 'Please file this one';
+  const QUOTES = { id: 'compare-quotes', mine: true, title: 'Compare quotes' };
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => Response.json({ skills: [{ ...QUOTES, description: '' }] }))));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['the same words', FILE_IT],
+    ['only the same skill', ''],
+  ])('stays, with its file, though the other one had %s', async (_what, words) => {
+    const write = async (name: string) => {
+      await attach(name);
+      if (words === '') act(() => pickSkill(chatPlace('a-quill', BOATS), QUOTES));
+    };
+    await show();
+    await write('march.pdf');
+    await send(words, 'lost on the way');
+    await write('april.pdf');
+    await send(words);
+    reply(BOATS, 'April is filed.');
+    await done();
+    expect(sendMock.mock.calls.map(([m]) => m.attachmentIds)).toEqual([['march.pdf'], ['april.pdf']]);
+    expect(readDraft(chatPlace('a-quill', BOATS))).toMatchObject({ text: words, files: [{ name: 'march.pdf' }], skills: words === '' ? [QUOTES] : [] });
+    await press();
+    expect(chat(BOATS).thread.flatMap((m) => (m.kind === 'user' ? (m.attachments ?? []) : [])).map((f) => f.attachmentId)).toEqual(['april.pdf', 'march.pdf']);
+    expect(attached()).toEqual([]);
+  });
+
+  it('is out of the box, and its file too, when it did arrive', async () => {
+    await show();
+    await attach('march.pdf');
+    await send(FILE_IT, 'arrives, and its answer is lost');
+    await attach('april.pdf');
+    await send(FILE_IT);
+    expect([field().value, attached()]).toEqual([FILE_IT, ['march.pdf']]);
+    reply(BOATS, 'Both are filed.');
+    await done();
+    expect([places(FILE_IT), attached()]).toEqual([{ chat: 2, box: '' }, []]);
+  });
+
+  it('and one that goes out as it should is drawn once, with its file', async () => {
+    await show();
+    await attach('march.pdf');
+    await send(FILE_IT);
+    await readAgain();
+    expect(places(FILE_IT).chat).toBe(1);
+    expect(screen.getAllByTitle('march.pdf')).toHaveLength(1);
+  });
+
+  it.each([
+    ['stays, and they are asked before it goes', 'lost on the way', 'go on', 1],
+    ['is out of the box when both of them are there', 'arrives, and its answer is lost', '', 2],
+  ] as const)('%s', async (_what, how, box, times) => {
+    await show();
+    await send('go on', how);
+    await send('go on');
+    reply(BOATS, 'The second half.');
+    await done();
+    expect(places('go on')).toEqual({ chat: times, box });
+    if (box === '') return;
+    await press();
+    expect(sendMock).toHaveBeenCalledTimes(2);
+    expect(asked()).toBe(true);
+    await press();
+    expect(said(BOATS).slice(1)).toEqual(['go on', 'go on']);
+    expect(field()).toHaveValue('');
+  });
+
+  it('has nothing to do with one that went to another chat', async () => {
+    await show();
+    await send('go on', 'arrives, and its answer is lost');
+    await open({ kind: 'open', conversationId: APPLES });
+    await send('go on');
+    reply(BOATS, 'The second half.');
+    await open({ kind: 'open', conversationId: BOATS });
+    expect(places('go on')).toEqual({ chat: 1, box: '' });
+  });
+
+  it.each(['here', 'from Today'])('stays too when it was to begin a chat, and the other one, sent %s, did', async (where) => {
+    const { rerender } = render(<Shell />);
+    await screen.findByText(`About ${BOATS}.`);
+    await open({ kind: 'new' });
+    await send(QUESTION, 'lost on the way');
+    if (where === 'here') await send(QUESTION);
+    else {
+      chats.unshift({ id: 'chat-today', thread: [{ kind: 'user', id: 'u-today', text: QUESTION }], live: 'req-today' });
+      await act(async () => rerender(<Shell fromToday={{ conversationId: 'chat-today', text: QUESTION }} />));
+    }
+    const began = chats[0]!.id;
+    reply(began, 'The invoice is out.');
+    await done();
+    expect(await screen.findByText('The invoice is out.')).toBeInTheDocument();
+    expect([null, began].map((id) => getDraft('a-quill', id)).filter((text) => text !== '')).toEqual([QUESTION]);
+  });
+
+  it('also in the box of the chat that something else began in its place', async () => {
+    await show();
+    await open({ kind: 'new' });
+    await send(QUESTION, 'lost on the way');
+    await send('And the quote?');
+    await open({ kind: 'new' });
+    await send(QUESTION);
+    reply('chat-new-2', 'The invoice is out.');
+    await done();
+    expect(await screen.findByText('The invoice is out.')).toBeInTheDocument();
+    expect(getDraft('a-quill', 'chat-new-1')).toBe(QUESTION);
   });
 });
