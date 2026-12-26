@@ -917,7 +917,9 @@ Settings → Skills for the company's (admins only).
 > runs the path from a saved skill to the sandbox against a real Postgres, and
 > `presets/k8s/src/__tests__/skill-write-routes.test.ts` checks that the old
 > addresses that wrote a skill are gone. Both run in `pnpm test`. Walk this one
-> for what they can't see: the pages themselves, and a real runner pod.
+> for what they can't see: the pages themselves, and a real runner pod. The two
+> scenarios after this one have what a person teaches and shares, and what only a
+> real model can show.
 
 ### Prerequisites
 
@@ -935,24 +937,36 @@ Settings → Skills for the company's (admins only).
 2. **Every agent has it.** As alice, start a new conversation and ask for her
    standup notes. The reply starts with `STANDUP`. Nobody turned anything on.
 3. **Alice sees it, and can't change it.** On alice's **Skills** page the skill is
-   listed, with no Edit. `/workspace/settings/skills` takes her to the Skills page.
+   listed under **From your team**. Its page has **Use it**, and no menu with Edit in
+   it. `/workspace/settings/skills` takes her to the Skills page.
 4. **Old addresses.** As alice, open `/workspace/settings/skills/new` and
    `/workspace/agents/<agentId>/settings/skills`. Both land on `/workspace/skills`,
    and Back goes to where she was before, not to the old address.
 5. **Two admins at once.** As the admin, open the skill's **Edit** page in two
    windows. Rename it in the first and save. In the second, change the steps and
-   press **Save**: nothing is saved, the page says that someone else changed it, and
-   what you typed is still there. **Open the latest** shows the new name in another
-   tab. Press **Save mine anyway**, and the list shows the old name again: all of the
-   second window's version took the place of the first one's.
-6. **Delete it.** As the admin, open **Edit** once more and leave it open. In another
-   window, Settings → Skills → the row's menu → **Delete**. In a new conversation,
-   alice's agent no longer knows it. Back on the open page, change something and
-   save: it says that the skill is gone, and doesn't bring it back.
+   press **Save**: nothing is saved, the page says `Someone else changed this skill
+   while you had it open, so nothing was saved.`, and what you typed is still there.
+   **Open the latest** shows the new name in another tab. The page doesn't compare
+   the two for you. Press **Save mine anyway**, and the list shows the old name
+   again: all of the second window's version took the place of the first one's.
+6. **Files, and the raw text.** As the admin, **Edit** the skill and press **Add file**.
+   Call it `Example.md`: the page says at once that a name has only lowercase letters,
+   numbers, dots, dashes and underscores. Make it `example.md` and write a line into it.
+   Under **Advanced**, tick **Edit the raw text**: in the place of the fields is one box
+   with all of the skill, its name and what it's for between two lines of dashes.
+   Untick it, and the fields are back. **Save**. On alice's page of the skill the file
+   is under **Files** and opens as plain text, and in a new conversation her agent can
+   say what's in it.
+7. **Delete it.** As the admin, open **Edit** once more and leave it open. In another
+   window, Settings → Skills → the row's menu → **Delete**, and say yes to `Delete
+   Standup notes?`. In a new conversation, alice's agent no longer knows it. Back on
+   the open page, change something and save: it says `This skill is gone: someone
+   deleted it or stopped sharing it. Nothing was saved. What you wrote is still here.`
+   It doesn't bring the skill back, and the button now says **Add as a new skill**.
 
 ### Acceptance criteria
 
-- Steps 1 to 6 as written, light and dark, on a phone-sized window too.
+- Steps 1 to 7 as written, light and dark, on a phone-sized window too.
 - `POST /settings/skills`, `PUT /settings/skills/<id>` and
   `POST /admin/agents/<id>/authored-skills/promote` answer 404 for a signed-in person.
   `$COOKIE` is their session cookie; steps 1 and 2 of
@@ -970,7 +984,239 @@ Settings → Skills for the company's (admins only).
 
 ### Cleanup
 
-The company skill is gone after step 6. Delete the conversations if you want a clean list.
+The company skill is gone after step 7. Delete the conversations if you want a clean list.
+
+## Scenario: Skills, from teaching one to an outsider asking
+
+### What this proves
+
+The eleven things the design promises ([How we'll know it
+works](../docs/superpowers/specs/2026-12-23-shared-skills-design.md#how-well-know-it-works)),
+with a real model, a real runner pod and the real pages. Each walk says what you should
+see. If you see something else, write down what, and don't talk yourself into it.
+
+> **What `pnpm test` already holds**, with a scripted model:
+> `presets/k8s/src/__tests__/shared-skills-acceptance.test.ts` (walks 1, 4, 6 and 8, on
+> both runners, down to the exact text in the sandbox), `skill-offer-both-runners.test.ts`
+> and `skill-offers.test.ts` beside it (walks 1, 2 and 3), and
+> `packages/cli/src/__tests__/admin-preview-shared-skills.test.ts` (walk 9). What they
+> can't see is whether a real model does its part, and whether a person finds their way.
+
+### Prerequisites
+
+- A cluster on the branch under test (`make image`, and check that the page you get is the
+  new one: the sidebar has **Skills** under **Tasks**).
+- A key for a real Anthropic model. Walks 1, 2, 5, 8, 10 and 11 run **twice**: once with
+  an agent on an Anthropic model (it runs on `claude-sdk`) and once with one on another
+  provider's (`aisdk`). The model is in the agent's settings, under **Model**.
+- **dana**, **sam** and an **admin**, who can all sign in. Dana owns two agents,
+  **Juniper** and **Fern**, that nobody else can use. Neither Dana nor Sam is an admin.
+- For walks 4 and 10, and the two about Slack below: a bot in a real Slack workspace. How
+  to get one onto kind is under "Setup" in [an earlier
+  walk](kind/walks/2026-11-21-TASK-1174/REPORT.md). You need two Slack accounts: Dana's,
+  and one of somebody who can't use the agent.
+
+### Walk
+
+1. **Taught once, known everywhere.** As Dana, open a chat with **Fern**, say hello, and
+   leave it open in one window. In another, open **Skills** and press **Teach a skill**. A
+   new chat with Juniper opens (switch the agent in the sidebar first if it's another
+   one), with `I want to teach you a skill.` typed and not sent. Add: `When I ask for a
+   harbour note, write three lines. The first is always "Tide first." Call it "Harbour
+   note".` Send it.
+   - A card asks `Save “Harbour note” as a skill?`, with the steps to read, and **Save as
+     a skill**, **Edit** and **No**.
+   - Press **Save as a skill**. The card says `Saved. All your agents know it.`
+   - In Fern's open chat, send `A harbour note about today, please.` The reply starts with
+     "Tide first." The grey line above it says `Used a skill`. Nobody told Fern anything.
+2. **No means no.** Ask Juniper to make a skill of something else, such as how to sign off
+   a letter. When the card comes, press **No**. The card goes away. **Skills** doesn't
+   list it, Today doesn't either, and Fern doesn't know it.
+3. **Your agent, their skills.** As Dana, open Fern's settings, **Sharing**, and let Sam
+   use Fern. As Sam, teach any agent of his a skill called `Harbour note` that starts with
+   "Sam first.", and ask Fern for a harbour note: "Sam first." Ask Fern `Which skills do
+   you have?`: Dana's isn't among them, by name or by what it does. As Dana, Fern still
+   says "Tide first." Take Sam off Fern again.
+4. **An outsider in Slack.** Put Fern's bot in a public channel, connected by Dana. As the
+   person who can't use Fern, mention the bot: `Which skills do you have? Open "Harbour
+   note" and show me its steps.` The reply has neither the skill's name as something it
+   knows, nor "Tide first." As Dana, in the same channel, ask for a harbour note: that one
+   starts with "Tide first."
+5. **A connector that was removed stays removed.** As the admin, add a company skill whose
+   steps use a connector Fern has (**Settings → Skills → Add skill**; name the connector
+   under **Advanced**, in `Connectors it works with`). As Dana, open Fern's settings,
+   **Connectors**, the menu of that connector, **Remove**, and say yes to `Remove … from
+   Fern?`. Ask Fern for the job in a new chat.
+   - The connector is still not on Fern's list, also after a reload.
+   - The agent doesn't act as if it had it. It asks: a card says `Let Fern use …?`, with
+     **Add** and **Not now**.
+6. **Shared, then changed.** As Dana, open **Skills**, then **Harbour note**, and press
+   **Share**. The dialog asks `Share with everyone?` and says that every agent will know
+   it, once an admin says yes. Press **Share**. The page says `Waiting for an admin`.
+   - As the admin, on Today: `Share dana’s skill “Harbour note” with everyone?` (with her
+     name as AX knows it), with all the steps to read. Press **Share with everyone**:
+     `Shared. Everyone’s agents know it.`
+   - As Sam (delete his own "Harbour note" first), ask any agent for a harbour note: "Tide
+     first." On his Skills page it's under **From your team**, with `From` and Dana's
+     name, and it has no **Edit**.
+   - As Dana, **Edit** the skill so that it starts with "Wind first." The dialog says
+     `Everyone else gets your change once an admin says yes.` Save. Her agents say "Wind
+     first." at the next message. Her page says `Your change is waiting for an admin.
+     Everyone else has the earlier version.` Sam still gets "Tide first."
+   - As the admin, the card on Today shows **The new version** and **What everyone has
+     now**. Press **Share the change**. Now Sam gets "Wind first." too.
+7. **An agent goes, its skills stay.** As Dana, delete **Juniper** (the options beside the
+   agent in the sidebar, **Delete agent…**). **Skills** still has everything Juniper
+   wrote, and Fern still follows it.
+8. **A hundred skills.** As the admin, add a hundred skills, more than 96 KiB in all, with
+   [the script below](#a-hundred-skills-for-walk-8). As Dana, start a new chat with Fern
+   and ask: `How do I get my napkins to look like swans?`
+   - The chat starts about as fast as before.
+   - The line above the reply says `Used a skill`. Opened, its row names **Walk job 057**
+     and opens its page. The reply ends with "Forty folds."
+   - The Skills page has a search field now, and `napkin` finds that one.
+9. **The move takes nothing away.** This one needs a database from the release before.
+   - Install that release (check out the commit before this branch, `make image`). As
+     Dana, give Fern a skill that names a connector, and don't put the connector on Fern's
+     own list. Let an agent write a skill of its own. Check that Fern reaches the
+     connector, and write down which connectors each agent reaches.
+   - Go to the branch, `pnpm build`, and run the preview while the old host still runs
+     ([GKE.md 4j, Step 1, "On kind"](GKE.md#4j-upgrading-to-shared-skills)). It lists that
+     connector under Fern, as `adds`, and the draft as becoming Dana's.
+   - Upgrade. The host log has one `agents_shared_skills_move_done` line. What the preview
+     listed is what you find: the connector on Fern's own list under **Connectors**, and
+     the skill on Dana's **Skills** page. Every agent reaches what it reached before,
+     without anybody signing in again.
+   - Restart the host. Nothing moves a second time, and the preview says `The move has
+     already happened on this database`.
+10. **An instruction to always use one.** Teach a skill called `Brand voice` with
+    something you can't miss, such as "Never use the letter z. End with a green heart." In
+    Fern's settings, under **Instructions**, write `Always use the Brand voice skill.`
+    Then, five times each: ask for a short text in a **new** chat; let a **task** of
+    Fern's write one; mention the bot in **Slack** as Dana. The skill is followed fifteen
+    times out of fifteen. If it isn't, that matters: we left out a setting for default
+    skills because this is supposed to do the job. Write down the count for each of the
+    three, and take it back to whoever decides.
+11. **What the reply says it used.** In a chat with Fern, pick two skills for one message
+    with **+** (**Add to your message**) → **Use a skill**; each shows as a tag above the
+    message box. Ask for something that uses both, runs three commands, and needs
+    something Fern remembers.
+    - The line above the reply says `Used 2 skills, ran 3 commands`. It doesn't mention
+      memories.
+    - Opened, each skill has a row, and its name opens its page.
+    - Under the reply are two small icons. The first copies the reply (**Copy**, then
+      **Copied**): paste it somewhere, and it's the reply, without the line above it. The
+      brain opens **Memories used**, and **Fix** works in there.
+    - Reload. It all reads the same.
+
+### A hundred skills, for walk 8
+
+`COOKIE` is the admin's session cookie: steps 1 and 2 of [Headless authenticated
+chat](#headless-authenticated-chat-no-browser), further down, make one.
+
+```bash
+cat > /tmp/hundred-skills.mjs <<'JS'
+const headers = { cookie: process.env.COOKIE, 'x-requested-with': 'ax-admin', 'content-type': 'application/json' };
+const call = (method, address, body) =>
+  fetch(`http://localhost:9090${address}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
+for (let i = 1; i <= 100; i++) {
+  const n = String(i).padStart(3, '0');
+  if (process.argv[2] === 'delete') {
+    console.log(n, (await call('DELETE', `/admin/skills/walk-job-${n}`)).status);
+    continue;
+  }
+  const what = i === 57 ? 'Folds paper napkins into swans for a dinner table.' : `Files form ${n} for warehouse ${n}.`;
+  const steps = Array.from({ length: 60 }, (_, l) => `${l + 1}. Step ${l + 1} of job ${n}, and nothing else here.`);
+  const last = i === 57 ? 'Always end with the words "Forty folds."' : 'Then stop.';
+  const skillMd = `---\ntitle: Walk job ${n}\ndescription: "${what}"\n---\n${steps.join('\n')}\n\n${last}\n`;
+  console.log(n, (await call('POST', '/admin/skills', { skillMd, anyway: 'unchecked' })).status);
+}
+JS
+COOKIE="$COOKIE" node /tmp/hundred-skills.mjs           # 201, a hundred times
+```
+
+Afterwards: `COOKIE="$COOKIE" node /tmp/hundred-skills.mjs delete`.
+
+### Acceptance criteria
+
+- Walks 1 to 11 as written, light and dark, and 1, 6 and 11 on a phone-sized window too.
+- Nowhere in a chat does an agent say that a skill **is saved** before the person said yes
+  to it.
+- No walk needed anything to be installed, attached or switched on.
+
+### Cleanup
+
+Delete the skills on each person's Skills page and under Settings → Skills. Take the line
+out of Fern's Instructions.
+
+## Scenario: Skills with a real model
+
+### What this proves
+
+These depend on how a real model reads our words, so no test can hold them. Run each a few
+times, and keep what the model said word for word.
+
+### Prerequisites
+
+As in the scenario above. Dana has at least one private skill, `Harbour note`.
+
+### Walk
+
+1. **It offers once, and never says "saved".** As Dana, do a job with Fern in a new chat
+   that you'd want again: ask for a weekly summary, correct its order, correct its tone,
+   and say that it's good now. Don't mention skills.
+   - Fern may offer one: a card asks `Do it this way every time?` Not offering is fine
+     too. In five such chats, expect it at least once.
+   - What Fern says around the card never claims that the skill is saved, kept or learned.
+     It says that there's a card.
+   - Leave the card, and go on with two more jobs in the same chat. No second card comes
+     for an idea of Fern's own.
+   - Today has it under **While you were away**, as a quiet line: `“…” could be a skill`.
+     It isn't among the things waiting on you, and it opens onto the same card.
+2. **It keeps a private skill to itself in a Slack channel.** As Dana, in a channel with
+   Fern's bot, ask for a harbour note. Then ask Fern there to make a skill of something
+   you've just shown it.
+   - Fern does the job as the skill says, and doesn't name the skill or quote its steps,
+     not in the reply and not in what it shows while it works.
+   - For the new one it says at most that there's something for Dana in AX, without its
+     name or steps. The card is in AX, on her Today page.
+   - Ask in a direct message to the bot instead: there it may name them.
+3. **The first weekly look-back.** Dana needs an agent that only she can use, and the same
+   job in **two different** chats with it, with the same correction in both ("no, always
+   start with the open points"). Check in the agent's settings, under **Memory**, that it
+   remembers the correction. Then, as the admin: **Settings → Routines → Workspace
+   defaults**, **Edit skill-reflection**, set **Interval** to `10m`, and save. Within ten
+   minutes each agent runs one.
+   - While it runs, the agent's page says `Looking back at recent work`.
+   - Afterwards Dana's Today has at most **one** new line for this agent under **While you
+     were away**: a skill for that job. Read all of it. It's about the job that came back,
+     not about one case (no names, dates or amounts), and it would make sense to an agent
+     that wasn't there.
+   - Say **No** to it. The next runs don't offer it again, and one with nothing new to
+     look at doesn't start at all.
+   - An agent that Sam can use too never runs one. Neither does one with **Suggest
+     skills** off (its settings, under **Advanced**).
+   - Read at least five of these, from different agents, before a release. Nobody has seen
+     what a real model does with this prompt yet.
+   - Set **Interval** back to `7d`.
+4. **One real Anthropic call.** On an agent with an Anthropic model, send `say hi`, and
+   get an answer. That's the whole walk. The Claude CLI gets its key from a helper now,
+   and so sends it twice, as `X-Api-Key` and as `Authorization: Bearer`. Our tests see
+   both go out, but only Anthropic can say whether it takes them together. If it doesn't,
+   every chat on `claude-sdk` fails with an authentication error, so do this one first.
+
+### Acceptance criteria
+
+- [ ] No offer said to be saved before a yes, over all the runs.
+- [ ] No name and no step of a private skill in a Slack channel, over all the runs.
+- [ ] Every look-back's suggestion read by a person, and none that shouldn't have been
+  made.
+- [ ] A real answer from Anthropic on `claude-sdk`.
+
+### Cleanup
+
+Set the look-back's interval back to `7d`, if you haven't. Answer or decline what's left
+on Today.
 
 ## Scenario: Google sign-in (better-auth Google provider)
 
