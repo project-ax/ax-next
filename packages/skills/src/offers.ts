@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { audienceOf, isOutsiderTurn, isOwnerlessId, PluginError, type AgentContext, type HookBus } from '@ax/core';
 import { hiddenCharacters } from '@ax/core/surface-text';
-import { isReservedTitle } from '@ax/skills-parser';
+import { isReservedTitle, titleInQuotes } from '@ax/skills-parser';
 import type { BlobBundleStore } from './blob-bundle-store.js';
 import { compareFiles, problemWithFiles } from './bundle-files.js';
 import type { NotWaiting, OfferLimit, OffersStore, WaitingOffer } from './offers-store.js';
@@ -164,12 +164,12 @@ export function createOffers(deps: OffersDeps): Offers {
     if (typeof target === 'string') return refused(target);
     if (text.title !== target?.skill.title) {
       if (isReservedTitle(text.title)) {
-        return refused(`“${text.title}” is the name of a command that agents already have. Give the skill another title, then offer it again.`);
+        return refused(`“${titleInQuotes(text.title)}” is the name of a command that agents already have. Give the skill another title, then offer it again.`);
       }
       const taken = findByTitle(await userStore.listForTurn(ownerUserId), text.title, target?.skill.id);
       if (taken !== undefined) {
         return refused(
-          `This person already has a skill called “${taken.title}”. To change that one, offer it again with \`replaces\` set to \`${taken.id}\`. For a new one, use another title.`,
+          `This person already has a skill called “${titleInQuotes(taken.title)}”. To change that one, offer it again with \`replaces\` set to \`${taken.id}\`. For a new one, use another title.`,
         );
       }
     }

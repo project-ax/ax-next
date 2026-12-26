@@ -14,6 +14,7 @@ import {
   SKILL_DESCRIPTION_MAX,
   skillIdFromTitle,
   splitSkillMd,
+  titleInQuotes,
   titleOf,
 } from '@ax/skills-parser';
 import type { SkillsScanInput, SkillsScanOutput, SkillText } from './types.js';
@@ -82,7 +83,7 @@ export function rewordManifest(
   return parseSkillManifest(reworded).ok ? reworded : null;
 }
 
-export const titleTakenError = (title: string): string => `You already have a skill called “${title}”.`;
+export const titleTakenError = (title: string): string => `You already have a skill called “${titleInQuotes(title)}”.`;
 /** For a save on top of a version that isn't the one they opened. */
 export const CHANGED_SINCE = 'This skill changed after you opened it. Copy what you wrote, then open it again.';
 

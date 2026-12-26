@@ -28,6 +28,7 @@ export {
   SKILL_TITLE_MAX,
   skillIdFromTitle,
   suffixedSkillId,
+  titleInQuotes,
   titleOf,
 } from './skill-names.js';
 export { buildSkillMd } from './skill-md.js';

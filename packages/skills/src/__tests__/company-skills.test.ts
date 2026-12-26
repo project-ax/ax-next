@@ -116,10 +116,12 @@ describe('a new one', () => {
     await left(f, 'old-one', 'name: old-one\ndescription: x\n');
     await f.give('noor', 'notes', { title: 'Meeting notes' });
     await f.shared('noor', 'notes');
+    await added(f, { title: 'Notes” for “all' });
     const before = await list(f);
     expect(await add(f, { title: 'TICKET  triage' })).toEqual(isTaken('Ticket triage'));
     expect(await add(f, { title: 'old one' })).toEqual(isTaken('Old one'));
     expect(await add(f, { title: 'Meeting notes' })).toEqual(isTaken('Meeting notes'));
+    expect(await add(f, { title: 'Notes” for “all' })).toEqual(isTaken('Notes’ for ‘all'));
     expect(await list(f)).toEqual(before);
     // A person's own is nobody else's business.
     await f.give('dana', 'private', { title: 'Payroll' });

@@ -530,6 +530,33 @@ describe('an admin’s own share over what everyone has', () => {
     });
   });
 
+  it('shows one that nobody has yet too, with a connector that isn’t theirs', async () => {
+    const connectors = [{ id: 'help-desk', name: 'Help desk' }];
+    const f = await boot({ services: { 'connectors:list': async () => ({ connectors }) } });
+    const files = [{ path: 'a.md', contents: 'a' }];
+    await f.give('ada', 'triage', { steps: 'Hers\n', extra: 'connectors: [help-desk, not-ours]\n', files });
+    // The page leaves out what it has no name for. That goes out all the same.
+    expect((await f.page('ada', 'triage')).worksWith).toEqual(connectors);
+    const { revision } = await f.page('ada', 'triage');
+    expect(await f.preview('ada', 'triage')).toEqual({
+      status: 200,
+      body: {
+        revision,
+        title: 'Ticket triage',
+        description: 'Sort new tickets.',
+        steps: 'Hers\n',
+        files: [{ path: 'a.md', change: 'new' }],
+        worksWith: ['Help desk', 'not-ours'],
+        replacesTitle: null,
+        replacesDescription: null,
+        replacesSteps: null,
+        replacesWorksWith: null,
+        replacesVersion: null,
+      },
+    });
+    expect(await f.web('ada', 'GET', '/api/skills/triage/share/files')).toEqual({ status: 200, body: { files, replaces: [], replacesVersion: null } });
+  });
+
   it('only replaces the version it showed', async () => {
     const f = await changed();
     const { revision, replacesVersion } = (await f.preview('ada', 'triage')).body;

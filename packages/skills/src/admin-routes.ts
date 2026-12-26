@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PluginError, type AgentContext, type HookBus } from '@ax/core';
+import { titleInQuotes } from '@ax/skills-parser';
 import { z } from 'zod';
 import {
   forbidden,
@@ -178,7 +179,7 @@ export function createAdminSkillsHandlers({ bus, lookUpAuthors }: { bus: HookBus
 }
 
 function titleTaken(res: RouteResponse, title: string): void {
-  refuse(res, 409, 'title-taken', `The company already has a skill called “${title}”.`);
+  refuse(res, 409, 'title-taken', `The company already has a skill called “${titleInQuotes(title)}”.`);
 }
 
 /** Who shared it, and who still has it once it is deleted, as `userId` hears it. */

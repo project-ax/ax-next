@@ -109,7 +109,7 @@ export interface ShareStore {
   takeBack(own: Own): Promise<string[] | null>;
   /** Take it from everyone, and take back what waits: the ids of that. The author keeps it, unless they left. */
   stop(own: Own & { authorLeft: boolean }): Promise<string[]>;
-  /** Delete one of the company's, whoever added it. An author keeps it, unless `hasLeft` says that they did. */
+  /** Delete one of the company's, whoever added it. An author keeps it, unless `hasLeft` says that they did, and what they asked about it is taken back. */
   deleteCompanySkill(skillId: string, hasLeft: (userId: string) => Promise<boolean>): Promise<void>;
   /**
    * Say yes, if `seen` is still the version everyone has. `unreadable`: the files of this one can't be opened, or
@@ -528,7 +528,11 @@ export function createShareStore(db: Kysely<SkillsDatabase>, bundleStore: Pick<B
             await tx.deleteFrom('skills_v1_skills').where('skill_id', '=', skillId).execute();
             return true;
           }
-          if (author !== null) await forgetRefusals(tx, { authorUserId: author, skillId: skill.authorSkillId ?? skillId });
+          if (author !== null) {
+            const own: Own = { authorUserId: author, skillId: skill.authorSkillId ?? skillId };
+            await close(tx, await readWaiting(tx, own), 'taken-back');
+            await forgetRefusals(tx, own);
+          }
           await takeFromEveryone(tx, skill, authorLeft);
           return true;
         });

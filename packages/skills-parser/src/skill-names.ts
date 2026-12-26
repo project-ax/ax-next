@@ -42,6 +42,14 @@ export function titleOf(manifest: { id: string; title?: string }): string {
   return manifest.title ?? humanizeId(manifest.id).slice(0, SKILL_TITLE_MAX).trimEnd();
 }
 
+/**
+ * A skill's name, to stand between “ and ” in a sentence of ours. It is somebody else's words: with such marks in it, it
+ * could end the quote and go on as if we said it, so those become single ones.
+ */
+export function titleInQuotes(title: string): string {
+  return title.replace(/[“„‟]/g, '‘').replaceAll('”', '’');
+}
+
 /** `id` with `suffix` on the end, shortening `id` when the two don't fit in an id together. */
 export function suffixedSkillId(id: string, suffix: string): string {
   return id.slice(0, SKILL_ID_MAX - suffix.length).replace(/-+$/, '') + suffix;

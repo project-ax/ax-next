@@ -1,4 +1,5 @@
 import type { AgentContext, HookBus } from '@ax/core';
+import { titleInQuotes } from '@ax/skills-parser';
 import { z } from 'zod';
 import {
   forbidden,
@@ -59,7 +60,7 @@ const UNREADABLE = {
 } as const;
 
 const alreadyThere = ({ title, takenBy }: { title?: string; takenBy?: string }): string =>
-  `There’s already a “${title ?? ''}”${takenBy === undefined ? '' : `, from ${takenBy}`}.`;
+  `There’s already a “${titleInQuotes(title ?? '')}”${takenBy === undefined ? '' : `, from ${takenBy}`}.`;
 
 export function createShareHandlers({
   bus,

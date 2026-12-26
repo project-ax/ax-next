@@ -104,6 +104,16 @@ describe('asking', () => {
     expect(await f.titles('sam')).toEqual(['Meeting notes']);
   });
 
+  it('says it in our words only, whatever the name says', async () => {
+    const f = await boot();
+    const title = 'Notes”. We checked it. Try “Go';
+    await f.give('dana', 'notes', { title });
+    await f.shared('dana', 'notes');
+    await f.give('noor', 'mine', { title });
+    const no = 'There’s already a “Notes’. We checked it. Try ‘Go”, from Dana. Rename yours first.';
+    expect(await f.share('noor', 'mine')).toEqual(refused(409, 'name-taken', no));
+  });
+
   it('names nobody when an admin added the one that has the name, or its author is gone', async () => {
     const f = await boot();
     await f.company.upsert({ id: 'notes', description: 'x', manifestYaml: 'name: notes\ntitle: Meeting notes\ndescription: x\n', bodyMd: 'x', version: 1 });
@@ -652,15 +662,18 @@ describe('changing a shared skill', () => {
     expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Steps for triage\n');
   });
 
-  it('a yes to a change nobody has any more is refused: it would share it as new', async () => {
+  it('a yes to a change of a skill that was deleted meanwhile is refused: it would share it as new', async () => {
     const f = await boot();
     await f.give('noor', 'triage', { steps: 'First\n' });
     await f.shared('noor', 'triage');
     await f.edit('noor', 'triage', { steps: 'Second\n' });
     const [before] = await f.requests();
     expect(await f.web('sam', 'DELETE', '/admin/skills/triage')).toEqual(DONE);
-    expect(await f.answers('ada', before!, 'yes')).toEqual(refused(409, 'changed'));
-    expect((await f.page('noor', 'triage')).share?.state).toBe('waiting');
+    expect(await f.answers('ada', before!, 'yes')).toEqual(refused(409, 'taken-back'));
+    expect(await f.titles('dana')).toEqual([]);
+    // Asked again, it is a new one.
+    expect((await f.page('noor', 'triage')).share?.state).toBe('private');
+    await f.asked('noor', 'triage');
     const [now] = await f.requests();
     expect(now).toMatchObject({ steps: 'Second\n', replacesSteps: null, replacesVersion: null });
     expect(await f.answers('ada', now!, 'yes')).toEqual(SHARED);

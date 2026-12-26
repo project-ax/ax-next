@@ -250,6 +250,21 @@ describe('Admin › Skills', () => {
     expect((await f.refusals('noor')).map((r) => r.title)).toEqual(['Report']);
   });
 
+  it('deleting one there takes back the change its author asked for, as stopping does', async () => {
+    const f = await boot();
+    await f.give('noor', 'triage');
+    await f.shared('noor', 'triage');
+    await f.edit('noor', 'triage', { steps: 'Second\n' });
+    await f.give('noor', 'report', { title: 'Report' });
+    await f.asked('noor', 'report');
+    expect((await f.requests()).map((r) => r.title).sort()).toEqual(['Report', 'Ticket triage']);
+    expect(await adminRemoves(f, 'triage')).toEqual(DONE);
+    // The other one is about a skill nobody deleted.
+    expect((await f.requests()).map((r) => r.title)).toEqual(['Report']);
+    expect((await f.page('noor', 'triage')).share).toEqual({ state: 'private', nameTaken: null });
+    expect((await f.reads('noor', 'Ticket triage'))!.steps).toBe('Second\n');
+  });
+
   it('goes by whose it is once nobody can change that any more', async () => {
     let meanwhile = async () => {};
     const f = await boot({

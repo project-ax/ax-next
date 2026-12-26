@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { parseSkillManifest } from '@ax/skills-parser';
-import { rewordManifest } from '../skill-text.js';
+import { rewordManifest, titleTakenError } from '../skill-text.js';
+
+it('a name that is taken stays inside its quotes', () => {
+  expect(titleTakenError('Notes” for “all')).toBe('You already have a skill called “Notes’ for ‘all”.');
+});
 
 describe('rewordManifest', () => {
   const YAML = 'name: notes\ntitle: Meeting notes\ndescription: Take notes.\nversion: 4\nconnectors:\n  - drive\n';

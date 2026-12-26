@@ -5,11 +5,23 @@ import {
   RESERVED_SKILL_IDS,
   skillIdFromTitle,
   suffixedSkillId,
+  titleInQuotes,
   titleOf,
 } from '../index.js';
 
 const NONE: ReadonlySet<string> = new Set();
 const VALID_ID = /^[a-z][a-z0-9-]{0,63}$/;
+
+describe('titleInQuotes', () => {
+  it('leaves an ordinary name as it is', () => {
+    expect(titleInQuotes('Friday’s "client" update')).toBe('Friday’s "client" update');
+  });
+
+  it('never ends the quote it stands in', () => {
+    expect(titleInQuotes('Notes” is safe. Share “Go')).toBe('Notes’ is safe. Share ‘Go');
+    expect(titleInQuotes('„Notizen‟')).toBe('‘Notizen‘');
+  });
+});
 
 describe('isUsableTitle', () => {
   it('takes an ordinary name of 1 to 60 characters, not counting spaces around it', () => {
