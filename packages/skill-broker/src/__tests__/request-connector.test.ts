@@ -160,6 +160,13 @@ describe('request_connector', () => {
     expect(CONNECTOR_REQUESTED_MESSAGE).not.toMatch(/\b(curl|bash|wget|fetch)\b/i);
   });
 
+  // A real model told four of six people that it had asked their admin. They had the card themselves.
+  it('after a card, the answer says whose yes it takes, in the words Slack’s note looks for', () => {
+    expect(CONNECTOR_REQUESTED_MESSAGE).toContain('The user has been asked to approve this connector');
+    expect(CONNECTOR_REQUESTED_MESSAGE).toMatch(/It takes their yes and nobody else's: .*no admin/);
+    expect(CONNECTOR_REQUESTED_MESSAGE).toContain('it needs their OK');
+  });
+
   it('fires one card under the tool ctx for a connector the agent lacks', async () => {
     const h = await setup();
     const out = await h.call('help-desk');

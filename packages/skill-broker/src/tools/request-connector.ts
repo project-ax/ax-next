@@ -36,7 +36,8 @@ export const REQUEST_CONNECTOR_DESCRIPTOR: ToolDescriptor = {
 // approve": keep the two in step if this is reworded.
 export const CONNECTOR_REQUESTED_MESSAGE: string =
   "Not added yet. The user has been asked to approve this connector, and it can't be used until they do. " +
-  "Tell them in one short sentence that you've asked, then end your turn. " +
+  "It takes their yes and nobody else's: they have the question, and no admin was asked. " +
+  'Tell them in one short sentence that it needs their OK, then end your turn. ' +
   "Don't try to do the same thing another way in the meantime, with another tool or otherwise: wait for their answer.";
 export const CONNECTOR_OUTSIDER_MESSAGE: string =
   "Not added. Connectors can't be requested in this conversation, because someone here doesn't have access to this agent.";
