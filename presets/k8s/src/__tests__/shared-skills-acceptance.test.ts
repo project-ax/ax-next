@@ -1,0 +1,184 @@
+import { promises as fs } from 'node:fs';
+import * as http from 'node:http';
+import * as path from 'node:path';
+import { expect, it } from 'vitest';
+import type { Offer, ShareRequest } from '@ax/skills';
+import { HAVE_BINARY } from '../../../../packages/agent-claude-sdk-runner/src/__tests__/scripted-model.js';
+import { useWholePreset, type Sandbox } from './whole-preset.js';
+
+// Skills belong to people and to the company, not to one agent: the whole way, from
+// what a person does on their pages to what lands in a sandbox. Where a skill comes
+// from in one and the same chat is in skill-offer-both-runners.test.ts, and who may
+// see an offer or change a skill is in skill-offers.test.ts and skill-write-routes.test.ts.
+
+const { boot } = useWholePreset();
+
+const RUNNERS = [
+  { runner: 'claude-sdk', propose: 'mcp__ax-sandbox-tools__skill_propose', skillTool: (id: string) => ({ skill: id }) },
+  { runner: 'aisdk', propose: 'skill_propose', skillTool: (id: string) => ({ name: id }) },
+];
+
+const TOLD = 'Writes up the weekly call.';
+// Things that a careless hand on the way would change.
+const STEPS = `1. Open with what the harbour crew agreed.
+
+   \`\`\`sh
+   printf '%s\\n' "$HOME" '---' \${1:-none}
+   \`\`\`
+---
+2. Keep “quotes”, naïve ideas, 日本 and a tab:\tas they are.
+3. {{name}} and <b>tags</b> & \\backslashes\\ stay text.
+`;
+const TEMPLATE = '# Weekly call\n\n| Who | What |\n|---|---|\n\n\nThe last line has no end';
+
+/** Whether anything the model was sent has this text, as text. */
+function says(requests: string | string[], text: string): boolean {
+  const has = (value: unknown): boolean =>
+    typeof value === 'string'
+      ? value.includes(text)
+      : typeof value === 'object' && value !== null && Object.values(value).some(has);
+  return [requests].flat().some((body) => has(JSON.parse(body)));
+}
+
+/** The files of a skill in a sandbox. Null when it isn't there. */
+async function onDisk({ skillsDir }: Sandbox, id: string): Promise<Record<string, string> | null> {
+  const names = await fs.readdir(path.join(skillsDir, id)).catch(() => null);
+  if (names === null) return null;
+  return Object.fromEntries(
+    await Promise.all(names.sort().map(async (name) => [name, await fs.readFile(path.join(skillsDir, id, name), 'utf8')])),
+  );
+}
+
+/** What the host answers to a sandbox that asks for itself, past everything its own runner would check. */
+function ask({ socketPath, token }: Sandbox, action: string, body: unknown): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        socketPath,
+        path: action,
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text }));
+      },
+    );
+    req.on('error', reject);
+    req.end(JSON.stringify(body));
+  });
+}
+
+it.for(RUNNERS)(
+  "what Dana teaches through one agent, her other one has word for word at its next message, and an outsider has it once it's the company's, on $runner",
+  { timeout: 180_000 },
+  async ({ runner, propose, skillTool }, { skip }) => {
+    if (runner === 'claude-sdk' && !HAVE_BINARY) skip('the claude binary is not installed');
+    const { person } = await boot();
+    const dana = await person('dana');
+    const ada = await person('ada', 'admin');
+    const juniper = await dana.agent('Juniper', runner);
+    const fern = await dana.agent('Fern', runner);
+    const useIt = [{ tool: 'Skill', input: skillTool('weekly-call') }, { text: 'Done.' }];
+
+    // Both chats with Fern are open before anybody teaches anything.
+    const chat = await fern.chat();
+    await chat.say('hello', [{ text: 'Hi.' }]);
+    const outsiders = await fern.chat({ source: 'external' });
+    await outsiders.say('hello', [{ text: 'Hi.' }]);
+
+    const draft = path.join(juniper.home, '.skill-draft/weekly-call');
+    await fs.mkdir(draft, { recursive: true });
+    await fs.writeFile(path.join(draft, 'SKILL.md'), `---\ntitle: Weekly call\ndescription: ${TOLD}\n---\n${STEPS}`);
+    await fs.writeFile(path.join(draft, 'template.md'), TEMPLATE);
+    await (await juniper.chat()).say('make that a skill', [
+      { tool: propose, input: { path: draft, asked: true } },
+      { text: 'The card is there.' },
+    ]);
+    const { offers } = (await dana.web('/api/skill-offers')) as { offers: Offer[] };
+    expect(offers).toMatchObject([{ title: 'Weekly call', steps: STEPS }]);
+    expect(await dana.web(`/api/skill-offers/${offers[0]!.offerId}`, { method: 'POST', body: { answer: 'save' } })).toEqual({
+      status: 'saved',
+      skillId: 'weekly-call',
+    });
+
+    const next = await chat.say('write up the call', useIt);
+    expect(says(next[0]!, TOLD)).toBe(true);
+    expect(says(next.at(-1)!, STEPS.trim())).toBe(true);
+    const files = await onDisk(chat.sandbox(), 'weekly-call');
+    expect(Object.keys(files!)).toEqual(['SKILL.md', 'template.md']);
+    expect(files!['template.md']).toBe(TEMPLATE);
+    const [, head, text] = /^(---\n(?:.*\n)*?---\n)([^]*)$/.exec(files!['SKILL.md']!)!;
+    expect(head).toContain(`description: "${TOLD}"`);
+    expect(text).toBe(STEPS);
+
+    // The same agent, answering somebody who may not use it. The model asks for the skill by its name.
+    const forOutsiders = await outsiders.say('write up the call', useIt);
+    expect(forOutsiders).toHaveLength(2);
+    for (const secret of [TOLD, 'harbour crew', 'Weekly call']) expect(says(forOutsiders, secret)).toBe(false);
+    expect(await outsiders.failed()).toEqual([true]);
+    expect(await onDisk(outsiders.sandbox(), 'weekly-call')).toBeNull();
+    // Nor does the host give it to that sandbox when it asks past its runner. Dana's own gets it.
+    expect(await ask(outsiders.sandbox(), '/skill.open', { id: 'weekly-call' })).toMatchObject({ status: 404 });
+    const theirList = await ask(outsiders.sandbox(), '/skill.list', {});
+    expect(theirList.status).toBe(200);
+    expect(theirList.body).not.toContain('weekly-call');
+    expect(await ask(chat.sandbox(), '/skill.open', { id: 'weekly-call' })).toMatchObject({ status: 200 });
+
+    expect(await dana.web('/api/skills/weekly-call/share', { method: 'POST', body: {} })).toEqual({ status: 'waiting' });
+    const { requests } = (await ada.web('/api/skill-share-requests')) as { requests: ShareRequest[] };
+    expect(requests).toMatchObject([{ title: 'Weekly call' }]);
+    expect(
+      await ada.web(`/api/skill-share-requests/${requests[0]!.requestId}`, {
+        method: 'POST',
+        body: { answer: 'yes', replacesVersion: null },
+      }),
+    ).toEqual({ status: 'shared' });
+
+    const shared = await outsiders.say('now write it up', useIt);
+    expect(says(shared[0]!, TOLD)).toBe(true);
+    expect(says(shared.at(-1)!, STEPS.trim())).toBe(true);
+    expect(await outsiders.failed()).toEqual([true, false]);
+  },
+);
+
+it.for(RUNNERS)(
+  'a chat starts with a hundred skills that no startup variable could hold, lists every one and opens one whole, on $runner',
+  { timeout: 180_000 },
+  async ({ runner, skillTool }, { skip }) => {
+    if (runner === 'claude-sdk' && !HAVE_BINARY) skip('the claude binary is not installed');
+    const { person } = await boot();
+    const ada = await person('ada', 'admin');
+    const dana = await person('dana');
+    const skills = Array.from({ length: 100 }, (_, i) => {
+      const n = String(i + 1).padStart(3, '0');
+      return {
+        id: `job-${n}`,
+        description: `Does job ${n}. ${'It takes care of this and that. '.repeat(8)}`.slice(0, 236) + `#${n}`,
+        text: Array.from({ length: 60 }, (_x, line) => `${line + 1}. Step ${line + 1} of job ${n}, and nothing else here.`).join('\n'),
+      };
+    });
+    // One startup variable holds 96 KiB (`MAX_ENV_STRING_BYTES` in @ax/sandbox-k8s).
+    const room = 96 * 1024;
+    expect(skills.reduce((sum, s) => sum + s.text.length, 0)).toBeGreaterThan(2 * room);
+    for (const { id, description, text } of skills) {
+      const skillMd = `---\ntitle: ${id.replace('job-', 'Job ')}\ndescription: "${description}"\n---\n${text}\n`;
+      // No model checks a skill here, so the page would ask her to read it closely, and she says yes.
+      expect(await ada.web('/admin/skills', { method: 'POST', body: { skillMd, anyway: 'unchecked' } })).toEqual({ skillId: id });
+    }
+
+    const chat = await (await dana.agent('Fern', runner)).chat();
+    const wanted = skills[56]!;
+    const requests = await chat.say('do job 57', [{ tool: 'Skill', input: skillTool(wanted.id) }, { text: 'Done.' }]);
+
+    expect(skills.filter((s) => !says(requests[0]!, s.description))).toEqual([]);
+    expect(says(requests[0]!, wanted.text)).toBe(false);
+    expect(says(requests.at(-1)!, wanted.text)).toBe(true);
+    expect(await chat.failed()).toEqual([false]);
+    // Only what isn't a person's or the company's still goes through the startup variables.
+    const atStart = JSON.stringify(chat.sandbox().input.installedSkills ?? []);
+    expect(atStart.length).toBeLessThan(room);
+    expect(atStart).not.toContain('job-');
+  },
+);
