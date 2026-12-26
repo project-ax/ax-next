@@ -158,7 +158,7 @@ describe('an author who has something else by now', () => {
       .where('skill_id', '=', 'triage')
       .executeTakeFirstOrThrow();
     expect(manifest_yaml).toContain('license: MIT');
-    expect((await f.forTurn('noor')).find((s) => s.id === 'triage')?.connectors).toEqual(['linear']);
+    expect(manifest_yaml).toMatch(/connectors:\s*(\[|- )\s*linear/);
     expect((await f.reads('noor', 'ticket  triage'))!.steps).toBe('Hers\n');
   });
 

@@ -12,6 +12,7 @@ import type { Kysely } from 'kysely';
 import { collectBundleRefs } from './blob-refs-store.js';
 import { createBlobBundleStore } from './blob-bundle-store.js';
 import { validateBundleFiles } from './bundle-files.js';
+import { connectorNames } from './connector-names.js';
 import { parseSkillManifest } from './manifest.js';
 import { runSkillsMigration, type SkillsDatabase } from './migrations.js';
 import { migrateSkillCapabilitiesToConnectors } from './cap-migration.js';
@@ -400,8 +401,12 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         'skills:for-turn',
         PLUGIN_NAME,
         async (ctx, input) => {
-          const { entries } = await listFor(ctx, requireViewer(input));
-          return { skills: entries.map((e) => e.skill) };
+          const viewer = requireViewer(input);
+          const { entries } = await listFor(ctx, viewer);
+          // The agent asks for what is named here, so only what could be added: not one that is gone, or that this
+          // person can't see. When we can't tell, none.
+          const there = entries.some((e) => e.skill.connectors.length > 0) ? await connectorNames(bus, ctx, viewer.userId) : new Map();
+          return { skills: entries.map(({ skill }) => ({ ...skill, connectors: skill.connectors.filter((id) => there.has(id)) })) };
         },
         { returns: SkillsForTurnOutputSchema },
       );

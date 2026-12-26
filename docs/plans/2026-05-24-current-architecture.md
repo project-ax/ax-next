@@ -378,9 +378,8 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
   what is put in that session's inbox now will be read. A session's row says it is
   alive until somebody ends it, and nobody does for one that a host restart lost.
   `@ax/decisions` asks before it leaves an approved call to the agent; with nobody
-  listening the host makes the call, or it waits for the agent's next run. Asked
-  with `hasService`, not declared, for the reason `@ax/usage-limits` gives for
-  `agent:interrupt`. Host-side only, not an IPC action.
+  listening the host makes the call, or it waits for the agent's next run. An
+  optional call for `@ax/decisions`. Host-side only, not an IPC action.
 - **Agent files:** there are no `workspace:*` hooks any more (TASK-995 deleted
   `read`, `list`, `apply`, `diff`, `pre-apply`, `applied`, `deleted`, `usage` and
   the bundle fast-path pair, plus `@ax/workspace-bundle-protocol`). The mount
@@ -903,7 +902,8 @@ with no owner has none.
 (`fetched-skills.ts` in `@ax/agent-runner-core`):
 
 1. `/skill.list` → `skills:for-turn` gives ids, titles, descriptions and the ids of
-   the connectors a skill works with. An outsider's turn gets none of those ids.
+   the connectors a skill works with, as far as this person can see them. An outsider's
+   turn gets none of those ids.
 2. `/skill.open` → `skills:open` gives the text and files of one. It makes the same
    list again and looks the id up there, so knowing the id of someone else's skill
    opens nothing.
@@ -914,7 +914,11 @@ Above a skill's steps, in that copy only, we put up to two lines of our own
 (`told-steps.ts`). One says to open the skill again next time: the old steps are still
 in the chat after a skill changes, and agents went on following them. The other names
 its connectors and says to ask for a missing one with `request_connector`. When an agent
-writes a skill down from its copy, the lines come off before the draft goes to the host.
+writes a skill down from its copy, the lines come off before the draft goes to the host. One
+that the agent changed is refused, so that nothing it meant to add gets lost.
+
+What an agent opened stays in the chat's transcript, these lines with the steps. So when an
+outsider joins a chat, their turn has what was opened there before.
 
 The host fills in the person and "outsider" from the session. The runner can't say
 either. Connectors, and the two skills AX ships itself (how to write a skill, how to

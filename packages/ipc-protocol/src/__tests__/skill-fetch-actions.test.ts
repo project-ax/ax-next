@@ -35,6 +35,9 @@ describe('skill.list and skill.open schemas', () => {
   it('a list answer keeps only what a runner may know about a skill', () => {
     const hostSide = { ...listed, from: 'company', authorUserId: 'usr_dana' };
     expect(SkillListResponseSchema.parse({ skills: [hostSide] })).toEqual({ skills: [listed] });
+    // Not saying which connectors costs the skill nothing else.
+    const { connectors: _, ...without } = listed;
+    expect(SkillListResponseSchema.parse({ skills: [without] })).toEqual({ skills: [{ ...listed, connectors: [] }] });
   });
 
   it('an open answer is an id and text files', () => {

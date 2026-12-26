@@ -297,6 +297,8 @@ describe('request_connector', () => {
     const out = await h.call('help-desk');
     expect(out.status).toBe('already-added');
     expect(out.connectorId).toBe('help-desk');
+    // Its tools don't come with the next message while somebody still has to sign in.
+    expect(out.message).toMatch(/somebody has to sign in to it first, tell the user that\. Otherwise/);
     expect(h.cards).toEqual([]);
   });
 

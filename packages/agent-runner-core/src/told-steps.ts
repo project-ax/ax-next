@@ -30,23 +30,39 @@ const WHEN_MISSING =
   ". If you don't have one of them, ask for it with `request_connector` before you start. " +
   "Don't do its part of the job another way.";
 
+/** The line about these connectors, or null when there is nothing to say. */
+function connectorsLine(connectors: readonly string[]): string | null {
+  const ids = connectors.filter((id) => CONNECTOR_ID_RE.test(id)).slice(0, CONNECTORS_MAX);
+  return ids.length === 0 ? null : `${CONNECTORS}${ids.map((id) => `\`${id}\``).join(', ')}${WHEN_MISSING}`;
+}
+
 /** A skill's SKILL.md with our lines above its steps. */
 export function skillMdWithToldSteps(connectors: readonly string[], skillMd: string): string {
   const steps = splitSkillMd(skillMd)?.bodyMd;
   if (steps === undefined) return skillMd;
   const front = skillMd.slice(0, skillMd.length - steps.length);
-  const ids = connectors.filter((id) => CONNECTOR_ID_RE.test(id)).slice(0, CONNECTORS_MAX);
-  const lines = [OPEN_AGAIN, ...(ids.length === 0 ? [] : [`${CONNECTORS}${ids.map((id) => `\`${id}\``).join(', ')}${WHEN_MISSING}`])];
-  return `${front}${front.endsWith('\n') ? '' : '\n'}${lines.map((line) => `${line}\n\n`).join('')}${steps}`;
+  const ours = [OPEN_AGAIN, connectorsLine(connectors)].map((line) => (line === null ? '' : `${line}\n\n`)).join('');
+  return `${front}${front.endsWith('\n') ? '' : '\n'}${ours}${steps}`;
 }
 
-const inRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const OUR_LINES = new RegExp(
-  `^(?:${inRegExp(OPEN_AGAIN)}|${inRegExp(CONNECTORS)}\`[a-z0-9_-]+\`(?:, \`[a-z0-9_-]+\`)*${inRegExp(WHEN_MISSING)})(?:\\r?\\n){0,2}`,
-  'gm',
-);
+/**
+ * The steps of a draft without our lines, which the agent copied with the rest. `told` is
+ * the list this agent was given. Only a line just as we wrote it comes off: a changed one
+ * is the agent trying to say something (`stillHasToldSteps`).
+ */
+export function withoutToldSteps(steps: string, told: readonly { connectors: readonly string[] }[]): string {
+  const ours = new Set([OPEN_AGAIN, ...told.map((skill) => connectorsLine(skill.connectors))]);
+  // A line, and the empty one after it: every even part is a line, every odd one its ending.
+  const parts = steps.split(/(\r?\n)/);
+  const kept: string[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    if (!ours.has(parts[i]!)) kept.push(parts[i]!, parts[i + 1] ?? '');
+    else if (parts[i + 2] === '' && i + 3 < parts.length) i += 2;
+  }
+  return kept.join('');
+}
 
-/** The steps of a draft without our lines, which the agent copied with the rest. */
-export function withoutToldSteps(steps: string): string {
-  return steps.replace(OUR_LINES, '');
+/** Whether a draft has a line of ours that isn't as we wrote it: in a list, in bold, with another connector in it. */
+export function stillHasToldSteps(steps: string): boolean {
+  return steps.includes(OPEN_AGAIN.slice(0, OPEN_AGAIN.indexOf('.'))) || steps.includes(CONNECTORS.trim());
 }

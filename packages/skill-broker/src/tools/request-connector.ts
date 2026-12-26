@@ -42,7 +42,8 @@ export const CONNECTOR_REQUESTED_MESSAGE: string =
 export const CONNECTOR_OUTSIDER_MESSAGE: string =
   "Not added. Connectors can't be requested in this conversation, because someone here doesn't have access to this agent.";
 const ALREADY_ADDED_MESSAGE =
-  'This agent already has that connector, so nobody was asked. If its tools are not here yet, they arrive with the next message.';
+  'This agent already has that connector, so nobody was asked. If you were told that somebody has to sign in to it first, ' +
+  'tell the user that. Otherwise, if its tools are not here yet, they arrive with the next message.';
 const NOT_FOUND_MESSAGE =
   'There is no connector with that id, and nobody was asked. "available" lists connectors that exist (ids and names). ' +
   'If one of them fits, ask again with its id. If none does and you have connector_propose, it asks an admin to set one up.';

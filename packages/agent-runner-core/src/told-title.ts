@@ -32,11 +32,12 @@ const AFTER_TITLE = ': ';
 /** The longest description in a sandbox: a stored one, with its title in front. */
 export const TOLD_DESCRIPTION_MAX = SKILL_TITLE_MAX + AFTER_TITLE.length + SKILL_DESCRIPTION_MAX;
 
-/** A skill as the host lists it: its id, the title people see, and its own description. */
+/** A skill as the host lists it: its id, the title people see, its own description, and the connectors it works with. */
 export interface ToldSkill {
   id: string;
   title: string;
   description: string;
+  connectors: readonly string[];
 }
 
 /** What goes in front of this skill's description: `Supplier check: `, or '' when the id says the title already. */
@@ -72,7 +73,7 @@ export function skillMdWithToldTitle(skill: { id: string; title: string }, skill
  * the skill the draft changes, or for a new one, of any on the list. The draft's own
  * title says nothing about that, since a draft can be what changes it.
  */
-export function withoutToldTitle(manifestYaml: string, told: readonly ToldSkill[], replaces?: string): string {
+export function withoutToldTitle(manifestYaml: string, told: readonly Omit<ToldSkill, 'connectors'>[], replaces?: string): string {
   const description = textIn(manifestYaml, 'description');
   if (description === undefined) return manifestYaml;
   const front = told

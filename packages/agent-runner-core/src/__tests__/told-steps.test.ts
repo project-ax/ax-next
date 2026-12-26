@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { skillMdWithToldSteps, withoutToldSteps } from '../told-steps.js';
+import { skillMdWithToldSteps, stillHasToldSteps, withoutToldSteps } from '../told-steps.js';
 
 const FRONT = '---\nname: wind-check\ndescription: Checks the wind.\n---\n';
 const STEPS = '1. Get the wind speed.\n2. Say it in one line.\n';
@@ -29,11 +29,30 @@ describe('what an agent reads above a skill’s steps', () => {
     expect(told.match(/`c\d+`/g)).toHaveLength(20);
   });
 
+  const TOLD = [{ connectors: ['weather'] }, { connectors: [] }];
+
   it('comes off again when the agent writes the skill down, wherever it put a line, and nothing else does', () => {
-    expect(withoutToldSteps(`${AGAIN}\n\n${WEATHER}\n\n${STEPS}`)).toBe(STEPS);
-    expect(withoutToldSteps(`# Wind\r\n\r\n${WEATHER}\r\n\r\n${STEPS}`)).toBe(`# Wind\r\n\r\n${STEPS}`);
-    expect(withoutToldSteps(`${STEPS}${AGAIN}`)).toBe(STEPS);
-    const own = 'Connectors this skill works with: the weather one. Ask Dana.\n';
-    expect(withoutToldSteps(own + STEPS)).toBe(own + STEPS);
+    expect(withoutToldSteps(`${AGAIN}\n\n${WEATHER}\n\n${STEPS}`, TOLD)).toBe(STEPS);
+    expect(withoutToldSteps(`# Wind\r\n\r\n${WEATHER}\r\n\r\n${STEPS}`, TOLD)).toBe(`# Wind\r\n\r\n${STEPS}`);
+    expect(withoutToldSteps(`${AGAIN}\n${STEPS}`, TOLD)).toBe(STEPS);
+    expect(withoutToldSteps(`${STEPS}${AGAIN}`, TOLD)).toBe(STEPS);
+    for (const own of [STEPS, `\n\n${STEPS}\n\n\n`, '', '\n', STEPS.trimEnd(), `a\r\n\n\r\nb`]) expect(withoutToldSteps(own, TOLD)).toBe(own);
+  });
+
+  // An agent that was asked to use one more connector wrote it into our line. That went without a word.
+  it('stays when the agent changed it, and is seen', () => {
+    const changed = [
+      WEATHER.replace('`weather`', '`weather`, `calendar`'),
+      `- ${WEATHER}`,
+      `**${AGAIN}**`,
+      WEATHER.replace("don't", 'don’t'),
+      `> ${AGAIN}`,
+    ];
+    for (const line of changed) {
+      const left = withoutToldSteps(`${line}\n\n${STEPS}`, TOLD);
+      expect(left).toBe(`${line}\n\n${STEPS}`);
+      expect(stillHasToldSteps(left)).toBe(true);
+    }
+    expect(stillHasToldSteps(`This is the skill for storms.\nConnectors: weather.\n${STEPS}`)).toBe(false);
   });
 });

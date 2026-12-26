@@ -282,6 +282,14 @@ const PEOPLE: Record<string, { id: string; displayName: string | null }> = {
 const getUser = (people: Record<string, unknown> = PEOPLE): ServiceHandler =>
   vi.fn(async (_ctx: unknown, input: unknown) => people[(input as { userId: string }).userId] ?? null);
 
+/** The connectors each person can see. */
+const connectorsList = (seen: Record<string, string[] | 'fails'>) =>
+  vi.fn(async (_ctx: unknown, input: unknown) => {
+    const ids = seen[(input as { userId: string }).userId] ?? [];
+    if (ids === 'fails') throw new Error('the database is away');
+    return { connectors: ids.map((id) => ({ id, name: id })) };
+  });
+
 interface Fixture {
   h: TestHarness;
   company: CompanySkills;
@@ -290,7 +298,9 @@ interface Fixture {
   open(userId: string, id: string, outsider?: boolean): Promise<SkillsOpenOutput>;
 }
 
-async function boot(services: Record<string, ServiceHandler> = { 'auth:get-user': getUser() }): Promise<Fixture> {
+async function boot(
+  services: Record<string, ServiceHandler> = { 'auth:get-user': getUser(), 'connectors:list': connectorsList({ noor: ['mail'], dana: ['mail'] }) },
+): Promise<Fixture> {
   const h = await createTestHarness({
     services: {
       ...blobStoreFakeServices(),
@@ -317,13 +327,13 @@ async function boot(services: Record<string, ServiceHandler> = { 'auth:get-user'
   };
 }
 
-function skill(id: string, title: string | null, body: string, files?: BundleFile[]) {
+function skill(id: string, title: string | null, body: string, files?: BundleFile[], connectors = ['mail']) {
   return {
     id,
     description: `about ${id}`,
     manifestYaml:
       `name: ${id}\n${title === null ? '' : `title: ${title}\n`}description: about ${id}\nversion: 1\n` +
-      'connectors:\n  - mail\n',
+      (connectors.length === 0 ? '' : `connectors:\n${connectors.map((c) => `  - ${c}\n`).join('')}`),
     bodyMd: body,
     version: 1,
     ...(files !== undefined ? { files } : {}),
@@ -333,6 +343,27 @@ function skill(id: string, title: string | null, body: string, files?: BundleFil
 const ids = (skills: TurnSkill[]) => skills.map((s) => s.id);
 
 describe('skills:for-turn', () => {
+  // The agent asks for what its list names, and is told not to do that part another way.
+  // One that is gone, or that this person can't see, can never be added.
+  it('names only the connectors that are there for this person, and none when nobody can say', async () => {
+    const list = connectorsList({ noor: ['mail'], sam: 'fails' });
+    const f = await boot({ 'auth:get-user': getUser(), 'connectors:list': list });
+    await f.company.upsert({ ...skill('weekly-report', null, 'company', undefined, ['mail', 'gone']) });
+    const connectors = async (userId: string) => (await f.forTurn(userId)).map((s) => s.connectors);
+    expect([await connectors('noor'), await connectors('dana'), await connectors('sam')]).toEqual([[['mail']], [[]], [[]]]);
+    expect(list).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks nobody about connectors when no skill names one, or an outsider asked', async () => {
+    const list = connectorsList({ noor: ['mail'] });
+    const f = await boot({ 'auth:get-user': getUser(), 'connectors:list': list });
+    await f.company.upsert({ ...skill('weekly-report', null, 'company', undefined, []) });
+    await f.forTurn('noor');
+    await f.company.upsert(skill('second-report', null, 'company'));
+    expect((await f.forTurn('noor', true)).map((s) => s.connectors)).toEqual([[], []]);
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it("gives a person their own and the company's, never another person's", async () => {
     const f = await boot();
     await f.personal.upsert({ ownerUserId: 'noor', ...skill('ticket-triage', 'Ticket triage', 'noor') });

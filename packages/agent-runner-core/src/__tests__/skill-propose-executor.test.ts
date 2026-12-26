@@ -25,8 +25,8 @@ const SKILL_MD = `---\n${FRONTMATTER}\n---\n${STEPS}`;
 
 /** What this agent's list said when its sandbox opened. */
 const TOLD = [
-  { id: 'commit-style', title: 'Commit style', description: 'How we write commits.' },
-  { id: 'compare-quotes', title: 'Supplier check', description: 'Compares quotes.' },
+  { id: 'commit-style', title: 'Commit style', description: 'How we write commits.', connectors: ['weather'] },
+  { id: 'compare-quotes', title: 'Supplier check', description: 'Compares quotes.', connectors: [] },
 ];
 
 const dirOf = (id = 'commit-style') => path.join(scratch, '.skill-draft', id);
@@ -91,6 +91,23 @@ describe('skill_propose', () => {
     const { call, out } = propose({ replaces: 'commit-style' });
     await out;
     expect(call.mock.calls[0]![1]).toMatchObject({ bodyMd: STEPS });
+  });
+
+  it('asks for them to be taken out when the agent changed one, and sends nothing', async () => {
+    await write({ 'SKILL.md': skillMdWithToldSteps(['weather', 'calendar'], SKILL_MD) });
+    const { call, out } = propose({ replaces: 'commit-style' });
+    await expect(out).rejects.toThrow(/aren’t part of the skill.*write what the person asked for as a step/);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t count them when it measures the steps', async () => {
+    const longest = 'x'.repeat(512 * 1024);
+    await write({ 'SKILL.md': skillMdWithToldSteps(['weather'], `---\n${FRONTMATTER}\n---\n${longest}`) });
+    const { call, out } = propose({ replaces: 'commit-style' });
+    await out;
+    expect((call.mock.calls[0]![1] as { bodyMd: string }).bodyMd).toHaveLength(longest.length);
+    await write({ 'SKILL.md': `---\n${FRONTMATTER}\n---\n${longest}y` });
+    await expect(propose({ replaces: 'commit-style' }).out).rejects.toThrow(/up to 500,000 characters/);
   });
 
   // An agent on the Claude runner reads its skills with a joiner in every `$50`, and copies it (cli-placeholders.ts).

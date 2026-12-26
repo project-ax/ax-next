@@ -25,7 +25,7 @@ import { faultLogFields } from '@ax/core';
 import type { IpcClient, SkillProposeRequest, SkillProposeResponse, ToolCall } from '@ax/ipc-protocol';
 import { checkDraftPath } from '@ax/tool-skill-propose';
 import { mendPlaceholders } from './cli-placeholders.js';
-import { withoutToldSteps } from './told-steps.js';
+import { stillHasToldSteps, withoutToldSteps } from './told-steps.js';
 import { withoutToldTitle, type ToldSkill } from './told-title.js';
 
 const KIB = 1024;
@@ -92,12 +92,22 @@ export function createSkillProposeExecutor({ scratchRoot, client, toldSkills }: 
     await mustBeFolder(draftDir, checked.relativeDir);
 
     const skillMd = await readText(path.join(draftDir, 'SKILL.md'), 'SKILL.md', MAX_SKILL_MD_BYTES);
-    const { manifestYaml, bodyMd } = splitSkillMd(skillMd);
+    const { manifestYaml, bodyMd: written } = splitSkillMd(skillMd);
+    const bodyMd = withoutToldSteps(written, toldSkills);
+    if (stillHasToldSteps(bodyMd)) {
+      throw wrong(
+        'AX puts the lines “This is the skill as it is right now…” and “Connectors this skill works with…” above the steps. ' +
+          'They aren’t part of the skill, and changing them changes nothing. Take them out, and write what the person asked for as a step.',
+      );
+    }
+    if (bodyMd.length > MAX_STEPS) {
+      throw wrong('the steps in SKILL.md can have up to 500,000 characters. Move long reference text to an extra file, or leave it out.');
+    }
     const files = await readExtraFiles(draftDir);
 
     const request: SkillProposeRequest = {
       manifestYaml: withoutToldTitle(manifestYaml, toldSkills, replaces),
-      bodyMd: withoutToldSteps(bodyMd),
+      bodyMd,
       files,
       asked,
       ...(replaces === undefined ? {} : { replaces }),
@@ -122,9 +132,6 @@ function splitSkillMd(text: string): { manifestYaml: string; bodyMd: string } {
   const bodyMd = parts[2] ?? '';
   if (manifestYaml.length > MAX_FRONTMATTER) {
     throw wrong('the frontmatter of SKILL.md is too long. It only needs a `title` and a `description`.');
-  }
-  if (bodyMd.length > MAX_STEPS) {
-    throw wrong('the steps in SKILL.md can have up to 500,000 characters. Move long reference text to an extra file, or leave it out.');
   }
   return { manifestYaml, bodyMd };
 }
