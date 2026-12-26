@@ -1062,7 +1062,7 @@ describe('the host grant turned down (site 4)', () => {
     fireEvent.click(screen.getByRole('button', { name: CONNECTOR_ADD_LABEL }));
 
     const line = await waitFor(() => grantLanding(grantKey(connectorReq, 'scheduler')));
-    expect(line.textContent).toBe(GRANT_NOT_RESUMED);
+    expect(line.textContent).toBe(`Added. ${GRANT_NOT_RESUMED}`);
     expect(document.activeElement).toBe(line);
     expect(document.activeElement).not.toBe(document.body);
   });
@@ -1123,7 +1123,7 @@ describe('the host grant turned down (site 4)', () => {
     */
     const sentence = (): HTMLElement | null =>
       Array.from(document.querySelectorAll<HTMLElement>('[tabindex="-1"]')).find(
-        (el) => el.textContent === GRANT_NOT_RESUMED,
+        (el) => el.textContent === `Added. ${GRANT_NOT_RESUMED}`,
       ) ?? null;
 
     // Where focus was standing the first time the sentence was observable.
@@ -1311,7 +1311,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
       press(CONNECTOR_ADD_LABEL);
 
       await waitFor(() => expect(document.activeElement).toBe(grantLanding(key)));
-      expect(grantLanding(key).textContent).toBe(said);
+      expect(grantLanding(key).textContent).toBe(`Added. ${said}`);
     });
 
     it('a failed Add, then a retry that stalls, lands on the stalled line', async () => {
@@ -1322,7 +1322,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
 
       press(CONNECTOR_ADD_LABEL);
 
-      await waitFor(() => expect(grantLanding(key).textContent).toBe(GRANT_NOT_RESUMED));
+      await waitFor(() => expect(grantLanding(key).textContent).toBe(`Added. ${GRANT_NOT_RESUMED}`));
       expect(document.activeElement).toBe(grantLanding(key));
       expect(screen.queryByRole('alert')).toBeNull();
     });

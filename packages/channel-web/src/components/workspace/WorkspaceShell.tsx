@@ -386,6 +386,9 @@ function Inner({
    * (`onRoutineChangeSucceeded`) and the tasks list is read again (TASK-939).
    */
   const [conversationScope, setConversationScope] = useState<{agentId:string;conversationId:string} | null>(null);
+  /** The same, for an answer that lands later (`resumeAfterGrant`). */
+  const chatOnScreen = useRef(conversationScope);
+  chatOnScreen.current = conversationScope;
   const activeScope = route.kind === 'task-checkin' ? {agentId:route.agentId,conversationId:route.conversationId}
     : route.kind === 'agent' && route.tab === 'chat' && conversationScope?.agentId === route.id ? conversationScope : null;
   const queue = useDecisionQueue({
@@ -782,7 +785,7 @@ function Inner({
    * it, so there is nothing to follow them for.
    *
    * WHICH LEAVES TWO WAYS TO SAY IT HAPPENED, and the branch below picks one.
-   * If that agent's panel is already open, the reply is staged and streams in
+   * If the chat on screen is the grant's own, the reply is staged and streams in
    * front of the reader. If it is not, a toast names the agent — because the
    * row leaving is otherwise the only thing that changes on screen, and
    * `refresh()` moving the tile to "working" is a read whose timing we do not
@@ -797,35 +800,37 @@ function Inner({
    *
    * A reply still running when the grant is answered is followed to its end
    * first (`resumeParkedTurn`), so the answer can land after the person has
-   * moved on. That is why this reads where they are NOW (`routeNow`) and not
-   * the route this callback closed over.
+   * moved on. That is why this reads where they are NOW (`chatOnScreen`) and not
+   * where they were when they said yes.
    */
   const resumeAfterGrant = useCallback(
-    async (grant: WorkspaceGrant, alreadyThere = false): Promise<GrantResume> => {
+    async (grant: WorkspaceGrant): Promise<GrantResume> => {
       /*
         A grant raised before its conversation was known has nothing to pick back
         up: the row says the agent had stopped, and what to do.
       */
-      if (grant.conversationId === null) return false;
+      if (grant.conversationId === null || grant.request.kind !== 'connector') return false;
       const result = await resumeParkedTurn({
         agentId: grant.agentId,
         conversationId: grant.conversationId,
-        ...(alreadyThere && grant.request.kind === 'connector'
-          ? { alreadyHad: grant.request.connectorId }
-          : {}),
+        connectorId: grant.request.connectorId,
       });
       if (!result.resumed) return grantResumeFor(result.reason);
       /*
-        IS THAT AGENT'S PANEL MOUNTED? That is the whole question, and it is a
-        different one from `grantBelongsInThread` — which asks whether the
-        THREAD should draw the grant, and additionally wants the `chat` tab and
-        a visible browser tab. Reusing it here would be a tidier-looking bug:
-        `AgentView` owns the tabs, so it is mounted on `files`/`memory`/`did`
-        too and streams the reply into state the reader sees the moment they
-        come back to `chat`; and a hidden browser tab is still a mounted panel.
-        Both are cases where we WANT the stream and the presence rule says no.
+        IS THAT CHAT ON SCREEN? The thread draws the open grants of all of an
+        agent's chats, and staging the reply of another one would turn the page
+        to it, away from what the person is reading and writing.
+
+        A different question from `grantBelongsInThread`, which additionally
+        wants the `chat` tab and a visible browser tab. Reusing it here would be
+        a tidier-looking bug: `AgentView` stays mounted on the agent's other
+        tabs and its settings and streams the reply into state the reader sees
+        the moment they come back to `chat`; and a hidden browser tab is still a
+        mounted panel. Both are cases where we WANT the stream and the presence
+        rule says no.
       */
-      if (routeAgentId(routeNow.current) === grant.agentId) {
+      const shown = chatOnScreen.current;
+      if (shown?.agentId === grant.agentId && shown.conversationId === result.conversationId) {
         setPendingReply({
           agentId: grant.agentId,
           reqId: result.reqId,
@@ -836,7 +841,7 @@ function Inner({
         });
       } else {
         /*
-          Nobody is looking at that agent, so nothing on this screen is about to
+          Nobody is looking at that chat, so nothing on this screen is about to
           show the turn running — the row simply leaves. Say it happened.
           `refresh()` below eventually moves the agent's tile to "working", but
           that is a read whose timing we do not control, and a successful resume
@@ -845,6 +850,7 @@ function Inner({
         */
         toast.show({
           title: grantResumedTitle(
+            grant.request,
             board?.agents.find((a) => a.id === grant.agentId)?.name ?? null,
           ),
         });

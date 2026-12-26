@@ -14,7 +14,7 @@ import { expectDocumentOrder } from '@/test-utils/document-order';
 import { rowItemsThatWontShrink } from '@/test-utils/flex-shrink';
 import { connectorAccessCopy } from '@/lib/connector-access-copy';
 import { emptyCapabilities, type Connector } from '@/lib/connectors';
-import { GRANT_NOT_RESUMED, GRANT_NOT_RESUMED_BUSY, GRANT_REJECT_HINT } from '@/lib/grant-copy';
+import { GRANT_NOT_RESUMED, GRANT_NOT_RESUMED_BUSY, GRANT_NOT_RESUMED_MOVED_ON, GRANT_REJECT_HINT } from '@/lib/grant-copy';
 import { OAUTH_MESSAGE_TYPE } from '@/lib/oauth-callback-bridge';
 import { UserProvider } from '@/lib/user-context';
 import {
@@ -265,7 +265,7 @@ describe('Add, when there is nothing else to do', () => {
     add();
     await waitFor(() => expect(onResolved).toHaveBeenCalledWith(grant.key));
     expect(posts()).toEqual([{ connectorId: 'help-desk' }]);
-    expect(onGranted.mock.calls).toEqual([[grant, false]]);
+    expect(onGranted.mock.calls).toEqual([[grant]]);
   });
 
   it('shows it is working from the press until the turn is picked up; Not now waits', async () => {
@@ -293,24 +293,27 @@ describe('Add, when there is nothing else to do', () => {
     expect(onGranted).toHaveBeenCalledTimes(1);
   });
 
-  // Somebody added it elsewhere, and this page was still asking: whoever picks
-  // the turn up has to know, because the request may be long finished.
+  // Somebody added it elsewhere, and this page was still asking. The request may
+  // be long finished, and then this Add changed nothing and there is nothing to say.
   it.each<[string, [number, unknown]]>([
     ['409', [409, { error: 'already-attached' }]],
     ['nothing changed', [200, { attached: true, changed: false }]],
-  ])('already on the agent (%s) is an Add that worked, and says it was there', async (_name, answer) => {
+  ])('already on the agent (%s), and the chat has moved on: the row just goes', async (_name, answer) => {
     answers[`POST ${CONNECTORS}`] = answer;
-    const { grant, onGranted, onResolved } = show();
-    add();
-    await waitFor(() => expect(onResolved).toHaveBeenCalled());
-    expect(onGranted.mock.calls).toEqual([[grant, true]]);
-  });
-
-  it('added, and the person has gone on since: the row just goes', async () => {
-    const { grant, onResolved } = show(card(), { resume: async () => 'moved-on' });
+    const { grant, onGranted, onResolved } = show(card(), { resume: async () => 'moved-on' });
     add();
     await waitFor(() => expect(onResolved).toHaveBeenCalledWith(grant.key));
-    expect(screen.queryByText(GRANT_NOT_RESUMED)).toBeNull();
+    expect(onGranted.mock.calls).toEqual([[grant]]);
+    expect(screen.queryByText(/Added\./)).toBeNull();
+  });
+
+  it('added, and the chat has moved on: it says that nothing was sent, and what to do', async () => {
+    const { grant, onResolved } = show(card(), { resume: async () => 'moved-on' });
+    add();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED_MOVED_ON}`)).toBe(grantLanding(grant.key));
+    expect(onResolved).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(onResolved).toHaveBeenCalledWith(grant.key);
   });
 
   it.each([
@@ -336,7 +339,7 @@ describe('Add, when there is nothing else to do', () => {
   it('added, but the turn did not start again: it says so and leaves only "Got it"', async () => {
     const { grant, onResolved } = show(card(), { resume: async () => false });
     add();
-    expect(await screen.findByText(GRANT_NOT_RESUMED)).toBe(grantLanding(grant.key));
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED}`)).toBe(grantLanding(grant.key));
     expect(screen.getByText(TITLE)).toBeInTheDocument();
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Got it']);
     expect(onResolved).not.toHaveBeenCalled();
@@ -347,8 +350,8 @@ describe('Add, when there is nothing else to do', () => {
   it('added while the agent was still working on a reply: it says that instead (TASK-1150)', async () => {
     const { onResolved } = show(card(), { resume: async () => 'reply-when-done' });
     add();
-    expect(await screen.findByText(GRANT_NOT_RESUMED_BUSY)).toBeInTheDocument();
-    expect(screen.queryByText(GRANT_NOT_RESUMED)).toBeNull();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED_BUSY}`)).toBeInTheDocument();
+    expect(screen.queryByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeNull();
     expect(onResolved).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
     expect(onResolved).toHaveBeenCalledTimes(1);
@@ -361,7 +364,7 @@ describe('Add, when there is nothing else to do', () => {
       },
     });
     add();
-    expect(await screen.findByText(GRANT_NOT_RESUMED)).toBe(grantLanding(grant.key));
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED}`)).toBe(grantLanding(grant.key));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(onResolved).not.toHaveBeenCalled();
   });
@@ -446,7 +449,7 @@ describe('Add, when it takes a sign-in', () => {
     await signedIn('success');
     await waitFor(() => expect(onResolved).toHaveBeenCalled());
     await act(async () => {});
-    expect(onGranted.mock.calls).toEqual([[grant, false]]);
+    expect(onGranted.mock.calls).toEqual([[grant]]);
     expect(posts()).toEqual([]);
   });
 
@@ -481,7 +484,7 @@ describe('Add, when it takes a sign-in', () => {
     popup.closed = true;
     await waitFor(() => expect(onResolved).toHaveBeenCalled(), { timeout: 2_000 });
     // The list can't say who added it, so it isn't claimed as this sign-in's.
-    expect(onGranted.mock.calls).toEqual([[grant, true]]);
+    expect(onGranted.mock.calls).toEqual([[grant]]);
   });
 
   it('already on the agent (409) is a sign-in nobody needs', async () => {
@@ -490,7 +493,7 @@ describe('Add, when it takes a sign-in', () => {
     await knownAgent();
     add();
     await waitFor(() => expect(onResolved).toHaveBeenCalled());
-    expect(onGranted.mock.calls).toEqual([[grant, true]]);
+    expect(onGranted.mock.calls).toEqual([[grant]]);
     expect(window.open).not.toHaveBeenCalled();
   });
 
@@ -574,7 +577,7 @@ describe('in a page that has been open a while', () => {
     act(() => workspaceGrantActions.connectorsAdded(AGENT, ['help-desk']));
     expect(screen.getByText(TITLE)).toBeInTheDocument();
     resumed(false);
-    expect(await screen.findByText(GRANT_NOT_RESUMED)).toBeInTheDocument();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
     await waitFor(() => expect(waiting()).toEqual([]));
   });

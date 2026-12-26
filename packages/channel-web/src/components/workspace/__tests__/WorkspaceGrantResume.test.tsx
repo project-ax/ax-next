@@ -16,7 +16,7 @@
  * `resumeAfterGrant` — reddens this file and nothing else in the suite.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { workspaceApi, type AgentDetail, type ThreadMessage } from '@/lib/workspace-api';
 import { UserProvider } from '@/lib/user-context';
@@ -27,7 +27,7 @@ import {
 import {
   GRANT_NOT_RESUMED,
   GRANT_NOT_RESUMED_ELSEWHERE,
-  grantResumedTitle,
+  GRANT_NOT_RESUMED_MOVED_ON,
 } from '@/lib/grant-copy';
 import { ConversationReadOnlyError } from '@/lib/conversation-read-only';
 import { toast } from '@project-ax/ui';
@@ -117,6 +117,12 @@ const hostWall = (): PermissionRequest => ({
   sessionId: 'sess-9',
 });
 
+/** As the host works it out: has the person said anything since the agent stopped to ask? */
+const followedIn = (thread: ThreadMessage[]): boolean => {
+  const asked = thread.findIndex((m) => m.kind === 'agent' && m.text === STOPPED);
+  return asked !== -1 && thread.slice(asked).some((m) => m.kind === 'user');
+};
+
 const detailFor = (
   agent: ReturnType<typeof agentRow>,
   conversationId: string | null,
@@ -125,6 +131,7 @@ const detailFor = (
   agent,
   conversationId,
   thread,
+  connectorAsks: ['linear', 'calendar'].map((connectorId) => ({ connectorId, followed: followedIn(thread) })),
   decisions: { status: 'ok' },
   past: [],
   memory: { rules: { status: 'unavailable', doc: null } },
@@ -312,7 +319,7 @@ describe('a grant answered in the thread', () => {
 
     add();
 
-    expect(await screen.findByText(GRANT_NOT_RESUMED)).toBeInTheDocument();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeInTheDocument();
     // Nothing was posted on a read that failed, and the row is still here to
     // carry the sentence.
     expect(sendMock).toHaveBeenCalledTimes(1);
@@ -341,6 +348,118 @@ describe('a grant answered in the thread', () => {
     );
     // One send in this test: the message that started the turn. No resume.
     expect(sendMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+/*
+  A card stays open while the conversation goes on without it. The last thing the
+  person said is then not what the agent stopped on, and it is already done.
+*/
+describe('a grant answered after the person said something else', () => {
+  const INSTEAD = 'Leave it. Send the invoice to Harbor Dental.';
+  const sayInstead = async (): Promise<void> => {
+    sendMock.mockResolvedValueOnce({ conversationId: 'cnv-1', reqId: 'req-instead' });
+    scripts.set('req-instead', (h) => {
+      threads['cnv-1'] = [
+        ...stoppedThread(),
+        { kind: 'user', id: 't3', text: INSTEAD },
+        { kind: 'agent', id: 't4', text: 'The invoice is out.', at: '2026-09-17T10:06:00.000Z' },
+      ];
+      h.onDone();
+    });
+    const box = screen.getByPlaceholderText('Message Quill');
+    fireEvent.change(box, { target: { value: INSTEAD } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByText('The invoice is out.')).toBeInTheDocument();
+  };
+
+  it('sends nothing again, and says what to do', async () => {
+    await stopATurn(linear());
+    await sayInstead();
+    expect(sendMock).toHaveBeenCalledTimes(2);
+
+    add();
+
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED_MOVED_ON}`)).toBeInTheDocument();
+    expect(sendMock).toHaveBeenCalledTimes(2);
+    expect(toastSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await waitFor(() => expect(getWorkspaceGrantSnapshot().grants).toHaveLength(0));
+  });
+
+  it('two cards of one reply, both answered at once, send the message once', async () => {
+    await stopATurn(linear());
+    act(() => workspaceGrantActions.raise({ ...linear(), connectorId: 'calendar', name: 'Calendar' } as PermissionRequest, { agentId: 'a-quill', conversationId: 'cnv-1' }));
+    // The host has the message only a moment after it answered the send. Until then the reply is live.
+    let sent = false;
+    let over = false;
+    agentMock.mockImplementation(async (_id: string, conversationId?: string) => ({
+      ...detailFor(QUILL, conversationId ?? 'cnv-1', threads['cnv-1']!),
+      liveReqId: sent && !over ? 'req-resume' : null,
+    }));
+    sendMock.mockImplementation(async () => {
+      sent = true;
+      return { conversationId: 'cnv-1', reqId: 'req-resume' };
+    });
+    scripts.set('req-resume', async (h) => {
+      await new Promise((done) => setTimeout(done, 20));
+      threads['cnv-1'] = [
+        ...stoppedThread(),
+        { kind: 'user', id: 't3', text: ASK },
+        { kind: 'agent', id: 't4', text: ANSWER, at: '2026-09-17T10:06:00.000Z' },
+      ];
+      over = true;
+      h.onDone();
+    });
+
+    for (const button of await screen.findAllByRole('button', { name: 'Add' })) fireEvent.click(button);
+
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED_MOVED_ON}`)).toBeInTheDocument();
+    expect(await screen.findByText(ANSWER)).toBeInTheDocument();
+    // The one that asked, and the one Add sent.
+    expect(sendMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** The thread draws the open cards of all of an agent's chats. */
+describe('a grant from another chat of the agent on screen', () => {
+  beforeEach(() => {
+    threads['cnv-1'] = [
+      { kind: 'user', id: 'q1', text: 'Which supplier is cheapest?' },
+      { kind: 'agent', id: 'q2', text: 'Harbor Dental.', at: '2026-09-17T10:04:00.000Z' },
+    ];
+    threads['cnv-other'] = stoppedThread();
+    grantsMock.mockResolvedValue({ grants: [{ conversationId: 'cnv-other', agentId: 'a-quill', request: linear() }] });
+  });
+
+  it('starts the agent over there, and leaves the page and what is typed where they are', async () => {
+    sendMock.mockResolvedValueOnce({ conversationId: 'cnv-other', reqId: 'req-other' });
+    scripts.set('req-other', () => undefined);
+    renderAt('/workspace/agents/a-quill/chat');
+    await screen.findByTestId('thread-grants');
+    const box = await screen.findByPlaceholderText('Message Quill');
+    fireEvent.change(box, { target: { value: 'And how fast do they' } });
+
+    add();
+
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith({ title: 'Added. Quill is picking up where it left off.' }));
+    expect(sendMock).toHaveBeenCalledWith({ agentId: 'a-quill', conversationId: 'cnv-other', text: ASK });
+    await waitFor(() => expect(getWorkspaceGrantSnapshot().grants).toHaveLength(0));
+    expect(streamMock).not.toHaveBeenCalled();
+    expect(screen.getByText('Harbor Dental.')).toBeInTheDocument();
+    expect(screen.queryByText(STOPPED)).toBeNull();
+    expect(box).toHaveValue('And how fast do they');
+  });
+
+  // It said "send it a message", and the box under it goes to another chat.
+  it('says what is true there too when the agent can’t be started again', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    sendMock.mockRejectedValueOnce(new Error('boom'));
+    renderAt('/workspace/agents/a-quill/chat');
+    await screen.findByTestId('thread-grants');
+    add();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeInTheDocument();
+    expect(GRANT_NOT_RESUMED).toMatch(/any chat/);
   });
 });
 
@@ -453,9 +572,27 @@ describe('a grant answered while the asking reply is still running', () => {
 
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(toastSpy).toHaveBeenCalledWith({ title: grantResumedTitle('Quill') }),
+      expect(toastSpy).toHaveBeenCalledWith({ title: 'Added. Quill is picking up where it left off.' }),
     );
     expect(streamMock).not.toHaveBeenCalledWith('req-resume', expect.anything());
+  });
+
+  it('the person begins a new chat while it finishes: they stay in it', async () => {
+    const { release } = await startAskingTurn();
+
+    add();
+    await waitFor(waitingOnAsk);
+
+    fireEvent.click(screen.getByRole('button', { name: /New chat/ }));
+    await waitFor(() => expect(screen.queryByText(ASK)).toBeNull());
+    fireEvent.change(screen.getByPlaceholderText('Message Quill'), { target: { value: 'Something new' } });
+
+    release();
+
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith({ title: 'Added. Quill is picking up where it left off.' }));
+    expect(streamMock).not.toHaveBeenCalledWith('req-resume', expect.anything());
+    expect(screen.queryByText(ASK)).toBeNull();
+    expect(screen.getByPlaceholderText('Message Quill')).toHaveValue('Something new');
   });
 });
 
@@ -495,7 +632,7 @@ describe('a connector card whose connector was added somewhere else', () => {
     ]);
     expect(sendMock).not.toHaveBeenCalled();
     expect(toastSpy).not.toHaveBeenCalled();
-    expect(screen.queryByText(GRANT_NOT_RESUMED)).toBeNull();
+    expect(screen.queryByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeNull();
   });
 
   it('Add there still picks the turn up when the agent is waiting on it', async () => {
@@ -558,7 +695,7 @@ describe('a grant answered on Today, for an agent nobody is looking at', () => {
       remove, in a smaller size. It names Scout, because Today can hold grants
       from several agents and "your agent" would not say which one started.
     */
-    expect(toastSpy).toHaveBeenCalledWith({ title: grantResumedTitle('Scout') });
+    expect(toastSpy).toHaveBeenCalledWith({ title: 'Added. Scout is picking up where it left off.' });
   });
 
   /*
@@ -590,8 +727,8 @@ describe('a grant answered on Today, for an agent nobody is looking at', () => {
   it('says to reply in Slack when the grant was raised in a Slack thread', async () => {
     await answerTodayGrantOn('slack');
 
-    expect(await screen.findByText(GRANT_NOT_RESUMED_ELSEWHERE)).toBeInTheDocument();
-    expect(screen.queryByText(GRANT_NOT_RESUMED)).toBeNull();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED_ELSEWHERE}`)).toBeInTheDocument();
+    expect(screen.queryByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeNull();
     expect(GRANT_NOT_RESUMED_ELSEWHERE).toMatch(/Slack/);
     expect(GRANT_NOT_RESUMED_ELSEWHERE).not.toMatch(/send it a message/);
     expect(getWorkspaceGrantSnapshot().grants).toHaveLength(1);
@@ -604,8 +741,8 @@ describe('a grant answered on Today, for an agent nobody is looking at', () => {
   it('keeps the plain sentence when the grant was raised in a routine run', async () => {
     await answerTodayGrantOn('routine');
 
-    expect(await screen.findByText(GRANT_NOT_RESUMED)).toBeInTheDocument();
-    expect(screen.queryByText(GRANT_NOT_RESUMED_ELSEWHERE)).toBeNull();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeInTheDocument();
+    expect(screen.queryByText(`Added. ${GRANT_NOT_RESUMED_ELSEWHERE}`)).toBeNull();
     expect(getWorkspaceGrantSnapshot().grants).toHaveLength(1);
   });
 });

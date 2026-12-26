@@ -173,6 +173,7 @@ beforeEach(() => {
     agent: id === 'a-scout' ? SCOUT : QUILL,
     conversationId: 'cnv-1',
     thread: [{ kind: 'user' as const, id: 't1', text: 'file my open issues' }],
+    connectorAsks: [{ connectorId: 'linear', followed: false }],
     decisions: { status: 'ok' as const },
     past: [],
     memory: { rules: { status: 'unavailable', doc: null } },

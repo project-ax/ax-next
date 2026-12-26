@@ -12,6 +12,7 @@ import {
   GRANT_NOT_RESUMED_BUSY,
   GRANT_NOT_RESUMED_DISMISS,
   GRANT_NOT_RESUMED_ELSEWHERE,
+  GRANT_NOT_RESUMED_MOVED_ON,
 } from '@/lib/grant-copy';
 import type { GrantResume } from '@/lib/workspace-resume';
 
@@ -38,11 +39,19 @@ export function GrantBody({
 }
 
 /** The grant landed and the agent did not pick up again; which sentence says so depends on why. */
-export type GrantStall = 'here' | 'elsewhere' | 'busy';
+export type GrantStall = 'here' | 'elsewhere' | 'busy' | 'moved-on';
+
+const STALL_COPY: Record<GrantStall, string> = {
+  here: GRANT_NOT_RESUMED,
+  elsewhere: GRANT_NOT_RESUMED_ELSEWHERE,
+  busy: GRANT_NOT_RESUMED_BUSY,
+  'moved-on': GRANT_NOT_RESUMED_MOVED_ON,
+};
 
 /**
  * Pick the stopped agent back up. `null` when the row can go: it did start
- * again, or there was nothing left to pick up.
+ * again, or it had what was asked for already (`alreadyThere`) and the chat has
+ * moved on, so this yes changed nothing and nobody waits for it.
  *
  * `onGranted` must not reject (its own doc says so) and this catches anyway —
  * because the alternative is that a bug in the resume path tells the person
@@ -50,6 +59,7 @@ export type GrantStall = 'here' | 'elsewhere' | 'busy';
  */
 export async function pickTurnUp(
   onGranted: () => Promise<GrantResume>,
+  alreadyThere: boolean,
 ): Promise<GrantStall | null> {
   let resumed: GrantResume = false;
   try {
@@ -57,7 +67,8 @@ export async function pickTurnUp(
   } catch (e) {
     console.warn('[workspace] the resume after a grant threw', e);
   }
-  if (resumed === true || resumed === 'moved-on') return null;
+  if (resumed === true) return null;
+  if (resumed === 'moved-on') return alreadyThere ? null : 'moved-on';
   if (resumed === 'reply-elsewhere') return 'elsewhere';
   return resumed === 'reply-when-done' ? 'busy' : 'here';
 }
@@ -76,6 +87,7 @@ export async function pickTurnUp(
  */
 export function StalledGrantRow({
   title,
+  landed,
   stall,
   grantKey,
   scopeRef,
@@ -83,6 +95,8 @@ export function StalledGrantRow({
   onDismiss,
 }: {
   title: string;
+  /** What the yes did, in a word: see `grantLanded`. */
+  landed: string;
   stall: GrantStall;
   grantKey: string;
   scopeRef: Ref<HTMLDivElement>;
@@ -98,11 +112,7 @@ export function StalledGrantRow({
           <Stack gap="md">
             {/* The landing: focusable by code, never a Tab stop. */}
             <Text role="meta" wrap="words" landing ref={answerRef}>
-              {stall === 'elsewhere'
-                ? GRANT_NOT_RESUMED_ELSEWHERE
-                : stall === 'busy'
-                  ? GRANT_NOT_RESUMED_BUSY
-                  : GRANT_NOT_RESUMED}
+              {`${landed} ${STALL_COPY[stall]}`}
             </Text>
             {/* Its own row, so the button keeps its own width instead of stretching across the column. */}
             <Inline>

@@ -128,15 +128,18 @@ export const GRANT_REJECT_HINT = 'We’ll only ask if it’s needed again.';
  * so or saying what to do. A person who had just said yes reasonably read that
  * as "and now it will".
  *
- * Three things have to be true in one sentence, and all three are load-bearing:
- * the connection WORKED (so nobody re-enters a key that is already saved), the
- * agent stopped BEFORE they answered (so this reads as timing rather than as
- * the grant failing), and messaging the agent is what gets it going.
+ * Three things have to be true, and all three are load-bearing: the yes WORKED
+ * (`grantLanded` comes first, so nobody re-enters a key that is already saved),
+ * the agent stopped BEFORE they answered (so this reads as timing rather than as
+ * the grant failing), and messaging the agent is what gets it going. In ANY
+ * chat: the row is drawn in all of the agent's chats and on Today, so the box
+ * under it can belong to another one, and what was added is there in each.
  *
- * ONE SENTENCE FOR EVERY `ResumeFailure` BUT TWO, and the wording is what makes
- * that honest. The two with their own sentence are `read-only` (the Slack one
- * below) and `still-running` (`GRANT_NOT_RESUMED_BUSY`), because there the
- * advice really does differ. The reasons differ in what WE could not do — read the conversation,
+ * ONE SENTENCE FOR EVERY `ResumeFailure` BUT THREE, and the wording is what
+ * makes that honest. The three with their own sentence are `read-only` (the
+ * Slack one below), `still-running` (`GRANT_NOT_RESUMED_BUSY`) and `moved-on`
+ * (`GRANT_NOT_RESUMED_MOVED_ON`), because there what happened or the advice
+ * really does differ. The reasons differ in what WE could not do — read the conversation,
  * find a turn in it, post it — and not at all in what the person should do
  * next, so spelling the difference out would ask them to care about our
  * plumbing at the moment they are least able to.
@@ -149,9 +152,16 @@ export const GRANT_REJECT_HINT = 'We’ll only ask if it’s needed again.';
  * is true in both.
  */
 export const GRANT_NOT_RESUMED =
-  'Connected. The agent had already stopped by the time you answered, though, ' +
-  'and we could not start it again from here — send it a message and it will ' +
-  'carry on with this connection in place.';
+  'The agent had already stopped by the time you answered, though, and we ' +
+  'couldn’t start it again from here. Send it a message in any chat, and it can use this.';
+
+/**
+ * The person has said something since the agent asked, so the request it stopped
+ * on was done or dropped long ago, and we sent nothing again.
+ */
+export const GRANT_NOT_RESUMED_MOVED_ON =
+  'The chat has moved on since the agent asked, so we didn’t send anything again. ' +
+  'Send it a message in any chat, and it can use this.';
 
 /**
  * TASK-1093 — the same moment, when the conversation the grant was raised on
@@ -162,9 +172,8 @@ export const GRANT_NOT_RESUMED =
  * there is nowhere to go and reply, so it keeps `GRANT_NOT_RESUMED`.
  */
 export const GRANT_NOT_RESUMED_ELSEWHERE =
-  'Connected. The agent had already stopped by the time you answered, though, ' +
-  'and this conversation is in Slack. Reply to it there and it will carry on ' +
-  'with this connection in place.';
+  'The agent had already stopped by the time you answered, though, and this ' +
+  'conversation is in Slack. Reply to it there, and it can use this.';
 
 /**
  * TASK-1150 — the grant landed, and the agent may still be writing a reply in
@@ -178,8 +187,17 @@ export const GRANT_NOT_RESUMED_ELSEWHERE =
  * reply is done.
  */
 export const GRANT_NOT_RESUMED_BUSY =
-  'Connected. The agent may still be working on a reply, so we didn’t interrupt it. ' +
-  'Once it’s done, send it a message and it will carry on with this connection in place.';
+  'The agent may still be working on a reply, so we didn’t interrupt it. ' +
+  'Once it’s done, send it a message in any chat, and it can use this.';
+
+/**
+ * How a connector's yes landed, in the word of the button that was pressed:
+ * "Added", or "Connected" after a sign-in. It opens every sentence about what
+ * the agent did next.
+ */
+export function grantLanded(request: PermissionRequest): string {
+  return request.kind === 'connector' && request.needs === 'sign-in' ? 'Connected.' : 'Added.';
+}
 
 /** Clears the stopped-agent row. It is an acknowledgement, not an action. */
 export const GRANT_NOT_RESUMED_DISMISS = 'Got it';
@@ -188,11 +206,11 @@ export const GRANT_NOT_RESUMED_DISMISS = 'Got it';
  * The grant landed and the agent DID start again — said out loud, but only
  * where the person cannot already see it happening (TASK-374).
  *
- * The asymmetry is deliberate. Answering a grant in the agent's own thread puts
- * the reply on screen as it streams, and a toast on top of that would be a
+ * The asymmetry is deliberate. Answering a grant in the chat it was raised in
+ * puts the reply on screen as it streams, and a toast on top of that would be a
  * notification about something the reader is already watching. Answering one in
- * the Today queue has no such view: the row disappears and the agent restarts
- * somewhere else. Without this, the queue's successful case would look exactly
+ * the Today queue, or in another chat of that agent, has no such view: the row
+ * disappears and the agent restarts somewhere else. Without this, the queue's successful case would look exactly
  * like the silence this task set out to fix.
  *
  * The name is a parameter rather than "your agent" because Today can hold
@@ -201,7 +219,5 @@ export const GRANT_NOT_RESUMED_DISMISS = 'Got it';
  * rare, since answering a row means the roster drew it, and still better than
  * interpolating `undefined` into a sentence.
  */
-export const grantResumedTitle = (agentName: string | null): string =>
-  agentName === null
-    ? 'Connected. Your agent is picking up where it left off.'
-    : `Connected. ${agentName} is picking up where it left off.`;
+export const grantResumedTitle = (request: PermissionRequest, agentName: string | null): string =>
+  `${grantLanded(request)} ${agentName ?? 'Your agent'} is picking up where it left off.`;

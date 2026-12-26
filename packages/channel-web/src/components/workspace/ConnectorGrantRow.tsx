@@ -43,6 +43,7 @@ import {
   connectorDisplayName,
   connectorGrantTitle,
   grantAgentName,
+  grantLanded,
 } from '@/lib/grant-copy';
 import { HttpError, logRequestFailure, userFacingMessage } from '@/lib/http';
 import { useConnector } from '@/lib/use-connector';
@@ -113,7 +114,7 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
     setDoing('pick-up');
     setError(null);
     armForResolution();
-    const outcome = await pickTurnUp(() => onGranted(grant, alreadyThere));
+    const outcome = await pickTurnUp(() => onGranted(grant), alreadyThere);
     if (outcome === null) leave();
     else setStall(outcome);
   }
@@ -205,6 +206,7 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
     return (
       <StalledGrantRow
         title={title}
+        landed={grantLanded(request)}
         stall={stall}
         grantKey={grant.key}
         scopeRef={rowRef}

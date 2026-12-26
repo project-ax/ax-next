@@ -54,9 +54,8 @@ import type { WorkspaceGrant } from './workspace-grant-store';
  */
 export type ResumeFailure =
   /**
-   * The conversation read failed, so we never learned what to re-send; or the
-   * agent already had the connector, and the read can't say whether that
-   * message is still the one it stopped on.
+   * The conversation read failed, so we never learned what to re-send; or it
+   * can't say whether the last message is still the one the agent stopped on.
    */
   | 'thread-unreadable'
   /** We read it and there is no user turn in it to re-issue. */
@@ -83,9 +82,9 @@ export type ResumeFailure =
    */
   | 'still-running'
   /**
-   * The agent already had the connector, and the person has said something
-   * since it asked: that request was picked up, or dropped, somewhere else.
-   * There is nothing left to resume.
+   * The person has said something since the agent asked: that request was picked
+   * up, or dropped. There is nothing left to resume, and the last message in the
+   * chat is not what the agent stopped on.
    */
   | 'moved-on';
 
@@ -95,17 +94,13 @@ export type ResumeFailure =
  * it did not, and its conversation is a Slack thread that takes messages only
  * in Slack; `'reply-when-done'` it may still have been working on a reply (or we
  * couldn’t tell), so we left it alone, and a message once that reply is done
- * will pick the connection up; `'moved-on'` there was nothing to pick up, so
- * the row has nothing to say.
+ * will pick the connection up; `'moved-on'` there was nothing to pick up, since
+ * the chat has gone on without it.
  */
 export type GrantResume = boolean | 'reply-elsewhere' | 'reply-when-done' | 'moved-on';
 
-/**
- * Pick up the turn a grant stopped. `alreadyThere`: the yes changed nothing,
- * because the agent already had it. Then the turn may have been picked up long
- * ago, and this looks before it re-sends anything.
- */
-export type ResumeGrant = (grant: WorkspaceGrant, alreadyThere?: boolean) => Promise<GrantResume>;
+/** Pick up the turn a grant stopped. */
+export type ResumeGrant = (grant: WorkspaceGrant) => Promise<GrantResume>;
 
 /**
  * How long the resume follows a reply that is still running before it gives up
@@ -219,14 +214,14 @@ function waitForTurnEnd(reqId: string, timeoutMs: number): Promise<TurnEnd> {
  * left out and any live reqId counts, the followed one included.)
  */
 async function changedDuringWait(
-  { agentId, conversationId, alreadyHad }: ResumeTarget,
+  { agentId, conversationId, connectorId }: ResumeTarget,
   followed?: string,
 ): Promise<ResumeFailure | null> {
   try {
     const detail = await workspaceApi.agent(agentId, conversationId);
     const live = detail.liveReqId;
     const running = typeof live === 'string' && live.length > 0 && live !== followed;
-    return movedOn(detail, alreadyHad) ?? (running ? 'still-running' : null);
+    return movedOn(detail, connectorId) ?? (running ? 'still-running' : null);
   } catch (e) {
     console.warn('[workspace] could not re-check the conversation after waiting', e);
     return 'still-running';
@@ -236,18 +231,16 @@ async function changedDuringWait(
 interface ResumeTarget {
   agentId: string;
   conversationId: string;
-  /** The connector the agent turned out to have already: see `resumeParkedTurn`. */
-  alreadyHad?: string;
+  /** The connector it asked for: see `resumeParkedTurn`. */
+  connectorId: string;
 }
 
 /**
- * For a connector the agent already had: why its ask isn't there to pick up any
- * more, or `null` when nothing has been said since. No record of the ask means
- * we can't tell.
+ * Why the ask isn't there to pick up any more, or `null` when nothing has been
+ * said since. No record of it means we can't tell.
  */
-function movedOn(detail: AgentDetail, alreadyHad: string | undefined): ResumeFailure | null {
-  if (alreadyHad === undefined) return null;
-  const ask = detail.connectorAsks?.find((a) => a.connectorId === alreadyHad);
+function movedOn(detail: AgentDetail, connectorId: string): ResumeFailure | null {
+  const ask = detail.connectorAsks?.find((a) => a.connectorId === connectorId);
   if (ask === undefined) return 'thread-unreadable';
   return ask.followed ? 'moved-on' : null;
 }
@@ -263,13 +256,17 @@ function movedOn(detail: AgentDetail, alreadyHad: string | undefined): ResumeFai
  * and the same id is what the decision POST just used, so the capability and
  * the re-issued turn cannot end up pointing at two different threads.
  *
- * `alreadyHad` is the connector the agent turned out to have when the person
- * said yes. A card can outlive its answer: the connector was added in another
+ * `connectorId` is the one it asked for. A card can outlive its question: the
+ * person wrote something else under it, or the connector was added in another
  * tab, on the Connectors page or in Slack, and this page never heard. What the
- * thread ends on is then not necessarily what the agent stopped on, so it is
- * re-sent only if nothing was said since the ask, looked at again after any
- * wait. When the host can't tell us that, it isn't: a request run twice is
- * worse than one the person repeats.
+ * thread ends on is then not what the agent stopped on, so it is re-sent only if
+ * nothing was said since the ask, looked at again after any wait. When the host
+ * can't tell us that, it isn't: a request run twice is worse than one the person
+ * repeats.
+ *
+ * ONE AT A TIME PER CONVERSATION. An agent can ask for two connectors in one
+ * reply, and two yeses at once would each find the message unanswered and send
+ * it. The second one waits, and then finds the first one's reply.
  *
  * NEVER THROWS. Every caller is a click handler on a row whose grant has
  * ALREADY been applied by the time we get here — the capability landed, and the
@@ -277,14 +274,26 @@ function movedOn(detail: AgentDetail, alreadyHad: string | undefined): ResumeFai
  * would read to the caller as "the grant failed", which is the one thing it
  * did not do. So each failure comes back as a reason the row can say out loud.
  */
-export async function resumeParkedTurn(target: ResumeTarget): Promise<ResumeResult> {
-  const { agentId, conversationId, alreadyHad } = target;
+export function resumeParkedTurn(target: ResumeTarget): Promise<ResumeResult> {
+  const { conversationId } = target;
+  const mine = (resuming.get(conversationId) ?? Promise.resolve()).then(() => resumeNow(target));
+  resuming.set(conversationId, mine);
+  return mine.finally(() => {
+    if (resuming.get(conversationId) === mine) resuming.delete(conversationId);
+  });
+}
+
+/** The newest resume under way in each conversation. None of them ever rejects. */
+const resuming = new Map<string, Promise<unknown>>();
+
+async function resumeNow(target: ResumeTarget): Promise<ResumeResult> {
+  const { agentId, conversationId, connectorId } = target;
   let text: string | null;
   let origin: string | null | undefined;
   let liveReqId: string | null | undefined;
   try {
     const detail = await workspaceApi.agent(agentId, conversationId);
-    const reason = movedOn(detail, alreadyHad);
+    const reason = movedOn(detail, connectorId);
     if (reason !== null) return { resumed: false, reason };
     text = lastUserText(detail.thread);
     origin = detail.origin;
