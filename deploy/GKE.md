@@ -1495,6 +1495,294 @@ kubectl --context "$KCTX" exec -i -n ax-next deploy/ax-next-host -- psql -U ax-n
 
 ---
 
+### 4j. Upgrading to shared skills
+
+Skills used to sit on single agents. From this release on, a skill belongs to a
+person or to the company. A person's skill is known by all of that person's
+agents, a company skill by everybody's, and nobody installs or attaches
+anything. The first start of the new host moves what's there. That move happens
+once, on its own, and there's no button to undo it. So this section has you look
+first, then deploy, then check.
+
+**What people will see afterwards.** Say this in the release notice:
+
+- A skill somebody had on one of their agents now works with all of them.
+- **Every company skill now works for everyone's agents**, also one that was
+  only attached to a few (Step 2 lists them).
+- Skills that agents wrote by themselves are now their person's skills. They're
+  on the new **Skills** page, where they can be edited and deleted.
+- When somebody who can't use an agent asks its Slack bot something, the bot
+  has only the company's skills. It used to answer them with the skills of
+  whoever connected it.
+- A skill doesn't bring connectors any more. Agents keep the ones they had
+  through a skill, now as their own, and removing one sticks.
+- Once a week an agent looks back at its person's chats and may suggest a skill
+  on Today. It only does this for agents that nobody else can use, and each
+  agent has a switch for it (**Suggest skills**, under Advanced in its
+  settings). It isn't there if people can't add skills of their own on your
+  install.
+- A question from before the release that asks to install a skill no longer
+  works. It goes away by itself within two days. A tab that was open during the
+  release needs a reload.
+
+**Every `kubectl` command names its context**, as in 4f to 4i. Set it once,
+check, then copy-paste:
+
+```bash
+KCTX=<your GKE context>        # kubectl config get-contexts
+NS=ax-next
+kubectl --context "$KCTX" get deploy ax-next-host -n "$NS"   # must be the cluster you mean
+```
+
+#### Step 1: see what the move will do
+
+Do this before the deploy, while the old release is running. It needs the new
+image in your registry ([Step 2](#step-2--build-and-push-the-image)) and nothing
+else of the new release.
+
+**It changes nothing.** The new image reads the database in one read-only
+transaction, works out the move with the move's own code, and prints it. It
+starts no part of the app. So it needs no backup, and it's safe while people are
+working.
+
+**Its output names people's skills, agents and connectors.** It never prints
+what a skill says, or a key. Still, keep it out of tickets and chat.
+
+```bash
+NEW_IMAGE=<repository>:<tag>   # the image you're about to release
+kubectl --context "$KCTX" create -n "$NS" -f - <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-skills-preview
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: preview
+      image: $NEW_IMAGE
+      args: ["node", "/opt/ax-next/host/dist/main.js", "admin", "preview-shared-skills"]
+      env:
+        - name: DATABASE_URL
+          valueFrom: { secretKeyRef: { name: ax-next-db, key: url } }
+YAML
+kubectl --context "$KCTX" wait --for=jsonpath='{.status.phase}'=Succeeded pod/shared-skills-preview -n "$NS" --timeout=300s \
+  || kubectl --context "$KCTX" describe pod shared-skills-preview -n "$NS"
+kubectl --context "$KCTX" logs shared-skills-preview -n "$NS" > move-preview.txt   # names people: delete when done
+kubectl --context "$KCTX" delete pod shared-skills-preview -n "$NS"
+```
+
+**On kind**, the database is in the cluster. Run it from a built checkout of the
+release instead, with the database forwarded in another terminal:
+
+```bash
+KCTX=kind-ax-next-dev
+kubectl --context "$KCTX" port-forward -n ax-next svc/ax-next-postgresql 5432:5432   # leave it running
+```
+
+```bash
+PGPASS=$(kubectl --context "$KCTX" get secret -n ax-next ax-next-postgresql -o jsonpath='{.data.password}' | base64 -d)
+DATABASE_URL="postgresql://ax_next:$PGPASS@localhost:5432/ax_next" \
+  node packages/cli/dist/main.js admin preview-shared-skills
+```
+
+It starts with "This command only reads. Nothing was changed." and one sentence
+on how far the move is. Before the release that's `No release with this move has started on this database yet.`
+If the log is one line about an error code instead, it couldn't read the
+database, and the code says why.
+
+Then two lists:
+
+- **CONNECTORS.** For each agent, the connectors it gets as its own (`adds`),
+  and the ones it doesn't get (`leaves out`) with the reason:
+  - `excluded`: somebody took it off this agent. It stays off, as they wanted.
+  - `others-use-agent` and `another-person`: only one person's own skill named
+    it, on an agent that others use too. Adding it would give it to all of
+    them.
+  - `connector-gone`, `connector-corrupt`: there is no such connector any more,
+    or its row can't be read.
+  - `needs-key`, `needs-sign-in`: somebody has to add a key or sign in on that
+    agent first. A skill never got an agent past that, so it didn't work there
+    before either.
+  - `attachment-cap`: the agent has as many connectors as it can have.
+
+  `only a draft names it` marks what comes only from a skill the agent wrote by
+  itself. If one of those surprises you, the agent's owner can remove the
+  connector after the release.
+- **SKILLS.** Which drafts become whose skills, which skills get a new id
+  because AX keeps the old one for itself, and which can't be read and stay as
+  they are.
+
+If it says **THESE AGENTS CAN'T BE READ**, stop and ask a developer. The move
+passes those agents by for good, so their rows need a repair before the
+release, not after.
+
+#### Step 2: four more things to look at
+
+One more read-only pod, for what the move doesn't cover. Work from the repo
+root of a checkout of the release.
+
+```bash
+git log -1 --oneline -- presets/k8s/sql/before-shared-skills.sql   # must print a commit
+kubectl --context "$KCTX" create configmap before-shared-skills -n "$NS" \
+  --from-file=look.sql=presets/k8s/sql/before-shared-skills.sql
+kubectl --context "$KCTX" create -n "$NS" -f - <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: before-shared-skills
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  volumes:
+    - name: look
+      configMap: { name: before-shared-skills }
+  containers:
+    - name: psql
+      image: postgres:17
+      volumeMounts:
+        - { name: look, mountPath: /sql, readOnly: true }
+      env:
+        - name: DATABASE_URL
+          valueFrom: { secretKeyRef: { name: ax-next-db, key: url } }
+      command: ["sh", "-c"]
+      args:
+        - |
+          # The DSN says sslmode=no-verify (a node-postgres spelling, Step 4a);
+          # libpq wants require.
+          psql "${DATABASE_URL%%\?*}?sslmode=require" -X -v ON_ERROR_STOP=1 -f /sql/look.sql
+YAML
+kubectl --context "$KCTX" wait --for=jsonpath='{.status.phase}'=Succeeded pod/before-shared-skills -n "$NS" --timeout=120s \
+  || kubectl --context "$KCTX" describe pod before-shared-skills -n "$NS"
+kubectl --context "$KCTX" logs before-shared-skills -n "$NS" >> move-preview.txt
+kubectl --context "$KCTX" delete pod before-shared-skills -n "$NS"
+kubectl --context "$KCTX" delete configmap before-shared-skills -n "$NS"
+```
+
+The log ends with `ROLLBACK`. If it ends with an `ERROR:` line, nothing was read
+in full.
+
+- **`== 1. Company skills, which everyone's agents will have`.** Where
+  `every_agent_has_it` is `f`, only the agents it was attached to had it until
+  now. Go through those with an admin. One that isn't fit for everyone can be
+  deleted under Settings → Skills before the release. If only one agent should do
+  it, its steps belong in that agent's Instructions.
+- **`== 2. Bots in Slack channels that lose a private skill when someone from outside asks`.**
+  One row for each skill of the person the bot runs as (`runs_as`).
+  `has_answered_outsiders` is `t` where that has really happened. Ask that person
+  whether the bot needs the skill for outsiders. If it does, they share it with
+  everyone right after the release: the skill's page, **Share**, and an admin's
+  yes on Today. Then everyone's agents have it, so it must hold nothing private.
+- **`== 3. Requests to share a skill that nobody has answered`.** They survive
+  the release, and admins find them on their Today page.
+- **`== 4. Default routines that have stopped, and start again with the release`.**
+  A bug stopped a workspace default, the heartbeat included, for every agent that
+  already had it when an admin saved it. The release fixes that, so the agents
+  counted here run it again. They start spread over one interval, not all at
+  once, and what they missed isn't made up. Expect the model use that goes with
+  it. If nobody wants one of them any more, switch it off under Settings →
+  Routines → Workspace defaults first.
+
+#### Step 3: back up
+
+The move has no undo of its own. **The only way back to what's in the database
+now is a backup of it.** Take both backups of
+[4f, Step 1](#step-1-back-up-first), and don't go on until both show a fresh
+one. If the release passes `--set auth.secret` or one of the other two keys, do
+[4c](#4c-before-every-upgrade-check-the-backup-matches-the-live-cluster) as well.
+
+#### Step 4: deploy
+
+As in [4f, Step 2](#step-2-deploy): runner pods first, then `helm upgrade`. Two
+things matter more than usual this time:
+
+- **Host and sandbox come from the same image.** The new runner fetches skills
+  from the host while it starts, and the new host no longer sends them any other
+  way. A runner of the old release on a new host would work without anybody's
+  skills. The chart has one value for both, so this only goes wrong if you
+  override one of them, or leave old runner pods alive.
+- **Only one new host starts at a time.** Two that start together on this
+  database can trip over each other while they create the new tables, and one of
+  them then fails to start. Our chart can't do that: it allows one replica and
+  stops the old pod before it starts the new one. If you deploy some other way,
+  start one host, wait until it's ready, and then start the rest.
+
+The host may take up to 20 seconds longer than usual to become ready, because it
+starts with the move. If the move needs more time than that, the host goes on
+without waiting, and the move carries on behind it.
+
+#### Step 5: check
+
+```bash
+kubectl --context "$KCTX" rollout status deploy/ax-next-host -n "$NS"
+kubectl --context "$KCTX" logs deploy/ax-next-host -n "$NS" | grep -E 'shared_skills_move|skills_move_'
+```
+
+Look for `agents_shared_skills_move_done`. It says how many connectors and
+skills moved, which should be what Step 1 listed. Between Step 1 and now people
+kept working, so a small difference is normal. Then, as somebody with a skill
+that an agent wrote: open **Skills** and see it there, start a chat with another
+agent, and ask for the job. Delete `move-preview.txt` when you're done.
+
+Other lines you may see:
+
+- `agents_shared_skills_move_continues`: it takes longer than 20 seconds. Wait
+  for `done`.
+- `skills_move_skipped`, `agents_shared_skills_move_left_out`: what Step 1 listed
+  as unreadable or left out. Nothing to do.
+- `agents_shared_skills_move_failed`, `skills_move_failed`,
+  `agents_shared_skills_move_unfinished`: something didn't work. What did work
+  stays, and the host tries the rest again after a minute, five times.
+- `agents_shared_skills_move_given_up`: it still isn't finished after six tries.
+  The app runs, but some agents may lack a connector or a skill they had. The
+  lines before it carry ids and an error code. Fix the cause, then restart the
+  host: every start goes on where the last one stopped.
+
+If you watch the log for `skill_quarantined`, change that to `skill_scan_hit`.
+It's the same safety check, but it holds nothing back any more: it warns whoever
+is about to save or share the skill.
+
+#### If you have to go back
+
+The old release starts on the new database, so rolling back the image works. But
+it doesn't undo the move:
+
+- Skills that moved stay with their person. The old release no longer shows them
+  on the agent that wrote them, and uses them on an agent only once somebody
+  adds them there.
+- Agents keep the connectors they got.
+- Skills people made, changed or shared on the new release stay as they are.
+- **The weekly look-back stays on, and the old release keeps what it finds
+  without asking anybody.** The release turned it on, and the old one had it off.
+  So switch `skill-reflection` off under Settings → Routines → Workspace
+  defaults right after you go back.
+
+To get exactly what was there before, restore the database from Step 3
+([Restoring for real](#restoring-for-real)). **That loses everything anybody did
+since the backup**, chats included. So ask yourself first whether going back to
+the old image is enough.
+
+**Going forward again after that, the move doesn't run a second time.** It's
+marked as done. A skill an agent writes while the old release is back stays a
+draft of that agent, and no page of the new release shows it. Its person can ask
+the agent to suggest it again. (After a database restore the mark is gone too,
+and the move runs as if for the first time.)
+
+#### Databases that ran this branch before it was released
+
+Only for people who tried it on their own machine. Real installs never had these.
+
+- **Ran `db093d9ed` or `4456f421a`:** the table of the move is missing columns.
+  Run `DROP TABLE agents_v1_moves;` and restart the host.
+- **Ran `a56490a51`, or anything after it up to `f5706b31d`:** a column for the
+  look-back may be missing. Run
+  `DELETE FROM routines_schema_versions WHERE version = 23;` and restart the host.
+- **Ran `65c28c678` or `a56490a51`:** everything works, but the look-back keeps
+  an earlier version of its instructions. Start with a fresh database if you want
+  the released ones.
+
+---
+
 ## Step 5 — Static IP, DNS, and the managed certificate
 
 ### 5a. Reserve a global static IP
