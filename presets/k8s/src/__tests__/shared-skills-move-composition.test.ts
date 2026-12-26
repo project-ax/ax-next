@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import {
   PostgreSqlContainer,
@@ -183,6 +184,81 @@ it("a person's agent keeps its connectors and settings, and its draft becomes th
     { userId: 'dana', outsider: false, id: 'notes' },
   );
   expect(JSON.stringify(opened)).toContain('template.md');
+  expect((await client.query('SELECT name, done_at IS NOT NULL AS done FROM agents_v1_moves')).rows).toEqual([
+    { name: 'shared-skills-1', done: true },
+  ]);
+});
+
+it('takes along what was written on the old release, after going back to it for a while', async () => {
+  // The statement people are told to run.
+  const runbook = readFileSync(new URL('../../../../deploy/GKE.md', import.meta.url), 'utf8');
+  const [statement, ...others] = runbook.match(/UPDATE agents_v1_moves [^;]*;/g) ?? [];
+  expect(others).toEqual([]);
+
+  // Ivy has a skill on her agent when the release comes.
+  const old = await boot();
+  const ivy = old.ctx({ userId: 'ivy' });
+  const { agent } = await old.bus.call<unknown, CreateOutput>('agents:create', ivy, {
+    actor: { userId: 'ivy', isAdmin: false },
+    input: {
+      displayName: 'Fern',
+      allowedTools: [],
+      mcpConfigIds: [],
+      model: 'anthropic/claude-opus-4-7',
+      visibility: 'personal',
+    },
+  });
+  await old.bus.call('connectors:upsert', ivy, {
+    userId: 'ivy',
+    connectorId: 'ivys',
+    name: 'ivys',
+    keyMode: 'personal',
+    capabilities: {
+      allowedHosts: [],
+      credentials: [],
+      mcpServers: [{ name: 'ivys', transport: 'http', url: 'https://mcp.example.com/ivys', allowedHosts: [], credentials: [] }],
+      packages: { npm: [], pypi: [] },
+      services: [],
+    },
+  });
+  /** What the release before stored when an agent wrote a skill, or wrote one again. */
+  const write = (id: string, steps: string) =>
+    client.query(
+      `INSERT INTO skills_v1_authored (owner_user_id, agent_id, skill_id, description, manifest_yaml, body_md, origin, status)
+       VALUES ('ivy', $1, $2, 'About it.', $3, $4, 'authored', 'active')
+       ON CONFLICT (owner_user_id, agent_id, skill_id)
+         DO UPDATE SET manifest_yaml = EXCLUDED.manifest_yaml, body_md = EXCLUDED.body_md, status = 'active', updated_at = now()`,
+      [agent.id, id, `name: ${id}\ndescription: About it.\nversion: 1\nconnectors: [ivys]\n`, steps],
+    );
+  const connectors = async () =>
+    (await client.query('SELECT connector_attachments AS ids FROM agents_v1_agents WHERE agent_id = $1', [agent.id])).rows[0].ids;
+  const skills = async () =>
+    (await client.query(`SELECT skill_id AS id, body_md AS steps FROM skills_v1_user_skills WHERE owner_user_id = 'ivy' ORDER BY 1`)).rows;
+  await write('weekly-report', 'As it was.');
+  await closeAll();
+  await client.query('DELETE FROM agents_v1_moves');
+
+  await boot();
+  expect(await connectors()).toContain('ivys');
+  expect(await skills()).toEqual([{ id: 'weekly-report', steps: 'As it was.' }]);
+  // She takes the connector off again, and then the old release is back for a day.
+  await client.query(`UPDATE agents_v1_agents SET connector_attachments = '[]' WHERE agent_id = $1`, [agent.id]);
+  await closeAll();
+  await write('weekly-report', 'Written again.');
+  await write('expenses', 'New that day.');
+
+  // Going forward again isn't enough.
+  await boot();
+  expect(await skills()).toEqual([{ id: 'weekly-report', steps: 'As it was.' }]);
+  await closeAll();
+  expect((await client.query(statement!)).rowCount).toBe(1);
+  await boot();
+  expect(await skills()).toEqual([
+    { id: 'expenses', steps: 'New that day.' },
+    { id: 'weekly-report', steps: 'As it was.' },
+    { id: 'weekly-report-fern', steps: 'Written again.' },
+  ]);
+  expect(await connectors()).toEqual([]);
   expect((await client.query('SELECT name, done_at IS NOT NULL AS done FROM agents_v1_moves')).rows).toEqual([
     { name: 'shared-skills-1', done: true },
   ]);

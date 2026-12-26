@@ -27,10 +27,14 @@ const section = gke.slice(at, gke.indexOf('\n---\n', at));
 const prose = section.replace(/\s+/g, ' ');
 
 /** The lines inside ``` fences that aren't `#` comments: what a reader pastes. */
-const commands = [...section.matchAll(/^```bash\n([^]*?)^```$/gm)]
-  .flatMap(([, block]) => block.split('\n'))
-  .map((line) => line.trim())
-  .filter((line) => line !== '' && !line.startsWith('#'));
+const commandsIn = (text) =>
+  [...text.matchAll(/^```bash\n([^]*?)^```$/gm)]
+    .flatMap(([, block]) => block.split('\n'))
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'));
+const commands = commandsIn(section);
+/** From this heading to the next. */
+const under = (heading) => section.slice(section.indexOf(`\n${heading}\n`) + 1).split(/\n(?=#### )/)[0];
 
 /** What code logs: the first argument of every `logger.<level>(` call in a file. */
 const logged = (rel, prefix = '') =>
@@ -60,7 +64,7 @@ describe('the runbook of the release with shared skills (GKE.md 4j)', () => {
     const steps = [...section.matchAll(/^#### (Step \d: .*)$/gm)].map(([, title]) => title);
     expect(steps).toEqual([
       'Step 1: see what the move will do',
-      'Step 2: four more things to look at',
+      'Step 2: five more things to look at',
       'Step 3: back up',
       'Step 4: deploy',
       'Step 5: check',
@@ -72,7 +76,7 @@ describe('the runbook of the release with shared skills (GKE.md 4j)', () => {
     const files = commands.flatMap((line) => [...line.matchAll(/--from-file=look\.sql=(\S+)/g)].map(([, path]) => path));
     expect(files).toEqual([SQL]);
     execFileSync('git', ['ls-files', '--error-unmatch', '--', SQL], { cwd: repoRoot, stdio: 'pipe' });
-    const psql = commands.filter((line) => /^psql /.test(line));
+    const psql = commandsIn(section.slice(0, section.indexOf('#### Step 3'))).filter((line) => /^psql /.test(line));
     expect(psql).toHaveLength(1);
     expect(psql[0]).toContain('-v ON_ERROR_STOP=1');
     expect(psql[0]).not.toMatch(/ -c /);
@@ -80,7 +84,7 @@ describe('the runbook of the release with shared skills (GKE.md 4j)', () => {
 
   it('explains each list of the SQL, and each reason the preview gives', () => {
     const headers = [...read(SQL).matchAll(/^\\echo '(== .+)'$/gm)].map(([, header]) => header.replaceAll("''", "'"));
-    expect(headers).toHaveLength(4);
+    expect(headers).toHaveLength(5);
     for (const header of headers) expect(prose, header).toContain(header);
 
     const preview = read('packages/cli/src/__tests__/admin-preview-shared-skills.test.ts');
@@ -92,6 +96,31 @@ describe('the runbook of the release with shared skills (GKE.md 4j)', () => {
       expect(preview, `the preview's test doesn't have ${reason}`).toContain(reason);
       expect(section, `4j does not explain ${reason}`).toContain(`\`${reason}\``);
     }
+  });
+
+  it('goes back in the order that keeps chats going, and keeps the move away from a restored database', () => {
+    const back = commandsIn(under('#### If you have to go back'));
+    const at = (part) => back.findIndex((line) => line.includes(part));
+    const steps = [
+      'delete pods -n ax-next-runners',
+      'rollout status',
+      'ax.io/storage-helper',
+      '--replicas=0',
+      '--replicas=1',
+    ].map(at);
+    expect(steps).not.toContain(-1);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+  });
+
+  it("goes forward again with the statement that is tried on a real database, and the look-back's switch", () => {
+    // @ax/preset-k8s runs it: shared-skills-move-composition.test.ts takes it from here.
+    const STATEMENT = "UPDATE agents_v1_moves SET done_at = NULL WHERE name = 'shared-skills-1' AND agent_id IS NULL;";
+    const forward = under('#### Going forward again');
+    expect(commandsIn(forward).filter((line) => line.includes('agents_v1_moves'))).toEqual([`-c "${STATEMENT}"`]);
+    expect(section.split(STATEMENT)).toHaveLength(2);
+    expect(forward.indexOf(STATEMENT)).toBeLessThan(forward.indexOf('**2. Deploy the new image**'));
+    expect(read('packages/agents/src/shared-skills-move.ts')).toContain("MOVE = 'shared-skills-1'");
+    for (const part of ['#### If you have to go back', '#### Going forward again']) expect(under(part)).toContain('`skill-reflection`');
   });
 
   it('names only log lines there are, and says what to do when the move has trouble', () => {

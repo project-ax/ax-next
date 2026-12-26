@@ -88,6 +88,9 @@ it('shows what the preview leaves to it, says nothing of what a skill says, and 
   await thread(quiet.id, 'team', false);
   await skill('bo', 'bos-everywhere', true);
   await draft('dana', juniper.id, 'not-in-slack', 'active');
+  // From somewhere else, and nobody has said yes to it yet.
+  await draft('dana', juniper.id, 'waiting', 'pending');
+  await draft('bo', quiet.id, 'stopped', 'quarantined');
 
   const company = (id: string, everywhere: boolean) =>
     db.query(
@@ -159,6 +162,7 @@ it('shows what the preview leaves to it, says nothing of what a skill says, and 
   ]);
   expect(rowsOf(output, 3)).toEqual([['waits', 'dana', 'skill-waits', expect.any(String)]]);
   expect(rowsOf(output, 4)).toEqual([['heartbeat', expect.any(String), '1', expect.stringContaining('2026-11-30 08:00:00')]]);
+  expect(rowsOf(output, 5)).toEqual([['dana', juniper.id, 'Juniper', 'waiting']]);
 
   // Whatever somebody adds to the file, the session can't write.
   const write = await psql(LOOK.replace('ROLLBACK;', `UPDATE skills_v1_user_skills SET body_md = 'x';`));

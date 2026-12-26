@@ -1521,6 +1521,9 @@ first, then deploy, then check.
   agent has a switch for it (**Suggest skills**, under Advanced in its
   settings). It isn't there if people can't add skills of their own on your
   install.
+- Two kinds of skills an agent had stay behind, and no page shows them any more:
+  the ones the safety check had stopped (Step 1 counts them), and the ones from
+  somewhere else that still waited for somebody's yes (Step 2 lists them).
 - A question from before the release that asks to install a skill no longer
   works. It goes away by itself within two days. A tab that was open during the
   release needs a reload.
@@ -1531,6 +1534,7 @@ check, then copy-paste:
 ```bash
 KCTX=<your GKE context>        # kubectl config get-contexts
 NS=ax-next
+PROJECT_ID=<your GCP project>  # for the backups in Step 3
 kubectl --context "$KCTX" get deploy ax-next-host -n "$NS"   # must be the cluster you mean
 ```
 
@@ -1596,9 +1600,10 @@ Then two lists:
 - **CONNECTORS.** For each agent, the connectors it gets as its own (`adds`),
   and the ones it doesn't get (`leaves out`) with the reason:
   - `excluded`: somebody took it off this agent. It stays off, as they wanted.
-  - `others-use-agent` and `another-person`: only one person's own skill named
-    it, on an agent that others use too. Adding it would give it to all of
-    them.
+  - `others-use-agent`: only the owner's own skills name it, and other people use
+    the agent. Adding it would give it to all of them.
+  - `another-person`: only the skills of someone who isn't the owner name it. You
+    can see this on an agent nobody else uses any more, too.
   - `connector-gone`, `connector-corrupt`: there is no such connector any more,
     or its row can't be read.
   - `needs-key`, `needs-sign-in`: somebody has to add a key or sign in on that
@@ -1611,13 +1616,14 @@ Then two lists:
   connector after the release.
 - **SKILLS.** Which drafts become whose skills, which skills get a new id
   because AX keeps the old one for itself, and which can't be read and stay as
-  they are.
+  they are. The last line counts the drafts the safety check had stopped. They
+  don't move.
 
 If it says **THESE AGENTS CAN'T BE READ**, stop and ask a developer. The move
 passes those agents by for good, so their rows need a repair before the
 release, not after.
 
-#### Step 2: four more things to look at
+#### Step 2: five more things to look at
 
 One more read-only pod, for what the move doesn't cover. Work from the repo
 root of a checkout of the release.
@@ -1683,6 +1689,10 @@ in full.
   once, and what they missed isn't made up. Expect the model use that goes with
   it. If nobody wants one of them any more, switch it off under Settings →
   Routines → Workspace defaults first.
+- **`== 5. Skills agents got from somewhere else, that nobody has said yes to`.**
+  They don't move, and no page of the new release shows them. If the person in
+  `waits_for` wants to keep one, they open Settings → Skills on the old release and
+  choose **Edit** on it. That makes it a skill of their own, and those move.
 
 #### Step 3: back up
 
@@ -1737,7 +1747,9 @@ Other lines you may see:
 - `agents_shared_skills_move_given_up`: it still isn't finished after six tries.
   The app runs, but some agents may lack a connector or a skill they had. The
   lines before it carry ids and an error code. Fix the cause, then restart the
-  host: every start goes on where the last one stopped.
+  host, runner pods first
+  ([Restarting the host pod](README.md#restarting-the-host-pod-delete-the-runner-pods-first)):
+  every start goes on where the last one stopped.
 
 If you watch the log for `skill_quarantined`, change that to `skill_scan_hit`.
 It's the same safety check, but it holds nothing back any more: it warns whoever
@@ -1745,7 +1757,7 @@ is about to save or share the skill.
 
 #### If you have to go back
 
-The old release starts on the new database, so rolling back the image works. But
+The old release starts on the new database, so going back to its image works. But
 it doesn't undo the move:
 
 - Skills that moved stay with their person. The old release no longer shows them
@@ -1753,21 +1765,125 @@ it doesn't undo the move:
   adds them there.
 - Agents keep the connectors they got.
 - Skills people made, changed or shared on the new release stay as they are.
-- **The weekly look-back stays on, and the old release keeps what it finds
-  without asking anybody.** The release turned it on, and the old one had it off.
-  So switch `skill-reflection` off under Settings → Routines → Workspace
-  defaults right after you go back.
+- **The weekly look-back stays on.** The release turned it on, and the old one had
+  it off. On the old release it runs for every agent, also the ones several people
+  use. Each run costs model use and puts the old "install a skill" question on
+  Today, which says nothing about what's in the skill. Nothing starts right away:
+  an agent that hasn't had its first look-back yet gets it seven days after the
+  release, and all of those start together. So there's time for no. 4 below, but
+  don't forget it.
 
-To get exactly what was there before, restore the database from Step 3
-([Restoring for real](#restoring-for-real)). **That loses everything anybody did
-since the backup**, chats included. So ask yourself first whether going back to
-the old image is enough.
+In this order:
 
-**Going forward again after that, the move doesn't run a second time.** It's
-marked as done. A skill an agent writes while the old release is back stays a
-draft of that agent, and no page of the new release shows it. Its person can ask
-the agent to suggest it again. (After a database restore the mark is gone too,
-and the move runs as if for the first time.)
+**1. The runner pods.** A new runner can't get its skills from the old host. With
+`sandbox.backend=agent-sandbox`, delete the cold sessions' Sandboxes first, as in
+[4f, Step 2](#step-2-deploy).
+
+```bash
+kubectl --context "$KCTX" delete pods -n ax-next-runners -l app.kubernetes.io/component=ax-next-runner
+```
+
+**2. The old image**, for host and runners. In a checkout of the old release, run
+the `helm upgrade` you released it with, `image.tag` and all
+([Write the overrides and install](#write-the-overrides-and-install)), with
+`--kube-context "$KCTX"`. Then:
+
+```bash
+kubectl --context "$KCTX" rollout status deploy/ax-next-host -n "$NS"
+```
+
+**3. The storage-helper pods**, if the shared runner pool is on
+(`sandbox.sharedPool.enabled`). They don't restart by themselves, and a helper from
+another release than the host's can refuse its sessions.
+
+```bash
+kubectl --context "$KCTX" delete pods -A -l ax.io/storage-helper
+```
+
+**4. The look-back.** As an admin, switch `skill-reflection` off under Settings →
+Routines → Workspace defaults.
+
+Then send one chat message to see that it works. **While you're on the old release,
+don't say yes to a request to share a skill.** The old release doesn't know who
+wrote the company's skills, so a yes can put one person's text under another
+person's name. The requests wait.
+
+**To get exactly what was there before**, you need the database from Step 3 too.
+**That loses everything anybody did since the backup**, chats included. So ask
+yourself first whether going back to the old image is enough. If it isn't, do 1 to
+3 above first: if the new host ever starts on the restored database, it runs the
+move again. Then stop the host:
+
+```bash
+kubectl --context "$KCTX" scale deploy/ax-next-host -n "$NS" --replicas=0
+kubectl --context "$KCTX" wait --for=delete pod -l app.kubernetes.io/name=ax-next-host -n "$NS" --timeout=180s
+```
+
+Restore into a new instance and point the `ax-next-db` Secret at it, as the end of
+[Restoring for real](#restoring-for-real) says. **We have never rehearsed that half
+of a restore**, so read it twice. Then start the host, which is the old one by now:
+
+```bash
+kubectl --context "$KCTX" scale deploy/ax-next-host -n "$NS" --replicas=1
+kubectl --context "$KCTX" rollout status deploy/ax-next-host -n "$NS"
+```
+
+In that database the look-back is as it was before the release.
+
+#### Going forward again
+
+After a database restore, begin at Step 1: the move runs as if for the first time.
+
+If you only went back to the old image, the move is marked as done and doesn't run
+by itself. What agents wrote on the old release would then be on no page: not a new
+skill, and not a new version of one that had moved. So do this too:
+
+**1. Tell the move to look for skills once more, before the new image starts:**
+
+```bash
+kubectl --context "$KCTX" create -n "$NS" -f - <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shared-skills-again
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: psql
+      image: postgres:17
+      env:
+        - name: DATABASE_URL
+          valueFrom: { secretKeyRef: { name: ax-next-db, key: url } }
+      command: ["sh", "-c"]
+      args:
+        - |
+          psql "${DATABASE_URL%%\?*}?sslmode=require" -X -v ON_ERROR_STOP=1 \
+            -c "UPDATE agents_v1_moves SET done_at = NULL WHERE name = 'shared-skills-1' AND agent_id IS NULL;"
+YAML
+kubectl --context "$KCTX" wait --for=jsonpath='{.status.phase}'=Succeeded pod/shared-skills-again -n "$NS" --timeout=120s \
+  || kubectl --context "$KCTX" describe pod shared-skills-again -n "$NS"
+kubectl --context "$KCTX" logs shared-skills-again -n "$NS"   # UPDATE 1
+kubectl --context "$KCTX" delete pod shared-skills-again -n "$NS"
+```
+
+Don't delete that row instead. The move would then work out the connectors again
+too, and give agents back the ones people have taken off them.
+
+**2. Deploy the new image** as in [Step 4](#step-4-deploy), and look for
+`agents_shared_skills_move_done` in the log, as in Step 5.
+
+**3. Switch the look-back on again** if you switched it off: `skill-reflection`, in
+the same place. The release does that only once.
+
+**4. Connectors, by hand.** If somebody added a skill to an agent while the old
+release was back, that agent doesn't get the skill's connectors. Its owner adds them
+on the agent's Connectors page, or the agent asks when it needs one.
+
+**What people see then:** a skill an agent wrote in between is on their Skills page.
+If the agent rewrote one that had already moved, both are there: the one they had,
+unchanged, and the new version beside it, named after the agent, like "Weekly report
+(Fern)". They keep the one they want and delete the other.
 
 #### Databases that ran this branch before it was released
 

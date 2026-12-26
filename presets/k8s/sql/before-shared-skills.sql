@@ -89,4 +89,12 @@ SELECT d.name, d.interval_seconds / 3600.0 AS every_hours, count(*) AS agents, m
  GROUP BY d.name, d.interval_seconds
  ORDER BY d.name;
 
+\echo '== 5. Skills agents got from somewhere else, that nobody has said yes to'
+-- The move takes only the ones an agent has (`active`), so these stay behind.
+SELECT a.owner_user_id AS waits_for, a.agent_id, g.display_name AS agent, a.skill_id
+  FROM skills_v1_authored a
+  JOIN agents_v1_agents g USING (agent_id)
+ WHERE a.status = 'pending'
+ ORDER BY a.owner_user_id, a.agent_id, a.skill_id;
+
 ROLLBACK;
