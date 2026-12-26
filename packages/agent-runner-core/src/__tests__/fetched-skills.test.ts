@@ -211,7 +211,7 @@ describe('a skill that cannot be loaded', () => {
     const { manifestYaml, bodyMd } = splitSkillMd(await skillText('salary-review'))!;
     expect(parseSkillManifest(manifestYaml)).toMatchObject({
       ok: true,
-      value: { id: 'salary-review', title, description: `${title}: ${description.replace('\n', ' ')}` },
+      value: { id: 'salary-review', title, description: `${title}: ${description.replaceAll('\n', ' ')}` },
     });
     expect(bodyMd.trim()).toBe(STUB_TEXT);
     expect(await modeOf(path.join(root, 'skills', 'salary-review'))).toBe(0o555);

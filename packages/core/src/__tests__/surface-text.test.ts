@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   firstHiddenCharacter,
   hiddenCharacters,
+  type HiddenCharacter,
   HIDDEN_FORMAT_CHARS,
   REWRITES_THE_SURFACE,
   replaceSurfaceRewriters,
@@ -113,12 +114,28 @@ describe('firstHiddenCharacter', () => {
     const hidden = firstHiddenCharacter(text);
     return hidden === null ? null : `${hex(hidden.codePoint)} at ${hidden.index}`;
   };
+  /**
+   * The first one in each of `texts`. All are read as one, with a line break
+   * between them, which no rule looks past: a call for each takes nine times as
+   * long, and that is too long on a busy CI machine.
+   */
+  const firstInEach = (texts: readonly string[]): (HiddenCharacter | undefined)[] => {
+    const firsts: (HiddenCharacter | undefined)[] = texts.map(() => undefined);
+    let n = 0;
+    let start = 0;
+    for (const { codePoint, index } of hiddenCharacters(texts.join('\n'))) {
+      while (index >= start + texts[n]!.length) start += texts[n++]!.length + 1;
+      firsts[n] ??= { codePoint, index: index - start };
+    }
+    return firsts;
+  };
 
   /**
    * Every character that isn't a letter, mark, number or sign of its own, and
    * the letters and signs that look blank, each one decided on purpose. Unicode's
    * default-ignorable ones aren't listed: they are all found.
    */
+  const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
   const NOT_WRITING = /[\p{Cf}\p{Zl}\p{Zp}\p{Cc}\p{Co}\p{Zs}]/u;
   const FOUND = new Set([
     ...range(0x00, 0x08), 0x0b, 0x0c, ...range(0x0e, 0x1f), ...range(0x7f, 0x9f),
@@ -146,18 +163,20 @@ describe('firstHiddenCharacter', () => {
 
   it('decides on every character that could be one nobody sees', () => {
     const wrong: string[] = [];
-    let looked = 0;
+    const looked: number[] = [];
     for (let cp = 0; cp <= 0x10ffff; cp++) {
       const c = String.fromCodePoint(cp);
-      const ignorable = /\p{Default_Ignorable_Code_Point}/u.test(c);
-      if (!ignorable && !NOT_WRITING.test(c) && !FOUND.has(cp) && !LEFT_ALONE.has(cp)) continue;
-      looked++;
-      const shouldFind = ignorable || FOUND.has(cp);
-      if (shouldFind === LEFT_ALONE.has(cp)) wrong.push(`${hex(cp)} is undecided`);
-      else if ((found(`a${c}b`) === `${hex(cp)} at 1`) !== shouldFind) wrong.push(hex(cp));
+      if (IGNORABLE.test(c) || NOT_WRITING.test(c) || FOUND.has(cp) || LEFT_ALONE.has(cp)) looked.push(cp);
     }
+    const firsts = firstInEach(looked.map((cp) => `a${String.fromCodePoint(cp)}b`));
+    looked.forEach((cp, i) => {
+      const shouldFind = IGNORABLE.test(String.fromCodePoint(cp)) || FOUND.has(cp);
+      const isFound = firsts[i]?.codePoint === cp && firsts[i].index === 1;
+      if (shouldFind === LEFT_ALONE.has(cp)) wrong.push(`${hex(cp)} is undecided`);
+      else if (isFound !== shouldFind) wrong.push(hex(cp));
+    });
     expect(wrong).toEqual([]);
-    expect(looked).toBeGreaterThan(141_000);
+    expect(looked.length).toBeGreaterThan(141_000);
   });
 
   describe('next to another one', () => {
@@ -178,12 +197,13 @@ describe('firstHiddenCharacter', () => {
       const first = new Set<string>();
       const both: string[] = [];
       for (const a of ignorable) {
-        for (const b of ignorable) {
-          const index = firstHiddenCharacter(`${before}${a}${b}${after}`)?.index;
-          if (index === before.length) continue;
+        const firsts = firstInEach(ignorable.map((b) => `${before}${a}${b}${after}`));
+        ignorable.forEach((b, i) => {
+          const index = firsts[i]?.index;
+          if (index === before.length) return;
           first.add(hex(a.codePointAt(0)!));
           if (index !== before.length + a.length) both.push(`${hex(a.codePointAt(0)!)} ${hex(b.codePointAt(0)!)}`);
-        }
+        });
       }
       return { first: [...first].sort(), both };
     };
