@@ -992,8 +992,9 @@ The company skill is gone after step 7. Delete the conversations if you want a c
 
 The eleven things the design promises ([How we'll know it
 works](../docs/superpowers/specs/2026-12-23-shared-skills-design.md#how-well-know-it-works)),
-with a real model, a real runner pod and the real pages. Each walk says what you should
-see. If you see something else, write down what, and don't talk yourself into it.
+and then the Skills page itself, with a real model, a real runner pod and the real pages.
+Each walk says what you should see. If you see something else, write down what, and don't
+talk yourself into it.
 
 > **What `pnpm test` already holds**, with a scripted model:
 > `presets/k8s/src/__tests__/shared-skills-acceptance.test.ts` (walks 1, 4, 6 and 8, on
@@ -1108,6 +1109,19 @@ see. If you see something else, write down what, and don't talk yourself into it
       **Copied**): paste it somewhere, and it's the reply, without the line above it. The
       brain opens **Memories used**, and **Fix** works in there.
     - Reload. It all reads the same.
+12. **The Skills page itself.** As Dana, with "Harbour note" shared since walk 6.
+    - **Skills** lists hers first, and the company's under **From your team**. (While
+      nobody has any, not the company either, the page is titled `Teach it once`.)
+    - Open **Harbour note** and press **Use it**. A new chat has it as a tag above the
+      message box, and nothing is sent.
+    - Back on its page, open the menu (`More actions`), then **Edit**. Change a line and
+      press **Save**. The page has the new line, and a note says `Skill saved`.
+    - Menu, **Stop sharing**. It asks `Stop sharing Harbour note?` and says `Everyone’s
+      agents will forget it, except yours.` Say yes. It's gone from Sam's page and his
+      agents, and still on Dana's.
+    - Menu, **Delete**. It asks `Delete Harbour note?` and says `Your agents will forget
+      it.` Say yes. She's back on the list without it, and in a chat that was open all
+      along Fern doesn't know it at the next message.
 
 ### A hundred skills, for walk 8
 
@@ -1139,7 +1153,8 @@ Afterwards: `COOKIE="$COOKIE" node /tmp/hundred-skills.mjs delete`.
 
 ### Acceptance criteria
 
-- Walks 1 to 11 as written, light and dark, and 1, 6 and 11 on a phone-sized window too.
+- Walks 1 to 12 as written, light and dark, and 1, 6, 11 and 12 on a phone-sized window
+  too.
 - Nowhere in a chat does an agent say that a skill **is saved** before the person said yes
   to it.
 - No walk needed anything to be installed, attached or switched on.
@@ -1158,7 +1173,8 @@ times, and keep what the model said word for word.
 
 ### Prerequisites
 
-As in the scenario above. Dana has at least one private skill, `Harbour note`.
+As in the scenario above. Dana has at least one private skill, `Harbour note`. (Walk 12
+above deletes it, so teach it again.)
 
 ### Walk
 
