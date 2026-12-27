@@ -42,7 +42,7 @@ import {
   type RetractedRowsFn,
   type RetractedValueFn,
 } from './observer.js';
-import { holdsForgottenValue, isCopyOf, type PriorRow } from './twins.js';
+import { isCopyOf, replacedCopiesOfForgotten, type PriorRow } from './twins.js';
 import {
   canExtractIncrementally,
   CHAT_TURN_END_HOOK,
@@ -1455,10 +1455,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           const rows = await readRowsToForget(bus, ctx, access);
           const named = rows.filter((row) => input.ids.includes(row.id));
           const copies = rows.filter((row) => named.some((n) => isCopyOf(row, n)));
-          const forgotten = rows.filter(isForgotten);
-          const mustGo = new Set(
-            [...copies, ...rows.filter((row) => holdsForgottenValue(row, forgotten))].map((r) => r.id),
-          );
+          const mustGo = new Set([...copies, ...replacedCopiesOfForgotten(rows)].map((row) => row.id));
           try {
             const current = copies.filter((row) => row.until === undefined).map((row) => row.id);
             let next = [...new Set([...input.ids, ...current])];
@@ -1506,12 +1503,17 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
 
           // The copies that Forget closed come back with it. Left forgotten,
           // they would show as such in History and keep the value from being
-          // learned again. A copy forgotten BEFORE this one was its own
-          // Forget, and stays.
+          // learned again. A copy forgotten BEFORE this one, or saved after it,
+          // was its own Forget, and stays.
           const rows = (await readRowsToForget(bus, ctx, access)).filter(isForgotten);
           const named = rows.filter((row) => input.ids.includes(row.id));
           const copies = rows.filter((row) =>
-            named.some((n) => isCopyOf(row, n) && Date.parse(row.until!) >= Date.parse(n.until!)),
+            named.some(
+              (n) =>
+                isCopyOf(row, n) &&
+                Date.parse(row.until!) >= Date.parse(n.until!) &&
+                Date.parse(row.recordedAt) <= Date.parse(n.until!),
+            ),
           );
 
           // The SAME scope `memory:forget` sends, for the same reasons: owner
@@ -2322,7 +2324,10 @@ async function readPriorRows(
     }
     for (const row of raw.statements as unknown[]) {
       if (row === null || typeof row !== 'object') continue;
-      const { about: a, relation, value, provenance, until } = row as Record<string, unknown>;
+      const { about: a, relation, value, provenance, until, closedBy, neverTrue } = row as Record<
+        string,
+        unknown
+      >;
       if (typeof a !== 'string' || typeof relation !== 'string' || typeof value !== 'string') continue;
       rows.push({
         about: a,
@@ -2330,6 +2335,8 @@ async function readPriorRows(
         value,
         ...(typeof provenance === 'string' ? { provenance } : {}),
         ...(typeof until === 'string' ? { until } : {}),
+        ...(typeof closedBy === 'string' ? { closedBy } : {}),
+        ...(neverTrue === true ? { neverTrue } : {}),
       });
     }
   }

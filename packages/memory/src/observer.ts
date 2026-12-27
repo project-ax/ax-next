@@ -4,6 +4,7 @@ import { attributeFacts, attributeSpeakers, personTurn } from './attribution.js'
 import { speakerSubject, type SpeakerScope } from './audience.js';
 import { extractFacts, type ExtractedFact, type LlmCallFn } from './extract.js';
 import { dropNegatedFacts } from './negation.js';
+import { isForgotten } from './profile.js';
 import { isAgentContextSelfReport, isTurnNarration } from './self-report.js';
 import { deriveSlot, type Slot } from './slots.js';
 import { dropTwins, forgottenTwins, hasActiveTwin, hasRetractedTwin, type PriorRow } from './twins.js';
@@ -458,10 +459,13 @@ async function extractAndRecord(
     return { kind: 'skipped', reason: 'no-facts' };
   }
 
+  // A routine sends the same saved prompt on every run: that is not the person
+  // saying it again. Its rows are the ones stored with no conversation.
+  const isRoutine = input.conversationId !== undefined && input.statementConversationId === undefined;
   const { statements, twins, retracted, twinCheck, twinCheckError } = await withoutTwins(
     input,
     mapped.statements,
-    how.personSaid,
+    isRoutine ? () => undefined : how.personSaid,
   );
   if (statements.length === 0) {
     return {
@@ -523,7 +527,7 @@ async function withoutTwins(
   twinCheck: TwinCheck;
   twinCheckError?: Error;
 }> {
-  const same = await withoutConversationTwins(input, statements);
+  const same = await withoutConversationTwins(input, statements, personSaid);
   const never = await withoutRetractedTwins(input, same.statements, personSaid);
   const twinCheckError = same.twinCheckError ?? never.error;
   const twinCheck: TwinCheck =
@@ -594,16 +598,11 @@ async function withoutRetractedTwins(
     return { statements, retracted: 0, ran: false, error: asError(err) };
   }
   const isDropped = (s: ObserverStatement): boolean => {
-    const forgotten = forgottenTwins(s, rows);
+    const said = personSaid(s);
+    const forgotten = forgottenTwins(s, rows, said !== undefined);
     if (forgotten.length > 0) {
-      const said = personSaid(s);
       if (said === undefined) return true;
-      if (
-        said.createdAt !== undefined &&
-        forgotten.some((row) => Date.parse(said.createdAt!) <= Date.parse(row.until!))
-      ) {
-        return true;
-      }
+      if (said.createdAt !== undefined && !forgotten.every((row) => isAfter(said, row))) return true;
     }
     return s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows);
   };
@@ -613,6 +612,11 @@ async function withoutRetractedTwins(
     retracted: drop.size,
     ran: true,
   };
+}
+
+/** Said after `row` was closed. An unknown time is not after. */
+function isAfter(said: { createdAt?: string } | undefined, row: PriorRow): boolean {
+  return said?.createdAt !== undefined && Date.parse(said.createdAt) > Date.parse(row.until!);
 }
 
 /**
@@ -641,6 +645,9 @@ async function withoutRetractedTwins(
  * from, every twin is closed and the extractor's copy is still dropped.
  * Residual, stated: the person restating it in a LATER turn of the same
  * conversation with no fresh agent note looks the same and is dropped too.
+ *
+ * A row the person FORGOT stops counting once they have said it again since:
+ * one rule with {@link withoutRetractedTwins}, whichever chat they say it in.
  */
 async function withoutConversationTwins(
   input: Pick<
@@ -648,6 +655,7 @@ async function withoutConversationTwins(
     'priorRows' | 'retractedValue' | 'ownerUserId' | 'statementConversationId'
   >,
   statements: ObserverStatement[],
+  personSaid: PersonSaidFn,
 ): Promise<{
   statements: ObserverStatement[];
   twins: number;
@@ -687,7 +695,11 @@ async function withoutConversationTwins(
       twinCheckError ??= asError(err);
     }
   }
-  const { kept, twins } = dropTwins(statements, prior, (s) => spared.has(s));
+  const { kept, twins } = dropTwins(
+    statements,
+    prior,
+    (s, row) => spared.has(s) || (isForgotten(row) && isAfter(personSaid(s), row)),
+  );
   return twinCheckError !== undefined
     ? { statements: kept, twins, twinCheck: 'failed', twinCheckError }
     : { statements: kept, twins, twinCheck: 'ran' };

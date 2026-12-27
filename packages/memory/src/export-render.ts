@@ -11,7 +11,7 @@ import {
 import { escapeStatementText, formatDay, renderNotedAt } from './render.js';
 import { SLOTS } from './slots.js';
 import { PLUGIN_NAME } from './plugin-name.js';
-import { holdsForgottenValue } from './twins.js';
+import { replacedCopiesOfForgotten } from './twins.js';
 
 export interface ExportFact {
   id: string;
@@ -239,12 +239,12 @@ export function buildFactsExport(
   //   holding the same value with it ("Seattle (until …)", from before
   //   Boston). Decided here on each build, so an Undo brings them back.
   // Dropped once, here, before any file is built. Any other REPLACED row
-  // stays: it was once true, and nobody asked for it to go. The profile still reads the
-  // withheld rows as history (never renders them), so a never-right value
-  // said again in chat cannot win back its slot (TASK-633).
-  const forgotten = scanned.filter(isForgotten);
+  // stays: it was once true, and nobody asked for it to go. The profile still
+  // reads the withheld rows as history (never renders them), so a never-right
+  // value said again in chat cannot win back its slot (TASK-633).
+  const replacedCopies = replacedCopiesOfForgotten(scanned);
   const isWithheld = (row: ExportFact): boolean =>
-    row.neverTrue === true || isForgotten(row) || holdsForgottenValue(row, forgotten);
+    row.neverTrue === true || isForgotten(row) || replacedCopies.has(row);
   const rows = scanned.filter((row) => !isWithheld(row));
   const withheld = scanned.filter(isWithheld);
   // Recent offers what is current, so it hides what `memory:recall`'s active

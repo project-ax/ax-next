@@ -321,6 +321,32 @@ describe('forgottenTwins — a value the person forgot', () => {
     expect(forgottenTwins(said('Go-live is on October 14th'), forgot)).toEqual(forgot);
   });
 
+  it.each([
+    ['age', '45', '45 years old'],
+    ['salary', '$85,000', '$85,000 per year'],
+    ['takes daily', '50mg', '50 mg'],
+    ['phone number', '555-123-4567', '(555) 123-4567'],
+  ])('%s: "%s" and "%s" are the same number', (relation, forgot, value) => {
+    const row: PriorRow = { ...agent(relation, forgot), until: CLOSED };
+    expect(forgottenTwins({ about: ME, relation, value }, [row])).toEqual([row]);
+    expect(forgottenTwins({ about: ME, relation, value: '46' }, [row])).toEqual([]);
+    expect(forgottenTwins({ about: ME, relation: 'other', value }, [row])).toEqual([]);
+  });
+
+  it('an amount that only ends alike is another amount', () => {
+    const row: PriorRow = { ...agent('budget', '$200'), until: CLOSED };
+    expect(forgottenTwins({ about: ME, relation: 'budget', value: '$1,200' }, [row])).toEqual([]);
+  });
+
+  it('in the words of the person, each value naming something the other lacks is two facts', () => {
+    const monday: PriorRow = { ...agent('wants', 'weekly email summary on Monday'), until: CLOSED };
+    const wants = (value: string) => ({ about: ME, relation: 'wants', value });
+    const friday = wants('weekly email summary on Friday');
+    expect(forgottenTwins(friday, [monday], true)).toEqual([]);
+    expect(forgottenTwins(friday, [monday])).toEqual([monday]);
+    expect(forgottenTwins(wants('email summary on Monday'), [monday], true)).toEqual([monday]);
+  });
+
   it('two relations still waiting for a slot are not one slot', () => {
     const waiting = { slot: 'pending' };
     const row: PriorRow = { ...agent('mentor', 'Sam Lee'), ...waiting, until: CLOSED };
@@ -348,8 +374,21 @@ describe('isCopyOf — a stored row that goes when another is forgotten', () => 
     expect(isCopyOf(fact(value, 'lives_in'), fact(forgot, 'lives_in'))).toBe(expected);
   });
 
-  it('in no slot, only when it says no more than the forgotten one', () => {
-    expect(isCopyOf(fact('Thai'), fact('Thai, spicy'))).toBe(true);
+  it.each([
+    ['Acme', 'Acme, Globex', 'works_at'],
+    ['Acme, Globex', 'Acme', 'works_at'],
+    ['English', 'English, Spanish', 'language'],
+  ])('where a comma can start a list: "%s" when "%s" is forgotten (%s): false', (value, forgot, slot) => {
+    expect(isCopyOf(fact(value, slot), fact(forgot, slot))).toBe(false);
+  });
+
+  it('a date with its year is the same date', () => {
+    expect(isCopyOf(fact('March 5', 'birthday'), fact('March 5, 1980', 'birthday'))).toBe(true);
+  });
+
+  it('in no slot, only the same value', () => {
+    expect(isCopyOf(fact('Thai'), fact('thai.'))).toBe(true);
+    expect(isCopyOf(fact('Thai'), fact('Thai, spicy'))).toBe(false);
     expect(isCopyOf(fact('Thai, spicy'), fact('Thai'))).toBe(false);
   });
 

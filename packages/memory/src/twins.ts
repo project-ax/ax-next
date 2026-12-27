@@ -211,18 +211,36 @@ export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorR
  * its next mention is usually a paraphrase.
  */
 
+/** Slots whose value can't be a list, so what follows a comma is detail. */
+const COMMA_ADDS_DETAIL: ReadonlySet<string> = new Set(['lives_in', 'birthday']);
+
 /** The single-valued slot a row is in. One still waiting for a slot has none. */
 function slotOf(row: TwinCandidate): string | undefined {
   return row.slot === PENDING_SLOT ? undefined : row.slot;
 }
 
+/** A row as the Forget rules compare it, worked out once per row. */
+interface Folded {
+  about: string;
+  slot: string | undefined;
+  relation: string;
+  value: string;
+}
+
+function fold(row: TwinCandidate): Folded {
+  return {
+    about: row.about,
+    slot: slotOf(row),
+    relation: relationKey(row.relation),
+    value: sameValue(row.value),
+  };
+}
+
 /** The same slot, or the same relation: `lives in` and `resides_in` are both `lives_in`. */
-function sameQuestion(a: TwinCandidate, b: TwinCandidate): boolean {
+function sameQuestion(a: Folded, b: Folded): boolean {
   if (a.about !== b.about) return false;
-  const slot = slotOf(a);
-  if (slot !== undefined && slot === slotOf(b)) return true;
-  const key = relationKey(a.relation);
-  return key !== '' && key === relationKey(b.relation);
+  if (a.slot !== undefined && a.slot === b.slot) return true;
+  return a.relation !== '' && a.relation === b.relation;
 }
 
 /**
@@ -230,15 +248,20 @@ function sameQuestion(a: TwinCandidate, b: TwinCandidate): boolean {
  * Washington" and "Seattle (WA)". The punctuation is what makes it detail:
  * "Google" doesn't open "Google DeepMind", nor "$1" "$1,000".
  */
-function opens(short: string, long: string): boolean {
-  return short !== '' && long.startsWith(short) && /^(?:[,;]\s|\s?\()/.test(long.slice(short.length));
+function opens(short: string, long: string, detail: RegExp): boolean {
+  return short !== '' && long.startsWith(short) && detail.test(long.slice(short.length));
 }
 
-/** The same value, give or take the detail after it. */
-function sameWithDetail(a: TwinCandidate, b: TwinCandidate): boolean {
+/**
+ * The same value, give or take the detail after it. In a slot that can hold a
+ * list a comma isn't detail: "English" is not "English, Spanish".
+ */
+function sameWithDetail(a: Folded, b: Folded): boolean {
   if (!sameQuestion(a, b)) return false;
-  const [x, y] = [sameValue(a.value), sameValue(b.value)];
-  return x === y || opens(x, y) || opens(y, x);
+  const slot = a.slot ?? b.slot;
+  const detail =
+    slot === undefined || COMMA_ADDS_DETAIL.has(slot) ? /^(?:[,;]\s|\s?\()/ : /^\s?\(/;
+  return a.value === b.value || opens(a.value, b.value, detail) || opens(b.value, a.value, detail);
 }
 
 /**
@@ -246,28 +269,45 @@ function sameWithDetail(a: TwinCandidate, b: TwinCandidate): boolean {
  * same thing. Forgetting "Seattle" must not leave "Seattle, Washington"
  * behind, and must leave "Boston" alone.
  *
- * Outside a slot, a row that says MORE than the named one stays. A relation
- * there can hold a list, and forgetting "Thai" must not take "Thai, Italian
- * and Greek food" with it. The person sees that row and can forget it too.
+ * Outside a slot only an equal value goes. A relation there can hold a list,
+ * and forgetting a wrong "Emma, Liam" must not take "Emma" with it. The
+ * person sees the row that stays, and can forget it too.
  */
 export function isCopyOf(row: TwinCandidate, named: TwinCandidate): boolean {
-  if (!sameWithDetail(row, named)) return false;
-  if (slotOf(row) !== undefined) return true;
-  return !opens(sameValue(named.value), sameValue(row.value));
+  const [a, b] = [fold(row), fold(named)];
+  return a.slot !== undefined ? sameWithDetail(a, b) : sameQuestion(a, b) && a.value === b.value;
 }
 
 /**
- * Whether the CLOSED `row` still holds a value the person forgot, and was
- * already stored when they forgot it. A replaced row can't be closed again,
- * so the export leaves it out instead (`export-render.ts`).
+ * The REPLACED rows that still hold a value the person forgot. The engine
+ * can't close a replaced row again, so the export leaves these out
+ * (`export-render.ts`), and a Forget that re-opens one closes it. A row saved
+ * after the Forget is the person's new word, and stays.
+ *
+ * Undoing a Fix leaves a row that looks forgotten too. Turn "seattle" into
+ * "Seattle", undo it, and "seattle" carries on: nobody forgot it. So next to
+ * a row the person wrote, as every Fix is, one replaced only later stays.
  */
-export function holdsForgottenValue(
-  row: PriorRow & { recordedAt: string },
-  forgotten: readonly PriorRow[],
-): boolean {
-  if (row.until === undefined) return false;
-  return forgotten.some(
-    (f) => Date.parse(row.recordedAt) <= Date.parse(f.until!) && sameWithDetail(row, f),
+export function replacedCopiesOfForgotten<
+  T extends PriorRow & { id: string; recordedAt: string },
+>(rows: readonly T[]): Set<T> {
+  const forgotten = rows
+    .filter(isForgotten)
+    .map((row) => ({
+      ...fold(row),
+      at: Date.parse(row.until!),
+      byPerson: row.provenance === 'human',
+    }));
+  if (forgotten.length === 0) return new Set();
+  const savedAt = new Map(rows.map((row) => [row.id, row.recordedAt]));
+  return new Set(
+    rows.filter((row) => {
+      if (row.closedBy === undefined) return false;
+      const mine = fold(row);
+      const saved = Date.parse(row.recordedAt);
+      const replaced = Date.parse(savedAt.get(row.closedBy) ?? row.recordedAt);
+      return forgotten.some((f) => (f.byPerson ? replaced : saved) <= f.at && sameWithDetail(mine, f));
+    }),
   );
 }
 
@@ -276,23 +316,37 @@ function numbers(text: string): Set<string> {
   return new Set(text.match(/\p{N}+/gu) ?? []);
 }
 
+/** Each has something the other lacks. */
+function differ(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return [...a].some((x) => !b.has(x)) && [...b].some((x) => !a.has(x));
+}
+
 /**
  * The twin rule for a slot-less paraphrase, except that numbers are not
- * wording: "October 21, 2026" is not "October 14, 2026". They differ when
- * each value has one the other lacks, and they never count as shared words
- * (or "November 14, 2026" would match on "14" and "2026").
+ * wording: "October 21, 2026" is not "October 14, 2026", and never counts as
+ * sharing "2026" with it. Where a value is nothing BUT a number, the number
+ * decides: "45" is "45 years old".
+ *
+ * In the person's own words the other words count the same way: a "summary on
+ * Friday" is not the "summary on Monday" they forgot. From the agent it may
+ * be a paraphrase, and the Forget wins.
  */
-function paraphrases(statement: TwinCandidate, row: TwinCandidate): boolean {
+function paraphrases(statement: TwinCandidate, row: TwinCandidate, saidByPerson: boolean): boolean {
   const [mine, theirs] = [numbers(statement.value), numbers(row.value)];
-  const extra = (a: Set<string>, b: Set<string>): boolean => [...a].some((n) => !b.has(n));
-  if (extra(mine, theirs) && extra(theirs, mine)) return false;
-  const wordsOnly = <T extends TwinCandidate>(c: T): T => ({
+  if (differ(mine, theirs)) return false;
+  const wordsOnly = (c: TwinCandidate): TwinCandidate => ({
     ...c,
     value: words(c.value)
       .filter((w) => !/\p{N}/u.test(w))
       .join(' '),
   });
-  return sameFact(wordsOnly(statement), wordsOnly(row));
+  const [a, b] = [wordsOnly(statement), wordsOnly(row)];
+  if (a.value === '' || b.value === '') {
+    return mine.size > 0 && mine.size === theirs.size && sameQuestion(fold(a), fold(b));
+  }
+  const context = new Set([...contextWords(a), ...contextWords(b)]);
+  if (saidByPerson && differ(valueWords(a.value, context), valueWords(b.value, context))) return false;
+  return sameFact(a, b);
 }
 
 /**
@@ -300,29 +354,35 @@ function paraphrases(statement: TwinCandidate, row: TwinCandidate): boolean {
  * caller read. The observer drops such a statement unless the person said it
  * themselves after the Forget: see `observer.ts`'s `withoutRetractedTwins`.
  */
-export function forgottenTwins(statement: TwinCandidate, rows: readonly PriorRow[]): PriorRow[] {
-  return rows.filter(
-    (row) =>
-      isForgotten(row) &&
-      (sameWithDetail(statement, row) ||
-        (slotOf(statement) === undefined && slotOf(row) === undefined && paraphrases(statement, row))),
-  );
+export function forgottenTwins(
+  statement: TwinCandidate,
+  rows: readonly PriorRow[],
+  saidByPerson = false,
+): PriorRow[] {
+  const said = fold(statement);
+  return rows.filter((row) => {
+    if (!isForgotten(row)) return false;
+    const forgotten = fold(row);
+    if (sameWithDetail(said, forgotten)) return true;
+    const inNoSlot = said.slot === undefined && forgotten.slot === undefined;
+    return inNoSlot && paraphrases(statement, row, saidByPerson);
+  });
 }
 
 /**
  * Split `statements` into the ones to store and a count of dropped twins.
- * `spare` keeps a statement that has a twin anyway (TASK-649: the person
- * restating a value they had marked never right).
+ * `spare` says a twin doesn't count against a statement (TASK-649: the person
+ * restating a value they had marked never right, or one they forgot).
  */
 export function dropTwins<T extends TwinCandidate>(
   statements: readonly T[],
   prior: readonly PriorRow[],
-  spare: (statement: T) => boolean = () => false,
+  spare: (statement: T, twin: PriorRow) => boolean = () => false,
 ): { kept: T[]; twins: number } {
   const kept: T[] = [];
   let twins = 0;
   for (const s of statements) {
-    if (prior.some((p) => isTwin(s, p)) && !spare(s)) twins += 1;
+    if (prior.some((p) => isTwin(s, p) && !spare(s, p))) twins += 1;
     else kept.push(s);
   }
   return { kept, twins };

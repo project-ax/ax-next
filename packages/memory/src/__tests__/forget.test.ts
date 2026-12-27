@@ -60,6 +60,9 @@ const lives = (
   provenance: Row['provenance'] = 'extracted',
 ): Promise<string> => put(h, { slot: 'lives_in', value, day, provenance });
 
+/** Long enough for the next write to carry a later time. */
+const aMoment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
 async function active(h: MemoryHarness, ctx: AgentContext = h.ctx()): Promise<string[]> {
   return (await h.recall({ activeOnly: true, limit: 50 }, ctx)).statements.map((s) => s.value);
 }
@@ -115,6 +118,41 @@ describe('Forget brings back an older value that only looks alike', () => {
 
     await harness.forget({ ids: [newest] });
     expect(await active(harness)).toEqual([right]);
+  });
+
+  // A comma adds detail to a place or a date. Anywhere else it can start a list.
+  it.each([
+    ['language', 'English', 'English, Spanish'],
+    ['pronouns', 'she/her', 'she/her, they/them'],
+    ['works_at', 'Acme', 'Acme, Globex'],
+    ['role', 'Designer', 'Designer, Manager'],
+  ])('%s: "%s", then the list "%s" by mistake', async (slot, right, wrong) => {
+    harness = await makeMemoryHarness();
+    await put(harness, { slot, value: right, day: 1 });
+    const newest = await put(harness, { slot, value: wrong, day: 2 });
+
+    await harness.forget({ ids: [newest] });
+    expect(await active(harness)).toEqual([right]);
+  });
+
+  // Undoing a Fix leaves a row that looks forgotten. Nobody forgot "seattle".
+  it('after a Fix to its capitals was undone', async () => {
+    harness = await makeMemoryHarness();
+    const home = await lives(harness, 'seattle', 1);
+    const fix = await harness.correct({
+      id: home,
+      about: 'user',
+      relation: 'lives_in',
+      value: 'Seattle',
+      reason: 'changed',
+    });
+    await harness.uncorrect({ id: fix.id, restore: home });
+    await aMoment();
+    const boston = await lives(harness, 'Boston', 9);
+    expect(await active(harness)).toEqual(['Boston']);
+
+    await harness.forget({ ids: [boston] });
+    expect(await active(harness)).toEqual(['seattle']);
   });
 
   // Only what the person named counts. If each closed copy widened the match,
@@ -180,6 +218,18 @@ describe('Forget finds the copies nothing had closed', () => {
     expect(await active(harness)).toEqual(['Thai, Italian and Greek food']);
   });
 
+  it.each([
+    ['allergic_to', 'penicillin', 'penicillin, amoxicillin'],
+    ['has_child', 'Emma', 'Emma, Liam'],
+  ])('%s: forgetting a list leaves the memory of its first item', async (relation, one, list) => {
+    harness = await makeMemoryHarness();
+    await put(harness, { relation, value: one, day: 1 });
+    const wrong = await put(harness, { relation, value: list, day: 2 });
+
+    await harness.forget({ ids: [wrong] });
+    expect(await active(harness)).toEqual([one]);
+  });
+
   it('from a turn other people can see, a private copy is not touched', async () => {
     harness = await makeMemoryHarness();
     const launch = { about: 'acme', relation: 'launch date', value: 'October 14' };
@@ -231,6 +281,26 @@ describe('Forget finds the copies nothing had closed', () => {
     await harness.forget({ ids: [newest] });
     expect(await active(harness)).toEqual(['Boston']);
     await harness.forget({ ids: [boston] });
+    expect(await active(harness)).toEqual([]);
+  });
+
+  it('nor when the one after it was fixed as never right', async () => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Seattle', 1);
+    const boston = await lives(harness, 'Boston', 2);
+    const newest = await lives(harness, 'Seattle', 3);
+    await harness.forget({ ids: [newest] });
+    await aMoment();
+    const denver = await harness.correct({
+      id: boston,
+      about: 'user',
+      relation: 'lives_in',
+      value: 'Denver',
+      reason: 'never-right',
+    });
+    expect(await active(harness)).toEqual(['Denver']);
+
+    await harness.forget({ ids: [denver.id] });
     expect(await active(harness)).toEqual([]);
   });
 
@@ -292,13 +362,27 @@ describe('Undo puts everything back the way it was', () => {
     harness = await makeMemoryHarness();
     const first = await lives(harness, 'Seattle', 1);
     await harness.forget({ ids: [first] });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await aMoment();
     const second = await lives(harness, 'Seattle', 2);
     const before = await history(harness);
 
     await harness.forget({ ids: [second] });
     await harness.unforget({ ids: [second] });
     expect(await history(harness)).toEqual(before);
+  });
+
+  it('a memory saved after it and forgotten on its own stays forgotten', async () => {
+    harness = await makeMemoryHarness();
+    const first = await lives(harness, 'Seattle', 1);
+    await harness.forget({ ids: [first] });
+    await aMoment();
+    const second = await lives(harness, 'Seattle', 2);
+    await harness.forget({ ids: [second] });
+
+    await harness.unforget({ ids: [first] });
+    const { statements } = await harness.recall({ activeOnly: false, limit: 50 });
+    expect(statements.find((s) => s.id === first)!.closure).toBeUndefined();
+    expect(statements.find((s) => s.id === second)!.closure).toBe('forgotten');
   });
 
   it('Fix, Forget, Undo the Forget, Undo the Fix', async () => {

@@ -165,6 +165,15 @@ describe('buildFactsExport — forgotten rows', () => {
       }
     });
 
+    it('a memory that carried on after its Fix was undone stays', () => {
+      const text = all([
+        row({ value: 'seattle', slot: 'lives_in', until: '2026-09-25T00:00:00.000Z', closedBy: 'b' }),
+        row({ id: 'b', value: 'Boston', slot: 'lives_in', recordedAt: '2026-09-25T00:00:00.000Z' }),
+        row({ value: 'Seattle', slot: 'lives_in', provenance: 'human', until: FORGOT }),
+      ]);
+      expect(text).toContain('seattle (until 2026-09-25)');
+    });
+
     it('a different value, another subject and a memory saved after the Forget stay', () => {
       const text = all([
         row({ value: 'Boston', slot: 'lives_in', ...replaced }),

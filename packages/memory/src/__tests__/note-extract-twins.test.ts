@@ -1248,6 +1248,116 @@ describe('a forgotten memory is not learned again', () => {
     expect(await active(env)).toEqual([value]);
   });
 
+  // Said and asked in one breath. What they said still counts.
+  const HOME = { about: 'user', relation: 'lives in', value: 'Seattle' };
+  const SAID: Array<[typeof DENVER_NOTE, string]> = [
+    [DENVER_NOTE, "I'm relocating to Denver in November, can you find me movers?"],
+    [DENVER_NOTE, 'Find me movers, I am relocating to Denver in November.'],
+    [DENVER_NOTE, 'Forget what I said, I am relocating to Denver in November after all.'],
+    [DENVER_NOTE, 'En noviembre nos mudamos a Denver, \u00bfme buscas una mudanza?'],
+    [{ about: 'user', relation: 'allergic to', value: 'peanuts' }, 'I am allergic to peanuts, what snacks can I take?'],
+    [HOME, 'Seattle again.'],
+    [{ ...HOME, value: '\u4e1c\u4eac' }, '\u6211\u73b0\u5728\u4f4f\u5728\u4e1c\u4eac\u3002'],
+  ];
+  it.each(SAID)('the person says it again: %o, "%s"', async (note, said) => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, note);
+    env.extract([{ subject: 'user', predicate: note.relation.replaceAll(' ', '_'), object: note.value.replace(' 2026', '') }]);
+    await env.exchange(said, 'Noted.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual([note.value.replace(' 2026', '')]);
+  });
+
+  // They only touch on it, and the reply repeats what they had forgotten.
+  const TOUCHED: Array<[typeof DENVER_NOTE, string, string]> = [
+    [DENVER_NOTE, 'Find a Denver steakhouse for the client dinner.', 'relocating to Denver in November'],
+    [DENVER_NOTE, 'Please forget that I am relocating to Denver in November.', 'relocating to Denver in November'],
+    [DENVER_NOTE, 'Stop bringing up Denver.', 'relocating to Denver in November'],
+    [DENVER_NOTE, 'If I moved to Denver in November, what would rent be?', 'relocating to Denver in November'],
+    [HOME, 'Book me a hotel in Seattle for March 3.', 'Seattle'],
+    [
+      { about: 'user', relation: 'lives at', value: '98 Pine Street, Portland, Oregon' },
+      'My flight lands in Portland at noon.',
+      '98 Pine Street, Portland, Oregon',
+    ],
+    [{ about: 'user', relation: 'pronouns', value: 'she/her' }, 'I think she is late again.', 'she/her'],
+  ];
+  it.each(TOUCHED)('touching on it is not saying it: %o, "%s"', async (note, said, object) => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, note);
+    env.extract([{ subject: 'user', predicate: note.relation.replaceAll(' ', '_'), object }]);
+    await env.exchange(said, `As I have you down as ${object}, here you go.`, 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual([]);
+  });
+
+  // A routine sends the same saved words every time it runs.
+  it('a routine prompt that mentions it is not the person saying it', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env);
+    env.extract([DENVER_EXTRACTED]);
+    await env.exchange(
+      'We are relocating to Denver in November. Send me new listings.',
+      'Here are three.',
+      'r1',
+      minutesFromNow(5),
+      env.ctx('routine'),
+    );
+    await env.idle();
+
+    expect(await active(env)).toEqual([]);
+  });
+
+  it('forgotten and said again in the same chat', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await env.note(HOME);
+    const [noted] = await env.feed();
+    await env.h.forget({ ids: [noted!.id] }, env.ctx());
+    env.extract([{ subject: 'user', predicate: 'lives_in', object: 'Seattle' }]);
+    await env.exchange('Where do I live?', 'You live in Seattle.', 'r1', minutesFromNow(5));
+    await env.idle();
+    expect(await active(env)).toEqual([]);
+
+    await env.exchange('I live in Seattle.', 'Noted.', 'r2', minutesFromNow(9));
+    await env.idle();
+    expect(await active(env)).toEqual(['Seattle']);
+  });
+
+  it('said, noted and forgotten in the same chat before the pass runs', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await env.note(HOME);
+    const [noted] = await env.feed();
+    await env.h.forget({ ids: [noted!.id] }, env.ctx());
+    env.extract([{ subject: 'user', predicate: 'lives_in', object: 'Seattle area' }]);
+    await env.exchange('I live in the Seattle area.', 'Noted.', 'r1', minutesFromNow(-1));
+    await env.idle();
+
+    expect(await active(env)).toEqual([]);
+  });
+
+  // The new value shares most of its words with the old one.
+  it.each([
+    ['wants', 'weekly email summary on Monday', 'weekly email summary on Friday', 'I want the weekly email summary on Friday.'],
+    ['dentist appointment', 'Dr. Kim on Tuesday', 'Dr. Lee on Tuesday', 'My dentist appointment is with Dr. Lee on Tuesday.'],
+    ['flying with', 'United from Boston to Denver', 'Delta from Boston to Denver', 'I am flying Delta from Boston to Denver.'],
+  ])('%s: "%s" became "%s", said just before the Forget', async (relation, old, now, said) => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, { about: 'user', relation, value: old });
+    env.extract([{ subject: 'user', predicate: relation.replaceAll(' ', '_'), object: now }]);
+    await env.exchange(said, 'Noted.', 'r1', minutesFromNow(-1));
+    await env.idle();
+
+    expect(await active(env)).toEqual([now]);
+  });
+
   it('naming the client is not saying when they launch', async () => {
     vi.useFakeTimers();
     const env = await setup();

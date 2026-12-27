@@ -88,7 +88,8 @@ export function isRetracted(row: Pick<SlotGroupRow, 'until' | 'neverTrue'>): boo
  * (`export-render.ts`), and the observer drops a later restatement before it
  * is written (`twins.ts`'s `forgottenTwins`).
  *
- * The row an Undo-for-Fix takes back looks the same, and is treated the same.
+ * The row an Undo-for-Fix takes back looks the same, and is treated the same
+ * everywhere but in `twins.ts`'s `replacedCopiesOfForgotten`.
  */
 export function isForgotten(row: Pick<SlotGroupRow, 'until' | 'closedBy' | 'neverTrue'>): boolean {
   return row.until !== undefined && row.closedBy === undefined && row.neverTrue !== true;
