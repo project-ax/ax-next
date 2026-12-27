@@ -223,7 +223,10 @@ describe('the memory_note tool — descriptor and input contract', () => {
       properties: Record<string, { description: string }>;
     };
     expect(MEMORY_NOTE_DESCRIPTOR.description).toContain('"ok": true only when the note was saved');
-    expect(MEMORY_NOTE_DESCRIPTOR.description).toMatch(/NOTHING was saved/);
+    expect(MEMORY_NOTE_DESCRIPTOR.description).toContain(
+      "Any other result means it wasn't saved or couldn't be confirmed, and its message says which",
+    );
+    expect(MEMORY_NOTE_DESCRIPTOR.description).not.toMatch(/nothing was saved/i);
     expect(schema.properties.about!.description).toMatch(/literal word `?user`?/);
     expect(schema.properties.about!.description).toMatch(/not "you"/);
     expect(schema.properties.when!.description).toContain('2026-09-27');
@@ -1753,6 +1756,75 @@ describe('a note and what the person asked for', () => {
 
     expect(await note(h, { ...SEATTLE, asked: true }, ctx)).toEqual({ ok: true });
     expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+  });
+
+  // An agent's note can't close the person's own row, so the page and recall
+  // would go on showing that one while the agent says the new one is saved.
+  describe("next to the person's own memory of the same thing", () => {
+    const ACME = { about: 'user', relation: 'works at', value: 'Acme' };
+    const GLOBEX = { ...ACME, value: 'Globex' };
+
+    it('an asked note is refused, and points at the fix', async () => {
+      const { h } = await withStorage();
+      const ctx = h.ctx({ conversationId: CONV });
+      await h.remember(ACME);
+      await aMoment();
+
+      expect(await note(h, { ...GLOBEX, asked: true }, ctx)).toEqual({
+        ok: false,
+        error: 'forbidden',
+        message:
+          'NOT SAVED: the person saved something else about this themselves. ' +
+          'Find it with memory_recall and correct it with memory_fix.',
+      });
+
+      expect(readRows(h.databasePath).map((row) => row.value)).toEqual(['Acme']);
+      expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+      // A decision, not a failure.
+      expect(eventsNamed(h.logs, NOTE_FAILED_EVENT).map((e) => e.level)).toEqual(['info']);
+      expect(JSON.stringify(h.logs)).not.toMatch(/Acme|Globex/);
+    });
+
+    it.each([
+      ['a plain note', GLOBEX, {}],
+      ['one in a scheduled task, where asked does not count', { ...GLOBEX, asked: true }, { source: 'routine' as const }],
+      ['what their memory already says', { ...ACME, value: 'acme', asked: true }, {}],
+      ['something else about them', { ...GLOBEX, relation: 'used to work at', asked: true }, {}],
+      ['the same thing about someone else', { ...GLOBEX, about: 'priya', asked: true }, {}],
+    ])('is saved as before: %s', async (_label, input, opts) => {
+      const { h } = await withStorage();
+      await h.remember(ACME);
+      await aMoment();
+
+      expect(await note(h, input, h.ctx({ conversationId: CONV, ...opts }))).toEqual({ ok: true });
+      expect(readRows(h.databasePath)).toHaveLength(2);
+    });
+
+    // It comes back as the person's, so it takes the place of theirs.
+    it('a value of their own that they once marked never right still comes back', async () => {
+      const { h } = await withStorage();
+      const { id } = await h.remember(ACME);
+      await aMoment();
+      await h.correct({ id, ...GLOBEX, reason: 'never-right' });
+      await aMoment();
+
+      expect(await note(h, { ...ACME, asked: true }, h.ctx({ conversationId: CONV }))).toEqual({ ok: true });
+      expect(await openValues(h)).toEqual(['Acme']);
+    });
+
+    it("an asked note is saved once theirs is gone, and over the agent's own", async () => {
+      const { h } = await withStorage();
+      const ctx = h.ctx({ conversationId: CONV });
+      const { id } = await h.remember(ACME);
+      await aMoment();
+      await h.forget({ ids: [id] });
+      await aMoment();
+
+      expect(await note(h, { ...GLOBEX, asked: true }, ctx)).toEqual({ ok: true });
+      await aMoment();
+      expect(await note(h, { ...GLOBEX, value: 'Initech', asked: true }, ctx)).toEqual({ ok: true });
+      expect(await openValues(h)).toEqual(['Initech']);
+    });
   });
 
   it("isn't saved when it can't be written down, and leaves no change when it wasn't saved", async () => {

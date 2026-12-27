@@ -70,7 +70,8 @@ export const MEMORY_NOTE_DESCRIPTOR: ToolDescriptor = {
   name: 'memory_note',
   description:
     'Save a durable statement to memory with agent provenance. Human corrections take precedence over agent notes. ' +
-    'The result has "ok": true only when the note was saved; any other result means NOTHING was saved — ' +
+    'The result has "ok": true only when the note was saved. ' +
+    "Any other result means it wasn't saved or couldn't be confirmed, and its message says which: " +
     'say so to the person rather than claiming it was saved.',
   activityPhrase: 'Saving a note to memory',
   executesIn: 'host',
@@ -173,6 +174,13 @@ const SAID_NEVER_RIGHT_MESSAGE =
   'asked: true. If they only mentioned it, ask first.';
 const NEVER_RIGHT_FOR_GOOD_MESSAGE =
   "This was marked as never right. Only the person who looks after this agent's memory can have it remembered again.";
+
+/**
+ * The person's own row in the slot says something else. An agent's note can't
+ * close that one, so memory would go on showing it and not the note.
+ */
+const THEIRS_MESSAGE =
+  'the person saved something else about this themselves. Find it with memory_recall and correct it with memory_fix.';
 
 /** Saved, but a newer memory in the same slot closed it as it arrived. */
 const HISTORY_MESSAGE =
@@ -447,6 +455,13 @@ export async function registerMemoryNote(
             !mayChange ? NEVER_RIGHT_FOR_GOOD_MESSAGE : canComeBack ? SAID_NEVER_RIGHT_MESSAGE : NEVER_RIGHT_MESSAGE,
             'forbidden',
           );
+        }
+        const theirs = open.some(
+          (row) => row.provenance === 'human' && row.about === about && row.slot === slot && !isCopyOf(row, note),
+        );
+        if (asked && !comesBack && theirs) {
+          const refusal = new NoteInputError(THEIRS_MESSAGE, 'forbidden');
+          return toolFailure(ctx, refusal, 'note', NOTE_FAILED_EVENT, 'NOT SAVED:');
         }
         if (!comesBack && (await restatesExtractedRow(ctx, priorRows, access, note))) return { ok: true };
         // Undo for a saved note is a Forget, which takes every copy. So a note
