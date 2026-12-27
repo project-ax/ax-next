@@ -100,6 +100,10 @@ export const FAILURE_MESSAGES: Record<MemoryNoteErrorCode, string> = {
   'memory-unavailable': "memory couldn't be reached right now; you may retry later.",
 };
 
+/** For a value marked never right that the person never said themselves, so asking doesn't bring it back. */
+export const NEVER_RIGHT_MESSAGE =
+  'this was marked as never right. Undo under the earlier reply brings it back, or the Memory page.';
+
 /**
  * A refusal authored by a memory tool. Its message is one of that tool's fixed
  * strings and never carries caller-supplied keys or values, so it is safe to

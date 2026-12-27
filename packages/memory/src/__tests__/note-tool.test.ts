@@ -1504,11 +1504,16 @@ describe('a note and what the person asked for', () => {
       await h.bus.call('memory:facts:supersede', h.ctx(), { ids: [id], neverTrue: true, ownerUserId: ALICE });
       await mention(h, value, 'agent');
     }
-    async function mention(h: MemoryHarness, value: string, provenance: 'agent' | 'extracted'): Promise<void> {
+    async function mention(
+      h: MemoryHarness,
+      value: string,
+      provenance: 'agent' | 'extracted',
+      more: { sourceRole?: 'user'; conversationId?: string } = {},
+    ): Promise<void> {
       const about = `user:${ALICE}`;
       const when = new Date().toISOString();
       const statement = { about, relation: 'lives in', slot: 'lives_in', value, when, provenance, ownerUserId: ALICE };
-      await engineRecord(h.bus, h.ctx(), [{ ...statement, conversationId: CONV }]);
+      await engineRecord(h.bus, h.ctx(), [{ ...statement, conversationId: CONV, ...more }]);
       await aMoment();
     }
     const PORTO = { about: 'user', relation: 'lives in', value: 'Porto' };
@@ -1543,15 +1548,71 @@ describe('a note and what the person asked for', () => {
       expect(readRows(h.databasePath).find((row) => row.value === 'Madrid')).toMatchObject({ provenance: 'agent' });
     });
 
+    // The note would close Lisbon and then be hidden itself: nothing would show.
     it.each([
-      ['nobody asked', {}, {}],
-      ["the one asking doesn't look after this memory", { asked: true }, { source: 'routine' }],
-    ] as const)('stays hidden when %s', async (_label, extra, who) => {
+      [
+        'nobody asked',
+        {},
+        {},
+        'The person said this was never right. If they just told you it is right after all, call memory_note again ' +
+          'with asked: true. If they only mentioned it, ask first.',
+      ],
+      [
+        "the one asking doesn't look after this memory",
+        { asked: true },
+        { source: 'routine' },
+        "This was marked as never right. Only the person who looks after this agent's memory can have it " +
+          'remembered again.',
+      ],
+    ] as const)('is refused when %s, and the good memory stays', async (_label, extra, who, message) => {
+      for (const mentioned of [false, true]) {
+        const { h } = await withStorage();
+        await portoWasWrong(h);
+        // Open, but hidden, so it isn't an open row that says it already.
+        if (mentioned) await mention(h, 'Porto', 'extracted');
+        const before = readRows(h.databasePath);
+        const ctx = h.ctx({ conversationId: CONV, ...who });
+
+        expect(await note(h, { ...PORTO, ...extra }, ctx)).toEqual({
+          ok: false,
+          error: 'forbidden',
+          message: PREFIX + message,
+        });
+
+        expect(readRows(h.databasePath)).toEqual(before);
+        expect(await openValues(h)).toEqual(['Lisbon']);
+      }
+    });
+
+    // They said it again themselves, so it shows. The agent's row would close
+    // theirs and then be hidden.
+    it('is fine as a plain note once the person said it again, and adds nothing', async () => {
       const { h } = await withStorage();
       await portoWasWrong(h);
-      expect(await note(h, { ...PORTO, ...extra }, h.ctx({ conversationId: CONV, ...who }))).toEqual({ ok: true });
-      expect(await openValues(h)).not.toContain('Porto');
-      expect(readRows(h.databasePath).filter((row) => row.provenance === 'human')).toHaveLength(1);
+      await mention(h, 'Porto', 'extracted', { sourceRole: 'user', conversationId: 'conv-older' });
+      expect(await openValues(h)).toContain('Porto');
+      const before = readRows(h.databasePath);
+
+      expect(await note(h, PORTO, h.ctx({ conversationId: CONV }))).toEqual({ ok: true });
+
+      expect(readRows(h.databasePath)).toEqual(before);
+      expect(await openValues(h)).toContain('Porto');
+    });
+
+    // A row of theirs dated ahead would stand in the way of what they say next.
+    it("comes back dated now, never ahead, and only as the person's", async () => {
+      const { h } = await withStorage();
+      await portoWasWrong(h);
+      const ctx = h.ctx({ conversationId: CONV });
+      const ahead = { when: '2099-03-01T00:00:00.000Z', asked: true };
+
+      expect(await note(h, { ...PORTO, ...ahead }, ctx)).toEqual({ ok: true });
+      expect(await note(h, { about: 'user', relation: 'flies to', value: 'Oslo', ...ahead }, ctx)).toEqual({ ok: true });
+
+      const [porto, oslo] = await readMemoryChanges(h.bus, ctx, CONV);
+      expect(Date.parse(porto!.after!.when)).toBeLessThanOrEqual(Date.now());
+      expect(await openValues(h)).toContain('Porto');
+      expect(oslo!.after!.when).toBe(ahead.when);
     });
   });
 
@@ -1705,7 +1766,10 @@ describe('a note and what the person asked for', () => {
     expect(await readMemoryChanges(h.bus, ctx, CONV)).toMatchObject([{ kind: 'saved', after: { id: row!.id } }]);
   });
 
-  it("keeps the change when it can't tell whether the note was saved", async () => {
+  it.each([
+    ['one they asked for', { asked: true }, ['saved']],
+    ['a plain one', {}, []],
+  ])("doesn't claim either when it can't tell whether the note was saved: %s", async (_label, extra, kept) => {
     const { h } = await withStorage();
     const ctx = h.ctx({ conversationId: CONV });
     const real = h.bus.call.bind(h.bus);
@@ -1718,9 +1782,15 @@ describe('a note and what the person asked for', () => {
       throw new Error('connection lost');
     });
 
-    expectRefused(await note(h, { ...SEATTLE, asked: true }, ctx), 'memory-unavailable');
+    expect(await note(h, { ...SEATTLE, ...extra }, ctx)).toEqual({
+      ok: false,
+      error: 'memory-unavailable',
+      message:
+        'NOT CONFIRMED: this may or may not have been saved. Search with memory_recall before saying either.',
+    });
     expect(readRows(h.databasePath)).toHaveLength(1);
-    expect(await readMemoryChanges(h.bus, ctx, CONV)).toMatchObject([{ kind: 'saved' }]);
+    // An asked one stays on the list.
+    expect((await readMemoryChanges(h.bus, ctx, CONV)).map((c) => c.kind)).toEqual(kept);
   });
 
   it('is saved, with no change kept, where there is nowhere to keep one', async () => {

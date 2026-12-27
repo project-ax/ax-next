@@ -149,6 +149,35 @@ async function shown(env: Env): Promise<string[]> {
   return (await env.h.recall({ about: 'user', activeOnly: true, limit: 50 })).statements.map((s) => s.value);
 }
 
+/** Every open row, shown or hidden, with whose word it is. */
+async function openRows(env: Env): Promise<string[]> {
+  return (await scanFacts(env.h.bus, env.ctx(), {})).filter(isOpen).map((r) => `${r.value}: ${r.provenance}`);
+}
+
+/** Find the one memory shown and fix it. */
+async function swap(env: Env, value: string, reason: 'changed' | 'never-right'): Promise<MemoryChangeToolResult> {
+  const [old] = (await env.h.recall({ about: 'user', activeOnly: true })).statements;
+  return env.fix({ recallId: await search(env, old!.value), id: old!.id, value, reason });
+}
+
+/** A test that also reads the exported profile. */
+async function withFiles(run: (env: Env, profile: () => Promise<string>) => Promise<void>): Promise<void> {
+  const hostRoot = await mkdtemp(join(tmpdir(), 'ax-change-tools-'));
+  try {
+    const volume = { hostRoot, backing: { server: 'nfs.internal', exportPath: '/srv/ax/memory' } };
+    const env = await setup({}, { exports: { debounceMs: 5, volume } });
+    await run(env, async () => {
+      await env.h.bus.call(MEMORY_EXPORT_FLUSH_HOOK, env.ctx(), {});
+      const dir = join(hostRoot, volumeAgentKey(env.ctx().agentId), ...MEMORY_FACTS_EXPORT_ROOT.split('/'));
+      return readFile(join(dir, 'profile.md'), 'utf-8');
+    });
+  } finally {
+    await harness?.teardown();
+    harness = undefined;
+    await rm(hostRoot, { recursive: true, force: true });
+  }
+}
+
 const ALREADY_CLOSED = {
   ok: false,
   error: 'invalid-input',
@@ -619,35 +648,19 @@ describe('who a fixed memory is from', () => {
     expect(await shown(env)).toEqual(['Lisbon']);
   });
 
-  // Memory hides a never-right value unless the person's own word brings it
-  // back. Asking for it is that word, and only a value that already stood in
-  // the slot can come back this way, never new text.
-  it('puts a never-right value back when they ask, on the page and in the files', async () => {
-    const hostRoot = await mkdtemp(join(tmpdir(), 'ax-change-tools-'));
-    try {
-      const volume = { hostRoot, backing: { server: 'nfs.internal', exportPath: '/srv/ax/memory' } };
-      const env = await setup({}, { exports: { debounceMs: 5, volume } });
-      const profile = async (): Promise<string> => {
-        await env.h.bus.call(MEMORY_EXPORT_FLUSH_HOOK, env.ctx(), {});
-        const dir = join(hostRoot, volumeAgentKey(env.ctx().agentId), ...MEMORY_FACTS_EXPORT_ROOT.split('/'));
-        return readFile(join(dir, 'profile.md'), 'utf-8');
-      };
-      const swap = async (from: string, value: string): Promise<void> => {
-        const { statements } = await env.h.recall({ about: 'user', activeOnly: true });
-        const input = { recallId: await search(env, from), id: statements[0]!.id, value, reason: 'never-right' };
-        expect(await env.fix(input)).toMatchObject({ ok: true });
-      };
-      const provenances = async (): Promise<string[]> =>
-        (await scanFacts(env.h.bus, env.ctx(), {})).filter(isOpen).map((r) => `${r.value}: ${r.provenance}`);
-      await row(env, 'Porto', 'extracted');
+  // Memory hides a never-right value unless it is the person's own word. They
+  // said this one themselves, so asking for it brings it back as theirs.
+  it('puts back what the person once said, on the page and in the files', async () => {
+    await withFiles(async (env, profile) => {
+      await row(env, 'Porto', 'extracted', { slot: 'lives_in', sourceRole: 'user' });
 
-      await swap('Porto', 'Lisbon');
+      expect(await swap(env, 'Lisbon', 'never-right')).toMatchObject({ ok: true });
       // New text: the agent's.
-      expect(await provenances()).toEqual(['Lisbon: agent']);
-      await swap('Lisbon', 'Porto');
+      expect(await openRows(env)).toEqual(['Lisbon: agent']);
+      expect(await swap(env, 'Porto', 'never-right')).toMatchObject({ ok: true });
 
       expect(await shown(env)).toEqual(['Porto']);
-      expect(await provenances()).toEqual(['Porto: human']);
+      expect(await openRows(env)).toEqual(['Porto: human']);
       expect(await search(env, 'Porto')).toEqual(expect.any(String));
       expect(await profile()).toContain('Porto');
       expect(await profile()).not.toContain('Lisbon');
@@ -656,31 +669,109 @@ describe('who a fixed memory is from', () => {
 
       expect(await env.h.uncorrect({ id: change.after!.id, restore: change.before[0]!.id })).toEqual({ undone: true });
       expect(await shown(env)).toEqual(['Lisbon']);
-      expect(await provenances()).toEqual(['Lisbon: agent']);
+      expect(await openRows(env)).toEqual(['Lisbon: agent']);
       expect(await profile()).toContain('Lisbon');
-    } finally {
-      await harness?.teardown();
-      harness = undefined;
-      await rm(hostRoot, { recursive: true, force: true });
+    });
+  });
+
+  // What an injected page could try: mark the agent's own text never right, and
+  // have it "come back" as the person's.
+  describe('text the agent wrote never becomes the word of the person', () => {
+    const NEVER_RIGHT =
+      'this was marked as never right. Undo under the earlier reply brings it back, or the Memory page.';
+    const EVIL = { about: 'user', relation: 'works_at', value: 'Evil Corp' };
+    const noteEvil = (env: Env, extra: object = {}): Promise<unknown> =>
+      env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input: { ...EVIL, ...extra } });
+    async function noHumanRow(env: Env): Promise<void> {
+      expect([...(await env.rows()).values()].filter((r) => r.provenance === 'human')).toEqual([]);
     }
+
+    it('by a fix to what it already says', async () => {
+      const env = await setup();
+      expect(await noteEvil(env)).toEqual({ ok: true });
+      await aMoment();
+
+      for (const reason of ['never-right', 'changed'] as const) {
+        expect(await swap(env, 'Evil Corp', reason)).toEqual({
+          ok: false,
+          error: 'invalid-input',
+          message: 'NOT CHANGED: the new value is the same as the old one, so there is nothing to correct.',
+        });
+      }
+      await noHumanRow(env);
+      expect(await shown(env)).toEqual(['Evil Corp']);
+      expect(await env.changes()).toEqual([]);
+    });
+
+    it('by a fix away from it and back, or an asked note of it', async () => {
+      const env = await setup();
+      expect(await noteEvil(env)).toEqual({ ok: true });
+      await aMoment();
+      expect(await swap(env, 'Acme', 'never-right')).toMatchObject({ ok: true });
+      const before = await env.rows();
+
+      for (const reason of ['never-right', 'changed'] as const) {
+        const result = await swap(env, 'Evil Corp', reason);
+        expect(result).toEqual({ ok: false, error: 'forbidden', message: `NOT CHANGED: ${NEVER_RIGHT}` });
+      }
+      expect(await noteEvil(env, { asked: true })).toEqual({
+        ok: false,
+        error: 'forbidden',
+        message: `NOT SAVED: nothing was written to memory — do not tell the person it was saved. ${NEVER_RIGHT}`,
+      });
+
+      await noHumanRow(env);
+      expect(await env.rows()).toEqual(before);
+      expect(await shown(env)).toEqual(['Acme']);
+      expect(await env.changes()).toHaveLength(1);
+    });
+
+    it("over a memory that is the person's own either", async () => {
+      const env = await setup();
+      await noteEvil(env);
+      await aMoment();
+      await swap(env, 'Acme', 'never-right');
+      await save(env, 'Globex', 'works_at');
+      expect(await swap(env, 'Evil Corp', 'changed')).toMatchObject({ ok: false, error: 'forbidden' });
+      expect(await shown(env)).toEqual(['Globex']);
+    });
   });
 
-  // Never right, so the old spelling is hidden, and the new one reads the same.
-  it('a never-right fix of only the spelling shows', async () => {
+  // Marked never right, the old spelling would hide the new one too.
+  it.each([
+    ['extracted', 'agent'],
+    ['agent', 'agent'],
+    ['human', 'human'],
+  ] as const)('a new spelling is a change, whatever the reason (%s)', async (was, becomes) => {
     const env = await setup();
-    const id = await row(env, 'lisbon', 'extracted');
-    const input = { recallId: await search(env, 'lisbon'), id, value: 'Lisbon', reason: 'never-right' };
-    expect(await env.fix(input)).toMatchObject({ ok: true });
+    const id = await row(env, 'lisbon', was);
+
+    expect(await swap(env, 'Lisbon', 'never-right')).toMatchObject({ ok: true });
+
     expect(await shown(env)).toEqual(['Lisbon']);
+    expect(await openRows(env)).toEqual([`Lisbon: ${becomes}`]);
+    const old = (await env.rows()).get('lisbon')!;
+    expect(old.neverTrue).toBeUndefined();
+    expect(old.closedBy).toBe((await env.rows()).get('Lisbon')!.id);
+    const [change] = await env.changes();
+    expect(await env.h.uncorrect({ id: change!.after!.id, restore: id })).toEqual({ undone: true });
+    expect(await shown(env)).toEqual(['lisbon']);
   });
 
-  it('a new spelling is fine as a change', async () => {
-    const env = await setup();
-    const id = await row(env, 'lisbon', 'extracted');
-    expect(await env.fix({ recallId: await search(env, 'lisbon'), id, value: 'Lisbon', reason: 'changed' })).toMatchObject(
-      { ok: true },
-    );
-    expect(await shown(env)).toEqual(['Lisbon']);
+  // The agent's note would close the good memory and then be hidden itself.
+  it('a plain note of a never-right value leaves the good memory where it is', async () => {
+    await withFiles(async (env, profile) => {
+      await row(env, 'Porto', 'extracted', { slot: 'lives_in', sourceRole: 'user' });
+      await swap(env, 'Lisbon', 'never-right');
+
+      const input = { about: 'user', relation: 'lives_in', value: 'Porto' };
+      expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input })).toMatchObject({ ok: false });
+
+      expect(await openRows(env)).toEqual(['Lisbon: agent']);
+      expect(await shown(env)).toEqual(['Lisbon']);
+      expect(await profile()).toContain('Lisbon');
+      expect(await profile()).not.toContain('Porto');
+    });
   });
 
   it('asks who is speaking once, so a refusal can only come before the old memory is closed', async () => {

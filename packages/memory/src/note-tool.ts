@@ -28,10 +28,16 @@ import {
 } from './changes.js';
 import { conversationField, conversationOf } from './conversation.js';
 import type { ExportFact } from './export-render.js';
-import { MemoryToolRefusal, NOTE_FAILED_EVENT, toolFailure, type MemoryNoteErrorCode } from './failure.js';
+import {
+  MemoryToolRefusal,
+  NEVER_RIGHT_MESSAGE,
+  NOTE_FAILED_EVENT,
+  toolFailure,
+  type MemoryNoteErrorCode,
+} from './failure.js';
 import { subjectText } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
-import { isRetractedValue, retractedRementionRows } from './profile.js';
+import { isRetractedValue, personSaid, retractedRementionRows } from './profile.js';
 import { hasStorage } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
@@ -160,6 +166,17 @@ const FORGOTTEN_MESSAGE =
 /** The same where nobody here can: a scheduled task, an outsider, a member who isn't an owner. */
 const FORGOTTEN_FOR_GOOD_MESSAGE =
   "This was forgotten. Only the person who looks after this agent's memory can have it remembered again.";
+
+/** The same two for a value marked never right, which memory hides unless it is the person's word. */
+const SAID_NEVER_RIGHT_MESSAGE =
+  'The person said this was never right. If they just told you it is right after all, call memory_note again with ' +
+  'asked: true. If they only mentioned it, ask first.';
+const NEVER_RIGHT_FOR_GOOD_MESSAGE =
+  "This was marked as never right. Only the person who looks after this agent's memory can have it remembered again.";
+
+/** The write failed, and so did the look at what it did. */
+const NOT_CONFIRMED_MESSAGE =
+  'NOT CONFIRMED: this may or may not have been saved. Search with memory_recall before saying either.';
 
 /** A refusal of this tool's own, in one of the fixed strings above. */
 class NoteInputError extends MemoryToolRefusal {
@@ -398,43 +415,60 @@ export async function registerMemoryNote(
         const mayChange = mayChangeMemory(ctx, access);
         const asked = input.asked === true && mayChange;
         const rows = await allRows(ctx, access);
-        const open = rows.filter((row) => row.until === undefined);
+        // What memory shows: a row it hides doesn't say anything already.
+        const hidden = retractedRementionRows(rows, rows);
+        const open = rows.filter((row) => row.until === undefined && !hidden.has(row));
+        const saysIt = open.some((row) => isCopyOf(row, note) || isCopyOf(note, row));
         if (!asked && hasForgottenTwin(note, rows)) {
           // An open row that says it too means they had it remembered again.
-          if (!open.some((row) => isCopyOf(row, note) || isCopyOf(note, row))) {
+          if (!saysIt) {
             throw new NoteInputError(mayChange ? FORGOTTEN_MESSAGE : FORGOTTEN_FOR_GOOD_MESSAGE, 'forbidden');
           }
           // In a slot the note takes that row's place. Outside one it would be
           // a second line with the same value.
           if (slot === null && open.some((row) => isCopyOf(note, row))) return { ok: true };
         }
-        // Memory hides a value marked never right in its slot from anyone but
-        // the person. Asking to remember it is their word, so it is saved as
-        // theirs: a value that already stood there, never new text.
-        const comesBack = asked && slot !== null && isRetractedValue(rows, about, slot, note.value);
+        // Memory hides a value marked never right in its slot, unless it is the
+        // person's own word. An agent's note of it would close the good memory
+        // there and then be hidden itself. It comes back when they ask, and as
+        // theirs, but only what they once said themselves: the agent could have
+        // written anything else, and marked it, itself.
+        const neverRight = slot !== null && isRetractedValue(rows, about, slot, note.value);
+        const comesBack = neverRight && asked && personSaid(rows, about, slot, note.value);
+        if (neverRight && !comesBack) {
+          if (saysIt) return { ok: true };
+          throw new NoteInputError(
+            asked ? NEVER_RIGHT_MESSAGE : mayChange ? SAID_NEVER_RIGHT_MESSAGE : NEVER_RIGHT_FOR_GOOD_MESSAGE,
+            'forbidden',
+          );
+        }
         if (!comesBack && (await restatesExtractedRow(ctx, priorRows, access, note))) return { ok: true };
         // Undo for a saved note is a Forget, which takes every copy. So a note
-        // that says what an open row says is no change, unless memory hides
-        // that row.
-        const hidden = retractedRementionRows(open, rows);
-        const isNew = !open.some((row) => !hidden.has(row) && isCopyOf(row, note));
+        // that says what an open row says is no change.
+        const isNew = !open.some((row) => isCopyOf(row, note));
         const change: MemoryChange | undefined =
           asked && isNew && hasStorage(bus) && conversationOf(ctx)
             ? { id: randomUUID(), at: new Date().toISOString(), kind: 'saved', before: [] }
             : undefined;
         if (change !== undefined) await recordMemoryChange(bus, ctx, change);
-        const statement = { ...note, when: when ?? new Date().toISOString() };
+        // A row of the person's dated ahead would stand in the way of what they
+        // say next, so one that comes back is never later than now.
+        const at = new Date().toISOString();
+        const ahead = when !== undefined && Date.parse(when) > Date.parse(at);
+        const statement = { ...note, when: when === undefined || (comesBack && ahead) ? at : when };
         let id: string;
         try {
           id = await writeNote(bus, ctx, access, statement, comesBack ? 'human' : 'agent', speakerNames);
         } catch (err) {
-          if (change === undefined) throw err;
           // It may have been saved though the answer was lost. If so, or if
           // the rows can't say, it stays on the list.
           const now = await allRows(ctx, access).catch(() => undefined);
-          const added = now && addedRow(rows, now, note);
+          if (now === undefined) {
+            return { ...toolFailure(ctx, err, 'note', NOTE_FAILED_EVENT, NOT_SAVED), message: NOT_CONFIRMED_MESSAGE };
+          }
+          const added = addedRow(rows, now, note);
           if (added === undefined) {
-            if (now !== undefined) await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
+            if (change !== undefined) await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
             throw err;
           }
           id = added.id;

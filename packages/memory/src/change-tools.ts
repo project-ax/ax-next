@@ -25,11 +25,12 @@ import {
   CHANGE_FAILED_EVENT,
   FAILURE_MESSAGES,
   MemoryToolRefusal,
+  NEVER_RIGHT_MESSAGE,
   toolFailure,
   type MemoryNoteErrorCode,
 } from './failure.js';
 import { PLUGIN_NAME } from './plugin-name.js';
-import { isForgotten, isRetracted, isRetractedValue } from './profile.js';
+import { isForgotten, isRetracted, isRetractedValue, personSaid, sameValue } from './profile.js';
 import { recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
 import { isCopyOf } from './twins.js';
@@ -144,6 +145,7 @@ const ALREADY_CLOSED_MESSAGE =
 const NOT_FIXED_HERE_MESSAGE = "memories aren't being corrected in this conversation right now.";
 const PERSON_MESSAGE =
   "this memory is about a person, and those can't be corrected in a conversation other people can read.";
+const SAME_VALUE_MESSAGE = 'the new value is the same as the old one, so there is nothing to correct.';
 
 const PARTLY_FORGOTTEN_MESSAGE =
   'PARTLY CHANGED: some of it is forgotten. Call memory_forget again with the same IDs to finish.';
@@ -334,15 +336,22 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
       throw new MemoryToolRefusal(FIX, ALREADY_CLOSED_MESSAGE);
     }
 
-    // The value is text a model wrote, so it must not pass for the person's
-    // own. Except over a memory that is theirs, which nothing less replaces,
-    // and for a value marked never right in its slot, this fix's own mark
-    // included: memory hides that from anyone but the person, and here they ask
-    // for it. Only what already stood in the slot comes back so, no new text.
+    if (value === row.value) throw new MemoryToolRefusal(FIX, SAME_VALUE_MESSAGE);
+    // A new spelling is a change: marked never right, the old one would hide
+    // the new one with it.
+    const why = sameValue(value) === sameValue(row.value) ? 'changed' : reason;
+
+    // The value is text a model wrote, so it is saved as the agent's, except
+    // over a memory that is the person's own, which nothing less replaces.
+    // A value marked never right in its slot is hidden unless it is their word.
+    // It comes back as theirs when they said it themselves once, and otherwise
+    // not at all: the agent could have written it, and marked it, itself.
     const slot = deriveSlot(old.relation);
-    const marked = reason === 'never-right' ? [...rows, { ...row, until: row.when, neverTrue: true }] : rows;
-    const comesBack = slot !== null && isRetractedValue(marked, old.about, slot, value);
-    const provenance = row.provenance === 'human' || comesBack ? 'human' : 'agent';
+    const neverRight = slot !== null && isRetractedValue(rows, old.about, slot, value);
+    if (neverRight && !personSaid(rows, old.about, slot, value)) {
+      throw new MemoryToolRefusal(FIX, NEVER_RIGHT_MESSAGE, 'forbidden');
+    }
+    const provenance = row.provenance === 'human' || neverRight ? 'human' : 'agent';
     // True from now, or from just after a memory dated ahead, to take its place.
     const when = new Date(Math.max(Date.now(), Date.parse(row.when) + 1)).toISOString();
 
@@ -356,7 +365,7 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
     let failed: Extract<MemoryChangeToolResult, { ok: false }> | undefined;
     try {
       const trusted = { provenance, when, speakerNames } as const;
-      newId = (await correct(ctx, access, { id, about, relation, value, reason }, trusted)).id;
+      newId = (await correct(ctx, access, { id, about, relation, value, reason: why }, trusted)).id;
     } catch (err) {
       failed = toolFailure(ctx, err, 'fix', CHANGE_FAILED_EVENT, NOT_CHANGED);
     }

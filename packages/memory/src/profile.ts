@@ -166,6 +166,29 @@ function saidInPersonsTurn(row: SlotGroupRow): boolean {
   return row.provenance === 'extracted' && row.sourceRole === 'user';
 }
 
+/** The person's own word: a row they saved or fixed, or said in their own turn. */
+function isPersonsWord(row: SlotGroupRow): boolean {
+  return row.provenance === 'human' || saidInPersonsTurn(row);
+}
+
+/**
+ * Whether the `(about, slot)` chain `chain` holds `value` as the person's own
+ * word, open or closed. A value marked never right may come back as theirs only
+ * then: the mark alone doesn't say who wrote the value, and a Fix the agent
+ * makes sets it on the agent's own text too.
+ */
+export function personSaid(
+  chain: readonly SlotGroupRow[],
+  about: string,
+  slot: string,
+  value: string,
+): boolean {
+  return chain.some(
+    (row) =>
+      row.about === about && row.slot === slot && isPersonsWord(row) && sameValue(row.value) === sameValue(value),
+  );
+}
+
 function carriesRetractedValue(
   row: SlotGroupRow,
   retracted: ReadonlyMap<string, ReadonlySet<string>>,
@@ -191,7 +214,7 @@ function hiddenAsRetracted(
   key: (row: SlotGroupRow) => string,
 ): boolean {
   if (typeof row.slot !== 'string' || row.slot === '' || isRetracted(row)) return false;
-  if (row.provenance === 'human' || saidInPersonsTurn(row)) return false;
+  if (isPersonsWord(row)) return false;
   return carriesRetractedValue(row, retracted, key);
 }
 

@@ -513,6 +513,20 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
       old,
     );
   }
+  /** An agent note of the retracted value, from before `memory_note` refused one. */
+  async function notedAnyway(env: Env): Promise<void> {
+    await engineRecord(env.h.bus, env.ctx(), [
+      {
+        ...LIVES,
+        about: `user:${ALICE}`,
+        slot: 'lives_in',
+        when: new Date().toISOString(),
+        provenance: 'agent',
+        ownerUserId: ALICE,
+        conversationId: CONV,
+      },
+    ]);
+  }
   // Dated after the Fix's correction (a correction is true from now).
   const restatement = (): Fact => ({
     subject: 'user',
@@ -527,7 +541,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
     vi.useFakeTimers();
     const env = await setup();
     await retracted(env);
-    await env.note(LIVES);
+    await notedAnyway(env);
     env.extract([restatement()]);
     await env.exchange('Actually I do live in Denver, Colorado.', 'Got it.', 'r1');
     await env.idle();
@@ -560,7 +574,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
     vi.useFakeTimers();
     const env = await setup();
     await retracted(env);
-    await env.note(LIVES);
+    await notedAnyway(env);
 
     const bus = env.h.bus;
     const original = bus.call.bind(bus);
@@ -592,7 +606,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
     vi.useFakeTimers();
     const env = await setup();
     await retracted(env);
-    await env.note(LIVES);
+    await notedAnyway(env);
     env.extract([restatement()]);
     await env.exchange('Where was it I live?', 'You live in Denver, Colorado.', 'r1');
     await env.idle();
