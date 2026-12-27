@@ -295,7 +295,7 @@ async function commitOnceWaitedFor(
     await other.query('BEGIN');
     await change(other);
     meanwhile();
-    await vi.waitFor(async () => {
+    await soon(async () => {
       const { rows } = await client.query('SELECT 1 FROM pg_locks WHERE NOT granted');
       expect(rows).not.toEqual([]);
     });
@@ -312,6 +312,12 @@ const addByHand = (h: TestHarness, agentId: string, connectorId: string) =>
     agentId,
     connectorId,
   });
+
+/** Wait for `check` to hold, with room for a slow machine: vitest gives up after a second. */
+const soon = (check: () => unknown): Promise<unknown> => vi.waitFor(check, 10_000);
+
+/** `waitMs` counts from the host's start, so on a slow machine the host is up before the move gets this far. */
+const moveUnderWay = (): Promise<unknown> => soon(() => expect(world.moves).toHaveLength(1));
 
 /** Something a test lets happen when it wants. */
 function gate(): { reached: Promise<void>; reach: () => void; opened: Promise<void>; open: () => void } {
@@ -459,7 +465,7 @@ describe('a connector only a skill brought', () => {
     world.onCopy = async () => void (await removeByHand(h, id, 'mail'));
     const h: TestHarness = await reboot({ waitMs: 20 });
     move.open();
-    await vi.waitFor(async () => expect(await progress()).toBe('done'));
+    await soon(async () => expect(await progress()).toBe('done'));
     expect(await lists(id)).toEqual({ attached: [], excluded: [] });
     expect(leftOut()).toEqual(['mail: removed']);
   });
@@ -537,7 +543,7 @@ describe('a connector only a skill brought', () => {
         await other.query(lock, [id]);
         await other.query(share, [id]);
       }, move.open);
-      await vi.waitFor(async () => expect(await progress()).toBe('done'));
+      await soon(async () => expect(await progress()).toBe('done'));
       expect((await lists(id)).attached).toEqual([]);
       expect(leftOut()).toEqual(['mail: others-use-agent']);
     });
@@ -722,7 +728,7 @@ describe('connectors are worked out once, before anything moves', () => {
       world.onCopy = async () => void (world.copies.length === 2 && (await deleteConnector(h, 'crm')));
       const h: TestHarness = await reboot({ waitMs: 20 });
       move.open();
-      await vi.waitFor(async () => expect(await progress()).toBe('done'));
+      await soon(async () => expect(await progress()).toBe('done'));
       for (const id of agents) expect((await lists(id)).attached).toEqual([]);
       expect(world.lookups).toHaveLength(1);
       expect(leftOut()).toEqual(['crm: removed', 'crm: removed']);
@@ -770,7 +776,7 @@ describe('connectors are worked out once, before anything moves', () => {
       const change = new pg.Client({ connectionString });
       await Promise.all([holder.connect(), change.connect()]);
       const waitsFor = (blocker: pg.Client) =>
-        vi.waitFor(async () => {
+        soon(async () => {
           const { rows } = await client.query(
             'SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))',
             [(blocker as unknown as { processID: number }).processID],
@@ -917,7 +923,7 @@ describe('when something fails, the host still starts and the next start finishe
     world.failed = 1;
     world.onMove = async () => void (world.failed = world.moves.length < 3 ? 1 : 0);
     await reboot({ retryMs: 10 });
-    await vi.waitFor(async () => expect(await progress()).toBe('done'));
+    await soon(async () => expect(await progress()).toBe('done'));
     expect(world.moves).toHaveLength(3);
     expect((await lists(id)).attached).toEqual(['mail']);
   });
@@ -925,7 +931,7 @@ describe('when something fails, the host still starts and the next start finishe
   it('or not, after five more tries', async () => {
     world.failed = 1;
     await boot({ retryMs: 10 });
-    await vi.waitFor(() => expect(logs('given_up')).toHaveLength(1));
+    await soon(() => expect(logs('given_up')).toHaveLength(1));
     expect(world.moves).toHaveLength(6);
     expect(await progress()).toEqual([]);
   });
@@ -955,6 +961,7 @@ describe('a move that takes long', () => {
     const h = await reboot({ waitMs: 50 });
     expect(h.bus.hasService('agents:resolve')).toBe(true);
     expect(logs('continues')).toHaveLength(1);
+    await moveUnderWay();
     expect(await progress()).toEqual(['mail']);
 
     await boot();
@@ -962,7 +969,7 @@ describe('a move that takes long', () => {
     expect(world.moves).toHaveLength(1);
 
     move.open();
-    await vi.waitFor(async () => expect(await progress()).toBe('done'));
+    await soon(async () => expect(await progress()).toBe('done'));
     expect((await lists(id)).attached).toEqual(['mail']);
   });
 
@@ -977,8 +984,8 @@ describe('a move that takes long', () => {
       finishedItsWrite = true;
     };
     const h: TestHarness = await reboot({ waitMs: 50 });
-    // On a slow machine the host is up before the move gets here, and `onMove` would miss a stop that came first.
-    await vi.waitFor(() => expect(world.moves).toHaveLength(1));
+    // `onMove` would miss a stop that came first.
+    await moveUnderWay();
     const errors: unknown[] = [];
     const started = Date.now();
     await h.close({ onError: (...e: unknown[]) => errors.push(e) });
