@@ -2393,6 +2393,32 @@ describe('channel-web agent-workspace BFF', () => {
     expect((captured.body as { liveReqId: unknown }).liveReqId).toBe('req-live');
   });
 
+  /*
+    A refused message (a usage limit, say) leaves its reqId bound on purpose, so a stream that opens late can still
+    replay the refusal (TASK-1063). The page must not take that for a reply being written: there is nothing left to
+    stream, and it would say "Thinking…" over a locked box for good.
+  */
+  it.each([
+    ['is not in flight once its failure is on record', 'req-refused', null],
+    ['is in flight when only an older one failed', 'req-older', 'req-refused'],
+  ])('the turn bound to the chat %s', async (_label, failed, live) => {
+    registerAuth({ id: 'u1', isAdmin: false });
+    conversations = [conv({ conversationId: 'c1', agentId: 'a1', activeReqId: 'req-refused' })];
+    turnsByConversation.set('c1', []);
+    eventsByConversation.set('c1', [
+      {
+        kind: 'turn-error',
+        key: failed,
+        payload: { reqId: failed, error: 'chat:start:usage-limit-daily' },
+        createdAt: '2026-08-01T10:00:00.000Z',
+      },
+    ]);
+    const h = makeWorkspaceHandlers({ bus, initCtx });
+    const { res, captured } = mkRes();
+    await h.agentDetail(mkReq({ agentId: 'a1' }), res);
+    expect((captured.body as { liveReqId: unknown }).liveReqId).toBe(live);
+  });
+
   it('names no turn when none is in flight', async () => {
     registerAuth({ id: 'u1', isAdmin: false });
     conversations = [conv({ conversationId: 'c1', agentId: 'a1' })];

@@ -1333,7 +1333,8 @@ async function handleTurnEndClearReqId(
   // treat a bound reqId as a turn that may be running. A stream GET for a
   // stale-but-bound reqId would also resolve once the chunk buffer's TTL
   // (`chunk-buffer.ts`, ~60 s) has dropped the turn's error, find nothing
-  // buffered, and sit on keepalives; no client does that today. Same
+  // buffered, and sit on keepalives. A page that opens the chat doesn't ask for
+  // one whose failure is on record (channel-web's `replyInFlight`). Same
   // compare-and-clear, so a listed id that is not the bound one (or is from
   // anywhere else) changes nothing.
   const folded = Array.isArray(payload.foldedReqIds)
