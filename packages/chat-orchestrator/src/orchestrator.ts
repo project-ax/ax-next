@@ -2066,19 +2066,19 @@ export function createOrchestrator(
   // turn-end of its own and its waiter would sit out the whole chat timeout
   // (then fire a chat-run-timeout turn-error at a reply that already arrived).
   // The runner lists folded reqIds on the turn-ends of the turn that answered
-  // them; resolve those waiters too.
+  // them; resolve those waiters too, the same way as the one it names as its own.
   //
-  // Exact reqIds only, and only waiters registered to THIS session: the list is
+  // Exact reqIds only, and only waiters registered to THIS session: the ids are
   // runner-written and untrusted, and a runner must not be able to end another
   // session's turn by naming its reqId. No session-FIFO fallback either — an id
   // nobody waits on (already settled, or never ours) resolves nothing.
-  function resolveFoldedWaiters(sessionId: string, foldedReqIds: unknown): void {
-    if (!Array.isArray(foldedReqIds)) return;
+  function resolveNamedWaiters(sessionId: string, reqIds: unknown): void {
+    if (!Array.isArray(reqIds)) return;
     const ours = reqIdsBySession.get(sessionId);
     if (ours === undefined) return;
-    for (const folded of foldedReqIds) {
-      if (typeof folded !== 'string' || !ours.has(folded)) continue;
-      const deferred = waitersByReqId.get(folded);
+    for (const named of reqIds) {
+      if (typeof named !== 'string' || !ours.has(named)) continue;
+      const deferred = waitersByReqId.get(named);
       if (deferred !== undefined && !deferred.settled) {
         deferred.resolve({ kind: 'complete', messages: [] });
       }
@@ -3895,7 +3895,7 @@ export function createOrchestrator(
   // It records the requests the runner folded into the segment (R30: the
   // continuing turn answers them; continueAfterServiceRestart settles them).
   // R31: only the named request's own waiter, registered on this sandbox, is
-  // settled, like resolveFoldedWaiters: no oldest-waiter fallback, so a
+  // settled, like resolveNamedWaiters: no oldest-waiter fallback, so a
   // segment end can never settle another request in its place.
   function onTurnSegmentEnd(ctx: AgentContext, payload: unknown): void {
     const p = payload as { reqId?: unknown; role?: unknown; foldedReqIds?: unknown } | null | undefined;
@@ -6889,9 +6889,17 @@ export function createOrchestrator(
       // dispatched agent:invoke fire-and-forget, so this synthesized outcome
       // is unused by the caller. Resolve the per-request waiter, leave the
       // runner WARM (no cancel), and arm the idle reaper (Task 5).
-      // Idempotent across the two turn-ends one user message emits.
-      resolveWaiterFor(payload?.reqId, ctx.sessionId, { kind: 'complete', messages: [] });
-      resolveFoldedWaiters(ctx.sessionId, payload?.foldedReqIds);
+      // A reply that used a tool has two turn-ends, and both name its request.
+      // The first ends its wait, so nobody waits for the second. It must not
+      // fall back to the session's oldest waiter: that is the next message, and
+      // its wait would end before its turn began. Only a turn-end that names no
+      // request does.
+      if (payload?.reqId === undefined) {
+        resolveWaiterFor(undefined, ctx.sessionId, { kind: 'complete', messages: [] });
+      } else {
+        resolveNamedWaiters(ctx.sessionId, [payload.reqId]);
+      }
+      resolveNamedWaiters(ctx.sessionId, payload?.foldedReqIds);
       // TASK-1150 — a turn ended here: a hold the reaper starts after this one
       // counts from its own start (the entry's `reapHoldMs`).
       resetReapHold(ctx.sessionId);

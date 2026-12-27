@@ -40,8 +40,11 @@ function ctxWith(o: { sessionId: string; conversationId?: string; reqId: string 
 }
 
 // Fire chat:turn-end carrying the originating reqId (the runner stamps it).
-function fireTurnEnd(bus: HookBus, sessionId: string, reqId: string) {
+// From the sandbox that ran the turn, as the host reads it off the runner's token.
+// A function when only routing decides which one that is: it is asked when it fires.
+function fireTurnEnd(bus: HookBus, ranIn: string | (() => string | null), reqId: string) {
   setImmediate(() => {
+    const sessionId = typeof ranIn === 'string' ? ranIn : ranIn()!;
     void bus.fire('chat:turn-end',
       makeAgentContext({ sessionId, agentId: 'a', userId: 'u', reqId: 'ipc-fresh',
         logger: createLogger({ reqId: 'ipc-fresh', writer: () => undefined }) }),
@@ -544,7 +547,7 @@ describe('TASK-811: connector attach/detach mid-chat reaches the warm session ne
     // Turn 2 — same conversation, new request session id (as the channel
     // stamps it). The orchestrator either routes into the warm s-1 or retires
     // it and spawns s-2; the turn-end lands for whichever serves the turn.
-    fireTurnEnd(h.bus, 's-2', 'req-2');
+    fireTurnEnd(h.bus, () => conv.activeSessionId, 'req-2');
     const out2 = await h.bus.call<unknown, AgentOutcome>('agent:invoke', mkCtx('s-2', 'req-2'),
       { message: { role: 'user', content: 'use it' } });
     for (const hk of handles) hk.forceExit();
@@ -783,10 +786,10 @@ describe('TASK-833: connector delete / edit mid-chat reaches the warm session', 
 
     const turn = async (sessionId: string, reqId: string, beforeTurnEnd?: () => Promise<void>) => {
       if (beforeTurnEnd === undefined) {
-        fireTurnEnd(h.bus, sessionId, reqId);
+        fireTurnEnd(h.bus, () => conv.activeSessionId, reqId);
       } else {
         setImmediate(() => {
-          void beforeTurnEnd().then(() => fireTurnEnd(h.bus, sessionId, reqId));
+          void beforeTurnEnd().then(() => fireTurnEnd(h.bus, () => conv.activeSessionId, reqId));
         });
       }
       return h.bus.call<unknown, AgentOutcome>('agent:invoke', mkCtx(sessionId, reqId),
@@ -1999,7 +2002,7 @@ describe('TASK-860: a replaced api-key reaches the warm session on its next turn
       });
 
     const turn = (sessionId: string, reqId: string) => {
-      fireTurnEnd(h.bus, sessionId, reqId);
+      fireTurnEnd(h.bus, () => conv.activeSessionId, reqId);
       return h.bus.call<unknown, AgentOutcome>('agent:invoke', mkCtx(sessionId, reqId),
         { message: { role: 'user', content: 'hi' } });
     };
@@ -2554,6 +2557,61 @@ describe('per-agent turn limit, idle time and runner size', () => {
       }
     });
   }
+
+  // A reply that used a tool has two turn-ends, and both name its request. The first
+  // ends its wait. The second used to end the wait of the next message in the sandbox:
+  // that one then had no turn limit, and nobody was told when its sandbox died.
+  for (const when of ['while the reply runs', 'between its two turn-ends'] as const) {
+    it(`routed: a message sent ${when} is not ended by that reply's second turn-end`, async () => {
+      vi.useFakeTimers();
+      try {
+        const t = await limitsSetup({ agent: { turnLimitMinutes: 120 } });
+        await t.turn('s-1', 'req-1');
+        const reply = t.invoke('s-x', 'req-2'); // routed into s-1
+        await vi.advanceTimersByTimeAsync(0);
+        const settled: { out?: AgentOutcome } = {};
+        const sendNext = async (): Promise<void> => {
+          void t.invoke('s-y', 'req-3').then((out) => { settled.out = out; });
+          await vi.advanceTimersByTimeAsync(0);
+        };
+        if (when === 'while the reply runs') await sendNext();
+        fireTurnEnd(t.h.bus, 's-1', 'req-2'); // the tool results
+        await vi.advanceTimersByTimeAsync(0);
+        expect(await reply).toEqual({ kind: 'complete', messages: [] });
+        if (when === 'between its two turn-ends') await sendNext();
+        fireTurnEnd(t.h.bus, 's-1', 'req-2'); // the reply itself
+        await vi.advanceTimersByTimeAsync(0);
+        expect(t.opens).toHaveLength(1);
+        expect(settled.out).toBeUndefined();
+
+        t.handles[0]!.forceExit(); // its sandbox dies: it still hears about it
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(settled.out).toMatchObject({ kind: 'terminated', reason: 'sandbox-exit-before-chat-end' });
+        expect(t.turnErrors.filter((e) => e.reqId === 'req-3')).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  }
+
+  it("a turn-end that names another sandbox's request ends nothing there", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = await limitsSetup({ agent: { turnLimitMinutes: 120 } });
+      const settled: { out?: AgentOutcome } = {};
+      void t.invoke('s-1', 'req-1').then((out) => { settled.out = out; });
+      await vi.advanceTimersByTimeAsync(0);
+      fireTurnEnd(t.h.bus, 's-other', 'req-1');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled.out).toBeUndefined();
+      fireTurnEnd(t.h.bus, 's-1', 'req-1');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled.out).toEqual({ kind: 'complete', messages: [] });
+      for (const hk of t.handles) hk.forceExit();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('the open-session call carries runnerSize, AX_INBOX_IDLE_MS and AX_TURN_LIMIT_MS', async () => {
     vi.useFakeTimers();
