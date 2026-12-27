@@ -127,7 +127,7 @@ async function row(
   env: Env,
   value: string,
   provenance: 'extracted' | 'agent' | 'human',
-  more: { relation?: string; slot?: string; when?: string; sourceRole?: 'user' } = { slot: 'lives_in' },
+  more: { about?: string; relation?: string; slot?: string; when?: string; sourceRole?: 'user' } = { slot: 'lives_in' },
 ): Promise<string> {
   const { records } = await engineRecord(env.h.bus, env.ctx(), [
     {
@@ -214,6 +214,17 @@ function breakHooks(
     if (late) await real(name, c, input);
     throw new Error('the store said Seattle, Porto and Lisbon');
   });
+}
+
+/** Whole numbers below `n`, the same ones for the same seed (mulberry32). */
+function randomBelow(seed: number): (n: number) => number {
+  let state = seed;
+  return (n) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
 }
 
 const isOpen = (row: ExportFact | undefined): boolean => row !== undefined && row.until === undefined;
@@ -649,13 +660,12 @@ describe('who a fixed memory is from', () => {
   });
 
   // Memory hides a never-right value unless it is the person's own word. They
-  // said this one themselves, so asking for it brings it back as theirs.
-  it('puts back what the person once said, on the page and in the files', async () => {
+  // saved this one themselves, so asking for it brings it back as theirs.
+  it('puts back what the person once saved, on the page and in the files', async () => {
     await withFiles(async (env, profile) => {
-      await row(env, 'Porto', 'extracted', { slot: 'lives_in', sourceRole: 'user' });
-
-      expect(await swap(env, 'Lisbon', 'never-right')).toMatchObject({ ok: true });
-      // New text: the agent's.
+      const id = await save(env, 'Porto');
+      await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [id], neverTrue: true, ownerUserId: ALICE });
+      await row(env, 'Lisbon', 'agent');
       expect(await openRows(env)).toEqual(['Lisbon: agent']);
       expect(await swap(env, 'Porto', 'never-right')).toMatchObject({ ok: true });
 
@@ -726,6 +736,75 @@ describe('who a fixed memory is from', () => {
       expect(await env.changes()).toHaveLength(1);
     });
 
+    // Words learned from a chat are the person's, but no row they saved.
+    it('by way of what they once said in a chat', async () => {
+      const env = await setup();
+      await row(env, 'Acme', 'extracted', { relation: 'works_at', slot: 'works_at', sourceRole: 'user' });
+      expect(await swap(env, 'Globex', 'never-right')).toMatchObject({ ok: true });
+
+      for (const reason of ['never-right', 'changed'] as const) {
+        const result = await swap(env, 'Acme', reason);
+        expect(result).toEqual({ ok: false, error: 'forbidden', message: `NOT CHANGED: ${NEVER_RIGHT}` });
+      }
+      const acme = { value: 'Acme', asked: true };
+      expect(await noteEvil(env, acme)).toMatchObject({ ok: false, error: 'forbidden' });
+      expect(await swap(env, 'Evil Corp', 'changed')).toMatchObject({ ok: true });
+
+      await noHumanRow(env);
+      expect(await openRows(env)).toEqual(['Evil Corp: agent']);
+    });
+
+    // The rule, whatever the calls: a tool never makes a `human` row where
+    // there was none. The seeds are fixed, so a failure repeats.
+    it('by any run of calls', async () => {
+      const env = await setup();
+      const VALUES = ['Acme', 'acme.', 'Globex', 'Evil Corp'] as const;
+      const done = { ok: 0, neverRight: 0 };
+
+      // A subject, a chat and a seed of its own, so runs don't meet and can go
+      // side by side.
+      async function oneRun(run: number): Promise<{ about: string; steps: string }> {
+        const below = randomBelow(20261227 + run);
+        const pick = <T>(from: readonly T[]): T => from[below(from.length)]!;
+        const about = `person_${run}`;
+        const c = env.ctx({ conversationId: `conv-${run}` });
+        const steps: string[] = [];
+        const say = async (value: string): Promise<void> => {
+          steps.push(`chat ${value}`);
+          await row(env, value, 'extracted', { about, relation: 'works_at', slot: 'works_at', sourceRole: 'user' });
+        };
+        await say(pick(VALUES));
+        for (let left = 1 + below(6); left > 0; left -= 1) {
+          if (below(4) === 0) await say(pick(VALUES));
+          const value = pick(VALUES);
+          let result: { ok: boolean; message?: string };
+          if (below(3) === 0) {
+            const input = { about, relation: 'works_at', value, asked: below(2) === 0 };
+            steps.push(`note ${value}${input.asked ? ', asked' : ''}`);
+            result = await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, c, { input });
+            await aMoment();
+          } else {
+            const old = pick((await env.h.recall({ about, activeOnly: true })).statements);
+            const reason = pick(['changed', 'never-right'] as const);
+            steps.push(`fix ${old.value} to ${value}, ${reason}`);
+            result = await env.fix({ recallId: await search(env, about, c), id: old.id, value, reason }, c);
+          }
+          if (result.ok) done.ok += 1;
+          else if (result.message!.includes('marked as never right')) done.neverRight += 1;
+        }
+        return { about, steps: steps.join('; ') };
+      }
+
+      const runs = await Promise.all(Array.from({ length: 100 }, (_, run) => oneRun(run)));
+
+      const rows = await scanFacts(env.h.bus, env.ctx(), {});
+      const theirs = new Set(rows.filter((r) => r.provenance === 'human').map((r) => r.about));
+      expect(runs.filter((run) => theirs.has(run.about))).toEqual([]);
+      // The runs did get to both.
+      expect(done.ok).toBeGreaterThan(100);
+      expect(done.neverRight).toBeGreaterThan(10);
+    });
+
     it("over a memory that is the person's own either", async () => {
       const env = await setup();
       await noteEvil(env);
@@ -756,6 +835,20 @@ describe('who a fixed memory is from', () => {
     const [change] = await env.changes();
     expect(await env.h.uncorrect({ id: change!.after!.id, restore: id })).toEqual({ undone: true });
     expect(await shown(env)).toEqual(['lisbon']);
+  });
+
+  it('a note of the past is history, and fixing the newer memory, as it says to, makes it current', async () => {
+    const env = await setup();
+    await row(env, 'Porto', 'extracted');
+    const input = { about: 'user', relation: 'lives_in', value: 'Lisbon', when: '2020-01-01', asked: true };
+    expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input })).toMatchObject({
+      ok: true,
+      message: expect.stringContaining('correct that one with memory_fix'),
+    });
+    expect(await shown(env)).toEqual(['Porto']);
+
+    expect(await swap(env, 'Lisbon', 'changed')).toMatchObject({ ok: true });
+    expect(await shown(env)).toEqual(['Lisbon']);
   });
 
   // The agent's note would close the good memory and then be hidden itself.

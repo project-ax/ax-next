@@ -30,7 +30,7 @@ import {
   type MemoryNoteErrorCode,
 } from './failure.js';
 import { PLUGIN_NAME } from './plugin-name.js';
-import { isForgotten, isRetracted, isRetractedValue, personSaid, sameValue } from './profile.js';
+import { isForgotten, isRetracted, isRetractedValue, sameValue, savedByPerson } from './profile.js';
 import { recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
 import { isCopyOf } from './twins.js';
@@ -344,11 +344,11 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
     // The value is text a model wrote, so it is saved as the agent's, except
     // over a memory that is the person's own, which nothing less replaces.
     // A value marked never right in its slot is hidden unless it is their word.
-    // It comes back as theirs when they said it themselves once, and otherwise
+    // It comes back as theirs when they once saved it themselves, and otherwise
     // not at all: the agent could have written it, and marked it, itself.
     const slot = deriveSlot(old.relation);
     const neverRight = slot !== null && isRetractedValue(rows, old.about, slot, value);
-    if (neverRight && !personSaid(rows, old.about, slot, value)) {
+    if (neverRight && !savedByPerson(rows, old.about, slot, value)) {
       throw new MemoryToolRefusal(FIX, NEVER_RIGHT_MESSAGE, 'forbidden');
     }
     const provenance = row.provenance === 'human' || neverRight ? 'human' : 'agent';

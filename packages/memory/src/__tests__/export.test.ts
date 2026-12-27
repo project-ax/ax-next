@@ -149,6 +149,28 @@ describe('memory facts export — real engine + real volume', () => {
     await vi.waitFor(async () => expect(await allText()).not.toContain('Washington'));
   });
 
+  it("a note that can't be confirmed still updates the files", async () => {
+    const { h, flush, readText } = await makeExportHarness();
+    await h.remember({ about: 'user', relation: 'has a pet', value: 'a cat named Miso' });
+    await flush();
+    const real = h.bus.call.bind(h.bus);
+    let lost = false;
+    const spy = vi.spyOn(h.bus, 'call').mockImplementation((async (hook: string, ...rest: unknown[]) => {
+      if (hook === 'memory:facts:scan' && lost) throw new Error('store blip');
+      const out = await (real as (...a: unknown[]) => unknown)(hook, ...rest);
+      if (hook !== 'memory:facts:record') return out;
+      lost = true;
+      throw new Error('store blip');
+    }) as never);
+    const input = { about: 'user', relation: 'lives_in', value: 'Seattle' };
+    const result = await h.bus.call('tool:execute:memory_note', h.ctx(), { input });
+    spy.mockRestore();
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('NOT CONFIRMED') });
+
+    // No flush here: the note itself has to ask for the update.
+    await vi.waitFor(async () => expect(await readText(`${ROOT}/profile.md`)).toContain('Seattle'));
+  });
+
   // The old value is out of the store by then, and the files must not keep it.
   it.each([
     ['whose write failed', false],

@@ -222,7 +222,7 @@ describe('the memory_note tool — descriptor and input contract', () => {
     const schema = MEMORY_NOTE_DESCRIPTOR.inputSchema as {
       properties: Record<string, { description: string }>;
     };
-    expect(MEMORY_NOTE_DESCRIPTOR.description).toContain('{ "ok": true }');
+    expect(MEMORY_NOTE_DESCRIPTOR.description).toContain('"ok": true only when the note was saved');
     expect(MEMORY_NOTE_DESCRIPTOR.description).toMatch(/NOTHING was saved/);
     expect(schema.properties.about!.description).toMatch(/literal word `?user`?/);
     expect(schema.properties.about!.description).toMatch(/not "you"/);
@@ -1584,6 +1584,23 @@ describe('a note and what the person asked for', () => {
       }
     });
 
+    // Asking wouldn't bring it back, so it isn't told to ask.
+    it.each([{}, { asked: true }])('stays hidden when they only ever said it in a chat (%o)', async (extra) => {
+      const { h } = await withStorage();
+      await mention(h, 'Porto', 'extracted', { sourceRole: 'user' });
+      const { statements } = await h.recall({ activeOnly: true });
+      await engineFix(h, statements[0]!.id, 'Lisbon');
+      const before = readRows(h.databasePath);
+
+      expect(await note(h, { ...PORTO, ...extra }, h.ctx({ conversationId: CONV }))).toEqual({
+        ok: false,
+        error: 'forbidden',
+        message:
+          PREFIX + 'this was marked as never right. Undo under the earlier reply brings it back, or the Memory page.',
+      });
+      expect(readRows(h.databasePath)).toEqual(before);
+    });
+
     // They said it again themselves, so it shows. The agent's row would close
     // theirs and then be hidden.
     it('is fine as a plain note once the person said it again, and adds nothing', async () => {
@@ -1791,6 +1808,64 @@ describe('a note and what the person asked for', () => {
     expect(readRows(h.databasePath)).toHaveLength(1);
     // An asked one stays on the list.
     expect((await readMemoryChanges(h.bus, ctx, CONV)).map((c) => c.kind)).toEqual(kept);
+  });
+
+  // "I've worked at Globex since 2020", while a newer row says Acme: the note is
+  // closed as it arrives. Only the person knows which is true now.
+  describe('about the past, while a newer memory stays current', () => {
+    const ACME = { about: 'user', relation: 'works at', value: 'Acme' };
+    const GLOBEX = { ...ACME, value: 'Globex', when: '2020-01-01' };
+    const HISTORY = {
+      ok: true,
+      message:
+        'Saved as history: a newer memory about the same thing stays current. If this is what is true now, ' +
+        'correct that one with memory_fix.',
+    };
+
+    it.each([
+      ['asked', { asked: true }],
+      ['plain', {}],
+    ])('says so, and is no change: %s', async (_label, extra) => {
+      const { h } = await withStorage();
+      const ctx = h.ctx({ conversationId: CONV });
+      expect(await note(h, ACME, ctx)).toEqual({ ok: true });
+      await aMoment();
+
+      expect(await note(h, { ...GLOBEX, ...extra }, ctx)).toEqual(HISTORY);
+
+      expect(await openValues(h)).toEqual(['Acme']);
+      expect(readRows(h.databasePath).map((row) => row.value).sort()).toEqual(['Acme', 'Globex']);
+      expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+    });
+
+    it('says so when the answer was lost too', async () => {
+      const { h } = await withStorage();
+      const ctx = h.ctx({ conversationId: CONV });
+      await note(h, ACME, ctx);
+      await aMoment();
+      const real = h.bus.call.bind(h.bus);
+      vi.spyOn(h.bus, 'call').mockImplementation(async (hook, c, input) => {
+        const out = await real(hook, c, input);
+        if (hook === 'memory:facts:record') throw new Error('connection lost');
+        return out;
+      });
+
+      expect(await note(h, { ...GLOBEX, asked: true }, ctx)).toEqual(HISTORY);
+      expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+    });
+
+    // There is nothing to correct: the newer memory says the same.
+    it('is just saved when the newer memory says the same', async () => {
+      const { h } = await withStorage();
+      const ctx = h.ctx({ conversationId: CONV });
+      await note(h, ACME, ctx);
+      await aMoment();
+
+      expect(await note(h, { ...ACME, when: '2020-01-01', asked: true }, ctx)).toEqual({ ok: true });
+      expect(await note(h, { ...ACME, value: 'Acme in Lisbon', when: '2020-01-02', asked: true }, ctx)).toEqual(HISTORY);
+      expect(await openValues(h)).toEqual(['Acme']);
+      expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+    });
   });
 
   it('is saved, with no change kept, where there is nowhere to keep one', async () => {

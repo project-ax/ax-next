@@ -166,18 +166,14 @@ function saidInPersonsTurn(row: SlotGroupRow): boolean {
   return row.provenance === 'extracted' && row.sourceRole === 'user';
 }
 
-/** The person's own word: a row they saved or fixed, or said in their own turn. */
-function isPersonsWord(row: SlotGroupRow): boolean {
-  return row.provenance === 'human' || saidInPersonsTurn(row);
-}
-
 /**
- * Whether the `(about, slot)` chain `chain` holds `value` as the person's own
- * word, open or closed. A value marked never right may come back as theirs only
- * then: the mark alone doesn't say who wrote the value, and a Fix the agent
- * makes sets it on the agent's own text too.
+ * Whether the `(about, slot)` chain `chain` holds `value` on a `human` row,
+ * open or closed. A tool may bring a never-right value back as the person's
+ * only then, so it never makes a `human` row in a chain that holds none. Their
+ * words in a chat don't count: from such a row the agent could go on to put
+ * its own text in the person's name.
  */
-export function personSaid(
+export function savedByPerson(
   chain: readonly SlotGroupRow[],
   about: string,
   slot: string,
@@ -185,7 +181,10 @@ export function personSaid(
 ): boolean {
   return chain.some(
     (row) =>
-      row.about === about && row.slot === slot && isPersonsWord(row) && sameValue(row.value) === sameValue(value),
+      row.about === about &&
+      row.slot === slot &&
+      row.provenance === 'human' &&
+      sameValue(row.value) === sameValue(value),
   );
 }
 
@@ -214,7 +213,7 @@ function hiddenAsRetracted(
   key: (row: SlotGroupRow) => string,
 ): boolean {
   if (typeof row.slot !== 'string' || row.slot === '' || isRetracted(row)) return false;
-  if (isPersonsWord(row)) return false;
+  if (row.provenance === 'human' || saidInPersonsTurn(row)) return false;
   return carriesRetractedValue(row, retracted, key);
 }
 
