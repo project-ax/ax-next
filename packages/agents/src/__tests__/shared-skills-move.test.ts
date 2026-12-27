@@ -977,6 +977,8 @@ describe('a move that takes long', () => {
       finishedItsWrite = true;
     };
     const h: TestHarness = await reboot({ waitMs: 50 });
+    // On a slow machine the host is up before the move gets here, and `onMove` would miss a stop that came first.
+    await vi.waitFor(() => expect(world.moves).toHaveLength(1));
     const errors: unknown[] = [];
     const started = Date.now();
     await h.close({ onError: (...e: unknown[]) => errors.push(e) });
