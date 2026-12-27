@@ -50,13 +50,13 @@ export function recallReceiptsKey(conversationId: string): string {
   return `memory:recall-receipts:${conversationId}`;
 }
 
-function hasStorage(bus: HookBus): boolean {
+export function hasStorage(bus: HookBus): boolean {
   return bus.hasService(STORAGE_GET_HOOK) && bus.hasService(STORAGE_SET_HOOK);
 }
 
 const KINDS: readonly MemoryStatementKind[] = ['world', 'experience', 'observation', 'opinion'];
 
-function isString(v: unknown): v is string {
+export function isString(v: unknown): v is string {
   return typeof v === 'string';
 }
 
@@ -66,7 +66,7 @@ function isString(v: unknown): v is string {
  * into storage (or out to a browser) without someone choosing it. Also the
  * reader for stored rows: anything malformed is `undefined`.
  */
-function toUsedStatement(row: unknown): MemoryUsedStatement | undefined {
+export function toUsedStatement(row: unknown): MemoryUsedStatement | undefined {
   if (row === null || typeof row !== 'object' || Array.isArray(row)) return undefined;
   const r = row as Record<string, unknown>;
   if (!isString(r.id) || !isString(r.about) || !isString(r.relation) || !isString(r.value) || !isString(r.when)) {
@@ -130,13 +130,38 @@ async function readStored(
   return { v: STORED_VERSION, agentId: p.agentId, userId: p.userId, receipts };
 }
 
-function warn(ctx: AgentContext, stage: 'record' | 'status', err: unknown): void {
+export function warn(ctx: AgentContext, stage: 'record' | 'status' | 'changes', err: unknown): void {
   // Static fields only: statement text is untrusted dialogue, and an error
   // message may quote it.
   ctx.logger.warn(RECALL_RECEIPT_FAILED_EVENT, {
     stage,
     errorName: err instanceof Error ? err.name : typeof err,
   });
+}
+
+const writeQueues = new WeakMap<HookBus, Map<string, Promise<void>>>();
+
+/**
+ * Run `action` after every earlier write of `key` on this bus, so two
+ * read-modify-writes never read the same old value. One queue per bus, so two
+ * hosts in one process never wait on each other.
+ */
+export async function inWriteOrder(
+  bus: HookBus,
+  key: string,
+  action: () => Promise<void>,
+): Promise<void> {
+  let tails = writeQueues.get(bus);
+  if (tails === undefined) {
+    tails = new Map();
+    writeQueues.set(bus, tails);
+  }
+  const previous = tails.get(key) ?? Promise.resolve();
+  const work = previous.catch(() => {}).then(action);
+  tails.set(key, work);
+  try { await work; } finally {
+    if (tails.get(key) === work) tails.delete(key);
+  }
 }
 
 interface RecallReceiptRecorder {
@@ -150,14 +175,8 @@ interface RecallReceiptRecorder {
   select(ctx: AgentContext, recallId: string, ids: readonly string[]): Promise<void>;
 }
 
-/**
- * A recorder with its own per-key write chain. One per bus (see
- * `recordRecallReceipt`), so two hosts in one process never serialize
- * against each other.
- */
+/** A recorder for one bus. Its writes go through {@link inWriteOrder}. */
 function createRecallReceiptRecorder(bus: HookBus): RecallReceiptRecorder {
-  const tails = new Map<string, Promise<void>>();
-
   const append = async (
     ctx: AgentContext,
     key: string,
@@ -183,21 +202,12 @@ function createRecallReceiptRecorder(bus: HookBus): RecallReceiptRecorder {
     });
   };
 
-  const enqueue = async (key: string, action: () => Promise<void>): Promise<void> => {
-    const previous = tails.get(key) ?? Promise.resolve();
-    const work = previous.catch(() => {}).then(action);
-    tails.set(key, work);
-    try { await work; } finally {
-      if (tails.get(key) === work) tails.delete(key);
-    }
-  };
-
   return {
     async select(ctx, recallId, ids) {
       const conversationId = conversationOf(ctx);
       if (!conversationId || !hasStorage(bus)) return;
       const key = recallReceiptsKey(conversationId);
-      await enqueue(key, async () => {
+      await inWriteOrder(bus, key, async () => {
         const stored = await readStored(bus, ctx, key);
         const receipt = stored?.agentId === ctx.agentId && stored.userId === ctx.userId
           ? stored.receipts.find((r) => r.recallId === recallId) : undefined;
@@ -235,7 +245,7 @@ function createRecallReceiptRecorder(bus: HookBus): RecallReceiptRecorder {
         if (snapshot.length === 0) return;
 
         const key = recallReceiptsKey(conversationId);
-        await enqueue(key, () => append(ctx, key, {
+        await inWriteOrder(bus, key, () => append(ctx, key, {
           at, statements: snapshot, selected: recallId === undefined,
           ...(recallId !== undefined ? { recallId } : {}),
         }));
@@ -250,7 +260,7 @@ function createRecallReceiptRecorder(bus: HookBus): RecallReceiptRecorder {
   };
 }
 
-/** One recorder (so one write chain) per bus — see `createRecallReceiptRecorder`. */
+/** One recorder per bus. */
 const recorders = new WeakMap<HookBus, RecallReceiptRecorder>();
 
 /**
@@ -283,6 +293,32 @@ export async function selectRecallReceipt(
     recorders.set(bus, recorder);
   }
   await recorder.select(ctx, recallId, ids);
+}
+
+/**
+ * The rows `ids` names in one `memory_recall` answer of this conversation, for
+ * this agent and person. Anything else is refused whole, so a caller can only
+ * act on rows its own search showed.
+ */
+export async function recalledStatements(
+  bus: HookBus,
+  ctx: AgentContext,
+  recallId: string,
+  ids: readonly string[],
+): Promise<MemoryUsedStatement[]> {
+  const conversationId = conversationOf(ctx);
+  const stored = conversationId && hasStorage(bus)
+    ? await readStored(bus, ctx, recallReceiptsKey(conversationId)) : undefined;
+  const receipt = stored?.agentId === ctx.agentId && stored.userId === ctx.userId
+    ? stored.receipts.find((r) => r.recallId === recallId) : undefined;
+  return ids.map((id) => {
+    const found = receipt?.statements.find((s) => s.id === id);
+    if (found === undefined) {
+      throw new PluginError({ code: 'invalid-payload', plugin: PLUGIN_NAME,
+        message: 'Use only IDs from this conversation’s recall result' });
+    }
+    return found;
+  });
 }
 
 /**

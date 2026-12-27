@@ -1,0 +1,245 @@
+import { PluginError, type AgentContext, type HookBus } from '@ax/core';
+
+import { conversationOf } from './conversation.js';
+import type { ExportFact } from './export-render.js';
+import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
+import { PLUGIN_NAME } from './plugin-name.js';
+import { isForgotten } from './profile.js';
+import { hasStorage, inWriteOrder, isString, toUsedStatement, warn } from './recall-receipts.js';
+import type { MemoryChange, MemoryUsedStatement } from './types.js';
+
+/**
+ * What each reply changed in memory, kept per conversation so the page can show
+ * it and offer Undo.
+ *
+ * The list belongs to one agent. Each entry keeps who made it, because several
+ * people can talk in one thread and one's change must not wipe another's.
+ */
+
+/** The newest changes kept per conversation. */
+const CHANGES_CAP = 200;
+
+const STORED_VERSION = 1;
+
+type StoredChange = MemoryChange & { userId: string };
+
+interface StoredChanges {
+  v: 1;
+  agentId: string;
+  changes: StoredChange[];
+}
+
+function changesKey(conversationId: string): string {
+  return `memory:changes:${conversationId}`;
+}
+
+/**
+ * One change, copied field by field, or `undefined` when it can't be used.
+ * Both the writer and the reader go through here, so nothing is written that
+ * would not be read back. `after` may be missing: a change is written down
+ * before it is made, and the new row is added once there is one.
+ */
+function toChange(raw: unknown): MemoryChange | undefined {
+  if (raw === null || typeof raw !== 'object') return undefined;
+  const c = raw as Record<string, unknown>;
+  if (!isString(c.id) || !isString(c.at) || !Array.isArray(c.before)) return undefined;
+  if (c.kind !== 'saved' && c.kind !== 'fixed' && c.kind !== 'forgot') return undefined;
+  const before = (c.before as unknown[])
+    .map(toUsedStatement)
+    .filter((s): s is MemoryUsedStatement => s !== undefined);
+  if (c.kind !== 'saved' && before.length === 0) return undefined;
+  const after = toUsedStatement(c.after);
+  return { id: c.id, at: c.at, kind: c.kind, before, ...(after !== undefined ? { after } : {}) };
+}
+
+/**
+ * The stored list, or `undefined` when there is none. Throws when there is one
+ * that can't be read.
+ */
+async function readStored(
+  bus: HookBus,
+  ctx: AgentContext,
+  conversationId: string,
+): Promise<StoredChanges | undefined> {
+  const out = await bus.call<{ key: string }, { value?: Uint8Array } | null | undefined>(
+    STORAGE_GET_HOOK,
+    ctx,
+    { key: changesKey(conversationId) },
+  );
+  const value = out?.value;
+  if (value === undefined || value === null) return undefined;
+  const parsed = JSON.parse(new TextDecoder().decode(value)) as Record<string, unknown> | null;
+  if (parsed?.v !== STORED_VERSION || !isString(parsed.agentId) || !Array.isArray(parsed.changes)) {
+    throw new PluginError({
+      code: 'invalid-return',
+      plugin: PLUGIN_NAME,
+      message: 'the stored list of memory changes is not readable',
+    });
+  }
+  const changes: StoredChange[] = [];
+  for (const raw of parsed.changes as unknown[]) {
+    const change = toChange(raw);
+    const userId = (raw as { userId?: unknown } | null)?.userId;
+    if (change !== undefined && isString(userId)) changes.push({ userId, ...change });
+  }
+  return { v: STORED_VERSION, agentId: parsed.agentId, changes };
+}
+
+/** This agent's list, or none when there is nothing stored for it. */
+async function listFor(
+  bus: HookBus,
+  ctx: AgentContext,
+  conversationId: string,
+): Promise<StoredChange[]> {
+  const stored = await readStored(bus, ctx, conversationId);
+  return stored?.agentId === ctx.agentId ? stored.changes : [];
+}
+
+/** Read the list, edit it, write it back, one writer at a time. Throws if it can't. */
+async function rewrite(
+  bus: HookBus,
+  ctx: AgentContext,
+  edit: (changes: StoredChange[]) => StoredChange[],
+): Promise<void> {
+  const conversationId = conversationOf(ctx);
+  if (!conversationId || !ctx.userId || !ctx.agentId || !hasStorage(bus)) {
+    throw new PluginError({
+      code: 'no-service',
+      plugin: PLUGIN_NAME,
+      message: 'a memory change needs storage, a conversation, a person and an agent',
+    });
+  }
+  await inWriteOrder(bus, changesKey(conversationId), async () => {
+    let changes: StoredChange[] = [];
+    try {
+      changes = await listFor(bus, ctx, conversationId);
+    } catch (err) {
+      // A list that can't be parsed is started over. A store that can't be
+      // read is not: the write below would drop what it holds.
+      if (!(err instanceof SyntaxError)) throw err;
+    }
+    const next: StoredChanges = { v: STORED_VERSION, agentId: ctx.agentId, changes: edit(changes) };
+    await bus.call<{ key: string; value: Uint8Array }, unknown>(STORAGE_SET_HOOK, ctx, {
+      key: changesKey(conversationId),
+      value: new TextEncoder().encode(JSON.stringify(next)),
+    });
+  });
+}
+
+function checked(change: unknown): MemoryChange {
+  const out = toChange(change);
+  if (out === undefined) {
+    throw new PluginError({
+      code: 'invalid-payload',
+      plugin: PLUGIN_NAME,
+      message: 'this memory change could not be read back',
+    });
+  }
+  return out;
+}
+
+/** Write a change down. Throws when it can't, so the caller doesn't make it. */
+export async function recordMemoryChange(
+  bus: HookBus,
+  ctx: AgentContext,
+  change: MemoryChange,
+): Promise<void> {
+  const entry = { userId: ctx.userId, ...checked(change) };
+  await rewrite(bus, ctx, (changes) => [...changes, entry].slice(-CHANGES_CAP));
+}
+
+/** Add what is there now to one of the caller's own changes. */
+export async function updateMemoryChange(
+  bus: HookBus,
+  ctx: AgentContext,
+  id: string,
+  after: MemoryUsedStatement,
+): Promise<void> {
+  await rewrite(bus, ctx, (changes) =>
+    changes.map((c) =>
+      c.id === id && c.userId === ctx.userId ? { userId: c.userId, ...checked({ ...c, after }) } : c,
+    ),
+  );
+}
+
+/** Take one of the caller's own changes out: it did not happen. */
+export async function removeMemoryChange(
+  bus: HookBus,
+  ctx: AgentContext,
+  id: string,
+): Promise<void> {
+  await rewrite(bus, ctx, (changes) => changes.filter((c) => c.id !== id || c.userId !== ctx.userId));
+}
+
+/** Where a change stands now, going by its rows. */
+function since(
+  change: MemoryChange,
+  rows: ReadonlyMap<string, ExportFact>,
+): { undone?: true; final?: true } {
+  if (change.kind === 'forgot') {
+    const found = change.before.map((s) => rows.get(s.id)).filter((row) => row !== undefined);
+    if (found.length === 0) return { final: true };
+    return found.some(isForgotten) ? {} : { undone: true };
+  }
+  const now = change.after && rows.get(change.after.id);
+  if (now === undefined) return { final: true };
+  if (change.kind === 'saved') {
+    if (now.closedBy !== undefined) return { final: true };
+    return now.until !== undefined ? { undone: true } : {};
+  }
+  const old = rows.get(change.before[0]!.id);
+  if (old === undefined) return { final: true };
+  if (now.until === undefined) return {};
+  return old.until === undefined ? { undone: true } : { final: true };
+}
+
+/**
+ * The caller's own changes in one conversation, oldest first. Given a way to
+ * read the rows, each is marked `undone` or `final`; rows are read only when
+ * there is a change to look up.
+ *
+ * A list that can't be parsed reads as empty. If the rows can't be read the
+ * changes come back unmarked: the page would rather show them than hide them.
+ */
+export async function readMemoryChanges(
+  bus: HookBus,
+  ctx: AgentContext,
+  conversationId: string,
+  readRows?: () => Promise<readonly ExportFact[]>,
+): Promise<MemoryChange[]> {
+  if (!hasStorage(bus)) return [];
+  let stored: StoredChange[];
+  try {
+    stored = await listFor(bus, ctx, conversationId);
+  } catch (err) {
+    warn(ctx, 'changes', err);
+    return [];
+  }
+  const mine = stored
+    .filter((c) => c.userId === ctx.userId)
+    .map(({ userId: _userId, ...change }) => change);
+  if (mine.length === 0 || readRows === undefined) return mine;
+  try {
+    const rows = new Map((await readRows()).map((row) => [row.id, row]));
+    return mine.map((change) => ({ ...change, ...since(change, rows) }));
+  } catch (err) {
+    warn(ctx, 'changes', err);
+    return mine;
+  }
+}
+
+/**
+ * Everything forgotten in a conversation, whoever asked. For the pass that
+ * learns from the chat afterwards, and nothing else: it crosses people.
+ * Throws when the list can't be read, so that pass can wait.
+ */
+export async function forgottenHere(
+  bus: HookBus,
+  ctx: AgentContext,
+  conversationId: string,
+): Promise<MemoryChange[]> {
+  if (!hasStorage(bus)) return [];
+  return (await listFor(bus, ctx, conversationId))
+    .filter((c) => c.kind === 'forgot')
+    .map(({ userId: _userId, ...change }) => change);
+}

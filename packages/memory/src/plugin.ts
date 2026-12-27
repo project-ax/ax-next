@@ -76,6 +76,7 @@ import {
   MEMORY_RECALL_RECEIPTS_HOOK,
   readRecallReceipts,
 } from './recall-receipts.js';
+import { readMemoryChanges } from './changes.js';
 import { filterTranscriptTurns, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
@@ -1788,8 +1789,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
 
       // ---------------------------------------------------------------
       // memory:recall-receipts (TASK-628) — explicitly selected recalled evidence
-      // in one conversation, each row with its since-state. Answers
-      // only the caller's own receipts (stored agent AND user must match
+      // in one conversation, each row with its since-state, and what replies
+      // there changed. Answers only the caller's own receipts and changes (stored agent AND user must match
       // ctx); the conversation id is a filter, never an authority.
       // ---------------------------------------------------------------
       bus.registerService<MemoryRecallReceiptsInput, MemoryRecallReceiptsOutput>(
@@ -1811,7 +1812,14 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           // agent's memory reads no snapshot of it either.
           const access = await resolveMemoryAccess(bus, ctx);
           const receipts = await readRecallReceipts(bus, ctx, conversationId, maxRecallLimit);
-          return { receipts, visibility: access.visibility };
+          const changes = await readMemoryChanges(bus, ctx, conversationId, () =>
+            readAllRows(bus, ctx, access),
+          );
+          return {
+            receipts,
+            ...(changes.length > 0 ? { changes } : {}),
+            visibility: access.visibility,
+          };
         },
       );
 
