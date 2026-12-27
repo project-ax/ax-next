@@ -180,9 +180,10 @@ const NEVER_RIGHT_FOR_GOOD_MESSAGE =
  * close that one, so memory would go on showing it and not the note.
  */
 const THEIRS_MESSAGE =
-  'the person saved something else about this themselves. Find it with memory_recall and correct it with memory_fix.';
+  'the person saved something else about this themselves. If this is what is true now, find that memory with ' +
+  'memory_recall and correct it with memory_fix. If it is about the past, call memory_note again with when.';
 
-/** Saved, but a newer memory in the same slot closed it as it arrived. */
+/** Saved, but memory goes on showing a newer one in the same slot. */
 const HISTORY_MESSAGE =
   'Saved as history: a newer memory about the same thing stays current. If this is what is true now, ' +
   'correct that one with memory_fix.';
@@ -456,10 +457,14 @@ export async function registerMemoryNote(
             'forbidden',
           );
         }
-        const theirs = open.some(
+        const theirs = open.find(
           (row) => row.provenance === 'human' && row.about === about && row.slot === slot && !isCopyOf(row, note),
         );
-        if (asked && !comesBack && theirs) {
+        // About the time before theirs: history, and theirs is what stays true.
+        // The engine leaves such a note open, so nothing it answers says so.
+        const beforeTheirs =
+          theirs !== undefined && when !== undefined && Date.parse(when) < Date.parse(theirs.when);
+        if (asked && !comesBack && theirs !== undefined && !beforeTheirs) {
           const refusal = new NoteInputError(THEIRS_MESSAGE, 'forbidden');
           return toolFailure(ctx, refusal, 'note', NOTE_FAILED_EVENT, 'NOT SAVED:');
         }
@@ -496,9 +501,9 @@ export async function registerMemoryNote(
           written = added;
         }
         onFactsChanged(ctx);
-        // Closed as it arrived: the page shows nothing new, so there is nothing
-        // to undo.
-        if (isNew && written.until !== undefined) {
+        // Closed as it arrived, or behind the person's own: what memory says is
+        // true now didn't change, so there is nothing to undo.
+        if (isNew && (beforeTheirs || written.until !== undefined)) {
           if (change !== undefined) await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
           return { ok: true, message: HISTORY_MESSAGE };
         }

@@ -22,6 +22,7 @@ import {
   createMemoryPlugin,
 } from '../plugin.js';
 import { readMemoryChanges } from '../changes.js';
+import { scanFacts } from '../facts-scan.js';
 import { NO_CREDENTIAL_EVENT, NOTE_FAILED_EVENT } from '../failure.js';
 import {
   MEMORY_NOTE_DESCRIPTOR,
@@ -30,6 +31,7 @@ import {
   TEAM_PERSON_KEY_MESSAGE,
   type MemoryNoteResult,
 } from '../note-tool.js';
+import { selectProfileRows } from '../profile.js';
 import {
   ALICE,
   BOB,
@@ -1775,7 +1777,8 @@ describe('a note and what the person asked for', () => {
         error: 'forbidden',
         message:
           'NOT SAVED: the person saved something else about this themselves. ' +
-          'Find it with memory_recall and correct it with memory_fix.',
+          'If this is what is true now, find that memory with memory_recall and correct it with memory_fix. ' +
+          'If it is about the past, call memory_note again with when.',
       });
 
       expect(readRows(h.databasePath).map((row) => row.value)).toEqual(['Acme']);
@@ -1798,6 +1801,53 @@ describe('a note and what the person asked for', () => {
 
       expect(await note(h, input, h.ctx({ conversationId: CONV, ...opts }))).toEqual({ ok: true });
       expect(readRows(h.databasePath)).toHaveLength(2);
+    });
+
+    // "Remember that I used to work at Globex." A fix would overwrite what is
+    // true now. The engine leaves the note open, because it lets a row of the
+    // person's end no agent's note that arrives later. What memory shows for the
+    // slot is theirs.
+    it.each([
+      ['asked', { asked: true }],
+      ['plain', {}],
+    ])('a note about the time before is history: %s', async (_label, extra) => {
+      const { h } = await withStorage();
+      const ctx = h.ctx({ conversationId: CONV });
+      const { id } = await h.remember(ACME);
+      await aMoment();
+
+      expect(await note(h, { ...GLOBEX, when: '2020-01-01', ...extra }, ctx)).toEqual({
+        ok: true,
+        message:
+          'Saved as history: a newer memory about the same thing stays current. If this is what is true now, ' +
+          'correct that one with memory_fix.',
+      });
+
+      const rows = await scanFacts(h.bus, ctx, {});
+      expect(rows.map((row) => [row.value, row.when.slice(0, 4)]).sort()).toEqual([
+        ['Acme', `${new Date().getUTCFullYear()}`],
+        ['Globex', '2020'],
+      ]);
+      expect(rows.find((row) => row.id === id)!.until).toBeUndefined();
+      expect(selectProfileRows(rows, 10, rows).map((row) => row.value)).toEqual(['Acme']);
+      expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+    });
+
+    it.each([
+      ['the same moment', (theirs: string) => theirs],
+      ['a later one', () => '2099-01-01'],
+    ])('a note about %s is not', async (_label, when) => {
+      const { h } = await withStorage();
+      const ctx = h.ctx({ conversationId: CONV });
+      await h.remember(ACME);
+      await aMoment();
+      const [theirs] = await scanFacts(h.bus, ctx, {});
+
+      expect(await note(h, { ...GLOBEX, when: when(theirs!.when), asked: true }, ctx)).toMatchObject({
+        error: 'forbidden',
+        message: expect.stringMatching(/^NOT SAVED: the person saved something else/),
+      });
+      expect(readRows(h.databasePath)).toHaveLength(1);
     });
 
     // It comes back as the person's, so it takes the place of theirs.
