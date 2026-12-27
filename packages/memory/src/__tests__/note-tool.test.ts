@@ -1643,6 +1643,24 @@ describe('a note and what the person asked for', () => {
     expect(await readMemoryChanges(h.bus, ctx, CONV)).toMatchObject([{ kind: 'saved', after: { id: row!.id } }]);
   });
 
+  it("keeps the change when it can't tell whether the note was saved", async () => {
+    const { h } = await withStorage();
+    const ctx = h.ctx({ conversationId: CONV });
+    const real = h.bus.call.bind(h.bus);
+    let lost = false;
+    vi.spyOn(h.bus, 'call').mockImplementation(async (hook, c, input) => {
+      if (hook === 'memory:facts:scan' && lost) throw new Error('store down');
+      const out = await real(hook, c, input);
+      if (hook !== 'memory:facts:record') return out;
+      lost = true;
+      throw new Error('connection lost');
+    });
+
+    expectRefused(await note(h, { ...SEATTLE, asked: true }, ctx), 'memory-unavailable');
+    expect(readRows(h.databasePath)).toHaveLength(1);
+    expect(await readMemoryChanges(h.bus, ctx, CONV)).toMatchObject([{ kind: 'saved' }]);
+  });
+
   it('is saved, with no change kept, where there is nowhere to keep one', async () => {
     const { h } = await withStorage();
     expect(await note(h, { ...SEATTLE, asked: true })).toEqual({ ok: true });

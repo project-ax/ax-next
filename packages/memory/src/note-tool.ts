@@ -421,11 +421,12 @@ export async function registerMemoryNote(
           id = await writeNote(bus, ctx, access, statement, speakerNames);
         } catch (err) {
           if (change === undefined) throw err;
-          // It may have been saved though the answer was lost. If so it stays
-          // on the list, or there would be no Undo.
-          const added = addedRow(rows, await allRows(ctx, access).catch(() => rows), note);
+          // It may have been saved though the answer was lost. If so, or if
+          // the rows can't say, it stays on the list.
+          const now = await allRows(ctx, access).catch(() => undefined);
+          const added = now && addedRow(rows, now, note);
           if (added === undefined) {
-            await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
+            if (now !== undefined) await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
             throw err;
           }
           id = added.id;

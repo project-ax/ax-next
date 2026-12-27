@@ -76,6 +76,7 @@ import {
   MEMORY_FORGET_TOOL_HOOK,
   registerMemoryFix,
   registerMemoryForget,
+  type CorrectFn,
 } from './change-tools.js';
 import {
   MAX_CONVERSATION_ID_CHARS,
@@ -1199,15 +1200,17 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       );
 
       // ---------------------------------------------------------------
-      // The human write, shared by memory:remember and memory:correct.
-      // Provenance: human. Validates its own fields; the caller has already
-      // refused privilege fields and resolved access.
+      // One statement saved on purpose, shared by memory:remember and a Fix.
+      // Validates its own fields; the caller has already refused privilege
+      // fields and resolved access, and says whose write it is.
       // ---------------------------------------------------------------
-      const recordHumanStatement = async (
+      const recordOne = async (
         ctx: AgentContext,
         access: MemoryAccess,
         input: { about?: unknown; relation?: unknown; value?: unknown; when?: unknown },
         hookName: string,
+        provenance: 'agent' | 'human',
+        speakerNames?: readonly string[],
       ): Promise<string> => {
         const ownerUserId = access.userId;
 
@@ -1269,11 +1272,11 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
                 // rather than merely declined, because `deriveSlot` is a
                 // synchronous table lookup with no producer to be unavailable.
                 ...(slot !== null ? { slot } : {}),
-                // Hardcoded, and this line IS the provenance rule: `human`
-                // because this is a person's own write (`memory:remember` or
-                // `memory:correct`), not because anybody asked for it.
-                // Nothing reachable from a payload can change it.
-                provenance: 'human',
+                // The provenance rule: `human` from the hooks a person's own
+                // write comes through (`memory:remember`, `memory:correct`),
+                // which hardcode it. `memory_fix` picks its own. Nothing
+                // reachable from a payload can change it.
+                provenance,
                 ownerUserId,
                 // Provenance only, never a retrieval key — and absent
                 // rather than faked when the turn has no conversation
@@ -1283,6 +1286,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
               },
             ],
           },
+          speakerNames,
         );
 
         const result = requireEngineResult(raw, hookName, FACTS_RECORD_HOOK);
@@ -1307,34 +1311,32 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         async (ctx: AgentContext, input: MemoryRememberInput) => {
           rejectPrivilegeFields(input, MEMORY_REMEMBER_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
-          const id = await recordHumanStatement(ctx, access, input, MEMORY_REMEMBER_HOOK);
+          const id = await recordOne(ctx, access, input, MEMORY_REMEMBER_HOOK, 'human');
           onFactsChanged(ctx);
           return { id };
         },
       );
 
       // ---------------------------------------------------------------
-      // memory:correct — a person's Fix, with WHY. Provenance: human.
+      // A Fix, with WHY the old memory was wrong. The body of
+      // `memory:correct`, and what `memory_fix` is handed. `trusted` is this
+      // plugin's own word and never comes from a payload.
       // ---------------------------------------------------------------
-      bus.registerService<MemoryCorrectInput, MemoryCorrectOutput>(
-        MEMORY_CORRECT_HOOK,
-        PLUGIN_NAME,
-        async (ctx: AgentContext, input: MemoryCorrectInput) => {
-          rejectPrivilegeFields(input, MEMORY_CORRECT_HOOK);
-          const access = await resolveMemoryAccess(bus, ctx);
+      const correct: CorrectFn = async (ctx, access, input, trusted) => {
+        // Everything is validated BEFORE the retract, so a refused call
+        // has written nothing. `when` is not a field of the hook: a
+        // correction is true from now, unless this plugin's own caller
+        // says otherwise.
+        const id = requireNonEmptyString(input?.id, 'id', MEMORY_CORRECT_HOOK);
+        requireNonEmptyString(input?.about, 'about', MEMORY_CORRECT_HOOK);
+        requireNonEmptyString(input?.relation, 'relation', MEMORY_CORRECT_HOOK);
+        requireNonEmptyString(input?.value, 'value', MEMORY_CORRECT_HOOK);
+        const reason: unknown = input?.reason;
+        if (reason !== 'changed' && reason !== 'never-right') {
+          throw invalid("reason must be 'changed' or 'never-right'", MEMORY_CORRECT_HOOK);
+        }
 
-          // Everything is validated BEFORE the retract, so a refused call
-          // has written nothing. `when` is not a field of this hook: a
-          // correction is true from now, so it is never passed on.
-          const id = requireNonEmptyString(input?.id, 'id', MEMORY_CORRECT_HOOK);
-          requireNonEmptyString(input?.about, 'about', MEMORY_CORRECT_HOOK);
-          requireNonEmptyString(input?.relation, 'relation', MEMORY_CORRECT_HOOK);
-          requireNonEmptyString(input?.value, 'value', MEMORY_CORRECT_HOOK);
-          const reason: unknown = input?.reason;
-          if (reason !== 'changed' && reason !== 'never-right') {
-            throw invalid("reason must be 'changed' or 'never-right'", MEMORY_CORRECT_HOOK);
-          }
-
+        try {
           if (reason === 'never-right') {
             // Retract FIRST. `supersede` acts only on ACTIVE rows, and the
             // write below closes the old row by slot — so recording first
@@ -1358,11 +1360,18 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           // refusal a retry can't clear is `recordFacts` refusing a person in
           // a shared turn (TASK-1091): the owner routes' ctx carries no
           // audience, and `memory_fix` checks for it before it calls this.
-          const newId = await recordHumanStatement(
+          const newId = await recordOne(
             ctx,
             access,
-            { about: input.about, relation: input.relation, value: input.value },
+            {
+              about: input.about,
+              relation: input.relation,
+              value: input.value,
+              ...(trusted.when !== undefined ? { when: trusted.when } : {}),
+            },
             MEMORY_CORRECT_HOOK,
+            trusted.provenance,
+            trusted.speakerNames,
           );
           if (reason === 'changed') {
             // The write above closes a SLOTTED old row through the slot rule.
@@ -1396,8 +1405,24 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
               ...memoryReadScope(access),
             });
           }
-          onFactsChanged(ctx);
           return { id: newId };
+        } finally {
+          // Even when a later step failed: the old memory may be closed
+          // already, and the files must not keep it.
+          onFactsChanged(ctx);
+        }
+      };
+
+      // ---------------------------------------------------------------
+      // memory:correct — a person's own Fix. Provenance: human.
+      // ---------------------------------------------------------------
+      bus.registerService<MemoryCorrectInput, MemoryCorrectOutput>(
+        MEMORY_CORRECT_HOOK,
+        PLUGIN_NAME,
+        async (ctx: AgentContext, input: MemoryCorrectInput) => {
+          rejectPrivilegeFields(input, MEMORY_CORRECT_HOOK);
+          const access = await resolveMemoryAccess(bus, ctx);
+          return correct(ctx, access, input, { provenance: 'human' });
         },
       );
 
@@ -1839,7 +1864,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         allRows,
       );
       await registerMemoryForget(bus, allRows);
-      await registerMemoryFix(bus, allRows);
+      await registerMemoryFix(bus, allRows, correct);
     },
 
     async shutdown() {

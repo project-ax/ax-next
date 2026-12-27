@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reject, type AgentContext, type AgentContextAudience, type AgentContextSource } from '@ax/core';
 
-import { MEMORY_FIX_TOOL_HOOK, MEMORY_FORGET_TOOL_HOOK, type MemoryChangeToolResult } from '../change-tools.js';
+import {
+  MEMORY_FIX_DESCRIPTOR,
+  MEMORY_FIX_TOOL_HOOK,
+  MEMORY_FORGET_DESCRIPTOR,
+  MEMORY_FORGET_TOOL_HOOK,
+  type MemoryChangeToolResult,
+} from '../change-tools.js';
 import { readMemoryChanges } from '../changes.js';
 import type { ExportFact } from '../export-render.js';
 import { scanFacts } from '../facts-scan.js';
+import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
 import type { MemoryChange, MemoryRecallReceiptsInput, MemoryRecallReceiptsOutput } from '../types.js';
 import {
@@ -105,6 +112,48 @@ async function save(env: Env, value: string, relation = 'lives_in', about = 'use
   return id;
 }
 
+/** A row about the person as another writer left it. Lives in, unless said otherwise. */
+async function row(
+  env: Env,
+  value: string,
+  provenance: 'extracted' | 'agent' | 'human',
+  more: { relation?: string; slot?: string; when?: string; sourceRole?: 'user' } = { slot: 'lives_in' },
+): Promise<string> {
+  const { records } = await engineRecord(env.h.bus, env.ctx(), [
+    {
+      about: `user:${ALICE}`,
+      relation: 'lives_in',
+      value,
+      when: new Date().toISOString(),
+      provenance,
+      ownerUserId: ALICE,
+      ...more,
+    },
+  ]);
+  await aMoment();
+  return records[0]!.id;
+}
+
+/** What the page shows. */
+async function shown(env: Env): Promise<string[]> {
+  return (await env.h.recall({ about: 'user', activeOnly: true, limit: 50 })).statements.map((s) => s.value);
+}
+
+const ALREADY_CLOSED = {
+  ok: false,
+  error: 'invalid-input',
+  message:
+    'NOT CHANGED: one of these was already replaced or forgotten. ' +
+    'Search again with memory_recall to see what is there now.',
+};
+const HALF_DONE = {
+  ok: false,
+  error: 'memory-unavailable',
+  message:
+    'PARTLY CHANGED: this may be only half done. Search again with memory_recall to see what is there now, ' +
+    'then fix or forget what is still wrong.',
+};
+
 /** What the agent does first: search, and read the Recall ID off the answer. */
 async function search(env: Env, query: string, c = env.ctx()): Promise<string> {
   const table = await env.h.bus.call<{ input?: unknown }, string>(MEMORY_RECALL_TOOL_HOOK, c, { input: { query } });
@@ -184,6 +233,46 @@ describe('memory_forget', () => {
 
     expect(isOpen((await env.rows()).get('Seattle'))).toBe(false);
     expect(await env.changes()).toHaveLength(2);
+  });
+
+  // The old Recall ID still names the forgotten row. Finishing "that" Forget
+  // would close the new memory with nothing on the list to undo.
+  it('a finished Forget is not finished again: what was saved since needs a new search', async () => {
+    const env = await setup();
+    const id = await save(env, 'Seattle');
+    const recallId = await search(env, 'Seattle');
+    await env.forget({ recallId, ids: [id] });
+    const again = { about: 'user', relation: 'lives_in', value: 'Seattle', asked: true };
+    expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input: again })).toEqual({ ok: true });
+    await aMoment();
+
+    expect(await env.forget({ recallId, ids: [id] })).toEqual(ALREADY_CLOSED);
+    expect(await shown(env)).toEqual(['Seattle']);
+    expect((await env.changes()).map((c) => c.kind)).toEqual(['forgot', 'saved']);
+
+    const { statements } = await env.h.recall({ about: 'user', activeOnly: true });
+    expect(await env.forget({ recallId: await search(env, 'Seattle'), ids: [statements[0]!.id] })).toMatchObject({
+      ok: true,
+    });
+    expect(await shown(env)).toEqual([]);
+    expect((await env.changes()).map((c) => c.kind)).toEqual(['forgot', 'saved', 'forgot']);
+  });
+
+  it('a second try finishes the newest Forget, not one that was undone', async () => {
+    const env = await setup();
+    const id = await row(env, 'Seattle', 'extracted');
+    const recallId = await search(env, 'Seattle');
+    await env.forget({ recallId, ids: [id] });
+    await env.h.unforget({ ids: [id] });
+    await aMoment();
+    // Learned since, about an earlier time, so the named row had closed it.
+    await row(env, 'Seattle, Washington', 'extracted', { slot: 'lives_in', when: '2025-01-01T00:00:00.000Z' });
+    breakHooks(env, { 'memory:facts:supersede': { skip: 1 } });
+    expect(await env.forget({ recallId, ids: [id] })).toMatchObject({ message: expect.stringMatching(/^PARTLY/) });
+    expect(await shown(env)).toEqual(['Seattle, Washington']);
+
+    expect(await env.forget({ recallId, ids: [id] })).toMatchObject({ ok: true });
+    expect(await shown(env)).toEqual([]);
   });
 
   it('works where memory may not learn', async () => {
@@ -362,7 +451,7 @@ describe('memory_fix', () => {
     const env = await setup();
     const id = await save(env, 'Porto');
     const recallId = await search(env, 'Porto');
-    breakHooks(env, { 'memory:correct': {} });
+    breakHooks(env, { 'memory:facts:record': {} });
 
     const result = await env.fix({ recallId, id, value: 'Lisbon', reason: 'changed' });
 
@@ -420,7 +509,7 @@ describe('memory_fix', () => {
     const env = await setup();
     const id = await save(env, 'Porto');
     const recallId = await search(env, 'Porto');
-    breakHooks(env, { 'memory:correct': { late: true } });
+    breakHooks(env, { 'memory:facts:supersede': { late: true } });
 
     expect(await env.fix({ recallId, id, value: 'Lisbon', reason: 'changed' })).toMatchObject({ ok: true });
     expect(await env.changes()).toMatchObject([{ after: { value: 'Lisbon' } }]);
@@ -430,13 +519,152 @@ describe('memory_fix', () => {
     const env = await setup();
     const id = await save(env, 'Porto');
     const recallId = await search(env, 'Porto');
-    breakHooks(env, { 'memory:correct': {}, 'memory:facts:scan': { skip: 1 } });
+    breakHooks(env, { 'memory:facts:record': {}, 'memory:facts:scan': { skip: 1 } });
 
     const result = await env.fix({ recallId, id, value: 'Lisbon', reason: 'changed' });
 
     expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/^PARTLY CHANGED: /) });
     expectNoText(env, result, id);
     expect(await readMemoryChanges(env.h.bus, env.ctx(), CONV)).toHaveLength(1);
+  });
+});
+
+describe('memory_fix, once the write says it worked', () => {
+  it.each(['changed', 'never-right'] as const)('takes the place of a memory dated ahead (%s)', async (reason) => {
+    const env = await setup();
+    const id = await row(env, 'Denver', 'agent', { slot: 'lives_in', when: '2099-03-01T00:00:00.000Z' });
+
+    expect(await env.fix({ recallId: await search(env, 'Denver'), id, value: 'Austin', reason })).toMatchObject({
+      ok: true,
+    });
+
+    expect(await shown(env)).toEqual(['Austin']);
+    const [change] = await env.changes();
+    expect(change).toMatchObject({ after: { value: 'Austin', when: '2099-03-01T00:00:00.001Z' } });
+    expect(change).not.toHaveProperty('undone');
+    expect(change).not.toHaveProperty('final');
+  });
+
+  it('says so when the old memory still stands', async () => {
+    const env = await setup();
+    // In a slot its relation doesn't lead to, so the new row can't replace it.
+    const id = await row(env, 'Porto', 'extracted', { slot: 'lives_in', relation: 'home base' });
+
+    const result = await env.fix({ recallId: await search(env, 'Porto'), id, value: 'Lisbon', reason: 'changed' });
+
+    expect(result).toEqual(HALF_DONE);
+    expect(isOpen((await env.rows()).get('Porto'))).toBe(true);
+    expect(await env.changes()).toMatchObject([{ kind: 'fixed', after: { value: 'Lisbon' } }]);
+  });
+
+  it("says so when something else kept the new memory from standing", async () => {
+    const env = await setup();
+    const id = await row(env, 'Porto', 'human');
+    await row(env, 'Denver', 'extracted', { slot: 'lives_in', when: '2099-03-01T00:00:00.000Z' });
+
+    expect(await env.fix({ recallId: await search(env, 'Porto'), id, value: 'Lisbon', reason: 'changed' })).toEqual(
+      HALF_DONE,
+    );
+  });
+});
+
+// The value is text a model wrote, so it must not pass for the person's own.
+describe('who a fixed memory is from', () => {
+  it.each([
+    ['extracted', 'agent'],
+    ['agent', 'agent'],
+    ['human', 'human'],
+  ] as const)('a fix of an %s memory is saved as %s, and Undo brings the old one back', async (was, becomes) => {
+    for (const more of [{ slot: 'lives_in' }, { relation: 'likes' }]) {
+      for (const reason of ['changed', 'never-right'] as const) {
+        const env = await setup();
+        const id = await row(env, 'Porto', was, more);
+
+        const input = { recallId: await search(env, 'Porto'), id, value: 'Lisbon', reason };
+        expect(await env.fix(input)).toMatchObject({ ok: true });
+
+        const lisbon = (await env.rows()).get('Lisbon')!;
+        expect(lisbon.provenance).toBe(becomes);
+        expect(await shown(env)).toEqual(['Lisbon']);
+        const [change] = await env.changes();
+        expect(change!.after).toMatchObject({ id: lisbon.id, savedBy: becomes === 'human' ? 'person' : 'agent' });
+
+        expect(await env.h.uncorrect({ id: lisbon.id, restore: id })).toEqual({ undone: true });
+        expect(await shown(env)).toEqual(['Porto']);
+        expect((await env.rows()).get('Porto')!.provenance).toBe(was);
+        expect((await env.changes())[0]!.undone).toBe(true);
+        await env.h.teardown();
+        harness = undefined;
+      }
+    }
+  });
+
+  it.each(['extracted', 'human'] as const)("the old value said again in a chat doesn't come back (%s)", async (was) => {
+    const env = await setup();
+    const id = await row(env, 'Porto', was);
+    await env.fix({ recallId: await search(env, 'Porto'), id, value: 'Lisbon', reason: 'changed' });
+
+    await row(env, 'Porto', 'extracted', { slot: 'lives_in', sourceRole: 'user' });
+
+    expect(await shown(env)).toEqual(['Lisbon']);
+  });
+
+  // Memory hides a never-right value unless the person's own words bring it
+  // back, and these aren't. Saved, it would show nowhere, and the old one gone.
+  it.each([
+    ['one marked never right before', 'Porto', 'changed'],
+    ['the same one but for its capitals', 'lisbon', 'never-right'],
+  ] as const)("won't swap a memory for a value it would hide: %s", async (_label, value, reason) => {
+    const env = await setup();
+    const porto = await row(env, 'Porto', 'extracted');
+    await env.fix({ recallId: await search(env, 'Porto'), id: porto, value: 'Lisbon', reason: 'never-right' });
+    const { id } = (await env.rows()).get('Lisbon')!;
+
+    const result = await env.fix({ recallId: await search(env, 'Lisbon'), id, value, reason });
+
+    expect(result).toMatchObject({ ok: false, error: 'invalid-input', message: expect.stringMatching(/^NOT CHANGED: /) });
+    expectNoText(env, result, id);
+    expect(await shown(env)).toEqual(['Lisbon']);
+    expect(await env.changes()).toHaveLength(1);
+  });
+
+  it('a new spelling is fine as a change', async () => {
+    const env = await setup();
+    const id = await row(env, 'lisbon', 'extracted');
+    expect(await env.fix({ recallId: await search(env, 'lisbon'), id, value: 'Lisbon', reason: 'changed' })).toMatchObject(
+      { ok: true },
+    );
+    expect(await shown(env)).toEqual(['Lisbon']);
+  });
+
+  it('asks who is speaking once, so a refusal can only come before the old memory is closed', async () => {
+    const env = await setup({ agent: { visibility: 'team' } });
+    const channel = env.ctx({ source: 'user', audience: 'shared' });
+    const id = await save(env, 'Porto');
+    const recallId = await search(env, 'Porto', channel);
+    let asks = 0;
+    env.h.bus.subscribe('memory:pre-capture', 'test-once', async () => {
+      asks += 1;
+      return asks > 1 ? reject({ reason: 'off' }) : undefined;
+    });
+
+    expect(await env.fix({ recallId, id, value: 'Lisbon', reason: 'never-right' }, channel)).toMatchObject({ ok: true });
+    expect(asks).toBe(1);
+  });
+});
+
+describe('what the agent is told', () => {
+  it('a failure may be partial, and a value is only the value', () => {
+    for (const { description } of [MEMORY_FORGET_DESCRIPTOR, MEMORY_FIX_DESCRIPTOR]) {
+      expect(description).toContain(
+        "Any result other than ok: true means it wasn't done, or only partly: its message says which.",
+      );
+      expect(description).not.toContain('means nothing was');
+    }
+    const { properties } = MEMORY_FIX_DESCRIPTOR.inputSchema as { properties: { value: { description: string } } };
+    expect(properties.value.description).toBe(
+      'Only the new value, written the way the old one is: Lisbon, not "offsite city: Lisbon".',
+    );
   });
 });
 
@@ -522,21 +750,13 @@ describe('refuses', () => {
       env[tool](
         tool === 'forget' ? { recallId, ids: [id] } : { recallId, id, value: 'Madrid', reason: 'never-right' },
       );
-    const refused = {
-      ok: false,
-      error: 'invalid-input',
-      message:
-        'NOT CHANGED: one of these was already replaced or forgotten. ' +
-        'Search again with memory_recall to see what is there now.',
-    };
-
     const lisbon = await save(env, 'Lisbon');
-    expect(await ask()).toEqual(refused);
+    expect(await ask()).toEqual(ALREADY_CLOSED);
 
     await env.h.forget({ ids: [lisbon] });
     expect(isOpen((await env.rows()).get('Porto'))).toBe(true);
     await env.h.forget({ ids: [id] });
-    expect(await ask()).toEqual(refused);
+    expect(await ask()).toEqual(ALREADY_CLOSED);
     expect(await readMemoryChanges(env.h.bus, env.ctx(), CONV)).toEqual([]);
   });
 
