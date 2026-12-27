@@ -60,7 +60,7 @@ const lives = (
   provenance: Row['provenance'] = 'extracted',
 ): Promise<string> => put(h, { slot: 'lives_in', value, day, provenance });
 
-/** Long enough for the next write to carry a later time. */
+/** Long enough for the next write to carry a later time. Two in one millisecond are in random order. */
 const aMoment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
 
 async function active(h: MemoryHarness, ctx: AgentContext = h.ctx()): Promise<string[]> {
@@ -385,6 +385,7 @@ describe('Undo puts everything back the way it was', () => {
     harness = await makeMemoryHarness();
     const h = harness;
     const older = await lives(h, 'Seattle', 1);
+    await aMoment();
     const fix = { id: older, about: 'user', relation: 'lives_in' };
     const boston = await h.correct({ ...fix, value: 'Boston', reason: 'changed' });
     await aMoment();
@@ -405,6 +406,7 @@ describe('Undo puts everything back the way it was', () => {
     await h.forget({ ids: [newer!.id] });
     await aMoment();
     await h.uncorrect({ id: boston.id, restore: older });
+    await aMoment();
     await h.correct({ ...fix, value: 'Denver', reason: 'never-right' });
     await aMoment();
 
