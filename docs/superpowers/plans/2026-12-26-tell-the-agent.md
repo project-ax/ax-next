@@ -113,20 +113,23 @@ export interface MemoryChange {
 
 **Interfaces:**
 - Consumes: `forgottenHere`. Everyone's forgets in the conversation count, whoever's turn started the pass.
-- Produces, in `changes.ts`: `withoutForgetTurns(turns: readonly IdentifiedTurn[], changes: readonly MemoryChange[]): IdentifiedTurn[]`. It drops the last person turn at or before each `forgot` change that isn't undone, and every turn up to the next person turn. This is the rule `memory-used.ts` uses to find a reply.
+- Produces, in `changes.ts`: `withoutForgetTurns(turns, forgets)`. It drops the last person turn at or before each `forgot` change, **undone or not**, and every turn up to the next person turn. This is the rule `memory-used.ts` uses to find a reply. Two additions, so the message that asked is never read: a person turn sent right before that one, with no reply in between, goes too, and so does one with no time.
+- Produces, in `changes.ts`: `stillForgotten(forgets, rows): string[]`, the forgotten values, judged **per memory**. A memory no longer counts when its own row is open again (Undo), or when an open row that memory shows says the same value again: about the same subject, saved since the Forget, and not learned from a chat.
 
 - [ ] **Step 1: Write the failing tests**, with the stub extractor answering what Haiku really answered:
   - `the message that asks to forget, and its reply, are never read`: the extractor's input holds neither "Seattle" nor "Forget that". A chat with only that exchange makes no model call.
   - `the rest of the chat can't bring it back`, as a table of extractor lines after forgetting on the left. Saved nothing: "Seattle" / `hometown: Seattle`; "$85,000" / `stated_salary: User said their salary is $85,000`; "Dr. Kim" / `sees: Dr. Kim on Tuesdays`. Saved: "Seattle" / `works_at: Globex`.
   - `another chat still follows step 1's rule`: the same `hometown: Seattle` from another conversation is saved.
-  - `after Undo it can be learned again`.
+  - `after Undo it can be learned again`: the person says it again in another message, and it is saved. The message that asked to forget is still not read. After Undo of one of two memories, only that one.
+  - `after they asked to have it remembered`: the same, after `memory_note` with `asked: true`, under any label.
+  - `not even when it is forgotten while the model is reading`: the Forget lands during the model call.
   - `another person's forget counts too`: in one thread on a team agent, one member forgets, and the pass runs in another member's turn.
   - `a fix doesn't hide its message`: "It's Lisbon, not Porto. And I have a new dog, Rex." still learns Rex.
-  - `if the changes can't be read, the pass waits`: nothing is saved and the cursor doesn't move, so the next pass reads the same turns.
+  - `if the changes can't be read, the pass waits`: nothing is saved and the cursor doesn't move, so the next pass reads the same turns. Both before the model is asked and when it has answered.
 - [ ] **Step 2: Run them.** Expected: FAIL. The first shows the forgotten value in the extractor's input.
-- [ ] **Step 3: Implement.** Filter the pass's fresh turns and its context. Then drop any statement whose value holds the value of a memory forgotten in this conversation and still forgotten, whatever its label or subject. `chat:end` messages carry no times, so on that path a `forgot` change since the pass's last person message drops from that message on.
+- [ ] **Step 3: Implement.** Filter the pass's fresh turns and its context. Then, when the model has answered and right before saving, read the list again and drop any statement whose value holds the value of a memory forgotten in this conversation and still forgotten, whatever its label or subject. `chat:end` messages carry no times, so nothing says which of them asked: on that path, once something was forgotten in the chat, none is read. Only a host without a transcript store gets there, or a chat the store never saw.
 - [ ] **Step 4: Run the whole `@ax/memory` suite.** Expected: PASS.
-- [ ] **Step 5: Measure.** Run the 16 chats again through the real prompt, plus 8 longer ones where the memory comes up before the request. Expected: 0 of 16. Write the number for the 8 down in the decision shard, whatever it is.
+- [ ] **Step 5: Measure.** Run the 16 chats again through the real prompt, plus 8 longer ones where the memory comes up before the request. Expected: 0 of 16. Write the number for the 8 down in the decision shard, whatever it is. (Measured 2026-12-27: 0 of 16, and 1 of 8. See `.claude/memory/decisions/2026-12-27-tell-the-agent.md`.)
 - [ ] **Step 6: Commit** `fix(memory): asking to forget isn't something to remember`
 
 ### Task 4: Send the change to the page

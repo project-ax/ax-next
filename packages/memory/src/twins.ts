@@ -329,6 +329,14 @@ function holds(long: readonly string[], short: readonly string[]): boolean {
 }
 
 /**
+ * Whether `longer` has everything `shorter` says, whatever their labels: "User
+ * said their salary is $85,000" holds "$85,000".
+ */
+export function valueHolds(longer: string, shorter: string): boolean {
+  return holds(parts(longer, new Set()), parts(shorter, new Set()));
+}
+
+/**
  * Whether one of two slot-less values holds everything the other says:
  * "Relocating to Denver in November" for "Denver, in November 2026". Each
  * having something the other lacks makes two facts: the summary on Friday is

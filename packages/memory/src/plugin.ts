@@ -41,6 +41,7 @@ import {
   type PriorRowsFn,
   type RetractedRowsFn,
   type RetractedValueFn,
+  type StillForgottenFn,
 } from './observer.js';
 import { isCopyOf, replacedCopiesOfForgotten, type PriorRow } from './twins.js';
 import {
@@ -83,8 +84,8 @@ import {
   MEMORY_RECALL_RECEIPTS_HOOK,
   readRecallReceipts,
 } from './recall-receipts.js';
-import { readMemoryChanges } from './changes.js';
-import { filterTranscriptTurns, type UntrustedMessage } from './transcript.js';
+import { forgottenHere, readMemoryChanges, stillForgotten, withoutForgetTurns } from './changes.js';
+import { filterDialogue, filterTranscriptTurns, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
 import {
@@ -107,6 +108,7 @@ import {
 } from './augment.js';
 import {
   DEFAULT_RECALL_LIMIT,
+  type MemoryChange,
   type MemoryForgetInput,
   type MemoryForgetOutput,
   type MemoryUnforgetInput,
@@ -1903,6 +1905,13 @@ interface ObserveDeps {
   retractedValue: RetractedValueFn;
   /** The retracted-twin check's read (TASK-654) — see {@link readAllRows}. */
   retractedRows: RetractedRowsFn;
+  /**
+   * What was forgotten in this conversation, whoever asked: the messages that
+   * asked aren't read. Throws when it can't be told, so the pass waits.
+   */
+  forgets: () => Promise<MemoryChange[]>;
+  /** What of it is still forgotten, for the check right before saving. */
+  stillForgotten: StillForgottenFn;
   ownerUserId: string;
   /**
    * Whose memory this is and who is talking (TASK-1204): `speakerScope(ctx,
@@ -1998,6 +2007,10 @@ async function observe(
       return false;
     }
 
+    const { conversationId } = ctx;
+    const forgets = async (): Promise<MemoryChange[]> =>
+      conversationId ? forgottenHere(bus, ctx, conversationId) : [];
+
     const result = await produce({
       llmCall: async (input: LlmCallInput) => {
         const out = await bus.call<LlmCallInput, LlmCallOutput>(cfg.memoryOpsHook, ctx, {
@@ -2035,6 +2048,13 @@ async function observe(
       priorRows: (query) => readPriorRows(bus, ctx, access, query),
       retractedValue: (query) => readRetractedValue(bus, ctx, access, query),
       retractedRows: () => readAllRows(bus, ctx, access),
+      forgets,
+      stillForgotten: async () => {
+        const made = await forgets();
+        // The rows after the list. The other way round, a memory forgotten in
+        // between would still be open, and look like one that was undone.
+        return made.length === 0 ? [] : stillForgotten(made, await readAllRows(bus, ctx, access));
+      },
       ownerUserId,
       // From `ctx` and the access resolved above, never a payload, like the
       // owner: where the producer's statements about a person are filed, if
@@ -2111,20 +2131,27 @@ function chatEndMessages(payload: { outcome?: unknown } | undefined): UntrustedM
   return messages as UntrustedMessage[];
 }
 
-/** One extraction over a list of `chat:end` messages — the legacy shape. */
-function observeMessages(
+/**
+ * One extraction over a list of `chat:end` messages — the legacy shape.
+ *
+ * These have no times, so once something was forgotten in the conversation any
+ * of them may have asked for it, and none is read.
+ */
+async function observeMessages(
   ctx: AgentContext,
   cfg: ObserveConfig,
   messages: UntrustedMessage[],
-  { llmCall, record, priorRows, retractedValue, retractedRows, ownerUserId, speakerScope, speakerNames }: ObserveDeps,
+  deps: ObserveDeps,
 ): Promise<ObserverResult> {
+  const { llmCall, record, priorRows, retractedValue, retractedRows, ownerUserId, speakerScope, speakerNames } = deps;
   return runObserver({
-    messages,
+    messages: withoutForgetTurns(filterDialogue(messages), await deps.forgets()),
     llmCall,
     record,
     priorRows,
     retractedValue,
     retractedRows,
+    stillForgotten: deps.stillForgotten,
     ownerUserId,
     speakerScope,
     speakerNames,
@@ -2155,7 +2182,8 @@ const CONTEXT_TURNS = 2;
  *    it from its answer. `chat:end` takes everything — the session is over.
  * 3. Extract with up to {@link CONTEXT_TURNS} earlier dialogue turns in view,
  *    record under the range key, then move the cursor past every turn the
- *    range spans (tool turns included).
+ *    range spans (tool turns included). A message that asked to forget
+ *    something, and its reply, are left out of both and passed over for good.
  *
  * The cursor moves on every outcome the producer RETURNS — recorded,
  * skipped, and also a timeout or schema failure, which drop the batch exactly
@@ -2246,17 +2274,7 @@ async function runConversationPass(
       const messages = chatEndMessages(chatEndPayload);
       if (messages === undefined) return { kind: 'skipped', reason: 'no-new-turns' };
       await beginExtracting();
-      return observeMessages(ctx, cfg, messages, {
-        llmCall,
-        record,
-        priorRows,
-        retractedValue,
-        retractedRows,
-        ownerUserId,
-        speakerScope,
-        speakerNames,
-        userId,
-      });
+      return observeMessages(ctx, cfg, messages, { ...deps, record });
     }
     const dialogue = filterTranscriptTurns(rawTurns);
 
@@ -2277,16 +2295,22 @@ async function runConversationPass(
       return { kind: 'skipped', reason: 'no-new-turns' };
     }
     const context = dialogue.filter((turn) => turn.turnIndex < cursor).slice(-CONTEXT_TURNS);
-    await beginExtracting();
+    // Read after the transcript, so the list has every Forget a reply in it
+    // made. Over the whole chat, because the message that asked may be before
+    // the cursor and its reply after it.
+    const readable = new Set(withoutForgetTurns(dialogue, await deps.forgets()));
+    fresh = fresh.filter((turn) => readable.has(turn));
+    if (fresh.length > 0) await beginExtracting();
 
     const result = await runTurnObserver({
-      context,
+      context: context.filter((turn) => readable.has(turn)),
       fresh,
       llmCall,
       record,
       priorRows,
       retractedValue,
       retractedRows,
+      stillForgotten: deps.stillForgotten,
       ownerUserId,
       speakerScope,
       speakerNames,

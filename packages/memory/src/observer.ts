@@ -11,6 +11,7 @@ import {
   hasActiveTwin,
   hasForgottenTwin,
   hasRetractedTwin,
+  valueHolds,
   type PriorRow,
 } from './twins.js';
 import type { MemoryStatementKind } from './types.js';
@@ -80,7 +81,8 @@ export type ObserverResult =
   /**
    * An incremental pass found no turn after its cursor (TASK-625) — the
    * normal outcome of `chat:end` after an idle pass already covered the
-   * conversation.
+   * conversation. Or none but a message that asked to forget something, and
+   * its reply (`changes.ts`'s `withoutForgetTurns`).
    */
   | { kind: 'skipped'; reason: 'no-new-turns' }
   /**
@@ -123,7 +125,7 @@ export type ObserverResult =
       kind: 'skipped';
       reason: 'only-twins';
       twins: number;
-      /** Restatements of a value marked never right, dropped (TASK-654). */
+      /** Restatements of a value marked never right (TASK-654), or forgotten. */
       retracted: number;
       twinCheck: TwinCheck;
       /**
@@ -198,7 +200,8 @@ export type ObserverResult =
       /**
        * Facts dropped because they restated a SLOT-LESS row the person had
        * marked never right, in any conversation, and did not come from the
-       * person's own turn (TASK-654, `twins.ts`'s `hasRetractedTwin`).
+       * person's own turn (TASK-654, `twins.ts`'s `hasRetractedTwin`), or
+       * something the person had forgotten.
        */
       retracted: number;
       /** Whether the twin check ran — see {@link TwinCheck}. */
@@ -258,6 +261,13 @@ export type RetractedValueFn = (query: {
  * replaced one apart.
  */
 export type RetractedRowsFn = () => Promise<PriorRow[]>;
+
+/**
+ * The values forgotten in the batch's own conversation, and still forgotten
+ * (`changes.ts`'s `stillForgotten`). Read right before the batch is saved.
+ * Throws when that can't be told, and then nothing is saved.
+ */
+export type StillForgottenFn = () => Promise<readonly string[]>;
 
 export interface RunObserverInput {
   /** `chat:end`'s `outcome.messages`, untrusted and unfiltered. */
@@ -323,6 +333,8 @@ export interface RunObserverInput {
    * {@link withoutTwins}. Absent = no check.
    */
   retractedRows?: RetractedRowsFn;
+  /** The read behind {@link withoutForgotten}. Absent = no check. */
+  stillForgotten?: StillForgottenFn;
 }
 
 export async function runObserver(input: RunObserverInput): Promise<ObserverResult> {
@@ -451,10 +463,10 @@ async function extractAndRecord(
     return { kind: 'skipped', reason: 'no-facts' };
   }
 
-  const { statements, twins, retracted, twinCheck, twinCheckError } = await withoutTwins(
-    input,
-    mapped.statements,
-  );
+  const checked = await withoutTwins(input, mapped.statements);
+  const { twins, twinCheck, twinCheckError } = checked;
+  const statements = await withoutForgotten(input, checked.statements);
+  const retracted = checked.retracted + checked.statements.length - statements.length;
   if (statements.length === 0) {
     return {
       kind: 'skipped',
@@ -493,6 +505,26 @@ async function extractAndRecord(
     retried: extraction.retried,
     batchKey,
   };
+}
+
+/**
+ * Drop whatever holds a value the person forgot in this conversation, under any
+ * label and any subject. The rest of the chat still says it, and the model picks
+ * another label each time: "lives in Seattle" comes back as "hometown: Seattle".
+ *
+ * Stricter than the Forget rule in {@link withoutRetractedTwins}, which holds in
+ * every conversation, and unlike it this FAILS CLOSED: a Forget that comes
+ * undone in the chat that asked for it is the worse mistake, and the next pass
+ * tries again. The last check before the batch is saved, because a Forget can
+ * come while the model is reading.
+ */
+async function withoutForgotten(
+  input: Pick<RunObserverInput, 'stillForgotten'>,
+  statements: ObserverStatement[],
+): Promise<ObserverStatement[]> {
+  if (input.stillForgotten === undefined || statements.length === 0) return statements;
+  const forgotten = await input.stillForgotten();
+  return statements.filter((s) => !forgotten.some((value) => valueHolds(s.value, value)));
 }
 
 /**

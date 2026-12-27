@@ -4,8 +4,10 @@ import { conversationOf } from './conversation.js';
 import type { ExportFact } from './export-render.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
 import { PLUGIN_NAME } from './plugin-name.js';
-import { isForgotten } from './profile.js';
+import { isForgotten, retractedRementionRows, sameValue } from './profile.js';
 import { hasStorage, inWriteOrder, isString, toUsedStatement, warn } from './recall-receipts.js';
+import type { DialogueTurn } from './transcript.js';
+import { isCopyOf } from './twins.js';
 import type { MemoryChange, MemoryUsedStatement } from './types.js';
 
 /**
@@ -288,4 +290,59 @@ export async function forgottenHere(
   return (await listFor(bus, ctx, conversationId))
     .filter((c) => c.kind === 'forgot')
     .map(({ userId: _userId, ...change }) => change);
+}
+
+/**
+ * `turns` without the messages that asked to forget something, and the replies
+ * to them: "User asked to forget that they live in Seattle" is not something to
+ * remember, not even once the Forget was undone.
+ *
+ * A Forget belongs to the last person turn at or before it, the way the page
+ * finds the reply it was made in, and to any they sent right before that one
+ * without waiting for a reply. A turn with no time may be the one, so it goes
+ * too. Everything up to the next person turn goes with it.
+ */
+export function withoutForgetTurns<T extends DialogueTurn & { createdAt?: string }>(
+  turns: readonly T[],
+  forgets: readonly MemoryChange[],
+): T[] {
+  if (forgets.length === 0) return [...turns];
+  const sentAt = turns.map((turn) => Date.parse(turn.createdAt ?? ''));
+  const asked = new Set<number>();
+  for (const { at } of forgets) {
+    let i = turns.findLastIndex((turn, n) => turn.role === 'user' && sentAt[n]! <= Date.parse(at));
+    for (; turns[i]?.role === 'user'; i -= 1) asked.add(i);
+  }
+  let asking = false;
+  return turns.filter((turn, i) => {
+    if (turn.role === 'user') asking = asked.has(i) || Number.isNaN(sentAt[i]);
+    return !asking;
+  });
+}
+
+/**
+ * The values forgotten in a conversation that are still forgotten, one memory
+ * at a time. Not one whose own row is open again (Undo), and not one the person
+ * had remembered again: since the Forget, a note or the person themselves put
+ * the same value back where memory shows it. A row learned from a chat doesn't
+ * count, because nobody asked for that one.
+ */
+export function stillForgotten(forgets: readonly MemoryChange[], rows: readonly ExportFact[]): string[] {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const hidden = retractedRementionRows(rows, rows);
+  const saved = rows.filter((row) => row.until === undefined && row.provenance !== 'extracted' && !hidden.has(row));
+  return forgets.flatMap(({ at, before }) =>
+    before
+      .filter((memory) => {
+        const own = byId.get(memory.id);
+        if (own !== undefined && !isForgotten(own)) return false;
+        return !saved.some(
+          (row) =>
+            Date.parse(row.recordedAt) > Date.parse(at) &&
+            row.about === memory.about &&
+            (sameValue(row.value) === sameValue(memory.value) || isCopyOf(row, memory)),
+        );
+      })
+      .map((memory) => memory.value),
+  );
 }
