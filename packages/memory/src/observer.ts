@@ -6,7 +6,13 @@ import { extractFacts, type ExtractedFact, type LlmCallFn } from './extract.js';
 import { dropNegatedFacts } from './negation.js';
 import { isAgentContextSelfReport, isTurnNarration } from './self-report.js';
 import { deriveSlot, type Slot } from './slots.js';
-import { dropTwins, hasActiveTwin, hasRetractedTwin, type PriorRow } from './twins.js';
+import {
+  dropTwins,
+  hasActiveTwin,
+  hasForgottenTwin,
+  hasRetractedTwin,
+  type PriorRow,
+} from './twins.js';
 import type { MemoryStatementKind } from './types.js';
 import {
   filterDialogue,
@@ -245,13 +251,13 @@ export type RetractedValueFn = (query: {
 }) => Promise<boolean>;
 
 /**
- * Reads the owner's rows about these subjects in EVERY conversation, active
- * and closed, for the retracted-twin check (TASK-654). `neverTrue` included.
+ * Reads every row this turn may see, active and closed, from EVERY
+ * conversation, for the retracted-twin check (TASK-654): everyone's, where one
+ * memory serves everyone who uses the agent. `neverTrue`, `slot` and
+ * `closedBy` included, to tell a never-right row, a forgotten one and a
+ * replaced one apart.
  */
-export type RetractedRowsFn = (query: {
-  abouts: string[];
-  ownerUserId: string;
-}) => Promise<PriorRow[]>;
+export type RetractedRowsFn = () => Promise<PriorRow[]>;
 
 export interface RunObserverInput {
   /** `chat:end`'s `outcome.messages`, untrusted and unfiltered. */
@@ -535,8 +541,7 @@ async function withoutTwins(
  * re-extraction is usually paraphrased, so no read can match it — the walk's
  * "Denver" / "Oct 14" rows came straight back. So, before writing, a
  * slot-less statement that twins (`twins.ts`'s `hasRetractedTwin`) a
- * never-right row of the owner's — any conversation, any provenance — is
- * dropped.
+ * never-right row — any conversation, any provenance — is dropped.
  *
  * Kept when the person said it in their own turn (`sourceRole: 'user'`, the
  * TASK-648 ruling): nothing on read hides a slot-less row, so writing it is
@@ -548,29 +553,35 @@ async function withoutTwins(
  * rule already hides them (TASK-639) and resurfaces a person's restatement
  * (TASK-648). Negation misreadings were dropped upstream (TASK-652).
  *
+ * ## Forgotten rows
+ *
+ * A statement restating a row the person FORGOT is dropped too, slotted or
+ * not: no read hides a forgotten value, so this is the only thing between a
+ * Forget and its next mention. Whoever said it. Telling "I live there again"
+ * from "book me a hotel there" takes more than matching words, and a wrong
+ * guess undoes a Forget. It comes back on purpose instead: Undo, or a note
+ * the agent saves, which this check doesn't see (ruling, Vinay 2026-12-26).
+ *
  * Fails OPEN like the rest of the twin check: a read error keeps every
- * statement and is reported. Known limit: the read is the owner's newest
- * {@link RetractedRowsFn} page per subject; a retraction older than that page
- * is not seen, and the statement is written (the pre-TASK-654 behaviour).
+ * statement and is reported.
  */
 async function withoutRetractedTwins(
-  input: Pick<RunObserverInput, 'retractedRows' | 'ownerUserId'>,
+  input: Pick<RunObserverInput, 'retractedRows'>,
   statements: ObserverStatement[],
 ): Promise<{ statements: ObserverStatement[]; retracted: number; ran: boolean; error?: Error }> {
-  const candidates = statements.filter((s) => s.slot === undefined && s.sourceRole !== 'user');
-  if (input.retractedRows === undefined || candidates.length === 0) {
+  if (input.retractedRows === undefined || statements.length === 0) {
     return { statements, retracted: 0, ran: false };
   }
   let rows: PriorRow[];
   try {
-    rows = await input.retractedRows({
-      abouts: [...new Set(candidates.map((s) => s.about))],
-      ownerUserId: input.ownerUserId,
-    });
+    rows = await input.retractedRows();
   } catch (err) {
     return { statements, retracted: 0, ran: false, error: asError(err) };
   }
-  const drop = new Set(candidates.filter((s) => hasRetractedTwin(s, rows)));
+  const isDropped = (s: ObserverStatement): boolean =>
+    hasForgottenTwin(s, rows) ||
+    (s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows));
+  const drop = new Set(statements.filter(isDropped));
   return {
     statements: statements.filter((s) => !drop.has(s)),
     retracted: drop.size,

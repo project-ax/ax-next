@@ -42,7 +42,7 @@ import {
   type RetractedRowsFn,
   type RetractedValueFn,
 } from './observer.js';
-import type { PriorRow } from './twins.js';
+import { isCopyOf, replacedCopiesOfForgotten, type PriorRow } from './twins.js';
 import {
   canExtractIncrementally,
   CHAT_TURN_END_HOOK,
@@ -60,6 +60,7 @@ import {
 } from './incremental.js';
 import {
   dropRementionedSlotRows,
+  isForgotten,
   isRetractedValue,
   needsSlotHistory,
   rementionedSlotRows,
@@ -76,9 +77,10 @@ import {
   readRecallReceipts,
 } from './recall-receipts.js';
 import { filterTranscriptTurns, type UntrustedMessage } from './transcript.js';
+import type { ExportFact } from './export-render.js';
+import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
 import {
   createMemoryExporter,
-  FACTS_SCAN_HOOK,
   MEMORY_EXPORT_FLUSH_HOOK,
   type MemoryExportConfig,
 } from './exporter.js';
@@ -606,21 +608,20 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         MEMORY_NOTE_TOOL_HOOK,
         ...(exportsCfg !== undefined ? [MEMORY_EXPORT_FLUSH_HOOK, 'sandbox:memory-mounts'] : []),
       ],
-      // Hard dependencies, all seven — plus `memory:facts:scan` when `exports`
-      // is configured (the volume export, TASK-991): this plugin has nothing
-      // to fall back on. A memory surface with no store behind it cannot
-      // degrade into anything honest — it can only answer "no memories" to a
-      // question it never asked anyone. Failing at boot with `missing-service`
-      // is the outcome that gets noticed.
+      // Hard dependencies, all eight: this plugin has nothing to fall back
+      // on. A memory surface with no store behind it cannot degrade into
+      // anything honest — it can only answer "no memories" to a question it
+      // never asked anyone. Failing at boot with `missing-service` is the
+      // outcome that gets noticed.
       calls: [
         FACTS_RECALL_HOOK,
         FACTS_RECORD_HOOK,
+        FACTS_SCAN_HOOK,
         FACTS_SUPERSEDE_HOOK,
         FACTS_REINSTATE_HOOK,
         FACTS_REVERT_HOOK,
         'tool:register',
         AGENTS_RESOLVE_HOOK,
-        ...(exportsCfg !== undefined ? [FACTS_SCAN_HOOK] : []),
       ],
       // The extraction provider is OPTIONAL, and that asymmetry with the
       // three engine hooks above is deliberate. A memory surface with no
@@ -1423,12 +1424,53 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           // check still refuses ids from another agent. We do not report
           // which ids were refused — see `MemoryForgetOutput`; reporting it
           // would hand a hostile caller an existence oracle.
-          await bus.call<unknown, unknown>(FACTS_SUPERSEDE_HOOK, ctx, {
-            ids: input.ids,
-            ...memoryReadScope(access),
-          });
+          const close = async (ids: string[]): Promise<{ closed: string[]; resettled: string[] }> => {
+            const out = await bus.call<unknown, { closed?: unknown; resettled?: unknown } | null>(
+              FACTS_SUPERSEDE_HOOK,
+              ctx,
+              { ids, ...memoryReadScope(access) },
+            );
+            // An answer without the lists means nothing more to do, not an
+            // error: the close itself is done, and a Forget must not fail
+            // over what the engine says about it.
+            return { closed: stringsIn(out?.closed), resettled: stringsIn(out?.resettled) };
+          };
 
-          onFactsChanged(ctx);
+          // A fact can have several rows: another chat saved it too, or the
+          // agent and the observer both did. The person asked for the fact to
+          // go, so every active row saying the same thing (`isCopyOf`) goes
+          // with the ones they named. Closing a slot's current row also
+          // re-opens the one it had closed (TASK-448). That is right for a
+          // different value, and wrong for the same one or for one they
+          // forgot before, so those go too, until what comes back is neither.
+          //
+          // Rows are compared with the ones NAMED, never with a copy of them:
+          // "Portland, Maine" takes "Portland" with it, and that must not go
+          // on to take "Portland, Oregon".
+          //
+          // One read, before anything is written: a store that can't be read
+          // refuses the Forget whole. It holds the named rows whether they
+          // are open or closed by now, so pressing Forget again after a
+          // failure, or on a page a moment old, still finds what is left.
+          const rows = await readAllRows(bus, ctx, access);
+          const named = rows.filter((row) => input.ids.includes(row.id));
+          const copies = rows.filter((row) => named.some((n) => isCopyOf(row, n)));
+          const mustGo = new Set([...copies, ...replacedCopiesOfForgotten(rows)].map((row) => row.id));
+          try {
+            const current = copies.filter((row) => row.until === undefined).map((row) => row.id);
+            let next = [...new Set([...input.ids, ...current])];
+            while (next.length > 0) {
+              const { closed, resettled } = await close(next);
+              // Closed now, so nothing re-opens it: every round leaves fewer,
+              // and one that closed none is the last.
+              if (closed.filter((id) => mustGo.delete(id)).length === 0) break;
+              next = resettled.filter((id) => mustGo.has(id));
+            }
+          } finally {
+            // Even when a later step failed: something may be forgotten
+            // already, and the files must not keep it.
+            onFactsChanged(ctx);
+          }
           return {};
         },
       );
@@ -1459,6 +1501,21 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             requireNonEmptyString(id, `ids[${i}]`, MEMORY_UNFORGET_HOOK);
           });
 
+          // The copies that Forget closed come back with it. Left forgotten,
+          // they would show as such in History and keep the value from being
+          // learned again. A copy forgotten BEFORE this one, or saved after it,
+          // was its own Forget, and stays.
+          const rows = (await readAllRows(bus, ctx, access)).filter(isForgotten);
+          const named = rows.filter((row) => input.ids.includes(row.id));
+          const copies = rows.filter((row) =>
+            named.some(
+              (n) =>
+                isCopyOf(row, n) &&
+                Date.parse(row.until!) >= Date.parse(n.until!) &&
+                Date.parse(row.recordedAt) <= Date.parse(n.until!),
+            ),
+          );
+
           // The SAME scope `memory:forget` sends, for the same reasons: owner
           // scope on a personal agent, tenant-only on a team agent. Whoever
           // could forget a row can bring it back; a foreign id is refused by
@@ -1466,7 +1523,10 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           const raw = await bus.call<unknown, { reinstated?: unknown } | null>(
             FACTS_REINSTATE_HOOK,
             ctx,
-            { ids: input.ids, ...memoryReadScope(access) },
+            {
+              ids: [...new Set([...input.ids, ...copies.map((row) => row.id)])],
+              ...memoryReadScope(access),
+            },
           );
           const result = requireEngineResult(raw, MEMORY_UNFORGET_HOOK, FACTS_REINSTATE_HOOK);
           if (
@@ -1480,10 +1540,11 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
               message: `${FACTS_REINSTATE_HOOK} returned no reinstated list`,
             });
           }
-          const restored = result.reinstated as string[];
+          const reinstated = result.reinstated as string[];
 
-          if (restored.length > 0) onFactsChanged(ctx);
-          return { restored: [...restored] };
+          if (reinstated.length > 0) onFactsChanged(ctx);
+          // Only what was asked about: the copies are bookkeeping.
+          return { restored: reinstated.filter((id) => input.ids.includes(id)) };
         },
       );
 
@@ -1793,7 +1854,7 @@ interface ObserveDeps {
   priorRows: PriorRowsFn;
   /** The twin check's chain read (TASK-649) — see {@link readRetractedValue}. */
   retractedValue: RetractedValueFn;
-  /** The retracted-twin check's read (TASK-654) — see {@link readRetractedRows}. */
+  /** The retracted-twin check's read (TASK-654) — see {@link readAllRows}. */
   retractedRows: RetractedRowsFn;
   ownerUserId: string;
   /**
@@ -1926,7 +1987,7 @@ async function observe(
       },
       priorRows: (query) => readPriorRows(bus, ctx, access, query),
       retractedValue: (query) => readRetractedValue(bus, ctx, access, query),
-      retractedRows: (query) => readRetractedRows(bus, ctx, access, query),
+      retractedRows: () => readAllRows(bus, ctx, access),
       ownerUserId,
       // From `ctx` and the access resolved above, never a payload, like the
       // owner: where the producer's statements about a person are filed, if
@@ -2304,47 +2365,34 @@ async function readRetractedValue(
 }
 
 /**
- * The retracted-twin check's read (TASK-654): every row — active AND closed,
- * with its never-right mark — about each subject, owned by this owner, in
- * EVERY conversation (the Fix may have been made anywhere). The newest
- * {@link PRIOR_ROWS_PER_ABOUT} per subject; an older retraction is not seen
- * and the statement is written, which is the pre-TASK-654 behaviour.
+ * Every row this caller may change, open and closed: what `memory:forget` and
+ * its Undo compare to find the copies of a fact, and what the observer checks
+ * before it learns something again. The whole store, because the row that
+ * matters can sit under any number of newer ones, and the export reads as much
+ * after every change. The scope is the one the Forget itself is sent with: where
+ * one memory serves everyone who uses the agent, what one of them forgot must
+ * not be learned again in another's chat.
  *
- * Owner-scoped for the same reason {@link readPriorRows} is. Throws on an
- * unreadable answer; the caller fails open.
+ * Audience-scoped like every other read (`recallFacts`), here by filtering,
+ * since a scan has no audience of its own: a shared turn compares shared rows
+ * only. A row whose text can't be read matches nothing.
  */
-async function readRetractedRows(
+async function readAllRows(
   bus: HookBus,
   ctx: AgentContext,
   access: MemoryAccess,
-  query: { abouts: string[]; ownerUserId: string },
-): Promise<PriorRow[]> {
-  const rows: PriorRow[] = [];
-  for (const about of query.abouts) {
-    const raw = await recallFacts<EngineRecallOutput>(bus, ctx, access, FACTS_RECALL_HOOK, {
-      about,
-      ownerUserId: query.ownerUserId,
-      activeOnly: false,
-      limit: PRIOR_ROWS_PER_ABOUT,
-    });
-    if (raw == null || !Array.isArray(raw.statements)) {
-      throw new Error(`${FACTS_RECALL_HOOK} returned no statements array for the retracted-twin check`);
-    }
-    for (const row of raw.statements as unknown[]) {
-      if (row === null || typeof row !== 'object') continue;
-      const { about: a, relation, value, provenance, until, neverTrue } = row as Record<string, unknown>;
-      if (typeof a !== 'string' || typeof relation !== 'string' || typeof value !== 'string') continue;
-      rows.push({
-        about: a,
-        relation,
-        value,
-        ...(typeof provenance === 'string' ? { provenance } : {}),
-        ...(typeof until === 'string' ? { until } : {}),
-        ...(neverTrue === true ? { neverTrue: true } : {}),
-      });
-    }
-  }
-  return rows;
+): Promise<ExportFact[]> {
+  const sharedOnly = recallAudienceScope(ctx, access).audience === 'shared';
+  return (await scanFacts(bus, ctx, memoryReadScope(access))).filter((row: unknown) => {
+    if (row === null || typeof row !== 'object') return false;
+    const { id, about, relation, value, audience } = row as Record<string, unknown>;
+    if ([id, about, relation, value].some((field) => typeof field !== 'string')) return false;
+    return !sharedOnly || audience === 'shared';
+  });
+}
+
+function stringsIn(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
 }
 
 /**

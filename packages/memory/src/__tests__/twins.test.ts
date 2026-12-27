@@ -4,7 +4,9 @@ import {
   dropTwins,
   findActiveExtractedTwin,
   hasActiveTwin,
+  hasForgottenTwin,
   hasRetractedTwin,
+  isCopyOf,
   isTwin,
   relationKey,
   type PriorRow,
@@ -277,5 +279,152 @@ describe('hasRetractedTwin — a value the person said was never right (TASK-654
     expect(hasRetractedTwin(s, [retracted('visited', 'Denver, in November 2026')])).toBe(false);
     const bob: PriorRow = { ...retracted('relocating to', 'Denver, in November 2026'), about: 'user:bob' };
     expect(hasRetractedTwin(s, [bob])).toBe(false);
+  });
+});
+
+describe('hasForgottenTwin: a value the person forgot', () => {
+  const CLOSED = '2026-09-28T00:00:00Z';
+  const s = { about: ME, relation: 'relocating_to', value: 'Relocating to Denver in November' };
+  const denver = agent('relocating to', 'Denver, in November 2026');
+
+  it('a forgotten row saying the same thing is one, whoever saved it', () => {
+    expect(hasForgottenTwin(s, [{ ...denver, until: CLOSED }])).toBe(true);
+    expect(hasForgottenTwin(s, [{ ...denver, until: CLOSED, provenance: 'extracted' }])).toBe(true);
+  });
+
+  it('an active, a replaced and a never-right row are not', () => {
+    const replaced: PriorRow = { ...denver, until: CLOSED, closedBy: 'x' };
+    const neverRight: PriorRow = { ...denver, until: CLOSED, neverTrue: true };
+    expect(hasForgottenTwin(s, [denver, replaced, neverRight])).toBe(false);
+  });
+
+  it('the same slot under another relation counts, only when the value matches', () => {
+    const home = (value: string): PriorRow => ({
+      ...agent('lives in', value),
+      slot: 'lives_in',
+      until: CLOSED,
+    });
+    const said = { about: ME, relation: 'resides_in', value: 'Denver', slot: 'lives_in' };
+    expect(hasForgottenTwin(said, [home('Denver, Colorado')])).toBe(true);
+    expect(hasForgottenTwin(said, [home('Boston')])).toBe(false);
+    expect(hasForgottenTwin(said, [{ ...home('Denver'), about: 'user:bob' }])).toBe(false);
+  });
+
+  it.each([
+    ['go-live date', 'October 14, 2026', 'October 14', true],
+    ['go-live date', 'October 14, 2026', 'Go-live is on October 14th', true],
+    ['go-live date', 'October 14, 2026', 'October 21, 2026', false],
+    ['go-live date', 'October 14, 2026', 'November 14, 2026', false],
+    ['age', '45', '45 years old', true],
+    ['age', '45', '46', false],
+    ['salary', '$85,000', '$85000 per year', true],
+    ['budget', '$200', '$1,200', false],
+    ['takes daily', '50mg', '50 mg', true],
+    ['phone number', '555-123-4567', '(555) 123-4567', true],
+    ['wants', 'weekly email summary on Monday', 'the email summary on Monday', true],
+    ['wants', 'weekly email summary on Monday', 'weekly email summary on Friday', false],
+    ['flying with', 'United from Boston to Denver', 'Delta from Boston to Denver', false],
+    ['likes', 'Thai food', 'Italian food', false],
+    ['pronouns used', 'she/her', 'they/them', false],
+    // One letter, a small word, a decimal or the order can be the whole difference.
+    ['blood type', 'A positive', 'B positive', false],
+    ['blood type', 'A positive', 'A+ (A positive)', true],
+    ['blood type', 'O+', 'O-', false],
+    ['blood type', 'O+', 'O negative', false],
+    ['blood type', 'A+', 'A\u2212', false],
+    ['grade', 'B', 'B\u2212', false],
+    ['main language', 'C++', 'C#', false],
+    ['sister', '\u092E\u0940\u0928\u093E', '\u092E\u094B\u0928\u093E', false],
+    ['works in', 'the IT department', 'the HR department', false],
+    ['takes', 'Vitamin C', 'Vitamin D', false],
+    ['takes', 'Vitamin C', 'Vitamin B12', false],
+    ['vaccinated against', 'Hepatitis A', 'hepatitis B', false],
+    ['drives', 'Tesla Model S', 'a Tesla Model Y', false],
+    ['drives', 'Tesla Model S', 'a red Tesla Model S', true],
+    ['raising', 'a Series A round', 'a Series B round', false],
+    ['flying', 'from Boston to Denver', 'from Denver to Boston', false],
+    ['deadline', '2026-03-05', '2026-05-03', false],
+    ['dose', '1.5 mg', '5.1 mg', false],
+    ['dose', '1.5 mg', '5 mg', false],
+    ['meets at', '9:30', '30', false],
+    ['notifications', 'email alerts on', 'email alerts off', false],
+    ['reaction', '\u{1F44D}', '\u{1F44E}', false],
+    ['weekly report', 'weekly report', 'cancelled', false],
+  ])('%s: forgot "%s", now "%s": %s', (relation, forgot, value, expected) => {
+    const row: PriorRow = { ...agent(relation, forgot), until: CLOSED };
+    expect(hasForgottenTwin({ about: ME, relation, value }, [row])).toBe(expected);
+    expect(hasForgottenTwin({ about: ME, relation: 'something else', value }, [row])).toBe(false);
+  });
+
+  // The model that reads the chats picks the label, and often another one next time.
+  it.each([
+    ['loves', 'hiking in the Peak District every autumn', 'prefers', 'Hiking in the Peak District every autumn with Sam', true],
+    ['daily step goal', '12,000 steps per day', 'step goal', '12,000 steps per day', true],
+    // Too short to tell: the label is half of what it says.
+    ['sister', 'Maya Chen', 'dentist', 'Maya Chen', false],
+    // Mostly about something else.
+    ['likes game', 'The Last of Us Part II', 'plans to write', 'a long review of The Last of Us Part II for the paper by Friday', false],
+    ['flying', 'the early train from Boston to Denver', 'booked', 'the early train from Denver to Boston', false],
+  ])('%s: forgot "%s", now %s: "%s": %s', (forgotLabel, forgot, label, value, expected) => {
+    const row: PriorRow = { ...agent(forgotLabel, forgot), until: CLOSED };
+    expect(hasForgottenTwin({ about: ME, relation: label, value }, [row])).toBe(expected);
+    expect(hasForgottenTwin({ about: 'user:bob', relation: label, value }, [row])).toBe(false);
+  });
+
+  it('in a slot, sharing words is not enough: a new title is a new fact', () => {
+    const title = (value: string) => ({ about: ME, relation: 'job title', value, slot: 'job_title' });
+    const row: PriorRow = { ...title('Software Engineer'), provenance: 'agent', until: CLOSED };
+    expect(hasForgottenTwin(title('Staff Software Engineer'), [row])).toBe(false);
+    expect(hasForgottenTwin(title('software engineer'), [row])).toBe(true);
+  });
+
+  it('two relations still waiting for a slot are not one slot', () => {
+    const waiting = { slot: 'pending' };
+    const row: PriorRow = { ...agent('mentor', 'Sam Lee'), ...waiting, until: CLOSED };
+    expect(hasForgottenTwin({ about: ME, relation: 'landlord', value: 'Sam Lee', ...waiting }, [row])).toBe(false);
+  });
+});
+
+describe('isCopyOf — a stored row that goes when another is forgotten', () => {
+  const fact = (value: string, slot?: string) => ({
+    about: ME,
+    relation: 'where',
+    value,
+    ...(slot !== undefined ? { slot } : {}),
+  });
+
+  it.each([
+    ['Seattle', 'seattle.', true],
+    ['Seattle, Washington', 'Seattle', true],
+    ['Seattle (WA)', 'Seattle', true],
+    ['Seattle', 'Seattle, Washington', true],
+    ['Google DeepMind', 'Google', false],
+    ['$1,000', '$1', false],
+    ['Portland, Maine', 'Portland, Oregon', false],
+  ])('in one slot: "%s" when "%s" is forgotten: %s', (value, forgot, expected) => {
+    expect(isCopyOf(fact(value, 'lives_in'), fact(forgot, 'lives_in'))).toBe(expected);
+  });
+
+  it.each([
+    ['Acme', 'Acme, Globex', 'works_at'],
+    ['Acme, Globex', 'Acme', 'works_at'],
+    ['English', 'English, Spanish', 'language'],
+  ])('where a comma can start a list: "%s" when "%s" is forgotten (%s): false', (value, forgot, slot) => {
+    expect(isCopyOf(fact(value, slot), fact(forgot, slot))).toBe(false);
+  });
+
+  it('a date with its year is the same date', () => {
+    expect(isCopyOf(fact('March 5', 'birthday'), fact('March 5, 1980', 'birthday'))).toBe(true);
+  });
+
+  it('in no slot, only the same value', () => {
+    expect(isCopyOf(fact('Thai'), fact('thai.'))).toBe(true);
+    expect(isCopyOf(fact('Thai'), fact('Thai, spicy'))).toBe(false);
+    expect(isCopyOf(fact('Thai, spicy'), fact('Thai'))).toBe(false);
+  });
+
+  it('needs the same subject, and the same relation or slot', () => {
+    expect(isCopyOf({ ...fact('Seattle'), about: 'user:bob' }, fact('Seattle'))).toBe(false);
+    expect(isCopyOf({ ...fact('Seattle'), relation: 'born in' }, fact('Seattle'))).toBe(false);
   });
 });

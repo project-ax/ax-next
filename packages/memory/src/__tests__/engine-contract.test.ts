@@ -31,6 +31,7 @@ async function busWithEngine(responses: {
   recall?: unknown;
   record?: unknown;
   supersede?: unknown;
+  scan?: unknown;
 }): Promise<{ bus: HookBus; seen: Array<{ hook: string; input: unknown }> }> {
   const bus = new HookBus();
   const seen: Array<{ hook: string; input: unknown }> = [];
@@ -43,6 +44,7 @@ async function busWithEngine(responses: {
   bus.registerService('memory:facts:recall', 'stub', stub('recall', responses.recall));
   bus.registerService('memory:facts:record', 'stub', stub('record', responses.record));
   bus.registerService('memory:facts:supersede', 'stub', stub('supersede', responses.supersede));
+  bus.registerService('memory:facts:scan', 'stub', stub('scan', responses.scan));
   bus.registerService('tool:register', 'stub-catalog', async () => ({}));
   registerMemoryAgents(bus);
   await createMemoryPlugin().init({ bus, config: {} });
@@ -75,10 +77,22 @@ describe('@ax/memory — a null engine response is an error, not an empty memory
   });
 
   it('memory:forget tolerates a void supersede response', async () => {
-    // `supersede`'s return is not read — the refusal is enforcement, not a
-    // signal — so an engine that returns nothing must not break forget.
-    const { bus } = await busWithEngine({ supersede: undefined });
+    // `supersede`'s return only says whether an older copy came back — the
+    // refusal is enforcement, not a signal — so an engine that returns
+    // nothing must not break forget.
+    const { bus } = await busWithEngine({
+      scan: { statements: [] },
+      supersede: undefined,
+    });
     await expect(bus.call('memory:forget', ctx(), { ids: ['x'] })).resolves.toEqual({});
+  });
+
+  it('memory:forget refuses, with nothing written, when the store cannot be read', async () => {
+    const { bus, seen } = await busWithEngine({ scan: undefined, supersede: {} });
+    await expect(bus.call('memory:forget', ctx(), { ids: ['x'] })).rejects.toThrow(
+      /memory:facts:scan returned no statements page/,
+    );
+    expect(seen.map((s) => s.hook)).toEqual(['scan']);
   });
 });
 
@@ -87,6 +101,7 @@ describe('@ax/memory — what actually goes down the wire', () => {
     const { bus, seen } = await busWithEngine({
       recall: { statements: [], degraded: [] },
       record: { records: [{ id: 'x' }] },
+      scan: { statements: [] },
       supersede: {},
     });
     await bus.call('memory:recall', ctx(), {});
@@ -98,8 +113,12 @@ describe('@ax/memory — what actually goes down the wire', () => {
     const record = seen[1]!.input as { statements: Array<Record<string, unknown>> };
     expect(record.statements[0]!.ownerUserId).toBe('user-alice');
     expect(record.statements[0]!.provenance).toBe('human');
-    const supersede = seen[2]!.input as Record<string, unknown>;
-    expect(supersede.ownerUserId).toBe('user-alice');
+    // Forget reads before it closes; both are scoped to the owner.
+    const forget = seen.slice(2);
+    expect(forget.map((s) => s.hook)).toEqual(['scan', 'supersede']);
+    for (const { input } of forget) {
+      expect((input as Record<string, unknown>).ownerUserId).toBe('user-alice');
+    }
 
     // The tenant is ambient — it rides on ctx and must never appear as a
     // payload field, or a caller could name one.

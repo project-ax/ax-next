@@ -60,7 +60,8 @@
  * a plain object with it.
  */
 
-import { isRetracted } from './profile.js';
+import { isForgotten, isRetracted, sameValue } from './profile.js';
+import { PENDING_SLOT } from './slots.js';
 
 /** Provenance tiers that suppress an extracted twin. */
 const HIGHER_TIERS: ReadonlySet<string> = new Set(['agent', 'human']);
@@ -80,6 +81,8 @@ export interface TwinCandidate {
   about: string;
   relation: string;
   value: string;
+  /** Read only by the Forget rules below; the twin rule above keys on the relation. */
+  slot?: string;
 }
 
 /** A row already stored for the conversation, as the twin check reads it. */
@@ -88,6 +91,8 @@ export interface PriorRow extends TwinCandidate {
   provenance?: string;
   /** Set when the row is closed (fixed, forgotten, replaced). Absent = active. */
   until?: string;
+  /** The row that replaced this one. Absent on a closed row a person retracted. */
+  closedBy?: string;
   /** Closed by a person's "it was never right" (TASK-624) — see {@link hasRetractedTwin}. */
   neverTrue?: boolean;
 }
@@ -145,7 +150,17 @@ function sameFact(statement: TwinCandidate, prior: TwinCandidate): boolean {
   if (statement.about !== prior.about) return false;
   const key = relationKey(statement.relation);
   if (key === '' || key !== relationKey(prior.relation)) return false;
-  const exclude = new Set([...words(key), ...words(statement.about)]);
+  return sharesValue(statement, prior);
+}
+
+/** The words a row's relation and subject already carry. */
+function contextWords(row: TwinCandidate): string[] {
+  return [...words(relationKey(row.relation)), ...words(row.about)];
+}
+
+/** The shared-value-words half of the rule, for two rows about one subject. */
+function sharesValue(statement: TwinCandidate, prior: TwinCandidate): boolean {
+  const exclude = new Set([...contextWords(statement), ...contextWords(prior)]);
   const mine = valueWords(statement.value, exclude);
   const theirs = valueWords(prior.value, exclude);
   let shared = 0;
@@ -183,6 +198,185 @@ export function hasActiveTwin(statement: TwinCandidate, prior: readonly PriorRow
  */
 export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorRow[]): boolean {
   return rows.some((row) => isRetracted(row) && sameFact(statement, row));
+}
+
+/*
+ * ## The Forget rules
+ *
+ * Shared words are too blunt to close a stored row with, or to judge a slot
+ * that holds one value at a time: "98 Pine Street, Portland, Oregon" shares
+ * two words with the address before it, and "Staff Software Engineer" with
+ * the old job title. So those compare the values themselves. Only a
+ * slot-less statement about to be LEARNED is matched on words, because its
+ * next mention is usually a paraphrase.
+ */
+
+/** Slots whose value can't be a list, so what follows a comma is detail. */
+const COMMA_ADDS_DETAIL: ReadonlySet<string> = new Set(['lives_in', 'birthday']);
+
+/** The single-valued slot a row is in. One still waiting for a slot has none. */
+function slotOf(row: TwinCandidate): string | undefined {
+  return row.slot === PENDING_SLOT ? undefined : row.slot;
+}
+
+/** A row as the Forget rules compare it, worked out once per row. */
+interface Folded {
+  about: string;
+  slot: string | undefined;
+  relation: string;
+  value: string;
+}
+
+function fold(row: TwinCandidate): Folded {
+  return {
+    about: row.about,
+    slot: slotOf(row),
+    relation: relationKey(row.relation),
+    value: sameValue(row.value),
+  };
+}
+
+/** The same slot, or the same relation: `lives in` and `resides_in` are both `lives_in`. */
+function sameQuestion(a: Folded, b: Folded): boolean {
+  if (a.about !== b.about) return false;
+  if (a.slot !== undefined && a.slot === b.slot) return true;
+  return a.relation !== '' && a.relation === b.relation;
+}
+
+/**
+ * Whether `long` is `short` and then some detail: "Seattle" opens "Seattle,
+ * Washington" and "Seattle (WA)". The punctuation is what makes it detail:
+ * "Google" doesn't open "Google DeepMind", nor "$1" "$1,000".
+ */
+function opens(short: string, long: string, detail: RegExp): boolean {
+  return short !== '' && long.startsWith(short) && detail.test(long.slice(short.length));
+}
+
+/**
+ * The same value, give or take the detail after it. In a slot that can hold a
+ * list a comma isn't detail: "English" is not "English, Spanish".
+ */
+function sameWithDetail(a: Folded, b: Folded): boolean {
+  if (!sameQuestion(a, b)) return false;
+  const slot = a.slot ?? b.slot;
+  const detail =
+    slot === undefined || COMMA_ADDS_DETAIL.has(slot) ? /^(?:[,;]\s|\s?\()/ : /^\s?\(/;
+  return a.value === b.value || opens(a.value, b.value, detail) || opens(b.value, a.value, detail);
+}
+
+/**
+ * Whether the stored `row` goes when a person forgets `named`: it says the
+ * same thing. Forgetting "Seattle" must not leave "Seattle, Washington"
+ * behind, and must leave "Boston" alone.
+ *
+ * Outside a slot only an equal value goes. A relation there can hold a list,
+ * and forgetting a wrong "Emma, Liam" must not take "Emma" with it. The
+ * person sees the row that stays, and can forget it too.
+ */
+export function isCopyOf(row: TwinCandidate, named: TwinCandidate): boolean {
+  const [a, b] = [fold(row), fold(named)];
+  return a.slot !== undefined ? sameWithDetail(a, b) : sameQuestion(a, b) && a.value === b.value;
+}
+
+/**
+ * The REPLACED rows that still hold a value the person forgot. The engine
+ * can't close a replaced row again, so the export leaves these out
+ * (`export-render.ts`), and a Forget that re-opens one closes it. A row saved
+ * after the Forget was saved on purpose, and stays.
+ */
+export function replacedCopiesOfForgotten<T extends PriorRow & { recordedAt: string }>(
+  rows: readonly T[],
+): Set<T> {
+  const forgotten = rows
+    .filter(isForgotten)
+    .map((row) => ({ ...fold(row), at: Date.parse(row.until!) }));
+  if (forgotten.length === 0) return new Set();
+  return new Set(
+    rows.filter((row) => {
+      if (row.closedBy === undefined) return false;
+      const mine = fold(row);
+      const saved = Date.parse(row.recordedAt);
+      return forgotten.some((f) => saved <= f.at && sameWithDetail(mine, f));
+    }),
+  );
+}
+
+/** A number, or a word with the sign it ends in. A dash after a longer word is punctuation. */
+const WORD =
+  /\p{N}+(?:[.:]\p{N}+)*|[\p{L}\p{M}]+(?:[+#]+|(?<!\p{L}{3})[-\u2212\u2013](?![\p{L}\p{N}]))?/gu;
+
+/**
+ * A value's words and numbers, in order: "$85,000" is "85000", "14th" is "14",
+ * "50mg" is "50" and "mg", "1.5" stays one number. A sign at the end belongs to
+ * a word: "O+" is not "O-", nor "C++" "C#". Small words go, except where they
+ * can be the point: a last word ("alerts on", "Hepatitis A") and one in
+ * capitals ("Series A round", "IT department").
+ */
+function parts(value: string, exclude: ReadonlySet<string>): string[] {
+  const plain = value.replace(/(?<=\p{N})(?:,(?=\p{N})|(?:st|nd|rd|th)\b)/giu, '');
+  const all = plain.match(WORD) ?? [];
+  return all
+    .filter((w, i) => i === all.length - 1 || /^\p{Lu}+$/u.test(w) || !STOPWORDS.has(w.toLowerCase()))
+    .map((w) => w.toLowerCase())
+    .filter((w) => !exclude.has(w));
+}
+
+/** Whether `long` has every one of `short`'s words, in the same order. */
+function holds(long: readonly string[], short: readonly string[]): boolean {
+  let found = 0;
+  for (const word of long) if (word === short[found]) found += 1;
+  return short.length > 0 && found === short.length;
+}
+
+/**
+ * Whether one of two slot-less values holds everything the other says:
+ * "Relocating to Denver in November" for "Denver, in November 2026". Each
+ * having something the other lacks makes two facts: the summary on Friday is
+ * not the one on Monday. So does another order: Boston to Denver is not
+ * Denver to Boston.
+ *
+ * Stricter than the twin rule above, because nothing said in chat overrules
+ * it. What it misses is a rewording, and the person can forget that too.
+ */
+function oneHoldsTheOther(a: TwinCandidate, b: TwinCandidate): boolean {
+  const context = new Set([...contextWords(a), ...contextWords(b)]);
+  const [x, y] = [parts(a.value, context), parts(b.value, context)];
+  return holds(x, y) || holds(y, x);
+}
+
+/** Below this many words, the label is too much of what a memory says to ignore. */
+const SAME_SENTENCE_WORDS = 4;
+
+/**
+ * Whether two slot-less values are the same sentence, whatever their labels.
+ * The label is the extracting model's own choice, and it often picks another
+ * one the next time: "loves" today, "prefers" tomorrow. Read twice, the
+ * benchmark's chats brought 49 in 100 forgotten memories back, and this makes
+ * it 21. So one must hold the other, and the shorter be most of the longer.
+ */
+function sameSentence(a: TwinCandidate, b: TwinCandidate): boolean {
+  if (a.about !== b.about) return false;
+  const [x, y] = [parts(a.value, new Set()), parts(b.value, new Set())];
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short.length < SAME_SENTENCE_WORDS || short.length < 0.6 * long.length) return false;
+  return holds(long, short);
+}
+
+/**
+ * Whether `statement` restates a row the person FORGOT, in any conversation
+ * the caller read. The observer drops such a statement whoever said it: see
+ * `observer.ts`'s `withoutRetractedTwins`.
+ */
+export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorRow[]): boolean {
+  const said = fold(statement);
+  return rows.some((row) => {
+    if (!isForgotten(row)) return false;
+    const forgotten = fold(row);
+    if (sameWithDetail(said, forgotten)) return true;
+    if (said.slot !== undefined || forgotten.slot !== undefined) return false;
+    if (sameSentence(statement, row)) return true;
+    return sameQuestion(said, forgotten) && oneHoldsTheOther(statement, row);
+  });
 }
 
 /**

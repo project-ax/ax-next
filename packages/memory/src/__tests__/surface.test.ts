@@ -42,6 +42,7 @@ describe('@ax/memory — manifest', () => {
     expect(manifest.calls).toEqual([
       'memory:facts:recall',
       'memory:facts:record',
+      'memory:facts:scan',
       'memory:facts:supersede',
       'memory:facts:reinstate',
       'memory:facts:revert',

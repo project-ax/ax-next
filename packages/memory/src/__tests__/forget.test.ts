@@ -1,0 +1,433 @@
+import type { AgentContext } from '@ax/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { ALICE, BOB, engineRecord, makeMemoryHarness, type MemoryHarness } from './harness.js';
+
+/**
+ * Forget, when an older copy of the same fact exists.
+ *
+ * The engine keeps one current row per single-valued slot, and each new
+ * mention closes the one before it. Retracting the current row re-opens the
+ * one it had closed (TASK-448). That is right when the older row says
+ * something else ("Boston" comes back when "Seattle" goes), and wrong when it
+ * says the same thing: the person pressed Forget and the memory was still
+ * there. Copies the slot rule never closes (another tier, no slot at all) are
+ * the same bug. Over the REAL sqlite engine: the property is the two together.
+ */
+
+let harness: MemoryHarness | undefined;
+afterEach(async () => {
+  await harness?.teardown();
+  harness = undefined;
+});
+
+interface Row {
+  value: string;
+  /** Day of September 2026 the value starts on. */
+  day: number;
+  slot?: string;
+  relation?: string;
+  about?: string;
+  owner?: string;
+  provenance?: 'extracted' | 'agent' | 'human';
+  conversationId?: string;
+  audience?: 'shared' | 'private';
+}
+
+/** Stores one row and returns its id. A `slot` doubles as the relation. */
+async function put(h: MemoryHarness, row: Row, ctx: AgentContext = h.ctx()): Promise<string> {
+  const { slot, relation = slot ?? 'note', about = `user:${ALICE}`, owner = ALICE } = row;
+  const { records } = await engineRecord(h.bus, ctx, [
+    {
+      about,
+      relation,
+      value: row.value,
+      when: `2026-09-${String(row.day).padStart(2, '0')}T00:00:00.000Z`,
+      ...(slot !== undefined ? { slot } : {}),
+      provenance: row.provenance ?? 'extracted',
+      ownerUserId: owner,
+      ...(row.conversationId !== undefined ? { conversationId: row.conversationId } : {}),
+      ...(row.audience !== undefined ? { audience: row.audience } : {}),
+    },
+  ]);
+  return records[0]!.id;
+}
+
+const lives = (
+  h: MemoryHarness,
+  value: string,
+  day: number,
+  provenance: Row['provenance'] = 'extracted',
+): Promise<string> => put(h, { slot: 'lives_in', value, day, provenance });
+
+/** Long enough for the next write to carry a later time. Two in one millisecond are in random order. */
+const aMoment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+async function active(h: MemoryHarness, ctx: AgentContext = h.ctx()): Promise<string[]> {
+  return (await h.recall({ activeOnly: true, limit: 50 }, ctx)).statements.map((s) => s.value);
+}
+
+describe('Forget when older copies of the same fact exist', () => {
+  it('forgets every older copy too, however many there are', async () => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Seattle', 1);
+    await lives(harness, 'seattle', 2);
+    await lives(harness, 'Seattle, Washington', 3);
+    const newest = await lives(harness, 'Seattle', 4, 'agent');
+    expect(await active(harness)).toEqual(['Seattle']);
+
+    await harness.forget({ ids: [newest] });
+    expect(await active(harness)).toEqual([]);
+  });
+
+  it('an older, different value still comes back', async () => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Boston', 1);
+    await lives(harness, 'Seattle', 2);
+    const newest = await lives(harness, 'Seattle', 3);
+
+    await harness.forget({ ids: [newest] });
+    expect(await active(harness)).toEqual(['Boston']);
+  });
+
+  it('Undo brings the memory back once', async () => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Seattle', 1);
+    const newest = await lives(harness, 'Seattle', 2);
+
+    await harness.forget({ ids: [newest] });
+    await harness.unforget({ ids: [newest] });
+    expect(await active(harness)).toEqual(['Seattle']);
+  });
+});
+
+describe('Forget brings back an older value that only looks alike', () => {
+  it.each([
+    ['birthday', 'March 5, 1980', 'March 6, 1980'],
+    ['role', 'Software Engineer', 'Senior Software Engineer'],
+    ['role', 'Senior Software Engineer', 'Staff Software Engineer'],
+    ['lives_in', '12 Oak Street, Portland, Oregon', '98 Pine Street, Portland, Oregon'],
+    ['lives_in', 'Kansas City, Missouri', 'Kansas City, Kansas'],
+    ['lives_in', 'San Francisco', 'South San Francisco'],
+    ['works_at', 'Google', 'Google DeepMind'],
+    ['timezone', 'US Pacific Time', 'US Eastern Time'],
+  ])('%s: "%s", then "%s" by mistake', async (slot, right, wrong) => {
+    harness = await makeMemoryHarness();
+    await put(harness, { slot, value: right, day: 1 });
+    const newest = await put(harness, { slot, value: wrong, day: 2 });
+
+    await harness.forget({ ids: [newest] });
+    expect(await active(harness)).toEqual([right]);
+  });
+
+  // A comma adds detail to a place or a date. Anywhere else it can start a list.
+  it.each([
+    ['language', 'English', 'English, Spanish'],
+    ['pronouns', 'she/her', 'she/her, they/them'],
+    ['works_at', 'Acme', 'Acme, Globex'],
+    ['role', 'Designer', 'Designer, Manager'],
+  ])('%s: "%s", then the list "%s" by mistake', async (slot, right, wrong) => {
+    harness = await makeMemoryHarness();
+    await put(harness, { slot, value: right, day: 1 });
+    const newest = await put(harness, { slot, value: wrong, day: 2 });
+
+    await harness.forget({ ids: [newest] });
+    expect(await active(harness)).toEqual([right]);
+  });
+
+  // Only what the person named counts. If each closed copy widened the match,
+  // the chain could walk from one value to a different one.
+  it('a copy of a copy is not a copy', async () => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Portland, Oregon', 1);
+    await lives(harness, 'Portland', 2);
+    const newest = await lives(harness, 'Portland, Maine', 3);
+
+    await harness.forget({ ids: [newest] });
+    expect(await active(harness)).toEqual(['Portland, Oregon']);
+  });
+
+  it("a shared agent: Bob's Forget leaves Alice's different value about the same person", async () => {
+    harness = await makeMemoryHarness({}, { agent: { visibility: 'team' } });
+    const alice = harness.ctx({ userId: ALICE });
+    const bob = harness.ctx({ userId: BOB });
+    const role = { slot: 'role', about: 'sarah_chen' };
+    await put(harness, { ...role, value: 'Product Manager, Growth', day: 1, owner: ALICE }, alice);
+    const mine = await put(
+      harness,
+      { ...role, value: 'Product Manager, Payments', day: 2, owner: BOB },
+      bob,
+    );
+
+    await harness.forget({ ids: [mine] }, bob);
+    expect(await active(harness, alice)).toEqual(['Product Manager, Growth']);
+  });
+});
+
+describe('Forget finds the copies nothing had closed', () => {
+  it.each([
+    ['agent', 'extracted'],
+    ['human', 'extracted'],
+    ['human', 'agent'],
+  ] as const)('a %s copy and a newer %s copy are both current', async (first, second) => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Seattle', 1, first);
+    await lives(harness, 'Seattle', 2, second);
+    const [shown] = (await harness.recall({ profile: true, limit: 50 })).statements;
+
+    await harness.forget({ ids: [shown!.id] });
+    expect(await active(harness)).toEqual([]);
+  });
+
+  it('two chats saved the same thing in no slot', async () => {
+    harness = await makeMemoryHarness();
+    const allergy = { relation: 'allergic_to', value: 'penicillin' };
+    await put(harness, { ...allergy, day: 1, conversationId: 'c1' });
+    const newest = await put(harness, { ...allergy, day: 2, conversationId: 'c2' });
+
+    await harness.forget({ ids: [newest] });
+    expect(await active(harness)).toEqual([]);
+  });
+
+  it('a memory in no slot that says more than the forgotten one is left alone', async () => {
+    harness = await makeMemoryHarness();
+    await put(harness, { relation: 'likes', value: 'Thai, Italian and Greek food', day: 1 });
+    const thai = await put(harness, { relation: 'likes', value: 'Thai', day: 2 });
+
+    await harness.forget({ ids: [thai] });
+    expect(await active(harness)).toEqual(['Thai, Italian and Greek food']);
+  });
+
+  it.each([
+    ['allergic_to', 'penicillin', 'penicillin, amoxicillin'],
+    ['has_child', 'Emma', 'Emma, Liam'],
+  ])('%s: forgetting a list leaves the memory of its first item', async (relation, one, list) => {
+    harness = await makeMemoryHarness();
+    await put(harness, { relation, value: one, day: 1 });
+    const wrong = await put(harness, { relation, value: list, day: 2 });
+
+    await harness.forget({ ids: [wrong] });
+    expect(await active(harness)).toEqual([one]);
+  });
+
+  it('from a turn other people can see, a private copy is not touched', async () => {
+    harness = await makeMemoryHarness();
+    const launch = { about: 'acme', relation: 'launch date', value: 'October 14' };
+    await put(harness, { ...launch, day: 1, audience: 'private' });
+    const shared = await put(harness, { ...launch, day: 2, audience: 'shared' });
+
+    await harness.forget({ ids: [shared] }, harness.ctx({ audience: 'shared' }));
+    expect(await active(harness)).toEqual(['October 14']);
+  });
+
+  it('the page was a moment old: a newer copy had just replaced the row named', async () => {
+    harness = await makeMemoryHarness();
+    const shown = await lives(harness, 'Seattle', 1);
+    await lives(harness, 'Seattle', 2);
+
+    await harness.forget({ ids: [shown] });
+    expect(await active(harness)).toEqual([]);
+  });
+
+  it('a copy buried under hundreds of newer memories is found', async () => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Seattle', 1, 'human');
+    const newest = await lives(harness, 'Seattle', 2);
+    await engineRecord(
+      harness.bus,
+      harness.ctx(),
+      Array.from({ length: 250 }, (_, i) => ({
+        about: `person_${i}`,
+        relation: 'lives_in',
+        value: `Town ${i}`,
+        when: '2026-09-20T00:00:00.000Z',
+        slot: 'lives_in',
+        provenance: 'extracted' as const,
+        ownerUserId: ALICE,
+      })),
+    );
+
+    await harness.forget({ ids: [newest] });
+    const { statements } = await harness.recall({ about: 'user', activeOnly: true, limit: 50 });
+    expect(statements).toEqual([]);
+  });
+
+  it('a value forgotten earlier does not come back when the one after it is forgotten', async () => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Seattle', 1);
+    const boston = await lives(harness, 'Boston', 2);
+    const newest = await lives(harness, 'Seattle', 3);
+
+    await harness.forget({ ids: [newest] });
+    expect(await active(harness)).toEqual(['Boston']);
+    await harness.forget({ ids: [boston] });
+    expect(await active(harness)).toEqual([]);
+  });
+
+  it.each(['extracted', 'human'] as const)('nor when the next one was never right (%s)', async (by) => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Seattle', 1);
+    const boston = await lives(harness, 'Boston', 2);
+    const newest = await lives(harness, 'Seattle', 3, by);
+    await harness.forget({ ids: [newest] });
+    await aMoment();
+    const denver = await harness.correct({
+      id: boston,
+      about: 'user',
+      relation: 'lives_in',
+      value: 'Denver',
+      reason: 'never-right',
+    });
+    expect(await active(harness)).toEqual(['Denver']);
+
+    await harness.forget({ ids: [denver.id] });
+    expect(await active(harness)).toEqual([]);
+  });
+
+  it('a stored row that makes no sense does not stop a Forget', async () => {
+    harness = await makeMemoryHarness();
+    const h = harness;
+    const seattle = await lives(h, 'Seattle', 1);
+    const real = h.bus.call.bind(h.bus);
+    vi.spyOn(h.bus, 'call').mockImplementation((async (hook: string, ...rest: unknown[]) => {
+      const out = await (real as (...a: unknown[]) => Promise<unknown>)(hook, ...rest);
+      if (hook !== 'memory:facts:scan') return out;
+      const page = out as { statements: unknown[] };
+      return { ...page, statements: [null, { id: 'x', about: 'user', relation: 'lives_in' }, ...page.statements] };
+    }) as never);
+
+    await h.forget({ ids: [seattle] });
+    expect(await active(h)).toEqual([]);
+  });
+
+  it('pressing Forget again finishes one that failed halfway', async () => {
+    harness = await makeMemoryHarness();
+    const h = harness;
+    await lives(h, 'Seattle', 1);
+    const newest = await lives(h, 'Seattle', 2);
+    const real = h.bus.call.bind(h.bus);
+    let closes = 0;
+    const spy = vi.spyOn(h.bus, 'call').mockImplementation((async (hook: string, ...rest: unknown[]) => {
+      if (hook === 'memory:facts:supersede' && ++closes === 2) throw new Error('store blip');
+      return (real as (...a: unknown[]) => unknown)(hook, ...rest);
+    }) as never);
+    await expect(h.forget({ ids: [newest] })).rejects.toThrow('store blip');
+    spy.mockRestore();
+    expect(await active(h)).toEqual(['Seattle']);
+
+    await h.forget({ ids: [newest] });
+    expect(await active(h)).toEqual([]);
+  });
+});
+
+describe('Undo puts everything back the way it was', () => {
+  const history = async (h: MemoryHarness): Promise<unknown[]> =>
+    (await h.recall({ activeOnly: false, limit: 50 })).statements.map((s) => [
+      s.id,
+      s.value,
+      s.closure,
+      s.until,
+      s.closedBy,
+    ]);
+
+  it('the older copies are replaced again, not forgotten', async () => {
+    harness = await makeMemoryHarness();
+    await lives(harness, 'Boston', 1);
+    await lives(harness, 'Seattle', 2);
+    const newest = await lives(harness, 'Seattle', 3);
+    const before = await history(harness);
+
+    await harness.forget({ ids: [newest] });
+    expect(await harness.unforget({ ids: [newest] })).toEqual({ restored: [newest] });
+    expect(await history(harness)).toEqual(before);
+  });
+
+  it('copies in no slot come back too', async () => {
+    harness = await makeMemoryHarness();
+    const allergy = { relation: 'allergic_to', value: 'penicillin' };
+    await put(harness, { ...allergy, day: 1 });
+    const newest = await put(harness, { ...allergy, day: 2 });
+    const before = await history(harness);
+
+    await harness.forget({ ids: [newest] });
+    await harness.unforget({ ids: [newest] });
+    expect(await history(harness)).toEqual(before);
+  });
+
+  it('a copy forgotten earlier, on its own, stays forgotten', async () => {
+    harness = await makeMemoryHarness();
+    const first = await lives(harness, 'Seattle', 1);
+    await harness.forget({ ids: [first] });
+    await aMoment();
+    const second = await lives(harness, 'Seattle', 2);
+    const before = await history(harness);
+
+    await harness.forget({ ids: [second] });
+    await harness.unforget({ ids: [second] });
+    expect(await history(harness)).toEqual(before);
+  });
+
+  it('a memory saved after it and forgotten on its own stays forgotten', async () => {
+    harness = await makeMemoryHarness();
+    const first = await lives(harness, 'Seattle', 1);
+    await harness.forget({ ids: [first] });
+    await aMoment();
+    const second = await lives(harness, 'Seattle', 2);
+    await harness.forget({ ids: [second] });
+
+    await harness.unforget({ ids: [first] });
+    const { statements } = await harness.recall({ activeOnly: false, limit: 50 });
+    expect(statements.find((s) => s.id === first)!.closure).toBeUndefined();
+    expect(statements.find((s) => s.id === second)!.closure).toBe('forgotten');
+  });
+
+  it('a copy fixed as never right since then stays never right', async () => {
+    harness = await makeMemoryHarness();
+    const h = harness;
+    const older = await lives(h, 'Seattle', 1);
+    await aMoment();
+    const fix = { id: older, about: 'user', relation: 'lives_in' };
+    const boston = await h.correct({ ...fix, value: 'Boston', reason: 'changed' });
+    await aMoment();
+    const [newer] = (
+      await engineRecord(h.bus, h.ctx(), [
+        {
+          about: `user:${ALICE}`,
+          relation: 'lives_in',
+          slot: 'lives_in',
+          value: 'Seattle',
+          when: new Date(Date.now() + 1000).toISOString(),
+          provenance: 'extracted',
+          ownerUserId: ALICE,
+        },
+      ])
+    ).records;
+    await aMoment();
+    await h.forget({ ids: [newer!.id] });
+    await aMoment();
+    await h.uncorrect({ id: boston.id, restore: older });
+    await aMoment();
+    await h.correct({ ...fix, value: 'Denver', reason: 'never-right' });
+    await aMoment();
+
+    await h.unforget({ ids: [newer!.id] });
+    const { statements } = await h.recall({ activeOnly: false, limit: 50 });
+    expect(statements.find((s) => s.id === older)!.closure).toBe('retracted');
+  });
+
+  it('Fix, Forget, Undo the Forget, Undo the Fix', async () => {
+    harness = await makeMemoryHarness();
+    const old = await lives(harness, 'seattle', 1);
+    const fixed = await harness.correct({
+      id: old,
+      about: 'user',
+      relation: 'lives_in',
+      value: 'Seattle',
+      reason: 'changed',
+    });
+    await harness.forget({ ids: [fixed.id] });
+    await harness.unforget({ ids: [fixed.id] });
+    await harness.uncorrect({ id: fixed.id, restore: old });
+    expect(await active(harness)).toEqual(['seattle']);
+  });
+});

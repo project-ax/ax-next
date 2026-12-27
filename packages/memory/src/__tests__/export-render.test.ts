@@ -74,8 +74,7 @@ describe('buildFactsExport — file inventory', () => {
 
 describe('buildFactsExport — never-true rows (TASK-624)', () => {
   // A row a person said was NEVER right must not be readable as a past truth
-  // from any export file, while a replaced row keeps its "(until …)" line and
-  // a forgotten row is unchanged.
+  // from any export file, while a replaced row keeps its "(until …)" line.
   it('drops a never-true row from every file and keeps the replaced one', () => {
     const out = buildFactsExport(
       [
@@ -83,7 +82,6 @@ describe('buildFactsExport — never-true rows (TASK-624)', () => {
         row({ value: 'Seattle', slot: 'lives_in', until: '2026-09-21T00:00:00.000Z', neverTrue: true, conversationId: 'c1' }),
         row({ about: 'acme-corp', value: 'Seattle-HQ', until: '2026-09-21T00:00:00.000Z', neverTrue: true }),
         row({ about: 'assistant', value: 'Seattle-note', until: '2026-09-21T00:00:00.000Z', neverTrue: true }),
-        row({ value: 'Forgotten-one', until: '2026-09-22T00:00:00.000Z' }),
         row({ id: 'd', value: 'Denver', slot: 'lives_in' }),
       ],
       PERSONAL,
@@ -99,18 +97,103 @@ describe('buildFactsExport — never-true rows (TASK-624)', () => {
       [...out.keys()].find((k) => String(k) === `${ROOT}/user/2026-09.md`)!,
     )!;
     expect(journal).toMatch(/Boston \(until 2026-09-20\)/);
-    expect(journal).toMatch(/Forgotten-one \(until 2026-09-22\)/);
     expect(journal).toContain('Denver');
   });
 
   it('a row with neverTrue absent or false is exported as before', () => {
     const out = buildFactsExport(
-      [row({ value: 'Kept', until: '2026-09-21T00:00:00.000Z', neverTrue: false })],
+      [row({ value: 'Kept', until: '2026-09-21T00:00:00.000Z', closedBy: 'x', neverTrue: false })],
       PERSONAL,
     );
     expect(out.get([...out.keys()].find((k) => String(k) === `${ROOT}/user/2026-09.md`)!)).toContain(
       'Kept (until 2026-09-21)',
     );
+  });
+});
+
+describe('buildFactsExport — forgotten rows', () => {
+  // The agent can read every one of these files, so a memory a person forgot
+  // may not sit in any of them, not even as a dated "(until …)" line.
+  it('drops a forgotten row from every file and keeps the replaced one', () => {
+    const gone = { until: '2026-09-22T00:00:00.000Z', conversationId: 'c1' };
+    const out = buildFactsExport(
+      [
+        row({ value: 'Boston', slot: 'lives_in', until: '2026-09-20T00:00:00.000Z', closedBy: 'd', conversationId: 'c1' }),
+        row({ id: 'd', value: 'Denver', slot: 'lives_in', conversationId: 'c1' }),
+        row({ value: 'Forgotten-home', slot: 'lives_in', ...gone }),
+        row({ value: 'Forgotten-note', ...gone }),
+        row({ about: 'assistant', value: 'Forgotten-answer', ...gone }),
+        row({ about: 'acme-corp', value: 'Forgotten-client', ...gone }),
+      ],
+      PERSONAL,
+    );
+    for (const [path, text] of out) {
+      expect(text, String(path)).not.toContain('Forgotten');
+    }
+    // Their only rows were forgotten, so these files are not made at all.
+    expect(paths(out).some((p) => p.includes('acme-corp'))).toBe(false);
+    expect(paths(out).some((p) => p.includes('/assistant/'))).toBe(false);
+    const journal = out.get([...out.keys()].find((k) => String(k) === `${ROOT}/user/2026-09.md`)!)!;
+    expect(journal).toContain('Boston (until 2026-09-20)');
+    expect(journal).toContain('Denver');
+  });
+
+  // "Seattle (until …)" is still Seattle.
+  describe('an older line holding the forgotten value goes too', () => {
+    const FORGOT = '2026-09-22T00:00:00.000Z';
+    const replaced = { until: '2026-09-15T00:00:00.000Z', closedBy: 'x' };
+    const all = (rows: ExportFact[]): string => [...buildFactsExport(rows, PERSONAL).values()].join('\n');
+
+    it('the same place, before and after living somewhere else', () => {
+      const text = all([
+        row({ value: 'Seattle, Washington', slot: 'lives_in', ...replaced }),
+        row({ value: 'Boston', slot: 'lives_in' }),
+        row({ value: 'Seattle', slot: 'lives_in', until: FORGOT }),
+      ]);
+      expect(text).toContain('Boston');
+      expect(text).not.toContain('Seattle');
+    });
+
+    it('the wording a Fix replaced, whichever of the two said more', () => {
+      const treated = (value: string, over: Partial<ExportFact>) =>
+        row({ relation: 'being treated for', value, ...over });
+      for (const [old, now] of [
+        ['depression', 'depression, since 2024'],
+        ['depression, since 2024', 'depression'],
+      ] as const) {
+        expect(all([treated(old, replaced), treated(now, { until: FORGOT })])).not.toContain('depression');
+      }
+    });
+
+    it('a different value, another subject and a memory saved after the Forget stay', () => {
+      const text = all([
+        row({ value: 'Boston', slot: 'lives_in', ...replaced }),
+        row({ about: 'sam', value: 'Seattle-of-Sam', slot: 'lives_in', ...replaced }),
+        row({ about: 'sam', value: 'Seattle', slot: 'works_in', ...replaced }),
+        row({ value: 'Seattle', slot: 'lives_in', until: FORGOT }),
+        row({
+          value: 'Seattle',
+          slot: 'lives_in',
+          recordedAt: '2026-09-25T00:00:00.000Z',
+          until: '2026-09-28T00:00:00.000Z',
+          closedBy: 'x',
+        }),
+      ]);
+      expect(text).toContain('Boston (until 2026-09-15)');
+      expect(text).toContain('Seattle-of-Sam');
+      expect(text).toContain('Seattle (until 2026-09-28)');
+    });
+
+    it('a current memory stays, even next to an older forgotten copy', () => {
+      // One Undo brings back one Forget. A copy forgotten earlier stays
+      // forgotten, and must not take the restored memory out of the files.
+      const text = all([
+        row({ value: 'Seattle', slot: 'lives_in' }),
+        row({ value: 'Seattle', slot: 'lives_in', until: FORGOT }),
+      ]);
+      expect(text).toContain('Seattle');
+      expect(text).not.toContain('(until');
+    });
   });
 });
 

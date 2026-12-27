@@ -80,6 +80,21 @@ export function isRetracted(row: Pick<SlotGroupRow, 'until' | 'neverTrue'>): boo
 }
 
 /**
+ * A row a person FORGOT: closed, with no successor and no never-right mark.
+ *
+ * The rules in this file don't read it: a forgotten value is not a stale one,
+ * so one saved again on purpose shows. What it does stop is the value coming
+ * back by itself. The export leaves the row out of every file
+ * (`export-render.ts`), and the observer drops a later restatement before it
+ * is written (`twins.ts`'s `hasForgottenTwin`).
+ *
+ * The row an Undo-for-Fix takes back looks the same, and is treated the same.
+ */
+export function isForgotten(row: Pick<SlotGroupRow, 'until' | 'closedBy' | 'neverTrue'>): boolean {
+  return row.until !== undefined && row.closedBy === undefined && row.neverTrue !== true;
+}
+
+/**
  * The retracted values of each `(about, slot)` chain, keyed by `key`.
  *
  * TASK-639 ruling (Vinay, 2026-09-28): a value a person marked never right
@@ -206,7 +221,7 @@ export function retractedRementionRows<T extends SlotGroupRow>(
 const TRAILING_PUNCTUATION = new Set(['.', '!', ',', ';', ':']);
 
 /** Case, whitespace and trailing punctuation don't make a value different. */
-function sameValue(value: string): string {
+export function sameValue(value: string): string {
   const collapsed = value.toLowerCase().replace(/\s+/g, ' ').trim();
   // Trailing punctuation stripped by a backwards scan, not `/[.!,;:]+$/`:
   // that regex backtracks quadratically on a long punctuation run that is
