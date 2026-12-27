@@ -15,9 +15,9 @@
 // the text goes into the system prompt verbatim, an injection signature hidden
 // in it is a system-prompt override primitive: it could disable the safety
 // floor, jailbreak the agent, or exfiltrate the runner's secrets through the
-// model. A signature is therefore a HARD refusal (unlike validator-skill's
-// skills:scan, which is accept-but-annotate — a quarantined skill is inert
-// until promoted, but identity text goes live on the next turn).
+// model. A signature is therefore a HARD refusal, for a person too (unlike
+// validator-skill's skills:scan, where a person who was warned about their skill
+// may save it anyway).
 //
 // This is a deliberate COPY of @ax/validator-skill's regexScan Layer 1
 // (Invariant #2 forbids the cross-plugin runtime import). If the two regex sets

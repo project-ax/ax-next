@@ -18,7 +18,7 @@ import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
 import type { PermissionRequest } from '@/server/types';
 import { grantKey, type WorkspaceGrant } from '@/lib/workspace-grant-store';
-import { grantTitle } from '@/lib/grant-copy';
+import { hostGrantTitle } from '@/lib/grant-copy';
 import { CONVERSATION_IN_SLACK } from '@/lib/conversation-read-only';
 import { expectDocumentOrder } from '@/test-utils/document-order';
 import { COMPOSER_HOLD_COPY } from '../decision-copy';
@@ -65,7 +65,7 @@ function renderConversation(over: Partial<ComponentProps<typeof AgentConversatio
 const field = () => screen.getByPlaceholderText('Message Quill');
 
 const hostReq: PermissionRequest = { kind: 'host', host: 'example.org', sessionId: 'sess-9' };
-const hostGrant: WorkspaceGrant = { key: grantKey(hostReq), request: hostReq, conversationId: 'c1', agentId: quill.id };
+const hostGrant: WorkspaceGrant = { key: grantKey(hostReq, quill.id), request: hostReq, conversationId: 'c1', agentId: quill.id };
 
 /** This thread points at the fixture's open row (`d-marcus`), so the composer holds. */
 const heldThread: ThreadMessage[] = [{ kind: 'approval', id: 'm-d-marcus', decisionId: 'd-marcus' }];
@@ -86,9 +86,16 @@ describe('AgentConversation — the footer under the transcript', () => {
     const region = screen.getByRole('group', { name: 'Permission requests for Quill' });
     expect(region).toHaveAttribute('data-consent-region');
     // The question sits inside the region that every answer hands focus back to (TASK-427)...
-    const question = within(region).getByText(grantTitle(hostReq));
+    const question = within(region).getByText(hostGrantTitle(hostReq));
     // ...and the region, question and all, comes before the field: a grant stops the agent until it's answered.
     expectDocumentOrder([region, question, field()]);
+  });
+
+  it('asks about a connector by this agent’s name', () => {
+    const request: PermissionRequest = { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'nothing' };
+    renderConversation({ grants: [{ key: grantKey(request, quill.id), request, conversationId: 'c1', agentId: quill.id }] });
+    const region = screen.getByRole('group', { name: 'Permission requests for Quill' });
+    expect(within(region).getByText('Let Quill use Help desk?')).toBeInTheDocument();
   });
 
   it('scrolls the grants box past a composer’s height', () => {

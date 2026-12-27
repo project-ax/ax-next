@@ -1282,7 +1282,8 @@ async function liveIds(store: ConnectorStore, input: LiveIdsInput): Promise<Live
   return { live: await store.liveIds(ids) };
 }
 
-async function resolveConnector(
+/** Only reads. Also what `ax-next admin preview-shared-skills` looks a connector up with. */
+export async function resolveConnector(
   store: ConnectorStore,
   input: ResolveInput,
 ): Promise<ResolveOutput> {

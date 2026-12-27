@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render as renderComponent, fireEvent, screen, within } from '@testing-library/react';
-import { AdminSidebar } from '../AdminSidebar';
+import { AdminSidebar, FIRST_SETTINGS_TAB } from '../AdminSidebar';
 
 function render(...args: Parameters<typeof renderComponent>) {
   const result = renderComponent(...args);
@@ -14,27 +14,27 @@ const noop = () => {};
 describe('AdminSidebar (role-aware Settings surface)', () => {
   it('shows its back label exactly as given, and is named for the same place', () => {
     render(
-      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="my team" />,
+      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="my team" />,
     );
     expect(screen.getByRole('button', { name: 'Back to my team' })).toHaveTextContent(/^my team$/);
   });
 
   it('renders the shared Sidebar', () => {
     render(
-      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
+      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
     );
     const aside = screen.getByRole('complementary', { name: 'Sidebar' });
     const nav = within(aside).getByRole('navigation', { name: 'Settings' });
     const back = within(aside).getByRole('button', { name: 'Back to Workspace' });
     expect(nav.contains(back)).toBe(false);
-    expect(within(nav).getByRole('button', { name: 'Skills' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Sites' })).toBeInTheDocument();
   });
 
   // The back button is the first stop in Tab order: before the Settings nav and
   // before every item in it.
   it('puts the back button before the Settings nav in DOM and Tab order', () => {
     render(
-      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
+      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
     );
     const back = screen.getByRole('button', { name: 'Back to Workspace' });
     const nav = screen.getByRole('navigation', { name: 'Settings' });
@@ -44,11 +44,12 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
     }
   });
 
-  it('shows the user tabs (Skills, Sites, Agents) — no Connectors, no separate Credentials tab', () => {
+  it('shows the user tabs (Sites, Agents) — no Connectors, no Skills, no separate Credentials tab', () => {
     render(
-      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
+      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
     );
-    expect(screen.getByText('Skills')).toBeInTheDocument();
+    // A person's skills are a page of the workspace's own; Settings has only the company's, for admins.
+    expect(screen.queryByText('Skills')).not.toBeInTheDocument();
     // Slice 2a: only admins define connectors, so Connectors moved to Admin and
     // the two site lists it used to carry got their own Settings page.
     expect(screen.getByText('Sites')).toBeInTheDocument();
@@ -63,7 +64,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
 
   it('hides admin tabs from non-admins (but NOT Agents — it is a user tab now)', () => {
     render(
-      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
+      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
     );
     expect(screen.queryByText('AI model keys')).not.toBeInTheDocument();
     expect(screen.queryByText('Teams')).not.toBeInTheDocument();
@@ -77,7 +78,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
   it('routes the Agents user tab to the agents tab id', () => {
     const onTabChange = vi.fn();
     render(
-      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={onTabChange} onBack={noop} backLabel="Workspace" />,
+      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={onTabChange} onBack={noop} backLabel="Workspace" />,
     );
     screen.getByText('Agents').click();
     expect(onTabChange).toHaveBeenCalledWith('agents');
@@ -130,7 +131,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
     expect(screen.getByRole('button', { name: 'Slack' }).getAttribute('aria-current')).toBe('page');
     unmount();
 
-    render(<AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />);
+    render(<AdminSidebar activeTab="sites" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />);
     expect(screen.queryByRole('button', { name: 'Slack' })).toBeNull();
   });
 
@@ -148,7 +149,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
   // grow a second entry.)
   it('shows Storage to everyone, not just admins', () => {
     render(
-      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
+      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="Workspace" />,
     );
     expect(screen.getByRole('button', { name: 'Storage' })).toBeInTheDocument();
   });
@@ -171,7 +172,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
   it('routes the Storage tab to the storage tab id', () => {
     const onTabChange = vi.fn();
     render(
-      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={onTabChange} onBack={noop} backLabel="Workspace" />,
+      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={onTabChange} onBack={noop} backLabel="Workspace" />,
     );
     screen.getByText('Storage').click();
     expect(onTabChange).toHaveBeenCalledWith('storage');
@@ -180,8 +181,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
   it('folds the catalog / admit-queue / connector-registry surfaces out of the nav', () => {
     // settings-unified epic: the duplicate admin Skills/Connectors surfaces
     // (Catalog, Skills awaiting review, Connector catalog) no longer have nav
-    // entries — their curation moves inline into the user Skills/Connectors
-    // tabs. Even for admins, none of these labels render.
+    // entries. Even for admins, none of these labels render.
     render(
       <AdminSidebar activeTab="providers" isAdmin onTabChange={noop} onBack={noop} backLabel="Workspace" />,
     );
@@ -193,30 +193,32 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
   it('fires onTabChange when a tab is clicked', () => {
     const onTabChange = vi.fn();
     render(
-      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={onTabChange} onBack={noop} backLabel="Workspace" />,
+      <AdminSidebar activeTab="sites" isAdmin onTabChange={onTabChange} onBack={noop} backLabel="Workspace" />,
     );
     screen.getByText('Skills').click();
     expect(onTabChange).toHaveBeenCalledWith('skills');
   });
 
-  it('the user "Sites" tab uses the sites id, where Connectors used to sit', () => {
+  it('Sites is the first tab, and uses the sites id', () => {
     const onTabChange = vi.fn();
     render(
-      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={onTabChange} onBack={noop} backLabel="Workspace" />,
+      <AdminSidebar activeTab="sites" isAdmin={false} onTabChange={onTabChange} onBack={noop} backLabel="Workspace" />,
     );
     const items = screen.getAllByRole('button').map((item) => item.textContent);
-    expect(items.indexOf('Sites')).toBe(items.indexOf('Skills') + 1);
+    expect(items.slice(0, 2)).toEqual(['Workspace', 'Sites']);
+    expect(FIRST_SETTINGS_TAB).toBe('sites');
     screen.getByText('Sites').click();
     expect(onTabChange).toHaveBeenCalledWith('sites');
   });
 
-  it('Connectors is the first Admin tab, for admins only', () => {
+  it('Connectors is the first Admin tab, then Skills, for admins only', () => {
     const onTabChange = vi.fn();
     render(
       <AdminSidebar activeTab="providers" isAdmin onTabChange={onTabChange} onBack={noop} backLabel="Workspace" />,
     );
     const items = screen.getAllByRole('button').map((item) => item.textContent);
-    expect(items.indexOf('Connectors')).toBe(items.indexOf('AI model keys') - 1);
+    expect(items.indexOf('Skills')).toBe(items.indexOf('Connectors') + 1);
+    expect(items.indexOf('AI model keys')).toBe(items.indexOf('Skills') + 1);
     expect(items.indexOf('Connectors')).toBeGreaterThan(items.indexOf('Storage'));
     screen.getByText('Connectors').click();
     expect(onTabChange).toHaveBeenCalledWith('connectors');
@@ -234,7 +236,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
 
 it('collapses Administration on personal screens and follows the active section', () => {
   const props = { isAdmin: true, onTabChange: noop, onBack: noop, backLabel: 'Workspace' };
-  const { rerender } = renderComponent(<AdminSidebar {...props} activeTab="skills" />);
+  const { rerender } = renderComponent(<AdminSidebar {...props} activeTab="sites" />);
   expect(screen.getByRole('button', { name: 'Administration' })).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByRole('button', { name: 'Models' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Administration' }));

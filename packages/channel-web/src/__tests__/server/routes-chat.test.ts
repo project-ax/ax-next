@@ -37,6 +37,7 @@ import {
   stopPostgresContainer,
   startTestContainer,
 } from '@ax/test-harness';
+import { messageText } from '../../lib/skill-line';
 import { createChannelWebServerPlugin } from '../../server/plugin';
 
 // ---------------------------------------------------------------------------
@@ -281,58 +282,6 @@ function chatRunMockPlugin(
   };
 }
 
-interface GrantCapture {
-  ctx: AgentContext;
-  input: { conversationId: string; userId: string; agentId: string; skillId: string };
-}
-
-// Module-level routing trace for the authored-first routing tests (Task 6).
-// Reset in beforeEach inside those tests.
-const grantTrace = { authored: [] as string[], catalog: [] as string[] };
-
-// Mock `agent:apply-capability-grant` (TASK-36). Channel-web declares it as a
-// hard `call`, so bootstrap's verifyCalls needs SOMEONE registered. Captures
-// the inputs so the decision-endpoint test can assert the resolved agentId +
-// userId thread through.
-//
-// Also registers `agent:apply-authored-capability-grant` (Task 6 / Phase 4
-// PR-B): skillId 'authored-draft' → {applied:true}, otherwise
-// {applied:false, reason:'not-authored'}. Both handlers push into grantTrace.
-function grantMockPlugin(captures: GrantCapture[]): Plugin {
-  return {
-    manifest: {
-      name: 'mock-grant',
-      version: '0.0.0',
-      registers: ['agent:apply-capability-grant', 'agent:apply-authored-capability-grant'],
-      calls: [],
-      subscribes: [],
-    },
-    init({ bus }) {
-      bus.registerService(
-        'agent:apply-capability-grant',
-        'mock-grant',
-        async (ctx, input: unknown) => {
-          const i = input as GrantCapture['input'];
-          grantTrace.catalog.push(i.skillId);
-          captures.push({ ctx, input: i });
-          return { attached: true };
-        },
-      );
-      bus.registerService(
-        'agent:apply-authored-capability-grant',
-        'mock-grant',
-        async (_c, input: unknown) => {
-          const i = input as { skillId: string };
-          grantTrace.authored.push(i.skillId);
-          return i.skillId === 'authored-draft'
-            ? { applied: true, respawned: false }
-            : { applied: false, reason: 'not-authored' };
-        },
-      );
-    },
-  };
-}
-
 let container: StartedPostgreSqlContainer;
 let connectionString: string;
 
@@ -384,7 +333,7 @@ interface BootResult {
   port: number;
   http: HttpServerPlugin;
   chatRunCaptures: ChatRunCapture[];
-  grantCaptures: GrantCapture[];
+  /** Which of the retired skill-grant hooks were reached. */
   approvalEffects: Array<{ ctx: AgentContext; input: unknown }>;
 }
 
@@ -524,40 +473,6 @@ function attachmentsStubPlugin(): Plugin {
   };
 }
 
-/**
- * Channel-web declares the Settings Connections skills hooks as hard calls
- * (TASK-42). These chat-route cases don't drive the connections surface, so
- * no-op registrations satisfy the bootstrap verifyCalls walk.
- */
-function skillsStubPlugin(): Plugin {
-  return {
-    manifest: {
-      name: 'mock-skills-stub',
-      version: '0.0.0',
-      registers: [
-        'skills:list',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
-        'skills:attach-for-user',
-      ],
-      calls: [],
-      subscribes: [],
-    },
-    init({ bus }) {
-      bus.registerService('skills:list', 'mock-skills-stub', async () => ({ skills: [] }));
-      bus.registerService('skills:list-user-attachments', 'mock-skills-stub', async () => ({
-        attachments: [],
-      }));
-      bus.registerService('skills:detach-for-user', 'mock-skills-stub', async () => ({
-        removed: false,
-      }));
-      bus.registerService('skills:attach-for-user', 'mock-skills-stub', async () => ({
-        created: false,
-      }));
-    },
-  };
-}
-
 async function boot(args: BootArgs): Promise<BootResult> {
   process.env.AX_HTTP_ALLOW_NO_ORIGINS = '1';
   const http = createHttpServerPlugin({
@@ -567,7 +482,6 @@ async function boot(args: BootArgs): Promise<BootResult> {
     allowedOrigins: args.allowedOrigins ?? [ALLOWED_ORIGIN],
   });
   const chatRunCaptures: ChatRunCapture[] = [];
-  const grantCaptures: GrantCapture[] = [];
   const approvalEffects: Array<{ ctx: AgentContext; input: unknown }> = [];
   const plugins: Plugin[] = [
     http,
@@ -584,7 +498,6 @@ async function boot(args: BootArgs): Promise<BootResult> {
     }),
     createConversationsPlugin({ purgeSweepIntervalMs: 0 }),
     chatRunMockPlugin(chatRunCaptures, args.dispatchRejects === true, args.refuseWith),
-    grantMockPlugin(grantCaptures),
   ];
   if (args.includeAttachments === true) {
     plugins.push(blobStorePlugin(), createAttachmentsPlugin(args.attachmentsConfig ?? {}));
@@ -594,7 +507,6 @@ async function boot(args: BootArgs): Promise<BootResult> {
     // registered for those hooks.
     plugins.push(attachmentsStubPlugin());
   }
-  plugins.push(skillsStubPlugin());
   if (args.includeDecisions) {
     plugins.push(createDecisionsPlugin({ sweepIntervalMs: 0 }), {
       manifest: {
@@ -615,7 +527,7 @@ async function boot(args: BootArgs): Promise<BootResult> {
   }
   plugins.push(createChannelWebServerPlugin({}));
   const harness = await createTestHarness({ plugins });
-  return { harness, port: http.boundPort(), http, chatRunCaptures, grantCaptures, approvalEffects };
+  return { harness, port: http.boundPort(), http, chatRunCaptures, approvalEffects };
 }
 
 const harnesses: TestHarness[] = [];
@@ -740,6 +652,23 @@ describe('@ax/channel-web POST /api/chat/messages', () => {
     });
     expect(again.status).toBeLessThan(500);
     expect((await readTitleRow(conversationId))?.title).toBe('Plan the offsite');
+  });
+
+  it('names a chat after what the person typed, not after the skills they picked for it', async () => {
+    const booted = await boot({
+      user: { id: 'userA', isAdmin: false },
+      allowedFor: new Set(['userA']),
+    });
+    harnesses.push(booted.harness);
+
+    const titleOf = async (text: string) => {
+      const r = await postMessage(booted.port, { conversationId: null, agentId: 'agt_test', contentBlocks: [{ type: 'text', text }] });
+      const { conversationId } = (await r.json()) as { conversationId: string };
+      return (await readTitleRow(conversationId))?.title;
+    };
+    expect(await titleOf(messageText('Plan the offsite', ['Compare quotes']))).toBe('Plan the offsite');
+    // Nothing typed: the line is all there is.
+    expect(await titleOf(messageText('', ['Compare quotes']))).toBe('Use the skill “Compare quotes”.');
   });
 
   it('leaves the hidden new-agent greeting untitled, for the title model', async () => {
@@ -1588,6 +1517,41 @@ describe('@ax/channel-web POST /api/chat/messages', () => {
     expect(got.conversation.activeReqId).toBe(body.reqId);
   });
 
+  it('12b. a follow-up turn whose session was replaced after the route read the row keeps the new one', async () => {
+    const booted = await boot({
+      user: { id: 'userA', isAdmin: false },
+      allowedFor: new Set(['userA']),
+    });
+    harnesses.push(booted.harness);
+    const { bus } = booted.harness;
+    const asOwner = booted.harness.ctx({ userId: 'userA' });
+    const { conversationId } = await bus.call<ConvCreateInput, ConvCreateOutput>(
+      'conversations:create', asOwner, { userId: 'userA', agentId: 'agt_test' },
+    );
+    await bus.call('conversations:bind-session', asOwner, { conversationId, sessionId: 'sess_old', reqId: 'req-priorprior01' });
+
+    // Right before the route's bind, another message's turn names the next sandbox.
+    const realCall = bus.call.bind(bus) as (...a: unknown[]) => Promise<unknown>;
+    let replaced = false;
+    const callSpy = vi.spyOn(bus, 'call').mockImplementation(async (hookName: string, ...rest: unknown[]) => {
+      if (hookName === 'conversations:bind-session' && !replaced) {
+        replaced = true;
+        await realCall(hookName, asOwner, { conversationId, sessionId: 'sess_new', reqId: 'req-otherother01' });
+      }
+      return realCall(hookName, ...rest);
+    });
+    const r = await postMessage(booted.port, {
+      conversationId, agentId: 'agt_test', contentBlocks: [{ type: 'text', text: 'follow-up' }],
+    });
+    callSpy.mockRestore();
+    expect(r.status).toBe(202);
+    const { reqId } = (await r.json()) as { reqId: string };
+    const got = await bus.call<unknown, { conversation: { activeSessionId: string | null; activeReqId: string | null } }>(
+      'conversations:get', asOwner, { conversationId, userId: 'userA' },
+    );
+    expect(got.conversation).toMatchObject({ activeSessionId: 'sess_new', activeReqId: reqId });
+  });
+
   it('13. (TASK-89) happy path: active_req_id is bound BEFORE the 202, binding exactly once (no added latency)', async () => {
     // The early bind is authoritative but must not cost the common case
     // anything: when the bind lands first try, the route calls
@@ -1749,25 +1713,6 @@ async function softDeleteConversation(
   }
 }
 
-// ---------------------------------------------------------------------------
-// POST /api/chat/permission-decision — apply a user-approved JIT capability
-// grant (TASK-36). Auth-gated + agent-ACL'd + scoped to the actor's own
-// conversation (agentId resolved from conversations:get, not the body) +
-// CSRF-guarded (origin/x-requested-with) by http-server.
-// ---------------------------------------------------------------------------
-
-async function postDecision(
-  port: number,
-  body: unknown,
-  opts: { headers?: Record<string, string> } = {},
-): Promise<Response> {
-  return fetch(`http://127.0.0.1:${port}/api/chat/permission-decision`, {
-    method: 'POST',
-    headers: opts.headers ?? HEADERS_OK,
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  });
-}
-
 /**
  * Mint a real conversation row tied to `agt_test` via the message route. The
  * row is owned by whichever user the harness was booted with (the message
@@ -1783,209 +1728,36 @@ async function createConversation(port: number): Promise<string> {
   return body.conversationId;
 }
 
-describe('@ax/channel-web POST /api/chat/permission-decision', () => {
-  it('auths, resolves the conversation owner + agent, and calls agent:apply-capability-grant', async () => {
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
-    });
-    harnesses.push(booted.harness);
-
-    const conversationId = await createConversation(booted.port);
-
-    const r = await postDecision(booted.port, { conversationId, skillId: 'linear' });
-    expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ ok: true, attached: true });
-
-    expect(booted.grantCaptures).toHaveLength(1);
-    const grant = booted.grantCaptures[0]!;
-    expect(grant.input).toEqual({
-      conversationId,
-      userId: 'userA',
-      agentId: 'agt_test',
-      skillId: 'linear',
-    });
-  });
-
-  it('401 when unauthenticated and never calls the grant', async () => {
-    const booted = await boot({ user: null, allowedFor: new Set() });
-    harnesses.push(booted.harness);
-    const r = await postDecision(booted.port, { conversationId: 'cnv-x', skillId: 'linear' });
-    expect(r.status).toBe(401);
-    expect(booted.grantCaptures).toHaveLength(0);
-  });
-
-  it('400 on a malformed body (missing skillId)', async () => {
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
-    });
-    harnesses.push(booted.harness);
-    const r = await postDecision(booted.port, { conversationId: 'cnv-1' });
-    expect(r.status).toBe(400);
-    expect(booted.grantCaptures).toHaveLength(0);
-  });
-
-  it('404 when the conversation is unknown / not owned by the actor', async () => {
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
-    });
-    harnesses.push(booted.harness);
-    const r = await postDecision(booted.port, {
-      conversationId: 'cnv-does-not-exist',
-      skillId: 'linear',
-    });
-    expect(r.status).toBe(404);
-    expect(booted.grantCaptures).toHaveLength(0);
-  });
-
-  it('403 (CSRF) on a foreign Origin', async () => {
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
-    });
-    harnesses.push(booted.harness);
-    const r = await postDecision(
-      booted.port,
-      { conversationId: 'cnv-1', skillId: 'linear' },
-      { headers: { 'content-type': 'application/json', origin: 'https://evil.example' } },
-    );
-    expect(r.status).toBe(403);
-    expect(booted.grantCaptures).toHaveLength(0);
-  });
-
-  it('routes an authored draft to agent:apply-authored-capability-grant', async () => {
-    grantTrace.authored.length = 0;
-    grantTrace.catalog.length = 0;
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
-    });
-    harnesses.push(booted.harness);
-    const conversationId = await createConversation(booted.port);
-    const res = await postDecision(booted.port, { conversationId, skillId: 'authored-draft' });
-    expect(res.status).toBe(200);
-    expect(grantTrace.authored).toContain('authored-draft');
-    expect(grantTrace.catalog).not.toContain('authored-draft');
-  });
-
-  it('falls back to the catalog grant when the skill is not an authored draft', async () => {
-    grantTrace.authored.length = 0;
-    grantTrace.catalog.length = 0;
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
-    });
-    harnesses.push(booted.harness);
-    const conversationId = await createConversation(booted.port);
-    const res = await postDecision(booted.port, { conversationId, skillId: 'catalog-skill' });
-    expect(res.status).toBe(200);
-    expect(grantTrace.authored).toContain('catalog-skill'); // tried authored first
-    expect(grantTrace.catalog).toContain('catalog-skill');  // then fell back
-  });
-});
-
 // ---------------------------------------------------------------------------
-// POST /api/chat/approve-authored-skill — early approval from "My Skills"
-// (TASK-83). Auth-gated + agent-ACL'd (agentId from the body, then resolved) +
-// CSRF-guarded. Fires the authored grant with NO conversationId.
+// The routes that gave one agent a skill, took it away, or listed what there
+// was to install. Every agent has its people's skills now, and `/api/skills` is
+// the one way to change one.
 // ---------------------------------------------------------------------------
 
-async function postApprove(
-  port: number,
-  body: unknown,
-  opts: { headers?: Record<string, string> } = {},
-): Promise<Response> {
-  return fetch(`http://127.0.0.1:${port}/api/chat/approve-authored-skill`, {
-    method: 'POST',
-    headers: opts.headers ?? HEADERS_OK,
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  });
-}
-
-describe('@ax/channel-web POST /api/chat/approve-authored-skill', () => {
-  it('auths, ACL-checks the agent, and fires the authored grant with NO conversationId', async () => {
-    grantTrace.authored.length = 0;
+describe('the routes that gave an agent a skill are gone', () => {
+  it.each([
+    ['POST', '/api/chat/permission-decision', { conversationId: 'cnv-1', skillId: 'linear' }],
+    ['POST', '/api/chat/approve-authored-skill', { agentId: 'agt_test', skillId: 'linear' }],
+    ['GET', '/api/chat/connections/agt_test', undefined],
+    ['POST', '/api/chat/connections/agt_test/skills', { skillId: 'linear' }],
+    ['DELETE', '/api/chat/connections/agt_test/skills/linear', undefined],
+    ['GET', '/api/chat/catalog-skills', undefined],
+  ])('%s %s answers 404 to a signed-in person', async (method, path, body) => {
     const booted = await boot({
       user: { id: 'userA', isAdmin: false },
       allowedFor: new Set(['userA']),
     });
     harnesses.push(booted.harness);
-
-    const r = await postApprove(booted.port, {
-      agentId: 'agt_test',
-      skillId: 'authored-draft',
-      shown: { hosts: ['api.linear.app'], slots: ['LINEAR_API_KEY'], npm: [], pypi: [] },
+    const r = await fetch(`http://127.0.0.1:${booted.port}${path}`, {
+      method,
+      headers: HEADERS_OK,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ ok: true });
-    expect(grantTrace.authored).toContain('authored-draft');
-  });
-
-  it('401 when unauthenticated', async () => {
-    const booted = await boot({ user: null, allowedFor: new Set() });
-    harnesses.push(booted.harness);
-    const r = await postApprove(booted.port, { agentId: 'agt_test', skillId: 'authored-draft' });
-    expect(r.status).toBe(401);
-  });
-
-  it('400 on a malformed body (missing skillId)', async () => {
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
+    // The web server's own answer for an address nobody has, not a handler's.
+    expect({ status: r.status, body: await r.text() }).toEqual({
+      status: 404,
+      body: '{"error":"not-found"}',
     });
-    harnesses.push(booted.harness);
-    const r = await postApprove(booted.port, { agentId: 'agt_test' });
-    expect(r.status).toBe(400);
-  });
-
-  it('403 when the actor cannot reach the agent (ownership gate)', async () => {
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(), // userA is allowed for nothing → forbidden
-    });
-    harnesses.push(booted.harness);
-    const r = await postApprove(booted.port, { agentId: 'agt_test', skillId: 'authored-draft' });
-    expect(r.status).toBe(403);
-  });
-
-  it('404 when the agent is not found', async () => {
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
-      notFound: new Set(['agt_missing']),
-    });
-    harnesses.push(booted.harness);
-    const r = await postApprove(booted.port, { agentId: 'agt_missing', skillId: 'authored-draft' });
-    expect(r.status).toBe(404);
-  });
-
-  it('409 (not-authored) when the skill is not one of the agent\'s pending drafts', async () => {
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
-    });
-    harnesses.push(booted.harness);
-    // 'catalog-skill' → the authored grant returns {applied:false}; early
-    // approval has no catalog fallback, so the route surfaces 409.
-    const r = await postApprove(booted.port, { agentId: 'agt_test', skillId: 'catalog-skill' });
-    expect(r.status).toBe(409);
-    expect(await r.json()).toEqual({ error: 'not-authored' });
-  });
-
-  it('403 (CSRF) on a foreign Origin', async () => {
-    const booted = await boot({
-      user: { id: 'userA', isAdmin: false },
-      allowedFor: new Set(['userA']),
-    });
-    harnesses.push(booted.harness);
-    const r = await postApprove(
-      booted.port,
-      { agentId: 'agt_test', skillId: 'authored-draft' },
-      { headers: { 'content-type': 'application/json', origin: 'https://evil.example' } },
-    );
-    expect(r.status).toBe(403);
   });
 });
 
@@ -2549,7 +2321,7 @@ describe('@ax/channel-web GET /api/chat/agents', () => {
   // with the caller (`isOwner: false`). This route lists the agents the caller
   // MANAGES, and that is the permanent rule (TASK-1247): every client reader
   // takes "listed and personal" as "mine" (the onboarding gate, Sites, Skills,
-  // Routines, self-improvement), so they stay off it. Only the workspace
+  // Routines), so they stay off it. Only the workspace
   // roster (`GET /api/workspace/state`) lists them. Team agents stay, owned
   // ones stay, and so does a row with no `isOwner` at all. The wire shape is
   // unchanged: no `isOwner` on it.

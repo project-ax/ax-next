@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { listChatAgents } from '../lib/agents.js';
 import {
-  getConnections,
-  detachConnectionSkill,
   getAllowedSites,
   revokeAllowedSite,
   listAllAllowedSites,
@@ -11,7 +9,7 @@ import {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('agents + connections wire clients', () => {
+describe('agents + allowed sites wire clients', () => {
   it('listChatAgents GETs /api/chat/agents', async () => {
     const fetchMock = vi.spyOn(global, 'fetch').mockResolvedValue(
       new Response(
@@ -33,36 +31,6 @@ describe('agents + connections wire clients', () => {
   it('listChatAgents throws an error carrying the status', async () => {
     vi.spyOn(global, 'fetch').mockResolvedValue(new Response(null, { status: 500 }));
     await expect(listChatAgents()).rejects.toMatchObject({ status: 500 });
-  });
-
-  it('getConnections GETs /api/chat/connections/:agentId (url-encoded)', async () => {
-    const fetchMock = vi.spyOn(global, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ agentId: 'a/1', skills: [] }), { status: 200 }),
-    );
-    const out = await getConnections('a/1');
-    expect(fetchMock).toHaveBeenCalledWith('/api/chat/connections/a%2F1', {
-      credentials: 'include',
-    });
-    expect(out).toEqual({ agentId: 'a/1', skills: [] });
-  });
-
-  it('detachConnectionSkill DELETEs with the CSRF header', async () => {
-    const fetchMock = vi
-      .spyOn(global, 'fetch')
-      .mockResolvedValue(new Response(null, { status: 204 }));
-    await detachConnectionSkill('a1', 'linear');
-    expect(fetchMock).toHaveBeenCalledWith('/api/chat/connections/a1/skills/linear', {
-      method: 'DELETE',
-      headers: { 'x-requested-with': 'ax-admin' },
-      credentials: 'include',
-    });
-  });
-
-  it('detachConnectionSkill throws on a non-204 error', async () => {
-    vi.spyOn(global, 'fetch').mockResolvedValue(new Response(null, { status: 500 }));
-    await expect(detachConnectionSkill('a1', 'linear')).rejects.toMatchObject({
-      status: 500,
-    });
   });
 
   it('getAllowedSites GETs /api/chat/allowed-sites/:agentId (url-encoded)', async () => {

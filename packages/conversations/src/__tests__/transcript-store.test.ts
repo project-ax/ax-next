@@ -173,6 +173,31 @@ describe('ConversationStore — transcript store (TASK-67)', () => {
     expect(await store.getTranscriptBytes('c5')).toBe(onDisk(rewritten));
   });
 
+  // One statement takes 65,535 parameters, and a line takes three.
+  it.each([21_845, 21_846, 60_000])('replaceTranscript takes %i lines, in their order', async (count) => {
+    const db = makeKysely();
+    await runConversationsMigration(db);
+    const store = createConversationStore(db);
+    await store.appendTranscriptLines('c5', 0, LINES);
+    const lines = Array.from({ length: count }, (_, i) => `{"n":${i}}`);
+    expect(await store.replaceTranscript('c5', lines)).toBe(count);
+    expect(await store.getTranscriptMaxSeq('c5')).toBe(count);
+    expect((await store.getTranscriptBytes('c5')) === onDisk(lines)).toBe(true);
+    // The next turn goes on from there.
+    expect(await store.appendTranscriptLines('c5', count, ['{"next":1}'])).toBe(count + 1);
+  }, 60_000);
+
+  it('replaceTranscript leaves the old lines when it fails half-way', async () => {
+    const db = makeKysely();
+    await runConversationsMigration(db);
+    const store = createConversationStore(db);
+    await store.appendTranscriptLines('c5', 0, LINES);
+    // Postgres refuses a NUL in a text. Only the last line has one.
+    const lines = [...Array.from({ length: 60_000 }, (_, i) => `{"n":${i}}`), 'a\0b'];
+    await expect(store.replaceTranscript('c5', lines)).rejects.toThrow('invalid byte sequence');
+    expect(await store.getTranscriptBytes('c5')).toBe(onDisk(LINES));
+  }, 60_000);
+
   it('projects per-line roles for the B3 detector (bookkeeping → null, tool_result → tool)', async () => {
     const db = makeKysely();
     await runConversationsMigration(db);

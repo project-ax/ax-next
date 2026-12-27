@@ -8,9 +8,8 @@ config when a runner starts and composed into the system prompt word for word.
 We're a regex scanner with one service — that's it.
 
 Text placed verbatim in the system prompt is a modification of the agent's own rules. So
-an injection signature is a HARD refusal (not the accept-but-annotate posture
-`validator-skill` uses for skill bodies — a quarantined skill is inert until promoted,
-but identity text goes live next turn).
+an injection signature is a HARD refusal, for a person too. (`validator-skill` only
+reports what it finds in a skill, and a person may save theirs anyway. Here nobody can.)
 
 ## Capability budget
 

@@ -1,5 +1,4 @@
 import { cleanPromptSubject, mrkdwnEscape, neutralizeSlackControls } from './format.js';
-import type { SkillReach } from './turn-registry.js';
 
 /**
  * Everything the bot says in Slack on its own behalf. Nothing else in this
@@ -33,9 +32,8 @@ import type { SkillReach } from './turn-registry.js';
  * `cleanPromptSubject`). Two lines frame
  * outside text as a subject, raw, cleaned where it is drawn: `hostSubject`
  * (a host past the egress proxy's HOST_RE, permission-prompts.ts) and
- * `skillSubject` (a catalog skill's id, the hosts it reaches and its
- * description, which can hold anything). Neither is ever mrkdwn, a
- * notification or a log.
+ * `connectorSubject` (a connector's name, which can hold anything). Neither
+ * is ever mrkdwn, a notification or a log.
  *
  * The `botRequest*`, `botLive*` and `botDeclined*` lines are a bot request's
  * DMs (TASK-1170; blocks.ts `botRequestBlocks`, bot-request-dms.ts). The
@@ -67,24 +65,6 @@ import type { SkillReach } from './turn-registry.js';
  * marked as one (format.ts `neutralizeSlackControls`).
  */
 const shown = (text: string, before = ''): string => mrkdwnEscape(neutralizeSlackControls(text, before));
-
-/** `a`, `a and b`, `a, b and c`: in the order given, each as given. */
-function listed(items: readonly string[]): string {
-  const last = items.length - 1;
-  return last < 1 ? items.join('') : `${items.slice(0, last).join(', ')} and ${items[last]}`;
-}
-
-/**
- * `skillSubject`'s clause for what a skill reaches (its hosts, and one
- * sentence when it downloads packages, never which: the web app's grant row
- * doesn't name them either), or null when there is nothing to name.
- */
-function reachClause(reach: SkillReach): string | null {
-  const downloads = 'will download some extra software from the internet';
-  if (reach.hosts.length === 0) return reach.downloads ? `which ${downloads}` : null;
-  const hosts = `which needs to reach ${listed(reach.hosts)}`;
-  return reach.downloads ? `${hosts}, and it ${downloads}` : hosts;
-}
 
 export const COPY = {
   notMapped: (origin: string) =>
@@ -173,6 +153,8 @@ export const COPY = {
   decisionAllowed: "Allowed. I'll pick it up in a moment.",
   decisionDone: 'Allowed, and done.',
   decisionAllowedNextTime: "Allowed. Ask me again and I'll do it.",
+  // From before agents offered skills on a card to read: that yes saves nothing. Today's row says the same of "your agent".
+  decisionAskForSkillAgain: 'Ask me for this skill again. You’ll get to read it first.',
   decisionDenied: "Denied. I won't do it.",
   decisionExpired: 'This request expired, so nothing happened.',
   decisionChanged: (todayLink: string) =>
@@ -201,7 +183,7 @@ export const COPY = {
     allowed sites is full, `hostAllowedListFull` or `hostEndedListFull` say
     that is why, so nobody retries it hoping it sticks. Neither names who
     can make room: the answer doesn't know whether the asker manages the
-    agent. A session ends when it idles (or when a skill's Allow retires
+    agent. A session ends when it idles (or when a connector's Allow retires
     it) while the chat goes on, so no line says "this chat". Nothing about
     a blocked host waits in Today, so none of them links there.
   */
@@ -214,56 +196,54 @@ export const COPY = {
   hostEndedListFull: "I couldn't keep it: my list of allowed sites is full. If I need it again, I'll ask.",
   hostDenied: "Okay. I won't connect to it.",
 
-  // ── A catalog skill the agent asked to use (permission-prompts.ts) ─────────
+  // ── A connector the agent asked to use (permission-prompts.ts) ─────────────
   /*
-    `skillSubject` is the prompt's subject, plain_text: the skill's id, then
-    what it reaches (its card's hosts, and one sentence when it downloads
-    packages), then the catalog skill's description as its card carries it,
-    all raw (the draw cleans the whole subject, once). The reach comes
-    BEFORE the description, so the subject's cap (PROMPT_SUBJECT_MAX) can
-    only ever cut the description, never a host. Hosts are offered for Allow
-    only when each passes HOST_RE and the subject up to the description
-    reads the same once cleaned (permission-prompts.ts `skillPromptFor`);
-    otherwise the subject leaves the reach out, and the person is sent to
-    the web app, which shows it whole. A reach with nothing in it (or none
-    given) reads as before. The id is no model text: the card only
-    fires after `skills:get` finds an exact catalog match, and a catalog id
-    is a manifest name, `^[a-z][a-z0-9-]{0,63}$` (skills-parser NAME_RE; the
-    broker's own SKILL_ID_RE is wider, and allows dots). It is still cleaned
-    and drawn as plain_text with the rest, never trusted for its shape. The id is what tells two skills with the same, or
-    no, description apart. A description with nothing printable in it reads
-    as a sentence of its own, not as a colon with nothing after it. Allow
-    attaches the skill for the person, and nothing reruns their message, so
-    `skillAllowed` asks them to send it again. A skill card waits in Today
-    too, so the two that send the person to the web app link Today.
-    `skillNeedsWeb` stands where the buttons would be when Slack can't take
-    the request (a key to enter, which Slack never collects, or a reach it
-    can't show whole);
-    `skillFailed` replaces them when an Allow couldn't connect it.
+    `connectorSubject` is the prompt's subject, plain_text: the connector's
+    name, or its id when nothing in the name can be printed. The name is
+    whatever the person who made the connector typed, so it is raw here and
+    cleaned where it is drawn. An added connector stays on the agent, for
+    everyone who uses it, so the subject says that it stays. Nothing reruns
+    the person's message, so `connectorAllowed` asks them to send it again.
+    The card waits in Today too, so the two that send the person to the web
+    app link Today. `connectorNeedsWeb` stands where the buttons would be when
+    adding it takes a sign-in or a key, neither of which Slack collects, or
+    when this deployment can't add one from Slack.
+    `connectorNotAllowed` is for an asker who can't change this agent's
+    connectors any more: the web app would refuse them too, so it links
+    nowhere.
   */
-  skillSubject: (skillId: string, description: string, reach?: SkillReach) => {
-    const lead = `Wants to start using the ${skillId} skill`;
-    const clause = reach === undefined ? null : reachClause(reach);
-    const blank = cleanPromptSubject(description) === '';
-    if (clause === null) return blank ? `${lead}.` : `${lead}: ${description}`;
-    return blank ? `${lead}, ${clause}.` : `${lead}, ${clause}. ${description}`;
-  },
-  skillAllowed: "Connected. Send your message again and I'll use it.",
-  skillDenied: "Okay. I won't use it.",
-  skillNeedsWeb: (todayLink: string) =>
-    `This one needs a key or a closer look first. Finish it in the web app: ${shown(todayLink)}`,
-  skillFailed: (todayLink: string) => `I couldn't connect it from here. Finish it in the web app: ${shown(todayLink)}`,
+  connectorSubject: (connectorId: string, name: string) =>
+    `Wants to use ${cleanPromptSubject(name) === '' ? connectorId : name}. Once allowed, it stays added.`,
+  connectorAllowed: "Added. Send your message again and I'll use it.",
+  connectorDenied: "Okay. I won't use it.",
+  connectorNotAllowed: 'Only someone who manages me can add it, so nothing changed.',
+  connectorNeedsWeb: (todayLink: string) =>
+    `This one needs a sign-in, a key or a closer look first. Finish it in the web app: ${shown(todayLink)}`,
+  connectorFailed: (todayLink: string) => `I couldn't add it from here. Finish it in the web app: ${shown(todayLink)}`,
+
   /*
-    After a turn's prompts, when it asked to use more skills than one reply
-    posts prompts for (PERMISSION_PROMPTS_PER_TURN_MAX; TASK-1155): how many
-    weren't shown, and that they wait in Today. Posted as markdown_text, so
-    Today is a Markdown link, as in `heldForSender`. Names no skill: it's a
-    count and the host-built link, so no outside text reaches it.
+    After a turn's prompts, when it asked for more connectors than
+    one reply posts prompts for (PERMISSION_PROMPTS_PER_TURN_MAX; TASK-1155):
+    how many weren't shown, and that they wait in Today. Posted as
+    markdown_text, so Today is a Markdown link, as in `heldForSender`. Names
+    none of them: it's a count and the host-built link, so no outside text
+    reaches it.
   */
-  moreSkillsInToday: (count: number, todayLink: string) =>
+  moreInToday: (count: number, todayLink: string) =>
     count === 1
-      ? `I also asked to use one more skill that I couldn't show here. It's waiting for you in [Today](${todayLink}).`
-      : `I also asked to use ${count} more skills that I couldn't show here. They're waiting for you in [Today](${todayLink}).`,
+      ? `I also asked for one more thing that I couldn't show here. It's waiting for you in [Today](${todayLink}).`
+      : `I also asked for ${count} more things that I couldn't show here. They're waiting for you in [Today](${todayLink}).`,
+
+  // ── A skill the agent offered (turn.ts) ───────────────────────────────────
+  /*
+    After the reply: where the person reads it and says yes. Neither line can
+    say what the skill is called or does, because each takes the link alone.
+    In a DM it is a message (markdown_text). In a channel only the person it
+    is for sees it (mrkdwn, so a bare URL): nobody else there is told that
+    there is one.
+  */
+  skillOffer: (link: string) => `I've written it up as a skill. Have a look and save it here: [Open it](${link})`,
+  skillOfferPrivate: (link: string) => `I've written it up as a skill. Have a look and save it here: ${shown(link)}`,
 
   // ── A channel mention's private lines (mrkdwn, shown only to its sender) ──
   /*
@@ -321,7 +301,7 @@ export const COPY = {
   // The admin DM's notification and fallback: it names nobody.
   botRequestAsked: "Someone asked for an agent's own Slack bot.",
   /*
-    The DM's subject, plain_text only (like hostSubject and skillSubject): the
+    The DM's subject, plain_text only (like hostSubject and connectorSubject): the
     requester's display name, the bot's name and the agent's name are all from
     outside, so they are raw here and cleaned where the section is drawn. The
     agent is left out when it can't be named.

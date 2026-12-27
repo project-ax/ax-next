@@ -660,7 +660,6 @@ describe('store sharing rows (TASK-1246)', () => {
       await store.getById(personal.id),
       (await store.listReachable({ userId: 'u1', teamIds: [], everyone: false }))[0],
       await store.update(personal.id, validateUpdatePatch({ displayName: 'Renamed' }, vctx)),
-      await store.setSkillAttachments(personal.id, []),
       (await store.attachConnector(personal.id, 'gh')).agent,
     ];
     for (const read of personalReads) {
@@ -670,7 +669,6 @@ describe('store sharing rows (TASK-1246)', () => {
       team,
       await store.getById(team.id),
       await store.update(team.id, validateUpdatePatch({ displayName: 'Renamed' }, vctx)),
-      await store.setSkillAttachments(team.id, []),
     ];
     for (const read of teamReads) {
       expect(read).toMatchObject({ id: team.id, shared: true });

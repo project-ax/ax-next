@@ -311,6 +311,7 @@ import type { ThreadArtifact } from '../lib/workspace-types.js';
 import { AGENT_ABILITIES, isOpenDecision, ROUTINE_DECISION_OPERATIONS } from '../lib/workspace-types.js';
 import { byVerdict } from '../lib/permission-frames.js';
 import { fenceBlock, fenceLine } from '../lib/fence-line.js';
+import { shownText } from '../lib/skill-line.js';
 import { isShowVisualToolName, visualFromToolResult } from '../lib/visual-result.js';
 // A proposed task's schedule in words (TASK-906), and a task page's header
 // phrase (TASK-910). Pure, no DOM, and it imports its own sibling relatively,
@@ -361,6 +362,7 @@ import {
   shapeSteps,
   STEP_INTENT_MAX_CHARS,
   stepDetail,
+  stepSkill,
   type LiveHolds,
   type WorkspaceStepStatus,
   type WorkspaceToolCall,
@@ -378,6 +380,8 @@ import {
   withoutDeclinedGrants,
   type DeclinableGrantKind,
 } from './grant-declines.js';
+import { connectorAsksIn, dropAnsweredConnectorCards } from './connector-cards.js';
+import { isConnectorId } from './connector-id.js';
 import type { PermissionRequest } from './types.js';
 import { listTeamIdsForUser, type RouteRequest, type RouteResponse } from './routes-chat.js';
 // TASK-1014 — a download streams the whole file, a range at a time, through
@@ -792,9 +796,10 @@ interface ConversationsGetInput {
  *
  * Narrowed to what this surface draws: `turn-error` (TASK-498).
  * `permission-card` rides the same array and is deliberately
- * NOT read here — the in-thread approval card is already built from the
+ * NOT drawn from here — the in-thread approval card is already built from the
  * decisions queue (`approvalMessages` below), and a second producer for one
- * row is exactly the drift invariant 4 forbids.
+ * row is exactly the drift invariant 4 forbids. A connector's card is read for
+ * WHEN it was asked, and nothing else (`connectorAsksIn`).
  *
  * `payload` is opaque and UNTRUSTED (it is the host's own frame body, which
  * for a turn-error carries model/provider vocabulary). Every field is checked
@@ -1216,10 +1221,9 @@ export interface GrantsResponse {
 export interface DeclineGrantRequest {
   /** The agent that asked. Validated against the pending card, never trusted. */
   agentId: string;
-  /** `skill`. Host cards are turn-scoped and not declinable, and slice 2c
-   *  removed the in-chat connector card. */
+  /** `connector`. Host cards are turn-scoped and not declinable. */
   kind: DeclinableGrantKind;
-  /** The skill id the card named. */
+  /** The connector id the card named. */
   subjectId: string;
 }
 
@@ -1232,16 +1236,16 @@ export interface DeclineGrantResponse {
 /**
  * Validate a decline body. Nothing here is trusted beyond its shape — the
  * handler still requires the triple to match a grant genuinely pending for the
- * caller before it writes. `kind` is checked against the one literal rather
- * than cast, so any other value (`host`, a pre-2c `connector`, or anything
- * invented) is a 400 and not a key in a namespace nobody meant to create.
+ * caller before it writes. `kind` is checked against the literal rather
+ * than cast, so any other value (`host`, or anything invented) is a 400 and
+ * not a key in a namespace nobody meant to create.
  */
 function readDeclineBody(parsed: unknown): DeclineGrantRequest | null {
   if (typeof parsed !== 'object' || parsed === null) return null;
   const { agentId, kind, subjectId } = parsed as Record<string, unknown>;
   if (typeof agentId !== 'string' || agentId.length === 0) return null;
   if (typeof subjectId !== 'string' || subjectId.length === 0) return null;
-  if (kind !== 'skill') return null;
+  if (kind !== 'connector') return null;
   return { agentId, kind, subjectId };
 }
 
@@ -1371,6 +1375,13 @@ export interface AgentDetail {
   origin: string | null;
   /** Reconstructed from that conversation's turns. */
   thread: ThreadMessage[];
+  /**
+   * The connectors the agent asked to use in that conversation, and whether
+   * the person has said anything since (`connectorAsksIn`). A card answered
+   * somewhere else reads it before it picks the turn back up. Ids only: the
+   * cards themselves come from `GET /api/workspace/grants`.
+   */
+  connectorAsks: { connectorId: string; followed: boolean }[];
   /**
    * How the approval read behind `thread` went — the read that decides whether
    * the thread carries approval cards at all.
@@ -1714,13 +1725,6 @@ interface McpOauthRemoveSharedSignInOutput {
 }
 
 const AGENT_CONNECTOR_SOURCES: readonly AgentConnectorSource[] = ['attached', 'legacy-owned'];
-
-/** Same slug rule @ax/connectors and @ax/agents enforce; checked here so a
- *  malformed id is a 400 before any hook runs. */
-const CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
-function isConnectorId(v: unknown): v is string {
-  return typeof v === 'string' && v.length > 0 && v.length <= 128 && CONNECTOR_ID_RE.test(v);
-}
 
 /**
  * TASK-761 — does this agent's runner give the model connector tools at all?
@@ -2219,9 +2223,8 @@ interface InventoryStatusBatchOutput {
  * read under the caller, in the order the session folds it — so the rail can
  * say so before a session even starts. It is a mirror, not a second decision:
  * the orchestrator's fold stays the enforcement, and keeping this in step is
- * pinned on both sides (connector-union.ts names this function). Skill-referenced
- * connectors fold AFTER this list, so they can never take a namespace from a
- * connector on it.
+ * pinned on both sides (connector-union.ts names this function). This list is
+ * every connector a session can have.
  */
 function connectorsNotLoaded(out: ConnectorsListEffectiveOutput): Set<string> {
   const notLoaded = new Set<string>();
@@ -2915,6 +2918,9 @@ function wireTask(stored: StoredDecision): DecisionTask | null {
   return { action: proposal.action, kind, name, instructions, goodWhen, checksIn };
 }
 
+/** Tools we took out, which a question asked before then may still name. Nothing can run them, so a yes changes nothing. */
+const RETIRED_TOOLS: ReadonlySet<string> = new Set(['request_capability', 'search_catalog']);
+
 export function toWireDecision(stored: StoredDecision, eligible = false, checkIn: CheckInSource | null = null): Decision {
   const freshnessLabel = fenceLine(stored.freshness?.label, DECISION_LABEL_MAX_CHARS);
   const previewBody = fenceLine(stored.preview?.body, DECISION_PREVIEW_BODY_MAX_CHARS);
@@ -2935,6 +2941,9 @@ export function toWireDecision(stored: StoredDecision, eligible = false, checkIn
     consentGranted: stored.consentGranted ?? null,
     routineOutcome: stored.routineOutcome ?? null,
     routineOperation: ROUTINE_DECISION_OPERATIONS.find(name => name === stored.call?.name) ?? null,
+    toolRetired: RETIRED_TOOLS.has(stored.call?.name ?? ''),
+    // The tool isn't held any more, so every question that names it is an old one.
+    oldSkillQuestion: stored.call?.name === 'skill_propose',
     // A predicate with no readable label is not a claim we can put in front of
     // anyone, so the whole predicate goes rather than half of it. `kind` and
     // `value` are opaque tokens the UI never parses or prints — see
@@ -3913,13 +3922,18 @@ function isBenignConversationRead(err: unknown): boolean {
  * this filter rather than a relaxation of it.
  */
 function renderableText(blocks: TurnBlock[]): string {
+  return textAsSent(blocks).trim();
+}
+
+/** The same, to the last space: `shownText` reads the empty line a message can start with. */
+function textAsSent(blocks: TurnBlock[]): string {
   const parts: string[] = [];
   for (const b of blocks) {
     if (b.type === 'text' && typeof b.text === 'string' && b.text.length > 0) {
       parts.push(b.text);
     }
   }
-  return parts.join('\n\n').trim();
+  return parts.join('\n\n');
 }
 
 /**
@@ -3996,6 +4010,7 @@ function turnToolCalls(
       name: block.name,
       phrase: block.activityPhrase,
       detail: stepDetail(block.input),
+      skill: stepSkill(block.name, block.input),
       intent: intents.get(block.id),
       status,
     });
@@ -4244,6 +4259,9 @@ function buildThread(
   // (which agent-controlled code produces). `null` = the store couldn't be
   // read: no cards, rather than trusting the claim.
   verified: VerifiedArtifacts = new Map(),
+  // Whether people write in this conversation here, where skills are picked. In
+  // Slack nobody picks any, so a line that looks like it was typed.
+  writtenHere = true,
 ): ThreadMessage[] {
   const dated: Array<{ at: string; msg: ThreadMessage }> = [];
   const out: ThreadMessage[] = [];
@@ -4357,12 +4375,14 @@ function buildThread(
       ) {
         continue;
       }
+      const shown = writtenHere ? shownText(textAsSent(blocks)) : text;
       dated.push({
         at: turn.createdAt,
         msg: {
           kind: 'user',
           id: turn.turnId,
-          text,
+          text: shown,
+          ...(shown === text ? {} : { asSent: text }),
           ...(attachments.length > 0 ? { attachments } : {}),
         },
       });
@@ -7397,6 +7417,15 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       const userId = await authOr401(bus, initCtx, req, res);
       if (userId === null) return;
 
+      if (buffer !== undefined) {
+        // A connector card is answered once its agent has the connector,
+        // wherever that was done, so those go before anything is read out.
+        await dropAnsweredConnectorCards(
+          { bus, initCtx, buffer },
+          userId,
+          buffer.pendingGrantsForUser(userId),
+        );
+      }
       const rows = buffer?.pendingGrantsForUser(userId) ?? [];
       res.status(200).json({
         // The filter is SHARED with the SSE replay (grant-declines.ts) — two
@@ -7548,8 +7577,8 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       // Every segment of the marker is authoritative by now: `userId` is the
       // authenticated caller, `agentId` comes off the matched card, and the
       // match above required `kind` and `subjectId` to EQUAL that card's own
-      // (`card.kind`, `card.skillId`) — so the body's
-      // copies are the card's values, checked rather than taken on trust.
+      // (`grantSubjectId`) — so the body's copies are the card's values,
+      // checked rather than taken on trust.
       await recordGrantDecline(bus, initCtx, {
         userId,
         agentId: pending.agentId,
@@ -8475,7 +8504,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         there would read as if the person had said it.
 
         And no `withMemoryUsed` (decisions row 6): routine runs record no
-        recall receipts, so it would add nothing, and the memory chip it adds
+        recall receipts, so it would add nothing, and the list it adds
         edits memory, which a read-only page has no business offering.
       */
       const thread = [
@@ -8538,6 +8567,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       let threadConversationId: string | null = null;
       let liveReqId: string | null = null;
       let threadOrigin: string | null = null;
+      let connectorAsks: AgentDetail['connectorAsks'] = [];
       let decisionsRead: WorkspaceReadStatus = 'ok';
       // Read whether or not there is a thread yet: the live panel needs it for
       // the first turn too (TASK-744).
@@ -8590,6 +8620,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
           liveReqId = got.conversation.activeReqId ?? null;
           const origin = got.conversation.origin;
           threadOrigin = typeof origin === 'string' ? origin : null;
+          connectorAsks = connectorAsksIn(got.turns ?? [], got.displayEvents ?? []);
           /*
             The still-open decisions raised in THIS conversation, as cards at
             the end of the thread. They go last because that is where they
@@ -8617,7 +8648,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
           decisionsRead = approvals.status;
           thread = [
             ...buildThread(got.turns ?? [], got.displayEvents ?? [], approvals.live, connectors,
-              await verifiedArtifacts(got.turns ?? [], agentId, userId)),
+              await verifiedArtifacts(got.turns ?? [], agentId, userId), threadOrigin === 'web'),
             ...approvals.messages,
           ];
           thread = await withMemoryUsed(
@@ -8658,6 +8689,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         liveReqId,
         origin: threadOrigin,
         thread,
+        connectorAsks,
         decisions: { status: decisionsRead },
         past,
         latest,

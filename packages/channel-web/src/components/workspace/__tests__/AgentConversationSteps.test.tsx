@@ -33,6 +33,8 @@ function renderThread(
     conversationId: 'c1',
     decisions: [],
     readOnly: false,
+    // As the page has it: at work for as long as a reply has no time.
+    streaming: thread.some((m) => 'at' in m && m.at === ''),
     onSend: vi.fn(),
     onApprove: vi.fn(),
     onDismiss: vi.fn(),

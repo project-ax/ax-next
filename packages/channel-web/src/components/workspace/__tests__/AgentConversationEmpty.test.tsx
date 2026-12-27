@@ -40,15 +40,12 @@ const quill: WorkspaceAgent = {
  * it is already a fixture somebody wrote for another reason.
  */
 const routedGrant: WorkspaceGrant = {
-  key: 'skill:linear',
+  key: 'connector:a-quill:linear',
   request: {
-    kind: 'skill',
-    skillId: 'linear',
-    description: 'File and read Linear issues',
-    hosts: ['api.linear.app'],
-    slots: [
-      { slot: 'api_key', kind: 'api-key', account: 'linear', haveExisting: true },
-    ],
+    kind: 'connector',
+    connectorId: 'linear',
+    name: 'Linear',
+    needs: 'nothing',
   } satisfies PermissionRequest,
   agentId: 'a-quill',
   conversationId: 'cnv-1',

@@ -16,9 +16,8 @@ const EXECUTE_HOOK = `tool:execute:${CONNECTOR_PROPOSE_TOOL_NAME}` as const;
 // Re-validated independently at this trust boundary (I2/I5): the tool never
 // trusts the model's connectorId/keyMode shape before handing the draft to the
 // `connectors:install-authored` hook, which re-validates authoritatively. This is
-// a coarse shape gate (a recoverable author error the model can fix), mirroring
-// request_capability's SKILL_ID_RE check — NOT the full grammar (the hook owns
-// that). The grammar mirror is loose-but-present so a blank/missing id fails here
+// a coarse shape gate (a recoverable author error the model can fix), like
+// request_connector's id check — NOT the full grammar (the hook owns that). The grammar mirror is loose-but-present so a blank/missing id fails here
 // with a clear message instead of a generic hook reject.
 const CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9_-]{0,127}$/;
 const KEY_MODES = new Set(['personal', 'workspace']);
@@ -174,8 +173,8 @@ function normalizeInput(raw: unknown): ConnectorProposeInput {
  * TASK-95 (connectors-first-class, design Phase 2) — host-side plugin that adds
  * the `connector_propose` tool. Unlike `@ax/tool-skill-propose` (which registers
  * only a descriptor; a sandbox executor reads the draft dir), the connector
- * tool's args are pure structured JSON, so the executor runs HOST-side — mirror
- * of `@ax/skill-broker`'s `request_capability`. It reads the (user, agent) scope
+ * tool's args are pure structured JSON, so the executor runs HOST-side, like
+ * `@ax/skill-broker`'s `request_connector`. It reads the (user, agent) scope
  * from the trusted tool ctx (the IPC server stamped it from the runner's bound
  * session) and calls the `connectors:install-authored` hook (TASK-94), which
  * files a PENDING request (zero reach) for a workspace admin to set up.
@@ -254,7 +253,7 @@ export function createToolConnectorProposePlugin(): Plugin {
 
           // Scope is host-derived (toolCtx), NEVER from the model input: a runner
           // can't author a connector into a foreign agent's namespace. Same
-          // posture as request_capability (reads toolCtx.userId) + the
+          // posture as request_connector (reads toolCtx.userId) + the
           // skill.propose IPC handler (derives owner/agent from the session row).
           try {
             const out = await bus.call<

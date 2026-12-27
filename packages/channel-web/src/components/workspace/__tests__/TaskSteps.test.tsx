@@ -107,6 +107,12 @@ async function choose(stepText: string, item: 'Edit' | 'Delete') {
   fireEvent.click(await screen.findByRole('menuitem', { name: item }));
 }
 
+/** Its Delete is sent and drawn. The request goes first: a press between the two still opens the menu. */
+async function deleteIsOut(stepText: string) {
+  await waitFor(() => expect(options(stepText)).toHaveAttribute('aria-disabled', 'true'));
+  expect(setStepsMock).toHaveBeenCalledTimes(1);
+}
+
 /** Chooses Edit on a step and waits for its editor, in its own row (another may still be open). */
 async function edit(stepText: string): Promise<HTMLInputElement> {
   const row = box(stepText).closest('li')!;
@@ -752,7 +758,7 @@ describe('TaskSteps: a change on its way (TASK-956)', () => {
     setStepsMock.mockReturnValueOnce(d.promise);
     renderSteps();
     await choose('Tell the team', 'Delete');
-    await waitFor(() => expect(setStepsMock).toHaveBeenCalledTimes(1));
+    await deleteIsOut('Tell the team');
     const trigger = options('Tell the team');
     expect(trigger).not.toBeDisabled();
     expect(trigger).toHaveAttribute('aria-disabled', 'true');
@@ -798,7 +804,7 @@ describe('TaskSteps: a change on its way (TASK-956)', () => {
     setStepsMock.mockReturnValueOnce(d.promise);
     renderSteps();
     await choose('Tell the team', 'Delete');
-    await waitFor(() => expect(setStepsMock).toHaveBeenCalledTimes(1));
+    await deleteIsOut('Tell the team');
     fireEvent.keyDown(options('Tell the team'), { key: 'ArrowDown' });
     await act(async () => d.reject(new WorkspaceApiError('/x', 503)));
     expect(screen.getByRole('alert').textContent).toBe(UNCONFIRMED);

@@ -48,7 +48,9 @@
 //                           splitSkillMd) + the neutral capability shape
 //                           (Capabilities, plus CapabilitySlot, McpServerSpec,
 //                           PackagesSpec; SkillCapabilities is a back-compat
-//                           alias of Capabilities). No @ax/core dependency —
+//                           alias of Capabilities). Its only @ax imports are
+//                           @ax/core/surface-text and @ax/core/humanize, which
+//                           import nothing from the kernel —
 //                           shared between @ax/skills (host-side store) and
 //                           @ax/agents (future scanner), and the home of the
 //                           shared shape a future connector references without

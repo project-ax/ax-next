@@ -9,13 +9,13 @@
  */
 import { useEffect, useState } from 'react';
 import { AdminShell, type AdminShellProps } from '../AdminShell';
-import type { AdminTabId } from '../AdminSidebar';
+import { FIRST_SETTINGS_TAB, type AdminTabId } from '../AdminSidebar';
 import { subscribePath } from '@/lib/app-history';
 import { LeaveGuardHost } from '@/lib/leave-guard';
 import { parseSettingsRoute, type SettingsRoute } from '@/lib/settings-route';
 
 export function RoutedAdminShell({
-  initialTab = 'skills',
+  initialTab = FIRST_SETTINGS_TAB,
   initialRoute,
   ...props
 }: Omit<AdminShellProps, 'route' | 'onNavigate'> & { initialTab?: AdminTabId; initialRoute?: SettingsRoute }) {

@@ -154,11 +154,8 @@ export interface PolicyRule {
    *
    * ONLY for a tool that grants nothing itself, and whose way of asking is
    * its OWN card in front of the person, where Allow on that card is what
-   * grants. (`request_capability` also files a cold-start request for an
-   * admin on an id the catalog doesn't have: zero reach, and the same thing
-   * `search_catalog`, an `allow`, does.) Holding that call in an
-   * attended turn asks the same person the same question twice, and the first
-   * time with less to go on. NEVER on a tool that acts by itself: there the
+   * grants. Holding that call in an attended turn asks the same person the
+   * same question twice, and the first time with less to go on. NEVER on a tool that acts by itself: there the
    * hold is the only question anybody is asked, and an attended turn is
    * exactly when it has to be asked.
    *
@@ -781,7 +778,7 @@ export const EvaluateResultSchema = z.object({
   effect: z.array(ToolEffectSchema),
   // The same strip hazard (TASK-1135). Delete this line and the field vanishes
   // on the way out of the bus. That fails safe, because `@ax/decisions` holds
-  // again, but silently: every attended `request_capability` asks twice
+  // again, but silently: every attended `request_connector` asks twice
   // again. `tool-policy.canary.test.ts` notices.
   //
   // `z.literal(true)` and not `z.boolean()`: the only other spelling is

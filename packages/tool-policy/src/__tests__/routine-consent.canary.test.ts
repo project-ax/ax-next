@@ -85,7 +85,7 @@ describe('durable routine consent registered services (Postgres)', () => {
       expect((await evaluate(h2, name, actor(h2, 'alice', 'agent-2'))).verdict).toBe('hold');
       expect((await evaluate(h2, name, actor(h2), 'agent-2')).verdict).toBe('hold');
     }
-    for (const name of ['routine_delete', 'routine_fire_now', 'request_capability']) expect((await evaluate(h2, name)).verdict).toBe('hold');
+    for (const name of ['routine_delete', 'routine_fire_now', 'request_connector']) expect((await evaluate(h2, name)).verdict).toBe('hold');
     const rail = await h2.bus.call<unknown, ListCapabilitiesOutput>('tool-policy:list-capabilities', actor(h2), { agentId: 'agent-1' });
     expect(rail.rows.find(r => r.source === 'rule:routines.create')).toMatchObject({ verdict: 'allow', provenance: 'grant', capability: 'create routines', conditional: true });
     expect(rail.rows.find(r => r.source === 'rule:routines.fire-now')).toMatchObject({ verdict: 'hold', effect: ['spends', 'outward'] });

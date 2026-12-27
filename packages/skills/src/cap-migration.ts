@@ -23,6 +23,7 @@ import { load as yamlLoad } from 'js-yaml';
 import type { Kysely } from 'kysely';
 import type { AgentContext } from '@ax/core';
 import { buildSkillManifestYaml } from '@ax/skills-parser';
+import { lockCompanysSkills, lockPersonsSkills } from './locks.js';
 import type { SkillsDatabase } from './migrations.js';
 
 // Shape of the legacy `capabilities:` block, extracted from the stored YAML only
@@ -157,20 +158,29 @@ export async function migrateSkillCapabilitiesToConnectors(
         ownerUserId,
       });
     }
-    // The body lives in a separate column, so we only touch manifest_yaml.
+    // The body lives in a separate column, so we only touch manifest_yaml. And only
+    // if it still says what was read: another host may be writing already.
     if (table === 'skills_v1_skills') {
-      await db
-        .updateTable('skills_v1_skills')
-        .set({ manifest_yaml: result.manifestYaml, updated_at: new Date() })
-        .where('skill_id', '=', row.skill_id)
-        .execute();
+      await db.transaction().execute(async (tx) => {
+        await lockCompanysSkills(tx);
+        await tx
+          .updateTable('skills_v1_skills')
+          .set({ manifest_yaml: result.manifestYaml, updated_at: new Date() })
+          .where('skill_id', '=', row.skill_id)
+          .where('manifest_yaml', '=', row.manifest_yaml)
+          .execute();
+      });
     } else {
-      await db
-        .updateTable('skills_v1_user_skills')
-        .set({ manifest_yaml: result.manifestYaml, updated_at: new Date() })
-        .where('owner_user_id', '=', ownerUserId)
-        .where('skill_id', '=', row.skill_id)
-        .execute();
+      await db.transaction().execute(async (tx) => {
+        await lockPersonsSkills(tx, ownerUserId);
+        await tx
+          .updateTable('skills_v1_user_skills')
+          .set({ manifest_yaml: result.manifestYaml, updated_at: new Date() })
+          .where('owner_user_id', '=', ownerUserId)
+          .where('skill_id', '=', row.skill_id)
+          .where('manifest_yaml', '=', row.manifest_yaml)
+          .execute();
+      });
     }
     migrated++;
   }

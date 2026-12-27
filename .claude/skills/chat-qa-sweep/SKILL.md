@@ -70,33 +70,20 @@ preconditions  →  happy-path battery  →  fault battery  →  report
 1. **Preconditions.** Cluster up, chat surface loads, signed in. Then, before any
    scenario, **record the run header** (git sha/branch under test, image tag, the agent
    you'll test) and **pre-check the agent's capabilities** so capability-gated scenarios
-   don't surprise you mid-run: does it have a skill attached (#4)? `artifact_publish`
+   don't surprise you mid-run: does anyone have a skill it can use (#4)? `artifact_publish`
    (#7)? **npx — is `registry.npmjs.org` reachable for it (#3)?** Any it lacks → that
    scenario is a planned `SKIP`, noted now, not discovered later — **except npx, which you
    GRANT, not skip** (see below). If the cluster/sign-in fails → stop + report "environment
    not ready."
-   - **Granting npm egress for #3 (setup, not skip).** npm egress is skill-gated by design
-     (`chat-orchestrator` only allowlists `registry.npmjs.org` when a skill in the agent's
-     union declares `capabilities.packages.npm` — invariant #5, no blanket egress;
-     `allowedHosts` is not a persisted agent column, so a skill is the *only* lever). If the
-     test agent has no such skill, **create one via the real admin install path** so #3 tests
-     genuine npx. From the authed browser (signed in as an admin), POST a SKILL.md whose
-     frontmatter declares the capability — same code prod uses:
-     ```js
-     // browser_evaluate, admin session:
-     await fetch('/admin/skills', { method:'POST',
-       headers:{'content-type':'application/json','x-requested-with':'ax-admin'},
-       credentials:'include',
-       body: JSON.stringify({ defaultAttached: true, skillMd:
-         "---\nname: npm-runner\ndescription: Run Node CLI tools via npx by allowlisting the npm registry.\nversion: 1\ncapabilities:\n  packages:\n    npm:\n      - cowsay\n---\n# npm-runner\nRun npx tools directly with Bash; the npm registry is reachable.\n" }) });
-     ```
-     `defaultAttached: true` grants it to **every** agent (broadest — record it as a cluster
-     mutation in the report; leave it or delete after). To scope to one agent, omit
-     `defaultAttached` and attach the returned `skillId` via the agents admin route. Either
-     way, **start a NEW conversation** after granting (the allowlist is fixed at session-open;
-     warm pods reuse the old one), then confirm #3 sees real npm output (the `npm notice`
-     banner) and no 403. (A skill declaring credential slots can't be default-attached; a
-     packages-only one can.)
+   - **Granting npm egress for #3 (setup, not skip).** npm egress comes from a connector:
+     `chat-orchestrator` only allowlists `registry.npmjs.org` when one of the agent's
+     connectors lists an npm package (`capabilities.packages.npm`, invariant #5, no blanket
+     egress). A skill can't grant it: a SKILL.md that declares `capabilities` is refused. If
+     none of the agent's connectors lists one, an admin adds one (`POST /admin/connectors`,
+     `x-requested-with: ax-admin`) and turns it on for the test agent. Record it as a cluster
+     mutation in the report; leave it or remove it after. Then **start a NEW conversation**
+     (the allowlist is fixed at session-open; warm pods reuse the old one), and confirm #3 sees
+     real npm output (the `npm notice` banner) and no 403.
    - **Port-forward:** start it as a real background process (the harness's
    background-run mechanism), not a bare `&` — shell state doesn't persist between tool
    calls, so a `&`-job from one call isn't reliably alive in the next, and the fault

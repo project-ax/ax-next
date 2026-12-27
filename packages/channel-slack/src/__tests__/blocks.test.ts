@@ -203,16 +203,16 @@ describe('promptBlocks: an approval prompt', () => {
     },
   );
 
-  it('a hostile-looking skill id, in the skill subject, pings nobody and stays plain_text', () => {
-    // Not a real catalog id (those are `^[a-z][a-z0-9-]{0,63}$`): the draw doesn't lean on that.
-    for (const id of ['<!here>', '@channel', 'x<!channel>', '&#64;everyone-<@U0123ABCD>']) {
-      const out = prompt(COPY.skillSubject(id, 'Sends email.'));
+  it('a hostile connector name, in the connector subject, pings nobody and stays plain_text', () => {
+    // The name is whatever the person who made the connector typed.
+    for (const name of ['<!here>', '@channel', 'x<!channel>', '&#64;everyone-<@U0123ABCD>']) {
+      const out = prompt(COPY.connectorSubject('help-desk', name));
       const shown = sectionText(out);
-      expect(shown.type, id).toBe('plain_text');
-      expect(shown.text, id).not.toMatch(/<[!@#]/);
-      expect(spellsMention(shown.text), id).toBe(false);
+      expect(shown.type, name).toBe('plain_text');
+      expect(shown.text, name).not.toMatch(/<[!@#]/);
+      expect(spellsMention(shown.text), name).toBe(false);
       for (const t of [out.text, ...textObjects(out.blocks).map((x) => x.text)]) {
-        expect(spellsMention(t), `${id}: ${t.slice(0, 40)}`).toBe(false);
+        expect(spellsMention(t), `${name}: ${t.slice(0, 40)}`).toBe(false);
       }
     }
   });
@@ -270,22 +270,22 @@ describe('outcomeBlocks: a prompt once answered', () => {
 });
 
 describe("linkOnlyBlocks: a request Slack can't take, sent to the web app", () => {
-  /** A catalog skill's description, framed as a skill prompt frames it. */
-  const SKILL = COPY.skillSubject('gmail', 'Reads and sends email from your Gmail account.');
-  const LINE = COPY.skillNeedsWeb(TODAY);
+  /** A connector's name, framed as a connector prompt frames it. */
+  const CONNECTOR = COPY.connectorSubject('gmail', 'Gmail');
+  const LINE = COPY.connectorNeedsWeb(TODAY);
 
   it('is the subject, then the line, and nothing to click; the notification is the generic ask, never the subject', () => {
-    expect(linkOnlyBlocks({ subject: SKILL, line: LINE })).toStrictEqual({
+    expect(linkOnlyBlocks({ subject: CONNECTOR, line: LINE })).toStrictEqual({
       text: COPY.heldAsked,
       blocks: [
-        { type: 'section', text: { type: 'plain_text', text: SKILL, emoji: false } },
+        { type: 'section', text: { type: 'plain_text', text: CONNECTOR, emoji: false } },
         { type: 'context', elements: [{ type: 'mrkdwn', text: LINE }] },
       ],
     });
   });
 
   it('leaves nothing to click, for any subject: no actions block, no button, no action_id and no value anywhere', () => {
-    for (const subject of [SKILL, '', ...HOSTILE_SUBJECTS]) {
+    for (const subject of [CONNECTOR, '', ...HOSTILE_SUBJECTS]) {
       const all = objectsIn(linkOnlyBlocks({ subject, line: LINE }).blocks);
       expect(all.filter((o) => o['type'] === 'actions' || o['type'] === 'button')).toEqual([]);
       expect(all.filter((o) => 'value' in o || 'action_id' in o || 'block_id' in o)).toEqual([]);
@@ -293,7 +293,7 @@ describe("linkOnlyBlocks: a request Slack can't take, sent to the web app", () =
   });
 
   it("draws the subject as a prompt does: cleaned once, plain_text only, never in the notification", () => {
-    for (const subject of [SKILL, INVISIBLE_ONLY, ...HOSTILE_SUBJECTS]) {
+    for (const subject of [CONNECTOR, INVISIBLE_ONLY, ...HOSTILE_SUBJECTS]) {
       const out = linkOnlyBlocks({ subject, line: LINE });
       expect(out.blocks[0]).toStrictEqual(prompt(subject).blocks[0]);
       const shown = sectionText(out);

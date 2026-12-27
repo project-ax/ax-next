@@ -21,13 +21,10 @@ import {
   listAgentToolOptions,
   listTeams,
   patchAgent,
-  patchAgentSkillAttachments,
   putAgentIdentity,
   type AdminAgent,
 } from '@/lib/admin';
-import { listSkills, listUserSkills } from '@/lib/skills';
 import { PROD_TOOL_CATALOG } from '@/lib/__tests__/agent-tool-catalog.fixture';
-import type { SkillSummary } from '@ax/skills';
 
 vi.mock('@/lib/bootstrap-status', () => ({ fetchBootstrapStatus: vi.fn(async () => 'completed') }));
 vi.mock('@/lib/auth', async (importOriginal) => {
@@ -64,12 +61,6 @@ vi.mock('@/lib/admin', async (importOriginal) => ({
   listTeams: vi.fn(),
   listAgentModelOptions: vi.fn(),
   listAgentToolOptions: vi.fn(),
-  patchAgentSkillAttachments: vi.fn(),
-}));
-vi.mock('@/lib/skills', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  listSkills: vi.fn(),
-  listUserSkills: vi.fn(),
 }));
 
 const LIST = '/workspace/settings/agents';
@@ -93,21 +84,10 @@ const AGENT: AdminAgent = {
   allowedTools: ['Bash'],
   mcpConfigIds: [],
   model: 'anthropic/claude-sonnet-4-6',
-  skillAttachments: [],
   connectorAttachments: [],
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
 };
-
-const SKILL: SkillSummary = {
-  id: 'pdf-tools',
-  description: 'Work with PDFs.',
-  version: 1,
-  scope: 'user',
-  connectors: [],
-  defaultAttached: false,
-  updatedAt: '2026-05-20T10:00:00.000Z',
-} as SkillSummary;
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -133,9 +113,6 @@ beforeEach(() => {
   vi.mocked(createAgent).mockResolvedValue({ ...AGENT, id: 'agent-new', displayName: 'Fern' });
   vi.mocked(patchAgent).mockResolvedValue(undefined);
   vi.mocked(putAgentIdentity).mockResolvedValue(undefined);
-  vi.mocked(listSkills).mockResolvedValue([SKILL]);
-  vi.mocked(listUserSkills).mockResolvedValue([SKILL]);
-  vi.mocked(patchAgentSkillAttachments).mockResolvedValue({ ...AGENT, skillAttachments: [] });
   // The workspace's own agent list (an agent exists, so no first-run welcome); everything else reads empty.
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString();
@@ -329,38 +306,33 @@ describe('the agent editor on a page', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Edit Research Bot' })).toBeInTheDocument();
   });
 
-  it('text typed while a save is in flight still asks before leaving, after the skill question is cancelled', async () => {
+  it('text typed while a save is in flight still asks before leaving, and nothing is read again over it', async () => {
     let finish: () => void = () => {};
     vi.mocked(patchAgent).mockReturnValue(new Promise<undefined>((resolve) => (finish = () => resolve(undefined))));
     await editFromList();
-    // Unsaved skill attachments, so a landed agent save asks before leaving.
-    fireEvent.click(await screen.findByRole('button', { name: 'Attach skill' }));
-    fireEvent.click(screen.getByRole('combobox', { name: 'Skill to attach' }));
-    fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: 'pdf-tools' }));
-    await screen.findByRole('button', { name: 'Detach pdf-tools' });
     const form = screen.getByLabelText('Name').closest('form')!;
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(form).getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'));
     // More typing while the save is out: not part of what is being saved.
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed again' } });
+    fireEvent.change(screen.getByLabelText('Identity'), { target: { value: 'I am Ada, still.' } });
     finish();
+    // The landed save wants to leave, and so does the back link after it. Both ask.
     let ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(question()).toBeNull());
-    expect(window.location.pathname).toBe(EDIT);
-    expect(screen.getByLabelText('Name')).toHaveValue('Renamed again');
-    // The skill edits go; the form's later typing is still unsaved, so leaving still asks.
-    const skills = screen.getByRole('heading', { name: 'Skills' }).closest('section')!;
-    fireEvent.click(within(skills).getByRole('button', { name: 'Discard' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Detach pdf-tools' })).toBeNull());
     fireEvent.click(screen.getByRole('link', { name: 'Back to Agents' }));
     ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(question()).toBeNull());
     expect(window.location.pathname).toBe(EDIT);
     expect(screen.getByLabelText('Name')).toHaveValue('Renamed again');
+    expect(screen.getByLabelText('Identity')).toHaveValue('I am Ada, still.');
     expect(patchAgent).toHaveBeenCalledTimes(1);
+    // The save gave the page a new agent. Reading its identity or the tool list again would take the draft with it.
+    expect(getAgentIdentity).toHaveBeenCalledTimes(1);
+    expect(listAgentToolOptions).toHaveBeenCalledTimes(1);
   });
 
   it('leaving with edits asks', async () => {
@@ -390,57 +362,6 @@ describe('the agent editor on a page', () => {
     await waitFor(() => expect(question()).toBeNull());
     expect(window.location.pathname).toBe(NEW);
     expect(screen.getByLabelText('Name')).toHaveValue('Draft');
-  });
-
-  it('skill attachment edits also ask before leaving', async () => {
-    await editFromList();
-    fireEvent.click(await screen.findByRole('button', { name: 'Attach skill' }));
-    fireEvent.click(screen.getByRole('combobox', { name: 'Skill to attach' }));
-    fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: 'pdf-tools' }));
-    await screen.findByRole('button', { name: 'Detach pdf-tools' });
-    fireEvent.click(screen.getByRole('link', { name: 'Back to Agents' }));
-    const ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
-    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(question()).toBeNull());
-    expect(window.location.pathname).toBe(EDIT);
-    expect(screen.getByRole('button', { name: 'Detach pdf-tools' })).toBeInTheDocument();
-    expect(patchAgentSkillAttachments).not.toHaveBeenCalled();
-  });
-
-  it('an agent save that lands still asks about unsaved skill attachments', async () => {
-    await editFromList();
-    fireEvent.click(await screen.findByRole('button', { name: 'Attach skill' }));
-    fireEvent.click(screen.getByRole('combobox', { name: 'Skill to attach' }));
-    fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: 'pdf-tools' }));
-    await screen.findByRole('button', { name: 'Detach pdf-tools' });
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
-    const form = screen.getByLabelText('Name').closest('form')!;
-    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
-    const ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
-    expect(patchAgent).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(question()).toBeNull());
-    // Still here, the agent's own edits saved (no bar for them), the attachment still waiting.
-    expect(window.location.pathname).toBe(EDIT);
-    expect(within(form).queryByRole('button', { name: 'Save' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Detach pdf-tools' })).toBeInTheDocument();
-  });
-
-  it('a skill-attachment save does not reset the agent form\'s draft', async () => {
-    await editFromList();
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Half typed' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Attach skill' }));
-    fireEvent.click(screen.getByRole('combobox', { name: 'Skill to attach' }));
-    fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: 'pdf-tools' }));
-    const skills = screen.getByRole('heading', { name: 'Skills' }).closest('section')!;
-    fireEvent.click(await within(skills).findByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(patchAgentSkillAttachments).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(within(skills).queryByRole('button', { name: 'Save' })).toBeNull());
-    expect(screen.getByLabelText('Name')).toHaveValue('Half typed');
-    expect(screen.getByLabelText('Identity')).toHaveValue('I am Ada.');
-    expect(getAgentIdentity).toHaveBeenCalledTimes(1);
-    expect(listAgentToolOptions).toHaveBeenCalledTimes(1);
-    expect(window.location.pathname).toBe(EDIT);
   });
 
   it('the list no longer swaps for a form', async () => {

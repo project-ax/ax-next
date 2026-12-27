@@ -10,7 +10,10 @@ import {
   operationalNotes,
   pythonVenvNote,
   readOnlyFilesNote,
-  skillAuthoringNote,
+  skillOfferNote,
+  skillsMissingNote,
+  skillFreshNote,
+  skillPrecedenceNote,
   userFilesNote,
   workPolicyNote,
 } from '../system-prompt.js';
@@ -67,26 +70,45 @@ describe('JIT capability-handoff note', () => {
     expect(note).toContain('continue automatically');
   });
 
-  // TASK-56 (design §13): a needed-capability cold-start narrates "I've asked
-  // your admin to add it" (approval-pending), NOT an error.
-  it('narrates cold-start as an admin request, not an error', () => {
+  // Nothing files a request on the agent's behalf any more, so it must not say one was filed.
+  it('is about connectors, and never claims an admin was asked', () => {
     const note = capabilityHandoffNote().toLowerCase();
-    expect(note).toContain('asked your admin');
-    expect(note).toContain('not an error');
+    expect(note).toContain('connector');
+    expect(note).not.toContain('asked your admin');
+    expect(note).not.toContain('administrator');
+    expect(note).not.toContain('catalog');
   });
 });
 
-describe('skill-authoring note (TASK-74 §D6; TASK-165 draft root)', () => {
-  it('states proposed skills are available next turn and not invokable now', () => {
-    const note = skillAuthoringNote(HOME).toLowerCase();
-    expect(note).toContain('skill_propose');
-    expect(note).toMatch(/next message|next turn/);
-    expect(note).toContain('do not try to invoke');
+describe('skill-offer note', () => {
+  it('says when to offer, how often, and that only the person’s yes saves it', () => {
+    const note = skillOfferNote(SCRATCH);
+    expect(note).toContain('`skill_propose`');
+    expect(note).toMatch(/they ask/);
+    // The moment, and not only a limit: told just when not to, Haiku never offered one.
+    expect(note).toMatch(/corrected how you do a job.*say that it is right.*same reply.*once in a chat.*comes back/i);
+    // Asked in words, it takes them two answers instead of one, and most chats ended there.
+    expect(note).toMatch(/without asking in words first: .*call `skill_propose`\. The card is the question/);
+    // It said that it had changed the card when it had only changed its draft.
+    expect(note).toMatch(/card shows a change only after you call `skill_propose` again/);
+    expect(note).toMatch(/card/);
+    // Who else reads the chat decides what to tell them, and only the host knows who does.
+    expect(note).toMatch(/`next` in its answer says what to tell them/);
+    expect(note).not.toMatch(/say that the card is there/);
+    expect(note).toMatch(/saved only if they say yes/);
+    expect(note).toMatch(/never say .*saved/i);
   });
 
-  it('interpolates the home into the draft-dir path', () => {
-    expect(skillAuthoringNote('/files')).toContain('/files/.skill-draft/<id>/');
-    expect(skillAuthoringNote('/srv/home-7')).toContain('/srv/home-7/.skill-draft/<id>/');
+  it('never has a job done just to write it down', () => {
+    const note = skillOfferNote(SCRATCH);
+    expect(note).toMatch(/what they told you/);
+    expect(note).toMatch(/don't do the job just to write it down/i);
+    expect(note).not.toMatch(/job first/i);
+  });
+
+  it('gives the path of a draft under the scratch root', () => {
+    expect(skillOfferNote('/tmp')).toContain('`/tmp/.skill-draft/<id>/SKILL.md`');
+    expect(skillOfferNote('/srv/scratch-7')).toContain('`/srv/scratch-7/.skill-draft/<id>/SKILL.md`');
   });
 });
 
@@ -160,7 +182,7 @@ describe('readOnlyFilesNote / operationalNotes with a read-only home (TASK-1122)
       filesNote(HOME, SCRATCH),
       userFilesNote(HOME),
       fileOutputNote(HOME),
-      skillAuthoringNote(HOME),
+      skillOfferNote(SCRATCH),
     ]) {
       expect(notes).not.toContain(note);
     }
@@ -181,7 +203,7 @@ describe('readOnlyFilesNote / operationalNotes with a read-only home (TASK-1122)
         filesNote(HOME, SCRATCH),
         userFilesNote(HOME),
         fileOutputNote(HOME),
-        skillAuthoringNote(HOME),
+        skillOfferNote(SCRATCH),
       ]) {
         expect(notes).toContain(note);
       }
@@ -192,7 +214,7 @@ describe('readOnlyFilesNote / operationalNotes with a read-only home (TASK-1122)
 });
 
 describe('operationalNotes — the single assembly point', () => {
-  it('always includes the files, keeping-files, output, scratch, handoff, skill-authoring and clarifying-questions notes', () => {
+  it('always includes the files, keeping-files, output, scratch, handoff, skill-offer and clarifying-questions notes', () => {
     const notes = operationalNotes(HOME, SCRATCH);
     for (const note of [
       filesNote(HOME, SCRATCH),
@@ -200,7 +222,7 @@ describe('operationalNotes — the single assembly point', () => {
       fileOutputNote(HOME),
       ephemeralScratchNote(SCRATCH),
       capabilityHandoffNote(),
-      skillAuthoringNote(HOME),
+      skillOfferNote(SCRATCH),
       clarifyingQuestionsNote(),
     ]) {
       expect(notes).toContain(note);
@@ -209,10 +231,37 @@ describe('operationalNotes — the single assembly point', () => {
     expect(notes).not.toContain('Memory files');
   });
 
-  it('drafts skills under the home, never under the scratch root', () => {
+  // Skills now come from other people too, so the prompt has to say who wins.
+  // An outsider's turn (a read-only home) has the company's skills as well.
+  it.each([
+    ['a writable home', false],
+    ['a read-only home', true],
+  ])('says the Instructions win over a skill, with %s', (_home, filesReadOnly) => {
+    const notes = operationalNotes(HOME, SCRATCH, false, undefined, filesReadOnly).split('\n\n');
+    expect(notes).toContain('If a skill and your Instructions disagree, follow your Instructions.');
+  });
+
+  // An agent that used a skill, or remembers what it says, answered from that after the skill had changed.
+  it.each([false, true])('says to open a skill each time, and not to go by what it remembers (read-only home: %s)', (filesReadOnly) => {
+    const notes = operationalNotes(HOME, SCRATCH, false, undefined, filesReadOnly).split('\n\n');
+    expect(notes).toContain(
+      'Open a skill with the Skill tool each time you do what it is for, also when you used it earlier in this chat or remember what it says. ' +
+        'It may have changed since then, and only what it says now counts.',
+    );
+  });
+
+  it('says that skills may be missing only when their list couldn’t be loaded', () => {
+    expect(operationalNotes(HOME, SCRATCH)).not.toContain(skillsMissingNote());
+    for (const filesReadOnly of [false, true]) {
+      expect(operationalNotes(HOME, SCRATCH, false, undefined, filesReadOnly, true).split('\n\n')).toContain(skillsMissingNote());
+    }
+  });
+
+  // An outsider's turn reads the home too, and a draft can have a private skill in it.
+  it('drafts skills under the scratch root, never under the home', () => {
     const notes = operationalNotes(HOME, SCRATCH);
-    expect(notes).toContain(skillAuthoringNote(HOME));
-    expect(notes).not.toContain(`${SCRATCH}/.skill-draft`);
+    expect(notes).toContain(skillOfferNote(SCRATCH));
+    expect(notes).not.toContain(`${HOME}/.skill-draft`);
   });
 
   it('includes the memory-export note only when a memory root is mounted (TASK-494)', () => {
@@ -243,7 +292,7 @@ describe('operationalNotes — the single assembly point', () => {
     expect(operationalNotes(HOME, SCRATCH)).not.toContain(pythonVenvNote());
   });
 
-  it('orders files → keeping files → output → scratch → venv → memory → handoff → skill-authoring → clarifying-questions', () => {
+  it('orders files → keeping files → output → scratch → venv → memory → handoff → skill-precedence → skill-fresh → skill-offer → clarifying-questions', () => {
     const notes = operationalNotes(HOME, SCRATCH, true, '/memory');
     const at = [
       filesNote(HOME, SCRATCH),
@@ -253,7 +302,9 @@ describe('operationalNotes — the single assembly point', () => {
       pythonVenvNote(),
       memoryExportNote('/memory'),
       capabilityHandoffNote(),
-      skillAuthoringNote(HOME),
+      skillPrecedenceNote(),
+      skillFreshNote(),
+      skillOfferNote(SCRATCH),
       clarifyingQuestionsNote(),
     ].map((note) => notes.indexOf(note));
     for (const i of at) expect(i).toBeGreaterThanOrEqual(0);
@@ -386,7 +437,7 @@ describe('agent-facing vocabulary', () => {
       ephemeralScratchNote(SCRATCH),
       userFilesNote(HOME),
       fileOutputNote(HOME),
-      skillAuthoringNote(HOME),
+      skillOfferNote(SCRATCH),
       pythonVenvNote(),
       capabilityHandoffNote(),
       clarifyingQuestionsNote(),

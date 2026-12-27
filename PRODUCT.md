@@ -31,7 +31,7 @@ Open-source, 24/7 agents for teams. Self-hostable, admin-brandable, and built ar
 
 ## Capabilities and Constraints
 
-- Agents: per-agent sandbox, conversations, durable user files, per-fact memory with Fix / Forget correction, "What I learned in this chat" and "Memory used" signals.
+- Agents: per-agent sandbox, conversations, durable user files, per-fact memory with Fix / Forget correction, "What I learned in this chat" and "Memories used" signals.
 - Connectors: direct-API and remote MCP; every connector is shared across the workspace, with explicit attachment to an agent; OAuth for MCP connectors only.
 - Skills: installable and authored, with install consent.
 - Routines: scheduled work that runs without the user present.

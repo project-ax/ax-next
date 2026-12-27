@@ -97,7 +97,9 @@ export class HostUnavailableError extends Error {
    * window. The retry loop checks this flag so such errors fail fast.
    */
   readonly retryable: boolean;
-  constructor(message: string, cause?: unknown, opts?: { retryable?: boolean }) {
+  /** Set when there is more to say than "couldn't reach it", for a log line. */
+  readonly code?: string;
+  constructor(message: string, cause?: unknown, opts?: { retryable?: boolean; code?: string }) {
     // Use Error's options-bag cause field (ES2022) so stack traces chain
     // naturally. Only pass the options object when we actually have a
     // cause — exactOptionalPropertyTypes won't let `cause: undefined`
@@ -105,6 +107,7 @@ export class HostUnavailableError extends Error {
     super(message, cause !== undefined ? { cause } : undefined);
     this.name = 'HostUnavailableError';
     this.retryable = opts?.retryable ?? true;
+    if (opts?.code !== undefined) this.code = opts.code;
   }
 }
 

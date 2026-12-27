@@ -80,8 +80,10 @@ export interface CreateHostMcpServerOptions {
  * input still reaches the host's safe validation errors. Tools without
  * declared properties fall back to an empty
  * shape — they genuinely expect no input.
+ *
+ * sandbox-mcp-server.ts uses it too, for the tools that run in the sandbox.
  */
-function shapeFromInputSchema(
+export function shapeFromInputSchema(
   inputSchema: Record<string, unknown>,
 ): Record<string, z.ZodTypeAny> {
   const rawProps = (inputSchema as { properties?: unknown }).properties;

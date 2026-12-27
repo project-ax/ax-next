@@ -16,7 +16,7 @@
  * `resumeAfterGrant` — reddens this file and nothing else in the suite.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { workspaceApi, type AgentDetail, type ThreadMessage } from '@/lib/workspace-api';
 import { UserProvider } from '@/lib/user-context';
@@ -27,7 +27,7 @@ import {
 import {
   GRANT_NOT_RESUMED,
   GRANT_NOT_RESUMED_ELSEWHERE,
-  grantResumedTitle,
+  GRANT_NOT_RESUMED_MOVED_ON,
 } from '@/lib/grant-copy';
 import { ConversationReadOnlyError } from '@/lib/conversation-read-only';
 import { toast } from '@project-ax/ui';
@@ -36,6 +36,7 @@ import type { PermissionRequest } from '@/server/types';
 import { WorkspaceShell } from '../WorkspaceShell';
 import { rail as railFixture } from './rail-fixture';
 
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     '@/lib/workspace-api',
@@ -56,6 +57,7 @@ vi.mock('@/lib/workspace-api', async () => {
       tasks: vi.fn(async () => ({ tasks: [], unavailableAgents: [] })),
       rail: vi.fn(async () => railFixture()),
       revokeGrant: vi.fn(),
+      attachConnector: vi.fn(),
       sendMessage: vi.fn(),
       streamReply: vi.fn(),
     },
@@ -97,16 +99,15 @@ const STOPPED = 'I have asked for access to Linear.';
 const ANSWER = 'Filed three issues.';
 
 /**
- * A skill grant whose key is ALREADY SAVED, so Connect is live on first render
- * and answering it is one click with nothing to type. Same fixture shape as
+ * A connector that needs nothing more, so Add is live on first render and
+ * answering it is one click with nothing to type. Same fixture as
  * `WorkspaceGrantPresence.test.tsx`, for the same reason.
  */
-const linearSkill = (): PermissionRequest => ({
-  kind: 'skill',
-  skillId: 'linear',
-  description: 'File and read Linear issues',
-  hosts: ['api.linear.app'],
-  slots: [{ slot: 'api_key', kind: 'api-key', account: 'linear', haveExisting: true }],
+const linear = (): PermissionRequest => ({
+  kind: 'connector',
+  connectorId: 'linear',
+  name: 'Linear',
+  needs: 'nothing',
 });
 
 /** The reactive egress wall, which stops nothing and must start nothing. */
@@ -116,6 +117,12 @@ const hostWall = (): PermissionRequest => ({
   sessionId: 'sess-9',
 });
 
+/** As the host works it out: has the person said anything since the agent stopped to ask? */
+const followedIn = (thread: ThreadMessage[]): boolean => {
+  const asked = thread.findIndex((m) => m.kind === 'agent' && m.text === STOPPED);
+  return asked !== -1 && thread.slice(asked).some((m) => m.kind === 'user');
+};
+
 const detailFor = (
   agent: ReturnType<typeof agentRow>,
   conversationId: string | null,
@@ -124,6 +131,7 @@ const detailFor = (
   agent,
   conversationId,
   thread,
+  connectorAsks: ['linear', 'calendar'].map((connectorId) => ({ connectorId, followed: followedIn(thread) })),
   decisions: { status: 'ok' },
   past: [],
   memory: { rules: { status: 'unavailable', doc: null } },
@@ -167,9 +175,9 @@ function renderAt(path: string) {
   );
 }
 
-/** Answer whichever grant row is on screen. One click — the key is vaulted. */
-function connect() {
-  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+/** Say yes to the connector on screen. */
+function add() {
+  fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 }
 
 beforeEach(() => {
@@ -199,8 +207,9 @@ beforeEach(() => {
     await script(h);
   });
 
-  // Every POST this surface makes in these tests — the decision, and any
-  // credential write — succeeds. What is under test is what happens AFTER it.
+  // The answer itself — the Add, or a site's Allow — succeeds in these tests.
+  // What is under test is what happens AFTER it.
+  vi.mocked(workspaceApi.attachConnector).mockResolvedValue({ attached: true, changed: true });
   vi.spyOn(globalThis, 'fetch').mockResolvedValue(
     new Response(JSON.stringify({ ok: true }), { status: 200 }),
   );
@@ -230,7 +239,7 @@ async function stopATurn(request: PermissionRequest): Promise<void> {
   sendMock.mockResolvedValueOnce({ conversationId: 'cnv-1', reqId: 'req-ask' });
   scripts.set('req-ask', (h) => {
     h.onPermissionRequest?.(request);
-    // The turn ENDS here. `request_capability` returned to the model, the model
+    // The turn ENDS here. `request_connector` returned to the model, the model
     // said it had asked, and `chat:turn-end` fired. Nothing is waiting to be
     // attached to — which is the whole reason this task exists.
     threads['cnv-1'] = stoppedThread();
@@ -249,7 +258,7 @@ async function stopATurn(request: PermissionRequest): Promise<void> {
 
 describe('a grant answered in the thread', () => {
   it('re-invokes the model with the parked turn and the answer lands', async () => {
-    await stopATurn(linearSkill());
+    await stopATurn(linear());
     // The positive control for the assertion below: the answer is NOT on screen
     // before the grant is answered, so finding it afterwards means a turn ran.
     expect(screen.queryByText(ANSWER)).toBeNull();
@@ -265,7 +274,7 @@ describe('a grant answered in the thread', () => {
       h.onDone();
     });
 
-    connect();
+    add();
 
     /*
       THE RE-INVOCATION. Two facts, and the conversation id is the sharper one:
@@ -300,7 +309,7 @@ describe('a grant answered in the thread', () => {
   });
 
   it('says so, and keeps the row, when it cannot start the agent again', async () => {
-    await stopATurn(linearSkill());
+    await stopATurn(linear());
 
     // The conversation read behind the resume fails. The GRANT still landed —
     // that POST succeeded — so this is the state the person must be told about
@@ -308,9 +317,9 @@ describe('a grant answered in the thread', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     agentMock.mockRejectedValue(new Error('boom'));
 
-    connect();
+    add();
 
-    expect(await screen.findByText(GRANT_NOT_RESUMED)).toBeInTheDocument();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeInTheDocument();
     // Nothing was posted on a read that failed, and the row is still here to
     // carry the sentence.
     expect(sendMock).toHaveBeenCalledTimes(1);
@@ -342,8 +351,120 @@ describe('a grant answered in the thread', () => {
   });
 });
 
+/*
+  A card stays open while the conversation goes on without it. The last thing the
+  person said is then not what the agent stopped on, and it is already done.
+*/
+describe('a grant answered after the person said something else', () => {
+  const INSTEAD = 'Leave it. Send the invoice to Harbor Dental.';
+  const sayInstead = async (): Promise<void> => {
+    sendMock.mockResolvedValueOnce({ conversationId: 'cnv-1', reqId: 'req-instead' });
+    scripts.set('req-instead', (h) => {
+      threads['cnv-1'] = [
+        ...stoppedThread(),
+        { kind: 'user', id: 't3', text: INSTEAD },
+        { kind: 'agent', id: 't4', text: 'The invoice is out.', at: '2026-09-17T10:06:00.000Z' },
+      ];
+      h.onDone();
+    });
+    const box = screen.getByPlaceholderText('Message Quill');
+    fireEvent.change(box, { target: { value: INSTEAD } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByText('The invoice is out.')).toBeInTheDocument();
+  };
+
+  it('sends nothing again, and says what to do', async () => {
+    await stopATurn(linear());
+    await sayInstead();
+    expect(sendMock).toHaveBeenCalledTimes(2);
+
+    add();
+
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED_MOVED_ON}`)).toBeInTheDocument();
+    expect(sendMock).toHaveBeenCalledTimes(2);
+    expect(toastSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await waitFor(() => expect(getWorkspaceGrantSnapshot().grants).toHaveLength(0));
+  });
+
+  it('two cards of one reply, both answered at once, send the message once', async () => {
+    await stopATurn(linear());
+    act(() => workspaceGrantActions.raise({ ...linear(), connectorId: 'calendar', name: 'Calendar' } as PermissionRequest, { agentId: 'a-quill', conversationId: 'cnv-1' }));
+    // The host has the message only a moment after it answered the send. Until then the reply is live.
+    let sent = false;
+    let over = false;
+    agentMock.mockImplementation(async (_id: string, conversationId?: string) => ({
+      ...detailFor(QUILL, conversationId ?? 'cnv-1', threads['cnv-1']!),
+      liveReqId: sent && !over ? 'req-resume' : null,
+    }));
+    sendMock.mockImplementation(async () => {
+      sent = true;
+      return { conversationId: 'cnv-1', reqId: 'req-resume' };
+    });
+    scripts.set('req-resume', async (h) => {
+      await new Promise((done) => setTimeout(done, 20));
+      threads['cnv-1'] = [
+        ...stoppedThread(),
+        { kind: 'user', id: 't3', text: ASK },
+        { kind: 'agent', id: 't4', text: ANSWER, at: '2026-09-17T10:06:00.000Z' },
+      ];
+      over = true;
+      h.onDone();
+    });
+
+    for (const button of await screen.findAllByRole('button', { name: 'Add' })) fireEvent.click(button);
+
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED_MOVED_ON}`)).toBeInTheDocument();
+    expect(await screen.findByText(ANSWER)).toBeInTheDocument();
+    // The one that asked, and the one Add sent.
+    expect(sendMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** The thread draws the open cards of all of an agent's chats. */
+describe('a grant from another chat of the agent on screen', () => {
+  beforeEach(() => {
+    threads['cnv-1'] = [
+      { kind: 'user', id: 'q1', text: 'Which supplier is cheapest?' },
+      { kind: 'agent', id: 'q2', text: 'Harbor Dental.', at: '2026-09-17T10:04:00.000Z' },
+    ];
+    threads['cnv-other'] = stoppedThread();
+    grantsMock.mockResolvedValue({ grants: [{ conversationId: 'cnv-other', agentId: 'a-quill', request: linear() }] });
+  });
+
+  it('starts the agent over there, and leaves the page and what is typed where they are', async () => {
+    sendMock.mockResolvedValueOnce({ conversationId: 'cnv-other', reqId: 'req-other' });
+    scripts.set('req-other', () => undefined);
+    renderAt('/workspace/agents/a-quill/chat');
+    await screen.findByTestId('thread-grants');
+    const box = await screen.findByPlaceholderText('Message Quill');
+    fireEvent.change(box, { target: { value: 'And how fast do they' } });
+
+    add();
+
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith({ title: 'Added. Quill is picking up where it left off.' }));
+    expect(sendMock).toHaveBeenCalledWith({ agentId: 'a-quill', conversationId: 'cnv-other', text: ASK });
+    await waitFor(() => expect(getWorkspaceGrantSnapshot().grants).toHaveLength(0));
+    expect(streamMock).not.toHaveBeenCalled();
+    expect(screen.getByText('Harbor Dental.')).toBeInTheDocument();
+    expect(screen.queryByText(STOPPED)).toBeNull();
+    expect(box).toHaveValue('And how fast do they');
+  });
+
+  // It said "send it a message", and the box under it goes to another chat.
+  it('says what is true there too when the agent can’t be started again', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    sendMock.mockRejectedValueOnce(new Error('boom'));
+    renderAt('/workspace/agents/a-quill/chat');
+    await screen.findByTestId('thread-grants');
+    add();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeInTheDocument();
+    expect(GRANT_NOT_RESUMED).toMatch(/any chat/);
+  });
+});
+
 /**
- * TASK-1150 — Connect is live while the asking reply is still streaming. The
+ * TASK-1150 — Add is live while the asking reply is still streaming. The
  * resume waits for that reply to finish, then re-sends; it never re-sends into
  * the busy session (which would cut the reply off).
  */
@@ -380,7 +501,7 @@ describe('a grant answered while the asking reply is still running', () => {
       if (handlers.length === 1) {
         // From here the server reports this reply as still being written.
         liveReq = 'req-ask';
-        h.onPermissionRequest?.(linearSkill());
+        h.onPermissionRequest?.(linear());
       }
       await held;
     });
@@ -421,7 +542,7 @@ describe('a grant answered while the asking reply is still running', () => {
   it('finishes first, then the message is re-sent and its answer lands', async () => {
     const { release } = await startAskingTurn();
 
-    connect();
+    add();
     await waitFor(waitingOnAsk);
     // Nothing re-sent while the reply is still running.
     expect(sendMock).toHaveBeenCalledTimes(1);
@@ -441,7 +562,7 @@ describe('a grant answered while the asking reply is still running', () => {
   it('the person moves to Today while it finishes: the resumed turn is announced, not staged for the panel they left', async () => {
     const { release } = await startAskingTurn();
 
-    connect();
+    add();
     await waitFor(waitingOnAsk);
 
     fireEvent.click(screen.getByRole('button', { name: /^Today/ }));
@@ -451,9 +572,73 @@ describe('a grant answered while the asking reply is still running', () => {
 
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(toastSpy).toHaveBeenCalledWith({ title: grantResumedTitle('Quill') }),
+      expect(toastSpy).toHaveBeenCalledWith({ title: 'Added. Quill is picking up where it left off.' }),
     );
     expect(streamMock).not.toHaveBeenCalledWith('req-resume', expect.anything());
+  });
+
+  it('the person begins a new chat while it finishes: they stay in it', async () => {
+    const { release } = await startAskingTurn();
+
+    add();
+    await waitFor(waitingOnAsk);
+
+    fireEvent.click(screen.getByRole('button', { name: /New chat/ }));
+    await waitFor(() => expect(screen.queryByText(ASK)).toBeNull());
+    fireEvent.change(screen.getByPlaceholderText('Message Quill'), { target: { value: 'Something new' } });
+
+    release();
+
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledWith({ title: 'Added. Quill is picking up where it left off.' }));
+    expect(streamMock).not.toHaveBeenCalledWith('req-resume', expect.anything());
+    expect(screen.queryByText(ASK)).toBeNull();
+    expect(screen.getByPlaceholderText('Message Quill')).toHaveValue('Something new');
+  });
+});
+
+/**
+ * A connector's card in a page that has been open a while. The connector was
+ * added in another tab (or from Slack), where the request was picked up and
+ * finished; this page never heard.
+ */
+describe('a connector card whose connector was added somewhere else', () => {
+  async function addOnToday(followed: boolean, thread: ThreadMessage[]) {
+    threads['cnv-2'] = thread;
+    agentMock.mockImplementation(async (_id: string, conversationId?: string) => ({
+      ...detailFor(SCOUT, conversationId ?? 'cnv-2', threads['cnv-2'] ?? []),
+      connectorAsks: [{ connectorId: 'help-desk', followed }],
+    }));
+    vi.mocked(workspaceApi.attachConnector).mockResolvedValue({ attached: true, changed: false });
+    grantsMock.mockResolvedValue({
+      grants: [
+        {
+          conversationId: 'cnv-2',
+          agentId: 'a-scout',
+          request: { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'nothing' },
+        },
+      ],
+    });
+    renderAt('/workspace');
+    const row = await screen.findByTestId('grant-connector:a-scout:help-desk');
+    fireEvent.click(within(row).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(getWorkspaceGrantSnapshot().grants).toHaveLength(0));
+  }
+
+  it('Add there re-sends nothing once the conversation has moved on', async () => {
+    await addOnToday(true, [
+      ...stoppedThread(),
+      { kind: 'user', id: 't3', text: ASK },
+      { kind: 'agent', id: 't4', text: ANSWER, at: '2026-09-17T10:06:00.000Z' },
+    ]);
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(toastSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeNull();
+  });
+
+  it('Add there still picks the turn up when the agent is waiting on it', async () => {
+    sendMock.mockResolvedValueOnce({ conversationId: 'cnv-2', reqId: 'req-scout' });
+    await addOnToday(false, stoppedThread());
+    expect(sendMock).toHaveBeenCalledWith({ agentId: 'a-scout', conversationId: 'cnv-2', text: ASK });
   });
 });
 
@@ -467,15 +652,15 @@ describe('a grant answered on Today, for an agent nobody is looking at', () => {
     */
     grantsMock.mockResolvedValue({
       grants: [
-        { conversationId: 'cnv-2', agentId: 'a-scout', request: linearSkill() },
+        { conversationId: 'cnv-2', agentId: 'a-scout', request: linear() },
       ],
     });
     sendMock.mockResolvedValueOnce({ conversationId: 'cnv-2', reqId: 'req-scout' });
 
     renderAt('/workspace');
-    await screen.findByTestId('grant-skill:linear');
+    await screen.findByTestId('grant-connector:a-scout:linear');
 
-    connect();
+    add();
 
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));
     // Scout's conversation and Scout's own last message — read back from the
@@ -510,7 +695,7 @@ describe('a grant answered on Today, for an agent nobody is looking at', () => {
       remove, in a smaller size. It names Scout, because Today can hold grants
       from several agents and "your agent" would not say which one started.
     */
-    expect(toastSpy).toHaveBeenCalledWith({ title: grantResumedTitle('Scout') });
+    expect(toastSpy).toHaveBeenCalledWith({ title: 'Added. Scout is picking up where it left off.' });
   });
 
   /*
@@ -529,21 +714,21 @@ describe('a grant answered on Today, for an agent nobody is looking at', () => {
     }));
     grantsMock.mockResolvedValue({
       grants: [
-        { conversationId: 'cnv-2', agentId: 'a-scout', request: linearSkill() },
+        { conversationId: 'cnv-2', agentId: 'a-scout', request: linear() },
       ],
     });
     sendMock.mockRejectedValueOnce(new ConversationReadOnlyError('/api/chat/messages'));
 
     renderAt('/workspace');
-    await screen.findByTestId('grant-skill:linear');
-    connect();
+    await screen.findByTestId('grant-connector:a-scout:linear');
+    add();
   }
 
   it('says to reply in Slack when the grant was raised in a Slack thread', async () => {
     await answerTodayGrantOn('slack');
 
-    expect(await screen.findByText(GRANT_NOT_RESUMED_ELSEWHERE)).toBeInTheDocument();
-    expect(screen.queryByText(GRANT_NOT_RESUMED)).toBeNull();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED_ELSEWHERE}`)).toBeInTheDocument();
+    expect(screen.queryByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeNull();
     expect(GRANT_NOT_RESUMED_ELSEWHERE).toMatch(/Slack/);
     expect(GRANT_NOT_RESUMED_ELSEWHERE).not.toMatch(/send it a message/);
     expect(getWorkspaceGrantSnapshot().grants).toHaveLength(1);
@@ -556,8 +741,8 @@ describe('a grant answered on Today, for an agent nobody is looking at', () => {
   it('keeps the plain sentence when the grant was raised in a routine run', async () => {
     await answerTodayGrantOn('routine');
 
-    expect(await screen.findByText(GRANT_NOT_RESUMED)).toBeInTheDocument();
-    expect(screen.queryByText(GRANT_NOT_RESUMED_ELSEWHERE)).toBeNull();
+    expect(await screen.findByText(`Added. ${GRANT_NOT_RESUMED}`)).toBeInTheDocument();
+    expect(screen.queryByText(`Added. ${GRANT_NOT_RESUMED_ELSEWHERE}`)).toBeNull();
     expect(getWorkspaceGrantSnapshot().grants).toHaveLength(1);
   });
 });

@@ -5,7 +5,6 @@ import {
   HAVE_BINARY,
   lastUserBlockText,
   makeSandboxDirs,
-  mainFloors,
   openSession,
   removeTree,
   startScriptedServer,
@@ -17,8 +16,8 @@ import {
 // TASK-1217 item 3 — what the CLI does with a turn whose text starts with `/`,
 // on the REAL claude binary (plan M8). In SDK streaming mode the CLI treats it
 // as a slash command:
-//   - `/update-config …` / `/simplify` are expanded into the bundled skill's
-//     prompt with NO `Skill` call, so `tool.pre-call` never sees them;
+//   - `/review …` is expanded into the CLI's own prompt with NO `Skill` call, so
+//     `tool.pre-call` never sees it;
 //   - `/clear` makes no model call and switches the CLI to a NEW session id
 //     (the runner keeps the first `system/init` id, so the shipped transcript
 //     would stop following the conversation);
@@ -53,7 +52,7 @@ afterEach(async () => {
 });
 
 const open = (): Promise<Session> =>
-  openSession({ server, cfg, files, env: { ...stripClaudeCodeEnv(), ...mainFloors() } });
+  openSession({ server, cfg, files, env: stripClaudeCodeEnv() });
 
 /** Agent-loop calls the turn made, counted around `send`. */
 async function turn(s: Session, content: unknown): Promise<{ calls: number; result: string; sessionId: string }> {
@@ -68,12 +67,12 @@ async function turn(s: Session, content: unknown): Promise<{ calls: number; resu
 }
 
 describe.skipIf(!HAVE_BINARY)('a turn that starts with "/" on the real claude-sdk binary (TASK-1217)', () => {
-  it('CONTROL: raw, "/update-config" is expanded, "/hello" is swallowed, and "/clear" starts a new session id', async () => {
+  it('CONTROL: raw, "/review" is expanded, "/hello" is swallowed, and "/clear" starts a new session id', async () => {
     const s = await open();
     try {
-      const expand = await turn(s, '/update-config add a hook please');
+      const expand = await turn(s, '/review 12');
       expect(expand.calls).toBe(1);
-      expect(lastUserBlockText(server.agentCalls().at(-1)?.body ?? '{}'), 'the CLI did not expand the command').toContain('## User Request');
+      expect(lastUserBlockText(server.agentCalls().at(-1)?.body ?? '{}'), 'the CLI did not expand the command').toContain('You are an expert code reviewer');
 
       const unknown = await turn(s, '/hello there friend');
       expect(unknown.calls, 'the model must not see a swallowed command').toBe(0);
@@ -93,7 +92,7 @@ describe.skipIf(!HAVE_BINARY)('a turn that starts with "/" on the real claude-sd
 
   it('FIX: through keepSlashAsText every turn is words: one model call, no expansion, one session id', async () => {
     const prompts = [
-      '/update-config add a hook please',
+      '/review 12',
       '/hello there friend',
       '/clear',
       '/simplify',
@@ -109,12 +108,11 @@ describe.skipIf(!HAVE_BINARY)('a turn that starts with "/" on the real claude-sd
         expect(t.result).not.toContain('Unknown command');
         const last = lastUserBlockText(server.agentCalls().at(-1)?.body ?? '{}');
         expect(last).toBe(`${SLASH_TEXT_GUARD}${original}`);
-        expect(last).not.toContain('## User Request');
       }
       // An attachment-style turn: an array of blocks, the text block guarded.
-      const arrayTurn = await turn(s, keepSlashAsText([{ type: 'text', text: '/update-config add a hook please' }]));
+      const arrayTurn = await turn(s, keepSlashAsText([{ type: 'text', text: '/review 12' }]));
       expect(arrayTurn.calls).toBe(1);
-      expect(lastUserBlockText(server.agentCalls().at(-1)?.body ?? '{}')).toBe(`${SLASH_TEXT_GUARD}/update-config add a hook please`);
+      expect(lastUserBlockText(server.agentCalls().at(-1)?.body ?? '{}')).toBe(`${SLASH_TEXT_GUARD}/review 12`);
 
       const ids = new Set(s.inits().map((i) => String(i['session_id'])));
       expect(ids.size, 'the CLI switched session ids').toBe(1);

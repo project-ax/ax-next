@@ -278,20 +278,17 @@ function attachmentsMockPlugin(): Plugin {
 }
 
 /**
- * Stub for `agent:invoke` + `agent:apply-capability-grant` (TASK-36). The
- * plugin manifest declares both as hard calls; this suite doesn't drive the
- * chat-flow producer or the permission-decision endpoint, so no-op
- * registrations satisfy the bootstrap verifyCalls walk.
+ * Stub for `agent:invoke` + `proxy:add-host` (TASK-37). The plugin manifest
+ * declares both as hard calls; this suite doesn't drive the chat-flow producer
+ * or the allow-host endpoint, so no-op registrations satisfy the bootstrap
+ * verifyCalls walk.
  */
 function chatRunMockPlugin(): Plugin {
   return {
     manifest: {
       name: 'mock-chat-run',
       version: '0.0.0',
-      // agent:apply-capability-grant (TASK-36) + proxy:add-host (TASK-37) are
-      // hard calls of channel-web; no-op registrations satisfy the bootstrap
-      // verifyCalls walk for this SSE-wire-shape suite.
-      registers: ['agent:invoke', 'agent:apply-capability-grant', 'proxy:add-host'],
+      registers: ['agent:invoke', 'proxy:add-host'],
       calls: [],
       subscribes: [],
     },
@@ -299,11 +296,6 @@ function chatRunMockPlugin(): Plugin {
       bus.registerService('agent:invoke', 'mock-chat-run', async () => {
         return { kind: 'complete', messages: [] };
       });
-      bus.registerService(
-        'agent:apply-capability-grant',
-        'mock-chat-run',
-        async () => ({ attached: true }),
-      );
       bus.registerService('proxy:add-host', 'mock-chat-run', async () => {
         throw new PluginError({
           code: 'not-implemented',
@@ -398,42 +390,6 @@ function agentsMockPlugin(args: {
       bus.registerService('agents:create', 'mock-agents', async () => {
         return { agent: { id: 'agt_new', displayName: 'New', visibility: 'personal' } };
       });
-    },
-  };
-}
-
-/**
- * Stub for `skills:list` / `skills:list-user-attachments` /
- * `skills:detach-for-user`. Channel-web declares all three as hard calls
- * (TASK-42, the Settings Connections BFF). This SSE-wire-shape suite doesn't
- * drive the connections routes, so no-op registrations satisfy the bootstrap
- * verifyCalls walk.
- */
-function skillsMockPlugin(): Plugin {
-  return {
-    manifest: {
-      name: 'mock-skills',
-      version: '0.0.0',
-      registers: [
-        'skills:list',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
-        'skills:attach-for-user',
-      ],
-      calls: [],
-      subscribes: [],
-    },
-    init({ bus }) {
-      bus.registerService('skills:list', 'mock-skills', async () => ({ skills: [] }));
-      bus.registerService('skills:list-user-attachments', 'mock-skills', async () => ({
-        attachments: [],
-      }));
-      bus.registerService('skills:detach-for-user', 'mock-skills', async () => ({
-        removed: false,
-      }));
-      bus.registerService('skills:attach-for-user', 'mock-skills', async () => ({
-        created: false,
-      }));
     },
   };
 }
@@ -604,7 +560,6 @@ async function boot(args: BootArgs = {}): Promise<{
       }),
       chatRunMockPlugin(),
       attachmentsMockPlugin(),
-      skillsMockPlugin(),
       ...(args.memory === undefined ? [] : [memoryMockPlugin(args.memory)]),
       createChannelWebServerPlugin(args.webConfig),
     ],
@@ -762,7 +717,6 @@ describe('@ax/channel-web server plugin (integration)', () => {
         'conversations:delete',
         'conversations:set-title',
         'agent:invoke',
-        'agent:apply-capability-grant',
         'attachments:store-temp',
         'attachments:commit',
         'attachments:download',
@@ -777,10 +731,6 @@ describe('@ax/channel-web server plugin (integration)', () => {
         'artifacts:mint-view-token',
         'artifacts:resolve-share-code',
         'proxy:add-host',
-        'skills:list',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
-        'skills:attach-for-user',
       ],
       optionalCalls: [
         { hook: 'agents:can-manage-routines', degradation: 'standing routine approval is unavailable; decisions remain once-only' },
@@ -1010,11 +960,6 @@ describe('@ax/channel-web server plugin (integration)', () => {
             'the Stop button cannot stop a running turn; POST /api/chat/conversations/:id/interrupt answers 503 and the turn runs to completion',
         },
         {
-          hook: 'agent:apply-authored-capability-grant',
-          degradation:
-            'an approval card is only ever applied as a catalog grant (authored skill drafts cannot be approved from chat); the My Skills early-approval route answers 501 not-supported',
-        },
-        {
           hook: 'agents:attach-connector',
           degradation:
             'POST …/connectors (Add a connector) answers 503 connectors-unavailable',
@@ -1144,26 +1089,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
             'Files tab downloads and chat file chip downloads answer 503 user-files-unavailable, and chips cannot say a file is gone before a click (previews still work)',
         },
       ],
-      subscribes: ['chat:stream-chunk', 'chat:phase', 'chat:turn-end', 'chat:turn-error', 'chat:permission-request', 'memory:conversation-activity'],
-    });
-  });
-
-  describe('connections routes (TASK-42)', () => {
-    it('declares the Settings Connections skills hooks in manifest.calls', () => {
-      const plugin = createChannelWebServerPlugin();
-      expect(plugin.manifest.calls).toContain('skills:list');
-      expect(plugin.manifest.calls).toContain('skills:list-user-attachments');
-      expect(plugin.manifest.calls).toContain('skills:detach-for-user');
-    });
-
-    it('registers GET /api/chat/connections/:agentId at boot (401, not 404)', async () => {
-      const booted = await boot({ user: null });
-      harness = booted.harness;
-      // user=null → auth throws → 401 (a 404 would mean the route is missing).
-      const r = await fetch(
-        `http://127.0.0.1:${booted.port}/api/chat/connections/agt_test`,
-      );
-      expect(r.status).toBe(401);
+      subscribes: ['chat:stream-chunk', 'chat:phase', 'chat:turn-end', 'chat:turn-error', 'chat:permission-request', 'memory:conversation-activity', 'skills:offered'],
     });
   });
 

@@ -54,10 +54,10 @@ const ALLOWED: Record<string, Array<[string, string]>> = {};
 
 const MUST_SWEEP = [
   'LoginPage', 'BootScreen', 'SetupShell', 'WorkspaceLoadError', 'AppsApprovePage', 'SharedArtifactPage',
-  'TasksPage', 'EditorPage', 'SkillsAppStore', 'SitesTab', 'ConnectorsTab', 'AgentForm', 'RoutinesTab', 'TeamList',
+  'TasksPage', 'EditorPage', 'CompanySkillsTab', 'SitesTab', 'ConnectorsTab', 'AgentForm', 'RoutinesTab', 'TeamList',
   'ProvidersPanel', 'AuthProvidersTab', 'ModelsTab', 'ModelConfigTab', 'SlackTab', 'BrandingTab', 'UsageTab',
   'StorageTab', 'TodayView', 'TaskPage', 'TaskCheckinPage',
-  'AgentView', 'AgentSettings',
+  'AgentView', 'AgentSettings', 'SkillsPage', 'SkillPage',
 ];
 
 const pageFiles = sources().filter(({ src }) => PAGE_TYPE.test(src));

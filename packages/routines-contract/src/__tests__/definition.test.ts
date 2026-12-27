@@ -244,7 +244,7 @@ describe('public services and tools', () => {
       [contract.RoutineDeleteDefaultInputSchema, { defaultRoutineId: 'default' }], [contract.RoutineDeleteDefaultOutputSchema, {}],
       [contract.RoutineSetAgentDefaultEnabledInputSchema, { agentId: 'a', defaultRoutineId: 'default', enabled: false }],
       [contract.RoutineSetAgentDefaultEnabledOutputSchema, {}], [contract.RoutineListAgentDefaultsInputSchema, { agentId: 'a' }],
-      [contract.RoutineListAgentDefaultsOutputSchema, { defaults: [{ defaultRoutineId: 'default', name: 'Morning brief', enabled: false }] }],
+      [contract.RoutineListAgentDefaultsOutputSchema, { defaults: [{ defaultRoutineId: 'default', name: 'Morning brief', enabled: false, workspaceEnabled: true, available: true }] }],
     ] as const;
     for (const [schema, value] of cases) {
       expect(schema.parse(value)).toEqual(value);

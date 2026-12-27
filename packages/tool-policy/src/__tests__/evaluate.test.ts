@@ -386,10 +386,10 @@ describe('evaluate — holdsOnlyUnattended (TASK-1135)', () => {
   */
   it('a hold that holds only unattended calls says so; no other answer carries the field', () => {
     expect(
-      evaluate(BUILTIN_RULES, { name: 'request_capability', input: { skillId: 'x' } }),
+      evaluate(BUILTIN_RULES, { name: 'request_connector', input: { connectorId: 'x' } }),
     ).toMatchObject({
       verdict: 'hold',
-      ruleId: 'skills.request-capability',
+      ruleId: 'connectors.request',
       holdsOnlyUnattended: true,
     });
 
@@ -426,9 +426,9 @@ describe('evaluate — holdsOnlyUnattended (TASK-1135)', () => {
   it('EvaluateResultSchema.parse keeps holdsOnlyUnattended, and refuses any value but true', () => {
     // The same strip hazard as `irreversible` and `effect` above. Losing this
     // key fails SAFE (decisions holds again), but silently, and then every
-    // attended skill request asks twice. `tool-policy.canary.test.ts` proves
+    // attended connector request asks twice. `tool-policy.canary.test.ts` proves
     // it through a real bus; this one names the schema.
-    const result = evaluate(BUILTIN_RULES, { name: 'request_capability', input: {} });
+    const result = evaluate(BUILTIN_RULES, { name: 'request_connector', input: {} });
     expect(EvaluateResultSchema.parse(result)).toEqual(result);
     expect(EvaluateResultSchema.parse(result).holdsOnlyUnattended).toBe(true);
     // One spelling: `true`, or absent. A producer that sends `false` fails the

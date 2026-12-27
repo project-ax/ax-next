@@ -138,6 +138,24 @@ describe('buildSkillTool', () => {
     expect(out).toContain('csv-wrangler');
   });
 
+  // The chat says which skills a reply used. One that isn't there wasn't used, so the host's record has to say so.
+  it('has the host note that nothing opened, only when nothing did', async () => {
+    const failed: string[] = [];
+    const tools = buildSkillTool({
+      policy: fakePolicy(),
+      skills: [skill()],
+      holdLatch, onHold: () => {}, onToolFailure: (id) => failed.push(id),
+      loadedMcpBundles: new Set(),
+    });
+    const execute = executeOf(tools);
+
+    await execute({ name: 'pdf-filler' }, { toolCallId: 'opened' });
+    await execute({ name: 'pdf-fillr' }, { toolCallId: 'unknown' });
+    await execute({}, { toolCallId: 'nameless' });
+
+    expect(failed).toEqual(['unknown', 'nameless']);
+  });
+
   it('returns a helpful result for a missing or non-string name', async () => {
     const tools = buildSkillTool({ policy: fakePolicy(), skills: [skill()], holdLatch, onHold: () => {}, onToolFailure: () => {}, loadedMcpBundles: new Set() });
     const execute = executeOf(tools);
@@ -158,12 +176,15 @@ describe('buildSkillTool', () => {
         cause: 'policy' as const,
       })),
     } as never);
-    const tools = buildSkillTool({ policy, skills: [skill()], holdLatch, onHold: () => {}, onToolFailure: () => {}, loadedMcpBundles: new Set() });
+    const failed: string[] = [];
+    const tools = buildSkillTool({ policy, skills: [skill()], holdLatch, onHold: () => {}, onToolFailure: (id) => failed.push(id), loadedMcpBundles: new Set() });
 
     const out = await executeOf(tools)({ name: 'pdf-filler' }, OPTS);
 
     expect(out).toContain('skills are disabled for this session');
     expect(out).not.toContain('Open the form, then fill each field.');
+    // The model reads why. The chat must not say the agent used it.
+    expect(failed).toEqual([OPTS.toolCallId]);
   });
 });
 

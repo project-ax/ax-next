@@ -328,6 +328,27 @@ describe('AddKeyDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Add' })).toBeEnabled();
   });
 
+  it.each<[NonNullable<AddKeyDialogProps['purpose']>, string]>([
+    ['add', 'Add Ac me'],
+    ['add-key', 'Add a key for Ac me'],
+  ])('a stored name is one plain line in every sentence (%s)', (purpose, title) => {
+    const raw = 'Ac\u202E\nme';
+    const { rerender } = render(<AddKeyDialog {...props({ purpose, connector: { ...TWO_KEYS, name: raw } })} />);
+    const dialog = screen.getByRole('dialog', { name: title });
+    expect(dialog).toHaveAccessibleDescription('Quill will use this key for Ac me.');
+    expect(dialog.textContent).not.toContain('\u202E');
+
+    // The name its caller holds while the connector loads is no cleaner.
+    rerender(<AddKeyDialog {...props({ purpose, connector: null, connectorName: raw, failed: true })} />);
+    expect(within(dialog).getByText('We couldn’t open Ac me just now.')).toBeTruthy();
+    expect(dialog.textContent).not.toContain('\u202E');
+  });
+
+  it('a name with nothing legible in it gives way to the connector’s id', () => {
+    render(<AddKeyDialog {...props({ connector: { ...TWO_KEYS, name: '\u202E' } })} />);
+    expect(screen.getByRole('dialog', { name: 'Add Acme' })).toBeTruthy();
+  });
+
   it('a failure shows the caller\'s sentence', async () => {
     const onSave = vi
       .fn<AddKeyDialogProps['onSave']>()

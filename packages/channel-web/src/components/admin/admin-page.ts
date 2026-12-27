@@ -10,7 +10,7 @@ export const ADMIN_PAGES: Record<AdminTabId, { title: string; description: strin
   },
   skills: {
     title: 'Skills',
-    description: 'Install skills from your workspace, or create your own. Choose an agent to manage its skills.',
+    description: 'The company’s skills, which every agent has.',
   },
   sites: {
     title: 'Sites',
@@ -22,11 +22,11 @@ export const ADMIN_PAGES: Record<AdminTabId, { title: string; description: strin
   },
   agents: {
     title: 'Agents',
-    description: 'Manage your agents, their models, identity, and skills. Each agent has its own workspace.',
+    description: 'Manage your agents, their models, and identity. Each agent has its own workspace.',
   },
   routines: {
     title: 'Routines',
-    description: 'Schedule work for your agents, configure self-improvement, and manage workspace defaults.',
+    description: 'Schedule work for your agents. Admins can manage the workspace’s defaults here.',
   },
   storage: {
     title: 'Storage',

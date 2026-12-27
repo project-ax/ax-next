@@ -4,7 +4,9 @@
 A 404 negative probe needs the proxy audit to confirm credentialInjected=false;
 HTTP status alone cannot distinguish hidden resources from an invalid key.
 
-Uses only the sandbox's placeholder credential and configured proxy. Never
+Uses only the sandbox's placeholder credential and configured proxy. A claude-sdk
+agent's own commands don't have ANTHROPIC_API_KEY: set it to the placeholder first,
+which is in the runner's env. Never
 prints credentials, proxy URLs, response text, or non-inference response data.
 This costs one tiny model call; TASK-722 requires the operator's OK first.
 """

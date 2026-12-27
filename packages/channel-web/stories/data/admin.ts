@@ -25,7 +25,7 @@ function summary(id: string, name: string, keyMode: ConnectorSummary['keyMode'],
   };
 }
 
-const connectors: ConnectorSummary[] = [
+export const connectors: ConnectorSummary[] = [
   summary('help-desk', 'Help desk', 'workspace', 3),
   summary('team-calendar', 'Team calendar', 'personal', 12),
   summary('invoicing', 'Invoicing', 'workspace', 20),

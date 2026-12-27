@@ -2,7 +2,7 @@
  * TASK-628 — attaching `memory:recall-receipts` to the answer they belong to.
  *
  * Attribution is by TIME: a receipt stamped at `t` belongs to the exchange
- * opened by the last person turn at or before `t`, and the chip goes on the
+ * opened by the last person turn at or before `t`, and the memories go on the
  * LAST assistant message (`agent` | `steps`) of that exchange.
  */
 import { describe, it, expect } from 'vitest';
@@ -81,7 +81,7 @@ describe('attachMemoryUsed (TASK-628)', () => {
     expect((used(out, 'a2') as { statements: Array<{ id: string }> }).statements.map((s) => s.id)).toEqual(['m2']);
   });
 
-  it('puts a multi-turn answer\'s chip on the FINAL assistant message only', () => {
+  it('puts a multi-turn answer\'s memories on the FINAL assistant message only', () => {
     const out = attachMemoryUsed(
       thread(),
       turns,
@@ -128,15 +128,15 @@ describe('attachMemoryUsed (TASK-628)', () => {
     skips it), and "person turn" is decided by the thread. So the kickoff opens
     no exchange: a receipt taken during the agent's greeting attaches to
     nothing (nobody asked anything), and the first real exchange still gets its
-    own chip.
+    own memories.
 
     VACUITY: this passes against the code before TASK-689 as well — the
     attribution function did not change. It is a characterization of the shape
     a hidden kickoff makes common, and it fails for the tempting wrong fix of
     re-deriving person turns from the raw `turns` (the greeting would then hang
-    off the kickoff's exchange and grow a chip).
+    off the kickoff's exchange and grow a list).
   */
-  it('(TASK-689) a hidden kickoff opens no exchange: the greeting gets no chip, the first real answer still does', () => {
+  it('(TASK-689) a hidden kickoff opens no exchange: the greeting gets none, the first real answer still does', () => {
     const rawTurns: MemoryUsedTurn[] = [
       { turnId: 'kick', role: 'user', createdAt: '2026-09-27T10:00:00.000Z' },
       { turnId: 'greet', role: 'assistant', createdAt: '2026-09-27T10:00:04.000Z' },
@@ -244,7 +244,7 @@ describe('attachMemoryUsed (TASK-628)', () => {
     );
   });
 
-  it('ignores a receipt whose statements are all malformed (no empty chip)', () => {
+  it('ignores a receipt whose statements are all malformed (no empty list)', () => {
     const out = attachMemoryUsed(
       thread(),
       turns,

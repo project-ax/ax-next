@@ -99,7 +99,7 @@ describe('connector access disclosure: coverage (TASK-700)', () => {
     for (const expected of [
       'components/settings/GeneralConnectorForm.tsx',
       'components/settings/RemoteMcpConnectorForm.tsx',
-      'components/workspace/GrantRow.tsx',
+      'components/workspace/ConnectorGrantRow.tsx',
       'components/workspace/AddConnector.tsx',
       // Slice 3 — the per-agent key form whose save is the Add (and a row's
       // Add key).

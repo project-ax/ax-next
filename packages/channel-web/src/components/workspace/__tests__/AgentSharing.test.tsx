@@ -97,7 +97,6 @@ function adminAgent(over: Partial<AdminAgent> = {}): AdminAgent {
     allowedTools: [],
     mcpConfigIds: [],
     model: 'x/y',
-    skillAttachments: [],
     connectorAttachments: [],
     shared: false,
     isOwner: true,

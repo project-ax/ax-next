@@ -283,7 +283,8 @@ describe('TaskCheckinPage (TASK-911)', () => {
       expect(
         screen.queryByRole('button', { name: /send|stop|resend|retry|continue|edit first/i }),
       ).toBeNull();
-      expect(queryComposerAnnouncer()).toBeNull();
+      // The chat's voice is here for a copied reply, and says nothing about the approval.
+      expect(queryComposerAnnouncer()).toHaveTextContent(/^$/);
       // And it asks for nothing but its own read: no chat, no stream, no write.
       expect(checkinMock).toHaveBeenCalledTimes(1);
       expect(fetchSpy).not.toHaveBeenCalled();

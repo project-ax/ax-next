@@ -52,10 +52,11 @@ async function snapshot(root: string, maxEntries: number): Promise<Set<string>> 
 }
 
 /**
- * What the policy gate said about one automatic attach. `unavailable` is the
- * runner never getting an answer from the gate; `denied` is the host saying no
- * (in production, its own gate failing closed: no rule denies
- * artifact_publish). Kept apart so the log tells them apart. `held` is refused like the other two: the
+ * What the policy gate said about one automatic attach. `unavailable` is a check
+ * that wasn't made: the runner got no answer from the gate, or the host answered
+ * that it could not check. `denied` is any other no from the host (in
+ * production, its own gate failing closed: no rule denies artifact_publish).
+ * Kept apart so the log tells them apart. `held` is refused like the other two: the
  * runner keeps no held path for its own calls (TASK-1021), so nothing ever
  * attaches a held file. No shipped rule holds one: @ax/tool-policy's
  * verdicts.test.ts pins that, and says what a hold would need built first.

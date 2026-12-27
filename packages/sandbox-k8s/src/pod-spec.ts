@@ -1102,6 +1102,9 @@ export function buildPodSpec(
     env.push({ name: 'AX_USERFILES_ROOT', value: realizedMounts.userFilesRoot });
     // TASK-1122 — tell the runner its home is read-only (an outsider's session),
     // so it doesn't tell the agent to save there. Absent for a writable home.
+    // It guards privacy too: the runner also reads it as "this turn is an
+    // outsider's", and only then keeps the owner's skills in earlier turns from
+    // the model. So it has to be here on every outsider's session.
     // Pushed after every placeholder, so a credential slot of the same name
     // can't override it (the kubelet keeps the last entry for a name).
     if (realizedMounts.userFilesReadOnly === true) {

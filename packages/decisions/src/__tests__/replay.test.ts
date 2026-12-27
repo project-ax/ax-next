@@ -30,7 +30,7 @@ const OWNER = { userId: 'owner-1', outsider: false, conversationId: 'conv-1' } a
 
 const CALL: ToolCall = {
   id: 'call-1',
-  name: 'request_capability',
+  name: 'request_connector',
   // Nested, so a re-serialisation on the way through would show up in a
   // `toEqual` comparison.
   input: { reason: 'I need the Linear key', nested: { b: 2, a: [1, 2] } },
@@ -47,11 +47,11 @@ function base(over: Partial<Decision> = {}): Decision {
     status: 'executed',
     call: CALL,
     callFingerprint: 'fp-1',
-    ruleId: 'skills.request-capability',
+    ruleId: 'connectors.request',
     irreversible: false,
     freshness: null,
     summary: 'Wants to gain access to a new service or key',
-    detail: 'It stopped before running request_capability.',
+    detail: 'It stopped before running request_connector.',
     preview: null,
     primaryLabel: 'Yes, go ahead',
     secondaryLabel: 'Show me the details',
@@ -106,7 +106,7 @@ describe('replayOnApprove — byte-identical replay', () => {
   it('calls the registered host executor with the recorded call, verbatim', async () => {
     const bus = new HookBus();
     const received: unknown[] = [];
-    bus.registerService('tool:execute:request_capability', 'test', async (_ctx, input) => {
+    bus.registerService('tool:execute:request_connector', 'test', async (_ctx, input) => {
       received.push(input);
       return { ok: true };
     });
@@ -158,7 +158,7 @@ describe('replayOnApprove — sandbox-only tool parks', () => {
 describe('replayOnApprove — failure is recorded, not claimed', () => {
   it('returns executed:false, path:null and a sanitised Error message', async () => {
     const bus = new HookBus();
-    bus.registerService('tool:execute:request_capability', 'test', async () => {
+    bus.registerService('tool:execute:request_connector', 'test', async () => {
       throw new Error('upstream 503');
     });
     const decision = base();
@@ -172,7 +172,7 @@ describe('replayOnApprove — failure is recorded, not claimed', () => {
 
   it('sanitises a thrown non-Error value and never throws out of replayOnApprove', async () => {
     const bus = new HookBus();
-    bus.registerService('tool:execute:request_capability', 'test', async () => {
+    bus.registerService('tool:execute:request_connector', 'test', async () => {
       throw 'boom' as unknown as Error;
     });
     const decision = base();
@@ -222,7 +222,7 @@ describe('replayContext — built from the DECISION, never the caller', () => {
 describe('settleReplay — success', () => {
   it('stamps the row so the receipt reads back as the approved line', async () => {
     const bus = new HookBus();
-    bus.registerService('tool:execute:request_capability', 'test', async () => ({ ok: true }));
+    bus.registerService('tool:execute:request_connector', 'test', async () => ({ ok: true }));
     const store = createFakeStore();
     const decision = base();
     store.rows.set(decision.id, decision);
@@ -246,7 +246,7 @@ describe('settleReplay — success', () => {
 describe('settleReplay — failure', () => {
   it('marks the row failed, persists the sanitised error, and never leaks approvedText into the receipt', async () => {
     const bus = new HookBus();
-    bus.registerService('tool:execute:request_capability', 'test', async () => {
+    bus.registerService('tool:execute:request_connector', 'test', async () => {
       throw new Error('upstream 503');
     });
     const store = createFakeStore();
@@ -283,7 +283,7 @@ describe('settleReplay — a host tool call that timed out (TASK-285)', () => {
     let landed = 0;
     const bus = new HookBus();
     bus.registerService(
-      'tool:execute:request_capability',
+      'tool:execute:request_connector',
       'test',
       () => (late = gate.then(() => { landed += 1; return { ok: true }; })),
       { timeoutMs: 20 },
@@ -315,7 +315,7 @@ describe('settleReplay — a host tool call that timed out (TASK-285)', () => {
   it('a timeout from a call nested inside the executor is unknown too', async () => {
     const bus = new HookBus();
     bus.registerService('test:slow-effect', 'test', () => new Promise<never>(() => {}), { timeoutMs: 20 });
-    bus.registerService('tool:execute:request_capability', 'test', (ctx) =>
+    bus.registerService('tool:execute:request_connector', 'test', (ctx) =>
       bus.call('test:slow-effect', ctx, {}),
     );
     const store = createFakeStore();
@@ -348,7 +348,7 @@ describe('settleReplay — a host tool call that timed out (TASK-285)', () => {
     const decision = claimed();
     const bus = new HookBus();
     bus.registerService('test:slow-effect', 'test', () => new Promise<never>(() => {}), { timeoutMs: 20 });
-    bus.registerService('tool:execute:request_capability', 'test', (ctx) =>
+    bus.registerService('tool:execute:request_connector', 'test', (ctx) =>
       bus.call('test:slow-effect', ctx, {}),
     );
 
@@ -356,7 +356,7 @@ describe('settleReplay — a host tool call that timed out (TASK-285)', () => {
 
     expect(outcome.outcomeUnknown).toBe(true);
     expect(lines.find((l) => l.msg === 'decision_replay_unknown')).toMatchObject({
-      tool: 'request_capability',
+      tool: 'request_connector',
       reason: 'timeout',
       hook: 'test:slow-effect',
     });
@@ -366,7 +366,7 @@ describe('settleReplay — a host tool call that timed out (TASK-285)', () => {
     const lines: Record<string, unknown>[] = [];
     const decision = claimed();
     const bus = new HookBus();
-    bus.registerService('tool:execute:request_capability', 'test', async () => {
+    bus.registerService('tool:execute:request_connector', 'test', async () => {
       throw new PluginError({
         code: 'timeout',
         plugin: 'test',
@@ -398,7 +398,7 @@ describe('settleReplay — a host tool call that timed out (TASK-285)', () => {
       }),
     });
     const bus = new HookBus();
-    bus.registerService('tool:execute:request_capability', 'test', () => new Promise<never>(() => {}), {
+    bus.registerService('tool:execute:request_connector', 'test', () => new Promise<never>(() => {}), {
       timeoutMs: 20,
     });
 
@@ -408,12 +408,12 @@ describe('settleReplay — a host tool call that timed out (TASK-285)', () => {
       level: 'warn',
       plugin: '@ax/decisions',
       decisionId: 'dec_1',
-      tool: 'request_capability',
+      tool: 'request_connector',
       reason: 'timeout',
-      hook: 'tool:execute:request_capability',
+      hook: 'tool:execute:request_connector',
     });
     expect(lines.map((l) => l.msg)).not.toContain('decision_replay_failed');
-    // HookBus's message reads "service hook 'tool:execute:request_capability' exceeded 20ms".
+    // HookBus's message reads "service hook 'tool:execute:request_connector' exceeded 20ms".
     expect(JSON.stringify(lines)).not.toContain('exceeded');
   });
 
@@ -497,7 +497,7 @@ describe('settleReplay — a completed replay stops being a standing authorisati
    */
   async function replayOnce(): Promise<ReturnType<typeof createFakeStore>> {
     const bus = new HookBus();
-    bus.registerService('tool:execute:request_capability', 'test', async () => ({ ok: true }));
+    bus.registerService('tool:execute:request_connector', 'test', async () => ({ ok: true }));
     const store = createFakeStore();
     const decision = base();
     store.rows.set(decision.id, decision);
@@ -540,7 +540,7 @@ describe('settleReplay — a completed replay stops being a standing authorisati
     const store = createFakeStore();
     const decision = base();
     store.rows.set(decision.id, decision);
-    bus.registerService('tool:execute:request_capability', 'test', async () => {
+    bus.registerService('tool:execute:request_connector', 'test', async () => {
       // The person hits undo while the tool is still in flight.
       await store.restore(decision.id);
       return { ok: true };

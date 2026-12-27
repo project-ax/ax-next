@@ -28,6 +28,7 @@
  */
 import { parseAppsApproveRoute } from './apps-approve-route';
 import { parseShareRoute } from './share-route';
+import { isSkillOfferPath } from './workspace-route';
 
 export interface AuthUser {
   id: string;
@@ -84,14 +85,16 @@ export async function getSession(): Promise<AuthSession | null> {
 /**
  * Start Google sign-in. `callbackPath` is where to land afterwards — pass the
  * current path. Only a share page (`/a/<code>`, matched exactly by
- * `parseShareRoute`) or an apps approve page (`/apps/approve/<p>/<a>/<c>`,
- * matched exactly by `parseAppsApproveRoute`) is honoured; anything else,
- * forged or not, lands on `/`. So the value sent is always one of three
- * same-origin relative shapes, and this can never be turned into an open
- * redirect.
+ * `parseShareRoute`), an apps approve page (`/apps/approve/<p>/<a>/<c>`,
+ * matched exactly by `parseAppsApproveRoute`) or a skill an agent offered
+ * (`/workspace/skill-offers/<id>`, matched exactly by `isSkillOfferPath`) is
+ * honoured; anything else, forged or not, lands on `/`. So the value sent is
+ * always one of four same-origin relative shapes, and this can never be turned
+ * into an open redirect.
  */
 export async function signInWithGoogle(callbackPath: string = '/'): Promise<void> {
-  const callbackURL = parseShareRoute(callbackPath) || parseAppsApproveRoute(callbackPath) ? callbackPath : '/';
+  const comesBack = parseShareRoute(callbackPath) || parseAppsApproveRoute(callbackPath) || isSkillOfferPath(callbackPath);
+  const callbackURL = comesBack ? callbackPath : '/';
   // better-auth has no `GET /sign-in/google` route. Social sign-in is a
   // POST to `/auth/sign-in/social` carrying the provider in the body;
   // better-auth builds the Google authorize URL and hands it back as

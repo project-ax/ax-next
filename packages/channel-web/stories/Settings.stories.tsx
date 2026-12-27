@@ -5,17 +5,13 @@ import { FERN, JUNIPER } from './data/base';
 import {
   editAgent,
   editRoutine,
-  editSkill,
   INVOICE_ROUTINE,
   manyAgents,
   manyRoutines,
   manySites,
-  manySkills,
-  memberSkills,
   noAgents,
   noRoutines,
   noSites,
-  noSkills,
   noStorage,
   usedStorage,
 } from './data/settings';
@@ -25,18 +21,6 @@ export default { title: 'Settings' } satisfies Meta;
 const openEveryonesStorage: ScreenOptions['play'] = async ({ canvasElement }) => {
   await userEvent.click(await within(canvasElement).findByRole('button', { name: /^Everyone’s storage/ }));
 };
-
-export const Skills = screen({ path: '/workspace/settings/skills', heading: 'Skills', answers: manySkills });
-
-export const SkillsEmpty = screen({ path: '/workspace/settings/skills', heading: 'Skills', answers: noSkills });
-
-export const SkillsAsMember = screen({ path: '/workspace/settings/skills', heading: 'Skills', user: 'member', answers: memberSkills });
-
-export const EditSkill = screen({
-  path: '/workspace/settings/skills/weekly-customer-update/edit',
-  heading: 'Edit skill',
-  answers: editSkill,
-});
 
 export const Sites = screen({ path: '/workspace/settings/sites', heading: 'Sites', answers: manySites });
 

@@ -1406,8 +1406,7 @@ describe('chat-orchestrator', () => {
       allowedTools: [
         'file.read',
         'bash.exec',
-        'search_catalog',
-        'request_capability',
+        'request_connector',
         'skill_propose',
         'connector_propose',
       ],
@@ -1707,8 +1706,8 @@ describe('chat-orchestrator', () => {
   });
 
   // -------------------------------------------------------------------------
-  // TASK-51 (JIT §P4) — the always-on broker tools (search_catalog +
-  // request_capability) are locked into every MULTI-TENANT (non-wildcard)
+  // TASK-51 (JIT §P4) — the always-on broker tools (request_connector and the
+  // two proposal tools) are locked into every MULTI-TENANT (non-wildcard)
   // agent's effective allowedTools at session-open, while the empty-empty
   // wildcard sentinel is preserved. We assert on the frozen agentConfig that
   // flows into sandbox:open-session (lastSandboxInput.owner.agentConfig).
@@ -1774,8 +1773,7 @@ describe('chat-orchestrator', () => {
     // Agent's own tool first, broker tools appended (order-stable).
     expect(getConfig().allowedTools).toEqual([
       'file.read',
-      'search_catalog',
-      'request_capability',
+      'request_connector',
       'skill_propose',
       'connector_propose',
     ]);
@@ -1827,8 +1825,7 @@ describe('chat-orchestrator', () => {
     // Non-wildcard via mcpConfigIds → allowedTools was [] but gets the broker
     // tools (the agent's mcp tools still come through the mcpConfigIds path).
     expect(getConfig().allowedTools).toEqual([
-      'search_catalog',
-      'request_capability',
+      'request_connector',
       'skill_propose',
       'connector_propose',
     ]);
@@ -1841,7 +1838,7 @@ describe('chat-orchestrator', () => {
         agent: {
           ...TEST_AGENT,
           id: 'a-resolved',
-          allowedTools: ['search_catalog', 'file.read'],
+          allowedTools: ['request_connector', 'file.read'],
           mcpConfigIds: [],
         },
       }),
@@ -1859,12 +1856,11 @@ describe('chat-orchestrator', () => {
       { message: { role: 'user', content: 'hi' } },
     );
     expect(outcome.kind).toBe('complete');
-    // search_catalog already present → not duplicated; request_capability +
-    // skill_propose + connector_propose appended (TASK-76 / TASK-95).
+    // request_connector already present → not duplicated; skill_propose +
+    // connector_propose appended (TASK-76 / TASK-95).
     expect(getConfig().allowedTools).toEqual([
-      'search_catalog',
+      'request_connector',
       'file.read',
-      'request_capability',
       'skill_propose',
       'connector_propose',
     ]);
@@ -1926,8 +1922,7 @@ describe('chat-orchestrator', () => {
     );
     expect(allowedTools).toEqual([
       'file.read',
-      'search_catalog',
-      'request_capability',
+      'request_connector',
       'skill_propose',
       'connector_propose',
       'routine_report',
@@ -1952,8 +1947,7 @@ describe('chat-orchestrator', () => {
     );
     expect(allowedTools).toEqual([
       'file.read',
-      'search_catalog',
-      'request_capability',
+      'request_connector',
       'skill_propose',
       'connector_propose',
     ]);
@@ -1967,16 +1961,16 @@ describe('chat-orchestrator', () => {
       { allowedTools: ['file.read'], mcpConfigIds: [] },
       sourcedCtx('s4', 'external'),
     );
-    expect(allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability']);
+    expect(allowedTools).toEqual(['file.read']);
   });
 
   // TASK-1091 — skill_propose and connector_propose act for the agent's people
-  // (a clean authored skill goes live with no human; a connector request lands
-  // in the admins' queue in the owner's name). An external turn, where the
-  // person present has no access to the agent, is offered neither: left out of
-  // a listed scope, hidden from a wildcard one. The host refuses both anyway;
-  // this is the catalog side. `=== 'external'` only: a routine keeps both,
-  // because the skill-reflection routine's whole job is proposing skills.
+  // (a skill offer waits for the owner; a connector request lands in the admins'
+  // queue in the owner's name). An external turn, where the person present has
+  // no access to the agent, is offered neither: left out of a listed scope,
+  // hidden from a wildcard one. The host refuses both anyway; this is the
+  // catalog side. `=== 'external'` only: a routine keeps both, because the
+  // skill-reflection routine's whole job is proposing skills.
   it('TASK-1091: an external turn of a non-wildcard agent is not offered either proposal tool, and needs nothing hidden', async () => {
     const scope = await invokeAndReadToolScope(
       { allowedTools: ['file.read'], mcpConfigIds: [] },
@@ -1984,6 +1978,7 @@ describe('chat-orchestrator', () => {
     );
     expect(scope.allowedTools).not.toContain('skill_propose');
     expect(scope.allowedTools).not.toContain('connector_propose');
+    expect(scope.allowedTools).not.toContain('request_connector');
     expect('disallowedTools' in scope).toBe(false);
   });
 
@@ -2020,7 +2015,7 @@ describe('chat-orchestrator', () => {
       sourcedCtx('s7', 'external'),
     );
     // Never by shrinking allowedTools (that could empty it into the wildcard).
-    expect(scope.allowedTools).toEqual(['file.read', 'skill_propose', 'search_catalog', 'request_capability']);
+    expect(scope.allowedTools).toEqual(['file.read', 'skill_propose']);
     expect(scope.disallowedTools).toEqual(['skill_propose']);
   });
 
@@ -2031,7 +2026,7 @@ describe('chat-orchestrator', () => {
       { allowedTools: ['file.read'], mcpConfigIds: [] },
       sourcedCtx('s10', 'bogus' as never),
     );
-    expect(listed.allowedTools).toEqual(['file.read', 'search_catalog', 'request_capability']);
+    expect(listed.allowedTools).toEqual(['file.read']);
     expect('disallowedTools' in listed).toBe(false);
 
     const wildcard = await invokeAndReadToolScope(
@@ -4448,71 +4443,6 @@ describe('chat-orchestrator', () => {
     }
   });
 
-  // ---------------------------------------------------------------------
-  // Phase 1 (skill-install) — skill attachment union step
-  //
-  // The orchestrator resolves agent.skillAttachments via skills:resolve
-  // before proxy:open-session, unions allowedHosts (set-dedup), and
-  // merges credentialBindings (per slot) into the proxy call. Three new
-  // termination outcomes: skill-resolve-failed, skill-binding-missing,
-  // skill-slot-collision.
-  // ---------------------------------------------------------------------
-
-  interface ResolvedSkill {
-    id: string;
-    capabilities: {
-      allowedHosts: string[];
-      credentials: Array<{ slot: string; kind: string; description?: string }>;
-      // Phase B — bundled MCP server specs. Optional in the test fixture for
-      // back-compat with existing tests; the orchestrator's `?? []` defense
-      // turns undefined into an empty array on the wire.
-      mcpServers?: Array<{
-        name: string;
-        transport: 'http';
-        url?: string;
-        allowedHosts: string[];
-        credentials: Array<{ slot: string; kind: 'api-key' }>;
-      }>;
-      // D: optional in test fixtures so existing tests don't need to declare it.
-      packages?: { npm?: string[]; pypi?: string[] };
-    };
-    bodyMd: string;
-    manifestYaml: string;
-    // JIT Phase 1a — extra (non-SKILL.md) bundle files. Optional in fixtures.
-    files?: Array<{ path: string; contents: string }>;
-    // TASK-111 — the skill's connector references. Optional in fixtures.
-    connectors?: string[];
-  }
-
-  interface SkillsHookState {
-    resolveCalls: number;
-    lastResolveInput: unknown;
-  }
-
-  function buildSkillsHooks(opts: {
-    resolveThrows?: unknown;
-    skills?: Record<string, ResolvedSkill>;
-  }): { state: SkillsHookState; services: Record<string, ServiceHandler> } {
-    const state: SkillsHookState = {
-      resolveCalls: 0,
-      lastResolveInput: undefined,
-    };
-    const services: Record<string, ServiceHandler> = {
-      'skills:resolve': async (_ctx, input) => {
-        state.resolveCalls += 1;
-        state.lastResolveInput = input;
-        if (opts.resolveThrows !== undefined) throw opts.resolveThrows;
-        const requested = (input as { skillIds: string[] }).skillIds;
-        return {
-          skills: requested
-            .map((id) => opts.skills?.[id])
-            .filter((s): s is ResolvedSkill => s !== undefined),
-        };
-      },
-    };
-    return { state, services };
-  }
-
   // Builds a happy-path open-session that fires chat:end via the bus.
   function makeChatEndOpenSession(
     busRef: { current: HookBus | null },
@@ -4543,82 +4473,10 @@ describe('chat-orchestrator', () => {
     };
   }
 
-  it('TASK-100: an attached skill contributes NO host/credential to proxy:open-session (its reach is its connector)', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        github: {
-          id: 'github',
-          connectors: [],
-          bodyMd: 'Use the GitHub API.',
-          manifestYaml: 'name: github\nversion: 1.0.0\n',
-        },
-      },
-    });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: {} },
-          ],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('skill-union-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-    expect(skillsHooks.state.resolveCalls).toBe(1);
-
-    const openIn = proxy.state.lastOpenInput as {
-      allowlist: string[];
-      credentials: Record<string, { ref: string; kind: string }>;
-    };
-    // The AGENT's own host/cred reach the proxy.
-    expect(openIn.allowlist).toContain('api.anthropic.com');
-    expect(openIn.credentials).toMatchObject({
-      ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-    });
-    // TASK-100 — the SKILL declares no caps, so its (former) host/credential do
-    // NOT reach the proxy. A skill's reach is the connectors it references
-    // (folded via the connector path, covered by connector-union.test.ts).
-    expect(openIn.allowlist).not.toContain('api.github.com');
-    expect(openIn.credentials['skill:github:GITHUB_TOKEN']).toBeUndefined();
-  });
-
-  // ---------------------------------------------------------------------
-  // TASK-111 — the skill→connector cap-resolution bridge. A skill declares
-  // the connectors it uses via its top-level connectors[]; the orchestrator
-  // resolves each via connectors:resolve and folds its reach through the
-  // SAME path the agent effective connector set uses. The skill's own
-  // capability block keeps materializing in parallel (no regression).
-  // ---------------------------------------------------------------------
-
-  /** A connectors:resolve stub: resolves each id from the supplied map; an id
-   *  not in the map throws (exercises the NON-FATAL skip). Records resolve calls.
-   *
-   *  TASK-739 — also stubs `connectors:list-effective` (the agent effective set):
-   *  the agent's `attachmentIds` that exist in the map, then `legacyOwned` ids,
-   *  minus `exclusions`, deduped. Records each list-effective input. */
-  function buildConnectorResolveHook(
+  /** Stubs `connectors:list-effective`, the one read behind an agent's
+   *  connectors (TASK-739): the agent's `attachmentIds` that exist in the map,
+   *  then `legacyOwned` ids, minus `exclusions`, deduped. Records each input. */
+  function buildEffectiveConnectorsHook(
     connectors: Record<
       string,
       {
@@ -4632,11 +4490,9 @@ describe('chat-orchestrator', () => {
     >,
     opts: { legacyOwned?: string[] } = {},
   ): {
-    resolveCalls: string[];
     effectiveInputs: Array<{ userId: string; attachmentIds: string[]; exclusions: string[] }>;
     services: Record<string, ServiceHandler>;
   } {
-    const resolveCalls: string[] = [];
     const effectiveInputs: Array<{ userId: string; attachmentIds: string[]; exclusions: string[] }> = [];
     const capsOf = (c: (typeof connectors)[string]) => ({
       allowedHosts: c.allowedHosts,
@@ -4648,7 +4504,6 @@ describe('chat-orchestrator', () => {
       services: c.services ?? [],
     });
     return {
-      resolveCalls,
       effectiveInputs,
       services: {
         'connectors:list-effective': async (_ctx, input) => {
@@ -4665,18 +4520,6 @@ describe('chat-orchestrator', () => {
           for (const id of i.attachmentIds) push(id, 'attached');
           for (const id of opts.legacyOwned ?? []) push(id, 'legacy-owned');
           return { connectors: out };
-        },
-        'connectors:resolve': async (_ctx, input) => {
-          const id = (input as { connectorId: string }).connectorId;
-          resolveCalls.push(id);
-          const c = connectors[id];
-          if (c === undefined) throw new Error(`connector '${id}' not found`);
-          return {
-            id,
-            keyMode: 'personal',
-            capabilities: capsOf(c),
-            credentialPlan: [],
-          };
         },
       },
     };
@@ -4695,206 +4538,6 @@ describe('chat-orchestrator', () => {
       ...over,
     };
   }
-
-  it('TASK-111: resolves a skill\'s connectors[] into sandbox caps (hosts + creds + installed entry)', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        'linear-triage': {
-          id: 'linear-triage',
-          // The skill carries NO capability block of its own — its reach comes
-          // entirely from the referenced connector (the connectors-first-class
-          // shape). connectors[] used to be dead-on-arrival; this is the bridge.
-          capabilities: { allowedHosts: [], credentials: [] },
-          connectors: ['linear'],
-          bodyMd: 'Triage the Linear cycle.',
-          manifestYaml: 'name: linear-triage\nversion: 1\nconnectors: [linear]\n',
-        },
-      },
-    });
-    const connHook = buildConnectorResolveHook({
-      linear: {
-        allowedHosts: ['api.linear.app'],
-        credentials: [{ slot: 'LINEAR_API_KEY', kind: 'api-key' }],
-      },
-    });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [{ skillId: 'linear-triage', credentialBindings: {} }],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services, connHook.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('skill-connector-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-    // The skill's referenced connector was resolved.
-    expect(connHook.resolveCalls).toEqual(['linear']);
-
-    const openIn = proxy.state.lastOpenInput as {
-      allowlist: string[];
-      credentials: Record<string, { ref: string; kind: string }>;
-    };
-    // The connector's host reached the proxy allowlist.
-    expect(openIn.allowlist).toContain('api.linear.app');
-    // The connector's credential slot reached the credential map under the
-    // connector namespace (`connector:<id>:<slot>`), ref = account:<connectorId>.
-    expect(openIn.credentials).toMatchObject({
-      'connector:linear:LINEAR_API_KEY': { ref: 'account:linear', kind: 'api-key' },
-    });
-
-    // A synthetic connector installed-skill entry reached the sandbox spawn.
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{ id: string }>;
-    };
-    const ids = (sandboxIn.installedSkills ?? []).map((s) => s.id);
-    expect(ids.some((id) => id.startsWith('cx-linear-'))).toBe(true);
-  });
-
-  it('TASK-111: a connector that is BOTH a skill reference AND in the effective set is folded once', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        's': {
-          id: 's',
-          capabilities: { allowedHosts: [], credentials: [] },
-          connectors: ['shared'],
-          bodyMd: 'body',
-          manifestYaml: 'name: s\nversion: 1\nconnectors: [shared]\n',
-        },
-      },
-    });
-    const connHook = buildConnectorResolveHook(
-      {
-        shared: {
-          allowedHosts: ['api.shared.example'],
-          credentials: [],
-        },
-      },
-      // The agent effective set ALSO carries `shared` (owner's legacy
-      // connector), so the skill reference must dedup against it — folded by
-      // the effective path, NOT re-resolved by the skill path.
-      { legacyOwned: ['shared'] },
-    );
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [{ skillId: 's', credentialBindings: {} }],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(
-      mocks.services,
-      proxy.services,
-      skillsHooks.services,
-      connHook.services,
-    );
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-    await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('skill-connector-dedup'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    // `shared` arrived via the effective set (connectors:list-effective); the
-    // skill path saw it in alreadyResolved and never resolved it again.
-    expect(connHook.effectiveInputs).toHaveLength(1);
-    expect(connHook.resolveCalls.filter((id) => id === 'shared')).toHaveLength(0);
-    // Folded once → exactly one installed entry for it.
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{ id: string }>;
-    };
-    const sharedEntries = (sandboxIn.installedSkills ?? []).filter((s) =>
-      s.id.startsWith(`cx-shared-`),
-    );
-    expect(sharedEntries).toHaveLength(1);
-  });
-
-  it('TASK-100: a skill that references no connectors contributes NO reach (instruction-only)', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        github: {
-          id: 'github',
-          connectors: [], // references no connectors → zero reach
-          bodyMd: 'Use the GitHub API.',
-          manifestYaml: 'name: github\nversion: 1\n',
-        },
-      },
-    });
-    // connectors:resolve registered but should NEVER be called (no references).
-    const connHook = buildConnectorResolveHook({});
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: {} },
-          ],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services, connHook.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('legacy-skill-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-    // The skill declares no caps + references no connectors → no reach of its own.
-    const openIn = proxy.state.lastOpenInput as {
-      allowlist: string[];
-      credentials: Record<string, { ref: string; kind: string }>;
-    };
-    expect(openIn.allowlist).not.toContain('api.github.com');
-    expect(openIn.credentials['skill:github:GITHUB_TOKEN']).toBeUndefined();
-    // No connector resolution happened (the skill referenced none).
-    expect(connHook.resolveCalls).toEqual([]);
-  });
 
   // ---------------------------------------------------------------------
   // TASK-153 — fold the connectors' `capabilities.services` onto the
@@ -4922,7 +4565,7 @@ describe('chat-orchestrator', () => {
     // The owner's legacy connectors arrive through connectors:list-effective.
     // This is the approved-connector wall — a pending connector would have no
     // row, so it never reaches the effective set.
-    const connHook = buildConnectorResolveHook(opts.connectors, {
+    const connHook = buildEffectiveConnectorsHook(opts.connectors, {
       legacyOwned: Object.keys(opts.connectors),
     });
     const busRef: { current: HookBus | null } = { current: null };
@@ -5095,166 +4738,6 @@ describe('chat-orchestrator', () => {
     const sandboxIn = mocks.calls.lastSandboxInput as { services?: Array<{ name: string }> };
     expect(sandboxIn.services).toHaveLength(1);
     expect(sandboxIn.services![0]!.name).toBe('postgres');
-  });
-
-  it('TASK-33: a per-user attachment unions a per-user-only skill BODY (resolve threads ownerUserId)', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        github: { id: 'github', connectors: [], bodyMd: 'gh', manifestYaml: 'name: github\nversion: 1\n' },
-        linear: { id: 'linear', connectors: [], bodyMd: 'ln', manifestYaml: 'name: linear\nversion: 1\n' },
-      },
-    });
-
-    // Per-user attachments: github + a per-user-only linear. TASK-100 — a skill
-    // declares no credential slots, so the attachments carry no bindings; the
-    // per-user layer still decides WHICH skill bodies materialize.
-    let listInput: unknown;
-    skillsHooks.services['skills:list-user-attachments'] = async (_ctx, input) => {
-      listInput = input;
-      return {
-        attachments: [
-          { skillId: 'github', credentialBindings: {} },
-          { skillId: 'linear', credentialBindings: {} },
-        ],
-      };
-    };
-
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [{ skillId: 'github', credentialBindings: {} }],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('per-user-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-
-    // Read hook queried per (user, agent); resolve threaded ownerUserId.
-    expect(listInput).toEqual({ userId: 'test-user', agentId: 'test-agent' });
-    expect((skillsHooks.state.lastResolveInput as { ownerUserId?: string }).ownerUserId).toBe('test-user');
-
-    const openIn = proxy.state.lastOpenInput as {
-      allowlist: string[];
-      credentials: Record<string, { ref: string; kind: string }>;
-    };
-    // TASK-100 — neither skill contributes a host/credential of its own.
-    expect(openIn.allowlist).not.toContain('api.linear.app');
-    expect(openIn.allowlist).not.toContain('api.github.com');
-    expect(openIn.credentials['skill:github:GITHUB_TOKEN']).toBeUndefined();
-  });
-
-  it('TASK-33: with no per-user attachments, agent-global behavior is unchanged (skills contribute no caps)', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        github: { id: 'github', connectors: [], bodyMd: 'gh', manifestYaml: 'name: github\nversion: 1\n' },
-      },
-    });
-    skillsHooks.services['skills:list-user-attachments'] = async () => ({ attachments: [] });
-
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [{ skillId: 'github', credentialBindings: {} }],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('no-per-user-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-
-    const openIn = proxy.state.lastOpenInput as {
-      allowlist: string[];
-      credentials: Record<string, { ref: string; kind: string }>;
-    };
-    // The agent's own host reaches the proxy; the skill contributes none.
-    expect(openIn.allowlist).toContain('api.anthropic.com');
-    expect(openIn.allowlist).not.toContain('api.github.com');
-    expect(openIn.credentials['skill:github:GITHUB_TOKEN']).toBeUndefined();
-  });
-
-  it('TASK-33: a thrown skills:list-user-attachments FAILS CLOSED (does not silently use agent-global creds)', async () => {
-    // Codex P1: list-user-attachments is credential-bearing — it decides which
-    // refs reach proxy:open-session and the per-user > agent-global precedence.
-    // A transient read failure must NOT silently fall back to the agent-global
-    // binding for a slot the user meant to override; the turn must terminate
-    // (matching the skills:resolve fail-closed precedent in the same function).
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        github: {
-          id: 'github',
-          capabilities: { allowedHosts: ['api.github.com'], credentials: [{ slot: 'GITHUB_TOKEN', kind: 'api-key' }] },
-          bodyMd: 'gh', manifestYaml: 'name: github\nversion: 1\n',
-        },
-      },
-    });
-    skillsHooks.services['skills:list-user-attachments'] = async () => {
-      throw new Error('transient per-user read failure');
-    };
-
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [{ skillId: 'github', credentialBindings: { GITHUB_TOKEN: 'agent-global-pat' } }],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('per-user-read-fail-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    // Fail closed: terminated, and the session never opened with the fallback creds.
-    expect(outcome.kind).toBe('terminated');
-    if (outcome.kind === 'terminated') {
-      expect(outcome.reason).toBe('user-attachments-failed');
-    }
-    expect(proxy.state.lastOpenInput).toBeUndefined();
   });
 
   // TASK-1212 — what a late Allow's "now allowed" line is measured against: the
@@ -5852,78 +5335,8 @@ describe('chat-orchestrator', () => {
     });
   });
 
-  it('TASK-100: a skill does NOT auto-union registry.npmjs.org (packages live on connectors now)', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        linear: { id: 'linear', connectors: [], bodyMd: 'Use the Linear CLI.', manifestYaml: 'name: linear\nversion: 1.0.0\n' },
-      },
-    });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [{ skillId: 'linear', credentialBindings: {} }],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-    await h.bus.call<unknown, AgentOutcome>('agent:invoke', silentCtx('npm-pkg-session'), { message: { role: 'user', content: 'hi' } });
-    const openIn = proxy.state.lastOpenInput as { allowlist: string[] };
-    expect(openIn.allowlist).not.toContain('registry.npmjs.org');
-  });
-
-  it('TASK-100: a skill does NOT auto-union pypi hosts (packages live on connectors now)', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        pyskill: { id: 'pyskill', connectors: [], bodyMd: 'Use the some-tool CLI.', manifestYaml: 'name: pyskill\nversion: 1.0.0\n' },
-      },
-    });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [{ skillId: 'pyskill', credentialBindings: {} }],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-    await h.bus.call<unknown, AgentOutcome>('agent:invoke', silentCtx('pypi-pkg-session'), { message: { role: 'user', content: 'hi' } });
-    const openIn = proxy.state.lastOpenInput as { allowlist: string[] };
-    expect(openIn.allowlist).not.toContain('pypi.org');
-    expect(openIn.allowlist).not.toContain('files.pythonhosted.org');
-  });
-
   it('unions no registry hosts when no packages are declared (D)', async () => {
     const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        nopkgs: { id: 'nopkgs', connectors: [], bodyMd: 'A skill with no packages.', manifestYaml: 'name: nopkgs\nversion: 1.0.0\n' },
-      },
-    });
     const busRef: { current: HookBus | null } = { current: null };
     const mocks = buildMocks({
       agentsResolve: async () => ({
@@ -5933,12 +5346,11 @@ describe('chat-orchestrator', () => {
           requiredCredentials: {
             ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
           },
-          skillAttachments: [{ skillId: 'nopkgs', credentialBindings: {} }],
         },
       }),
       openSession: makeChatEndOpenSession(busRef),
     });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
+    Object.assign(mocks.services, proxy.services);
     const h = await createTestHarness({
       services: mocks.services,
       plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
@@ -5950,47 +5362,10 @@ describe('chat-orchestrator', () => {
     expect(openIn.allowlist).not.toContain('pypi.org');
   });
 
-  it('TASK-100: a DEFAULT-attached skill does NOT auto-union registry hosts (packages live on connectors)', async () => {
-    // TASK-100 — a skill declares no packages, so a default-attached skill's
-    // materialized SKILL.md never drives the registry auto-allow; package egress
-    // now comes from a connector (the connector union does that auto-allow).
-    const proxy = buildProxyHooks();
-    const defaultSkill: ResolvedSkill = {
-      id: 'default-cli',
-      connectors: [],
-      bodyMd: '# default-cli\n',
-      manifestYaml: 'name: default-cli\ndescription: dc\n',
-    };
-    const defaults = buildDefaultsHook({ skills: [defaultSkill] });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, defaults.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-    await h.bus.call<unknown, AgentOutcome>('agent:invoke', silentCtx('default-pkg-session'), { message: { role: 'user', content: 'hi' } });
-    const openIn = proxy.state.lastOpenInput as { allowlist: string[] };
-    expect(openIn.allowlist).not.toContain('registry.npmjs.org');
-    expect(openIn.allowlist).not.toContain('pypi.org');
-  });
-
   // -------------------------------------------------------------------------
   // TASK-97 — connector union into the sandbox. The orchestrator resolves the
   // agent's effective connector set (attached + the owner's own) and folds each
-  // connector's Capabilities through the SAME materialization path as skills.
+  // connector's Capabilities into the sandbox.
   // -------------------------------------------------------------------------
   interface ConnectorCapsLike {
     allowedHosts: string[];
@@ -6010,11 +5385,9 @@ describe('chat-orchestrator', () => {
     usageNote?: string;
     toolNamespaces?: Array<{ server: string; toolNamespace: string }>;
   }
-  /** Stubs the connector hooks the orchestrator soft-couples to.
-   *  `connectors:list-effective` (TASK-739) returns `attached` then `owned`
-   *  (legacy-owned), minus the forwarded exclusions; `connectors:resolve` serves
-   *  `owned` for skill-referenced ids. `listEffectiveThrows` exercises the
-   *  non-fatal path. */
+  /** Stubs `connectors:list-effective` (TASK-739): returns `attached` then
+   *  `owned` (legacy-owned), minus the forwarded exclusions.
+   *  `listEffectiveThrows` exercises the non-fatal path. */
   function buildConnectorHooks(opts: {
     attached?: Record<string, ConnectorFixture>;
     owned?: Record<string, ConnectorFixture>;
@@ -6045,17 +5418,6 @@ describe('chat-orchestrator', () => {
           }
         }
         return { connectors: entries };
-      },
-      'connectors:resolve': async (_c, input) => {
-        const id = (input as { connectorId: string }).connectorId;
-        const c = owned[id];
-        if (c === undefined) throw new Error(`no connector ${id}`);
-        return {
-          id,
-          capabilities: c.capabilities,
-          ...(c.usageNote !== undefined ? { usageNote: c.usageNote } : {}),
-          ...(c.toolNamespaces !== undefined ? { toolNamespaces: c.toolNamespaces } : {}),
-        };
       },
     };
   }
@@ -6289,7 +5651,7 @@ describe('chat-orchestrator', () => {
     const proxy = buildProxyHooks();
     // No other attached connectors and no legacy-owned rows, so the ONLY way this connector
     // folds is via the per-agent attachment forwarded to connectors:list-effective.
-    const connHook = buildConnectorResolveHook({
+    const connHook = buildEffectiveConnectorsHook({
       salesforce: {
         allowedHosts: ['login.salesforce.com'],
         credentials: [{ slot: 'SF_TOKEN', kind: 'api-key' }],
@@ -6330,7 +5692,6 @@ describe('chat-orchestrator', () => {
     expect(connHook.effectiveInputs).toEqual([
       { userId: expect.any(String), attachmentIds: ['salesforce'], exclusions: [] },
     ]);
-    expect(connHook.resolveCalls).toEqual([]);
 
     const openIn = proxy.state.lastOpenInput as {
       allowlist: string[];
@@ -6355,7 +5716,7 @@ describe('chat-orchestrator', () => {
 
   it('TASK-107: an empty connectorAttachments folds no connector (mcpConfigIds reverted)', async () => {
     const proxy = buildProxyHooks();
-    const connHook = buildConnectorResolveHook({
+    const connHook = buildEffectiveConnectorsHook({
       salesforce: { allowedHosts: ['login.salesforce.com'], credentials: [] },
     });
     const busRef: { current: HookBus | null } = { current: null };
@@ -6387,8 +5748,7 @@ describe('chat-orchestrator', () => {
       silentCtx('connector-attachment-empty-session'),
       { message: { role: 'user', content: 'hi' } },
     );
-    // The mcpConfigIds value was NOT resolved as a connector.
-    expect(connHook.resolveCalls).toEqual([]);
+    // The mcpConfigIds value was NOT treated as a connector.
     expect(connHook.effectiveInputs.map((i) => i.attachmentIds)).toEqual([[]]);
     const openIn = proxy.state.lastOpenInput as { allowlist: string[] };
     expect(openIn.allowlist).not.toContain('login.salesforce.com');
@@ -6396,7 +5756,7 @@ describe('chat-orchestrator', () => {
 
   it('TASK-739: the agent\'s connectorExclusions are forwarded and an excluded legacy connector adds no reach', async () => {
     const proxy = buildProxyHooks();
-    const connHook = buildConnectorResolveHook(
+    const connHook = buildEffectiveConnectorsHook(
       {
         kept: { allowedHosts: ['api.kept.example'], credentials: [] },
         removed: { allowedHosts: ['api.removed.example'], credentials: [] },
@@ -6437,79 +5797,8 @@ describe('chat-orchestrator', () => {
     expect(openIn.allowlist).not.toContain('api.removed.example');
   });
 
-  it('TASK-97/TASK-100: a connector folds its host + slot; the cap-free skill that references it contributes none', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        gh: {
-          id: 'gh',
-          connectors: [], // the connector below is attached to the agent, not skill-referenced
-          bodyMd: 'gh',
-          manifestYaml: 'name: gh\nversion: 1\n',
-        },
-      },
-    });
-    const connectorHooks = buildConnectorHooks({
-      attached: {
-        cx: {
-          capabilities: {
-            allowedHosts: ['api.shared.example.com'],
-            credentials: [{ slot: 'SHARED_KEY', kind: 'api-key' }],
-            mcpServers: [],
-            packages: { npm: [], pypi: [] },
-          },
-        },
-      },
-    });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [{ skillId: 'gh', credentialBindings: {} }],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services, connectorHooks);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('connector-dedup-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-
-    const openIn = proxy.state.lastOpenInput as {
-      allowlist: string[];
-      credentials: Record<string, { ref: string; kind: string }>;
-    };
-    // The CONNECTOR's host + slot reach the sandbox (the connector path). The
-    // skill declares no caps, so no `skill:gh:*` entry exists.
-    expect(openIn.allowlist).toContain('api.shared.example.com');
-    expect(openIn.credentials['connector:cx:SHARED_KEY']).toEqual({
-      ref: 'account:cx',
-      kind: 'api-key',
-      // TASK-687 — bound to the connector's own declared hosts.
-      allowedHosts: ['api.shared.example.com'],
-    });
-    expect(openIn.credentials['skill:gh:SHARED_KEY']).toBeUndefined();
-  });
-
   it('TASK-97/739: a throwing connectors:list-effective is NON-FATAL — session opens', async () => {
     const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        gh: { id: 'gh', connectors: [], bodyMd: 'gh', manifestYaml: 'name: gh\nversion: 1\n' },
-      },
-    });
     const connectorHooks = buildConnectorHooks({
       listEffectiveThrows: new Error('connectors db down'),
     });
@@ -6520,12 +5809,11 @@ describe('chat-orchestrator', () => {
           ...TEST_AGENT,
           allowedHosts: ['api.anthropic.com'],
           requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [{ skillId: 'gh', credentialBindings: {} }],
         },
       }),
       openSession: makeChatEndOpenSession(busRef),
     });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services, connectorHooks);
+    Object.assign(mocks.services, proxy.services, connectorHooks);
     const h = await createTestHarness({
       services: mocks.services,
       plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
@@ -6544,772 +5832,10 @@ describe('chat-orchestrator', () => {
     expect(openIn.allowlist).toContain('api.anthropic.com');
   });
 
-  it('threads installedSkills into sandbox:open-session with correct SKILL.md content', async () => {
-    const proxy = buildProxyHooks();
-    const manifestYaml = 'name: github\nversion: 1.0.0\n';
-    const bodyMd = 'Use the GitHub API.';
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        github: {
-          id: 'github',
-          capabilities: {
-            allowedHosts: ['api.github.com'],
-            credentials: [{ slot: 'GITHUB_TOKEN', kind: 'api-key' }],
-          },
-          bodyMd,
-          manifestYaml,
-          files: [{ path: 'scripts/a.py', contents: 'print(1)' }],
-        },
-      },
-    });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: { GITHUB_TOKEN: 'gh-pat' } },
-          ],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('skill-sandbox-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{
-        id: string;
-        files: Array<{ path: string; contents: string }>;
-        mcpServers: Array<unknown>;
-      }>;
-    };
-    expect(sandboxIn.installedSkills).toHaveLength(1);
-    const entry = sandboxIn.installedSkills![0]!;
-    expect(entry.id).toBe('github');
-    // JIT Phase 1a — the bundle is a file tree. SKILL.md is reconstructed from
-    // the manifest columns; extra files ride alongside; the legacy `skillMd`
-    // string field is gone.
-    expect('skillMd' in entry).toBe(false);
-    const skillMd = entry.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd).toBeTruthy();
-    expect(skillMd!.contents).toMatch(/^---\nname: github\nversion: 1\.0\.0\n---\n/);
-    expect(skillMd!.contents).toContain('Use the GitHub API.');
-    // The resolved extra file is materialized verbatim alongside SKILL.md.
-    expect(entry.files.find((f) => f.path === 'scripts/a.py')?.contents).toBe('print(1)');
-    // Phase B regression — a skill that declares NO mcpServers still threads
-    // an EMPTY ARRAY (not undefined) through to the sandbox so downstream
-    // .mcp.json materialization can branch on `length > 0` cleanly.
-    expect(entry.mcpServers).toEqual([]);
-  });
-
-  it('TASK-100: a skill installed-entry carries NO mcpServers (MCP lives on connectors now)', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        github: {
-          id: 'github',
-          connectors: [],
-          bodyMd: 'Use the GitHub MCP server.',
-          manifestYaml: 'name: github\nversion: 1.0.0\n',
-        },
-      },
-    });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: {} },
-          ],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('skill-mcp-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{
-        id: string;
-        files: Array<{ path: string; contents: string }>;
-        mcpServers: Array<{ name: string; transport: string; command?: string }>;
-      }>;
-    };
-    const gh = sandboxIn.installedSkills?.find((s) => s.id === 'github');
-    expect(gh).toBeDefined();
-    // TASK-100 — a skill bundles no MCP servers of its own; MCP lives on the
-    // connector it references (materialized as a CONNECTOR installed-entry).
-    expect(gh!.mcpServers).toEqual([]);
-  });
-
-  it('does NOT call skills:resolve when agent has no skillAttachments', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({ skills: {} });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          // No skillAttachments field — old agent row shape.
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('no-skills-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-    expect(skillsHooks.state.resolveCalls).toBe(0);
-  });
-
-  it('drops unknown skill ids silently (deleted-skill-still-attached) without terminating', async () => {
-    const proxy = buildProxyHooks();
-    const skillsHooks = buildSkillsHooks({
-      skills: {
-        github: { id: 'github', connectors: [], bodyMd: 'GitHub', manifestYaml: 'name: github\n' },
-        // 'vanished' is NOT in the resolved set
-      },
-    });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: {} },
-            { skillId: 'vanished', credentialBindings: {} },
-          ],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('deleted-skill-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    // Must succeed — the vanished skill is silently dropped; the resolved github
-    // skill materializes its body (no caps of its own).
-    expect(outcome.kind).toBe('complete');
-    expect(mocks.calls.sandboxOpen).toBe(1);
-    const sandboxIn = mocks.calls.lastSandboxInput as { installedSkills?: Array<{ id: string }> };
-    expect(sandboxIn.installedSkills?.some((s) => s.id === 'github')).toBe(true);
-    expect(sandboxIn.installedSkills?.some((s) => s.id === 'vanished')).toBe(false);
-  });
-
-  // TASK-100 — the `skill-binding-missing` termination path was removed: a skill
-  // declares no credential slots, so an attachment can never be missing a
-  // required binding. (A connector's credential binding is gated separately.)
-  // TASK-100 — the "TASK-86: two catalog skills declaring the same slot COEXIST..." test was removed: it exercised skill-slot
-  // coexistence/collision/cap-card mechanics that no longer exist (a skill
-  // declares no credential slots). Connector-slot coexistence is covered by
-  // connector-union.test.ts.
-  // coexistence/collision/cap-card mechanics that no longer exist (a skill
-  // declares no credential slots). Connector-slot coexistence is covered by
-  // connector-union.test.ts.
-  it('terminates with skill-resolve-failed when skills:resolve throws', async () => {
-    const proxy = buildProxyHooks();
-    const resolveError = new Error('skills store unreachable');
-    const skillsHooks = buildSkillsHooks({ resolveThrows: resolveError });
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: { GITHUB_TOKEN: 'ref' } },
-          ],
-        },
-      }),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-
-    const endFires: AgentOutcome[] = [];
-    h.bus.subscribe('chat:end', 'obs', async (_ctx, p: unknown) => {
-      endFires.push((p as { outcome: AgentOutcome }).outcome);
-      return undefined;
-    });
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('resolve-failed-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('terminated');
-    expect((outcome as { reason: string }).reason).toBe('skill-resolve-failed');
-    expect((outcome as { error?: unknown }).error).toBeDefined();
-    expect(proxy.state.openCalls).toBe(0);
-    expect(mocks.calls.sandboxOpen).toBe(0);
-    expect(endFires).toHaveLength(1);
-  });
-
-  it('skips skill resolution entirely when skills:resolve service is not registered', async () => {
-    // Soft-coupling: a stripped preset (no @ax/skills) must not crash.
-    // Agent has skillAttachments but no skills:resolve service → flow
-    // proceeds with agent's own allowedHosts only.
-    const proxy = buildProxyHooks();
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: {
-            ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' },
-          },
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: { GITHUB_TOKEN: 'ref' } },
-          ],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    // Only add proxy stubs — no skills:resolve service.
-    Object.assign(mocks.services, proxy.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('no-resolve-service-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-    expect(mocks.calls.sandboxOpen).toBe(1);
-
-    // Proxy was called with agent's own allowedHosts (no skill union).
-    const openIn = proxy.state.lastOpenInput as { allowlist: string[] };
-    expect(openIn.allowlist).toEqual(['api.anthropic.com']);
-  });
-
-  // -----------------------------------------------------------------
-  // 2026-05-19 defaults — union of explicit attachments + defaults.
-  // -----------------------------------------------------------------
-
-  function buildDefaultsHook(opts: {
-    listDefaultsThrows?: unknown;
-    skills?: ResolvedSkill[];
-  }): { listDefaultsCalls: { count: number }; services: Record<string, ServiceHandler> } {
-    const counter = { count: 0 };
-    const services: Record<string, ServiceHandler> = {
-      'skills:list-defaults': async () => {
-        counter.count += 1;
-        if (opts.listDefaultsThrows !== undefined) throw opts.listDefaultsThrows;
-        return { skills: opts.skills ?? [] };
-      },
-    };
-    return { listDefaultsCalls: counter, services };
-  }
-
-  it('unions skills:list-defaults output into installedSkills (no explicit attachments)', async () => {
-    const proxy = buildProxyHooks();
-    const defaultSkill: ResolvedSkill = {
-      id: 'heartbeat',
-      capabilities: { allowedHosts: [], credentials: [] },
-      bodyMd: '# heartbeat\n',
-      manifestYaml: 'name: heartbeat\ndescription: hb\n',
-    };
-    const defaults = buildDefaultsHook({ skills: [defaultSkill] });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          // No explicit skillAttachments.
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, defaults.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('defaults-only-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-    expect(defaults.listDefaultsCalls.count).toBe(1);
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
-    };
-    expect(sandboxIn.installedSkills).toHaveLength(1);
-    expect(sandboxIn.installedSkills![0]!.id).toBe('heartbeat');
-  });
-
-  it('explicit attachments win on id collision (defaults filtered out for same id)', async () => {
-    const proxy = buildProxyHooks();
-    const explicitSkill: ResolvedSkill = {
-      id: 'shared',
-      capabilities: { allowedHosts: ['api.example.com'], credentials: [{ slot: 'TOK', kind: 'api-key' }] },
-      bodyMd: '# explicit body\n',
-      manifestYaml: 'name: shared\ndescription: explicit\n',
-    };
-    const defaultSameId: ResolvedSkill = {
-      id: 'shared',
-      capabilities: { allowedHosts: [], credentials: [] },
-      bodyMd: '# default body\n',
-      manifestYaml: 'name: shared\ndescription: default\n',
-    };
-    const skillsHooks = buildSkillsHooks({ skills: { shared: explicitSkill } });
-    const defaults = buildDefaultsHook({ skills: [defaultSameId] });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [
-            { skillId: 'shared', credentialBindings: { TOK: 'my-tok' } },
-          ],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, skillsHooks.services, defaults.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('explicit-wins-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
-    };
-    expect(sandboxIn.installedSkills).toHaveLength(1);
-    // Explicit body wins. (SKILL.md is reconstructed as a bundle file.)
-    const skillMd = sandboxIn.installedSkills[0]!.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd?.contents).toContain('# explicit body');
-  });
-
-  // -----------------------------------------------------------------
-  // Phase 3 A3 — self-authored workspace drafts are the highest-precedence
-  // discovery source (the agent's own current authoring wins over a stale
-  // default/catalog of the same id). Instruction-only here (empty caps);
-  // a throw FAILS OPEN (fewer skills, never wider reach).
-  // -----------------------------------------------------------------
-
-  it('authored drafts win over a default of the same id (highest precedence, de-duped)', async () => {
-    const proxy = buildProxyHooks();
-    // A default-attached skill of id 'linear' carrying a DIFFERENT body.
-    const defaultSameId: ResolvedSkill = {
-      id: 'linear',
-      capabilities: { allowedHosts: [], credentials: [] },
-      bodyMd: 'Default body',
-      manifestYaml: 'name: linear\ndescription: default\n',
-    };
-    const defaults = buildDefaultsHook({ skills: [defaultSameId] });
-    // The agent's own authored draft of id 'linear' — should win.
-    const authoredDraft: ResolvedSkill = {
-      id: 'linear',
-      capabilities: {
-        allowedHosts: [],
-        credentials: [],
-        mcpServers: [],
-        packages: { npm: [], pypi: [] },
-      },
-      bodyMd: 'Authored body',
-      manifestYaml: 'name: linear\ndescription: authored\n',
-      files: [],
-    };
-    const authoredCalls = { count: 0, lastInput: undefined as unknown };
-    const authoredServices: Record<string, ServiceHandler> = {
-      'agents:resolve-authored-skills': async (_ctx, input) => {
-        authoredCalls.count += 1;
-        authoredCalls.lastInput = input;
-        return { skills: [authoredDraft] };
-      },
-    };
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          // No explicit skillAttachments — 'linear' arrives via default + draft.
-          skillAttachments: [],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, defaults.services, authoredServices);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('authored-wins-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-    expect(authoredCalls.count).toBe(1);
-    expect(authoredCalls.lastInput).toEqual({
-      ownerUserId: 'test-user',
-      agentId: TEST_AGENT.id,
-    });
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
-    };
-    // De-duped: exactly one 'linear' in the projection.
-    const linears = sandboxIn.installedSkills.filter((s) => s.id === 'linear');
-    expect(linears).toHaveLength(1);
-    // The DRAFT body won over the default.
-    const skillMd = linears[0]!.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd?.contents).toContain('Authored body');
-    expect(skillMd?.contents).not.toContain('Default body');
-  });
-
-  // -----------------------------------------------------------------
-  // TASK-76 (§D3) — "no bytes project" for a PENDING authored skill.
-  // A pending draft (caps the user hasn't approved) must contribute
-  // NOTHING to the spawn: no SKILL.md body, no name/description in the
-  // projection. Only `active` drafts materialize. (The approval card is
-  // a separate path — exercised in the upfront-card tests — and reads
-  // description+proposalDelta, never the body.)
-  // -----------------------------------------------------------------
-  it('§D3: a PENDING authored skill projects NO bytes into the sandbox', async () => {
-    const proxy = buildProxyHooks();
-    const pendingDraft = {
-      id: 'linear',
-      capabilities: { allowedHosts: [], credentials: [], mcpServers: [], packages: { npm: [], pypi: [] } },
-      proposalDelta: {
-        allowedHosts: ['api.linear.app'],
-        credentials: [{ slot: 'LINEAR_API_KEY', kind: 'api-key' as const }],
-        mcpServers: [],
-        packages: { npm: [], pypi: [] },
-      },
-      description: 'Work with Linear issues.',
-      bodyMd: 'SECRET PENDING BODY the model must not see yet',
-      manifestYaml: 'name: linear\ndescription: Work with Linear issues.\nversion: 1\n',
-      files: [{ path: 'helper.md', contents: 'pending helper bytes' }],
-      status: 'pending' as const,
-    };
-    const authoredServices: Record<string, ServiceHandler> = {
-      'agents:resolve-authored-skills': async () => ({ skills: [pendingDraft] }),
-    };
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, authoredServices);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('pending-no-bytes-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
-    };
-    // The pending draft is absent from the spawn projection entirely. With no
-    // other skills, installedSkills is omitted (the orchestrator only sets it
-    // when non-empty) — either way, no 'linear' and no pending bytes.
-    const installed = sandboxIn.installedSkills ?? [];
-    expect(installed.some((s) => s.id === 'linear')).toBe(false);
-    const allBytes = JSON.stringify(installed);
-    expect(allBytes).not.toContain('SECRET PENDING BODY');
-    expect(allBytes).not.toContain('pending helper bytes');
-    // §D3 "no caps inject": the unapproved host never reaches the allowlist.
-    const openIn = proxy.state.lastOpenInput as { allowlist: string[] };
-    expect(openIn.allowlist).not.toContain('api.linear.app');
-  });
-  // TASK-100 — the "TASK-86: a PENDING cap-skill card fires ONLY in its proposin..." test was removed: it exercised skill-slot
-  // coexistence/collision/cap-card mechanics that no longer exist (a skill
-  // declares no credential slots). Connector-slot coexistence is covered by
-  // connector-union.test.ts.
-  it('§D3: an ACTIVE authored skill DOES project its bytes (the flip target)', async () => {
-    const proxy = buildProxyHooks();
-    const activeDraft = {
-      id: 'commit-style',
-      capabilities: { allowedHosts: [], credentials: [], mcpServers: [], packages: { npm: [], pypi: [] } },
-      proposalDelta: { allowedHosts: [], credentials: [], mcpServers: [], packages: { npm: [], pypi: [] } },
-      description: 'How we write commits.',
-      bodyMd: 'ACTIVE BODY the model should see',
-      manifestYaml: 'name: commit-style\ndescription: How we write commits.\nversion: 1\n',
-      files: [],
-      status: 'active' as const,
-    };
-    const authoredServices: Record<string, ServiceHandler> = {
-      'agents:resolve-authored-skills': async () => ({ skills: [activeDraft] }),
-    };
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, authoredServices);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('active-projects-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
-    };
-    const entry = sandboxIn.installedSkills.find((s) => s.id === 'commit-style');
-    expect(entry).toBeDefined();
-    const skillMd = entry!.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd?.contents).toContain('ACTIVE BODY the model should see');
-  });
-  // TASK-100 — the "TASK-86 regression: two ACTIVE authored skills sharing a slo..." test was removed: it exercised skill-slot
-  // coexistence/collision/cap-card mechanics that no longer exist (a skill
-  // declares no credential slots). Connector-slot coexistence is covered by
-  // connector-union.test.ts.
-  it('§D3: a PENDING draft does NOT suppress a same-id default attachment', async () => {
-    const proxy = buildProxyHooks();
-    // A default-attached skill of id 'linear' that SHOULD still project.
-    const defaultSameId: ResolvedSkill = {
-      id: 'linear',
-      capabilities: { allowedHosts: [], credentials: [] },
-      bodyMd: 'Default linear body',
-      manifestYaml: 'name: linear\ndescription: default\n',
-    };
-    const defaults = buildDefaultsHook({ skills: [defaultSameId] });
-    const pendingDraft = {
-      id: 'linear',
-      capabilities: { allowedHosts: [], credentials: [], mcpServers: [], packages: { npm: [], pypi: [] } },
-      proposalDelta: {
-        allowedHosts: ['api.linear.app'],
-        credentials: [],
-        mcpServers: [],
-        packages: { npm: [], pypi: [] },
-      },
-      description: 'pending draft',
-      bodyMd: 'PENDING DRAFT BODY',
-      manifestYaml: 'name: linear\ndescription: pending\n',
-      files: [],
-      status: 'pending' as const,
-    };
-    const authoredServices: Record<string, ServiceHandler> = {
-      'agents:resolve-authored-skills': async () => ({ skills: [pendingDraft] }),
-    };
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, defaults.services, authoredServices);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('pending-no-suppress-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
-    };
-    // The DEFAULT linear still projects (the pending draft didn't shadow it),
-    // and it carries the default body, NOT the pending draft's body.
-    const linear = sandboxIn.installedSkills.find((s) => s.id === 'linear');
-    expect(linear).toBeDefined();
-    const skillMd = linear!.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd?.contents).toContain('Default linear body');
-    expect(skillMd?.contents).not.toContain('PENDING DRAFT BODY');
-  });
-
-  // M3-1: agents:resolve-authored-skills THROWING must fail OPEN — the turn
-  // still completes (sandbox opens with non-draft skills only). Regression
-  // test: a bad workspace read must never kill the chat.
-  it('agents:resolve-authored-skills throwing fails OPEN (warn + empty drafts, session completes)', async () => {
-    const proxy = buildProxyHooks();
-    // Use a capturing logger writer so we can verify the warning is emitted.
-    const logLines: string[] = [];
-    const capturingCtx = makeAgentContext({
-      sessionId: 'authored-throw-session',
-      agentId: 'test-agent',
-      userId: 'test-user',
-      logger: createLogger({ reqId: 'orch-test', writer: (line) => logLines.push(line) }),
-    });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    // Register a throwing agents:resolve-authored-skills mock.
-    mocks.services['agents:resolve-authored-skills'] = async () => {
-      throw new Error('workspace backend unavailable');
-    };
-    Object.assign(mocks.services, proxy.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      capturingCtx,
-      { message: { role: 'user', content: 'hi' } },
-    );
-    // Must NOT terminate — fail-open means fewer skills, never a dead session.
-    expect(outcome.kind).toBe('complete');
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{ id: string }>;
-    };
-    // No authored drafts were projected (the throw was caught + swallowed).
-    expect(sandboxIn.installedSkills ?? []).toHaveLength(0);
-    // The warning must have been emitted so the failure is observable in logs.
-    const warnLine = logLines.find((l) => l.includes('resolve_authored_skills_failed'));
-    expect(warnLine).toBeDefined();
-  });
-
-  it('skips defaults entirely when skills:list-defaults service is not registered', async () => {
-    // Stripped-preset compatibility (I-S6).
+  // The skills that ship with the preset (`builtinSkills` config) are the only
+  // skills start-up data carries. The person's own and the company's reach the
+  // runner another way (turn-skills.test.ts).
+  it('materializes a config builtin skill into the sandbox', async () => {
     const proxy = buildProxyHooks();
     const busRef: { current: HookBus | null } = { current: null };
     const mocks = buildMocks({
@@ -7323,137 +5849,6 @@ describe('chat-orchestrator', () => {
       openSession: makeChatEndOpenSession(busRef),
     });
     Object.assign(mocks.services, proxy.services);
-    // NO defaults.services — service absent.
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('no-defaults-service-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete');
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
-    };
-    expect(sandboxIn.installedSkills ?? []).toHaveLength(0);
-  });
-
-  it('skills:list-defaults throwing does NOT terminate the session (non-fatal, I-S5)', async () => {
-    const proxy = buildProxyHooks();
-    const defaults = buildDefaultsHook({ listDefaultsThrows: new Error('boom') });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, defaults.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    const outcome = await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('defaults-throw-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-    expect(outcome.kind).toBe('complete'); // NOT terminated.
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
-    };
-    expect(sandboxIn.installedSkills ?? []).toHaveLength(0);
-  });
-
-  // 2026-05-19 defaults — end-to-end canary closing I-S7's half-wired window.
-  // Default-attached instruction-only skill flows: db row → skills:list-defaults
-  // → orchestrator union → sandbox:open-session installedSkills payload.
-  it('CANARY: default-attached instruction skill is delivered to sandbox:open-session with intact SKILL.md', async () => {
-    const proxy = buildProxyHooks();
-    const defaultSkill: ResolvedSkill = {
-      id: 'greeter',
-      capabilities: { allowedHosts: [], credentials: [] },
-      bodyMd: '# Greeter\n\nSay hi.\n',
-      manifestYaml: 'name: greeter\ndescription: Greets every agent.\nversion: 1\n',
-    };
-    const defaults = buildDefaultsHook({ skills: [defaultSkill] });
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          // Critical: agent has ZERO explicit skillAttachments. The skill
-          // gets there only because it is default-attached.
-          skillAttachments: [],
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services, defaults.services);
-    const h = await createTestHarness({
-      services: mocks.services,
-      plugins: [
-        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
-      ],
-    });
-    busRef.current = h.bus;
-
-    await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      silentCtx('defaults-canary-session'),
-      { message: { role: 'user', content: 'hi' } },
-    );
-
-    const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
-    };
-    expect(sandboxIn.installedSkills).toHaveLength(1);
-    const entry = sandboxIn.installedSkills[0]!;
-    expect(entry.id).toBe('greeter');
-    // SKILL.md framing: --- yaml --- body (reconstructed as a bundle file).
-    const skillMd = entry.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd?.contents).toContain('---\nname: greeter\n');
-    expect(skillMd?.contents).toContain('---\n# Greeter');
-  });
-
-  // -----------------------------------------------------------------
-  // Task 5 — builtinSkills config: lowest-precedence materialization.
-  // -----------------------------------------------------------------
-
-  it('materializes a config builtin skill into the sandbox at lowest precedence', async () => {
-    const proxy = buildProxyHooks();
-    const busRef: { current: HookBus | null } = { current: null };
-    const mocks = buildMocks({
-      agentsResolve: async () => ({
-        agent: {
-          ...TEST_AGENT,
-          allowedHosts: ['api.anthropic.com'],
-          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          // No explicit skillAttachments.
-        },
-      }),
-      openSession: makeChatEndOpenSession(busRef),
-    });
-    Object.assign(mocks.services, proxy.services);
-    // No skills:list-defaults — only the builtin.
     const h = await createTestHarness({
       services: mocks.services,
       plugins: [
@@ -7463,10 +5858,10 @@ describe('chat-orchestrator', () => {
           builtinSkills: [
             {
               id: 'ax-skill-creator',
-              manifestYaml: 'name: ax-skill-creator\ndescription: d\nversion: 1\n',
+              // `model` is one an agent CLI would act on, so it isn't delivered.
+              manifestYaml: 'name: ax-skill-creator\ndescription: d\nversion: 1\nmodel: some-model\n',
               bodyMd: '# body',
-              files: [],
-              capabilities: { allowedHosts: [], credentials: [], mcpServers: [], packages: { npm: [], pypi: [] } },
+              files: [{ path: 'scripts/a.py', contents: 'print(1)' }],
             },
           ],
         }),
@@ -7481,33 +5876,28 @@ describe('chat-orchestrator', () => {
     );
 
     const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills?: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
+      installedSkills?: Array<{ id: string }>;
     };
-    // Builtin materialized as an installed skill entry.
-    expect(sandboxIn.installedSkills).toHaveLength(1);
-    const entry = sandboxIn.installedSkills![0]!;
-    expect(entry.id).toBe('ax-skill-creator');
-    const skillMd = entry.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd).toBeTruthy();
-    expect(skillMd!.contents).toContain('name: ax-skill-creator');
-    expect(skillMd!.contents).toContain('# body');
-
-    // Empty capabilities → no egress hosts added from the builtin.
+    // Text and files, and nothing that would widen what the sandbox can reach.
+    expect(sandboxIn.installedSkills).toEqual([
+      {
+        id: 'ax-skill-creator',
+        files: [
+          { path: 'SKILL.md', contents: expect.stringMatching(/^---\nname: "ax-skill-creator"\n[^]*---\n# body$/) },
+          { path: 'scripts/a.py', contents: 'print(1)' },
+        ],
+        mcpServers: [],
+        allowedHosts: [],
+        credentials: [],
+      },
+    ]);
+    expect(JSON.stringify(sandboxIn.installedSkills)).not.toContain('some-model');
     const openIn = proxy.state.lastOpenInput as { allowlist: string[] };
-    expect(openIn.allowlist).not.toContain('registry.npmjs.org');
-    expect(openIn.allowlist).not.toContain('pypi.org');
+    expect(openIn.allowlist).toEqual(['api.anthropic.com']);
   });
 
-  it('a default/explicit skill with the same id wins over the builtin (builtin dropped)', async () => {
+  it('keeps a --- in a manifest from ending the frontmatter early', async () => {
     const proxy = buildProxyHooks();
-    // A default-attached skill with the same id but different bodyMd.
-    const defaultSkill: ResolvedSkill = {
-      id: 'ax-skill-creator',
-      capabilities: { allowedHosts: [], credentials: [] },
-      bodyMd: '# real default body\n',
-      manifestYaml: 'name: ax-skill-creator\ndescription: real\nversion: 2\n',
-    };
-    const defaults = buildDefaultsHook({ skills: [defaultSkill] });
     const busRef: { current: HookBus | null } = { current: null };
     const mocks = buildMocks({
       agentsResolve: async () => ({
@@ -7515,12 +5905,11 @@ describe('chat-orchestrator', () => {
           ...TEST_AGENT,
           allowedHosts: ['api.anthropic.com'],
           requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          // No explicit skillAttachments — the default wins over the builtin.
         },
       }),
       openSession: makeChatEndOpenSession(busRef),
     });
-    Object.assign(mocks.services, proxy.services, defaults.services);
+    Object.assign(mocks.services, proxy.services);
     const h = await createTestHarness({
       services: mocks.services,
       plugins: [
@@ -7530,10 +5919,9 @@ describe('chat-orchestrator', () => {
           builtinSkills: [
             {
               id: 'ax-skill-creator',
-              manifestYaml: 'name: ax-skill-creator\ndescription: builtin\nversion: 1\n',
-              bodyMd: '# builtin body',
+              manifestYaml: 'name: ax-skill-creator\ndescription: Short --- and clear.\nversion: 1\n',
+              bodyMd: '# body',
               files: [],
-              capabilities: { allowedHosts: [], credentials: [], mcpServers: [], packages: { npm: [], pypi: [] } },
             },
           ],
         }),
@@ -7543,20 +5931,18 @@ describe('chat-orchestrator', () => {
 
     await h.bus.call<unknown, AgentOutcome>(
       'agent:invoke',
-      silentCtx('default-wins-over-builtin-session'),
+      silentCtx('builtin-dashes-session'),
       { message: { role: 'user', content: 'hi' } },
     );
 
     const sandboxIn = mocks.calls.lastSandboxInput as {
-      installedSkills: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
+      installedSkills?: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
     };
-    // Only ONE entry — the builtin is deduped out.
-    expect(sandboxIn.installedSkills).toHaveLength(1);
-    expect(sandboxIn.installedSkills[0]!.id).toBe('ax-skill-creator');
-    // The default (not the builtin) wins — identified by bodyMd.
-    const skillMd = sandboxIn.installedSkills[0]!.files.find((f) => f.path === 'SKILL.md');
-    expect(skillMd?.contents).toContain('# real default body');
-    expect(skillMd?.contents).not.toContain('# builtin body');
+    const skillMd = sandboxIn.installedSkills![0]!.files.find((f) => f.path === 'SKILL.md')!.contents;
+    // The two fences and nothing else: the agent CLI stops at the first one.
+    expect(skillMd.match(/---/g)).toHaveLength(2);
+    expect(skillMd).toContain('Short -\\u002d- and clear.');
+    expect(skillMd.endsWith('---\n# body')).toBe(true);
   });
 
   // Slice 2c — an agent-proposed connector goes to the workspace admins' queue.
@@ -7587,7 +5973,6 @@ describe('chat-orchestrator', () => {
           ...TEST_AGENT,
           allowedHosts: ['api.anthropic.com'],
           requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
-          skillAttachments: [],
         },
       }),
       openSession: makeChatEndOpenSession(busRef),
@@ -7769,7 +6154,7 @@ describe('withBrokerDefaults', () => {
   // TASK-76 — skill_propose joins the always-on set so a non-wildcard tenant
   // agent can author skills too. TASK-95 — connector_propose joins for the same
   // reason (connector authoring), kept last in the append order.
-  const BROKER = ['search_catalog', 'request_capability', 'skill_propose', 'connector_propose'];
+  const BROKER = ['request_connector', 'skill_propose', 'connector_propose'];
 
   it('returns the empty-empty wildcard unchanged', () => {
     expect(withBrokerDefaults([], [])).toEqual([]);
@@ -7792,9 +6177,8 @@ describe('withBrokerDefaults', () => {
   });
 
   it('dedups a broker tool the agent already lists', () => {
-    expect(withBrokerDefaults(['request_capability'], [])).toEqual([
-      'request_capability',
-      'search_catalog',
+    expect(withBrokerDefaults(['request_connector'], [])).toEqual([
+      'request_connector',
       'skill_propose',
       'connector_propose',
     ]);
@@ -7803,8 +6187,7 @@ describe('withBrokerDefaults', () => {
   it('dedups skill_propose the agent already lists', () => {
     expect(withBrokerDefaults(['skill_propose'], [])).toEqual([
       'skill_propose',
-      'search_catalog',
-      'request_capability',
+      'request_connector',
       'connector_propose',
     ]);
   });
@@ -7881,17 +6264,11 @@ describe('withBrokerDefaults', () => {
   });
 
   // TASK-1091 — an external turn (a person with no access to the agent is
-  // present) gets the read-only broker tools but neither proposal tool.
-  it('an external turn of a non-wildcard agent gets no skill_propose or connector_propose', () => {
-    expect(withBrokerDefaults(['file.read'], [], { external: true })).toEqual([
-      'file.read',
-      'search_catalog',
-      'request_capability',
-    ]);
-    expect(withBrokerDefaults([], ['mcp-1'], { external: true })).toEqual([
-      'search_catalog',
-      'request_capability',
-    ]);
+  // present) gets none of the broker tools: every one acts for the agent's people.
+  it('an external turn of a non-wildcard agent gets no skill_propose, connector_propose or request_connector', () => {
+    expect(withBrokerDefaults(['file.read'], [], { external: true })).toEqual(['file.read']);
+    // Still not the wildcard: `filterByAgentScope` needs mcpConfigIds empty too (scope.test.ts, @ax/mcp-client).
+    expect(withBrokerDefaults([], ['mcp-1'], { external: true })).toEqual([]);
   });
 
   it('an external turn of a wildcard agent is unchanged (outsiderToolScope hides them there)', () => {
@@ -7899,14 +6276,10 @@ describe('withBrokerDefaults', () => {
   });
 
   it('an external turn keeps a proposal tool the agent lists itself (it is hidden, never removed)', () => {
-    expect(withBrokerDefaults(['skill_propose'], [], { external: true })).toEqual([
-      'skill_propose',
-      'search_catalog',
-      'request_capability',
-    ]);
+    expect(withBrokerDefaults(['skill_propose'], [], { external: true })).toEqual(['skill_propose']);
   });
 
-  it('external: false, and a routine run, keep both proposal tools', () => {
+  it('external: false, and a routine run, keep the proposal tools and request_connector', () => {
     expect(withBrokerDefaults(['file.read'], [], { external: false })).toEqual(['file.read', ...BROKER]);
     expect(withBrokerDefaults(['file.read'], [], { routineRun: true, external: false })).toEqual([
       'file.read',
@@ -7921,6 +6294,7 @@ describe('withBrokerDefaults', () => {
 const OUTSIDER_HIDDEN = [
   'skill_propose',
   'connector_propose',
+  'request_connector',
   'routine_create',
   'routine_update',
   'routine_delete',
@@ -7942,7 +6316,7 @@ describe('outsiderToolScope (TASK-1091, TASK-1122)', () => {
   const EXTERNAL = { external: true };
   const NOT_EXTERNAL = { external: false };
 
-  it('an external turn of a wildcard agent hides all eight', () => {
+  it('an external turn of a wildcard agent hides all nine', () => {
     expect(outsiderToolScope(WILDCARD, [], undefined, EXTERNAL)).toEqual(OUTSIDER_HIDDEN);
   });
 
@@ -7959,8 +6333,15 @@ describe('outsiderToolScope (TASK-1091, TASK-1122)', () => {
 
   it('an external turn of a listed agent that names neither needs nothing hidden', () => {
     expect(
-      outsiderToolScope(BASH_ONLY, ['Bash', 'search_catalog', 'request_capability'], undefined, EXTERNAL),
+      outsiderToolScope(BASH_ONLY, ['Bash', 'web_search'], undefined, EXTERNAL),
     ).toBeUndefined();
+  });
+
+  it('an external turn hides request_connector when the agent lists it itself', () => {
+    const agent = { allowedTools: ['Bash', 'request_connector'], mcpConfigIds: [] as string[] };
+    expect(outsiderToolScope(agent, ['Bash', 'request_connector'], undefined, EXTERNAL)).toEqual([
+      'request_connector',
+    ]);
   });
 
   it('an external turn hides a proposal tool the agent lists itself', () => {
@@ -7985,7 +6366,7 @@ describe('outsiderToolScope (TASK-1091, TASK-1122)', () => {
 
   it('treats an mcpConfigIds-only agent as non-wildcard', () => {
     const agent = { allowedTools: [] as string[], mcpConfigIds: ['mcp-1'] };
-    expect(outsiderToolScope(agent, ['search_catalog'], undefined, EXTERNAL)).toBeUndefined();
+    expect(outsiderToolScope(agent, [], undefined, EXTERNAL)).toBeUndefined();
   });
 
   it('does not mutate its inputs', () => {
@@ -8124,8 +6505,8 @@ describe('identityToolScope (TASK-989)', () => {
 
   it('treats an mcpConfigIds-only agent as non-wildcard', () => {
     const agent = { allowedTools: [] as string[], mcpConfigIds: ['mcp-1'] };
-    const scoped = identityToolScope(agent, ['search_catalog'], undefined, ATTENDED_NORMAL);
-    expect(scoped.allowedTools).toEqual(['search_catalog', 'update_identity']);
+    const scoped = identityToolScope(agent, ['request_connector'], undefined, ATTENDED_NORMAL);
+    expect(scoped.allowedTools).toEqual(['request_connector', 'update_identity']);
     expect(scoped.disallowedTools).toBeUndefined();
   });
 
@@ -8188,23 +6569,16 @@ describe('sessionNeedsCredentialRotation', () => {
 });
 
 // ---------------------------------------------------------------------------
-// TASK-74 — session-dirty → next-turn re-spawn on skills:proposed.
+// A warm session that is out of date re-spawns at the next turn.
 //
-// Under keepalive a warm session reuses a frozen skill projection. When a turn
-// proposes a skill (skill_propose → skills:propose → skills:proposed), the
-// `skills:proposed` subscriber marks the PROPOSING session dirty (mark-ONLY —
-// terminating there would wedge the in-flight turn / hang the SSE, the Fault-A
-// class bug). The dirty session is retired at the NEXT turn's routing decision
-// (safely between turns), forcing a fresh spawn that re-derives the projection
-// so the freshly-active skill is visible (design §D6). A turn that proposed
-// NOTHING must NOT trigger a re-spawn — else keepalive is defeated every turn.
-//
-// We drive turns through the bus harness and fire `skills:proposed` through the
-// bus on the proposing session's ctx, exercising the real plugin.ts wiring →
-// orchestrator.onSkillsProposed → the shared dirty-set the routing reads. (This
-// replaced the old workspace:applied .ax/draft-skills trigger.)
+// Under keepalive a warm session reuses what it froze at spawn. When something
+// it froze changes, it is retired at the NEXT turn's routing decision (safely
+// between turns: terminating under a running turn would hang the SSE, the
+// Fault-A class bug) and a fresh spawn reads everything again. A turn that
+// changed NOTHING must not trigger a re-spawn, or keepalive is defeated every
+// turn. A changed skill list is turn-skills.test.ts's.
 // ---------------------------------------------------------------------------
-describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
+describe('chat-orchestrator: an out-of-date warm session re-spawns at the next turn', () => {
   function ctxWith(o: {
     sessionId: string;
     conversationId?: string;
@@ -8353,45 +6727,6 @@ describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
     });
     return { h, counters };
   }
-
-  // Fire skills:proposed on the proposing session's ctx (the host stamps the
-  // runner's session onto ctx; the orchestrator marks ctx.sessionId dirty).
-  async function fireProposed(bus: HookBus, sessionId: string) {
-    await bus.fire(
-      'skills:proposed',
-      ctxWith({ sessionId, reqId: 'sp-1' }),
-      { ownerUserId: 'test-user', agentId: 'test-agent', skillId: 'linear', status: 'active' },
-    );
-  }
-
-  it('re-spawns after a turn that proposed a skill', async () => {
-    const { h, counters } = await makeKeepaliveHarness();
-
-    // Turn 1 — fresh spawn, binds 's-1' as the conversation's active session.
-    fireTurnEnd(h.bus, 's-1', 'req-1');
-    await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      ctxWith({ sessionId: 's-1', conversationId: 'conv-1', reqId: 'req-1' }),
-      { message: { role: 'user', content: 'author a skill' } },
-    );
-    expect(counters.opens).toBe(1);
-
-    // 's-1' proposed a skill this turn → skills:proposed fires (BEFORE the next
-    // turn) on its ctx → marks 's-1' dirty.
-    await fireProposed(h.bus, 's-1');
-
-    // Turn 2 — same conversation. 's-1' is still alive, BUT it's dirty → routing
-    // must decline warm-reuse, terminate 's-1', and re-spawn (a 2nd open).
-    fireTurnEnd(h.bus, 's-1', 'req-2');
-    await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      ctxWith({ sessionId: 's-1', conversationId: 'conv-1', reqId: 'req-2' }),
-      { message: { role: 'user', content: 'use it' } },
-    );
-
-    expect(counters.opens).toBe(2); // re-spawned, did NOT reuse 's-1'
-    expect(counters.terminates).toContain('s-1'); // stale session retired
-  });
 
   // TASK-806 — a warm session that spawned with a connector SKIPPED (never
   // signed in) must pick the connector up once the person signs in: the skip
@@ -8856,7 +7191,7 @@ describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
     });
   });
 
-  it('reuses the warm session when the turn proposed nothing', async () => {
+  it('reuses the warm session when nothing changed', async () => {
     const { h, counters } = await makeKeepaliveHarness();
 
     // Turn 1 — fresh spawn, binds 's-1'.
@@ -8868,7 +7203,7 @@ describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
     );
     expect(counters.opens).toBe(1);
 
-    // No skills:proposed fires — 's-1' stays clean (keepalive must hold).
+    // Nothing marks 's-1' (keepalive must hold).
 
     // Turn 2 — 's-1' alive + clean → routed warm, NO second open.
     fireTurnEnd(h.bus, 's-1', 'req-2');
@@ -8968,16 +7303,12 @@ describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
     await h.bus.call<unknown, AgentOutcome>(
       'agent:invoke',
       ctxWith({ sessionId: 's-1', conversationId: 'conv-1', reqId: 'req-1' }),
-      { message: { role: 'user', content: 'author a skill' } },
+      { message: { role: 'user', content: 'hi' } },
     );
     expect(counters.opens).toBe(1);
 
-    // Mark 's-1' dirty via a skills:proposed notify (the agent proposed a skill).
-    await h.bus.fire(
-      'skills:proposed',
-      ctxWith({ sessionId: 's-1', reqId: 'sp-1' }),
-      { ownerUserId: 'test-user', agentId: 'test-agent', skillId: 'linear', status: 'active' },
-    );
+    // Something the agent's prompt carries changed, so 's-1' is out of date.
+    await fireAugmentChanged(h.bus, { agentId: 'test-agent' });
 
     // Turn 2 — dirty-session retire throws. The orchestrator must NOT propagate
     // the error; it must log and fall through to a fresh spawn.

@@ -548,8 +548,8 @@ describe('GET /api/workspace/tasks/:agentId/:routineId/checkins/:conversationId 
   });
 
   /*
-    A negative-space guard. The client draws a memory chip under any row that
-    carries `memoryUsed`, and the chip offers to change what the agent
+    A negative-space guard. The client draws the memories under any reply that
+    carries `memoryUsed`, and offers to change what the agent
     remembers. A read-only page has no business offering that, so no row of a
     check-in's transcript may carry the field.
 
@@ -559,7 +559,7 @@ describe('GET /api/workspace/tasks/:agentId/:routineId/checkins/:conversationId 
     a valid statement. Without a receipt there, a route that did call it would
     still add nothing, and this test would pass for nothing.
   */
-  it('keeps memory chips off a check-in’s transcript', async () => {
+  it('keeps the memories off a check-in’s transcript', async () => {
     const { checkin } = setup({
       recallReceipts: {
         visibility: 'personal',
@@ -582,7 +582,7 @@ describe('GET /api/workspace/tasks/:agentId/:routineId/checkins/:conversationId 
     const captured = await checkin();
     expect(captured.statusCode).toBe(200);
     const { thread } = bodyOf(captured);
-    // Rows that could carry a chip: the agent's words and its tool steps.
+    // Rows that could carry them: the agent's words and its tool steps.
     expect(thread.filter((m) => m.kind === 'agent' || m.kind === 'steps').length).toBeGreaterThan(0);
     for (const row of thread) {
       expect('memoryUsed' in row).toBe(false);

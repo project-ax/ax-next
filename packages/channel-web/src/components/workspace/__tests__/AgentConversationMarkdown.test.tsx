@@ -59,7 +59,7 @@ function conversation(
 
 describe('the agent bubble renders markdown', () => {
   it('hides file download links during streaming', () => {
-    const { container } = render(conversation({ busy: true, thread: [agentTurn([
+    const { container } = render(conversation({ busy: true, streaming: true, thread: [agentTurn([
       'Your poem is ready. [Download inline](ax://artifact/abc123) Enjoy it.',
       '📄 [Download reference][poem]',
       '[poem]: ax://artifact/abc123',

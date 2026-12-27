@@ -16,11 +16,17 @@ import { NoteBox } from '@/composites/NoteBox';
 import { StillWorking } from '@/composites/StillWorking';
 import { ThreadGrants } from '@/composites/ThreadGrants';
 import { TurnAnchor } from '@/composites/TurnAnchor';
-import { groupReplies, type ReplyGroup } from '@/lib/reply-groups';
+import type { Offer } from '@ax/skills';
+import { questionOf, SkillOfferCard } from '@/components/skills/SkillOfferCard';
+import { groupReplies, type ReplyGroup, type ThreadItem } from '@/lib/reply-groups';
+import { useNewSkillOffer, useSkillOffers } from '@/lib/skill-offers';
+import { useStepSkills, type StepSkills } from '@/lib/step-skills';
+import { useStrayPressGuard } from '@/lib/stray-press';
 import {
   Fragment,
   lazy,
   Suspense,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -28,17 +34,19 @@ import {
   type ReactNode,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
-import { Announcer, AsyncState, Button, Composer, CustomSection, Divider, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
+import { Announcer, AsyncState, Button, Card, Composer, CustomSection, Divider, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
 import { askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
 import { canManageAgent } from '@/lib/agent-sharing';
-import { getDraft, setDraft as saveDraft } from '@/lib/workspace-draft-store';
+import type { PickedSkill } from '@/lib/skill-picks';
+import { chatPlace, clearSent, readDraft, setDraft as saveDraft, useDraft, type DraftFile } from '@/lib/workspace-draft-store';
+import { LeftOutSkills, leftOutWords } from '../skills/LeftOutSkills';
+import { AddToMessage, PickedSkills } from './AddToMessage';
 import {
   composerSendBlock,
   useWorkspaceAttachments,
-  type SendableAttachment,
 } from '@/lib/workspace-attachments';
 import { isOpenDecision } from '@/lib/workspace-types';
 import type { DecisionReadError } from '@/lib/workspace-decisions';
@@ -49,13 +57,14 @@ import type {
   WorkspaceReadStatus,
 } from '@/lib/workspace-api';
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
-import type { GrantResume } from '@/lib/workspace-resume';
+import type { ResumeGrant } from '@/lib/workspace-resume';
 import { returnFocusToConsentRegion } from '@/lib/consent-focus';
 import { ApprovalCard } from './ApprovalCard';
 import { GrantRow } from './GrantRow';
-import { MemoryUsedChip } from './MemoryUsedChip';
+import { ReplyActions, useCopiedNews } from './ReplyActions';
 import {
   COMPOSER_HOLD_COPY,
+  COMPOSER_OTHER_CHAT_COPY,
   DECISION_SESSION_EXPIRED,
   DECISION_THREAD_READ_FAILED,
 } from './decision-copy';
@@ -63,7 +72,6 @@ import { ArtifactCard } from './ArtifactCard';
 import { isFileDownloadLink } from '@/lib/file-download-links';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
 import { AxDesignMark } from '@/components/AxDesignMark';
-import { ATTACHMENT_ACCEPT } from '@/lib/attachment-upload';
 import pearlOrb from '@/assets/design/pearl-orb.svg';
 import { AttachmentChip } from '@/components/AttachmentChip';
 import { GeneratedFileChip } from './GeneratedFileChip';
@@ -221,8 +229,18 @@ interface Props {
    * with the note.
    */
   onNewChat?: () => void;
-  /** True while a reply is streaming — the composer waits it out. */
+  /** The composer waits: a message is on its way to the agent, or its reply is being written. */
   busy?: boolean;
+  /**
+   * A reply is being written in this chat. Not what `busy` says: with only a message on its way, a reply that broke off
+   * before it is still what it was.
+   */
+  streaming?: boolean;
+  /**
+   * The next message would go to another chat, which is on its way to the screen. Nothing is sent until it is there.
+   * Typing goes on: it is this chat's draft.
+   */
+  sendHeld?: boolean;
   /**
    * Stop the reply that is streaming (TASK-688). While `busy`, a Stop button
    * takes the Send button's slot; without a handler there is no Stop at all,
@@ -240,11 +258,13 @@ interface Props {
   stopping?: boolean;
   /**
    * TASK-689 — a turn has just finished and the thread's re-read has not
-   * landed, so an empty `thread` is not yet the durable truth. It suppresses
-   * ONLY the "Nothing here yet" copy (the composer is untouched — `busy` is
+   * landed, so what `thread` holds is not yet the durable truth. An empty one
+   * doesn't get the "Nothing here yet" copy: a new agent's greeting would
+   * vanish, the pane say it is empty, and the greeting reappear. And a reply
+   * without a time still counts as being written (`isAtWork`): it hasn't broken
+   * off, its time comes with the read. The composer is untouched — `busy` is
    * the composer's, and extending it would disable every send for the length of
-   * a re-read). Without it a new agent's greeting vanishes, the pane says it is
-   * empty, and the greeting reappears.
+   * a re-read.
    */
   settling?: boolean;
   /**
@@ -252,20 +272,27 @@ interface Props {
    * When the thread is empty (a hidden kickoff failed: the person sent nothing
    * and the hello never came) that strip already says what to do and where to
    * do it, so the empty-thread copy stands down rather than saying the same
-   * thing in a second voice. Like `settling` it touches ONLY that copy, and it
+   * thing in a second voice. It touches ONLY that copy, and the copy
    * comes back the moment the strip is dismissed, so the pane is never left
    * with nothing on it.
    */
   failureStripShown?: boolean;
   /**
-   * `attachments` are the uploaded files this message carries, in pick order,
-   * each carrying the id the wire needs AND the name and type the transcript
-   * needs (TASK-424 — the caller has to draw the person's own file in their
-   * bubble, and an id alone cannot be drawn). An EMPTY LIST AND AN OMITTED ONE
-   * MEAN THE SAME THING: a plain text-only send, which is why the text-only
-   * path still calls this with one argument.
+   * `files` are the uploaded files this message carries, in pick order, whole:
+   * with the id the wire needs, the name and type the transcript needs
+   * (TASK-424 — the caller has to draw the person's own file in their bubble,
+   * and an id alone cannot be drawn), and the bytes a message that never went
+   * takes back to the box with it. An EMPTY LIST AND AN OMITTED ONE MEAN THE
+   * SAME THING: a plain text-only send, which is why the text-only path still
+   * calls this with one argument. So for `skills`, the ones that were picked.
+   *
+   * `false` means nothing was sent, and the words are kept.
    */
-  onSend: (text: string, attachments?: readonly SendableAttachment[]) => void;
+  onSend: (text: string, files?: readonly DraftFile[], skills?: readonly PickedSkill[]) => boolean | void;
+  /** What the last message went without: picked skills that were gone, by name. */
+  leftOut?: readonly string[];
+  /** The message box takes the keyboard each time this goes up while it is on screen. */
+  typeHere?: number;
   /**
    * The three ways out of a decision. REQUIRED: the routes behind them ship
    * with the rows, so there is no longer a state where a card is on screen with
@@ -316,7 +343,7 @@ interface Props {
    * Forwarded to the same `GrantRow` Today uses, so a grant answered in the
    * thread and one answered in the queue do the same thing.
    */
-  onGranted: (grant: WorkspaceGrant) => Promise<GrantResume>;
+  onGranted: ResumeGrant;
   /**
    * WHICH conversation the `thread` above is (TASK-418) — scroll position is
    * meaningless across a change of it.
@@ -368,11 +395,15 @@ export function AgentConversation({
   composerNote,
   onNewChat,
   busy = false,
+  streaming = false,
+  sendHeld = false,
   onStop,
   stopping = false,
   settling = false,
   failureStripShown = false,
   onSend,
+  leftOut = [],
+  typeHere = 0,
   onApprove,
   onDismiss,
   onUndo,
@@ -388,20 +419,21 @@ export function AgentConversation({
 }: Props) {
   const composerNoteId = useId();
   /*
-    TASK-393 — seeded from, and mirrored into, `workspace-draft-store.ts`, so
-    an unsent draft survives this component's own remount rather than being
-    silently dropped. `AgentView` is `key`ed by `agentId` (see its render
-    site in `WorkspaceShell`), so switching agents unmounts this component;
-    without the seed, a half-typed message would vanish on every switch
-    rather than only when it is actually sent.
+    TASK-393 — the draft lives in `workspace-draft-store.ts`, by its chat, and
+    nowhere else: it survives this component's remount (`AgentView` is `key`ed
+    by `agentId`), and under another chat it is that chat's own that shows.
   */
-  const [draft, setDraftState] = useState(() => getDraft(agent.id));
-  const setDraft = (value: string) => {
-    setDraftState(value);
-    saveDraft(agent.id, value);
-  };
-  const { attachments, add, remove, retry, clear, sendable, sendBlock } =
-    useWorkspaceAttachments();
+  const place = chatPlace(agent.id, conversationId);
+  const { text: draft, skills, problem } = useDraft(place);
+  const setDraft = (value: string) => saveDraft(agent.id, conversationId, value);
+  const { attachments, add, remove, retry, sendBlock } = useWorkspaceAttachments(place);
+  // Read-only is how a Slack thread and a task's check-in are drawn, where somebody else may have asked. A routine's
+  // conversation opened by its address isn't read-only, and names and links are right there: a routine runs as its
+  // owner, and only the owner can read the conversation.
+  const stepSkills = useStepSkills(thread, conversationId, !readOnly);
+  // A reply with no time of its own is still being written, but only while something is at work: one that broke off gets
+  // no time either. A reply that has just ended waits for the read that brings it back.
+  const isAtWork = streaming || settling;
 
   /*
     TASK-275 — the composer holds while an approval is open IN THIS THREAD.
@@ -425,7 +457,7 @@ export function AgentConversation({
   */
   const attachBlock = composerSendBlock(
     sendBlock,
-    draft.trim() !== '',
+    draft.trim() !== '' || skills.length > 0,
     attachments.length,
   );
 
@@ -438,25 +470,24 @@ export function AgentConversation({
     stops the send, and its sentence takes the spot the moment the approval is
     answered.
   */
-  const holdReason = held ? COMPOSER_HOLD_COPY : attachBlock;
+  // Not beside a reply on its way: `busy` has the field then, and the chat is mostly there before it ends.
+  const otherChat = sendHeld && !busy ? COMPOSER_OTHER_CHAT_COPY : null;
+  const holdReason = held ? COMPOSER_HOLD_COPY : (otherChat ?? attachBlock ?? problem);
 
   const send = () => {
-    const v = draft.trim();
-    if (!v || busy || held || attachBlock !== null) return;
-    // `setDraft('')` mirrors the empty string into the store too (its own
-    // `''` branch deletes the entry), so this is the one place a send needs
-    // to clear it.
-    setDraft('');
-    const files = sendable;
+    // From the draft itself: a second press can come before the first one is drawn.
+    const { text, files, skills } = readDraft(place);
+    const v = text.trim();
+    if ((v === '' && skills.length === 0) || busy || held || sendHeld || attachBlock !== null) return;
     // One argument when nothing is attached — see the prop doc. An empty list
     // and no list are the same send, and the text-only call stays the call it
     // was before a file could ride along with it.
-    if (files.length > 0) onSend(v, files);
-    else onSend(v);
-    // Only now. The chips stood for files that are already on the server and
-    // have just been handed to the agent; leaving them would put the same file
-    // on the next message too.
-    clear();
+    const went = skills.length > 0 ? onSend(v, files, skills) : files.length > 0 ? onSend(v, files) : onSend(v);
+    if (went === false) return;
+    // The files only now. The chips stood for files that are already on the
+    // server and have just been handed to the agent; leaving them would put the
+    // same file on the next message too. So for the skills.
+    clearSent(place, { text, files, skills });
   };
 
   /*
@@ -485,7 +516,31 @@ export function AgentConversation({
   // Read off the thread it is drawn in, so the announcement and the note can
   // never disagree about whether a stop is on screen.
   const stoppedShown = thread.some((m) => m.kind === 'stopped');
+  const aboutStop = stopping ? 'Stopping.' : stoppedShown ? 'Stopped.' : '';
+  /*
+    What the chat's announcer says. With nothing else to say, the question on a skill's card that has just come in, for
+    someone who can't see it come: never the steps, and by the offer's id, so a newer version of it is said again.
+    A thread that is only read here has no field to hold up, so it speaks of nothing but Stop.
+  */
+  const words = stopping || readOnly ? aboutStop : held ? 'Your agent is waiting for your approval.' : (otherChat ?? attachBlock ?? problem ?? aboutStop);
+  const newOffer = useNewSkillOffer(conversationId, words === '');
+  // Set after the announcer is there, as one that mounts with words in it isn't reliably heard, and said once.
+  const [aboutLeftOut, setAboutLeftOut] = useState('');
+  const wentWithout = !readOnly && leftOut.length > 0 ? leftOutWords(leftOut) : '';
+  useEffect(() => setAboutLeftOut(wentWithout), [wentWithout]);
+  const isSayingIt = aboutLeftOut !== '' && words === '' && newOffer === null;
+  useEffect(() => (isSayingIt ? () => setAboutLeftOut('') : undefined), [isSayingIt]);
+  const [announced, sayCopied] = useCopiedNews(
+    newOffer === null ? { children: words || aboutLeftOut } : { children: questionOf(newOffer), sequence: newOffer.offerId },
+  );
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  // Only when it goes up while this is on screen: coming back to a chat takes nobody's keyboard.
+  const typedHere = useRef(typeHere);
+  useEffect(() => {
+    if (typeHere === typedHere.current) return;
+    typedHere.current = typeHere;
+    fieldRef.current?.focus();
+  }, [typeHere]);
   const actionRef = useRef<HTMLButtonElement>(null);
   const stopClicked = useRef(false);
   /*
@@ -540,9 +595,16 @@ export function AgentConversation({
     `Thread`'s own `ResizeObserver` on its column, which is why this key does
     not chase `decisions`.
   */
-  const contentKey = `${approvalRead}#${threadGrowthKey(thread)}`;
+  const { shown, waiting } = useSkillOffers();
+  const offers = shown.filter((o) => o.conversationId !== null && o.conversationId === conversationId);
+  useStrayPressGuard([
+    ...thread.flatMap((m) => (m.kind === 'approval' ? decisions.filter((d) => d.id === m.decisionId) : [])).map((d) => [d.id, isOpenDecision(d)] as const),
+    ...offers.map((o) => [o.offerId, waiting.includes(o)] as const),
+    ...grants.map((g) => g.key),
+  ]);
+  const contentKey = `${approvalRead}#${threadGrowthKey(thread)}#${offers.map((o) => o.offerId).join()}`;
 
-  const welcome = thread.length === 0 && !readOnly && !settling && !failureStripShown && grants.length === 0;
+  const welcome = thread.length === 0 && offers.length === 0 && !readOnly && !settling && !failureStripShown && grants.length === 0;
 
   /*
     Under the transcript and in its column (`Thread`'s footer), so none of it
@@ -571,17 +633,6 @@ export function AgentConversation({
         live question that stops this agent until it is answered, and hiding it
         because the thread on screen takes its messages elsewhere is exactly
         the orphaning this card exists to prevent.
-
-        WRINKLE FIXED (TASK-389). Presence being continuous means switching
-        browser tabs (or navigating away from this thread) unmounts this
-        region, and a plain `useState` in `GrantRow` used to lose whatever was
-        half-typed when that happened. `workspace-grant-drafts.ts` now holds
-        that draft outside the component, keyed by the grant, so a value typed
-        here survives the unmount and reappears — in this thread, or in
-        Today's copy of the same row — until the grant is answered or
-        withdrawn. It is not a second copy of the GRANT (invariant 4 still
-        holds: `workspace-grant-store.ts` is the only place a grant's own
-        state lives) — only of what was typed and not yet submitted anywhere.
       */}
       {/* The consent region (TASK-427) sits OUTSIDE the `grants.length > 0` gate, so it outlives the last grant: see `ConsentRegion`. */}
       <CustomSection reason="No package part marks the box a consent answer hands focus back to: a named group that code can focus, drawn outside the gate so it outlives its rows.">
@@ -594,6 +645,7 @@ export function AgentConversation({
                     <GrantRow
                       key={g.key}
                       grant={g}
+                      agentName={agent.name}
                       onResolved={onGrantResolved}
                       onGranted={onGranted}
                     />
@@ -636,7 +688,7 @@ export function AgentConversation({
               never doubles the composer's — the two are never on screen
               together.
             */}
-            <Announcer>{stopping ? 'Stopping.' : stoppedShown ? 'Stopped.' : ''}</Announcer>
+            <Announcer {...announced} />
             {/* No live role of its own: the note is not news on every open, and the announcer above speaks Stop. */}
             <Notice tone="info" announce={false}>
               <Stack gap="sm" align="start">
@@ -667,6 +719,8 @@ export function AgentConversation({
           </NoteBox>
         </CustomSection>
       )}
+      {/* A check-in's page has neither the note nor the composer, and a copy is announced there too. */}
+      {readOnly && readOnlyNote === undefined && <Announcer {...announced} />}
       {!readOnly && (
         <Stack gap="sm">
           {attachments.length > 0 && (
@@ -688,6 +742,8 @@ export function AgentConversation({
             has to do anything about).
           */}
           {holdReason !== null && <Text role="meta" wrap="words">{holdReason}</Text>}
+          {holdReason === null && leftOut.length > 0 && <LeftOutSkills titles={leftOut} />}
+          <PickedSkills place={place} fieldRef={fieldRef} disabled={busy || held} />
           {/*
             The composer's voice: the package `Announcer`. Polite, in the DOM
             for as long as the composer is, and changing its words in place,
@@ -708,13 +764,7 @@ export function AgentConversation({
             card's, an attachment chip's line), so tests find this one with
             `composerAnnouncer()`.
           */}
-          <Announcer>
-            {stopping
-              ? 'Stopping.'
-              : held
-                ? 'Your agent is waiting for your approval.'
-                : (attachBlock ?? (stoppedShown ? 'Stopped.' : ''))}
-          </Announcer>
+          <Announcer {...announced} />
           <Composer
             spacious={welcome}
             label={`Message ${agent.name}`}
@@ -729,10 +779,11 @@ export function AgentConversation({
             // Attachment holds must leave the field available to fix the message.
             disabled={held}
             aria-describedby={composerNote !== undefined ? composerNoteId : undefined}
-            attach={{ accept: ATTACHMENT_ACCEPT, multiple: true, onFiles: add, disabled: busy || held }}
+            tools={<AddToMessage place={place} fieldRef={fieldRef} disabled={busy || held} onFiles={add} />}
             leading={<AxDesignMark small />}
             onSend={send}
-            sendDisabled={held || attachBlock !== null}
+            sendDisabled={held || sendHeld || attachBlock !== null}
+            sendDisabledReason={otherChat ?? undefined}
             actionRef={actionRef}
             onStop={showStop ? () => {
               stopClicked.current = true;
@@ -786,7 +837,20 @@ export function AgentConversation({
       centered={welcome}
       footer={footer}
     >
-      {groupReplies(thread).map((item, i) => {
+      {withOffers(groupReplies(thread), offers).map((row) => {
+        if ('offer' in row) {
+          const { offer } = row;
+          return (
+            <Message key={`offer:${offer.offerId}`} from="agent" author={agent.name}>
+              <Card flush>
+                <List label="A skill for you">
+                  <SkillOfferCard offer={offer} />
+                </List>
+              </Card>
+            </Message>
+          );
+        }
+        const { item, i } = row;
         /*
           A reply that ran tools arrives as several stored turns; it is
           drawn as one — steps above, answer, then what it made. See
@@ -795,11 +859,15 @@ export function AgentConversation({
         if (item.kind === 'reply') {
           return (
             <AgentReply
-              key={`${i}:${item.id}`}
+              // Its first turn's id. A key that changes while the agent works closes an open line and takes the keyboard.
+              key={`${i}:${item.turnIds[0]}`}
               reply={item}
               agent={agent}
               conversationId={conversationId}
               fileRecheckKey={fileRecheckKey}
+              isAtWork={isAtWork}
+              onCopied={sayCopied}
+              stepSkills={stepSkills}
               {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
             />
           );
@@ -823,6 +891,8 @@ export function AgentConversation({
             agent={agent}
             conversationId={conversationId}
             fileRecheckKey={fileRecheckKey}
+            isAtWork={isAtWork}
+            onCopied={sayCopied}
             {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
             decisions={decisions}
             onApprove={onApprove}
@@ -831,7 +901,8 @@ export function AgentConversation({
               await onDismiss(decisionId);
               const read = await workspaceApi.decision(decisionId);
               if (read.decision.status !== 'dismissed') throw new Error('Draft was not cancelled');
-              onSend(`Please prepare a revised draft using this text. Ask me before sending it:\n\n${body}`);
+              const sent = onSend(`Please prepare a revised draft using this text. Ask me before sending it:\n\n${body}`);
+              if (sent === false) throw new Error('Another chat is on its way');
             }}
             onUndo={onUndo}
             {...(busyIds !== undefined ? { busyIds } : {})}
@@ -947,6 +1018,24 @@ export function AgentConversation({
 }
 
 /**
+ * The thread's rows, each with its place, and the skills offered in this chat, each under the reply that raised it: the
+ * first one that ended after the offer was made. A reply that is still coming in has no end yet, so it is the last one.
+ */
+function withOffers(items: ThreadItem[], offers: readonly Offer[]): Array<{ item: ThreadItem; i: number } | { offer: Offer }> {
+  // The newest comes first in the list, and last in the chat.
+  const left = [...offers].reverse();
+  const rows: ReturnType<typeof withOffers> = [];
+  items.forEach((item, i) => {
+    rows.push({ item, i });
+    const said = item.kind === 'reply' ? item : item.message;
+    if (said.kind !== 'reply' && said.kind !== 'agent' && said.kind !== 'steps') return;
+    const ended = Date.parse(said.at);
+    while (left[0] !== undefined && Date.parse(left[0].createdAt) <= ended) rows.push({ offer: left.shift()! });
+  });
+  return [...rows, ...left.map((offer) => ({ offer }))];
+}
+
+/**
  * One approval card's row in the transcript, and where its focus goes when it
  * leaves (TASK-536).
  *
@@ -996,6 +1085,8 @@ function ThreadRow({
   agent,
   conversationId,
   fileRecheckKey,
+  isAtWork,
+  onCopied,
   decisions,
   onApprove,
   onDismiss,
@@ -1016,6 +1107,9 @@ function ThreadRow({
    * landed or failed.
    */
   fileRecheckKey: number;
+  /** See `AgentReply`. */
+  isAtWork: boolean;
+  onCopied: () => void;
   decisions: Decision[];
   onApprove: (id: string, scope?: 'once' | 'agent-routines') => void;
   onDismiss: (id: string) => void;
@@ -1297,6 +1391,8 @@ function ThreadRow({
       agent={agent}
       conversationId={conversationId}
       fileRecheckKey={fileRecheckKey}
+      isAtWork={isAtWork}
+      onCopied={onCopied}
       {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
     />
   );
@@ -1316,10 +1412,10 @@ function replyFromMessage(m: Extract<ThreadMessage, { kind: 'agent' } | { kind: 
     parts: [
       ...(m.text.length > 0 ? [{ kind: 'text' as const, turnId: m.id, text: m.text }] : []),
       ...(m.kind === 'steps' && m.steps.length > 0
-        ? [{ kind: 'activity' as const, entries: m.steps.map((step) => ({ kind: 'step' as const, step })) }]
+        ? [{ kind: 'activity' as const, entries: m.steps.map((step, n) => ({ kind: 'step' as const, step, n })) }]
         : []),
     ],
-    activity: m.kind === 'steps' ? m.steps.map((step) => ({ kind: 'step' as const, step })) : [],
+    activity: m.kind === 'steps' ? m.steps.map((step, n) => ({ kind: 'step' as const, step, n })) : [],
     text: m.text,
     at: m.at,
     visuals: m.kind === 'agent' ? [...(m.visuals ?? [])] : [],
@@ -1340,14 +1436,24 @@ function AgentReply({
   agent,
   conversationId,
   fileRecheckKey,
+  isAtWork,
+  onCopied,
+  stepSkills,
   onOpenArtifact,
 }: {
   reply: ReplyGroup;
   agent: Pick<WorkspaceAgent, 'id' | 'name' | 'access'>;
   conversationId: string | null;
   fileRecheckKey: number;
+  /** The agent is writing in this chat, or has just stopped and the chat is being read again. */
+  isAtWork: boolean;
+  /** See `ReplyActions`. */
+  onCopied: () => void;
+  /** What the skills in its steps are called. */
+  stepSkills?: StepSkills;
   onOpenArtifact?: (artifactId: string) => void;
 }) {
+  const isWriting = isAtWork && r.at === '';
   const lastActivity = r.parts.map((p) => p.kind).lastIndexOf('activity');
   const cards =
     r.artifacts.length > 0 ? (
@@ -1366,16 +1472,13 @@ function AgentReply({
       anchor and highlight as the person's bubble above.
 
       The turn is the package `Message` (`from="agent"`): the agent's avatar,
-      then what is below, each part on the turn's own rhythm, then the turn's
-      clock. `at` is `''` on the live streaming frame (no committed instant
-      until the turn ends) and can be an unparseable instant in principle;
-      either way `Message` drops the clock row entirely rather than drawing an
-      empty one, which used to leave a sliver of dead whitespace under the live
-      reply (TASK-435).
+      then what is below, each part on the turn's own rhythm. It isn't given the
+      turn's `time`, which `Message` would draw on a line of its own: the time
+      ends the row of icons under the reply (`ReplyActions`).
     */
     <CustomSection reason="No pattern marks a conversation turn as a jump target that flashes when a memory points at it.">
       <TurnAnchor turnId={r.id} turnIds={r.turnIds.join(' ')}>
-        <Message from="agent" author={agent.name} time={r.at}>
+        <Message from="agent" author={agent.name}>
           {/*
             A turn that only ran tools has no prose, and the step panel IS the
             reply. No text part is drawn for it, so the reader is not left with
@@ -1404,8 +1507,7 @@ function AgentReply({
             stretch of tool calls under its own collapsed title, and what the
             agent said between them as a normal message. Only the block it is
             still working in is live: once it writes after a block, that block
-            is finished and reads as its summary. `at` is '' only on the reply
-            still streaming in (see `ThreadMessage`).
+            is finished and reads as its summary.
           */}
           {r.parts.map((part, i) => {
             const isLastActivity = i === lastActivity;
@@ -1415,8 +1517,9 @@ function AgentReply({
                   <CustomSection reason="No package pattern draws a turn's tool steps: one live title over a rail of nested step disclosures.">
                     <ActivitySteps
                       entries={part.entries}
-                      live={r.at === '' && i === r.parts.length - 1}
+                      live={isWriting && i === r.parts.length - 1}
                       published={isLastActivity ? r.artifacts : []}
+                      {...(stepSkills !== undefined ? { skills: stepSkills } : {})}
                     />
                   </CustomSection>
                   {/*
@@ -1436,7 +1539,7 @@ function AgentReply({
             turn) yet. A live step block has its own shimmer; this covers the
             gap after words.
           */}
-          {r.at === '' && r.parts[r.parts.length - 1]?.kind === 'text' && (
+          {isWriting && r.parts[r.parts.length - 1]?.kind === 'text' && (
             <CustomSection reason="No package pattern says that a live reply has paused between its words and its next step.">
               <StillWorking text={(r.parts[r.parts.length - 1] as { text: string }).text} />
             </CustomSection>
@@ -1466,14 +1569,7 @@ function AgentReply({
               ))}
             </Inline>
           )}
-          {/*
-            What memory this answer was handed (TASK-628). Drawn only when it
-            used some, and on a tool-only turn too — that turn has no prose, but
-            it still answered from memory.
-          */}
-          {r.memoryUsed !== undefined && r.memoryUsed.statements.length > 0 && (
-            <MemoryUsedChip used={r.memoryUsed} agentId={agent.id} />
-          )}
+          <ReplyActions reply={r} agentId={agent.id} isFinished={!isWriting} onCopied={onCopied} />
         </Message>
       </TurnAnchor>
     </CustomSection>

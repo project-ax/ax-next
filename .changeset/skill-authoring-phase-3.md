@@ -23,7 +23,7 @@ the host's control.
 **Breaking:** the `install_authored_skill` tool and the
 `agents:install-authored-skill` promotion/draft-retire transaction are deleted —
 the workspace draft is the source of truth (no DB round-trip, no `git-rm`
-retire). `search_catalog` / `request_capability` are unchanged.
+retire).
 
 A `workspace:applied` subscriber marks a session dirty when a turn changes
 `.ax/draft-skills/`; the next turn re-spawns so the projection re-derives.

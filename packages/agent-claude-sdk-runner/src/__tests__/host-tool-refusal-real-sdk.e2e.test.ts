@@ -1,15 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { IpcClient, ToolDescriptor } from '@ax/ipc-protocol';
-import { createHostMcpServer } from '../host-mcp-server.js';
 import { MCP_HOST_SERVER_NAME } from '../tool-names.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
 import {
   HAVE_BINARY,
   makeSandboxDirs,
-  mainFloors,
   openSession,
   removeTree,
   startScriptedServer,
+  stubIpcClient,
   toolResultsIn,
   type ScriptedServer,
 } from './scripted-model.js';
@@ -21,8 +20,8 @@ import {
 // `is_error: true` is the CLI's job, which no unit test can see. The same
 // session also makes a call that works, to show it stays unflagged.
 //
-// No ToolSearch step: the CLI turns tool search off for a non-Anthropic base
-// URL, so the host tool is offered directly.
+// The first step is ToolSearch: the CLI gives the model only the names of AX's
+// tools until it looks one up.
 //
 // Skips itself when the platform's native binary is not installed.
 // ---------------------------------------------------------------------------
@@ -82,30 +81,17 @@ function echoedToolResults(messages: readonly unknown[]): Array<{ isError: boole
   return out;
 }
 
-/** An IPC client that answers `tool.execute-host` and records each call's input. */
+/** An IPC client that allows every call, answers `tool.execute-host` and records each such call's input. */
 function hostIpcClient(): { client: IpcClient; inputs: unknown[] } {
   const inputs: unknown[] = [];
+  const { client: allowing } = stubIpcClient();
   const client: IpcClient = {
+    ...allowing,
     async call(action, payload) {
-      if (action !== 'tool.execute-host') throw new Error(`${action} not expected`);
+      if (action !== 'tool.execute-host') return allowing.call(action, payload);
       const { input } = (payload as { call: { input: { mode?: unknown } } }).call;
       inputs.push(input);
       return { output: input.mode === 'refuse' ? REFUSAL : SUCCESS } as never;
-    },
-    callGet: async () => {
-      throw new Error('callGet not expected');
-    },
-    callBinary: async () => {
-      throw new Error('callBinary not expected');
-    },
-    callBinaryUpload: async () => {
-      throw new Error('callBinaryUpload not expected');
-    },
-    event: async () => {
-      throw new Error('event not expected');
-    },
-    close: async () => {
-      /* no-op */
     },
   };
   return { client, inputs };
@@ -115,6 +101,7 @@ describe.skipIf(!HAVE_BINARY)('a host tool that turns a request down, on the rea
   it('reaches the model as an error result in its own words, and a success stays unflagged', async () => {
     const { client, inputs } = hostIpcClient();
     server.setScript([
+      { tool: 'ToolSearch', input: { query: `select:${PROBE_WIRE_NAME}`, max_results: 1 } },
       { tool: PROBE_WIRE_NAME, input: { mode: 'refuse' } },
       { tool: PROBE_WIRE_NAME, input: { mode: 'ok' } },
       { text: 'done' },
@@ -123,8 +110,9 @@ describe.skipIf(!HAVE_BINARY)('a host tool that turns a request down, on the rea
       server,
       cfg,
       files,
-      env: { ...stripClaudeCodeEnv(), ...mainFloors() },
-      mcpServers: { [MCP_HOST_SERVER_NAME]: createHostMcpServer({ client, tools: [PROBE] }) },
+      env: stripClaudeCodeEnv(),
+      client,
+      hostTools: [PROBE],
     });
     let turn: Awaited<ReturnType<typeof s.send>>;
     try {
@@ -139,7 +127,7 @@ describe.skipIf(!HAVE_BINARY)('a host tool that turns a request down, on the rea
 
     // Both handlers ran, so the results below are theirs and not the CLI's own.
     expect(inputs).toEqual([{ mode: 'refuse' }, { mode: 'ok' }]);
-    const results = toolResultsIn(server.agentCalls().at(-1)!.body);
+    const [, ...results] = toolResultsIn(server.agentCalls().at(-1)!.body); // the first is ToolSearch's
     expect(results).toHaveLength(2);
     expect(results[0]!.isError).toBe(true);
     expect(results[0]!.text).toContain(REFUSAL.message);
@@ -148,7 +136,7 @@ describe.skipIf(!HAVE_BINARY)('a host tool that turns a request down, on the rea
 
     // The CLI's echo of each result is what the runner turns into the live
     // `isError` and the saved `is_error`, so pin that half too.
-    const echoes = echoedToolResults(s.messages.map(({ m }) => m));
+    const [, ...echoes] = echoedToolResults(s.messages.map(({ m }) => m));
     expect(echoes).toHaveLength(2);
     expect(echoes[0]!.isError).toBe(true);
     expect(echoes[0]!.text).toContain(REFUSAL.message);

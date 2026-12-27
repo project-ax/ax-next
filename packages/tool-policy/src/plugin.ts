@@ -1030,7 +1030,7 @@ export function createToolPolicyPlugin(opts?: ToolPolicyPluginOptions): Plugin {
         async (ctx, input) => {
           if (!isId(input?.agentId)) return { ok: false, reason: 'invalid-input' };
           // A closed list: abilities and `mcp.*`. `WebFetch`, `Task`,
-          // `request_capability`, the `*_propose` tools — anything a static
+          // `request_connector`, the `*_propose` tools — anything a static
           // rule governs that a person must not be able to touch — has no key
           // here at all.
           if (!isOverridableKey(input.toolKey)) return { ok: false, reason: 'invalid-key' };

@@ -100,6 +100,12 @@ export interface FireRow {
 export interface RoutinesConfig {
   tickIntervalMs?: number; claimBatchSize?: number;
   claimWindowMinutes?: number; electionRetryMs?: number;
+  /**
+   * Whether people may teach their agents skills here. The same setting as
+   * `@ax/skills`' own, and off unless it is `true` there too. Off, the weekly
+   * look-back never starts: nothing it suggested could be kept.
+   */
+  allowUserInstalledSkills?: boolean;
 }
 export type AcceptedDispatch = {
   dispatchId: string; reqId: string; row: StoredRoutine; source: FireSource; acceptedAt: Date;

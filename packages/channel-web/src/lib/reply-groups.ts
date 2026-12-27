@@ -18,7 +18,10 @@
  * The deliverables (visuals, artifact cards, files) come from every message
  * in the run; artifact cards sit right after the last step block.
  *
- * A run with no steps is left exactly as it was.
+ * A run with no steps is left exactly as it was. Steps that have no row (their
+ * `hidden`) are left out here, once their summaries have found the steps they
+ * stand for. This is the one place that does it, for the live reply and the
+ * stored one.
  *
  * WHAT THE LIVE TURN GETS. The live wire has no turn boundaries, so the view
  * cuts the stream where a reload would (`lib/live-segments`): one message per
@@ -32,9 +35,15 @@ import type {
   ThreadMessage,
   ThreadVisual,
 } from './workspace-types';
+import { withoutFileLinks } from './without-file-links';
 import type { WorkspaceStep } from './workspace-steps';
 
-/** One line of a reply's activity, in the order it happened. */
+/**
+ * One line of a reply's activity, in the order it happened. `n` is the step's
+ * number among all of the reply's steps (for a note, that of the step it came
+ * with). Steps that have no row count too, so it stays the same while the
+ * reply goes on, and a row can be keyed by it.
+ */
 export type ActivityEntry =
   /**
    * The host's one-line summary of what a step set out to do (the only note
@@ -42,8 +51,8 @@ export type ActivityEntry =
    * words about a model's reasoning, and it never gets markdown (a link in it
    * would be a link nobody wrote).
    */
-  | { kind: 'note'; turnId: string; text: string; intent: true }
-  | { kind: 'step'; step: WorkspaceStep };
+  | { kind: 'note'; turnId: string; text: string; intent: true; n: number }
+  | { kind: 'step'; step: WorkspaceStep; n: number };
 
 /** A reply that ran tools, folded out of its turns. */
 /** One stretch of a reply: a block of steps, or something the agent said. */
@@ -53,9 +62,12 @@ export type ReplyPart =
 
 export interface ReplyGroup {
   kind: 'reply';
-  /** The answer's turn id when it has one, else the run's last. A React key. */
+  /** The id of the turn that last said something, else of the last. It changes while a reply is written: no React key. */
   id: string;
-  /** Every turn folded in — so a source link to any of them still lands here. */
+  /**
+   * Every turn folded in, so a source link to any of them still lands here.
+   * The first stays the first while the reply goes on: its React key.
+   */
   turnIds: string[];
   /** The reply in order: step blocks and messages, alternating. */
   parts: ReplyPart[];
@@ -63,7 +75,7 @@ export interface ReplyGroup {
   activity: ActivityEntry[];
   /** The last thing it said, when nothing came after it; else ''. */
   text: string;
-  /** The last message's instant — `''` while the reply is still streaming. */
+  /** The last message's instant — `''` while the reply is being written, and for good when it broke off. */
   at: string;
   visuals: ThreadVisual[];
   artifacts: ThreadArtifact[];
@@ -85,19 +97,29 @@ function fold(run: AgentLike[]): ReplyGroup {
   // step block with its own title (Vinay, 2026-11-08, from Claude). A stored
   // `steps` message's words came BEFORE its calls, so they go first.
   const parts: ReplyPart[] = [];
+  let note: Extract<ActivityEntry, { kind: 'note' }> | undefined;
+  let n = 0;
   for (const m of run) {
     // Whitespace is not something it said: the stream can carry a bare "\n\n"
     // between two calls, and counting it split one block into several.
-    if (m.text.trim().length > 0) parts.push({ kind: 'text', turnId: m.id, text: m.text });
-    if (m.kind !== 'steps' || m.steps.length === 0) continue;
-    let block = parts[parts.length - 1];
-    if (block?.kind !== 'activity') {
-      block = { kind: 'activity', entries: [] };
-      parts.push(block);
+    if (m.text.trim().length > 0) {
+      parts.push({ kind: 'text', turnId: m.id, text: m.text });
+      note = undefined;
     }
+    if (m.kind !== 'steps') continue;
     for (const step of m.steps) {
-      if (step.intent !== undefined) block.entries.push({ kind: 'note', turnId: m.id, text: step.intent, intent: true });
-      block.entries.push({ kind: 'step', step });
+      n += 1;
+      // A summary stands for the steps up to the next one, so it waits for the first of them that has a row.
+      if (step.intent !== undefined) note = { kind: 'note', turnId: m.id, text: step.intent, intent: true, n };
+      if (step.hidden === true) continue;
+      let block = parts[parts.length - 1];
+      if (block?.kind !== 'activity') {
+        block = { kind: 'activity', entries: [] };
+        parts.push(block);
+      }
+      if (note !== undefined) block.entries.push(note);
+      note = undefined;
+      block.entries.push({ kind: 'step', step, n });
     }
   }
   const lastPart = parts[parts.length - 1];
@@ -140,14 +162,33 @@ function fold(run: AgentLike[]): ReplyGroup {
   };
 }
 
+/** Not a reply that broke off after nothing but steps that have no row. */
+const hasSomething = (r: ReplyGroup): boolean =>
+  r.parts.length + r.visuals.length + r.artifacts.length + r.attachments.length > 0 || r.memoryUsed !== undefined;
+
+/**
+ * What a reply said, as it was written (its Markdown), for a copy of it: its stretches in order with an empty line
+ * between two, without the links to files that the chat doesn't show. The blank lines around a stretch depend on where
+ * the calls cut the reply, so they are left out, and the words are the same while the reply comes in and after a
+ * reload. A first line keeps its indent, which can be code.
+ */
+export function replyWords(r: ReplyGroup): string {
+  return r.parts
+    .flatMap((p) => (p.kind === 'text' ? [withoutFileLinks(p.text).replace(/^(?:[^\S\n]*\n)+/, '').trimEnd()] : []))
+    .filter((words) => words !== '')
+    .join('\n\n');
+}
+
 /** The thread as the conversation draws it. See the header. */
 export function groupReplies(thread: readonly ThreadMessage[]): ThreadItem[] {
   const out: ThreadItem[] = [];
   let run: AgentLike[] = [];
   const flush = () => {
     if (run.length === 0) return;
-    if (run.some((m) => m.kind === 'steps')) out.push(fold(run));
-    else for (const message of run) out.push({ kind: 'message', message });
+    if (run.some((m) => m.kind === 'steps')) {
+      const reply = fold(run);
+      if (hasSomething(reply)) out.push(reply);
+    } else for (const message of run) out.push({ kind: 'message', message });
     run = [];
   };
   for (const m of thread) {

@@ -95,3 +95,125 @@ export function replaceSurfaceRewriters(value: string, replacement = ' '): strin
 export function stripSurfaceRewritersFromDocument(text: string): string {
   return text.replace(DOCUMENT_REWRITERS, '');
 }
+
+/**
+ * Everything a page draws as nothing, plus the controls and the two separators
+ * above. Unicode's default-ignorable characters take in all of {@link FORMAT}
+ * and what it leaves out: the tag characters, which a model reads as the ASCII
+ * they shadow, variation selectors, soft hyphens and fillers.
+ *
+ * The rest aren't default-ignorable. In order: the Syriac abbreviation, Braille's
+ * space, the Mac's own hints in the private-use area, the annotation controls,
+ * the object replacement character, the stacking of hieroglyphs with their two
+ * blanks, the Khitan filler and the null notehead. The tests list everything
+ * that was looked at and left out, such as spaces and the rest of private use.
+ */
+const UNSEEN =
+  '\\p{Default_Ignorable_Code_Point}\\u2028\\u2029\\u070F\\u2800\\uF860-\\uF87F\\uFFF9-\\uFFFC' +
+  `\\u{13430}-\\u{13442}\\u{16FE4}\\u{1D159}${CONTROLS_EXCEPT_LAYOUT}`;
+
+/** The scripts whose letters take a joiner or a non-joiner after them. */
+const JOINING_SCRIPTS = [
+  'Arab', 'Syrc', 'Nkoo', 'Mong', 'Deva', 'Beng', 'Guru', 'Gujr', 'Orya',
+  'Taml', 'Telu', 'Knda', 'Mlym', 'Sinh', 'Khmr', 'Mymr', 'Tibt', 'Bali', 'Java',
+];
+/** The ones written without spaces, where U+200B marks a place to break the line. */
+const UNSPACED_SCRIPTS = ['Khmr', 'Thai', 'Laoo', 'Mymr', 'Bali', 'Java', 'Lana'];
+/**
+ * A character of one of `scripts`, of one kind. Never one that draws as nothing
+ * itself, as a Mongolian selector or a Khmer filler does: two of those could each
+ * excuse the other, and a row of them would say something nobody sees.
+ */
+const seenOf = (kind: '\\p{L}' | '\\p{M}' | '\\P{M}', scripts: readonly string[]): string =>
+  `(?![${UNSEEN}])(?=${kind})[${scripts.map((s) => `\\p{Script_Extensions=${s}}`).join('')}]`;
+const letterOf = (scripts: readonly string[]): string => seenOf('\\p{L}', scripts);
+const marksOf = (scripts: readonly string[]): string => `(?:${seenOf('\\p{M}', scripts)})*`;
+/**
+ * Digits and signs too: Khmer breaks a line between a year and the full stop. Not a mark, which needs a letter.
+ * The baht and the kip sign are of no script in Unicode, and stand beside a price like Khmer's own riel sign.
+ */
+const UNSPACED = `(?:${seenOf('\\P{M}', UNSPACED_SCRIPTS)}|[\\u0E3F\\u20AD])`;
+/** What may stand between such a character and a break: brackets, quotes, a full stop, or Markdown's bold italics. */
+const SIGNS = '\\p{P}{0,3}';
+
+/**
+ * A joiner before a letter that uses them, or a word break before something of a
+ * script that has them. It may follow anything a person sees: Persian writes PDF,
+ * a non-joiner and then its plural ending, and Khmer and Thai break words after a
+ * number or a Latin word. Up to three brackets or other signs may come first, as in
+ * (บาท) or **บาท**. A second break among them has no letter of its own, and is found.
+ */
+const BEFORE_A_WORD =
+  `(?:[\\u200C\\u200D](?=${letterOf(JOINING_SCRIPTS)})|\\u200B(?=${SIGNS}${UNSPACED}))`;
+
+const EMOJI = '\\p{Extended_Pictographic}[\\uFE0E\\uFE0F]?\\p{Emoji_Modifier}?';
+const PICTURE = [
+  // England, Scotland and Wales. No other flag is made of tag characters.
+  '\\u{1F3F4}\\u{E0067}\\u{E0062}(?:\\u{E0065}\\u{E006E}\\u{E0067}|\\u{E0073}\\u{E0063}\\u{E0074}|\\u{E0077}\\u{E006C}\\u{E0073})\\u{E007F}',
+  `${EMOJI}(?:\\u200D${EMOJI})*`,
+  '[0-9#*]\\uFE0F\\u20E3',
+].join('|');
+
+/**
+ * Where real writing has one of {@link UNSEEN}. Each of these has something a
+ * person sees for itself, and no more hidden characters than it needs. So none
+ * can lean on another, and no row of them gets through. What can still be hidden
+ * is a choice or two for each letter, digit, sign or emoji on the page: whether it
+ * has a selector, or a joiner or a break beside it. No model reads that as words.
+ */
+const WRITTEN = [
+  `(?:${PICTURE})${BEFORE_A_WORD}?`,
+  `${letterOf(JOINING_SCRIPTS)}${marksOf(JOINING_SCRIPTS)}[\\u200C\\u200D]`,
+  `${UNSPACED}${marksOf(UNSPACED_SCRIPTS)}${SIGNS}\\u200B`,
+  // Mongolian picks a letter's form with a selector, and sets off a last vowel.
+  '[\\u1820-\\u1878\\u1880-\\u18AA][\\u180B-\\u180D\\u180F]?\\u180E?',
+  `[^\\s${UNSEEN}]${BEFORE_A_WORD}`,
+  // The abbreviation mark comes before its letters, and Braille's space after a cell with dots.
+  `\\u070F(?=${letterOf(['Syrc'])})`,
+  '[\\u2801-\\u28FF]\\u2800',
+].join('|');
+
+// What is written comes first, so that a match of the group is one that isn't.
+// No lookbehind: the SPA bundles this file, and older browsers can't parse one.
+const WRITTEN_OR_UNSEEN = new RegExp(`${WRITTEN}|([${UNSEEN}])`, 'gu');
+
+export interface HiddenCharacter {
+  codePoint: number;
+  /** In UTF-16 code units, from 0. */
+  index: number;
+}
+
+/**
+ * Every character in a document that a person can't see and that ordinary writing
+ * doesn't need, in order. Joiners inside emoji and beside the letters that use
+ * them are fine, and so are tabs and line breaks. Marks that only change the
+ * direction of text aren't: they can make it read as something it isn't.
+ *
+ * For text that a person agrees to and a model then reads, where anything hidden
+ * is something nobody agreed to.
+ *
+ * {@link REWRITES_THE_SURFACE} and {@link HIDDEN_FORMAT_CHARS} are blunter, and
+ * miss what this knows from {@link UNSEEN}. They stay as they are for the labels
+ * and documents that already go through them.
+ */
+export function* hiddenCharacters(text: string): Generator<HiddenCharacter, void, undefined> {
+  for (const match of text.matchAll(WRITTEN_OR_UNSEEN)) {
+    if (match[1] !== undefined) yield { codePoint: match[1].codePointAt(0)!, index: match.index };
+  }
+}
+
+/** The first of {@link hiddenCharacters}, or null. */
+export function firstHiddenCharacter(text: string): HiddenCharacter | null {
+  return hiddenCharacters(text).next().value ?? null;
+}
+
+const EVERY_UNSEEN = new RegExp(`[${UNSEEN}]`, 'gu');
+
+/**
+ * The text without any character that {@link firstHiddenCharacter} knows, the
+ * ones that writing needs too. For telling whether two names look the same, never
+ * for text that is shown or kept: Persian without its non-joiners is misspelt.
+ */
+export function withoutHiddenCharacters(text: string): string {
+  return text.replace(EVERY_UNSEEN, '');
+}

@@ -18,35 +18,9 @@ import {
   type SdkMcpToolDefinition,
 } from '@anthropic-ai/claude-agent-sdk';
 import type { ToolDescriptor } from '@ax/ipc-protocol';
-import { z } from 'zod';
 import type { LocalDispatcher } from '@ax/agent-runner-core';
+import { shapeFromInputSchema } from './host-mcp-server.js';
 import { MCP_SANDBOX_SERVER_NAME } from './tool-names.js';
-
-/**
- * Build a minimal Zod raw shape from a tool's JSON Schema so the SDK
- * preserves the model-supplied input keys.
- *
- * Mirrors the same helper in host-mcp-server.ts — not exported there so
- * duplicated here. Real validation still happens in each executor; we only
- * need the keys to survive `z.object(shape)`'s unknown-key stripping.
- */
-function shapeFromInputSchema(
-  inputSchema: Record<string, unknown>,
-): Record<string, z.ZodTypeAny> {
-  const rawProps = (inputSchema as { properties?: unknown }).properties;
-  if (
-    rawProps === null ||
-    typeof rawProps !== 'object' ||
-    Array.isArray(rawProps)
-  ) {
-    return {};
-  }
-  const shape: Record<string, z.ZodTypeAny> = {};
-  for (const key of Object.keys(rawProps as Record<string, unknown>)) {
-    shape[key] = z.unknown();
-  }
-  return shape;
-}
 
 /**
  * Render a tool output as an SDK-MCP content block list. String outputs

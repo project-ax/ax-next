@@ -57,7 +57,7 @@ export type CreatePreToolUseHookOptions = CreateToolPolicyOptions & {
    * prompt command, a typo) is refused here, without asking the host.
    *
    * Absent means an EMPTY set, so the hook fails closed: every `Skill` call is
-   * refused. `main.ts` always passes it. A projection that could not be read
+   * refused. The runner always passes it. A projection that could not be read
    * carries a `loadError`, and the refusal then says so.
    */
   projectedSkills?: ProjectedSkills;
@@ -88,7 +88,7 @@ export function createPreToolUseHook(
 
     const klass = classifySdkToolName(input.tool_name);
     if (klass.kind === 'disabled') {
-      // Defence in depth, not the enforcement path. `main.ts` loads only the
+      // Defence in depth, not the enforcement path. `session-options.ts` loads only the
       // allowlisted built-ins (the SDK `tools` option, TASK-1200) and names
       // every other known one in `disallowedTools`, which the SDK documents as removing
       // them from the model's context entirely (sdk.d.ts:1185-1189) — so the

@@ -7,6 +7,7 @@ import { leaveThen } from '@/lib/leave-guard';
 import { settingsRoutePath } from '@/lib/settings-route';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
+  LOOK_BACK_NAME,
   routineApi,
   RoutineApiError,
   type Routine,
@@ -93,12 +94,13 @@ export function RoutinesList({
       setError('We couldn’t load your agents.');
       return;
     }
+    const inThisList = (r: Pick<Routine, 'origin' | 'name'>) => r.origin === origin && !(r.origin === 'default' && r.name === LOOK_BACK_NAME);
     void Promise.all(ids.map((id) => routineApi.list(id)))
       .then((pages) => {
         if (active) {
           loadedRead.current = readKey;
-          setList(pages.flatMap((p) => p.routines).filter((r) => r.origin === origin));
-          setUnreadable(pages.flatMap((p) => p.unreadable).filter((r) => r.origin === origin));
+          setList(pages.flatMap((p) => p.routines).filter(inThisList));
+          setUnreadable(pages.flatMap((p) => p.unreadable).filter(inThisList));
         }
       })
       .catch(() => {

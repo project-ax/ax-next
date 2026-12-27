@@ -74,7 +74,7 @@ describe('AgentToolPicker', () => {
 
   it('offers no box for a tool AX adds itself, nor for an unknown name', () => {
     setup({ selected: ['routines'] });
-    for (const name of ['search_catalog', 'routine_report', 'routines']) {
+    for (const name of ['request_connector', 'routine_report', 'routines']) {
       expect(screen.queryByRole('checkbox', { name })).toBeNull();
     }
   });
@@ -121,13 +121,13 @@ describe('AgentToolPicker', () => {
   });
 
   it('a failed read leaves out the tools AX adds itself when listing what the agent keeps', () => {
-    setup({ catalog: { status: 'failed' }, selected: ['Bash', 'search_catalog', 'routine_report', 'routines'] });
+    setup({ catalog: { status: 'failed' }, selected: ['Bash', 'request_connector', 'routine_report', 'routines'] });
     expect(screen.getByText(/this agent keeps the ones it has: Bash, routines\./)).toBeTruthy();
-    expect(screen.queryByText(/search_catalog|routine_report/)).toBeNull();
+    expect(screen.queryByText(/request_connector|routine_report/)).toBeNull();
   });
 
   it('a failed read with only tools AX adds itself saved shows no empty list', () => {
-    setup({ catalog: { status: 'failed' }, selected: ['search_catalog'] });
+    setup({ catalog: { status: 'failed' }, selected: ['request_connector'] });
     expect(
       screen.getByText(
         'We couldn’t load the list of tools.',

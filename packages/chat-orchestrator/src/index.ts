@@ -1,14 +1,10 @@
 export { createChatOrchestratorPlugin } from './plugin.js';
 export type {
   ChatOrchestratorConfig,
-  ResolvedSkillForOrch,
+  BuiltinSkill,
   AgentInvokeInput,
-  ApplyCapabilityGrantInput,
-  ApplyCapabilityGrantOutput,
   AgentInterruptInput,
   AgentInterruptOutput,
-  ApplyAuthoredCapabilityGrantInput,
-  ApplyAuthoredCapabilityGrantOutput,
   ConnectorsSkippedPayload,
 } from './orchestrator.js';
 export { KNOWN_PROVIDERS, type KnownProvider } from './orchestrator.js';

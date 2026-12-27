@@ -55,7 +55,7 @@ const SELECTED_BY_HAND =
 
 /**
  * Exact files that may hold both tokens in one class string — and why. Anything else fails. Empty since S7b-1: the
- * last keeper, BundleDiffView's added-line tint, now draws through the package `CodeBlock`.
+ * last keeper, a diff's added-line tint, moved to the package's `CodeBlock`.
  */
 const SELECTED_KEEPERS: Record<string, string> = {};
 

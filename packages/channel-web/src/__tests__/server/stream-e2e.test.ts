@@ -129,40 +129,6 @@ function attachmentsMockPlugin(): Plugin {
 }
 
 /**
- * Stub for the Settings Connections skills hooks (TASK-42), which channel-web
- * declares as hard calls. This suite doesn't drive Connections, so no-op
- * registrations satisfy bootstrap's verifyCalls.
- */
-function skillsMockPlugin(): Plugin {
-  return {
-    manifest: {
-      name: 'mock-skills',
-      version: '0.0.0',
-      registers: [
-        'skills:list',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
-        'skills:attach-for-user',
-      ],
-      calls: [],
-      subscribes: [],
-    },
-    init({ bus }) {
-      bus.registerService('skills:list', 'mock-skills', async () => ({ skills: [] }));
-      bus.registerService('skills:list-user-attachments', 'mock-skills', async () => ({
-        attachments: [],
-      }));
-      bus.registerService('skills:detach-for-user', 'mock-skills', async () => ({
-        removed: false,
-      }));
-      bus.registerService('skills:attach-for-user', 'mock-skills', async () => ({
-        created: false,
-      }));
-    },
-  };
-}
-
-/**
  * Stub for `agent:invoke`. The channel-web plugin's manifest declares it as a
  * hard call (Task 9 — POST /api/chat/messages); this suite doesn't
  * exercise the chat-flow producer endpoint, so a no-op registration is
@@ -173,11 +139,10 @@ function chatRunMockPlugin(): Plugin {
     manifest: {
       name: 'mock-chat-run',
       version: '0.0.0',
-      // channel-web hard-calls agent:apply-capability-grant (TASK-36) +
-      // proxy:add-host (TASK-37); no-op registrations satisfy bootstrap's
-      // verifyCalls walk for this suite, which boots channel-web without the
-      // orchestrator / @ax/credential-proxy.
-      registers: ['agent:invoke', 'agent:apply-capability-grant', 'proxy:add-host'],
+      // channel-web hard-calls proxy:add-host (TASK-37); a no-op registration
+      // satisfies bootstrap's verifyCalls walk for this suite, which boots
+      // channel-web without @ax/credential-proxy.
+      registers: ['agent:invoke', 'proxy:add-host'],
       calls: [],
       subscribes: [],
     },
@@ -185,11 +150,6 @@ function chatRunMockPlugin(): Plugin {
       bus.registerService('agent:invoke', 'mock-chat-run', async () => {
         return { kind: 'complete', messages: [] };
       });
-      bus.registerService(
-        'agent:apply-capability-grant',
-        'mock-chat-run',
-        async () => ({ attached: true }),
-      );
       bus.registerService('proxy:add-host', 'mock-chat-run', async () => ({
         added: true,
       }));
@@ -283,7 +243,6 @@ async function boot(args: BootArgs): Promise<{
       createConversationsPlugin({ purgeSweepIntervalMs: 0 }),
       chatRunMockPlugin(),
       attachmentsMockPlugin(),
-      skillsMockPlugin(),
       createChannelWebServerPlugin({}),
     ],
   });

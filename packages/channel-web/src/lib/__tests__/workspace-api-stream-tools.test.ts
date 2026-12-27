@@ -205,6 +205,18 @@ describe('the workspace reply stream', () => {
     expect(uses.every((u) => !('input' in u))).toBe(true);
   });
 
+  it('says which skill a call opens, and hands on nothing else it was given', async () => {
+    stubStream([
+      { reqId: 'r1', kind: 'tool-use', toolCallId: 'a', toolName: 'Skill', input: { skill: 'ticket-triage', args: 'secret plan' }, seq: 1 },
+      { reqId: 'r1', kind: 'tool-use', toolCallId: 'b', toolName: 'Bash', input: { name: 'ticket-triage' }, seq: 2 },
+      { reqId: 'r1', done: true },
+    ]);
+    const uses: Array<{ skill?: string | undefined }> = [];
+    await workspaceApi.streamReply('r1', { onText: () => undefined, onDone: () => undefined, onError: () => undefined, onToolUse: (u) => uses.push(u) });
+    expect(uses.map((u) => u.skill)).toEqual(['ticket-triage', undefined]);
+    expect(JSON.stringify(uses)).not.toContain('secret plan');
+  });
+
   it('drops a tool frame that is missing the id the row hangs on', async () => {
     stubStream([
       { reqId: 'r1', kind: 'tool-use', toolName: 'Bash', input: {}, seq: 1 },

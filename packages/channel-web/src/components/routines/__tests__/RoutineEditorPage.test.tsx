@@ -22,6 +22,7 @@ vi.mock('@/lib/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth')>();
   return { ...actual, getSession: vi.fn(async () => null) };
 });
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -47,17 +48,14 @@ vi.mock('@/lib/routines', async (original) => ({
     getReceiverAccess: vi.fn(), getReceiver: vi.fn(), getConsent: vi.fn(),
   },
 }));
-// The other two categories aren't under test.
-vi.mock('../AgentSelfImprovementSection', () => ({
-  AgentSelfImprovementSection: () => null,
-  AgentDefaultControls: () => null,
-}));
+// The agent's own switches and the other category aren't under test.
+vi.mock('../AgentDefaultControls', () => ({ AgentDefaultControls: () => null }));
 vi.mock('@/components/admin/DefaultRoutinesSection', () => ({ DefaultRoutinesSection: () => null }));
-// Settings opens on Skills, whose app store has its own data layer and tests: only its body is stubbed.
-vi.mock('@/components/settings/SkillsTab', async () => {
+// Settings opens on Sites, whose lists have their own data layer and tests: only its body is stubbed.
+vi.mock('@/components/settings/SitesTab', async () => {
   const { ListPage } = await import('@project-ax/ui');
   const { useAdminPage } = await import('@/components/admin/admin-page');
-  return { SkillsTab: () => <ListPage {...useAdminPage('skills')}><div /></ListPage> };
+  return { SitesTab: () => <ListPage {...useAdminPage('sites')}><div /></ListPage> };
 });
 
 const LIST = '/workspace/settings/routines';
@@ -336,7 +334,7 @@ describe('closing Settings after an editor', () => {
     fireEvent.pointerDown(trigger, new PointerEvent('pointerdown', { bubbles: true }));
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole('menuitem', { name: /Settings/i }));
-    await heading('Skills');
+    await heading('Sites');
     fireEvent.click(screen.getByRole('button', { name: /^Routines$/ }));
     await heading('Routines');
     fireEvent.click(await screen.findByRole('button', { name: `Edit ${row.name}` }));
@@ -354,8 +352,8 @@ describe('closing Settings after an editor', () => {
 
   it('a tab reached from the editor, then close: back on Tasks', async () => {
     await openRoutinesFromTasks();
-    fireEvent.click(screen.getByRole('button', { name: /^Skills$/ }));
-    await heading('Skills');
+    fireEvent.click(screen.getByRole('button', { name: /^Sites$/ }));
+    await heading('Sites');
     fireEvent.click(screen.getByRole('button', { name: 'Back to Workspace' }));
     await heading('Tasks');
     expect(currentPath()).toBe('/workspace/tasks');

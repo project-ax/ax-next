@@ -2,7 +2,7 @@
  * AdminShell — main in-place settings shell tests.
  *
  * Pinned behaviors:
- *   1. Default tab is 'providers' (ProvidersPanel rendered, not AgentForm).
+ *   1. Default tab is Sites (not AgentForm).
  *   2. Clicking the "Helper model" nav item shows ModelConfigTab.
  *   3. Clicking "← chat" calls onClose.
  *   4. Clicking "Agents" nav item shows AgentForm content.
@@ -58,37 +58,10 @@ function emptyResponse(url: string): Response {
       headers: { 'content-type': 'application/json' },
     });
   }
-  // SkillsTab (the default tab) lists the user's skills via /settings/skills
-  // + /settings/skills/authored on mount. Empty lists keep the nav assertions
-  // hermetic.
-  if (/\/settings\/skills\/authored(\?|$)/.test(url)) {
-    return new Response(JSON.stringify({ skills: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  if (/\/settings\/skills(\?|$)/.test(url)) {
-    return new Response(JSON.stringify({ skills: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  // SkillsAppStore (TASK-126) also reads the workspace catalog + per-agent
-  // connections (the app-store shelves) and, for an admin, the admit queue.
-  if (/\/api\/chat\/catalog-skills(\?|$)/.test(url)) {
-    return new Response(JSON.stringify({ skills: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  if (/\/admin\/catalog\/requests(\?|$)/.test(url)) {
-    return new Response(JSON.stringify({ requests: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  if (/\/api\/chat\/connections\//.test(url)) {
-    return new Response(JSON.stringify({ agentId: 'a1', skills: [] }), {
+  // Sites (the default tab) reads the person's two site lists on mount. Empty
+  // lists keep the nav assertions hermetic.
+  if (/\/api\/chat\/(allowed|remembered)-sites(\?|$)/.test(url)) {
+    return new Response(JSON.stringify({ grants: [], sites: [] }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
@@ -124,12 +97,10 @@ beforeEach(() => {
 });
 
 describe('AdminShell', () => {
-  it('default tab is Skills — AgentForm is NOT rendered', async () => {
+  it('default tab is Sites — AgentForm is NOT rendered', async () => {
     renderShell();
-    // Skills is the default active tab for every user (admins included).
-    const skillsBtn = screen.getByRole('button', { name: /^skills$/i });
-    expect(skillsBtn).toBeTruthy();
-    expect(skillsBtn.getAttribute('aria-current')).toBe('page');
+    // Sites is the default active tab for every user (admins included).
+    expect(screen.getByRole('button', { name: /^sites$/i }).getAttribute('aria-current')).toBe('page');
     // AgentForm ("+ New agent") must NOT be present on the default tab.
     await waitFor(() => {
       expect(screen.queryByText(/New agent/i)).toBeNull();
@@ -182,8 +153,7 @@ describe('AdminShell', () => {
 
   it('the folded admin surfaces (Catalog / Skills awaiting review / Connector catalog) are gone from the nav', () => {
     // settings-unified epic: the duplicate admin Skills/Connectors curation
-    // surfaces were folded out of the nav; their controls move inline into the
-    // user Skills/Connectors tabs. No nav entry remains for any of them.
+    // surfaces were folded out of the nav. No nav entry remains for any of them.
     renderShell();
     expect(screen.queryByRole('button', { name: /^catalog$/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /^skills awaiting review$/i })).toBeNull();

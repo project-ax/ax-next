@@ -115,6 +115,15 @@ export interface Rejection {
   readonly code?: string;
 }
 
+/**
+ * The `code` of a refusal that decided nothing: the check itself could not be
+ * made, so the same call may go through another time. A refusal without it is
+ * passed on as a rule, and whoever asked is told that trying again is no use.
+ * Some of those are failed checks too (`@ax/decisions` refuses that way when it
+ * can't reach a verdict): a gate has to say it to be understood.
+ */
+export const COULD_NOT_CHECK = 'could-not-check';
+
 export function reject(opts: {
   reason: string;
   source?: string;

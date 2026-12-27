@@ -227,16 +227,14 @@ describe("postPrompt: an approval prompt in the turn's thread", () => {
     expect(blocks[0]!.text!.text).toBe(cut);
   });
 
-  it("a skill's longest subject (a 64-character id and a 240-character description) is shown whole, not cut mid-word", async () => {
+  it("the longest host's subject (253 characters) is shown whole, not cut", async () => {
     const w = world();
-    const skillId = `a${'b'.repeat(63)}`;
-    const description = `${'word '.repeat(47)}words`;
-    expect(skillId).toHaveLength(64);
-    expect(description).toHaveLength(240);
-    const subject = COPY.skillSubject(skillId, description);
+    const host = `${`${'a'.repeat(62)}.`.repeat(4)}b`;
+    expect(host).toHaveLength(253);
+    const subject = COPY.hostSubject(host);
     expect(subject.length).toBeGreaterThan(300);
     expect(subject.length).toBeLessThanOrEqual(PROMPT_SUBJECT_MAX);
-    expect(await w.post(MEL_SUPPORT, { kind: 'skill', skillId }, subject)).toBe(true);
+    expect(await w.post(MEL_SUPPORT, { kind: 'host', host, sessionId: 'ses_0001' }, subject)).toBe(true);
     const claim = w.prompts.claim(FIRST_ID, MEL);
     expect(claim.ok && claim.prompt.subjectText).toBe(subject);
     const blocks = w.slack.calls[0]!.args['blocks'] as Array<{ type: string; text?: { text: string } }>;

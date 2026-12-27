@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
 import {
   HAVE_BINARY,
   bashSchemaProps,
   lastUserBlockText,
   makeSandboxDirs,
-  mainFloors,
   openSession,
   removeTree,
   sleep,
@@ -85,7 +85,11 @@ async function run(
   watch: (turnEndedAt: number) => Promise<void>,
 ): Promise<{ turnEndedAt: number }> {
   server.setScript([CASES[which].step, { text: 'done' }, {}, {}, {}, {}]);
-  const s = await openSession({ server, cfg, files, env: { ...stripClaudeCodeEnv(), ...mainFloors({ backgroundTasks }) } });
+  const s = await openSession({
+    server, cfg, files,
+    env: stripClaudeCodeEnv(),
+    withoutEnv: backgroundTasks ? [] : Object.keys(buildBackgroundTasksEnv()),
+  });
   try {
     const { at } = await s.send('go');
     await watch(at);

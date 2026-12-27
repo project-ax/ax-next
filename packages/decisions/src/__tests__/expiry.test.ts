@@ -25,7 +25,7 @@ const ONE_SEC = 1000;
 
 const CALL: ToolCall = {
   id: 'call-1',
-  name: 'request_capability',
+  name: 'request_connector',
   input: { reason: 'I need the Linear key' },
 };
 
@@ -40,11 +40,11 @@ function base(over: Partial<Decision> = {}): Decision {
     status: 'pending',
     call: CALL,
     callFingerprint: 'fp-1',
-    ruleId: 'skills.request-capability',
+    ruleId: 'connectors.request',
     irreversible: true,
     freshness: null,
     summary: 'Wants to gain access to a new service or key',
-    detail: 'It stopped before running request_capability.',
+    detail: 'It stopped before running request_connector.',
     preview: null,
     primaryLabel: 'Yes, go ahead',
     secondaryLabel: 'Show me the details',
@@ -122,7 +122,7 @@ describe('runDueReplays', () => {
   it('claims a due row, replays it through the registered executor, and returns 1', async () => {
     const bus = new HookBus();
     const received: unknown[] = [];
-    bus.registerService('tool:execute:request_capability', 'test', async (_ctx, input) => {
+    bus.registerService('tool:execute:request_connector', 'test', async (_ctx, input) => {
       received.push(input);
       return { ok: true };
     });
@@ -146,7 +146,7 @@ describe('runDueReplays', () => {
   it('does not pick up a row whose replayDueAt is still in the future', async () => {
     const bus = new HookBus();
     let calls = 0;
-    bus.registerService('tool:execute:request_capability', 'test', async () => {
+    bus.registerService('tool:execute:request_connector', 'test', async () => {
       calls += 1;
       return {};
     });
@@ -168,7 +168,7 @@ describe('runDueReplays', () => {
   it('is one-shot: calling it twice in a row executes the tool exactly once', async () => {
     const bus = new HookBus();
     let calls = 0;
-    bus.registerService('tool:execute:request_capability', 'test', async () => {
+    bus.registerService('tool:execute:request_connector', 'test', async () => {
       calls += 1;
       return {};
     });
@@ -191,7 +191,7 @@ describe('runDueReplays', () => {
   it('honours limit', async () => {
     const bus = new HookBus();
     let calls = 0;
-    bus.registerService('tool:execute:request_capability', 'test', async () => {
+    bus.registerService('tool:execute:request_connector', 'test', async () => {
       calls += 1;
       return {};
     });
@@ -216,7 +216,7 @@ describe('runDueReplays', () => {
   it('returns 0 and calls nothing when there is nothing due', async () => {
     const bus = new HookBus();
     let calls = 0;
-    bus.registerService('tool:execute:request_capability', 'test', async () => {
+    bus.registerService('tool:execute:request_connector', 'test', async () => {
       calls += 1;
       return {};
     });

@@ -1,5 +1,5 @@
 /**
- * TASK-628 — "Used N memories" under an answer.
+ * TASK-628 — "Memories used" under an answer.
  *
  * `@ax/memory` returns receipts containing only evidence the model explicitly
  * selected with `memory_use`, not the broader search candidates. This module
@@ -7,7 +7,7 @@
  *
  * ATTRIBUTION IS BY TIME. A receipt taken at `t` belongs to the exchange opened
  * by the last person turn at or before `t` (an exchange runs up to the next
- * person turn), and the chip goes on the LAST `agent` | `steps` message of that
+ * person turn), and the memories go on the LAST `agent` | `steps` message of that
  * exchange — the answer the person actually reads. A receipt with no answer in
  * its exchange yet (the turn is still live) attaches to nothing; the thread
  * re-read at turn end picks it up.
@@ -28,7 +28,7 @@ import type {
   ThreadMessage,
 } from '../lib/workspace-types.js';
 
-/** The most statements one answer's chip carries. */
+/** The most statements one answer carries. */
 export const MEMORY_USED_MAX_STATEMENTS = 100;
 
 /** The slice of a stored turn attribution needs. */

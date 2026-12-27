@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import type { ToolDescriptor } from '@ax/ipc-protocol';
 import { createLocalDispatcher } from '@ax/agent-runner-core';
 import { SHOW_VISUAL_DESCRIPTOR } from '@ax/tool-artifact-publish';
-import { buildSandboxToolEntries } from '../sandbox-mcp-server.js';
+import { SKILL_PROPOSE_DESCRIPTOR } from '@ax/tool-skill-propose';
+import { buildSandboxToolEntries, createSandboxMcpServer } from '../sandbox-mcp-server.js';
 
 const sampleSandboxDescriptor: ToolDescriptor = {
   name: 'echo_local',
@@ -20,6 +21,17 @@ const sampleHostDescriptor: ToolDescriptor = {
   name: 'echo_host',
   executesIn: 'host',
 };
+
+// The model fills in `asked` and `replaces` from what their descriptions say.
+it("tells the model what each argument is for, in the tool's own words", async () => {
+  const server = createSandboxMcpServer({ dispatcher: createLocalDispatcher(), tools: [SKILL_PROPOSE_DESCRIPTOR] });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const list = (server.instance as any).server._requestHandlers.get('tools/list');
+  const { tools } = await list({ method: 'tools/list', params: {} }, {});
+  const described = (properties: unknown) =>
+    Object.entries(properties as Record<string, { description?: string }>).map(([key, p]) => [key, p.description]);
+  expect(described(tools[0].inputSchema.properties)).toEqual(described(SKILL_PROPOSE_DESCRIPTOR.inputSchema.properties));
+});
 
 describe('buildSandboxToolEntries', () => {
   it('filters to executesIn=sandbox tools only', () => {

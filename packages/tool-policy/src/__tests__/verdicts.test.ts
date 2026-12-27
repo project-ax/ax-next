@@ -204,7 +204,7 @@ describe('which keys an override may name', () => {
       'WebSearch',
       'Task',
       'AskUserQuestion',
-      'request_capability',
+      'request_connector',
       'connector_propose',
       'skill_propose',
       'Read',

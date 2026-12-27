@@ -67,20 +67,20 @@ const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean =>
 
 describe('grant-decline keys', () => {
   it('round-trips every segment back out, verbatim', () => {
-    const key = grantDeclineKey('u-ann', 'a-quill', 'skill', 'linear');
+    const key = grantDeclineKey('u-ann', 'a-quill', 'connector', 'linear');
     expect(parseGrantDeclineKey(key)).toEqual({
       userId: 'u-ann',
       agentId: 'a-quill',
-      kind: 'skill',
+      kind: 'connector',
       subjectId: 'linear',
     });
   });
 
   it('a subjectId full of separators survives the round-trip', () => {
-    const subjectId = 'evil:skill:/../s';
-    const key = grantDeclineKey('u-ann', 'a-quill', 'skill', subjectId);
+    const subjectId = 'evil:connector:/../s';
+    const key = grantDeclineKey('u-ann', 'a-quill', 'connector', subjectId);
     // The raw separators are gone from the key itself...
-    expect(key).not.toContain('evil:skill');
+    expect(key).not.toContain('evil:connector');
     // ...and the id comes back whole.
     expect(parseGrantDeclineKey(key)?.subjectId).toBe(subjectId);
   });
@@ -89,38 +89,38 @@ describe('grant-decline keys', () => {
     /*
       The collision an unencoded key would have, and the reason encoding is
       load-bearing rather than cosmetic. Unencoded, both of these spell
-      `grant-decline:u-ann:a:skill:evil:skill:s` — so declining the first
+      `grant-decline:u-ann:a:connector:evil:connector:s` — so declining the first
       would silently suppress the second, on a different agent, forever.
-      Both ids come from an agent-authored manifest.
+      Both ids can come from what an agent wrote.
     */
-    const a = grantDeclineKey('u-ann', 'a:skill:evil', 'skill', 's');
-    const b = grantDeclineKey('u-ann', 'a', 'skill', 'evil:skill:s');
+    const a = grantDeclineKey('u-ann', 'a:connector:evil', 'connector', 's');
+    const b = grantDeclineKey('u-ann', 'a', 'connector', 'evil:connector:s');
     expect(a).not.toBe(b);
-    expect(parseGrantDeclineKey(a)?.agentId).toBe('a:skill:evil');
-    expect(parseGrantDeclineKey(b)?.subjectId).toBe('evil:skill:s');
+    expect(parseGrantDeclineKey(a)?.agentId).toBe('a:connector:evil');
+    expect(parseGrantDeclineKey(b)?.subjectId).toBe('evil:connector:s');
   });
 
   it('a userId cannot spell its way into somebody else’s prefix', () => {
     // `grant-decline:u-mallory:…` must not be reachable by a user whose id
     // merely CONTAINS that text plus a colon.
-    const forged = grantDeclineUserPrefix('u-mallory:a:skill');
+    const forged = grantDeclineUserPrefix('u-mallory:a:connector');
     expect(forged.startsWith(grantDeclineUserPrefix('u-mallory'))).toBe(false);
   });
 
   it('the user prefix is a prefix of that user’s keys and of nobody else’s', () => {
-    const key = grantDeclineKey('u-ann', 'a-quill', 'skill', 'github');
+    const key = grantDeclineKey('u-ann', 'a-quill', 'connector', 'github');
     expect(key.startsWith(grantDeclineUserPrefix('u-ann'))).toBe(true);
     expect(key.startsWith(grantDeclineUserPrefix('u-annette'))).toBe(false);
   });
 
   it('rejects a key that is not four segments, or not ours at all', () => {
-    expect(parseGrantDeclineKey('grant-decline:u-ann:a-quill:skill')).toBeNull();
+    expect(parseGrantDeclineKey('grant-decline:u-ann:a-quill:connector')).toBeNull();
     expect(
-      parseGrantDeclineKey('grant-decline:u-ann:a-quill:skill:linear:extra'),
+      parseGrantDeclineKey('grant-decline:u-ann:a-quill:connector:linear:extra'),
     ).toBeNull();
     expect(parseGrantDeclineKey('settings:branding')).toBeNull();
     // A segment that is not decodable is a malformed row, not a crash.
-    expect(parseGrantDeclineKey('grant-decline:u-ann:a-quill:skill:%E0%A4%A')).toBeNull();
+    expect(parseGrantDeclineKey('grant-decline:u-ann:a-quill:connector:%E0%A4%A')).toBeNull();
   });
 });
 
@@ -133,20 +133,20 @@ describe('recordGrantDecline / readGrantDeclines', () => {
     await recordGrantDecline(bus, ctx, {
       userId: 'u-ann',
       agentId: 'a-quill',
-      kind: 'skill',
+      kind: 'connector',
       subjectId: 'linear',
       declinedAt: 1234,
     });
 
     const declines = await readGrantDeclines(bus, ctx, 'u-ann');
     const stored = declines.get(
-      grantDeclineKey('u-ann', 'a-quill', 'skill', 'linear'),
+      grantDeclineKey('u-ann', 'a-quill', 'connector', 'linear'),
     );
     expect(stored?.declinedAt).toBe(1234);
     // The bytes come back VERBATIM, not re-encoded from `declinedAt` — the
     // compare-and-delete guard in the reclaim is only as good as that.
     expect(stored?.raw).toEqual(store.get(
-      grantDeclineKey('u-ann', 'a-quill', 'skill', 'linear'),
+      grantDeclineKey('u-ann', 'a-quill', 'connector', 'linear'),
     ));
   });
 
@@ -157,14 +157,14 @@ describe('recordGrantDecline / readGrantDeclines', () => {
     await recordGrantDecline(bus, ctx, {
       userId: 'u-ann',
       agentId: 'a-quill',
-      kind: 'skill',
+      kind: 'connector',
       subjectId: 'linear',
       declinedAt: 1,
     });
     await recordGrantDecline(bus, ctx, {
       userId: 'u-bob',
       agentId: 'a-scout',
-      kind: 'skill',
+      kind: 'connector',
       subjectId: 'github',
       declinedAt: 2,
     });
@@ -179,17 +179,17 @@ describe('recordGrantDecline / readGrantDeclines', () => {
     const warn = vi.fn();
     const ctx = makeCtx(warn);
 
-    const good = grantDeclineKey('u-ann', 'a-quill', 'skill', 'good');
+    const good = grantDeclineKey('u-ann', 'a-quill', 'connector', 'good');
     store.set(good, enc({ declinedAt: 99 }));
     store.set(
-      grantDeclineKey('u-ann', 'a-quill', 'skill', 'not-json'),
+      grantDeclineKey('u-ann', 'a-quill', 'connector', 'not-json'),
       new TextEncoder().encode('}{'),
     );
     store.set(
-      grantDeclineKey('u-ann', 'a-quill', 'skill', 'wrong-shape'),
+      grantDeclineKey('u-ann', 'a-quill', 'connector', 'wrong-shape'),
       enc({ declinedAt: 'yesterday' }),
     );
-    store.set(grantDeclineKey('u-ann', 'a-quill', 'skill', 'nan'), enc({ declinedAt: NaN }));
+    store.set(grantDeclineKey('u-ann', 'a-quill', 'connector', 'nan'), enc({ declinedAt: NaN }));
 
     const declines = await readGrantDeclines(bus, ctx, 'u-ann');
 
@@ -218,12 +218,11 @@ describe('recordGrantDecline / readGrantDeclines', () => {
 // load-bearing rather than merely nice: it is SYNCHRONOUS, and it is TOTAL. The
 // second one is what these tests are mostly about.
 describe('filterDeclinedGrants', () => {
-  const skill = (skillId: string): PermissionRequest => ({
-    kind: 'skill',
-    skillId,
-    description: 'd',
-    hosts: ['api.example.com'],
-    slots: [{ slot: 'KEY', kind: 'api-key' as const }],
+  const connector = (connectorId: string): PermissionRequest => ({
+    kind: 'connector',
+    connectorId,
+    name: 'Help desk',
+    needs: 'nothing',
   });
 
   const row = (agentId: string, card: PermissionRequest, raisedAt: number) => ({
@@ -233,7 +232,7 @@ describe('filterDeclinedGrants', () => {
   });
 
   const declines = (
-    entries: Array<[[string, string, 'skill', string], number]>,
+    entries: Array<[[string, string, 'connector', string], number]>,
   ): Map<string, StoredDecline> =>
     new Map(
       entries.map(([[u, a, k, s], at]) => [
@@ -247,40 +246,40 @@ describe('filterDeclinedGrants', () => {
     const kept = filterDeclinedGrants(
       ctx,
       declines([
-        [['u-ann', 'a-quill', 'skill', 'declined-same'], 1_000],
-        [['u-ann', 'a-quill', 'skill', 'declined-after'], 2_000],
-        [['u-ann', 'a-quill', 'skill', 're-raised'], 1_000],
+        [['u-ann', 'a-quill', 'connector', 'declined-same'], 1_000],
+        [['u-ann', 'a-quill', 'connector', 'declined-after'], 2_000],
+        [['u-ann', 'a-quill', 'connector', 're-raised'], 1_000],
       ]),
       'u-ann',
       [
-        row('a-quill', skill('declined-same'), 1_000),
-        row('a-quill', skill('declined-after'), 1_000),
-        row('a-quill', skill('re-raised'), 1_500),
-        row('a-quill', skill('never-declined'), 1_000),
+        row('a-quill', connector('declined-same'), 1_000),
+        row('a-quill', connector('declined-after'), 1_000),
+        row('a-quill', connector('re-raised'), 1_500),
+        row('a-quill', connector('never-declined'), 1_000),
       ],
     );
 
     expect(
-      kept.map((r) => (r.card.kind === 'skill' ? r.card.skillId : '')),
+      kept.map((r) => (r.card.kind === 'connector' ? r.card.connectorId : '')),
     ).toEqual(['re-raised', 'never-declined']);
   });
 
   it('never suppresses another agent’s or another user’s grant', () => {
     const ctx = makeCtx(() => {});
     const marker = declines([
-      [['u-ann', 'a-quill', 'skill', 'linear'], 2_000],
+      [['u-ann', 'a-quill', 'connector', 'linear'], 2_000],
     ]);
 
     // Same subject, different agent → different key → not answered.
     expect(
       filterDeclinedGrants(ctx, marker, 'u-ann', [
-        row('a-other', skill('linear'), 1_000),
+        row('a-other', connector('linear'), 1_000),
       ]),
     ).toHaveLength(1);
     // Same subject and agent, different reader → different key → not answered.
     expect(
       filterDeclinedGrants(ctx, marker, 'u-bob', [
-        row('a-quill', skill('linear'), 1_000),
+        row('a-quill', connector('linear'), 1_000),
       ]),
     ).toHaveLength(1);
   });
@@ -300,8 +299,8 @@ describe('filterDeclinedGrants', () => {
   });
 
   // THE TOTALITY PROPERTY. `grantDeclineKey` runs `encodeURIComponent`, which
-  // throws `URIError` on a lone surrogate — and every id it encodes comes out of
-  // an agent-authored manifest. The caller that matters runs this with the SSE
+  // throws `URIError` on a lone surrogate — and every id it encodes can come
+  // from what an agent wrote. The caller that matters runs this with the SSE
   // stream already open and its subscribers not yet attached, so a throw here
   // does not fail a request, it abandons a connection half-built.
   //
@@ -316,28 +315,28 @@ describe('filterDeclinedGrants', () => {
     // untrusted: `userId` is the authenticated caller and `agentId` is
     // server-derived on both call paths (the conversation lookup on the SSE
     // side, the card's recorded owner on the workspace side), while the
-    // skill id comes out of a manifest an agent authored.
+    // connector id is what an agent asked for.
     const loneSurrogate = 'linear-\uD800';
     // Guard the premise: if this ever stops throwing, the test below is vacuous.
     expect(() => encodeURIComponent(loneSurrogate)).toThrow(URIError);
 
     const kept = filterDeclinedGrants(
       ctx,
-      declines([[['u-ann', 'a-quill', 'skill', 'linear'], 2_000]]),
+      declines([[['u-ann', 'a-quill', 'connector', 'linear'], 2_000]]),
       'u-ann',
       [
-        row('a-quill', skill(loneSurrogate), 1_000),
-        row('a-quill', skill('linear'), 1_000),
+        row('a-quill', connector(loneSurrogate), 1_000),
+        row('a-quill', connector('linear'), 1_000),
       ],
     );
 
     // Fail open on the one we could not evaluate; still drop the one we could.
-    expect(kept.map((r) => (r.card as { skillId: string }).skillId)).toEqual([
+    expect(kept.map((r) => (r.card as { connectorId: string }).connectorId)).toEqual([
       loneSurrogate,
     ]);
     expect(warn).toHaveBeenCalledWith(
       'workspace_grant_decline_key_failed',
-      expect.objectContaining({ kind: 'skill' }),
+      expect.objectContaining({ kind: 'connector' }),
     );
     // Neither id is logged: one of them is the thing that failed to encode.
     const [, fields] = warn.mock.calls[0] as [string, Record<string, unknown>];
@@ -357,12 +356,11 @@ describe('filterDeclinedGrants', () => {
 // buying a store round trip for the privilege.
 // ---------------------------------------------------------------------------
 describe('reclaimGrantDeclines', () => {
-  const skill = (skillId: string): PermissionRequest => ({
-    kind: 'skill',
-    skillId,
-    description: 'd',
-    hosts: [],
-    slots: [],
+  const connector = (connectorId: string): PermissionRequest => ({
+    kind: 'connector',
+    connectorId,
+    name: 'Help desk',
+    needs: 'nothing',
   });
   const row = (agentId: string, card: PermissionRequest, raisedAt: number) => ({
     agentId,
@@ -474,7 +472,7 @@ describe('reclaimGrantDeclines', () => {
       await recordGrantDecline(kv.bus, ctx, {
         userId: 'u-ann',
         agentId,
-        kind: 'skill',
+        kind: 'connector',
         subjectId,
         declinedAt,
       });
@@ -482,13 +480,13 @@ describe('reclaimGrantDeclines', () => {
   }
 
   const key = (agentId: string, subjectId: string): string =>
-    grantDeclineKey('u-ann', agentId, 'skill', subjectId);
+    grantDeclineKey('u-ann', agentId, 'connector', subjectId);
 
   /*
     THE TRAP, PINNED. `…:abc` is a prefix of `…:abcd`, so the obvious
     implementation of "clean up this one marker" — a prefix delete of the exact
     key — takes a second, unrelated grant's refusal with it, and the person
-    finds themselves asked about a skill they already turned down. The two
+    finds themselves asked about a connector they already turned down. The two
     subject ids here differ by one trailing character on purpose, and the bus
     above implements prefix-delete for real, so a regression to it is a red
     test rather than a code review someone has to remember to do.
@@ -502,7 +500,7 @@ describe('reclaimGrantDeclines', () => {
     ]);
 
     // `abcd` is still answering a pending card; `abc` answers nothing.
-    const pending = [row('a-quill', skill('abcd'), 1_000)];
+    const pending = [row('a-quill', connector('abcd'), 1_000)];
     const kept = await withoutDeclinedGrants(
       kv.bus,
       ctx,
@@ -522,7 +520,7 @@ describe('reclaimGrantDeclines', () => {
     const kv = kvBus();
     await seed(kv, ctx, [['a-quill', 'linear', 2_000]]);
 
-    const pending = [row('a-quill', skill('linear'), 1_000)];
+    const pending = [row('a-quill', connector('linear'), 1_000)];
     const kept = await withoutDeclinedGrants(
       kv.bus,
       ctx,
@@ -568,17 +566,17 @@ describe('reclaimGrantDeclines', () => {
     const kv = kvBus();
     // What the handler saw at the top: one unrelated card, and nothing at all
     // about `linear`.
-    const stale = [row('a-other', skill('github'), 1_000)];
+    const stale = [row('a-other', connector('github'), 1_000)];
     const pending = [...stale];
 
     let wroteDuringScan = false;
     kv.onListPrefix = async () => {
       // Mid-scan: the agent raises `linear` and the person turns it down.
-      pending.push(row('a-quill', skill('linear'), 2_000));
+      pending.push(row('a-quill', connector('linear'), 2_000));
       await recordGrantDecline(kv.bus, ctx, {
         userId: 'u-ann',
         agentId: 'a-quill',
-        kind: 'skill',
+        kind: 'connector',
         subjectId: 'linear',
         declinedAt: 2_500,
       });
@@ -603,7 +601,7 @@ describe('reclaimGrantDeclines', () => {
     expect(kv.deleted).toEqual([]);
     // And the card it answers is suppressed, which only the fresh sample
     // could have told us.
-    expect(kept.map((r) => (r.card as { skillId: string }).skillId)).toEqual([
+    expect(kept.map((r) => (r.card as { connectorId: string }).connectorId)).toEqual([
       'github',
     ]);
   });
@@ -641,7 +639,7 @@ describe('reclaimGrantDeclines', () => {
         await recordGrantDecline(kv.bus, ctx, {
           userId: 'u-ann',
           agentId: 'a-quill',
-          kind: 'skill',
+          kind: 'connector',
           subjectId: 'linear',
           declinedAt: 3_000,
         });
@@ -651,7 +649,7 @@ describe('reclaimGrantDeclines', () => {
     // marker is genuinely dead and genuinely a reclaim candidate.
     await seed(kv, ctx, [['a-quill', 'linear', 1_000]]);
 
-    const pending = [row('a-quill', skill('linear'), 2_000)];
+    const pending = [row('a-quill', connector('linear'), 2_000)];
     const kept = await withoutDeclinedGrants(
       kv.bus,
       ctx,
@@ -675,7 +673,7 @@ describe('reclaimGrantDeclines', () => {
     const kv = kvBus();
     await seed(kv, ctx, [['a-quill', 'linear', 2_000]]);
 
-    const pending = [row('a-quill', skill('linear'), 3_000)];
+    const pending = [row('a-quill', connector('linear'), 3_000)];
     const kept = await withoutDeclinedGrants(
       kv.bus,
       ctx,
@@ -688,6 +686,24 @@ describe('reclaimGrantDeclines', () => {
     expect(kept).toHaveLength(1);
     // ...and the spent marker does not survive it.
     expect(kv.deleted).toEqual([key('a-quill', 'linear')]);
+    expect(kv.store.size).toBe(0);
+  });
+
+  // Agents could once ask for a skill, and a "Not now" to one of those was kept
+  // the same way. No card asks for a skill any more.
+  it('sweeps a marker left from a skill, which answers no connector of the same name', async () => {
+    const ctx = makeCtx(() => {});
+    const kv = kvBus();
+    const old = grantDeclineKey('u-ann', 'a-quill', 'skill', 'linear');
+    kv.store.set(old, enc({ declinedAt: 2_000 }));
+
+    const pending = [row('a-quill', connector('linear'), 1_000)];
+    const kept = await withoutDeclinedGrants(kv.bus, ctx, 'u-ann', pending, {
+      reclaimAgainstCompleteSet: () => pending,
+    });
+
+    expect(kept).toHaveLength(1);
+    expect(kv.deleted).toEqual([old]);
     expect(kv.store.size).toBe(0);
   });
 
@@ -705,7 +721,7 @@ describe('reclaimGrantDeclines', () => {
     marks.push(['a-quill', 'linear', 2_000]);
     await seed(kv, ctx, marks);
 
-    const rows = [row('a-quill', skill('linear'), 1_000)];
+    const rows = [row('a-quill', connector('linear'), 1_000)];
     await withoutDeclinedGrants(kv.bus, ctx, 'u-ann', rows, {
       reclaimAgainstCompleteSet: () => rows,
     });
@@ -750,7 +766,7 @@ describe('reclaimGrantDeclines', () => {
     // SSE replay's one conversation, say — must not be able to prune by
     // forgetting to think about it.
     await withoutDeclinedGrants(kv.bus, ctx, 'u-ann', [
-      row('a-quill', skill('github'), 1_000),
+      row('a-quill', connector('github'), 1_000),
     ]);
 
     expect(kv.listCalls.n).toBe(1);
@@ -764,7 +780,7 @@ describe('reclaimGrantDeclines', () => {
     const kv = kvBus({ noDelete: true });
     await seed(kv, ctx, [['a-gone', 'linear', 2_000]]);
 
-    const pending = [row('a-quill', skill('github'), 1_000)];
+    const pending = [row('a-quill', connector('github'), 1_000)];
     const kept = await withoutDeclinedGrants(
       kv.bus,
       ctx,
@@ -822,12 +838,12 @@ describe('reclaimGrantDeclines', () => {
     await recordGrantDecline(bus, ctx, {
       userId: 'u-ann',
       agentId: 'a-gone',
-      kind: 'skill',
+      kind: 'connector',
       subjectId: 'linear',
       declinedAt: 2_000,
     });
 
-    const pending = [row('a-quill', skill('github'), 1_000)];
+    const pending = [row('a-quill', connector('github'), 1_000)];
     const kept = await withoutDeclinedGrants(
       bus,
       ctx,
@@ -857,7 +873,7 @@ describe('reclaimGrantDeclines', () => {
     for (let i = 0; i < 70; i += 1) marks.push([`a-gone-${i}`, 'linear', 2_000]);
     await seed(kv, ctx, marks);
 
-    const rows = [row('a-quill', skill('github'), 1_000)];
+    const rows = [row('a-quill', connector('github'), 1_000)];
     await withoutDeclinedGrants(kv.bus, ctx, 'u-ann', rows, {
       reclaimAgainstCompleteSet: () => rows,
     });
@@ -885,13 +901,13 @@ describe('reclaimGrantDeclines', () => {
     const ctx = makeCtx(() => {});
     const kv = kvBus();
     // `~` needs no escaping, so `%7E` is a DIFFERENT spelling of the same id.
-    const foreign = `${grantDeclineUserPrefix('u-ann')}a-quill:skill:lin%7Eear`;
+    const foreign = `${grantDeclineUserPrefix('u-ann')}a-quill:connector:lin%7Eear`;
     kv.store.set(foreign, enc({ declinedAt: 2_000 }));
-    expect(grantDeclineKey('u-ann', 'a-quill', 'skill', 'lin~ear')).not.toBe(
+    expect(grantDeclineKey('u-ann', 'a-quill', 'connector', 'lin~ear')).not.toBe(
       foreign,
     );
 
-    const pending = [row('a-quill', skill('github'), 1_000)];
+    const pending = [row('a-quill', connector('github'), 1_000)];
     await withoutDeclinedGrants(
       kv.bus,
       ctx,
@@ -903,7 +919,7 @@ describe('reclaimGrantDeclines', () => {
     // The canonical spelling was attempted and missed; the stored row is
     // untouched, and the foreign spelling never appears in a delete.
     expect(kv.deleted).toEqual([
-      grantDeclineKey('u-ann', 'a-quill', 'skill', 'lin~ear'),
+      grantDeclineKey('u-ann', 'a-quill', 'connector', 'lin~ear'),
     ]);
     expect(kv.deleted).not.toContain(foreign);
     expect(kv.store.has(foreign)).toBe(true);

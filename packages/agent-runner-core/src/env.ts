@@ -47,8 +47,14 @@ export interface RunnerEnv {
   /**
    * `AX_USERFILES_READONLY=1` (TASK-1122): the sandbox mounted the agent's home
    * read-only for this session (an outsider's turn). Set only for `'1'`; absent
-   * otherwise. The runner only uses it to tell the model so: the mount is the
-   * enforcement, not this flag.
+   * otherwise. For the home itself the runner only tells the model so: there the
+   * mount is the enforcement, not this flag.
+   *
+   * It guards privacy as well. The claude-sdk runner keeps lists of skills from
+   * earlier turns away from an outsider's model, and this flag is how it knows
+   * (`keepSkillListCurrent`). Nothing else enforces that: a sandbox that serves an
+   * outsider without setting it can show them the names and descriptions of the
+   * owner's own skills.
    */
   userFilesReadOnly?: true;
   /**

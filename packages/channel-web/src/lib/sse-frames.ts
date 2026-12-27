@@ -88,7 +88,7 @@ const DATA_PREFIX = 'data: ';
  *
  * Sequence handling (TASK-23) applies ONLY to content frames — the ones with a
  * top-level `kind`. Out-of-band frames (`phase`, `permissionRequest`,
- * `decisionRaised`) and the terminators (`done`, `error`) carry none, so they
+ * `decisionRaised`, `skillOffer`) and the terminators (`done`, `error`) carry none, so they
  * always pass; that is what lets an approval card arrive during a replayed
  * tail. A content frame at or below the cursor is a replayed duplicate and is
  * dropped without reaching the caller. A frame that jumps the cursor is a gap:

@@ -17,6 +17,9 @@ import {
 
 const ROUTINES: SettingsRoute = { kind: 'settings', tab: 'routines' };
 const SKILLS: SettingsRoute = { kind: 'settings', tab: 'skills' };
+const SITES: SettingsRoute = { kind: 'settings', tab: 'sites' };
+/** An old skill address: it is the workspace's Skills page now. */
+const MOVED: SettingsRoute = { kind: 'moved-to-skills' };
 const AGENTS: SettingsRoute = { kind: 'settings', tab: 'agents' };
 const CONNECTORS: SettingsRoute = { kind: 'settings', tab: 'connectors' };
 
@@ -30,11 +33,8 @@ const TABLE: [path: string, route: SettingsRoute, canonical: string][] = [
   // Routines and its categories; `scheduled` is the default and is left off
   ['/workspace/settings/routines', ROUTINES, '/workspace/settings/routines'],
   ['/workspace/settings/routines/scheduled', ROUTINES, '/workspace/settings/routines'],
-  [
-    '/workspace/settings/routines/self-improvement',
-    { kind: 'settings', tab: 'routines', category: 'self-improvement' },
-    '/workspace/settings/routines/self-improvement',
-  ],
+  // A category there used to be: each agent has its own switch for that now
+  ['/workspace/settings/routines/self-improvement', ROUTINES, '/workspace/settings/routines'],
   [
     '/workspace/settings/routines/defaults',
     { kind: 'settings', tab: 'routines', category: 'defaults' },
@@ -69,10 +69,10 @@ const TABLE: [path: string, route: SettingsRoute, canonical: string][] = [
     { kind: 'default-routine-edit', id: 'd1' },
     '/workspace/settings/routines/defaults/d1/edit',
   ],
-  // lenient: a bare root and an unknown tab are Skills
-  ['/workspace/settings', SKILLS, '/workspace/settings/skills'],
-  ['/workspace/settings/', SKILLS, '/workspace/settings/skills'],
-  ['/workspace/settings/nope', SKILLS, '/workspace/settings/skills'],
+  // lenient: a bare root and an unknown tab are the first tab
+  ['/workspace/settings', SITES, '/workspace/settings/sites'],
+  ['/workspace/settings/', SITES, '/workspace/settings/sites'],
+  ['/workspace/settings/nope', SITES, '/workspace/settings/sites'],
   // ids with an escaped slash round-trip
   [
     '/workspace/settings/routines/agents/a%2F1/r%2F1/edit',
@@ -101,38 +101,22 @@ const TABLE: [path: string, route: SettingsRoute, canonical: string][] = [
     { kind: 'settings', tab: 'routines', category: 'defaults' },
     '/workspace/settings/routines/defaults',
   ],
-  // S6b-3b: skill, agent and Promote editors
-  ['/workspace/settings/skills/new', { kind: 'skill-new' }, '/workspace/settings/skills/new'],
-  ['/workspace/settings/skills/agents/a1/new', { kind: 'skill-new', agentId: 'a1' }, '/workspace/settings/skills/agents/a1/new'],
-  ['/workspace/settings/skills/s1/edit', { kind: 'skill-edit', skillId: 's1' }, '/workspace/settings/skills/s1/edit'],
-  ['/workspace/settings/skills/new/edit', { kind: 'skill-edit', skillId: 'new' }, '/workspace/settings/skills/new/edit'],
-  ['/workspace/settings/skills/workspace/edit', { kind: 'skill-edit', skillId: 'workspace' }, '/workspace/settings/skills/workspace/edit'],
-  ['/workspace/settings/skills/agents/edit', { kind: 'skill-edit', skillId: 'agents' }, '/workspace/settings/skills/agents/edit'],
+  // S6b-3b: the company skill and agent editors
   ['/workspace/settings/skills/workspace/new', { kind: 'workspace-skill-new' }, '/workspace/settings/skills/workspace/new'],
   ['/workspace/settings/skills/workspace/w1/edit', { kind: 'workspace-skill-edit', skillId: 'w1' }, '/workspace/settings/skills/workspace/w1/edit'],
   ['/workspace/settings/skills/workspace/new/edit', { kind: 'workspace-skill-edit', skillId: 'new' }, '/workspace/settings/skills/workspace/new/edit'],
   ['/workspace/settings/agents/new', { kind: 'agent-new' }, '/workspace/settings/agents/new'],
   ['/workspace/settings/agents/new/edit', { kind: 'agent-edit', agentId: 'new' }, '/workspace/settings/agents/new/edit'],
   ['/workspace/settings/agents/a1/edit', { kind: 'agent-edit', agentId: 'a1' }, '/workspace/settings/agents/a1/edit'],
-  [
-    '/workspace/settings/agents/a1/authored/d1/promote',
-    { kind: 'skill-promote', agentId: 'a1', skillId: 'd1' },
-    '/workspace/settings/agents/a1/authored/d1/promote',
-  ],
-  ['/workspace/settings/skills/%E0%A4%A/edit', SKILLS, '/workspace/settings/skills'],
-  ['/workspace/settings/skills/../edit', SKILLS, '/workspace/settings/skills'],
-  ['/workspace/settings/skills/agents/../new', SKILLS, '/workspace/settings/skills'],
+  ['/workspace/settings/skills/workspace', SKILLS, '/workspace/settings/skills'],
+  ['/workspace/settings/skills/workspace/%E0%A4%A/edit', SKILLS, '/workspace/settings/skills'],
+  ['/workspace/settings/skills/workspace/../edit', SKILLS, '/workspace/settings/skills'],
+  ['/workspace/settings/skills/nope', SKILLS, '/workspace/settings/skills'],
   ['/workspace/settings/agents/%E0%A4%A/edit', AGENTS, '/workspace/settings/agents'],
   ['/workspace/settings/agents/a1', AGENTS, '/workspace/settings/agents'],
   ['/workspace/settings/agents/a1/authored/d1', AGENTS, '/workspace/settings/agents'],
-  ['/workspace/settings/agents/a1/authored/../promote', AGENTS, '/workspace/settings/agents'],
-  ['/workspace/settings/skills/a%2Fb/edit', { kind: 'skill-edit', skillId: 'a/b' }, '/workspace/settings/skills/a%2Fb/edit'],
+  ['/workspace/settings/skills/workspace/a%2Fb/edit', { kind: 'workspace-skill-edit', skillId: 'a/b' }, '/workspace/settings/skills/workspace/a%2Fb/edit'],
   ['/workspace/settings/agents/a%2Fb/edit', { kind: 'agent-edit', agentId: 'a/b' }, '/workspace/settings/agents/a%2Fb/edit'],
-  [
-    '/workspace/settings/agents/a%2Fb/authored/d%2Fc/promote',
-    { kind: 'skill-promote', agentId: 'a/b', skillId: 'd/c' },
-    '/workspace/settings/agents/a%2Fb/authored/d%2Fc/promote',
-  ],
   // S6b-3c: the connector editors and the directory
   ['/workspace/settings/connectors', CONNECTORS, '/workspace/settings/connectors'],
   ['/workspace/settings/connectors/new', { kind: 'connector-new', form: 'remote' }, '/workspace/settings/connectors/new'],
@@ -205,6 +189,38 @@ describe('parseSettingsRoute / settingsRoutePath', () => {
   });
 });
 
+/** Where the skill screens that are gone used to be. Whoever opens one finds the Skills page. */
+const OLD_SKILL_ADDRESSES = [
+  '/workspace/settings/skills/new',
+  '/workspace/settings/skills/agents/a1/new',
+  '/workspace/settings/skills/s1/edit',
+  '/workspace/settings/skills/new/edit',
+  '/workspace/settings/skills/workspace/edit',
+  '/workspace/settings/skills/agents/edit',
+  '/workspace/settings/skills/a%2Fb/edit',
+  '/workspace/settings/agents/a1/authored/d1/promote',
+  '/workspace/settings/agents/a%2Fb/authored/d%2Fc/promote',
+];
+
+describe('the old skill addresses', () => {
+  it.each(OLD_SKILL_ADDRESSES)('%s is the Skills page, for everyone', (path) => {
+    const route = parseSettingsRoute(path)!;
+    for (const isAdmin of [true, false]) {
+      expect(settingsRoutePath(allowedSettingsRoute(route, isAdmin))).toBe('/workspace/skills');
+    }
+    // So a page opened from one goes back to the Skills page.
+    expect(knownAppPath(path)).toBe('/workspace/skills');
+  });
+
+  it.each([SKILLS, { kind: 'workspace-skill-new' }, { kind: 'workspace-skill-edit', skillId: 'w1' }] satisfies SettingsRoute[])(
+    'Admin › Skills (%j) is the Skills page for anyone but an admin',
+    (route) => {
+      expect(allowedSettingsRoute(route, true)).toEqual(route);
+      expect(allowedSettingsRoute(route, false)).toEqual(MOVED);
+    },
+  );
+});
+
 describe('knownAppPath', () => {
   it('answers a canonical workspace path with itself', () => {
     expect(knownAppPath('/workspace/tasks')).toBe('/workspace/tasks');
@@ -219,7 +235,7 @@ describe('knownAppPath', () => {
 
   it('answers a Settings path with its canonical spelling', () => {
     expect(knownAppPath('/workspace/settings/branding')).toBe('/workspace/settings/branding');
-    expect(knownAppPath('/workspace/settings')).toBe('/workspace/settings/skills');
+    expect(knownAppPath('/workspace/settings')).toBe('/workspace/settings/sites');
   });
 
   it.each(['https://x/y', '//x', '//workspace/settings', '/api/x', '', 'workspace/tasks', '/\\x'])(
@@ -235,9 +251,9 @@ describe('allowedSettingsRoute', () => {
     for (const [, route] of TABLE) expect(allowedSettingsRoute(route, true)).toEqual(route);
   });
 
-  it('puts a non-admin on an admin-only tab on Skills', () => {
-    expect(allowedSettingsRoute({ kind: 'settings', tab: 'connectors' }, false)).toEqual(SKILLS);
-    expect(allowedSettingsRoute({ kind: 'settings', tab: 'slack' }, false)).toEqual(SKILLS);
+  it('puts a non-admin on an admin-only tab on the first tab', () => {
+    expect(allowedSettingsRoute({ kind: 'settings', tab: 'connectors' }, false)).toEqual(SITES);
+    expect(allowedSettingsRoute({ kind: 'settings', tab: 'slack' }, false)).toEqual(SITES);
   });
 
   it('puts a non-admin on a Workspace defaults path on Routines', () => {
@@ -249,35 +265,23 @@ describe('allowedSettingsRoute', () => {
   it('leaves a non-admin’s own pages alone', () => {
     const own: SettingsRoute[] = [
       { kind: 'settings', tab: 'storage' },
-      { kind: 'settings', tab: 'routines', category: 'self-improvement' },
+      { kind: 'settings', tab: 'routines' },
       { kind: 'routine-new', agentId: 'a1' },
       { kind: 'routine-edit', agentId: 'a1', routineId: 'r1' },
     ];
     for (const route of own) expect(allowedSettingsRoute(route, false)).toEqual(route);
   });
 
-  it('puts a tab this shell does not know on Skills', () => {
+  it('puts a tab this shell does not know on the first tab', () => {
     expect(
       allowedSettingsRoute({ kind: 'settings', tab: 'connectors-user' } as unknown as SettingsRoute, true),
-    ).toEqual(SKILLS);
+    ).toEqual(SITES);
   });
 });
 
 describe('S6b-3b editor routes', () => {
-  it('sends a non-admin off the admin-only editor paths', () => {
-    expect(allowedSettingsRoute({ kind: 'workspace-skill-new' }, false)).toEqual(SKILLS);
-    expect(allowedSettingsRoute({ kind: 'workspace-skill-edit', skillId: 'w1' }, false)).toEqual(SKILLS);
-    expect(allowedSettingsRoute({ kind: 'skill-promote', agentId: 'a1', skillId: 'd1' }, false)).toEqual({
-      kind: 'agent-edit',
-      agentId: 'a1',
-    });
-  });
-
   it('leaves a non-admin their own editors', () => {
     const own: SettingsRoute[] = [
-      { kind: 'skill-new' },
-      { kind: 'skill-new', agentId: 'a1' },
-      { kind: 'skill-edit', skillId: 's1' },
       { kind: 'agent-new' },
       { kind: 'agent-edit', agentId: 'a1' },
     ];
@@ -291,13 +295,10 @@ describe('S6b-3b editor routes', () => {
       [{ kind: 'routine-edit', agentId: 'a1', routineId: 'r1' }, 'routines'],
       [{ kind: 'default-routine-new' }, 'routines'],
       [{ kind: 'default-routine-edit', id: 'd1' }, 'routines'],
-      [{ kind: 'skill-new' }, 'skills'],
-      [{ kind: 'skill-edit', skillId: 's1' }, 'skills'],
       [{ kind: 'workspace-skill-new' }, 'skills'],
       [{ kind: 'workspace-skill-edit', skillId: 'w1' }, 'skills'],
       [{ kind: 'agent-new' }, 'agents'],
       [{ kind: 'agent-edit', agentId: 'a1' }, 'agents'],
-      [{ kind: 'skill-promote', agentId: 'a1', skillId: 'd1' }, 'agents'],
     ];
     for (const [route, tab] of cases) expect(settingsRouteTab(route)).toBe(tab);
   });
@@ -319,7 +320,7 @@ describe('S6b-3c connector routes', () => {
   ];
 
   it('sends a non-admin on any connector path to the default route', () => {
-    for (const route of CONNECTOR_ROUTES) expect(allowedSettingsRoute(route, false)).toEqual(SKILLS);
+    for (const route of CONNECTOR_ROUTES) expect(allowedSettingsRoute(route, false)).toEqual(SITES);
   });
 
   it('leaves an admin on each connector path', () => {

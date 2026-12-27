@@ -60,22 +60,19 @@ const RESOLVABLE: Record<string, Record<string, unknown>> = {
     displayName: 'Research',
     visibility: 'personal',
     isOwner: true,
-    skillAttachments: [{ skillId: 'memory', credentialBindings: {} }],
   },
-  t1: { id: 't1', displayName: 'Support', visibility: 'team', isOwner: false, skillAttachments: [] },
+  t1: { id: 't1', displayName: 'Support', visibility: 'team', isOwner: false },
   'a-shared': {
     id: 'a-shared',
     displayName: 'Their Research',
     visibility: 'personal',
     isOwner: false,
-    skillAttachments: [],
   },
-  'a-unknown': { id: 'a-unknown', displayName: 'Archive', skillAttachments: [] },
+  'a-unknown': { id: 'a-unknown', displayName: 'Archive' },
 };
 
-describe('channel-web Connections BFF', () => {
+describe('channel-web allowed-sites routes', () => {
   let bus: HookBus;
-  let detachCalls: Array<{ userId: string; agentId: string; skillId: string }>;
   // `unknown`, so a stray field (an `ownerUserId` the store would ignore) fails
   // the exact-shape assertions below instead of being typed away.
   let grantListCalls: unknown[];
@@ -85,7 +82,6 @@ describe('channel-web Connections BFF', () => {
 
   beforeEach(() => {
     bus = new HookBus();
-    detachCalls = [];
     grantListCalls = [];
     forUserListCalls = [];
     grantCalls = [];
@@ -105,31 +101,6 @@ describe('channel-web Connections BFF', () => {
         throw e;
       }
       return { agent };
-    });
-    bus.registerService('skills:list-user-attachments', 'skills', async () => ({
-      attachments: [{ skillId: 'linear', credentialBindings: {} }],
-    }));
-    bus.registerService('skills:list', 'skills', async () => ({
-      skills: [
-        { id: 'web_search', description: 'Search the web', defaultAttached: true },
-        { id: 'memory', description: 'Long-term memory', defaultAttached: false },
-        {
-          id: 'linear',
-          description: 'Linear issues',
-          defaultAttached: false,
-          capabilities: { credentials: [{ slot: 'LINEAR_API_KEY', kind: 'api-key', account: 'linear' }] },
-        },
-        {
-          id: 'linear-search',
-          description: 'Linear search',
-          defaultAttached: false,
-          capabilities: { credentials: [{ slot: 'LINEAR_API_KEY', kind: 'api-key', account: 'linear' }] },
-        },
-      ],
-    }));
-    bus.registerService('skills:detach-for-user', 'skills', async (_c, i: unknown) => {
-      detachCalls.push(i as { userId: string; agentId: string; skillId: string });
-      return { removed: true };
     });
     bus.registerService('host-grants:list', 'host-grants', async (_c, i: unknown) => {
       grantListCalls.push(i);
@@ -152,80 +123,6 @@ describe('channel-web Connections BFF', () => {
     bus.registerService('host-grants:revoke', 'host-grants', async (_c, i: unknown) => {
       revokeCalls.push(i);
       return { revoked: true };
-    });
-  });
-
-  describe('GET /api/chat/connections/:agentId', () => {
-    it('merges default + agent-global + per-user with source tags and removable flags', async () => {
-      const h = makeConnectionsHandlers({ bus, initCtx });
-      const { res, captured } = mkRes();
-      await h.get(mkReq({ agentId: 'a1' }), res);
-      expect(captured.statusCode).toBe(200);
-      expect(captured.body).toEqual({
-        agentId: 'a1',
-        skills: [
-          { skillId: 'web_search', description: 'Search the web', source: 'default', removable: false },
-          { skillId: 'memory', description: 'Long-term memory', source: 'agent', removable: false },
-          { skillId: 'linear', description: 'Linear issues', source: 'user', removable: true },
-        ],
-      });
-    });
-
-    it('404s an agent the caller cannot access (no existence leak)', async () => {
-      const h = makeConnectionsHandlers({ bus, initCtx });
-      const { res, captured } = mkRes();
-      await h.get(mkReq({ agentId: 'nope' }), res);
-      expect(captured.statusCode).toBe(404);
-    });
-
-    it('401s an unauthenticated caller', async () => {
-      const b = new HookBus();
-      b.registerService('auth:require-user', 'auth', async () => {
-        throw new (await import('@ax/core')).PluginError({
-          code: 'unauthenticated',
-          plugin: 'auth',
-          message: 'no cookie',
-        });
-      });
-      const h = makeConnectionsHandlers({ bus: b, initCtx });
-      const { res, captured } = mkRes();
-      await h.get(mkReq({ agentId: 'a1' }), res);
-      expect(captured.statusCode).toBe(401);
-      expect(captured.body).toEqual({ error: 'unauthenticated' });
-    });
-
-    it('a session-store fault is a logged 500, not a 401 (TASK-1030)', async () => {
-      const b = new HookBus();
-      b.registerService('auth:require-user', 'auth', async () => {
-        throw storeFault();
-      });
-      const { ctx, logger } = faultInitCtx();
-      const h = makeConnectionsHandlers({ bus: b, initCtx: ctx });
-      const { res, captured } = mkRes();
-      await h.get(mkReq({ agentId: 'a1' }), res);
-      expectLoggedRequireUserFault(logger, 'connections_require_user_failed', {
-        status: captured.statusCode,
-        body: captured.body,
-      });
-    });
-  });
-
-  describe('DELETE /api/chat/connections/:agentId/skills/:skillId', () => {
-    it('detaches the caller user-scoped skill and returns 204', async () => {
-      const h = makeConnectionsHandlers({ bus, initCtx });
-      const { res, captured } = mkRes();
-      await h.detach(mkReq({ agentId: 'a1', skillId: 'linear' }), res);
-      expect(captured.statusCode).toBe(204);
-      // userId is SERVER-FORCED from auth ('u1'), never read from the request.
-      expect(detachCalls).toEqual([{ userId: 'u1', agentId: 'a1', skillId: 'linear' }]);
-    });
-
-    it('404s an agent the caller cannot access (no cross-user detach)', async () => {
-      const h = makeConnectionsHandlers({ bus, initCtx });
-      const { res, captured } = mkRes();
-      await h.detach(mkReq({ agentId: 'nope', skillId: 'linear' }), res);
-      expect(captured.statusCode).toBe(404);
-      expect(detachCalls).toEqual([]);
     });
   });
 
@@ -294,7 +191,7 @@ describe('channel-web Connections BFF', () => {
         user: { id: 'u1', isAdmin: false },
       }));
       b.registerService('agents:resolve', 'agents', async () => ({
-        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true, skillAttachments: [] },
+        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true },
       }));
       b.registerService('host-grants:grant', 'host-grants', async () => {
         throw new (await import('@ax/core')).PluginError({
@@ -319,7 +216,7 @@ describe('channel-web Connections BFF', () => {
         user: { id: 'u1', isAdmin: false },
       }));
       b.registerService('agents:resolve', 'agents', async () => ({
-        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true, skillAttachments: [] },
+        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true },
       }));
       b.registerService('host-grants:grant', 'host-grants', async () => {
         throw new (await import('@ax/core')).PluginError({
@@ -344,7 +241,7 @@ describe('channel-web Connections BFF', () => {
         user: { id: 'u1', isAdmin: false },
       }));
       b.registerService('agents:resolve', 'agents', async () => ({
-        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true, skillAttachments: [] },
+        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true },
       }));
       const h = makeConnectionsHandlers({ bus: b, initCtx });
       const { res, captured } = mkRes();
@@ -394,13 +291,28 @@ describe('channel-web Connections BFF', () => {
       expect(captured.statusCode).toBe(401);
     });
 
+    it('a session-store fault is a logged 500, not a 401 (TASK-1030)', async () => {
+      const b = new HookBus();
+      b.registerService('auth:require-user', 'auth', async () => {
+        throw storeFault();
+      });
+      const { ctx, logger } = faultInitCtx();
+      const h = makeConnectionsHandlers({ bus: b, initCtx: ctx });
+      const { res, captured } = mkRes();
+      await h.listAllowedSites(mkReq({ agentId: 'a1' }), res);
+      expectLoggedRequireUserFault(logger, 'connections_require_user_failed', {
+        status: captured.statusCode,
+        body: captured.body,
+      });
+    });
+
     it('degrades to empty when @ax/host-grants is absent', async () => {
       const b = new HookBus();
       b.registerService('auth:require-user', 'auth', async () => ({
         user: { id: 'u1', isAdmin: false },
       }));
       b.registerService('agents:resolve', 'agents', async () => ({
-        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true, skillAttachments: [] },
+        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true },
       }));
       const h = makeConnectionsHandlers({ bus: b, initCtx });
       const { res, captured } = mkRes();
@@ -481,7 +393,7 @@ describe('channel-web Connections BFF', () => {
         user: { id: 'u1', isAdmin: false },
       }));
       b.registerService('agents:resolve', 'agents', async () => ({
-        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true, skillAttachments: [] },
+        agent: { id: 'a1', displayName: 'Research', visibility: 'personal', isOwner: true },
       }));
       const h = makeConnectionsHandlers({ bus: b, initCtx });
       const { res, captured } = mkRes();

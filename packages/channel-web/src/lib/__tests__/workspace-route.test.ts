@@ -79,6 +79,34 @@ describe('parseWorkspaceRoute', () => {
     expect(parseWorkspaceRoute('/workspace/tasks/%E0%A4%A/t1')).toEqual({ kind: 'tasks' });
   });
 
+  it('reads an agent’s old Skills section as the Skills page', () => {
+    expect(parseWorkspaceRoute('/workspace/agents/a1/settings/skills')).toEqual({ kind: 'skills' });
+    expect(parseWorkspaceRoute('/workspace/agents/a%2F1/settings/skills/x')).toEqual({ kind: 'skills' });
+  });
+
+  it('reads a Settings path as the Skills page: App only leaves us the old skill addresses', () => {
+    expect(parseWorkspaceRoute('/workspace/settings/skills/new')).toEqual({ kind: 'skills' });
+  });
+
+  it('reads the Skills paths, and drops a tail', () => {
+    expect(parseWorkspaceRoute('/workspace/skills')).toEqual({ kind: 'skills' });
+    expect(parseWorkspaceRoute('/workspace/skills/')).toEqual({ kind: 'skills' });
+    expect(parseWorkspaceRoute('/workspace/skills/meeting-notes')).toEqual({ kind: 'skill', id: 'meeting-notes' });
+    expect(parseWorkspaceRoute('/workspace/skills/meeting-notes/x')).toEqual({ kind: 'skill', id: 'meeting-notes' });
+  });
+
+  it('reads the link to an offer, and anything that isn’t one as Today', () => {
+    const id = '2f1c5a52-6d0f-4c55-9d1b-0a3a5f6f7f10';
+    expect(parseWorkspaceRoute(`/workspace/skill-offers/${id}`)).toEqual({ kind: 'skill-offer', offerId: id });
+    for (const rest of ['', '/', '/x', '/..', `/${id.toUpperCase()}`]) {
+      expect(parseWorkspaceRoute(`/workspace/skill-offers${rest}`)).toEqual({ kind: 'today' });
+    }
+  });
+
+  it.each(['..', '.', '%2E%2E', '%2e', '%E0%A4%A'])('reads %s for a skill’s id as the list', (segment) => {
+    expect(parseWorkspaceRoute(`/workspace/skills/${segment}`)).toEqual({ kind: 'skills' });
+  });
+
   it('reads New task’s path (S6b-3a)', () => {
     expect(parseWorkspaceRoute('/workspace/tasks/new')).toEqual({ kind: 'task-new' });
     expect(parseWorkspaceRoute('/workspace/tasks/new/')).toEqual({ kind: 'task-new' });
@@ -267,6 +295,10 @@ describe('the two halves agree', () => {
   const ROUTES: readonly WorkspaceRoute[] = [
     { kind: 'today' },
     { kind: 'tasks' },
+    { kind: 'skills' },
+    { kind: 'skill', id: 'meeting-notes' },
+    { kind: 'skill', id: 'a/1' },
+    { kind: 'skill-offer', offerId: '2f1c5a52-6d0f-4c55-9d1b-0a3a5f6f7f10' },
     { kind: 'task', agentId: 'a/1', routineId: 't 1' },
     { kind: 'task-checkin', agentId: 'a/1', routineId: 't 1', conversationId: 'c/1' },
     { kind: 'task-new' },

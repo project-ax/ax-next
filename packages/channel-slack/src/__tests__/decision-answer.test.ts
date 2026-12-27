@@ -92,6 +92,9 @@ function row(status: unknown, over: Record<string, unknown> = {}): Record<string
 /** `replayAbandonedAt` as decisions stamps it on a replay it gave up on. */
 const ABANDONED_AT = '2026-11-14T12:00:09.000Z';
 
+/** A held `skill_propose`, as stored before it stopped being held: only a folder's name. */
+const OLD_SKILL_QUESTION = { call: { id: 'c1', name: 'skill_propose', input: { path: 'weekly-digest' } } };
+
 /** decisions:approve's answer when nothing runs (decisions' `inert`): the stored row, no path, no stream. */
 const inert = (status: unknown) => ({
   decision: row(status),
@@ -359,6 +362,10 @@ describe('decisionOutcome: what the prompt says, from what decisions handed back
     ["a dismiss's answer about a row approved first: Allowed, never Denied", { decision: row('executed') }, shows(COPY.decisionAllowed)],
     // Every other status.
     ['approved, parked for the agent', inert('approved-pending-agent'), shows(COPY.decisionAllowedNextTime)],
+    // From before agents offered skills on a card: that yes saves nothing.
+    ['parked, an old question about a skill', { decision: row('approved-pending-agent', OLD_SKILL_QUESTION) }, shows(COPY.decisionAskForSkillAgain)],
+    ['parked, another tool with a call to read', { decision: row('approved-pending-agent', { call: { name: 'gmail_send' } }) }, shows(COPY.decisionAllowedNextTime)],
+    ['a no to an old question about a skill', { decision: row('dismissed', OLD_SKILL_QUESTION) }, shows(COPY.decisionDenied)],
     ['dismissed', { decision: row('dismissed') }, shows(COPY.decisionDenied)],
     ['expired', inert('expired'), shows(COPY.decisionExpired)],
     ['stale: things changed', inert('stale'), shows(COPY.decisionChanged(TODAY))],
@@ -411,6 +418,10 @@ describe("lineAfterMiss: what an answered prompt says once the thread stopped wa
     // Not made, and nothing on the host side holds it: the yes waits at the gate for the agent's next ask.
     ['executed, the agent woken but silent', stored('executed'), COPY.decisionAllowedNextTime],
     ['parked for the agent (a connector call, no agent by the wake-up)', stored('approved-pending-agent'), COPY.decisionAllowedNextTime],
+    // An old question about a skill: nothing waits for the agent, so there is nothing it would do next time.
+    ['parked, an old question about a skill', stored('approved-pending-agent', OLD_SKILL_QUESTION), COPY.decisionAskForSkillAgain],
+    ['executed, an old question about a skill, the agent silent', stored('executed', OLD_SKILL_QUESTION), COPY.decisionAskForSkillAgain],
+    ['an old question about a skill that saved it back then', stored('executed', { ...OLD_SKILL_QUESTION, consumedAt: AT }), COPY.decisionDone],
     // The host holds it: its replay is due, or running. What the prompt says still stands.
     ['executed, its host replay due', stored('executed', { replayDueAt: AT }), null],
     ['executed, its host replay running', stored('executed', { replayClaimedAt: AT }), null],

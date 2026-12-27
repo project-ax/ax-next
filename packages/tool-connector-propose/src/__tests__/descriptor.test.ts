@@ -8,8 +8,8 @@ describe('CONNECTOR_PROPOSE_DESCRIPTOR', () => {
   it('is a host-executed tool named connector_propose', () => {
     expect(CONNECTOR_PROPOSE_TOOL_NAME).toBe('connector_propose');
     expect(CONNECTOR_PROPOSE_DESCRIPTOR.name).toBe('connector_propose');
-    // Host-executed (pure-JSON args; no /ephemeral draft dir to read) — mirrors
-    // request_capability, NOT the sandbox skill_propose path.
+    // Host-executed (pure-JSON args; no /ephemeral draft dir to read) — like
+    // request_connector, NOT the sandbox skill_propose path.
     expect(CONNECTOR_PROPOSE_DESCRIPTOR.executesIn).toBe('host');
   });
 

@@ -1037,6 +1037,32 @@ describe('the wire: the client sees what the provider sent, and the provider see
     inner.destroy();
   });
 
+  it('a request with the placeholder in two headers, as the Claude CLI sends it, gets the key in both and counts once; another host gets it in neither', async () => {
+    const provider = await startUpstream(PROVIDER, () => sseResponse(anthropicStream()));
+    const other = await startUpstream(OTHER);
+    const registry = new SharedCredentialRegistry();
+    const ph = registerSession(registry, 's1');
+    const m = fakeMeter();
+    const { port } = await start(registry, [session('s1', [PROVIDER, OTHER], m.meter)]);
+    const headers = { 'X-Api-Key': ph, Authorization: `Bearer ${ph}` };
+
+    for (const [host, upstream] of [[PROVIDER, provider], [OTHER, other]] as const) {
+      const inner = await openTunnel(port, host, upstream.port, tokenFor('s1'));
+      const got = collect(inner);
+      send(inner, { host, headers, body: MODEL_BODY });
+      await waitFor(() => got().includes('200 OK') && upstream.requests.length === 1, `the answer from ${host}`);
+      if (host === PROVIDER) await waitFor(() => m.settled.length === 1, 'the call to be counted');
+      inner.destroy();
+    }
+
+    expect(provider.requests[0]!.headers).toMatchObject({ 'x-api-key': REAL, authorization: `Bearer ${REAL}` });
+    expect(provider.received()).not.toContain(ph);
+    expect(other.requests[0]!.headers).toMatchObject({ 'x-api-key': ph, authorization: `Bearer ${ph}` });
+    expect(other.received()).not.toContain(REAL);
+    expect(m.admits()).toBe(1);
+    expect(m.settled).toEqual([expect.objectContaining({ billable: true, model: 'claude-sonnet-4-5' })]);
+  });
+
   it('a real HTTP client (undici) works end to end through a metered tunnel', async () => {
     const provider = await startUpstream(PROVIDER, () => sseResponse(anthropicStream()));
     const registry = new SharedCredentialRegistry();

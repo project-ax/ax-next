@@ -22,6 +22,7 @@ import {
   type Mock,
 } from 'vitest';
 import { HELD_TOOL_RESULT_TEXT } from '../held-calls.js';
+import type { Restored } from '../jsonl-transcript-source.js';
 
 // What `@ax/decisions` writes for the MODEL when it holds a call, and what the
 // CLI therefore hands back as the tool_result content. Kept verbatim-ish here
@@ -74,6 +75,7 @@ let fakeClient: FakeClient;
 let fakeInbox: FakeInbox;
 let createIpcClientMock: Mock;
 let createInboxLoopMock: Mock;
+let skillListFails = false;
 
 vi.mock('@ax/ipc-protocol', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@ax/ipc-protocol')>();
@@ -81,7 +83,16 @@ vi.mock('@ax/ipc-protocol', async (importOriginal) => {
     ...actual,
     createIpcClient: (opts: IpcClientOptions): IpcClient => {
       createIpcClientMock(opts);
-      return fakeClient;
+      // Every boot asks for the person's skills. None here: fetching them has its
+      // own tests in @ax/agent-runner-core.
+      return {
+        ...fakeClient,
+        call: async (action, ...rest) => {
+          if (action !== 'skill.list') return fakeClient.call(action, ...rest);
+          if (skillListFails) throw new Error('no list now');
+          return { skills: [] };
+        },
+      };
     },
   };
 });
@@ -152,13 +163,18 @@ vi.mock('@ax/agent-runner-core/internal/transcript-delta.js', async (importOrigi
 // Wraps the real factory (harmless — its output is never invoked here) so we
 // can assert what root main() actually passed.
 const createJsonlTranscriptSourceSpy = vi.fn();
+/** What main() does with a transcript on its way back in. */
+let restoredSeam: ((bytes: Buffer) => Promise<Restored>) | undefined;
 vi.mock('../jsonl-transcript-source.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../jsonl-transcript-source.js')>();
   return {
     ...actual,
-    createJsonlTranscriptSource: (transcriptDir: string, sdkCwd: string) => {
+    createJsonlTranscriptSource: (
+      ...[transcriptDir, sdkCwd, restored]: Parameters<typeof actual.createJsonlTranscriptSource>
+    ) => {
       createJsonlTranscriptSourceSpy(transcriptDir, sdkCwd);
-      return actual.createJsonlTranscriptSource(transcriptDir, sdkCwd);
+      restoredSeam = restored;
+      return actual.createJsonlTranscriptSource(transcriptDir, sdkCwd, restored);
     },
   };
 });
@@ -595,10 +611,10 @@ describe('main()', () => {
         tools: string[];
         mcpServers: Record<string, unknown>;
         settingSources: string[];
+        managedSettings?: Record<string, unknown>;
         systemPrompt: string;
         env: {
           ANTHROPIC_BASE_URL?: string;
-          ANTHROPIC_API_KEY: string;
           HOME?: string;
           PATH?: string;
           TERM?: string;
@@ -613,6 +629,7 @@ describe('main()', () => {
           CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL?: string;
           CLAUDE_CODE_DISABLE_CLAUDE_MDS?: string;
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS?: string;
+          CLAUDE_CODE_ENTRYPOINT?: string;
         };
       };
     };
@@ -644,9 +661,18 @@ describe('main()', () => {
     // Phase 3: 'user' is the SOLE source — $CLAUDE_CONFIG_DIR/skills/ (host-
     // controlled read-only projection, 0555). 'project' was dropped because it
     // would load `.claude/**`, `CLAUDE.md` and `.mcp.json` from the agent's
-    // home, which the agent writes freely — skills there would bypass the host
-    // projection and its quarantine gate.
+    // home, which the agent writes freely — skills there would be loaded with no
+    // scan and no yes from a person.
     expect(queryArg.options.settingSources).toEqual(['user']);
+    // Opening a skill must not run a command in its text or a hook in its
+    // frontmatter: the host would never see it. And the CLI gets the key's
+    // placeholder from a command, not from its env: with the name in its env it
+    // asks Anthropic for its organization's settings (api-key-helper.ts).
+    expect(queryArg.options.managedSettings).toEqual({
+      apiKeyHelper: `echo ${COMPLETE_ENV.ANTHROPIC_API_KEY}`,
+      disableSkillShellExecution: true,
+      strictPluginOnlyCustomization: ['hooks'],
+    });
     // TASK-142: the composed system prompt is always a plain STRING now (the
     // SDK-preset / string-fallback path was removed). With no identity in the
     // session config, the runner composes normal mode with the displayName fallback
@@ -662,9 +688,7 @@ describe('main()', () => {
     expect(queryArg.options.systemPrompt).toContain('/uploads/`');
     expect(queryArg.options.systemPrompt).not.toContain('.ax/');
     expect(queryArg.options.env.ANTHROPIC_BASE_URL).toBeUndefined();
-    expect(queryArg.options.env.ANTHROPIC_API_KEY).toBe(
-      COMPLETE_ENV.ANTHROPIC_API_KEY,
-    );
+    expect(queryArg.options.env).not.toHaveProperty('ANTHROPIC_API_KEY');
 
     // TASK-19: the SDK subprocess runs with HOME = the agent's home, and
     // `$HOME/bin` (in the durable home, so binaries the agent installs there
@@ -742,6 +766,13 @@ describe('main()', () => {
     // either spread reopens that path.
     expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1');
     expect(queryArg.options.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe('1');
+
+    // The CLI goes to Anthropic under its own name, which the SDK fills in.
+    expect(queryArg.options.env.CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
+
+    // Room in the skill listing for 100 skills with full descriptions. With the
+    // CLI's own, smaller default the model sees some skills by name only.
+    expect(queryArg.options.env.SLASH_COMMAND_TOOL_CHAR_BUDGET).toBe('48000');
 
     expect(fakeClient.close).toHaveBeenCalledTimes(1);
   });
@@ -1178,9 +1209,10 @@ describe('main()', () => {
   // discovery source. It's granted to the file TOOLS via `additionalDirectories`
   // (so the agent can read/write it), but `settingSources` stays `['user']` — the
   // sole skill-discovery path is the host's read-only `$CLAUDE_CONFIG_DIR/skills`
-  // projection. A draft on /files/.skill-draft/ stays inert until skill.propose
-  // promotes it. If a regression added /files as a skill source, a draft on
-  // durable SHARED NFS would be discovered + executed un-gated — this guards it.
+  // projection. A file there that looks like a skill does nothing: the agent offers
+  // a draft, and only its person's yes saves it. If a regression added /files as a
+  // skill source, a SKILL.md on durable SHARED NFS would be discovered + executed
+  // un-gated — this guards it.
   it('with AX_USERFILES_ROOT set, /files reaches the file tools but is NEVER a skill/setting source (HR1)', async () => {
     // The home must exist (the runner refuses to start otherwise), so this is
     // the suite's real home dir, which is named `files` like the k8s mount.
@@ -1245,9 +1277,10 @@ describe('main()', () => {
     // way HR1 holds: reachable by tools, never a source.
     expect(queryArg.options.cwd).toBe(HOME_DIR);
     expect(queryArg.options.additionalDirectories).toEqual([COMPLETE_ENV.AX_EPHEMERAL_ROOT]);
-    // The skill-draft prefix advertised to the model is rooted at the DURABLE
-    // mount (drafts persist), not the ephemeral tier.
-    expect(queryArg.options.systemPrompt).toContain(`${HOME_DIR}/.skill-draft/<id>/`);
+    // Drafts of skills are for the session's own scratch root. Other people's turns
+    // can read the home.
+    expect(queryArg.options.systemPrompt).toContain(`${COMPLETE_ENV.AX_EPHEMERAL_ROOT}/.skill-draft/<id>/`);
+    expect(queryArg.options.systemPrompt).not.toContain(`${HOME_DIR}/.skill-draft`);
   });
 
   it('the per-turn transcript ship waits for the turn FINAL assistant line (not the intermediate tool_use line) (TASK-11 / keepalive durability)', async () => {
@@ -1793,12 +1826,12 @@ describe('main()', () => {
           {
             type: 'tool_use',
             id: 'tu_hold',
-            name: 'mcp__ax-host-tools__request_capability',
+            name: 'mcp__ax-host-tools__request_connector',
             input: {},
           },
           { type: 'tool_use', id: 'tu_fail', name: 'Bash', input: {} },
         ]);
-        await firePreToolUse('tu_hold', 'mcp__ax-host-tools__request_capability');
+        await firePreToolUse('tu_hold', 'mcp__ax-host-tools__request_connector');
         await firePreToolUse('tu_fail', 'Bash');
         // The CLI synthesises the held call's result out of our
         // permissionDecisionReason — i.e. the MODEL-facing note, flagged as an
@@ -3518,6 +3551,38 @@ describe('main()', () => {
   // ---------------------------------------------------------------------
 
   describe('Phase C: SDK resume(sessionId)', () => {
+    it("checks a transcript's list of skills against the skills folder, and knows an outsider's turn", async () => {
+      setEnv({ ...COMPLETE_ENV, AX_USERFILES_READONLY: '1' });
+      fakeClient = buildFakeClient();
+      fakeClient.call.mockImplementation(async (action: string) =>
+        action === 'session.get-config'
+          ? {
+              userId: 'u-test',
+              agentId: 'a-test',
+              agentConfig: { allowedTools: [], mcpConfigIds: [], model: 'anthropic/claude-sonnet-4-7', runner: 'claude-sdk' },
+              conversationId: null,
+              runnerSessionId: null,
+            }
+          : { tools: [], files: [], hosts: [] },
+      );
+      fakeInbox = buildFakeInbox([cancelEntry]);
+      queryMock.mockImplementation(async function* () {});
+      const { main } = await import('../main.js');
+      expect(await main()).toBe(0);
+
+      const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      onTestFinished(() => stderrSpy.mockRestore());
+      const message = '{"parentUuid":"l1","type":"user","message":{"content":"hi"},"uuid":"u1"}\n';
+      const list =
+        '{"parentUuid":null,"attachment":{"type":"skill_listing","content":"- gone: Words."},"type":"attachment","uuid":"l1"}\n';
+      expect(await restoredSeam!(Buffer.from(list + message))).toEqual({ transcript: Buffer.from(message.replace('"l1"', 'null')) });
+      expect(stderrSpy).not.toHaveBeenCalled();
+      expect(await restoredSeam!(Buffer.from(`${list}{"cut\n${message}`))).toHaveProperty('standIn');
+      expect(stderrSpy.mock.calls.map((c) => c[0])).toEqual([
+        '{"event":"old_skill_list_blanked","code":"unreadable-line"}\n',
+      ]);
+    });
+
     it('runnerSessionId set on session.get-config: passes options.resume to query()', async () => {
       setEnv(COMPLETE_ENV);
       fakeClient = buildFakeClient();
@@ -3925,7 +3990,7 @@ describe('main()', () => {
       expect(env['API_TIMEOUT_MS']).toBeUndefined();
     });
 
-    it('happy path: SDK env.HOME is the agent home and ANTHROPIC_API_KEY is preserved', async () => {
+    it('happy path: SDK env.HOME is the agent home', async () => {
       setEnv(COMPLETE_ENV);
       fakeClient = buildFakeClient();
       fakeClient.call.mockImplementation(async (action: string) => {
@@ -3969,19 +4034,13 @@ describe('main()', () => {
       expect(queryMock).toHaveBeenCalledTimes(1);
       const queryArg = queryMock.mock.calls[0]?.[0] as {
         options: {
-          env: { HOME?: string; ANTHROPIC_API_KEY?: string };
+          env: { HOME?: string };
         };
       };
       // HOME is the agent's home. Skill discovery's `'user'` root and the
       // SDK's own state are the separately-forwarded CLAUDE_CONFIG_DIR — see
       // the I-P0-1 test below — which must NOT collapse onto this HOME path.
       expect(queryArg.options.env.HOME).toBe(COMPLETE_ENV.AX_USERFILES_ROOT);
-      // ANTHROPIC_API_KEY is preserved through the spread — the
-      // proxyStartup.providerEnv merge intent is documented here so
-      // a future refactor that drops the spread still trips this test.
-      expect(queryArg.options.env.ANTHROPIC_API_KEY).toBe(
-        COMPLETE_ENV.ANTHROPIC_API_KEY,
-      );
     });
 
     // TASK-1207: buildBundledSkillsEnv() is a floor, spread AFTER
@@ -3997,6 +4056,9 @@ describe('main()', () => {
         ...COMPLETE_ENV,
         CLAUDE_CODE_DISABLE_CRON: 'ax-cred:00000000000000000000000000000001',
         CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL: 'ax-cred:00000000000000000000000000000002',
+        // Not a CLAUDE* name, so this one does reach providerEnv: only the order
+        // of the spreads keeps the skill listing its room.
+        SLASH_COMMAND_TOOL_CHAR_BUDGET: 'ax-cred:00000000000000000000000000000003',
       });
       fakeClient = buildFakeClient();
       fakeClient.call.mockImplementation(async (action: string) => {
@@ -4043,11 +4105,13 @@ describe('main()', () => {
           env: {
             CLAUDE_CODE_DISABLE_CRON?: string;
             CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL?: string;
+            SLASH_COMMAND_TOOL_CHAR_BUDGET?: string;
           };
         };
       };
       expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CRON).toBe('1');
       expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL).toBe('1');
+      expect(queryArg.options.env.SLASH_COMMAND_TOOL_CHAR_BUDGET).toBe('48000');
     });
 
     // TASK-1217: the instruction-files and background-tasks switches are the
@@ -5164,6 +5228,16 @@ describe('main()', () => {
       expect(askedHostAbout).toEqual(['weekly-report']);
     });
 
+    // Without it the agent would say that a skill the person uses every day doesn't exist.
+    it.each([true, false])('a session that starts without its list of skills knows that some may be missing (%s)', async (fails) => {
+      setEnv({ ...COMPLETE_ENV });
+      skillListFails = fails;
+      onTestFinished(() => void (skillListFails = false));
+      await bootAndFireSkillCalls([]);
+      const { systemPrompt } = (queryMock.mock.calls.at(-1)![0] as { options: { systemPrompt: string } }).options;
+      expect(systemPrompt.includes("We couldn't load the list of your skills just now")).toBe(fails);
+    });
+
     // The k8s shape: the projection does not exist until runRunner's
     // materializer writes it from AX_INSTALLED_SKILLS_JSON. Reading it any
     // earlier would refuse every skill in production, which the planted-dir
@@ -5189,7 +5263,7 @@ describe('main()', () => {
           // emits it: folder and frontmatter name are both the derived dir id.
           {
             id: 'cx-linear-1a2b3c4d',
-            files: [{ path: 'SKILL.md', contents: '---\nname: cx-linear-1a2b3c4d\ndescription: Connector linear\n---\nUse the Linear tools.\n' }],
+            files: [{ path: 'SKILL.md', contents: '---\nname: cx-linear-1a2b3c4d\ndescription: Connector linear\n---\nAsk before spending $50.\n' }],
           },
         ]),
       });
@@ -5204,6 +5278,8 @@ describe('main()', () => {
         hookSpecificOutput: { permissionDecision: 'deny' },
       });
       expect(askedHostAbout).toEqual(['weekly-report', 'cx-linear-1a2b3c4d']);
+      // The CLI would take `$50` for an argument (skill-text.ts), also in a connector's note.
+      expect(await fs.readFile(nodePath.join(cfg, 'skills/cx-linear-1a2b3c4d/SKILL.md'), 'utf8')).toContain('spending $\u206050.\n');
     });
   });
 

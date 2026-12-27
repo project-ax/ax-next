@@ -531,22 +531,20 @@ describe('@ax/channel-web ChunkBuffer', () => {
   // TASK-82 — durable pending JIT approval cards. These back the SSE replay
   // path that recovers a card lost to the cold-boot delivery race.
   describe('pending permission cards (TASK-82)', () => {
-    const skill = (skillId: string) =>
-      ({
-        kind: 'skill' as const,
-        skillId,
-        description: 'd',
-        hosts: ['api.example.com'],
-        slots: [{ slot: 'KEY', kind: 'api-key' as const }],
-      });
+    const connector = (connectorId: string, needs: 'nothing' | 'sign-in' | 'key' = 'nothing') => ({
+      kind: 'connector' as const,
+      connectorId,
+      name: 'Help desk',
+      needs,
+    });
 
     it('appendPermissionCard + tailPermissionCardEntries round-trips by conversationId', () => {
       const buf = createChunkBuffer();
       try {
-        buf.appendPermissionCard('cnv1', skill('s1'));
-        buf.appendPermissionCard('cnv1', skill('s2'));
+        buf.appendPermissionCard('cnv1', connector('s1'));
+        buf.appendPermissionCard('cnv1', connector('s2'));
         const cards = buf.tailPermissionCardEntries('cnv1').map((e) => e.card);
-        expect(cards.map((c) => (c.kind === 'skill' ? c.skillId : ''))).toEqual([
+        expect(cards.map((c) => (c.kind === 'connector' ? c.connectorId : ''))).toEqual([
           's1',
           's2',
         ]);
@@ -556,48 +554,11 @@ describe('@ax/channel-web ChunkBuffer', () => {
       }
     });
 
-    it('de-dupes by skillId — a re-proposal replaces in place, never stacks', () => {
-      const buf = createChunkBuffer();
-      try {
-        buf.appendPermissionCard('cnv1', skill('s1'));
-        buf.appendPermissionCard('cnv1', {
-          ...skill('s1'),
-          hosts: ['api.example.com', 'extra.example.com'],
-        });
-        const cards = buf.tailPermissionCardEntries('cnv1').map((e) => e.card);
-        expect(cards).toHaveLength(1);
-        expect(cards[0]?.kind === 'skill' ? cards[0].hosts : []).toEqual([
-          'api.example.com',
-          'extra.example.com',
-        ]);
-      } finally {
-        buf.dispose();
-      }
-    });
-
-    it('evictPermissionCard removes one resolved skill card (grant applied)', () => {
-      const buf = createChunkBuffer();
-      try {
-        buf.appendPermissionCard('cnv1', skill('s1'));
-        buf.appendPermissionCard('cnv1', skill('s2'));
-        buf.evictPermissionCard('cnv1', 's1');
-        const cards = buf.tailPermissionCardEntries('cnv1').map((e) => e.card);
-        expect(cards.map((c) => (c.kind === 'skill' ? c.skillId : ''))).toEqual([
-          's2',
-        ]);
-        // Idempotent — evicting an absent skill is a no-op.
-        buf.evictPermissionCard('cnv1', 's-absent');
-        expect(buf.tailPermissionCardEntries('cnv1')).toHaveLength(1);
-      } finally {
-        buf.dispose();
-      }
-    });
-
     it('evictConversationCards drops every card for a deleted conversation', () => {
       const buf = createChunkBuffer();
       try {
-        buf.appendPermissionCard('cnv1', skill('s1'));
-        buf.appendPermissionCard('cnv1', skill('s2'));
+        buf.appendPermissionCard('cnv1', connector('s1'));
+        buf.appendPermissionCard('cnv1', connector('s2'));
         buf.evictConversationCards('cnv1');
         expect(buf.tailPermissionCardEntries('cnv1')).toEqual([]);
       } finally {
@@ -605,44 +566,75 @@ describe('@ax/channel-web ChunkBuffer', () => {
       }
     });
 
-    // Slice 2c — the in-chat connector card is gone (an agent-proposed connector
-    // goes to the workspace admins). A `kind:'connector'` card from an older
-    // peer, or one raised just before the upgrade, must be dropped: never
-    // stored, never replayed, never enumerated, and never a crash. Cast through
-    // `unknown` because the wire type no longer has to admit this shape.
-    const oldConnectorCard = (connectorId: string) =>
-      ({
-        kind: 'connector',
-        connectorId,
-        name: connectorId,
-        hosts: ['api.example.com'],
-        slots: [{ slot: 'KEY', kind: 'api-key' }],
-        authored: true,
-        packages: { npm: [], pypi: [] },
-      }) as unknown as PermissionRequest;
+    it('keeps one card per connector, in place: with what it needs now, last raised when it was last asked', () => {
+      let clock = 100;
+      const buf = createChunkBuffer({ now: () => clock });
+      try {
+        const owner = { userId: 'u1', agentId: 'a1' };
+        buf.appendPermissionCard('cnv1', connector('help-desk', 'key'), owner);
+        buf.appendPermissionCard('cnv1', connector('calendar'), owner);
+        clock = 200;
+        // Asked again: one card, with what it needs now and a fresh instant.
+        buf.appendPermissionCard('cnv1', connector('help-desk'), owner);
+        expect(buf.tailPermissionCardEntries('cnv1')).toEqual([
+          { card: connector('help-desk'), raisedAt: 200 },
+          { card: connector('calendar'), raisedAt: 100 },
+        ]);
+        expect(buf.pendingGrantsForUser('u1')).toEqual([
+          { conversationId: 'cnv1', agentId: 'a1', card: connector('help-desk'), raisedAt: 200 },
+          { conversationId: 'cnv1', agentId: 'a1', card: connector('calendar'), raisedAt: 100 },
+        ]);
+      } finally {
+        buf.dispose();
+      }
+    });
 
-    it('drops an old connector card: not replayed, not enumerated, skill cards untouched', () => {
+    it('evictConnectorCard drops that connector only, and the owner with the last one', () => {
+      const buf = createChunkBuffer({ now: () => 100 });
+      try {
+        const owner = { userId: 'u1', agentId: 'a1' };
+        buf.appendPermissionCard('cnv1', connector('help-desk'), owner);
+        buf.appendPermissionCard('cnv1', connector('calendar'), owner);
+        buf.evictConnectorCard('cnv1', 'help-desk', 100);
+        expect(buf.tailPermissionCardEntries('cnv1').map((e) => e.card)).toEqual([connector('calendar')]);
+        // Idempotent: one that isn't there is a no-op.
+        buf.evictConnectorCard('cnv1', 'absent', 100);
+        expect(buf.tailPermissionCardEntries('cnv1')).toHaveLength(1);
+        buf.evictConnectorCard('cnv1', 'calendar', 100);
+        expect(buf.pendingGrantsForUser('u1')).toEqual([]);
+        // The owner went with the last card: an ownerless one now is nobody's.
+        buf.appendPermissionCard('cnv1', connector('calendar'));
+        expect(buf.pendingGrantsForUser('u1')).toEqual([]);
+      } finally {
+        buf.dispose();
+      }
+    });
+
+    // Every agent has its people's skills, so nothing asks for one any more.
+    it('stores nothing for a kind of card it does not know, a skill included', () => {
       const buf = createChunkBuffer();
       try {
-        buf.appendPermissionCard('cnv1', skill('s1'), { userId: 'u1', agentId: 'a1' });
-        expect(() =>
-          buf.appendPermissionCard('cnv1', oldConnectorCard('linear'), {
-            userId: 'u1',
-            agentId: 'a1',
-          }),
-        ).not.toThrow();
-        buf.appendPermissionCard('cnv2', oldConnectorCard('github'), {
-          userId: 'u1',
-          agentId: 'a1',
-        });
-        expect(buf.tailPermissionCardEntries('cnv1').map((e) => e.card)).toEqual([skill('s1')]);
-        expect(buf.tailPermissionCardEntries('cnv2')).toEqual([]);
-        expect(buf.pendingGrantsForUser('u1').map((g) => g.card.kind)).toEqual(['skill']);
-        // Nor does it land in the reqId-keyed host list.
-        expect(buf.tailHostCards('cnv2')).toEqual([]);
-        // Evicting by the connector's id is a harmless no-op.
-        buf.evictPermissionCard('cnv1', 'linear');
-        expect(buf.tailPermissionCardEntries('cnv1').map((e) => e.card)).toEqual([skill('s1')]);
+        const card = { kind: 'skill', skillId: 'linear', description: 'd', hosts: [], slots: [] };
+        buf.appendPermissionCard('cnv1', card as unknown as PermissionRequest, { userId: 'u1', agentId: 'a1' });
+        expect(buf.tailPermissionCardEntries('cnv1')).toEqual([]);
+        expect(buf.tailHostCards('cnv1')).toEqual([]);
+        expect(buf.pendingGrantsForUser('u1')).toEqual([]);
+      } finally {
+        buf.dispose();
+      }
+    });
+
+    it('evictConnectorCard leaves a card asked again since its caller read it', () => {
+      let clock = 100;
+      const buf = createChunkBuffer({ now: () => clock });
+      try {
+        buf.appendPermissionCard('cnv1', connector('help-desk'));
+        clock = 200;
+        buf.appendPermissionCard('cnv1', connector('help-desk'));
+        buf.evictConnectorCard('cnv1', 'help-desk', 100);
+        expect(buf.tailPermissionCardEntries('cnv1')).toEqual([{ card: connector('help-desk'), raisedAt: 200 }]);
+        buf.evictConnectorCard('cnv1', 'help-desk', 200);
+        expect(buf.tailPermissionCardEntries('cnv1')).toEqual([]);
       } finally {
         buf.dispose();
       }
@@ -664,11 +656,11 @@ describe('@ax/channel-web ChunkBuffer', () => {
       }
     });
 
-    it('pending skill cards SURVIVE the IDLE_TTL sweep (a human may take minutes)', () => {
+    it('pending connector cards SURVIVE the IDLE_TTL sweep (a human may take minutes)', () => {
       vi.useFakeTimers();
       const buf = createChunkBuffer();
       try {
-        buf.appendPermissionCard('cnv1', skill('s1'));
+        buf.appendPermissionCard('cnv1', connector('s1'));
         // Well past the chunk IDLE_TTL (60s) and several sweep ticks (30s).
         vi.advanceTimersByTime(5 * 60_000);
         expect(buf.tailPermissionCardEntries('cnv1')).toHaveLength(1);
@@ -681,13 +673,13 @@ describe('@ax/channel-web ChunkBuffer', () => {
     it('caps the per-conversation card list, dropping the oldest on overflow', () => {
       const buf = createChunkBuffer();
       try {
-        // Push 20 distinct skill cards — the cap is 16.
-        for (let i = 0; i < 20; i++) buf.appendPermissionCard('cnv1', skill(`s${i}`));
+        // Push 20 distinct cards — the cap is 16.
+        for (let i = 0; i < 20; i++) buf.appendPermissionCard('cnv1', connector(`s${i}`));
         const cards = buf.tailPermissionCardEntries('cnv1').map((e) => e.card);
         expect(cards).toHaveLength(16);
         // Oldest (s0..s3) dropped; the tail retains s4..s19.
-        expect(cards[0]?.kind === 'skill' ? cards[0].skillId : '').toBe('s4');
-        expect(cards[15]?.kind === 'skill' ? cards[15].skillId : '').toBe('s19');
+        expect(cards[0]?.kind === 'connector' ? cards[0].connectorId : '').toBe('s4');
+        expect(cards[15]?.kind === 'connector' ? cards[15].connectorId : '').toBe('s19');
       } finally {
         buf.dispose();
       }
@@ -700,7 +692,7 @@ describe('@ax/channel-web ChunkBuffer', () => {
 
   The buffer already kept pending conversation-keyed cards alive past the turn
   (they are exempt from the IDLE_TTL sweep). What it could not do was answer the
-  question the Today queue asks, because `skillCards` is keyed by conversation
+  question the Today queue asks, because the cards are keyed by conversation
   and nothing recorded whose conversation it was.
 
   The owner is recorded by the PRODUCER, which holds an `AgentContext`. That is
@@ -708,17 +700,16 @@ describe('@ax/channel-web ChunkBuffer', () => {
   the host wrote down, never against anything a reader supplies.
 */
 describe('pendingGrantsForUser', () => {
-  const skill = (skillId: string): PermissionRequest => ({
-    kind: 'skill',
-    skillId,
-    description: '',
-    hosts: [],
-    slots: [],
+  const connector = (connectorId: string): PermissionRequest => ({
+    kind: 'connector',
+    connectorId,
+    name: 'Help desk',
+    needs: 'nothing',
   });
 
   it('returns a user their own pending grants, with the conversation and agent', () => {
     const buf = createChunkBuffer();
-    buf.appendPermissionCard('cnv-1', skill('linear'), {
+    buf.appendPermissionCard('cnv-1', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
@@ -727,7 +718,7 @@ describe('pendingGrantsForUser', () => {
       {
         conversationId: 'cnv-1',
         agentId: 'a-quill',
-        card: skill('linear'),
+        card: connector('linear'),
         raisedAt: expect.any(Number),
       },
     ]);
@@ -740,26 +731,26 @@ describe('pendingGrantsForUser', () => {
     // would inherit the stale owner and become enumerable to a user who was
     // never asked. This pins the second half, which is the dangerous one.
     const buf = createChunkBuffer();
-    buf.appendPermissionCard('cnv-1', skill('linear'), {
+    buf.appendPermissionCard('cnv-1', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
     buf.evictConversationCards('cnv-1');
 
-    buf.appendPermissionCard('cnv-1', skill('github'));
+    buf.appendPermissionCard('cnv-1', connector('github'));
 
     expect(buf.pendingGrantsForUser('u-ann')).toEqual([]);
   });
 
   it('never returns another user their grants', () => {
-    // The leak this exists to prevent: skill ids, connector names and hostnames
-    // are all readable from a card, and they belong to somebody.
+    // The leak this exists to prevent: connector ids and names are readable
+    // from a card, and they belong to somebody.
     const buf = createChunkBuffer();
-    buf.appendPermissionCard('cnv-ann', skill('linear'), {
+    buf.appendPermissionCard('cnv-ann', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
-    buf.appendPermissionCard('cnv-bob', skill('github'), {
+    buf.appendPermissionCard('cnv-bob', connector('github'), {
       userId: 'u-bob',
       agentId: 'a-scout',
     });
@@ -768,7 +759,7 @@ describe('pendingGrantsForUser', () => {
       {
         conversationId: 'cnv-ann',
         agentId: 'a-quill',
-        card: skill('linear'),
+        card: connector('linear'),
         raisedAt: expect.any(Number),
       },
     ]);
@@ -776,7 +767,7 @@ describe('pendingGrantsForUser', () => {
       {
         conversationId: 'cnv-bob',
         agentId: 'a-scout',
-        card: skill('github'),
+        card: connector('github'),
         raisedAt: expect.any(Number),
       },
     ]);
@@ -787,7 +778,7 @@ describe('pendingGrantsForUser', () => {
     // path) is still replayable on its own stream — it is simply not
     // attributable, and guessing is the failure mode.
     const buf = createChunkBuffer();
-    buf.appendPermissionCard('cnv-1', skill('linear'));
+    buf.appendPermissionCard('cnv-1', connector('linear'));
 
     expect(buf.pendingGrantsForUser('u-ann')).toEqual([]);
     // Still replayable the old way, on the conversation it belongs to.
@@ -811,11 +802,11 @@ describe('pendingGrantsForUser', () => {
 
   it('returns every pending grant across the user’s conversations', () => {
     const buf = createChunkBuffer();
-    buf.appendPermissionCard('cnv-1', skill('linear'), {
+    buf.appendPermissionCard('cnv-1', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
-    buf.appendPermissionCard('cnv-2', skill('github'), {
+    buf.appendPermissionCard('cnv-2', connector('github'), {
       userId: 'u-ann',
       agentId: 'a-scout',
     });
@@ -826,25 +817,25 @@ describe('pendingGrantsForUser', () => {
   });
 
   it('stops returning a grant once it is answered', () => {
-    // Eviction already existed and is wired to the decision route; this pins
-    // that the new read path honours it rather than keeping a second copy.
-    const buf = createChunkBuffer();
-    buf.appendPermissionCard('cnv-1', skill('linear'), {
+    // Eviction already existed (connector-cards.ts); this pins that this read
+    // path honours it rather than keeping a second copy.
+    const buf = createChunkBuffer({ now: () => 100 });
+    buf.appendPermissionCard('cnv-1', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
-    buf.evictPermissionCard('cnv-1', 'linear');
+    buf.evictConnectorCard('cnv-1', 'linear', 100);
 
     expect(buf.pendingGrantsForUser('u-ann')).toEqual([]);
   });
 
   it('a re-proposal stays one grant, and refreshes the owner', () => {
     const buf = createChunkBuffer();
-    buf.appendPermissionCard('cnv-1', skill('linear'), {
+    buf.appendPermissionCard('cnv-1', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
-    buf.appendPermissionCard('cnv-1', skill('linear'), {
+    buf.appendPermissionCard('cnv-1', connector('linear'), {
       userId: 'u-ann',
       agentId: 'a-quill',
     });
@@ -865,7 +856,7 @@ describe('pendingGrantsForUser', () => {
       match each other.
     */
     const buf = createChunkBuffer();
-    buf.appendPermissionCard('cnv-1', skill('linear'), {
+    buf.appendPermissionCard('cnv-1', connector('linear'), {
       userId: '',
       agentId: 'a-quill',
     });
@@ -884,7 +875,7 @@ describe('pendingGrantsForUser', () => {
     it('stamps raisedAt from the injected clock when a card is first buffered', () => {
       let clock = 5_000;
       const buf = createChunkBuffer({ now: () => clock });
-      buf.appendPermissionCard('cnv-1', skill('linear'), {
+      buf.appendPermissionCard('cnv-1', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
@@ -902,12 +893,12 @@ describe('pendingGrantsForUser', () => {
       */
       let clock = 5_000;
       const buf = createChunkBuffer({ now: () => clock });
-      buf.appendPermissionCard('cnv-1', skill('linear'), {
+      buf.appendPermissionCard('cnv-1', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
       clock = 7_500;
-      buf.appendPermissionCard('cnv-1', skill('linear'), {
+      buf.appendPermissionCard('cnv-1', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
@@ -928,13 +919,13 @@ describe('pendingGrantsForUser', () => {
         it; the card does not.
       */
       const buf = createChunkBuffer({ now: () => 5_000 });
-      buf.appendPermissionCard('cnv-1', skill('linear'), {
+      buf.appendPermissionCard('cnv-1', connector('linear'), {
         userId: 'u-ann',
         agentId: 'a-quill',
       });
 
       const entries = buf.tailPermissionCardEntries('cnv-1');
-      expect(entries.map((e) => e.card)).toEqual([skill('linear')]);
+      expect(entries.map((e) => e.card)).toEqual([connector('linear')]);
       expect(Object.keys(entries[0]?.card ?? {})).not.toContain('raisedAt');
       // ...and it IS reachable, beside the card, for the one caller that has
       // to compare it against a decline.

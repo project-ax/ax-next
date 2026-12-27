@@ -20,8 +20,8 @@
  *
  * Accepted cost: pushing the guarded entry back drops the forward history. After a Cancel, Forward has nowhere to go.
  *
- * Mount-time canonicalization (WorkspaceShell) stays a bare `replaceState`: it keeps search and hash, and moves
- * nothing a listener needs to hear about.
+ * Canonicalization (WorkspaceShell, at mount and after each move) stays a bare `replaceState`: it keeps search and
+ * hash, and moves nothing a listener needs to hear about.
  */
 import { useSyncExternalStore } from 'react';
 import { isLeaveGuarded, leaveThen, subscribeLeaveGuard } from './leave-guard';

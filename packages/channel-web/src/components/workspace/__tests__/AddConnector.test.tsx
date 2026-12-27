@@ -27,6 +27,7 @@ import { HttpError } from '@/lib/http';
 import { adminCredentials } from '@/lib/credentials';
 import { OAUTH_MESSAGE_TYPE } from '@/lib/oauth-callback-bridge';
 import { UserProvider } from '@/lib/user-context';
+import { getWorkspaceGrantSnapshot, workspaceGrantActions } from '@/lib/workspace-grant-store';
 import { AddConnector } from '../AddConnector';
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -612,6 +613,57 @@ describe('per-agent key: the key form, saved with the Add', () => {
     expect(onAttached).not.toHaveBeenCalled();
     // The key stays typed: saving again is one click.
     expect((within(dialog).getByLabelText(/token/i) as HTMLInputElement).value).toBe('sk-123');
+  });
+});
+
+describe('the agent’s own card for the same connector', () => {
+  const waiting = () => getWorkspaceGrantSnapshot().grants.map((g) => g.key);
+  const asked = (connectorId: string) =>
+    workspaceGrantActions.raise(
+      { kind: 'connector', connectorId, name: connectorId, needs: 'nothing' },
+      { agentId: 'a-quill', conversationId: 'cnv-1' },
+    );
+  beforeEach(() => {
+    workspaceGrantActions.resetForTest();
+    asked('stripe');
+    asked('zendesk');
+  });
+
+  it('is answered by an Add here', async () => {
+    const { onAttached } = renderAdd();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Add — Stripe' }));
+    await waitFor(() => expect(onAttached).toHaveBeenCalled());
+    expect(waiting()).toEqual(['connector:a-quill:zendesk']);
+  });
+
+  it('is answered by an Add with a key here', async () => {
+    const { onAttached } = renderAdd();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Add — Zendesk' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(await within(dialog).findByLabelText(/token/i), { target: { value: 'sk-123' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(onAttached).toHaveBeenCalled());
+    expect(waiting()).toEqual(['connector:a-quill:stripe']);
+  });
+
+  it('is answered when the server says the agent already has it', async () => {
+    attachMock.mockRejectedValueOnce(new AttachConnectorError('/x', 409, 'already-attached'));
+    renderAdd();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Add — Stripe' }));
+    await screen.findByText(/Stripe is already on Quill/);
+    expect(waiting()).toEqual(['connector:a-quill:zendesk']);
+  });
+
+  it('still waits when the Add is refused', async () => {
+    attachMock.mockRejectedValueOnce(new AttachConnectorError('/x', 500));
+    renderAdd();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Add — Stripe' }));
+    await screen.findByText(/We couldn’t add Stripe/);
+    expect(waiting()).toEqual(['connector:a-quill:stripe', 'connector:a-quill:zendesk']);
   });
 });
 

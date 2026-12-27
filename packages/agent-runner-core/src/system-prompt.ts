@@ -3,8 +3,7 @@
 //
 // These notes describe the runtime environment to the LLM: the agent's home,
 // the session-scoped scratch directory and the shared uploads in it, the python
-// venv, the JIT capability-handoff behavior, and the skill-authoring discovery
-// constraint.
+// venv, the JIT capability-handoff behavior, and how to offer a skill.
 //
 // Each note is a FIXED runner-authored string with host-controlled values
 // interpolated (`home` = AX_USERFILES_ROOT, `scratch` = AX_EPHEMERAL_ROOT) —
@@ -248,68 +247,73 @@ export function pythonVenvNote(): string {
 }
 
 /**
- * JIT capability-handoff note (design §7 + §13). Two cases, both fixed
- * runner-authored prose for the LLM (no untrusted input):
+ * JIT capability-handoff note (design §7). Fixed runner-authored prose for the
+ * LLM (no untrusted input). When someone adds a connector the agent asked for
+ * mid-conversation (`request_connector`), the conversation re-spawns and
+ * resumes by itself, so the agent should NOT narrate the mechanics, restate
+ * keys, or ask the person to repeat their request; it just answers the original
+ * ask once it continues. The tool's own answers say what to tell the person
+ * when a connector can't be added.
  *
- *  1. CONNECT (§7): when the agent connects a new capability mid-conversation
- *     (via a connect/approval tool like `request_capability`), the conversation
- *     re-spawns + resumes after the user approves — so the agent should NOT
- *     narrate the mechanics, restate keys, or ask the user to repeat their
- *     request; it just answers the original ask once it continues.
- *
- *  2. COLD-START (§13): when a capability the agent needs isn't in the catalog
- *     yet, the broker has already filed a request for the admin to add it. The
- *     agent should narrate that as in-progress — "I've asked your admin to add
- *     X; I'll be able to do this once it's approved" — and NOT surface it as an
- *     error. (The broker fires this request automatically on a `search_catalog`
- *     miss / `request_capability` not-found — TASK-53.)
- *
- * Harmless when no connect tool / catalog exists, so it's always present (the
- * open-mode happy path reads as one continuous answer).
+ * Harmless when there is no such tool, so it's always present.
  */
 export function capabilityHandoffNote(): string {
   return [
-    `Connecting capabilities: when you connect a new capability mid-conversation`,
-    `(for example via a connect/approval tool), do not narrate the mechanics and do`,
-    `not restate any keys. Once the user approves, the conversation will continue`,
-    `automatically — so do not ask the user to re-ask or repeat their request; just`,
-    `answer their original request with the newly connected capability.`,
-    `If a capability you need isn't available yet (a catalog search or capability`,
-    `request comes back empty or not-found), a request to add it is filed for your`,
-    `administrator automatically — so tell the user you've asked your admin to add it`,
-    `and that you'll be able to help once it's approved. That is the expected outcome,`,
-    `not an error: say it warmly and don't report a failure.`,
+    `Adding connectors: when a connector you asked for is added mid-conversation, do`,
+    `not narrate the mechanics and do not restate any keys. Once the user approves,`,
+    `the conversation will continue automatically — so do not ask the user to re-ask`,
+    `or repeat their request; just answer their original request with the new connector.`,
   ].join(' ');
 }
 
 /**
- * Skill-authoring note (TASK-74, design §D6; filestore-user-files Phase 3 /
- * TASK-165) — tells the agent WHERE to author drafts and the spawn-time-discovery
- * constraint. A skill the agent proposes via `skill_propose` is discovered only
- * when a session STARTS, so it becomes available on the user's NEXT message, not
- * the current turn. Without this guidance the model may propose a skill and then
- * try to invoke it in the same turn, fail to find it, and get confused.
- *
- * Drafts stage under `<draftRoot>/.skill-draft/`, where `draftRoot` is the
- * agent's home (TASK-165; since TASK-995 always the home, never scratch), so a
- * draft survives across sessions. We interpolate the SAME prefix the executor
- * enforces (`draftPrefix`) so the model is told the exact accepted path.
- * `draftRoot` is host-controlled (AX_USERFILES_ROOT), never model/user/tool
- * input.
- *
- * Fixed runner-authored prose for the LLM (no untrusted input). Always present
- * — harmless when no skill_propose tool is wired (the model just never proposes).
+ * Who wins when a skill and the people's Instructions disagree. A skill can be
+ * written by anyone in the company, and Instructions are what this agent's own
+ * people told it, so they come first. Always present, also on an outsider's
+ * turn, which has the company's skills too.
  */
-export function skillAuthoringNote(draftRoot: string): string {
-  const dir = `${draftPrefix(draftRoot)}<id>/`;
+export function skillPrecedenceNote(): string {
+  return 'If a skill and your Instructions disagree, follow your Instructions.';
+}
+
+/**
+ * An agent answers from what it has: the skill as it read it earlier in the chat, or
+ * a memory of what the skill said. The person changed it since, and is told that every
+ * chat follows the new text from its next message.
+ */
+export function skillFreshNote(): string {
   return [
-    `Authoring skills: if you write a skill into \`${dir}\` and`,
-    `propose it with \`skill_propose\`, it becomes available on the user's NEXT message —`,
-    `not this turn. Skills are discovered when your session starts, so a skill you propose`,
-    `now is not yet loaded. Do NOT try to invoke a skill you proposed this turn; tell the`,
-    `user it will be ready on their next message. If it needs network access or a`,
-    `credential, the user approves it on an inline card first. If they asked you to create`,
-    `AND use a skill in one breath, propose it and offer to continue once they reply.`,
+    `Open a skill with the Skill tool each time you do what it is for, also when you used it earlier in this chat or remember what it says.`,
+    `It may have changed since then, and only what it says now counts.`,
+  ].join(' ');
+}
+
+/**
+ * For a session that started without its list of skills. It gets none until its sandbox
+ * closes, and would tell the person that a skill they use every day doesn't exist.
+ */
+export function skillsMissingNote(): string {
+  return `We couldn't load the list of your skills just now, so some may be missing here. If they ask for one that isn't there, say that it couldn't be loaded and that it may work in a new chat, and carry on without it.`;
+}
+
+/**
+ * When to offer a skill, and what an offer is: a card, not a save. The tool's own
+ * description has the rest. The path is the one the executor accepts
+ * (`draftPrefix`), under the scratch root: other people's turns can read the home.
+ *
+ * Harmless when there is no skill_propose tool.
+ */
+export function skillOfferNote(scratch: string): string {
+  return [
+    `Offering a skill: when they ask for one or want to teach you one, write down what they told you and ask`,
+    `about what is missing. Don't do the job just to write it down.`,
+    `When they corrected how you do a job and now say that it is right, offer that as a skill in that same reply,`,
+    `without asking in words first: write it down and call \`skill_propose\`. The card is the question.`,
+    `Do that once in a chat, and only for a job that comes back.`,
+    `A skill goes to \`${draftPrefix(scratch)}<id>/SKILL.md\` before you call \`skill_propose\`.`,
+    `They get a card with the skill to read, and it is saved only if they say yes there.`,
+    `The card shows a change only after you call \`skill_propose\` again.`,
+    `The \`next\` in its answer says what to tell them. Never say that the skill is saved, and don't try to use it in this turn.`,
   ].join(' ');
 }
 
@@ -342,20 +346,22 @@ export function memoryExportNote(root: string): string {
 /**
  * Assemble the runner-authored operational notes block, in order:
  *   files → keeping-files → output → scratch → (python-venv?) → (memory?) →
- *   capability-handoff → skill-authoring → clarifying-questions.
+ *   capability-handoff → skill-precedence → skill-fresh → (skills-missing?) →
+ *   skill-offer → clarifying-questions.
  *
  * With `filesReadOnly` (AX_USERFILES_READONLY) the files, keeping-files and
- * output notes become one `readOnlyFilesNote` and skill-authoring is dropped.
+ * output notes become one `readOnlyFilesNote` and skill-offer is dropped.
  *
  * `home` (AX_USERFILES_ROOT) and `scratch` (AX_EPHEMERAL_ROOT) are both
  * required, so the notes about them are always present. The keeping-files and
  * output notes follow the files note IMMEDIATELY: all three describe the home,
  * and splitting them made the block introduce it twice with an unrelated
- * paragraph in between. The python-venv and memory notes are conditional on
- * the venv being ready / a memory export being mounted. The capability-handoff
- * and skill-authoring notes are always present (harmless when the
- * corresponding tools aren't wired). Returns a single string joined by blank
- * lines — always non-empty.
+ * paragraph in between. The python-venv, memory and skills-missing notes are
+ * conditional on the venv being ready / a memory export being mounted / the list
+ * of skills having failed to load. The capability-handoff, skill-precedence,
+ * skill-fresh and skill-offer notes are always present (harmless when there are
+ * no skills or the corresponding tools aren't wired). Returns a single string
+ * joined by blank lines — always non-empty.
  *
  * Consumed by the prompt-engine's normal mode (`prompt-engine.ts`), so the
  * operational notes are assembled in exactly one place.
@@ -366,6 +372,7 @@ export function operationalNotes(
   pythonVenvActive = false,
   memoryRoot: string | undefined = undefined,
   filesReadOnly = false,
+  skillsMissing = false,
 ): string {
   // A read-only home (TASK-1122) swaps the three writable-home notes for one:
   // none of "keep files there" can be true.
@@ -380,16 +387,19 @@ export function operationalNotes(
   if (pythonVenvActive) notes.push(pythonVenvNote());
   if (memoryRoot !== undefined) notes.push(memoryExportNote(memoryRoot));
   // Always-present tail: the JIT capability-handoff note (design §7) so the
-  // agent doesn't narrate a mid-conversation connect/approval handoff, the
-  // skill-authoring spawn-time-discovery constraint (TASK-74 §D6), and the
-  // clarifying-questions note (which replaces the disabled AskUserQuestion
-  // tool — see clarifyingQuestionsNote / DISABLED_BUILTINS). All harmless when
-  // the corresponding tools aren't wired.
+  // agent doesn't narrate a mid-conversation connect/approval handoff, who wins
+  // when a skill and the Instructions disagree, to open a skill each time, how
+  // to offer one, and the clarifying-questions note (which replaces the disabled
+  // AskUserQuestion tool — see clarifyingQuestionsNote / DISABLED_BUILTINS). All
+  // harmless when the corresponding tools aren't wired.
   notes.push(capabilityHandoffNote());
-  // TASK-165: drafts stage under the home, the same root the skill_propose
-  // executor reads, so the model is told the exact path the tool accepts.
-  // A read-only home has nowhere to stage a draft, so the note is dropped.
-  if (!filesReadOnly) notes.push(skillAuthoringNote(home));
+  notes.push(skillPrecedenceNote());
+  notes.push(skillFreshNote());
+  if (skillsMissing) notes.push(skillsMissingNote());
+  // Drafts stage under the scratch root, the same one the skill_propose executor
+  // reads, so the model is told the exact path the tool accepts. A read-only home
+  // is an outsider's turn, and nobody there could say yes to a skill.
+  if (!filesReadOnly) notes.push(skillOfferNote(scratch));
   notes.push(clarifyingQuestionsNote());
   return notes.join('\n\n');
 }

@@ -40,7 +40,7 @@
 //      TASK-1207). Every other denied name has no row, and the drift guard's
 //      `OFF_RAIL` holds the written reason why (see `DISABLED_BUILTIN_REASONS`).
 //
-//      WHERE THE ENFORCEMENT ACTUALLY LIVES: `main.ts` passes
+//      WHERE THE ENFORCEMENT ACTUALLY LIVES: `session-options.ts` passes
 //      `ALLOWED_SDK_BUILTINS` as the SDK's `tools` option (the base set of
 //      built-ins loaded at all) and every other known built-in as
 //      `disallowedTools`, and the SDK's own typing for that option

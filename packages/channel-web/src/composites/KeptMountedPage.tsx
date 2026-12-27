@@ -12,6 +12,7 @@
  */
 import type { ReactNode } from 'react';
 import { defineComposite } from '@project-ax/ui';
+import { PageCovered } from '@/lib/page-covered';
 
 const SHOWN = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-overflow-hidden';
 
@@ -27,8 +28,10 @@ export const KeptMountedPage = defineComposite({
     'A page kept mounted while another page covers it: hidden from sight and from the accessibility tree, so a half-typed message, an upload and a streaming reply survive.',
   // No class while hidden: a display class would beat the hidden attribute.
   render: ({ hidden, children }: KeptMountedPageProps) => (
-    <div hidden={hidden} className={hidden ? undefined : SHOWN}>
-      {children}
-    </div>
+    <PageCovered value={hidden}>
+      <div hidden={hidden} className={hidden ? undefined : SHOWN}>
+        {children}
+      </div>
+    </PageCovered>
   ),
 });

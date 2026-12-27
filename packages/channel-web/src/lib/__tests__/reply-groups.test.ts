@@ -3,7 +3,8 @@
  * happened: step blocks and what the agent said between them.
  */
 import { describe, expect, it } from 'vitest';
-import { groupReplies, liveNote, type ReplyGroup } from '../reply-groups';
+import { appendLiveCall, appendLiveText, liveReplyMessages, type LiveSegment } from '../live-segments';
+import { groupReplies, liveNote, replyWords, type ReplyGroup } from '../reply-groups';
 import type { ThreadMessage } from '../workspace-types';
 import type { WorkspaceStep } from '../workspace-steps';
 
@@ -140,9 +141,53 @@ describe('groupReplies', () => {
   });
 });
 
+describe('steps that have no row', () => {
+  const gone = (text = 'Searching memory', intent?: string): WorkspaceStep => ({ ...step(text), hidden: true, ...(intent === undefined ? {} : { intent }) });
+
+  it('are left out, and a line with nothing else isn’t drawn', () => {
+    const reply = groupReplies([
+      steps('t1', 'Let me check.', [gone()]),
+      steps('t2', '', [gone(), step('Ran a command'), gone()]),
+      agent('t3', 'Done.'),
+    ])[0] as ReplyGroup;
+    expect(shape(reply)).toEqual(['say: Let me check.', 'steps: Ran a command', 'say: Done.']);
+    expect(reply.activity).toHaveLength(1);
+    expect(shape(groupReplies([steps('t1', 'Let me check.', [gone()]), agent('t2', 'Done.')])[0] as ReplyGroup)).toEqual([
+      'say: Let me check.',
+      'say: Done.',
+    ]);
+  });
+
+  it('leave their summary to the steps it also stood for, and take it with them when there are none', () => {
+    const reply = groupReplies([
+      steps('t1', '', [{ ...step('Read a.ts'), intent: 'Reading the brief.' }]),
+      steps('t2', '', [gone('Searching memory', 'Checking what we know.')]),
+      steps('t3', '', [step('Ran a command')]),
+      steps('t4', '', [gone('Searching memory', 'Checking again.')]),
+      steps('t5', '', [{ ...step('Ran the tests'), intent: 'Testing it.' }]),
+      steps('t6', '', [gone('Searching memory', 'One last look.')]),
+      steps('t7', 'Almost there.', [step('Wrote b.ts')]),
+    ])[0] as ReplyGroup;
+    expect(shape(reply)).toEqual([
+      'steps: (Reading the brief.) | Read a.ts | (Checking what we know.) | Ran a command | (Testing it.) | Ran the tests',
+      'say: Almost there.',
+      'steps: Wrote b.ts',
+    ]);
+  });
+
+  it('make no reply of their own', () => {
+    expect(groupReplies([user('u1'), steps('t1', '', [gone()])])).toEqual([{ kind: 'message', message: user('u1') }]);
+    // What was made or remembered is still something to show.
+    const withFile = { ...steps('t1', '', [gone()]), attachments: [{ attachmentId: 'f', displayName: 'a.txt', mediaType: 'text/plain' }] } as ThreadMessage;
+    expect(groupReplies([withFile])).toHaveLength(1);
+    const withMemory = { ...steps('t1', '', [gone()]), memoryUsed: { statements: [{ id: 'm', text: 'They invoice monthly.' }] } } as unknown as ThreadMessage;
+    expect(groupReplies([withMemory])).toHaveLength(1);
+  });
+});
+
 describe('liveNote', () => {
-  const note = (text: string) => ({ kind: 'note' as const, turnId: 't', text, intent: true as const });
-  const step = { kind: 'step' as const, step: { text: 'Ran a command', status: 'done' as const } };
+  const note = (text: string) => ({ kind: 'note' as const, turnId: 't', text, intent: true as const, n: 1 });
+  const step = { kind: 'step' as const, step: { text: 'Ran a command', status: 'done' as const }, n: 2 };
 
   it('is the first line of the latest note, without the markdown', () => {
     expect(liveNote([note('## **Working** out the `legs`\nmore detail'), step])).toBe('Working out the legs');
@@ -162,7 +207,7 @@ describe('live reply with a card', () => {
   it('keeps the trailing words as the reply when a live card follows them', () => {
     const reply = groupReplies([
       { ...(steps('pending-agent-0', 'Drawing.', [{ text: 'Ran a command', status: 'done' }]) as object), at: '' } as ThreadMessage,
-      { kind: 'agent', id: 'pending-agent', text: 'Here it is.\n\nIt pedals.', at: '' },
+      { kind: 'agent', id: 'pending-agent-1', text: 'Here it is.\n\nIt pedals.', at: '' },
       {
         kind: 'agent',
         id: 'pending-visuals',
@@ -182,8 +227,50 @@ describe('whitespace between calls', () => {
     const reply = groupReplies([
       { ...(steps('pending-agent-0', '', [{ text: 'Ran a command', status: 'done' }]) as object), at: '' } as ThreadMessage,
       { ...(steps('pending-agent-1', '\n\n', [{ text: 'Ran a command', status: 'done' }]) as object), at: '' } as ThreadMessage,
-      { ...(steps('pending-agent', '  \n', [{ text: 'Ran a command — in progress', status: 'running' }]) as object), at: '' } as ThreadMessage,
+      { ...(steps('pending-agent-2', '  \n', [{ text: 'Ran a command — in progress', status: 'running' }]) as object), at: '' } as ThreadMessage,
     ])[0] as ReplyGroup;
     expect(reply.parts.map((p) => p.kind)).toEqual(['activity']);
+  });
+});
+
+describe('replyWords', () => {
+  const wordsOf = (...run: ThreadMessage[]) => replyWords(groupReplies(run)[0] as ReplyGroup);
+
+  it('is every stretch it said, in order, with an empty line between two', () => {
+    expect(
+      wordsOf(
+        steps('t1', 'Let me look.', [step('Ran a command')]),
+        steps('t2', 'The router is fine.', [step('Ran the tests')]),
+        agent('t3', '**Done.**\n\n| A | B |\n| - | - |'),
+      ),
+    ).toBe('Let me look.\n\nThe router is fine.\n\n**Done.**\n\n| A | B |\n| - | - |');
+  });
+
+  it('is no steps, no summary of one, and no title of a card or a file', () => {
+    expect(
+      wordsOf(
+        steps('t1', '', [{ ...step('Ran a command'), intent: 'Checking the list.', detail: 'ls' }]),
+        agent('t2', 'Ready.', { artifacts: [card], attachments: [{ attachmentId: 'f1', displayName: 'notes.pdf', mediaType: 'application/pdf' }] }),
+      ),
+    ).toBe('Ready.');
+  });
+
+  it('leaves the blank lines around a stretch, and keeps those in it and what its first line starts with', () => {
+    expect(wordsOf(steps('t1', '\n \n    code\n\n  more\n\n', [step('Ran a command')]), agent('t2', '\n\nDone. \n'))).toBe('    code\n\n  more\n\nDone.');
+  });
+
+  it('is empty when it said nothing, or only blank lines', () => {
+    expect(wordsOf(steps('t1', '', [step('Ran a command')]))).toBe('');
+    expect(wordsOf(steps('t1', '\n\n', [step('Ran a command')]), agent('t2', ' \n\t\n'))).toBe('');
+  });
+
+  it('is the same while the reply comes in and after a reload', () => {
+    let segments: LiveSegment[] = [];
+    for (const words of ['Let me ', 'look.\n\n']) segments = appendLiveText(segments, words);
+    segments = appendLiveCall(segments, 'c1');
+    segments = appendLiveText(segments, '\n\nDone.');
+    const live = liveReplyMessages(segments, [{ id: 'c1', name: 'Bash', status: 'done', detail: 'ls' }]);
+    expect(wordsOf(...live)).toBe('Let me look.\n\nDone.');
+    expect(wordsOf(steps('t1', 'Let me look.', [step('Ran a command')]), agent('t2', 'Done.'))).toBe('Let me look.\n\nDone.');
   });
 });

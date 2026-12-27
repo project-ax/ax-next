@@ -78,10 +78,10 @@ export type TwinOutcome = 'ran' | 'outcome-unknown';
  *
  * Co-open twins come from two routes: an undo (never refused, the TASK-280
  * ruling), and an identical retry the gate stamped BEFORE an approval that it
- * then lands after — `pre-call` stamps `createdAt`, then awaits the
- * attendance and freshness reads before `createOrReuseOpen`, and the first row
- * can be approved in between. Before TASK-286 the second route double-sent
- * too. Do not narrow this rule to restored rows. A twin that has gone out has
+ * then lands after — `pre-call` stamps `createdAt`, then looks up what the
+ * call's connector is named before `createOrReuseOpen`, and the first row can
+ * be approved in between. Before TASK-286 the second route double-sent too.
+ * Do not narrow this rule to restored rows. A twin that has gone out has
  * left the partial unique index, so the index cannot refuse this claim; the
  * store has to.
  *

@@ -18,6 +18,7 @@ import {
   TURN_ID_ATTR,
   type TurnSource,
 } from '@/lib/thread-jump';
+import { isChatKept } from '@/lib/kept-chat';
 import { expectDocumentOrder } from '@/test-utils/document-order';
 import { LearnedAnnouncer, LearnedInChat, LEARNED_ROW_CAP } from '../LearnedInChat';
 import {
@@ -524,6 +525,17 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     expect(screen.getByText(memoryStatementText(st('a2', { value: 'Denver' })))).toBeTruthy();
   });
 
+  it('keeps the chat it is beside on screen while a memory is being fixed', async () => {
+    const boston = st('a', { value: 'Boston' });
+    recall.mockResolvedValueOnce({ statements: [boston], degraded: [] });
+    renderExpanded(<Harness />);
+    fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel(memoryStatementText(boston)) }));
+    const dialog = await screen.findByRole('dialog');
+    expect(isChatKept()).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(isChatKept()).toBe(false));
+  });
+
   it('Undo on a Fix puts the original row back in place of the fixed one (TASK-634)', async () => {
     const original = st('a', { value: 'Boston' });
     recall.mockResolvedValueOnce({ statements: [original], degraded: [] });
@@ -575,7 +587,8 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     const undo = await screen.findByRole('button', { name: memoryUndoLabel(st('a').value) });
     expect(forget).toHaveBeenCalledWith('a1', ['a']);
     const outcome = screen.getByText(MEMORY_FORGOTTEN);
-    expect(undo.textContent).toMatch(/^Undo \d+s$/);
+    expect(undo.textContent).toBe('Undo');
+    expect(undo.nextElementSibling!.textContent).toMatch(/^\d+s\d+ seconds left$/);
     expect(screen.queryByText(text)).toBeNull();
     // Onto the outcome line, NOT onto Undo: the key that just confirmed the
     // Forget must not be one repeat away from taking it back (TASK-427, TASK-644).

@@ -7,6 +7,7 @@ import type { StoredRoutine, AcceptedDispatch, FireStatus } from './types.js';
 import { engineFor } from './engines/index.js';
 import { advanceToNextActiveWindow } from './active-hours.js';
 import { runFailedText } from './fire.js';
+import { isLookBack, onlyTheirs, type PersonalAgent } from './look-back.js';
 import { durationToSeconds } from '@ax/routines-contract';
 import type { Clock } from './clock.js';
 
@@ -29,16 +30,19 @@ export interface TickOnceInput {
   fire: FireRoutineFn;
   /**
    * Returns each personal agent the tick loop should consider, paired with
-   * its owner user id. That pairing does two jobs:
+   * its owner user id. That pairing does three jobs:
    *
    *   1. lazy materialization of default-sourced rows, and
    *   2. TASK-397 — `reconcileOwners`, which re-asserts the owner on EVERY
-   *      routine of a user-owned agent, authored ones included.
+   *      routine of a user-owned agent, authored ones included, and
+   *   3. the weekly look-back starts only for the agents it says nobody else
+   *      can use (look-back.ts). No list, or one we couldn't get, is nobody.
    *
    * The owner id is what `fire.ts` passes to `agents:resolve` (whose ACL gate
    * has no concept of a system actor), so it has to be a real user. Optional
    * so existing callers can omit it; when absent, materialize / reconcile /
-   * refresh are all skipped and only pre-existing rows are claimed.
+   * refresh are all skipped and only pre-existing rows are claimed, none of
+   * them a look-back.
    *
    * Plugin wiring is in plugin.ts — it adapts the
    * `agents:list-personal-owners` service hook into this callback
@@ -46,7 +50,11 @@ export interface TickOnceInput {
    * creator as execution owner and are excluded from
    * personal-owner reconciliation.
    */
-  getAgents?: () => Promise<Array<{ agentId: string; ownerUserId: string }>>;
+  getAgents?: () => Promise<PersonalAgent[]>;
+  /** `false`: people can't teach their agents skills here, so no look-back starts and no agent gets one. */
+  lookBacks?: boolean;
+  /** Asked before a look-back starts (look-back.ts). `false`: it isn't started, and looks again an interval later. Without it, it starts. */
+  anythingNew?: (row: StoredRoutine) => Promise<boolean>;
   now: Date;
   claimBatchSize: number;
   claimWindowMinutes: number;
@@ -76,6 +84,7 @@ export async function runTickOnce(input: TickOnceInput): Promise<void> {
   // I-R10: a failure here MUST NOT crash the tick — authored-row
   // claims happen unconditionally below. We log to stderr and
   // continue; the next tick will retry.
+  let lookBackAgentIds: string[] = [];
   if (input.getAgents !== undefined) {
     try {
       // getAgents hits the shared pg pool via
@@ -85,7 +94,9 @@ export async function runTickOnce(input: TickOnceInput): Promise<void> {
       // advisory-lock session. Production defaults poolMax=10
       // (packages/database-postgres/src/plugin.ts).
       const agents = await input.getAgents();
-      await input.store.materializeMissing({ agents, now: input.now });
+      const lookBacks = input.lookBacks !== false;
+      if (lookBacks) lookBackAgentIds = onlyTheirs(agents);
+      await input.store.materializeMissing({ agents, now: input.now, lookBacks });
       // TASK-397: re-assert agent ownership BEFORE the claim below, so a row
       // whose stored identity has drifted (created by a teammate, or written
       // before this became agent-derived) fires under the agent's owner in
@@ -103,6 +114,7 @@ export async function runTickOnce(input: TickOnceInput): Promise<void> {
     now: input.now,
     limit: input.claimBatchSize,
     claimWindowMinutes: input.claimWindowMinutes,
+    lookBackAgentIds,
   });
 
   for (const row of claimed) {
@@ -121,6 +133,10 @@ export async function runTickOnce(input: TickOnceInput): Promise<void> {
         });
         continue;
       }
+    }
+    if (input.anythingNew !== undefined && isLookBack(row) && !await input.anythingNew(row)) {
+      await input.store.advance({ agentId: row.agentId, routineId: row.routineId, expectedRevision: row.revision, nextRunAt: null, lastRunAt: input.now });
+      continue;
     }
     let dispatch;
     try {
@@ -198,7 +214,10 @@ export interface TickLoopInput {
    * reason — existing tests can omit it and only exercise the
    * authored-row path.
    */
-  getAgents?: () => Promise<Array<{ agentId: string; ownerUserId: string }>>;
+  getAgents?: () => Promise<PersonalAgent[]>;
+  /** Both threaded through likewise. */
+  lookBacks?: boolean;
+  anythingNew?: (row: StoredRoutine) => Promise<boolean>;
   cleanup?: () => Promise<void>;
   clock: Clock;
   /** TASK-1041: where a failed election is reported, in codes only. plugin.ts passes its init logger. */
@@ -245,6 +264,8 @@ export async function runTickLoop(input: TickLoopInput): Promise<void> {
               if (input.getAgents !== undefined) {
                 tickInput.getAgents = input.getAgents;
               }
+              if (input.lookBacks !== undefined) tickInput.lookBacks = input.lookBacks;
+              if (input.anythingNew !== undefined) tickInput.anythingNew = input.anythingNew;
               await runTickOnce(tickInput);
             } catch (err) {
               process.stderr.write(

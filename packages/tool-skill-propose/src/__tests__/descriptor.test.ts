@@ -1,59 +1,88 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { SKILL_PROPOSE_DESCRIPTOR, SKILL_PROPOSE_TOOL_NAME } from '../descriptor.js';
 
-describe('SKILL_PROPOSE_DESCRIPTOR', () => {
-  it('is a sandbox tool named skill_propose with a path input', () => {
-    expect(SKILL_PROPOSE_DESCRIPTOR.name).toBe(SKILL_PROPOSE_TOOL_NAME);
-    expect(SKILL_PROPOSE_TOOL_NAME).toBe('skill_propose');
-    expect(SKILL_PROPOSE_DESCRIPTOR.executesIn).toBe('sandbox');
-    const props = SKILL_PROPOSE_DESCRIPTOR.inputSchema.properties as Record<string, unknown>;
-    expect(props.path).toBeDefined();
-    expect(SKILL_PROPOSE_DESCRIPTOR.inputSchema.required).toContain('path');
+const { name, description = '', inputSchema, executesIn, activityPhrase = '' } = SKILL_PROPOSE_DESCRIPTOR;
+const properties = inputSchema.properties as Record<string, { type: string; description: string }>;
+const everyWord = [description, ...Object.values(properties).map((p) => p.description)].join('\n');
+
+describe('the skill_propose descriptor', () => {
+  it('is short enough to arrive whole', () => {
+    // Claude's CLI passes on the first 2,048 characters, and the end of this one says what an answer means.
+    expect(description.length).toBeLessThanOrEqual(2048);
   });
 
-  it('carries the spawn-time-discovery guidance (next-turn availability, do not invoke now)', () => {
-    const d = SKILL_PROPOSE_DESCRIPTOR.description ?? '';
-    expect(d).toMatch(/next turn|next message/i);
-    expect(d).toMatch(/not.*invoke it now|Do not try to invoke it now/i);
+  it('is a sandbox tool that takes a draft, whether it was asked for, and what it replaces', () => {
+    expect([name, SKILL_PROPOSE_TOOL_NAME]).toEqual(['skill_propose', 'skill_propose']);
+    expect(executesIn).toBe('sandbox');
+    expect(inputSchema).toMatchObject({
+      type: 'object',
+      properties: { path: { type: 'string' }, asked: { type: 'boolean' }, replaces: { type: 'string' } },
+      required: ['path', 'asked'],
+      additionalProperties: false,
+    });
   });
 
-  it('carries the propose-time JIT hint (reach comes from connectors; approval/key)', () => {
-    const d = SKILL_PROPOSE_DESCRIPTOR.description ?? '';
-    // The model must tell the user about approval / a key when reach is involved.
-    expect(d).toMatch(/key/i);
-    expect(d).toMatch(/approv/i);
+  it('says that nothing is saved until the person says yes', () => {
+    expect(description).toMatch(/nothing is saved unless they say yes/i);
+    expect(description).toMatch(/never say .*saved/i);
   });
 
-  it('is tier-agnostic: names .skill-draft + points at the operating notes, never hard-codes /ephemeral (TASK-165)', () => {
-    const d = SKILL_PROPOSE_DESCRIPTOR.description ?? '';
-    const pathDesc =
-      (SKILL_PROPOSE_DESCRIPTOR.inputSchema.properties as { path?: { description?: string } }).path
-        ?.description ?? '';
-    // The draft root is dynamic (durable mount or ephemeral fallback); the live
-    // path is told to the model in the per-session operating note, so the static
-    // descriptor must NOT bake in a tier-specific root.
-    expect(d).not.toMatch(/\/ephemeral\b/);
-    expect(pathDesc).not.toMatch(/\/ephemeral\b/);
-    expect(d).toMatch(/\.skill-draft/);
-    expect(d).toMatch(/operating notes/i);
-    expect(pathDesc).toMatch(/\.skill-draft/);
+  // Who else reads the chat decides that, and only the host knows who does.
+  it('leaves what to tell them to the answer', () => {
+    expect(description).toMatch(/^- offered: .*`next` says what to tell them/m);
+    expect(description).not.toMatch(/the card is there|say so|one sentence/i);
   });
 
-  it('documents the cap-free frontmatter contract (name, integer version, connectors[]; NO capabilities block) — TASK-100', () => {
-    const d = SKILL_PROPOSE_DESCRIPTOR.description ?? '';
-    expect(d).toMatch(/\bname\b/);
-    expect(d).toMatch(/NOT "id"/);
-    expect(d).toMatch(/INTEGER/);
-    // The model references connectors, not a capabilities block.
-    expect(d).toMatch(/connectors:/);
-    expect(d).toMatch(/connector_propose|ax-connector-creator/);
-    // It must STEER AWAY from writing a capabilities block (rejected now).
-    expect(d).toMatch(/not write a "?capabilities"? block|REJECTED/i);
+  // Someone who wants to teach a job hasn't asked for it to be done: it may send an email.
+  it('writes down what the person asks for without doing it, and offers its own idea only after doing it well', () => {
+    expect(description).toMatch(/they ask for a skill, or want to teach you one/i);
+    expect(description).toMatch(/what they told you/i);
+    expect(description).toMatch(/ask about .*missing/i);
+    expect(description).toMatch(/don’t do the job just to write it down/i);
+    expect(description).toMatch(/your own idea.*corrected how you do a job.*said that it is right.*will come back.*same reply.*without asking in words.*card is the question.*once in a chat/i);
+    expect(everyWord).not.toMatch(/job .*first/i);
   });
 
-  it('carries a non-empty activityPhrase (<=40 chars)', () => {
-    expect(SKILL_PROPOSE_DESCRIPTOR.activityPhrase).toBeTruthy();
-    expect(SKILL_PROPOSE_DESCRIPTOR.activityPhrase!.length).toBeGreaterThan(0);
-    expect(SKILL_PROPOSE_DESCRIPTOR.activityPhrase!.length).toBeLessThanOrEqual(40);
+  it('liking the result is not asking for a skill', () => {
+    // What a person asked for waits on them on Today. The agent's own idea is a quiet line there.
+    const { asked } = SKILL_PROPOSE_DESCRIPTOR.inputSchema.properties as { asked: { description: string } };
+    expect(asked.description).toMatch(/true only if.*asked for a skill.*liked how you did the job.*false/i);
+  });
+
+  it('says how to change a card that is waiting, and when to leave it', () => {
+    expect(description).toMatch(/if they say no, or say nothing, leave it/i);
+    // Changing the draft alone changes nothing that the person sees.
+    expect(description).toMatch(/if they want it different, or correct the job again.*call this again with the same title.*card shows it only then/i);
+    // Without it, a card that changes a saved skill would become one that adds a second.
+    expect(description).toMatch(/same title, and the same `replaces` if it had one/i);
+    expect(properties['replaces']?.description).toMatch(/they have saved/i);
+  });
+
+  it('shows how a draft looks: a title, a description and the steps, and nothing else', () => {
+    expect(description).toMatch(/^title: /m);
+    expect(description).toMatch(/^description: /m);
+    expect(description).toMatch(/60 characters/);
+    expect(description).toMatch(/240 characters/);
+    // What the card doesn't show isn't saved, so nobody is taught to write it.
+    expect(everyWord).not.toMatch(/connector|version|capabilit|^name:/im);
+    // A skill it offers can only be used later, and by every agent of the person.
+    expect(everyWord).not.toMatch(/next turn/i);
+  });
+
+  it('tells the agent to change a skill, not to add a near-copy', () => {
+    expect(description).toMatch(/`replaces`/);
+    expect(properties['replaces']?.description).toMatch(/id/);
+  });
+
+  // The home is a setting of the sandbox. Its path is in the agent's operating notes.
+  it('names the draft folder but not the home it is in', () => {
+    expect(description).toMatch(/\.skill-draft\/<id>\/SKILL\.md/);
+    expect(everyWord).toMatch(/operating notes/);
+    expect(everyWord).not.toMatch(/\/(files|ephemeral|tmp)\b/);
+  });
+
+  // Everyone who can use the agent sees the line, and the offer is one person's.
+  it('says nothing of a skill while it runs', () => {
+    expect(activityPhrase).toBe('Working');
   });
 });

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { ChatEndHistory } from './chat-end-history.js';
+import { faultLogFields } from '@ax/core';
 import {
   createIpcClient,
   IpcRequestError,
@@ -25,6 +26,7 @@ import { decisionResolvedTurn } from './decision-turn.js';
 import { composeHostNoteMessage } from './host-note-turn.js';
 import { buildEgressAllowedNote } from './egress-note.js';
 import { createInboxLoop, type InboxLoopEntry } from './inbox-loop.js';
+import { materializeFetchedSkills } from './fetched-skills.js';
 import { materializeInstalledSkillsFromEnv } from './installed-skills.js';
 import { createLocalDispatcher, type LocalDispatcher } from './local-dispatcher.js';
 import { materializeUploads, scratchUploadsDir, type MaterializedUpload } from './materialize-uploads.js';
@@ -32,7 +34,7 @@ import { buildSystemPrompt } from './prompt-engine.js';
 import { writeProxyCaFromEnv } from './proxy-ca-from-env.js';
 import { setupProxy, type ProxyStartup } from './proxy-startup.js';
 import { scaffoldPythonVenv } from './python-venv.js';
-import { createSkillProposeExecutor } from './skill-propose-executor.js';
+import { createSkillProposeExecutor, removeOldDrafts } from './skill-propose-executor.js';
 import {
   replaceWholeTranscript,
   restoreTranscriptForResume,
@@ -66,7 +68,8 @@ import {
 // Exit codes (the spawning host branches on these):
 //   0 — chat completed normally (inbox returned cancel; loop drained).
 //   1 — terminated abnormally (loop threw, IPC errored after retries, etc.).
-//   2 — fatal during bootstrap (missing env, initial tool.list failure).
+//   2 — fatal during bootstrap (missing env, initial tool.list failure, a
+//       skills folder that can't be used).
 //
 // Boot-failure paths (return 2 before the IPC client is built, or before the
 // loop starts) exit WITHOUT firing `event.chat-end`. That's fine — the
@@ -91,7 +94,7 @@ export interface RunnerDeps {
   env: RunnerEnv;
   /** The frozen per-session agent config the orchestrator wrote. */
   agentConfig: SessionGetConfigResponse['agentConfig'];
-  /** Host tool catalog, already filtered against `agentConfig.allowedTools`
+  /** Host tool catalog, already filtered by the agent's scope (`allowedTools`, `mcpConfigIds`)
    *  and with `agentConfig.disallowedTools` removed. */
   tools: ToolListResponse['tools'];
   /** Executors for tools marked `executesIn: 'sandbox'`. */
@@ -512,8 +515,8 @@ async function runRunnerInner(
 
   // Week 9.5: fetch the frozen agent config the orchestrator wrote when it
   // resolved this session's agent. We do this BEFORE tool.list so we can
-  // filter the catalog defensively against `allowedTools` even if the
-  // host's tool-dispatcher (Task 7) hasn't filtered yet.
+  // filter the catalog by the agent's scope even if the host's
+  // tool-dispatcher (Task 7) didn't.
   //
   // The bearer token in env.authToken is the SAME token the host used to
   // mint this session — the IPC server resolves it to ctx.sessionId, and
@@ -577,6 +580,20 @@ async function runRunnerInner(
     await client.close();
     return 2;
   }
+
+  // The person's own skills and the company's, beside the connectors and
+  // built-ins already on disk. Started here, once the session is known to be
+  // readable, so a runner that waited for a person asks as that person's
+  // session. It runs alongside the Python environment and the uploads below, and
+  // is awaited before anything looks in the skills folder. A skill that won't
+  // load never fails the chat. A folder that can't be used does, as it would for
+  // the connectors in it.
+  const skillsFetched = materializeFetchedSkills(client, env.claudeConfigDir).catch(
+    (err: unknown) => ({ err }),
+  );
+
+  // An outsider's turn can't write there, and reads what is left until one that can.
+  if (env.userFilesReadOnly !== true) await removeOldDrafts(env.userFilesRoot);
 
   // Create a session-scoped Python venv in the scratch root so the agent's
   // `pip install` + `import` Just Work. The image bakes a relocatable, pre-
@@ -665,6 +682,16 @@ async function runRunnerInner(
   };
   await materializeUploadsForConversation();
 
+  // Once, for as long as this process runs: a changed list gets a new sandbox.
+  const fetchedSkills = await skillsFetched;
+  if ('err' in fetchedSkills) {
+    process.stderr.write(
+      `${JSON.stringify({ event: 'skills_folder_failed', ...faultLogFields(fetchedSkills.err) })}\n`,
+    );
+    await client.close();
+    return 2;
+  }
+
   // Transcript session id used to LOCATE the transcript for the loop's
   // durability wait AND for the turn-end turnId reads. Starts as the resume id
   // (if any); set to the loop's own session id on its first init. Distinct from
@@ -702,15 +729,15 @@ async function runRunnerInner(
     return 2;
   }
 
-  // Defensive client-side filter against agentConfig.allowedTools when it
-  // is non-empty. An empty allow-list means "no per-agent restriction"
-  // (orchestrator default); a non-empty list overrides what the host
-  // returned. This is belt-and-suspenders against the dispatcher filter
-  // (Task 7) — if either the host or runner mis-orders a refactor, the
-  // tool catalog the loop sees is still bounded.
-  if (agentConfig.allowedTools.length > 0) {
-    const allow = new Set(agentConfig.allowedTools);
-    tools = tools.filter((t) => allow.has(t.name));
+  // The agent's tool scope again, on what the host answered: if the host's own filter (`filterByAgentScope` in
+  // @ax/mcp-client) is ever skipped, the catalog the loop sees is still bounded. The rule is the same one. Only an agent
+  // with NEITHER list is unlimited; no tools listed but some `mcpConfigIds` means no host tools of its own. The
+  // orchestrator does write that: an outsider's turn gets none of the tools it adds for the agent's own people.
+  const { allowedTools, mcpConfigIds } = agentConfig;
+  if (allowedTools.length > 0 || mcpConfigIds.length > 0) {
+    tools = tools.filter(({ name }) =>
+      name.startsWith('mcp.') ? mcpConfigIds.some((id) => name.startsWith(`mcp.${id}.`)) : allowedTools.includes(name),
+    );
   }
 
   // Catalog hygiene: drop tools the agent's tool policy DENIES (frozen onto
@@ -761,14 +788,13 @@ async function runRunnerInner(
     );
   }
   // TASK-74 — skill_propose executor (sandbox-executed, like artifact_publish):
-  // reads the agent's draft under `<home>/.skill-draft/<id>/`, validates it, and
-  // ships it to the host gate over the skill.propose IPC action. The draft root is
-  // the agent's home, so drafts persist across sessions (TASK-165 / §7); scope is
-  // host-derived.
+  // reads the agent's draft under `<scratch>/.skill-draft/<id>/`, validates it, and
+  // offers it to the person over the skill.propose IPC action. Never the agent's
+  // home, which other people's turns can read. Scope is host-derived.
   if (tools.some((t) => t.name === SKILL_PROPOSE_TOOL_NAME && t.executesIn === 'sandbox')) {
     localDispatcher.register(
       SKILL_PROPOSE_TOOL_NAME,
-      createSkillProposeExecutor({ userFilesRoot: env.userFilesRoot, client }),
+      createSkillProposeExecutor({ scratchRoot: env.ephemeralRoot, client, toldSkills: fetchedSkills.told }),
     );
   }
 
@@ -1296,6 +1322,16 @@ async function runRunnerInner(
   // (the loop's `hasLocalTranscript` seam) as the guard — the transcript, if
   // any, is the one the loop's transcript source finds on local disk.
   let resumeSessionId = runnerSessionId;
+  // The host has this conversation's transcript, and we failed to put it back. The
+  // loop then answers without it, and nothing of what it writes may be sent: the host
+  // takes a transcript that doesn't start with its own rows as a rewritten one, and
+  // puts it in their place. The next sandbox gets the whole record again, without
+  // what was said in this one. An empty store, or a transcript another runner wrote,
+  // is no failure: the new one is sent.
+  let transcriptNotRestored = false;
+  /** The session whose transcript goes to the host, or null if none does. */
+  const sessionToShip = (): string | null =>
+    conversationId === null || transcriptNotRestored ? null : transcriptSessionId;
   if (runnerSessionId !== null) {
     let resumable: boolean;
     if (conversationId !== null) {
@@ -1316,6 +1352,8 @@ async function runRunnerInner(
         process.stderr.write(
           `runner: restoreTranscriptForResume failed; starting fresh: ${err instanceof Error ? err.message : String(err)}\n`,
         );
+        process.stderr.write(`${JSON.stringify({ event: 'transcript_not_restored' })}\n`);
+        transcriptNotRestored = true;
         resumable = false;
       }
     } else {
@@ -1438,8 +1476,8 @@ async function runRunnerInner(
           const verdict = await generatedFilePolicy.preToolUse(call.name, call.input, call.id);
           if (verdict.decision === 'allow') return { kind: 'allow' };
           if (verdict.decision === 'hold') return { kind: 'held' };
-          // A gate the runner never heard from decided nothing; the host's
-          // no (in production, its own gate failing closed) did.
+          // `unavailable`: the runner never heard from the gate, or the host
+          // said that it could not check. See `GateVerdict`.
           return { kind: verdict.cause === 'unavailable' ? 'unavailable' : 'denied' };
         },
         attached: async (call, chip) => {
@@ -1490,6 +1528,7 @@ async function runRunnerInner(
     tools.some((tool) => tool.name === UPDATE_IDENTITY_TOOL_NAME),
     // TASK-1122: the sandbox mounted the home read-only (an outsider's turn).
     env.userFilesReadOnly === true,
+    fetchedSkills.listFailed === true,
   );
 
   /**
@@ -1502,12 +1541,13 @@ async function runRunnerInner(
    * a piece of state whose whole point is that one path owns it.
    */
   async function replaceTranscript(): Promise<void> {
-    if (transcriptSessionId === null || conversationId === null) return;
+    const sessionId = sessionToShip();
+    if (sessionId === null) return;
     try {
       const shipped = await replaceWholeTranscript({
         client,
         source: transcriptSource,
-        sessionId: transcriptSessionId,
+        sessionId,
       });
       if (shipped.outcome === 'no-transcript') return;
       transcriptShipState = {
@@ -1562,11 +1602,12 @@ async function runRunnerInner(
       // new lines append as opaque rows in the host store, its source of truth,
       // O(1) per turn. The transcript is durable once the host accepts the
       // append/resync, so that is when the runner session binds (F2a).
-      if (transcriptSessionId !== null && conversationId !== null) {
+      const sessionId = sessionToShip();
+      if (sessionId !== null) {
         const shipped = await shipTranscriptDelta({
           client,
           source: transcriptSource,
-          sessionId: transcriptSessionId,
+          sessionId,
           state: transcriptShipState,
         });
         transcriptShipState = {
@@ -1758,11 +1799,12 @@ async function runRunnerInner(
     try {
       // TASK-67: `shipTranscriptDelta` is a noop when the per-turn ship already
       // sent everything (no new complete line past sentOffset).
-      if (transcriptSessionId !== null && conversationId !== null) {
+      const sessionId = sessionToShip();
+      if (sessionId !== null) {
         const shipped = await shipTranscriptDelta({
           client,
           source: transcriptSource,
-          sessionId: transcriptSessionId,
+          sessionId,
           state: transcriptShipState,
         });
         transcriptShipState = {

@@ -50,10 +50,10 @@ function frameBytes(chunk: StreamChunk): number {
 export const SWEEP_INTERVAL_MS = 30_000;
 
 // Ceiling on how many distinct pending approval cards we retain per
-// conversation. A turn proposes at most a handful of cap-bearing skills; this
-// bound just stops a pathological loop (an agent re-proposing endlessly) from
+// conversation. A turn asks for at most a handful of connectors; this
+// bound just stops a pathological loop (an agent asking endlessly) from
 // growing the per-conversation card list without limit. Oldest is dropped on
-// overflow. Cards are keyed by skillId, so a re-proposal of the SAME skill
+// overflow. Cards are keyed by connectorId, so asking for the SAME connector
 // updates in place and never counts twice (see appendPermissionCard).
 const MAX_PENDING_CARDS_PER_CONV = 16;
 
@@ -179,20 +179,21 @@ export interface ChunkBuffer {
    * raised during the cold-boot window (every gated turn cold-spawns a runner
    * pod, and the SSE GET races that boot) would otherwise be lost forever — and
    * the orchestrator's per-conversation dedup then suppresses re-emission, so
-   * the pending cap-skill becomes permanently un-approvable (TASK-82).
+   * the question could never be answered (TASK-82).
    *
-   * Skill cards are keyed by `conversationId` (the SSE skill match key — the
-   * firing ctx carries the real conversationId; its reqId is fresh) + `skillId`
-   * (a re-proposal of the same skill replaces in place — never duplicates).
+   * Connector cards are keyed by `conversationId` (their SSE match key — the
+   * firing ctx carries the real conversationId; its reqId is fresh) + the
+   * `connectorId` (asking for the same one again replaces in place — never
+   * duplicates).
    * A replace is stamped with a FRESH `raisedAt`, because a re-proposal is a
    * fresh need: that stamp is what lets a grant outrank a durable "Not now"
    * the person gave earlier (TASK-444).
    * Host cards are keyed by the routing `reqId` carried on the payload (the SSE
-   * host match key) + host. Unlike the chunk/phase/turn-error slots, skill
-   * cards are NOT reaped by the IDLE_TTL sweep — a pending approval legitimately
-   * outlives the turn (the human may take minutes) and is only cleared by
-   * `evictPermissionCard` on grant or by conversation eviction. Host cards ride
-   * the turn and are dropped by `evictReqId` at the turn boundary.
+   * host match key) + host. Unlike the chunk/phase/turn-error slots, connector
+   * cards are NOT reaped by the IDLE_TTL sweep — a pending approval
+   * legitimately outlives the turn (the human may take minutes) and is only
+   * cleared by `evictConnectorCard` once answered or by conversation eviction. Host cards ride the turn and are dropped by
+   * `evictReqId` at the turn boundary.
    */
   appendPermissionCard(
     key: string,
@@ -214,9 +215,9 @@ export interface ChunkBuffer {
     owner?: { userId: string; agentId: string },
   ): void;
   /**
-   * Snapshot of pending skill cards for a conversation, in insertion order,
-   * each with the instant it was raised beside it. Empty when none. The SSE
-   * handler replays these on stream open, keyed by conversationId.
+   * Snapshot of pending connector cards for a conversation, in
+   * insertion order, each with the instant it was raised beside it. Empty when
+   * none. The SSE handler replays these on stream open, keyed by conversationId.
    *
    * `raisedAt` is OUR bookkeeping and does not go on the wire — the caller
    * writes `card` and nothing else. It is here because the one caller has to
@@ -233,7 +234,7 @@ export interface ChunkBuffer {
    * conversation and agent it was raised on (TASK-373).
    *
    * This is what lets a grant outlive the stream it arrived on: the Today queue
-   * reads it on mount, so a skill grant raised while the workspace
+   * reads it on mount, so a connector asked for while the workspace
    * was closed is waiting when the person opens it.
    *
    * HOST CARDS ARE DELIBERATELY EXCLUDED. They are turn-scoped, and a host
@@ -268,14 +269,12 @@ export interface ChunkBuffer {
    * connection reqId.
    */
   tailHostCards(reqId: string): readonly PermissionRequest[];
-  /**
-   * Drop one pending conversation-keyed card by its skillId. Called when the
-   * grant is applied (the card is resolved — replaying it would re-prompt for
-   * an already-approved skill). Idempotent.
-   */
-  evictPermissionCard(conversationId: string, subjectId: string): void;
-  /** Drop all pending skill cards for a conversation. Called on conversation
-   *  delete. Idempotent. */
+  /** Drop one pending connector card: its agent has the connector now
+   *  (connector-cards.ts). Only the card raised at `raisedAt`: one asked again
+   *  since the caller read it is a new question, and stays. Idempotent. */
+  evictConnectorCard(conversationId: string, connectorId: string, raisedAt: number): void;
+  /** Drop all pending connector cards for a conversation. Called on
+   *  conversation delete. Idempotent. */
   evictConversationCards(conversationId: string): void;
   /** Stop the sweep timer. Safe to call multiple times. */
   dispose(): void;
@@ -314,6 +313,11 @@ export interface ChunkBufferOptions {
   shellMaxAgeMs?: number;
 }
 
+/** Two conversation-keyed cards that ask about the same connector. */
+function sameSubject(a: PermissionRequest, b: PermissionRequest): boolean {
+  return a.kind === 'connector' && b.kind === 'connector' && a.connectorId === b.connectorId;
+}
+
 export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
   const now = opts.now ?? (() => Date.now());
   const setIntervalFn = opts.setInterval ?? setInterval;
@@ -327,16 +331,17 @@ export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
   // Durable pending-card stores, separate from the chunk ring so the IDLE_TTL
   // sweep (which reaps chunk/phase/turn-error entries) never drops a pending
   // approval card out from under a human who hasn't decided yet (TASK-82).
-  //   - skillCards: conversationId → ordered list of pending skill cards
-  //     (the SSE skill match key). Cleared only on grant / conversation delete.
+  //   - conversationCards: conversationId → ordered list of pending connector
+  //     cards (their SSE match key). Cleared only once answered / on
+  //     conversation delete.
   //   - hostCards: routing reqId → ordered list of pending host cards (the SSE
   //     host match key). Cleared by evictReqId at the turn boundary.
   //
-  // Skill cards carry a `raisedAt` instant alongside the card rather
+  // These carry a `raisedAt` instant alongside the card rather
   // than on it: the card object itself is what the SSE replay hands the
   // browser, and this is host bookkeeping the grants route compares against a
   // durable decline marker (TASK-444).
-  const skillCards = new Map<
+  const conversationCards = new Map<
     string,
     { card: PermissionRequest; raisedAt: number }[]
   >();
@@ -402,6 +407,21 @@ export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
       // Never minted a content seq (only a phase, or an empty entry) → no
       // cursor worth preserving; drop it outright.
       map.delete(reqId);
+    }
+  }
+
+  /** Forget the conversation's pending cards that `match`. */
+  function dropCards(conversationId: string, match: (card: PermissionRequest, raisedAt: number) => boolean): void {
+    const list = conversationCards.get(conversationId);
+    if (list === undefined) return;
+    const next = list.filter(({ card, raisedAt }) => !match(card, raisedAt));
+    if (next.length === 0) {
+      conversationCards.delete(conversationId);
+      // Drop the owner with the last card, or the map grows forever with
+      // entries pointing at nothing.
+      cardOwners.delete(conversationId);
+    } else {
+      conversationCards.set(conversationId, next);
     }
   }
 
@@ -525,21 +545,19 @@ export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
     evictReqId(reqId) {
       map.delete(reqId);
       // Host cards are turn-scoped (the reactive egress wall is per-session),
-      // so the turn boundary drops them. Skill cards are NOT keyed by reqId and
-      // intentionally survive (the pending approval outlives the turn).
+      // so the turn boundary drops them. Connector cards are NOT keyed
+      // by reqId and intentionally survive (the pending approval outlives the turn).
       hostCards.delete(reqId);
     },
 
     appendPermissionCard(key, card, owner) {
       if (typeof key !== 'string' || key.length === 0) return;
-      // Skill cards are conversationId-matched and kept in a per-conversation
-      // replay list. De-dupe by skillId so a re-proposal replaces in place
-      // rather than stacking a second prompt for the same skill.
-      if (card.kind === 'skill') {
-        const list = skillCards.get(key) ?? [];
-        const idx = list.findIndex(
-          (e) => e.card.kind === 'skill' && e.card.skillId === card.skillId,
-        );
+      // Connector cards are conversationId-matched and kept in a
+      // per-conversation replay list. De-dupe by what they ask for, so asking
+      // again replaces in place rather than stacking a second prompt.
+      if (card.kind === 'connector') {
+        const list = conversationCards.get(key) ?? [];
+        const idx = list.findIndex((e) => sameSubject(e.card, card));
         // A fresh instant on BOTH branches. The replace branch is the one that
         // matters: a re-proposal is the agent asking again, and keeping the
         // original instant there would leave a genuinely re-needed grant
@@ -554,16 +572,13 @@ export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
             list.splice(0, list.length - MAX_PENDING_CARDS_PER_CONV);
           }
         }
-        skillCards.set(key, list);
+        conversationCards.set(key, list);
         // Record (or refresh) the owner. Only for conversation-keyed cards:
         // host cards are turn-scoped and never enumerated by user.
         if (owner !== undefined) cardOwners.set(key, owner);
         return;
       }
-      // Anything that is neither a skill nor a host card is dropped, never
-      // stored. Slice 2c removed the in-chat connector card (an agent-proposed
-      // connector now goes to the workspace admins), so a `kind:'connector'`
-      // card from an older peer must not be buffered, replayed or enumerated.
+      // A kind this build doesn't know is dropped, never stored.
       if (card.kind !== 'host') return;
       // Host card.
       const list = hostCards.get(key) ?? [];
@@ -584,7 +599,7 @@ export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
     },
 
     tailPermissionCardEntries(conversationId) {
-      const list = skillCards.get(conversationId);
+      const list = conversationCards.get(conversationId);
       if (list === undefined) return [];
       // A copy, like every other tail: the caller must not be able to reach
       // back into the stored list.
@@ -599,7 +614,7 @@ export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
         card: PermissionRequest;
         raisedAt: number;
       }[] = [];
-      for (const [conversationId, list] of skillCards) {
+      for (const [conversationId, list] of conversationCards) {
         const owner = cardOwners.get(conversationId);
         // No owner → not attributable → not enumerable. Falling back to
         // "show it to whoever asked" is exactly the leak this map exists to
@@ -623,25 +638,16 @@ export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
       return list.slice();
     },
 
-    evictPermissionCard(conversationId, subjectId) {
-      const list = skillCards.get(conversationId);
-      if (list === undefined) return;
-      const next = list.filter(
-        ({ card: c }) => !(c.kind === 'skill' && c.skillId === subjectId),
+    evictConnectorCard(conversationId, connectorId, raisedAt) {
+      dropCards(
+        conversationId,
+        (c, at) => c.kind === 'connector' && c.connectorId === connectorId && at === raisedAt,
       );
-      if (next.length === 0) {
-        skillCards.delete(conversationId);
-        // Drop the owner with the last card, or the map grows forever with
-        // entries pointing at nothing.
-        cardOwners.delete(conversationId);
-      } else {
-        skillCards.set(conversationId, next);
-      }
     },
 
     evictConversationCards(conversationId) {
-      skillCards.delete(conversationId);
-      // Drop the owner with the cards, exactly as `evictPermissionCard` does
+      conversationCards.delete(conversationId);
+      // Drop the owner with the cards, exactly as `evictConnectorCard` does
       // with its LAST card. Otherwise a conversation that ever held a pending
       // card leaks one `{userId, agentId}` entry into a long-lived host
       // process (conversation delete is the caller, via plugin.ts) — and,

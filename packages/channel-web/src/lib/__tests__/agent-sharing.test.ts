@@ -157,7 +157,6 @@ function agent(over: Partial<AdminAgent>): AdminAgent {
     allowedTools: [],
     mcpConfigIds: [],
     model: 'm',
-    skillAttachments: [],
     connectorAttachments: [],
     createdAt: '',
     updatedAt: '',

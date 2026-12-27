@@ -19,7 +19,7 @@
 //
 // Two fast-paths:
 //   * `disabled` names — defence in depth, and nothing more than that.
-//     `main.ts` loads only `ALLOWED_SDK_BUILTINS` (the SDK's `tools` option)
+//     `session-options.ts` loads only `ALLOWED_SDK_BUILTINS` (the SDK's `tools` option)
 //     and names every other known built-in in `disallowedTools`, which the SDK
 //     documents as removing them from the model's context so they "cannot be
 //     used" (sdk.d.ts:3209-3212). The model therefore never emits a call for

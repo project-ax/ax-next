@@ -46,7 +46,9 @@
  * cannot. `__tests__/server-import-extensions.test.ts` checks the whole
  * server-reachable graph rather than trusting this note.
  */
+import { titleOf } from '@ax/skills-parser';
 import { fenceLine } from './fence-line.js';
+import { isSkillId } from './skill-id.js';
 import { stripMcpToolPrefix } from './tool-name.js';
 import {
   connectorToolLabel,
@@ -110,6 +112,8 @@ export interface WorkspaceToolCall {
    * `workspace-api.ts` exactly as it did before.
    */
   detail?: string | undefined;
+  /** The id of the skill this call opens, from {@link stepSkill}. */
+  skill?: string | undefined;
   /**
    * What the agent was setting out to do with this call, in one plain line
    * ("Working out the leg motion with a script."): the host's summary of the
@@ -163,6 +167,21 @@ export interface WorkspaceStep {
   doing?: string;
   /** See {@link WorkspaceToolCall.intent}: what the agent meant this step to do. */
   intent?: string;
+  /**
+   * The id of the skill it opened. `text` calls the skill what its id says;
+   * a page that knows its title says that instead ({@link nameSkill}).
+   */
+  skill?: string;
+  /**
+   * No row and no count (see {@link isHidden}). It still travels, so that the
+   * summary the agent gave it goes to the steps it also stood for.
+   */
+  hidden?: true;
+  /**
+   * A row but no count: a skill that didn't open and that we can't name. "Used
+   * a skill, skill" says nothing, and the row has it.
+   */
+  uncounted?: true;
 }
 
 /**
@@ -532,6 +551,21 @@ export function stepDetail(input: unknown): string | undefined {
 /** A summary is one short line; anything longer is not the summary we asked for. */
 export const STEP_INTENT_MAX_CHARS = 120;
 
+/**
+ * The skill a call opens, or `undefined` for any other call and for an input
+ * that names no skill. Both runners call the tool `Skill`: the Claude SDK's
+ * takes `{ skill }`, the AI SDK one's `{ name }`. The CLI also takes the slash
+ * of a slash command, and opens the same skill.
+ */
+export function stepSkill(toolName: string, input: unknown): string | undefined {
+  if (toolName !== 'Skill' || input === null || typeof input !== 'object') return undefined;
+  const { skill, name } = input as Record<string, unknown>;
+  const asked = skill ?? name;
+  if (typeof asked !== 'string') return undefined;
+  const id = asked.trim().replace(/^\//, '');
+  return isSkillId(id) ? id : undefined;
+}
+
 /** Suffixes that make a row say what state it is in, rather than implying one. */
 const STATUS_SUFFIX: Record<Exclude<WorkspaceStepStatus, 'done'>, string> = {
   // "in progress", not "running": a program runs, a person's errand is in
@@ -560,6 +594,20 @@ function stepName(call: WorkspaceToolCall, connectors: ConnectorNames | undefine
   );
 }
 
+/** How a step says it opened a skill. Only one that did open was "used". */
+function skillWords(title: string, status: WorkspaceStepStatus): { text: string; doing: string } {
+  const doing = `Using ${title}`;
+  return { doing, text: status === 'done' ? `Used ${title}` : `${doing} — ${STATUS_SUFFIX[status]}` };
+}
+
+/** The same step, with the title a page has for its skill. */
+export function nameSkill(step: WorkspaceStep, title: string): WorkspaceStep {
+  return { ...step, ...skillWords(title, step.status) };
+}
+
+/** What we call a skill when all we have is its id. */
+export const skillTitleFromId = (id: string): string => titleOf({ id });
+
 /**
  * The panel's one-line title — what a COLLAPSED panel says.
  *
@@ -579,10 +627,13 @@ function stepName(call: WorkspaceToolCall, connectors: ConnectorNames | undefine
  *     summary for that beat and back again on the next call — a flicker on
  *     every step. A turn that is still going stays in the present tense.
  *   * After, what it did, counted kind by kind in the order each came up —
- *     "Read a file, ran 2 commands", as Claude does (Vinay, 2026-11-08). A
+ *     "Read a file, ran 2 commands", as Claude does (Vinay, 2026-11-08).
+ *     Skills come first: "Used 2 skills, ran 3 commands" (2026-12-24). A
  *     panel of one step is just that step — and when that one step failed,
  *     its whole row, status included: "Restarting with dev services — didn't
- *     finish" (Vinay, 2026-12-24, TASK-1259).
+ *     finish" (Vinay, 2026-12-24, TASK-1259). So does a panel of nothing but
+ *     skills that didn't open: "Using Ticket triage" alone would sound as if
+ *     one had.
  *   * Then ", N waiting for you" when a step is held, because that one needs
  *     the reader to act.
  *
@@ -611,7 +662,7 @@ export function stepsTitle(
   const current = running ?? (opts.live === true && waiting === 0 ? steps[steps.length - 1] : undefined);
   if (current !== undefined) return `${current.doing ?? baseText(current)}…`;
   if (steps.length === 1 && steps[0]!.status === 'failed') return steps[0]!.text;
-  const base = steps.length === 1 ? baseText(steps[0]!) : summary(steps);
+  const base = steps.length === 1 && steps[0]!.skill === undefined ? baseText(steps[0]!) : summary(steps);
   // A comma, not an interpunct: it has to read as "and also" to somebody who
   // has never thought about typography.
   if (waiting > 0) return `${base}, ${waiting} waiting for you`;
@@ -642,13 +693,25 @@ function midSentence(text: string): string {
   return /^[A-Z][a-z]/.test(text) && !text.includes(' · ') ? text.charAt(0).toLowerCase() + text.slice(1) : text;
 }
 
+/** Whether this step opened a skill. One that failed, was refused or waits didn't. */
+export const isUsedSkill = (step: WorkspaceStep): step is WorkspaceStep & { skill: string } =>
+  step.skill !== undefined && step.status === 'done';
+
 /**
- * What the turn did, counted by kind in the order each kind first came up:
- * "Read a file, ran 2 commands". A tool with no kind of its own names itself
+ * What the turn did: the skills it used, each counted once, then the rest
+ * counted by kind in the order each kind first came up: "Used a skill, read a
+ * file, ran 2 commands". A tool with no kind of its own names itself
  * when it is the only one of its sort ("Saved pelican bike"), however many
  * times it ran; several different ones become "used N tools".
  */
-function summary(steps: readonly WorkspaceStep[]): string {
+function summary(all: readonly WorkspaceStep[]): string {
+  const used = new Set(all.filter(isUsedSkill).map((s) => s.skill)).size;
+  const steps = all.filter((s) => s.skill === undefined && s.uncounted !== true);
+  // Only skills that didn't open. One speaks for all: the one that waits, or the last, with how it ended.
+  if (used === 0 && steps.length === 0) {
+    const waiting = all.find((s) => s.status === 'waiting');
+    return waiting === undefined ? all[all.length - 1]!.text : baseText(waiting);
+  }
   const order: (StepKind | 'other')[] = [];
   const counts = new Map<StepKind | 'other', number>();
   for (const s of steps) {
@@ -665,6 +728,7 @@ function summary(steps: readonly WorkspaceStep[]): string {
     if (distinct.size === 1) return midSentence(baseText(others[0]!));
     return n === 1 ? 'used a tool' : `used ${n} tools`;
   });
+  if (used > 0) parts.unshift(used === 1 ? 'used a skill' : `used ${used} skills`);
   const joined = parts.join(', ');
   return joined.charAt(0).toUpperCase() + joined.slice(1);
 }
@@ -696,6 +760,45 @@ function summary(steps: readonly WorkspaceStep[]): string {
  */
 export const PLUMBING_TOOL_NAMES: ReadonlySet<string> = new Set(['ToolSearch']);
 
+const MEMORY_TOOLS: ReadonlySet<string> = new Set(['memory_recall', 'memory_use']);
+
+/** The name of one of AX's own tools, however the runner spells it. A connector's tool of the same name keeps its prefix. */
+const ownTool = (name: string): string => name.replace(/^mcp__ax-(?:host|sandbox)-tools__/, '');
+
+const isFoundMemory = (call: WorkspaceToolCall): boolean => call.status === 'done' && MEMORY_TOOLS.has(ownTool(call.name));
+
+/** AX's own skills and connectors'. Nobody wrote those for the reader, and they have no page. */
+const isBuiltInSkill = (id: string): boolean => /^[ac]x-/.test(id);
+
+/**
+ * Steps with no row and no count, unless one failed or waits for the reader:
+ *
+ *   * memories it found, which are shown under the reply;
+ *   * a skill that isn't a person's ({@link isBuiltInSkill}), and not while it
+ *     opens either, so the live title keeps what it said before;
+ *   * the offer of a skill, which has a card. That goes for one that failed
+ *     too: the agent says so itself.
+ */
+function isHidden(call: WorkspaceToolCall): boolean {
+  if (isFoundMemory(call)) return true;
+  if (ownTool(call.name) === 'skill_propose') return call.status !== 'waiting' && call.status !== 'settled';
+  return call.skill !== undefined && isBuiltInSkill(call.skill) && (call.status === 'done' || call.status === 'running');
+}
+
+/**
+ * Memories just found, as if the agent still searched: for the end of a reply
+ * that is still being written. The title says "Searching memory…" until the
+ * agent does something else, like it does for any other step. Without this it
+ * would fall back to the step before it, or to nothing. Not while a step with a
+ * row still runs beside it, or waits: the title is that one's.
+ */
+export function stillSearching(calls: readonly WorkspaceToolCall[]): WorkspaceToolCall[] {
+  const shown = calls.filter((call) => isFoundMemory(call) || !(isHidden(call) || PLUMBING_TOOL_NAMES.has(call.name)));
+  const last = shown.at(-1);
+  if (last === undefined || !isFoundMemory(last) || shown.some((call) => call.status === 'running' || call.status === 'waiting')) return [...calls];
+  return calls.map((call) => (call === last ? { ...call, status: 'running' } : call));
+}
+
 export function shapeSteps(
   calls: readonly WorkspaceToolCall[],
   /**
@@ -724,16 +827,22 @@ export function shapeSteps(
     // told what happened.
     const text = call.status === 'done' ? name : `${name} — ${STATUS_SUFFIX[call.status]}`;
     const intent = fenceLine(call.intent ?? null, STEP_INTENT_MAX_CHARS);
+    const skill = call.skill !== undefined && !isBuiltInSkill(call.skill) ? call.skill : undefined;
+    const hidden = isHidden(call);
+    const uncounted = call.name === 'Skill' && skill === undefined && call.status !== 'done';
     steps.push({
       text,
       status: call.status,
       kind,
       doing,
-      ...(detail !== undefined ? { detail } : {}),
+      ...(detail !== undefined && skill === undefined && !hidden ? { detail } : {}),
       ...(intent !== null && intent.length > 0 ? { intent } : {}),
+      ...(skill !== undefined ? { skill, ...skillWords(skillTitleFromId(skill), call.status) } : {}),
+      ...(hidden ? { hidden } : {}),
+      ...(uncounted ? { uncounted } : {}),
     });
   }
-  return { label: stepsTitle(steps), steps };
+  return { label: stepsTitle(steps.filter((s) => s.hidden !== true)), steps };
 }
 
 /**
@@ -757,6 +866,8 @@ export function applyToolUse(
     activityPhrase?: string | undefined;
     /** Already through {@link stepDetail} — see {@link WorkspaceToolCall.detail}. */
     detail?: string | undefined;
+    /** Already through {@link stepSkill}. */
+    skill?: string | undefined;
   },
 ): WorkspaceToolCall[] {
   const next: WorkspaceToolCall = {
@@ -764,6 +875,7 @@ export function applyToolUse(
     name: frame.toolName,
     phrase: frame.activityPhrase,
     detail: frame.detail,
+    skill: frame.skill,
     status: 'running',
   };
   const at = calls.findIndex((c) => c.id === frame.toolCallId);

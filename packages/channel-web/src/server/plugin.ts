@@ -190,10 +190,6 @@ export function createChannelWebServerPlugin(
         'conversations:delete',
         'conversations:set-title',
         'agent:invoke',
-        // JIT (TASK-36) — the permission-decision endpoint applies a
-        // user-approved capability grant via the orchestrator. Orchestrator +
-        // channel-web always co-deploy in presets/k8s, so this is a hard dep.
-        'agent:apply-capability-grant',
         // Phase 3 — attachments & artifacts.
         'attachments:store-temp',
         'attachments:commit',
@@ -220,20 +216,6 @@ export function createChannelWebServerPlugin(
         // only two callers — the untrusted runner can't reach this hook over
         // IPC).
         'proxy:add-host',
-        // TASK-42 — the Settings "Connections" surface composes a per-(user,
-        // agent) merged skills read here (the BFF — it can't live in @ax/skills
-        // without forming a @ax/skills → agents:resolve boot cycle). channel-web
-        // always co-deploys with @ax/skills in presets/k8s, so these are hard
-        // deps. detach-for-user is host-internal: this CSRF-gated route is its
-        // only caller (the untrusted runner can't reach it over IPC).
-        'skills:list',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
-        // TASK-126 — the same surface's self-install (POST
-        // /api/chat/connections/:agentId/skills). Called ungated, like
-        // its detach sibling, and host-internal for the same reason. Was
-        // undeclared until TASK-770's guard found it.
-        'skills:attach-for-user',
       ],
       optionalCalls: [
         { hook: 'agents:can-manage-routines', degradation: 'standing routine approval is unavailable; decisions remain once-only' },
@@ -630,14 +612,6 @@ export function createChannelWebServerPlugin(
         // missing from this list. The manifest-declarations guard test now
         // keeps the list and the code in step.
         {
-          // The permission-decision route: an approved card for an agent's
-          // OWN authored skill draft is granted server-side through here.
-          // Also the My Skills early approval (no conversation).
-          hook: 'agent:apply-authored-capability-grant',
-          degradation:
-            'an approval card is only ever applied as a catalog grant (authored skill drafts cannot be approved from chat); the My Skills early-approval route answers 501 not-supported',
-        },
-        {
           // Connectors tab Add (TASK-739/761).
           hook: 'agents:attach-connector',
           degradation:
@@ -817,6 +791,7 @@ export function createChannelWebServerPlugin(
         'chat:turn-error',
         'chat:permission-request',
         'memory:conversation-activity',
+        'skills:offered',
       ],
     },
 
@@ -879,15 +854,16 @@ export function createChannelWebServerPlugin(
       );
 
       // Permission-card fill — stores the pending JIT approval card per
-      // conversation (skill) / reqId (host) so an SSE handler that connects
-      // AFTER the card fired replays it on connect (TASK-82). Without this, a
+      // conversation (connector) / reqId (host) so an SSE handler that
+      // connects AFTER the card fired replays it on connect (TASK-82). Without this, a
       // card raised during the cold-boot window (every gated turn cold-spawns a
       // runner pod, and the SSE GET races that boot) is delivered ONLY to an
       // already-attached live subscriber — and dropped otherwise. The
       // orchestrator's per-conversation dedup then suppresses re-emission, so the
-      // pending cap-skill becomes permanently un-approvable. The card is cleared
-      // on grant (permission-decision) / conversation delete; host cards ride the
-      // turn boundary. The card carries only public manifest data — no secret.
+      // question could never be answered. A connector card is cleared once its
+      // agent has the connector (`connector-cards.ts`) and on conversation
+      // delete; host cards ride the turn boundary. The card carries only public
+      // data — no secret.
       bus.subscribe<PermissionRequest & { reqId?: string }>(
         'chat:permission-request',
         `${PLUGIN_NAME}/permission-card-fill`,
@@ -943,12 +919,9 @@ export function createChannelWebServerPlugin(
       // automatically by @ax/http-server's subscriber on state-changing
       // methods. See routes-chat.ts for per-endpoint details.
       //
-      // TASK-82 — pass card-eviction hooks so a resolved grant (or a deleted
-      // conversation) drops the pending approval card from the replay buffer,
-      // preventing a re-prompt on a later SSE (re)connect.
+      // TASK-82 — pass the card-eviction hook so a deleted conversation drops
+      // its pending approval cards from the replay buffer.
       const chatRouteUnregisters = await registerChatRoutes(bus, initCtx, {
-        onCardResolved: (conversationId, skillId) =>
-          localBuffer.evictPermissionCard(conversationId, skillId),
         onConversationDeleted: (conversationId) =>
           localBuffer.evictConversationCards(conversationId),
       });
@@ -1023,17 +996,11 @@ export function createChannelWebServerPlugin(
         unregisterRoutes.push(route.unregister);
       }
 
-      // TASK-42 — the Settings "Connections" surface. GET returns the per-(user,
-      // agent) merged skills list (default + agent-global + per-user); DELETE
-      // detaches one user-added skill. Both derive identity from the auth cookie
-      // (server-forced) and gate the agent via agents:resolve (ACL → 404, no
-      // existence leak). Ships with its consumer (the ConnectionsTab) in the
-      // same PR (I3 — no half-wired surface).
       // TASK-54 — the Settings "Allowed sites" panel (host-grants list/revoke,
-      // the durable twin of the reactive wall — design P3/P6) rides on the
-      // Connections-surface BFF handlers + ctx, shipping with its consumer (the
-      // ConnectorsTab Allowed-sites section) in the same PR (I3 — no half-wired
-      // surface).
+      // the durable twin of the reactive wall — design P3/P6). Identity comes
+      // from the auth cookie (server-forced) and agents:resolve gates the agent
+      // (ACL → 404, no existence leak). Ships with its consumer in the same PR
+      // (I3 — no half-wired surface).
       // TASK-406 — the Settings "Remembered sites" panel: the tool-policy
       // web_extract allowlist (deliberately NOT the allowed-sites /
       // host-grants surface above — approving a page read must not also
@@ -1043,7 +1010,6 @@ export function createChannelWebServerPlugin(
 
       const connections = makeConnectionsHandlers({ bus, initCtx });
       for (const route of [
-        { method: 'GET' as const, path: '/api/chat/connections/:agentId', handler: connections.get },
         // Exact route, registered before any pattern route that could
         // shadow it (same reasoning as /api/chat/allowed-sites below).
         {
@@ -1055,25 +1021,6 @@ export function createChannelWebServerPlugin(
           method: 'DELETE' as const,
           path: '/api/chat/remembered-sites/:host',
           handler: rememberedSites.revoke,
-        },
-        // TASK-126 — Skills app-store: the every-user global-catalog read (the
-        // "Not installed" shelf) + the self-install attach route. Both ship with
-        // their consumer (SkillsAppStore) in the same PR (I3 — no half-wired
-        // surface).
-        {
-          method: 'GET' as const,
-          path: '/api/chat/catalog-skills',
-          handler: connections.listCatalog,
-        },
-        {
-          method: 'POST' as const,
-          path: '/api/chat/connections/:agentId/skills',
-          handler: connections.attach,
-        },
-        {
-          method: 'DELETE' as const,
-          path: '/api/chat/connections/:agentId/skills/:skillId',
-          handler: connections.detach,
         },
         // The flat, all-agents view (the Settings one-list panel): every grant the
         // user owns across all their agents. Registered as an EXACT route, so it

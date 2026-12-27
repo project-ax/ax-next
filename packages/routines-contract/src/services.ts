@@ -317,7 +317,15 @@ export const RoutineDeleteDefaultOutputSchema = z.object({}).strict();
 export const RoutineSetAgentDefaultEnabledInputSchema = RoutineListInputSchema.extend({ defaultRoutineId: RoutineOpaqueStringSchema, enabled: z.boolean() }).strict();
 export const RoutineSetAgentDefaultEnabledOutputSchema = z.object({}).strict();
 export const RoutineListAgentDefaultsInputSchema = RoutineListInputSchema;
-export const RoutineListAgentDefaultsOutputSchema = z.object({ defaults: z.array(z.object({ defaultRoutineId: RoutineOpaqueStringSchema, name: RoutineEditableShape.name, enabled: z.boolean() }).strict()) }).strict();
+/**
+ * `enabled` is this agent's own switch. `workspaceEnabled` is the admin's, over it: off means off
+ * for every agent, whatever `enabled` says. `available`: whether it ever runs for this agent as it
+ * is now. The weekly look-back doesn't when anybody but its owner can use the agent.
+ */
+export const RoutineListAgentDefaultsOutputSchema = z.object({ defaults: z.array(z.object({
+  defaultRoutineId: RoutineOpaqueStringSchema, name: RoutineEditableShape.name,
+  enabled: z.boolean(), workspaceEnabled: z.boolean(), available: z.boolean(),
+}).strict()) }).strict();
 
 export type RoutineKey = z.output<typeof RoutineKeySchema>;
 export type RoutineListInput = z.output<typeof RoutineListInputSchema>;

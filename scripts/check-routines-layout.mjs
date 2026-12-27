@@ -151,13 +151,17 @@ try {
                 defaults: [
                   {
                     defaultRoutineId: 'skill-reflection',
-                    name: 'Skill reflection',
+                    name: 'skill-reflection',
                     enabled: true,
+                    workspaceEnabled: true,
+                    available: true,
                   },
                   {
                     defaultRoutineId: 'heartbeat',
                     name: 'Heartbeat',
                     enabled: true,
+                    workspaceEnabled: true,
+                    available: true,
                   },
                 ],
               }
@@ -299,20 +303,14 @@ try {
       });
     }
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.getByRole('button', { name: 'Advanced', exact: true }).click();
     await page
-      .getByRole('tab', { name: 'Self-improvement', exact: true })
-      .click();
-    await page
-      .getByRole('switch', { name: 'Skill self-improvement for Caveman' })
+      .getByRole('switch', { name: 'Suggest skills', exact: true })
       .waitFor();
     await page
       .getByRole('switch', { name: 'Heartbeat', exact: true })
       .waitFor();
-    await page.waitForFunction(
-      (el) => el.getAttribute('aria-selected') === 'true',
-      await page.getByRole('tab', { name: 'Self-improvement', exact: true }).elementHandle(),
-    );
-    for (const name of ['Skill self-improvement for Caveman', 'Heartbeat']) {
+    for (const name of ['Suggest skills', 'Heartbeat']) {
       await page.waitForFunction(
         (el) => !el.disabled && el.checked,
         await page.getByRole('switch', { name, exact: true }).elementHandle(),
@@ -320,7 +318,7 @@ try {
     }
     await settle(page);
     await page.screenshot({
-      path: `${evidence}/${label}-${theme}-self-improvement-test-data.png`,
+      path: `${evidence}/${label}-${theme}-advanced-test-data.png`,
       fullPage: true,
     });
     assert.equal(errors.length, 0, errors.join('\n'));

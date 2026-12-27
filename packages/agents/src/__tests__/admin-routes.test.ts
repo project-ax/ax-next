@@ -50,11 +50,6 @@ function makeBody(overrides: Partial<AgentInput> = {}): AgentInput {
   };
 }
 
-interface SerializedSkillAttachment {
-  skillId: string;
-  credentialBindings: Record<string, string>;
-}
-
 interface SerializedAgent {
   id: string;
   ownerId: string;
@@ -65,7 +60,6 @@ interface SerializedAgent {
   mcpConfigIds: string[];
   model: string;
   runner: string;
-  skillAttachments: SerializedSkillAttachment[];
   connectorAttachments: string[];
 }
 
@@ -842,226 +836,6 @@ describe('@ax/agents admin routes', () => {
   });
 
   // -------------------------------------------------------------------------
-  // PATCH /admin/agents/:id/skill-attachments
-  // -------------------------------------------------------------------------
-
-  it('PATCH /admin/agents/:id/skill-attachments with valid attachments → 200 with updated agent', async () => {
-    const cookie = await signIn(stack);
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      {
-        cookie,
-        body: {
-          // TASK-100 — a skill declares no credential slots, so the attachment
-          // carries no bindings.
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: {} },
-          ],
-        },
-      },
-    );
-    expect(r.status).toBe(200);
-    const agent = (r.body as { agent: SerializedAgent }).agent;
-    expect(agent.skillAttachments).toEqual([
-      { skillId: 'github', credentialBindings: {} },
-    ]);
-  });
-
-  it('PATCH /admin/agents/:id/skill-attachments with two cap-free skills → 200 ok', async () => {
-    const cookie = await signIn(stack);
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      {
-        cookie,
-        body: {
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: {} },
-            { skillId: 'openai', credentialBindings: {} },
-          ],
-        },
-      },
-    );
-    expect(r.status).toBe(200);
-    const agent = (r.body as { agent: SerializedAgent }).agent;
-    expect(agent.skillAttachments).toHaveLength(2);
-  });
-
-  it('PATCH /admin/agents/:id/skill-attachments with orphan binding → 400 binding-orphan', async () => {
-    const cookie = await signIn(stack);
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      {
-        cookie,
-        body: {
-          skillAttachments: [
-            { skillId: 'github', credentialBindings: { UNKNOWN_SLOT: 'ref' } },
-          ],
-        },
-      },
-    );
-    expect(r.status).toBe(400);
-    expect((r.body as { code: string }).code).toBe('binding-orphan');
-  });
-
-  it('PATCH /admin/agents/:id/skill-attachments with nonexistent skill id → 400 skill-not-found', async () => {
-    const cookie = await signIn(stack);
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      {
-        cookie,
-        body: {
-          skillAttachments: [
-            { skillId: 'notareal-skill', credentialBindings: {} },
-          ],
-        },
-      },
-    );
-    expect(r.status).toBe(400);
-    expect((r.body as { code: string }).code).toBe('skill-not-found');
-  });
-
-  it('PATCH /admin/agents/:id/skill-attachments — two cap-free skills coexist → 200', async () => {
-    // TASK-100 — a skill declares no credential slots, so attaching two skills is
-    // never a slot collision; the attachments carry no bindings.
-    const cookie = await signIn(stack);
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      {
-        cookie,
-        body: {
-          skillAttachments: [
-            { skillId: 'linear-a', credentialBindings: {} },
-            { skillId: 'linear-b', credentialBindings: {} },
-          ],
-        },
-      },
-    );
-    expect(r.status).toBe(200);
-  });
-
-  it('PATCH /admin/agents/:id/skill-attachments over the zod max(20) limit → 400', async () => {
-    const cookie = await signIn(stack);
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    const overLimit = Array.from({ length: 21 }, () => ({
-      skillId: 'github',
-      credentialBindings: {},
-    }));
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      {
-        cookie,
-        body: { skillAttachments: overLimit },
-      },
-    );
-    expect(r.status).toBe(400);
-  });
-
-  it('PATCH /admin/agents/:id/skill-attachments by a NON-OWNER → 403 (agent ACL)', async () => {
-    const cookie = await signIn(stack);
-    // Create agent as admin.
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    // Get a non-admin cookie.
-    const { cookie: cookieB } = await mintSecondUserCookie();
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      {
-        cookie: cookieB,
-        body: { skillAttachments: [] },
-      },
-    );
-    expect(r.status).toBe(403);
-  });
-
-  it('PATCH /admin/agents/:id/skill-attachments missing/invalid body → 400', async () => {
-    const cookie = await signIn(stack);
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    // No body at all (empty — parseAndValidate will try to parse empty Buffer as {}).
-    // Missing required 'skillAttachments' field.
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      {
-        cookie,
-        body: { notTheRightField: [] },
-      },
-    );
-    expect(r.status).toBe(400);
-  });
-
-  it('PATCH /admin/agents/:id/skill-attachments with empty array → 200 + skillAttachments: []', async () => {
-    const cookie = await signIn(stack);
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      {
-        cookie,
-        body: { skillAttachments: [] },
-      },
-    );
-    expect(r.status).toBe(200);
-    const agent = (r.body as { agent: SerializedAgent }).agent;
-    expect(agent.skillAttachments).toEqual([]);
-  });
-
-  // -------------------------------------------------------------------------
   // connectorAttachments (TASK-107). Written only via agents:attach-connector /
   // agents:detach-connector (TASK-799 removed the admin list-replace route).
   // -------------------------------------------------------------------------
@@ -1077,7 +851,8 @@ describe('@ax/agents admin routes', () => {
     );
   });
 
-  it('TASK-799: PATCH /admin/agents/:id/connector-attachments is gone → 404, nothing written', async () => {
+  // The list-replace route: a connector is added one at a time (TASK-799).
+  it('PATCH /admin/agents/:id/connector-attachments is gone → 404, nothing written', async () => {
     const cookie = await signIn(stack);
     const created = await http(stack.port, 'POST', '/admin/agents', {
       cookie,
@@ -1096,57 +871,6 @@ describe('@ax/agents admin routes', () => {
     expect((show.body as { agent: SerializedAgent }).agent.connectorAttachments).toEqual([]);
   });
 
-  // -------------------------------------------------------------------------
-  // Non-admin OWNER attachment (owner-scoped): a user may attach their OWN
-  // connectors/skills to their OWN agents — since TASK-827 that includes a
-  // shared-key (workspace) connector, directly or pulled in by a skill. The
-  // agent-ownership ACL is the hook's.
-  // -------------------------------------------------------------------------
-
-  it('skill-attachments: a non-admin OWNER may attach their OWN user-scoped skill → 200', async () => {
-    const { cookie } = await mintSecondUserCookie();
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    // 'my-skill' is USER-SCOPED — it resolves only because the route now passes
-    // ownerUserId: actor.id to skills:resolve. (Before that fix this 400'd with
-    // skill-not-found, silently breaking non-admin skill attachment.)
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      { cookie, body: { skillAttachments: [{ skillId: 'my-skill', credentialBindings: {} }] } },
-    );
-    expect(r.status).toBe(200);
-    expect((r.body as { agent: SerializedAgent }).agent.skillAttachments).toEqual([
-      { skillId: 'my-skill', credentialBindings: {} },
-    ]);
-  });
-
-  it('TASK-827: a non-admin OWNER may attach a skill that pulls in a shared-key (workspace) connector → 200', async () => {
-    const { cookie } = await mintSecondUserCookie();
-    const created = await http(stack.port, 'POST', '/admin/agents', {
-      cookie,
-      body: makeBody(),
-    });
-    const id = (created.body as { agent: SerializedAgent }).agent.id;
-    // 'ws-skill' references the workspace connector (skills:resolve stub).
-    const r = await http(
-      stack.port,
-      'PATCH',
-      `/admin/agents/${id}/skill-attachments`,
-      { cookie, body: { skillAttachments: [{ skillId: 'ws-skill', credentialBindings: {} }] } },
-    );
-    // Anyone may add a shared-key connector to their own agent (TASK-827), so a
-    // skill that pulls one in is no wider. Who may READ the shared key is
-    // decided at read time (credentials:authorize-global:account, TASK-697).
-    expect(r.status).toBe(200);
-    expect((r.body as { agent: SerializedAgent }).agent.skillAttachments).toEqual([
-      { skillId: 'ws-skill', credentialBindings: {} },
-    ]);
-  });
   it('GET /admin/agents/models follows models:get-policy: its allowed list and its Default', async () => {
     await stack.harness.close({ onError: () => {} });
     stack = await bootStack({

@@ -38,6 +38,7 @@ import { WorkspaceShell } from '../WorkspaceShell';
 import { rail as railFixture } from './rail-fixture';
 import { pickAgent } from './sidebar-helpers';
 
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     '@/lib/workspace-api',
@@ -58,12 +59,14 @@ vi.mock('@/lib/workspace-api', async () => {
       tasks: vi.fn(async () => ({ tasks: [], unavailableAgents: [] })),
       rail: vi.fn(async () => railFixture()),
       revokeGrant: vi.fn(),
-      // TASK-444: turning a skill or connector grant down now records the
+      // TASK-444: turning a connector grant down records the
       // refusal, so `GrantRow` reaches for this. Left off, the row catches the
       // `TypeError` and STAYS — which is the honest failure, and would make
       // the refusal case below fail for a reason that has nothing to do with
       // presence routing.
       declineGrant: vi.fn(async () => ({ declined: true })),
+      // Add on a connector that needs nothing more is this one call.
+      attachConnector: vi.fn(async () => ({ attached: true, changed: true })),
       sendMessage: vi.fn(),
       streamReply: vi.fn(async () => {}),
     },
@@ -97,31 +100,21 @@ const QUILL = agentRow('a-quill', 'Quill');
 const SCOUT = agentRow('a-scout', 'Scout');
 
 /**
- * A skill grant whose key is ALREADY SAVED. Deliberate: with nothing to type,
- * Connect is live on first render and answering it is exactly one POST, which
- * is what the "one POST either way" assertions below can count.
+ * Connectors that need nothing more: Add is live on first render and answering
+ * is exactly one POST, which is what the "one POST either way" assertions below
+ * can count. The second is raised by the OTHER agent — the queue-only half of a
+ * sum.
  */
-const linearSkill = (): PermissionRequest => ({
-  kind: 'skill',
-  skillId: 'linear',
-  description: 'File and read Linear issues',
-  hosts: ['api.linear.app'],
-  slots: [{ slot: 'api_key', kind: 'api-key', account: 'linear', haveExisting: true }],
-});
+const linear = (): PermissionRequest => ({ kind: 'connector', connectorId: 'linear', name: 'Linear', needs: 'nothing' });
+const notion = (): PermissionRequest => ({ kind: 'connector', connectorId: 'notion', name: 'Notion', needs: 'nothing' });
 
 /**
- * A SECOND subject, raised by the OTHER agent — the queue-only half of a sum.
- * A different skill id rather than a `host`, because `raise` deliberately drops
- * a host wall while a connector grant is open and that rule is not what these
- * tests are about.
+ * A blocked site. A connector's row stays in its thread behind another tab (its
+ * sign-in opens there), so the rule about a hidden tab is a site's to show, and
+ * so is "two agents, one question".
  */
-const notionSkill = (): PermissionRequest => ({
-  kind: 'skill',
-  skillId: 'notion',
-  description: 'Read and write Notion pages',
-  hosts: ['api.notion.com'],
-  slots: [{ slot: 'api_key', kind: 'api-key', account: 'notion', haveExisting: true }],
-});
+const site = (): PermissionRequest => ({ kind: 'host', host: 'example.org', sessionId: 's-1' });
+const LINEAR_ROW = 'grant-connector:a-quill:linear';
 
 /** `document.visibilityState`, stubbed for the file and reset per test. */
 let visibility: 'visible' | 'hidden' = 'visible';
@@ -151,7 +144,7 @@ function renderAt(path: string) {
 /** The thread's out-of-band grant region. Absent when presence says queue. */
 const threadRegion = () => screen.queryByTestId('thread-grants');
 
-const grantRows = () => screen.queryAllByTestId('grant-skill:linear');
+const grantRows = () => screen.queryAllByTestId(LINEAR_ROW);
 
 /**
  * The sidebar's "waiting on you" badge — the number, or `null` when the badge
@@ -180,6 +173,7 @@ beforeEach(() => {
     agent: id === 'a-scout' ? SCOUT : QUILL,
     conversationId: 'cnv-1',
     thread: [{ kind: 'user' as const, id: 't1', text: 'file my open issues' }],
+    connectorAsks: [{ connectorId: 'linear', followed: false }],
     decisions: { status: 'ok' as const },
     past: [],
     memory: { rules: { status: 'unavailable', doc: null } },
@@ -191,7 +185,7 @@ beforeEach(() => {
   grantsMock.mockReset();
   grantsMock.mockResolvedValue({
     grants: [
-      { conversationId: 'cnv-1', agentId: 'a-quill', request: linearSkill() },
+      { conversationId: 'cnv-1', agentId: 'a-quill', request: linear() },
     ],
   });
 });
@@ -205,7 +199,7 @@ describe('the thread takes the grant when the human is there', () => {
     renderAt('/workspace/agents/a-quill');
 
     expect(await screen.findByTestId('thread-grants')).toBeInTheDocument();
-    expect(screen.getByText('Connect Linear')).toBeInTheDocument();
+    expect(screen.getByText('Let Quill use Linear?')).toBeInTheDocument();
     // One grant, drawn once on the site that is mounted. Today is not on
     // screen — the shell renders one view at a time — and the store still
     // holds the single row both sites read from.
@@ -256,8 +250,8 @@ describe('the badge counts a grant the thread is holding', () => {
   it('counts the queue-only grant and the thread-routed one alike', async () => {
     grantsMock.mockResolvedValue({
       grants: [
-        { conversationId: 'cnv-1', agentId: 'a-quill', request: linearSkill() },
-        { conversationId: 'cnv-2', agentId: 'a-scout', request: notionSkill() },
+        { conversationId: 'cnv-1', agentId: 'a-quill', request: linear() },
+        { conversationId: 'cnv-2', agentId: 'a-scout', request: notion() },
       ],
     });
 
@@ -269,7 +263,7 @@ describe('the badge counts a grant the thread is holding', () => {
     // subtracted the routed grant would say `1` here and still badge something,
     // so "the badge is present" alone would not have caught it.
     expect(grantRows()).toHaveLength(1);
-    expect(screen.queryByTestId('grant-skill:notion')).toBeNull();
+    expect(screen.queryByTestId('grant-connector:a-scout:notion')).toBeNull();
     expect(pendingBadge()).toHaveTextContent('2');
   });
 
@@ -280,14 +274,11 @@ describe('the badge counts a grant the thread is holding', () => {
       the shape of the intended tick-down: the number falls when the question
       is ANSWERED, not when it is merely displayed somewhere else.
     */
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), { status: 200 }),
-    );
     renderAt('/workspace/agents/a-quill');
     await screen.findByTestId('thread-grants');
     expect(pendingBadge()).toHaveTextContent('1');
 
-    fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
     await waitFor(() => expect(pendingBadge()).toBeNull());
   });
@@ -318,7 +309,7 @@ describe('everything else is the queue alone', () => {
   it('draws it in the queue on Today, and in no thread', async () => {
     renderAt('/workspace');
 
-    expect(await screen.findByTestId('grant-skill:linear')).toBeInTheDocument();
+    expect(await screen.findByTestId(LINEAR_ROW)).toBeInTheDocument();
     expect(threadRegion()).toBeNull();
   });
 
@@ -332,6 +323,7 @@ describe('everything else is the queue alone', () => {
   });
 
   it("does not draw it in a hidden tab, however right the route is", async () => {
+    grantsMock.mockResolvedValue({ grants: [{ conversationId: 'cnv-1', agentId: 'a-quill', request: site() }] });
     visibility = 'hidden';
     renderAt('/workspace/agents/a-quill');
 
@@ -344,6 +336,7 @@ describe('everything else is the queue alone', () => {
 
 describe('presence is continuous, not sampled when the grant arrived', () => {
   it('takes the card out of the thread when the tab is hidden, and puts it back', async () => {
+    grantsMock.mockResolvedValue({ grants: [{ conversationId: 'cnv-1', agentId: 'a-quill', request: site() }] });
     renderAt('/workspace/agents/a-quill');
     await screen.findByTestId('thread-grants');
 
@@ -392,8 +385,8 @@ describe('the render site itself', () => {
         onRetryApprovals={vi.fn()}
         grants={[
           {
-            key: 'skill:linear',
-            request: linearSkill(),
+            key: 'connector:a-quill:linear',
+            request: linear(),
             agentId: 'a-quill',
             conversationId: 'cnv-1',
           },
@@ -425,24 +418,16 @@ describe('the render site itself', () => {
 });
 
 describe('one grant, two render sites, never two live copies', () => {
-  /** The one POST a skill grant makes when its key is already saved. */
-  function okPost() {
-    return vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
-  }
-
-  const decisionPosts = (spy: ReturnType<typeof okPost>) =>
-    spy.mock.calls.filter((c) =>
-      String(c[0]).includes('/api/chat/permission-decision'),
-    );
+  const attachMock = vi.mocked(workspaceApi.attachConnector);
+  beforeEach(() => {
+    attachMock.mockClear();
+  });
 
   it('answering in the thread clears it from the queue too, with one POST', async () => {
-    const fetchSpy = okPost();
     renderAt('/workspace/agents/a-quill');
     await screen.findByTestId('thread-grants');
 
-    fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
     // The store is the single source of truth, so the row leaving it is the
     // row leaving BOTH sites. A thread that kept its own copy would still
@@ -450,20 +435,19 @@ describe('one grant, two render sites, never two live copies', () => {
     await waitFor(() =>
       expect(getWorkspaceGrantSnapshot().grants).toHaveLength(0),
     );
-    expect(decisionPosts(fetchSpy)).toHaveLength(1);
+    expect(attachMock).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(threadRegion()).toBeNull());
 
     fireEvent.click(screen.getByRole('button', { name: /today/i }));
     await waitFor(() =>
-      expect(screen.queryByTestId('grant-skill:linear')).toBeNull(),
+      expect(screen.queryByTestId(LINEAR_ROW)).toBeNull(),
     );
     // Exactly one POST for the whole journey — the second site answering
     // nothing is the point.
-    expect(decisionPosts(fetchSpy)).toHaveLength(1);
+    expect(attachMock).toHaveBeenCalledTimes(1);
   });
 
   it('answering in the queue clears it from the thread too, with one POST', async () => {
-    const fetchSpy = okPost();
     // POSITIVE CONTROL FIRST. Visit the thread and watch the card arrive, so
     // that finding it gone at the end means "the answer reached here" and not
     // "the thread never drew grants at all" — which is what this assertion
@@ -472,8 +456,8 @@ describe('one grant, two render sites, never two live copies', () => {
     await screen.findByTestId('thread-grants');
 
     fireEvent.click(screen.getByRole('button', { name: /today/i }));
-    await screen.findByTestId('grant-skill:linear');
-    fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+    await screen.findByTestId(LINEAR_ROW);
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
     await waitFor(() =>
       expect(getWorkspaceGrantSnapshot().grants).toHaveLength(0),
@@ -484,15 +468,13 @@ describe('one grant, two render sites, never two live copies', () => {
       await screen.findByPlaceholderText('Message Quill'),
     ).toBeInTheDocument();
     expect(threadRegion()).toBeNull();
-    expect(decisionPosts(fetchSpy)).toHaveLength(1);
+    expect(attachMock).toHaveBeenCalledTimes(1);
   });
 
-  it('turning it down in the thread turns it down in the queue, with no decision POST', async () => {
-    // A refusal is RECORDED as a refusal (TASK-444) and is still not a
-    // decision: nothing is granted, so `/api/chat/permission-decision` must
-    // stay untouched. What it does do is reach both sites, which is the claim
-    // this file is here for.
-    const fetchSpy = okPost();
+  it('turning it down in the thread turns it down in the queue, and adds nothing', async () => {
+    // A refusal is RECORDED as a refusal (TASK-444) and adds nothing to the
+    // agent. What it does do is reach both sites, which is the claim this file
+    // is here for.
     renderAt('/workspace/agents/a-quill');
     await screen.findByTestId('thread-grants');
 
@@ -500,10 +482,10 @@ describe('one grant, two render sites, never two live copies', () => {
 
     await waitFor(() => expect(threadRegion()).toBeNull());
     expect(getWorkspaceGrantSnapshot().grants).toHaveLength(0);
-    expect(decisionPosts(fetchSpy)).toHaveLength(0);
+    expect(attachMock).not.toHaveBeenCalled();
     expect(vi.mocked(workspaceApi.declineGrant)).toHaveBeenCalledWith(
       'a-quill',
-      'skill',
+      'connector',
       'linear',
     );
   });
@@ -512,12 +494,14 @@ describe('one grant, two render sites, never two live copies', () => {
     // The two producers meet at `raise`, which replaces on the SUBJECT key.
     // If identity were the (subject, agent) pair instead, a re-raise carrying
     // a different agent would add a row — and the thread and the queue would
-    // then be showing two live copies of one question.
+    // then be showing two live copies of one question. (A connector's subject
+    // includes its agent: workspace-grant-store.test.ts.)
+    grantsMock.mockResolvedValue({ grants: [{ conversationId: 'cnv-1', agentId: 'a-quill', request: site() }] });
     renderAt('/workspace/agents/a-quill');
     await screen.findByTestId('thread-grants');
 
     act(() => {
-      workspaceGrantActions.raise(linearSkill(), {
+      workspaceGrantActions.raise(site(), {
         conversationId: 'cnv-1',
         agentId: 'a-scout',
       });

@@ -331,10 +331,9 @@ export async function openSessionImpl(
     await fs.mkdir(ephemeralDir, { recursive: true, mode: 0o700 });
 
     // Skill discovery is SOLELY via the read-only user projection
-    // ($CLAUDE_CONFIG_DIR/skills/, 0555 — materialized below from
-    // input.installedSkills + the authored-draft union): the runner passes
-    // `settingSources: ['user']`, so nothing in the runner's cwd or the
-    // agent's home is a skill source.
+    // ($CLAUDE_CONFIG_DIR/skills/, 0555, filled below from
+    // input.installedSkills): the runner passes `settingSources: ['user']`, so
+    // nothing in the runner's cwd or the agent's home is a skill source.
 
     // Phase 1 (skill-install): materialize installed-skill SKILL.md bodies
     // into $CLAUDE_CONFIG_DIR/skills/<id>/SKILL.md. The SDK's 'user' source

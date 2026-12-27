@@ -10,19 +10,20 @@
  * conversation id and streamed A's reply into B's pane.
  *
  * This test starts a send for agent A, switches to agent B before the POST
- * resolves, then lets A's send (and its mocked SSE reply) land — and asserts
- * none of it painted onto agent B's pane.
+ * resolves, then lets A's send land — and asserts that A's reply isn't even
+ * streamed, and nothing of it painted onto agent B's pane.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { workspaceApi, type StreamHandlers } from '@/lib/workspace-api';
+import { workspaceApi } from '@/lib/workspace-api';
 import { UserProvider } from '@/lib/user-context';
 import { resetDraftsForTest } from '@/lib/workspace-draft-store';
 import { WorkspaceShell } from '../WorkspaceShell';
 import { rail as railFixture } from './rail-fixture';
 import { pickAgent } from './sidebar-helpers';
 
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     '@/lib/workspace-api',
@@ -149,34 +150,19 @@ describe('switching agents mid-send', () => {
     await pickAgent('Tern');
     await screen.findByLabelText('Conversation with Tern');
 
-    // Now let A's send resolve, and have the mocked SSE reader push a text
-    // chunk and then hang (never call `onDone`) — the window in which a
-    // reader who never finishes would otherwise sit rendered on screen.
-    let onTextOfStaleStream: ((chunk: string) => void) | undefined;
-    streamMock.mockImplementationOnce(
-      (_reqId: string, handlers: StreamHandlers) =>
-        new Promise<void>(() => {
-          onTextOfStaleStream = handlers.onText;
-        }),
-    );
+    // Now let A's send resolve, far enough that A's view would have opened the reply's stream.
     await act(async () => {
       releaseSend?.();
-      // Flush the microtask queue the `.then` continuation runs on, far
-      // enough that `streamFrom` has called `workspaceApi.streamReply` and
-      // captured its handlers above.
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(streamMock).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      onTextOfStaleStream?.('STALE REPLY FROM QUILL');
-    });
+    // Nobody is left there to read it, or to close it. Opening A again picks the reply up.
+    expect(streamMock).not.toHaveBeenCalled();
 
-    // B's pane must still be what is on screen, and none of A's stale reply
-    // may have painted into it.
+    // B's pane must still be what is on screen, with nothing of A's in it.
     await screen.findByLabelText('Conversation with Tern');
-    expect(screen.queryByText('STALE REPLY FROM QUILL')).toBeNull();
+    expect(screen.queryByText('hello from quill thread')).toBeNull();
     expect(screen.getByPlaceholderText('Message Tern')).toBeTruthy();
   });
 

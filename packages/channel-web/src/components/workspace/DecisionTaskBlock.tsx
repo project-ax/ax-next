@@ -21,11 +21,12 @@
  * them as plain React text: no markdown, no HTML, and no attribute built from
  * them. `**bold**` stays two asterisks either side, and `<img>` stays text.
  */
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { CustomSection, InsetBlock, KeyValueList, Text } from '@project-ax/ui';
 import { DecisionScope } from '@/composites/DecisionScope';
 import { TaskProseBox } from '@/composites/TaskProseBox';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
+import { useOverflows } from '@/lib/use-overflows';
 import type { DecisionTask } from '@/lib/workspace-types';
 import { DECISION_REQUEST_PROVENANCE } from './DecisionRequestBlock';
 
@@ -89,28 +90,6 @@ function estimatedTallerThanBox(text: string): boolean {
     if (lines > DECISION_TASK_VISIBLE_LINES) return true;
   }
   return false;
-}
-
-/**
- * Whether the box's content is taller than the box, as the browser laid it
- * out: checked when the text changes and whenever the box resizes, as a
- * narrower window wraps the text sooner. A pixel of rounding isn't overflow.
- * False where nothing is laid out (jsdom reads every height as 0), and
- * measured once where `ResizeObserver` is missing.
- */
-function useOverflows(box: RefObject<HTMLElement | null>, text: string): boolean {
-  const [overflows, setOverflows] = useState(false);
-  useLayoutEffect(() => {
-    const node = box.current;
-    if (node === null) return;
-    const check = () => setOverflows(node.scrollHeight > node.clientHeight + 1);
-    check();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(check);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [box, text]);
-  return overflows;
 }
 
 /**

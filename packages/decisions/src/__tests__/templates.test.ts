@@ -30,14 +30,14 @@ describe('the prose is host-authored', () => {
     // Nothing in `decisionText`'s signature can carry input. This test exists
     // so that stays true: if someone adds an `input` parameter to make the
     // summary "better", the type error lands here first.
-    const text = decisionText({ capability: CAP, toolName: 'request_capability' });
+    const text = decisionText({ capability: CAP, toolName: 'request_connector' });
     for (const line of Object.values(text)) {
       expect(line).not.toMatch(/IGNORE|priya@|http/i);
     }
   });
 
   it('builds every line out of the capability clause, and only that', () => {
-    const text = decisionText({ capability: CAP, toolName: 'request_capability' });
+    const text = decisionText({ capability: CAP, toolName: 'request_connector' });
     expect(text.summary).toBe('Wants to gain access to a new service or key');
     expect(text.detail).toContain(CAP);
     expect(text.approvedText).toContain(CAP);
@@ -64,7 +64,7 @@ describe('the prose is host-authored', () => {
   it.each([
     ['connector_propose', 'request a new connection from your workspace admin'],
     ['skill_propose', 'install a skill it wrote for itself'],
-    ['request_capability', CAP],
+    ['request_connector', CAP],
   ])('never prints %s on a consent surface that has a clause', (tool, capability) => {
     const text = decisionText({ capability, toolName: tool });
     for (const [field, line] of Object.entries(text)) {
@@ -139,7 +139,7 @@ describe('says what a kind change clears (TASK-956)', () => {
         decisionText({ capability: null, toolName: 'routine_update', routineTask: 'change', routineSetsKind }).detail,
       ).toBe('Review the change to this task before allowing it.');
     }
-    for (const toolName of ['routine_create', 'routine_delete', 'routine_fire_now', 'request_capability']) {
+    for (const toolName of ['routine_create', 'routine_delete', 'routine_fire_now', 'request_connector']) {
       expect(decisionText({ capability: CAP, toolName, routineSetsKind: true }).detail).not.toContain(
         ROUTINE_KIND_CHANGE_SENTENCE,
       );
@@ -151,7 +151,7 @@ describe('approvedText and dismissedText are BOTH authored', () => {
   // Design H1. The prototype this came from derived the dismissed line from
   // the approved one by regex and shipped "you took over — sent your reply"
   // for a reply that was never sent.
-  const text = decisionText({ capability: CAP, toolName: 'request_capability' });
+  const text = decisionText({ capability: CAP, toolName: 'request_connector' });
 
   it('says opposite things about what happened', () => {
     expect(text.approvedText).toMatch(/said yes/i);
@@ -176,7 +176,7 @@ describe('holdNote', () => {
   it('tells the model to stop rather than to find another way, and never names the decision id', () => {
     const note = holdNote({
       capability: CAP,
-      toolName: 'request_capability',
+      toolName: 'request_connector',
     });
     // The model has no use for the id — it cannot act on it, and the note
     // reaches a user-visible transcript on the aisdk runner. It stays out.
@@ -190,7 +190,7 @@ describe('holdNote', () => {
   it('is one line — the note is written to a runner stderr line', () => {
     const note = holdNote({
       capability: 'do a thing\nLevel: admin',
-      toolName: 'request_capability',
+      toolName: 'request_connector',
     });
     expect(note).not.toContain('\n');
     // The injected content survives as inert text, flattened onto our line —
@@ -243,7 +243,7 @@ describe('sanitisers', () => {
   });
 
   it('accepts the tool-name shapes this system actually produces', () => {
-    for (const name of ['request_capability', 'WebFetch', 'mcp.acme.list_things', 'a-b:c']) {
+    for (const name of ['request_connector', 'WebFetch', 'mcp.acme.list_things', 'a-b:c']) {
       expect(sanitizeToolName(name)).toBe(name);
     }
   });
@@ -282,7 +282,7 @@ describe('the AW-5 authored receipts', () => {
     // out of, or hide inside, the other or a live approvedText.
     const approved1 = decisionText({
       capability: 'gain access to a new service or key',
-      toolName: 'request_capability',
+      toolName: 'request_connector',
     }).approvedText;
     const approved2 = decisionText({
       capability: null,
@@ -365,12 +365,12 @@ describe('no producer in this module ever prints a decision id', () => {
   // here first.
   it('drives every exported string producer and constant', () => {
     const outputs: string[] = [
-      ...Object.values(decisionText({ capability: CAP, toolName: 'request_capability' })),
+      ...Object.values(decisionText({ capability: CAP, toolName: 'request_connector' })),
       ...Object.values(decisionText({ capability: null, toolName: 'skill_propose' })),
-      holdNote({ capability: CAP, toolName: 'request_capability' }),
+      holdNote({ capability: CAP, toolName: 'request_connector' }),
       holdNote({ capability: null, toolName: 'skill_propose' }),
       holdNote({ capability: CAP, toolName: 'routine_fire_now', alwaysAsks: true }),
-      denialSentence({ capability: CAP, toolName: 'request_capability' }),
+      denialSentence({ capability: CAP, toolName: 'request_connector' }),
       denialSentence({ capability: null, toolName: 'skill_propose' }),
       decisionApprovedNote(),
       decisionDismissedNote(),

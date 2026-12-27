@@ -48,6 +48,14 @@ describe('createToolPolicy', () => {
       });
   });
 
+  it('denies when the host could not check, with the host’s words and without calling it a rule', async () => {
+    const reason = 'We couldn’t check just now. Try again.';
+    const policy = createToolPolicy({ client: fakeClient({ verdict: 'reject', reason, cause: 'unavailable' }) });
+
+    await expect(policy.preToolUse('Bash', { command: 'ls' }, 'call-2'))
+      .resolves.toEqual({ decision: 'deny', reason, cause: 'unavailable' });
+  });
+
   // TASK-239. The reason on this path used to be `err.message` verbatim, which
   // is how `connect failed: ECONNREFUSED` reached the model as policy prose —
   // and, through the persisted tool_result, a person reading the transcript.

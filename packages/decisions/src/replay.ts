@@ -22,8 +22,8 @@ import { routineToolKind } from '@ax/routines-contract';
  * host hook — and no sandbox to run in, because the turn is over. We do NOT
  * try, and we do NOT fabricate a receipt. The approval stands at the gate and
  * the call goes ahead if a later run makes exactly the same request.
- * (`skill_propose` is exactly the parked case; `request_capability` is a
- * host-executed one.)
+ * (`Bash` set to "Ask first" is exactly the parked case; `request_connector` is
+ * a host-executed one.)
  *
  * WHY THE DYNAMIC HOOK NAME IS OK HERE. `bus.call('tool:execute:' + name)` is
  * the documented dynamic-service-hook exception — the same one

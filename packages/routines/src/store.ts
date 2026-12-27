@@ -18,6 +18,8 @@ import { copiedSteps, duplicateName } from './duplicate.js';
 import { createWebhookHealthStore } from './webhook-health.js';
 import { createWebhookAddressStore, unreadableWebhookRoutine, type UnreadableWebhookRoutine } from './webhook-address.js';
 import { createRepeatUpdateStore } from './repeat-updates.js';
+import { DEFAULT_COPY_PREFIX, isLookBack } from './look-back.js';
+import { SKILL_REFLECTION_ROUTINE_NAME } from './reflection-prompt.js';
 
 type DB = Kysely<RoutinesDatabase>;
 type Actor = { actorUserId: string };
@@ -253,8 +255,15 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
    * window from now (an authored row's next run) or after its interval (a
    * default's last run, its due time's base). Every other row in the batch is
    * returned.
+   *
+   * The seeded look-back is due only for the agents in `lookBackAgentIds`, the
+   * ones nobody but their owner can use right now (look-back.ts); without it,
+   * for none. Any other agent's isn't claimed at all, so it stays due and
+   * leaves nothing behind. Its first run after it was seeded or changed is at a
+   * point in its interval worked out from the agent's id, so that a release
+   * doesn't start every agent's at once.
    */
-  claimDue(input: { now: Date; limit: number; claimWindowMinutes: number }): Promise<StoredRoutine[]>;
+  claimDue(input: { now: Date; limit: number; claimWindowMinutes: number; lookBackAgentIds?: readonly string[] }): Promise<StoredRoutine[]>;
   /**
    * A routine's runs, newest first; `limit` is clamped to 1-200. TASK-936: a
    * live routine's runs only when they ran as its current owner, so after a
@@ -311,6 +320,8 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
    * `routines_v1_fires_by_routine`.
    */
   lastCompletedRun(input: RoutineKey & Actor): Promise<Date | null>;
+  /** Whether this person answered any of the agent's tasks at or after `since`; null is ever. */
+  repliedSince(input: { agentId: string; authorUserId: string; since: Date | null }): Promise<boolean>;
   /**
    * TASK-908. Whether `conversationId` is a task check-in's conversation on
    * `agentId`: some run of that agent, open or finished, is bound to it, and
@@ -319,6 +330,14 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
    * reclassify a check-in. Only proven repeat history permits capture.
    */
   isTaskConversation(input: { agentId: string; conversationId: string }): Promise<boolean>;
+  /**
+   * Whether the run in this conversation was accepted as a look-back, whatever
+   * became of its definition. One that nobody wrote it down for may be, so it is.
+   * Null when no run is known there. Runs can share a conversation: then the open
+   * ones decide, and after them the newest, since its sandbox may still be going.
+   * One read, through version 5's index.
+   */
+  isLookBackRun(input: { agentId: string; conversationId: string }): Promise<boolean | null>;
   /**
    * TASK-932. Which of these conversations are check-ins of a task `actorUserId`
    * owns, on `agentId`, for Today's labels: exactly one run of that agent, open or
@@ -339,7 +358,8 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
   getDefault(defaultRoutineId: string): Promise<DefaultRoutineDetailRow | null>;
   listDefaults(): Promise<DefaultRoutineDetailRow[]>;
   deleteDefault(defaultRoutineId: string): Promise<void>;
-  materializeMissing(input: { agents: ReadonlyArray<{ agentId: string; ownerUserId: string }>; now: Date }): Promise<void>;
+  /** `lookBacks: false` leaves out the weekly look-back, so that one isn't overdue already when skills are allowed later. */
+  materializeMissing(input: { agents: ReadonlyArray<{ agentId: string; ownerUserId: string }>; now: Date; lookBacks?: boolean }): Promise<void>;
   refreshStale(input: { now: Date }): Promise<void>;
   /**
    * TASK-397. Moves every routine of each of these user-owned agents to the
@@ -1255,6 +1275,7 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
           revision: raw.revision, req_id: result.reqId, accepted_at: input.now, completed_at: null, trigger_source: input.source,
           // TASK-919: the accepted definition under this lock, never a later edit or caller claim.
           kind: raw.kind,
+          look_back: isLookBack(result.row),
           ...(executorId ? { executor_id: executorId, lease_expires_at: sql<Date>`clock_timestamp() + interval '120 seconds'` } : {}),
           // TASK-936: who the run runs as, the owner read under this row lock (fire.ts runs as
           // accepted.row.ownerUserId), never the actor who asked for it. Nothing moves it later.
@@ -1418,6 +1439,18 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
       // Known repeat runs stay capturable. Every pass, ordinary chats included,
       // reads through version 5's `routines_v1_dispatches_conversation` index.
       return (await taskConversationQuery(db, input).executeTakeFirst()) !== undefined;
+    },
+    async isLookBackRun(input) {
+      const { rows } = await sql<{ look_back: boolean | null }>`
+        SELECT bool_or(run.look_back IS DISTINCT FROM false) AS look_back
+          FROM (
+            SELECT look_back, completed_at, accepted_at = max(accepted_at) OVER () AS newest
+              FROM routines_v1_dispatches
+             WHERE agent_id = ${input.agentId} AND conversation_id = ${input.conversationId}
+          ) run
+         WHERE run.completed_at IS NULL OR run.newest
+      `.execute(db);
+      return rows[0]?.look_back ?? null;
     },
     async tasksForConversations(input) {
       const conversationIds = [...new Set(input.conversationIds)];
@@ -1812,8 +1845,18 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
              AND d.trigger_kind = 'interval'
              AND r.definition_updated_at IS NOT NULL
              AND r.definition_updated_at >= d.updated_at
-             AND COALESCE(r.last_run_at, r.created_at)
-                 + (d.interval_seconds || ' seconds')::interval <= ${input.now}
+             AND (d.name <> ${SKILL_REFLECTION_ROUTINE_NAME} OR r.agent_id = ANY(${[...input.lookBackAgentIds ?? []]}::text[]))
+             -- Some way into the interval, by agent, where all of them would start together otherwise:
+             -- the look-back's first run since it was seeded or changed, and any default's that was
+             -- overdue when it changed (an admin turned it on, or shortened its interval).
+             AND CASE
+                   WHEN (d.name = ${SKILL_REFLECTION_ROUTINE_NAME}
+                         AND (r.last_run_at IS NULL OR r.last_run_at < GREATEST(r.created_at, r.definition_updated_at)))
+                     OR r.definition_updated_at > COALESCE(r.last_run_at, r.created_at) + (d.interval_seconds || ' seconds')::interval
+                     THEN GREATEST(r.created_at, r.definition_updated_at)
+                          + (('x' || substr(md5(r.agent_id), 1, 12))::bit(48)::bigint % d.interval_seconds || ' seconds')::interval
+                   ELSE COALESCE(r.last_run_at, r.created_at) + (d.interval_seconds || ' seconds')::interval
+                 END <= ${input.now}
              AND NOT EXISTS (
                SELECT 1 FROM routines_v1_definitions w
                 WHERE w.agent_id = r.agent_id
@@ -1925,6 +1968,13 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
         .limit(1)
         .executeTakeFirst();
       return row?.fired_at ?? null;
+    },
+
+    async repliedSince(input) {
+      let q = db.selectFrom('routines_v1_replies').select('reply_id')
+        .where('agent_id', '=', input.agentId).where('author_user_id', '=', input.authorUserId);
+      if (input.since !== null) q = q.where('created_at', '>=', input.since);
+      return await q.limit(1).executeTakeFirst() !== undefined;
     },
 
     async recentReplies(input) {
@@ -2061,7 +2111,7 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
            conversation, prompt_body, next_run_at, definition_id, definition_updated_at,
            created_at, updated_at, revision, enabled)
         SELECT
-          a.agent_id, 'default:' || d.default_routine_id, a.owner_user_id,
+          a.agent_id, ${DEFAULT_COPY_PREFIX} || d.default_routine_id, a.owner_user_id,
           d.name, d.description, d.spec_hash,
           d.trigger_spec, NULL, d.active_hours, d.silence_token, d.silence_max,
           d.conversation, d.prompt_body, NULL,
@@ -2071,6 +2121,7 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
           AS a(agent_id, owner_user_id, default_id, revision)
         JOIN default_routines_v1 d ON d.default_routine_id=a.default_id
         WHERE d.enabled
+          AND (${input.lookBacks !== false} OR d.name <> ${SKILL_REFLECTION_ROUTINE_NAME})
           AND NOT EXISTS (
             SELECT 1 FROM routines_v1_definitions r
              WHERE r.agent_id = a.agent_id
@@ -2094,19 +2145,21 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
     async refreshStale(input) {
       await db.transaction().execute(async trx => {
         await lockDefaultControls(trx);
-        const rows = await trx.selectFrom('routines_v1_definitions as r').innerJoin('default_routines_v1 as d', 'd.default_routine_id', 'r.definition_id')
-          .selectAll('r').select(['d.updated_at as source_updated_at']).where(eb => eb.or([eb('r.definition_updated_at', 'is', null), eb('r.definition_updated_at', '<', eb.ref('d.updated_at'))])).forUpdate('r').execute();
-        for (const row of rows) {
-          const source = await trx.selectFrom('default_routines_v1').selectAll().where('default_routine_id', '=', row.definition_id!).executeTakeFirstOrThrow();
-          await trx.updateTable('routines_v1_definitions').set({
-            name: source.name, description: source.description, spec_hash: source.spec_hash,
-            schedule_spec: source.trigger_spec, webhook_spec: null, active_hours: source.active_hours,
-            silence_token: source.silence_token, silence_max: source.silence_max, conversation: source.conversation,
-            prompt_body: source.prompt_body, enabled: source.enabled, revision: opaqueId('rev'),
-            definition_updated_at: source.updated_at, updated_at: input.now
-          })
-            .where('agent_id', '=', row.agent_id).where('routine_id', '=', row.routine_id).execute();
-        }
+        // All in SQL, because `updated_at` has microseconds and a JS Date hasn't: a copy that went
+        // through one was always a little older than its source, so it was made again at every tick
+        // and claimDue never took its row.
+        await sql`
+          UPDATE routines_v1_definitions r
+             SET name = d.name, description = d.description, spec_hash = d.spec_hash,
+                 schedule_spec = d.trigger_spec, webhook_spec = NULL, active_hours = d.active_hours,
+                 silence_token = d.silence_token, silence_max = d.silence_max, conversation = d.conversation,
+                 prompt_body = d.prompt_body, enabled = d.enabled,
+                 revision = 'rev_' || replace(gen_random_uuid()::text, '-', ''),
+                 definition_updated_at = d.updated_at, updated_at = ${input.now}
+            FROM default_routines_v1 d
+           WHERE d.default_routine_id = r.definition_id
+             AND (r.definition_updated_at IS NULL OR r.definition_updated_at < d.updated_at)
+        `.execute(trx);
       });
     },
 

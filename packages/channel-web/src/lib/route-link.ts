@@ -6,6 +6,8 @@
  * middle click. Relative imports only, like the other lib modules.
  */
 import type React from 'react';
+import { pushPath } from './app-history.js';
+import { leaveThen } from './leave-guard.js';
 import { workspaceRoutePath, type WorkspaceRoute } from './workspace-route.js';
 
 export function routeLinkProps(
@@ -41,3 +43,6 @@ export function linkOf({ href, onClick }: ReturnType<typeof routeLinkProps>): {
 } {
   return { href, onNavigate: onClick };
 }
+
+/** Goes to a page of the app, from a part that isn't told how. Asks first when something there isn't saved. */
+export const openRoute = (to: WorkspaceRoute): void => leaveThen(() => pushPath(workspaceRoutePath(to)));

@@ -32,6 +32,11 @@
 //     exactly the flag Anthropic's own docs use in their devcontainer.json
 //     example to "opt out of all non-essential traffic". It is the strongest,
 //     most-documented kill switch and the load-bearing one.
+//     It also has a second job. Without it the CLI can ask Anthropic if fast mode is
+//     allowed, and the answer can make it read its settings files again without the
+//     `ConfigChange` hook. A `settings.json` the agent had planted went live that way
+//     (measured once on CLI 2.1.119, with the key in its env; SECURITY.md, "Known
+//     limit"). So don't trade this flag for the narrower two below.
 //   - DISABLE_TELEMETRY=1       — per-channel telemetry opt-out.
 //   - DISABLE_ERROR_REPORTING=1 — per-channel error-reporting opt-out.
 // Belt-and-suspenders: if a future SDK splits the single gate into per-channel
@@ -42,8 +47,8 @@
 // no capability. The only network the SDK should reach is api.anthropic.com via
 // the credential proxy.
 //
-// Ordering contract: main.ts spreads buildTelemetryEnv() AFTER
-// ...proxyStartup.providerEnv in the query() env literal, so these flags are a
+// Ordering contract: session-options.ts spreads buildTelemetryEnv() AFTER
+// ...providerEnv in the SDK env, so these flags are a
 // non-negotiable security FLOOR that wins on any conflict — UNLIKE the tty-hints
 // (buildTtyHintEnv), which are spread first as overridable defaults. None of
 // these three vars is in proxy-startup's ENV_ALLOWLIST today, so providerEnv
@@ -55,7 +60,7 @@
  * Env vars that disable the SDK CLI's telemetry / error-reporting phone-home
  * (notably the datadoghq.com egress). Pure + constant — takes no input, returns
  * a fresh object each call. Spread AFTER `...proxyStartup.providerEnv` in the
- * main.ts SDK `query()` env literal so the flags can't be overridden (security
+ * SDK env (session-options.ts) so the flags can't be overridden (security
  * floor, not an overridable default).
  */
 export function buildTelemetryEnv(): Record<string, string> {

@@ -7,7 +7,11 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { emptyCapabilities, getConnector, listConnectors, type Connector } from '@/lib/connectors';
+import { beginOAuth } from '@/lib/connectors-oauth';
+import { OAUTH_MESSAGE_TYPE } from '@/lib/oauth-callback-bridge';
 import { workspaceApi, WorkspaceApiError, type AgentDetail } from '@/lib/workspace-api';
+import { getWorkspaceGrantSnapshot, workspaceGrantActions } from '@/lib/workspace-grant-store';
 import { AgentSettings } from '../AgentSettings';
 import { rail, siteGrant } from './rail-fixture';
 
@@ -21,9 +25,18 @@ vi.mock('@/lib/workspace-api', async () => {
       abilities: vi.fn(),
       setAbility: vi.fn(),
       connectors: vi.fn(),
+      attachConnector: vi.fn(),
       removeConnector: vi.fn(),
     },
   };
+});
+vi.mock('@/lib/connectors', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('@/lib/connectors');
+  return { ...actual, listConnectors: vi.fn(), getConnector: vi.fn() };
+});
+vi.mock('@/lib/connectors-oauth', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('@/lib/connectors-oauth');
+  return { ...actual, beginOAuth: vi.fn() };
 });
 
 const railMock = vi.mocked(workspaceApi.rail);
@@ -64,6 +77,74 @@ beforeEach(() => {
   railMock.mockResolvedValue(rail());
   abilitiesMock.mockResolvedValue({ abilities: ALL_ON });
   vi.mocked(workspaceApi.connectors).mockResolvedValue({ connectors: [], shared: false, connectorsSupported: true, manageable: true, sharedCredentials: false });
+});
+
+describe('a connector the agent has been asking for, added here in the same tab', () => {
+  const HELP_DESK: Connector = {
+    id: 'help-desk',
+    name: 'Help desk',
+    description: '',
+    usageNote: '',
+    keyMode: 'personal',
+    createdAt: '2026-10-01T00:00:00Z',
+    updatedAt: '2026-10-01T00:00:00Z',
+    capabilities: emptyCapabilities(),
+  };
+  const read = (ids: string[]) => ({
+    connectors: ids.map((id) => ({ id, name: id, source: 'attached' as const, editable: false, health: 'ok' as const, removable: true })),
+    shared: false,
+    connectorsSupported: true,
+    manageable: true,
+    sharedCredentials: true,
+  });
+  const waiting = () => getWorkspaceGrantSnapshot().grants.map((g) => g.key);
+
+  beforeEach(() => {
+    workspaceGrantActions.resetForTest();
+    for (const connectorId of ['help-desk', 'calendar']) {
+      workspaceGrantActions.raise(
+        { kind: 'connector', connectorId, name: connectorId, needs: 'nothing' },
+        { agentId: 'a-quill', conversationId: 'cnv-1' },
+      );
+    }
+    vi.mocked(listConnectors).mockResolvedValue([HELP_DESK]);
+  });
+
+  async function openAdd() {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add connector' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add — Help desk' }));
+  }
+
+  it('is no longer a question on Today or in the thread', async () => {
+    vi.mocked(getConnector).mockResolvedValue(HELP_DESK);
+    vi.mocked(workspaceApi.attachConnector).mockResolvedValue({ attached: true, changed: true });
+    await openAdd();
+    await waitFor(() => expect(waiting()).toEqual(['connector:a-quill:calendar']));
+  });
+
+  it('nor is one that was added by signing in, which this page never adds itself', async () => {
+    vi.mocked(getConnector).mockResolvedValue({
+      ...HELP_DESK,
+      capabilities: { ...emptyCapabilities(), credentials: [{ slot: 'login', kind: 'oauth', server: 'help-desk' }] },
+    });
+    vi.mocked(beginOAuth).mockResolvedValue({ authorizationUrl: 'https://provider.example/auth' });
+    const open = vi.spyOn(window, 'open').mockImplementation(() => ({ closed: false, close: vi.fn() }) as unknown as Window);
+    await openAdd();
+    await waitFor(() => expect(open).toHaveBeenCalled());
+    expect(waiting()).toHaveLength(2);
+    vi.mocked(workspaceApi.connectors).mockResolvedValue(read(['help-desk']));
+    fireEvent(
+      window,
+      new MessageEvent('message', {
+        origin: window.location.origin,
+        data: { type: OAUTH_MESSAGE_TYPE, connector: 'help-desk', oauth: 'success' },
+      }),
+    );
+    await waitFor(() => expect(waiting()).toEqual(['connector:a-quill:calendar']));
+    expect(workspaceApi.attachConnector).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
 });
 
 describe('Connectors tab shell', () => {

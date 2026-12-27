@@ -11,15 +11,18 @@ import {
   type AgentDetail,
   type FactMemoryStatement,
   type MemoryEventFrame,
+  type ThreadMessage,
   type WorkspaceAgent,
 } from '@/lib/workspace-api';
 import { UserProvider } from '@/lib/user-context';
-import type { AgentTab } from '@/lib/workspace-route';
+import type { AgentSettingsSection, AgentTab } from '@/lib/workspace-route';
 import { HIGHLIGHT_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
 import { AgentView } from '../AgentView';
 import {
+  MEMORIES_USED,
   MEMORY_FIX_FIELD_LABEL,
   MEMORY_FIX_SAVE,
+  MEMORY_FIX_TITLE,
   MEMORY_USED_SINCE,
   memoryFixLabel,
   memoryStatementText,
@@ -103,11 +106,12 @@ function renderView({
   onOpenModelKeys = vi.fn(),
   onSettingsSection = vi.fn(),
 } = {}) {
-  render(
+  const view = ({ settingsSection = null, version = 0 }: { settingsSection?: AgentSettingsSection | null; version?: number } = {}) => (
     <UserProvider value={{ id: 'u1', email: 'u@example.com', name: 'Uma', role }}>
       <AgentView
         agentId="a-quill"
         tab="chat"
+        settingsSection={settingsSection}
         onTab={onTab}
         onSettingsSection={onSettingsSection}
         decisions={[]}
@@ -123,14 +127,15 @@ function renderView({
         onDecisionRaised={() => {}}
         onBack={() => {}}
         onOpenModelKeys={onOpenModelKeys}
-        version={0}
+        version={version}
         pendingReply={null}
         onPendingReplyConsumed={() => {}}
         onChanged={async () => {}}
       />
-    </UserProvider>,
+    </UserProvider>
   );
-  return { onTab, onOpenModelKeys, onSettingsSection };
+  const { rerender } = render(view());
+  return { onTab, onOpenModelKeys, onSettingsSection, again: (over: Parameters<typeof view>[0]) => rerender(view(over)) };
 }
 
 async function streamOpen() {
@@ -353,16 +358,17 @@ describe('AgentView — the block below md', () => {
 });
 
 /*
-  TASK-643, measured on kind (walk TASK-629): a Fix saved from the "Used N
-  memories" chip updated the chip, but the rail kept the old row until a
-  reload — the two surfaces each kept their own overlay. They now share one
-  ledger, owned by `AgentView`.
+  TASK-643, measured on kind (walk TASK-629): a Fix saved from the memories
+  under an answer updated them, but the rail kept the old row until a reload —
+  the two surfaces each kept their own overlay. They now share one ledger,
+  owned by `AgentView`.
 */
-describe('AgentView — the chip and the rail share one set of fixes', () => {
+describe('AgentView — the memories under an answer and the rail share one set of fixes', () => {
   const boston = st('m1', { value: 'Boston', sourceTurnId: 't1' });
   const bostonText = memoryStatementText(boston);
 
-  function withChip() {
+  /** One answer that used it, or one more. */
+  function withAnswers(...more: ThreadMessage[]) {
     setViewport(false);
     agentMock.mockResolvedValue(
       detail({
@@ -375,6 +381,7 @@ describe('AgentView — the chip and the rail share one set of fixes', () => {
             at: '2026-09-28T06:38:00.000Z',
             memoryUsed: { statements: [boston] },
           },
+          ...more,
         ],
       }),
     );
@@ -388,30 +395,30 @@ describe('AgentView — the chip and the rail share one set of fixes', () => {
     return await screen.findByRole('region', { name: LEARNED_TITLE });
   }
 
-  async function chip(): Promise<HTMLElement> {
-    const el = await screen.findByTestId('workspace-memory-used');
-    const trigger = within(el).getByRole('button', { name: /^Used / });
+  /** The memories under an answer, open. */
+  async function usedIn(answer = 0): Promise<HTMLElement> {
+    const trigger = (await screen.findAllByRole('button', { name: MEMORIES_USED }))[answer]!;
     if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
-    return el;
+    return screen.getByRole('dialog', { name: MEMORIES_USED });
   }
 
   async function saveFix(value: string) {
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog', { name: MEMORY_FIX_TITLE });
     fireEvent.change(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL), {
       target: { value },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: MEMORY_FIX_SAVE }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: MEMORY_FIX_TITLE })).toBeNull());
   }
 
-  it('a fix saved from the chip shows in the rail at once, and its Undo puts the rail row back', async () => {
-    withChip();
+  it('a fix saved under an answer shows in the rail at once, and its Undo puts the rail row back', async () => {
+    withAnswers();
     renderView();
     const railEl = await rail();
     await within(railEl).findByText(bostonText);
 
-    const chipEl = await chip();
-    fireEvent.click(within(chipEl).getByRole('button', { name: memoryFixLabel('Boston') }));
+    const answer = await usedIn();
+    fireEvent.click(within(answer).getByRole('button', { name: memoryFixLabel('Boston') }));
     await saveFix('Denver');
 
     const fixedText = memoryStatementText({ ...boston, value: 'Denver' });
@@ -419,19 +426,19 @@ describe('AgentView — the chip and the rail share one set of fixes', () => {
     expect(within(railEl).queryByText(bostonText)).toBeNull();
     // No re-read did it: the rail changed from the shared ledger alone.
     expect(recall.mock.calls.filter(([, options]) => options?.conversationId === 'c-now')).toHaveLength(1);
-    expect(within(chipEl).getByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
+    expect(within(answer).queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
 
-    fireEvent.click(within(chipEl).getByRole('button', { name: memoryUndoFixLabel('Denver') }));
+    fireEvent.click(within(answer).getByRole('button', { name: memoryUndoFixLabel('Denver') }));
     await waitFor(() =>
       expect(uncorrect).toHaveBeenCalledWith('a-quill', { id: 'm1-fixed', restore: 'm1' }),
     );
     expect(await within(railEl).findByText(bostonText)).toBeTruthy();
     expect(within(railEl).queryByText(fixedText)).toBeNull();
-    expect(within(chipEl).queryByText(MEMORY_USED_SINCE.replaced)).toBeNull();
+    expect(within(answer).queryByText(MEMORY_USED_SINCE.replaced)).toBeNull();
   });
 
-  it('a fix saved from the rail shows in the chip at once', async () => {
-    withChip();
+  it('a fix saved from the rail shows under the answer at once', async () => {
+    withAnswers();
     renderView();
     const railEl = await rail();
     fireEvent.click(
@@ -439,8 +446,55 @@ describe('AgentView — the chip and the rail share one set of fixes', () => {
     );
     await saveFix('Denver');
 
-    const chipEl = await chip();
-    expect(within(chipEl).getByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
-    expect(within(chipEl).queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
+    const answer = await usedIn();
+    expect(within(answer).getByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
+    expect(within(answer).queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
+  });
+
+  it('a fix saved under one answer shows under another that used the same memory, and its Undo there too', async () => {
+    withAnswers(
+      { kind: 'user', id: 't3', text: 'And my brother?' },
+      { kind: 'agent', id: 't4', text: 'Also Boston.', at: '2026-09-28T06:39:00.000Z', memoryUsed: { statements: [boston] } },
+    );
+    renderView();
+    fireEvent.click(within(await usedIn(0)).getByRole('button', { name: memoryFixLabel('Boston') }));
+    await saveFix('Denver');
+    // Its own icon closes it at any time, and the undo waits in it.
+    fireEvent.click(screen.getAllByRole('button', { name: MEMORIES_USED })[0]!);
+    const second = await usedIn(1);
+    expect(within(second).getByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
+    expect(within(second).queryByRole('button')).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: MEMORIES_USED })[1]!);
+    fireEvent.click(within(await usedIn(0)).getByRole('button', { name: memoryUndoFixLabel('Denver') }));
+    await waitFor(() => expect(uncorrect).toHaveBeenCalledTimes(1));
+    await screen.findByRole('button', { name: memoryFixLabel('Boston') });
+    fireEvent.click(screen.getAllByRole('button', { name: MEMORIES_USED })[0]!);
+    expect(within(await usedIn(1)).getByRole('button', { name: memoryFixLabel('Boston') })).toBeTruthy();
+  });
+
+  it('the list stays open, with its undo, while the chat is read again and another reply comes in', async () => {
+    withAnswers();
+    const { again } = renderView();
+    const answer = await usedIn();
+    fireEvent.click(within(answer).getByRole('button', { name: memoryFixLabel('Boston') }));
+    await saveFix('Denver');
+    withAnswers(
+      { kind: 'user', id: 't3', text: 'And my brother?' },
+      { kind: 'agent', id: 't4', text: 'Also Boston.', at: '2026-09-28T06:39:00.000Z', memoryUsed: { statements: [boston] } },
+    );
+    again({ version: 1 });
+    expect(await screen.findByText('Also Boston.')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: MEMORIES_USED })).toBe(answer);
+    expect(within(answer).getByRole('button', { name: memoryUndoFixLabel('Denver') })).toBeTruthy();
+  });
+
+  it('the list goes when settings cover the chat, and doesn’t come back with it', async () => {
+    withAnswers();
+    const { again } = renderView();
+    await usedIn();
+    again({ settingsSection: 'instructions' });
+    expect(screen.queryByRole('dialog', { name: MEMORIES_USED })).toBeNull();
+    again({});
+    expect((await screen.findByRole('button', { name: MEMORIES_USED })).getAttribute('aria-expanded')).toBe('false');
   });
 });

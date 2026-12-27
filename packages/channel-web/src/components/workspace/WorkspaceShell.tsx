@@ -36,10 +36,15 @@ import {
 import { useDecisionQueue } from '@/lib/workspace-decisions';
 import { tasksForToday, useTasks } from '@/lib/workspace-tasks';
 import { useSelfChanges } from '@/lib/workspace-self-changes';
+import { refreshSkillOffers, useSkillOfferReads, useSkillOffers } from '@/lib/skill-offers';
+import { refreshShareRequests, useShareRefusals, useShareRequests, useSharingReads } from '@/lib/skill-sharing';
 import { waitingOnYou } from '@/lib/today-queue';
+import { useIsAdmin } from '@/lib/user-context';
 import { continuationActions } from '@/lib/continuation-actions';
 import { grantResumeFor, resumeParkedTurn, type GrantResume } from '@/lib/workspace-resume';
-import type { SendableAttachment } from '@/lib/workspace-attachments';
+import { sendableFiles, type SendableAttachment } from '@/lib/workspace-attachments';
+import type { PickedSkill } from '@/lib/skill-picks';
+import { chatPlace, getDraft, pickSkill, setDraft, type Written } from '@/lib/workspace-draft-store';
 import {
   useWorkspaceGrants,
   workspaceGrantActions,
@@ -63,6 +68,9 @@ import {
   workspaceRoutePath,
   type WorkspaceRoute,
 } from '@/lib/workspace-route';
+import { SkillOfferPage } from '../skills/SkillOfferPage';
+import { SkillPage } from '../skills/SkillPage';
+import { SkillsPage } from '../skills/SkillsPage';
 import { TaskCheckinPage } from './TaskCheckinPage';
 import { TaskEditorPage } from './TaskEditorPage';
 import { TaskPage } from './TaskPage';
@@ -82,6 +90,21 @@ function today(): string {
     day: 'numeric',
     month: 'long',
   });
+}
+
+const TEACH_TEXT = 'I want to teach you a skill.';
+
+/**
+ * Give the address its one spelling. REPLACE, never push: a push here would
+ * insert a phantom entry between the visitor and wherever they came from, so
+ * their first Back would land on us again. Search and hash are carried over —
+ * they are not ours to drop, and a link with a `?ref=` on it is the ordinary
+ * case.
+ */
+function canonicalizeAddress(): void {
+  const { pathname, search, hash } = window.location;
+  const canonical = workspaceRoutePath(parseWorkspaceRoute(pathname));
+  if (pathname !== canonical) window.history.replaceState(null, '', canonical + search + hash);
 }
 
 /** A filter option's label: "Needs you 2", never "Needs you 0". */
@@ -254,7 +277,7 @@ function Inner({
    * only when the address names a different one.
    *
    * A Settings path (S6b-3a) is not ours: `App.tsx` is about to swap this shell
-   * out for Settings, and read as a workspace path it would mean Today.
+   * out for Settings, or to replace an old skill address with the Skills page's.
    */
   useEffect(
     () =>
@@ -262,36 +285,22 @@ function Inner({
         if (parseSettingsRoute(path) !== null) return;
         const next = parseWorkspaceRoute(path);
         if (workspaceRoutePath(next) !== workspaceRoutePath(routeNow.current)) setRoute(next);
+        // Back to an entry an older version of us wrote: an agent's Skills section is the Skills page now.
+        canonicalizeAddress();
       }),
     [setRoute],
   );
 
   /**
-   * Canonicalize whatever we were opened with, once.
+   * Canonicalize whatever we were opened with.
    *
    * `/` is a real entry point — App renders the workspace there when the
    * flag is on — and so are the non-canonical spellings of a view
    * (`/workspace/agents/x/chat`, a trailing slash, an unknown tab). Left
    * alone, the same view would have several addresses and "copy the URL"
    * would be a coin flip.
-   *
-   * REPLACE, never push: a push here would insert a phantom entry between the
-   * visitor and wherever they came from, so their first Back would land on us
-   * again. Search and hash are carried over — they are not ours to drop, and
-   * a link with a `?ref=` on it is the ordinary case.
    */
-  useEffect(() => {
-    const canonical = workspaceRoutePath(
-      parseWorkspaceRoute(window.location.pathname),
-    );
-    if (window.location.pathname !== canonical) {
-      window.history.replaceState(
-        null,
-        '',
-        canonical + window.location.search + window.location.hash,
-      );
-    }
-  }, []);
+  useEffect(canonicalizeAddress, []);
 
   /*
     The tasks read (TASK-933), the one Today, the sidebar badge and the Tasks
@@ -377,6 +386,9 @@ function Inner({
    * (`onRoutineChangeSucceeded`) and the tasks list is read again (TASK-939).
    */
   const [conversationScope, setConversationScope] = useState<{agentId:string;conversationId:string} | null>(null);
+  /** The same, for an answer that lands later (`resumeAfterGrant`). */
+  const chatOnScreen = useRef(conversationScope);
+  chatOnScreen.current = conversationScope;
   const activeScope = route.kind === 'task-checkin' ? {agentId:route.agentId,conversationId:route.conversationId}
     : route.kind === 'agent' && route.tab === 'chat' && conversationScope?.agentId === route.id ? conversationScope : null;
   const queue = useDecisionQueue({
@@ -423,6 +435,16 @@ function Inner({
     site drops it from both.
   */
   const visible = useDocumentVisible();
+  // The skills agents offered this person: read here, drawn by the chat, Today and an offer's own page.
+  const skillOffers = useSkillOffers();
+  const skillReads = { place: activeScope?.conversationId ?? route.kind, inChat: activeScope !== null, visible };
+  useSkillOfferReads(skillReads);
+  // What people ask to share, for an admin to answer on Today. Nobody else's page asks for it, or knows of it.
+  const isAdmin = useIsAdmin();
+  const shareRequests = useShareRequests();
+  const shareRefusals = useShareRefusals();
+  useSharingReads({ ...skillReads, isAdmin, onToday: route.kind === 'today' });
+  const refreshSkillQuestions = () => Promise.all([refreshSkillOffers(), isAdmin ? refreshShareRequests() : undefined]);
   const grantsInThread = threadGrants(grants.grants, { route, visible });
   /**
    * How the mount read-back went. `null` = read fine (or not attempted);
@@ -560,6 +582,10 @@ function Inner({
      * it. Absent for every message a person actually wrote.
      */
     hidden?: boolean;
+    /** What they wrote. Not there when they wrote nothing (`hidden`). */
+    written?: Written;
+    /** Skills that were picked for it and were gone when it was sent, by name. */
+    leftOut?: readonly string[];
   } | null>(null);
 
   useEffect(() => {
@@ -640,7 +666,7 @@ function Inner({
   const sendChatCommand = (
     command:
       | { kind: 'open'; agentId: string; conversationId: string | null }
-      | { kind: 'new'; agentId: string },
+      | { kind: 'new'; agentId: string; focus?: true },
   ) => {
     // The command is set only once leaving is settled: a Cancel on the
     // unsaved-changes question must not leave it waiting for the agent's next visit.
@@ -665,6 +691,20 @@ function Inner({
   const onNewChat = () => {
     if (selectedAgentId === null) return;
     sendChatCommand({ kind: 'new', agentId: selectedAgentId });
+  };
+  /*
+    Teach a skill: a new chat with these words typed and not sent. A message
+    already begun in a new chat stays, after them.
+  */
+  const teachSkill = (agentId: string) => {
+    const begun = getDraft(agentId, null);
+    if (!begun.startsWith(TEACH_TEXT)) setDraft(agentId, null, begun === '' ? TEACH_TEXT : `${TEACH_TEXT}\n\n${begun}`);
+    sendChatCommand({ kind: 'new', agentId, focus: true });
+  };
+  /** Use a skill: a new chat with it picked. What is begun there stays, words, files and other skills. */
+  const startWithSkill = (agentId: string, skill: PickedSkill) => {
+    pickSkill(chatPlace(agentId, null), skill);
+    sendChatCommand({ kind: 'new', agentId, focus: true });
   };
   /*
     Generic "Agent settings" from the sidebar opens the phone section list,
@@ -696,15 +736,14 @@ function Inner({
    * so `AgentView` streams the reply and draws no bubble for them.
    */
   const startTurn = useCallback(
-    // `attachments` and `opts` are optional so a plain text-only send — the
-    // home composer's, and the kickoff's before TASK-689 — keeps its short form.
+    // `opts` is optional so a plain text-only send keeps its short form.
     async (
       agentId: string,
       text: string,
-      attachments?: readonly SendableAttachment[],
-      opts?: { hidden?: boolean },
+      opts?: { hidden?: boolean; written?: Written; leftOut?: readonly string[] },
     ): Promise<void> => {
-      const files = attachments ?? [];
+      const written = opts?.written ?? { text, files: [], skills: [] };
+      const files = sendableFiles(written.files);
       const { reqId, conversationId } = await workspaceApi.sendMessage({
         agentId,
         conversationId: null,
@@ -719,7 +758,8 @@ function Inner({
         text,
         conversationId,
         attachments: files,
-        ...(opts?.hidden === true ? { hidden: true } : {}),
+        ...(opts?.hidden === true ? { hidden: true } : { written }),
+        ...(opts?.leftOut !== undefined ? { leftOut: opts.leftOut } : {}),
       });
       navigate({ kind: 'agent', id: agentId, tab: 'chat' });
     },
@@ -745,7 +785,7 @@ function Inner({
    * it, so there is nothing to follow them for.
    *
    * WHICH LEAVES TWO WAYS TO SAY IT HAPPENED, and the branch below picks one.
-   * If that agent's panel is already open, the reply is staged and streams in
+   * If the chat on screen is the grant's own, the reply is staged and streams in
    * front of the reader. If it is not, a toast names the agent — because the
    * row leaving is otherwise the only thing that changes on screen, and
    * `refresh()` moving the tile to "working" is a read whose timing we do not
@@ -760,33 +800,37 @@ function Inner({
    *
    * A reply still running when the grant is answered is followed to its end
    * first (`resumeParkedTurn`), so the answer can land after the person has
-   * moved on. That is why this reads where they are NOW (`routeNow`) and not
-   * the route this callback closed over.
+   * moved on. That is why this reads where they are NOW (`chatOnScreen`) and not
+   * where they were when they said yes.
    */
   const resumeAfterGrant = useCallback(
     async (grant: WorkspaceGrant): Promise<GrantResume> => {
       /*
-        Unreachable from the shipped row — `GrantRow` disables Connect and says
-        `GRANT_NO_CONVERSATION` when there is no conversation — but the type
-        allows it and a resume needs one, so it is a refusal rather than a cast.
+        A grant raised before its conversation was known has nothing to pick back
+        up: the row says the agent had stopped, and what to do.
       */
-      if (grant.conversationId === null) return false;
+      if (grant.conversationId === null || grant.request.kind !== 'connector') return false;
       const result = await resumeParkedTurn({
         agentId: grant.agentId,
         conversationId: grant.conversationId,
+        connectorId: grant.request.connectorId,
       });
       if (!result.resumed) return grantResumeFor(result.reason);
       /*
-        IS THAT AGENT'S PANEL MOUNTED? That is the whole question, and it is a
-        different one from `grantBelongsInThread` — which asks whether the
-        THREAD should draw the grant, and additionally wants the `chat` tab and
-        a visible browser tab. Reusing it here would be a tidier-looking bug:
-        `AgentView` owns the tabs, so it is mounted on `files`/`memory`/`did`
-        too and streams the reply into state the reader sees the moment they
-        come back to `chat`; and a hidden browser tab is still a mounted panel.
-        Both are cases where we WANT the stream and the presence rule says no.
+        IS THAT CHAT ON SCREEN? The thread draws the open grants of all of an
+        agent's chats, and staging the reply of another one would turn the page
+        to it, away from what the person is reading and writing.
+
+        A different question from `grantBelongsInThread`, which additionally
+        wants the `chat` tab and a visible browser tab. Reusing it here would be
+        a tidier-looking bug: `AgentView` stays mounted on the agent's other
+        tabs and its settings and streams the reply into state the reader sees
+        the moment they come back to `chat`; and a hidden browser tab is still a
+        mounted panel. Both are cases where we WANT the stream and the presence
+        rule says no.
       */
-      if (routeAgentId(routeNow.current) === grant.agentId) {
+      const shown = chatOnScreen.current;
+      if (shown?.agentId === grant.agentId && shown.conversationId === result.conversationId) {
         setPendingReply({
           agentId: grant.agentId,
           reqId: result.reqId,
@@ -797,7 +841,7 @@ function Inner({
         });
       } else {
         /*
-          Nobody is looking at that agent, so nothing on this screen is about to
+          Nobody is looking at that chat, so nothing on this screen is about to
           show the turn running — the row simply leaves. Say it happened.
           `refresh()` below eventually moves the agent's tile to "working", but
           that is a read whose timing we do not control, and a successful resume
@@ -806,6 +850,7 @@ function Inner({
         */
         toast.show({
           title: grantResumedTitle(
+            grant.request,
             board?.agents.find((a) => a.id === grant.agentId)?.name ?? null,
           ),
         });
@@ -850,7 +895,7 @@ function Inner({
     kickedOffId.current = kickoffAgentId;
     const id = kickoffAgentId;
     onKickoffConsumed?.();
-    startTurn(id, KICKOFF_TEXT, undefined, { hidden: true })
+    startTurn(id, KICKOFF_TEXT, { hidden: true })
       .catch((e: unknown) => {
         // The operator's half (TASK-695): the toast below is for the person;
         // this is the console line `AgentView.send` leaves for the same kind
@@ -890,10 +935,11 @@ function Inner({
   /*
     The sidebar badge and the "Needs you" tab count the same queue Today's
     headline counts, with the same function, `waitingOnYou`: open decisions,
-    open grants and tasks that need you (TASK-933), each once. Grants used to be
-    missing here, which put two "waiting on you" numbers on one screen that
-    could disagree the moment a grant was open — the headline counted it, the
-    badge did not. Same honesty rule as the headline: a failed read (queue,
+    open grants, tasks that need you (TASK-933), skills you asked for and, for an
+    admin, skills others ask to share, each once. Grants used to be missing
+    here, which put two "waiting on you" numbers on one screen that could
+    disagree the moment a grant was open — the headline counted it, the badge
+    did not. Same honesty rule as the headline: a failed read (queue,
     grants or tasks) contributes what it actually read, and the surface itself says
     where it could not check. A badge cannot carry that sentence, so it does
     not try to.
@@ -908,6 +954,8 @@ function Inner({
     decisions: queue.decisions,
     grants: grants.grants,
     tasks: tasksOnToday.tasks,
+    offers: skillOffers.waiting,
+    shareRequests: shareRequests.waiting,
   });
   const workingCount = board.agents.filter((a) => a.state === 'working').length;
 
@@ -928,11 +976,17 @@ function Inner({
             route.kind === 'task-new' ||
             route.kind === 'task-edit'
           ? 'tasks'
-          : route.kind,
+          : route.kind === 'skill'
+            ? 'skills'
+            : // One of the things that wait on Today, on its own. Its Back goes there.
+              route.kind === 'skill-offer'
+              ? 'today'
+              : route.kind,
     selectedAgentId,
     pendingCount: pending,
     onToday: () => navigate({ kind: 'today' }),
     onTasks: () => navigate({ kind: 'tasks' }),
+    onSkills: () => navigate({ kind: 'skills' }),
     onAgent: openAgent,
     onOpenAdminSettings,
     // The create-agent flow replaces the workspace, so an open editor with edits asks first.
@@ -1019,6 +1073,10 @@ function Inner({
           onReplied={taskRead.reload}
           onPollTasks={taskRead.retry}
           selfChanges={selfChanges}
+          skillOffers={skillOffers}
+          shareRequests={isAdmin ? shareRequests : undefined}
+          onRetrySkillOffers={() => void refreshSkillQuestions()}
+          shareRefusals={shareRefusals.shown}
           onReviewSelfChange={
             onOpenAdminSettings === undefined
               ? undefined
@@ -1099,6 +1157,24 @@ function Inner({
         />
       )}
 
+      {route.kind === 'skills' && (
+        <SkillsPage
+          onNavigate={navigate}
+          onTeach={selectedAgentId === null ? undefined : () => teachSkill(selectedAgentId)}
+        />
+      )}
+      {route.kind === 'skill' && (
+        <SkillPage
+          key={route.id}
+          id={route.id}
+          onNavigate={navigate}
+          onUse={selectedAgentId === null ? undefined : (skill) => startWithSkill(selectedAgentId, skill)}
+        />
+      )}
+      {route.kind === 'skill-offer' && (
+        <SkillOfferPage key={route.offerId} offerId={route.offerId} agents={board.agents} onNavigate={navigate} />
+      )}
+
       {(route.kind === 'agent' || route.kind === 'agent-settings') && (
         <AgentView
           onConversationScope={setConversationScope}
@@ -1153,24 +1229,14 @@ function Inner({
               : () => onOpenAdminSettings('providers')
           }
           version={version}
-          pendingReply={
-            pendingReply && pendingReply.agentId === route.id
-              ? {
-                  reqId: pendingReply.reqId,
-                  text: pendingReply.text,
-                  conversationId: pendingReply.conversationId,
-                  attachments: pendingReply.attachments,
-                  ...(pendingReply.hidden === true ? { hidden: true } : {}),
-                }
-              : null
-          }
+          pendingReply={pendingReply?.agentId === route.id ? pendingReply : null}
           onPendingReplyConsumed={() => setPendingReply(null)}
           onChats={setLiveChats}
           chatCommand={chatCommand !== null && chatCommand.agentId === route.id ? chatCommand : null}
           onChatCommandConsumed={onChatCommandConsumed}
           settingsStartOnList={settingsFromMenu}
           onChanged={async () => {
-            await Promise.all([refresh(), queue.refresh()]);
+            await Promise.all([refresh(), queue.refresh(), refreshSkillQuestions()]);
             bump();
           }}
         />

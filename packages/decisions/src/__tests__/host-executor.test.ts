@@ -21,7 +21,7 @@ import type { Attendance } from '../types.js';
 
 /** `c5e0235982f` is the namespace literal @ax/connectors' tests pin. */
 const CONNECTOR_KEY = 'mcp.c5e0235982f.save_comment';
-const PLAIN = 'request_capability';
+const PLAIN = 'request_connector';
 
 function busWith(...hooks: string[]): HookBus {
   const bus = new HookBus();
@@ -49,8 +49,8 @@ describe('hostExecutorFor', () => {
     [
       'a plain name, its tool:execute hook present',
       PLAIN,
-      ['tool:execute:request_capability'],
-      { kind: 'tool', hook: 'tool:execute:request_capability' },
+      ['tool:execute:request_connector'],
+      { kind: 'tool', hook: 'tool:execute:request_connector' },
     ],
     ['a plain name, its tool:execute hook absent', PLAIN, [], null],
   ] as const)('%s', (_label, name, hooks, expected) => {
@@ -99,10 +99,10 @@ describe('hostExecutorFor — an attended connector call stays the agent’s (re
   it('tool:execute:* is unchanged: an attended plain tool keeps its host executor', () => {
     // The TASK-277 fallback (session gone, the host makes the call) still
     // holds for a host tool. Only connector calls changed.
-    const bus = busWith('tool:execute:request_capability', 'connectors:call-tool');
+    const bus = busWith('tool:execute:request_connector', 'connectors:call-tool');
     expect(hostExecutorFor(bus, held(PLAIN, 'attended'))).toEqual({
       kind: 'tool',
-      hook: 'tool:execute:request_capability',
+      hook: 'tool:execute:request_connector',
     });
   });
 });
@@ -116,7 +116,7 @@ describe('hostExecutorFor — an attended connector call stays the agent’s (re
  * another caller cannot trigger a host write.
  */
 describe('hostExecutorForApproval — only a request shown whole reaches the host (review F2)', () => {
-  const bus = busWith('connectors:call-tool', 'tool:execute:request_capability');
+  const bus = busWith('connectors:call-tool', 'tool:execute:request_connector');
 
   it('a connector call the person saw in full goes to the host', () => {
     expect(hostExecutorForApproval(bus, held(CONNECTOR_KEY), { requestShownInFull: true })).toEqual({
@@ -137,7 +137,7 @@ describe('hostExecutorForApproval — only a request shown whole reaches the hos
     for (const approval of [{}, { requestShownInFull: false }, { requestShownInFull: true }]) {
       expect(hostExecutorForApproval(bus, held(PLAIN), approval)).toEqual({
         kind: 'tool',
-        hook: 'tool:execute:request_capability',
+        hook: 'tool:execute:request_connector',
       });
     }
   });

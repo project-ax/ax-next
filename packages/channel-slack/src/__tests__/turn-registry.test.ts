@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { HookBus, PluginError, makeAgentContext } from '@ax/core';
 import { describe, expect, it } from 'vitest';
 import {
@@ -5,6 +6,7 @@ import {
   createTurnRegistry,
   subscribeTurnEvents,
   type PermissionIn,
+  type SkillOfferIn,
   type StreamChunkIn,
   type TurnErrorIn,
   type TurnSink,
@@ -26,6 +28,7 @@ function recordingSink(over: Partial<TurnSink> = {}) {
   const seen: string[] = [];
   const chunks: StreamChunkIn[] = [];
   const permissions: PermissionIn[] = [];
+  const offers: SkillOfferIn[] = [];
   const sink: TurnSink = {
     reqId: REQ,
     conversationId: CONVERSATION,
@@ -40,9 +43,13 @@ function recordingSink(over: Partial<TurnSink> = {}) {
       permissions.push(p);
       seen.push(`permission ${p.kind}`);
     },
+    skillOffer: (o) => {
+      offers.push(o);
+      seen.push('skill offer');
+    },
     ...over,
   };
-  return { sink, seen, chunks, permissions };
+  return { sink, seen, chunks, permissions, offers };
 }
 
 const ctxFor = (conversationId?: string) =>
@@ -277,6 +284,8 @@ describe('createTurnRegistry', () => {
 
   describe('permission cards', () => {
     const hostCard = { kind: 'host', host: 'api.example.com', sessionId: 'sess_1', reqId: REQ };
+    const connectorCard = { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'nothing' };
+    /** What the retired request for a skill used to fire. */
     const skillCard = {
       kind: 'skill',
       skillId: 'github',
@@ -303,7 +312,7 @@ describe('createTurnRegistry', () => {
       expect(other.permissions).toEqual([]);
     });
 
-    it('a skill card is routed by the firing ctx conversation only, to every sink in it', () => {
+    it('a connector card is routed by the firing ctx conversation only, to every sink in it, with only what a prompt needs', () => {
       const r = createTurnRegistry({ logger: QUIET });
       const a = recordingSink();
       const b = recordingSink({ reqId: 'req-bbbbbbbbbbbb' });
@@ -311,107 +320,26 @@ describe('createTurnRegistry', () => {
       r.register(a.sink);
       r.register(b.sink);
       r.register(elsewhere.sink);
-      // A reqId in the payload is not a routing key for a skill card.
-      r.onPermissionRequest(ctxFor('conv_nobody'), { ...skillCard, reqId: REQ });
-      r.onPermissionRequest(ctxFor(undefined), { ...skillCard, reqId: REQ });
+      // A reqId in the payload is not a routing key for a connector card.
+      r.onPermissionRequest(ctxFor('conv_nobody'), { ...connectorCard, reqId: REQ });
+      r.onPermissionRequest(ctxFor(undefined), { ...connectorCard, reqId: REQ });
       expect(a.permissions).toEqual([]);
-      r.onPermissionRequest(ctxFor(CONVERSATION), skillCard);
-      const expected = {
-        kind: 'skill',
-        skillId: 'github',
-        description: 'Work with GitHub',
-        needsKey: false,
-        reach: { hosts: ['api.github.com'], downloads: false },
-      };
-      expect(a.permissions).toEqual([expected]);
-      expect(b.permissions).toEqual([expected]);
+      r.onPermissionRequest(ctxFor(CONVERSATION), { ...connectorCard, extra: 1 });
+      for (const needs of ['sign-in', 'key']) r.onPermissionRequest(ctxFor(CONVERSATION), { ...connectorCard, needs });
+      const expected = [connectorCard, { ...connectorCard, needs: 'sign-in' }, { ...connectorCard, needs: 'key' }];
+      expect(a.permissions).toEqual(expected);
+      expect(b.permissions).toEqual(expected);
       expect(elsewhere.permissions).toEqual([]);
     });
 
-    it('needsKey: true for a slot without haveExisting, a non-object slot, or non-array slots; false for [] and all-true', () => {
-      const needsKeyFor = (slots: unknown): boolean | undefined => {
-        const r = createTurnRegistry({ logger: QUIET });
-        const { sink, permissions } = recordingSink();
-        r.register(sink);
-        r.onPermissionRequest(ctxFor(CONVERSATION), { ...skillCard, slots });
-        const got = permissions[0];
-        return got?.kind === 'skill' ? got.needsKey : undefined;
-      };
-      expect(needsKeyFor([{ slot: 'a', kind: 'api-key' }])).toBe(true);
-      expect(needsKeyFor([{ slot: 'a', haveExisting: false }])).toBe(true);
-      expect(needsKeyFor([{ slot: 'a', haveExisting: true }, { slot: 'b' }])).toBe(true);
-      expect(needsKeyFor([{ slot: 'a', haveExisting: 'true' }])).toBe(true);
-      expect(needsKeyFor(['x'])).toBe(true);
-      expect(needsKeyFor([null])).toBe(true);
-      expect(needsKeyFor('nope')).toBe(true);
-      expect(needsKeyFor(undefined)).toBe(true);
-      expect(needsKeyFor({ length: 0 })).toBe(true);
-      expect(needsKeyFor([])).toBe(false);
-      expect(needsKeyFor([{ slot: 'a', haveExisting: true }, { slot: 'b', haveExisting: true }])).toBe(false);
-    });
-
-    it("a skill card's absent description is the empty string", () => {
+    // Every agent has its skills already, so nothing in Slack asks for one.
+    it('a card asking for a skill is dropped, like any other kind it does not know', () => {
       const r = createTurnRegistry({ logger: QUIET });
-      const { sink, permissions } = recordingSink();
+      const { sink, seen } = recordingSink();
       r.register(sink);
-      const { description: _omit, ...noDescription } = skillCard;
-      r.onPermissionRequest(ctxFor(CONVERSATION), noDescription);
-      expect(permissions).toEqual([
-        { kind: 'skill', skillId: 'github', description: '', needsKey: false, reach: { hosts: ['api.github.com'], downloads: false } },
-      ]);
-    });
-
-    it("a skill card's reach: its hosts and whether it downloads; null (card kept) when hosts or packages isn't the broker's shape", () => {
-      /** Every card the sink heard for `card`: one, whatever its reach (a reach is never a reason to drop it). */
-      const heard = (card: Record<string, unknown>): PermissionIn[] => {
-        const r = createTurnRegistry({ logger: QUIET });
-        const { sink, permissions } = recordingSink();
-        r.register(sink);
-        r.onPermissionRequest(ctxFor(CONVERSATION), card);
-        return permissions;
-      };
-      const reachOf = (card: Record<string, unknown>): unknown => {
-        const got = heard(card);
-        expect(got).toHaveLength(1);
-        return got[0]?.kind === 'skill' ? got[0].reach : 'not a skill card';
-      };
-      const without = (field: 'hosts' | 'packages'): Record<string, unknown> => {
-        const card: Record<string, unknown> = { ...skillCard };
-        delete card[field];
-        return card;
-      };
-
-      expect(reachOf({ ...skillCard, hosts: ['api.open-meteo.com'], packages: { npm: [], pypi: [] } })).toEqual({
-        hosts: ['api.open-meteo.com'],
-        downloads: false,
-      });
-      // Whether anything is downloaded, never what: the package names stay behind.
-      expect(reachOf({ ...skillCard, packages: { npm: ['left-pad'], pypi: [] } })).toEqual({
-        hosts: ['api.github.com'],
-        downloads: true,
-      });
-      expect(reachOf({ ...skillCard, packages: { npm: [], pypi: ['requests'] } })).toEqual({
-        hosts: ['api.github.com'],
-        downloads: true,
-      });
-      expect(reachOf({ ...skillCard, hosts: [] })).toEqual({ hosts: [], downloads: false });
-
-      const unreadable: Array<[string, Record<string, unknown>]> = [
-        ['hosts absent', without('hosts')],
-        ['hosts a string', { ...skillCard, hosts: 'x' }],
-        ['hosts holding a number', { ...skillCard, hosts: [1] }],
-        ['hosts holding a string and a number', { ...skillCard, hosts: ['api.github.com', 1] }],
-        ['packages absent', without('packages')],
-        ['packages without pypi', { ...skillCard, packages: { npm: [] } }],
-        ['packages a string', { ...skillCard, packages: 'x' }],
-        ['packages an array', { ...skillCard, packages: [] }],
-        ['npm a string', { ...skillCard, packages: { npm: 'left-pad', pypi: [] } }],
-      ];
-      for (const [name, card] of unreadable) {
-        expect(reachOf(card), name).toBeNull();
-        // The card itself is kept, as before: only its reach is unknown.
-        expect(heard(card)[0], name).toMatchObject({ kind: 'skill', skillId: 'github', needsKey: false });
-      }
+      r.onPermissionRequest(ctxFor(CONVERSATION), skillCard);
+      r.onPermissionRequest(ctxFor(CONVERSATION), { ...skillCard, reqId: REQ });
+      expect(seen).toEqual([]);
     });
 
     it('malformed cards are dropped, never thrown on: other kinds, wrong types, empty ids', () => {
@@ -425,15 +353,18 @@ describe('createTurnRegistry', () => {
         'x',
         [],
         {},
-        { kind: 'connector', reqId: REQ, host: 'h', sessionId: 's', skillId: 'k' },
+        { kind: 'device', reqId: REQ, host: 'h', sessionId: 's', skillId: 'k' },
+        { kind: 'connector', connectorId: '', name: 'Help desk', needs: 'nothing' },
+        { kind: 'connector', connectorId: 7, name: 'Help desk', needs: 'nothing' },
+        { kind: 'connector', connectorId: 'help-desk', name: 7, needs: 'nothing' },
+        // What adding it takes decides what is asked: a card that doesn't say can't be.
+        { kind: 'connector', connectorId: 'help-desk', name: 'Help desk' },
+        { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'approval' },
         { kind: 'host', reqId: REQ, host: '', sessionId: 'sess_1' },
         { kind: 'host', reqId: REQ, host: 'api.example.com', sessionId: '' },
         { kind: 'host', reqId: REQ, host: 42, sessionId: 'sess_1' },
         { kind: 'host', reqId: REQ, host: 'api.example.com', sessionId: ['sess_1'] },
         { kind: 'host', reqId: 42, host: 'api.example.com', sessionId: 'sess_1' },
-        { ...skillCard, skillId: '' },
-        { ...skillCard, skillId: 7 },
-        { ...skillCard, description: 7 },
       ];
       for (const p of bad) {
         expect(() => r.onPermissionRequest(ctxFor(CONVERSATION), p)).not.toThrow();
@@ -446,7 +377,7 @@ describe('createTurnRegistry', () => {
       const quiet = recordingSink();
       const { permission: _unused, ...rest } = quiet.sink;
       r.register(rest);
-      expect(() => r.onPermissionRequest(ctxFor(CONVERSATION), skillCard)).not.toThrow();
+      expect(() => r.onPermissionRequest(ctxFor(CONVERSATION), connectorCard)).not.toThrow();
       expect(() => r.onPermissionRequest(ctxFor(CONVERSATION), hostCard)).not.toThrow();
       const thrower = recordingSink({
         permission: () => {
@@ -454,7 +385,7 @@ describe('createTurnRegistry', () => {
         },
       });
       r.register(thrower.sink);
-      expect(() => r.onPermissionRequest(ctxFor(CONVERSATION), skillCard)).not.toThrow();
+      expect(() => r.onPermissionRequest(ctxFor(CONVERSATION), connectorCard)).not.toThrow();
       expect(() => r.onPermissionRequest(ctxFor(CONVERSATION), hostCard)).not.toThrow();
       // A throwing sink does not stop the next sink in the same conversation.
       const r2 = createTurnRegistry({ logger: QUIET });
@@ -466,7 +397,7 @@ describe('createTurnRegistry', () => {
       const good = recordingSink({ reqId: 'req-bbbbbbbbbbbb' });
       r2.register(bad.sink);
       r2.register(good.sink);
-      r2.onPermissionRequest(ctxFor(CONVERSATION), skillCard);
+      r2.onPermissionRequest(ctxFor(CONVERSATION), connectorCard);
       expect(good.permissions).toHaveLength(1);
     });
 
@@ -475,12 +406,12 @@ describe('createTurnRegistry', () => {
       const r = createTurnRegistry({ logger });
       const thrower = recordingSink({
         permission: () => {
-          throw new PluginError({ code: 'sink-broke', plugin: 'test', message: 'api.example.com sess_1 github' });
+          throw new PluginError({ code: 'sink-broke', plugin: 'test', message: 'api.example.com sess_1 help-desk' });
         },
       });
       r.register(thrower.sink);
       r.onPermissionRequest(ctxFor(CONVERSATION), hostCard);
-      r.onPermissionRequest(ctxFor(CONVERSATION), skillCard);
+      r.onPermissionRequest(ctxFor(CONVERSATION), connectorCard);
       expect(lines).toEqual([
         { msg: 'slack_turn_sink_failed', fields: { stage: 'permission', code: 'sink-broke' } },
         { msg: 'slack_turn_sink_failed', fields: { stage: 'permission', code: 'sink-broke' } },
@@ -515,7 +446,7 @@ describe('createTurnRegistry', () => {
       const good = recordingSink({ reqId: 'req-bbbbbbbbbbbb' });
       r.register(bad.sink);
       r.register(good.sink);
-      expect(() => r.onPermissionRequest(ctxFor(CONVERSATION), skillCard)).not.toThrow();
+      expect(() => r.onPermissionRequest(ctxFor(CONVERSATION), connectorCard)).not.toThrow();
       expect(good.permissions).toHaveLength(1);
     });
   });
@@ -556,7 +487,118 @@ describe('createTurnRegistry', () => {
     ]);
   });
 
-  it('subscribeTurnEvents wires the four hooks on the bus, and its undo removes them', async () => {
+  // Their names are @ax/tool-skill-propose's and the preset's, which this package can't import. One renamed there would
+  // show a channel that a skill is being written, and nothing else here would notice.
+  it('knows the tool, the folder and AX’s own guide by the names they have where they are made', () => {
+    const source = (file: string) => readFileSync(new URL(`../../../../${file}`, import.meta.url), 'utf8');
+    const tool = /SKILL_PROPOSE_TOOL_NAME = '([^']+)'/.exec(source('packages/tool-skill-propose/src/descriptor.ts'))![1]!;
+    const folder = /DRAFT_SUBDIR = '([^']+)'/.exec(source('packages/tool-skill-propose/src/draft-paths.ts'))![1]!;
+    const guide = /^name: (ax-skill-\S+)$/m.exec(source('presets/k8s/src/builtin-skills/ax-skill-creator/SKILL.md'))![1]!;
+    const r = createTurnRegistry({ logger: QUIET });
+    const { sink, chunks } = recordingSink();
+    r.register(sink);
+    r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't1', toolName: tool, input: {} });
+    r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't2', toolName: 'Write', input: { file_path: `/files/${folder}/x/SKILL.md` } });
+    r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't3', toolName: 'Skill', input: { skill: guide } });
+    expect(chunks.map((c) => (c as { aboutSkillOffer?: true }).aboutSkillOffer)).toEqual([true, true, true]);
+  });
+
+  it.each([
+    ['the offer itself', 'mcp__ax-sandbox-tools__skill_propose', { path: '/tmp/.skill-draft/quotes', asked: true }, true],
+    ['the offer, by its plain name', 'skill_propose', {}, true],
+    ['writing it down', 'Write', { file_path: '/tmp/.skill-draft/quotes/SKILL.md', content: 'steps' }, true],
+    ['a script that writes it down', 'Bash', { command: 'mkdir -p "$HOME/.skill-draft/quotes"' }, true],
+    ['looking up how to write one', 'Skill', { skill: 'ax-skill-creator' }, true],
+    ['looking it up on the other runner', 'Skill', { name: 'ax-skill-creator' }, true],
+    ['using any other skill', 'Skill', { skill: 'compare-quotes' }, undefined],
+    ['any other call', 'Write', { file_path: '/files/notes.md', content: 'steps' }, undefined],
+    ['a connector’s own tool of that name', 'mcp__x__skill_propose', {}, undefined],
+    ['a call that says nothing of its input', 'Write', undefined, undefined],
+  ])('a tool use says whether it is about a skill to offer, and never what is in it: %s', (_name, toolName, input, aboutSkillOffer) => {
+    const r = createTurnRegistry({ logger: QUIET });
+    const { sink, chunks } = recordingSink();
+    r.register(sink);
+    r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't1', toolName, input });
+    expect(chunks).toEqual([
+      { reqId: REQ, kind: 'tool-use', toolCallId: 't1', toolName, ...(aboutSkillOffer ? { aboutSkillOffer } : {}) },
+    ]);
+  });
+
+  describe('a skill an agent offered', () => {
+    const OFFER = '6f1d3c52-8a0e-4b57-9c1d-2f3a4b5c6d7e';
+    const offered = (over: Record<string, unknown> = {}) => ({
+      offerId: OFFER,
+      ownerUserId: 'usr_alice',
+      agentId: 'agt_alice',
+      conversationId: CONVERSATION,
+      kind: 'asked',
+      ...over,
+    });
+
+    it('goes to the turns of its own conversation, as its id and its owner and nothing else', () => {
+      const r = createTurnRegistry({ logger: QUIET });
+      const here = recordingSink();
+      const elsewhere = recordingSink({ reqId: 'req-bbbbbbbbbbbb', conversationId: 'conv_other' });
+      r.register(here.sink);
+      r.register(elsewhere.sink);
+      r.onSkillOffered(offered());
+      expect(here.offers).toEqual([{ offerId: OFFER, ownerUserId: 'usr_alice' }]);
+      expect(elsewhere.offers).toEqual([]);
+    });
+
+    // After an Allow, the turn it wakes and the person's next message can both be waiting for theirs.
+    it('goes only to a turn that has begun, when one has', () => {
+      const r = createTurnRegistry({ logger: QUIET });
+      const running = recordingSink();
+      const waiting = recordingSink({ reqId: 'req-bbbbbbbbbbbb' });
+      r.register(waiting.sink);
+      r.register(running.sink);
+      r.onStreamChunk({ reqId: REQ, kind: 'text', text: 'On it.' });
+      r.onSkillOffered(offered());
+      expect(running.offers).toHaveLength(1);
+      expect(waiting.offers).toEqual([]);
+    });
+
+    it('goes to every turn when none has begun, whatever runs in another conversation', () => {
+      const r = createTurnRegistry({ logger: QUIET });
+      const here = [recordingSink(), recordingSink({ reqId: 'req-bbbbbbbbbbbb' })];
+      for (const { sink } of here) r.register(sink);
+      r.register(recordingSink({ reqId: 'req-cccccccccccc', conversationId: 'conv_other' }).sink);
+      r.onStreamChunk({ reqId: 'req-cccccccccccc', kind: 'text', text: 'On it.' });
+      r.onSkillOffered(offered());
+      expect(here.map((s) => s.offers.length)).toEqual([1, 1]);
+    });
+
+    it.each([
+      ['no conversation', offered({ conversationId: null })],
+      ['no owner', offered({ ownerUserId: undefined })],
+      ['an id that is not one', offered({ offerId: `../${OFFER}` })],
+      ['an id that is not a string', offered({ offerId: 7 })],
+      ['no payload', undefined],
+    ])('with %s goes nowhere', (_name, payload) => {
+      const r = createTurnRegistry({ logger: QUIET });
+      const { sink, offers } = recordingSink();
+      r.register(sink);
+      r.onSkillOffered(payload);
+      expect(offers).toEqual([]);
+    });
+
+    it('a sink that throws on one is logged by its stage, and breaks nothing', () => {
+      const { lines, logger } = recordingLogger();
+      const r = createTurnRegistry({ logger });
+      r.register(
+        recordingSink({
+          skillOffer: () => {
+            throw new PluginError({ code: 'sink-broke', plugin: 'test', message: OFFER });
+          },
+        }).sink,
+      );
+      r.onSkillOffered(offered());
+      expect(lines).toEqual([{ msg: 'slack_turn_sink_failed', fields: { stage: 'skill-offer', code: 'sink-broke' } }]);
+    });
+  });
+
+  it('subscribeTurnEvents wires the five hooks on the bus, and its undo removes them', async () => {
     const bus = new HookBus();
     const r = createTurnRegistry({ logger: QUIET });
     const { sink, seen } = recordingSink();
@@ -567,6 +609,7 @@ describe('createTurnRegistry', () => {
       'chat:turn-end',
       'chat:turn-error',
       'chat:permission-request',
+      'skills:offered',
     ]);
     await bus.fire('chat:stream-chunk', ctxFor(CONVERSATION), { reqId: REQ, kind: 'text', text: 'hi' });
     await bus.fire('chat:turn-error', ctxFor(CONVERSATION), { reqId: REQ });
@@ -577,7 +620,12 @@ describe('createTurnRegistry', () => {
       sessionId: 'sess_1',
       reqId: REQ,
     });
-    expect(seen).toEqual(['chunk text', 'error', 'end', 'permission host']);
+    await bus.fire('skills:offered', ctxFor(CONVERSATION), {
+      offerId: '6f1d3c52-8a0e-4b57-9c1d-2f3a4b5c6d7e',
+      ownerUserId: 'usr_alice',
+      conversationId: CONVERSATION,
+    });
+    expect(seen).toEqual(['chunk text', 'error', 'end', 'permission host', 'skill offer']);
     undo();
     for (const hook of TURN_EVENT_HOOKS) expect(bus.unsubscribe(hook, '@ax/channel-slack/turns')).toBe(0);
   });

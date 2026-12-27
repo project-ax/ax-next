@@ -111,7 +111,6 @@ describe('AgentSettings — desktop', () => {
       'Slack',
       'Apps',
       'Memory',
-      'Skills',
       'Housekeeping',
     ]);
     expect(items.filter((b) => b.getAttribute('aria-current') === 'page')).toHaveLength(1);
@@ -128,7 +127,7 @@ describe('AgentSettings — desktop', () => {
   });
 
   it('settings sections include apps right after slack', () => {
-    expect(AGENT_SETTINGS_SECTIONS).toHaveLength(9);
+    expect(AGENT_SETTINGS_SECTIONS).toHaveLength(8);
     expect(AGENT_SETTINGS_SECTIONS.indexOf('apps')).toBe(AGENT_SETTINGS_SECTIONS.indexOf('slack') + 1);
   });
 
@@ -200,12 +199,6 @@ describe('AgentSettings — desktop', () => {
     expect(within(empty as HTMLElement).queryAllByRole('combobox')).toHaveLength(0);
   });
 
-  it.each([['skills', 'Installed']] as const)('wires the %s section to its agent-specific controls', async (initial, tab) => {
-    render(<Harness initial={initial} />);
-    expect(screen.getByRole('tab', { name: tab })).toBeTruthy();
-    expect(await screen.findByRole('button', { name: initial === 'skills' ? 'Create' : 'New routine' })).toBeTruthy();
-  });
-
   it('hosts structured routines and permission disclosure in the agent shell', () => {
     render(<Harness initial="routines" />);
     expect(screen.getByRole('link', { name: 'Open Tasks' })).toHaveAttribute('href', '/workspace/tasks');
@@ -251,8 +244,8 @@ describe('AgentSettings — phone', () => {
     const list = screen.getByRole('list', { name: 'Settings sections' });
     const rows = within(list).getAllByRole('button');
     expect(rows).toHaveLength(AGENT_SETTINGS_SECTIONS.length);
-    const skills = within(list).getByRole('button', { name: 'Skills' });
-    expect(within(skills.closest('li')!).getByText('Instructions this agent can reuse')).toBeTruthy();
+    const memory = within(list).getByRole('button', { name: 'Memory' });
+    expect(within(memory.closest('li')!).getByText('What Quill remembers')).toBeTruthy();
     expect(headingOutline()).toEqual(['h1: Quill settings']);
 
     fireEvent.click(within(list).getByRole('button', { name: /^Model/u }));

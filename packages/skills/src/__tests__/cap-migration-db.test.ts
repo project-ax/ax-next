@@ -7,6 +7,7 @@ import type { AgentContext, HookBus, Logger } from '@ax/core';
 import { parseSkillManifest } from '@ax/skills-parser';
 import { runSkillsMigration, type SkillsDatabase } from '../migrations.js';
 import { migrateSkillCapabilitiesToConnectors } from '../cap-migration.js';
+import { COMPANYS_LOCK, together } from './_together.js';
 
 // Only admins define connectors. The legacy cap migration still strips the
 // `capabilities:` block so manifests parse, but it must NOT create a connector.
@@ -117,5 +118,24 @@ describe('migrateSkillCapabilitiesToConnectors (no connector creation)', () => {
       { skillId: 'github', ownerUserId: 'system' },
       { skillId: 'github', ownerUserId: 'u1' },
     ]);
+  });
+
+  it.each([
+    ['skills_v1_skills', COMPANYS_LOCK],
+    ['skills_v1_user_skills', 'skills_v1_user_skills:u1'],
+  ] as const)('leaves a row of %s that changed after it was read', async (table, lock) => {
+    const db = new Kysely<SkillsDatabase>({
+      dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString, max: 2 }) }),
+    });
+    opened.push(db);
+    await runSkillsMigration(db);
+    const row = { skill_id: 'github', description: 'd', manifest_yaml: LEGACY, body_md: 'b' };
+    await db.insertInto(table).values((table === 'skills_v1_skills' ? row : { ...row, owner_user_id: 'u1' }) as never).execute();
+    const NEWER = 'name: github\ndescription: Written meanwhile.\nversion: 3\n';
+    await together(connectionString, [() => migrateSkillCapabilitiesToConnectors(db, harness().ctx)], {
+      lock,
+      meanwhile: async () => void (await db.updateTable(table).set({ manifest_yaml: NEWER }).execute()),
+    });
+    expect(await db.selectFrom(table).select('manifest_yaml').execute()).toEqual([{ manifest_yaml: NEWER }]);
   });
 });

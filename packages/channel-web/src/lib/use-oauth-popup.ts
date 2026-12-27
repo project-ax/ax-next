@@ -50,6 +50,12 @@ export interface UseOAuthPopupArgs {
   /** The provider confirmed the sign-in. Never called on any other outcome. */
   onConnected?: () => void;
   /**
+   * There was nothing to sign in to: an Add of a connector the agent already
+   * has, refused before any popup opened. Given, it runs in place of the
+   * sentence that says so.
+   */
+  onAlreadyAdded?: () => void;
+  /**
    * The flow ended without a cancel — success, provider error, or the popup
    * closed with no answer. The widget re-reads its status badge here.
    */
@@ -72,6 +78,7 @@ export function useOAuthPopup({
   mode,
   serviceName,
   onConnected,
+  onAlreadyAdded,
   onSettled,
 }: UseOAuthPopupArgs): OAuthPopupState {
   const [busy, setBusy] = useState(false);
@@ -141,6 +148,15 @@ export function useOAuthPopup({
       // console gets the reason.
       logRequestFailure(e, `oauth-sign-in ${connectorId}`);
       if (attemptRef.current !== attempt) return;
+      if (
+        onAlreadyAdded !== undefined &&
+        e instanceof BeginOAuthError &&
+        e.refusal === 'already-attached'
+      ) {
+        setBusyBoth(false);
+        onAlreadyAdded();
+        return;
+      }
       // A known refusal gets its own fixed sentence (trying again won't
       // help); anything else is the generic one. Never the server's text.
       setError(
@@ -197,7 +213,7 @@ export function useOAuthPopup({
         onSettled?.();
       }
     }, 500);
-  }, [connectorId, agentId, mode, serviceName, cleanup, setBusyBoth, onConnected, onSettled]);
+  }, [connectorId, agentId, mode, serviceName, cleanup, setBusyBoth, onConnected, onAlreadyAdded, onSettled]);
 
   return { busy, error, start, cancel };
 }

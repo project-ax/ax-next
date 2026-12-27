@@ -59,6 +59,7 @@ import {
 } from '@project-ax/ui';
 import { DecisionScope } from '@/composites/DecisionScope';
 import { useResolutionFocus } from '@/lib/consent-focus';
+import { useKeepsChat } from '@/lib/kept-chat';
 import type { Decision } from '@/lib/workspace-api';
 import {
   DECISION_NOTHING_YET,
@@ -97,6 +98,7 @@ export function ApprovalCard({
 }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
+  useKeepsChat(editing);
   // Same clock the queue row uses. The card sits in a transcript rather than a
   // live list, but the two claims it makes are the same two — how long undo has
   // left, and whether a deferred action has gone ahead — and a card that only

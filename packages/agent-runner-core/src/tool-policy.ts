@@ -33,7 +33,9 @@ import { buildEgressBlockNote } from './egress-note.js';
  * `unavailable` — the gate never adjudicated anything. The `tool.pre-call` IPC
  *                 timed out, was refused, or came back unparseable, and we
  *                 failed closed. NOTHING was decided about this call, so any
- *                 claim about what a retry would do is invented.
+ *                 claim about what a retry would do is invented. A host
+ *                 subscriber that could not make its check says so itself
+ *                 (`cause` on the wire), and its own words are the reason.
  *
  * Required rather than optional-with-a-default on purpose: a default would let
  * a deny path added later omit the field and silently inherit the `policy`
@@ -162,7 +164,7 @@ export function createToolPolicy(opts: CreateToolPolicyOptions): ToolPolicy {
       }
 
       if (parsed.verdict === 'reject') {
-        return { decision: 'deny', reason: parsed.reason, cause: 'policy' };
+        return { decision: 'deny', reason: parsed.reason, cause: parsed.cause ?? 'policy' };
       }
 
       if (parsed.verdict === 'hold') {

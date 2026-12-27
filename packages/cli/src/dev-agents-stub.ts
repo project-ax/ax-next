@@ -107,7 +107,7 @@ export function createDevAgentsStubPlugin(
     manifest: {
       name: PLUGIN_NAME,
       version: '0.0.0',
-      registers: ['agents:resolve', 'agents:resolve-authored-skills'],
+      registers: ['agents:resolve'],
       calls: [],
       subscribes: [],
     },
@@ -136,19 +136,6 @@ export function createDevAgentsStubPlugin(
             },
           };
         },
-      );
-
-      // Register agents:resolve-authored-skills so the orchestrator's
-      // bus.hasService('agents:resolve-authored-skills') guard is satisfied.
-      // TASK-74: authored skills live in the @ax/skills DB store. The single-tenant
-      // CLI dev loop has NO @ax/skills store, so there are no authored skills to
-      // discover — return [] (skill authoring requires the production k8s path's
-      // skill_propose host hook + skills store). The service still EXISTS so the
-      // orchestrator guard passes; it just yields no authored skills.
-      bus.registerService(
-        'agents:resolve-authored-skills',
-        PLUGIN_NAME,
-        async () => ({ skills: [] }),
       );
     },
   };

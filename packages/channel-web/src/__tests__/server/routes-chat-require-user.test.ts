@@ -9,8 +9,8 @@
  *
  * Docker-free: a bare HookBus with a RAW-throwing `auth:require-user` (the bus
  * does the wrapping), the handler factory called with fake req/res objects.
- * The four auth gates in routes-chat.ts: postMessage, postPermissionDecision,
- * postApproveAuthoredSkill and (via the shared `authOr401`) listAgents.
+ * The auth gates in routes-chat.ts: postMessage and (via the shared
+ * `authOr401`) listAgents.
  */
 import { describe, expect, it } from 'vitest';
 import { HookBus, PluginError } from '@ax/core';
@@ -48,12 +48,10 @@ function fakeRes(): { res: RouteResponse; captured: { status?: number; json?: un
   return { res, captured };
 }
 
-type Gate = 'postMessage' | 'postPermissionDecision' | 'postApproveAuthoredSkill' | 'listAgents';
+type Gate = 'postMessage' | 'listAgents';
 
 const GATES: ReadonlyArray<readonly [Gate, string]> = [
   ['postMessage', 'chat_post_message_require_user_failed'],
-  ['postPermissionDecision', 'chat_permission_decision_require_user_failed'],
-  ['postApproveAuthoredSkill', 'chat_approve_authored_skill_require_user_failed'],
   ['listAgents', 'chat_require_user_failed'],
 ];
 

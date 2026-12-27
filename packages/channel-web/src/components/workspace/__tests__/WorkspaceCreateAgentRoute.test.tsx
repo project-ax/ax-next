@@ -27,6 +27,7 @@ import { WorkspaceShell, type WorkspaceShellProps } from '../WorkspaceShell';
 import { rail as railFixture } from './rail-fixture';
 import { chooseNewAgent } from './sidebar-helpers';
 
+vi.mock('@/lib/skills-api', async (original) => ({ ...(await original<object>()), readSkillOffers: async () => [] }));
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>(
     '@/lib/workspace-api',

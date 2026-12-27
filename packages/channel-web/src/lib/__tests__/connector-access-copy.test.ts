@@ -62,7 +62,7 @@ describe('connector access notice copy', () => {
   });
 
   it.each(CONNECTOR_ACCESS_KINDS)('%s: tells the reader what to do about it', (kind) => {
-    expect(connectorAccessCopy(kind).details).toMatch(/comfortable handing to an assistant/i);
+    expect(connectorAccessCopy(kind).details).toMatch(/comfortable handing to an agent/i);
   });
 
   it.each(['key', 'attach', 'author'] as const)(

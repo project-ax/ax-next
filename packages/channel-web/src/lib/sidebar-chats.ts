@@ -49,8 +49,11 @@ export function chatsFromDetail(d: Pick<AgentDetail, 'conversationId' | 'past' |
 export type SidebarChatCommand =
   /** Show a chat; `null` is the agent's most recent one. */
   | { nonce: number; agentId: string; kind: 'open'; conversationId: string | null }
-  /** An empty chat to type into; the first send creates it. */
-  | { nonce: number; agentId: string; kind: 'new' };
+  /**
+   * An empty chat to type into; the first send creates it. `focus` when the
+   * page it was asked from goes away: the keyboard is in its message box then.
+   */
+  | { nonce: number; agentId: string; kind: 'new'; focus?: true };
 
 /** Title-only, case-insensitive. Full-text search across chats comes later. */
 export function filterChatsByTitle(

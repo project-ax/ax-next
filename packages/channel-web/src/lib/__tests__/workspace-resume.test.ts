@@ -7,8 +7,9 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { workspaceApi, type StreamHandlers, type ThreadMessage } from '@/lib/workspace-api';
+import { workspaceApi, type AgentDetail, type StreamHandlers, type ThreadMessage } from '@/lib/workspace-api';
 import { ConversationReadOnlyError } from '@/lib/conversation-read-only';
+import { messageText, shownText } from '@/lib/skill-line';
 import {
   grantResumeFor,
   lastUserText,
@@ -52,6 +53,7 @@ const detail = (thread: ThreadMessage[], liveReqId?: string | null) => ({
   conversationId: 'cnv-1',
   ...(liveReqId === undefined ? {} : { liveReqId }),
   thread,
+  connectorAsks: [{ connectorId: 'linear', followed: false }],
   decisions: { status: 'ok' as const },
   past: [],
   memory: {
@@ -59,6 +61,8 @@ const detail = (thread: ThreadMessage[], liveReqId?: string | null) => ({
     learned: { status: 'unavailable' as const, docs: [] },
   },
 });
+
+const target = { agentId: 'a-quill', conversationId: 'cnv-1', connectorId: 'linear' };
 
 afterEach(() => {
   vi.useRealTimers();
@@ -79,6 +83,16 @@ describe('which turn gets re-issued', () => {
         agentMsg('t4', 'I have asked for access to Linear.'),
       ]),
     ).toBe('file my open Linear issues');
+  });
+
+  it('is all of it, with the skills they asked for', () => {
+    const asSent = messageText('Which quote is better?', ['Compare quotes']);
+    expect(lastUserText([{ kind: 'user', id: 't1', text: 'Which quote is better?', asSent }])).toBe(asSent);
+  });
+
+  it('is still their own words when they typed what our line looks like', () => {
+    const typed = 'Use the skill “Compare quotes”.\n\nIs this how?';
+    expect(shownText(lastUserText([userMsg('t1', typed)])!)).toBe(typed);
   });
 
   it('is nothing at all when the agent started the conversation', () => {
@@ -128,10 +142,7 @@ describe('the re-issue itself', () => {
       .spyOn(workspaceApi, 'sendMessage')
       .mockResolvedValue({ conversationId: 'cnv-1', reqId: 'req-resume' });
 
-    const result = await resumeParkedTurn({
-      agentId: 'a-quill',
-      conversationId: 'cnv-1',
-    });
+    const result = await resumeParkedTurn(target);
 
     /*
       BOTH ids are asserted, and the read one is the sharper of the two. A
@@ -165,9 +176,7 @@ describe('every way it can fail to resume', () => {
     vi.spyOn(workspaceApi, 'agent').mockRejectedValue(new Error('boom'));
     const send = vi.spyOn(workspaceApi, 'sendMessage');
 
-    await expect(
-      resumeParkedTurn({ agentId: 'a-quill', conversationId: 'cnv-1' }),
-    ).resolves.toEqual({ resumed: false, reason: 'thread-unreadable' });
+    await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'thread-unreadable' });
     // And it does not guess: nothing was posted on the strength of a read that
     // failed.
     expect(send).not.toHaveBeenCalled();
@@ -177,9 +186,7 @@ describe('every way it can fail to resume', () => {
     vi.spyOn(workspaceApi, 'agent').mockResolvedValue(detail([]));
     const send = vi.spyOn(workspaceApi, 'sendMessage');
 
-    await expect(
-      resumeParkedTurn({ agentId: 'a-quill', conversationId: 'cnv-1' }),
-    ).resolves.toEqual({ resumed: false, reason: 'nothing-to-resume' });
+    await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'nothing-to-resume' });
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -188,9 +195,7 @@ describe('every way it can fail to resume', () => {
     vi.spyOn(workspaceApi, 'agent').mockResolvedValue(detail(askedThread));
     vi.spyOn(workspaceApi, 'sendMessage').mockRejectedValue(new Error('503'));
 
-    await expect(
-      resumeParkedTurn({ agentId: 'a-quill', conversationId: 'cnv-1' }),
-    ).resolves.toEqual({ resumed: false, reason: 'send-failed' });
+    await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'send-failed' });
   });
 
   /*
@@ -210,9 +215,7 @@ describe('every way it can fail to resume', () => {
       new ConversationReadOnlyError('/api/chat/messages'),
     );
 
-    await expect(
-      resumeParkedTurn({ agentId: 'a-quill', conversationId: 'cnv-1' }),
-    ).resolves.toEqual({ resumed: false, reason: 'read-only' });
+    await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'read-only' });
   });
 
   // `undefined`: an older host that names no origin at all.
@@ -228,11 +231,131 @@ describe('every way it can fail to resume', () => {
         new ConversationReadOnlyError('/api/chat/messages'),
       );
 
-      await expect(
-        resumeParkedTurn({ agentId: 'a-quill', conversationId: 'cnv-1' }),
-      ).resolves.toEqual({ resumed: false, reason: 'send-failed' });
+      await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'send-failed' });
     },
   );
+});
+
+/**
+ * A card can be answered long after it was asked. The last thing said may be a
+ * finished request by then, so it is re-sent only if it is still the one the
+ * agent stopped on.
+ */
+describe('the person may have said something else since the agent asked', () => {
+  const movedOn: ThreadMessage[] = [
+    ...askedThread,
+    userMsg('t3', 'never mind, what is the weather?'),
+    agentMsg('t4', 'Sunny.'),
+  ];
+  const read = (thread: ThreadMessage[], connectorAsks?: { connectorId: string; followed: boolean }[], live?: string) => {
+    const { connectorAsks: _asks, ...rest } = detail(thread, live);
+    return vi.spyOn(workspaceApi, 'agent').mockResolvedValue({ ...rest, ...(connectorAsks === undefined ? {} : { connectorAsks }) });
+  };
+  const sendOk = () =>
+    vi.spyOn(workspaceApi, 'sendMessage').mockResolvedValue({ conversationId: 'cnv-1', reqId: 'req-resume' });
+
+  it('re-sends when nothing was said after the ask', async () => {
+    read(askedThread, [{ connectorId: 'linear', followed: false }]);
+    const send = sendOk();
+    await expect(resumeParkedTurn(target)).resolves.toMatchObject({ resumed: true, text: 'file my open Linear issues' });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when they have moved on, and does not wait for the reply they moved on to', async () => {
+    read(movedOn, [{ connectorId: 'linear', followed: true }], 'req-weather');
+    const send = sendOk();
+    const stream = vi.spyOn(workspaceApi, 'streamReply');
+    await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'moved-on' });
+    expect(send).not.toHaveBeenCalled();
+    expect(stream).not.toHaveBeenCalled();
+    expect(grantResumeFor('moved-on')).toBe('moved-on');
+  });
+
+  it.each([
+    ['an older host that keeps no record', undefined],
+    ['a record of other connectors only', [{ connectorId: 'calendar', followed: false }]],
+  ])('sends nothing when it can’t tell: %s', async (_name, asks) => {
+    read(movedOn, asks);
+    const send = sendOk();
+    await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'thread-unreadable' });
+    expect(send).not.toHaveBeenCalled();
+    expect(grantResumeFor('thread-unreadable')).toBe(false);
+  });
+
+  describe('after waiting for a reply that was still being written', () => {
+    const asks = (followed: boolean) => ({ connectorAsks: [{ connectorId: 'linear', followed }] });
+    /** The first read, the wait, then what the second read finds. */
+    const thenRead = (second: Partial<AgentDetail>) => {
+      vi.spyOn(workspaceApi, 'agent')
+        .mockResolvedValueOnce({ ...detail(askedThread, 'req-ask'), ...asks(false) })
+        .mockResolvedValueOnce({ ...detail(askedThread, null), ...second });
+      vi.spyOn(workspaceApi, 'streamReply').mockImplementation(async (_reqId, handlers) => handlers.onDone());
+    };
+
+    it.each<[string, Partial<AgentDetail>]>([
+      ['answered already', { thread: movedOn, ...asks(true) }],
+      ['still being answered', { thread: movedOn, ...asks(true), liveReqId: 'req-weather' }],
+    ])('sends nothing when they said something during the wait (%s)', async (_name, second) => {
+      thenRead(second);
+      const send = sendOk();
+      await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'moved-on' });
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing when the second read can’t tell', async () => {
+      thenRead({ connectorAsks: [] });
+      const send = sendOk();
+      await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'thread-unreadable' });
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('re-sends when nothing was said during it either', async () => {
+      thenRead(asks(false));
+      const send = sendOk();
+      await expect(resumeParkedTurn(target)).resolves.toMatchObject({ resumed: true, text: 'file my open Linear issues' });
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  /*
+    One reply can ask for two connectors, and both cards be answered at once.
+    The host counts the re-sent message as said since, and has its reply bound
+    before it answers the send.
+  */
+  it('two at once in one conversation: the first re-sends, the second finds that', async () => {
+    let sent = false;
+    let read = 0;
+    vi.spyOn(workspaceApi, 'agent').mockImplementation(async () => {
+      read += 1;
+      const asks = ['linear', 'calendar'].map((connectorId) => ({ connectorId, followed: sent }));
+      return { ...detail(askedThread, null), connectorAsks: asks };
+    });
+    const send = vi.spyOn(workspaceApi, 'sendMessage').mockImplementation(async () => {
+      sent = true;
+      return { conversationId: 'cnv-1', reqId: 'req-resume' };
+    });
+    const [first, second] = await Promise.all([
+      resumeParkedTurn(target),
+      resumeParkedTurn({ ...target, connectorId: 'calendar' }),
+    ]);
+    expect(first).toMatchObject({ resumed: true });
+    expect(second).toEqual({ resumed: false, reason: 'moved-on' });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(read).toBe(2);
+  });
+
+  it('two at once in two conversations: neither waits for the other', async () => {
+    let answer: (d: AgentDetail) => void = () => undefined;
+    vi.spyOn(workspaceApi, 'agent').mockImplementation((_id, conversationId) =>
+      conversationId === 'cnv-1' ? new Promise((resolve) => (answer = resolve)) : Promise.resolve(detail(askedThread, null)),
+    );
+    const send = sendOk();
+    const slow = resumeParkedTurn(target);
+    await expect(resumeParkedTurn({ ...target, conversationId: 'cnv-2' })).resolves.toMatchObject({ resumed: true });
+    expect(send).toHaveBeenCalledTimes(1);
+    answer(detail(askedThread, null));
+    await expect(slow).resolves.toMatchObject({ resumed: true });
+  });
 });
 
 /**
@@ -243,7 +366,6 @@ describe('every way it can fail to resume', () => {
  */
 describe('a reply still being written in that conversation', () => {
   const ASK = 'file my open Linear issues';
-  const target = { agentId: 'a-quill', conversationId: 'cnv-1' };
 
   /** A `streamReply` that stays open until the test ends it. */
   function holdStream() {

@@ -36,28 +36,28 @@ const HOLD_COPY =
   "We're waiting on your approval above — send is paused until you choose.";
 const LIVE_SENTENCE = 'Your agent is waiting for your approval.';
 
-function renderConversation(
-  over: Partial<ComponentProps<typeof AgentConversation>> = {},
-) {
-  return render(
-    <AgentConversation
-      agent={quill}
-      thread={[]}
-      conversationId="c1"
-      decisions={[]}
-      readOnly={false}
-      onSend={vi.fn()}
-      onApprove={vi.fn()}
-      onDismiss={vi.fn()}
-      onUndo={vi.fn()}
-      approvalRead="ok"
-      onRetryApprovals={vi.fn()}
-      grants={[]}
-      onGrantResolved={vi.fn()}
-        onGranted={vi.fn(async () => true)}
-      {...over}
-    />,
-  );
+const conversation = (over: Partial<ComponentProps<typeof AgentConversation>>) => (
+  <AgentConversation
+    agent={quill}
+    thread={[]}
+    conversationId="c1"
+    decisions={[]}
+    readOnly={false}
+    onSend={vi.fn()}
+    onApprove={vi.fn()}
+    onDismiss={vi.fn()}
+    onUndo={vi.fn()}
+    approvalRead="ok"
+    onRetryApprovals={vi.fn()}
+    grants={[]}
+    onGrantResolved={vi.fn()}
+    onGranted={vi.fn(async () => true)}
+    {...over}
+  />
+);
+
+function renderConversation(over: Partial<ComponentProps<typeof AgentConversation>> = {}) {
+  return render(conversation(over));
 }
 
 function box() {
@@ -267,5 +267,32 @@ describe('AgentConversation — the hold announcer carries no counter', () => {
     const announcer = holdAnnouncer();
     expect(announcer.textContent).toBe(LIVE_SENTENCE);
     expect(announcer.textContent).not.toMatch(/\d/);
+  });
+});
+
+describe('AgentConversation — while the next message would go to another chat', () => {
+  const WAITING = 'Opening another chat. Your draft stays here.';
+
+  it('holds Send and says why, but not beside a reply that is on its way', () => {
+    const { rerender } = renderConversation({ sendHeld: true });
+    fireEvent.change(box(), { target: { value: 'hello' } });
+    expect(sendButton()).toHaveAttribute('aria-disabled', 'true');
+    expect(sendButton()).toHaveAccessibleDescription(WAITING);
+    expect(composerAnnouncer()).toHaveTextContent(WAITING);
+    rerender(conversation({ sendHeld: true, busy: true }));
+    expect(screen.queryByText(WAITING)).toBeNull();
+    rerender(conversation({}));
+    expect(screen.queryByText(WAITING)).toBeNull();
+    expect(sendButton()).toBeEnabled();
+    expect(box()).toHaveValue('hello');
+  });
+
+  it('keeps the words when they were not sent', () => {
+    const onSend = vi.fn(() => false);
+    renderConversation({ onSend });
+    fireEvent.change(box(), { target: { value: 'hello' } });
+    fireEvent.click(sendButton());
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(box()).toHaveValue('hello');
   });
 });

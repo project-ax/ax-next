@@ -28,3 +28,8 @@ export function UserProvider({
 export function useUser(): AuthUser | null {
   return useContext(UserContext);
 }
+
+/** Whether they are an admin, as of when they signed in. The server decides, at every request. */
+export function useIsAdmin(): boolean {
+  return useUser()?.role === 'admin';
+}

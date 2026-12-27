@@ -1,4 +1,6 @@
 export { createAgentsPlugin } from './plugin.js';
+// For `ax-next admin preview-shared-skills`, which has no plugin running to ask.
+export { previewSharedSkillsMove, type SharedSkillsMovePreview } from './shared-skills-move.js';
 export {
   runAgentsMigration,
   type AgentsDatabase,
@@ -98,8 +100,3 @@ export type {
   UpdateInput,
   UpdateOutput,
 } from './types.js';
-// Shared pure helper: parse one authored bundle into its promote/projection
-// shape (description + connectors). Used by the real resolver (plugin.ts) and
-// the CLI dev stub (dev-agents-stub.ts). TASK-100 — the proposal∩approved
-// intersect + EMPTY_CAPABILITIES are gone (a skill declares no capabilities).
-export { projectAuthoredBundle } from './authored-caps.js';

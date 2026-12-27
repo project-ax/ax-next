@@ -1023,7 +1023,7 @@ describe('timeouts', () => {
     expect(Object.isFrozen(IPC_TIMEOUTS_MS)).toBe(true);
   });
 
-  it('IPC_TIMEOUTS_MS has the seventeen expected keys (TASK-68 adds blob.*; TASK-67 adds the resume-transcript callers; TASK-74 adds skill.propose; egress-note adds proxy.drain-egress-blocks; cross-runner reconstruction adds session.get-display-history; TASK-995 removes the five workspace.* actions and conversation.drain-save-refusals; TASK-1199 adds proxy.drain-allowed-hosts)', () => {
+  it('IPC_TIMEOUTS_MS has the nineteen expected keys (TASK-68 adds blob.*; TASK-67 adds the resume-transcript callers; TASK-74 adds skill.propose; egress-note adds proxy.drain-egress-blocks; cross-runner reconstruction adds session.get-display-history; TASK-995 removes the five workspace.* actions and conversation.drain-save-refusals; TASK-1199 adds proxy.drain-allowed-hosts; shared skills adds skill.list and skill.open)', () => {
     const expected = [
       'tool.pre-call',
       'tool.execute-host',
@@ -1051,6 +1051,9 @@ describe('timeouts', () => {
       // TASK-1199: the runner drains the hosts a person allowed on its
       // session since the last turn, at the start of each person's turn.
       'proxy.drain-allowed-hosts',
+      // Shared skills: the runner lists its turn's skills, then opens each.
+      'skill.list',
+      'skill.open',
     ].sort();
     expect(Object.keys(IPC_TIMEOUTS_MS).sort()).toEqual(expected);
   });

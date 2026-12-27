@@ -673,7 +673,7 @@ describe("more of the turn's narration (TASK-1210)", () => {
     ['assistant', 'requested_admin_capability', 'asked its admin to add the capability to send Slack messages'],
     ['assistant', 'filed_admin_request', 'Automatically filed a request with the admin to add a Slack connector'],
     ['assistant', 'filed_request', "Automatically filed a request with the user's admin to add the scheduler capability"],
-    ['assistant', 'requested_capability', 'Requested the walk-haiku skill via request_capability'],
+    ['assistant', 'requested_capability', 'Requested the help-desk connector via request_connector'],
     // Its offers, and its compliance.
     ['assistant', 'offered_to_set_up_reminder', 'a daily reminder before the standup'],
     ['assistant', 'offered_further_help', 'with the standup summary'],

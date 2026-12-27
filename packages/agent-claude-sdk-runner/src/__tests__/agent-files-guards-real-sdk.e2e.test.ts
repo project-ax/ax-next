@@ -31,6 +31,7 @@ import {
   readLastTurnUuid,
   waitForTranscriptUuid,
 } from '../turn-end-uuid.js';
+import { OFFLINE_ENV } from './real-sdk-env.js';
 
 // ---------------------------------------------------------------------------
 // TASK-994 — the agent-files guards (design §11), checked against the REAL
@@ -251,6 +252,7 @@ afterEach(async () => {
  */
 function productionEnv(pod: Pod): Record<string, string> {
   return {
+    ...OFFLINE_ENV,
     ...buildTtyHintEnv(),
     // macOS only: the CLI may ask `security` for a stored sign-in, and the real
     // one reads the login keychain under HOME (and can block on a prompt). A

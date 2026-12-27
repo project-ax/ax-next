@@ -10,7 +10,7 @@ We're picky about this. If a future change needs more, it's worth a second look:
 - **Filesystem writes:** none.
 - **Network:** model-list requests use `api.anthropic.com`. Completions use the SDK's configured endpoint, which defaults to `https://api.anthropic.com`; the SDK also accepts the operator's `ANTHROPIC_BASE_URL`. Callers cannot supply an endpoint through the hook payload. We cap completion/error bodies before the SDK reads them.
 - **Process spawn:** none.
-- **Environment variables:** we resolve `ANTHROPIC_API_KEY` at init, or per call in credential-resolution mode, with explicit config and stored-credential precedence. The SDK also reads its own configuration environment. We don't log the resolved key, persist it here, or hand it back through any hook payload.
+- **Environment variables:** we resolve `ANTHROPIC_API_KEY` at init, or per call in credential-resolution mode, with explicit config and stored-credential precedence. The SDK also reads its own configuration environment. We don't log the resolved key, persist it here, or hand it back through any hook payload. When the credential store fails, our caller learns only that (`credential-unavailable`), nothing of the store's own error.
 
 That's it. If a later change adds `fs`, `child_process`, or a second outbound host, please push back hard or come talk to us.
 

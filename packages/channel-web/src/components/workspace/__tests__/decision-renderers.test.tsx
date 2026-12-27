@@ -210,6 +210,28 @@ describe('one row, three renderers — the outcome line', () => {
     }
   });
 
+  it('a yes to a question whose tool is gone promises nothing', () => {
+    const old = resolvedFixture('approved-pending-agent', { toolRetired: true });
+    for (const text of [queueText(old), cardText(old)]) {
+      expect(text).toContain('This kind of request is gone, so nothing changed.');
+      expect(text).not.toContain(DECISION_PENDING_AGENT);
+      expect(text).not.toContain(DECISION_PENDING_AGENT_NOTE);
+    }
+  });
+
+  // Such a question holds only a folder's name. Its yes can't save anything, and often
+  // nobody wakes the agent to offer the skill on a card.
+  it('a yes to an old question about a skill says what to do for it now', () => {
+    const old = resolvedFixture('approved-pending-agent', { oldSkillQuestion: true });
+    for (const text of [queueText(old), cardText(old)]) {
+      expect(text).toContain('Ask your agent for this skill again. You’ll get to read it first.');
+      expect(text).not.toContain(DECISION_PENDING_AGENT);
+      expect(text).not.toContain(DECISION_PENDING_AGENT_NOTE);
+    }
+    // Not when the answer was no.
+    expect(queueText(resolvedFixture('dismissed', { oldSkillQuestion: true }))).not.toContain('Ask your agent');
+  });
+
   it('an outcome-unknown failure never says nothing was completed (TASK-1046)', () => {
     const unknown = resolvedFixture('failed', { undoable: false, outcomeUnknown: true });
     for (const text of [queueText(unknown), cardText(unknown)]) {

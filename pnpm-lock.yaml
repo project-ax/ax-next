@@ -211,6 +211,9 @@ importers:
       '@ax/ipc-protocol':
         specifier: workspace:*
         version: link:../ipc-protocol
+      '@ax/skills-parser':
+        specifier: workspace:*
+        version: link:../skills-parser
       '@ax/tool-artifact-publish':
         specifier: workspace:*
         version: link:../tool-artifact-publish
@@ -218,6 +221,9 @@ importers:
         specifier: ^3.23.8
         version: 3.25.76(patch_hash=a34e0e2a71fa717a658b0d189816a520a345f27d0f68d1bc24c8c724aa91615d)
     devDependencies:
+      '@ax/tool-skill-propose':
+        specifier: workspace:*
+        version: link:../tool-skill-propose
       '@types/node':
         specifier: ^25.6.0
         version: 25.6.0
@@ -276,6 +282,9 @@ importers:
       '@ax/sandbox-protocol':
         specifier: workspace:*
         version: link:../sandbox-protocol
+      '@ax/skills-parser':
+        specifier: workspace:*
+        version: link:../skills-parser
       '@ax/tool-artifact-publish':
         specifier: workspace:*
         version: link:../tool-artifact-publish
@@ -304,9 +313,6 @@ importers:
       '@ax/core':
         specifier: workspace:*
         version: link:../core
-      '@ax/skills-parser':
-        specifier: workspace:*
-        version: link:../skills-parser
       kysely:
         specifier: 0.28.17
         version: 0.28.17
@@ -323,9 +329,6 @@ importers:
       '@ax/http-server':
         specifier: workspace:*
         version: link:../http-server
-      '@ax/skills':
-        specifier: workspace:*
-        version: link:../skills
       '@ax/teams':
         specifier: workspace:*
         version: link:../teams
@@ -760,6 +763,9 @@ importers:
       '@ax/routines-admin-routes':
         specifier: workspace:*
         version: link:../routines-admin-routes
+      '@ax/skill-broker':
+        specifier: workspace:*
+        version: link:../skill-broker
       '@ax/test-harness':
         specifier: workspace:*
         version: link:../test-harness
@@ -820,6 +826,9 @@ importers:
       lucide-react:
         specifier: ^0.474.0
         version: 0.474.0(react@19.2.5)
+      mdast-util-from-markdown:
+        specifier: 2.0.3
+        version: 2.0.3
       pg:
         specifier: 8.20.0
         version: 8.20.0
@@ -859,6 +868,9 @@ importers:
       '@ax/sandbox-protocol':
         specifier: workspace:*
         version: link:../sandbox-protocol
+      '@ax/skills-parser':
+        specifier: workspace:*
+        version: link:../skills-parser
     devDependencies:
       '@ax/ipc-server':
         specifier: workspace:*
@@ -911,6 +923,9 @@ importers:
       '@ax/chat-orchestrator':
         specifier: workspace:*
         version: link:../chat-orchestrator
+      '@ax/connectors':
+        specifier: workspace:*
+        version: link:../connectors
       '@ax/core':
         specifier: workspace:*
         version: link:../core
@@ -956,6 +971,9 @@ importers:
       '@ax/session-inmemory':
         specifier: workspace:*
         version: link:../session-inmemory
+      '@ax/skills':
+        specifier: workspace:*
+        version: link:../skills
       '@ax/storage-postgres':
         specifier: workspace:*
         version: link:../storage-postgres
@@ -1585,9 +1603,6 @@ importers:
       '@ax/ipc-protocol':
         specifier: workspace:*
         version: link:../ipc-protocol
-      '@ax/skills-parser':
-        specifier: workspace:*
-        version: link:../skills-parser
     devDependencies:
       '@ax/agent-runner-core':
         specifier: workspace:*
@@ -2357,18 +2372,15 @@ importers:
       '@ax/database-postgres':
         specifier: workspace:*
         version: link:../database-postgres
-      '@ax/mcp-client':
-        specifier: workspace:*
-        version: link:../mcp-client
       '@ax/routines':
         specifier: workspace:*
         version: link:../routines
-      '@ax/skill-broker':
-        specifier: workspace:*
-        version: link:../skill-broker
       '@ax/test-harness':
         specifier: workspace:*
         version: link:../test-harness
+      '@ax/validator-skill':
+        specifier: workspace:*
+        version: link:../validator-skill
       '@testcontainers/postgresql':
         specifier: 11.14.0
         version: 11.14.0
@@ -2393,6 +2405,9 @@ importers:
 
   packages/skills-parser:
     dependencies:
+      '@ax/core':
+        specifier: workspace:*
+        version: link:../core
       js-yaml:
         specifier: ^4.3.2
         version: 4.3.2

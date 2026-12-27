@@ -10,7 +10,6 @@ import {
   HAVE_BINARY,
   lastUserBlockText,
   makeSandboxDirs,
-  mainFloors,
   openSession,
   removeTree,
   startScriptedServer,
@@ -76,7 +75,7 @@ const open = (): Promise<Session> =>
     server,
     cfg,
     files,
-    env: { ...stripClaudeCodeEnv(), ...mainFloors() },
+    env: stripClaudeCodeEnv(),
     hooks: { PreToolUse: [{ hooks: [recordPreToolUse] }] },
   });
 

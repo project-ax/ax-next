@@ -3,7 +3,7 @@ import { promises as fsp } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { PluginError, reject, hold } from '@ax/core';
+import { COULD_NOT_CHECK, PluginError, reject, hold } from '@ax/core';
 import type {
   ToolCall,
   ToolDescriptor,
@@ -253,6 +253,25 @@ describe('dispatcher', () => {
     const parsed = JSON.parse(res.body);
     expect(parsed.verdict).toBe('reject');
     expect(parsed.reason).toBe('rm -rf blocked');
+  });
+
+  it('POST /tool.pre-call — says when a check could not be made, and nothing about any other code', async () => {
+    const answers: unknown[] = [];
+    for (const code of [COULD_NOT_CHECK, 'storage-full', undefined]) {
+      const s = await setup({
+        subscribers: [{ hook: 'tool:pre-call', handler: async () => reject({ reason: 'No.', ...(code === undefined ? {} : { code }) }) }],
+      });
+      setups.push(s);
+      const call: ToolCall = { id: 'c1', name: 'bash', input: {} };
+      const res = await doRequest(s.socketPath, 'POST', '/tool.pre-call', s.token, JSON.stringify({ call }));
+      expect(res.status).toBe(200);
+      answers.push(JSON.parse(res.body));
+    }
+    expect(answers).toEqual([
+      { verdict: 'reject', reason: 'No.', cause: 'unavailable' },
+      { verdict: 'reject', reason: 'No.' },
+      { verdict: 'reject', reason: 'No.' },
+    ]);
   });
 
   it('POST /tool.pre-call — an over-long deny reason is shortened, and is still that deny', async () => {

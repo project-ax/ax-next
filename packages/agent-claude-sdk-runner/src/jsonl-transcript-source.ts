@@ -126,22 +126,23 @@ export function isForeignRunnerTranscript(bytes: Buffer): boolean {
   return typeof (parsed as { runner?: unknown }).runner === 'string';
 }
 
+/**
+ * What a stored transcript becomes on its way to the file the SDK resumes.
+ *
+ * - `transcript`: the chat's record from here on, changed or not. If it was changed,
+ *   the next ship finds that the file no longer starts with the host's lines, and
+ *   replaces them all (`shipTranscriptDelta`), as it does when the SDK rewrites one.
+ * - `standIn`: for this sandbox only. The host keeps the record as it is and is sent
+ *   what the SDK adds.
+ */
+export type Restored = { transcript: Buffer } | { standIn: Buffer };
+
 async function writeJsonl(
   transcriptDir: string,
   sdkCwd: string,
   sessionId: string,
   bytes: Buffer,
-): Promise<TranscriptWriteOutcome> {
-  // Refuse BEFORE writing: adopting the bytes and then reporting 'unusable'
-  // would leave a foreign jsonl sitting at the path the SDK reads, so a later
-  // boot could still find and choke on it.
-  if (isForeignRunnerTranscript(bytes)) {
-    process.stderr.write(
-      `runner: cannot resume transcript for session ${sessionId}: ` +
-        `it was written by another runner; starting fresh\n`,
-    );
-    return 'unusable';
-  }
+): Promise<void> {
   let cwdReal: string;
   try {
     cwdReal = await realpath(sdkCwd);
@@ -153,7 +154,6 @@ async function writeJsonl(
   await mkdir(dir, { recursive: true, mode: 0o755 });
   const jsonlPath = join(dir, `${sessionId}.jsonl`);
   await writeFile(jsonlPath, bytes);
-  return 'accepted';
 }
 
 /**
@@ -163,11 +163,19 @@ async function writeJsonl(
  *
  * `transcriptDir` directly holds the slug dirs; `sdkCwd` is the directory the
  * SDK subprocess runs in (what `write` slugs).
+ *
+ * `restored` may change a transcript of our own on its way to that file: `Restored`.
+ * If it throws, so does `write`, as it does when the file can't be written. The SDK
+ * then starts without a history, and run-runner sends the host nothing of it.
  */
 export function createJsonlTranscriptSource(
   transcriptDir: string,
   sdkCwd: string,
+  restored: (bytes: Buffer) => Promise<Restored> = async (transcript) => ({ transcript }),
 ): TranscriptSource {
+  /** What the SDK's file starts with instead of the record. */
+  let standIn: { file: Buffer; record: Buffer } | undefined;
+  let isReported = false;
   return {
     // The seam is BYTES, not a path (see TranscriptSource in
     // @ax/agent-runner-core): locate the jsonl, then read it. A missing file is
@@ -175,9 +183,34 @@ export function createJsonlTranscriptSource(
     read: async (sessionId: string) => {
       const jsonlPath = await locateJsonl(transcriptDir, sessionId);
       if (jsonlPath === null) return null;
-      return readFile(jsonlPath);
+      const bytes = await readFile(jsonlPath);
+      if (standIn === undefined) return bytes;
+      const { file, record } = standIn;
+      // Rather nothing of this turn in the record than the stand-in in its place.
+      if (!bytes.subarray(0, file.length).equals(file)) {
+        if (!isReported) {
+          process.stderr.write(`${JSON.stringify({ event: 'transcript_not_sent', code: 'stand-in-changed' })}\n`);
+        }
+        isReported = true;
+        return null;
+      }
+      return Buffer.concat([record, bytes.subarray(file.length)]);
     },
-    write: (sessionId: string, bytes: Buffer) =>
-      writeJsonl(transcriptDir, sdkCwd, sessionId, bytes),
+    write: async (sessionId: string, bytes: Buffer): Promise<TranscriptWriteOutcome> => {
+      // Refuse BEFORE writing: adopting the bytes and then reporting 'unusable'
+      // would leave a foreign jsonl sitting at the path the SDK reads, so a later
+      // boot could still find and choke on it.
+      if (isForeignRunnerTranscript(bytes)) {
+        process.stderr.write(
+          `runner: cannot resume transcript for session ${sessionId}: ` +
+            `it was written by another runner; starting fresh\n`,
+        );
+        return 'unusable';
+      }
+      const next = await restored(bytes);
+      await writeJsonl(transcriptDir, sdkCwd, sessionId, 'standIn' in next ? next.standIn : next.transcript);
+      standIn = 'standIn' in next ? { file: next.standIn, record: bytes } : undefined;
+      return 'accepted';
+    },
   };
 }

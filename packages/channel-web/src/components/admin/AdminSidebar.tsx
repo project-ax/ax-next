@@ -4,12 +4,11 @@ import { useState } from 'react';
 import { Button, NavItem, NavSection, Sidebar } from '@project-ax/ui';
 
 export type AdminTabId =
-  // User tabs (every user) — the agent-centric Settings surface: Skills ·
-  // Sites · Agents. Sites holds the two per-person site lists (Allowed sites,
+  // User tabs (every user) — the agent-centric Settings surface: Sites ·
+  // Agents. Sites holds the two per-person site lists (Allowed sites,
   // Sites we read without asking) that used to sit under Connectors.
   // Agents are owner-scoped, so every user lists + manages their OWN agents here
-  // (attaching connectors/skills; signing in happens in each agent's rail).
-  | 'skills'
+  // (attaching connectors; signing in happens in each agent's rail).
   | 'sites'
   | 'agents'
   | 'routines'
@@ -20,6 +19,8 @@ export type AdminTabId =
   // counterpart. Connectors is one since slice 2a: only admins define
   // connectors (each connector is still the single home for its own key(s)).
   | 'connectors'
+  // The company's skills. Everyone's own are on the workspace's Skills page.
+  | 'skills'
   | 'providers'
   | 'models'
   | 'model-config'
@@ -52,11 +53,16 @@ export const SETTINGS_TAB_LABELS: Record<AdminTabId, string> = {
 
 const entry = (id: AdminTabId): NavEntry => ({ id, label: SETTINGS_TAB_LABELS[id] });
 
-const USER_NAV: NavEntry[] = (['skills', 'sites', 'agents', 'routines', 'storage'] as const).map(entry);
+const USER_TABS = ['sites', 'agents', 'routines', 'storage'] as const satisfies readonly AdminTabId[];
+const USER_NAV: NavEntry[] = USER_TABS.map(entry);
+
+/** The tab Settings opens on: the first in the nav, which is the same for everyone. */
+export const FIRST_SETTINGS_TAB: AdminTabId = USER_TABS[0];
 
 export const ADMIN_NAV: NavEntry[] = [
   // Slice 2a — only admins define connectors, so it leads the Admin group.
   entry('connectors'),
+  entry('skills'),
   entry('providers'),
   entry('models'),
   entry('model-config'),

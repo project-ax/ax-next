@@ -17,29 +17,32 @@
  * to approve the only possible answer — see `sole` below (TASK-250). The rule
  * above holds unchanged from two agents up.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ChevronDown,
   Zap,
 } from 'lucide-react';
 import { Avatar, Button, Card, Composer, Icon, Inline, Menu, MenuItem, Notice, Stack, Text } from '@project-ax/ui';
+import { isConfirmedRefusal } from '@/lib/http';
 import { StorageFullError } from '@/lib/storage-full';
-import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
+import { UploadExpiredError, workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import {
+  asExpired,
   composerSendBlock,
   useWorkspaceAttachments,
-  type SendableAttachment,
 } from '@/lib/workspace-attachments';
+import { messageText } from '@/lib/skill-line';
+import { lookAgain, nothingLeft } from '@/lib/skill-picks';
+import { changeDraft, clearSent, maybeArrived, readDraft, START_PAGE, useDraft, type Written } from '@/lib/workspace-draft-store';
+import { AddToMessage, PickedSkills } from './AddToMessage';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
 import { AxDesignMark } from '@/components/AxDesignMark';
-import { ATTACHMENT_ACCEPT } from '@/lib/attachment-upload';
 
 interface Proposal {
   agentId: string;
   agentName: string;
   why: string;
   confident: boolean;
-  text: string;
 }
 
 export function HomeComposer({
@@ -52,27 +55,27 @@ export function HomeComposer({
    * here is what let a failed send reject unhandled while the draft was
    * already gone — see `dispatch`.
    *
-   * `attachments` are the uploaded files this message carries, in pick order,
-   * each carrying the id the wire needs and the name and type the transcript
-   * needs (TASK-424). An EMPTY LIST AND AN OMITTED ONE MEAN THE SAME THING: a
-   * plain text-only send. The text-only path deliberately calls this with two
-   * arguments, so a caller that never asked for attachments sees exactly the
-   * call it saw before they existed.
+   * `text` is all the agent gets, with the line that asks for the skills they
+   * picked. With nothing but words that is all there is to say, and this is
+   * called with two arguments. Otherwise `sent.written` is what they wrote,
+   * files and skills included, and `sent.leftOut` names the skills that were
+   * gone by then, to say so where the message is shown.
    */
   onSend: (
     agentId: string,
     text: string,
-    attachments?: readonly SendableAttachment[],
+    sent?: { written: Written; leftOut: readonly string[] },
   ) => void | Promise<void>;
 }) {
-  const [draft, setDraft] = useState('');
-  const [pick, setPick] = useState<string>('auto');
+  // Kept with the draft, not here: this page goes when somebody looks at another, and what they began must not.
+  const { text: draft, files, skills, forAgent: pick, sending, problem: error } = useDraft(START_PAGE);
+  const setDraft = (text: string) => changeDraft(START_PAGE, () => ({ text }));
+  const setPick = (forAgent: string | null) => changeDraft(START_PAGE, () => ({ forAgent }));
+  const setError = (problem: string | null) => changeDraft(START_PAGE, () => ({ problem }));
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [routing, setRouting] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const { attachments, add, remove, retry, clear, sendable, sendBlock } =
-    useWorkspaceAttachments();
+  const { attachments, add, remove, retry, sendBlock } = useWorkspaceAttachments(START_PAGE);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
 
   /**
    * ONE AGENT IS NOT A CHOICE (TASK-250).
@@ -108,11 +111,11 @@ export function HomeComposer({
     in `lib/workspace-attachments` because the thread composer asks the exact
     same question and the two must never answer it differently.
   */
-  const blocked = composerSendBlock(
-    sendBlock,
-    draft.trim() !== '',
-    attachments.length,
-  );
+  const hasMessage = draft.trim() !== '' || skills.length > 0;
+  const blocked = composerSendBlock(sendBlock, hasMessage, attachments.length);
+
+  /** What there was to send can still be taken away while Auto's proposal waits for an answer. */
+  const held = blocked !== null || !hasMessage;
 
   /*
     THE DRAFT IS ONLY CLEARED ONCE THE SEND HAS RESOLVED.
@@ -123,61 +126,67 @@ export function HomeComposer({
     typed was already wiped out of the box. Losing someone's words because a
     server hiccuped is not an acceptable failure mode at any severity.
   */
-  const dispatch = async (agentId: string, text: string) => {
+  const dispatch = async (agentId: string) => {
     // Every send funnels through here — the explicit-agent one, the Auto
     // confirmation, and the "Someone else" items — so the hold is checked once,
-    // here, rather than once per button and forgotten on the fourth.
-    if (blocked !== null) return;
-    setSending(true);
-    setError(null);
+    // here, rather than once per button and forgotten on the fourth. Whether it
+    // is on its way already is read from the draft itself: a second press can come
+    // before the first one is drawn.
+    const words = draft.trim();
+    if (held || readDraft(START_PAGE).sending) return;
+    changeDraft(START_PAGE, () => ({ sending: true, problem: null }));
     try {
-      const files = sendable;
-      // Two arguments when nothing is attached: an empty list and no list are
-      // the same send (see the prop doc), and keeping the text-only call
-      // two-argument means nothing downstream had to change to keep working.
-      await (files.length > 0
-        ? onSend(agentId, text, files)
+      const { there, gone } = skills.length > 0 ? await lookAgain(skills) : { there: [], gone: [] };
+      if (words === '' && there.length === 0) {
+        changeDraft(START_PAGE, () => ({ sending: false, problem: nothingLeft(gone.length) }));
+        return;
+      }
+      const text = messageText(words, there.map((s) => s.title));
+      // Two arguments when there are only words: see the prop doc.
+      await (files.length > 0 || skills.length > 0
+        ? onSend(agentId, text, { written: { text: words, files, skills }, leftOut: gone.map((s) => s.title) })
         : onSend(agentId, text));
-      // On the home surface `onSend` navigates to the agent, so this component
-      // is on its way out by the time these run. React makes a setState on an
-      // unmounted component a no-op rather than a warning, and the clears
-      // still matter on the paths that DON'T navigate — so they stay.
-      setProposal(null);
-      setDraft('');
-      // The chips leave on the same terms as the words, and for the same
+      // The files leave on the same terms as the words, and for the same
       // reason: only once the send has RESOLVED. The `catch` below clears
       // neither, so a 503 leaves the message and the files both sitting there
       // and the retry is one click rather than a re-pick.
-      clear();
+      clearSent(START_PAGE, { text: draft, files, skills });
     } catch (e) {
-      setProposal(null);
-      setError(
+      // The files say it themselves, each with a way to try again.
+      if (e instanceof UploadExpiredError) {
+        changeDraft(START_PAGE, ({ files: waited }) => ({ sending: false, files: asExpired(waited) }));
+        return;
+      }
+      changeDraft(START_PAGE, () => ({
+        sending: false,
         // A full storage is not a blip: "try again in a moment" would be a
         // false hope. The refusal carries its own sentence (TASK-690) — what
-        // happened, and who can give more room.
-        e instanceof StorageFullError
+        // happened, and who can give more room. And without an answer from the
+        // host the message can have arrived.
+        problem: e instanceof StorageFullError
           ? e.sentence
+          : !isConfirmedRefusal(e)
+          ? maybeArrived(nameOf(agentId))
           : `We could not get that to ${nameOf(agentId)}. Nothing was sent, and your message is still here — try again in a moment.`,
-      );
+      }));
     } finally {
-      setSending(false);
+      setProposal(null);
     }
   };
 
   const submit = async () => {
-    const text = draft.trim();
-    if (!text || routing || sending || blocked !== null) return;
+    if (held || routing || sending) return;
 
     if (picked) {
-      await dispatch(picked.id, text);
+      await dispatch(picked.id);
       return;
     }
 
     setRouting(true);
     setError(null);
     try {
-      const r = await workspaceApi.route(text);
-      setProposal({ ...r, text });
+      const r = await workspaceApi.route(messageText(draft.trim(), skills.map((s) => s.title)));
+      setProposal(r);
     } catch {
       setError(
         'We could not work out which agent should take this. Your message is still here — pick an agent from the menu, or try again in a moment.',
@@ -185,17 +194,6 @@ export function HomeComposer({
     } finally {
       setRouting(false);
     }
-  };
-
-  const confirm = (agentId: string) => {
-    if (!proposal) return;
-    /*
-      `dispatch` reads the CURRENT `sendable`, not a copy taken when the
-      route came back, so a file picked while the "Send to X" row was on screen
-      still goes with the message. Only the TEXT is frozen at route time,
-      because the text is what was routed.
-    */
-    void dispatch(agentId, proposal.text);
   };
 
   // No width or padding of its own: Today's page footer is the padded `wide` column, as wide as the chat's Thread.
@@ -225,8 +223,8 @@ export function HomeComposer({
               <Button
                 size="sm"
                 intent="primary"
-                disabled={blocked !== null}
-                onClick={() => confirm(proposal.agentId)}
+                disabled={held}
+                onClick={() => void dispatch(proposal.agentId)}
               >
                 Send to {proposal.agentName}
               </Button>
@@ -247,8 +245,8 @@ export function HomeComposer({
                   <MenuItem
                     key={a.id}
                     leading={<Avatar name={a.name} size="xs" />}
-                    disabled={blocked !== null}
-                    onSelect={() => confirm(a.id)}
+                    disabled={held}
+                    onSelect={() => void dispatch(a.id)}
                   >
                     {a.name}
                   </MenuItem>
@@ -283,6 +281,7 @@ export function HomeComposer({
         One node: the line people see is the region a screen reader hears.
       */}
       <Text role="meta" live="polite">{blocked ?? ''}</Text>
+      <PickedSkills place={START_PAGE} fieldRef={fieldRef} disabled={routing || sending} />
 
       <Composer
         label={picked ? `Message ${picked.name}` : 'Message an agent'}
@@ -297,43 +296,46 @@ export function HomeComposer({
         // Routing or sending is `busy`, not `disabled`: the field goes read-only and Send goes busy, so a
         // failed send leaves the keyboard in the field with the words still in it.
         busy={routing || sending}
-        attach={{ accept: ATTACHMENT_ACCEPT, multiple: true, onFiles: add, disabled: routing || sending }}
+        fieldRef={fieldRef}
         leading={<AxDesignMark small />}
         onSend={() => void submit()}
         sendDisabled={blocked !== null}
         tools={
-          sole ? (
-            /*
-              With one agent there is nothing to pick, so this is a label rather
-              than a menu — it still says who you are talking to, which is worth
-              having on day one, without dressing a foregone conclusion up as a
-              decision. A label, not a disabled `<button>`: a control that
-              cannot be used is still a control the eye has to rule out.
-            */
-            <Inline gap="xs">
-              <Avatar name={sole.name} size="xs" />
-              <Text inline role="body-strong">{sole.name}</Text>
-            </Inline>
-          ) : (
-            <Menu
-              trigger={
-                <Button size="sm" intent="secondary">
-                  {picked ? <Avatar name={picked.name} size="xs" /> : <Zap size={11} aria-hidden="true" />}
-                  {picked ? picked.name : 'Auto'}
-                  <ChevronDown size={11} aria-hidden="true" />
-                </Button>
-              }
-            >
-              <MenuItem icon={Zap} onSelect={() => setPick('auto')}>
-                Anyone — pick for me
-              </MenuItem>
-              {agents.map((a) => (
-                <MenuItem key={a.id} leading={<Avatar name={a.name} size="xs" />} onSelect={() => setPick(a.id)}>
-                  {a.name}
+          <>
+            <AddToMessage place={START_PAGE} fieldRef={fieldRef} disabled={routing || sending} onFiles={add} />
+            {sole ? (
+              /*
+                With one agent there is nothing to pick, so this is a label rather
+                than a menu — it still says who you are talking to, which is worth
+                having on day one, without dressing a foregone conclusion up as a
+                decision. A label, not a disabled `<button>`: a control that
+                cannot be used is still a control the eye has to rule out.
+              */
+              <Inline gap="xs">
+                <Avatar name={sole.name} size="xs" />
+                <Text inline role="body-strong">{sole.name}</Text>
+              </Inline>
+            ) : (
+              <Menu
+                trigger={
+                  <Button size="sm" intent="secondary">
+                    {picked ? <Avatar name={picked.name} size="xs" /> : <Zap size={11} aria-hidden="true" />}
+                    {picked ? picked.name : 'Auto'}
+                    <ChevronDown size={11} aria-hidden="true" />
+                  </Button>
+                }
+              >
+                <MenuItem icon={Zap} onSelect={() => setPick(null)}>
+                  Anyone — pick for me
                 </MenuItem>
-              ))}
-            </Menu>
-          )
+                {agents.map((a) => (
+                  <MenuItem key={a.id} leading={<Avatar name={a.name} size="xs" />} onSelect={() => setPick(a.id)}>
+                    {a.name}
+                  </MenuItem>
+                ))}
+              </Menu>
+            )}
+          </>
         }
       />
     </Stack>

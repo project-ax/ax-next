@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import type { RoutinesDatabase } from './migrations.js';
-import { SKILL_REFLECTION_PROMPT, SKILL_REFLECTION_SEED_HASH, SKILL_REFLECTION_STRATA_SEED_HASH } from './reflection-prompt.js';
+import { SKILL_REFLECTION_STRATA_SEED_HASH } from './reflection-prompt.js';
+import { SKILL_REFLECTION_DAILY_PROMPT, SKILL_REFLECTION_DAILY_SEED_HASH } from './reflection-prompt-history.js';
 
 /** Called only while the legacy path column exists, inside the version transaction. */
 export async function retireAuthoredRoutines(db: Kysely<RoutinesDatabase>): Promise<void> {
-  // Preserve the old seed guards BEFORE removing the markdown column.
-  await sql`UPDATE default_routines_v1 d SET prompt_body=${SKILL_REFLECTION_PROMPT},
-    spec_hash=${SKILL_REFLECTION_SEED_HASH}, updated_at=now(),
+  // Preserve the old seed guards BEFORE removing the markdown column. Version 22 takes the row on from the
+  // 2026-10-30 seed, whose words these are.
+  await sql`UPDATE default_routines_v1 d SET prompt_body=${SKILL_REFLECTION_DAILY_PROMPT},
+    spec_hash=${SKILL_REFLECTION_DAILY_SEED_HASH}, updated_at=now(),
     enabled=d.enabled OR EXISTS (SELECT 1 FROM routines_v1_fires f WHERE f.path='default:' || d.default_routine_id)
     WHERE d.name='skill-reflection' AND d.spec_hash=${SKILL_REFLECTION_STRATA_SEED_HASH} AND d.source_md='seed'`.execute(db);
   await sql`CREATE TABLE IF NOT EXISTS routines_v1_credential_cleanup (

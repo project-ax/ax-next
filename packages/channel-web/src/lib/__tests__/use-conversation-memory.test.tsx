@@ -231,7 +231,7 @@ describe('useConversationMemory', () => {
 
 /*
   TASK-643: one ledger of fixes for the conversation, written by the rail and
-  by the "Used N memories" chip alike.
+  by "Memories used" under a reply alike.
 */
 describe('useConversationMemory — the fix ledger', () => {
   it('records a fix and swaps the listed row for its fixed form, in place', async () => {
@@ -240,7 +240,7 @@ describe('useConversationMemory — the fix ledger', () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.rows).toHaveLength(2));
 
-    // The chip hands in ITS copy of the row, which carries no source turn.
+    // "Memories used" hands in ITS copy of the row, which carries no source turn.
     act(() =>
       result.current.recordFix({ row: st('a', { value: 'Boston' }), id: 'a2', value: 'Denver' }, 'changed'),
     );

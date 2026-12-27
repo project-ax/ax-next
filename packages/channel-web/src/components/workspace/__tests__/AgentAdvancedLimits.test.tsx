@@ -5,6 +5,8 @@ import { toast } from '@project-ax/ui';
 import { getAdminAgent, patchAgent } from '@/lib/admin';
 
 vi.mock('@/lib/admin', () => ({ getAdminAgent: vi.fn(), patchAgent: vi.fn() }));
+// The switch above the limits has tests of its own (SuggestSkills.test.tsx).
+vi.mock('../SuggestSkills', () => ({ SuggestSkills: () => null }));
 
 const loaded = { turnLimitMinutes: 30, idleMinutes: null, runnerSize: null };
 

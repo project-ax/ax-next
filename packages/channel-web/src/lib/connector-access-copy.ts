@@ -1,5 +1,5 @@
 /**
- * What a person is told at the moment they give an assistant access to a service
+ * What a person is told at the moment they give an agent access to a service
  * (TASK-700 — the launch disclosure for TASK-328).
  *
  * WHY THIS EXISTS. When TASK-700 wrote it, a connector's tools ran without a
@@ -25,10 +25,9 @@
  *     an admin may default a tool to Allow.
  *   - "could trick it" — anything the agent reads (a page, a file) is untrusted
  *     text that reaches the same model that holds the access.
- *   - NOT claimed: that the agent can or cannot see the key (`KEY_SAFETY` says
- *     its piece next to the field; this does not repeat or contradict it), that
- *     actions are logged, that they can be undone, or that anything is limited
- *     beyond what the key itself allows. If a protection ships, add it then.
+ *   - NOT claimed: that the agent can or cannot see the key, that actions are
+ *     logged, that they can be undone, or that anything is limited beyond what
+ *     the key itself allows. If a protection ships, add it then.
  *
  * FOUR KINDS, ONE SHAPE. They differ only where the moment differs:
  *   key      — a person is typing or saving an API key.
@@ -48,6 +47,16 @@
  * strings that use them.
  */
 
+/**
+ * The same point in one line, for the card an agent raises to ask for a
+ * connector: a question whose notice was longer than itself. The whole notice
+ * is one press away there, under the label below, and unfolded on every other
+ * surface.
+ */
+export const CONNECTOR_ACCESS_IN_SHORT =
+  'It can then read and change things there. Tools set to Allow won’t ask first.';
+export const CONNECTOR_ACCESS_MORE = 'What to know before you add it';
+
 export const CONNECTOR_ACCESS_KINDS = ['key', 'sign-in', 'attach', 'author'] as const;
 export type ConnectorAccessNoticeKind = (typeof CONNECTOR_ACCESS_KINDS)[number];
 
@@ -58,27 +67,27 @@ export interface ConnectorAccessCopy {
   details: string;
 }
 
-/** The risk, identical everywhere: it is a fact about the assistant, not about the surface. */
+/** The risk, identical everywhere: it is a fact about the agent, not about the surface. */
 const RISK =
   'Something it reads, like a web page or a file, could trick it into using that access in a way you didn’t intend.';
 
 const HEADLINE: Record<ConnectorAccessNoticeKind, string> = {
-  key: 'Your assistant gets the same access the key has, and any tool set to Allow can read or change things in this service without asking you.',
+  key: 'Your agent gets the same access the key has, and any tool set to Allow can read or change things in this service without asking you.',
   'sign-in':
-    'Your assistant gets the access this sign-in allows, and any tool set to Allow can read or change things in this service without asking you.',
+    'Your agent gets the access this sign-in allows, and any tool set to Allow can read or change things in this service without asking you.',
   attach:
     'Once this connector has a key or sign-in, this agent gets that same access, and any tool set to Allow can read or change things without asking you.',
   author:
-    'Any key added for this connector gives the assistant the same access the key has, and any tool set to Allow can read or change things without asking.',
+    'Any key added for this connector gives the agent the same access the key has, and any tool set to Allow can read or change things without asking.',
 };
 
 const ADVICE: Record<ConnectorAccessNoticeKind, string> = {
-  key: 'Only add a key you’d be comfortable handing to an assistant, and choose one with the fewest permissions the service offers.',
-  'sign-in': 'Only connect an account you’d be comfortable handing to an assistant.',
+  key: 'Only add a key you’d be comfortable handing to an agent, and choose one with the fewest permissions the service offers.',
+  'sign-in': 'Only connect an account you’d be comfortable handing to an agent.',
   attach:
-    'Only attach a connector whose key you’d be comfortable handing to an assistant, and prefer keys with the fewest permissions the service offers.',
+    'Only attach a connector whose key you’d be comfortable handing to an agent, and prefer keys with the fewest permissions the service offers.',
   author:
-    'Only add a key you’d be comfortable handing to an assistant, and prefer ones with the fewest permissions the service offers.',
+    'Only add a key you’d be comfortable handing to an agent, and prefer ones with the fewest permissions the service offers.',
 };
 
 export function connectorAccessCopy(kind: ConnectorAccessNoticeKind): ConnectorAccessCopy {

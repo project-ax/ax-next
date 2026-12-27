@@ -61,7 +61,7 @@ describe('lintCapability', () => {
     complains('run createIssue for you', 'contains a tool identifier');
     complains('call `web_search`', 'contains a tool identifier');
     // Single-underscore snake_case is what the ax-native tool names actually
-    // look like (`web_search`, `request_capability`), so it must be caught
+    // look like (`web_search`, `request_connector`), so it must be caught
     // even without a backtick or a double underscore around it.
     complains('call web_search for you', 'contains a tool identifier');
   });

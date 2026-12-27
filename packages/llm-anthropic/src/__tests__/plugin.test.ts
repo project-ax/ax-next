@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HookBus, makeAgentContext, PluginError, type LlmCallInput, type LlmCallOutput } from '@ax/core';
 import type Anthropic from '@anthropic-ai/sdk';
@@ -385,7 +386,7 @@ describe('@ax/llm-anthropic credentialResolution mode', () => {
       },
     });
     const bus = busWithCredential(async () => {
-      throw new PluginError({ code: 'not-found', plugin: '@ax/credentials', message: 'no credential' });
+      throw new PluginError({ code: 'credential-not-found', plugin: '@ax/credentials', message: 'no credential' });
     });
     await plugin.init({ bus, config: {} });
 
@@ -404,7 +405,7 @@ describe('@ax/llm-anthropic credentialResolution mode', () => {
       clientFactory: () => makeStubClient(async () => makeMessage('hi')),
     });
     const bus = busWithCredential(async () => {
-      throw new PluginError({ code: 'not-found', plugin: '@ax/credentials', message: 'no credential' });
+      throw new PluginError({ code: 'credential-not-found', plugin: '@ax/credentials', message: 'no credential' });
     });
     // init succeeds — the absence of a key is a per-call concern now.
     await plugin.init({ bus, config: {} });
@@ -416,6 +417,49 @@ describe('@ax/llm-anthropic credentialResolution mode', () => {
         maxTokens: 32,
       }),
     ).rejects.toMatchObject({ code: 'no-anthropic-credential', plugin: '@ax/llm-anthropic' });
+  });
+
+  describe('a credential store that can’t say', () => {
+    const SECRET = 'provider:anthropic of u1 at 10.0.0.7';
+    const pluginError = (code: string) => new PluginError({ code, plugin: '@ax/credentials', message: SECRET });
+    const FAILURES: Array<[string, Error]> = [
+      ['is down', new Error(SECRET)],
+      ['has a row it can’t read', pluginError('invalid-envelope')],
+      // Somebody did store one, so this isn't "there is none" either.
+      ['has a kind nobody can resolve', pluginError('unsupported-credential-kind')],
+      ['takes too long', pluginError('timeout')],
+    ];
+    async function call(failure: Error) {
+      const keys: string[] = [];
+      const bus = busWithCredential(async () => {
+        throw failure;
+      });
+      const clientFactory = (apiKey: string) => {
+        keys.push(apiKey);
+        return makeStubClient(async () => makeMessage('hi'));
+      };
+      await createLlmAnthropicPlugin({ credentialResolution: true, clientFactory }).init({ bus, config: {} });
+      const ctx = makeAgentContext({ sessionId: 's', agentId: 'a', userId: 'u1' });
+      const input: LlmCallInput = { messages: [{ role: 'user', content: 'Hi' }], maxTokens: 32 };
+      const out = await bus.call<LlmCallInput, LlmCallOutput>('llm:call:anthropic', ctx, input).catch((e: unknown) => e);
+      return { out, keys };
+    }
+
+    it.each(FAILURES)('isn’t taken for one without a key, and says nothing of why (it %s)', async (_what, failure) => {
+      const { out, keys } = await call(failure);
+      expect(out).toMatchObject({ code: 'credential-unavailable', plugin: '@ax/llm-anthropic' });
+      expect(keys).toEqual([]);
+      // Callers log this error as it is.
+      expect((out as PluginError).cause).toBeUndefined();
+      expect(inspect(out)).not.toMatch(/provider:|10\.0\.0\.7|ANTHROPIC_API_KEY/);
+    });
+
+    it.each(FAILURES)('leaves the key in the environment to be used (it %s)', async (_what, failure) => {
+      process.env.ANTHROPIC_API_KEY = 'env-key';
+      const { out, keys } = await call(failure);
+      expect(out).toMatchObject({ text: 'hi' });
+      expect(keys).toEqual(['env-key']);
+    });
   });
 
   it('uses cfg.apiKey as an explicit override and never queries credentials:get', async () => {

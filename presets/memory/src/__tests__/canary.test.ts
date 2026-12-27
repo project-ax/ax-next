@@ -542,15 +542,13 @@ describe('@ax/preset-memory canary', () => {
     expect(bus.hasService('memory:learned:read')).toBe(false);
   });
 
-  it('skill-reflection runs the facts-memory prompt and can be turned on (TASK-611)', async () => {
+  it('the weekly look-back is on, reads the facts memory, and an admin can turn it off (TASK-611)', async () => {
     const ctx = ctxFor('canary-routines', ROUTINES_ADMIN);
-    const def = await bus.call<
-      { defaultRoutineId: string },
-      { enabled: boolean; promptBody: string }
-    >('routines:get-default', ctx, { defaultRoutineId: 'skill-reflection' });
-    // The seed ships OFF (the operator rollout gate); what TASK-611 removes is
-    // the TASK-609 refusal and the Strata-only recurrence gate.
-    expect(def.enabled).toBe(false);
+    type Default = { enabled: boolean; promptBody: string; trigger: unknown };
+    const read = () => bus.call<{ defaultRoutineId: string }, Default>('routines:get-default', ctx, { defaultRoutineId: 'skill-reflection' });
+    const def = await read();
+    expect(def.enabled).toBe(true);
+    expect(def.trigger).toEqual({ kind: 'interval', every: '7d' });
     expect(def.promptBody).toContain('memory_recall');
     expect(def.promptBody).toContain('2 or more different conversation numbers');
     expect(def.promptBody).not.toContain('memory/docs');
@@ -560,14 +558,11 @@ describe('@ax/preset-memory canary', () => {
     expect(def.promptBody).not.toContain('last-run.json');
     expect(bus.hasService('tool:execute:memory_recall')).toBe(true);
 
-    const input = { name: 'skill-reflection', description: 'reflection', trigger: { kind: 'interval', every: '24h' }, promptBody: 'reflect', conversation: 'per-fire' };
-    await bus.call('routines:upsert-default', ctx, { ...input, enabled: true });
-    const after = await bus.call<{ defaultRoutineId: string }, { enabled: boolean }>(
-      'routines:get-default', ctx, { defaultRoutineId: 'skill-reflection' },
-    );
-    expect(after.enabled).toBe(true);
-    // Back off, so no later case in this file races a reflection fire.
-    await bus.call('routines:upsert-default', ctx, { ...input, enabled: false });
+    // Off stays off, so no later case in this file races one either.
+    await bus.call('routines:upsert-default', ctx, {
+      name: 'skill-reflection', description: 'reflection', trigger: def.trigger, promptBody: def.promptBody, conversation: 'per-fire', enabled: false,
+    });
+    expect((await read()).enabled).toBe(false);
   });
 
   it('agent detail exposes the memory surface; rules save+read round-trip over HTTP', async () => {

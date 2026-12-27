@@ -13,6 +13,7 @@ import type {
   RoutineFireNowOutput,
   RoutineDeleteOutput,
   RoutineSchedule,
+  RoutineListAgentDefaultsOutput,
   WebhookTrigger,
 } from '@ax/routines-contract';
 /**
@@ -50,11 +51,14 @@ export interface RoutineConsent {
   revision: string;
 }
 export interface RoutineReceiver { url: string; version: string; legacyActive: boolean }
-export interface AgentDefaultState {
-  defaultRoutineId: string;
-  name: string;
-  enabled: boolean;
-}
+/** One routine the workspace provides, as it is for one agent. The contract says what each field means. */
+export type AgentDefaultState = RoutineListAgentDefaultsOutput['defaults'][number];
+/**
+ * The weekly look-back that suggests skills. People know it by its switch, `Suggest skills`, in an agent's Advanced
+ * settings, so no list of an agent's routines or runs shows it. The host knows it by this name too: two of the
+ * workspace's routines never share one, and an admin who deletes it and adds it again gives it another id.
+ */
+export const LOOK_BACK_NAME = 'skill-reflection';
 const messages = {
   validation: 'Check the indicated routine field.',
   'revision-conflict': 'This routine changed. Refresh it before saving.',

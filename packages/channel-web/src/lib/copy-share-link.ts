@@ -2,13 +2,8 @@
  * Copy an artifact's share link (spec C1: the link starts off and is minted on
  * the first Copy link).
  *
- * THE CLIPBOARD WRITE STARTS IN THE CLICK. Safari only lets a page write to
- * the clipboard during the user's gesture, and the gesture is gone once we
- * `await` the request that mints the code. So the write is begun
- * synchronously, with a `ClipboardItem` whose text is a PROMISE that resolves
- * once the code arrives — the pattern WebKit supports. Where `ClipboardItem`
- * is missing (older Firefox), `writeText` after the request is the fallback;
- * those browsers don't need the gesture for it.
+ * THE CLIPBOARD WRITE STARTS IN THE CLICK, with the link still on its way:
+ * Safari takes it only then (`writeClipboard`).
  *
  * If the write is still refused, the caller shows the link in a field for the
  * person to copy themselves (`ShareLinkDialog`). Retrying would fail the same
@@ -18,6 +13,7 @@
  * goes to the clipboard or that owner-only field and nowhere else — never a
  * log line, never a toast.
  */
+import { writeClipboard } from './clipboard';
 import { logRequestFailure } from './http';
 import { toast } from '@project-ax/ui';
 import { workspaceApi } from './workspace-api';
@@ -46,19 +42,7 @@ export function copyLinkFrom(getCode: () => Promise<string | null>): Promise<Cop
     if (code === null) throw new Error('copyLinkFrom: no link came back');
     return shareLinkUrl(code);
   });
-  let write: Promise<void>;
-  try {
-    const clipboard = navigator.clipboard as Clipboard | undefined;
-    if (clipboard === undefined) throw new Error('copyLinkFrom: no clipboard');
-    write =
-      typeof ClipboardItem !== 'undefined' && typeof clipboard.write === 'function'
-        ? clipboard.write([
-            new ClipboardItem({ 'text/plain': url.then((u) => new Blob([u], { type: 'text/plain' })) }),
-          ])
-        : url.then((u) => clipboard.writeText(u));
-  } catch (e) {
-    write = Promise.reject(e instanceof Error ? e : new Error('copyLinkFrom: clipboard threw'));
-  }
+  const write = writeClipboard(url);
   // Settled below in every path; this keeps a write rejected alongside a
   // failed request from surfacing as an unhandled rejection.
   write.catch(() => {});

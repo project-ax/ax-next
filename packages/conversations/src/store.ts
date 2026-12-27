@@ -41,6 +41,7 @@ const VALID_ROLES: ReadonlySet<TurnRole> = new Set([
 // audit trails stay readable.
 const RUNNER_TYPE_MAX = 64;
 const RUNNER_TYPE_RE = /^[a-z0-9-]+$/;
+const REPLACE_ROWS_PER_INSERT = 10_000;
 
 function invalid(message: string): PluginError {
   return new PluginError({
@@ -1372,13 +1373,14 @@ export function createConversationStore(
           .deleteFrom('conversations_v1_transcripts')
           .where('conversation_id', '=', conversationId)
           .execute();
-        if (lines.length > 0) {
+        // In parts: a statement takes at most 65,535 parameters, and a row has three.
+        for (let start = 0; start < lines.length; start += REPLACE_ROWS_PER_INSERT) {
           await trx
             .insertInto('conversations_v1_transcripts')
             .values(
-              lines.map((line, i) => ({
+              lines.slice(start, start + REPLACE_ROWS_PER_INSERT).map((line, i) => ({
                 conversation_id: conversationId,
-                seq: i + 1,
+                seq: start + i + 1,
                 line,
               })),
             )

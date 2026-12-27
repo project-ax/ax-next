@@ -60,6 +60,9 @@ let preCallVerdicts: Record<string, { verdict: 'allow' | 'reject'; reason?: stri
 let egressBlockedHosts: string[];
 /** Hosts `proxy.drain-allowed-hosts` reports (TASK-1199). */
 let allowedHosts: string[];
+/** What `skill.list` reports, and each skill's `SKILL.md` for `skill.open`. */
+let fetchableSkills: Map<string, { description: string; skillMd: string }>;
+let skillListFails: boolean;
 /** What `tool.execute-host` answers with, as its `output` (TASK-1259). */
 let hostToolOutput: unknown;
 /** What `attachments.list` reports, and the bytes `blob.get` serves for each. */
@@ -274,6 +277,8 @@ beforeEach(async () => {
   preCallVerdicts = {};
   egressBlockedHosts = [];
   allowedHosts = [];
+  fetchableSkills = new Map();
+  skillListFails = false;
   hostToolOutput = 'host tool output';
   uploadedFiles = [];
   blobBytes = new Map();
@@ -338,6 +343,19 @@ beforeEach(async () => {
           return { hosts: egressBlockedHosts };
         case 'proxy.drain-allowed-hosts':
           return { hosts: allowedHosts };
+        case 'skill.list':
+          if (skillListFails) throw new Error('no list now');
+          return {
+            skills: [...fetchableSkills].map(([id, { description }]) => ({
+              id, title: `Title of ${id}`, description, connectors: [], revision: 'r1',
+            })),
+          };
+        case 'skill.open': {
+          const { id } = payload as { id: string };
+          const skillMd = fetchableSkills.get(id)!.skillMd;
+          if (skillMd === '') throw new Error('this one will not open');
+          return { id, files: [{ path: 'SKILL.md', contents: skillMd }] };
+        }
         case 'conversation.store-runner-session':
           return {};
         default:
@@ -386,8 +404,18 @@ beforeEach(async () => {
 afterEach(async () => {
   process.env = ORIGINAL_ENV;
   vi.clearAllMocks();
+  await emptySkills();
   await fs.rm(tmp, { recursive: true, force: true });
 });
+
+/** Takes the skills out of the sandbox. The runner leaves the ones it fetched read-only. */
+async function emptySkills(): Promise<void> {
+  const skills = path.join(configDir, 'skills');
+  const names = await fs.readdir(skills).catch(() => []);
+  if (names.length > 0) await fs.chmod(skills, 0o755);
+  for (const name of names) await fs.chmod(path.join(skills, name), 0o755);
+  await fs.rm(skills, { recursive: true, force: true });
+}
 
 /** Install a skill into the read-only projection the runner discovers. */
 async function installSkill(
@@ -967,6 +995,94 @@ describe('aisdk runner — parity', () => {
 
     const toolResult = shippedEntries().find((e) => e.role === 'tool');
     expect(JSON.stringify(toolResult)).toContain('Step 1. Write the note.');
+  });
+
+  it('puts all 100 descriptions in the prompt when a person has 100 skills, 300 KiB in all', async () => {
+    for (let i = 0; i < 100; i += 1) {
+      const id = `skill-${String(i).padStart(3, '0')}`;
+      const description = `Use this for number ${i}. `.padEnd(232, 'and more ').concat(` END-${id.slice(-3)}`);
+      expect(description).toHaveLength(240);
+      fetchableSkills.set(id, {
+        description,
+        skillMd: `---\nname: ${id}\ndescription: ${JSON.stringify(description)}\n---\n${'Step. '.repeat(480)}\n`,
+      });
+    }
+    const all = [...fetchableSkills.values()];
+    expect(all.reduce((n, s) => n + s.skillMd.length, 0)).toBeGreaterThan(300 * 1024);
+    scriptedModel.mockReturnValue(modelReplaying([textStep('ok')]));
+    inboxEntries = [userMessage('hi')];
+
+    await expect(main()).resolves.toBe(0);
+
+    const [system] = sentPrompts[0] as Array<{ role: string; content: string }>;
+    expect(system!.role).toBe('system');
+    expect(all.filter((s) => !system!.content.includes(s.description))).toEqual([]);
+  });
+
+  it('tells an open chat about the skills of each turn, once, and keeps none of it in the transcript', async () => {
+    const turn = async (said: string, skills: Record<string, string>): Promise<{ system: string; heard: string }> => {
+      await emptySkills();
+      fetchableSkills = new Map(
+        Object.entries(skills).map(([id, description]) => [
+          id,
+          { description, skillMd: `---\nname: ${id}\ndescription: ${JSON.stringify(description)}\n---\nSteps.\n` },
+        ]),
+      );
+      scriptedModel.mockReturnValue(modelReplaying([textStep(`reply ${said}`)]));
+      inboxEntries = [userMessage(said)];
+      const before = Buffer.concat(shippedTranscript);
+      storedTranscript = before;
+      await expect(main()).resolves.toBe(0);
+      sessionConfig.runnerSessionId = 'sess-1';
+      // The host's copy only grows: nothing in it had to change.
+      expect(Buffer.concat(shippedTranscript).subarray(0, before.length).equals(before)).toBe(true);
+      const [system, ...messages] = sentPrompts.at(-1) as Array<{ content: unknown }>;
+      return { system: String(system!.content), heard: JSON.stringify(messages.map((m) => m.content)) };
+    };
+    const times = (text: string, part: string): number => text.split(part).length - 1;
+
+    const first = await turn('one', { 'house-style': 'Company words.', 'severance-letters': 'Private words.' });
+    expect([times(first.system, 'Company words.'), times(first.system, 'Private words.')]).toEqual([1, 1]);
+    const changed = await turn('two', { 'house-style': 'Better words.', 'severance-letters': 'Private words.', 'weekly-call': 'New words.' });
+    expect(changed.system).not.toContain('Company words.');
+    expect(['Better words.', 'Private words.', 'New words.'].map((w) => times(changed.system, w))).toEqual([1, 1, 1]);
+    // Somebody without access asks next, and then the owner again.
+    const outsider = await turn('three', { 'house-style': 'Better words.' });
+    expect(JSON.stringify(sentPrompts.at(-1))).not.toMatch(/severance|Private words|weekly-call|New words/);
+    expect(times(outsider.system, 'Better words.')).toBe(1);
+    const owner = await turn('four', { 'house-style': 'Better words.', 'severance-letters': 'Private words.' });
+    expect(times(owner.system, 'Private words.')).toBe(1);
+    expect(owner.heard.match(/(reply )?(one|two|three|four)/g)).toEqual(['one', 'reply one', 'two', 'reply two', 'three', 'reply three', 'four']);
+    expect(Buffer.concat(shippedTranscript).toString()).not.toMatch(/words/);
+  });
+
+  it('a skill that would not load is still listed, and says so when it is opened', async () => {
+    fetchableSkills.set('meeting-notes', { description: 'Writes up a meeting.', skillMd: '' });
+    scriptedModel.mockReturnValue(
+      modelReplaying([toolStep('Skill', { name: 'meeting-notes' }), textStep('ok')]),
+    );
+    inboxEntries = [userMessage('write up the meeting')];
+
+    await expect(main()).resolves.toBe(0);
+
+    expect(JSON.stringify(sentPrompts[0])).toContain('meeting-notes — Title of meeting-notes: Writes up a meeting.');
+    expect(JSON.stringify(shippedEntries().find((e) => e.role === 'tool'))).toContain(
+      "We couldn't load this skill just now. Tell the person, and carry on without it.",
+    );
+  });
+
+  // Without it the agent would say that a skill the person uses every day doesn't exist.
+  it('a session that starts without its list of skills knows that some may be missing', async () => {
+    const promptOf = async (): Promise<string> => {
+      scriptedModel.mockReturnValue(modelReplaying([textStep('ok')]));
+      inboxEntries = [userMessage('use my meeting notes skill')];
+      await expect(main()).resolves.toBe(0);
+      return JSON.stringify(sentPrompts.at(-1));
+    };
+    skillListFails = true;
+    expect(await promptOf()).toContain("We couldn't load the list of your skills just now");
+    skillListFails = false;
+    expect(await promptOf()).not.toContain('load the list of your skills');
   });
 
   // TASK-826 — connectors on this runner. The real main(): projection →
