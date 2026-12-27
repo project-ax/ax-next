@@ -760,12 +760,18 @@ function summary(all: readonly WorkspaceStep[]): string {
  */
 export const PLUMBING_TOOL_NAMES: ReadonlySet<string> = new Set(['ToolSearch']);
 
-const MEMORY_TOOLS: ReadonlySet<string> = new Set(['memory_recall', 'memory_use']);
+const MEMORY_TOOLS: ReadonlySet<string> = new Set([
+  'memory_recall',
+  'memory_use',
+  'memory_note',
+  'memory_forget',
+  'memory_fix',
+]);
 
 /** The name of one of AX's own tools, however the runner spells it. A connector's tool of the same name keeps its prefix. */
 const ownTool = (name: string): string => name.replace(/^mcp__ax-(?:host|sandbox)-tools__/, '');
 
-const isFoundMemory = (call: WorkspaceToolCall): boolean => call.status === 'done' && MEMORY_TOOLS.has(ownTool(call.name));
+const isDoneMemory = (call: WorkspaceToolCall): boolean => call.status === 'done' && MEMORY_TOOLS.has(ownTool(call.name));
 
 /** AX's own skills and connectors'. Nobody wrote those for the reader, and they have no page. */
 const isBuiltInSkill = (id: string): boolean => /^[ac]x-/.test(id);
@@ -773,29 +779,31 @@ const isBuiltInSkill = (id: string): boolean => /^[ac]x-/.test(id);
 /**
  * Steps with no row and no count, unless one failed or waits for the reader:
  *
- *   * memories it found, which are shown under the reply;
+ *   * memories it found, saved, fixed or forgot, which are shown under the
+ *     reply. A refused or half-done change comes back as failed, so it keeps
+ *     its row;
  *   * a skill that isn't a person's ({@link isBuiltInSkill}), and not while it
  *     opens either, so the live title keeps what it said before;
  *   * the offer of a skill, which has a card. That goes for one that failed
  *     too: the agent says so itself.
  */
 function isHidden(call: WorkspaceToolCall): boolean {
-  if (isFoundMemory(call)) return true;
+  if (isDoneMemory(call)) return true;
   if (ownTool(call.name) === 'skill_propose') return call.status !== 'waiting' && call.status !== 'settled';
   return call.skill !== undefined && isBuiltInSkill(call.skill) && (call.status === 'done' || call.status === 'running');
 }
 
 /**
- * Memories just found, as if the agent still searched: for the end of a reply
- * that is still being written. The title says "Searching memory…" until the
- * agent does something else, like it does for any other step. Without this it
+ * A memory step just done, as if it were still going: for the end of a reply
+ * that is still being written. The title says "Searching memory…" (or that
+ * step's own words) until the agent does something else, like it does for any other step. Without this it
  * would fall back to the step before it, or to nothing. Not while a step with a
  * row still runs beside it, or waits: the title is that one's.
  */
 export function stillSearching(calls: readonly WorkspaceToolCall[]): WorkspaceToolCall[] {
-  const shown = calls.filter((call) => isFoundMemory(call) || !(isHidden(call) || PLUMBING_TOOL_NAMES.has(call.name)));
+  const shown = calls.filter((call) => isDoneMemory(call) || !(isHidden(call) || PLUMBING_TOOL_NAMES.has(call.name)));
   const last = shown.at(-1);
-  if (last === undefined || !isFoundMemory(last) || shown.some((call) => call.status === 'running' || call.status === 'waiting')) return [...calls];
+  if (last === undefined || !isDoneMemory(last) || shown.some((call) => call.status === 'running' || call.status === 'waiting')) return [...calls];
   return calls.map((call) => (call === last ? { ...call, status: 'running' } : call));
 }
 

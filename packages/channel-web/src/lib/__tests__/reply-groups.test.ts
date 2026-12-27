@@ -185,6 +185,29 @@ describe('steps that have no row', () => {
   });
 });
 
+describe('what a reply changed in memory', () => {
+  const changed = (value: string) => ({ memoryChanged: [{ kind: 'saved', before: [], after: { id: value, value } }] });
+  const values = (r: ReplyGroup) => r.memoryChanged?.map((c) => c.after?.value);
+
+  it('a reply in several parts keeps all its changes, in order', () => {
+    const reply = groupReplies([
+      { ...steps('t1', '', [step('Ran a command')]), ...changed('one') } as ThreadMessage,
+      agent('t2', 'Halfway.'),
+      agent('t3', 'Done.', changed('two')),
+    ])[0] as ReplyGroup;
+    expect(values(reply)).toEqual(['one', 'two']);
+  });
+
+  it('is left off a reply that changed nothing', () => {
+    expect(groupReplies([steps('t1', '', [step('Ran a command')])])[0]).not.toHaveProperty('memoryChanged');
+  });
+
+  it('is something to show, when every step is hidden and nothing was said', () => {
+    const silent = steps('t1', '', [{ ...step('Forgetting a memory'), hidden: true }]);
+    expect(groupReplies([{ ...silent, ...changed('one') } as ThreadMessage])).toHaveLength(1);
+  });
+});
+
 describe('liveNote', () => {
   const note = (text: string) => ({ kind: 'note' as const, turnId: 't', text, intent: true as const, n: 1 });
   const step = { kind: 'step' as const, step: { text: 'Ran a command', status: 'done' as const }, n: 2 };

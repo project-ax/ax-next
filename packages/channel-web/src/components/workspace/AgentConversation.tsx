@@ -1422,6 +1422,7 @@ function replyFromMessage(m: Extract<ThreadMessage, { kind: 'agent' } | { kind: 
     artifacts: m.kind === 'agent' ? [...(m.artifacts ?? [])] : [],
     attachments: [...(m.attachments ?? [])],
     ...(m.memoryUsed !== undefined ? { memoryUsed: m.memoryUsed } : {}),
+    ...(m.memoryChanged !== undefined ? { memoryChanged: m.memoryChanged } : {}),
   };
 }
 

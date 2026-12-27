@@ -29,6 +29,7 @@
  * nothing moves when the turn ends.
  */
 import type {
+  MemoryChanged,
   MemoryUsed,
   ThreadArtifact,
   ThreadAttachment,
@@ -81,6 +82,7 @@ export interface ReplyGroup {
   artifacts: ThreadArtifact[];
   attachments: ThreadAttachment[];
   memoryUsed?: MemoryUsed;
+  memoryChanged?: MemoryChanged[];
 }
 
 export type ThreadItem = { kind: 'message'; message: ThreadMessage } | ReplyGroup;
@@ -131,6 +133,7 @@ function fold(run: AgentLike[]): ReplyGroup {
   const artifacts = new Map<string, ThreadArtifact>();
   const attachments: ThreadAttachment[] = [];
   let memoryUsed: MemoryUsed | undefined;
+  const memoryChanged: MemoryChanged[] = [];
   for (const m of run) {
     if (m.kind === 'agent') {
       for (const v of m.visuals ?? []) visuals.set(v.artifactId, v);
@@ -142,6 +145,7 @@ function fold(run: AgentLike[]): ReplyGroup {
     }
     attachments.push(...(m.attachments ?? []));
     if (m.memoryUsed !== undefined && m.memoryUsed.statements.length > 0) memoryUsed = m.memoryUsed;
+    memoryChanged.push(...(m.memoryChanged ?? []));
   }
 
   const last = run[run.length - 1]!;
@@ -159,12 +163,13 @@ function fold(run: AgentLike[]): ReplyGroup {
     artifacts: [...artifacts.values()],
     attachments,
     ...(memoryUsed !== undefined ? { memoryUsed } : {}),
+    ...(memoryChanged.length > 0 ? { memoryChanged } : {}),
   };
 }
 
 /** Not a reply that broke off after nothing but steps that have no row. */
 const hasSomething = (r: ReplyGroup): boolean =>
-  r.parts.length + r.visuals.length + r.artifacts.length + r.attachments.length > 0 || r.memoryUsed !== undefined;
+  r.parts.length + r.visuals.length + r.artifacts.length + r.attachments.length > 0 || r.memoryUsed !== undefined || r.memoryChanged !== undefined;
 
 /**
  * What a reply said, as it was written (its Markdown), for a copy of it: its stretches in order with an empty line

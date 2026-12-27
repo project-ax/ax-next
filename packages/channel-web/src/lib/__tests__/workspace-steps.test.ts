@@ -837,6 +837,27 @@ describe('steps that have no row', () => {
     }
   });
 
+  it('forgetting, fixing and saving a note have no step row once done, and do have one when they failed', () => {
+    const tools = [
+      ['memory_forget', 'Forgetting a memory'],
+      ['memory_fix', 'Correcting a memory'],
+      ['memory_note', 'Saving a note to memory'],
+    ] as const;
+    for (const [tool, phrase] of tools) {
+      for (const name of [tool, `${HOST}${tool}`]) {
+        const call = (status: WorkspaceToolCall['status']) => done({ name, phrase, status });
+        expect(hidden(call('done')), name).toEqual([true]);
+        expect(shapeSteps([call('done')])!.label).toBe('');
+        // A refusal (`ok: false`) comes through as a failed result, live and on reload.
+        const refused = applyToolResult([call('running')], { toolCallId: 'tu1', isError: true });
+        expect(hidden(...refused), name).toEqual([false]);
+        expect(shapeSteps(refused)!.label).toBe(`${phrase} — didn't finish`);
+        for (const status of ['running', 'waiting', 'settled'] as const) expect(hidden(call(status)), status).toEqual([false]);
+      }
+      expect(hidden(done({ name: `mcp__docs__${tool}` }))).toEqual([false]);
+    }
+  });
+
   it('AX’s own skills and connectors’, unless something went wrong or waits', () => {
     for (const id of ['ax-sandbox', 'cx-help-desk']) {
       for (const status of ['done', 'running'] as const) expect(hidden(skill(id, { status })), status).toEqual([true]);

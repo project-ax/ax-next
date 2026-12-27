@@ -5683,7 +5683,8 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
 
   /**
    * TASK-628 — mark each answer with the memories `memory_recall` handed the
-   * model for it (see `memory-used.ts`). Strictly additive: with no receipts
+   * model for it, and with what it changed in memory (see `memory-used.ts`).
+   * Strictly additive: with no receipts
    * producer, a failed read, or a reply of the wrong shape, the thread comes
    * back exactly as built. A chip is a nicety; the transcript is the page.
    */
@@ -5707,7 +5708,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         initCtx.logger.warn('workspace_memory_used_reply_malformed', { agentId });
         return thread;
       }
-      return attachMemoryUsed(thread, turns, reply.receipts, reply.visibility);
+      return attachMemoryUsed(thread, turns, reply.receipts, reply.visibility, reply.changes);
     } catch (err) {
       initCtx.logger.warn('workspace_memory_used_read_failed', {
         agentId,

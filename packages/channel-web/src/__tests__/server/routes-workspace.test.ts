@@ -5675,6 +5675,19 @@ describe('channel-web agent-workspace BFF', () => {
       expect(thread.find((m) => m.id === 't4')).not.toHaveProperty('memoryUsed');
     });
 
+    it('sends what a reply changed in memory with that reply', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      seedTwoExchanges();
+      bus.registerService('memory:recall-receipts', 'memory', async () => ({
+        receipts: [],
+        changes: [{ id: 'c1', at: '2026-09-27T10:00:02.000Z', kind: 'forgot', before: [coffee] }],
+      }));
+      const { statusCode, thread } = await detail();
+      expect(statusCode).toBe(200);
+      expect(thread.find((m) => m.id === 't2')?.memoryChanged).toEqual([{ kind: 'forgot', before: [coffee] }]);
+      expect(thread.find((m) => m.id === 't4')).not.toHaveProperty('memoryChanged');
+    });
+
     it('leaves the thread unchanged (and 200) when the receipts read throws', async () => {
       registerAuth({ id: 'u1', isAdmin: false });
       seedTwoExchanges();

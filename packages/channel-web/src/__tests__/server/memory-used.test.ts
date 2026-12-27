@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import {
   attachMemoryUsed,
   MEMORY_USED_MAX_STATEMENTS,
+  parseRecallReceiptsReply,
   type MemoryUsedTurn,
 } from '../../server/memory-used.js';
 import type { ThreadMessage } from '../../lib/workspace-types.js';
@@ -252,5 +253,101 @@ describe('attachMemoryUsed (TASK-628)', () => {
       undefined,
     );
     expect(out.some((m) => 'memoryUsed' in m)).toBe(false);
+  });
+});
+
+describe('attachMemoryUsed: what a reply changed', () => {
+  const row = (id: string, over: Record<string, unknown> = {}) => stmt(id, over);
+  const change = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: 'c1',
+    at: '2026-09-27T10:00:02.000Z',
+    kind: 'forgot',
+    before: [row('m1')],
+    ...over,
+  });
+  const attach = (changes: unknown[], receipts: Parameters<typeof attachMemoryUsed>[2] = []) =>
+    attachMemoryUsed(thread(), turns, receipts, 'personal', changes);
+  const changed = (t: ThreadMessage[], id: string): unknown =>
+    (t.find((x) => x.id === id) as unknown as Record<string, unknown> | undefined)?.memoryChanged;
+  const anyChanged = (t: ThreadMessage[]) => t.some((m) => 'memoryChanged' in m);
+
+  it('a change lands on the reply that made it, with no memories used in it', () => {
+    const out = attach([
+      change(),
+      change({ id: 'c2', at: '2026-09-27T10:05:04.000Z', kind: 'saved', before: [], after: row('n') }),
+    ]);
+    expect(changed(out, 'a1')).toEqual([{ kind: 'forgot', before: [row('m1')] }]);
+    expect(changed(out, 'a2')).toEqual([{ kind: 'saved', before: [], after: row('n') }]);
+    expect(changed(out, 'a2s')).toBeUndefined();
+    expect(out.some((m) => 'memoryUsed' in m)).toBe(false);
+  });
+
+  it('a change lands on the reply that made it, with some memories used in it', () => {
+    const out = attach(
+      [change({ kind: 'fixed', after: row('m2'), undone: true })],
+      [{ at: '2026-09-27T10:00:03.000Z', statements: [stmt('used')] }],
+    );
+    expect(changed(out, 'a1')).toEqual([{ kind: 'fixed', before: [row('m1')], after: row('m2'), undone: true }]);
+    expect((used(out, 'a1') as { statements: Array<{ id: string }> }).statements.map((s) => s.id)).toEqual(['used']);
+    expect(changed(out, 'a2')).toBeUndefined();
+  });
+
+  it('keeps the changes of one reply in the order they were made', () => {
+    const out = attach([
+      change({ at: '2026-09-27T10:05:02.000Z', before: [row('b')] }),
+      change({ at: '2026-09-27T10:05:06.000Z', before: [row('a')], final: true }),
+    ]);
+    expect(changed(out, 'a2')).toEqual([
+      { kind: 'forgot', before: [row('b')] },
+      { kind: 'forgot', before: [row('a')], final: true },
+    ]);
+  });
+
+  it('a change while the reply is still being written waits for the next read', () => {
+    const live: MemoryUsedTurn[] = [...turns, { turnId: 'u3', role: 'user', createdAt: '2026-09-27T10:10:00.000Z' }];
+    const t: ThreadMessage[] = [...thread(), { kind: 'user', id: 'u3', text: 'third' }];
+    const out = attachMemoryUsed(t, live, [], undefined, [change({ at: '2026-09-27T10:10:02.000Z' })]);
+    expect(anyChanged(out)).toBe(false);
+  });
+
+  it('what isn\'t a change is left out, and the rest stays', () => {
+    const bad = [
+      null,
+      'nope',
+      change({ kind: 'renamed', after: row('m2') }),
+      change({ kind: 'fixed' }),
+      change({ kind: 'saved', before: [] }),
+      change({ kind: 'saved', before: [], after: { id: 'x' } }),
+      change({ kind: 'fixed', before: [], after: row('m2') }),
+      change({ before: [] }),
+      change({ before: 'm1' }),
+      change({ before: [null] }),
+      // One bad row among good ones: Undo has to bring back all it took.
+      change({ before: [row('m1'), { id: 'm2' }] }),
+      change({ at: 7 }),
+      change({ at: 'not-a-time' }),
+      change({ at: '2026-09-27T09:00:00.000Z' }),
+    ];
+    expect(anyChanged(attach(bad))).toBe(false);
+    expect(changed(attach([...bad, change()]), 'a1')).toEqual([{ kind: 'forgot', before: [row('m1')] }]);
+  });
+
+  it('copies only the fields it names', () => {
+    const out = attach([
+      change({
+        undone: 'yes',
+        final: 1,
+        userId: 'u1',
+        // A Forget has nothing afterwards.
+        after: row('m9'),
+        before: [row('m1', { secret: 'leak' })],
+      }),
+    ]);
+    expect(changed(out, 'a1')).toStrictEqual([{ kind: 'forgot', before: [row('m1')] }]);
+  });
+
+  it('parses the changes off the reply, and does without ones that aren\'t a list', () => {
+    expect(parseRecallReceiptsReply({ receipts: [], changes: [1] })).toEqual({ receipts: [], changes: [1] });
+    expect(parseRecallReceiptsReply({ receipts: [], changes: 'nope' })).toEqual({ receipts: [], changes: [] });
   });
 });
