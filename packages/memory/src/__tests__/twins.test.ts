@@ -326,6 +326,23 @@ describe('hasForgottenTwin: a value the person forgot', () => {
     ['flying with', 'United from Boston to Denver', 'Delta from Boston to Denver', false],
     ['likes', 'Thai food', 'Italian food', false],
     ['pronouns used', 'she/her', 'they/them', false],
+    // One letter, a small word, a decimal or the order can be the whole difference.
+    ['blood type', 'A positive', 'B positive', false],
+    ['blood type', 'A positive', 'A+ (A positive)', true],
+    ['takes', 'Vitamin C', 'Vitamin D', false],
+    ['takes', 'Vitamin C', 'Vitamin B12', false],
+    ['vaccinated against', 'Hepatitis A', 'hepatitis B', false],
+    ['drives', 'Tesla Model S', 'a Tesla Model Y', false],
+    ['drives', 'Tesla Model S', 'a red Tesla Model S', true],
+    ['raising', 'a Series A round', 'a Series B round', false],
+    ['flying', 'from Boston to Denver', 'from Denver to Boston', false],
+    ['deadline', '2026-03-05', '2026-05-03', false],
+    ['dose', '1.5 mg', '5.1 mg', false],
+    ['dose', '1.5 mg', '5 mg', false],
+    ['meets at', '9:30', '30', false],
+    ['notifications', 'email alerts on', 'email alerts off', false],
+    ['reaction', '\u{1F44D}', '\u{1F44E}', false],
+    ['weekly report', 'weekly report', 'cancelled', false],
   ])('%s: forgot "%s", now "%s": %s', (relation, forgot, value, expected) => {
     const row: PriorRow = { ...agent(relation, forgot), until: CLOSED };
     expect(hasForgottenTwin({ about: ME, relation, value }, [row])).toBe(expected);

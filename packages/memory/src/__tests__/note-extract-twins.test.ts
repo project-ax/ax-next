@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NOTE_FAILED_EVENT, OBSERVER_FAILED_EVENT, OBSERVER_RUN_EVENT } from '../failure.js';
 import { MEMORY_NOTE_TOOL_HOOK, NOTE_TWIN_EVENT, type MemoryNoteResult } from '../note-tool.js';
 import type { MemoryStatement } from '../types.js';
-import { ALICE, BOB, eventsNamed, makeMemoryHarness, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
+import { ALICE, BOB, engineRecord, eventsNamed, makeMemoryHarness, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
 
 /**
  * TASK-641 — an agent note and the extracted copy of the same fact.
@@ -903,16 +903,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     const bus = env.h.bus;
     const original = bus.call.bind(bus);
     bus.call = (async (name: string, c: AgentContext, input: unknown) => {
-      // The retracted-twin read is the only one naming neither a slot nor a conversation.
-      const i = input as { slots?: unknown; conversationId?: unknown; activeOnly?: unknown } | undefined;
-      if (
-        name === 'memory:facts:recall' &&
-        i?.activeOnly === false &&
-        i.slots === undefined &&
-        i.conversationId === undefined
-      ) {
-        throw new Error('owner rows unavailable');
-      }
+      if (name === 'memory:facts:scan') throw new Error('owner rows unavailable');
       return original(name, c, input);
     }) as typeof bus.call;
     try {
@@ -1127,6 +1118,31 @@ describe('a forgotten memory is not learned again', () => {
     await env.idle();
 
     expect(await active(env)).toEqual(['Denver, in November 2026']);
+  });
+
+  it('hundreds of newer memories about the same person do not hide it', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env);
+    await engineRecord(
+      env.h.bus,
+      env.h.ctx(),
+      Array.from({ length: 250 }, (_, i) => ({
+        about: `user:${ALICE}`,
+        relation: `note_${i}`,
+        value: `Thing ${i}`,
+        when: '2030-01-01T00:00:00.000Z',
+        provenance: 'extracted' as const,
+        ownerUserId: ALICE,
+      })),
+    );
+    env.extract([DENVER_EXTRACTED]);
+    await env.exchange('When is my move again?', 'You are relocating to Denver in November.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    const { statements } = await env.h.recall({ about: 'user', activeOnly: true, limit: 200 });
+    expect(statements.filter((s) => s.value.includes('Denver'))).toEqual([]);
+    expect(env.rows().filter((r) => r.provenance === 'extracted' && r.value.includes('Denver'))).toEqual([]);
   });
 
   it('after an Undo it can be learned from the agent again', async () => {

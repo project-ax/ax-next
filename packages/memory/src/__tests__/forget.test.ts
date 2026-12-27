@@ -284,6 +284,22 @@ describe('Forget finds the copies nothing had closed', () => {
     expect(await active(harness)).toEqual([]);
   });
 
+  it('a stored row that makes no sense does not stop a Forget', async () => {
+    harness = await makeMemoryHarness();
+    const h = harness;
+    const seattle = await lives(h, 'Seattle', 1);
+    const real = h.bus.call.bind(h.bus);
+    vi.spyOn(h.bus, 'call').mockImplementation((async (hook: string, ...rest: unknown[]) => {
+      const out = await (real as (...a: unknown[]) => Promise<unknown>)(hook, ...rest);
+      if (hook !== 'memory:facts:scan') return out;
+      const page = out as { statements: unknown[] };
+      return { ...page, statements: [null, { id: 'x', about: 'user', relation: 'lives_in' }, ...page.statements] };
+    }) as never);
+
+    await h.forget({ ids: [seattle] });
+    expect(await active(h)).toEqual([]);
+  });
+
   it('pressing Forget again finishes one that failed halfway', async () => {
     harness = await makeMemoryHarness();
     const h = harness;

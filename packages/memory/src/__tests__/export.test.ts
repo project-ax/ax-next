@@ -117,6 +117,38 @@ describe('memory facts export — real engine + real volume', () => {
     expect(await allText()).toContain('penicillin');
   });
 
+  it('a Forget that failed halfway still updates the files', async () => {
+    const { h, flush, listPaths, readText } = await makeExportHarness();
+    const lives = (value: string, day: string) => ({
+      about: `user:${ALICE}`,
+      relation: 'lives_in',
+      slot: 'lives_in',
+      value,
+      when: `2026-09-${day}T00:00:00.000Z`,
+      provenance: 'extracted' as const,
+      ownerUserId: ALICE,
+    });
+    await engineRecord(h.bus, h.ctx(), [lives('Seattle', '01')]);
+    await engineRecord(h.bus, h.ctx(), [lives('Seattle, Washington', '02')]);
+    await flush();
+    const allText = async (): Promise<string> =>
+      (await Promise.all((await listPaths()).map((path) => readText(path)))).join('\n');
+    expect(await allText()).toContain('Washington');
+
+    const { statements } = await h.recall({ activeOnly: true, limit: 50 });
+    const real = h.bus.call.bind(h.bus);
+    let closes = 0;
+    const spy = vi.spyOn(h.bus, 'call').mockImplementation((async (hook: string, ...rest: unknown[]) => {
+      if (hook === 'memory:facts:supersede' && ++closes === 2) throw new Error('store blip');
+      return (real as (...a: unknown[]) => unknown)(hook, ...rest);
+    }) as never);
+    await expect(h.forget({ ids: [statements[0]!.id] })).rejects.toThrow('store blip');
+    spy.mockRestore();
+
+    // No flush here: the Forget itself has to ask for the update.
+    await vi.waitFor(async () => expect(await allText()).not.toContain('Washington'));
+  });
+
   it('exports more than one scan page — no hidden recall limit', async () => {
     const { h, flush, listPaths, readText } = await makeExportHarness();
     const statements = Array.from({ length: 250 }, (_, i) => ({

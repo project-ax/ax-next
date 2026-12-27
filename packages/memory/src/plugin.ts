@@ -1452,7 +1452,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           // refuses the Forget whole. It holds the named rows whether they
           // are open or closed by now, so pressing Forget again after a
           // failure, or on a page a moment old, still finds what is left.
-          const rows = await readRowsToForget(bus, ctx, access);
+          const rows = await readAllRows(bus, ctx, access);
           const named = rows.filter((row) => input.ids.includes(row.id));
           const copies = rows.filter((row) => named.some((n) => isCopyOf(row, n)));
           const mustGo = new Set([...copies, ...replacedCopiesOfForgotten(rows)].map((row) => row.id));
@@ -1505,7 +1505,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           // they would show as such in History and keep the value from being
           // learned again. A copy forgotten BEFORE this one, or saved after it,
           // was its own Forget, and stays.
-          const rows = (await readRowsToForget(bus, ctx, access)).filter(isForgotten);
+          const rows = (await readAllRows(bus, ctx, access)).filter(isForgotten);
           const named = rows.filter((row) => input.ids.includes(row.id));
           const copies = rows.filter((row) =>
             named.some(
@@ -1987,7 +1987,7 @@ async function observe(
       },
       priorRows: (query) => readPriorRows(bus, ctx, access, query),
       retractedValue: (query) => readRetractedValue(bus, ctx, access, query),
-      retractedRows: (query) => readRetractedRows(bus, ctx, access, query),
+      retractedRows: () => readAllRows(bus, ctx, access),
       ownerUserId,
       // From `ctx` and the access resolved above, never a payload, like the
       // owner: where the producer's statements about a person are filed, if
@@ -2366,15 +2366,18 @@ async function readRetractedValue(
 
 /**
  * Every row this caller may change, open and closed: what `memory:forget` and
- * its Undo compare to find the copies of a fact. The whole store, because an
- * older copy can sit under any number of newer rows, and the export reads as
- * much after every change. The scope is the one the Forget itself is sent with.
+ * its Undo compare to find the copies of a fact, and what the observer checks
+ * before it learns something again. The whole store, because the row that
+ * matters can sit under any number of newer ones, and the export reads as much
+ * after every change. The scope is the one the Forget itself is sent with: where
+ * one memory serves everyone who uses the agent, what one of them forgot must
+ * not be learned again in another's chat.
  *
  * Audience-scoped like every other read (`recallFacts`), here by filtering,
  * since a scan has no audience of its own: a shared turn compares shared rows
  * only. A row whose text can't be read matches nothing.
  */
-async function readRowsToForget(
+async function readAllRows(
   bus: HookBus,
   ctx: AgentContext,
   access: MemoryAccess,
@@ -2390,57 +2393,6 @@ async function readRowsToForget(
 
 function stringsIn(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
-}
-
-/**
- * The retracted-twin check's read (TASK-654): every row — active AND closed,
- * with its never-right mark — about each subject, in EVERY conversation (the
- * Fix or the Forget may have been made anywhere). The newest
- * {@link PRIOR_ROWS_PER_ABOUT} per subject; an older retraction is not seen
- * and the statement is written, which is the pre-TASK-654 behaviour.
- *
- * NOT owner-scoped like {@link readPriorRows}, but scoped as `memory:forget`
- * is: where one memory serves everyone who uses the agent, what one of them
- * forgot must not be learned again in another's chat. Throws on an unreadable
- * answer; the caller fails open.
- */
-async function readRetractedRows(
-  bus: HookBus,
-  ctx: AgentContext,
-  access: MemoryAccess,
-  query: { abouts: string[] },
-): Promise<PriorRow[]> {
-  const rows: PriorRow[] = [];
-  for (const about of query.abouts) {
-    const raw = await recallFacts<EngineRecallOutput>(bus, ctx, access, FACTS_RECALL_HOOK, {
-      about,
-      ...memoryReadScope(access),
-      activeOnly: false,
-      limit: PRIOR_ROWS_PER_ABOUT,
-    });
-    if (raw == null || !Array.isArray(raw.statements)) {
-      throw new Error(`${FACTS_RECALL_HOOK} returned no statements array for the retracted-twin check`);
-    }
-    for (const row of raw.statements as unknown[]) {
-      if (row === null || typeof row !== 'object') continue;
-      const { about: a, relation, value, slot, provenance, until, closedBy, neverTrue } = row as Record<
-        string,
-        unknown
-      >;
-      if (typeof a !== 'string' || typeof relation !== 'string' || typeof value !== 'string') continue;
-      rows.push({
-        about: a,
-        relation,
-        value,
-        ...(typeof slot === 'string' ? { slot } : {}),
-        ...(typeof provenance === 'string' ? { provenance } : {}),
-        ...(typeof until === 'string' ? { until } : {}),
-        ...(typeof closedBy === 'string' ? { closedBy } : {}),
-        ...(neverTrue === true ? { neverTrue: true } : {}),
-      });
-    }
-  }
-  return rows;
 }
 
 /**

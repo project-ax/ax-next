@@ -301,17 +301,34 @@ export function replacedCopiesOfForgotten<T extends PriorRow & { recordedAt: str
   );
 }
 
-/** A value's words and numbers: "$85,000" is "85000", "14th" is "14", "50mg" is "50" and "mg". */
-function parts(value: string, exclude: ReadonlySet<string>): Set<string> {
+/**
+ * A value's words and numbers, in order: "$85,000" is "85000", "14th" is "14",
+ * "50mg" is "50" and "mg", "1.5" stays one number. Small words go, except where
+ * they can be the point: a last word ("alerts on", "Hepatitis A") and a
+ * capital letter of its own ("Series A round").
+ */
+function parts(value: string, exclude: ReadonlySet<string>): string[] {
   const plain = value.replace(/(?<=\p{N})(?:,(?=\p{N})|(?:st|nd|rd|th)\b)/giu, '');
-  return valueWords((plain.match(/\p{N}+|\p{L}+/gu) ?? []).join(' '), exclude);
+  const all = plain.match(/\p{N}+(?:[.:]\p{N}+)*|\p{L}+/gu) ?? [];
+  return all
+    .filter((w, i) => i === all.length - 1 || /^[AI]$/.test(w) || !STOPWORDS.has(w.toLowerCase()))
+    .map((w) => w.toLowerCase())
+    .filter((w) => !exclude.has(w));
+}
+
+/** Whether `long` has every one of `short`'s words, in the same order. */
+function holds(long: readonly string[], short: readonly string[]): boolean {
+  let found = 0;
+  for (const word of long) if (word === short[found]) found += 1;
+  return short.length > 0 && found === short.length;
 }
 
 /**
  * Whether one of two slot-less values holds everything the other says:
  * "Relocating to Denver in November" for "Denver, in November 2026". Each
  * having something the other lacks makes two facts: the summary on Friday is
- * not the one on Monday.
+ * not the one on Monday. So does another order: Boston to Denver is not
+ * Denver to Boston.
  *
  * Stricter than the twin rule above, because nothing said in chat overrules
  * it. What it misses is a rewording, and the person can forget that too.
@@ -319,8 +336,7 @@ function parts(value: string, exclude: ReadonlySet<string>): Set<string> {
 function oneHoldsTheOther(a: TwinCandidate, b: TwinCandidate): boolean {
   const context = new Set([...contextWords(a), ...contextWords(b)]);
   const [x, y] = [parts(a.value, context), parts(b.value, context)];
-  if (x.size === 0 || y.size === 0) return false;
-  return [...x].every((w) => y.has(w)) || [...y].every((w) => x.has(w));
+  return holds(x, y) || holds(y, x);
 }
 
 /**

@@ -565,10 +565,37 @@ describe('@ax/memory — a shared turn recalls shared statements only (TASK-1091
     expect(h.llmCalls).toHaveLength(1);
     // The conversation twin read...
     expect(observer.some((i) => i.conversationId === CHANNEL && i.about === 'office')).toBe(true);
-    // ...the chain read it sends the person's "Boston" to...
+    // ...and the chain read it sends the person's "Boston" to. The third read,
+    // for a forgotten or never-right value, is a scan, which has no audience to
+    // carry: the next test looks at what it lets through.
     expect(observer.some((i) => Array.isArray(i.slots) && i.slots.length === 1)).toBe(true);
-    // ...and the every-conversation read for a retracted slot-less value.
-    expect(observer.some((i) => i.about === 'billing_service' && !('conversationId' in i))).toBe(true);
+  });
+
+  it('what a shared turn learns depends on shared Forgets only', async () => {
+    const h = await makeHarness({
+      llm: () =>
+        extractionReply([
+          { subject: 'acme', predicate: 'launch_date', object: 'October 14' },
+          { subject: 'office', predicate: 'door_code', object: '4471' },
+        ]),
+    });
+    const shared = sharedCtx(h);
+    const row = { when: JAN, provenance: 'agent' as const, ownerUserId: ALICE };
+    const hidden = await engineRecord(h.bus, h.ctx({ conversationId: PRIVATE_CONV }), [
+      { ...row, about: 'acme', relation: 'launch date', value: 'October 14', audience: 'private' },
+    ]);
+    const open = await engineRecord(h.bus, shared, [
+      { ...row, about: 'office', relation: 'door code', value: '4471', audience: 'shared' },
+    ]);
+    const saved = [...hidden.records, ...open.records].map((r) => r.id);
+    await h.forget({ ids: saved }, h.ctx());
+
+    await observeTurn(h, shared, [
+      { role: 'user', content: 'When does Acme launch, and what is the door code?' },
+      { role: 'assistant', content: 'Acme launches October 14. The door code is 4471.' },
+    ]);
+    // Dropping the first one would tell the channel something private exists.
+    expect(values(await h.recall({ activeOnly: true, limit: 50 }))).toEqual(['October 14']);
   });
 
   // Review focus 3: both engines drop an unknown recall field without a word,
@@ -1751,12 +1778,11 @@ describe('a team agent recalls everything for anyone who talks to it, and an out
       }
       observed.push(routes.observer);
     }
-    // The member's observer pass took all three twin reads: the conversation's
-    // rows, the chain its "Boston" is sent to, and the every-conversation read.
+    // The member's observer pass took both recall-based twin reads: the
+    // conversation's rows, and the chain its "Boston" is sent to.
     const [observer] = observed;
     expect(observer!.some((i) => i.conversationId === CHANNEL && i.about === 'office')).toBe(true);
     expect(observer!.some((i) => Array.isArray(i.slots) && i.slots.length === 1)).toBe(true);
-    expect(observer!.some((i) => i.about === 'billing_service' && !('conversationId' in i))).toBe(true);
   });
 
   // Bob, as a member, in his own channel conversation: "I live in Boston". A

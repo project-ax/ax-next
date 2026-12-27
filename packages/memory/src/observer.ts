@@ -251,13 +251,13 @@ export type RetractedValueFn = (query: {
 }) => Promise<boolean>;
 
 /**
- * Reads the rows about these subjects in EVERY conversation, active and
- * closed, for the retracted-twin check (TASK-654): everyone's, where one
+ * Reads every row this turn may see, active and closed, from EVERY
+ * conversation, for the retracted-twin check (TASK-654): everyone's, where one
  * memory serves everyone who uses the agent. `neverTrue`, `slot` and
  * `closedBy` included, to tell a never-right row, a forgotten one and a
  * replaced one apart.
  */
-export type RetractedRowsFn = (query: { abouts: string[] }) => Promise<PriorRow[]>;
+export type RetractedRowsFn = () => Promise<PriorRow[]>;
 
 export interface RunObserverInput {
   /** `chat:end`'s `outcome.messages`, untrusted and unfiltered. */
@@ -563,9 +563,7 @@ async function withoutTwins(
  * the agent saves, which this check doesn't see (ruling, Vinay 2026-12-26).
  *
  * Fails OPEN like the rest of the twin check: a read error keeps every
- * statement and is reported. Known limit: the read is the newest
- * {@link RetractedRowsFn} page per subject; a retraction older than that page
- * is not seen, and the statement is written (the pre-TASK-654 behaviour).
+ * statement and is reported.
  */
 async function withoutRetractedTwins(
   input: Pick<RunObserverInput, 'retractedRows'>,
@@ -576,7 +574,7 @@ async function withoutRetractedTwins(
   }
   let rows: PriorRow[];
   try {
-    rows = await input.retractedRows({ abouts: [...new Set(statements.map((s) => s.about))] });
+    rows = await input.retractedRows();
   } catch (err) {
     return { statements, retracted: 0, ran: false, error: asError(err) };
   }
