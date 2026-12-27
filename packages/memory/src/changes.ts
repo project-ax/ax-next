@@ -95,11 +95,15 @@ async function listFor(
   return stored?.agentId === ctx.agentId ? stored.changes : [];
 }
 
-/** Read the list, edit it, write it back, one writer at a time. Throws if it can't. */
+/**
+ * Read the list, edit it, write it back, one writer at a time. Throws if it
+ * can't. An `edit` that answers nothing writes nothing: the stored list may be
+ * another agent's.
+ */
 async function rewrite(
   bus: HookBus,
   ctx: AgentContext,
-  edit: (changes: StoredChange[]) => StoredChange[],
+  edit: (changes: StoredChange[]) => StoredChange[] | undefined,
 ): Promise<void> {
   const conversationId = conversationOf(ctx);
   if (!conversationId || !ctx.userId || !ctx.agentId || !hasStorage(bus)) {
@@ -118,7 +122,9 @@ async function rewrite(
       // read is not: the write below would drop what it holds.
       if (!(err instanceof SyntaxError)) throw err;
     }
-    const next: StoredChanges = { v: STORED_VERSION, agentId: ctx.agentId, changes: edit(changes) };
+    const edited = edit(changes);
+    if (edited === undefined) return;
+    const next: StoredChanges = { v: STORED_VERSION, agentId: ctx.agentId, changes: edited };
     await bus.call<{ key: string; value: Uint8Array }, unknown>(STORAGE_SET_HOOK, ctx, {
       key: changesKey(conversationId),
       value: new TextEncoder().encode(JSON.stringify(next)),
@@ -126,9 +132,14 @@ async function rewrite(
   });
 }
 
-function checked(change: unknown): MemoryChange {
+/** The change as it will read back. Throws when any row of it would be lost. */
+function checked(change: MemoryChange): MemoryChange {
   const out = toChange(change);
-  if (out === undefined) {
+  if (
+    out === undefined ||
+    out.before.length !== change.before.length ||
+    (change.after !== undefined && out.after === undefined)
+  ) {
     throw new PluginError({
       code: 'invalid-payload',
       plugin: PLUGIN_NAME,
@@ -155,10 +166,11 @@ export async function updateMemoryChange(
   id: string,
   after: MemoryUsedStatement,
 ): Promise<void> {
+  const mine = (c: StoredChange): boolean => c.id === id && c.userId === ctx.userId;
   await rewrite(bus, ctx, (changes) =>
-    changes.map((c) =>
-      c.id === id && c.userId === ctx.userId ? { userId: c.userId, ...checked({ ...c, after }) } : c,
-    ),
+    changes.some(mine)
+      ? changes.map((c) => (mine(c) ? { userId: c.userId, ...checked({ ...c, after }) } : c))
+      : undefined,
   );
 }
 
@@ -168,7 +180,10 @@ export async function removeMemoryChange(
   ctx: AgentContext,
   id: string,
 ): Promise<void> {
-  await rewrite(bus, ctx, (changes) => changes.filter((c) => c.id !== id || c.userId !== ctx.userId));
+  await rewrite(bus, ctx, (changes) => {
+    const left = changes.filter((c) => c.id !== id || c.userId !== ctx.userId);
+    return left.length < changes.length ? left : undefined;
+  });
 }
 
 /** Where a change stands now, going by its rows. */

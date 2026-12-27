@@ -426,7 +426,7 @@ const DEFAULT_MAX_RECALL_LIMIT = 100;
 const ENGINE_READ_CAP = 200;
 
 const NO_RECEIPTS_DEGRADATION =
-  'no recall receipts are kept, so an answer shows no "used memories" and memory:recall-receipts reads empty; memory_recall itself is unaffected';
+  'no recall receipts are kept, so an answer shows no "used memories" and memory:recall-receipts reads empty, and the agent cannot forget or correct a memory when asked; memory_recall itself is unaffected';
 
 function resolveIncrementalConfig(
   value: MemoryPluginConfig['incremental'],
@@ -1790,8 +1790,9 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       // ---------------------------------------------------------------
       // memory:recall-receipts (TASK-628) — explicitly selected recalled evidence
       // in one conversation, each row with its since-state, and what replies
-      // there changed. Answers only the caller's own receipts and changes (stored agent AND user must match
-      // ctx); the conversation id is a filter, never an authority.
+      // there changed. Answers only the caller's own receipts and changes
+      // (stored agent AND user must match ctx); the conversation id is a
+      // filter, never an authority.
       // ---------------------------------------------------------------
       bus.registerService<MemoryRecallReceiptsInput, MemoryRecallReceiptsOutput>(
         MEMORY_RECALL_RECEIPTS_HOOK,

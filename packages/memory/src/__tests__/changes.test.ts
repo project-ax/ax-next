@@ -255,6 +255,32 @@ describe('keeping what a reply changed', () => {
     expect(env.storage.size).toBe(0);
   });
 
+  it('refuses a change that would lose a row, and keeps the list as it was', async () => {
+    const env = await setup();
+    const broken = { id: 'row-9' } as unknown as MemoryUsedStatement;
+    const kept = await record(env, change('fixed', [statement('row-1', 'Porto')]));
+
+    await expect(record(env, change('forgot', [statement('row-2', 'Lisbon'), broken]))).rejects.toThrow();
+    await expect(record(env, change('saved', [], broken))).rejects.toThrow();
+    await expect(updateMemoryChange(env.h.bus, env.ctx(), kept.id, broken)).rejects.toThrow();
+
+    expect(await stored(env)).toEqual([kept]);
+  });
+
+  it("writes nothing when there is no such change, so another agent's list survives", async () => {
+    const env = await setup();
+    const mine = await record(env, change('fixed', [statement('row-1', 'Porto')]));
+    env.failWrites();
+    const other = env.ctx({ agentId: 'agent-2' });
+
+    await updateMemoryChange(env.h.bus, other, mine.id, statement('row-2', 'Lisbon'));
+    await removeMemoryChange(env.h.bus, other, mine.id);
+    await updateMemoryChange(env.h.bus, env.ctx(), 'no-such-change', statement('row-2', 'Lisbon'));
+    await removeMemoryChange(env.h.bus, env.ctx(), 'no-such-change');
+
+    expect(await stored(env)).toEqual([mine]);
+  });
+
   it('with no storage, refuses to record and has nothing to read', async () => {
     const env = await setup({ storage: false });
     await expect(record(env, change('saved', []))).rejects.toThrow();

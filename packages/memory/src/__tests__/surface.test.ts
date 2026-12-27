@@ -165,6 +165,16 @@ describe('@ax/memory — manifest', () => {
     }
   });
 
+  it('says the agent cannot forget or correct a memory without storage', () => {
+    for (const config of [{}, { incremental: false }] as const) {
+      const { manifest } = createMemoryPlugin(config);
+      for (const hook of ['storage:get', 'storage:set']) {
+        const entry = manifest.optionalCalls?.find((oc) => oc.hook === hook);
+        expect(entry?.degradation).toMatch(/cannot forget or correct a memory/);
+      }
+    }
+  });
+
   it('refuses a malformed incremental config at construction', () => {
     expect(() => createMemoryPlugin({ incremental: { idleMs: 0 } })).toThrow(/idleMs/);
     expect(() => createMemoryPlugin({ incremental: { everyUserTurns: 1.5 } })).toThrow(/everyUserTurns/);
