@@ -11,7 +11,7 @@ import {
   hasActiveTwin,
   hasForgottenTwin,
   hasRetractedTwin,
-  valueHolds,
+  oneWithinTheOther,
   type PriorRow,
 } from './twins.js';
 import type { MemoryStatementKind } from './types.js';
@@ -508,9 +508,10 @@ async function extractAndRecord(
 }
 
 /**
- * Drop whatever holds a value the person forgot in this conversation, under any
- * label and any subject. The rest of the chat still says it, and the model picks
- * another label each time: "lives in Seattle" comes back as "hometown: Seattle".
+ * Drop whatever holds a value the person forgot in this conversation, or is part
+ * of one, in any order, under any label and any subject. The rest of the chat
+ * still says it, and the model words it another way each time: "lives in
+ * Seattle" comes back as "hometown: Seattle".
  *
  * Stricter than the Forget rule in {@link withoutRetractedTwins}, which holds in
  * every conversation, and unlike it this FAILS CLOSED: a Forget that comes
@@ -524,7 +525,7 @@ async function withoutForgotten(
 ): Promise<ObserverStatement[]> {
   if (input.stillForgotten === undefined || statements.length === 0) return statements;
   const forgotten = await input.stillForgotten();
-  return statements.filter((s) => !forgotten.some((value) => valueHolds(s.value, value)));
+  return statements.filter((s) => !forgotten.some((value) => oneWithinTheOther(s.value, value)));
 }
 
 /**

@@ -329,11 +329,15 @@ function holds(long: readonly string[], short: readonly string[]): boolean {
 }
 
 /**
- * Whether `longer` has everything `shorter` says, whatever their labels: "User
- * said their salary is $85,000" holds "$85,000".
+ * Whether one of two values has every word of the other, in any order and
+ * whatever their labels: "Porto offsite: EUR 40,000" and "EUR 40,000 for the
+ * Porto offsite", "Miso" and "a cat named Miso". Only for the chat that forgot
+ * one of them. Anywhere else another order can be news, so `holds` goes by it.
  */
-export function valueHolds(longer: string, shorter: string): boolean {
-  return holds(parts(longer, new Set()), parts(shorter, new Set()));
+export function oneWithinTheOther(a: string, b: string): boolean {
+  const [x, y] = [new Set(parts(a, new Set())), new Set(parts(b, new Set()))];
+  const [few, many] = x.size <= y.size ? [x, y] : [y, x];
+  return few.size > 0 && [...few].every((word) => many.has(word));
 }
 
 /**

@@ -108,7 +108,7 @@ export interface MemoryChange {
 ### Task 3: A chat that forgets doesn't teach it back
 
 **Files:**
-- Modify: `packages/memory/src/transcript.ts` (`IdentifiedTurn.createdAt?: string`), `packages/memory/src/changes.ts`, `packages/memory/src/twins.ts` (export `valueHolds(longer: string, shorter: string): boolean` over `parts` and `holds`), `packages/memory/src/observer.ts`, `packages/memory/src/plugin.ts`
+- Modify: `packages/memory/src/transcript.ts` (`IdentifiedTurn.createdAt?: string`), `packages/memory/src/changes.ts`, `packages/memory/src/twins.ts` (export `oneWithinTheOther(a: string, b: string): boolean` over `parts`: one value has every word of the other, in any order), `packages/memory/src/observer.ts`, `packages/memory/src/plugin.ts`
 - Test: `packages/memory/src/__tests__/forget-chat.test.ts`
 
 **Interfaces:**
@@ -118,8 +118,8 @@ export interface MemoryChange {
 
 - [ ] **Step 1: Write the failing tests**, with the stub extractor answering what Haiku really answered:
   - `the message that asks to forget, and its reply, are never read`: the extractor's input holds neither "Seattle" nor "Forget that". A chat with only that exchange makes no model call.
-  - `the rest of the chat can't bring it back`, as a table of extractor lines after forgetting on the left. Saved nothing: "Seattle" / `hometown: Seattle`; "$85,000" / `stated_salary: User said their salary is $85,000`; "Dr. Kim" / `sees: Dr. Kim on Tuesdays`. Saved: "Seattle" / `works_at: Globex`.
-  - `another chat still follows step 1's rule`: the same `hometown: Seattle` from another conversation is saved.
+  - `the rest of the chat can't bring it back`, as a table of extractor lines after forgetting on the left. Saved nothing: "Seattle" / `hometown: Seattle`; "$85,000" / `stated_salary: User said their salary is $85,000`; "Dr. Kim" / `sees: Dr. Kim on Tuesdays`; "EUR 40,000 for the Porto offsite" / `has_budget_for: Porto offsite: EUR 40,000`; "a cat named Miso" / `pet_name: Miso`. Saved: "Seattle" / `works_at: Globex`; "EUR 40,000 for the Porto offsite" / `offsite_size: 25 people, in Porto`; a value with no words.
+  - `another chat still follows step 1's rule`: the same `hometown: Seattle` from another conversation is saved. So is "Porto offsite: EUR 40,000", because between chats the order of the words counts.
   - `after Undo it can be learned again`: the person says it again in another message, and it is saved. The message that asked to forget is still not read. After Undo of one of two memories, only that one.
   - `after they asked to have it remembered`: the same, after `memory_note` with `asked: true`, under any label.
   - `not even when it is forgotten while the model is reading`: the Forget lands during the model call.
@@ -127,9 +127,9 @@ export interface MemoryChange {
   - `a fix doesn't hide its message`: "It's Lisbon, not Porto. And I have a new dog, Rex." still learns Rex.
   - `if the changes can't be read, the pass waits`: nothing is saved and the cursor doesn't move, so the next pass reads the same turns. Both before the model is asked and when it has answered.
 - [ ] **Step 2: Run them.** Expected: FAIL. The first shows the forgotten value in the extractor's input.
-- [ ] **Step 3: Implement.** Filter the pass's fresh turns and its context. Then, when the model has answered and right before saving, read the list again and drop any statement whose value holds the value of a memory forgotten in this conversation and still forgotten, whatever its label or subject. `chat:end` messages carry no times, so nothing says which of them asked: on that path, once something was forgotten in the chat, none is read. Only a host without a transcript store gets there, or a chat the store never saw.
+- [ ] **Step 3: Implement.** Filter the pass's fresh turns and its context. Then, when the model has answered and right before saving, read the list again and drop any statement whose value has every word of the value of a memory forgotten in this conversation and still forgotten, or whose every word is in that value. Any order, whatever its label or subject. `holds` and step 1's rule between chats stay in word order. `chat:end` messages carry no times, so nothing says which of them asked: on that path, once something was forgotten in the chat, none is read. Only a host without a transcript store gets there, or a chat the store never saw.
 - [ ] **Step 4: Run the whole `@ax/memory` suite.** Expected: PASS.
-- [ ] **Step 5: Measure.** Run the 16 chats again through the real prompt, plus 8 longer ones where the memory comes up before the request. Expected: 0 of 16. Write the number for the 8 down in the decision shard, whatever it is. (Measured 2026-12-27: 0 of 16, and 1 of 8. See `.claude/memory/decisions/2026-12-27-tell-the-agent.md`.)
+- [ ] **Step 5: Measure.** Run the 16 chats again through the real prompt, plus 8 longer ones where the memory comes up before the request. Expected: 0 of 16. Write the number for the 8 down in the decision shard, whatever it is. (Measured 2026-12-27: 0 of 16, and 0 of 8. On 8 fresh chats, written before the rule for reworded values: 6 and 7 of 8 in two runs, so rewordings are still open. See `.claude/memory/decisions/2026-12-27-tell-the-agent.md`.)
 - [ ] **Step 6: Commit** `fix(memory): asking to forget isn't something to remember`
 
 ### Task 4: Send the change to the page

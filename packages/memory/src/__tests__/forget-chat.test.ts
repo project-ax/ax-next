@@ -341,6 +341,9 @@ describe("the rest of the chat can't bring it back", () => {
     ['Seattle', 'lives_in', 'hometown', 'Seattle'],
     ['$85,000', 'salary', 'stated_salary', 'User said their salary is $85,000'],
     ['Dr. Kim', 'dentist', 'sees', 'Dr. Kim on Tuesdays'],
+    // Its words in another order, and only some of them.
+    ['EUR 40,000 for the Porto offsite', 'budget', 'has_budget_for', 'Porto offsite: EUR 40,000'],
+    ['a cat named Miso', 'has_pet', 'pet_name', 'Miso'],
   ])('%s, %s: the model answers %s: %s', async (value, relation, label, learned) => {
     const env = await setup();
     await save(env, value, relation);
@@ -356,7 +359,23 @@ describe("the rest of the chat can't bring it back", () => {
     expect(env.cursor()).toBe(6);
   });
 
-  it('something else is learned', async () => {
+  it.each([
+    ['one word is in both', 'EUR 40,000 for the Porto offsite', 'offsite_size', '25 people, in Porto'],
+    ['no words at all', 'EUR 40,000 for the Porto offsite', 'mood', '\u{1F389}'],
+    ['nothing to compare with', '\u{1F389}', 'works_at', 'Globex'],
+  ])('something else is learned: %s', async (_label, value, relation, learned) => {
+    const env = await setup();
+    await save(env, value, 'noted');
+    env.learns([relation, learned]);
+    await env.exchange('We are planning the offsite.', 'I see.');
+    await env.exchange('Forget that.', 'Forgotten.', () => env.forget(value));
+
+    await env.pass();
+
+    expect(await env.open()).toEqual([`${relation}: ${learned}`]);
+  });
+
+  it('the rest of the same message is learned', async () => {
     const env = await setup();
     await save(env, 'Seattle');
     env.learns(['hometown', 'Seattle'], ['works_at', 'Globex']);
@@ -379,6 +398,21 @@ describe("the rest of the chat can't bring it back", () => {
     await env.pass(env.ctx({ conversationId: 'conv-other' }));
 
     expect(await env.open()).toEqual(['hometown: Seattle']);
+  });
+
+  // The ban on any order holds in the chat that forgot it. Between chats a line in
+  // another order can be news: Boston to Denver, then Denver to Boston.
+  it('another chat learns its words in another order', async () => {
+    const env = await setup();
+    await save(env, 'EUR 40,000 for the Porto offsite', 'budget');
+    await env.exchange('Forget the budget.', 'Forgotten.', () => env.forget('EUR 40,000 for the Porto offsite'));
+    env.learns(['budget', 'Porto offsite: EUR 40,000']);
+    await env.say('user', 'The Porto offsite has EUR 40,000.', 'conv-other');
+    await env.say('assistant', 'I see.', 'conv-other');
+
+    await env.pass(env.ctx({ conversationId: 'conv-other' }));
+
+    expect(await env.open()).toEqual(['budget: Porto offsite: EUR 40,000']);
   });
 
   it('not even when it is forgotten while the model is reading', async () => {
