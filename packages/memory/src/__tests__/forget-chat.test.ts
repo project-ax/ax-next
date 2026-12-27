@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MEMORY_CONVERSATION_ACTIVITY_HOOK } from '../activity.js';
 import { MEMORY_FIX_TOOL_HOOK, MEMORY_FORGET_TOOL_HOOK } from '../change-tools.js';
-import { stillForgotten, withoutForgetTurns } from '../changes.js';
+import { sinceLastForget, stillForgotten } from '../changes.js';
 import type { ExportFact } from '../export-render.js';
 import { scanFacts } from '../facts-scan.js';
 import { OBSERVER_FAILED_EVENT } from '../failure.js';
@@ -60,8 +60,6 @@ interface Env {
   learns: (...facts: Learned[]) => void;
   /** Run once while the model is still answering. */
   duringTheCall: (work: () => Promise<unknown>) => void;
-  /** Run once, just before the list of changes is read again after the answer. */
-  asTheListIsRead: (work: () => Promise<unknown>) => void;
   /** The next reads of the list of changes throw, after letting `skip` through. */
   breakChanges: (reads: { skip: number; times: number }) => void;
   say: (role: 'user' | 'assistant', text: string, conversationId?: string) => Promise<void>;
@@ -81,7 +79,6 @@ interface Env {
 async function setup(options: MemoryHarnessOptions & { transcript?: boolean } = {}): Promise<Env> {
   let facts: readonly Learned[] = [];
   let during: (() => Promise<unknown>) | undefined;
-  let atTheList: (() => Promise<unknown>) | undefined;
   const h = await makeMemoryHarness(
     { incremental: { everyUserTurns: 1 } },
     {
@@ -114,11 +111,6 @@ async function setup(options: MemoryHarnessOptions & { transcript?: boolean } = 
     'storage:get',
     'fake-storage',
     async (_c, { key }) => {
-      if (key.startsWith('memory:changes:') && h.llmCalls.length > 0) {
-        const work = atTheList;
-        atTheList = undefined;
-        await work?.();
-      }
       if (key.startsWith('memory:changes:') && broken.times > 0) {
         if (broken.skip > 0) broken.skip -= 1;
         else {
@@ -165,9 +157,6 @@ async function setup(options: MemoryHarnessOptions & { transcript?: boolean } = 
     },
     duringTheCall: (work) => {
       during = work;
-    },
-    asTheListIsRead: (work) => {
-      atTheList = work;
     },
     breakChanges: (reads) => {
       broken = { ...reads };
@@ -239,7 +228,7 @@ const forgetSeattle = (env: Env): Promise<void> =>
     env.forget('Seattle'),
   );
 
-describe('the message that asks to forget, and its reply, are never read', () => {
+describe('once something was forgotten, only what comes after is read', () => {
   it.each(['chat:end', 'chat:turn-end'] as const)('a chat with only that exchange makes no model call: %s', async (after) => {
     const env = await setup();
     const activity = vi.fn(async () => undefined);
@@ -257,21 +246,61 @@ describe('the message that asks to forget, and its reply, are never read', () =>
     expect(env.cursor()).toBe(2);
   });
 
-  it.each(['chat:end', 'chat:turn-end'] as const)('the rest of the chat is read, before and after it: %s', async (after) => {
+  // No rule on words can tell that the first message is about "a red Vespa".
+  it.each(['chat:end', 'chat:turn-end'] as const)('not an earlier message, whatever its words: %s', async (after) => {
+    const env = await setup();
+    await save(env, 'a red Vespa', 'drives');
+    env.learns(['has_pet', 'a dog named Rex']);
+    await env.exchange('The Vespa would not start this morning.', 'Check the battery first.');
+    await env.exchange('I sold it. Forget I ever had one.', "Done, I've forgotten it.", () => env.forget('a red Vespa'));
+    await env.exchange('I have a new dog, Rex.', 'Congratulations!');
+
+    await env.pass(env.ctx(), after);
+
+    expect(env.read()).toEqual(['user: I have a new dog, Rex.\nassistant: Congratulations!']);
+    expect(await env.open()).toEqual(['has_pet: a dog named Rex']);
+    expect(env.cursor()).toBe(6);
+  });
+
+  it('nor a request that took two exchanges', async () => {
+    const env = await setup();
+    await save(env, 'Seattle');
+    env.learns(['requested_forget', 'User asked the assistant to forget where they live']);
+    await env.exchange('Forget where I live.', 'Do you mean Seattle?');
+    await env.exchange('Yes.', "Done, I've forgotten it.", () => env.forget('Seattle'));
+
+    await env.pass();
+
+    expect(env.read()).toEqual([]);
+    expect(await env.open()).toEqual([]);
+  });
+
+  it('two of them cut at the later one', async () => {
+    const env = await setup();
+    await save(env, 'Seattle');
+    await save(env, 'Globex', 'works_at');
+    await forgetSeattle(env);
+    await env.exchange('My badge for Globex is broken.', 'Ask the front desk.');
+    await env.exchange('Forget where I work too.', 'Forgotten.', () => env.forget('Globex'));
+    await env.exchange('I have a new dog, Rex.', 'Congratulations!');
+
+    await env.pass();
+
+    expect(env.read()).toEqual(['user: I have a new dog, Rex.\nassistant: Congratulations!']);
+  });
+
+  it('what an earlier pass learned stays', async () => {
     const env = await setup();
     await save(env, 'Seattle');
     env.learns(['has_pet', 'a dog named Rex']);
     await env.exchange('I have a new dog, Rex.', 'Congratulations!');
+    await env.pass(env.ctx(), 'chat:turn-end');
     await forgetSeattle(env);
-    await env.exchange('Rex loves the beach.', 'Good to know.');
 
-    await env.pass(env.ctx(), after);
+    await env.pass();
 
-    expect(env.read()).toEqual([
-      ['user: I have a new dog, Rex.', 'assistant: Congratulations!', 'user: Rex loves the beach.', 'assistant: Good to know.'].join('\n'),
-    ]);
+    expect(env.read()).toHaveLength(1);
     expect(await env.open()).toEqual(['has_pet: a dog named Rex']);
-    expect(env.cursor()).toBe(6);
   });
 
   it('nor as the lines a later pass sees before its own', async () => {
@@ -286,23 +315,24 @@ describe('the message that asks to forget, and its reply, are never read', () =>
     expect(env.read()).toEqual(['user: I have a new dog, Rex.\nassistant: Congratulations!']);
   });
 
-  // They asked while the agent was still on their last message, and a pass ran in
-  // between: the message is behind that pass, and its reply is not.
-  it('nor the reply alone, when an earlier pass went past the message', async () => {
+  // The message was sent, and read by a pass, before the reply was done. A reply
+  // is stored when it is done, so this one comes after the message.
+  it('nor its reply alone, when it comes after the next message', async () => {
     const env = await setup();
     await save(env, 'Seattle');
-    await env.say('user', 'I have a new dog, Rex.');
     await env.say('user', 'Forget that I live in Seattle.');
-    await env.say('assistant', 'Congratulations!');
-    await env.say('assistant', 'What breed is he?');
-    await env.pass(env.ctx(), 'chat:turn-end');
     await env.forget('Seattle');
+    await env.say('user', 'I have a new dog, Rex.');
+    await env.pass();
     await env.say('assistant', "Done, I've forgotten that you live in Seattle.");
     await env.exchange('Rex loves the beach.', 'Good to know.');
 
-    await env.pass(env.ctx(), 'chat:turn-end');
+    await env.pass();
 
-    expect(env.read().at(-1)).toBe('user: Rex loves the beach.\nassistant: Good to know.');
+    expect(env.read()).toEqual([
+      'user: I have a new dog, Rex.',
+      'user: I have a new dog, Rex.\nuser: Rex loves the beach.\nassistant: Good to know.',
+    ]);
   });
 
   it("another person's forget counts too", async () => {
@@ -336,7 +366,7 @@ describe('the message that asks to forget, and its reply, are never read', () =>
   });
 });
 
-describe("the rest of the chat can't bring it back", () => {
+describe("what is said after it can't bring it back", () => {
   it.each([
     ['Seattle', 'lives_in', 'hometown', 'Seattle'],
     ['$85,000', 'salary', 'stated_salary', 'User said their salary is $85,000'],
@@ -348,7 +378,6 @@ describe("the rest of the chat can't bring it back", () => {
     const env = await setup();
     await save(env, value, relation);
     env.learns([label, learned]);
-    await env.exchange(`About ${value}.`, 'I see.');
     await env.exchange('Forget that.', 'Forgotten.', () => env.forget(value));
     await env.exchange('What did you forget?', `That was ${value}.`);
 
@@ -356,7 +385,7 @@ describe("the rest of the chat can't bring it back", () => {
 
     expect(env.read()).toHaveLength(1);
     expect(await env.open()).toEqual([]);
-    expect(env.cursor()).toBe(6);
+    expect(env.cursor()).toBe(4);
   });
 
   it.each([
@@ -367,8 +396,8 @@ describe("the rest of the chat can't bring it back", () => {
     const env = await setup();
     await save(env, value, 'noted');
     env.learns([relation, learned]);
-    await env.exchange('We are planning the offsite.', 'I see.');
     await env.exchange('Forget that.', 'Forgotten.', () => env.forget(value));
+    await env.exchange('We are planning the offsite.', 'I see.');
 
     await env.pass();
 
@@ -379,8 +408,8 @@ describe("the rest of the chat can't bring it back", () => {
     const env = await setup();
     await save(env, 'Seattle');
     env.learns(['hometown', 'Seattle'], ['works_at', 'Globex']);
-    await env.exchange('I work at Globex in Seattle.', 'I see.');
     await forgetSeattle(env);
+    await env.exchange('I work at Globex in Seattle.', 'I see.');
 
     await env.pass();
 
@@ -414,32 +443,30 @@ describe("the rest of the chat can't bring it back", () => {
 
     expect(await env.open()).toEqual(['budget: Porto offsite: EUR 40,000']);
   });
+});
 
-  it('not even when it is forgotten while the model is reading', async () => {
-    const env = await setup();
-    await save(env, 'Seattle');
-    env.learns(['hometown', 'Seattle'], ['works_at', 'Globex']);
-    await env.exchange("I'm flying home to Seattle on Friday, from Globex.", 'Safe travels!');
-    env.duringTheCall(() => forgetSeattle(env));
+// Everything that pass read was said before the Forget, so the next pass would
+// leave it out as well.
+it('a Forget while the model is reading: nothing of it is saved, and the next pass goes on after it', async () => {
+  const env = await setup();
+  await save(env, 'a red Vespa', 'drives');
+  env.learns(['reported_problem', 'The Vespa would not start this morning'], ['works_at', 'Globex']);
+  await env.exchange('The Vespa would not start this morning, so I was late at Globex.', 'Check the battery first.');
+  env.duringTheCall(() => env.exchange('Forget the Vespa.', 'Forgotten.', () => env.forget('a red Vespa')));
 
-    await env.pass();
+  await env.pass();
 
-    expect(env.read()).toHaveLength(1);
-    expect(await env.open()).toEqual(['works_at: Globex']);
-  });
+  expect(env.read()).toHaveLength(1);
+  expect(await env.open()).toEqual([]);
+  expect(env.cursor()).toBe(2);
+  expect(eventsNamed(env.h.logs, OBSERVER_FAILED_EVENT)).toEqual([]);
 
-  // Rows read before the list would still show it open, like one that was undone.
-  it('nor when it is forgotten just as the list is read again', async () => {
-    const env = await setup();
-    await save(env, 'Seattle');
-    env.learns(['hometown', 'Seattle'], ['works_at', 'Globex']);
-    await env.exchange("I'm flying home to Seattle on Friday, from Globex.", 'Safe travels!');
-    env.asTheListIsRead(() => forgetSeattle(env));
+  env.learns(['has_pet', 'a dog named Rex']);
+  await env.exchange('I have a new dog, Rex.', 'Congratulations!');
+  await env.pass();
 
-    await env.pass();
-
-    expect(await env.open()).toEqual(['works_at: Globex']);
-  });
+  expect(env.read().slice(1)).toEqual(['user: I have a new dog, Rex.\nassistant: Congratulations!']);
+  expect(await env.open()).toEqual(['has_pet: a dog named Rex']);
 });
 
 describe('it can be learned again once it is remembered again', () => {
@@ -449,7 +476,7 @@ describe('it can be learned again once it is remembered again', () => {
     await env.pass();
   };
 
-  it('after Undo, though the message that asked to forget is still not read', async () => {
+  it('after Undo, though nothing from before the Forget is read', async () => {
     const env = await setup();
     const id = await save(env, 'Seattle');
     await forgetSeattle(env);
@@ -541,8 +568,8 @@ describe("if the changes can't be read, the pass waits", () => {
     const env = await setup();
     await save(env, 'Seattle');
     env.learns(['hometown', 'Seattle'], ['works_at', 'Globex']);
-    await env.exchange('I work at Globex in Seattle.', 'I see.');
     await forgetSeattle(env);
+    await env.exchange('I work at Globex in Seattle.', 'I see.');
     env.breakChanges({ skip, times: 1 });
 
     await env.pass();
@@ -562,7 +589,7 @@ describe("if the changes can't be read, the pass waits", () => {
 
 // A host that keeps no transcript reads the messages `chat:end` carries, and so
 // does the last pass over a chat the transcript store never saw. They have no
-// times, so nothing says which of them asked.
+// times, so nothing says which of them came after.
 describe("messages without times aren't read once something was forgotten in the chat", () => {
   const end = async (env: Env): Promise<void> => {
     const messages = [
@@ -589,14 +616,14 @@ describe("messages without times aren't read once something was forgotten in the
     expect(await env.open()).toEqual([]);
   });
 
-  it('and one forgotten while the model is reading them stays out', async () => {
+  it('and nothing of them is saved when it was forgotten while the model was reading', async () => {
     const env = await setup({ transcript: false });
     await save(env, 'Seattle');
-    env.learns(['hometown', 'Seattle'], ['has_pet', 'a dog named Rex']);
+    env.learns(['has_pet', 'a dog named Rex']);
     env.duringTheCall(() => env.forget('Seattle'));
     await end(env);
     expect(env.read()).toHaveLength(1);
-    expect(await env.open()).toEqual(['has_pet: a dog named Rex']);
+    expect(await env.open()).toEqual([]);
   });
 
   it('and are read as before when nothing was', async () => {
@@ -608,7 +635,7 @@ describe("messages without times aren't read once something was forgotten in the
   });
 });
 
-describe('withoutForgetTurns', () => {
+describe('sinceLastForget', () => {
   /** `P10` is a person's turn at second 10, `A11` a reply at 11, `P?` one with no time. */
   const turns = (script: string): IdentifiedTurn[] =>
     script.split(' ').map((name, turnIndex) => ({
@@ -623,16 +650,17 @@ describe('withoutForgetTurns', () => {
 
   it.each([
     ['nothing forgotten', 'P10 A11 P20 A21', [], 'P10 A11 P20 A21'],
-    ['the last message before it, up to the next one', 'P10 A11 P20 A22 A23 P30 A31', [21], 'P10 A11 P30 A31'],
-    ['at the same moment as its message', 'P10 A11 P20 A21', [20], 'P10 A11'],
-    ['two of them', 'P10 A12 P20 A21 P30 A32', [11, 31], 'P20 A21'],
-    ['before every message', 'P10 A11', [5], 'P10 A11'],
-    ['a reply whose message is not there', 'A11 P20 A21', [21], 'A11'],
-    // They sent another before the reply came, so either may be the one.
-    ['messages sent one after the other', 'P10 A11 P20 P21 A23 A24 P30 A31', [22], 'P10 A11 P30 A31'],
-    ['a message with no time may be the one', 'P10 A11 P? A13 P20 A21 P30 A31', [21], 'P10 A11 P30 A31'],
+    ['from the first message after it', 'P10 A11 P20 A22 A23 P30 A31', [21], 'P30 A31'],
+    ['nothing after it yet', 'P10 A11 P20 A22', [21], ''],
+    ['the latest of them, in any order', 'P10 A12 P20 A21 P30 A32 P40 A41', [31, 11], 'P40 A41'],
+    ['at the same moment as a message', 'P10 A11 P20 A21 P30 A31', [20], 'P30 A31'],
+    // Its own reply is stored when it is done, after what they sent meanwhile.
+    ['they went on before its reply came', 'P10 P20 P21 A22 A23 P30 A31', [15], 'P20 P21 P30 A31'],
+    ['they went on, and no reply came yet', 'P10 P20', [15], 'P20'],
+    ['the last message before it was still unanswered', 'P10 P11 A13 A14 P20 A21', [12], 'P20 A21'],
+    ['messages with no time', 'P? A? P? A?', [21], ''],
   ])('%s', (_label, script, forgets, left) => {
-    const kept = withoutForgetTurns(turns(script), forgets.map(forgot));
+    const kept = sinceLastForget(turns(script), forgets.map(forgot));
     expect(kept.map((turn) => turn.content).join(' ')).toBe(left);
   });
 });

@@ -7,7 +7,7 @@ import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, retractedRementionRows, sameValue } from './profile.js';
 import { hasStorage, inWriteOrder, isString, toUsedStatement, warn } from './recall-receipts.js';
 import type { DialogueTurn } from './transcript.js';
-import { isCopyOf } from './twins.js';
+import { isCopyOf, oneWithinTheOther } from './twins.js';
 import type { MemoryChange, MemoryUsedStatement } from './types.js';
 
 /**
@@ -293,31 +293,29 @@ export async function forgottenHere(
 }
 
 /**
- * `turns` without the messages that asked to forget something, and the replies
- * to them: "User asked to forget that they live in Seattle" is not something to
- * remember, not even once the Forget was undone.
+ * The turns of a chat from after its newest Forget, undone or not. What came
+ * before may be about what was forgotten, in words no rule can match: "The
+ * Vespa would not start" says it too, and so does the message that asked. An
+ * Undo doesn't make that message something to remember.
  *
- * A Forget belongs to the last person turn at or before it, the way the page
- * finds the reply it was made in, and to any they sent right before that one
- * without waiting for a reply. A turn with no time may be the one, so it goes
- * too. Everything up to the next person turn goes with it.
+ * The first reply after it is the one that did the forgetting, and is left out
+ * too. A reply is stored when it is done, so if the person went on meanwhile,
+ * their message comes before it. Of a turn with no time nothing says that it
+ * came after, so it is left out.
  */
-export function withoutForgetTurns<T extends DialogueTurn & { createdAt?: string }>(
+export function sinceLastForget<T extends DialogueTurn & { createdAt?: string }>(
   turns: readonly T[],
   forgets: readonly MemoryChange[],
 ): T[] {
   if (forgets.length === 0) return [...turns];
-  const sentAt = turns.map((turn) => Date.parse(turn.createdAt ?? ''));
-  const asked = new Set<number>();
-  for (const { at } of forgets) {
-    let i = turns.findLastIndex((turn, n) => turn.role === 'user' && sentAt[n]! <= Date.parse(at));
-    for (; turns[i]?.role === 'user'; i -= 1) asked.add(i);
-  }
-  let asking = false;
-  return turns.filter((turn, i) => {
-    if (turn.role === 'user') asking = asked.has(i) || Number.isNaN(sentAt[i]);
-    return !asking;
-  });
+  const newest = Math.max(...forgets.map(({ at }) => Date.parse(at)));
+  let replied = false;
+  return turns
+    .filter((turn) => Date.parse(turn.createdAt ?? '') > newest)
+    .filter((turn, i, after) => {
+      if (turn.role === 'user' && after[i - 1]?.role === 'assistant') replied = true;
+      return turn.role === 'user' || replied;
+    });
 }
 
 /**
@@ -345,4 +343,35 @@ export function stillForgotten(forgets: readonly MemoryChange[], rows: readonly 
       })
       .map((memory) => memory.value),
   );
+}
+
+/**
+ * What one pass may read, and what it may save of it, in a chat where something
+ * may have been forgotten. Both read the list of changes themselves, because a
+ * Forget can come while the model is reading. Both throw when they can't, and
+ * then the pass waits: nothing is saved, and the next one reads the same turns.
+ */
+export function heedForgets(
+  forgets: () => Promise<readonly MemoryChange[]>,
+  allRows: () => Promise<readonly ExportFact[]>,
+): {
+  readable: <T extends DialogueTurn & { createdAt?: string }>(turns: readonly T[]) => Promise<T[]>;
+  savable: <S extends { value: string }>(statements: readonly S[]) => Promise<S[]>;
+} {
+  let known: ReadonlySet<string> = new Set();
+  return {
+    readable: async (turns) => {
+      const made = await forgets();
+      known = new Set(made.map((change) => change.id));
+      return sinceLastForget(turns, made);
+    },
+    savable: async (statements) => {
+      const made = await forgets();
+      if (made.length === 0) return [...statements];
+      // A new one: all the pass read came before it.
+      if (made.some((change) => !known.has(change.id))) return [];
+      const values = stillForgotten(made, await allRows());
+      return statements.filter((s) => !values.some((value) => oneWithinTheOther(s.value, value)));
+    },
+  };
 }

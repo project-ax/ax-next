@@ -41,7 +41,7 @@ import {
   type PriorRowsFn,
   type RetractedRowsFn,
   type RetractedValueFn,
-  type StillForgottenFn,
+  type SavableFn,
 } from './observer.js';
 import { isCopyOf, replacedCopiesOfForgotten, type PriorRow } from './twins.js';
 import {
@@ -84,8 +84,8 @@ import {
   MEMORY_RECALL_RECEIPTS_HOOK,
   readRecallReceipts,
 } from './recall-receipts.js';
-import { forgottenHere, readMemoryChanges, stillForgotten, withoutForgetTurns } from './changes.js';
-import { filterDialogue, filterTranscriptTurns, type UntrustedMessage } from './transcript.js';
+import { forgottenHere, heedForgets, readMemoryChanges } from './changes.js';
+import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
 import {
@@ -108,7 +108,6 @@ import {
 } from './augment.js';
 import {
   DEFAULT_RECALL_LIMIT,
-  type MemoryChange,
   type MemoryForgetInput,
   type MemoryForgetOutput,
   type MemoryUnforgetInput,
@@ -1906,12 +1905,12 @@ interface ObserveDeps {
   /** The retracted-twin check's read (TASK-654) — see {@link readAllRows}. */
   retractedRows: RetractedRowsFn;
   /**
-   * What was forgotten in this conversation, whoever asked: the messages that
-   * asked aren't read. Throws when it can't be told, so the pass waits.
+   * The turns this pass may read: those from after the newest Forget in the
+   * conversation, whoever asked for it. Throws when it can't tell, so the pass
+   * waits. Ask it before the model reads anything: {@link savable} goes by it.
    */
-  forgets: () => Promise<MemoryChange[]>;
-  /** What of it is still forgotten, for the check right before saving. */
-  stillForgotten: StillForgottenFn;
+  readable: <T extends DialogueTurn & { createdAt?: string }>(turns: readonly T[]) => Promise<T[]>;
+  savable: SavableFn;
   ownerUserId: string;
   /**
    * Whose memory this is and who is talking (TASK-1204): `speakerScope(ctx,
@@ -2008,8 +2007,10 @@ async function observe(
     }
 
     const { conversationId } = ctx;
-    const forgets = async (): Promise<MemoryChange[]> =>
-      conversationId ? forgottenHere(bus, ctx, conversationId) : [];
+    const { readable, savable } = heedForgets(
+      async () => (conversationId ? forgottenHere(bus, ctx, conversationId) : []),
+      () => readAllRows(bus, ctx, access),
+    );
 
     const result = await produce({
       llmCall: async (input: LlmCallInput) => {
@@ -2048,13 +2049,8 @@ async function observe(
       priorRows: (query) => readPriorRows(bus, ctx, access, query),
       retractedValue: (query) => readRetractedValue(bus, ctx, access, query),
       retractedRows: () => readAllRows(bus, ctx, access),
-      forgets,
-      stillForgotten: async () => {
-        const made = await forgets();
-        // The rows after the list. The other way round, a memory forgotten in
-        // between would still be open, and look like one that was undone.
-        return made.length === 0 ? [] : stillForgotten(made, await readAllRows(bus, ctx, access));
-      },
+      readable,
+      savable,
       ownerUserId,
       // From `ctx` and the access resolved above, never a payload, like the
       // owner: where the producer's statements about a person are filed, if
@@ -2134,8 +2130,8 @@ function chatEndMessages(payload: { outcome?: unknown } | undefined): UntrustedM
 /**
  * One extraction over a list of `chat:end` messages — the legacy shape.
  *
- * These have no times, so once something was forgotten in the conversation any
- * of them may have asked for it, and none is read.
+ * These have no times, so nothing says which of them came after a Forget. Once
+ * something was forgotten in the conversation, none is read.
  */
 async function observeMessages(
   ctx: AgentContext,
@@ -2145,13 +2141,13 @@ async function observeMessages(
 ): Promise<ObserverResult> {
   const { llmCall, record, priorRows, retractedValue, retractedRows, ownerUserId, speakerScope, speakerNames } = deps;
   return runObserver({
-    messages: withoutForgetTurns(filterDialogue(messages), await deps.forgets()),
+    messages: await deps.readable(filterDialogue(messages)),
     llmCall,
     record,
     priorRows,
     retractedValue,
     retractedRows,
-    stillForgotten: deps.stillForgotten,
+    savable: deps.savable,
     ownerUserId,
     speakerScope,
     speakerNames,
@@ -2182,8 +2178,9 @@ const CONTEXT_TURNS = 2;
  *    it from its answer. `chat:end` takes everything — the session is over.
  * 3. Extract with up to {@link CONTEXT_TURNS} earlier dialogue turns in view,
  *    record under the range key, then move the cursor past every turn the
- *    range spans (tool turns included). A message that asked to forget
- *    something, and its reply, are left out of both and passed over for good.
+ *    range spans (tool turns included). Once something was forgotten in the
+ *    conversation, both start after the newest Forget, and what came before
+ *    it is passed over for good.
  *
  * The cursor moves on every outcome the producer RETURNS — recorded,
  * skipped, and also a timeout or schema failure, which drop the batch exactly
@@ -2294,23 +2291,22 @@ async function runConversationPass(
       if (pending !== undefined) await persistCursor(bus, ctx, cfg, trigger, pending);
       return { kind: 'skipped', reason: 'no-new-turns' };
     }
-    const context = dialogue.filter((turn) => turn.turnIndex < cursor).slice(-CONTEXT_TURNS);
-    // Read after the transcript, so the list has every Forget a reply in it
-    // made. Over the whole chat, because the message that asked may be before
-    // the cursor and its reply after it.
-    const readable = new Set(withoutForgetTurns(dialogue, await deps.forgets()));
-    fresh = fresh.filter((turn) => readable.has(turn));
+    // Asked after the transcript was read, so every Forget a reply in it made is
+    // known, and about the whole of it: a Forget may be from before the cursor.
+    const readable = await deps.readable(dialogue);
+    const context = readable.filter((turn) => turn.turnIndex < cursor).slice(-CONTEXT_TURNS);
+    fresh = readable.filter((turn) => turn.turnIndex >= cursor && turn.turnIndex <= last.turnIndex);
     if (fresh.length > 0) await beginExtracting();
 
     const result = await runTurnObserver({
-      context: context.filter((turn) => readable.has(turn)),
+      context,
       fresh,
       llmCall,
       record,
       priorRows,
       retractedValue,
       retractedRows,
-      stillForgotten: deps.stillForgotten,
+      savable: deps.savable,
       ownerUserId,
       speakerScope,
       speakerNames,
@@ -2322,6 +2318,8 @@ async function runConversationPass(
       now: new Date(),
       timeoutMs: cfg.observerTimeoutMs,
     });
+    // Also when a Forget came while the model was reading and nothing was saved:
+    // these turns came before it, so no later pass would read them either.
     await persistCursor(bus, ctx, cfg, trigger, last.turnIndex + 1);
     return result;
   });
