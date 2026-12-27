@@ -169,7 +169,9 @@ function fold(run: AgentLike[]): ReplyGroup {
 
 /** Not a reply that broke off after nothing but steps that have no row. */
 const hasSomething = (r: ReplyGroup): boolean =>
-  r.parts.length + r.visuals.length + r.artifacts.length + r.attachments.length > 0 || r.memoryUsed !== undefined || r.memoryChanged !== undefined;
+  r.parts.length + r.visuals.length + r.artifacts.length + r.attachments.length > 0 ||
+  r.memoryUsed !== undefined ||
+  r.memoryChanged !== undefined;
 
 /**
  * What a reply said, as it was written (its Markdown), for a copy of it: its stretches in order with an empty line

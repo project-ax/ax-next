@@ -760,13 +760,11 @@ function summary(all: readonly WorkspaceStep[]): string {
  */
 export const PLUMBING_TOOL_NAMES: ReadonlySet<string> = new Set(['ToolSearch']);
 
-const MEMORY_TOOLS: ReadonlySet<string> = new Set([
-  'memory_recall',
-  'memory_use',
-  'memory_note',
-  'memory_forget',
-  'memory_fix',
-]);
+/**
+ * What these did is under the reply. Not `memory_note`: a note the agent saved
+ * by itself has no word there, so its step is all that tells of it.
+ */
+const MEMORY_TOOLS: ReadonlySet<string> = new Set(['memory_recall', 'memory_use', 'memory_forget', 'memory_fix']);
 
 /** The name of one of AX's own tools, however the runner spells it. A connector's tool of the same name keeps its prefix. */
 const ownTool = (name: string): string => name.replace(/^mcp__ax-(?:host|sandbox)-tools__/, '');
@@ -779,9 +777,8 @@ const isBuiltInSkill = (id: string): boolean => /^[ac]x-/.test(id);
 /**
  * Steps with no row and no count, unless one failed or waits for the reader:
  *
- *   * memories it found, saved, fixed or forgot, which are shown under the
- *     reply. A refused or half-done change comes back as failed, so it keeps
- *     its row;
+ *   * memories it found, fixed or forgot, which are shown under the reply. A
+ *     refused or half-done change comes back as failed, so it keeps its row;
  *   * a skill that isn't a person's ({@link isBuiltInSkill}), and not while it
  *     opens either, so the live title keeps what it said before;
  *   * the offer of a skill, which has a card. That goes for one that failed
@@ -794,13 +791,14 @@ function isHidden(call: WorkspaceToolCall): boolean {
 }
 
 /**
- * A memory step just done, as if it were still going: for the end of a reply
- * that is still being written. The title says "Searching memory…" (or that
- * step's own words) until the agent does something else, like it does for any other step. Without this it
- * would fall back to the step before it, or to nothing. Not while a step with a
- * row still runs beside it, or waits: the title is that one's.
+ * The calls with a memory step that has just finished as if it were still
+ * going: for the end of a reply that is still being written. The title keeps
+ * that step's words ("Searching memory…") until the agent does something else,
+ * like it does for any other step. Without this it would fall back to the step
+ * before it, or to nothing. Not while a step with a row still runs beside it,
+ * or waits: the title is that one's.
  */
-export function stillSearching(calls: readonly WorkspaceToolCall[]): WorkspaceToolCall[] {
+export function holdLastMemoryStep(calls: readonly WorkspaceToolCall[]): WorkspaceToolCall[] {
   const shown = calls.filter((call) => isDoneMemory(call) || !(isHidden(call) || PLUMBING_TOOL_NAMES.has(call.name)));
   const last = shown.at(-1);
   if (last === undefined || !isDoneMemory(last) || shown.some((call) => call.status === 'running' || call.status === 'waiting')) return [...calls];
