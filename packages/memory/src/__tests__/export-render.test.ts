@@ -165,15 +165,6 @@ describe('buildFactsExport — forgotten rows', () => {
       }
     });
 
-    it('a memory that carried on after its Fix was undone stays', () => {
-      const text = all([
-        row({ value: 'seattle', slot: 'lives_in', until: '2026-09-25T00:00:00.000Z', closedBy: 'b' }),
-        row({ id: 'b', value: 'Boston', slot: 'lives_in', recordedAt: '2026-09-25T00:00:00.000Z' }),
-        row({ value: 'Seattle', slot: 'lives_in', provenance: 'human', until: FORGOT }),
-      ]);
-      expect(text).toContain('seattle (until 2026-09-25)');
-    });
-
     it('a different value, another subject and a memory saved after the Forget stay', () => {
       const text = all([
         row({ value: 'Boston', slot: 'lives_in', ...replaced }),
@@ -191,6 +182,17 @@ describe('buildFactsExport — forgotten rows', () => {
       expect(text).toContain('Boston (until 2026-09-15)');
       expect(text).toContain('Seattle-of-Sam');
       expect(text).toContain('Seattle (until 2026-09-28)');
+    });
+
+    it('a current memory stays, even next to an older forgotten copy', () => {
+      // One Undo brings back one Forget. A copy forgotten earlier stays
+      // forgotten, and must not take the restored memory out of the files.
+      const text = all([
+        row({ value: 'Seattle', slot: 'lives_in' }),
+        row({ value: 'Seattle', slot: 'lives_in', until: FORGOT }),
+      ]);
+      expect(text).toContain('Seattle');
+      expect(text).not.toContain('(until');
     });
   });
 });

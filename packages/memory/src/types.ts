@@ -282,8 +282,9 @@ export interface MemoryCorrectOutput {
  *
  * - closes every other copy of the same fact, and leaves a different value alone;
  * - takes them out of the files an agent can read (`export-render.ts`);
- * - keeps them from being learned again, unless the person says it themselves
- *   afterwards (`observer.ts`'s `withoutRetractedTwins`).
+ * - keeps them from being picked up from chat again (`observer.ts`'s
+ *   `withoutRetractedTwins`). Undo brings them back, and so does a note the
+ *   agent saves.
  *
  * The rows stay in the store as `closure: 'forgotten'`, for Undo and History.
  */

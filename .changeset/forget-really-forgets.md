@@ -2,4 +2,4 @@
 "@ax/memory": patch
 ---
 
-Forget now sticks. A forgotten memory goes with every copy of it, leaves every `/memory` file the agent can read, and isn't learned again when the agent repeats it, on a shared agent in anyone's chat. A different value that only looks alike stays. It returns when the person says it again themselves after the Forget, in any chat, or presses Undo, which puts back what that Forget closed. Asking about it, or asking for something that mentions it, doesn't count as saying it.
+Forget now sticks. A forgotten memory goes with the other copies of it, leaves every `/memory` file the agent can read, and isn't picked up from chat again, whoever mentions it. On an agent with shared memory, that holds in everyone's chats. A different value that only looks alike stays. It comes back on purpose: press Undo, or ask the agent to remember it.

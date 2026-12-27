@@ -1,13 +1,18 @@
 import { createHash } from 'node:crypto';
 
-import { attributeFacts, attributeSpeakers, personTurn } from './attribution.js';
+import { attributeFacts, attributeSpeakers } from './attribution.js';
 import { speakerSubject, type SpeakerScope } from './audience.js';
 import { extractFacts, type ExtractedFact, type LlmCallFn } from './extract.js';
 import { dropNegatedFacts } from './negation.js';
-import { isForgotten } from './profile.js';
 import { isAgentContextSelfReport, isTurnNarration } from './self-report.js';
 import { deriveSlot, type Slot } from './slots.js';
-import { dropTwins, forgottenTwins, hasActiveTwin, hasRetractedTwin, type PriorRow } from './twins.js';
+import {
+  dropTwins,
+  hasActiveTwin,
+  hasForgottenTwin,
+  hasRetractedTwin,
+  type PriorRow,
+} from './twins.js';
 import type { MemoryStatementKind } from './types.js';
 import {
   filterDialogue,
@@ -55,13 +60,6 @@ export interface ObserverStatement {
   kind?: MemoryStatementKind;
   slot?: Slot;
 }
-
-/**
- * The person's own turn that says a statement, if one does (`attribution.ts`'s
- * `personTurn`). Its `createdAt` is absent when the transcript gave no
- * readable time, as on the legacy path.
- */
-type PersonSaidFn = (statement: ObserverStatement) => { createdAt?: string } | undefined;
 
 /** Where an extracted fact came from, as `attribution.ts` decided it. */
 type SourceTurn = { sourceTurnId?: string; sourceRole?: 'user' | 'assistant' };
@@ -200,9 +198,7 @@ export type ObserverResult =
       /**
        * Facts dropped because they restated a SLOT-LESS row the person had
        * marked never right, in any conversation, and did not come from the
-       * person's own turn (TASK-654, `twins.ts`'s `hasRetractedTwin`), or a
-       * row the person had FORGOTTEN and not said again since
-       * (`forgottenTwins`).
+       * person's own turn (TASK-654, `twins.ts`'s `hasRetractedTwin`).
        */
       retracted: number;
       /** Whether the twin check ran — see {@link TwinCheck}. */
@@ -221,8 +217,8 @@ export type ObserverResult =
  *   it matched. The retracted check is owner-scoped, so it can run on a
  *   routine or conversation-less turn the conversation check skips;
  * - `skipped` — neither had anything to check against: no conversation for
- *   the first, only the person's own words with no known time for the
- *   second, or no reader wired;
+ *   the first, no slot-less non-user statement for the second, or no reader
+ *   wired;
  * - `failed` — the read threw, and the batch was recorded UNFILTERED (or,
  *   when only the TASK-649 chain read threw, with the statements it was
  *   asked about kept). Fail open on purpose: the check only removes a
@@ -256,9 +252,9 @@ export type RetractedValueFn = (query: {
 
 /**
  * Reads the rows about these subjects in EVERY conversation, active and
- * closed, for the retracted-twin check (TASK-654): everyone's on an agent
- * whose memory is shared, the owner's otherwise. `neverTrue`, `closedBy` and
- * `slot` included: they tell a never-right row, a forgotten one and a
+ * closed, for the retracted-twin check (TASK-654): everyone's, where one
+ * memory serves everyone who uses the agent. `neverTrue`, `slot` and
+ * `closedBy` included, to tell a never-right row, a forgotten one and a
  * replaced one apart.
  */
 export type RetractedRowsFn = (query: { abouts: string[] }) => Promise<PriorRow[]>;
@@ -338,8 +334,6 @@ export async function runObserver(input: RunObserverInput): Promise<ObserverResu
   return extractAndRecord(input, dialogue, {
     // No turn ids here, so no `sourceTurnId` — but the speaker (TASK-661).
     attribute: (facts) => ({ facts: attributeSpeakers(facts, turns), contextOnly: 0 }),
-    // Nor a time for the person's words.
-    personSaid: (statement) => (personTurn(statement, turns) === undefined ? undefined : {}),
     batchKey: () =>
       buildBatchKey({
         conversationId: input.conversationId,
@@ -393,7 +387,6 @@ export async function runTurnObserver(input: RunTurnObserverInput): Promise<Obse
         firstTurnId: first.turnId,
         lastTurnId: last.turnId,
       }),
-    personSaid: (statement) => personTurn(statement, input.fresh),
   });
 }
 
@@ -406,7 +399,6 @@ async function extractAndRecord(
       contextOnly: number;
     };
     batchKey: () => string;
-    personSaid: PersonSaidFn;
   },
 ): Promise<ObserverResult> {
   const now = input.now.toISOString();
@@ -459,13 +451,9 @@ async function extractAndRecord(
     return { kind: 'skipped', reason: 'no-facts' };
   }
 
-  // A routine sends the same saved prompt on every run: that is not the person
-  // saying it again. Its rows are the ones stored with no conversation.
-  const isRoutine = input.conversationId !== undefined && input.statementConversationId === undefined;
   const { statements, twins, retracted, twinCheck, twinCheckError } = await withoutTwins(
     input,
     mapped.statements,
-    isRoutine ? () => undefined : how.personSaid,
   );
   if (statements.length === 0) {
     return {
@@ -519,7 +507,6 @@ async function withoutTwins(
     'priorRows' | 'retractedValue' | 'retractedRows' | 'ownerUserId' | 'statementConversationId'
   >,
   statements: ObserverStatement[],
-  personSaid: PersonSaidFn,
 ): Promise<{
   statements: ObserverStatement[];
   twins: number;
@@ -527,8 +514,8 @@ async function withoutTwins(
   twinCheck: TwinCheck;
   twinCheckError?: Error;
 }> {
-  const same = await withoutConversationTwins(input, statements, personSaid);
-  const never = await withoutRetractedTwins(input, same.statements, personSaid);
+  const same = await withoutConversationTwins(input, statements);
+  const never = await withoutRetractedTwins(input, same.statements);
   const twinCheckError = same.twinCheckError ?? never.error;
   const twinCheck: TwinCheck =
     twinCheckError !== undefined
@@ -570,13 +557,10 @@ async function withoutTwins(
  *
  * A statement restating a row the person FORGOT is dropped too, slotted or
  * not: no read hides a forgotten value, so this is the only thing between a
- * Forget and the agent's next mention of it (ruling, Vinay 2026-12-25). Kept
- * only when the person said it themselves AFTER the Forget, in whichever of
- * their turns says it best ({@link PersonSaidFn}), even if the reply said it
- * more fully. Their own words from before it are what they asked to forget,
- * and a pass can run minutes after they were said ("forget that I'm moving to
- * Denver", then the button). With no known time (the legacy path) the
- * person's word is kept.
+ * Forget and its next mention. Whoever said it. Telling "I live there again"
+ * from "book me a hotel there" takes more than matching words, and a wrong
+ * guess undoes a Forget. It comes back on purpose instead: Undo, or a note
+ * the agent saves, which this check doesn't see (ruling, Vinay 2026-12-26).
  *
  * Fails OPEN like the rest of the twin check: a read error keeps every
  * statement and is reported. Known limit: the read is the newest
@@ -586,7 +570,6 @@ async function withoutTwins(
 async function withoutRetractedTwins(
   input: Pick<RunObserverInput, 'retractedRows'>,
   statements: ObserverStatement[],
-  personSaid: PersonSaidFn,
 ): Promise<{ statements: ObserverStatement[]; retracted: number; ran: boolean; error?: Error }> {
   if (input.retractedRows === undefined || statements.length === 0) {
     return { statements, retracted: 0, ran: false };
@@ -597,26 +580,15 @@ async function withoutRetractedTwins(
   } catch (err) {
     return { statements, retracted: 0, ran: false, error: asError(err) };
   }
-  const isDropped = (s: ObserverStatement): boolean => {
-    const said = personSaid(s);
-    const forgotten = forgottenTwins(s, rows, said !== undefined);
-    if (forgotten.length > 0) {
-      if (said === undefined) return true;
-      if (said.createdAt !== undefined && !forgotten.every((row) => isAfter(said, row))) return true;
-    }
-    return s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows);
-  };
+  const isDropped = (s: ObserverStatement): boolean =>
+    hasForgottenTwin(s, rows) ||
+    (s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows));
   const drop = new Set(statements.filter(isDropped));
   return {
     statements: statements.filter((s) => !drop.has(s)),
     retracted: drop.size,
     ran: true,
   };
-}
-
-/** Said after `row` was closed. An unknown time is not after. */
-function isAfter(said: { createdAt?: string } | undefined, row: PriorRow): boolean {
-  return said?.createdAt !== undefined && Date.parse(said.createdAt) > Date.parse(row.until!);
 }
 
 /**
@@ -645,9 +617,6 @@ function isAfter(said: { createdAt?: string } | undefined, row: PriorRow): boole
  * from, every twin is closed and the extractor's copy is still dropped.
  * Residual, stated: the person restating it in a LATER turn of the same
  * conversation with no fresh agent note looks the same and is dropped too.
- *
- * A row the person FORGOT stops counting once they have said it again since:
- * one rule with {@link withoutRetractedTwins}, whichever chat they say it in.
  */
 async function withoutConversationTwins(
   input: Pick<
@@ -655,7 +624,6 @@ async function withoutConversationTwins(
     'priorRows' | 'retractedValue' | 'ownerUserId' | 'statementConversationId'
   >,
   statements: ObserverStatement[],
-  personSaid: PersonSaidFn,
 ): Promise<{
   statements: ObserverStatement[];
   twins: number;
@@ -695,11 +663,7 @@ async function withoutConversationTwins(
       twinCheckError ??= asError(err);
     }
   }
-  const { kept, twins } = dropTwins(
-    statements,
-    prior,
-    (s, row) => spared.has(s) || (isForgotten(row) && isAfter(personSaid(s), row)),
-  );
+  const { kept, twins } = dropTwins(statements, prior, (s) => spared.has(s));
   return twinCheckError !== undefined
     ? { statements: kept, twins, twinCheck: 'failed', twinCheckError }
     : { statements: kept, twins, twinCheck: 'ran' };

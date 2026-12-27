@@ -2324,10 +2324,7 @@ async function readPriorRows(
     }
     for (const row of raw.statements as unknown[]) {
       if (row === null || typeof row !== 'object') continue;
-      const { about: a, relation, value, provenance, until, closedBy, neverTrue } = row as Record<
-        string,
-        unknown
-      >;
+      const { about: a, relation, value, provenance, until } = row as Record<string, unknown>;
       if (typeof a !== 'string' || typeof relation !== 'string' || typeof value !== 'string') continue;
       rows.push({
         about: a,
@@ -2335,8 +2332,6 @@ async function readPriorRows(
         value,
         ...(typeof provenance === 'string' ? { provenance } : {}),
         ...(typeof until === 'string' ? { until } : {}),
-        ...(typeof closedBy === 'string' ? { closedBy } : {}),
-        ...(neverTrue === true ? { neverTrue } : {}),
       });
     }
   }

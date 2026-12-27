@@ -135,26 +135,6 @@ describe('Forget brings back an older value that only looks alike', () => {
     expect(await active(harness)).toEqual([right]);
   });
 
-  // Undoing a Fix leaves a row that looks forgotten. Nobody forgot "seattle".
-  it('after a Fix to its capitals was undone', async () => {
-    harness = await makeMemoryHarness();
-    const home = await lives(harness, 'seattle', 1);
-    const fix = await harness.correct({
-      id: home,
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Seattle',
-      reason: 'changed',
-    });
-    await harness.uncorrect({ id: fix.id, restore: home });
-    await aMoment();
-    const boston = await lives(harness, 'Boston', 9);
-    expect(await active(harness)).toEqual(['Boston']);
-
-    await harness.forget({ ids: [boston] });
-    expect(await active(harness)).toEqual(['seattle']);
-  });
-
   // Only what the person named counts. If each closed copy widened the match,
   // the chain could walk from one value to a different one.
   it('a copy of a copy is not a copy', async () => {
@@ -284,11 +264,11 @@ describe('Forget finds the copies nothing had closed', () => {
     expect(await active(harness)).toEqual([]);
   });
 
-  it('nor when the one after it was fixed as never right', async () => {
+  it.each(['extracted', 'human'] as const)('nor when the next one was never right (%s)', async (by) => {
     harness = await makeMemoryHarness();
     await lives(harness, 'Seattle', 1);
     const boston = await lives(harness, 'Boston', 2);
-    const newest = await lives(harness, 'Seattle', 3);
+    const newest = await lives(harness, 'Seattle', 3, by);
     await harness.forget({ ids: [newest] });
     await aMoment();
     const denver = await harness.correct({

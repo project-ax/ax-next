@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   dropTwins,
   findActiveExtractedTwin,
-  forgottenTwins,
   hasActiveTwin,
+  hasForgottenTwin,
   hasRetractedTwin,
   isCopyOf,
   isTwin,
@@ -282,21 +282,20 @@ describe('hasRetractedTwin — a value the person said was never right (TASK-654
   });
 });
 
-describe('forgottenTwins — a value the person forgot', () => {
+describe('hasForgottenTwin: a value the person forgot', () => {
   const CLOSED = '2026-09-28T00:00:00Z';
   const s = { about: ME, relation: 'relocating_to', value: 'Relocating to Denver in November' };
   const denver = agent('relocating to', 'Denver, in November 2026');
 
   it('a forgotten row saying the same thing is one, whoever saved it', () => {
-    const byAgent: PriorRow = { ...denver, until: CLOSED };
-    const extracted: PriorRow = { ...byAgent, provenance: 'extracted' };
-    expect(forgottenTwins(s, [byAgent, extracted])).toEqual([byAgent, extracted]);
+    expect(hasForgottenTwin(s, [{ ...denver, until: CLOSED }])).toBe(true);
+    expect(hasForgottenTwin(s, [{ ...denver, until: CLOSED, provenance: 'extracted' }])).toBe(true);
   });
 
   it('an active, a replaced and a never-right row are not', () => {
     const replaced: PriorRow = { ...denver, until: CLOSED, closedBy: 'x' };
     const neverRight: PriorRow = { ...denver, until: CLOSED, neverTrue: true };
-    expect(forgottenTwins(s, [denver, replaced, neverRight])).toEqual([]);
+    expect(hasForgottenTwin(s, [denver, replaced, neverRight])).toBe(false);
   });
 
   it('the same slot under another relation counts, only when the value matches', () => {
@@ -306,51 +305,44 @@ describe('forgottenTwins — a value the person forgot', () => {
       until: CLOSED,
     });
     const said = { about: ME, relation: 'resides_in', value: 'Denver', slot: 'lives_in' };
-    expect(forgottenTwins(said, [home('Denver, Colorado')])).toHaveLength(1);
-    expect(forgottenTwins(said, [home('Boston')])).toEqual([]);
-    expect(forgottenTwins(said, [{ ...home('Denver'), about: 'user:bob' }])).toEqual([]);
-  });
-
-  it('the same words with different numbers or another month are different facts', () => {
-    const date = (value: string): PriorRow => ({ ...agent('go-live date', value), until: CLOSED });
-    const said = (value: string) => ({ about: ME, relation: 'go-live_date', value });
-    const forgot = [date('October 14, 2026')];
-    expect(forgottenTwins(said('October 21, 2026'), forgot)).toEqual([]);
-    expect(forgottenTwins(said('November 14, 2026'), forgot)).toEqual([]);
-    expect(forgottenTwins(said('October 14'), forgot)).toEqual(forgot);
-    expect(forgottenTwins(said('Go-live is on October 14th'), forgot)).toEqual(forgot);
+    expect(hasForgottenTwin(said, [home('Denver, Colorado')])).toBe(true);
+    expect(hasForgottenTwin(said, [home('Boston')])).toBe(false);
+    expect(hasForgottenTwin(said, [{ ...home('Denver'), about: 'user:bob' }])).toBe(false);
   });
 
   it.each([
-    ['age', '45', '45 years old'],
-    ['salary', '$85,000', '$85,000 per year'],
-    ['takes daily', '50mg', '50 mg'],
-    ['phone number', '555-123-4567', '(555) 123-4567'],
-  ])('%s: "%s" and "%s" are the same number', (relation, forgot, value) => {
+    ['go-live date', 'October 14, 2026', 'October 14', true],
+    ['go-live date', 'October 14, 2026', 'Go-live is on October 14th', true],
+    ['go-live date', 'October 14, 2026', 'October 21, 2026', false],
+    ['go-live date', 'October 14, 2026', 'November 14, 2026', false],
+    ['age', '45', '45 years old', true],
+    ['age', '45', '46', false],
+    ['salary', '$85,000', '$85000 per year', true],
+    ['budget', '$200', '$1,200', false],
+    ['takes daily', '50mg', '50 mg', true],
+    ['phone number', '555-123-4567', '(555) 123-4567', true],
+    ['wants', 'weekly email summary on Monday', 'the email summary on Monday', true],
+    ['wants', 'weekly email summary on Monday', 'weekly email summary on Friday', false],
+    ['flying with', 'United from Boston to Denver', 'Delta from Boston to Denver', false],
+    ['likes', 'Thai food', 'Italian food', false],
+    ['pronouns used', 'she/her', 'they/them', false],
+  ])('%s: forgot "%s", now "%s": %s', (relation, forgot, value, expected) => {
     const row: PriorRow = { ...agent(relation, forgot), until: CLOSED };
-    expect(forgottenTwins({ about: ME, relation, value }, [row])).toEqual([row]);
-    expect(forgottenTwins({ about: ME, relation, value: '46' }, [row])).toEqual([]);
-    expect(forgottenTwins({ about: ME, relation: 'other', value }, [row])).toEqual([]);
+    expect(hasForgottenTwin({ about: ME, relation, value }, [row])).toBe(expected);
+    expect(hasForgottenTwin({ about: ME, relation: 'something else', value }, [row])).toBe(false);
   });
 
-  it('an amount that only ends alike is another amount', () => {
-    const row: PriorRow = { ...agent('budget', '$200'), until: CLOSED };
-    expect(forgottenTwins({ about: ME, relation: 'budget', value: '$1,200' }, [row])).toEqual([]);
-  });
-
-  it('in the words of the person, each value naming something the other lacks is two facts', () => {
-    const monday: PriorRow = { ...agent('wants', 'weekly email summary on Monday'), until: CLOSED };
-    const wants = (value: string) => ({ about: ME, relation: 'wants', value });
-    const friday = wants('weekly email summary on Friday');
-    expect(forgottenTwins(friday, [monday], true)).toEqual([]);
-    expect(forgottenTwins(friday, [monday])).toEqual([monday]);
-    expect(forgottenTwins(wants('email summary on Monday'), [monday], true)).toEqual([monday]);
+  it('in a slot, sharing words is not enough: a new title is a new fact', () => {
+    const title = (value: string) => ({ about: ME, relation: 'job title', value, slot: 'job_title' });
+    const row: PriorRow = { ...title('Software Engineer'), provenance: 'agent', until: CLOSED };
+    expect(hasForgottenTwin(title('Staff Software Engineer'), [row])).toBe(false);
+    expect(hasForgottenTwin(title('software engineer'), [row])).toBe(true);
   });
 
   it('two relations still waiting for a slot are not one slot', () => {
     const waiting = { slot: 'pending' };
     const row: PriorRow = { ...agent('mentor', 'Sam Lee'), ...waiting, until: CLOSED };
-    expect(forgottenTwins({ about: ME, relation: 'landlord', value: 'Sam Lee', ...waiting }, [row])).toEqual([]);
+    expect(hasForgottenTwin({ about: ME, relation: 'landlord', value: 'Sam Lee', ...waiting }, [row])).toBe(false);
   });
 });
 

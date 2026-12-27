@@ -1,6 +1,5 @@
 import type { ExtractedFact } from './extract.js';
 import type { DialogueTurn, IdentifiedTurn } from './transcript.js';
-import { contextWords, valueWords, words as allWords, type TwinCandidate } from './twins.js';
 
 /**
  * Which turn a fact came from — TASK-625.
@@ -211,76 +210,4 @@ export function attributeSpeakers(
     if (best === undefined || best.score === 0) return { ...fact };
     return { ...fact, sourceRole: best.turn.role };
   });
-}
-
-/**
- * The PERSON's turn that says a statement: the one stating the most words of
- * its value, the later on a tie. `undefined` when none states at least half,
- * so "a flight to Portland" is not "98 Pine Street, Portland, Oregon".
- *
- * Asked by the Forget check (`observer.ts`), which needs to know when the
- * person themselves last said it. `sourceTurnId` can't answer that: it goes
- * to the turn with the most words, and a reply often says it more fully
- * ("moving to Denver" / "so you're relocating to Denver in November").
- *
- * Only what they state counts ({@link statedText}). Nor do the words of the
- * statement's subject and relation, which "File the Acme invoice" shares with
- * any fact about Acme.
- */
-export function personTurn<T extends DialogueTurn>(
-  statement: TwinCandidate,
-  turns: readonly T[],
-): T | undefined {
-  let want = valueWords(statement.value, new Set(contextWords(statement)));
-  let needed = want.size / 2;
-  // A value can be nothing but such words ("she/her", or "Thai food" under
-  // `likes_thai_food`). They are in half of what anyone says, so then it
-  // takes all of them.
-  if (want.size === 0) {
-    want = new Set(allWords(statement.value));
-    needed = want.size;
-  }
-  let best: { turn: T; score: number } | undefined;
-  for (const turn of turns) {
-    if (turn.role !== 'user') continue;
-    const text = statedText(turn.content);
-    const score = UNSPACED.test(statement.value) && text.includes(statement.value.trim())
-      ? want.size
-      : overlap(want, new Set(allWords(text)));
-    if (score > 0 && score >= needed && (best === undefined || score >= best.score)) {
-      best = { turn, score };
-    }
-  }
-  return best?.turn;
-}
-
-/** Scripts written without spaces, where a whole sentence reads as one word. */
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
-
-/** How the asking part of a question starts. */
-const ASKS =
-  /^\s*(?:\u00bf|(?:(?:and|but|so) )?(?:am|is|are|was|were|do|does|did|can|could|would|will|should|shall|have|has|had|may|if|what|whats|when|where|who|why|how|which)\b)/iu;
-
-/** A request for something, including one to forget. */
-const REQUESTS =
-  /^\s*(?:(?:and|ok|okay|please|now|just|then) )*(?:find|book|buy|reserve|search|send|give|get|draft|write|create|make|summari[sz]e|translate|compare|forget|stop|delete|remove|erase)\b/iu;
-
-/**
- * What a message states, without what it asks: "Am I still moving to Denver?"
- * and "Find a Denver steakhouse" don't say they are moving there, and "I'm
- * moving to Denver, can you find me movers?" does. English for the most part.
- * Whatever isn't recognised counts as stated, so nobody's words are lost.
- */
-function statedText(text: string): string {
-  return text
-    .split(/(?<=[.!?\n\uff1f\u061f\u3002])/u)
-    .map((sentence) => {
-      let clauses = sentence.split(/(?<=[,;:])\s/u);
-      if (/[?\uff1f\u061f]$/u.test(sentence)) {
-        const asks = clauses.findIndex((clause) => ASKS.test(clause));
-        clauses = clauses.slice(0, asks === -1 ? -1 : asks);
-      }
-      return clauses.filter((clause) => !REQUESTS.test(clause)).join(' ');
-    })
-    .join(' ');
 }
