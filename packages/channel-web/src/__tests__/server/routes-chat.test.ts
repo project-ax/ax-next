@@ -1020,6 +1020,18 @@ describe('@ax/channel-web POST /api/chat/messages', () => {
       expect(late.status).toBe(200);
       expect(await late.text()).toContain(`"error":"${reason}"`);
 
+      // 4b. The page doesn't take it for a reply still being written: that stream has nothing left to say.
+      const page = await fetch(
+        `http://127.0.0.1:${booted.port}/api/workspace/agents/agt_test?conversationId=${encodeURIComponent(C)}`,
+        { signal: AbortSignal.timeout(5_000) },
+      );
+      expect(page.status).toBe(200);
+      expect(await page.json()).toMatchObject({
+        conversationId: C,
+        liveReqId: null,
+        thread: [{ kind: 'error', reason }],
+      });
+
       // 5. An HTTP refusal happens before a reqId is minted, so it binds nothing.
       const bad = await postMessage(booted.port, {
         conversationId: C,
@@ -1068,6 +1080,50 @@ describe('@ax/channel-web POST /api/chat/messages', () => {
       await old.text();
     },
   );
+
+  /*
+    The refusal is saved to the chat's history as part of announcing it, and the page opens its stream while that goes
+    on: a refusal is quicker than the page. Such a stream came too late for the announcement and too early for the
+    replay, so it waited for good, on "Thinking…". The lock holds the save open.
+  */
+  it('a stream that opens while the refusal is being saved still hears of it', async () => {
+    const reason = 'chat:start:usage-limit-daily';
+    const booted = await boot({
+      user: { id: 'userA', isAdmin: false },
+      allowedFor: new Set(['userA']),
+      refuseWith: reason,
+    });
+    harnesses.push(booted.harness);
+    const db = new (await import('pg')).default.Client({ connectionString });
+    await db.connect();
+    try {
+      await db.query('BEGIN');
+      await db.query('LOCK TABLE conversations_v1_events IN ACCESS EXCLUSIVE MODE');
+      const sent = await postMessage(booted.port, {
+        conversationId: null,
+        agentId: 'agt_test',
+        contentBlocks: [{ type: 'text', text: 'hello' }],
+      });
+      expect(sent.status).toBe(202);
+      const { reqId } = (await sent.json()) as { reqId: string };
+      await vi.waitFor(
+        async () => {
+          const { rows } = await db.query('SELECT 1 FROM pg_locks WHERE NOT granted');
+          expect(rows).toHaveLength(1);
+        },
+        { timeout: 30_000, interval: 5 },
+      );
+
+      const stream = await fetch(`http://127.0.0.1:${booted.port}/api/chat/stream/${reqId}`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      expect(stream.status).toBe(200);
+      await db.query('ROLLBACK');
+      expect(await stream.text()).toContain(`"error":"${reason}"`);
+    } finally {
+      await db.end().catch(() => {});
+    }
+  });
 
   it('5. existing conversation: 202 returned, no new conversation created, no append-turn call', async () => {
     const booted = await boot({

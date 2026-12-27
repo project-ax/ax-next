@@ -847,10 +847,16 @@ export function createChannelWebServerPlugin(
       // the prior turn-error evictor: storing (not evicting) is what makes
       // replay possible, and the buffer's IDLE_TTL sweep reaps the entry once
       // the connect window passes.
+      //
+      // FIRST in line, ahead of the save to the chat's history. `fire` calls
+      // who was subscribed when it began, one after the other. A stream that
+      // connects during that save isn't on the list, so the reason has to be in
+      // the buffer by then, or the stream would never hear of it.
       bus.subscribe<{ reqId?: string; reason?: string; detail?: string }>(
         'chat:turn-error',
         `${PLUGIN_NAME}/turn-error-fill`,
         createTurnErrorFillSubscriber(localBuffer),
+        { priority: -100 },
       );
 
       // Permission-card fill — stores the pending JIT approval card per

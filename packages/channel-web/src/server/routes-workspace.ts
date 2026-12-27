@@ -1357,7 +1357,7 @@ export interface AgentDetail {
    */
   conversationId: string | null;
   /**
-   * The reply still being written in that conversation (its `active_req_id`),
+   * The reply still being written in that conversation (`replyInFlight`),
    * or `null`. A page opened or reloaded mid-turn reattaches to it: the runner
    * stores a reply only when it ends, so without this the turn so far, and
    * everything after, was invisible until then. The stream route re-checks
@@ -4183,6 +4183,21 @@ function errorMessages(
     });
   }
   return out;
+}
+
+/**
+ * The reply still being written in this conversation, or `null`.
+ *
+ * `active_req_id` alone doesn't say. A turn that was refused (a usage limit,
+ * say) stays bound until the next message, so that a stream opening late can
+ * still replay why (TASK-1063). A failure ends its turn, so one on record for
+ * the bound turn means nothing is left to stream: a page that reattached to it
+ * would say "Thinking…" over a locked box for good.
+ */
+function replyInFlight({ conversation, displayEvents }: ConversationsGetOutput): string | null {
+  const bound = conversation.activeReqId ?? null;
+  const failed = displayEvents?.some((ev) => ev.kind === 'turn-error' && ev.key === bound);
+  return failed === true ? null : bound;
 }
 
 const PublishedArtifactSchema = z.object({
@@ -8617,7 +8632,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
             return;
           }
           threadConversationId = got.conversation.conversationId;
-          liveReqId = got.conversation.activeReqId ?? null;
+          liveReqId = replyInFlight(got);
           const origin = got.conversation.origin;
           threadOrigin = typeof origin === 'string' ? origin : null;
           connectorAsks = connectorAsksIn(got.turns ?? [], got.displayEvents ?? []);
