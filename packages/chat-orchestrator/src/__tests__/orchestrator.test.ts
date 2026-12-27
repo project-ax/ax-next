@@ -7947,8 +7947,9 @@ describe('chat-orchestrator: an out-of-date warm session re-spawns at the next t
       reqId: string,
       mode: Mode,
       lines?: string[],
+      ranIn = sessionId,
     ) {
-      fireTurnEnd(h.bus, sessionId, reqId);
+      fireTurnEnd(h.bus, ranIn, reqId);
       return h.bus.call<unknown, AgentOutcome>(
         'agent:invoke',
         ctxWith({
@@ -8020,7 +8021,7 @@ describe('chat-orchestrator: an out-of-date warm session re-spawns at the next t
       const external: Mode = { source: 'external', audience: 'shared' };
 
       await modeTurn(h, 's-1', 'req-1', external);
-      const outcome = await modeTurn(h, 's-2', 'req-2', external, lines);
+      const outcome = await modeTurn(h, 's-2', 'req-2', external, lines, 's-1');
 
       expect(outcome.kind).toBe('complete');
       expect(counters.opens).toBe(1);
@@ -8097,6 +8098,7 @@ describe('chat-orchestrator: an out-of-date warm session re-spawns at the next t
       let terminateStarted!: () => void;
       const terminateStartedP = new Promise<void>((res) => { terminateStarted = res; });
       let staleRow = false;
+      let gone = false;
       const { h, counters } = await makeKeepaliveHarness({
         'session:queue-work': q.service,
         'conversations:get': async (_c, input: unknown) => {
@@ -8115,8 +8117,12 @@ describe('chat-orchestrator: an out-of-date warm session re-spawns at the next t
           counters.terminates.push((input as { sessionId: string }).sessionId);
           terminateStarted();
           await terminateGate;
+          gone = true;
           return {};
         },
+        'session:is-alive': async (_c, input: unknown) => ({
+          alive: !gone && (input as { sessionId: string }).sessionId === 's-1',
+        }),
       });
 
       // s-1 is an external session, warm and idle.
