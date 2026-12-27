@@ -565,9 +565,10 @@ export function speakerSubject(
  *   never misfiled.
  *
  * The observer and `memory_note` deal with those statements themselves first,
- * so they can count them and say why. `memory:remember` and `memory:correct`
- * don't, because only owner routes call them, and those carry no audience.
- * For them, and for any writer added later that forgets, this is the refusal.
+ * so they can count them and say why, and so does `memory_fix`, which calls
+ * `memory:correct`. `memory:remember` and `memory:correct` don't: their other
+ * callers are owner routes, which carry no audience. For them, and for any
+ * writer added later that forgets, this is the refusal.
  *
  * The names are `speakerNames` when the caller has them: the observer and
  * `memory_note` pass what their own `memory:pre-capture` ask answered, so a

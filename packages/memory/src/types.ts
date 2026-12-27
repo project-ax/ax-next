@@ -284,7 +284,7 @@ export interface MemoryCorrectOutput {
  * - takes them out of the files an agent can read (`export-render.ts`);
  * - keeps them from being picked up from chat again (`observer.ts`'s
  *   `withoutRetractedTwins`). Undo brings them back, and so does a note the
- *   agent saves.
+ *   person asks the agent to save.
  *
  * The rows stay in the store as `closure: 'forgotten'`, for Undo and History.
  */

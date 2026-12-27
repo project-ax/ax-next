@@ -1146,14 +1146,21 @@ describe("the agent's own name (TASK-1213)", () => {
     expect(await accessFor({ visibility: 'team', displayName: 'Fern' })).toEqual({
       userId: ALICE,
       visibility: 'team',
+      isOwner: false,
       teamId: TEAM_ID,
       agentName: 'Fern',
     });
     // An answer with no display name: nothing to compare with, so none is carried.
-    expect(await accessFor({ visibility: 'team' })).toEqual({ userId: ALICE, visibility: 'team', teamId: TEAM_ID });
+    expect(await accessFor({ visibility: 'team' })).toEqual({
+      userId: ALICE,
+      visibility: 'team',
+      isOwner: false,
+      teamId: TEAM_ID,
+    });
     expect(await accessFor({ visibility: 'personal', displayName: 'Fern' })).toEqual({
       userId: ALICE,
       visibility: 'personal',
+      isOwner: true,
     });
   });
 });

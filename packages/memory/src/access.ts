@@ -1,4 +1,4 @@
-import { isOwnerlessId, PluginError, type AgentContext, type HookBus } from '@ax/core';
+import { isAttendedTurn, isOwnerlessId, PluginError, type AgentContext, type HookBus } from '@ax/core';
 
 import { resolveOwnerUserId } from './owner.js';
 import { PLUGIN_NAME } from './plugin-name.js';
@@ -26,6 +26,12 @@ export interface MemoryAccess {
    * `memory:recall-receipts`' `visibility`), where it reads the same way.
    */
   visibility: 'personal' | 'team';
+  /**
+   * Whether this person is one of the agent's owners: only when `agents:resolve`
+   * says exactly `true`. Always `true` on a Just-me agent, whose creator is the
+   * only one let in, and `false` on a team agent, which has no owners.
+   */
+  isOwner: boolean;
   /**
    * The team that owns a team agent (`agents:resolve`'s `ownerId`), and only
    * there. Memory asks `teams:is-member` about it before it names a member
@@ -94,6 +100,7 @@ export async function resolveMemoryAccess(
         visibility?: unknown;
         displayName?: unknown;
         shared?: unknown;
+        isOwner?: unknown;
       };
     } | null
   >(AGENTS_RESOLVE_HOOK, ctx, { agentId: ctx.agentId, userId });
@@ -116,11 +123,12 @@ export async function resolveMemoryAccess(
     });
   }
   const agentName = typeof agent.displayName === 'string' ? { agentName: agent.displayName } : {};
+  const isOwner = agent.isOwner === true;
   if (agent.visibility === 'team') {
-    return { userId, visibility: 'team', teamId: agent.ownerId, ...agentName };
+    return { userId, visibility: 'team', isOwner, teamId: agent.ownerId, ...agentName };
   }
   if (agent.visibility === 'personal' && agent.shared === true) {
-    return { userId, visibility: 'team', memberCheck: 'agent', ...agentName };
+    return { userId, visibility: 'team', isOwner, memberCheck: 'agent', ...agentName };
   }
   if (agent.ownerId !== userId) {
     throw new PluginError({
@@ -129,7 +137,19 @@ export async function resolveMemoryAccess(
       message: 'This personal memory belongs to another person',
     });
   }
-  return { userId, visibility: 'personal' };
+  return { userId, visibility: 'personal', isOwner: true };
+}
+
+/**
+ * Whether the agent may change its memory because this person asked: only in a
+ * turn they started, and on an agent shared with other people only for one of
+ * its owners. A team agent has no owners, so any member may.
+ */
+export function mayChangeMemory(
+  ctx: Pick<AgentContext, 'source'>,
+  access: Pick<MemoryAccess, 'isOwner' | 'memberCheck'>,
+): boolean {
+  return isAttendedTurn(ctx) && (access.memberCheck !== 'agent' || access.isOwner);
 }
 
 /**

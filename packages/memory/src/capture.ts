@@ -9,6 +9,7 @@ import {
   type Rejection,
 } from '@ax/core';
 
+import { MemoryToolRefusal } from './failure.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 
 /**
@@ -88,4 +89,26 @@ export async function captureCheck(bus: HookBus, ctx: AgentContext): Promise<Cap
   // Frozen: the speaker rule reads each list once and keeps what it read
   // (`audience.ts`), which holds only while nobody changes the list.
   return { speakerNames: Object.freeze(answer.data.speakerNames ?? []) };
+}
+
+/**
+ * {@link captureCheck} for a tool that writes memory: the names of the people
+ * speaking, or `refusal` thrown as the tool's own words. Who refused, and why,
+ * go to the log, not the model.
+ */
+export async function toolCaptureCheck(
+  bus: HookBus,
+  ctx: AgentContext,
+  tool: string,
+  refusal: string,
+): Promise<readonly string[]> {
+  const check = await captureCheck(bus, ctx);
+  if (check.refusal === undefined) return check.speakerNames;
+  ctx.logger.info(CAPTURE_REFUSED_EVENT, {
+    agentId: ctx.agentId,
+    refusedBy: check.refusal.source,
+    reason: check.refusal.reason,
+    tool,
+  });
+  throw new MemoryToolRefusal(tool, refusal, 'forbidden');
 }

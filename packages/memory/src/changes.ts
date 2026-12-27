@@ -186,6 +186,37 @@ export async function removeMemoryChange(
   });
 }
 
+/**
+ * For the list's own upkeep once a change is made, or wasn't: a failure here is
+ * logged, and doesn't alter what the person is told about their memory.
+ */
+export async function quietly(ctx: AgentContext, upkeep: Promise<void>): Promise<void> {
+  try {
+    await upkeep;
+  } catch (err) {
+    warn(ctx, 'changes', err);
+  }
+}
+
+/**
+ * After a write that failed: the row it added all the same, if there is one
+ * that wasn't there before and says what was to be saved.
+ */
+export function addedRow(
+  before: readonly ExportFact[],
+  now: readonly ExportFact[],
+  wanted: { about: string; relation: string; value: string },
+): ExportFact | undefined {
+  const known = new Set(before.map((row) => row.id));
+  return now.find(
+    (row) =>
+      !known.has(row.id) &&
+      row.about === wanted.about &&
+      row.relation === wanted.relation &&
+      row.value === wanted.value,
+  );
+}
+
 /** Where a change stands now, going by its rows. */
 function since(
   change: MemoryChange,

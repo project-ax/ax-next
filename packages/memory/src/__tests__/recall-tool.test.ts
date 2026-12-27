@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { HookBus, makeAgentContext, PluginError, type AgentContext } from '@ax/core';
 import type { RecallOutput } from '@ax/memory-facts-contract';
 
+import { MEMORY_FIX_DESCRIPTOR, MEMORY_FORGET_DESCRIPTOR } from '../change-tools.js';
 import { MEMORY_NOTE_DESCRIPTOR } from '../note-tool.js';
 import { MEMORY_RECALL_DESCRIPTOR, MEMORY_RECALL_TOOL_HOOK, MEMORY_USE_DESCRIPTOR } from '../recall-tool.js';
 import { createMemoryPlugin } from '../plugin.js';
@@ -57,6 +58,8 @@ describe('@ax/memory — the memory_recall tool', () => {
       MEMORY_RECALL_DESCRIPTOR,
       MEMORY_USE_DESCRIPTOR,
       MEMORY_NOTE_DESCRIPTOR,
+      MEMORY_FORGET_DESCRIPTOR,
+      MEMORY_FIX_DESCRIPTOR,
     ]);
     expect(MEMORY_RECALL_DESCRIPTOR.executesIn).toBe('host');
   });

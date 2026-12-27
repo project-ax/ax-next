@@ -13,7 +13,7 @@ import {
 import { MEMORY_FACTS_EXPORT_ROOT } from '@ax/sandbox-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AGENTS_RESOLVE_HOOK, resolveMemoryAccess, type MemoryAccess } from '../access.js';
+import { AGENTS_RESOLVE_HOOK, mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from '../access.js';
 import { memoryMountSpec, volumeAgentKey } from '../export-volume.js';
 import { MEMORY_EXPORT_FLUSH_HOOK } from '../exporter.js';
 import { OBSERVER_RUN_EVENT } from '../failure.js';
@@ -219,21 +219,40 @@ describe('resolveMemoryAccess — the access a shared personal agent gets (TASK-
       expect(await accessFor({ ...shared, displayName: 'Fern' }, userId)).toStrictEqual({
         userId,
         visibility: 'team',
+        isOwner: userId === ALICE,
         memberCheck: 'agent',
         agentName: 'Fern',
       });
     }
-    expect(await accessFor(shared, BOB)).toStrictEqual({ userId: BOB, visibility: 'team', memberCheck: 'agent' });
+    expect(await accessFor(shared, BOB)).toStrictEqual({
+      userId: BOB,
+      visibility: 'team',
+      isOwner: false,
+      memberCheck: 'agent',
+    });
     expect(await accessFor({ visibility: 'team', displayName: 'Fern' }, BOB)).toStrictEqual({
       userId: BOB,
       visibility: 'team',
+      isOwner: false,
       teamId: TEAM_ID,
       agentName: 'Fern',
     });
     expect(await accessFor({ visibility: 'personal', displayName: 'Fern' }, ALICE)).toStrictEqual({
       userId: ALICE,
       visibility: 'personal',
+      isOwner: true,
     });
+  });
+
+  it.each([[undefined], [false], ['true'], [1]])('counts as an owner only for exactly true, not %j', async (isOwner) => {
+    const bus = new HookBus();
+    bus.registerService(AGENTS_RESOLVE_HOOK, 'stub', async () => ({
+      agent: { id: 'agent-1', ownerId: ALICE, ownerType: 'user', visibility: 'personal', shared: true, isOwner },
+    }));
+    const ctx = makeAgentContext({ sessionId: 's', agentId: 'agent-1', userId: ALICE, workspace: { rootPath: '/tmp' } });
+    const access = await resolveMemoryAccess(bus, ctx);
+    expect(access.isOwner).toBe(false);
+    expect(mayChangeMemory(ctx, access)).toBe(false);
   });
 });
 

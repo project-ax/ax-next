@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   audienceOf,
   isOutsiderTurn,
@@ -8,7 +10,7 @@ import {
   type ToolDescriptor,
 } from '@ax/core';
 
-import { resolveMemoryAccess, type MemoryAccess } from './access.js';
+import { mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
 import {
   recordFacts,
   SPEAKER_RULE_READS_AT_MOST,
@@ -16,12 +18,30 @@ import {
   speakerSubject,
   type SpeakerScope,
 } from './audience.js';
-import { CAPTURE_REFUSED_EVENT, captureCheck } from './capture.js';
-import { conversationField } from './conversation.js';
-import { isMissingCredential, memoryFailureEvent, NOTE_FAILED_EVENT } from './failure.js';
+import { toolCaptureCheck } from './capture.js';
+import {
+  addedRow,
+  quietly,
+  recordMemoryChange,
+  removeMemoryChange,
+  updateMemoryChange,
+} from './changes.js';
+import { conversationField, conversationOf } from './conversation.js';
+import type { ExportFact } from './export-render.js';
+import { MemoryToolRefusal, NOTE_FAILED_EVENT, toolFailure, type MemoryNoteErrorCode } from './failure.js';
+import { subjectText } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
+import { hasStorage } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
-import { findActiveExtractedTwin, type PriorRow, type TwinCandidate } from './twins.js';
+import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
+import {
+  findActiveExtractedTwin,
+  hasForgottenTwin,
+  isCopyOf,
+  type PriorRow,
+  type TwinCandidate,
+} from './twins.js';
+import type { MemoryChange } from './types.js';
 
 export const MEMORY_NOTE_TOOL_HOOK = 'tool:execute:memory_note';
 
@@ -30,14 +50,11 @@ export interface MemoryNoteInput {
   relation: string;
   value: string;
   when?: string;
+  asked?: boolean;
 }
 
-export type MemoryNoteErrorCode = 'invalid-input' | 'forbidden' | 'memory-unavailable';
-
-// A thrown error reaches the model redacted, so a failure is an `ok: false`
-// result whose text must say, unmistakably and on its own, that nothing was
-// saved. Both runners flag that shape as a failed tool result (`isToolRefusal`
-// in @ax/ipc-protocol).
+// A failure is an `ok: false` result (`toolFailure`). Both runners flag that
+// shape as a failed tool result (`isToolRefusal` in @ax/ipc-protocol).
 export type MemoryNoteResult =
   | { ok: true }
   | { ok: false; error: MemoryNoteErrorCode; message: string };
@@ -77,20 +94,27 @@ export const MEMORY_NOTE_DESCRIPTOR: ToolDescriptor = {
           'Optional. A date like 2026-09-27, or a date-time with seconds and an explicit timezone like ' +
           '2026-09-27T14:00:00Z. Omit to mean now.',
       },
+      asked: {
+        type: 'boolean',
+        description:
+          'true only when the person asked you, in this message, to remember this. ' +
+          'Leave it out for a note you decided to save.',
+      },
     },
     required: ['about', 'relation', 'value'],
     additionalProperties: false,
   },
 };
 
-const ALLOWED_KEYS = new Set(['about', 'relation', 'value', 'when']);
+const ALLOWED_KEYS = new Set(['about', 'relation', 'value', 'when', 'asked']);
 
 const NOT_SAVED =
   'NOT SAVED: nothing was written to memory — do not tell the person it was saved.';
 
 const FIELDS_MESSAGE = 'about, relation and value must be non-empty strings.';
 const ABOUT_TOO_LONG_MESSAGE = `about must be at most ${SPEAKER_RULE_READS_AT_MOST} characters.`;
-const KEYS_MESSAGE = 'unexpected field(s) — only about, relation, value, when are accepted.';
+const KEYS_MESSAGE = 'unexpected field(s) — only about, relation, value, when, asked are accepted.';
+const ASKED_MESSAGE = 'asked must be true or false, or be omitted.';
 const WHEN_MESSAGE =
   'when must be a date like 2026-09-27 or a date-time with seconds and an explicit timezone ' +
   'like 2026-09-27T14:00:00Z or 2026-09-27T14:00:00-07:00, or be omitted to mean now.';
@@ -128,28 +152,18 @@ function unfiledMessage(scope: SpeakerScope): string {
 // out, a task check-in. So it names no cause, and never says memory is off.
 const NOT_SAVED_HERE_MESSAGE = "Notes aren't being saved in this conversation right now.";
 
-const FAILURE_MESSAGES: Record<MemoryNoteErrorCode, string> = {
-  // Engine-side rejection: deliberately generic — the engine's own error text
-  // is never relayed into model-visible output.
-  'invalid-input':
-    'memory rejected the statement (a field may be too long or contain control characters).',
-  forbidden: "the person isn't allowed to write this agent's memory.",
-  'memory-unavailable': "memory couldn't be reached right now; you may retry later.",
-};
+/** The note says something the person had forgotten, and they can ask for it back. */
+const FORGOTTEN_MESSAGE =
+  'The person had this forgotten. If they just asked you to remember it, call memory_note again with ' +
+  'asked: true. If they only mentioned it, ask whether to remember it again.';
+/** The same where nobody here can: a scheduled task, an outsider, a member who isn't an owner. */
+const FORGOTTEN_FOR_GOOD_MESSAGE =
+  "This was forgotten. Only the person who looks after this agent's memory can have it remembered again.";
 
-// A refusal authored by this tool. Its message is one of the fixed strings
-// above and never carries caller-supplied keys or values, so it is safe to
-// return to the model. `forbidden` for a note the turn may not save at all.
-class NoteInputError extends PluginError {
-  readonly toolMessage: string;
-  constructor(toolMessage: string, code: 'invalid-payload' | 'forbidden' = 'invalid-payload') {
-    super({
-      code,
-      plugin: PLUGIN_NAME,
-      hookName: MEMORY_NOTE_TOOL_HOOK,
-      message: `memory_note refused its input: ${toolMessage}`,
-    });
-    this.toolMessage = toolMessage;
+/** A refusal of this tool's own, in one of the fixed strings above. */
+class NoteInputError extends MemoryToolRefusal {
+  constructor(toolMessage: string, code?: 'invalid-payload' | 'forbidden') {
+    super(MEMORY_NOTE_DESCRIPTOR.name, toolMessage, code);
   }
 }
 
@@ -235,10 +249,61 @@ async function restatesExtractedRow(
   return true;
 }
 
+/**
+ * Send one note to the engine and answer the new row's id. `recordFacts`, like
+ * every engine write: it stamps the turn's audience on the note (TASK-1091),
+ * and sends it only because `about` is already where `speakerSubject` files it.
+ * Handed the names this note was answered with, so a note asks once
+ * (TASK-1146), and the access resolved for it, so it knows whose memory this is
+ * (TASK-1204).
+ */
+async function writeNote(
+  bus: HookBus,
+  ctx: AgentContext,
+  access: MemoryAccess,
+  statement: { about: string; relation: string; value: string; when: string; slot?: string },
+  speakerNames: readonly string[],
+): Promise<string> {
+  const result = await recordFacts<{ records?: Array<{ id?: unknown }> }>(
+    bus,
+    ctx,
+    access,
+    'memory:facts:record',
+    {
+      statements: [
+        {
+          ...statement,
+          provenance: 'agent',
+          ownerUserId: access.userId,
+          // Not a routine run's hidden conversation (TASK-616).
+          ...conversationField(ctx),
+        },
+      ],
+    },
+    speakerNames,
+  );
+  const records = result === null || typeof result !== 'object' ? undefined : result.records;
+  if (
+    !Array.isArray(records) ||
+    records.length !== 1 ||
+    typeof records[0]?.id !== 'string' ||
+    records[0].id.trim() === ''
+  ) {
+    throw new PluginError({
+      code: 'invalid-return',
+      plugin: PLUGIN_NAME,
+      hookName: MEMORY_NOTE_TOOL_HOOK,
+      message: 'memory:facts:record returned no usable record for a single-statement note',
+    });
+  }
+  return records[0].id;
+}
+
 export async function registerMemoryNote(
   bus: HookBus,
   onFactsChanged: (ctx: AgentContext) => void,
   priorRows: NotePriorRowsFn,
+  allRows: (ctx: AgentContext, access: MemoryAccess) => Promise<readonly ExportFact[]>,
 ): Promise<void> {
   bus.registerService<{ input?: unknown }, MemoryNoteResult>(
     MEMORY_NOTE_TOOL_HOOK,
@@ -267,6 +332,9 @@ export async function registerMemoryNote(
           throw new NoteInputError(ABOUT_TOO_LONG_MESSAGE);
         }
         const when = input.when === undefined ? undefined : normalizeWhen(input.when);
+        if (input.asked !== undefined && typeof input.asked !== 'boolean') {
+          throw new NoteInputError(ASKED_MESSAGE);
+        }
         // TASK-1204: where a note about a person is filed depends on whose
         // memory this is (`speakerScope`), so a turn that isn't the owner's
         // own reads that first (one `agents:resolve`). The owner's own turn is
@@ -296,16 +364,12 @@ export async function registerMemoryNote(
         // what's wrong; before the engine, so a refused note reads nothing
         // and writes nothing. An answer memory can't read throws
         // `invalid-return`, and the note is not saved.
-        const check = await captureCheck(bus, ctx);
-        if (check.refusal !== undefined) {
-          ctx.logger.info(CAPTURE_REFUSED_EVENT, {
-            agentId: ctx.agentId,
-            refusedBy: check.refusal.source,
-            reason: check.refusal.reason,
-            tool: MEMORY_NOTE_DESCRIPTOR.name,
-          });
-          throw new NoteInputError(NOT_SAVED_HERE_MESSAGE, 'forbidden');
-        }
+        const speakerNames = await toolCaptureCheck(
+          bus,
+          ctx,
+          MEMORY_NOTE_DESCRIPTOR.name,
+          NOT_SAVED_HERE_MESSAGE,
+        );
         access ??= await resolveMemoryAccess(bus, ctx);
         // TASK-1146: the answer names the people speaking in the
         // conversation. A note filed under one of their names (`vinay`) is a
@@ -315,93 +379,68 @@ export async function registerMemoryNote(
         // private turn files `user` under the owner's key, as always (design
         // §3.2). Before the twin check, so it compares the key the note is
         // filed under.
-        const about = speakerSubject(scope, input.about as string, access.userId, check.speakerNames);
+        const about = speakerSubject(scope, input.about as string, access.userId, speakerNames);
         if (about === undefined) {
           throw new NoteInputError(unfiledMessage(scope), 'forbidden');
         }
-        if (await restatesExtractedRow(ctx, priorRows, access, {
+        const slot = deriveSlot(input.relation as string);
+        const note = {
           about,
           relation: input.relation as string,
           value: input.value as string,
-        })) {
-          return { ok: true };
+          ...(slot !== null ? { slot } : {}),
+        };
+        // A forgotten memory comes back only because the person asks for it,
+        // and only where they may change this memory. A read that fails saves
+        // nothing: bringing one back is the worse mistake.
+        const mayChange = mayChangeMemory(ctx, access);
+        const asked = input.asked === true && mayChange;
+        const rows = await allRows(ctx, access);
+        const open = rows.filter((row) => row.until === undefined);
+        if (!asked && hasForgottenTwin(note, rows)) {
+          // An open row that says it too means they had it remembered again.
+          if (!open.some((row) => isCopyOf(row, note) || isCopyOf(note, row))) {
+            throw new NoteInputError(mayChange ? FORGOTTEN_MESSAGE : FORGOTTEN_FOR_GOOD_MESSAGE, 'forbidden');
+          }
+          // In a slot the note takes that row's place. Outside one it would be
+          // a second line with the same value.
+          if (slot === null && open.some((row) => isCopyOf(note, row))) return { ok: true };
         }
-        const slot = deriveSlot(input.relation as string);
-        // `recordFacts`, like every engine write: it stamps the turn's
-        // audience on the note (TASK-1091), and sends it only because `about`
-        // is already where `speakerSubject` files it. Handed the names this
-        // note was answered with, so a note asks once (TASK-1146), and the
-        // access resolved above, so it knows whose memory this is (TASK-1204).
-        const result = await recordFacts<{ records?: Array<{ id?: unknown }> }>(
-          bus,
-          ctx,
-          access,
-          'memory:facts:record',
-          {
-            statements: [
-              {
-                about,
-                relation: input.relation,
-                value: input.value,
-                when: when ?? new Date().toISOString(),
-                ...(slot !== null ? { slot } : {}),
-                provenance: 'agent',
-                ownerUserId: access.userId,
-                // Not a routine run's hidden conversation (TASK-616).
-                ...conversationField(ctx),
-              },
-            ],
-          },
-          check.speakerNames,
-        );
-        const records = result === null || typeof result !== 'object' ? undefined : result.records;
-        if (
-          !Array.isArray(records) ||
-          records.length !== 1 ||
-          typeof records[0]?.id !== 'string' ||
-          records[0].id.trim() === ''
-        ) {
-          throw new PluginError({
-            code: 'invalid-return',
-            plugin: PLUGIN_NAME,
-            hookName: MEMORY_NOTE_TOOL_HOOK,
-            message: 'memory:facts:record returned no usable record for a single-statement note',
-          });
+        if (await restatesExtractedRow(ctx, priorRows, access, note)) return { ok: true };
+        // Undo for a saved note is a Forget, which takes every copy. So a note
+        // that says what an open row says is no change.
+        const isNew = !open.some((row) => isCopyOf(row, note));
+        const change: MemoryChange | undefined =
+          asked && isNew && hasStorage(bus) && conversationOf(ctx)
+            ? { id: randomUUID(), at: new Date().toISOString(), kind: 'saved', before: [] }
+            : undefined;
+        if (change !== undefined) await recordMemoryChange(bus, ctx, change);
+        const statement = { ...note, when: when ?? new Date().toISOString() };
+        let id: string;
+        try {
+          id = await writeNote(bus, ctx, access, statement, speakerNames);
+        } catch (err) {
+          if (change === undefined) throw err;
+          // It may have been saved though the answer was lost. If so it stays
+          // on the list, or there would be no Undo.
+          const added = addedRow(rows, await allRows(ctx, access).catch(() => rows), note);
+          if (added === undefined) {
+            await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
+            throw err;
+          }
+          id = added.id;
         }
         onFactsChanged(ctx);
+        if (change !== undefined) {
+          const aboutText = subjectText(about, rewriteSpeaker(SPEAKER_SUBJECT, access.userId));
+          await quietly(
+            ctx,
+            updateMemoryChange(bus, ctx, change.id, { id, ...statement, savedBy: 'agent', aboutText }),
+          );
+        }
         return { ok: true };
       } catch (err) {
-        const error: MemoryNoteErrorCode =
-          err instanceof PluginError && err.code === 'invalid-payload'
-            ? 'invalid-input'
-            : err instanceof PluginError && err.code === 'forbidden'
-              ? 'forbidden'
-              : 'memory-unavailable';
-        // A refusal this tool makes on purpose (a note about a person the turn
-        // files nowhere, a conversation memory may not learn from) is a
-        // decision, not a failure: info, so a "remember off" channel isn't a
-        // stream of warns. Everything else, a resolver's own `forbidden`
-        // included, stays warn.
-        const deliberate = err instanceof NoteInputError && err.code === 'forbidden';
-        try {
-          ctx.logger[isMissingCredential(err) ? 'error' : deliberate ? 'info' : 'warn'](
-            memoryFailureEvent(err, NOTE_FAILED_EVENT),
-            {
-              agentId: ctx.agentId,
-              path: 'note',
-              reason: error,
-              // Which hook faulted and how, never the message. Only for this
-              // plugin's own errors: their code and hook are fixed strings,
-              // while another plugin's code is text we don't control.
-              ...(err instanceof PluginError && err.plugin === PLUGIN_NAME
-                ? { code: err.code, hookName: err.hookName }
-                : {}),
-            },
-          );
-        } catch {
-        }
-        const detail = err instanceof NoteInputError ? err.toolMessage : FAILURE_MESSAGES[error];
-        return { ok: false, error, message: `${NOT_SAVED} ${detail}` };
+        return toolFailure(ctx, err, 'note', NOTE_FAILED_EVENT, NOT_SAVED);
       }
     },
   );

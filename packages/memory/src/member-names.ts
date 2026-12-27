@@ -157,6 +157,12 @@ const FACTS_RECALL_HOOK = 'memory:facts:recall';
 /** What another member's key reads as when memory has no name to show. */
 export const TEAMMATE_TEXT = 'a teammate';
 
+/** A row's subject in words, when no name was looked up: never a raw id. */
+export function subjectText(about: string, ownSubject: string | undefined): string {
+  if (ownSubject !== undefined && about === ownSubject) return 'you';
+  return about.startsWith(`${SPEAKER_SUBJECT}:`) ? TEAMMATE_TEXT : about.replace(/_/g, ' ');
+}
+
 /**
  * Logged once per {@link memberLabels} call in which a lookup threw, or whose
  * lookups passed the deadline. Bindings are `agentId`, `hook` and the error's

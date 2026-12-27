@@ -421,7 +421,7 @@ describe('an agent note restating an extracted row is not stored (TASK-649)', ()
 
   // Only an ACTIVE extracted row holds the fact; a forgotten one does not, so
   // "saved" would be false. A guard for the active-only choice.
-  it('a forgotten extracted twin does not stop the note', async () => {
+  it('a forgotten extracted twin does not stop the note a person asks for', async () => {
     vi.useFakeTimers();
     const env = await setup();
     env.extract([DENVER_EXTRACTED]);
@@ -430,7 +430,7 @@ describe('an agent note restating an extracted row is not stored (TASK-649)', ()
     const [extracted] = await env.feed();
     await env.h.forget({ ids: [extracted!.id] }, env.ctx());
 
-    await env.note(DENVER_NOTE);
+    await env.note({ ...DENVER_NOTE, asked: true });
     expect(values(await env.feed())).toEqual(['Denver, in November 2026']);
   });
 
@@ -1112,7 +1112,7 @@ describe('a forgotten memory is not learned again', () => {
     vi.useFakeTimers();
     const env = await setup();
     await forgotten(env);
-    await env.note(DENVER_NOTE);
+    await env.note({ ...DENVER_NOTE, asked: true });
     env.extract([DENVER_EXTRACTED]);
     await env.exchange('Remember that I am relocating to Denver in November.', 'Saved.', 'r1', minutesFromNow(5));
     await env.idle();

@@ -68,9 +68,15 @@ import {
   selectProfileRows,
 } from './profile.js';
 import { formatEvidenceWhen } from './evidence.js';
-import { AUTH_GET_USER_HOOK, memberLabels, TEAMMATE_TEXT, TEAMS_IS_MEMBER_HOOK } from './member-names.js';
+import { AUTH_GET_USER_HOOK, memberLabels, subjectText, TEAMS_IS_MEMBER_HOOK } from './member-names.js';
 import { MEMORY_RECALL_TOOL_HOOK, registerMemoryRecall, registerMemoryUse } from './recall-tool.js';
 import { MEMORY_NOTE_TOOL_HOOK, registerMemoryNote } from './note-tool.js';
+import {
+  MEMORY_FIX_TOOL_HOOK,
+  MEMORY_FORGET_TOOL_HOOK,
+  registerMemoryFix,
+  registerMemoryForget,
+} from './change-tools.js';
 import {
   MAX_CONVERSATION_ID_CHARS,
   MEMORY_RECALL_RECEIPTS_HOOK,
@@ -607,6 +613,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         MEMORY_RECALL_TOOL_HOOK,
         'tool:execute:memory_use',
         MEMORY_NOTE_TOOL_HOOK,
+        MEMORY_FORGET_TOOL_HOOK,
+        MEMORY_FIX_TOOL_HOOK,
         ...(exportsCfg !== undefined ? [MEMORY_EXPORT_FLUSH_HOOK, 'sandbox:memory-mounts'] : []),
       ],
       // Hard dependencies, all eight: this plugin has nothing to fall back
@@ -1151,12 +1159,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
                 // `memberLabels` has one; anyone else's, "a teammate". Only
                 // the caller's own key reads `you`.
                 aboutText:
-                  ownSubject !== undefined && row.about === ownSubject
-                    ? 'you'
-                    : (labels.get(row.about) ??
-                      (row.about.startsWith(`${SPEAKER_SUBJECT}:`)
-                        ? TEAMMATE_TEXT
-                        : row.about.replace(/_/g, ' '))),
+                  (row.about === ownSubject ? undefined : labels.get(row.about)) ??
+                  subjectText(row.about, ownSubject),
                 // No until suffix: `closure` owns closure, and a "→ superseded"
                 // beside a Forgotten badge is the contradiction TASK-526 fixed.
                 whenText: formatEvidenceWhen({ when: mapped.when }, asOf),
@@ -1352,8 +1356,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           // the retract stands and the error propagates. A retry converges —
           // the second retract is a no-op on a row no longer active. The one
           // refusal a retry can't clear is `recordFacts` refusing a person in
-          // a shared turn (TASK-1091), and only owner routes call this hook,
-          // whose ctx carries no audience.
+          // a shared turn (TASK-1091): the owner routes' ctx carries no
+          // audience, and `memory_fix` checks for it before it calls this.
           const newId = await recordHumanStatement(
             ctx,
             access,
@@ -1826,7 +1830,16 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
 
       await registerMemoryRecall(bus);
       await registerMemoryUse(bus);
-      await registerMemoryNote(bus, onFactsChanged, (ctx, access, query) => readPriorRows(bus, ctx, access, query));
+      const allRows = (ctx: AgentContext, access: MemoryAccess): Promise<ExportFact[]> =>
+        readAllRows(bus, ctx, access);
+      await registerMemoryNote(
+        bus,
+        onFactsChanged,
+        (ctx, access, query) => readPriorRows(bus, ctx, access, query),
+        allRows,
+      );
+      await registerMemoryForget(bus, allRows);
+      await registerMemoryFix(bus, allRows);
     },
 
     async shutdown() {

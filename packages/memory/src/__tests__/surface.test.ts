@@ -34,6 +34,8 @@ describe('@ax/memory — manifest', () => {
       'tool:execute:memory_recall',
       'tool:execute:memory_use',
       'tool:execute:memory_note',
+      'tool:execute:memory_forget',
+      'tool:execute:memory_fix',
     ]);
   });
 
@@ -81,6 +83,8 @@ describe('@ax/memory — manifest', () => {
         'tool:execute:memory_recall',
         'tool:execute:memory_use',
         'tool:execute:memory_note',
+        'tool:execute:memory_forget',
+        'tool:execute:memory_fix',
       ].sort(),
     );
   });

@@ -21,6 +21,7 @@ import {
   MEMORY_PRE_CAPTURE_SUBSCRIBER_TIMEOUT_MS,
   createMemoryPlugin,
 } from '../plugin.js';
+import { readMemoryChanges } from '../changes.js';
 import { NO_CREDENTIAL_EVENT, NOTE_FAILED_EVENT } from '../failure.js';
 import {
   MEMORY_NOTE_DESCRIPTOR,
@@ -127,14 +128,14 @@ describe('the memory_note tool — descriptor and input contract', () => {
     expect(h.bus.listServices()).toContain(MEMORY_NOTE_TOOL_HOOK);
   });
 
-  it('exposes exactly {about, relation, value, when?} — nothing authority-shaped', () => {
+  it('exposes exactly {about, relation, value, when?, asked?} — nothing authority-shaped', () => {
     const schema = MEMORY_NOTE_DESCRIPTOR.inputSchema as {
       properties: Record<string, unknown>;
       required: string[];
       additionalProperties: boolean;
     };
     expect(Object.keys(schema.properties).sort()).toEqual(
-      ['about', 'relation', 'value', 'when'].sort(),
+      ['about', 'relation', 'value', 'when', 'asked'].sort(),
     );
     expect(schema.required).toEqual(['about', 'relation', 'value']);
     expect(schema.additionalProperties).toBe(false);
@@ -183,6 +184,7 @@ describe('the memory_note tool — descriptor and input contract', () => {
     ['non-string value', { about: 'a', relation: 'r', value: 7 }],
     ['non-string when', { about: 'a', relation: 'r', value: 'v', when: 9 }],
     ['blank when', { about: 'a', relation: 'r', value: 'v', when: ' ' }],
+    ['non-boolean asked', { about: 'a', relation: 'r', value: 'v', asked: 'true' }],
   ])('refuses %s as invalid-input', async (_label, input) => {
     const h = await withHarness();
     expectRefused(await note(h, input), 'invalid-input');
@@ -227,6 +229,10 @@ describe('the memory_note tool — descriptor and input contract', () => {
     expect(schema.properties.when!.description).toContain('2026-09-27');
     expect(schema.properties.when!.description).toContain('2026-09-27T14:00:00Z');
     expect(schema.properties.when!.description).toMatch(/omit/i);
+    expect(schema.properties.asked!.description).toBe(
+      'true only when the person asked you, in this message, to remember this. ' +
+        'Leave it out for a note you decided to save.',
+    );
   });
 });
 
@@ -1112,7 +1118,7 @@ describe("memory_note in a team agent's channel turn (TASK-1204)", () => {
     expect(readRows(h.databasePath)).toEqual([]);
   });
 
-  it("a team member's note reads access, then asks, then reads its twin and writes", async () => {
+  it("a team member's note reads access, then asks, then reads what was forgotten and its twin, and writes", async () => {
     const h = await teamHarness();
     const asked = answerSpeakerNames(h.bus, NAMES);
     const call = vi.spyOn(h.bus, 'call');
@@ -1130,7 +1136,14 @@ describe("memory_note in a team agent's channel turn (TASK-1204)", () => {
       .filter((hook) => hook === 'agents:resolve' || hook === 'memory:pre-capture' || hook.startsWith('memory:facts:'));
     call.mockRestore();
     fire.mockRestore();
-    expect(order).toEqual(['agents:resolve', 'memory:pre-capture', 'memory:facts:recall', 'memory:facts:record']);
+    expect(order).toEqual([
+      'agents:resolve',
+      'memory:pre-capture',
+      // What was forgotten, then the twin.
+      'memory:facts:scan',
+      'memory:facts:recall',
+      'memory:facts:record',
+    ]);
     expect(asked).toHaveLength(1);
   });
 });
@@ -1191,6 +1204,8 @@ describe('the note tool degrades, loudly and without leaking', () => {
       };
     });
     bus.registerService('memory:facts:record', 'stub-engine', async (_c, input) => record(input));
+    // Nothing was forgotten.
+    bus.registerService('memory:facts:scan', 'stub-engine', async () => ({ statements: [] }));
     await createMemoryPlugin().init({ bus, config: {} });
     const ctx = makeAgentContext({
       sessionId: 's',
@@ -1368,5 +1383,271 @@ describe('a note feeds the derived export', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.value).toBe('Osaka');
     expect(rows[0]!.provenance).toBe('agent');
+  });
+});
+
+describe('a note and what the person asked for', () => {
+  const CONV = 'conv-asked';
+  const PREFIX = 'NOT SAVED: nothing was written to memory — do not tell the person it was saved. ';
+  const SEATTLE = { about: 'user', relation: 'lives in', value: 'Seattle' };
+  /** Writes in the same millisecond come back in random order. */
+  const aMoment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+  /** A harness that can keep what a reply changed. */
+  async function withStorage(
+    options: Parameters<typeof makeMemoryHarness>[1] = {},
+  ): Promise<{ h: MemoryHarness; failWrites: () => void }> {
+    const h = await withHarness({}, options);
+    const storage = new Map<string, Uint8Array>();
+    let failing = false;
+    h.bus.registerService<{ key: string }, { value: Uint8Array | undefined }>(
+      'storage:get',
+      'fake-storage',
+      async (_c, { key }) => ({ value: storage.get(key) }),
+    );
+    h.bus.registerService<{ key: string; value: Uint8Array }, void>(
+      'storage:set',
+      'fake-storage',
+      async (_c, { key, value }) => {
+        if (failing) throw new Error('storage unavailable');
+        storage.set(key, value);
+      },
+    );
+    return {
+      h,
+      failWrites: () => {
+        failing = true;
+      },
+    };
+  }
+
+  /** Save the memory as the person, then forget it on the page. */
+  async function forgotten(h: MemoryHarness): Promise<void> {
+    const { id } = await h.remember({ about: 'user', relation: 'lives in', value: 'Seattle' });
+    await aMoment();
+    await h.forget({ ids: [id] });
+    await aMoment();
+  }
+
+  const openValues = async (h: MemoryHarness): Promise<string[]> =>
+    (await h.recall({ activeOnly: true, limit: 50 })).statements.map((s) => s.value);
+
+  it("a note doesn't bring back what was forgotten, until the person asks", async () => {
+    const { h } = await withStorage();
+    await forgotten(h);
+    const ctx = h.ctx({ conversationId: CONV });
+
+    for (const input of [SEATTLE, { ...SEATTLE, asked: false }, { ...SEATTLE, value: 'Seattle, Washington' }]) {
+      const result = await note(h, input, ctx);
+      expect(result).toEqual({
+        ok: false,
+        error: 'forbidden',
+        message:
+          PREFIX +
+          'The person had this forgotten. If they just asked you to remember it, call memory_note again with ' +
+          'asked: true. If they only mentioned it, ask whether to remember it again.',
+      });
+    }
+    expect(await openValues(h)).toEqual([]);
+    // A decision, not a failure.
+    expect(new Set(eventsNamed(h.logs, NOTE_FAILED_EVENT).map((e) => e.level))).toEqual(new Set(['info']));
+    expect(JSON.stringify(h.logs)).not.toContain('Seattle');
+
+    expect(await note(h, { ...SEATTLE, asked: true }, ctx)).toEqual({ ok: true });
+    expect(await openValues(h)).toEqual(['Seattle']);
+  });
+
+  // The forgotten row stays in the store after the memory was brought back, and
+  // must not make the agent ask about something it remembers.
+  it.each([
+    ['that holds one value', SEATTLE],
+    ['that can hold several', { about: 'user', relation: 'likes', value: 'tea' }],
+  ])('once they had it remembered again, a plain note of it is fine: something %s', async (_label, memory) => {
+    const { h } = await withStorage();
+    const ctx = h.ctx({ conversationId: CONV });
+    const { id } = await h.remember(memory);
+    await aMoment();
+    await h.forget({ ids: [id] });
+    await aMoment();
+    expectRefused(await note(h, memory, ctx), 'forbidden');
+
+    expect(await note(h, { ...memory, asked: true }, ctx)).toEqual({ ok: true });
+    await aMoment();
+    const changes = await readMemoryChanges(h.bus, ctx, CONV);
+    expect(changes).toHaveLength(1);
+
+    expect(await note(h, memory, ctx)).toEqual({ ok: true });
+    expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual(changes);
+    // One line on the page, not two.
+    expect(await openValues(h)).toEqual([memory.value]);
+  });
+
+  it('a plain note may add detail to what they had remembered again', async () => {
+    const { h } = await withStorage();
+    const ctx = h.ctx({ conversationId: CONV });
+    await forgotten(h);
+    expect(await note(h, { ...SEATTLE, asked: true }, ctx)).toEqual({ ok: true });
+    await aMoment();
+
+    expect(await note(h, { ...SEATTLE, value: 'Seattle, Washington' }, ctx)).toEqual({ ok: true });
+    expect(await openValues(h)).toEqual(['Seattle, Washington']);
+  });
+
+  it('something else about the same thing is saved as before', async () => {
+    const { h } = await withStorage();
+    await forgotten(h);
+    expect(await note(h, { ...SEATTLE, value: 'Boston' }, h.ctx({ conversationId: CONV }))).toEqual({ ok: true });
+  });
+
+  it.each([
+    ['a scheduled task', {}, { source: 'routine' }],
+    ["a shared agent's member who isn't an owner", { agent: { shared: true } }, { userId: BOB }],
+  ] as const)("%s can't have it remembered again, whatever it says", async (_label, options, who) => {
+    const { h } = await withStorage(options);
+    const { id } = await h.remember({ about: 'acme', relation: 'office', value: 'Seattle' });
+    await h.forget({ ids: [id] });
+    const ctx = h.ctx({ conversationId: CONV, ...who });
+    const about = { about: 'acme', relation: 'office' };
+
+    for (const extra of [{}, { asked: true }]) {
+      expect(await note(h, { ...about, value: 'Seattle', ...extra }, ctx)).toEqual({
+        ok: false,
+        error: 'forbidden',
+        message:
+          PREFIX +
+          "This was forgotten. Only the person who looks after this agent's memory can have it remembered again.",
+      });
+    }
+    expect(await openValues(h)).toEqual([]);
+
+    // A note that brings nothing back is saved as before, and is no change.
+    expect(await note(h, { ...about, value: 'Boston', asked: true }, ctx)).toEqual({ ok: true });
+    expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+  });
+
+  it("saves nothing when it can't tell what was forgotten", async () => {
+    const { h } = await withStorage();
+    const real = h.bus.call.bind(h.bus);
+    const spy = vi.spyOn(h.bus, 'call').mockImplementation(async (hook, c, input) => {
+      if (hook === 'memory:facts:scan') throw new Error('Seattle');
+      return real(hook, c, input);
+    });
+
+    const message = expectRefused(await note(h, SEATTLE, h.ctx({ conversationId: CONV })), 'memory-unavailable');
+    spy.mockRestore();
+    expect(message).toContain("memory couldn't be reached");
+    expect(JSON.stringify(h.logs)).not.toContain('Seattle');
+    expect(readRows(h.databasePath)).toEqual([]);
+  });
+
+  it('a note they asked for shows up', async () => {
+    const { h } = await withStorage();
+    const ctx = h.ctx({ conversationId: CONV });
+
+    expect(await note(h, { ...SEATTLE, when: JAN, asked: true }, ctx)).toEqual({ ok: true });
+    expect(await note(h, { about: 'acme_corp', relation: 'stage', value: 'series B', asked: true }, ctx)).toEqual({
+      ok: true,
+    });
+
+    const [seattle, seriesB] = readRows(h.databasePath);
+    const change = { id: expect.any(String), at: expect.any(String), kind: 'saved', before: [] };
+    expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([
+      {
+        ...change,
+        after: {
+          id: seattle!.id,
+          about: `user:${ALICE}`,
+          relation: 'lives in',
+          value: 'Seattle',
+          when: JAN,
+          slot: 'lives_in',
+          savedBy: 'agent',
+          aboutText: 'you',
+        },
+      },
+      {
+        ...change,
+        after: {
+          id: seriesB!.id,
+          about: 'acme_corp',
+          relation: 'stage',
+          value: 'series B',
+          when: expect.any(String),
+          savedBy: 'agent',
+          aboutText: 'acme corp',
+        },
+      },
+    ]);
+  });
+
+  it('a note nobody asked for, or one that was refused, is no change', async () => {
+    const { h } = await withStorage();
+    const ctx = h.ctx({ conversationId: CONV });
+    expect(await note(h, SEATTLE, ctx)).toEqual({ ok: true });
+    expect(await note(h, { ...SEATTLE, value: 'Boston', asked: false }, ctx)).toEqual({ ok: true });
+    h.bus.subscribe('memory:pre-capture', 'test-refuser', async () => reject({ reason: 'off' }));
+    expectRefused(await note(h, { ...SEATTLE, value: 'Denver', asked: true }, ctx), 'forbidden');
+
+    expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+  });
+
+  // Undo for a saved note is a Forget, and it would take the older copy too.
+  it.each([
+    ['the person saved it in another chat', 'human'],
+    ['it was learned in another chat', 'extracted'],
+  ] as const)('a note that says what memory already says is no change: %s', async (_label, provenance) => {
+    const { h } = await withStorage();
+    await engineRecord(h.bus, h.ctx(), [
+      {
+        about: `user:${ALICE}`,
+        relation: 'resides_in',
+        value: 'Seattle, Washington',
+        when: JAN,
+        slot: 'lives_in',
+        provenance,
+        ownerUserId: ALICE,
+        conversationId: 'conv-older',
+      },
+    ]);
+    const ctx = h.ctx({ conversationId: CONV });
+
+    expect(await note(h, { ...SEATTLE, asked: true }, ctx)).toEqual({ ok: true });
+    expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+  });
+
+  it("isn't saved when it can't be written down, and leaves no change when it wasn't saved", async () => {
+    const { h, failWrites } = await withStorage();
+    const ctx = h.ctx({ conversationId: CONV });
+    expectRefused(await note(h, { ...SEATTLE, value: 'bad\u0000value', asked: true }, ctx), 'invalid-input');
+    expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
+
+    failWrites();
+    expectRefused(await note(h, { ...SEATTLE, asked: true }, ctx), 'memory-unavailable');
+    expect(readRows(h.databasePath)).toEqual([]);
+    // Without `asked` there is nothing to write down.
+    expect(await note(h, SEATTLE, ctx)).toEqual({ ok: true });
+  });
+
+  it('that was saved, though its answer was lost, is saved and shows up', async () => {
+    const { h } = await withStorage();
+    const ctx = h.ctx({ conversationId: CONV });
+    const real = h.bus.call.bind(h.bus);
+    vi.spyOn(h.bus, 'call').mockImplementation(async (hook, c, input) => {
+      const out = await real(hook, c, input);
+      if (hook === 'memory:facts:record') throw new Error('connection lost');
+      return out;
+    });
+
+    expect(await note(h, { ...SEATTLE, asked: true }, ctx)).toEqual({ ok: true });
+    const [row] = readRows(h.databasePath);
+    expect(await readMemoryChanges(h.bus, ctx, CONV)).toMatchObject([{ kind: 'saved', after: { id: row!.id } }]);
+  });
+
+  it('is saved, with no change kept, where there is nowhere to keep one', async () => {
+    const { h } = await withStorage();
+    expect(await note(h, { ...SEATTLE, asked: true })).toEqual({ ok: true });
+    const bare = await makeMemoryHarness();
+    harnesses.push(bare);
+    expect(await note(bare, { ...SEATTLE, asked: true }, bare.ctx({ conversationId: CONV }))).toEqual({ ok: true });
   });
 });
