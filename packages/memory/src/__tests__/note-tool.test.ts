@@ -1493,6 +1493,68 @@ describe('a note and what the person asked for', () => {
     expect(await openValues(h)).toEqual(['Seattle, Washington']);
   });
 
+  describe('a value the person once said was never right', () => {
+    /** Porto, never right, Lisbon: memory hides Porto from now on. */
+    async function portoWasWrong(h: MemoryHarness): Promise<void> {
+      const { id } = await h.remember({ about: 'user', relation: 'lives in', value: 'Porto' });
+      await aMoment();
+      await engineFix(h, id, 'Lisbon');
+    }
+    async function engineFix(h: MemoryHarness, id: string, value: string): Promise<void> {
+      await h.bus.call('memory:facts:supersede', h.ctx(), { ids: [id], neverTrue: true, ownerUserId: ALICE });
+      await mention(h, value, 'agent');
+    }
+    async function mention(h: MemoryHarness, value: string, provenance: 'agent' | 'extracted'): Promise<void> {
+      const about = `user:${ALICE}`;
+      const when = new Date().toISOString();
+      const statement = { about, relation: 'lives in', slot: 'lives_in', value, when, provenance, ownerUserId: ALICE };
+      await engineRecord(h.bus, h.ctx(), [{ ...statement, conversationId: CONV }]);
+      await aMoment();
+    }
+    const PORTO = { about: 'user', relation: 'lives in', value: 'Porto' };
+
+    it.each([
+      ['', false],
+      [', though a mention in chat is hidden behind it', true],
+    ])('shows again when they ask to have it remembered%s', async (_label, mentioned) => {
+      const { h } = await withStorage();
+      await portoWasWrong(h);
+      if (mentioned) await mention(h, 'Porto', 'extracted');
+      const ctx = h.ctx({ conversationId: CONV });
+      expect(await openValues(h)).toEqual(['Lisbon']);
+
+      expect(await note(h, { ...PORTO, asked: true }, ctx)).toEqual({ ok: true });
+      await aMoment();
+
+      expect(await openValues(h)).toEqual(['Porto']);
+      const changes = await readMemoryChanges(h.bus, ctx, CONV);
+      expect(changes).toMatchObject([{ kind: 'saved', after: { value: 'Porto', savedBy: 'person' } }]);
+      // Undo for a saved note is a Forget of it.
+      await h.forget({ ids: [changes[0]!.after!.id] });
+      expect(await openValues(h)).toEqual(['Lisbon']);
+    });
+
+    it('new text stays the word of the agent, asked or not', async () => {
+      const { h } = await withStorage();
+      await portoWasWrong(h);
+      expect(await note(h, { ...PORTO, value: 'Madrid', asked: true }, h.ctx({ conversationId: CONV }))).toEqual({
+        ok: true,
+      });
+      expect(readRows(h.databasePath).find((row) => row.value === 'Madrid')).toMatchObject({ provenance: 'agent' });
+    });
+
+    it.each([
+      ['nobody asked', {}, {}],
+      ["the one asking doesn't look after this memory", { asked: true }, { source: 'routine' }],
+    ] as const)('stays hidden when %s', async (_label, extra, who) => {
+      const { h } = await withStorage();
+      await portoWasWrong(h);
+      expect(await note(h, { ...PORTO, ...extra }, h.ctx({ conversationId: CONV, ...who }))).toEqual({ ok: true });
+      expect(await openValues(h)).not.toContain('Porto');
+      expect(readRows(h.databasePath).filter((row) => row.provenance === 'human')).toHaveLength(1);
+    });
+  });
+
   it('something else about the same thing is saved as before', async () => {
     const { h } = await withStorage();
     await forgotten(h);

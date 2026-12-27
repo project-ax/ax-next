@@ -144,9 +144,6 @@ const ALREADY_CLOSED_MESSAGE =
 const NOT_FIXED_HERE_MESSAGE = "memories aren't being corrected in this conversation right now.";
 const PERSON_MESSAGE =
   "this memory is about a person, and those can't be corrected in a conversation other people can read.";
-const HIDDEN_VALUE_MESSAGE =
-  'memory hides a value once it was marked never right, and this one was, or would be by this fix. If only its ' +
-  'spelling changes, use reason changed. If not, the person can undo the earlier fix, or correct this memory themselves.';
 
 const PARTLY_FORGOTTEN_MESSAGE =
   'PARTLY CHANGED: some of it is forgotten. Call memory_forget again with the same IDs to finish.';
@@ -338,13 +335,14 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
     }
 
     // The value is text a model wrote, so it must not pass for the person's
-    // own. Except over a memory that is theirs: nothing less replaces that.
-    const provenance = row.provenance === 'human' ? 'human' : 'agent';
+    // own. Except over a memory that is theirs, which nothing less replaces,
+    // and for a value marked never right in its slot, this fix's own mark
+    // included: memory hides that from anyone but the person, and here they ask
+    // for it. Only what already stood in the slot comes back so, no new text.
     const slot = deriveSlot(old.relation);
-    if (provenance === 'agent' && slot !== null) {
-      const after = reason === 'never-right' ? [...rows, { ...row, until: row.when, neverTrue: true }] : rows;
-      if (isRetractedValue(after, old.about, slot, value)) throw new MemoryToolRefusal(FIX, HIDDEN_VALUE_MESSAGE);
-    }
+    const marked = reason === 'never-right' ? [...rows, { ...row, until: row.when, neverTrue: true }] : rows;
+    const comesBack = slot !== null && isRetractedValue(marked, old.about, slot, value);
+    const provenance = row.provenance === 'human' || comesBack ? 'human' : 'agent';
     // True from now, or from just after a memory dated ahead, to take its place.
     const when = new Date(Math.max(Date.now(), Date.parse(row.when) + 1)).toISOString();
 

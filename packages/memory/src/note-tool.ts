@@ -31,6 +31,7 @@ import type { ExportFact } from './export-render.js';
 import { MemoryToolRefusal, NOTE_FAILED_EVENT, toolFailure, type MemoryNoteErrorCode } from './failure.js';
 import { subjectText } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
+import { isRetractedValue, retractedRementionRows } from './profile.js';
 import { hasStorage } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
@@ -262,6 +263,7 @@ async function writeNote(
   ctx: AgentContext,
   access: MemoryAccess,
   statement: { about: string; relation: string; value: string; when: string; slot?: string },
+  provenance: 'agent' | 'human',
   speakerNames: readonly string[],
 ): Promise<string> {
   const result = await recordFacts<{ records?: Array<{ id?: unknown }> }>(
@@ -273,7 +275,7 @@ async function writeNote(
       statements: [
         {
           ...statement,
-          provenance: 'agent',
+          provenance,
           ownerUserId: access.userId,
           // Not a routine run's hidden conversation (TASK-616).
           ...conversationField(ctx),
@@ -406,10 +408,16 @@ export async function registerMemoryNote(
           // a second line with the same value.
           if (slot === null && open.some((row) => isCopyOf(note, row))) return { ok: true };
         }
-        if (await restatesExtractedRow(ctx, priorRows, access, note)) return { ok: true };
+        // Memory hides a value marked never right in its slot from anyone but
+        // the person. Asking to remember it is their word, so it is saved as
+        // theirs: a value that already stood there, never new text.
+        const comesBack = asked && slot !== null && isRetractedValue(rows, about, slot, note.value);
+        if (!comesBack && (await restatesExtractedRow(ctx, priorRows, access, note))) return { ok: true };
         // Undo for a saved note is a Forget, which takes every copy. So a note
-        // that says what an open row says is no change.
-        const isNew = !open.some((row) => isCopyOf(row, note));
+        // that says what an open row says is no change, unless memory hides
+        // that row.
+        const hidden = retractedRementionRows(open, rows);
+        const isNew = !open.some((row) => !hidden.has(row) && isCopyOf(row, note));
         const change: MemoryChange | undefined =
           asked && isNew && hasStorage(bus) && conversationOf(ctx)
             ? { id: randomUUID(), at: new Date().toISOString(), kind: 'saved', before: [] }
@@ -418,7 +426,7 @@ export async function registerMemoryNote(
         const statement = { ...note, when: when ?? new Date().toISOString() };
         let id: string;
         try {
-          id = await writeNote(bus, ctx, access, statement, speakerNames);
+          id = await writeNote(bus, ctx, access, statement, comesBack ? 'human' : 'agent', speakerNames);
         } catch (err) {
           if (change === undefined) throw err;
           // It may have been saved though the answer was lost. If so, or if
@@ -434,10 +442,8 @@ export async function registerMemoryNote(
         onFactsChanged(ctx);
         if (change !== undefined) {
           const aboutText = subjectText(about, rewriteSpeaker(SPEAKER_SUBJECT, access.userId));
-          await quietly(
-            ctx,
-            updateMemoryChange(bus, ctx, change.id, { id, ...statement, savedBy: 'agent', aboutText }),
-          );
+          const savedBy = comesBack ? 'person' : 'agent';
+          await quietly(ctx, updateMemoryChange(bus, ctx, change.id, { id, ...statement, savedBy, aboutText }));
         }
         return { ok: true };
       } catch (err) {

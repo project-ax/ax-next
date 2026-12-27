@@ -1,4 +1,9 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MEMORY_FACTS_EXPORT_ROOT } from '@ax/sandbox-protocol';
 import { reject, type AgentContext, type AgentContextAudience, type AgentContextSource } from '@ax/core';
 
 import {
@@ -10,6 +15,8 @@ import {
 } from '../change-tools.js';
 import { readMemoryChanges } from '../changes.js';
 import type { ExportFact } from '../export-render.js';
+import { volumeAgentKey } from '../export-volume.js';
+import { MEMORY_EXPORT_FLUSH_HOOK } from '../exporter.js';
 import { scanFacts } from '../facts-scan.js';
 import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
@@ -61,8 +68,11 @@ interface Env {
   changes: (c?: AgentContext) => Promise<MemoryChange[]>;
 }
 
-async function setup(options: MemoryHarnessOptions = {}): Promise<Env> {
-  const h = await makeMemoryHarness({}, options);
+async function setup(
+  options: MemoryHarnessOptions = {},
+  config: Parameters<typeof makeMemoryHarness>[0] = {},
+): Promise<Env> {
+  const h = await makeMemoryHarness(config, options);
   harness = h;
   const storage = new Map<string, Uint8Array>();
   let failing = false;
@@ -609,23 +619,59 @@ describe('who a fixed memory is from', () => {
     expect(await shown(env)).toEqual(['Lisbon']);
   });
 
-  // Memory hides a never-right value unless the person's own words bring it
-  // back, and these aren't. Saved, it would show nowhere, and the old one gone.
-  it.each([
-    ['one marked never right before', 'Porto', 'changed'],
-    ['the same one but for its capitals', 'lisbon', 'never-right'],
-  ] as const)("won't swap a memory for a value it would hide: %s", async (_label, value, reason) => {
+  // Memory hides a never-right value unless the person's own word brings it
+  // back. Asking for it is that word, and only a value that already stood in
+  // the slot can come back this way, never new text.
+  it('puts a never-right value back when they ask, on the page and in the files', async () => {
+    const hostRoot = await mkdtemp(join(tmpdir(), 'ax-change-tools-'));
+    try {
+      const volume = { hostRoot, backing: { server: 'nfs.internal', exportPath: '/srv/ax/memory' } };
+      const env = await setup({}, { exports: { debounceMs: 5, volume } });
+      const profile = async (): Promise<string> => {
+        await env.h.bus.call(MEMORY_EXPORT_FLUSH_HOOK, env.ctx(), {});
+        const dir = join(hostRoot, volumeAgentKey(env.ctx().agentId), ...MEMORY_FACTS_EXPORT_ROOT.split('/'));
+        return readFile(join(dir, 'profile.md'), 'utf-8');
+      };
+      const swap = async (from: string, value: string): Promise<void> => {
+        const { statements } = await env.h.recall({ about: 'user', activeOnly: true });
+        const input = { recallId: await search(env, from), id: statements[0]!.id, value, reason: 'never-right' };
+        expect(await env.fix(input)).toMatchObject({ ok: true });
+      };
+      const provenances = async (): Promise<string[]> =>
+        (await scanFacts(env.h.bus, env.ctx(), {})).filter(isOpen).map((r) => `${r.value}: ${r.provenance}`);
+      await row(env, 'Porto', 'extracted');
+
+      await swap('Porto', 'Lisbon');
+      // New text: the agent's.
+      expect(await provenances()).toEqual(['Lisbon: agent']);
+      await swap('Lisbon', 'Porto');
+
+      expect(await shown(env)).toEqual(['Porto']);
+      expect(await provenances()).toEqual(['Porto: human']);
+      expect(await search(env, 'Porto')).toEqual(expect.any(String));
+      expect(await profile()).toContain('Porto');
+      expect(await profile()).not.toContain('Lisbon');
+      const change = (await env.changes()).at(-1)!;
+      expect(change.after).toMatchObject({ value: 'Porto', savedBy: 'person' });
+
+      expect(await env.h.uncorrect({ id: change.after!.id, restore: change.before[0]!.id })).toEqual({ undone: true });
+      expect(await shown(env)).toEqual(['Lisbon']);
+      expect(await provenances()).toEqual(['Lisbon: agent']);
+      expect(await profile()).toContain('Lisbon');
+    } finally {
+      await harness?.teardown();
+      harness = undefined;
+      await rm(hostRoot, { recursive: true, force: true });
+    }
+  });
+
+  // Never right, so the old spelling is hidden, and the new one reads the same.
+  it('a never-right fix of only the spelling shows', async () => {
     const env = await setup();
-    const porto = await row(env, 'Porto', 'extracted');
-    await env.fix({ recallId: await search(env, 'Porto'), id: porto, value: 'Lisbon', reason: 'never-right' });
-    const { id } = (await env.rows()).get('Lisbon')!;
-
-    const result = await env.fix({ recallId: await search(env, 'Lisbon'), id, value, reason });
-
-    expect(result).toMatchObject({ ok: false, error: 'invalid-input', message: expect.stringMatching(/^NOT CHANGED: /) });
-    expectNoText(env, result, id);
+    const id = await row(env, 'lisbon', 'extracted');
+    const input = { recallId: await search(env, 'lisbon'), id, value: 'Lisbon', reason: 'never-right' };
+    expect(await env.fix(input)).toMatchObject({ ok: true });
     expect(await shown(env)).toEqual(['Lisbon']);
-    expect(await env.changes()).toHaveLength(1);
   });
 
   it('a new spelling is fine as a change', async () => {
