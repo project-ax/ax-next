@@ -381,6 +381,38 @@ describe('Undo puts everything back the way it was', () => {
     expect(statements.find((s) => s.id === second)!.closure).toBe('forgotten');
   });
 
+  it('a copy fixed as never right since then stays never right', async () => {
+    harness = await makeMemoryHarness();
+    const h = harness;
+    const older = await lives(h, 'Seattle', 1);
+    const fix = { id: older, about: 'user', relation: 'lives_in' };
+    const boston = await h.correct({ ...fix, value: 'Boston', reason: 'changed' });
+    await aMoment();
+    const [newer] = (
+      await engineRecord(h.bus, h.ctx(), [
+        {
+          about: `user:${ALICE}`,
+          relation: 'lives_in',
+          slot: 'lives_in',
+          value: 'Seattle',
+          when: new Date(Date.now() + 1000).toISOString(),
+          provenance: 'extracted',
+          ownerUserId: ALICE,
+        },
+      ])
+    ).records;
+    await aMoment();
+    await h.forget({ ids: [newer!.id] });
+    await aMoment();
+    await h.uncorrect({ id: boston.id, restore: older });
+    await h.correct({ ...fix, value: 'Denver', reason: 'never-right' });
+    await aMoment();
+
+    await h.unforget({ ids: [newer!.id] });
+    const { statements } = await h.recall({ activeOnly: false, limit: 50 });
+    expect(statements.find((s) => s.id === older)!.closure).toBe('retracted');
+  });
+
   it('Fix, Forget, Undo the Forget, Undo the Fix', async () => {
     harness = await makeMemoryHarness();
     const old = await lives(harness, 'seattle', 1);

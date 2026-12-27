@@ -1854,7 +1854,7 @@ interface ObserveDeps {
   priorRows: PriorRowsFn;
   /** The twin check's chain read (TASK-649) — see {@link readRetractedValue}. */
   retractedValue: RetractedValueFn;
-  /** The retracted-twin check's read (TASK-654) — see {@link readRetractedRows}. */
+  /** The retracted-twin check's read (TASK-654) — see {@link readAllRows}. */
   retractedRows: RetractedRowsFn;
   ownerUserId: string;
   /**

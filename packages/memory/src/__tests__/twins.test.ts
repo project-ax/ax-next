@@ -329,6 +329,13 @@ describe('hasForgottenTwin: a value the person forgot', () => {
     // One letter, a small word, a decimal or the order can be the whole difference.
     ['blood type', 'A positive', 'B positive', false],
     ['blood type', 'A positive', 'A+ (A positive)', true],
+    ['blood type', 'O+', 'O-', false],
+    ['blood type', 'O+', 'O negative', false],
+    ['blood type', 'A+', 'A\u2212', false],
+    ['grade', 'B', 'B\u2212', false],
+    ['main language', 'C++', 'C#', false],
+    ['sister', '\u092E\u0940\u0928\u093E', '\u092E\u094B\u0928\u093E', false],
+    ['works in', 'the IT department', 'the HR department', false],
     ['takes', 'Vitamin C', 'Vitamin D', false],
     ['takes', 'Vitamin C', 'Vitamin B12', false],
     ['vaccinated against', 'Hepatitis A', 'hepatitis B', false],
@@ -347,6 +354,21 @@ describe('hasForgottenTwin: a value the person forgot', () => {
     const row: PriorRow = { ...agent(relation, forgot), until: CLOSED };
     expect(hasForgottenTwin({ about: ME, relation, value }, [row])).toBe(expected);
     expect(hasForgottenTwin({ about: ME, relation: 'something else', value }, [row])).toBe(false);
+  });
+
+  // The model that reads the chats picks the label, and often another one next time.
+  it.each([
+    ['loves', 'hiking in the Peak District every autumn', 'prefers', 'Hiking in the Peak District every autumn with Sam', true],
+    ['daily step goal', '12,000 steps per day', 'step goal', '12,000 steps per day', true],
+    // Too short to tell: the label is half of what it says.
+    ['sister', 'Maya Chen', 'dentist', 'Maya Chen', false],
+    // Mostly about something else.
+    ['likes game', 'The Last of Us Part II', 'plans to write', 'a long review of The Last of Us Part II for the paper by Friday', false],
+    ['flying', 'the early train from Boston to Denver', 'booked', 'the early train from Denver to Boston', false],
+  ])('%s: forgot "%s", now %s: "%s": %s', (forgotLabel, forgot, label, value, expected) => {
+    const row: PriorRow = { ...agent(forgotLabel, forgot), until: CLOSED };
+    expect(hasForgottenTwin({ about: ME, relation: label, value }, [row])).toBe(expected);
+    expect(hasForgottenTwin({ about: 'user:bob', relation: label, value }, [row])).toBe(false);
   });
 
   it('in a slot, sharing words is not enough: a new title is a new fact', () => {

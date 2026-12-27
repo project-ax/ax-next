@@ -301,17 +301,22 @@ export function replacedCopiesOfForgotten<T extends PriorRow & { recordedAt: str
   );
 }
 
+/** A number, or a word with the sign it ends in. A dash after a longer word is punctuation. */
+const WORD =
+  /\p{N}+(?:[.:]\p{N}+)*|[\p{L}\p{M}]+(?:[+#]+|(?<!\p{L}{3})[-\u2212\u2013](?![\p{L}\p{N}]))?/gu;
+
 /**
  * A value's words and numbers, in order: "$85,000" is "85000", "14th" is "14",
- * "50mg" is "50" and "mg", "1.5" stays one number. Small words go, except where
- * they can be the point: a last word ("alerts on", "Hepatitis A") and a
- * capital letter of its own ("Series A round").
+ * "50mg" is "50" and "mg", "1.5" stays one number. A sign at the end belongs to
+ * a word: "O+" is not "O-", nor "C++" "C#". Small words go, except where they
+ * can be the point: a last word ("alerts on", "Hepatitis A") and one in
+ * capitals ("Series A round", "IT department").
  */
 function parts(value: string, exclude: ReadonlySet<string>): string[] {
   const plain = value.replace(/(?<=\p{N})(?:,(?=\p{N})|(?:st|nd|rd|th)\b)/giu, '');
-  const all = plain.match(/\p{N}+(?:[.:]\p{N}+)*|\p{L}+/gu) ?? [];
+  const all = plain.match(WORD) ?? [];
   return all
-    .filter((w, i) => i === all.length - 1 || /^[AI]$/.test(w) || !STOPWORDS.has(w.toLowerCase()))
+    .filter((w, i) => i === all.length - 1 || /^\p{Lu}+$/u.test(w) || !STOPWORDS.has(w.toLowerCase()))
     .map((w) => w.toLowerCase())
     .filter((w) => !exclude.has(w));
 }
@@ -339,6 +344,24 @@ function oneHoldsTheOther(a: TwinCandidate, b: TwinCandidate): boolean {
   return holds(x, y) || holds(y, x);
 }
 
+/** Below this many words, the label is too much of what a memory says to ignore. */
+const SAME_SENTENCE_WORDS = 4;
+
+/**
+ * Whether two slot-less values are the same sentence, whatever their labels.
+ * The label is the extracting model's own choice, and it often picks another
+ * one the next time: "loves" today, "prefers" tomorrow. Read twice, the
+ * benchmark's chats brought 49 in 100 forgotten memories back, and this makes
+ * it 21. So one must hold the other, and the shorter be most of the longer.
+ */
+function sameSentence(a: TwinCandidate, b: TwinCandidate): boolean {
+  if (a.about !== b.about) return false;
+  const [x, y] = [parts(a.value, new Set()), parts(b.value, new Set())];
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short.length < SAME_SENTENCE_WORDS || short.length < 0.6 * long.length) return false;
+  return holds(long, short);
+}
+
 /**
  * Whether `statement` restates a row the person FORGOT, in any conversation
  * the caller read. The observer drops such a statement whoever said it: see
@@ -350,8 +373,9 @@ export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorR
     if (!isForgotten(row)) return false;
     const forgotten = fold(row);
     if (sameWithDetail(said, forgotten)) return true;
-    const inNoSlot = said.slot === undefined && forgotten.slot === undefined;
-    return inNoSlot && sameQuestion(said, forgotten) && oneHoldsTheOther(statement, row);
+    if (said.slot !== undefined || forgotten.slot !== undefined) return false;
+    if (sameSentence(statement, row)) return true;
+    return sameQuestion(said, forgotten) && oneHoldsTheOther(statement, row);
   });
 }
 
