@@ -1,5 +1,5 @@
 import type { AgentDetail, ThreadMessage } from '@/lib/workspace-api';
-import type { MemoryUsedStatement } from '@/lib/workspace-types';
+import type { MemoryChanged, MemoryUsedStatement } from '@/lib/workspace-types';
 import type { Answers } from '../lib/answers';
 import { ago, DAY } from '../lib/clock';
 import { ASKED, chatOf, REPLY, streaming } from './skills-used';
@@ -18,9 +18,10 @@ const memory = (about: string, relation: string, value: string, over: Partial<Me
 });
 
 export const one = [memory('Harbor Dental', 'wants_updates', 'on Fridays, before noon', { savedBy: 'person' })];
+const contact = memory('Harbor Dental', 'main_contact', 'Theo Okafor');
 export const some = [
   ...one,
-  memory('Harbor Dental', 'main_contact', 'Theo Okafor'),
+  contact,
   memory('Harbor Dental', 'invoice_day', 'the 28th of each month', { closedSince: 'replaced' }),
   memory('Booking page', 'launch_date', 'December 11', { closedSince: 'forgotten' }),
 ];
@@ -34,19 +35,34 @@ export const many = [
   ...Array.from({ length: 35 }, (_, i) => memory(`Ticket ${401 + i}`, 'waits_for', i === 9 ? 'Theo’s answer' : 'the next release')),
 ];
 
-const asked: ThreadMessage = { kind: 'user', id: 'turn-1', text: ASKED };
-
 /** A finished reply, with these memories. */
-export const replied = (memories: MemoryUsedStatement[] = [], over: Partial<Reply> = {}, chat: Partial<AgentDetail> = {}): Answers => ({
+export const replied = (memories: MemoryUsedStatement[] = [], over: Partial<Reply> = {}, chat: Partial<AgentDetail> = {}, ask = ASKED): Answers => ({
   ...chatOf({
     thread: [
-      asked,
+      { kind: 'user', id: 'turn-1', text: ask },
       { kind: 'agent', id: 'turn-2', text: REPLY, at: ago(5), ...(memories.length > 0 ? { memoryUsed: { statements: memories, visibility: 'personal' } } : {}), ...over },
     ],
     ...chat,
   }),
   'POST /api/workspace/agents/:agentId/memory/correct': { id: 'memory-fixed' },
   'POST /api/workspace/agents/:agentId/memory/uncorrect': { undone: true },
+});
+
+const invoiceDay = memory('Harbor Dental', 'invoice_day', 'the 28th of each month');
+export const forgot: MemoryChanged = { kind: 'forgot', before: [contact, invoiceDay] };
+export const fixed: MemoryChanged = { kind: 'fixed', before: [contact], after: memory('Harbor Dental', 'main_contact', 'Noor Haddad') };
+export const saved: MemoryChanged = { kind: 'saved', before: [], after: memory('Booking page', 'launch_date', 'December 11') };
+export const savedLong: MemoryChanged = {
+  kind: 'saved',
+  before: [],
+  after: memory('Site', 'staging_address', `${'the preview of the booking page, for Harbor Dental and for nobody else until it is out, '.repeat(3)}at https://staging-booking-page-for-harbor-dental-and-partners.example.com/preview?version=2026-12-11`),
+};
+
+/** A reply to somebody who asked for these changes. */
+export const changed = (memoryChanged: MemoryChanged[], [ask, text]: readonly [ask: string, text: string], used: MemoryUsedStatement[] = []): Answers => ({
+  ...replied(used, { text, memoryChanged }, {}, ask),
+  'POST /api/workspace/agents/:agentId/memory/unforget': { restored: [contact.id, invoiceDay.id] },
+  'POST /api/workspace/agents/:agentId/memory/forget': { forgotten: true },
 });
 
 /** The connection went before the reply was done. */

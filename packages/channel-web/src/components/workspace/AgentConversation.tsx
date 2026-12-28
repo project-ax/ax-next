@@ -22,10 +22,13 @@ import { groupReplies, type ReplyGroup, type ThreadItem } from '@/lib/reply-grou
 import { useNewSkillOffer, useSkillOffers } from '@/lib/skill-offers';
 import { useStepSkills, type StepSkills } from '@/lib/step-skills';
 import { useStrayPressGuard } from '@/lib/stray-press';
+import { withUndone } from '@/lib/undone-changes';
+import { MemoryFixesContext, useFixLedger } from '@/lib/use-conversation-memory';
 import {
   Fragment,
   lazy,
   Suspense,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -806,7 +809,15 @@ export function AgentConversation({
     </Stack>
   );
 
-  return (
+  /*
+    What was fixed or undone here is this chat's to know, not one reply's: `AgentView` keeps it, with the rail beside the
+    chat. A chat drawn outside it (a check-in's page) keeps its own.
+  */
+  const shared = useContext(MemoryFixesContext);
+  const own = useFixLedger(`${agent.id}\u0000${conversationId ?? ''}`);
+  const ledger = shared ?? own;
+
+  const transcript = (
     /*
       The transcript is the package `Thread`: a scroll region named for the
       agent. It is in the Tab order (`tabIndex={0}`, since S5b-2b), so a
@@ -837,7 +848,7 @@ export function AgentConversation({
       centered={welcome}
       footer={footer}
     >
-      {withOffers(groupReplies(thread), offers).map((row) => {
+      {withOffers(withUndone(groupReplies(thread), ledger), offers).map((row) => {
         if ('offer' in row) {
           const { offer } = row;
           return (
@@ -1015,6 +1026,7 @@ export function AgentConversation({
       )}
     </Thread>
   );
+  return <MemoryFixesContext.Provider value={ledger}>{transcript}</MemoryFixesContext.Provider>;
 }
 
 /**
@@ -1570,7 +1582,7 @@ function AgentReply({
               ))}
             </Inline>
           )}
-          <ReplyActions reply={r} agentId={agent.id} isFinished={!isWriting} onCopied={onCopied} />
+          <ReplyActions reply={r} agent={agent} isFinished={!isWriting} onCopied={onCopied} />
         </Message>
       </TurnAnchor>
     </CustomSection>

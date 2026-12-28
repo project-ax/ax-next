@@ -15,4 +15,9 @@ describe('ReplyActionRow', () => {
     render(<ReplyActionRow copy={<button type="button">C</button>} />);
     expect(screen.getByTestId('reply-actions').children).toHaveLength(1);
   });
+
+  it('nor an empty place where there are no icons', () => {
+    render(<ReplyActionRow time="6:12 AM" />);
+    expect(screen.getByTestId('reply-actions').children).toHaveLength(1);
+  });
 });

@@ -1,4 +1,4 @@
-/** ReplyIcon: a small icon under a reply, whose button hangs out evenly of a box the size of its drawing. */
+/** ReplyIcon: a small icon under a reply, with a word or without, whose button hangs out evenly of what it draws. */
 import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -12,13 +12,30 @@ describe('ReplyIcon', () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
-  it('takes the room of its drawing, not of its button', () => {
+  it('takes the room of what it draws, not of its button', () => {
     const { container } = render(<ReplyIcon icon="copy" label="Copy" />);
-    const box = container.querySelector('button')!.parentElement!.parentElement!;
-    for (const c of ['ax-h-lg', 'ax-w-lg', 'ax-items-center', 'ax-justify-center']) expect(box).toHaveClass(c);
+    const button = container.querySelector('button')!;
+    for (const c of ['ax-h-lg', 'ax-items-center']) expect(button.parentElement).toHaveClass(c);
+    // What it is padded by, it hangs out by.
+    for (const c of ['ax-px-sm', '-ax-mx-sm', 'max-md:ax-px-md', 'max-md:-ax-mx-md', 'max-md:ax-min-h-touch']) expect(button).toHaveClass(c);
     const drawing = container.querySelector('svg')!;
-    for (const c of ['ax-h-lg', 'ax-w-lg', 'ax-text-fg-muted']) expect(drawing).toHaveClass(c);
+    for (const c of ['ax-h-lg', 'ax-w-lg']) expect(drawing).toHaveClass(c);
     expect(drawing).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('has one word beside its drawing, in the same grey, and one name for both', () => {
+    render(<ReplyIcon icon="memories" label="Memory forgotten" word="Forgotten" />);
+    const button = screen.getByRole('button', { name: 'Memory forgotten' });
+    expect(button).toHaveTextContent(/^Forgotten$/);
+    expect(button).toHaveClass('ax-text-fg-muted');
+    expect(screen.getByText('Forgotten')).toHaveClass('ax-text-fg-muted');
+  });
+
+  it('is the same button when the word comes', () => {
+    const { rerender } = render(<ReplyIcon icon="memories" label="Memories used" />);
+    const button = screen.getByRole('button');
+    rerender(<ReplyIcon icon="memories" label="Memory updated" word="Updated" />);
+    expect(screen.getByRole('button')).toBe(button);
   });
 
   it('has a drawing of its own for each', () => {
@@ -37,6 +54,6 @@ describe('ReplyIcon', () => {
     const button = screen.getByRole('button', { name: 'Memories used' });
     expect(button).toHaveAttribute('aria-expanded', 'true');
     expect(button).toHaveAttribute('data-state', 'open');
-    expect(button.parentElement).toHaveClass('open-within:ax-bg-muted');
+    expect(button).toHaveClass('enabled:aria-expanded:ax-bg-muted');
   });
 });

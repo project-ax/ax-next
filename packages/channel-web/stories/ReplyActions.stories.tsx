@@ -1,7 +1,7 @@
 import type { Meta } from '@storybook/react-vite';
 import { userEvent, within } from 'storybook/test';
 import { JUNIPER } from './data/base';
-import { brokeOff, many, one, replied, some } from './data/reply-actions';
+import { brokeOff, changed, fixed, forgot, many, one, replied, saved, savedLong, some } from './data/reply-actions';
 import { status, type Answers } from './lib/answers';
 import { screen, type ScreenOptions } from './lib/screen';
 
@@ -74,6 +74,34 @@ export const UndoFailed = chat(
     await fix('Theo Okafor', 'Noor Haddad');
     await press('Save');
     await press('Undo fix: Noor Haddad');
+    await body.findByRole('button', { name: 'Try again' });
+  },
+  { showsFailure: true },
+);
+
+const FORGOT = ['Forget what you know about Harbor Dental’s contact and invoice day.', 'Done. I forgot who the contact is, and the invoice day.'] as const;
+const FIXED = ['No, Theo left. Noor Haddad is the contact at Harbor Dental.', 'Thanks for telling me. I have Noor Haddad now.'] as const;
+const SAVED = ['Remember that the booking page goes out on December 11.', 'Noted: December 11.'] as const;
+
+/** One word beside the brain, for what somebody asked for. */
+export const Forgotten = chat(changed([forgot], FORGOT, one));
+export const Updated = chat(changed([fixed], FIXED, one));
+export const Undone = chat(changed([forgot], FORGOT, one), async () => {
+  await press('Memory forgotten');
+  await press('Undo forgetting: Theo Okafor, the 28th of each month');
+  await body.findByRole('button', { name: 'Memory undone' });
+});
+export const UsedAndChanged = chat(changed([fixed], FIXED, some), () => press('Memory updated'));
+export const OnlyAChange = chat(changed([forgot], FORGOT), () => press('Memory forgotten'));
+export const TwoChanges = chat(changed([forgot, saved], ['Forget Harbor Dental’s contact and invoice day, and remember that the booking page goes out on December 11.', 'Done, both.'], one), () => press('Memory updated'));
+export const ALongMemory = chat(changed([savedLong], ['Remember where the preview of the booking page is, and who it is for.', 'Noted.']), () => press('Memory updated'));
+/** It can’t be undone any more. */
+export const FinalChange = chat(changed([{ ...fixed, final: true }], FIXED), () => press('Memory updated'));
+export const UndoOfAChangeFailed = chat(
+  { ...changed([saved], SAVED), 'POST /api/workspace/agents/:agentId/memory/forget': status(500) },
+  async () => {
+    await press('Memory updated');
+    await press('Undo saving: December 11');
     await body.findByRole('button', { name: 'Try again' });
   },
   { showsFailure: true },

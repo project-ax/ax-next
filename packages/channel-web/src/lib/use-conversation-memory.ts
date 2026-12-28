@@ -26,6 +26,9 @@
  * row until a reload. Now there is one ledger (`fixes`), written through
  * `recordFix` / `undoFix` by both surfaces, and the list reads it through
  * `MemoryFixesContext`, which `AgentView` provides.
+ *
+ * So is what was undone under a reply that changed memory because it was asked
+ * to (`recordUndone`).
  */
 import { createContext, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -33,6 +36,7 @@ import {
   type FactMemoryStatement,
   type MemoryEventFrame,
 } from './workspace-api';
+import type { UndoneChange } from './undone-changes';
 
 /** One listed memory, and which read brought it in. */
 export interface LearnedRow {
@@ -81,6 +85,10 @@ export interface MemoryFixes {
   recordFix: (fix: SavedFix, reason: 'changed' | 'never-right') => void;
   /** After a Fix's Undo worked: the closed row is back in effect. */
   undoFix: (fix: SavedFix) => void;
+  /** The changes of this chat's replies that were undone here. */
+  undone: readonly UndoneChange[];
+  /** After such an Undo worked: what the change wrote is gone, and what it took out is back in effect. */
+  recordUndone: (undone: UndoneChange) => void;
 }
 
 /**
@@ -91,15 +99,17 @@ export const MemoryFixesContext = createContext<MemoryFixes | null>(null);
 
 /**
  * The ledger itself, with nothing else attached. `useConversationMemory`
- * builds on it; a "Memories used" with no `MemoryFixesContext` above it uses it alone.
+ * builds on it; a conversation, or a "Memories used", with no `MemoryFixesContext` above it uses it alone.
  * It starts over whenever `resetKey` changes.
  */
 export function useFixLedger(resetKey: string): MemoryFixes {
   const [fixes, setFixes] = useState<ReadonlyMap<string, FixEntry>>(() => new Map());
   const [forgotten, setForgotten] = useState<ReadonlySet<string>>(() => new Set());
+  const [undone, setUndone] = useState<readonly UndoneChange[]>([]);
   useEffect(() => {
     setFixes(new Map());
     setForgotten(new Set());
+    setUndone([]);
   }, [resetKey]);
   const recordForget = useCallback((row: FactMemoryStatement) => {
     setForgotten((ids) => new Set(ids).add(row.id));
@@ -128,7 +138,17 @@ export function useFixLedger(resetKey: string): MemoryFixes {
       return next;
     });
   }, []);
-  return { fixes, recordFix, undoFix, forgotten, recordForget, undoForget };
+  const recordUndone = useCallback((next: UndoneChange) => {
+    const { before, after } = next.change;
+    setUndone((all) => [...all, next]);
+    setForgotten((ids) => {
+      const now = new Set(ids);
+      for (const { id } of before) now.delete(id);
+      if (after !== undefined) now.add(after.id);
+      return now;
+    });
+  }, []);
+  return { fixes, recordFix, undoFix, forgotten, recordForget, undoForget, undone, recordUndone };
 }
 
 export interface ConversationMemory extends MemoryFixes {
@@ -201,6 +221,8 @@ export function useConversationMemory({
   /** A listed row a Fix swapped out, by the fixed row's id — Undo puts it back. */
   const displaced = useRef(new Map<string, FactMemoryStatement>());
   const batchSeq = useRef(0);
+  /** Reads the feed again for the memories with these ids, and lists them as nothing new. */
+  const bringBack = useRef<(ids: ReadonlySet<string>) => void>(() => {});
   const announceRef = useRef(announce);
   announceRef.current = announce;
 
@@ -238,9 +260,12 @@ export function useConversationMemory({
     let live = true;
     const alive = () => live && !abort.signal.aborted;
 
-    /** Re-reads are serialized: two at once would count one batch twice. */
+    /**
+     * Re-reads are serialized: two at once would count one batch twice. With
+     * ids, only those come in: anything else new waits for its own batch.
+     */
     let chain: Promise<boolean> = Promise.resolve(true);
-    const reread = (asBatch: boolean): Promise<boolean> => {
+    const reread = (as: 'first' | 'batch' | ReadonlySet<string>): Promise<boolean> => {
       chain = chain.then(async () => {
         if (!alive()) return false;
         let statements: FactMemoryStatement[];
@@ -255,7 +280,7 @@ export function useConversationMemory({
           // as they were; hiding them behind "can't show" would throw away
           // known-good memories over a transient error. The next batch or
           // reconnect re-reads anyway.
-          if (!asBatch) setStatus('read-failed');
+          if (as === 'first') setStatus('read-failed');
           return false;
         }
         if (!alive()) return false;
@@ -270,11 +295,13 @@ export function useConversationMemory({
             const latest = byId.get(r.row.id);
             return latest === undefined ? r : { ...r, row: latest };
           });
-        const fresh = fetched.filter((s) => !known.has(s.id)).sort(newestFirst);
+        const fresh = fetched
+          .filter((s) => !known.has(s.id) && (typeof as === 'string' || as.has(s.id)))
+          .sort(newestFirst);
         // Any whole read makes the list whole again, including after a
         // re-read that failed in between.
         setStatus('ready');
-        if (!asBatch) {
+        if (as !== 'batch') {
           setRows([...kept, ...fresh.map((row) => ({ row, batch: 0, arrivedAt: null }))]);
           return true;
         }
@@ -292,6 +319,7 @@ export function useConversationMemory({
       });
       return chain;
     };
+    bringBack.current = (ids) => void reread(ids);
 
     const onFrame = (f: MemoryEventFrame) => {
       if (!alive()) return;
@@ -318,7 +346,7 @@ export function useConversationMemory({
         case 'recorded':
           setPass('idle');
           setExtraction('ok');
-          void reread(true);
+          void reread('batch');
           return;
       }
     };
@@ -326,7 +354,7 @@ export function useConversationMemory({
     void (async () => {
       // A list we could not read is "unknown", and a live stream on top of
       // it would add rows to a list that is not the whole story.
-      if (!(await reread(false))) return;
+      if (!(await reread('first'))) return;
       let delay = RECONNECT_BASE_MS;
       let first = true;
       while (alive()) {
@@ -334,7 +362,7 @@ export function useConversationMemory({
           // Anything recorded while we were disconnected arrives as a batch.
           // A failed re-read here does NOT stop the loop: stream liveness is
           // not gated on one feed read, and the next recorded frame re-reads.
-          await reread(true);
+          await reread('batch');
           if (!alive()) return;
         }
         first = false;
@@ -359,6 +387,7 @@ export function useConversationMemory({
     return () => {
       live = false;
       abort.abort();
+      bringBack.current = () => {};
     };
   }, [agentId, conversationId, enabled, attempt, setRows]);
 
@@ -424,6 +453,19 @@ export function useConversationMemory({
     hide?.(row);
   }, [hide, pin]);
 
+  /*
+    What an agent changed because it was asked to isn't in the stream, so the
+    list can still have the memory that it took out, or have lost it to a later
+    read. What it wrote is hidden like any forgotten row; what it took out is
+    read again, in the feed's own copy.
+  */
+  const { recordUndone: note } = ledger;
+  const recordUndone = useCallback((undone: UndoneChange) => {
+    note(undone);
+    const { before } = undone.change;
+    if (before.length > 0) bringBack.current(new Set(before.map((row) => row.id)));
+  }, [note]);
+
   return {
     fixes: ledger.fixes,
     forgotten: ledger.forgotten,
@@ -431,6 +473,8 @@ export function useConversationMemory({
     undoForget,
     recordFix,
     undoFix,
+    undone: ledger.undone,
+    recordUndone,
     status,
     rows: rows.filter((r) => !ledger.forgotten?.has(r.row.id)),
     extraction,

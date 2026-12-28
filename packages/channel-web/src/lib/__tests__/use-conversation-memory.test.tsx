@@ -7,6 +7,7 @@ import {
   type MemoryEventsEnd,
 } from '../workspace-api';
 import { useConversationMemory } from '../use-conversation-memory';
+import type { MemoryChanged } from '../workspace-types';
 
 vi.mock('../workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('../workspace-api');
@@ -313,6 +314,53 @@ describe('useConversationMemory — the fix ledger', () => {
     act(() => result.current.undoForget?.(original));
     expect(result.current.rows).toContainEqual(originalLearned);
     expect(events).toHaveBeenCalledTimes(1);
+  });
+
+  /** `recordUndone` for a change the agent made because it was asked to, in a list that has `listed`. */
+  async function undoneIn(listed: FactMemoryStatement[], change: MemoryChanged) {
+    const stream = controllableStream();
+    recall.mockResolvedValueOnce(page(...listed));
+    const { result } = mount();
+    await waitFor(() => expect(events).toHaveBeenCalled());
+    const undo = () => act(async () => result.current.recordUndone({ turnId: 't1', change }));
+    return { stream, result, undo, ids: () => result.current.rows.map((r) => r.row.id) };
+  }
+
+  it('a change undone under a reply: what it wrote goes, and what it took out comes back, as nothing new', async () => {
+    const { result, undo, ids } = await undoneIn([st('z'), st('b')], { kind: 'fixed', before: [st('a')], after: st('b') });
+    recall.mockResolvedValueOnce(page(st('z'), st('a')));
+    await undo();
+    expect(ids()).toEqual(['z', 'a']);
+    expect(result.current.undone).toHaveLength(1);
+    expect(result.current.unseen).toBe(0);
+    expect(result.current.announcement).toBeNull();
+    expect(result.current.rows.every((r) => r.batch === 0)).toBe(true);
+    expect(events).toHaveBeenCalledTimes(1);
+  });
+
+  it('a saved memory undone under a reply goes, and nothing is read for it', async () => {
+    const { undo, ids } = await undoneIn([st('z'), st('b')], { kind: 'saved', before: [], after: st('b') });
+    await undo();
+    expect(ids()).toEqual(['z']);
+    expect(recall).toHaveBeenCalledTimes(1);
+  });
+
+  it('that read brings back only that; anything else new still comes as its own batch', async () => {
+    const { stream, result, undo, ids } = await undoneIn([], { kind: 'forgot', before: [st('a')] });
+    recall.mockResolvedValue(page(st('a'), st('new')));
+    await undo();
+    expect(ids()).toEqual(['a']);
+    await stream.push({ kind: 'activity', state: 'recorded', statementIds: ['new'] });
+    await waitFor(() => expect(ids()).toEqual(['new', 'a']));
+    expect(result.current.unseen).toBe(1);
+  });
+
+  it('when that read fails, the list stays as it was', async () => {
+    const { result, undo, ids } = await undoneIn([st('z')], { kind: 'forgot', before: [st('a')] });
+    recall.mockRejectedValueOnce(new Error('offline'));
+    await undo();
+    expect(ids()).toEqual(['z']);
+    expect(result.current.status).toBe('ready');
   });
 
   it('keeps the ledger through a retry, and starts over for another conversation', async () => {

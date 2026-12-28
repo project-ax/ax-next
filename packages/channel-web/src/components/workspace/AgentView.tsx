@@ -522,10 +522,10 @@ export function AgentView({
   // The chip's view of the same ledger (TASK-643): only the fixes, as a value
   // that changes when they do rather than with every stream frame.
   const { markSeen: markLearnedSeen, unseen: learnedUnseen } = learned;
-  const { fixes: learnedFixMap, recordFix, undoFix, forgotten, recordForget, undoForget } = learned;
+  const { fixes: learnedFixMap, recordFix, undoFix, forgotten, recordForget, undoForget, undone, recordUndone } = learned;
   const learnedFixes = useMemo<MemoryFixes>(
-    () => ({ fixes: learnedFixMap, recordFix, undoFix, forgotten, recordForget, undoForget }),
-    [learnedFixMap, recordFix, undoFix, forgotten, recordForget, undoForget],
+    () => ({ fixes: learnedFixMap, recordFix, undoFix, forgotten, recordForget, undoForget, undone, recordUndone }),
+    [learnedFixMap, recordFix, undoFix, forgotten, recordForget, undoForget, undone, recordUndone],
   );
   // Below `lg`, opening the Memory sheet is what counts as having seen it.
   useEffect(() => {

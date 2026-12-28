@@ -27,6 +27,7 @@ import {
   memoryFixLabel,
   memoryStatementText,
   memoryUndoFixLabel,
+  memoryUndoLabel,
   LEARNED_FROM_MY_REPLY,
   LEARNED_FROM_YOUR_MESSAGE,
   learnedSourceLabel,
@@ -55,6 +56,7 @@ vi.mock('@/lib/workspace-api', async () => {
       memoryEvents: vi.fn(),
       correctMemory: vi.fn(),
       uncorrectMemory: vi.fn(),
+      unforgetMemory: vi.fn(),
     },
   };
 });
@@ -64,6 +66,7 @@ const recall = vi.mocked(workspaceApi.recallMemory);
 const events = vi.mocked(workspaceApi.memoryEvents);
 const correct = vi.mocked(workspaceApi.correctMemory);
 const uncorrect = vi.mocked(workspaceApi.uncorrectMemory);
+const unforget = vi.mocked(workspaceApi.unforgetMemory);
 
 const quill: WorkspaceAgent = {
   id: 'a-quill',
@@ -470,6 +473,60 @@ describe('AgentView — the memories under an answer and the rail share one set 
     await screen.findByRole('button', { name: memoryFixLabel('Boston') });
     fireEvent.click(screen.getAllByRole('button', { name: MEMORIES_USED })[0]!);
     expect(within(await usedIn(1)).getByRole('button', { name: memoryFixLabel('Boston') })).toBeTruthy();
+  });
+
+  it('what a reply changed and is undone there is so in the rail, and in the lists of the other replies', async () => {
+    const denver = st('m2', { value: 'Denver', sourceTurnId: 't3' });
+    withAnswers(
+      { kind: 'user', id: 't3', text: 'No, I moved to Denver' },
+      { kind: 'agent', id: 't4', text: 'Got it.', at: '2026-09-28T06:39:00.000Z', memoryChanged: [{ kind: 'fixed', before: [boston], after: denver }] },
+    );
+    recall.mockResolvedValue({ statements: [denver], degraded: [] });
+    renderView();
+    const railEl = await rail();
+    await within(railEl).findByText(memoryStatementText(denver));
+
+    recall.mockResolvedValue({ statements: [boston], degraded: [] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Memory updated' }));
+    fireEvent.click(screen.getByRole('button', { name: memoryUndoFixLabel('Denver') }));
+    await screen.findByRole('button', { name: 'Memory undone' });
+    expect(uncorrect).toHaveBeenCalledWith('a-quill', { id: 'm2', restore: 'm1' });
+    expect(await within(railEl).findByText(bostonText)).toBeTruthy();
+    expect(within(railEl).queryByText(memoryStatementText(denver))).toBeNull();
+    // Old news: it is not announced as learned, nor counted.
+    expect(screen.queryByText(learnedAnnouncement(1))).toBeNull();
+  });
+
+  it('a memory that a reply saved and that is fixed in the rail since then has no Undo under that reply', async () => {
+    const denver = st('m2', { value: 'Denver', sourceTurnId: 't3' });
+    withAnswers({ kind: 'agent', id: 't4', text: 'Got it.', at: '2026-09-28T06:39:00.000Z', memoryChanged: [{ kind: 'fixed', before: [boston], after: denver }] });
+    recall.mockResolvedValue({ statements: [denver], degraded: [] });
+    renderView();
+    const railEl = await rail();
+    fireEvent.click(await within(railEl).findByRole('button', { name: memoryFixLabel(memoryStatementText(denver)) }));
+    await saveFix('Reno');
+    fireEvent.click(screen.getByRole('button', { name: 'Memory updated' }));
+    expect(screen.getByRole('dialog', { name: 'Memory updated' })).toHaveTextContent('Denver');
+    expect(screen.queryByRole('button', { name: memoryUndoFixLabel('Denver') })).toBeNull();
+  });
+
+  it('what was undone stays undone when a read that was on its way still says it isn’t', async () => {
+    const forgot: ThreadMessage = { kind: 'agent', id: 't2', text: 'Forgotten.', at: '2026-09-28T06:38:00.000Z', memoryChanged: [{ kind: 'forgot', before: [boston] }] };
+    const thread = (...more: ThreadMessage[]) => detail({ thread: [{ kind: 'user', id: 't1', text: 'Forget where I live' }, forgot, ...more] });
+    setViewport(false);
+    recall.mockResolvedValue({ statements: [], degraded: [] });
+    unforget.mockResolvedValue({ restored: ['m1'] });
+    agentMock.mockResolvedValue(thread());
+    const { again } = renderView();
+    fireEvent.click(await screen.findByRole('button', { name: 'Memory forgotten' }));
+    let land = () => {};
+    agentMock.mockReturnValue(new Promise((done) => { land = () => done(thread({ kind: 'user', id: 't3', text: 'Thanks' })); }));
+    again({ version: 1 });
+    fireEvent.click(screen.getByRole('button', { name: memoryUndoLabel('Boston') }));
+    await screen.findByRole('button', { name: 'Memory undone' });
+    await act(async () => land());
+    expect(await screen.findByText('Thanks')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Memory undone' })).toBeTruthy();
   });
 
   it('the list stays open, with its undo, while the chat is read again and another reply comes in', async () => {
