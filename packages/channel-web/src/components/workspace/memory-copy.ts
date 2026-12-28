@@ -322,7 +322,7 @@ export const MEMORY_CHANGE_UNDO_PARTLY: AgentLine = ['', ' remembers some of thi
 /** There was nothing of this change left to undo: the memory was fixed or forgotten since, or it is gone. */
 export const MEMORY_CHANGE_LEFT_AS_IS = 'This changed again since, so we left it as it is.';
 
-/** The server did what was asked, and then the chat couldn't be read again to see what came of it. */
+/** The chat couldn't be read after an Undo, or what it says of the change isn't what the Undo answered. */
 export const MEMORY_CHANGE_UNCHECKED = 'We couldn’t check whether that worked.';
 
 /** Which of a reply's changes its Undo is for. */

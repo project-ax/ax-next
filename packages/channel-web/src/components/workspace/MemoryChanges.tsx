@@ -6,7 +6,9 @@
  *
  * WHAT CAME OF AN UNDO IS READ, NOT WORKED OUT. The same memory can have been fixed or forgotten since, in the rail, in
  * settings or by a later reply, and then nothing is changed back. So once the server has answered, the chat is read again,
- * and what is said here is what that read says of the change (`ReadChange`). Undo is busy until then.
+ * and what is said here is what that read says of the change (`ReadChange`). Undo is busy until then. When the server did
+ * what was asked and the read doesn't show it, nobody knows, and that is what is said: the server marks nothing when it
+ * can't read the memories.
  *
  * WHAT IS SAID, AND BY WHOM. Each outcome once, as for a page Fix (TASK-651). The line that takes Undo's place gets the
  * keyboard Undo had, and that says it. When the keyboard has gone elsewhere it stays there, and the announcer says it.
@@ -39,6 +41,8 @@ import {
 interface Undoing {
   isBusy: boolean;
   failure?: AgentLine | undefined;
+  /** The server answered once that it did all that was asked. Asked again, it answers that it did nothing. */
+  hasWorked?: boolean | undefined;
   /** The forgotten memories that are still to come back, once some have. */
   rest?: string[] | undefined;
 }
@@ -48,22 +52,27 @@ function idOf(row: MemoryUsedStatement | undefined): string {
   return row.id;
 }
 
-/** Asks for a change to be undone. The forgotten memories that are still to come back, once some have. */
-async function takeBack(agentId: string, { kind, before, after }: MemoryChanged, rest: string[] | undefined): Promise<string[] | undefined> {
+/** Asks for a change to be undone, or for the `rest` of it. */
+async function takeBack(
+  agentId: string,
+  { kind, before, after }: MemoryChanged,
+  rest: string[] | undefined,
+): Promise<Pick<Undoing, 'hasWorked' | 'rest'>> {
   switch (kind) {
     case 'forgot': {
       const ids = rest ?? before.map((row) => row.id);
       const { restored } = await workspaceApi.unforgetMemory(agentId, ids);
       const left = ids.filter((id) => !restored.includes(id));
-      if (left.length === ids.length) return rest;
-      return left.length > 0 ? left : undefined;
+      if (left.length === 0) return { hasWorked: true };
+      return { rest: left.length === ids.length ? rest : left };
     }
-    case 'fixed':
-      await workspaceApi.uncorrectMemory(agentId, { id: idOf(after), restore: idOf(before[0]) });
-      return undefined;
+    case 'fixed': {
+      const { undone } = await workspaceApi.uncorrectMemory(agentId, { id: idOf(after), restore: idOf(before[0]) });
+      return { hasWorked: undone };
+    }
     case 'saved':
       await workspaceApi.forgetMemory(agentId, [idOf(after)]);
-      return undefined;
+      return { hasWorked: true };
   }
 }
 
@@ -110,14 +119,19 @@ export function useMemoryUndo({
     if (was?.isBusy === true) return;
     put(change, { ...was, isBusy: true });
     landed.current.delete(change.id);
-    let rest = was?.rest;
+    let { hasWorked, rest } = was ?? {};
     const fail = (failure: AgentLine) => {
-      put(change, { isBusy: false, failure, rest });
+      put(change, { isBusy: false, failure, hasWorked, rest });
       onFailed(agentLineText(failure, agentName));
     };
-    const stands = () => fail(rest === undefined ? MEMORY_CHANGE_UNDO_FAILED[change.kind] : MEMORY_CHANGE_UNDO_PARTLY);
+    const stands = () => {
+      if (hasWorked === true) return fail(MEMORY_CHANGE_UNCHECKED);
+      fail(rest === undefined ? MEMORY_CHANGE_UNDO_FAILED[change.kind] : MEMORY_CHANGE_UNDO_PARTLY);
+    };
     try {
-      rest = await takeBack(agentId, change, rest);
+      const answer = await takeBack(agentId, change, rest);
+      hasWorked = hasWorked === true || answer.hasWorked;
+      rest = answer.rest;
     } catch (e) {
       logRequestFailure(e, 'memory-undo');
       return stands();

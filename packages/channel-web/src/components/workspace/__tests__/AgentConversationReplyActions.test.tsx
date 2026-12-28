@@ -520,6 +520,7 @@ describe('a reply that changed something in memory because it was asked to', () 
 
   describe('what it says then is what the chat says when it is read again', () => {
     const SINCE = 'This changed again since, so we left it as it is.';
+    const UNCHECKED = 'We couldn’t check whether that worked.';
 
     // Somebody fixed or forgot that memory since: there was nothing of ours left to undo.
     it.each<[string, MemoryChanged]>([['forgot', forgot], ['fixed', fixed], ['saved', saved]])('what it %s changed again since', async (_kind, change) => {
@@ -566,8 +567,7 @@ describe('a reply that changed something in memory because it was asked to', () 
     it.each<[string, MemoryChanged, string]>([
       ['forgot', forgot, 'We could not bring that memory back, so it is still forgotten.'],
       ['fixed', fixed, 'We could not undo that fix, so the new version is still in place.'],
-      ['saved', saved, 'We could not undo that, so Quill still remembers it.'],
-    ])('what it %s stands as it did', async (_kind, change, failure) => {
+    ])('what it %s stands as it did, when nothing was done', async (_kind, change, failure) => {
       unforget.mockResolvedValue({ restored: [] });
       uncorrect.mockResolvedValue({ undone: false });
       readAgain = () => ({});
@@ -576,6 +576,47 @@ describe('a reply that changed something in memory because it was asked to', () 
       await press(undo());
       expect(within(popover()).getByRole('alert')).toHaveTextContent(failure);
       expect(within(popover()).getByRole('button', { name: 'Try again' })).toHaveFocus();
+    });
+
+    // The server says so when it can't read the memories. The Undo may well have worked, so nobody is told that it didn't.
+    it.each<[string, MemoryChanged]>([['forgot', forgot], ['fixed', fixed], ['saved', saved]])(
+      'what it %s stands as it did, though the Undo worked: it couldn’t be checked',
+      async (_kind, change) => {
+        readAgain = () => ({});
+        renderThread([person, reply(change)]);
+        open();
+        await press(undo());
+        expect(within(popover()).getByRole('alert')).toHaveTextContent(UNCHECKED);
+        expect(popover()).not.toHaveTextContent(/could not/);
+        expect(within(popover()).getByRole('button', { name: 'Try again' })).toHaveFocus();
+      },
+    );
+
+    // To an Undo of what isn't forgotten or fixed any more, the server answers that it did nothing.
+    it.each<[string, () => void]>([
+      ['does nothing', () => unforget.mockResolvedValue({ restored: [] })],
+      ['fails', () => unforget.mockRejectedValue(new Error('offline'))],
+    ])('that is still so when pressing again %s', async (_what, next) => {
+      readAgain = () => ({});
+      renderThread([person, reply(forgot)]);
+      open();
+      await press(undo());
+      next();
+      await press(within(popover()).getByRole('button', { name: 'Try again' }));
+      expect(unforget).toHaveBeenCalledTimes(2);
+      expect(within(popover()).getByRole('alert')).toHaveTextContent(UNCHECKED);
+      expect(popover()).not.toHaveTextContent(/still forgotten/);
+    });
+
+    it('nor is it known when the rest came back too', async () => {
+      readAgain = () => ({});
+      renderThread([person, reply(forgot)]);
+      open();
+      unforget.mockResolvedValueOnce({ restored: ['m1'] });
+      await press(undo());
+      await press(within(popover()).getByRole('button', { name: 'Try again' }));
+      expect(unforget).toHaveBeenLastCalledWith('a1', ['m2']);
+      expect(within(popover()).getByRole('alert')).toHaveTextContent(UNCHECKED);
     });
 
     it('some came back: it says that, and pressing again asks for the rest', async () => {
@@ -604,7 +645,7 @@ describe('a reply that changed something in memory because it was asked to', () 
       open();
       readAgain = () => 'unread';
       await press(undo());
-      expect(within(popover()).getByRole('alert')).toHaveTextContent('We couldn’t check whether that worked.');
+      expect(within(popover()).getByRole('alert')).toHaveTextContent(UNCHECKED);
       expect(icon()).toHaveAccessibleName('Memory updated');
       readAgain = () => ({ undone: true });
       await press(within(popover()).getByRole('button', { name: 'Try again' }));
