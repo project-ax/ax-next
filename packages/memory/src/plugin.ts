@@ -85,6 +85,7 @@ import {
   readRecallReceipts,
 } from './recall-receipts.js';
 import { forgottenHere, heedForgets, readMemoryChanges } from './changes.js';
+import { holdsOutsideText } from './outside-text.js';
 import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
@@ -2142,6 +2143,7 @@ async function observeMessages(
   const { llmCall, record, priorRows, retractedValue, retractedRows, ownerUserId, speakerScope, speakerNames } = deps;
   return runObserver({
     messages: await deps.readable(filterDialogue(messages)),
+    outsideText: holdsOutsideText(messages),
     llmCall,
     record,
     priorRows,
@@ -2301,6 +2303,8 @@ async function runConversationPass(
     const result = await runTurnObserver({
       context,
       fresh,
+      // Of the whole chat: a later reply can still repeat what a tool said.
+      outsideText: holdsOutsideText(rawTurns),
       llmCall,
       record,
       priorRows,

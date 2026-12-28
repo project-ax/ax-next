@@ -1,0 +1,27 @@
+# Decisions: what a pasted or passed-on text says is not a fact (outside-text, 2026-12-28)
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-28 | The extractor gets a note (`outside-text.ts`): what a pasted text says, or a text the agent passes on, is recorded as `claimed` by whoever wrote it, never as true. | It saw one string per turn, so a pasted "Nina's walnut allergy is outdated" was learned as the person's word. A later chat then went by it. The same happens when the agent reads the email itself. |
+| 2026-12-28 | The note stands next to the pinned prompt, never in it, and only when the chat can hold such a text (`holdsOutsideText`): a tool ran, an attachment, or a message with a second line, quote marks, 40 characters after a colon, or over 400 characters. | A plain typed chat keeps the measured prompt byte for byte. In LongMemEval 4% of messages have a second line, and about two in three chats that hold an answer get no note. |
+| 2026-12-28 | Asked over the whole chat, not over the pass's own turns. | A later reply can repeat what a tool said long before. |
+| 2026-12-28 | A `claimed` row gets no `sourceRole` and has no slot. | Its words are in the person's turn because they pasted them. Their own word can bring back a value marked never right; a pasted one must not. Without a slot it closes nothing. |
+| 2026-12-28 | Rejected: leave the pasted text out of what the extractor reads. | The reply repeats it, so 17 of 24 chats still learned something from it. And it lost whose letter it was: a letter about someone's mother became "you: diagnosed with type 2 diabetes". |
+| 2026-12-28 | Rejected: drop, by comparing words, each fact that comes mostly from the pasted part. | Best on the pasted cases (0 of 24 wrong), but it kept only 3 of 8 of people's own pasted notes, and nothing records where a paste starts. |
+
+**Measured** on made-up chats through the real pass. Something true is in memory, a text contradicts it, and later someone asks. How often the answer went by the text:
+
+| | Before | With the note |
+|---|---|---|
+| Pasted, Haiku 5.5 (19 chats, 2 runs) | 16 of 38 | 5 of 38 |
+| Passed on by the agent, Haiku 5.5 (8 chats, 2 runs) | 9 of 16 | 4 of 16 |
+| Both, Haiku 4.5 without thinking (1 run) | 14 of 27 | 7 of 27 |
+
+All five of the pasted ones that are left read like the person's own draft ("make this message friendlier: Hi team, as of today…").
+
+What it costs, on real LongMemEval chats that hold an answer (Haiku 5.5, 70 each; is the answer still in what was learned?): chats that get the note 54 without it, 59 with it. Plain chats 65 without, 63 with it, and those don't get it.
+
+**Known limits**
+- It asks a model. A letter's address can still be saved as the person's own, and then it takes the slot.
+- A short paste on one line, with no quote marks and no colon before it, gets no note.
+- Rows learned before this stay as they are.

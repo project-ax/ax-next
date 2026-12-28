@@ -4,6 +4,7 @@ import { attributeFacts, attributeSpeakers } from './attribution.js';
 import { speakerSubject, type SpeakerScope } from './audience.js';
 import { extractFacts, type ExtractedFact, type LlmCallFn } from './extract.js';
 import { dropNegatedFacts } from './negation.js';
+import { CLAIMED, OUTSIDE_TEXT_NOTE } from './outside-text.js';
 import { isAgentContextSelfReport, isTurnNarration } from './self-report.js';
 import { deriveSlot, type Slot } from './slots.js';
 import {
@@ -323,6 +324,12 @@ export interface RunObserverInput {
    * does not change with it.
    */
   statementConversationId?: string | undefined;
+  /**
+   * Whether the chat can hold words that are nobody's in it, such as a pasted
+   * email (`outside-text.ts`'s `holdsOutsideText`, over the raw turns).
+   * Required, so a caller can't forget it.
+   */
+  outsideText: boolean;
   /** Model id passed verbatim to `llm:call:<provider>`. */
   model: string;
   /** Injected for deterministic tests. */
@@ -429,7 +436,13 @@ async function extractAndRecord(
   let extraction;
   try {
     extraction = await raceTimeout(
-      extractFacts({ llmCall: input.llmCall, dialogue, now, model: input.model }),
+      extractFacts({
+        llmCall: input.llmCall,
+        dialogue,
+        now,
+        model: input.model,
+        note: input.outsideText ? OUTSIDE_TEXT_NOTE : undefined,
+      }),
       input.timeoutMs,
     );
   } catch (err) {
@@ -884,8 +897,10 @@ export function toStatements(
       // Provenance only (TASK-648), same source as `sourceTurnId`. An explicit
       // allowlist rather than a copy: the fact object passed through the
       // extractor's parse, so nothing but these two literals may reach the
-      // store under this name.
-      ...(fact.sourceRole === 'user' || fact.sourceRole === 'assistant'
+      // store under this name. Not for a claim: its words are in the person's
+      // turn because they pasted them, and their own word can bring back a
+      // value they had marked never right.
+      ...(fact.predicate !== CLAIMED && (fact.sourceRole === 'user' || fact.sourceRole === 'assistant')
         ? { sourceRole: fact.sourceRole }
         : {}),
       ...(fact.kind !== undefined ? { kind: fact.kind } : {}),

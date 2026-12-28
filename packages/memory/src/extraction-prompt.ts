@@ -110,14 +110,18 @@ export const EXTRACTION_SYSTEM_PROMPT = [
  * The per-batch user message. `now` is the extractor's clock; `dialogue` is
  * the filtered transcript (see `transcript.ts` — user and assistant turns
  * only, string content only).
+ *
+ * `note` is not part of the pinned prompt: a chat that can hold outside text
+ * gets one (`outside-text.ts`), and without it this is the measured text.
  */
-export function buildExtractionPrompt(dialogue: string, now: string): string {
+export function buildExtractionPrompt(dialogue: string, now: string, note?: string): string {
   return [
     `Current time: ${now}`,
     "",
     "Reply with ONLY a JSON object of exactly this shape (no prose, no code fences):",
     '{"facts": [{"network": "world" | "experience" | "opinion", "subject": "<snake_case entity>", "predicate": "<snake_case relation>", "object": "<concise statement>", "validStart": "<ISO-8601 UTC date-time>", "invalidatesPrevious": <true|false>}]}',
     "",
+    ...(note !== undefined ? [note, ""] : []),
     "Dialogue transcript:",
     dialogue,
   ].join("\n");

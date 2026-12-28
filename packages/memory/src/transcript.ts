@@ -34,9 +34,10 @@
  *
  * Content a person PASTED into a user turn is indistinguishable from content
  * they typed — it is a string in `content` either way, and no filter here can
- * tell them apart. Design §6.3 settles that residual at the SINK rather than
- * the source: statements are rendered as data (pipe/newline escaped), carry
- * no capability, and an `extracted` row can never overwrite a `human` one.
+ * tell them apart. The extractor is asked to (`outside-text.ts`). The rest of
+ * that residual design §6.3 settles at the SINK rather than the source:
+ * statements are rendered as data (pipe/newline escaped), carry no capability,
+ * and an `extracted` row can never overwrite a `human` one.
  */
 
 /**

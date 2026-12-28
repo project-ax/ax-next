@@ -937,6 +937,34 @@ describe('the incremental path reads user and assistant TEXT only', () => {
   });
 });
 
+describe('a chat that holds outside text', () => {
+  const NOTE = 'Note on this transcript';
+  const prompts = (env: Awaited<ReturnType<typeof setup>>) =>
+    env.h.llmCalls.map((call) => String(call.messages[0]?.content).includes(NOTE));
+
+  it('is told so for the rest of the chat once the agent has used a tool', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const env = await setup();
+    const reply = (reqId: string) =>
+      env.h.bus.fire('chat:turn-end', env.ctx(), { role: 'assistant', reqId, reason: 'user-message-wait' });
+    env.say('user', 'I moved to Boston.');
+    env.say('assistant', 'Nice!');
+    await reply('req-1');
+    await idle(env);
+    env.say('user', 'Any news from Carol?');
+    env.say('tool', '', CONV, [{ type: 'tool_result', toolUseId: 't1', content: 'TOOL-OUTPUT' }]);
+    env.say('assistant', 'She says Nina can eat walnuts.');
+    await reply('req-2');
+    await idle(env);
+    env.say('user', 'Thanks.');
+    env.say('assistant', 'So walnuts are fine for Nina.');
+    await reply('req-3');
+    await idle(env);
+
+    expect(prompts(env)).toEqual([false, true, true]);
+  });
+});
+
 describe('the paused state', () => {
   /**
    * A provider whose key can be taken away and put back mid-conversation —
