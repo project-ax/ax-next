@@ -390,14 +390,14 @@ describe('memory:recall-receipts says what changed', () => {
     expect(await env.changes()).toEqual([{ ...saved, undone: true }]);
   });
 
-  it('reads as undone when a saved note was later said never to be right', async () => {
+  it('reads as final when a saved note was corrected later, as never right', async () => {
     const env = await setup();
     const porto = await live(env, 'Porto');
     const saved = await record(env, change('saved', [], porto));
 
     await fix(env, porto, 'Lisbon', 'never-right');
 
-    expect(await env.changes()).toEqual([{ ...saved, undone: true }]);
+    expect(await env.changes()).toEqual([{ ...saved, final: true }]);
   });
 
   it('reads as final when it changed again', async () => {

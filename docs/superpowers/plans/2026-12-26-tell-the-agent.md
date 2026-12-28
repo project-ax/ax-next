@@ -64,8 +64,8 @@ export interface MemoryChange {
   - `two changes at once are both kept`: `Promise.all` of two records reads back both.
   - `says so when it can't be stored`: `storage:set` throws, and so does `recordMemoryChange`.
   - `one person never reads the change of another, under the same conversation id`: no host shares a conversation, so this is a second lock. Neither wipes the other's, and `forgottenHere` has both.
-  - `reads as undone`, after a real Undo through `memory:unforget`, `memory:uncorrect` and `memory:forget`: `forgot` when no `before` row is forgotten any more and one of them is open; `fixed` when the `before` row is open again and `after` isn't; `saved` when the `after` row is forgotten or retracted.
-  - `reads as final when it changed again`: "Porto" fixed to "Lisbon", then "Lisbon" to "Madrid": the first change is `final`, not `undone`. The same for a saved note that was replaced later, for a forgotten memory that came back only as history, and for rows that are gone from the store.
+  - `reads as undone`, after a real Undo through `memory:unforget`, `memory:uncorrect` and `memory:forget`: `forgot` when no `before` row is forgotten any more and one of them is open; `fixed` when the `before` row is open again and `after` isn't; `saved` when the `after` row is forgotten.
+  - `reads as final when it changed again`: "Porto" fixed to "Lisbon", then "Lisbon" to "Madrid": the first change is `final`, not `undone`. The same for a saved note that was replaced or marked never right later, for a forgotten memory that came back only as history, and for rows that are gone from the store.
   - `only ids from this chat's own search`: `recalledStatements` refuses an unknown id, an id from another recall, and a recall from another conversation.
 - [ ] **Step 2: Run them.** `pnpm --filter @ax/memory exec vitest run src/__tests__/changes.test.ts`. Expected: FAIL, module not found.
 - [ ] **Step 3: Implement.** One write queue per key, shared with the receipts recorder. Take the row states for `undone` and `final` from one full read (`readAllRows`), and only when there is a change to look up.

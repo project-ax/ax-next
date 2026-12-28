@@ -238,8 +238,9 @@ function since(
   const now = change.after && rows.get(change.after.id);
   if (now === undefined) return { final: true };
   if (change.kind === 'saved') {
-    if (now.closedBy !== undefined) return { final: true };
-    return now.until !== undefined ? { undone: true } : {};
+    if (now.until === undefined) return {};
+    // Its Undo is a Forget. Replaced, or marked never right, it was corrected.
+    return isForgotten(now) ? { undone: true } : { final: true };
   }
   const old = rows.get(change.before[0]!.id);
   if (old === undefined) return { final: true };
