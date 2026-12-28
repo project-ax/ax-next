@@ -5,8 +5,8 @@ import { MEMORY_CONVERSATION_ACTIVITY_HOOK } from '../activity.js';
 import { MEMORY_FIX_TOOL_HOOK, MEMORY_FORGET_TOOL_HOOK } from '../change-tools.js';
 import { sinceLastForget, stillForgotten } from '../changes.js';
 import type { ExportFact } from '../export-render.js';
-import { scanFacts } from '../facts-scan.js';
-import { OBSERVER_FAILED_EVENT } from '../failure.js';
+import { FACTS_SCAN_HOOK, scanFacts } from '../facts-scan.js';
+import { OBSERVER_FAILED_EVENT, OBSERVER_RUN_EVENT } from '../failure.js';
 import { cursorKey } from '../incremental.js';
 import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
@@ -460,6 +460,9 @@ it('a Forget while the model is reading: nothing of it is saved, and the next pa
   expect(await env.open()).toEqual([]);
   expect(env.cursor()).toBe(2);
   expect(eventsNamed(env.h.logs, OBSERVER_FAILED_EVENT)).toEqual([]);
+  // The log says why: these were no copies of anything saved.
+  const [run] = eventsNamed(env.h.logs, OBSERVER_RUN_EVENT);
+  expect(run!.bindings).toMatchObject({ outcome: 'skipped', reason: 'forgotten-meanwhile', twins: 0, retracted: 2 });
 
   env.learns(['has_pet', 'a dog named Rex']);
   await env.exchange('I have a new dog, Rex.', 'Congratulations!');
@@ -561,18 +564,31 @@ async function row(env: Env, relation: string, provenance: 'agent' | 'extracted'
 }
 
 describe("if the changes can't be read, the pass waits", () => {
-  it.each([
-    ['before the model is asked', 0, 1],
-    ['when it has answered', 1, 2],
-  ])('%s', async (_label, skip, calls) => {
+  /** Nothing can read every row until the answer is called. */
+  const breakRows = (env: Env): (() => void) => {
+    const real = env.h.bus.call.bind(env.h.bus);
+    const spy = vi.spyOn(env.h.bus, 'call').mockImplementation(async (hook, c, input) => {
+      if (hook === FACTS_SCAN_HOOK) throw new Error('the store said Seattle');
+      return real(hook, c, input);
+    });
+    return () => spy.mockRestore();
+  };
+
+  it.each<[string, (env: Env) => (() => void) | void, number]>([
+    ['before the model is asked', (env) => env.breakChanges({ skip: 0, times: 1 }), 1],
+    ['when it has answered', (env) => env.breakChanges({ skip: 1, times: 1 }), 2],
+    // The list can be read, but not which of its memories are still forgotten.
+    ['when it has answered, and the memories themselves', breakRows, 2],
+  ])('%s', async (_label, breakIt, calls) => {
     const env = await setup();
     await save(env, 'Seattle');
     env.learns(['hometown', 'Seattle'], ['works_at', 'Globex']);
     await forgetSeattle(env);
     await env.exchange('I work at Globex in Seattle.', 'I see.');
-    env.breakChanges({ skip, times: 1 });
+    const mend = breakIt(env);
 
     await env.pass();
+    mend?.();
 
     expect(await env.open()).toEqual([]);
     expect(env.cursor()).toBeUndefined();

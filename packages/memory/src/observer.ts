@@ -115,14 +115,17 @@ export type ObserverResult =
    */
   | { kind: 'skipped'; reason: 'only-negations'; negated: number }
   /**
-   * Every fact restated something the agent or the person had already saved
-   * in this conversation (TASK-641, `twins.ts`), or a value the person had
-   * marked never right (TASK-654). Ordinary: the first IS in memory, once,
-   * under the higher tier; the second is what the person asked for.
+   * `only-twins`: every fact restated something the agent or the person had
+   * already saved in this conversation (TASK-641, `twins.ts`), or a value the
+   * person had marked never right (TASK-654). Ordinary: the first IS in memory,
+   * once, under the higher tier; the second is what the person asked for.
+   *
+   * `forgotten-meanwhile`: the person had something forgotten in this
+   * conversation while the model was reading it (see {@link SavableFn}).
    */
   | {
       kind: 'skipped';
-      reason: 'only-twins';
+      reason: 'only-twins' | 'forgotten-meanwhile';
       twins: number;
       /** Restatements of a value marked never right (TASK-654), or dropped because of a Forget. */
       retracted: number;
@@ -271,8 +274,11 @@ export type RetractedRowsFn = () => Promise<PriorRow[]>;
  * CLOSED: it throws when it can't tell, and then nothing is saved. A Forget that
  * comes undone in the chat that asked for it is the worse mistake, and the next
  * pass tries again.
+ *
+ * `undefined`: something was forgotten since the pass read the chat, so none of
+ * it may be saved.
  */
-export type SavableFn = (statements: readonly ObserverStatement[]) => Promise<ObserverStatement[]>;
+export type SavableFn = (statements: readonly ObserverStatement[]) => Promise<ObserverStatement[] | undefined>;
 
 export interface RunObserverInput {
   /** `chat:end`'s `outcome.messages`, untrusted and unfiltered. */
@@ -470,15 +476,16 @@ async function extractAndRecord(
 
   const checked = await withoutTwins(input, mapped.statements);
   const { twins, twinCheck, twinCheckError } = checked;
-  const statements =
+  const savable =
     input.savable === undefined || checked.statements.length === 0
       ? checked.statements
       : await input.savable(checked.statements);
+  const statements = savable ?? [];
   const retracted = checked.retracted + checked.statements.length - statements.length;
   if (statements.length === 0) {
     return {
       kind: 'skipped',
-      reason: 'only-twins',
+      reason: savable === undefined ? 'forgotten-meanwhile' : 'only-twins',
       twins,
       retracted,
       twinCheck,

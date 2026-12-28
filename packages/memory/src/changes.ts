@@ -280,6 +280,10 @@ export async function readMemoryChanges(
  * Everything forgotten in a conversation, whoever asked. For the pass that
  * learns from the chat afterwards, and nothing else: it crosses people.
  * Throws when the list can't be read, so that pass can wait.
+ *
+ * A list of the wrong shape or version throws every time. So that chat teaches
+ * nothing any more, and each pass over it logs one warning. Better than
+ * learning back what may be on it.
  */
 export async function forgottenHere(
   bus: HookBus,
@@ -302,6 +306,12 @@ export async function forgottenHere(
  * too. A reply is stored when it is done, so if the person went on meanwhile,
  * their message comes before it. Of a turn with no time nothing says that it
  * came after, so it is left out.
+ *
+ * This compares two clocks: the database's, which stamps a turn, and the
+ * host's, which stamps a Forget. With the database's ahead, by more than the
+ * time between the message that asked and the Forget, that message is read.
+ * With it behind, what was said right after the Forget is lost, for as long as
+ * the two are apart. At the same moment counts as before the Forget.
  */
 export function sinceLastForget<T extends DialogueTurn & { createdAt?: string }>(
   turns: readonly T[],
@@ -348,15 +358,16 @@ export function stillForgotten(forgets: readonly MemoryChange[], rows: readonly 
 /**
  * What one pass may read, and what it may save of it, in a chat where something
  * may have been forgotten. Both read the list of changes themselves, because a
- * Forget can come while the model is reading. Both throw when they can't, and
- * then the pass waits: nothing is saved, and the next one reads the same turns.
+ * Forget can come while the model is reading: then `savable` answers
+ * `undefined`. Both throw when they can't, and then the pass waits: nothing is
+ * saved, and the next one reads the same turns.
  */
 export function heedForgets(
   forgets: () => Promise<readonly MemoryChange[]>,
   allRows: () => Promise<readonly ExportFact[]>,
 ): {
   readable: <T extends DialogueTurn & { createdAt?: string }>(turns: readonly T[]) => Promise<T[]>;
-  savable: <S extends { value: string }>(statements: readonly S[]) => Promise<S[]>;
+  savable: <S extends { value: string }>(statements: readonly S[]) => Promise<S[] | undefined>;
 } {
   let known: ReadonlySet<string> = new Set();
   return {
@@ -369,7 +380,7 @@ export function heedForgets(
       const made = await forgets();
       if (made.length === 0) return [...statements];
       // A new one: all the pass read came before it.
-      if (made.some((change) => !known.has(change.id))) return [];
+      if (made.some((change) => !known.has(change.id))) return undefined;
       const values = stillForgotten(made, await allRows());
       return statements.filter((s) => !values.some((value) => oneWithinTheOther(s.value, value)));
     },

@@ -579,6 +579,80 @@ describe('memory_fix', () => {
   });
 });
 
+// Measured with the real model: in 4 of 18 fixes it wrote the value with its label, whatever the description says.
+describe('memory_fix takes the label off a value', () => {
+  /** Fix a memory that says "Porto", or `old`, and answer what was saved in its place. */
+  async function saved(about: string, relation: string, value: string, old = 'Porto'): Promise<string> {
+    const env = await setup();
+    const id = await row(env, old, 'agent', { about, relation });
+    expect(await env.fix({ recallId: await search(env, old), id, value, reason: 'changed' })).toMatchObject({ ok: true });
+    const [change] = await env.changes();
+    const now = (await scanFacts(env.h.bus, env.ctx(), {})).find((r) => r.id === change!.after!.id)!;
+    expect(isOpen(now)).toBe(true);
+    // What the page shows, and Undo goes by.
+    expect(change!.after!.value).toBe(now.value);
+    return now.value;
+  }
+
+  it.each([
+    ['the subject and the relation', 'Fellside offsite', 'offsite_city', 'Fellside offsite city: Lisbon', 'Lisbon'],
+    ['a word twice', 'Fellside offsite', 'offsite_city', 'Fellside offsite offsite city: Lisbon', 'Lisbon'],
+    ['the relation alone', 'Fellside offsite', 'offsite_city', 'offsite_city: Lisbon', 'Lisbon'],
+    ['another case', 'fellside_offsite', 'Offsite City', 'FELLSIDE offsite City: Lisbon', 'Lisbon'],
+    ['"user", for a memory about the person', `user:${ALICE}`, 'sister', 'user sister: Priyanka', 'Priyanka'],
+    ['"you", for one about the person', `user:${ALICE}`, 'sister', 'you sister: Priyanka', 'Priyanka'],
+    ['only the first one', 'Fellside offsite', 'offsite_city', 'city: offsite: Lisbon', 'offsite: Lisbon'],
+  ])('%s', async (_label, about, relation, value, left) => {
+    expect(await saved(about, relation, value)).toBe(left);
+  });
+
+  it.each([
+    ['a word that is no part of it', 'Fellside offsite', 'note', 'Deadline: March 19'],
+    ['one word of it that is not', 'Fellside offsite', 'offsite_city', 'New offsite city: Lisbon'],
+    ['"user", where the memory is about something else', 'Fellside offsite', 'offsite_city', 'user city: Lisbon'],
+    ['no words before the colon', 'Fellside offsite', 'offsite_city', '\u{1F389}: Lisbon'],
+    ['a time', 'Fellside offsite', 'starts_at_9', '9:30'],
+    ['nothing after it', 'Fellside offsite', 'offsite_city', 'Offsite city: '],
+    ['a colon further on', 'Fellside offsite', 'offsite_city', 'Lisbon, not the other city: Porto'],
+  ])('and leaves everything else: %s', async (_label, about, relation, value) => {
+    expect(await saved(about, relation, value)).toBe(value);
+  });
+
+  it('nor when the old value starts the same way', async () => {
+    const old = 'offsite_city: Porto';
+    expect(await saved('Fellside offsite', 'offsite_city', 'Offsite city: Lisbon', old)).toBe('Offsite city: Lisbon');
+    await harness?.teardown();
+    // Another label isn't the same way.
+    expect(await saved('Fellside offsite', 'offsite_city', 'Fellside offsite city: Lisbon', old)).toBe('Lisbon');
+  });
+
+  it('before it looks whether the value is the same', async () => {
+    const env = await setup();
+    const id = await row(env, 'Porto', 'agent', { relation: 'offsite_city', about: 'Fellside offsite' });
+    const recallId = await search(env, 'Porto');
+    expect(await env.fix({ recallId, id, value: 'Offsite city: Porto', reason: 'never-right' })).toEqual({
+      ok: false,
+      error: 'invalid-input',
+      message: 'NOT CHANGED: the new value is the same as the old one, so there is nothing to correct.',
+    });
+    expect((await env.rows()).size).toBe(1);
+
+    // A new spelling is a change, whatever the reason.
+    expect(await env.fix({ recallId, id, value: 'Offsite city: porto', reason: 'never-right' })).toMatchObject({ ok: true });
+    expect((await env.rows()).get('Porto')!.neverTrue).toBeUndefined();
+  });
+
+  it('and before it looks whether the value was never right', async () => {
+    const env = await setup();
+    await row(env, 'Porto', 'agent');
+    expect(await swap(env, 'Lisbon', 'never-right')).toMatchObject({ ok: true });
+
+    // Saved with its label, it would show, and Porto would be back in all but name.
+    expect(await swap(env, 'user lives in: Porto', 'changed')).toMatchObject({ ok: false, error: 'forbidden' });
+    expect(await shown(env)).toEqual(['Lisbon']);
+  });
+});
+
 describe('memory_fix, once the write says it worked', () => {
   it.each(['changed', 'never-right'] as const)('takes the place of a memory dated ahead (%s)', async (reason) => {
     const env = await setup();

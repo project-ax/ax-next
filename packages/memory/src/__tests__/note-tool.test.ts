@@ -1833,6 +1833,19 @@ describe('a note and what the person asked for', () => {
       expect(await readMemoryChanges(h.bus, ctx, CONV)).toEqual([]);
     });
 
+    // Nothing to write down, so nothing that can't be: it is saved where a change isn't.
+    it('a note about the time before is never written down as a change', async () => {
+      const { h, failWrites } = await withStorage();
+      await h.remember(ACME);
+      await aMoment();
+      failWrites();
+
+      expect(
+        await note(h, { ...GLOBEX, when: '2020-01-01', asked: true }, h.ctx({ conversationId: CONV })),
+      ).toMatchObject({ ok: true, message: expect.stringMatching(/^Saved as history/) });
+      expect(readRows(h.databasePath).map((row) => row.value).sort()).toEqual(['Acme', 'Globex']);
+    });
+
     it.each([
       ['the same moment', (theirs: string) => theirs],
       ['a later one', () => '2099-01-01'],

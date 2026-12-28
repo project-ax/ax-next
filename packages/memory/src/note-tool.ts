@@ -470,10 +470,11 @@ export async function registerMemoryNote(
         }
         if (!comesBack && (await restatesExtractedRow(ctx, priorRows, access, note))) return { ok: true };
         // Undo for a saved note is a Forget, which takes every copy. So a note
-        // that says what an open row says is no change.
+        // that says what an open row says is no change. Nor is one about the
+        // time before theirs: what memory says is true now stays the same.
         const isNew = !open.some((row) => isCopyOf(row, note));
         const change: MemoryChange | undefined =
-          asked && isNew && hasStorage(bus) && conversationOf(ctx)
+          asked && isNew && !beforeTheirs && hasStorage(bus) && conversationOf(ctx)
             ? { id: randomUUID(), at: new Date().toISOString(), kind: 'saved', before: [] }
             : undefined;
         if (change !== undefined) await recordMemoryChange(bus, ctx, change);
@@ -501,8 +502,8 @@ export async function registerMemoryNote(
           written = added;
         }
         onFactsChanged(ctx);
-        // Closed as it arrived, or behind the person's own: what memory says is
-        // true now didn't change, so there is nothing to undo.
+        // Behind the person's own, or closed as it arrived, which only the
+        // engine can say: then there is nothing to undo after all.
         if (isNew && (beforeTheirs || written.until !== undefined)) {
           if (change !== undefined) await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
           return { ok: true, message: HISTORY_MESSAGE };

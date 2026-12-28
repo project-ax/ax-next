@@ -33,7 +33,7 @@ import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, isRetracted, isRetractedValue, sameValue, savedByPerson } from './profile.js';
 import { recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
-import { isCopyOf } from './twins.js';
+import { isCopyOf, words } from './twins.js';
 import type {
   MemoryChange,
   MemoryCorrectInput,
@@ -178,6 +178,27 @@ function isStorable(value: string): boolean {
   return value.length <= 8192 && !/[^\P{Cc}\t\n]/u.test(value);
 }
 
+const LABEL = /^([^:\n]*):\s+(?=\S)/;
+
+function labelOf(value: string): string[] {
+  return words(LABEL.exec(value)?.[1] ?? '');
+}
+
+/**
+ * The new value without the label a model may write before it, though it is
+ * told not to: "Fellside offsite city: Lisbon", where Lisbon was meant. A label
+ * has only words of the memory's subject and relation. For the person's own,
+ * those include `user`, from the key, and `you`, from the text. Not when the old
+ * value starts the same way: then that is how this memory is written.
+ */
+function withoutLabel(value: string, old: MemoryUsedStatement): string {
+  const label = labelOf(value);
+  const known = new Set(words(`${old.about} ${old.aboutText ?? ''} ${old.relation}`));
+  if (label.length === 0 || !label.every((word) => known.has(word))) return value;
+  if (label.join(' ') === labelOf(old.value).join(' ')) return value;
+  return value.replace(LABEL, '');
+}
+
 /** The row with this id, when it is there and nothing has closed it. */
 function openRow(rows: readonly ExportFact[], id: string): ExportFact | undefined {
   return rows.find((row) => row.id === id && row.until === undefined);
@@ -307,14 +328,15 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
     ) {
       throw new MemoryToolRefusal(FIX, FIX_FIELDS_MESSAGE);
     }
-    const { recallId, id, value, reason } = input;
-    if (!isStorable(value)) throw new MemoryToolRefusal(FIX, FAILURE_MESSAGES['invalid-input']);
+    const { recallId, id, reason } = input;
+    if (!isStorable(input.value)) throw new MemoryToolRefusal(FIX, FAILURE_MESSAGES['invalid-input']);
 
     const access = await accessToChange(bus, ctx, FIX);
     // A fix writes, so it asks what a note asks. Forgetting doesn't: it has to
     // work where memory may not learn.
     const speakerNames = await toolCaptureCheck(bus, ctx, FIX, NOT_FIXED_HERE_MESSAGE);
     const old = (await recalled(bus, ctx, FIX, recallId, [id]))[0]!;
+    const value = withoutLabel(input.value, old);
     // The write is refused in a turn that would file this subject nowhere, or
     // under another key. A never-right fix has closed the old memory by then,
     // so check before anything is.
