@@ -1801,6 +1801,9 @@ describe('@ax/preset-memory canary', () => {
 
     const after = await givenToANewChat();
     expect(after).toEqual({ block: NO_GHENT, search: NO_GHENT, files: NO_GHENT });
+    // Nor are they just empty.
+    const KEPT = expect.stringMatching(/kayaking|a dog named Rex/) as unknown as string;
+    expect(after).toEqual({ block: KEPT, search: KEPT, files: KEPT });
     expect(after.files).toContain('kayaking');
     expect(after.files).toContain('a dog named Rex');
 

@@ -104,7 +104,7 @@ export function relationKey(relation: string): string {
   return relation.toLowerCase().replace(/[\s_-]+/g, ' ').trim();
 }
 
-export function words(text: string): string[] {
+function words(text: string): string[] {
   return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 

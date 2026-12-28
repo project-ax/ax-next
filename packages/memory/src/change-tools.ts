@@ -33,7 +33,7 @@ import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, isRetracted, isRetractedValue, sameValue, savedByPerson } from './profile.js';
 import { recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
-import { isCopyOf, words } from './twins.js';
+import { isCopyOf } from './twins.js';
 import type {
   MemoryChange,
   MemoryCorrectInput,
@@ -180,23 +180,32 @@ function isStorable(value: string): boolean {
 
 const LABEL = /^([^:\n]*):\s+(?=\S)/;
 
+/** With their marks, which `words` in twins.ts drops: without them two Hindi words can look the same. */
+function labelWords(text: string): string[] {
+  return text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+}
+
 function labelOf(value: string): string[] {
-  return words(LABEL.exec(value)?.[1] ?? '');
+  return labelWords(LABEL.exec(value)?.[1] ?? '');
 }
 
 /**
  * The new value without the label a model may write before it, though it is
  * told not to: "Fellside offsite city: Lisbon", where Lisbon was meant. A label
  * has only words of the memory's subject and relation. For the person's own,
- * those include `user`, from the key, and `you`, from the text. Not when the old
- * value starts the same way: then that is how this memory is written.
+ * those include `user`, from the key, and `you`, from the text.
+ *
+ * Not when the old value starts the same way: then that is how this memory is
+ * written. Nor when another label follows, as in "Rex: Monday, Miso: Tuesday":
+ * then each belongs to its own part.
  */
 function withoutLabel(value: string, old: MemoryUsedStatement): string {
   const label = labelOf(value);
-  const known = new Set(words(`${old.about} ${old.aboutText ?? ''} ${old.relation}`));
+  const known = new Set(labelWords(`${old.about} ${old.aboutText ?? ''} ${old.relation}`));
   if (label.length === 0 || !label.every((word) => known.has(word))) return value;
   if (label.join(' ') === labelOf(old.value).join(' ')) return value;
-  return value.replace(LABEL, '');
+  const rest = value.replace(LABEL, '');
+  return /:\s/.test(rest) ? value : rest;
 }
 
 /** The row with this id, when it is there and nothing has closed it. */

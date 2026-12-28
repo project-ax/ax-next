@@ -601,7 +601,7 @@ describe('memory_fix takes the label off a value', () => {
     ['another case', 'fellside_offsite', 'Offsite City', 'FELLSIDE offsite City: Lisbon', 'Lisbon'],
     ['"user", for a memory about the person', `user:${ALICE}`, 'sister', 'user sister: Priyanka', 'Priyanka'],
     ['"you", for one about the person', `user:${ALICE}`, 'sister', 'you sister: Priyanka', 'Priyanka'],
-    ['only the first one', 'Fellside offsite', 'offsite_city', 'city: offsite: Lisbon', 'offsite: Lisbon'],
+    ['a script with marks', 'किला', 'offsite_city', 'किला: दिल्ली', 'दिल्ली'],
   ])('%s', async (_label, about, relation, value, left) => {
     expect(await saved(about, relation, value)).toBe(left);
   });
@@ -614,6 +614,8 @@ describe('memory_fix takes the label off a value', () => {
     ['a time', 'Fellside offsite', 'starts_at_9', '9:30'],
     ['nothing after it', 'Fellside offsite', 'offsite_city', 'Offsite city: '],
     ['a colon further on', 'Fellside offsite', 'offsite_city', 'Lisbon, not the other city: Porto'],
+    ['a value with a label for each part', 'Rex and Miso', 'walk_day', 'Rex: Monday, Miso: Tuesday'],
+    ['a word that differs only in its marks', 'काला', 'offsite_city', 'किला: दिल्ली'],
   ])('and leaves everything else: %s', async (_label, about, relation, value) => {
     expect(await saved(about, relation, value)).toBe(value);
   });
