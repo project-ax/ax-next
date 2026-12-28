@@ -2143,7 +2143,8 @@ async function observeMessages(
   const { llmCall, record, priorRows, retractedValue, retractedRows, ownerUserId, speakerScope, speakerNames } = deps;
   return runObserver({
     messages: await deps.readable(filterDialogue(messages)),
-    outsideText: holdsOutsideText(messages),
+    // The runner sends the text of these and not which tools ran.
+    outsideText: true,
     llmCall,
     record,
     priorRows,

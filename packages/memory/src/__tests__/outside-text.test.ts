@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildExtractionPrompt, extractionFingerprint, EXTRACTION_PROMPT_FINGERPRINT } from '../extraction-prompt.js';
 import { holdsOutsideText, OUTSIDE_TEXT_NOTE } from '../outside-text.js';
 import type { MemoryHarness } from './harness.js';
-import { makeMemoryHarness } from './harness.js';
+import { ALICE, engineRecord, makeMemoryHarness } from './harness.js';
 
 /**
  * A chat can hold words that are nobody's in it: an email the person pasted, a
@@ -22,8 +22,7 @@ describe('holdsOutsideText', () => {
     ['an apostrophe', "I don't eat meat, and Ana's a vegan."],
     ['blank lines around one line', '\n\n  I moved to Boston.  \n\n'],
   ])('is false for %s', (_, text) => {
-    expect(holdsOutsideText([said(text), { role: 'assistant', content: 'Noted.' }])).toBe(false);
-    expect(holdsOutsideText([{ role: 'user', content: text }])).toBe(false);
+    expect(holdsOutsideText([said(text)])).toBe(false);
   });
 
   it.each([
@@ -35,12 +34,11 @@ describe('holdsOutsideText', () => {
     ['a long message', 'word '.repeat(100)],
   ])('is true for %s', (_, text) => {
     expect(holdsOutsideText([said(text)])).toBe(true);
-    expect(holdsOutsideText([{ role: 'user', content: text }])).toBe(true);
   });
 
   it.each([
     ['a tool turn', { role: 'tool', contentBlocks: [{ type: 'tool_result', content: 'x' }] }],
-    ['a tool turn without blocks', { role: 'tool', content: 'x' }],
+    ['a tool turn without blocks', { role: 'tool' }],
     ['a tool call in a reply', { role: 'assistant', contentBlocks: [{ type: 'tool_use', name: 'read' }] }],
     ['an attachment', { role: 'user', contentBlocks: [{ type: 'attachment', path: 'x.txt' }] }],
     ['a block of a kind this build does not know', { role: 'user', contentBlocks: [{ type: 'video' }] }],
@@ -111,13 +109,13 @@ describe('learning from a chat that holds outside text', () => {
     for (const prompt of prompts) expect(prompt).toContain(OUTSIDE_TEXT_NOTE);
   });
 
-  it('says nothing about it in a plain chat', async () => {
+  it("is told so for any chat that only has chat:end's own messages, which don't say if a tool ran", async () => {
     const { prompts } = await chat(
-      [{ role: 'user', content: 'I moved to Boston.' }, { role: 'assistant', content: 'Nice!' }],
+      [{ role: 'user', content: 'Any news from Carol?' }, { role: 'assistant', content: 'Nina can eat walnuts.' }],
       [answer([])],
     );
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).not.toContain('Note on this transcript');
+    expect(prompts[0]).toContain(OUTSIDE_TEXT_NOTE);
   });
 
   it("does not keep a claim as the person's own word", async () => {
@@ -131,5 +129,48 @@ describe('learning from a chat that holds outside text', () => {
     expect(kept).not.toHaveProperty('sourceRole');
     expect(kept).not.toHaveProperty('slot');
     expect(statements.find((row) => row.relation === 'hosts')).toHaveProperty('sourceRole', 'user');
+  });
+
+  describe('of something the person had forgotten, or said was never right', () => {
+    const walnuts = { about: 'nina', relation: 'allergic_to', value: 'walnuts, severe' };
+    const learn = async (gone: Record<string, unknown>, how: 'forget' | 'never-right', facts: unknown[]) => {
+      h = await makeMemoryHarness({}, { llm: () => answer(facts) });
+      const { records } = await engineRecord(h.bus, h.ctx(), [
+        { ...gone, when: '2026-09-01T00:00:00.000Z', provenance: 'extracted', ownerUserId: ALICE } as never,
+      ]);
+      const id = records[0]!.id;
+      if (how === 'forget') await h.forget({ ids: [id] });
+      else await h.correct({ id, about: gone.about, relation: gone.relation, value: 'none', reason: 'never-right' } as never);
+      await h.bus.fire('chat:end', h.ctx({ conversationId: 'another-chat' }), {
+        outcome: { kind: 'complete', messages: [{ role: 'user', content: 'What does this say?' }, { role: 'assistant', content: 'See above.' }] },
+      });
+      await h.settleObserver();
+      const { statements } = await h.bus.call<unknown, { statements: Array<Record<string, unknown>> }>(
+        'memory:facts:scan',
+        h.ctx(),
+        { limit: 50 },
+      );
+      return statements.filter((row) => row.relation === 'claimed').map((row) => row.value);
+    };
+    const says = (object: string, subject = 'carol') => ({ ...claim, subject, object });
+
+    it.each(['forget', 'never-right'] as const)('is not learned, whoever says it, in another chat (%s)', async (how) => {
+      const back = says('in an email: Nina has a severe allergy to walnuts');
+      expect(await learn(walnuts, how, [back])).toEqual([]);
+    });
+
+    it('is not learned from the one it is about', async () => {
+      expect(await learn(walnuts, 'forget', [says('in a message: a severe walnuts allergy', 'nina')])).toEqual([]);
+    });
+
+    it("is not learned when it was about the person, whatever the text calls them", async () => {
+      const home = { about: `user:${ALICE}`, relation: 'lives_in', value: 'Leeds', slot: 'lives_in' };
+      expect(await learn(home, 'forget', [says('in a letter: the customer moved to Leeds', 'council')])).toEqual([]);
+    });
+
+    it('is learned when it is about someone else, or says something else', async () => {
+      const others = ['in an email: Leo has a severe allergy to walnuts', 'in an email: Nina brings the wine'];
+      expect((await learn(walnuts, 'forget', others.map((text) => says(text)))).sort()).toEqual([...others].sort());
+    });
   });
 });

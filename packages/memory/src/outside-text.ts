@@ -13,8 +13,9 @@
  * it, and only for a chat that can hold such a text. A plain typed chat gets
  * the measured prompt, byte for byte.
  *
- * It is a request to a model, not a wall. What stays enforced is what was: a
- * learned row never closes one the person or the agent saved.
+ * It is a request to a model, not a wall. What is enforced: a learned row never
+ * closes one the person or the agent saved, and a claim doesn't bring back what
+ * the person forgot (`twins.ts`'s `claimsWhatIsGone`).
  */
 
 /** The predicate the note asks for. The slot table doesn't know it, so a claim never closes a row. */
@@ -29,10 +30,10 @@ export const OUTSIDE_TEXT_NOTE = [
 ].join('\n');
 
 /**
- * Whether these turns can hold outside text. Takes the raw turns, of the
- * transcript or of `chat:end`: which tools ran is gone after the dialogue
- * filter. Only the kind of a block is read here, never what a tool or a file
- * said.
+ * Whether these turns can hold outside text. Takes the transcript's raw turns:
+ * which tools ran is gone after the dialogue filter. Only the kind of a block is
+ * read here, never what a tool or a file said. `chat:end`'s own messages don't
+ * say which tools ran, so a chat that has only those always gets the note.
  *
  * Better one note too many than one too few, so any tool counts, and so does a
  * kind of block this build doesn't know. A short paste on one line, with no
@@ -41,13 +42,13 @@ export const OUTSIDE_TEXT_NOTE = [
 export function holdsOutsideText(turns: readonly unknown[]): boolean {
   return turns.some((turn) => {
     if (turn === null || typeof turn !== 'object') return false;
-    const { role, content, contentBlocks } = turn as Record<string, unknown>;
+    const { role, contentBlocks } = turn as Record<string, unknown>;
     if (role === 'tool') return true;
     const blocks = (Array.isArray(contentBlocks) ? contentBlocks : []).filter(
       (block): block is Record<string, unknown> => block !== null && typeof block === 'object',
     );
     if (blocks.some(({ type }) => type !== 'text' && type !== 'thinking' && type !== 'redacted_thinking')) return true;
-    return role === 'user' && [content, ...blocks.map(({ text }) => text)].some(canHoldPaste);
+    return role === 'user' && blocks.some(({ text }) => canHoldPaste(text));
   });
 }
 

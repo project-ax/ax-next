@@ -60,6 +60,7 @@
  * a plain object with it.
  */
 
+import { isPersonSubject } from './audience.js';
 import { isForgotten, isRetracted, sameValue } from './profile.js';
 import { PENDING_SLOT } from './slots.js';
 
@@ -388,6 +389,28 @@ export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorR
     if (said.slot !== undefined || forgotten.slot !== undefined) return false;
     if (sameSentence(statement, row)) return true;
     return sameQuestion(said, forgotten) && oneHoldsTheOther(statement, row);
+  });
+}
+
+/**
+ * Whether a claim (`outside-text.ts`) says again what the person FORGOT, or
+ * said was NEVER right. It is filed under whoever wrote the text, so the rules
+ * above, which go by subject and label, can't see it: "nina | allergic_to |
+ * walnuts" comes back as "carol | claimed | in an email: Nina is allergic to
+ * walnuts".
+ *
+ * So it goes by words: every one of the value's, and one of the subject's,
+ * unless that is the person, whom a text calls anything ("the customer"). This
+ * drops too much sooner than too little. What is lost is what somebody else
+ * said.
+ */
+export function claimsWhatIsGone(claim: TwinCandidate, rows: readonly PriorRow[]): boolean {
+  const said = new Set([...parts(claim.value, new Set()), ...words(claim.about)]);
+  return rows.some((row) => {
+    if (!isForgotten(row) && !isRetracted(row)) return false;
+    const value = parts(row.value, new Set());
+    if (value.length === 0 || !value.every((word) => said.has(word))) return false;
+    return isPersonSubject(row.about) || words(relationKey(row.about)).some((word) => said.has(word));
   });
 }
 

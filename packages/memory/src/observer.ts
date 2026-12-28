@@ -8,6 +8,7 @@ import { CLAIMED, OUTSIDE_TEXT_NOTE } from './outside-text.js';
 import { isAgentContextSelfReport, isTurnNarration } from './self-report.js';
 import { deriveSlot, type Slot } from './slots.js';
 import {
+  claimsWhatIsGone,
   dropTwins,
   hasActiveTwin,
   hasForgottenTwin,
@@ -326,8 +327,8 @@ export interface RunObserverInput {
   statementConversationId?: string | undefined;
   /**
    * Whether the chat can hold words that are nobody's in it, such as a pasted
-   * email (`outside-text.ts`'s `holdsOutsideText`, over the raw turns).
-   * Required, so a caller can't forget it.
+   * email (`outside-text.ts`'s `holdsOutsideText`, over the raw turns). `true`
+   * when the caller can't tell. Required, so none can forget it.
    */
   outsideText: boolean;
   /** Model id passed verbatim to `llm:call:<provider>`. */
@@ -602,6 +603,9 @@ async function withoutTwins(
  * guess undoes a Forget. It comes back on purpose instead: Undo, or a note
  * the agent saves, which this check doesn't see (ruling, Vinay 2026-12-26).
  *
+ * Nor does it come back as something a pasted text claims, and the same for a
+ * value marked never right (`claimsWhatIsGone`).
+ *
  * Fails OPEN like the rest of the twin check: a read error keeps every
  * statement and is reported.
  */
@@ -620,6 +624,7 @@ async function withoutRetractedTwins(
   }
   const isDropped = (s: ObserverStatement): boolean =>
     hasForgottenTwin(s, rows) ||
+    (s.relation === CLAIMED && claimsWhatIsGone(s, rows)) ||
     (s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows));
   const drop = new Set(statements.filter(isDropped));
   return {
