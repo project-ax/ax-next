@@ -51,7 +51,7 @@ export function ReplyActions({
         copy={words === '' ? undefined : <CopyReply words={words} onCopied={onCopied} />}
         memories={
           hasMemories ? (
-            <MemoriesUsed used={used} changes={changes} turnId={reply.turnIds[0] ?? reply.id} agent={agent} isOpen={isOpen} onOpenChange={setIsOpen} />
+            <MemoriesUsed used={used} changes={changes} agent={agent} isOpen={isOpen} onOpenChange={setIsOpen} />
           ) : undefined
         }
         time={hasTime ? <Timestamp value={reply.at} format="clock" /> : undefined}

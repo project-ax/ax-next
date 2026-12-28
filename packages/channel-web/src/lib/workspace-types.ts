@@ -1002,6 +1002,8 @@ export interface MemoryUsed {
 
 /** One thing a reply changed in memory. */
 export interface MemoryChanged {
+  /** The same in each read of the chat. */
+  id: string;
   kind: 'saved' | 'fixed' | 'forgot';
   /** What was there: one row for `fixed`, one or more for `forgot`, none for `saved`. */
   before: MemoryUsedStatement[];

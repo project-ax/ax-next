@@ -484,8 +484,8 @@ describe('memory-copy — where a learned row came from (TASK-642)', () => {
 });
 
 describe('memory-copy — what a reply changed because it was asked to', () => {
-  const forgot: MemoryChanged = { kind: 'forgot', before: [boston] };
-  const saved: MemoryChanged = { kind: 'saved', before: [], after: boston };
+  const forgot: MemoryChanged = { id: 'c1', kind: 'forgot', before: [boston] };
+  const saved: MemoryChanged = { id: 'c2', kind: 'saved', before: [], after: boston };
   const undone = (c: MemoryChanged): MemoryChanged => ({ ...c, undone: true });
 
   it('is one word, for what still holds of it', () => {
@@ -507,8 +507,8 @@ describe('memory-copy — what a reply changed because it was asked to', () => {
   });
 
   it('each Undo says which change it is for', () => {
-    expect(copy.memoryChangeUndoLabel({ kind: 'forgot', before: [boston, { ...boston, value: 'tea' }] })).toBe(memoryUndoLabel('Boston, tea'));
-    expect(copy.memoryChangeUndoLabel({ kind: 'fixed', before: [], after: boston })).toBe(memoryUndoFixLabel('Boston'));
+    expect(copy.memoryChangeUndoLabel({ ...forgot, before: [boston, { ...boston, value: 'tea' }] })).toBe(memoryUndoLabel('Boston, tea'));
+    expect(copy.memoryChangeUndoLabel({ ...saved, kind: 'fixed' })).toBe(memoryUndoFixLabel('Boston'));
     expect(copy.memoryChangeUndoLabel(saved)).toBe('Undo saving: Boston');
   });
 });

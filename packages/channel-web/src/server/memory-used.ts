@@ -24,7 +24,7 @@
  *
  * WHAT A REPLY CHANGED in memory comes off the same hook (`changes`) and goes on
  * the same message by the same rule: `at` is taken just before the change, so it
- * falls inside the exchange that made it.
+ * falls inside the exchange that made it. Its `id` goes to the browser, `at` doesn't.
  */
 import type {
   MemoryChanged,
@@ -117,7 +117,8 @@ function toStatement(raw: unknown): MemoryUsedStatement | null {
  */
 function toChange(raw: unknown): MemoryChanged | null {
   if (!isRecord(raw)) return null;
-  const { kind } = raw;
+  const { id, kind } = raw;
+  if (typeof id !== 'string' || id.length === 0) return null;
   if (kind !== 'saved' && kind !== 'fixed' && kind !== 'forgot') return null;
   if (!Array.isArray(raw.before)) return null;
   const before: MemoryUsedStatement[] = [];
@@ -127,7 +128,7 @@ function toChange(raw: unknown): MemoryChanged | null {
     before.push(s);
   }
   if (kind !== 'saved' && before.length === 0) return null;
-  const out: MemoryChanged = { kind, before };
+  const out: MemoryChanged = { id, kind, before };
   if (kind !== 'forgot') {
     const after = toStatement(raw.after);
     if (after === null) return null;

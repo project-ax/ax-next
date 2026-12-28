@@ -2,6 +2,7 @@ import type { AgentDetail, ThreadMessage } from '@/lib/workspace-api';
 import type { MemoryChanged, MemoryUsedStatement } from '@/lib/workspace-types';
 import type { Answers } from '../lib/answers';
 import { ago, DAY } from '../lib/clock';
+import { JUNIPER } from './base';
 import { ASKED, chatOf, REPLY, streaming } from './skills-used';
 
 type Reply = Extract<ThreadMessage, { kind: 'agent' }>;
@@ -49,21 +50,38 @@ export const replied = (memories: MemoryUsedStatement[] = [], over: Partial<Repl
 });
 
 const invoiceDay = memory('Harbor Dental', 'invoice_day', 'the 28th of each month');
-export const forgot: MemoryChanged = { kind: 'forgot', before: [contact, invoiceDay] };
-export const fixed: MemoryChanged = { kind: 'fixed', before: [contact], after: memory('Harbor Dental', 'main_contact', 'Noor Haddad') };
-export const saved: MemoryChanged = { kind: 'saved', before: [], after: memory('Booking page', 'launch_date', 'December 11') };
+export const forgot: MemoryChanged = { id: 'change-forgot', kind: 'forgot', before: [contact, invoiceDay] };
+export const fixed: MemoryChanged = { id: 'change-fixed', kind: 'fixed', before: [contact], after: memory('Harbor Dental', 'main_contact', 'Noor Haddad') };
+export const saved: MemoryChanged = { id: 'change-saved', kind: 'saved', before: [], after: memory('Booking page', 'launch_date', 'December 11') };
 export const savedLong: MemoryChanged = {
+  id: 'change-saved-long',
   kind: 'saved',
   before: [],
   after: memory('Site', 'staging_address', `${'the preview of the booking page, for Harbor Dental and for nobody else until it is out, '.repeat(3)}at https://staging-booking-page-for-harbor-dental-and-partners.example.com/preview?version=2026-12-11`),
 };
 
-/** A reply to somebody who asked for these changes. */
-export const changed = (memoryChanged: MemoryChanged[], [ask, text]: readonly [ask: string, text: string], used: MemoryUsedStatement[] = []): Answers => ({
-  ...replied(used, { text, memoryChanged }, {}, ask),
-  'POST /api/workspace/agents/:agentId/memory/unforget': { restored: [contact.id, invoiceDay.id] },
-  'POST /api/workspace/agents/:agentId/memory/forget': { forgotten: true },
-});
+/** A reply to somebody who asked for these changes. The chat says what came of an Undo when it is read after it. */
+export const changed = (
+  memoryChanged: MemoryChanged[],
+  [ask, text]: readonly [ask: string, text: string],
+  used: MemoryUsedStatement[] = [],
+  came: Pick<MemoryChanged, 'undone' | 'final'> = { undone: true },
+): Answers => {
+  let now = memoryChanged;
+  const undo = (kind: MemoryChanged['kind'], answer: object) => () => {
+    now = now.map((change) => (change.kind === kind ? { ...change, ...came } : change));
+    return answer;
+  };
+  const read = `GET /api/workspace/agents/${JUNIPER}`;
+  const chat = () => replied(used, { text, memoryChanged: now }, {}, ask);
+  return {
+    ...chat(),
+    [read]: () => chat()[read],
+    'POST /api/workspace/agents/:agentId/memory/unforget': undo('forgot', { restored: [contact.id, invoiceDay.id] }),
+    'POST /api/workspace/agents/:agentId/memory/uncorrect': undo('fixed', { undone: came.undone === true }),
+    'POST /api/workspace/agents/:agentId/memory/forget': undo('saved', { forgotten: true }),
+  };
+};
 
 /** The connection went before the reply was done. */
 export const brokeOff: Answers = {

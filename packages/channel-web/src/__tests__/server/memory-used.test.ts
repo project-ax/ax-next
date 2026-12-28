@@ -276,8 +276,8 @@ describe('attachMemoryUsed: what a reply changed', () => {
       change(),
       change({ id: 'c2', at: '2026-09-27T10:05:04.000Z', kind: 'saved', before: [], after: row('n') }),
     ]);
-    expect(changed(out, 'a1')).toEqual([{ kind: 'forgot', before: [row('m1')] }]);
-    expect(changed(out, 'a2')).toEqual([{ kind: 'saved', before: [], after: row('n') }]);
+    expect(changed(out, 'a1')).toEqual([{ id: 'c1', kind: 'forgot', before: [row('m1')] }]);
+    expect(changed(out, 'a2')).toEqual([{ id: 'c2', kind: 'saved', before: [], after: row('n') }]);
     expect(changed(out, 'a2s')).toBeUndefined();
     expect(out.some((m) => 'memoryUsed' in m)).toBe(false);
   });
@@ -287,7 +287,7 @@ describe('attachMemoryUsed: what a reply changed', () => {
       [change({ kind: 'fixed', after: row('m2'), undone: true })],
       [{ at: '2026-09-27T10:00:03.000Z', statements: [stmt('used')] }],
     );
-    expect(changed(out, 'a1')).toEqual([{ kind: 'fixed', before: [row('m1')], after: row('m2'), undone: true }]);
+    expect(changed(out, 'a1')).toEqual([{ id: 'c1', kind: 'fixed', before: [row('m1')], after: row('m2'), undone: true }]);
     expect((used(out, 'a1') as { statements: Array<{ id: string }> }).statements.map((s) => s.id)).toEqual(['used']);
     expect(changed(out, 'a2')).toBeUndefined();
   });
@@ -295,11 +295,11 @@ describe('attachMemoryUsed: what a reply changed', () => {
   it('keeps the changes of one reply in the order they were made', () => {
     const out = attach([
       change({ at: '2026-09-27T10:05:02.000Z', before: [row('b')] }),
-      change({ at: '2026-09-27T10:05:06.000Z', before: [row('a')], final: true }),
+      change({ id: 'c2', at: '2026-09-27T10:05:06.000Z', before: [row('a')], final: true }),
     ]);
     expect(changed(out, 'a2')).toEqual([
-      { kind: 'forgot', before: [row('b')] },
-      { kind: 'forgot', before: [row('a')], final: true },
+      { id: 'c1', kind: 'forgot', before: [row('b')] },
+      { id: 'c2', kind: 'forgot', before: [row('a')], final: true },
     ]);
   });
 
@@ -314,6 +314,10 @@ describe('attachMemoryUsed: what a reply changed', () => {
     const bad = [
       null,
       'nope',
+      // Without its id nobody can find it again.
+      change({ id: undefined }),
+      change({ id: 7 }),
+      change({ id: '' }),
       change({ kind: 'renamed', after: row('m2') }),
       change({ kind: 'fixed' }),
       change({ kind: 'saved', before: [] }),
@@ -329,7 +333,7 @@ describe('attachMemoryUsed: what a reply changed', () => {
       change({ at: '2026-09-27T09:00:00.000Z' }),
     ];
     expect(anyChanged(attach(bad))).toBe(false);
-    expect(changed(attach([...bad, change()]), 'a1')).toEqual([{ kind: 'forgot', before: [row('m1')] }]);
+    expect(changed(attach([...bad, change()]), 'a1')).toEqual([{ id: 'c1', kind: 'forgot', before: [row('m1')] }]);
   });
 
   it('copies only the fields it names', () => {
@@ -343,7 +347,7 @@ describe('attachMemoryUsed: what a reply changed', () => {
         before: [row('m1', { secret: 'leak' })],
       }),
     ]);
-    expect(changed(out, 'a1')).toStrictEqual([{ kind: 'forgot', before: [row('m1')] }]);
+    expect(changed(out, 'a1')).toStrictEqual([{ id: 'c1', kind: 'forgot', before: [row('m1')] }]);
   });
 
   it('parses the changes off the reply, and does without ones that aren\'t a list', () => {

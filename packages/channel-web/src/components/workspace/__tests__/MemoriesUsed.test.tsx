@@ -81,7 +81,7 @@ const used = (statements: MemoryUsedStatement[], visibility?: 'personal' | 'team
 /** As a reply has it, which keeps whether the list is open. */
 function Memories({ used: of }: { used: MemoryUsed }) {
   const [isOpen, setIsOpen] = useState(false);
-  return <MemoriesUsed used={of} changes={[]} turnId="r1" agent={{ id: 'a1', name: 'Quill' }} isOpen={isOpen} onOpenChange={setIsOpen} />;
+  return <MemoriesUsed used={of} changes={[]} agent={{ id: 'a1', name: 'Quill' }} isOpen={isOpen} onOpenChange={setIsOpen} />;
 }
 
 const trigger = (): HTMLElement => screen.getByRole('button', { name: 'Memories used' });

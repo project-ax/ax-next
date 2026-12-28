@@ -3,12 +3,13 @@
  * The memories are there only under an answer that used some (TASK-628), or that changed some because it was asked to:
  * then the icon says so in one word, and what it opens has the change, with Undo.
  */
-import type { ComponentProps } from 'react';
+import { useCallback, useState, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast, ToastRegion } from '@project-ax/ui';
 import { AgentConversation } from '../AgentConversation';
 import { PageCovered } from '@/lib/page-covered';
+import { ReadChangeContext, type ReadChange } from '@/lib/read-change';
 import { workspaceApi, type ThreadMessage, type WorkspaceAgent } from '@/lib/workspace-api';
 import type { MemoryChanged, MemoryUsed, MemoryUsedStatement } from '@/lib/workspace-types';
 
@@ -22,7 +23,29 @@ const quill: WorkspaceAgent = {
   stoppedReason: null,
 };
 
+/** What the chat says of a change when it is read again after its Undo. Nothing: it stands as it did. */
+type Stands = Pick<MemoryChanged, 'undone' | 'final'> | 'unread';
+let readAgain: (change: MemoryChanged) => Stands | Promise<Stands> = () => ({ undone: true });
+
 type Props = ComponentProps<typeof AgentConversation>;
+/** The conversation in its page, which reads the chat again after an Undo (`AgentView`). */
+function Page(props: Props) {
+  const [found, setFound] = useState<ReadonlyMap<string, Pick<MemoryChanged, 'undone' | 'final'>>>(new Map());
+  const readChange = useCallback<ReadChange>(async (change) => {
+    const stands = await readAgain(change);
+    if (stands === 'unread') return undefined;
+    setFound((all) => new Map(all).set(change.id, stands));
+    return { ...change, ...stands };
+  }, []);
+  const thread = props.thread.map((m) =>
+    'memoryChanged' in m && m.memoryChanged !== undefined ? { ...m, memoryChanged: m.memoryChanged.map((c) => ({ ...c, ...found.get(c.id) })) } : m,
+  );
+  return (
+    <ReadChangeContext.Provider value={readChange}>
+      <AgentConversation {...props} thread={thread} />
+    </ReadChangeContext.Provider>
+  );
+}
 function conversation(thread: ThreadMessage[], over: Partial<Props> = {}) {
   const props: Props = {
     agent: quill,
@@ -41,7 +64,7 @@ function conversation(thread: ThreadMessage[], over: Partial<Props> = {}) {
     onGranted: vi.fn(async () => true),
     ...over,
   };
-  return <AgentConversation {...props} />;
+  return <Page {...props} />;
 }
 const renderThread = (thread: ThreadMessage[], over: Partial<Props> = {}) => render(conversation(thread, over));
 
@@ -233,9 +256,9 @@ describe('a reply that changed something in memory because it was asked to', () 
   const boston = memory('m1', 'Boston');
   const tea = memory('m2', 'tea', { relation: 'likes' });
   const denver = memory('m3', 'Denver');
-  const forgot: MemoryChanged = { kind: 'forgot', before: [boston, tea] };
-  const fixed: MemoryChanged = { kind: 'fixed', before: [boston], after: denver };
-  const saved: MemoryChanged = { kind: 'saved', before: [], after: denver };
+  const forgot: MemoryChanged = { id: 'c1', kind: 'forgot', before: [boston, tea] };
+  const fixed: MemoryChanged = { id: 'c2', kind: 'fixed', before: [boston], after: denver };
+  const saved: MemoryChanged = { id: 'c3', kind: 'saved', before: [], after: denver };
   const BOSTON = 'You — lives in: Boston';
   const TEA = 'You — likes: tea';
   const DENVER = 'You — lives in: Denver';
@@ -248,6 +271,7 @@ describe('a reply that changed something in memory because it was asked to', () 
     unforget.mockReset().mockImplementation(async (_agent, ids) => ({ restored: ids }));
     uncorrect.mockReset().mockResolvedValue({ undone: true });
     forget.mockReset().mockResolvedValue({ forgotten: true });
+    readAgain = () => ({ undone: true });
   });
   afterEach(() => act(() => toast.dismissAll()));
 
@@ -331,13 +355,19 @@ describe('a reply that changed something in memory because it was asked to', () 
       expect(popover()).not.toHaveTextContent('Boston');
     });
 
-    it('and starts at the change, which is what the word is about, however many memories stand over it', async () => {
+    // As little as it takes, so that what it used stays in sight over it.
+    it.each<[string, MemoryChanged, () => HTMLElement]>([
+      ['its Undo', fixed, () => undo(/^Undo fix/)],
+      ['the line where Undo was', { ...fixed, undone: true }, () => line('Changed back.')],
+      ['the memory, when nothing comes after it', { ...fixed, final: true }, () => line(DENVER)],
+    ])('and is scrolled no further than the first change needs: to %s', async (_end, change, end) => {
       const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
-      renderThread([person, agentMsg({ memoryUsed: { statements: [tea] }, memoryChanged: [fixed, forgot] })]);
+      renderThread([person, agentMsg({ memoryUsed: { statements: [tea] }, memoryChanged: [change, forgot] })]);
       open();
-      const first = line('Quill now remembers');
-      expect(first).toHaveFocus();
-      await waitFor(() => expect(scrolled.mock.contexts).toContain(first));
+      expect(line('Quill now remembers')).toHaveFocus();
+      await waitFor(() => expect(scrolled).toHaveBeenCalled());
+      expect(scrolled.mock.contexts).toEqual([end()]);
+      expect(scrolled.mock.calls).toEqual([[{ block: 'nearest' }]]);
       scrolled.mockRestore();
     });
 
@@ -488,21 +518,38 @@ describe('a reply that changed something in memory because it was asked to', () 
     });
   });
 
-  describe('an answer is not success by itself', () => {
-    it('some came back: it says that, and pressing again asks for the rest', async () => {
-      renderThread([person, reply(forgot)]);
+  describe('what it says then is what the chat says when it is read again', () => {
+    const SINCE = 'This changed again since, so we left it as it is.';
+
+    // Somebody fixed or forgot that memory since: there was nothing of ours left to undo.
+    it.each<[string, MemoryChanged]>([['forgot', forgot], ['fixed', fixed], ['saved', saved]])('what it %s changed again since', async (_kind, change) => {
+      unforget.mockResolvedValue({ restored: [] });
+      uncorrect.mockResolvedValue({ undone: false });
+      readAgain = () => ({ final: true });
+      renderThread([person, reply(change)]);
+      const was = icon().textContent;
       open();
-      unforget.mockResolvedValueOnce({ restored: ['m1'] });
       await press(undo());
-      expect(within(popover()).getByRole('alert')).toHaveTextContent('Quill remembers some of this again, but we could not bring back the rest.');
-      expect(icon()).toHaveAccessibleName('Memory forgotten');
-      unforget.mockResolvedValueOnce({ restored: ['m2'] });
-      await press(within(popover()).getByRole('button', { name: 'Try again' }));
-      expect(unforget.mock.calls.map(([, ids]) => ids)).toEqual([['m1', 'm2'], ['m2']]);
-      expect(line('Quill remembers this again.')).toHaveFocus();
+      expect(line(SINCE)).toHaveFocus();
+      expect(heard()).toEqual([]);
+      expect(popover()).not.toHaveTextContent(/Changed back|remembers this again/);
+      expect(within(popover()).queryByRole('button')).toBeNull();
+      expect(icon()).toHaveTextContent(was!);
     });
 
-    // As with a page Forget and Fix (`useMemoryReceipt`): the answer to the first press got lost, or another tab did it.
+    it('that is heard too when the focus has gone elsewhere', async () => {
+      renderThread([person, reply(forgot, saved)]);
+      open();
+      let read = (_stands: Stands) => {};
+      readAgain = () => new Promise((done) => { read = done; });
+      await press(undo(/^Undo saving/));
+      undo(/^Undo forgetting/).focus();
+      await act(async () => read({ final: true }));
+      expect(undo(/^Undo forgetting/)).toHaveFocus();
+      expect(heard()).toEqual([SINCE]);
+    });
+
+    // The answer to an earlier press got lost, or another tab did it.
     it.each<[string, MemoryChanged, string]>([
       ['none were forgotten any more', forgot, 'Quill remembers this again.'],
       ['the fix was undone already', fixed, 'Changed back.'],
@@ -515,10 +562,81 @@ describe('a reply that changed something in memory because it was asked to', () 
       expect(line(words)).toHaveFocus();
       expect(icon()).toHaveAccessibleName('Memory undone');
     });
+
+    it.each<[string, MemoryChanged, string]>([
+      ['forgot', forgot, 'We could not bring that memory back, so it is still forgotten.'],
+      ['fixed', fixed, 'We could not undo that fix, so the new version is still in place.'],
+      ['saved', saved, 'We could not undo that, so Quill still remembers it.'],
+    ])('what it %s stands as it did', async (_kind, change, failure) => {
+      unforget.mockResolvedValue({ restored: [] });
+      uncorrect.mockResolvedValue({ undone: false });
+      readAgain = () => ({});
+      renderThread([person, reply(change)]);
+      open();
+      await press(undo());
+      expect(within(popover()).getByRole('alert')).toHaveTextContent(failure);
+      expect(within(popover()).getByRole('button', { name: 'Try again' })).toHaveFocus();
+    });
+
+    it('some came back: it says that, and pressing again asks for the rest', async () => {
+      renderThread([person, reply(forgot)]);
+      open();
+      unforget.mockResolvedValueOnce({ restored: ['m1'] });
+      readAgain = () => ({});
+      await press(undo());
+      const PARTLY = 'Quill remembers some of this again, but we could not bring back the rest.';
+      expect(within(popover()).getByRole('alert')).toHaveTextContent(PARTLY);
+      expect(icon()).toHaveAccessibleName('Memory forgotten');
+      const again = () => within(popover()).getByRole('button', { name: 'Try again' });
+      unforget.mockResolvedValueOnce({ restored: [] });
+      await press(again());
+      // It is so still, though nothing came back this time.
+      expect(within(popover()).getByRole('alert')).toHaveTextContent(PARTLY);
+      unforget.mockResolvedValueOnce({ restored: ['m2'] });
+      readAgain = () => ({ undone: true });
+      await press(again());
+      expect(unforget.mock.calls.map(([, ids]) => ids)).toEqual([['m1', 'm2'], ['m2'], ['m2']]);
+      expect(line('Quill remembers this again.')).toHaveFocus();
+    });
+
+    it('the chat can’t be read: it says so, and the next press finds out', async () => {
+      renderThread([person, reply(saved)]);
+      open();
+      readAgain = () => 'unread';
+      await press(undo());
+      expect(within(popover()).getByRole('alert')).toHaveTextContent('We couldn’t check whether that worked.');
+      expect(icon()).toHaveAccessibleName('Memory updated');
+      readAgain = () => ({ undone: true });
+      await press(within(popover()).getByRole('button', { name: 'Try again' }));
+      expect(line('Changed back.')).toHaveFocus();
+    });
+
+    it('the button is busy until then', async () => {
+      let read = (_stands: Stands) => {};
+      readAgain = () => new Promise((done) => { read = done; });
+      renderThread([person, reply(saved)]);
+      open();
+      await press(undo());
+      expect(undo()).toHaveAttribute('aria-busy', 'true');
+      await press(undo());
+      expect(forget).toHaveBeenCalledTimes(1);
+      await act(async () => read({ undone: true }));
+      expect(line('Changed back.')).toHaveFocus();
+    });
+
+    it('is not asked when the request failed', async () => {
+      const asked = vi.fn(() => ({ undone: true }) as const);
+      readAgain = asked;
+      forget.mockRejectedValueOnce(new Error('offline'));
+      renderThread([person, reply(saved)]);
+      open();
+      await press(undo());
+      expect(asked).not.toHaveBeenCalled();
+    });
   });
 
   it('two changes have an Undo each', async () => {
-    renderThread([person, reply({ kind: 'forgot', before: [boston, tea] }, { ...saved, after: memory('m4', 'Reno') }, { kind: 'fixed', before: [memory('m5', 'Rome')], after: denver })]);
+    renderThread([person, reply(forgot, { ...saved, after: memory('m4', 'Reno') }, { ...fixed, before: [memory('m5', 'Rome')] })]);
     open();
     const undos = within(popover()).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
     expect(undos).toEqual(['Undo forgetting: Boston, tea', 'Undo saving: Reno', 'Undo fix: Denver']);
@@ -532,59 +650,41 @@ describe('a reply that changed something in memory because it was asked to', () 
     expect(icon()).toHaveAccessibleName('Memory undone');
   });
 
-  it('a change that is final has no Undo', () => {
-    renderThread([person, reply({ ...fixed, final: true })]);
+  it('two changes that are the same have an Undo each too', async () => {
+    renderThread([person, reply(saved, { ...saved, id: 'c4' })]);
     open();
-    expect(line('Quill now remembers')).toBeInTheDocument();
-    expect(line(DENVER)).toBeInTheDocument();
-    expect(within(popover()).queryByRole('button')).toBeNull();
+    await press(within(popover()).getAllByRole('button')[0]!);
+    expect(within(popover()).getAllByText('Changed back.')).toHaveLength(1);
+    expect(within(popover()).getAllByRole('button')).toHaveLength(1);
+    expect(icon()).toHaveAccessibleName('Memory updated');
   });
 
-  describe('what was undone here', () => {
-    it('stays undone when the chat is read again, also when it is read as if it weren’t', async () => {
-      const { rerender } = renderThread([person, reply(forgot)]);
+  describe('a change that is final', () => {
+    it('has no Undo, and nothing is said of one', () => {
+      renderThread([person, reply({ ...fixed, final: true })]);
       open();
-      await press(undo());
-      const later = [{ ...person, id: 'u2' }, agentMsg({ id: 'r2', text: 'Sure.' })];
-      rerender(conversation([person, reply({ ...forgot, before: [{ ...boston }, { ...tea }] }), ...later]));
-      expect(all()).toEqual([['Copy', 'Memory undone', 'time'], ['Copy', 'time']]);
-      expect(line('Quill remembers this again.')).toBeInTheDocument();
-      rerender(conversation([person, reply({ ...forgot, undone: true }), ...later]));
-      expect(all()[0]).toEqual(['Copy', 'Memory undone', 'time']);
-    });
-
-    it('doesn’t undo the same change in a later reply', async () => {
-      const { rerender } = renderThread([person, reply(forgot)]);
-      open();
-      await press(undo());
-      rerender(conversation([person, reply({ ...forgot, undone: true }), { ...person, id: 'u2' }, agentMsg({ id: 'r2', memoryChanged: [forgot] })]));
-      expect(all().map((row) => row[1])).toEqual(['Memory undone', 'Memory forgotten']);
-    });
-
-    it('is so in the memories that other replies used', async () => {
-      const usedThen = (id: string, statement: MemoryUsedStatement) => agentMsg({ id, memoryUsed: { statements: [statement] } });
-      renderThread([
-        person,
-        usedThen('r1', { ...boston, closedSince: 'replaced' }),
-        { ...person, id: 'u2' },
-        agentMsg({ id: 'r2', memoryChanged: [fixed] }),
-        { ...person, id: 'u3' },
-        usedThen('r3', denver),
-      ]);
-      const [first, changed, last] = screen.getAllByRole('button', { name: /^Memor/ });
-      expect(open(first)).toHaveTextContent('Updated since this answer');
-      fireEvent.click(first!);
-      expect(open(last)).not.toHaveTextContent('since this answer');
-      fireEvent.click(last!);
-      open(changed);
-      await press(undo());
-      fireEvent.click(changed!);
-      open(first);
-      expect(popover()).not.toHaveTextContent('since this answer');
-      expect(within(popover()).getByRole('button', { name: 'Fix: Boston' })).toBeInTheDocument();
-      fireEvent.click(first!);
-      expect(open(last)).toHaveTextContent('Forgotten since this answer');
+      expect(line('Quill now remembers')).toBeInTheDocument();
+      expect(line(DENVER)).toBeInTheDocument();
       expect(within(popover()).queryByRole('button')).toBeNull();
+      expect(popover()).not.toHaveTextContent('changed again');
+    });
+
+    it('since the last read, while the keyboard is on its Undo: the keyboard goes to its first line', () => {
+      const { rerender } = renderThread([person, reply(forgot, saved)]);
+      open();
+      undo(/^Undo saving/).focus();
+      rerender(conversation([person, reply(forgot, { ...saved, final: true })]));
+      expect(line('Quill now remembers')).toHaveFocus();
+      expect(popover()).not.toHaveTextContent('changed again');
+      expect(heard()).toEqual([]);
+    });
+
+    it('doesn’t take the keyboard from somewhere else', () => {
+      const { rerender } = renderThread([person, reply(forgot, saved)]);
+      open();
+      undo(/^Undo forgetting/).focus();
+      rerender(conversation([person, reply(forgot, { ...saved, final: true })]));
+      expect(undo(/^Undo forgetting/)).toHaveFocus();
     });
   });
 

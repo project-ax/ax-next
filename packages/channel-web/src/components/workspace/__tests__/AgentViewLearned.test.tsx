@@ -5,7 +5,9 @@
  * sheet is shut, and "from your message" closing the sheet before it jumps.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentProps } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast, ToastRegion } from '@project-ax/ui';
 import {
   workspaceApi,
   type AgentDetail,
@@ -16,6 +18,7 @@ import {
 } from '@/lib/workspace-api';
 import { UserProvider } from '@/lib/user-context';
 import type { AgentSettingsSection, AgentTab } from '@/lib/workspace-route';
+import type { MemoryChanged } from '@/lib/workspace-types';
 import { HIGHLIGHT_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
 import { AgentView } from '../AgentView';
 import {
@@ -23,8 +26,11 @@ import {
   MEMORY_FIX_FIELD_LABEL,
   MEMORY_FIX_SAVE,
   MEMORY_FIX_TITLE,
+  MEMORY_FORGET,
+  MEMORY_FORGET_TITLE,
   MEMORY_USED_SINCE,
   memoryFixLabel,
+  memoryForgetLabel,
   memoryStatementText,
   memoryUndoFixLabel,
   memoryUndoLabel,
@@ -57,6 +63,7 @@ vi.mock('@/lib/workspace-api', async () => {
       correctMemory: vi.fn(),
       uncorrectMemory: vi.fn(),
       unforgetMemory: vi.fn(),
+      forgetMemory: vi.fn(),
     },
   };
 });
@@ -67,6 +74,9 @@ const events = vi.mocked(workspaceApi.memoryEvents);
 const correct = vi.mocked(workspaceApi.correctMemory);
 const uncorrect = vi.mocked(workspaceApi.uncorrectMemory);
 const unforget = vi.mocked(workspaceApi.unforgetMemory);
+const forget = vi.mocked(workspaceApi.forgetMemory);
+const send = vi.mocked(workspaceApi.sendMessage);
+const stream = vi.mocked(workspaceApi.streamReply);
 
 const quill: WorkspaceAgent = {
   id: 'a-quill',
@@ -109,7 +119,7 @@ function renderView({
   onOpenModelKeys = vi.fn(),
   onSettingsSection = vi.fn(),
 } = {}) {
-  const view = ({ settingsSection = null, version = 0 }: { settingsSection?: AgentSettingsSection | null; version?: number } = {}) => (
+  const view = ({ settingsSection = null, version = 0, chatCommand = null }: { settingsSection?: AgentSettingsSection | null; version?: number; chatCommand?: ComponentProps<typeof AgentView>['chatCommand'] } = {}) => (
     <UserProvider value={{ id: 'u1', email: 'u@example.com', name: 'Uma', role }}>
       <AgentView
         agentId="a-quill"
@@ -131,6 +141,8 @@ function renderView({
         onBack={() => {}}
         onOpenModelKeys={onOpenModelKeys}
         version={version}
+        chatCommand={chatCommand}
+        onChatCommandConsumed={() => {}}
         pendingReply={null}
         onPendingReplyConsumed={() => {}}
         onChanged={async () => {}}
@@ -475,60 +487,6 @@ describe('AgentView — the memories under an answer and the rail share one set 
     expect(within(await usedIn(1)).getByRole('button', { name: memoryFixLabel('Boston') })).toBeTruthy();
   });
 
-  it('what a reply changed and is undone there is so in the rail, and in the lists of the other replies', async () => {
-    const denver = st('m2', { value: 'Denver', sourceTurnId: 't3' });
-    withAnswers(
-      { kind: 'user', id: 't3', text: 'No, I moved to Denver' },
-      { kind: 'agent', id: 't4', text: 'Got it.', at: '2026-09-28T06:39:00.000Z', memoryChanged: [{ kind: 'fixed', before: [boston], after: denver }] },
-    );
-    recall.mockResolvedValue({ statements: [denver], degraded: [] });
-    renderView();
-    const railEl = await rail();
-    await within(railEl).findByText(memoryStatementText(denver));
-
-    recall.mockResolvedValue({ statements: [boston], degraded: [] });
-    fireEvent.click(await screen.findByRole('button', { name: 'Memory updated' }));
-    fireEvent.click(screen.getByRole('button', { name: memoryUndoFixLabel('Denver') }));
-    await screen.findByRole('button', { name: 'Memory undone' });
-    expect(uncorrect).toHaveBeenCalledWith('a-quill', { id: 'm2', restore: 'm1' });
-    expect(await within(railEl).findByText(bostonText)).toBeTruthy();
-    expect(within(railEl).queryByText(memoryStatementText(denver))).toBeNull();
-    // Old news: it is not announced as learned, nor counted.
-    expect(screen.queryByText(learnedAnnouncement(1))).toBeNull();
-  });
-
-  it('a memory that a reply saved and that is fixed in the rail since then has no Undo under that reply', async () => {
-    const denver = st('m2', { value: 'Denver', sourceTurnId: 't3' });
-    withAnswers({ kind: 'agent', id: 't4', text: 'Got it.', at: '2026-09-28T06:39:00.000Z', memoryChanged: [{ kind: 'fixed', before: [boston], after: denver }] });
-    recall.mockResolvedValue({ statements: [denver], degraded: [] });
-    renderView();
-    const railEl = await rail();
-    fireEvent.click(await within(railEl).findByRole('button', { name: memoryFixLabel(memoryStatementText(denver)) }));
-    await saveFix('Reno');
-    fireEvent.click(screen.getByRole('button', { name: 'Memory updated' }));
-    expect(screen.getByRole('dialog', { name: 'Memory updated' })).toHaveTextContent('Denver');
-    expect(screen.queryByRole('button', { name: memoryUndoFixLabel('Denver') })).toBeNull();
-  });
-
-  it('what was undone stays undone when a read that was on its way still says it isn’t', async () => {
-    const forgot: ThreadMessage = { kind: 'agent', id: 't2', text: 'Forgotten.', at: '2026-09-28T06:38:00.000Z', memoryChanged: [{ kind: 'forgot', before: [boston] }] };
-    const thread = (...more: ThreadMessage[]) => detail({ thread: [{ kind: 'user', id: 't1', text: 'Forget where I live' }, forgot, ...more] });
-    setViewport(false);
-    recall.mockResolvedValue({ statements: [], degraded: [] });
-    unforget.mockResolvedValue({ restored: ['m1'] });
-    agentMock.mockResolvedValue(thread());
-    const { again } = renderView();
-    fireEvent.click(await screen.findByRole('button', { name: 'Memory forgotten' }));
-    let land = () => {};
-    agentMock.mockReturnValue(new Promise((done) => { land = () => done(thread({ kind: 'user', id: 't3', text: 'Thanks' })); }));
-    again({ version: 1 });
-    fireEvent.click(screen.getByRole('button', { name: memoryUndoLabel('Boston') }));
-    await screen.findByRole('button', { name: 'Memory undone' });
-    await act(async () => land());
-    expect(await screen.findByText('Thanks')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Memory undone' })).toBeTruthy();
-  });
-
   it('the list stays open, with its undo, while the chat is read again and another reply comes in', async () => {
     withAnswers();
     const { again } = renderView();
@@ -553,5 +511,251 @@ describe('AgentView — the memories under an answer and the rail share one set 
     expect(screen.queryByRole('dialog', { name: MEMORIES_USED })).toBeNull();
     again({});
     expect((await screen.findByRole('button', { name: MEMORIES_USED })).getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+/*
+  What became of a change isn't the page's to work out: somebody can have fixed or forgotten that memory since. The chat
+  is read again, and says it.
+*/
+describe('AgentView — after Undo, a reply says what the chat says', () => {
+  const boston = st('m1', { value: 'Boston', sourceTurnId: 't1' });
+  const denver = st('m2', { value: 'Denver', sourceTurnId: 't3' });
+  const forgot: MemoryChanged = { id: 'c1', kind: 'forgot', before: [boston] };
+  const fixed: MemoryChanged = { id: 'c2', kind: 'fixed', before: [boston], after: denver };
+  const FORGET = memoryUndoLabel('Boston');
+  const FIX = memoryUndoFixLabel('Denver');
+  const SINCE = 'This changed again since, so we left it as it is.';
+  const UNCHECKED = 'We couldn’t check whether that worked.';
+
+  let ids = 0;
+  const said = (text: string, over: Partial<Extract<ThreadMessage, { kind: 'agent' }>> = {}): ThreadMessage[] => {
+    const n = ++ids;
+    return [
+      { kind: 'user', id: `u${n}`, text: `Question ${n}` },
+      { kind: 'agent', id: `r${n}`, text, at: '2026-09-28T06:38:00.000Z', ...over },
+    ];
+  };
+  /** The next reads of the chat. */
+  const reads = (...messages: ThreadMessage[]) => agentMock.mockResolvedValue(detail({ thread: messages }));
+  /** One read of it that takes until `land`. */
+  const readsLater = (...messages: ThreadMessage[]) => {
+    let land = () => {};
+    agentMock.mockReturnValueOnce(new Promise((done) => { land = () => done(detail({ thread: messages })); }));
+    return () => act(async () => land());
+  };
+  const open = async (name: string, at = 0) => {
+    const icon = (await screen.findAllByRole('button', { name }))[at]!;
+    fireEvent.click(icon);
+    return screen.getByRole('dialog', { name });
+  };
+  const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole('button', { name })));
+  const words = () => screen.getAllByRole('button', { name: /^Memor(y|ies) / }).map((b) => b.getAttribute('aria-label'));
+
+  beforeEach(() => {
+    ids = 0;
+    setViewport(false);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    unforget.mockResolvedValue({ restored: ['m1'] });
+    uncorrect.mockResolvedValue({ undone: true });
+    forget.mockResolvedValue({ forgotten: true });
+  });
+  afterEach(() => act(() => toast.dismissAll()));
+
+  it('the memory was forgotten in the rail since: it isn’t changed back, and nobody says so', async () => {
+    recall.mockResolvedValue({ statements: [denver], degraded: [] });
+    reads(...said('Got it.', { memoryChanged: [fixed] }));
+    renderView();
+    await expandLearned();
+    const rail = await screen.findByRole('region', { name: LEARNED_TITLE });
+    fireEvent.click(await within(rail).findByRole('button', { name: memoryForgetLabel(memoryStatementText(denver)) }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: MEMORY_FORGET_TITLE })).getByRole('button', { name: MEMORY_FORGET }));
+    await waitFor(() => expect(forget).toHaveBeenCalledWith('a-quill', ['m2']));
+
+    await open('Memory updated');
+    uncorrect.mockResolvedValue({ undone: false });
+    ids = 0;
+    reads(...said('Got it.', { memoryChanged: [{ ...fixed, final: true }] }));
+    await press(FIX);
+    const popover = screen.getByRole('dialog', { name: 'Memory updated' });
+    expect(within(popover).getByText(SINCE)).toBeTruthy();
+    expect(popover).not.toHaveTextContent('Changed back');
+    expect(within(popover).queryByRole('button')).toBeNull();
+  });
+
+  it('a memory that was brought back and is replaced since is so under the reply that used it', async () => {
+    const thread = (closedSince: 'forgotten' | 'replaced' | undefined, change: MemoryChanged) => {
+      ids = 0;
+      return [
+        ...said('Boston.', { memoryUsed: { statements: [{ ...boston, ...(closedSince !== undefined ? { closedSince } : {}) }] } }),
+        ...said('Forgotten.', { memoryChanged: [change] }),
+      ];
+    };
+    reads(...thread('forgotten', forgot));
+    const { again } = renderView();
+    await open('Memory forgotten');
+    reads(...thread(undefined, { ...forgot, undone: true }));
+    await press(FORGET);
+    expect(words()).toEqual([MEMORIES_USED, 'Memory undone']);
+    expect(within(await open(MEMORIES_USED)).getByRole('button', { name: memoryFixLabel('Boston') })).toBeTruthy();
+
+    reads(...thread('replaced', { ...forgot, undone: true }), ...said('Got it.', { memoryChanged: [{ id: 'c3', kind: 'saved', before: [], after: denver }] }));
+    again({ version: 1 });
+    await screen.findByText('Got it.');
+    const used = screen.getByRole('dialog', { name: MEMORIES_USED });
+    expect(within(used).getByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
+    expect(within(used).queryByRole('button', { name: memoryFixLabel('Boston') })).toBeNull();
+  });
+
+  it('two replies forgot the same: the Undo of the first is so under both', async () => {
+    const thread = (over: Partial<MemoryChanged>) => {
+      ids = 0;
+      return [...said('Forgotten.', { memoryChanged: [{ ...forgot, ...over }] }), ...said('It was gone already.', { memoryChanged: [{ ...forgot, id: 'c9', ...over }] })];
+    };
+    reads(...thread({}));
+    renderView();
+    await open('Memory forgotten');
+    reads(...thread({ undone: true }));
+    await press(FORGET);
+    expect(words()).toEqual(['Memory undone', 'Memory undone']);
+  });
+
+  it('a read from before the Undo doesn’t land over it', async () => {
+    const thread = (over: Partial<MemoryChanged> = {}) => { ids = 0; return said('Forgotten.', { memoryChanged: [{ ...forgot, ...over }] }); };
+    reads(...thread());
+    const { again } = renderView();
+    await open('Memory forgotten');
+    const landOld = readsLater(...thread(), ...said('Old news.'));
+    again({ version: 1 });
+    reads(...thread({ undone: true }));
+    await press(FORGET);
+    expect(words()).toEqual(['Memory undone']);
+    await landOld();
+    expect(words()).toEqual(['Memory undone']);
+    expect(screen.queryByText('Old news.')).toBeNull();
+  });
+
+  it('a newer read is as good as its own', async () => {
+    const thread = (over: Partial<MemoryChanged> = {}) => { ids = 0; return said('Forgotten.', { memoryChanged: [{ ...forgot, ...over }] }); };
+    reads(...thread());
+    const { again } = renderView();
+    const popover = await open('Memory forgotten');
+    const landOwn = readsLater(...thread({ undone: true }));
+    await press(FORGET);
+    const landNewer = readsLater(...thread({ undone: true }));
+    again({ version: 1 });
+    await landOwn();
+    expect(within(popover).getByRole('button', { name: FORGET })).toHaveAttribute('aria-busy', 'true');
+    await landNewer();
+    expect(popover).toHaveTextContent('Quill remembers this again.');
+    // Its own, the newer one, and the first. Nobody asked a fourth time.
+    expect(agentMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('two Undos at once both find out', async () => {
+    const thread = (over: Partial<MemoryChanged> = {}) => { ids = 0; return said('Done, both.', { memoryChanged: [{ ...forgot, ...over }, { ...fixed, id: 'c3', kind: 'saved', before: [], ...over }] }); };
+    reads(...thread());
+    renderView();
+    const popover = await open('Memory updated');
+    const landOne = readsLater(...thread());
+    const landTwo = readsLater(...thread({ undone: true }));
+    await press(FORGET);
+    await press('Undo saving: Denver');
+    await landOne();
+    await landTwo();
+    expect(popover).toHaveTextContent('Quill remembers this again.');
+    expect(popover).toHaveTextContent('Changed back.');
+    expect(agentMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('the chat can’t be read after it: it says that, and pressing again finds out', async () => {
+    const thread = (over: Partial<MemoryChanged> = {}) => { ids = 0; return said('Forgotten.', { memoryChanged: [{ ...forgot, ...over }] }); };
+    reads(...thread());
+    renderView();
+    const popover = await open('Memory forgotten');
+    agentMock.mockRejectedValueOnce(new Error('offline'));
+    await press(FORGET);
+    expect(within(popover).getByRole('alert')).toHaveTextContent(UNCHECKED);
+    expect(words()).toEqual(['Memory forgotten']);
+    unforget.mockResolvedValue({ restored: [] });
+    reads(...thread({ undone: true }));
+    await act(async () => void fireEvent.click(within(popover).getByRole('button', { name: 'Try again' })));
+    expect(popover).toHaveTextContent('Quill remembers this again.');
+  });
+
+  it('the chat comes without its memories after it: that is said on the page, because the reply can’t', async () => {
+    reads(...said('Forgotten.', { memoryChanged: [forgot] }));
+    render(<ToastRegion />);
+    renderView();
+    await open('Memory forgotten');
+    ids = 0;
+    reads(...said('Forgotten.'));
+    await press(FORGET);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await within(screen.getByRole('region', { name: 'Notifications' })).findByText(UNCHECKED)).toBeTruthy();
+  });
+
+  it('nothing is said to somebody who has gone to another chat', async () => {
+    reads(...said('Forgotten.', { memoryChanged: [forgot] }));
+    render(<ToastRegion />);
+    const { again } = renderView();
+    await open('Memory forgotten');
+    let answer = () => {};
+    unforget.mockReturnValueOnce(new Promise((done) => { answer = () => done({ restored: ['m1'] }); }));
+    await press(FORGET);
+    agentMock.mockResolvedValue(detail({ conversationId: 'c-other', thread: said('Another chat.') }));
+    again({ chatCommand: { kind: 'open', agentId: 'a-quill', conversationId: 'c-other', nonce: 1 } });
+    await screen.findByText('Another chat.');
+    const soFar = agentMock.mock.calls.length;
+    await act(async () => answer());
+    await act(async () => void (await new Promise((later) => setTimeout(later, 20))));
+    expect(within(screen.getByRole('region', { name: 'Notifications' })).queryByText(UNCHECKED)).toBeNull();
+    expect(agentMock).toHaveBeenCalledTimes(soFar);
+  });
+
+  it('an answer that is being written goes on', async () => {
+    const before = said('Forgotten.', { memoryChanged: [forgot] });
+    const after = (() => { ids = 0; return said('Forgotten.', { memoryChanged: [{ ...forgot, undone: true }] }); })();
+    reads(...before);
+    renderView();
+    let live: Parameters<typeof workspaceApi.streamReply>[1] | null = null;
+    let signal: AbortSignal | undefined;
+    send.mockResolvedValue({ conversationId: 'c-now', reqId: 'req-1' } as never);
+    stream.mockImplementation((_id, handlers) => { live = handlers; signal = handlers.signal; return new Promise(() => {}); });
+    const box = await screen.findByPlaceholderText('Message Quill');
+    fireEvent.change(box, { target: { value: 'And what is new?' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(live).not.toBeNull());
+    await act(async () => live!.onText('Two things'));
+
+    await open('Memory forgotten');
+    agentMock.mockResolvedValue(detail({ thread: [...after, { kind: 'user', id: 'u2', text: 'And what is new?' }], liveReqId: 'req-1' }));
+    await press(FORGET);
+    expect(words()).toEqual(['Memory undone']);
+    expect(screen.getAllByText('And what is new?')).toHaveLength(1);
+    expect(screen.getByText('Two things')).toBeTruthy();
+    expect(signal?.aborted).not.toBe(true);
+    expect(stream).toHaveBeenCalledTimes(1);
+    await act(async () => live!.onText(' happened.'));
+    expect(screen.getByText('Two things happened.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+  });
+
+  it('the rail follows, as nothing new', async () => {
+    const thread = (over: Partial<MemoryChanged> = {}) => { ids = 0; return said('Got it.', { memoryChanged: [{ ...fixed, ...over }] }); };
+    reads(...thread());
+    recall.mockResolvedValue({ statements: [denver], degraded: [] });
+    renderView();
+    await expandLearned();
+    const rail = await screen.findByRole('region', { name: LEARNED_TITLE });
+    await within(rail).findByText(memoryStatementText(denver));
+    await open('Memory updated');
+    reads(...thread({ undone: true }));
+    recall.mockResolvedValue({ statements: [boston], degraded: [] });
+    await press(FIX);
+    expect(await within(rail).findByText(memoryStatementText(boston))).toBeTruthy();
+    expect(within(rail).queryByText(memoryStatementText(denver))).toBeNull();
+    expect(screen.queryByText(learnedAnnouncement(1))).toBeNull();
+    expect(screen.queryByRole('radio', { name: learnedToggleLabel(1) })).toBeNull();
   });
 });

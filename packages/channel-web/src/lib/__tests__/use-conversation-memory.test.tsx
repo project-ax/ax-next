@@ -316,53 +316,6 @@ describe('useConversationMemory — the fix ledger', () => {
     expect(events).toHaveBeenCalledTimes(1);
   });
 
-  /** `recordUndone` for a change the agent made because it was asked to, in a list that has `listed`. */
-  async function undoneIn(listed: FactMemoryStatement[], change: MemoryChanged) {
-    const stream = controllableStream();
-    recall.mockResolvedValueOnce(page(...listed));
-    const { result } = mount();
-    await waitFor(() => expect(events).toHaveBeenCalled());
-    const undo = () => act(async () => result.current.recordUndone({ turnId: 't1', change }));
-    return { stream, result, undo, ids: () => result.current.rows.map((r) => r.row.id) };
-  }
-
-  it('a change undone under a reply: what it wrote goes, and what it took out comes back, as nothing new', async () => {
-    const { result, undo, ids } = await undoneIn([st('z'), st('b')], { kind: 'fixed', before: [st('a')], after: st('b') });
-    recall.mockResolvedValueOnce(page(st('z'), st('a')));
-    await undo();
-    expect(ids()).toEqual(['z', 'a']);
-    expect(result.current.undone).toHaveLength(1);
-    expect(result.current.unseen).toBe(0);
-    expect(result.current.announcement).toBeNull();
-    expect(result.current.rows.every((r) => r.batch === 0)).toBe(true);
-    expect(events).toHaveBeenCalledTimes(1);
-  });
-
-  it('a saved memory undone under a reply goes, and nothing is read for it', async () => {
-    const { undo, ids } = await undoneIn([st('z'), st('b')], { kind: 'saved', before: [], after: st('b') });
-    await undo();
-    expect(ids()).toEqual(['z']);
-    expect(recall).toHaveBeenCalledTimes(1);
-  });
-
-  it('that read brings back only that; anything else new still comes as its own batch', async () => {
-    const { stream, result, undo, ids } = await undoneIn([], { kind: 'forgot', before: [st('a')] });
-    recall.mockResolvedValue(page(st('a'), st('new')));
-    await undo();
-    expect(ids()).toEqual(['a']);
-    await stream.push({ kind: 'activity', state: 'recorded', statementIds: ['new'] });
-    await waitFor(() => expect(ids()).toEqual(['new', 'a']));
-    expect(result.current.unseen).toBe(1);
-  });
-
-  it('when that read fails, the list stays as it was', async () => {
-    const { result, undo, ids } = await undoneIn([st('z')], { kind: 'forgot', before: [st('a')] });
-    recall.mockRejectedValueOnce(new Error('offline'));
-    await undo();
-    expect(ids()).toEqual(['z']);
-    expect(result.current.status).toBe('ready');
-  });
-
   it('keeps the ledger through a retry, and starts over for another conversation', async () => {
     controllableStream();
     recall.mockResolvedValue(page(st('a')));
@@ -380,5 +333,105 @@ describe('useConversationMemory — the fix ledger', () => {
 
     rerender({ conversationId: 'c2' });
     await waitFor(() => expect(result.current.fixes.size).toBe(0));
+  });
+});
+
+/** An Undo under a reply (`MemoryChanges`): the stream says nothing about it. */
+describe('useConversationMemory — after an Undo under a reply', () => {
+  const fixed: MemoryChanged = { id: 'c1', kind: 'fixed', before: [st('a')], after: st('b'), undone: true };
+  const ids = (result: { current: ReturnType<typeof useConversationMemory> }) => result.current.rows.map((r) => r.row.id);
+
+  async function mounted(...listed: FactMemoryStatement[]) {
+    const stream = controllableStream();
+    recall.mockResolvedValueOnce(page(...listed));
+    const { result } = mount();
+    await waitFor(() => expect(events).toHaveBeenCalled());
+    return { stream, result };
+  }
+
+  it('reads the list again: what the change wrote goes and what it took out comes back, as nothing new', async () => {
+    const { result } = await mounted(st('z'), st('b'));
+    recall.mockResolvedValueOnce(page(st('z'), st('a')));
+    await act(async () => result.current.afterUndo(fixed));
+    expect(ids(result)).toEqual(['z', 'a']);
+    expect(result.current.unseen).toBe(0);
+    expect(result.current.announcement).toBeNull();
+    expect(result.current.rows.every((r) => r.batch === 0 && r.arrivedAt === null)).toBe(true);
+    expect(events).toHaveBeenCalledTimes(1);
+  });
+
+  it('also when nothing was undone', async () => {
+    const { result } = await mounted(st('z'), st('b'));
+    recall.mockResolvedValueOnce(page(st('z')));
+    await act(async () => result.current.afterUndo());
+    expect(ids(result)).toEqual(['z']);
+  });
+
+  it('when that read fails, the list stays as it was', async () => {
+    const { result } = await mounted(st('z'));
+    recall.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => result.current.afterUndo(fixed));
+    expect(ids(result)).toEqual(['z']);
+    expect(result.current.status).toBe('ready');
+  });
+
+  it('a list that couldn’t be read stays so: nobody is shown a part of it', async () => {
+    controllableStream();
+    recall.mockRejectedValueOnce(new Error('offline'));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.status).toBe('read-failed'));
+    recall.mockResolvedValue(page(st('a'), st('y'), st('z')));
+    await act(async () => result.current.afterUndo(fixed));
+    expect(result.current.status).toBe('read-failed');
+    expect(ids(result)).toEqual([]);
+    act(() => result.current.retry());
+    await waitFor(() => expect(ids(result)).toEqual(['a', 'y', 'z']));
+  });
+
+  it('nor is a list whose stream has gone called whole, before that read or during it', async () => {
+    const { stream, result } = await mounted(st('z'));
+    let land = () => {};
+    recall.mockReturnValueOnce(new Promise((done) => { land = () => done(page(st('z'), st('a'))); }));
+    await act(async () => result.current.afterUndo(fixed));
+    await stream.end('failed');
+    expect(result.current.status).toBe('read-failed');
+    await act(async () => land());
+    expect(result.current.status).toBe('read-failed');
+    recall.mockResolvedValue(page(st('z'), st('a')));
+    await act(async () => result.current.afterUndo(fixed));
+    expect(result.current.status).toBe('read-failed');
+  });
+
+  it('while the list is read for the first time, it is read once more after that: the first can be from before the Undo', async () => {
+    controllableStream();
+    let land = () => {};
+    recall.mockReturnValueOnce(new Promise((done) => { land = () => done(page(st('b'))); }));
+    recall.mockResolvedValueOnce(page(st('a')));
+    const { result } = mount();
+    await act(async () => result.current.afterUndo(fixed));
+    await act(async () => land());
+    await waitFor(() => expect(ids(result)).toEqual(['a']));
+    expect(result.current.unseen).toBe(0);
+  });
+
+  it('what it took out comes back also when it was forgotten here before, which keeps a memory off the list', async () => {
+    const { result } = await mounted(st('a'), st('z'));
+    act(() => result.current.removeRow('a'));
+    recall.mockResolvedValue(page(st('a'), st('z')));
+    await act(async () => result.current.afterUndo());
+    expect(ids(result)).toEqual(['z']);
+    await act(async () => result.current.afterUndo({ id: 'c2', kind: 'forgot', before: [st('a')], undone: true }));
+    expect(ids(result)).toEqual(['z', 'a']);
+  });
+
+  it('what the change wrote goes also when a fix of it was undone here, which keeps a memory listed', async () => {
+    const { result } = await mounted(st('b'));
+    const fix = { row: st('b'), id: 'f', value: 'F' };
+    act(() => result.current.recordFix(fix, 'changed'));
+    act(() => result.current.undoFix(fix));
+    expect(ids(result)).toEqual(['b']);
+    recall.mockResolvedValueOnce(page(st('a')));
+    await act(async () => result.current.afterUndo(fixed));
+    expect(ids(result)).toEqual(['a']);
   });
 });

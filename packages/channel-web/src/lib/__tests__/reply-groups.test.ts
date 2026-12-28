@@ -186,7 +186,7 @@ describe('steps that have no row', () => {
 });
 
 describe('what a reply changed in memory', () => {
-  const changed = (value: string) => ({ memoryChanged: [{ kind: 'saved', before: [], after: { id: value, value } }] });
+  const changed = (value: string) => ({ memoryChanged: [{ id: `change-${value}`, kind: 'saved', before: [], after: { id: value, value } }] });
   const values = (r: ReplyGroup) => r.memoryChanged?.map((c) => c.after?.value);
 
   it('a reply in several parts keeps all its changes, in order', () => {

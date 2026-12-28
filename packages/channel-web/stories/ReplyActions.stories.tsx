@@ -97,6 +97,12 @@ export const TwoChanges = chat(changed([forgot, saved], ['Forget Harbor Dentalâ€
 export const ALongMemory = chat(changed([savedLong], ['Remember where the preview of the booking page is, and who it is for.', 'Noted.']), () => press('Memory updated'));
 /** It canâ€™t be undone any more. */
 export const FinalChange = chat(changed([{ ...fixed, final: true }], FIXED), () => press('Memory updated'));
+/** Somebody fixed or forgot that memory after this reply, so there was nothing of it left to undo. */
+export const ChangedAgainSince = chat(changed([fixed], FIXED, one, { final: true }), async () => {
+  await press('Memory updated');
+  await press('Undo fix: Noor Haddad');
+  await body.findByText('This changed again since, so we left it as it is.');
+});
 export const UndoOfAChangeFailed = chat(
   { ...changed([saved], SAVED), 'POST /api/workspace/agents/:agentId/memory/forget': status(500) },
   async () => {

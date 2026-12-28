@@ -4,6 +4,10 @@
  *
  * NO COUNTDOWN. The change stays with its reply, and its Undo with it, until it can't be undone any more (`final`).
  *
+ * WHAT CAME OF AN UNDO IS READ, NOT WORKED OUT. The same memory can have been fixed or forgotten since, in the rail, in
+ * settings or by a later reply, and then nothing is changed back. So once the server has answered, the chat is read again,
+ * and what is said here is what that read says of the change (`ReadChange`). Undo is busy until then.
+ *
  * WHAT IS SAID, AND BY WHOM. Each outcome once, as for a page Fix (TASK-651). The line that takes Undo's place gets the
  * keyboard Undo had, and that says it. When the keyboard has gone elsewhere it stays there, and the announcer says it.
  *
@@ -12,14 +16,15 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { takeResolutionFocus } from '@/lib/consent-focus';
 import { logRequestFailure } from '@/lib/http';
-import { changeKey } from '@/lib/undone-changes';
-import { MemoryFixesContext } from '@/lib/use-conversation-memory';
+import { ReadChangeContext } from '@/lib/read-change';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { MemoryChanged, MemoryUsedStatement } from '@/lib/workspace-types';
 import { Announcer, Button, Inline, Notice, Stack, Text } from '@project-ax/ui';
 import {
   agentLineText,
   MEMORY_CHANGE_INTRO,
+  MEMORY_CHANGE_LEFT_AS_IS,
+  MEMORY_CHANGE_UNCHECKED,
   MEMORY_CHANGE_UNDO_FAILED,
   MEMORY_CHANGE_UNDO_PARTLY,
   MEMORY_CHANGE_UNDONE,
@@ -30,45 +35,44 @@ import {
   type AgentLine,
 } from './memory-copy';
 
-/** How the Undo of a change is going. */
+/** The Undo of a change, once it was pressed. */
 interface Undoing {
   isBusy: boolean;
-  failure?: AgentLine;
+  failure?: AgentLine | undefined;
   /** The forgotten memories that are still to come back, once some have. */
-  rest?: string[];
+  rest?: string[] | undefined;
 }
-const IDLE: Undoing = { isBusy: false };
 
 function idOf(row: MemoryUsedStatement | undefined): string {
   if (row === undefined) throw new Error('a change without the memory it is about');
   return row.id;
 }
 
-/** Undoes a change. The ids that did not come back, when others did. */
-async function takeBack(agentId: string, { kind, before, after }: MemoryChanged, rest: string[] | undefined): Promise<string[]> {
+/** Asks for a change to be undone. The forgotten memories that are still to come back, once some have. */
+async function takeBack(agentId: string, { kind, before, after }: MemoryChanged, rest: string[] | undefined): Promise<string[] | undefined> {
   switch (kind) {
     case 'forgot': {
       const ids = rest ?? before.map((row) => row.id);
       const { restored } = await workspaceApi.unforgetMemory(agentId, ids);
-      // None at all: none of them was forgotten any more (the answer to an earlier press got lost, or another tab was
-      // first), so they are in effect. The page's own Forget reads it the same way (`useMemoryReceipt`).
-      return restored.length === 0 ? [] : ids.filter((id) => !restored.includes(id));
+      const left = ids.filter((id) => !restored.includes(id));
+      if (left.length === ids.length) return rest;
+      return left.length > 0 ? left : undefined;
     }
     case 'fixed':
-      // `undone: false` says that it was undone already, as for a page Fix.
       await workspaceApi.uncorrectMemory(agentId, { id: idOf(after), restore: idOf(before[0]) });
-      return [];
+      return undefined;
     case 'saved':
       await workspaceApi.forgetMemory(agentId, [idOf(after)]);
-      return [];
+      return undefined;
   }
 }
 
 export interface MemoryUndo {
-  of: (change: MemoryChanged) => Undoing;
+  /** Nothing when it wasn't pressed here, or has worked. */
+  of: (change: MemoryChanged) => Undoing | undefined;
   press: (change: MemoryChanged) => void;
-  /** The line that says it has the keyboard, so nobody else has to say it. */
-  onLanded: () => void;
+  /** The line that says what came of it has the keyboard, so nobody else has to say it. */
+  onLanded: (change: MemoryChanged) => void;
 }
 
 /**
@@ -78,65 +82,63 @@ export interface MemoryUndo {
 export function useMemoryUndo({
   agentId,
   agentName,
-  turnId,
   onFailed,
 }: {
   agentId: string;
   agentName: string;
-  /** A turn of the reply. */
-  turnId: string;
   /** Pass a stable function. */
   onFailed: (words: string) => void;
 }): [MemoryUndo, ReactNode] {
-  const recordUndone = useContext(MemoryFixesContext)?.recordUndone;
+  const readChange = useContext(ReadChangeContext);
   const [undoing, setUndoing] = useState<ReadonlyMap<string, Undoing>>(() => new Map());
   /** The same, for a second press before the first one is drawn. */
   const now = useRef(undoing);
-  const [done, setDone] = useState<{ words: string; times: number }>({ words: '', times: 0 });
-  const [said, setSaid] = useState(done);
-  const hasLanded = useRef(false);
+  const [outcome, setOutcome] = useState({ of: '', words: '', times: 0 });
+  const [said, setSaid] = useState(outcome);
+  const landed = useRef(new Set<string>());
 
-  const put = (change: MemoryChanged, next: Undoing) => {
-    now.current = new Map(now.current).set(changeKey(change), next);
-    setUndoing(now.current);
+  const put = ({ id }: MemoryChanged, next: Undoing | undefined) => {
+    const all = new Map(now.current);
+    if (next === undefined) all.delete(id);
+    else all.set(id, next);
+    now.current = all;
+    setUndoing(all);
   };
 
   const press = async (change: MemoryChanged) => {
-    const was = now.current.get(changeKey(change)) ?? IDLE;
-    if (was.isBusy) return;
+    const was = now.current.get(change.id);
+    if (was?.isBusy === true) return;
     put(change, { ...was, isBusy: true });
-    let rest = was.rest;
-    let failure: AgentLine | undefined;
+    landed.current.delete(change.id);
+    let rest = was?.rest;
+    const fail = (failure: AgentLine) => {
+      put(change, { isBusy: false, failure, rest });
+      onFailed(agentLineText(failure, agentName));
+    };
+    const stands = () => fail(rest === undefined ? MEMORY_CHANGE_UNDO_FAILED[change.kind] : MEMORY_CHANGE_UNDO_PARTLY);
     try {
-      const left = await takeBack(agentId, change, rest);
-      if (left.length > 0) {
-        rest = left;
-        failure = MEMORY_CHANGE_UNDO_PARTLY;
-      }
+      rest = await takeBack(agentId, change, rest);
     } catch (e) {
       logRequestFailure(e, 'memory-undo');
-      failure = rest === undefined ? MEMORY_CHANGE_UNDO_FAILED[change.kind] : MEMORY_CHANGE_UNDO_PARTLY;
+      return stands();
     }
-    if (failure !== undefined) {
-      put(change, { isBusy: false, failure, ...(rest !== undefined ? { rest } : {}) });
-      onFailed(agentLineText(failure, agentName));
-      return;
-    }
-    hasLanded.current = false;
-    put(change, IDLE);
-    recordUndone?.({ turnId, change });
-    setDone((d) => ({ words: agentLineText(MEMORY_CHANGE_UNDONE[change.kind], agentName), times: d.times + 1 }));
+    const after = await readChange(change);
+    if (after === 'left') return put(change, undefined);
+    if (after === undefined) return fail(MEMORY_CHANGE_UNCHECKED);
+    if (after.undone !== true && after.final !== true) return stands();
+    // With one that is final it stays known that it was pressed: that is what its line is about.
+    put(change, after.undone === true ? undefined : { isBusy: false });
+    const words = after.undone === true ? agentLineText(MEMORY_CHANGE_UNDONE[change.kind], agentName) : MEMORY_CHANGE_LEFT_AS_IS;
+    setOutcome((o) => ({ of: change.id, words, times: o.times + 1 }));
   };
 
   useEffect(() => {
-    if (!hasLanded.current) setSaid(done);
-  }, [done]);
-  const onLanded = useCallback(() => {
-    hasLanded.current = true;
-  }, []);
+    if (!landed.current.has(outcome.of)) setSaid(outcome);
+  }, [outcome]);
+  const onLanded = useCallback((change: MemoryChanged) => void landed.current.add(change.id), []);
 
   const undo: MemoryUndo = {
-    of: (change) => undoing.get(changeKey(change)) ?? IDLE,
+    of: (change) => undoing.get(change.id),
     press: (change) => void press(change),
     onLanded,
   };
@@ -160,17 +162,20 @@ export function MemoryChanges({
   agentName,
   undo,
   startRef,
+  endRef,
 }: {
   changes: readonly MemoryChanged[];
   agentName: string;
   undo: MemoryUndo;
-  /** Its first line, where the keyboard starts. */
+  /** The first change's first line, where the keyboard starts. */
   startRef: RefObject<HTMLElement | null>;
+  /** The first change's Undo, or what stands there: what has to be in sight. */
+  endRef: RefObject<HTMLElement | null>;
 }) {
   return (
     <Stack gap="lg">
       {changes.map((change, i) => (
-        <Change key={changeKey(change)} change={change} agentName={agentName} undo={undo} introRef={i === 0 ? startRef : undefined} />
+        <Change key={change.id} change={change} agentName={agentName} undo={undo} {...(i === 0 ? { startRef, endRef } : {})} />
       ))}
     </Stack>
   );
@@ -180,54 +185,68 @@ function Change({
   change,
   agentName,
   undo,
-  introRef,
+  startRef,
+  endRef,
 }: {
   change: MemoryChanged;
   agentName: string;
   undo: MemoryUndo;
-  introRef: RefObject<HTMLElement | null> | undefined;
+  startRef?: RefObject<HTMLElement | null>;
+  endRef?: RefObject<HTMLElement | null>;
 }) {
   const { kind, before, after } = change;
-  const { isBusy, failure } = undo.of(change);
-  const isUndone = change.undone === true;
+  const { onLanded } = undo;
+  const undoing = undo.of(change);
+  const failure = undoing?.failure;
+  const stands = change.undone === true ? 'undone' : change.final === true ? 'final' : failure !== undefined ? 'failed' : 'open';
+  /** What came of it, where Undo was. Of one that was final before anybody pressed there is nothing to say. */
+  const came = stands === 'undone' ? MEMORY_CHANGE_UNDONE[kind] : stands === 'final' && undoing !== undefined ? MEMORY_CHANGE_LEFT_AS_IS : undefined;
   const shown = kind === 'forgot' ? before : after === undefined ? [] : [after];
 
+  const ownStart = useRef<HTMLElement>(null);
+  const start = startRef ?? ownStart;
+  const lastRow = useRef<HTMLElement>(null);
   const line = useRef<HTMLElement>(null);
   const notice = useRef<HTMLDivElement>(null);
-  const { onLanded } = undo;
-  const stands = isUndone ? 'undone' : failure !== undefined ? 'failed' : 'open';
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (endRef !== undefined) endRef.current = line.current ?? notice.current ?? button.current ?? lastRow.current;
+  });
+
   const stood = useRef(stands);
   useLayoutEffect(() => {
     if (stood.current === stands) return;
     stood.current = stands;
-    const next = stands === 'undone' ? line.current : (notice.current?.querySelector<HTMLElement>('button') ?? null);
+    const next = notice.current?.querySelector<HTMLElement>('button') ?? line.current ?? start.current;
     // The button that was pressed has gone. The keyboard was on it if nothing around this has it now.
     if (next === null || document.activeElement?.contains(next) !== true) return;
     takeResolutionFocus(next);
-    if (stands === 'undone') onLanded();
-  }, [stands, onLanded]);
+    if (next === line.current) onLanded(change);
+  }, [stands, start, onLanded, change]);
 
   return (
     <Stack gap="sm">
       <Stack gap="xs">
-        <Text role="body-strong" landing ref={introRef}>
+        <Text role="body-strong" landing ref={start}>
           <Line words={MEMORY_CHANGE_INTRO[kind]} agentName={agentName} />
         </Text>
-        {shown.map((row) => (
-          <Text key={row.id}>{memoryStatementText(row)}</Text>
+        {shown.map((row, i) => (
+          <Text key={row.id} ref={i === shown.length - 1 ? lastRow : undefined}>
+            {memoryStatementText(row)}
+          </Text>
         ))}
       </Stack>
-      {isUndone ? (
+      {came !== undefined ? (
         <Text role="meta" landing ref={line}>
-          <Line words={MEMORY_CHANGE_UNDONE[kind]} agentName={agentName} />
+          <Line words={came} agentName={agentName} />
         </Text>
-      ) : change.final === true ? null : failure !== undefined ? (
-        <Notice ref={notice} tone="danger" action={{ label: MEMORY_UNDO_RETRY, onClick: () => undo.press(change), busy: isBusy }}>
+      ) : stands === 'final' ? null : failure !== undefined ? (
+        <Notice ref={notice} tone="danger" action={{ label: MEMORY_UNDO_RETRY, onClick: () => undo.press(change), busy: undoing?.isBusy === true }}>
           <Line words={failure} agentName={agentName} />
         </Notice>
       ) : (
         <Inline>
-          <Button intent="secondary" size="sm" busy={isBusy} aria-label={memoryChangeUndoLabel(change)} onClick={() => undo.press(change)}>
+          <Button ref={button} intent="secondary" size="sm" busy={undoing?.isBusy === true} aria-label={memoryChangeUndoLabel(change)} onClick={() => undo.press(change)}>
             {MEMORY_UNDO}
           </Button>
         </Inline>

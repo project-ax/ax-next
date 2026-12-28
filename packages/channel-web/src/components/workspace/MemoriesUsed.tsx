@@ -55,7 +55,6 @@ function memoryOf(r: MemoryReceiptState): string {
 export function MemoriesUsed({
   used,
   changes,
-  turnId,
   agent,
   isOpen,
   onOpenChange,
@@ -63,8 +62,6 @@ export function MemoriesUsed({
   used: MemoryUsed | undefined;
   /** What the reply changed because it was asked to. */
   changes: readonly MemoryChanged[];
-  /** A turn of the reply. */
-  turnId: string;
   agent: Pick<WorkspaceAgent, 'id' | 'name'>;
   /** Kept by the reply, which draws the icon for as long as this is open. */
   isOpen: boolean;
@@ -80,12 +77,11 @@ export function MemoriesUsed({
   /*
     Which rows have been fixed since this answer is the CONVERSATION's to know, not this list's (TASK-643): a fix saved
     here has to show in the panel's "Learned in this chat" at once, and one saved there has to show here. `AgentView`
-    provides that one ledger, and `AgentConversation` one for a chat outside it (a check-in's page); a list drawn on its
-    own (a test) keeps a ledger of its own.
+    provides that one ledger; a list drawn outside it (a check-in's page, a test) keeps a ledger of its own.
   */
   const shared = useContext(MemoryFixesContext);
   const own = useFixLedger(agentId);
-  const { fixes, forgotten, recordFix, undoFix } = shared ?? own;
+  const { fixes, recordFix, undoFix } = shared ?? own;
   /*
     An undone fix hands the row its Fix button back — everywhere it is drawn. When the receipt goes away with focus in
     it (an Undo, or its time running out), focus lands on the row's words (TASK-651); this list keeps every row, so its
@@ -108,7 +104,7 @@ export function MemoriesUsed({
     if (!isInSight.current) failures.current.push(toast.show({ title, tone: 'danger' }));
   }, []);
   const sayFixUndoFailed = useCallback(() => sayUndoFailed(MEMORY_FIX_UNDO_FAILED), [sayUndoFailed]);
-  const [undo, undoAnnouncer] = useMemoryUndo({ agentId, agentName: agent.name, turnId, onFailed: sayUndoFailed });
+  const [undo, undoAnnouncer] = useMemoryUndo({ agentId, agentName: agent.name, onFailed: sayUndoFailed });
   const receipt = useMemoryReceipt(agentId, noop, { onFixUndone: undoFix, onFixUndoFailed: sayFixUndoFailed, heading: titleRef });
   const now = receipt.receipt;
   const about = now === null ? -1 : statements.findIndex((row) => row.id === memoryOf(now));
@@ -121,15 +117,15 @@ export function MemoriesUsed({
     // When its row goes, or comes back, it is drawn anew in another place. It had the keyboard, if nothing has it now.
     if (document.activeElement === document.body) takeResolutionFocus(outcomeLine.current);
   }, [now?.kind, about, box, outcomeLine]);
-  /** The first line about what the reply changed. */
   const changeRef = useRef<HTMLElement>(null);
+  const changeEndRef = useRef<HTMLElement>(null);
   useEffect(() => {
     // Opened at a change, or again at its receipt (`initialFocus`): a popover is as tall as all its content until focus
-    // is in it, so nothing has scrolled yet.
+    // is in it, so nothing has scrolled yet. What the reply used comes first, so a change under it is scrolled to no
+    // further than its Undo.
     const frame = requestAnimationFrame(() => {
-      const at = document.activeElement;
-      if (box.current?.contains(at)) box.current.scrollIntoView({ block: 'nearest' });
-      else if (at !== null && at === changeRef.current) at.scrollIntoView({ block: 'start' });
+      const inSight = box.current?.contains(document.activeElement) === true ? box : changeEndRef;
+      inSight.current?.scrollIntoView({ block: 'nearest' });
     });
     return () => cancelAnimationFrame(frame);
   }, [isOpen, box]);
@@ -170,8 +166,8 @@ export function MemoriesUsed({
         open={isOpen}
         onOpenChange={onOpenChange}
         locked={fixTarget !== null}
-        // Opened again while a fix can be undone, it starts there, however far down that is: the time is running. Else
-        // at what the word on its icon is about.
+        // Opened again while a fix can be undone, the keyboard starts there, however far down that is: the time is
+        // running. Else at what the word on its icon is about.
         initialFocus={now?.kind === 'updated' ? outcomeLine : changes.length > 0 ? changeRef : undefined}
         // Not in a `CustomSection`, which wouldn't pass on what the popover gives its trigger.
         trigger={<ReplyIcon icon="memories" label={label} word={word} ref={iconRef} />}
@@ -184,8 +180,7 @@ export function MemoriesUsed({
               </Text>
               <List label={MEMORIES_USED}>
                 {statements.map((row, i) => {
-                  const since: MemoryUsedSinceKind | undefined =
-                    fixes.get(row.id)?.kind ?? (forgotten?.has(row.id) === true ? 'forgotten' : row.closedSince);
+                  const since: MemoryUsedSinceKind | undefined = fixes.get(row.id)?.kind ?? row.closedSince;
                   return (
                     <ListRow
                       key={`${i}-${row.id}`}
@@ -211,7 +206,7 @@ export function MemoriesUsed({
               {about === -1 && said}
             </Stack>
           )}
-          {changes.length > 0 && <MemoryChanges changes={changes} agentName={agent.name} undo={undo} startRef={changeRef} />}
+          {changes.length > 0 && <MemoryChanges changes={changes} agentName={agent.name} undo={undo} startRef={changeRef} endRef={changeEndRef} />}
         </Stack>
       </Popover>
       <MemoryFixDialog

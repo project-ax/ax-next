@@ -319,6 +319,12 @@ export const MEMORY_CHANGE_UNDO_FAILED: Readonly<Record<MemoryChanged['kind'], A
 /** It forgot several, and not all of them came back. */
 export const MEMORY_CHANGE_UNDO_PARTLY: AgentLine = ['', ' remembers some of this again, but we could not bring back the rest.'];
 
+/** There was nothing of this change left to undo: the memory was fixed or forgotten since, or it is gone. */
+export const MEMORY_CHANGE_LEFT_AS_IS = 'This changed again since, so we left it as it is.';
+
+/** The server did what was asked, and then the chat couldn't be read again to see what came of it. */
+export const MEMORY_CHANGE_UNCHECKED = 'We couldn’t check whether that worked.';
+
 /** Which of a reply's changes its Undo is for. */
 export function memoryChangeUndoLabel({ kind, before, after }: MemoryChanged): string {
   if (kind === 'forgot') return memoryUndoLabel(before.map((row) => row.value).join(', '));

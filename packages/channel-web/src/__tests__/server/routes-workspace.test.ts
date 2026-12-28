@@ -5684,7 +5684,7 @@ describe('channel-web agent-workspace BFF', () => {
       }));
       const { statusCode, thread } = await detail();
       expect(statusCode).toBe(200);
-      expect(thread.find((m) => m.id === 't2')?.memoryChanged).toEqual([{ kind: 'forgot', before: [coffee] }]);
+      expect(thread.find((m) => m.id === 't2')?.memoryChanged).toEqual([{ id: 'c1', kind: 'forgot', before: [coffee] }]);
       expect(thread.find((m) => m.id === 't4')).not.toHaveProperty('memoryChanged');
     });
 
