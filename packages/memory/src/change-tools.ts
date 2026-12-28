@@ -30,7 +30,14 @@ import {
   type MemoryNoteErrorCode,
 } from './failure.js';
 import { PLUGIN_NAME } from './plugin-name.js';
-import { isForgotten, isRetracted, isRetractedValue, sameValue, savedByPerson } from './profile.js';
+import {
+  isForgotten,
+  isRetracted,
+  isRetractedValue,
+  retractedRementionRows,
+  sameValue,
+  savedByPerson,
+} from './profile.js';
 import { recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
 import { isCopyOf } from './twins.js';
@@ -146,6 +153,10 @@ const NOT_FIXED_HERE_MESSAGE = "memories aren't being corrected in this conversa
 const PERSON_MESSAGE =
   "this memory is about a person, and those can't be corrected in a conversation other people can read.";
 const SAME_VALUE_MESSAGE = 'the new value is the same as the old one, so there is nothing to correct.';
+/** The new row would be the agent's, and that can't close the person's own: theirs would go on being shown. */
+const THEIRS_MESSAGE =
+  'the person saved something about this themselves, and memory goes by that. ' +
+  'Search again with memory_recall and correct that one. If theirs is right, forget this one with memory_forget.';
 
 const PARTLY_FORGOTTEN_MESSAGE =
   'PARTLY CHANGED: some of it is forgotten. Call memory_forget again with the same IDs to finish.';
@@ -155,6 +166,22 @@ const OLD_GONE_MESSAGE =
 const PARTLY_FIXED_MESSAGE =
   'PARTLY CHANGED: this may be only half done. Search again with memory_recall to see what is there now, ' +
   'then fix or forget what is still wrong.';
+/**
+ * Not `ok: true`: the page can't show a fix whose new memory isn't on the list,
+ * and has no row for a finished step, so the chat would show nothing at all.
+ */
+const NOT_LISTED_MESSAGE =
+  "CORRECTED, but this chat can't show it or offer Undo. Don't call memory_fix again. " +
+  'Tell the person what you changed.';
+
+const FORGOTTEN = "Forgotten. Say in a few words what you forgot, and don't bring it up again.";
+const FORGOTTEN_OLDER_BACK =
+  'Forgotten, but an older memory that it had replaced counts again. Find it with memory_recall, ' +
+  'tell the person what it says, and ask whether it should go too.';
+const CORRECTED = 'Corrected. Say in a few words what you changed.';
+const CORRECTED_COPY_LEFT =
+  'Corrected, but another memory still says the old value. Find it with memory_recall and correct it the same way. ' +
+  'Then say in a few words what you changed.';
 
 function isInput(raw: unknown, fields: readonly string[]): raw is Record<string, unknown> {
   return (
@@ -211,6 +238,23 @@ function withoutLabel(value: string, old: MemoryUsedStatement): string {
 /** The row with this id, when it is there and nothing has closed it. */
 function openRow(rows: readonly ExportFact[], id: string): ExportFact | undefined {
   return rows.find((row) => row.id === id && row.until === undefined);
+}
+
+/**
+ * Whether forgetting `ids` opened a memory that one of them had replaced. Only
+ * a slot does that. Not one that memory hides: nobody would find it.
+ */
+function broughtBack(before: readonly ExportFact[], now: readonly ExportFact[], ids: readonly string[]): boolean {
+  const named = before.filter((row) => ids.includes(row.id));
+  const wasClosed = new Set(before.filter((row) => row.until !== undefined).map((row) => row.id));
+  const hidden = retractedRementionRows(now, now);
+  return now.some(
+    (row) =>
+      row.until === undefined &&
+      wasClosed.has(row.id) &&
+      !hidden.has(row) &&
+      named.some((n) => n.about === row.about && n.slot === row.slot),
+  );
 }
 
 async function accessToChange(bus: HookBus, ctx: AgentContext, tool: string): Promise<MemoryAccess> {
@@ -321,7 +365,8 @@ export async function registerMemoryForget(bus: HookBus, allRows: AllRowsFn): Pr
       await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
       return failed;
     }
-    return { ok: true, done: "Forgotten. Say in a few words what you forgot, and don't bring it up again." };
+    const now = await allRows(ctx, access).catch(() => undefined);
+    return { ok: true, done: now !== undefined && broughtBack(rows, now, ids) ? FORGOTTEN_OLDER_BACK : FORGOTTEN };
   });
 }
 
@@ -372,12 +417,18 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
     // the new one with it.
     const why = sameValue(value) === sameValue(row.value) ? 'changed' : reason;
 
+    const slot = deriveSlot(old.relation);
+    const isTheirs = (r: ExportFact): boolean =>
+      r.until === undefined && r.provenance === 'human' && r.about === old.about && r.slot === slot;
+    if (row.provenance !== 'human' && rows.some(isTheirs)) {
+      throw new MemoryToolRefusal(FIX, THEIRS_MESSAGE, 'forbidden');
+    }
+
     // The value is text a model wrote, so it is saved as the agent's, except
     // over a memory that is the person's own, which nothing less replaces.
     // A value marked never right in its slot is hidden unless it is their word.
     // It comes back as theirs when they once saved it themselves, and otherwise
     // not at all: the agent could have written it, and marked it, itself.
-    const slot = deriveSlot(old.relation);
     const neverRight = slot !== null && isRetractedValue(rows, old.about, slot, value);
     if (neverRight && !savedByPerson(rows, old.about, slot, value)) {
       throw new MemoryToolRefusal(FIX, NEVER_RIGHT_MESSAGE, 'forbidden');
@@ -416,7 +467,7 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
       return failed;
     }
     const savedBy = provenance === 'human' ? 'person' : 'agent';
-    await quietly(
+    const isListed = await quietly(
       ctx,
       updateMemoryChange(bus, ctx, change.id, {
         id: newId,
@@ -432,6 +483,13 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
     if (now !== undefined && (openRow(now, id) !== undefined || openRow(now, newId) === undefined)) {
       return partly(PARTLY_FIXED_MESSAGE);
     }
-    return { ok: true, done: 'Corrected. Say in a few words what you changed.' };
+    if (!isListed) return partly(NOT_LISTED_MESSAGE);
+    // A fix closes the one memory it names. Where another says the same, the
+    // agent is told, and corrects that one too: closed along with this one,
+    // Undo couldn't bring it back.
+    const copyLeft = now?.some(
+      (r) => r.until === undefined && r.id !== newId && isCopyOf(r, row) && !isCopyOf(r, { about, relation, value }),
+    );
+    return { ok: true, done: copyLeft === true ? CORRECTED_COPY_LEFT : CORRECTED };
   });
 }

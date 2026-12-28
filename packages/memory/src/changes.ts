@@ -14,8 +14,10 @@ import type { MemoryChange, MemoryUsedStatement } from './types.js';
  * What each reply changed in memory, kept per conversation so the page can show
  * it and offer Undo.
  *
- * The list belongs to one agent. Each entry keeps who made it, because several
- * people can talk in one thread and one's change must not wipe another's.
+ * The list belongs to one agent. So does the conversation, and to one person:
+ * in a Slack thread everyone has their own. Each entry still keeps who made it,
+ * and only they read it back or change it, because the id is all this plugin
+ * knows of a conversation. It can't tell whose it is.
  */
 
 /** The newest changes kept per conversation. */
@@ -190,13 +192,15 @@ export async function removeMemoryChange(
 
 /**
  * For the list's own upkeep once a change is made, or wasn't: a failure here is
- * logged, and doesn't alter what the person is told about their memory.
+ * logged, and doesn't undo what was done. Answers whether it worked.
  */
-export async function quietly(ctx: AgentContext, upkeep: Promise<void>): Promise<void> {
+export async function quietly(ctx: AgentContext, upkeep: Promise<void>): Promise<boolean> {
   try {
     await upkeep;
+    return true;
   } catch (err) {
     warn(ctx, 'changes', err);
+    return false;
   }
 }
 
@@ -226,8 +230,10 @@ function since(
 ): { undone?: true; final?: true } {
   if (change.kind === 'forgot') {
     const found = change.before.map((s) => rows.get(s.id)).filter((row) => row !== undefined);
-    if (found.length === 0) return { final: true };
-    return found.some(isForgotten) ? {} : { undone: true };
+    if (found.some(isForgotten)) return {};
+    // Back, and in effect. One that came back behind what was saved since is
+    // history: nothing remembers it again.
+    return found.some((row) => row.until === undefined) ? { undone: true } : { final: true };
   }
   const now = change.after && rows.get(change.after.id);
   if (now === undefined) return { final: true };
@@ -277,9 +283,10 @@ export async function readMemoryChanges(
 }
 
 /**
- * Everything forgotten in a conversation, whoever asked. For the pass that
- * learns from the chat afterwards, and nothing else: it crosses people.
- * Throws when the list can't be read, so that pass can wait.
+ * Everything forgotten in a conversation, for the pass that learns from it
+ * afterwards, and nothing else: it doesn't ask who made an entry. That is one
+ * person in every host we have, and were it ever another, their Forget must
+ * hold too. Throws when the list can't be read, so that pass can wait.
  *
  * A list of the wrong shape or version throws every time. So that chat teaches
  * nothing any more, and each pass over it logs one warning. Better than

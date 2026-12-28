@@ -335,7 +335,8 @@ describe('once something was forgotten, only what comes after is read', () => {
     ]);
   });
 
-  it("another person's forget counts too", async () => {
+  // No host has two people in one conversation. If one ever does, this holds.
+  it('a forget counts, whoever made it', async () => {
     const env = await setup({ agent: { visibility: 'team' } });
     const bob = env.ctx({ userId: BOB });
     await save(env, 'Seattle');

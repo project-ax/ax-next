@@ -37,7 +37,13 @@ import {
 } from './failure.js';
 import { subjectText } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
-import { isRetractedValue, retractedRementionRows, savedByPerson } from './profile.js';
+import {
+  isRetractedValue,
+  retractedRementionRows,
+  sameValue,
+  savedByPerson,
+  selectProfileRows,
+} from './profile.js';
 import { hasStorage } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
@@ -457,9 +463,9 @@ export async function registerMemoryNote(
             'forbidden',
           );
         }
-        const theirs = open.find(
-          (row) => row.provenance === 'human' && row.about === about && row.slot === slot && !isCopyOf(row, note),
-        );
+        const inSlot = slot === null ? [] : open.filter((row) => row.about === about && row.slot === slot);
+        const others = inSlot.filter((row) => !isCopyOf(row, note));
+        const theirs = others.find((row) => row.provenance === 'human');
         // About the time before theirs: history, and theirs is what stays true.
         // The engine leaves such a note open, so nothing it answers says so.
         const beforeTheirs =
@@ -468,11 +474,25 @@ export async function registerMemoryNote(
           const refusal = new NoteInputError(THEIRS_MESSAGE, 'forbidden');
           return toolFailure(ctx, refusal, 'note', NOTE_FAILED_EVENT, 'NOT SAVED:');
         }
+        // Memory says this already, so there is nothing to write. A second row
+        // would take away the Undo of the change that saved the first, or be
+        // left behind by it. When they asked for another spelling, that is what
+        // they get. Not when something else stands in the slot as well: memory
+        // may go by that, and then saying it again is what puts it right.
+        const isSaid = open.some(
+          (row) =>
+            row.provenance !== 'extracted' &&
+            isCopyOf(row, note) &&
+            (asked ? row.value === note.value : sameValue(row.value) === sameValue(note.value)),
+        );
+        if (isSaid && when === undefined && others.length === 0) return { ok: true };
         if (!comesBack && (await restatesExtractedRow(ctx, priorRows, access, note))) return { ok: true };
         // Undo for a saved note is a Forget, which takes every copy. So a note
-        // that says what an open row says is no change. Nor is one about the
-        // time before theirs: what memory says is true now stays the same.
-        const isNew = !open.some((row) => isCopyOf(row, note));
+        // that says what an open row says is no change, unless memory goes by
+        // something else in that slot. Nor is one about the time before theirs:
+        // what memory says is true now stays the same.
+        const [current] = selectProfileRows(inSlot, 1, rows);
+        const isNew = !open.some((row) => isCopyOf(row, note)) || (current !== undefined && others.includes(current));
         const change: MemoryChange | undefined =
           asked && isNew && !beforeTheirs && hasStorage(bus) && conversationOf(ctx)
             ? { id: randomUUID(), at: new Date().toISOString(), kind: 'saved', before: [] }

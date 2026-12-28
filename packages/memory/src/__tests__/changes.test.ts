@@ -288,7 +288,8 @@ describe('keeping what a reply changed', () => {
     expect(await forgottenHere(env.h.bus, env.ctx(), CONV)).toEqual([]);
   });
 
-  it('two people in one thread', async () => {
+  // No host has two people in one conversation, but nothing here relies on that.
+  it('one person never reads the change of another, under the same conversation id', async () => {
     const env = await setup({ team: true });
     const bob = env.ctx({ userId: BOB });
     const mine = await record(env, change('forgot', [statement('row-1', 'Porto')]));
@@ -336,6 +337,35 @@ describe('memory:recall-receipts says what changed', () => {
 
     await env.h.unforget({ ids: [porto.id] });
 
+    expect(await env.changes()).toEqual([{ ...forgot, undone: true }]);
+  });
+
+  // "Remembers this again" would be wrong: memory goes by what was saved since.
+  it('reads as final when an Undo of a Forget brings it back as history', async () => {
+    const env = await setup();
+    const porto = await live(env, 'Porto');
+    await env.h.forget({ ids: [porto.id] });
+    const forgot = await record(env, change('forgot', [porto]));
+    await live(env, 'Lisbon');
+
+    await env.h.unforget({ ids: [porto.id] });
+
+    expect((await env.h.recall({ about: 'user', activeOnly: true })).statements.map((s) => s.value)).toEqual(['Lisbon']);
+    expect(await env.changes()).toEqual([{ ...forgot, final: true }]);
+  });
+
+  it('reads as undone when one of the memories it named is in effect again', async () => {
+    const env = await setup();
+    const porto = await live(env, 'Porto');
+    const { id } = await env.h.remember({ about: 'user', relation: 'likes', value: 'tea' });
+    const tea = statement(id, 'tea');
+    await env.h.forget({ ids: [porto.id, tea.id] });
+    const forgot = await record(env, change('forgot', [porto, tea]));
+    await live(env, 'Lisbon');
+
+    await env.h.unforget({ ids: [porto.id] });
+    expect(await env.changes()).toEqual([forgot]);
+    await env.h.unforget({ ids: [tea.id] });
     expect(await env.changes()).toEqual([{ ...forgot, undone: true }]);
   });
 

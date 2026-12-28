@@ -1906,7 +1906,7 @@ interface ObserveDeps {
   retractedRows: RetractedRowsFn;
   /**
    * The turns this pass may read: those from after the newest Forget in the
-   * conversation, whoever asked for it. Throws when it can't tell, so the pass
+   * conversation, whoever's it is. Throws when it can't tell, so the pass
    * waits. Ask it before the model reads anything: {@link savable} goes by it.
    */
   readable: <T extends DialogueTurn & { createdAt?: string }>(turns: readonly T[]) => Promise<T[]>;
