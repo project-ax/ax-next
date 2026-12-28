@@ -34,6 +34,7 @@ import {
   keyboardIsClaimed,
 } from '@/lib/focus-when-ready';
 import { isChatKept, untilChatMayGo } from '@/lib/kept-chat';
+import { changeIn, changesIn, ReadChangeContext, type ReadChange } from '@/lib/read-change';
 import { agentConversationTarget } from '@/lib/new-agent-return-focus';
 import { HTTP_SESSION_ENDED, logRequestFailure } from '@/lib/http';
 import { StorageFullError } from '@/lib/storage-full';
@@ -831,6 +832,8 @@ export function AgentView({
   const leftRef = useRef(0);
   /** Moves on every `load`; only the newest one's answer is applied. */
   const loadSeqRef = useRef(0);
+  /** What the newest `load` will answer. */
+  const newestReadRef = useRef<Promise<AgentDetail | 'old' | null>>(undefined);
   /** The chat the newest `load` is reading, for as long as it is (`null` is the agent's latest one). */
   const readingRef = useRef<string | null | undefined>(undefined);
   const abortRef = useRef<AbortController | null>(null);
@@ -948,7 +951,7 @@ export function AgentView({
    * Its result is what it put on screen. `'old'`: something newer is being read. `null`: it couldn't be read.
    * `isForResend`: a message waits for this, one whose answer got lost.
    */
-  const load = useCallback(async (isForResend = false): Promise<AgentDetail | 'old' | null> => {
+  const readChat = useCallback(async (isForResend: boolean): Promise<AgentDetail | 'old' | null> => {
     const seq = ++loadSeqRef.current;
     try {
       /*
@@ -1078,7 +1081,7 @@ export function AgentView({
       // Nor does an error page take away what is open in the chat.
       if (isChatKept()) {
         await untilChatMayGo();
-        if (seq === loadSeqRef.current) void load();
+        if (seq === loadSeqRef.current) newestReadRef.current = readChat(false);
         return 'old';
       }
       // The operator's half goes to the console; the reader's half is chosen
@@ -1106,6 +1109,7 @@ export function AgentView({
       if (seq === loadSeqRef.current) readingRef.current = undefined;
     }
   }, [agentId, aimAt, giveBack, putSent, resetLiveTurn]);
+  const load = useCallback((isForResend = false) => (newestReadRef.current = readChat(isForResend)), [readChat]);
   /** Reads the chat the next message goes to, unless that is being done. */
   const readAimed = useCallback(() => {
     if (readingRef.current !== conversationRef.current) void load();
@@ -1114,6 +1118,28 @@ export function AgentView({
   useEffect(() => {
     void load();
   }, [load, version]);
+
+  /*
+    After an Undo under a reply. The read begins now: one that was out already can be from before it. When a newer one
+    takes its place, that one's answer is as good. It isn't begun again, or two Undos would go on replacing each other's.
+  */
+  const { followChanges } = learned;
+  const readChange = useCallback<ReadChange>(
+    async ({ id }) => {
+      const isHere = () => !goneFromPageRef.current && detailRef.current?.conversationId === visibleConversationId;
+      if (!isHere()) return 'left';
+      let read = await load();
+      while (read === 'old' && isHere()) read = (await newestReadRef.current) ?? null;
+      if (read === 'old' || (read !== null && !isHere())) return 'left';
+      const change = read === null ? undefined : changeIn(read.thread, id);
+      followChanges(change?.undone === true ? [change] : []);
+      // A chat can come without what its replies changed. Their brains go with it, and whoever asked says the rest once
+      // that is drawn.
+      if (change === undefined) await new Promise((drawn) => setTimeout(drawn));
+      return change;
+    },
+    [load, followChanges, visibleConversationId],
+  );
 
   /*
     Before the next turn takes the last one's place. While the thread couldn't be read, the last turn is drawn from here
@@ -1157,6 +1183,28 @@ export function AgentView({
     setArtifactOpens((n) => n + 1);
     setDesktopPanel('artifacts');
   }, [detailThread, detailConversationId, compactRail, setDesktopPanel]);
+
+  /*
+    What a reply changed in memory, the panel beside it follows. As with the artifacts, the first read of a chat only
+    says what is there already: the panel reads its own list then, and has it from that.
+  */
+  const seenChanges = useRef<{ conversationId: string; ids: Set<string> } | null>(null);
+  useEffect(() => {
+    if (detailThread === undefined || detailConversationId === null) {
+      seenChanges.current = null;
+      return;
+    }
+    const changes = changesIn(detailThread);
+    const seen = seenChanges.current;
+    if (seen === null || seen.conversationId !== detailConversationId) {
+      seenChanges.current = { conversationId: detailConversationId, ids: new Set(changes.map((c) => c.id)) };
+      return;
+    }
+    const fresh = changes.filter((c) => !seen.ids.has(c.id));
+    if (fresh.length === 0) return;
+    for (const c of fresh) seen.ids.add(c.id);
+    followChanges(fresh);
+  }, [detailThread, detailConversationId, followChanges]);
 
   /*
     TASK-539 — the "Loading…" pane below can hold focus: a finished create
@@ -2716,93 +2764,95 @@ export function AgentView({
     ) : null;
   return (
     <MemoryFixesContext.Provider value={learnedFixes}>
-      {settingsPage}
-      {/*
-        Keep the composer mounted: it owns draft files and pending uploads.
-        `KeptMountedPage` is a bounded column, so a long code line or a wide
-        table in the thread can't make it wider than main and push the
-        header's toggles and the composer's right edge off a phone screen.
-      */}
-      <CustomSection reason="The conversation stays mounted, hidden, under the settings page so a half-typed message, an upload and a streaming reply survive, and no package part keeps a whole page mounted but hidden under another page.">
-        <KeptMountedPage hidden={settingsPage !== null}>
-          {/*
-            The panel is the page's aside: on desktop a column beside the whole
-            frame, below `lg` a sheet aside over it (named "<label> panel", no
-            landmark). An open artifact draws its own close control, so the
-            sheet's Close is left out then.
-          */}
-          <WorkspacePage
-            title={agent.name}
-            titleRef={chatTitleRef}
-            density="compact"
-            body="fill"
-            actions={panelToggles}
-            top={top}
-            aside={panelAside}
-          >
-            <Heading visuallyHidden>Conversation</Heading>
-            <AgentConversation
-              onOpenArtifact={(id) => { setOpenArtifactId(id); setArtifactOpens((n) => n + 1); setOpenPanel('artifacts'); }}
-              agent={agent}
-              thread={liveThread}
-              /*
-                TASK-1017 — chips recheck their files once per successful
-                DURABLE read (`threadReads`), and once per turn that failed
-                (`failedTurns`, TASK-1019), not as `liveThread`'s live
-                frames come and go while a turn streams.
-              */
-              fileRecheckKey={threadReads + failedTurns}
-              /*
-                Whose conversation the thread on screen belongs to, so a
-                person's own attachments can be downloaded from it
-                (TASK-424). Read from the SAME detail the thread came from,
-                because a file path scoped to one conversation
-                answers 404 under another, and handing the wrong id here
-                would turn a working thumbnail into a broken image.
-              */
-              conversationId={detail.conversationId}
-              decisions={decisions}
-              readOnly={inSlack}
-              {...(inSlack ? { readOnlyNote: CONVERSATION_IN_SLACK, onNewChat: startNewChat } : {})}
-              {...(detail.memory?.factsVisibility === 'team'
-                ? { composerNote: memorySharedWith(agent.name) }
-                : {})}
-              busy={streaming || sending}
-              streaming={streaming && turnHere}
-              sendHeld={aimedElsewhere}
-              {...(streaming ? { onStop: () => void stop() } : {})}
-              stopping={stopping}
-              settling={rereading}
-              /* The failure strip above renders on exactly this (TASK-695). */
-              failureStripShown={turnError !== null}
-              onSend={(text, files = [], skills = []) => send(detail.conversationId, { text, files, skills })}
-              leftOut={leftOut}
-              typeHere={typeHere}
-              onApprove={onApprove}
-              onDismiss={onDismiss}
-              onUndo={onUndo}
-              {...(busyIds !== undefined ? { busyIds } : {})}
-              {...(notices !== undefined ? { notices } : {})}
-              approvalRead={approvalRead}
-              onRetryApprovals={retryApprovals}
-              grants={threadGrants}
-              onGrantResolved={onGrantResolved}
-              onGranted={onGranted}
-              /*
-                WHICH conversation that `thread` is (TASK-418). This panel
-                swaps it under a component that is mounted once and un-keyed,
-                so without this the scroller keeps the previous conversation's
-                pixel offset and a chat opens at an arbitrary point. An agent
-                switch remounts the panel anyway; the agent id in the key is
-                a second guard.
-              */
-              conversationKey={`${agent.id}:${detail.conversationId ?? ''}`}
-            />
-          </WorkspacePage>
-          <LearnedAnnouncer announcement={learned.announcement} />
-          <Announcer sequence={arrival?.count}>{arrival?.says ?? ''}</Announcer>
-        </KeptMountedPage>
-      </CustomSection>
+      <ReadChangeContext.Provider value={readChange}>
+        {settingsPage}
+        {/*
+          Keep the composer mounted: it owns draft files and pending uploads.
+          `KeptMountedPage` is a bounded column, so a long code line or a wide
+          table in the thread can't make it wider than main and push the
+          header's toggles and the composer's right edge off a phone screen.
+        */}
+        <CustomSection reason="The conversation stays mounted, hidden, under the settings page so a half-typed message, an upload and a streaming reply survive, and no package part keeps a whole page mounted but hidden under another page.">
+          <KeptMountedPage hidden={settingsPage !== null}>
+            {/*
+              The panel is the page's aside: on desktop a column beside the whole
+              frame, below `lg` a sheet aside over it (named "<label> panel", no
+              landmark). An open artifact draws its own close control, so the
+              sheet's Close is left out then.
+            */}
+            <WorkspacePage
+              title={agent.name}
+              titleRef={chatTitleRef}
+              density="compact"
+              body="fill"
+              actions={panelToggles}
+              top={top}
+              aside={panelAside}
+            >
+              <Heading visuallyHidden>Conversation</Heading>
+              <AgentConversation
+                onOpenArtifact={(id) => { setOpenArtifactId(id); setArtifactOpens((n) => n + 1); setOpenPanel('artifacts'); }}
+                agent={agent}
+                thread={liveThread}
+                /*
+                  TASK-1017 — chips recheck their files once per successful
+                  DURABLE read (`threadReads`), and once per turn that failed
+                  (`failedTurns`, TASK-1019), not as `liveThread`'s live
+                  frames come and go while a turn streams.
+                */
+                fileRecheckKey={threadReads + failedTurns}
+                /*
+                  Whose conversation the thread on screen belongs to, so a
+                  person's own attachments can be downloaded from it
+                  (TASK-424). Read from the SAME detail the thread came from,
+                  because a file path scoped to one conversation
+                  answers 404 under another, and handing the wrong id here
+                  would turn a working thumbnail into a broken image.
+                */
+                conversationId={detail.conversationId}
+                decisions={decisions}
+                readOnly={inSlack}
+                {...(inSlack ? { readOnlyNote: CONVERSATION_IN_SLACK, onNewChat: startNewChat } : {})}
+                {...(detail.memory?.factsVisibility === 'team'
+                  ? { composerNote: memorySharedWith(agent.name) }
+                  : {})}
+                busy={streaming || sending}
+                streaming={streaming && turnHere}
+                sendHeld={aimedElsewhere}
+                {...(streaming ? { onStop: () => void stop() } : {})}
+                stopping={stopping}
+                settling={rereading}
+                /* The failure strip above renders on exactly this (TASK-695). */
+                failureStripShown={turnError !== null}
+                onSend={(text, files = [], skills = []) => send(detail.conversationId, { text, files, skills })}
+                leftOut={leftOut}
+                typeHere={typeHere}
+                onApprove={onApprove}
+                onDismiss={onDismiss}
+                onUndo={onUndo}
+                {...(busyIds !== undefined ? { busyIds } : {})}
+                {...(notices !== undefined ? { notices } : {})}
+                approvalRead={approvalRead}
+                onRetryApprovals={retryApprovals}
+                grants={threadGrants}
+                onGrantResolved={onGrantResolved}
+                onGranted={onGranted}
+                /*
+                  WHICH conversation that `thread` is (TASK-418). This panel
+                  swaps it under a component that is mounted once and un-keyed,
+                  so without this the scroller keeps the previous conversation's
+                  pixel offset and a chat opens at an arbitrary point. An agent
+                  switch remounts the panel anyway; the agent id in the key is
+                  a second guard.
+                */
+                conversationKey={`${agent.id}:${detail.conversationId ?? ''}`}
+              />
+            </WorkspacePage>
+            <LearnedAnnouncer announcement={learned.announcement} />
+            <Announcer sequence={arrival?.count}>{arrival?.says ?? ''}</Announcer>
+          </KeptMountedPage>
+        </CustomSection>
+      </ReadChangeContext.Provider>
     </MemoryFixesContext.Provider>
   );
 }

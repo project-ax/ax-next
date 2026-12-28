@@ -119,6 +119,7 @@ export type {
   MemoryConversationExtractionState,
   MemoryUsedStatement,
   MemoryRecallReceipt,
+  MemoryChange,
   MemoryRecallReceiptsInput,
   MemoryRecallReceiptsOutput,
 } from './types.js';

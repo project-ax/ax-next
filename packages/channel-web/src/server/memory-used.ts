@@ -21,8 +21,13 @@
  * the types below are local and structural). Every statement field is checked
  * and copied one at a time, never spread, so nothing rides to the browser that
  * this file did not name.
+ *
+ * WHAT A REPLY CHANGED in memory comes off the same hook (`changes`) and goes on
+ * the same message by the same rule: `at` is taken just before the change, so it
+ * falls inside the exchange that made it. Its `id` goes to the browser, `at` doesn't.
  */
 import type {
+  MemoryChanged,
   MemoryUsed,
   MemoryUsedStatement,
   ThreadMessage,
@@ -46,6 +51,8 @@ export interface RecallReceiptLike {
 
 export interface RecallReceiptsReply {
   receipts: RecallReceiptLike[];
+  /** Still untrusted, like the statements. */
+  changes: readonly unknown[];
   visibility?: 'personal' | 'team';
 }
 
@@ -72,6 +79,7 @@ export function parseRecallReceiptsReply(reply: unknown): RecallReceiptsReply | 
   const v = reply.visibility;
   return {
     receipts,
+    changes: Array.isArray(reply.changes) ? (reply.changes as unknown[]) : [],
     ...(v === 'personal' || v === 'team' ? { visibility: v } : {}),
   };
 }
@@ -104,17 +112,46 @@ function toStatement(raw: unknown): MemoryUsedStatement | null {
 }
 
 /**
+ * One change, or `null` when it can't be used. A list is all or nothing: Undo
+ * brings back everything a change took, so a shorter list would lie about it.
+ */
+function toChange(raw: unknown): MemoryChanged | null {
+  if (!isRecord(raw)) return null;
+  const { id, kind } = raw;
+  if (typeof id !== 'string' || id.length === 0) return null;
+  if (kind !== 'saved' && kind !== 'fixed' && kind !== 'forgot') return null;
+  if (!Array.isArray(raw.before)) return null;
+  const before: MemoryUsedStatement[] = [];
+  for (const row of raw.before as unknown[]) {
+    const s = toStatement(row);
+    if (s === null) return null;
+    before.push(s);
+  }
+  if (kind !== 'saved' && before.length === 0) return null;
+  const out: MemoryChanged = { id, kind, before };
+  if (kind !== 'forgot') {
+    const after = toStatement(raw.after);
+    if (after === null) return null;
+    out.after = after;
+  }
+  if (raw.undone === true) out.undone = true;
+  if (raw.final === true) out.final = true;
+  return out;
+}
+
+/**
  * Return a copy of `thread` with `memoryUsed` set on each answer that had
- * recall receipts in its exchange. Messages without receipts are returned
- * untouched (same object).
+ * recall receipts in its exchange, and `memoryChanged` on each that changed
+ * memory. Messages with neither are returned untouched (same object).
  */
 export function attachMemoryUsed(
   thread: readonly ThreadMessage[],
   turns: readonly MemoryUsedTurn[],
   receipts: readonly RecallReceiptLike[],
   visibility: 'personal' | 'team' | undefined,
+  changes: readonly unknown[] = [],
 ): ThreadMessage[] {
-  if (receipts.length === 0) return [...thread];
+  if (receipts.length === 0 && changes.length === 0) return [...thread];
 
   const personIds = new Set<string>();
   const answerIds = new Set<string>();
@@ -138,24 +175,30 @@ export function attachMemoryUsed(
     }
   }
 
-  const byAnswer = new Map<string, { seen: Set<string>; statements: MemoryUsedStatement[] }>();
-  for (const r of receipts) {
-    const at = Date.parse(r.at);
-    if (Number.isNaN(at)) continue;
+  /** Which answer something stamped `stamp` belongs to, if it has one yet. */
+  const answerFor = (stamp: string): string | undefined => {
+    const at = Date.parse(stamp);
+    if (Number.isNaN(at)) return undefined;
     let target: (typeof exchanges)[number] | undefined;
     for (const ex of exchanges) {
       // An exchange whose opening instant is unreadable can never be chosen,
       // but it still ends the exchange before it.
       if (!Number.isNaN(ex.openedAt) && ex.openedAt <= at) target = ex;
     }
-    if (target === undefined || target.answerId === null) continue;
-    let acc = byAnswer.get(target.answerId);
+    return target?.answerId ?? undefined;
+  };
+
+  const byAnswer = new Map<string, { seen: Set<string>; statements: MemoryUsedStatement[] }>();
+  for (const r of receipts) {
+    const answerId = answerFor(r.at);
+    if (answerId === undefined) continue;
+    let acc = byAnswer.get(answerId);
     for (const raw of r.statements) {
       const s = toStatement(raw);
       if (s === null) continue;
       if (acc === undefined) {
         acc = { seen: new Set(), statements: [] };
-        byAnswer.set(target.answerId, acc);
+        byAnswer.set(answerId, acc);
       }
       if (acc.seen.has(s.id)) continue;
       if (acc.statements.length >= MEMORY_USED_MAX_STATEMENTS) break;
@@ -164,14 +207,30 @@ export function attachMemoryUsed(
     }
   }
 
+  const changedBy = new Map<string, MemoryChanged[]>();
+  for (const raw of changes) {
+    if (!isRecord(raw) || typeof raw.at !== 'string') continue;
+    const answerId = answerFor(raw.at);
+    const change = toChange(raw);
+    if (answerId === undefined || change === null) continue;
+    const list = changedBy.get(answerId);
+    if (list === undefined) changedBy.set(answerId, [change]);
+    else list.push(change);
+  }
+
   return thread.map((m) => {
     if (m.kind !== 'agent' && m.kind !== 'steps') return m;
     const acc = byAnswer.get(m.id);
-    if (acc === undefined || acc.statements.length === 0) return m;
-    const memoryUsed: MemoryUsed = {
-      statements: acc.statements,
-      ...(visibility !== undefined ? { visibility } : {}),
+    const memoryUsed: MemoryUsed | undefined =
+      acc === undefined || acc.statements.length === 0
+        ? undefined
+        : { statements: acc.statements, ...(visibility !== undefined ? { visibility } : {}) };
+    const memoryChanged = changedBy.get(m.id);
+    if (memoryUsed === undefined && memoryChanged === undefined) return m;
+    return {
+      ...m,
+      ...(memoryUsed !== undefined ? { memoryUsed } : {}),
+      ...(memoryChanged !== undefined ? { memoryChanged } : {}),
     };
-    return { ...m, memoryUsed };
   });
 }

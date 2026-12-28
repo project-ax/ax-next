@@ -149,6 +149,56 @@ describe('memory facts export — real engine + real volume', () => {
     await vi.waitFor(async () => expect(await allText()).not.toContain('Washington'));
   });
 
+  it("a note that can't be confirmed still updates the files", async () => {
+    const { h, flush, readText } = await makeExportHarness();
+    await h.remember({ about: 'user', relation: 'has a pet', value: 'a cat named Miso' });
+    await flush();
+    const real = h.bus.call.bind(h.bus);
+    let lost = false;
+    const spy = vi.spyOn(h.bus, 'call').mockImplementation((async (hook: string, ...rest: unknown[]) => {
+      if (hook === 'memory:facts:scan' && lost) throw new Error('store blip');
+      const out = await (real as (...a: unknown[]) => unknown)(hook, ...rest);
+      if (hook !== 'memory:facts:record') return out;
+      lost = true;
+      throw new Error('store blip');
+    }) as never);
+    const input = { about: 'user', relation: 'lives_in', value: 'Seattle' };
+    const result = await h.bus.call('tool:execute:memory_note', h.ctx(), { input });
+    spy.mockRestore();
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('NOT CONFIRMED') });
+
+    // No flush here: the note itself has to ask for the update.
+    await vi.waitFor(async () => expect(await readText(`${ROOT}/profile.md`)).toContain('Seattle'));
+  });
+
+  // The old value is out of the store by then, and the files must not keep it.
+  it.each([
+    ['whose write failed', false],
+    ['whose answer was lost', true],
+  ])('a never-right Fix %s still updates the files', async (_label, saved) => {
+    const { h, flush, readText } = await makeExportHarness();
+    const { id } = await h.remember({ about: 'user', relation: 'lives_in', value: 'Seattle' });
+    await flush();
+    const profile = (): Promise<string> => readText(`${ROOT}/profile.md`);
+    expect(await profile()).toContain('Seattle');
+
+    const real = h.bus.call.bind(h.bus);
+    const spy = vi.spyOn(h.bus, 'call').mockImplementation((async (hook: string, ...rest: unknown[]) => {
+      if (hook !== 'memory:facts:record') return (real as (...a: unknown[]) => unknown)(hook, ...rest);
+      if (saved) await (real as (...a: unknown[]) => unknown)(hook, ...rest);
+      throw new Error('store blip');
+    }) as never);
+    const fix = { id, about: 'user', relation: 'lives_in', value: 'Denver', reason: 'never-right' as const };
+    await expect(h.correct(fix)).rejects.toThrow('store blip');
+    spy.mockRestore();
+
+    // No flush here: the Fix itself has to ask for the update.
+    await vi.waitFor(async () => {
+      expect(await profile()).not.toContain('Seattle');
+      if (saved) expect(await profile()).toContain('Denver');
+    });
+  });
+
   it('exports more than one scan page — no hidden recall limit', async () => {
     const { h, flush, listPaths, readText } = await makeExportHarness();
     const statements = Array.from({ length: 250 }, (_, i) => ({

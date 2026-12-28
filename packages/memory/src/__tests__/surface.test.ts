@@ -34,6 +34,8 @@ describe('@ax/memory — manifest', () => {
       'tool:execute:memory_recall',
       'tool:execute:memory_use',
       'tool:execute:memory_note',
+      'tool:execute:memory_forget',
+      'tool:execute:memory_fix',
     ]);
   });
 
@@ -81,6 +83,8 @@ describe('@ax/memory — manifest', () => {
         'tool:execute:memory_recall',
         'tool:execute:memory_use',
         'tool:execute:memory_note',
+        'tool:execute:memory_forget',
+        'tool:execute:memory_fix',
       ].sort(),
     );
   });
@@ -162,6 +166,16 @@ describe('@ax/memory — manifest', () => {
     const { manifest } = createMemoryPlugin();
     for (const hook of ['storage:get', 'storage:set']) {
       expect(manifest.optionalCalls?.find((oc) => oc.hook === hook)?.degradation).toMatch(/recall receipts/);
+    }
+  });
+
+  it('says the agent cannot forget or correct a memory without storage', () => {
+    for (const config of [{}, { incremental: false }] as const) {
+      const { manifest } = createMemoryPlugin(config);
+      for (const hook of ['storage:get', 'storage:set']) {
+        const entry = manifest.optionalCalls?.find((oc) => oc.hook === hook);
+        expect(entry?.degradation).toMatch(/cannot forget or correct a memory/);
+      }
     }
   });
 

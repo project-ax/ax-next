@@ -15,7 +15,7 @@
  */
 import type { ConnectorNames } from './connector-tool-label.js';
 import type { ThreadMessage } from './workspace-types.js';
-import { shapeSteps, stillSearching, type WorkspaceToolCall } from './workspace-steps.js';
+import { holdLastMemoryStep, shapeSteps, type WorkspaceToolCall } from './workspace-steps.js';
 
 export interface LiveSegment {
   text: string;
@@ -70,7 +70,7 @@ export function liveReplyMessages(
     const id = `pending-agent-${i}`;
     const ids = new Set(seg.callIds);
     const own = calls.filter((c) => ids.has(c.id));
-    const panel = shapeSteps(last ? stillSearching(own) : own, connectors);
+    const panel = shapeSteps(last ? holdLastMemoryStep(own) : own, connectors);
     const says = seg.text.trim().length > 0;
     draws ||= says || (panel !== null && panel.label !== '');
     if (panel !== null) {

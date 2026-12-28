@@ -1,6 +1,6 @@
 import type { AgentToolCatalog } from '../admin';
 
-/** The deployed memory preset's tool catalog as of 2026-11-23, with `request_connector` in place of the two skill tools it replaced. */
+/** The deployed memory preset's tool catalog as of 2026-11-23, with `request_connector` in place of the two skill tools it replaced, and `memory_forget` and `memory_fix`. */
 export const PROD_TOOL_CATALOG: AgentToolCatalog = {
   tools: [
     'request_connector',
@@ -23,6 +23,8 @@ export const PROD_TOOL_CATALOG: AgentToolCatalog = {
     'memory_recall',
     'memory_use',
     'memory_note',
+    'memory_forget',
+    'memory_fix',
   ],
   builtins: ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep'],
 };

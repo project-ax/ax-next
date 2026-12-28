@@ -18,7 +18,7 @@ import {
   type AgentMemoryRead,
   type FactMemoryStatement,
 } from '@/lib/workspace-api';
-import { UNDO_WINDOW_MS } from '@/lib/workspace-types';
+import { UNDO_WINDOW_MS, type MemoryChanged } from '@/lib/workspace-types';
 import { MemorySurface } from '../FactsMemory';
 import * as copy from '../memory-copy';
 import {
@@ -412,9 +412,15 @@ describe('memory-copy — no correction string stays inline', () => {
    */
   const GENERIC = new Set(['Save', 'Cancel', 'Try again']);
 
-  const constants = Object.entries(copy as Record<string, unknown>)
-    .filter((e): e is [string, string] => typeof e[1] === 'string')
-    .map(([name, value]) => ({ name, value: value.trim() }));
+  /** A constant, or a table of lines. Of a table, only what is more than a word: one word is also a kind in the code. */
+  const constants = Object.entries(copy as Record<string, unknown>).flatMap(([name, value]) => {
+    if (typeof value === 'string') return [{ name, value: value.trim() }];
+    if (typeof value !== 'object' || value === null) return [];
+    return Object.values(value)
+      .flat()
+      .map((line) => ({ name, value: String(line).trim() }))
+      .filter((line) => line.value.includes(' '));
+  });
   const badges = Object.values(MEMORY_CLOSURE_BADGE).map((value) => ({
     name: `MEMORY_CLOSURE_BADGE:${value}`,
     value,
@@ -447,6 +453,8 @@ describe('memory-copy — no correction string stays inline', () => {
     'AgentInstructions.tsx',
     'MemoryCorrection.tsx',
     'MemoriesUsed.tsx',
+    'MemoryChanges.tsx',
+    'ReplyActions.tsx',
     'LearnedInChat.tsx',
   ]) {
     it(`${file} imports its memory-correction words`, () => {
@@ -472,6 +480,36 @@ describe('memory-copy — where a learned row came from (TASK-642)', () => {
       'from my reply: “Got it — Oct 14”',
     );
     expect(copy.learnedSourceLabel('person', '')).toBe('from your message');
+  });
+});
+
+describe('memory-copy — what a reply changed because it was asked to', () => {
+  const forgot: MemoryChanged = { id: 'c1', kind: 'forgot', before: [boston] };
+  const saved: MemoryChanged = { id: 'c2', kind: 'saved', before: [], after: boston };
+  const undone = (c: MemoryChanged): MemoryChanged => ({ ...c, undone: true });
+
+  it('is one word, for what still holds of it', () => {
+    expect(copy.replyMemoryWord([])).toBeUndefined();
+    expect(copy.replyMemoryWord([forgot, forgot])).toBe('Forgotten');
+    expect(copy.replyMemoryWord([forgot, saved])).toBe('Updated');
+    expect(copy.replyMemoryWord([forgot, undone(saved)])).toBe('Forgotten');
+    expect(copy.replyMemoryWord([undone(forgot), undone(saved)])).toBe('Undone');
+  });
+
+  it('the button’s name holds the word that is on it', () => {
+    for (const [word, label] of Object.entries(copy.REPLY_MEMORY_LABEL)) expect(label.toLowerCase()).toContain(word.toLowerCase());
+  });
+
+  it('a line with the agent’s name in it reads the same as one string', () => {
+    expect(copy.agentLineText(copy.MEMORY_CHANGE_INTRO.forgot, 'Quill')).toBe('Quill forgot');
+    expect(copy.agentLineText(copy.MEMORY_CHANGE_UNDO_FAILED.saved, 'Quill')).toBe('We could not undo that, so Quill still remembers it.');
+    expect(copy.agentLineText(copy.MEMORY_CHANGE_UNDONE.fixed, 'Quill')).toBe('Changed back.');
+  });
+
+  it('each Undo says which change it is for', () => {
+    expect(copy.memoryChangeUndoLabel({ ...forgot, before: [boston, { ...boston, value: 'tea' }] })).toBe(memoryUndoLabel('Boston, tea'));
+    expect(copy.memoryChangeUndoLabel({ ...saved, kind: 'fixed' })).toBe(memoryUndoFixLabel('Boston'));
+    expect(copy.memoryChangeUndoLabel(saved)).toBe('Undo saving: Boston');
   });
 });
 

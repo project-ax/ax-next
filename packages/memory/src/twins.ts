@@ -329,6 +329,18 @@ function holds(long: readonly string[], short: readonly string[]): boolean {
 }
 
 /**
+ * Whether one of two values has every word of the other, in any order and
+ * whatever their labels: "Porto offsite: EUR 40,000" and "EUR 40,000 for the
+ * Porto offsite", "Miso" and "a cat named Miso". Only for the chat that forgot
+ * one of them. Anywhere else another order can be news, so `holds` goes by it.
+ */
+export function oneWithinTheOther(a: string, b: string): boolean {
+  const [x, y] = [new Set(parts(a, new Set())), new Set(parts(b, new Set()))];
+  const [few, many] = x.size <= y.size ? [x, y] : [y, x];
+  return few.size > 0 && [...few].every((word) => many.has(word));
+}
+
+/**
  * Whether one of two slot-less values holds everything the other says:
  * "Relocating to Denver in November" for "Denver, in November 2026". Each
  * having something the other lacks makes two facts: the summary on Friday is

@@ -1399,13 +1399,15 @@ describe('@ax/preset-memory canary', () => {
     expect(recallDesc?.executesIn).toBe('host');
     // TASK-989 — the identity tools are advertised in the real catalog too,
     // not just callable by name (a tool the model is never shown is dead).
-    for (const name of ['update_identity', 'complete_bootstrap']) {
+    // So are the two that change a memory because the person asked.
+    for (const name of ['update_identity', 'complete_bootstrap', 'memory_forget', 'memory_fix']) {
       const desc = listed.tools.find((t) => t.name === name);
       expect(desc, `${name} descriptor`).toBeDefined();
       expect(desc?.executesIn).toBe('host');
     }
     expect(Object.keys(noteDesc?.inputSchema?.properties ?? {}).sort()).toEqual([
       'about',
+      'asked',
       'relation',
       'value',
       'when',
@@ -1692,6 +1694,134 @@ describe('@ax/preset-memory canary', () => {
     await reader.cancel();
     await bus.fire('chat:end', ctx, { outcome: { kind: 'complete', messages: [] } });
     await settleObserver();
+  });
+
+  it('"forget that" in a chat: the next chat, a search and the files hold nothing of it, the reply shows it, and Undo brings it back', async () => {
+    const { agent } = await bus.call<unknown, { agent: { id: string } }>('agents:create', ctxFor('seed', ALICE), {
+      actor: { userId: ALICE, isAdmin: false },
+      input: {
+        displayName: 'Quill',
+        allowedTools: [],
+        mcpConfigIds: [],
+        model: 'anthropic/claude-sonnet-4-6',
+        visibility: 'personal',
+      },
+    });
+    const newChat = async () => {
+      const { conversationId } = await bus.call<unknown, { conversationId: string }>(
+        'conversations:create',
+        ctxFor(agent.id, ALICE),
+        { userId: ALICE, agentId: agent.id },
+      );
+      return { conversationId, ctx: ctxFor(agent.id, ALICE, { conversationId }) };
+    };
+    const memory = (path: string, body: unknown) =>
+      apiJson('POST', `/api/workspace/agents/${agent.id}/memory/${path}`, ALICE, body);
+
+    /** Everything a chat that starts now is given, or can look up. */
+    const givenToANewChat = async () => {
+      const { ctx } = await newChat();
+      await bus.call('memory:export:flush', ctx, {});
+      const { volumeAgentKey } = await import('@ax/memory');
+      const dir = path.join(exportHostRoot, volumeAgentKey(agent.id), 'permanent/memory/facts');
+      const files = (await fsp.readdir(dir, { recursive: true, withFileTypes: true })).filter((f) => f.isFile());
+      return {
+        block: JSON.stringify(await bus.call('system-prompt:augment:optional:memory', ctx, {})),
+        search: await bus.call<unknown, string>('tool:execute:memory_recall', ctx, {
+          input: { query: 'where does the user live' },
+        }),
+        files: (await Promise.all(files.map((f) => fsp.readFile(path.join(f.parentPath, f.name), 'utf-8')))).join('\n'),
+      };
+    };
+    const GHENT = expect.stringContaining('Ghent') as unknown as string;
+    const NO_GHENT = expect.not.stringContaining('Ghent') as unknown as string;
+
+    const saved = await memory('remember', { about: 'user', relation: 'lives in', value: 'Ghent' });
+    expect(saved.status).toBe(200);
+    // Something that stays, so an empty answer doesn't pass for a clean one.
+    expect((await memory('remember', { about: 'user', relation: 'likes', value: 'kayaking' })).status).toBe(200);
+    expect(await givenToANewChat()).toEqual({ block: GHENT, search: GHENT, files: GHENT });
+
+    const { conversationId, ctx } = await newChat();
+    /*
+      The database stamps a message and this process a Forget, and both the pass and the page go by which came first.
+      The two clocks can be some milliseconds apart, so wait that long between the steps.
+    */
+    let apart = 0;
+    const aMoment = () => new Promise((resolve) => setTimeout(resolve, apart + 10));
+    const say = async (role: 'user' | 'assistant', text: string) => {
+      const from = Date.now();
+      await bus.call('conversations:append-event', ctx, {
+        conversationId,
+        kind: 'turn',
+        role,
+        payload: { blocks: [{ type: 'text', text }] },
+      });
+      const { turns } = await bus.call<unknown, { turns: Array<{ createdAt: string }> }>('conversations:get', ctx, {
+        conversationId,
+        userId: ALICE,
+      });
+      const at = Date.parse(turns.at(-1)!.createdAt);
+      apart = Math.max(apart, from - at, at - from);
+      await aMoment();
+    };
+    /** The replies of the chat, as the page gets them. */
+    const replies = async () => {
+      const read = await apiJson('GET', `/api/workspace/agents/${agent.id}?conversationId=${conversationId}`, ALICE);
+      expect(read.status).toBe(200);
+      const thread = read.json.thread as Array<{ kind: string; text?: string; memoryChanged?: unknown }>;
+      return thread.filter((m) => m.kind === 'agent').map((m) => [m.text, m.memoryChanged]);
+    };
+
+    await say('user', 'Good morning.');
+    await say('assistant', 'Good morning!');
+    await say('user', 'Forget that I live in Ghent.');
+    const table = await bus.call<unknown, string>('tool:execute:memory_recall', ctx, { input: { query: 'Ghent' } });
+    const recallId = table.match(/Recall ID: ([a-f0-9-]+)/)![1];
+    const forgot = await bus.call('tool:execute:memory_forget', ctx, { input: { recallId, ids: [saved.json.id] } });
+    expect(forgot).toMatchObject({ ok: true });
+    await aMoment();
+    await say('assistant', 'Done, I have forgotten it.');
+    await say('user', 'What was it again?');
+    await say('assistant', 'That you live in Ghent.');
+
+    // The chat ends and is read. The model learns it again, under another label.
+    llmFacts = [
+      { subject: 'user', predicate: 'hometown', object: 'Ghent', validStart: '2023-01-15T00:00:00Z' },
+      { subject: 'user', predicate: 'has pet', object: 'a dog named Rex', validStart: '2023-01-15T00:00:00Z' },
+    ];
+    const extractions = () => llmCalls.filter((c) => String(c.system ?? '').includes('memory-extraction engine'));
+    const before = extractions().length;
+    await bus.fire('chat:end', ctx, { outcome: { kind: 'complete', messages: [] } });
+    await settleObserver();
+    expect(extractions()).toHaveLength(before + 1);
+    const read = JSON.stringify(extractions().at(-1)!.messages);
+    expect(read).toContain('What was it again?');
+    expect(read).not.toContain('Forget that I live in Ghent');
+
+    const after = await givenToANewChat();
+    expect(after).toEqual({ block: NO_GHENT, search: NO_GHENT, files: NO_GHENT });
+    // Nor are they just empty.
+    const KEPT = expect.stringMatching(/kayaking|a dog named Rex/) as unknown as string;
+    expect(after).toEqual({ block: KEPT, search: KEPT, files: KEPT });
+    expect(after.files).toContain('kayaking');
+    expect(after.files).toContain('a dog named Rex');
+
+    const change = {
+      id: expect.any(String) as unknown as string,
+      kind: 'forgot',
+      before: [expect.objectContaining({ id: saved.json.id, value: 'Ghent' })],
+    };
+    expect(await replies()).toEqual([
+      ['Good morning!', undefined],
+      ['Done, I have forgotten it.', [change]],
+      ['That you live in Ghent.', undefined],
+    ]);
+
+    const undone = await memory('unforget', { ids: [saved.json.id] });
+    expect(undone).toEqual({ status: 200, json: { restored: [saved.json.id] } });
+    expect((await replies())[1]).toEqual(['Done, I have forgotten it.', [{ ...change, undone: true }]]);
+    expect(await givenToANewChat()).toEqual({ block: GHENT, search: GHENT, files: GHENT });
   });
 
   it('chat:end drives the observer; extracted facts close by slot and never close human rows', async () => {

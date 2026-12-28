@@ -59,7 +59,7 @@ const AREAS: ReadonlyArray<{
   {
     id: 'memory',
     label: 'Memory',
-    hint: 'Look things up in its memory and save notes there.',
+    hint: 'Look up, save, correct and forget things in its memory.',
     match: (n) => n.startsWith('memory_'),
   },
   {

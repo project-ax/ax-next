@@ -284,7 +284,7 @@ export interface MemoryCorrectOutput {
  * - takes them out of the files an agent can read (`export-render.ts`);
  * - keeps them from being picked up from chat again (`observer.ts`'s
  *   `withoutRetractedTwins`). Undo brings them back, and so does a note the
- *   agent saves.
+ *   person asks the agent to save.
  *
  * The rows stay in the store as `closure: 'forgotten'`, for Undo and History.
  */
@@ -451,6 +451,24 @@ export interface MemoryRecallReceipt {
   statements: MemoryUsedStatement[];
 }
 
+/** One change a reply made to memory. */
+export interface MemoryChange {
+  /** Random, only to remove it again. */
+  id: string;
+  /** ISO-8601, taken before the change. */
+  at: string;
+  kind: 'saved' | 'fixed' | 'forgot';
+  /** What was there: `fixed` (one) and `forgot`. */
+  before: MemoryUsedStatement[];
+  /** What is there now: `saved` and `fixed`. */
+  after?: MemoryUsedStatement;
+  // Worked out on read, never stored. At most one of the two.
+  /** It was taken back. */
+  undone?: true;
+  /** It changed again since, or is gone: Undo would do nothing. */
+  final?: true;
+}
+
 /**
  * `memory:recall-receipts` input. The conversation is a filter, never an
  * authority: a receipt is returned only when it was recorded for
@@ -463,6 +481,8 @@ export interface MemoryRecallReceiptsInput {
 export interface MemoryRecallReceiptsOutput {
   /** Oldest first. Empty when none were recorded, or none are the caller's. */
   receipts: MemoryRecallReceipt[];
+  /** What the caller's replies changed here, oldest first. Absent when nothing did. */
+  changes?: MemoryChange[];
   /** As {@link MemoryRecallOutput.visibility}: `'team'` reads as "shared". */
   visibility?: 'personal' | 'team';
 }

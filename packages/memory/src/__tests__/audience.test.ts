@@ -1763,7 +1763,8 @@ describe('a team agent recalls everything for anyone who talks to it, and an out
         augment: await engineReadsDuring(h, () => augment(h, ctx)),
         memory_recall: await engineReadsDuring(h, () => recallTool(h, ctx, 'Boston')),
         memory_note: await engineReadsDuring(h, () =>
-          h.bus.call(MEMORY_NOTE_TOOL_HOOK, ctx, { input: { about: 'standup', relation: 'held_at', value: '9am' } }),
+          // Not the same for both: a note that says what memory says stops there.
+          h.bus.call(MEMORY_NOTE_TOOL_HOOK, ctx, { input: { about: 'standup', relation: 'held_at', value: `9am, ${ctx.source}` } }),
         ),
         observer: await engineReadsDuring(h, () =>
           observeTurn(h, ctx, [
@@ -2132,8 +2133,9 @@ describe('drift guard: the observer, memory_note and recordFacts refuse exactly 
       // note-tool.test.ts), so those aren't compared here.
       if (about !== TOO_LONG_TO_READ && about.trim() !== '') {
         const before = storedRows(h).length;
+        // A value of its own: a note that says what memory says isn't written.
         const result = await h.bus.call<unknown, MemoryNoteResult>(MEMORY_NOTE_TOOL_HOOK, ctx, {
-          input: { about, relation: 'r', value: 'v' },
+          input: { about, relation: 'r', value: `v${before}` },
         });
         const after = storedRows(h);
         // Refused FOR THIS RULE: any other refusal doesn't count.

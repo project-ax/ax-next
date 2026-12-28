@@ -773,6 +773,11 @@ export type ThreadMessage =
        * model recalled nothing (or nothing could be attributed to this answer).
        */
       memoryUsed?: MemoryUsed;
+      /**
+       * What this answer's exchange saved, fixed or forgot in memory, in the
+       * order it happened. Absent when it changed nothing.
+       */
+      memoryChanged?: MemoryChanged[];
       /** Files published by this turn, persisted with the conversation. */
       attachments?: readonly ThreadAttachment[];
       /** Visuals shown by this turn's `show_visual` calls; absent when none. */
@@ -807,6 +812,8 @@ export type ThreadMessage =
       attachments?: readonly ThreadAttachment[];
       /** See `memoryUsed` on the `agent` variant above — same field, same rule. */
       memoryUsed?: MemoryUsed;
+      /** See `memoryChanged` on the `agent` variant above — same field, same rule. */
+      memoryChanged?: MemoryChanged[];
     }
   | { kind: 'approval'; id: string; decisionId: string }
   | { kind: 'status'; id: string; text: string }
@@ -991,6 +998,21 @@ export interface MemoryUsedStatement extends FactMemoryStatement {
 export interface MemoryUsed {
   statements: MemoryUsedStatement[];
   visibility?: 'personal' | 'team';
+}
+
+/** One thing a reply changed in memory. */
+export interface MemoryChanged {
+  /** The same in each read of the chat. */
+  id: string;
+  kind: 'saved' | 'fixed' | 'forgot';
+  /** What was there: one row for `fixed`, one or more for `forgot`, none for `saved`. */
+  before: MemoryUsedStatement[];
+  /** What is there now: `saved` and `fixed`. */
+  after?: MemoryUsedStatement;
+  /** It was taken back. */
+  undone?: true;
+  /** It changed again since, or is gone: Undo would do nothing. */
+  final?: true;
 }
 
 export interface FactMemoryPage {

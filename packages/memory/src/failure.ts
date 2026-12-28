@@ -1,4 +1,6 @@
-import { PluginError } from '@ax/core';
+import { PluginError, type AgentContext } from '@ax/core';
+
+import { PLUGIN_NAME } from './plugin-name.js';
 
 /**
  * The failure-event vocabulary for `@ax/memory`'s write path — design §6.4.
@@ -50,6 +52,9 @@ export const OBSERVER_RUN_EVENT = 'memory_observer_run';
 
 export const NOTE_FAILED_EVENT = 'memory_note_failed';
 
+/** `memory_forget` and `memory_fix`, told apart by `path`. */
+export const CHANGE_FAILED_EVENT = 'memory_change_failed';
+
 /**
  * True when `err` is a provider's "no credential resolved" error.
  *
@@ -81,4 +86,84 @@ export function noCredentialFields(): Record<string, unknown> {
       'store a credential for this provider (credentials UI, or the provider env var) — ' +
       'until then memory extraction is paused and every turn loses its memory',
   };
+}
+
+export type MemoryNoteErrorCode = 'invalid-input' | 'forbidden' | 'memory-unavailable';
+
+/** What the model reads for a failure no tool worded itself. */
+export const FAILURE_MESSAGES: Record<MemoryNoteErrorCode, string> = {
+  // Engine-side rejection: deliberately generic — the engine's own error text
+  // is never relayed into model-visible output.
+  'invalid-input':
+    'memory rejected the statement (a field may be too long or contain control characters).',
+  forbidden: "the person isn't allowed to write this agent's memory.",
+  'memory-unavailable': "memory couldn't be reached right now; you may retry later.",
+};
+
+/** For a value marked never right that the person never saved themselves, so asking doesn't bring it back. */
+export const NEVER_RIGHT_MESSAGE =
+  'this was marked as never right. Undo under the earlier reply brings it back, or the Memory page.';
+
+/**
+ * A refusal authored by a memory tool. Its message is one of that tool's fixed
+ * strings and never carries caller-supplied keys or values, so it is safe to
+ * return to the model. `forbidden` for what the turn may not do at all.
+ */
+export class MemoryToolRefusal extends PluginError {
+  readonly toolMessage: string;
+  constructor(tool: string, toolMessage: string, code: 'invalid-payload' | 'forbidden' = 'invalid-payload') {
+    super({
+      code,
+      plugin: PLUGIN_NAME,
+      hookName: `tool:execute:${tool}`,
+      message: `${tool} refused its input: ${toolMessage}`,
+    });
+    this.toolMessage = toolMessage;
+  }
+}
+
+/**
+ * Log why a memory tool didn't do what it was asked, and word it for the model.
+ * A thrown error reaches the model redacted, so the answer is an `ok: false`
+ * whose text must say on its own that nothing was done: `nothingDone`.
+ */
+export function toolFailure(
+  ctx: AgentContext,
+  err: unknown,
+  path: 'note' | 'forget' | 'fix',
+  event: string,
+  nothingDone: string,
+): { ok: false; error: MemoryNoteErrorCode; message: string } {
+  const error: MemoryNoteErrorCode =
+    err instanceof PluginError && err.code === 'invalid-payload'
+      ? 'invalid-input'
+      : err instanceof PluginError && err.code === 'forbidden'
+        ? 'forbidden'
+        : 'memory-unavailable';
+  // A refusal the tool makes on purpose (a note about a person the turn
+  // files nowhere, a conversation memory may not learn from) is a
+  // decision, not a failure: info, so a "remember off" channel isn't a
+  // stream of warns. Everything else, a resolver's own `forbidden`
+  // included, stays warn.
+  const deliberate = err instanceof MemoryToolRefusal && err.code === 'forbidden';
+  try {
+    ctx.logger[isMissingCredential(err) ? 'error' : deliberate ? 'info' : 'warn'](
+      memoryFailureEvent(err, event),
+      {
+        agentId: ctx.agentId,
+        path,
+        reason: error,
+        // Which hook faulted and how, never the message. Only for this
+        // plugin's own errors: their code and hook are fixed strings,
+        // while another plugin's code is text we don't control.
+        ...(err instanceof PluginError && err.plugin === PLUGIN_NAME
+          ? { code: err.code, hookName: err.hookName }
+          : {}),
+      },
+    );
+  } catch {
+    // A logger that throws must not fail the tool either.
+  }
+  const detail = err instanceof MemoryToolRefusal ? err.toolMessage : FAILURE_MESSAGES[error];
+  return { ok: false, error, message: `${nothingDone} ${detail}` };
 }

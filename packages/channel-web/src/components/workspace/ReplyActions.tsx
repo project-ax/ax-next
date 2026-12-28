@@ -1,6 +1,6 @@
 /**
- * What a person can do with a finished reply, as small icons under it: copy its words, and see the memories it used.
- * Then the reply's time.
+ * What a person can do with a finished reply, as small icons under it: copy its words, and see the memories it used and
+ * what it changed in memory. Then the reply's time.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ReplyActionRow } from '@/composites/ReplyActionRow';
@@ -8,6 +8,7 @@ import { ReplyIcon } from '@/composites/ReplyIcon';
 import { writeClipboard } from '@/lib/clipboard';
 import { logRequestFailure } from '@/lib/http';
 import { replyWords, type ReplyGroup } from '@/lib/reply-groups';
+import type { WorkspaceAgent } from '@/lib/workspace-types';
 import { CustomSection, formatTimestamp, Timestamp, toast } from '@project-ax/ui';
 import { MemoriesUsed } from './MemoriesUsed';
 
@@ -18,19 +19,20 @@ const COPY_REFUSED = 'We couldn’t copy that. Select the text and copy it inste
 
 export function ReplyActions({
   reply,
-  agentId,
+  agent,
   isFinished,
   onCopied,
 }: {
   reply: ReplyGroup;
-  agentId: string;
+  agent: Pick<WorkspaceAgent, 'id' | 'name'>;
   isFinished: boolean;
   /** Once for each copy: a screen reader hears it from the chat's own voice (`useCopiedNews`). */
   onCopied: () => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const used = reply.memoryUsed !== undefined && reply.memoryUsed.statements.length > 0 ? reply.memoryUsed : undefined;
-  const hasMemories = used !== undefined;
+  const changes = reply.memoryChanged ?? [];
+  const hasMemories = used !== undefined || changes.length > 0;
   useEffect(() => {
     // A read can come without them. When the next one has them again, their list doesn't open by itself.
     if (!hasMemories) setIsOpen(false);
@@ -42,12 +44,16 @@ export function ReplyActions({
   // without Copy, which would take half a reply.
   if (!isFinished && !(isOpen && hasMemories)) return null;
   const hasTime = formatTimestamp(reply.at) !== null;
-  if (words === '' && used === undefined && !hasTime) return null;
+  if (words === '' && !hasMemories && !hasTime) return null;
   return (
     <CustomSection reason="No package part is a row of icons under a message: Message has a slot for its time and none for what can be done with it.">
       <ReplyActionRow
         copy={words === '' ? undefined : <CopyReply words={words} onCopied={onCopied} />}
-        memories={used && <MemoriesUsed used={used} agentId={agentId} isOpen={isOpen} onOpenChange={setIsOpen} />}
+        memories={
+          hasMemories ? (
+            <MemoriesUsed used={used} changes={changes} agent={agent} isOpen={isOpen} onOpenChange={setIsOpen} />
+          ) : undefined
+        }
         time={hasTime ? <Timestamp value={reply.at} format="clock" /> : undefined}
       />
     </CustomSection>

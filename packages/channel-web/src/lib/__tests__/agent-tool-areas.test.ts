@@ -19,7 +19,7 @@ describe('groupAgentTools', () => {
         'routines',
         ['routine_list', 'routine_get', 'routine_create', 'routine_update', 'routine_delete', 'routine_fire_now'],
       ],
-      ['memory', ['memory_recall', 'memory_use', 'memory_note']],
+      ['memory', ['memory_recall', 'memory_use', 'memory_note', 'memory_forget', 'memory_fix']],
       ['web', ['web_search', 'web_extract']],
       ['sharing', ['artifact_publish', 'show_visual']],
     ]);

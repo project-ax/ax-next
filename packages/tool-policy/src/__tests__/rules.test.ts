@@ -348,6 +348,8 @@ describe('BUILTIN_RULES', () => {
       [
         'artifact_publish',
         'connector_propose',
+        'memory_fix',
+        'memory_forget',
         'memory_note',
         'memory_recall',
         'memory_use',
@@ -401,6 +403,15 @@ describe('BUILTIN_RULES', () => {
       irreversible: false,
       effect: [],
     });
+  });
+
+  it('forgetting and correcting a memory are allowed and described', () => {
+    for (const [name, ruleId, capability] of [
+      ['memory_forget', 'memory.forget', 'forget something you tell it to forget'],
+      ['memory_fix', 'memory.fix', 'correct something it remembers'],
+    ]) {
+      expect(evaluate(BUILTIN_RULES, { name: name!, input: {} })).toMatchObject({ verdict: 'allow', ruleId, capability });
+    }
   });
 
   it('a check-in report is allowed and described', () => {

@@ -80,7 +80,8 @@ export type ObserverResult =
   /**
    * An incremental pass found no turn after its cursor (TASK-625) — the
    * normal outcome of `chat:end` after an idle pass already covered the
-   * conversation.
+   * conversation. Or none from after the newest Forget in it (`changes.ts`'s
+   * `sinceLastForget`).
    */
   | { kind: 'skipped'; reason: 'no-new-turns' }
   /**
@@ -114,16 +115,19 @@ export type ObserverResult =
    */
   | { kind: 'skipped'; reason: 'only-negations'; negated: number }
   /**
-   * Every fact restated something the agent or the person had already saved
-   * in this conversation (TASK-641, `twins.ts`), or a value the person had
-   * marked never right (TASK-654). Ordinary: the first IS in memory, once,
-   * under the higher tier; the second is what the person asked for.
+   * `only-twins`: every fact restated something the agent or the person had
+   * already saved in this conversation (TASK-641, `twins.ts`), or a value the
+   * person had marked never right (TASK-654). Ordinary: the first IS in memory,
+   * once, under the higher tier; the second is what the person asked for.
+   *
+   * `forgotten-meanwhile`: the person had something forgotten in this
+   * conversation while the model was reading it (see {@link SavableFn}).
    */
   | {
       kind: 'skipped';
-      reason: 'only-twins';
+      reason: 'only-twins' | 'forgotten-meanwhile';
       twins: number;
-      /** Restatements of a value marked never right, dropped (TASK-654). */
+      /** Restatements of a value marked never right (TASK-654), or dropped because of a Forget. */
       retracted: number;
       twinCheck: TwinCheck;
       /**
@@ -198,7 +202,8 @@ export type ObserverResult =
       /**
        * Facts dropped because they restated a SLOT-LESS row the person had
        * marked never right, in any conversation, and did not come from the
-       * person's own turn (TASK-654, `twins.ts`'s `hasRetractedTwin`).
+       * person's own turn (TASK-654, `twins.ts`'s `hasRetractedTwin`), or
+       * dropped because of a Forget (see {@link SavableFn}).
        */
       retracted: number;
       /** Whether the twin check ran — see {@link TwinCheck}. */
@@ -258,6 +263,22 @@ export type RetractedValueFn = (query: {
  * replaced one apart.
  */
 export type RetractedRowsFn = () => Promise<PriorRow[]>;
+
+/**
+ * The statements that may be saved, going by what was forgotten in the batch's
+ * own conversation (`changes.ts`'s `heedForgets`). The rest of the chat may still
+ * say it, and the model picks another label each time: "lives in Seattle" comes
+ * back as "hometown: Seattle".
+ *
+ * The last check before the batch is saved. Unlike the twin checks it FAILS
+ * CLOSED: it throws when it can't tell, and then nothing is saved. A Forget that
+ * comes undone in the chat that asked for it is the worse mistake, and the next
+ * pass tries again.
+ *
+ * `undefined`: something was forgotten since the pass read the chat, so none of
+ * it may be saved.
+ */
+export type SavableFn = (statements: readonly ObserverStatement[]) => Promise<ObserverStatement[] | undefined>;
 
 export interface RunObserverInput {
   /** `chat:end`'s `outcome.messages`, untrusted and unfiltered. */
@@ -323,6 +344,8 @@ export interface RunObserverInput {
    * {@link withoutTwins}. Absent = no check.
    */
   retractedRows?: RetractedRowsFn;
+  /** See {@link SavableFn}. Absent = no check. */
+  savable?: SavableFn;
 }
 
 export async function runObserver(input: RunObserverInput): Promise<ObserverResult> {
@@ -451,14 +474,18 @@ async function extractAndRecord(
     return { kind: 'skipped', reason: 'no-facts' };
   }
 
-  const { statements, twins, retracted, twinCheck, twinCheckError } = await withoutTwins(
-    input,
-    mapped.statements,
-  );
+  const checked = await withoutTwins(input, mapped.statements);
+  const { twins, twinCheck, twinCheckError } = checked;
+  const savable =
+    input.savable === undefined || checked.statements.length === 0
+      ? checked.statements
+      : await input.savable(checked.statements);
+  const statements = savable ?? [];
+  const retracted = checked.retracted + checked.statements.length - statements.length;
   if (statements.length === 0) {
     return {
       kind: 'skipped',
-      reason: 'only-twins',
+      reason: savable === undefined ? 'forgotten-meanwhile' : 'only-twins',
       twins,
       retracted,
       twinCheck,

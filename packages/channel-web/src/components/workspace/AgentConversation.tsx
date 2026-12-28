@@ -1422,6 +1422,7 @@ function replyFromMessage(m: Extract<ThreadMessage, { kind: 'agent' } | { kind: 
     artifacts: m.kind === 'agent' ? [...(m.artifacts ?? [])] : [],
     attachments: [...(m.attachments ?? [])],
     ...(m.memoryUsed !== undefined ? { memoryUsed: m.memoryUsed } : {}),
+    ...(m.memoryChanged !== undefined ? { memoryChanged: m.memoryChanged } : {}),
   };
 }
 
@@ -1569,7 +1570,7 @@ function AgentReply({
               ))}
             </Inline>
           )}
-          <ReplyActions reply={r} agentId={agent.id} isFinished={!isWriting} onCopied={onCopied} />
+          <ReplyActions reply={r} agent={agent} isFinished={!isWriting} onCopied={onCopied} />
         </Message>
       </TurnAnchor>
     </CustomSection>

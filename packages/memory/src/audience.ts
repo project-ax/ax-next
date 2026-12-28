@@ -565,18 +565,19 @@ export function speakerSubject(
  *   never misfiled.
  *
  * The observer and `memory_note` deal with those statements themselves first,
- * so they can count them and say why. `memory:remember` and `memory:correct`
- * don't, because only owner routes call them, and those carry no audience.
- * For them, and for any writer added later that forgets, this is the refusal.
+ * so they can count them and say why, and so does `memory_fix`.
+ * `memory:remember` and `memory:correct` don't, because only owner routes call
+ * them, and those carry no audience. For them, and for any writer added later
+ * that forgets, this is the refusal.
  *
- * The names are `speakerNames` when the caller has them: the observer and
- * `memory_note` pass what their own `memory:pre-capture` ask answered, so a
- * write doesn't ask twice. A caller that passes none, in a turn that isn't
- * private, makes this ask (`captureCheck`), so a writer added later can't
- * forget the names either. A refused ask refuses the batch `forbidden`, and
- * an answer memory can't read throws `invalid-return`; either way nothing is
- * sent. A private write is never checked and never asks: the speaker rewrite
- * already ran upstream, and the rule never applies there.
+ * The names are `speakerNames` when the caller has them: the observer,
+ * `memory_note` and `memory_fix` pass what their own `memory:pre-capture` ask
+ * answered, so a write doesn't ask twice. A caller that passes none, in a turn
+ * that isn't private, makes this ask (`captureCheck`), so a writer added later
+ * can't forget the names either. A refused ask refuses the batch `forbidden`,
+ * and an answer memory can't read throws `invalid-return`; either way nothing
+ * is sent. A private write is never checked and never asks: the speaker
+ * rewrite already ran upstream, and the rule never applies there.
  *
  * The message names no statement: `about` and `value` can be model output,
  * and the error reaches logs.

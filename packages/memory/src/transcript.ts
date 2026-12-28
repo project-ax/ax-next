@@ -118,6 +118,8 @@ export interface IdentifiedTurn extends DialogueTurn {
   turnId: string;
   /** Position in the canonical transcript. The cursor is kept in these units. */
   turnIndex: number;
+  /** When it was stored. A person's turn is stored before the agent starts on it. */
+  createdAt?: string;
 }
 
 /**
@@ -145,7 +147,7 @@ export function filterTranscriptTurns(turns: readonly unknown[]): IdentifiedTurn
   const out: IdentifiedTurn[] = [];
   for (const turn of turns) {
     if (turn === null || typeof turn !== 'object') continue;
-    const { role, turnId, turnIndex, contentBlocks } = turn as Record<string, unknown>;
+    const { role, turnId, turnIndex, contentBlocks, createdAt } = turn as Record<string, unknown>;
     if (role !== 'user' && role !== 'assistant') continue;
     if (typeof turnId !== 'string' || turnId === '') continue;
     if (typeof turnIndex !== 'number' || !Number.isInteger(turnIndex) || turnIndex < 0) continue;
@@ -159,7 +161,13 @@ export function filterTranscriptTurns(turns: readonly unknown[]): IdentifiedTurn
       texts.push(text);
     }
     if (texts.length === 0) continue;
-    out.push({ role, content: texts.join('\n'), turnId, turnIndex });
+    out.push({
+      role,
+      content: texts.join('\n'),
+      turnId,
+      turnIndex,
+      ...(typeof createdAt === 'string' ? { createdAt } : {}),
+    });
   }
   return out;
 }

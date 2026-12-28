@@ -421,7 +421,7 @@ describe('an agent note restating an extracted row is not stored (TASK-649)', ()
 
   // Only an ACTIVE extracted row holds the fact; a forgotten one does not, so
   // "saved" would be false. A guard for the active-only choice.
-  it('a forgotten extracted twin does not stop the note', async () => {
+  it('a forgotten extracted twin does not stop the note a person asks for', async () => {
     vi.useFakeTimers();
     const env = await setup();
     env.extract([DENVER_EXTRACTED]);
@@ -430,7 +430,7 @@ describe('an agent note restating an extracted row is not stored (TASK-649)', ()
     const [extracted] = await env.feed();
     await env.h.forget({ ids: [extracted!.id] }, env.ctx());
 
-    await env.note(DENVER_NOTE);
+    await env.note({ ...DENVER_NOTE, asked: true });
     expect(values(await env.feed())).toEqual(['Denver, in November 2026']);
   });
 
@@ -513,6 +513,20 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
       old,
     );
   }
+  /** An agent note of the retracted value, from before `memory_note` refused one. */
+  async function notedAnyway(env: Env): Promise<void> {
+    await engineRecord(env.h.bus, env.ctx(), [
+      {
+        ...LIVES,
+        about: `user:${ALICE}`,
+        slot: 'lives_in',
+        when: new Date().toISOString(),
+        provenance: 'agent',
+        ownerUserId: ALICE,
+        conversationId: CONV,
+      },
+    ]);
+  }
   // Dated after the Fix's correction (a correction is true from now).
   const restatement = (): Fact => ({
     subject: 'user',
@@ -527,7 +541,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
     vi.useFakeTimers();
     const env = await setup();
     await retracted(env);
-    await env.note(LIVES);
+    await notedAnyway(env);
     env.extract([restatement()]);
     await env.exchange('Actually I do live in Denver, Colorado.', 'Got it.', 'r1');
     await env.idle();
@@ -560,7 +574,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
     vi.useFakeTimers();
     const env = await setup();
     await retracted(env);
-    await env.note(LIVES);
+    await notedAnyway(env);
 
     const bus = env.h.bus;
     const original = bus.call.bind(bus);
@@ -592,7 +606,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
     vi.useFakeTimers();
     const env = await setup();
     await retracted(env);
-    await env.note(LIVES);
+    await notedAnyway(env);
     env.extract([restatement()]);
     await env.exchange('Where was it I live?', 'You live in Denver, Colorado.', 'r1');
     await env.idle();
@@ -1112,7 +1126,7 @@ describe('a forgotten memory is not learned again', () => {
     vi.useFakeTimers();
     const env = await setup();
     await forgotten(env);
-    await env.note(DENVER_NOTE);
+    await env.note({ ...DENVER_NOTE, asked: true });
     env.extract([DENVER_EXTRACTED]);
     await env.exchange('Remember that I am relocating to Denver in November.', 'Saved.', 'r1', minutesFromNow(5));
     await env.idle();

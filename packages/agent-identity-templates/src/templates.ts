@@ -12,7 +12,8 @@
 // — so there is no security-first / canary / taint framing. The adaptations:
 //   - identity is saved with the `update_identity` tool and the script ends
 //     with `complete_bootstrap` (no files, no `Write` tool)
-//   - the memory section points at @ax/memory's `memory_note` tool
+//   - the memory section points at @ax/memory's `memory_note`,
+//     `memory_forget` and `memory_fix` tools
 //   - USER.md and channel-linking (WhatsApp/Telegram) are trimmed (out of scope
 //     for this epic — design "Deferred / out of scope")
 //
@@ -72,7 +73,9 @@ Write them in your own voice — this is you describing yourself, not a template
 
 You have a persistent memory. When you learn something durable about your person
 or yourself that's worth keeping, use the \`memory_note\` tool to record it — it
-survives across conversations so you don't have to relearn it next time.
+survives across conversations so you don't have to relearn it next time. When
+your person asks you to forget or correct something, use \`memory_forget\` or
+\`memory_fix\`.
 
 ## When you're done
 

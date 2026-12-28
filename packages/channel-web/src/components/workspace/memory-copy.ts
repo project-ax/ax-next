@@ -17,7 +17,9 @@
  *     here (the memory is wrong).
  *   - **Undo** is never a row verb. It exists only on a receipt for something
  *     that just happened, and only for `UNDO_WINDOW_MS` — the same ten seconds
- *     an approval gets, so the app has one idea of "just happened".
+ *     an approval gets, so the app has one idea of "just happened". A change
+ *     the AGENT made because it was asked to is the exception: its reply stays
+ *     in the chat, and so does its Undo, for as long as it can be undone.
  *   - History says **Replaced / Forgotten / Overridden / Retracted**. Fix
  *     asks one question — "It changed" or "It was never right" — and the
  *     answer decides which of the first and last a fixed memory gets:
@@ -30,7 +32,7 @@
  * file exists, and a second test scans the components so a correction string
  * cannot quietly move back inline.
  */
-import { UNDO_WINDOW_MS, type FactMemoryStatement } from '@/lib/workspace-types';
+import { UNDO_WINDOW_MS, type FactMemoryStatement, type MemoryChanged } from '@/lib/workspace-types';
 
 // ── Row verbs ────────────────────────────────────────────────────────────────
 
@@ -260,6 +262,75 @@ export const MEMORY_USED_SINCE: Readonly<Record<MemoryUsedSinceKind, string>> = 
   retracted: 'Fixed since this answer',
   forgotten: 'Forgotten since this answer',
 };
+
+// ── What a reply changed because it was asked to, under that reply ──────────
+
+/**
+ * The one word beside the reply's brain, for changes a person asked for: what
+ * still holds of them, or that nothing does.
+ */
+export type ReplyMemoryWord = 'Updated' | 'Forgotten' | 'Undone';
+
+export function replyMemoryWord(changes: readonly MemoryChanged[]): ReplyMemoryWord | undefined {
+  if (changes.length === 0) return undefined;
+  const left = changes.filter((c) => c.undone !== true);
+  if (left.length === 0) return 'Undone';
+  return left.every((c) => c.kind === 'forgot') ? 'Forgotten' : 'Updated';
+}
+
+/** The name of the button with that word on it, and of what it opens. */
+export const REPLY_MEMORY_LABEL: Readonly<Record<ReplyMemoryWord, string>> = {
+  Updated: 'Memory updated',
+  Forgotten: 'Memory forgotten',
+  Undone: 'Memory undone',
+};
+
+/**
+ * A line, or the words before and after the agent's name in it. A person typed
+ * that name, so on the page it stands apart from ours (`bdi`).
+ */
+export type AgentLine = string | readonly [before: string, after: string];
+
+/** The line as one string: for a toast, or a screen reader. */
+export function agentLineText(line: AgentLine, agentName: string): string {
+  return typeof line === 'string' ? line : line.join(agentName);
+}
+
+/** What comes before the memory, in words. */
+export const MEMORY_CHANGE_INTRO: Readonly<Record<MemoryChanged['kind'], AgentLine>> = {
+  forgot: ['', ' forgot'],
+  fixed: ['', ' now remembers'],
+  saved: ['', ' now remembers'],
+};
+
+export const MEMORY_CHANGE_UNDONE: Readonly<Record<MemoryChanged['kind'], AgentLine>> = {
+  forgot: ['', ' remembers this again.'],
+  fixed: 'Changed back.',
+  saved: 'Changed back.',
+};
+
+/** Like the receipt's: what is still true. */
+export const MEMORY_CHANGE_UNDO_FAILED: Readonly<Record<MemoryChanged['kind'], AgentLine>> = {
+  forgot: MEMORY_UNDO_FAILED,
+  fixed: MEMORY_FIX_UNDO_FAILED,
+  saved: ['We could not undo that, so ', ' still remembers it.'],
+};
+
+/** It forgot several, and not all of them came back. */
+export const MEMORY_CHANGE_UNDO_PARTLY: AgentLine = ['', ' remembers some of this again, but we could not bring back the rest.'];
+
+/** There was nothing of this change left to undo: the memory was fixed or forgotten since, or it is gone. */
+export const MEMORY_CHANGE_LEFT_AS_IS = 'This changed again since, so we left it as it is.';
+
+/** The chat couldn't be read after an Undo, or what it says of the change isn't what the Undo answered. */
+export const MEMORY_CHANGE_UNCHECKED = 'We couldn’t check whether that worked.';
+
+/** Which of a reply's changes its Undo is for. */
+export function memoryChangeUndoLabel({ kind, before, after }: MemoryChanged): string {
+  if (kind === 'forgot') return memoryUndoLabel(before.map((row) => row.value).join(', '));
+  const value = after?.value ?? '';
+  return kind === 'fixed' ? memoryUndoFixLabel(value) : `${MEMORY_UNDO} saving: ${value}`;
+}
 
 // ── "What I learned in this chat" — the rail block (TASK-627) ───────────────
 

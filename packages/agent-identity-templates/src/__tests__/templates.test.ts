@@ -9,6 +9,9 @@ describe('agent-identity-templates', () => {
     expect(BOOTSTRAP_TEMPLATE).toContain('section: "soul"');
     expect(BOOTSTRAP_TEMPLATE).toContain('complete_bootstrap');
     expect(BOOTSTRAP_TEMPLATE).toContain('memory_note');
+    expect(BOOTSTRAP_TEMPLATE).toMatch(
+      /asks you to forget or correct something, use\s`memory_forget`\sor\s`memory_fix`\./,
+    );
     // Conversational, not a form (the openclaw canonical posture).
     expect(BOOTSTRAP_TEMPLATE).toContain('Talk first');
   });

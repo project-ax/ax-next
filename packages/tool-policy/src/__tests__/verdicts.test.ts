@@ -210,6 +210,8 @@ describe('which keys an override may name', () => {
       'Read',
       'Write',
       'memory_note',
+      'memory_forget',
+      'memory_fix',
       // TASK-1019 / TASK-1021: publishing is not a setting. The runner attaches
       // each new /files file automatically through this same gate, and it has NO
       // held path for those calls (TASK-1021 deleted the dormant one TASK-1017

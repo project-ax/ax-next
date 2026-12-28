@@ -109,6 +109,30 @@ describe('@ax/memory — memory:correct', () => {
     expect(engine.statements.find((s) => s.id === id)?.provenance).toBe('human');
   });
 
+  // `memory_fix` saves as the agent, but only through a function this plugin
+  // hands it. The hook is the person's own Fix and takes nobody's word on it.
+  it('is always the person\'s own write, and refuses a payload that says otherwise', async () => {
+    harness = await makeMemoryHarness();
+    const { records } = await engineRecord(harness.bus, harness.ctx(), [
+      {
+        about: `user:${ALICE}`,
+        relation: 'lives_in',
+        value: 'Boston',
+        when: '2025-01-01T00:00:00Z',
+        slot: 'lives_in',
+        provenance: 'extracted',
+        ownerUserId: ALICE,
+      },
+    ]);
+    const input = correction(records[0]!.id, 'changed');
+    await expect(harness.correct({ ...input, provenance: 'agent' } as never)).rejects.toMatchObject({
+      code: 'invalid-payload',
+    });
+
+    const { id } = await harness.correct(input);
+    expect((await history(harness)).get(id)).toMatchObject({ value: 'Denver', savedBy: 'person' });
+  });
+
   it('never-right calls supersede (neverTrue, owner-scoped) BEFORE record; changed closes BY the new row AFTER it', async () => {
     harness = await makeMemoryHarness();
     const { seattle } = await bostonThenSeattle(harness);

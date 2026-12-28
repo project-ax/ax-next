@@ -32,7 +32,7 @@ function show(of: ReplyGroup, { isFinished = true, onCopied = vi.fn() } = {}) {
     <>
       <ToastRegion />
       <Thread label="Conversation with Quill" conversationKey="c1" contentKey="1">
-        <ReplyActions reply={r} agentId="a1" isFinished={finished} onCopied={onCopied} />
+        <ReplyActions reply={r} agent={{ id: 'a1', name: 'Quill' }} isFinished={finished} onCopied={onCopied} />
       </Thread>
       <input />
     </>
@@ -250,7 +250,7 @@ describe('Copy', () => {
   });
 
   it('is refused once on screen, whichever reply it was, and not once it has worked for any', async () => {
-    const row = (id: string) => <ReplyActions reply={{ ...reply(), id }} agentId="a1" isFinished onCopied={() => {}} />;
+    const row = (id: string) => <ReplyActions reply={{ ...reply(), id }} agent={{ id: 'a1', name: 'Quill' }} isFinished onCopied={() => {}} />;
     render(<><ToastRegion />{row('one')}{row('two')}</>);
     const [one, two] = screen.getAllByRole('button', { name: 'Copy' }) as [HTMLElement, HTMLElement];
     writeText.mockRejectedValue(new Error('no'));

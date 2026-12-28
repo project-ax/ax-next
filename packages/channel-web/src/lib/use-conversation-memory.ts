@@ -33,6 +33,7 @@ import {
   type FactMemoryStatement,
   type MemoryEventFrame,
 } from './workspace-api';
+import type { MemoryChanged } from './workspace-types';
 
 /** One listed memory, and which read brought it in. */
 export interface LearnedRow {
@@ -158,6 +159,12 @@ export interface ConversationMemory extends MemoryFixes {
   replaceRow: (oldId: string, next: FactMemoryStatement) => void;
   /** Take a row off the list (a Forget whose receipt has run out). */
   removeRow: (id: string) => void;
+  /**
+   * Read the list again, as nothing new, after what a reply changed in memory
+   * or an Undo under it (`MemoryChanges`): the stream says nothing about
+   * either. With those changes, as the chat has them now.
+   */
+  followChanges: (changes: readonly MemoryChanged[]) => void;
 }
 
 /** First reconnect delay after the stream ends; doubles up to the cap. */
@@ -201,6 +208,12 @@ export function useConversationMemory({
   /** A listed row a Fix swapped out, by the fixed row's id — Undo puts it back. */
   const displaced = useRef(new Map<string, FactMemoryStatement>());
   const batchSeq = useRef(0);
+  /** Reads the list on screen again, as nothing new. */
+  const rereadQuietly = useRef(() => {});
+  const ledger = useFixLedger(`${agentId}\u0000${conversationId ?? ''}`);
+  const { undoForget } = ledger;
+  const hidden = useRef(ledger.forgotten);
+  hidden.current = ledger.forgotten;
   const announceRef = useRef(announce);
   announceRef.current = announce;
 
@@ -237,12 +250,23 @@ export function useConversationMemory({
     const abort = new AbortController();
     let live = true;
     const alive = () => live && !abort.signal.aborted;
+    /** The `status`, before it is drawn. */
+    let now: LearnedStatus = 'loading';
+    const become = (next: LearnedStatus) => {
+      now = next;
+      setStatus(next);
+    };
 
-    /** Re-reads are serialized: two at once would count one batch twice. */
+    /**
+     * Re-reads are serialized: two at once would count one batch twice. A
+     * `quiet` one brings nothing new, and nothing at all to a list that isn't
+     * `ready`: that one waits for its first read (`retry`).
+     */
     let chain: Promise<boolean> = Promise.resolve(true);
-    const reread = (asBatch: boolean): Promise<boolean> => {
+    const reread = (as: 'first' | 'batch' | 'quiet'): Promise<boolean> => {
       chain = chain.then(async () => {
-        if (!alive()) return false;
+        if (!alive() || (as === 'quiet' && now !== 'ready')) return false;
+        const wasHidden = hidden.current;
         let statements: FactMemoryStatement[];
         try {
           const page = await workspaceApi.recallMemory(agentId, { conversationId });
@@ -255,10 +279,17 @@ export function useConversationMemory({
           // as they were; hiding them behind "can't show" would throw away
           // known-good memories over a transient error. The next batch or
           // reconnect re-reads anyway.
-          if (!asBatch) setStatus('read-failed');
+          if (as === 'first') become('read-failed');
           return false;
         }
         if (!alive()) return false;
+        // Forgotten in settings before this read, and in effect in it: an Undo under a reply brought it back. From here
+        // on the list goes by what is read.
+        for (const row of statements) {
+          if (wasHidden?.has(row.id) !== true) continue;
+          pinned.current.delete(row.id);
+          undoForget?.(row);
+        }
         const fetched = statements.filter((s) => !removed.current.has(s.id));
         const byId = new Map(fetched.map((s) => [s.id, s]));
         const current = rowsRef.current;
@@ -273,8 +304,8 @@ export function useConversationMemory({
         const fresh = fetched.filter((s) => !known.has(s.id)).sort(newestFirst);
         // Any whole read makes the list whole again, including after a
         // re-read that failed in between.
-        setStatus('ready');
-        if (!asBatch) {
+        if (as !== 'quiet') become('ready');
+        if (as !== 'batch') {
           setRows([...kept, ...fresh.map((row) => ({ row, batch: 0, arrivedAt: null }))]);
           return true;
         }
@@ -292,6 +323,7 @@ export function useConversationMemory({
       });
       return chain;
     };
+    rereadQuietly.current = () => void reread('quiet');
 
     const onFrame = (f: MemoryEventFrame) => {
       if (!alive()) return;
@@ -318,7 +350,7 @@ export function useConversationMemory({
         case 'recorded':
           setPass('idle');
           setExtraction('ok');
-          void reread(true);
+          void reread('batch');
           return;
       }
     };
@@ -326,7 +358,7 @@ export function useConversationMemory({
     void (async () => {
       // A list we could not read is "unknown", and a live stream on top of
       // it would add rows to a list that is not the whole story.
-      if (!(await reread(false))) return;
+      if (!(await reread('first'))) return;
       let delay = RECONNECT_BASE_MS;
       let first = true;
       while (alive()) {
@@ -334,7 +366,7 @@ export function useConversationMemory({
           // Anything recorded while we were disconnected arrives as a batch.
           // A failed re-read here does NOT stop the loop: stream liveness is
           // not gated on one feed read, and the next recorded frame re-reads.
-          await reread(true);
+          await reread('batch');
           if (!alive()) return;
         }
         first = false;
@@ -342,11 +374,11 @@ export function useConversationMemory({
         const end = await workspaceApi.memoryEvents(conversationId, onFrame, abort.signal);
         if (!alive() || end === 'aborted') return;
         if (end === 'unavailable') {
-          setStatus('not-enabled');
+          become('not-enabled');
           return;
         }
         if (end === 'failed') {
-          setStatus('read-failed');
+          become('read-failed');
           return;
         }
         // A stream that stayed up a while earns a fresh backoff.
@@ -359,8 +391,9 @@ export function useConversationMemory({
     return () => {
       live = false;
       abort.abort();
+      rereadQuietly.current = () => {};
     };
-  }, [agentId, conversationId, enabled, attempt, setRows]);
+  }, [agentId, conversationId, enabled, attempt, setRows, undoForget]);
 
   const markSeen = useCallback(() => setUnseen(0), []);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
@@ -392,7 +425,6 @@ export function useConversationMemory({
     The ledger lasts as long as the conversation on screen, a retry included:
     a retry re-reads the list, it does not take back a saved fix.
   */
-  const ledger = useFixLedger(`${agentId}\u0000${conversationId ?? ''}`);
   const { recordFix: record, undoFix: unrecord } = ledger;
   const recordFix = useCallback(
     (fix: SavedFix, reason: 'changed' | 'never-right') => {
@@ -415,7 +447,7 @@ export function useConversationMemory({
     [unrecord, replaceRow],
   );
 
-  const { recordForget: hide, undoForget } = ledger;
+  const { recordForget: hide } = ledger;
   const recordForget = useCallback((row: FactMemoryStatement) => {
     // A settings receipt lives outside this list. Keep its learned row even
     // when a recorded batch/reconnect stops returning the forgotten memory,
@@ -423,6 +455,15 @@ export function useConversationMemory({
     if (rowsRef.current.some((r) => r.row.id === row.id)) pin(row.id);
     hide?.(row);
   }, [hide, pin]);
+
+  const followChanges = useCallback((changes: readonly MemoryChanged[]) => {
+    // What the rail itself did to these memories doesn't hold any more, or the read couldn't bring one back or take one out.
+    for (const { before, after, undone } of changes) {
+      for (const row of before) (undone === true ? removed : pinned).current.delete(row.id);
+      if (undone === true && after !== undefined) pinned.current.delete(after.id);
+    }
+    rereadQuietly.current();
+  }, []);
 
   return {
     fixes: ledger.fixes,
@@ -442,5 +483,6 @@ export function useConversationMemory({
     pin,
     replaceRow,
     removeRow,
+    followChanges,
   };
 }

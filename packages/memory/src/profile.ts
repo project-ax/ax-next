@@ -166,6 +166,28 @@ function saidInPersonsTurn(row: SlotGroupRow): boolean {
   return row.provenance === 'extracted' && row.sourceRole === 'user';
 }
 
+/**
+ * Whether the `(about, slot)` chain `chain` holds `value` on a `human` row,
+ * open or closed. A tool may bring a never-right value back as the person's
+ * only then, so it never makes a `human` row in a chain that holds none. Their
+ * words in a chat don't count: from such a row the agent could go on to put
+ * its own text in the person's name.
+ */
+export function savedByPerson(
+  chain: readonly SlotGroupRow[],
+  about: string,
+  slot: string,
+  value: string,
+): boolean {
+  return chain.some(
+    (row) =>
+      row.about === about &&
+      row.slot === slot &&
+      row.provenance === 'human' &&
+      sameValue(row.value) === sameValue(value),
+  );
+}
+
 function carriesRetractedValue(
   row: SlotGroupRow,
   retracted: ReadonlyMap<string, ReadonlySet<string>>,

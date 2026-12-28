@@ -339,6 +339,25 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
     subject: 'agent',
     provenance: 'catalog',
   },
+  // Not held: the person asked for it in the same message, and can undo it.
+  {
+    id: 'memory.forget',
+    match: { tool: 'memory_forget' },
+    providedBy: 'host',
+    verdict: 'allow',
+    capability: 'forget something you tell it to forget',
+    subject: 'agent',
+    provenance: 'catalog',
+  },
+  {
+    id: 'memory.fix',
+    match: { tool: 'memory_fix' },
+    providedBy: 'host',
+    verdict: 'allow',
+    capability: 'correct something it remembers',
+    subject: 'agent',
+    provenance: 'catalog',
+  },
   // `@ax/memory`'s search tool (the facts engine). Without this row the rail
   // read "Can use `memory_recall` — We haven't described this one." (TASK-526,
   // off the TASK-519 walk). Strata's `memory_search` / `memory_read_section`
