@@ -12,5 +12,10 @@ export type ReadChange = (change: MemoryChanged) => Promise<MemoryChanged | 'lef
 export const ReadChangeContext = createContext<ReadChange>(async () => undefined);
 
 export function changeIn(thread: readonly ThreadMessage[], id: string): MemoryChanged | undefined {
-  return thread.flatMap((m) => (m.kind === 'agent' || m.kind === 'steps' ? (m.memoryChanged ?? []) : [])).find((c) => c.id === id);
+  return changesIn(thread).find((c) => c.id === id);
+}
+
+/** What the replies of a chat changed in memory. */
+export function changesIn(thread: readonly ThreadMessage[]): MemoryChanged[] {
+  return thread.flatMap((m) => (m.kind === 'agent' || m.kind === 'steps' ? (m.memoryChanged ?? []) : []));
 }

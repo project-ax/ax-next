@@ -336,8 +336,8 @@ describe('useConversationMemory — the fix ledger', () => {
   });
 });
 
-/** An Undo under a reply (`MemoryChanges`): the stream says nothing about it. */
-describe('useConversationMemory — after an Undo under a reply', () => {
+/** What a reply changed, and an Undo under it (`MemoryChanges`): the stream says nothing about either. */
+describe('useConversationMemory — after a reply changed memory, or its Undo did', () => {
   const fixed: MemoryChanged = { id: 'c1', kind: 'fixed', before: [st('a')], after: st('b'), undone: true };
   const ids = (result: { current: ReturnType<typeof useConversationMemory> }) => result.current.rows.map((r) => r.row.id);
 
@@ -352,7 +352,7 @@ describe('useConversationMemory — after an Undo under a reply', () => {
   it('reads the list again: what the change wrote goes and what it took out comes back, as nothing new', async () => {
     const { result } = await mounted(st('z'), st('b'));
     recall.mockResolvedValueOnce(page(st('z'), st('a')));
-    await act(async () => result.current.afterUndo(fixed));
+    await act(async () => result.current.followChanges([fixed]));
     expect(ids(result)).toEqual(['z', 'a']);
     expect(result.current.unseen).toBe(0);
     expect(result.current.announcement).toBeNull();
@@ -363,14 +363,14 @@ describe('useConversationMemory — after an Undo under a reply', () => {
   it('also when nothing was undone', async () => {
     const { result } = await mounted(st('z'), st('b'));
     recall.mockResolvedValueOnce(page(st('z')));
-    await act(async () => result.current.afterUndo());
+    await act(async () => result.current.followChanges([]));
     expect(ids(result)).toEqual(['z']);
   });
 
   it('when that read fails, the list stays as it was', async () => {
     const { result } = await mounted(st('z'));
     recall.mockRejectedValueOnce(new Error('offline'));
-    await act(async () => result.current.afterUndo(fixed));
+    await act(async () => result.current.followChanges([fixed]));
     expect(ids(result)).toEqual(['z']);
     expect(result.current.status).toBe('ready');
   });
@@ -381,7 +381,7 @@ describe('useConversationMemory — after an Undo under a reply', () => {
     const { result } = mount();
     await waitFor(() => expect(result.current.status).toBe('read-failed'));
     recall.mockResolvedValue(page(st('a'), st('y'), st('z')));
-    await act(async () => result.current.afterUndo(fixed));
+    await act(async () => result.current.followChanges([fixed]));
     expect(result.current.status).toBe('read-failed');
     expect(ids(result)).toEqual([]);
     act(() => result.current.retry());
@@ -392,13 +392,13 @@ describe('useConversationMemory — after an Undo under a reply', () => {
     const { stream, result } = await mounted(st('z'));
     let land = () => {};
     recall.mockReturnValueOnce(new Promise((done) => { land = () => done(page(st('z'), st('a'))); }));
-    await act(async () => result.current.afterUndo(fixed));
+    await act(async () => result.current.followChanges([fixed]));
     await stream.end('failed');
     expect(result.current.status).toBe('read-failed');
     await act(async () => land());
     expect(result.current.status).toBe('read-failed');
     recall.mockResolvedValue(page(st('z'), st('a')));
-    await act(async () => result.current.afterUndo(fixed));
+    await act(async () => result.current.followChanges([fixed]));
     expect(result.current.status).toBe('read-failed');
   });
 
@@ -408,7 +408,7 @@ describe('useConversationMemory — after an Undo under a reply', () => {
     recall.mockReturnValueOnce(new Promise((done) => { land = () => done(page(st('b'))); }));
     recall.mockResolvedValueOnce(page(st('a')));
     const { result } = mount();
-    await act(async () => result.current.afterUndo(fixed));
+    await act(async () => result.current.followChanges([fixed]));
     await act(async () => land());
     await waitFor(() => expect(ids(result)).toEqual(['a']));
     expect(result.current.unseen).toBe(0);
@@ -418,9 +418,9 @@ describe('useConversationMemory — after an Undo under a reply', () => {
     const { result } = await mounted(st('a'), st('z'));
     act(() => result.current.removeRow('a'));
     recall.mockResolvedValue(page(st('a'), st('z')));
-    await act(async () => result.current.afterUndo());
+    await act(async () => result.current.followChanges([]));
     expect(ids(result)).toEqual(['z']);
-    await act(async () => result.current.afterUndo({ id: 'c2', kind: 'forgot', before: [st('a')], undone: true }));
+    await act(async () => result.current.followChanges([{ id: 'c2', kind: 'forgot', before: [st('a')], undone: true }]));
     expect(ids(result)).toEqual(['z', 'a']);
   });
 
@@ -428,18 +428,18 @@ describe('useConversationMemory — after an Undo under a reply', () => {
     const { result } = await mounted(st('a'), st('z'));
     act(() => result.current.recordForget?.(st('a')));
     recall.mockResolvedValueOnce(page(st('z')));
-    await act(async () => result.current.afterUndo());
+    await act(async () => result.current.followChanges([]));
     expect(ids(result)).toEqual(['z']);
     expect(result.current.forgotten?.has('a')).toBe(true);
 
     recall.mockResolvedValueOnce(page(st('a'), st('z')));
-    await act(async () => result.current.afterUndo({ id: 'c2', kind: 'forgot', before: [st('a')], undone: true }));
+    await act(async () => result.current.followChanges([{ id: 'c2', kind: 'forgot', before: [st('a')], undone: true }]));
     expect(ids(result)).toEqual(['a', 'z']);
     expect(result.current.forgotten?.has('a')).toBe(false);
 
     // Forgotten again, by a reply: the list goes by what is read, and nothing keeps it.
     recall.mockResolvedValueOnce(page(st('z')));
-    await act(async () => result.current.afterUndo());
+    await act(async () => result.current.followChanges([]));
     expect(ids(result)).toEqual(['z']);
   });
 
@@ -447,7 +447,7 @@ describe('useConversationMemory — after an Undo under a reply', () => {
     const { result } = await mounted(st('a'), st('z'));
     let land = () => {};
     recall.mockReturnValueOnce(new Promise((done) => { land = () => done(page(st('a'), st('z'))); }));
-    await act(async () => result.current.afterUndo());
+    await act(async () => result.current.followChanges([]));
     act(() => result.current.recordForget?.(st('a')));
     await act(async () => land());
     expect(ids(result)).toEqual(['z']);
@@ -460,7 +460,31 @@ describe('useConversationMemory — after an Undo under a reply', () => {
     act(() => result.current.undoFix(fix));
     expect(ids(result)).toEqual(['b']);
     recall.mockResolvedValueOnce(page(st('a')));
-    await act(async () => result.current.afterUndo(fixed));
+    await act(async () => result.current.followChanges([fixed]));
     expect(ids(result)).toEqual(['a']);
+  });
+
+  // A row the person fixed here is kept listed whatever the feed says.
+  it.each<[string, MemoryChanged, FactMemoryStatement[]]>([
+    ['forgot', { id: 'c3', kind: 'forgot', before: [st('f')] }, []],
+    ['fixed', { id: 'c4', kind: 'fixed', before: [st('f')], after: st('g') }, [st('g')]],
+  ])('what a reply %s goes, also when a fix here keeps it listed', async (_kind, change, left) => {
+    const { result } = await mounted(st('b'));
+    act(() => result.current.recordFix({ row: st('b'), id: 'f', value: 'F' }, 'changed'));
+    expect(ids(result)).toEqual(['f']);
+    recall.mockResolvedValueOnce(page(...left));
+    await act(async () => result.current.followChanges([change]));
+    expect(ids(result)).toEqual(left.map((r) => r.id));
+    expect(result.current.unseen).toBe(0);
+    expect(result.current.announcement).toBeNull();
+  });
+
+  it('several changes are one read', async () => {
+    const { result } = await mounted(st('a'), st('b'));
+    recall.mockResolvedValueOnce(page());
+    const forgot = (id: string): MemoryChanged => ({ id: `c-${id}`, kind: 'forgot', before: [st(id)] });
+    await act(async () => result.current.followChanges([forgot('a'), forgot('b')]));
+    expect(ids(result)).toEqual([]);
+    expect(recall).toHaveBeenCalledTimes(2);
   });
 });

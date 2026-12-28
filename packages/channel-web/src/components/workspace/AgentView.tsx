@@ -34,7 +34,7 @@ import {
   keyboardIsClaimed,
 } from '@/lib/focus-when-ready';
 import { isChatKept, untilChatMayGo } from '@/lib/kept-chat';
-import { changeIn, ReadChangeContext, type ReadChange } from '@/lib/read-change';
+import { changeIn, changesIn, ReadChangeContext, type ReadChange } from '@/lib/read-change';
 import { agentConversationTarget } from '@/lib/new-agent-return-focus';
 import { HTTP_SESSION_ENDED, logRequestFailure } from '@/lib/http';
 import { StorageFullError } from '@/lib/storage-full';
@@ -1123,7 +1123,7 @@ export function AgentView({
     After an Undo under a reply. The read begins now: one that was out already can be from before it. When a newer one
     takes its place, that one's answer is as good. It isn't begun again, or two Undos would go on replacing each other's.
   */
-  const { afterUndo } = learned;
+  const { followChanges } = learned;
   const readChange = useCallback<ReadChange>(
     async ({ id }) => {
       const isHere = () => !goneFromPageRef.current && detailRef.current?.conversationId === visibleConversationId;
@@ -1132,13 +1132,13 @@ export function AgentView({
       while (read === 'old' && isHere()) read = (await newestReadRef.current) ?? null;
       if (read === 'old' || (read !== null && !isHere())) return 'left';
       const change = read === null ? undefined : changeIn(read.thread, id);
-      afterUndo(change?.undone === true ? change : undefined);
+      followChanges(change?.undone === true ? [change] : []);
       // A chat can come without what its replies changed. Their brains go with it, and whoever asked says the rest once
       // that is drawn.
       if (change === undefined) await new Promise((drawn) => setTimeout(drawn));
       return change;
     },
-    [load, afterUndo, visibleConversationId],
+    [load, followChanges, visibleConversationId],
   );
 
   /*
@@ -1183,6 +1183,28 @@ export function AgentView({
     setArtifactOpens((n) => n + 1);
     setDesktopPanel('artifacts');
   }, [detailThread, detailConversationId, compactRail, setDesktopPanel]);
+
+  /*
+    What a reply changed in memory, the panel beside it follows. As with the artifacts, the first read of a chat only
+    says what is there already: the panel reads its own list then, and has it from that.
+  */
+  const seenChanges = useRef<{ conversationId: string; ids: Set<string> } | null>(null);
+  useEffect(() => {
+    if (detailThread === undefined || detailConversationId === null) {
+      seenChanges.current = null;
+      return;
+    }
+    const changes = changesIn(detailThread);
+    const seen = seenChanges.current;
+    if (seen === null || seen.conversationId !== detailConversationId) {
+      seenChanges.current = { conversationId: detailConversationId, ids: new Set(changes.map((c) => c.id)) };
+      return;
+    }
+    const fresh = changes.filter((c) => !seen.ids.has(c.id));
+    if (fresh.length === 0) return;
+    for (const c of fresh) seen.ids.add(c.id);
+    followChanges(fresh);
+  }, [detailThread, detailConversationId, followChanges]);
 
   /*
     TASK-539 — the "Loading…" pane below can hold focus: a finished create

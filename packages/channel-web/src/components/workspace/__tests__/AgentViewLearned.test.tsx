@@ -759,3 +759,181 @@ describe('AgentView — after Undo, a reply says what the chat says', () => {
     expect(screen.queryByRole('radio', { name: learnedToggleLabel(1) })).toBeNull();
   });
 });
+
+/*
+  The agent changed a memory because it was asked to. The stream doesn't say so, and the panel went on listing what the
+  reply beside it said was forgotten.
+*/
+describe('AgentView — the panel beside the chat follows what a reply changed', () => {
+  const boston = st('m1', { value: 'Boston', sourceTurnId: 't1' });
+  const denver = st('m2', { value: 'Denver', sourceTurnId: 't3' });
+  const forgot: MemoryChanged = { id: 'c1', kind: 'forgot', before: [boston] };
+  const fixed: MemoryChanged = { id: 'c2', kind: 'fixed', before: [boston], after: denver };
+  const noted: ThreadMessage[] = [
+    { kind: 'user', id: 'u1', text: 'I live in Boston.' },
+    { kind: 'agent', id: 'r1', text: 'Noted.', at: '2026-09-28T06:38:00.000Z' },
+  ];
+  const answered = (...memoryChanged: MemoryChanged[]): ThreadMessage[] => [
+    ...noted,
+    { kind: 'user', id: 'u2', text: 'That is not right.' },
+    { kind: 'agent', id: 'r2', text: 'Done.', at: '2026-09-28T06:40:00.000Z', memoryChanged },
+  ];
+  const lists = (...statements: FactMemoryStatement[]) => recall.mockResolvedValue({ statements, degraded: [] });
+  const chatIs = (thread: ThreadMessage[], over: Partial<AgentDetail> = {}) => agentMock.mockResolvedValue(detail({ thread, ...over }));
+  const settled = () => act(async () => void (await new Promise((later) => setTimeout(later, 20))));
+  const panel = () => screen.findByRole('region', { name: LEARNED_TITLE });
+  const isListed = (rail: HTMLElement, row: FactMemoryStatement) => within(rail).queryByText(memoryStatementText(row)) !== null;
+  const expectNothingNew = () => {
+    expect(screen.queryByText(learnedAnnouncement(1))).toBeNull();
+    expect(screen.queryByRole('radio', { name: learnedToggleLabel(1) })).toBeNull();
+  };
+
+  /** The chat has learned Boston, and the panel lists it. */
+  async function learnedBoston() {
+    setViewport(false);
+    lists(boston);
+    chatIs(noted);
+    const { again } = renderView();
+    await streamOpen();
+    await expandLearned();
+    const rail = await panel();
+    expect(await within(rail).findByText(memoryStatementText(boston))).toBeTruthy();
+    expect(recall).toHaveBeenCalledTimes(1);
+    return { rail, again };
+  }
+
+  const CASES: [string, MemoryChanged, FactMemoryStatement[]][] = [
+    ['forgot', forgot, []],
+    ['fixed', fixed, [denver]],
+  ];
+
+  it.each(CASES)('%s, in a turn that ends here', async (_kind, change, left) => {
+    const { rail } = await learnedBoston();
+    let live: Parameters<typeof workspaceApi.streamReply>[1] | null = null;
+    send.mockResolvedValue({ conversationId: 'c-now', reqId: 'req-1' } as never);
+    stream.mockImplementation((_id, handlers) => { live = handlers; return new Promise(() => {}); });
+    const box = await screen.findByPlaceholderText('Message Quill');
+    fireEvent.change(box, { target: { value: 'That is not right.' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(live).not.toBeNull());
+    await act(async () => live!.onText('Done.'));
+    expect(recall).toHaveBeenCalledTimes(1);
+
+    lists(...left);
+    chatIs(answered(change));
+    await act(async () => live!.onDone());
+    await waitFor(() => expect(isListed(rail, boston)).toBe(false));
+    expect(left.every((row) => isListed(rail, row))).toBe(true);
+    await settled();
+    expect(recall).toHaveBeenCalledTimes(2);
+    expectNothingNew();
+  });
+
+  it.each(CASES)('%s, when the chat is read again, once for each change', async (_kind, change, left) => {
+    const { rail, again } = await learnedBoston();
+    lists(...left);
+    chatIs(answered(change));
+    again({ version: 1 });
+    await waitFor(() => expect(isListed(rail, boston)).toBe(false));
+    expect(left.every((row) => isListed(rail, row))).toBe(true);
+    expectNothingNew();
+    expect(recall).toHaveBeenCalledTimes(2);
+
+    // The same change again is no news.
+    again({ version: 2 });
+    await waitFor(() => expect(agentMock).toHaveBeenCalledTimes(3));
+    await settled();
+    expect(recall).toHaveBeenCalledTimes(2);
+  });
+
+  it('a chat opened with changes in it reads its list once', async () => {
+    setViewport(false);
+    lists(denver);
+    chatIs(answered(fixed));
+    renderView();
+    await streamOpen();
+    await expandLearned();
+    expect(await within(await panel()).findByText(memoryStatementText(denver))).toBeTruthy();
+    await settled();
+    expect(recall).toHaveBeenCalledTimes(1);
+  });
+
+  it('and so does each chat somebody goes to, there and back', async () => {
+    const { again } = await learnedBoston();
+    const other = (nonce: number, conversationId: string) => again({ chatCommand: { kind: 'open', agentId: 'a-quill', conversationId, nonce } });
+
+    lists();
+    chatIs([{ kind: 'agent', id: 'r9', text: 'Another chat.', at: '2026-09-28T06:41:00.000Z', memoryChanged: [{ ...forgot, id: 'c9' }] }], { conversationId: 'c-other' });
+    other(1, 'c-other');
+    await screen.findByText('Another chat.');
+    await settled();
+    expect(recall.mock.calls.map(([, q]) => q)).toEqual([{ conversationId: 'c-now' }, { conversationId: 'c-other' }]);
+
+    // It has changed since, elsewhere. Going back reads the list anyway.
+    chatIs(answered(forgot));
+    other(2, 'c-now');
+    await screen.findByText('Done.');
+    await settled();
+    expect(recall.mock.calls.map(([, q]) => q)).toEqual([{ conversationId: 'c-now' }, { conversationId: 'c-other' }, { conversationId: 'c-now' }]);
+  });
+
+  it('also when what was in between was a new chat with nothing in it', async () => {
+    const { again } = await learnedBoston();
+    again({ chatCommand: { kind: 'new', agentId: 'a-quill', nonce: 1 } });
+    await waitFor(() => expect(screen.queryByText('Noted.')).toBeNull());
+
+    lists();
+    chatIs(answered(forgot));
+    again({ chatCommand: { kind: 'open', agentId: 'a-quill', conversationId: 'c-now', nonce: 2 } });
+    await screen.findByText('Done.');
+    await settled();
+    expect(recall).toHaveBeenCalledTimes(2);
+  });
+
+  it('in a chat that began here, the first reply counts', async () => {
+    setViewport(false);
+    lists();
+    chatIs([], { conversationId: null });
+    renderView();
+    await openMemory();
+    const box = await screen.findByPlaceholderText('Message Quill');
+    let live: Parameters<typeof workspaceApi.streamReply>[1] | null = null;
+    send.mockResolvedValue({ conversationId: 'c-new', reqId: 'req-1' } as never);
+    stream.mockImplementation((_id, handlers) => { live = handlers; return new Promise(() => {}); });
+    chatIs([{ kind: 'user', id: 'u1', text: 'I live in Denver now.' }], { conversationId: 'c-new' });
+    fireEvent.change(box, { target: { value: 'I live in Denver now.' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(live).not.toBeNull());
+    await streamOpen();
+    expect(recall).toHaveBeenCalledTimes(1);
+
+    lists(denver);
+    chatIs([
+      { kind: 'user', id: 'u1', text: 'I live in Denver now.' },
+      { kind: 'agent', id: 'r1', text: 'Done.', at: '2026-09-28T06:38:00.000Z', memoryChanged: [fixed] },
+    ], { conversationId: 'c-new' });
+    await act(async () => live!.onDone());
+    await expandLearned();
+    expect(await within(await panel()).findByText(memoryStatementText(denver))).toBeTruthy();
+    expectNothingNew();
+    expect(recall).toHaveBeenCalledTimes(2);
+  });
+
+  it('its Undo is one more read, not two', async () => {
+    const { rail, again } = await learnedBoston();
+    lists();
+    chatIs(answered(forgot));
+    again({ version: 1 });
+    await waitFor(() => expect(isListed(rail, boston)).toBe(false));
+
+    lists(boston);
+    chatIs(answered({ ...forgot, undone: true }));
+    unforget.mockResolvedValue({ restored: ['m1'] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Memory forgotten' }));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: memoryUndoLabel('Boston') })));
+    await waitFor(() => expect(isListed(rail, boston)).toBe(true));
+    await settled();
+    expect(recall).toHaveBeenCalledTimes(3);
+    expectNothingNew();
+  });
+});

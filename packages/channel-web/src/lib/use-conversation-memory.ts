@@ -160,10 +160,11 @@ export interface ConversationMemory extends MemoryFixes {
   /** Take a row off the list (a Forget whose receipt has run out). */
   removeRow: (id: string) => void;
   /**
-   * After an Undo under a reply (`MemoryChanges`), which the stream says
-   * nothing about: read the list again. With the change, when it is undone.
+   * Read the list again, as nothing new, after what a reply changed in memory
+   * or an Undo under it (`MemoryChanges`): the stream says nothing about
+   * either. With those changes, as the chat has them now.
    */
-  afterUndo: (undone?: MemoryChanged) => void;
+  followChanges: (changes: readonly MemoryChanged[]) => void;
 }
 
 /** First reconnect delay after the stream ends; doubles up to the cap. */
@@ -455,10 +456,12 @@ export function useConversationMemory({
     hide?.(row);
   }, [hide, pin]);
 
-  const afterUndo = useCallback((undone?: MemoryChanged) => {
+  const followChanges = useCallback((changes: readonly MemoryChanged[]) => {
     // What the rail itself did to these memories doesn't hold any more, or the read couldn't bring one back or take one out.
-    for (const row of undone?.before ?? []) removed.current.delete(row.id);
-    if (undone?.after !== undefined) pinned.current.delete(undone.after.id);
+    for (const { before, after, undone } of changes) {
+      for (const row of before) (undone === true ? removed : pinned).current.delete(row.id);
+      if (undone === true && after !== undefined) pinned.current.delete(after.id);
+    }
     rereadQuietly.current();
   }, []);
 
@@ -480,6 +483,6 @@ export function useConversationMemory({
     pin,
     replaceRow,
     removeRow,
-    afterUndo,
+    followChanges,
   };
 }
