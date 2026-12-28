@@ -214,7 +214,7 @@ memoryChanged?: MemoryChanged[];
 - **"Forget everything about Fellside" takes what one search finds**, 40 memories at most. Forgetting a whole thing comes with the pages (step 4).
 - **A fix changes one memory.** The same thing saved in another chat stays, as with today's Fix button, unless it's in a slot with one value ("lives in"). The agent is told when another one still says the old value.
 - **When you ask it to remember something it already knows,** the icon stays quiet. Nothing changed that Undo could take back. Unless memory went by something newer: then saying it again puts it right, and that shows.
-- **More detail is a new memory.** "Denver, Colorado" after "Denver" ends the first one's Undo and has its own.
+- **More detail ends the Undo.** "Denver, Colorado" after "Denver" replaces it, so the first one's Undo ends, and the second gets no word and no Undo. A note with its own date, or an asked one in another spelling, can end or outlive the Undo of a fix in the same way.
 - **The chat's list keeps the words of what was forgotten,** for Undo, also after the chat or the agent is deleted. Step 3 (erasing after 30 days) has to cover it.
 - **A chat where something was forgotten** teaches nothing from before the request that wasn't read yet: at most the last few messages, unless earlier passes failed. Said again after it in other words, the same thing can be learned again. The decision shard has the rarer cases.
 - **News in the message that asks to forget is lost**, unless the agent saves it as a note: "Miso died. Forget about her."

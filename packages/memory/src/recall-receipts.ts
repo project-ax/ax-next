@@ -139,18 +139,18 @@ export function warn(ctx: AgentContext, stage: 'record' | 'status' | 'changes', 
   });
 }
 
-const writeQueues = new WeakMap<HookBus, Map<string, Promise<void>>>();
+const writeQueues = new WeakMap<HookBus, Map<string, Promise<unknown>>>();
 
 /**
  * Run `action` after every earlier write of `key` on this bus, so two
  * read-modify-writes never read the same old value. One queue per bus, so two
  * hosts in one process never wait on each other.
  */
-export async function inWriteOrder(
+export async function inWriteOrder<T>(
   bus: HookBus,
   key: string,
-  action: () => Promise<void>,
-): Promise<void> {
+  action: () => Promise<T>,
+): Promise<T> {
   let tails = writeQueues.get(bus);
   if (tails === undefined) {
     tails = new Map();
@@ -159,7 +159,7 @@ export async function inWriteOrder(
   const previous = tails.get(key) ?? Promise.resolve();
   const work = previous.catch(() => {}).then(action);
   tails.set(key, work);
-  try { await work; } finally {
+  try { return await work; } finally {
     if (tails.get(key) === work) tails.delete(key);
   }
 }

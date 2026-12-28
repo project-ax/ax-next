@@ -187,6 +187,7 @@ const ALREADY_CLOSED = {
 };
 const FORGOTTEN = { ok: true, done: "Forgotten. Say in a few words what you forgot, and don't bring it up again." };
 const CORRECTED = { ok: true, done: 'Corrected. Say in a few words what you changed.' };
+const ALREADY_CORRECTED = { ok: true, done: 'Already corrected. Say in a few words what changed.' };
 const HALF_DONE = {
   ok: false,
   error: 'memory-unavailable',
@@ -780,7 +781,7 @@ describe("a fix beside the person's own memory of the same thing", () => {
     error: 'forbidden',
     message:
       'NOT CHANGED: the person saved something about this themselves, and memory goes by that. ' +
-      'Search again with memory_recall and correct that one. If theirs is right, forget this one with memory_forget.',
+      'Search again with memory_recall and correct that one.',
   };
 
   it.each([
@@ -879,6 +880,118 @@ describe('a fix of something memory says twice', () => {
     await seed(env);
     const id = await row(env, 'Porto', 'extracted', OFFSITE);
     expect(await env.fix({ recallId: await search(env, 'Porto'), id, value, reason: 'changed' })).toEqual(CORRECTED);
+  });
+});
+
+// One slot can hold the same value twice, and the first fix closes both. The
+// agent names each of them, often in one go.
+describe('a second fix of what the first one corrected', () => {
+  const REASONS = ['changed', 'never-right'] as const;
+
+  it.each(
+    REASONS.flatMap((reason) =>
+      (['human', 'agent'] as const).flatMap((was) =>
+        (['one after the other', 'at the same time'] as const).map((how) => [reason, was, how] as const),
+      ),
+    ),
+  )('is done already, and is no second change: %s, %s and learned, %s', async (reason, was, how) => {
+    const env = await setup();
+    const first = await row(env, 'Denver', was);
+    const second = await row(env, 'Denver', 'extracted');
+    const recallId = await search(env, 'Denver');
+    // The label goes before the two values are compared.
+    const fix = (id: string, value: string) => () => env.fix({ recallId, id, value, reason });
+    const calls = [fix(first, 'Austin'), fix(second, 'lives in: Austin')] as const;
+
+    const results = how === 'at the same time' ? await Promise.all(calls.map((call) => call())) : [await calls[0](), await calls[1]()];
+
+    expect(results).toEqual([CORRECTED, ALREADY_CORRECTED]);
+    expectNoText(env, results, first, second, 'Denver', 'Austin');
+    expect(await openRows(env)).toEqual([`Austin: ${was}`]);
+    expect(await scanFacts(env.h.bus, env.ctx(), {})).toHaveLength(3);
+    const changes = await env.changes();
+    expect(changes).toMatchObject([{ kind: 'fixed', before: [{ id: first }], after: { value: 'Austin' } }]);
+    expect(changes[0]).not.toHaveProperty('final');
+    // Both are back, as after the first fix alone.
+    expect(await env.h.uncorrect({ id: changes[0]!.after!.id, restore: first })).toEqual({ undone: true });
+    expect((await openRows(env)).sort()).toEqual(['Denver: extracted', `Denver: ${was}`].sort());
+  });
+
+  it.each(
+    REASONS.flatMap((reason) => [[reason, 'in a slot', { slot: 'lives_in' }] as const, [reason, 'outside one', { relation: 'likes' }] as const]),
+  )('nor is the same call again, whose first answer was lost: %s, %s', async (reason, _where, more) => {
+    const env = await setup();
+    const id = await row(env, 'tea', 'extracted', more);
+    const input = { recallId: await search(env, 'tea'), id, value: 'coffee', reason };
+    expect(await env.fix(input)).toEqual(CORRECTED);
+    const [rows, changes] = [await scanFacts(env.h.bus, env.ctx(), {}), await env.changes()];
+
+    expect(await env.fix(input)).toEqual(ALREADY_CORRECTED);
+
+    expect(await scanFacts(env.h.bus, env.ctx(), {})).toEqual(rows);
+    expect(await env.changes()).toEqual(changes);
+  });
+
+  it.each(REASONS)('but another value is refused, and so is one that was changed again since (%s)', async (reason) => {
+    const env = await setup();
+    const first = await row(env, 'Denver', 'human');
+    const second = await row(env, 'Denver', 'extracted');
+    const recallId = await search(env, 'Denver');
+    expect(await env.fix({ recallId, id: first, value: 'Austin', reason })).toEqual(CORRECTED);
+    for (const id of [first, second]) {
+      expect(await env.fix({ recallId, id, value: 'Boston', reason })).toEqual(ALREADY_CLOSED);
+    }
+
+    await save(env, 'Boston');
+    for (const id of [first, second]) {
+      expect(await env.fix({ recallId, id, value: 'Austin', reason })).toEqual(ALREADY_CLOSED);
+    }
+    expect(await env.changes()).toHaveLength(1);
+  });
+
+  it('nor when a Forget closed it, though memory says the new value elsewhere', async () => {
+    const env = await setup();
+    await row(env, 'coffee', 'agent', { relation: 'likes' });
+    const id = await row(env, 'tea', 'agent', { relation: 'likes' });
+    const recallId = await search(env, 'tea');
+    await env.h.forget({ ids: [id] });
+    expect(await env.fix({ recallId, id, value: 'coffee', reason: 'changed' })).toEqual(ALREADY_CLOSED);
+  });
+
+  it('nor when memory hides the one that closed it, because its value was never right', async () => {
+    const env = await setup();
+    const id = await row(env, 'Denver', 'agent');
+    const recallId = await search(env, 'Denver');
+    await row(env, 'Austin', 'agent');
+    const wrong = await row(env, 'Austin', 'extracted');
+    await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [wrong], neverTrue: true, ownerUserId: ALICE });
+    expect(await shown(env)).toEqual([]);
+    expect(await env.fix({ recallId, id, value: 'Austin', reason: 'changed' })).toEqual(ALREADY_CLOSED);
+  });
+
+  it('and only for who may change it, where memory may learn', async () => {
+    const env = await setup();
+    const id = await row(env, 'Denver', 'agent');
+    const input = { recallId: await search(env, 'Denver'), id, value: 'Austin', reason: 'changed' };
+    expect(await env.fix(input)).toEqual(CORRECTED);
+    for (const c of [env.ctx({ source: 'routine' }), env.ctx({ userId: BOB }), env.ctx({ conversationId: 'conv-other' })]) {
+      expect(await env.fix(input, c)).toMatchObject({ ok: false });
+    }
+    env.h.bus.subscribe('memory:pre-capture', 'no-learning', async () => reject({ reason: 'not here' }));
+    expect(await env.fix(input)).toMatchObject({ ok: false, error: 'forbidden' });
+  });
+
+  it('a fix that fails holds up no other', async () => {
+    const env = await setup();
+    const id = await row(env, 'Denver', 'agent');
+    const recallId = await search(env, 'Denver');
+    const fix = (value: string) => env.fix({ recallId, id, value, reason: 'changed' });
+    breakHooks(env, { 'memory:facts:record': {} });
+    expect(await Promise.all([fix('Austin'), fix('Austin')])).toEqual([
+      expect.objectContaining({ ok: false, message: expect.stringMatching(/^NOT CHANGED: /) }),
+      CORRECTED,
+    ]);
+    expect(await env.changes()).toHaveLength(1);
   });
 });
 

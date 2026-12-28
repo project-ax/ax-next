@@ -38,7 +38,7 @@ import {
   sameValue,
   savedByPerson,
 } from './profile.js';
-import { recalledStatements } from './recall-receipts.js';
+import { inWriteOrder, recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
 import { isCopyOf } from './twins.js';
 import type {
@@ -156,7 +156,7 @@ const SAME_VALUE_MESSAGE = 'the new value is the same as the old one, so there i
 /** The new row would be the agent's, and that can't close the person's own: theirs would go on being shown. */
 const THEIRS_MESSAGE =
   'the person saved something about this themselves, and memory goes by that. ' +
-  'Search again with memory_recall and correct that one. If theirs is right, forget this one with memory_forget.';
+  'Search again with memory_recall and correct that one.';
 
 const PARTLY_FORGOTTEN_MESSAGE =
   'PARTLY CHANGED: some of it is forgotten. Call memory_forget again with the same IDs to finish.';
@@ -179,6 +179,8 @@ const FORGOTTEN_OLDER_BACK =
   'Forgotten, but an older memory that it had replaced counts again. Find it with memory_recall, ' +
   'tell the person what it says, and ask whether it should go too.';
 const CORRECTED = 'Corrected. Say in a few words what you changed.';
+/** Not "what you changed": another chat can have done it. */
+const ALREADY_CORRECTED = 'Already corrected. Say in a few words what changed.';
 const CORRECTED_COPY_LEFT =
   'Corrected, but another memory still says the old value. Find it with memory_recall and correct it the same way. ' +
   'Then say in a few words what you changed.';
@@ -371,7 +373,7 @@ export async function registerMemoryForget(bus: HookBus, allRows: AllRowsFn): Pr
 }
 
 export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correct: CorrectFn): Promise<void> {
-  await registerChangeTool(bus, MEMORY_FIX_DESCRIPTOR, 'fix', async (ctx, input) => {
+  const fix = async (ctx: AgentContext, input: unknown): Promise<MemoryChangeToolResult> => {
     if (
       !isInput(input, ['recallId', 'id', 'value', 'reason']) ||
       !isId(input.recallId) ||
@@ -400,14 +402,26 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
 
     const rows = await allRows(ctx, access);
     const row = rows.find((r) => r.id === id);
+    // A never-right fix leaves nothing on the row that says what took its
+    // place. This chat's own list does.
+    const fixes =
+      row !== undefined && isRetracted(row)
+        ? (await ownChanges(bus, ctx)).filter((c) => c.kind === 'fixed' && c.before[0]!.id === id)
+        : [];
+    // What was to be done is done: by the fix of another memory in the same
+    // slot, which closed this one too, or by this very call, whose answer got
+    // lost.
+    const closer = rows.find((r) => r.id === (row?.closedBy ?? fixes.at(-1)?.after?.id));
+    if (
+      closer?.until === undefined &&
+      closer?.value === value &&
+      !retractedRementionRows(rows, rows).has(closer)
+    ) {
+      return { ok: true, done: ALREADY_CORRECTED };
+    }
     // Closed already is a refusal, unless it was this chat's own never-right
     // fix, whose new value wasn't saved: then asking again finishes it.
-    let change: MemoryChange | undefined;
-    if (row !== undefined && isRetracted(row)) {
-      change = (await ownChanges(bus, ctx)).findLast(
-        (c) => c.kind === 'fixed' && c.after === undefined && c.before[0]!.id === id,
-      );
-    }
+    let change = fixes.findLast((c) => c.after === undefined);
     if (row === undefined || (row.until !== undefined && change === undefined)) {
       throw new MemoryToolRefusal(FIX, ALREADY_CLOSED_MESSAGE);
     }
@@ -491,5 +505,10 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
       (r) => r.until === undefined && r.id !== newId && isCopyOf(r, row) && !isCopyOf(r, { about, relation, value }),
     );
     return { ok: true, done: copyLeft === true ? CORRECTED_COPY_LEFT : CORRECTED };
-  });
+  };
+  // One reply can fix several memories at once. One after the other, so each
+  // sees what the one before it closed.
+  await registerChangeTool(bus, MEMORY_FIX_DESCRIPTOR, 'fix', (ctx, input) =>
+    inWriteOrder(bus, `memory:fix:${conversationOf(ctx) ?? ''}`, () => fix(ctx, input)),
+  );
 }

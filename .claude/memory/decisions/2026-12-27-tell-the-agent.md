@@ -38,5 +38,5 @@
 - Two clocks: the database's stamps a message, the host's a Forget. If the database's is ahead by more than the time between the message that asked and the Forget, that message is read. If it is behind, what is said right after the Forget is lost, for as long as the two are apart.
 - A reply stored in two parts, with the person's next message in between: the second part is read. It can name what was forgotten.
 - Asking again to finish a Forget that was half done keeps the first one's time, so the message that asks again is read.
-- "Denver", then "Denver, Colorado": the second is a new memory in the place of the first, so the first one's Undo ends. The second has its own.
+- "Denver", then "Denver, Colorado", both asked for: the second replaces the first, so the first one's Undo ends. The second gets no word and no Undo of its own, because memory said that much already and its Undo, a Forget, would take both. A note with its own date, or an asked one in another spelling, can end or outlive the Undo of a fix in the same way.
 - The list a chat keeps of its changes (`memory:changes:<conversationId>`) holds the text of what was forgotten, for Undo. It isn't removed with the chat or the agent. Erasing after 30 days (step 3) has to cover it.
