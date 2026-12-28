@@ -12,6 +12,7 @@
  *
  * WHAT IS SAID, AND BY WHOM. Each outcome once, as for a page Fix (TASK-651). The line that takes Undo's place gets the
  * keyboard Undo had, and that says it. When the keyboard has gone elsewhere it stays there, and the announcer says it.
+ * Two can come in one update: then one line has the keyboard, and the announcer says the other.
  *
  * A memory and the agent's name are untrusted, so they are only ever text nodes, and long ones wrap.
  */
@@ -102,8 +103,9 @@ export function useMemoryUndo({
   const [undoing, setUndoing] = useState<ReadonlyMap<string, Undoing>>(() => new Map());
   /** The same, for a second press before the first one is drawn. */
   const now = useRef(undoing);
-  const [outcome, setOutcome] = useState({ of: '', words: '', times: 0 });
-  const [said, setSaid] = useState(outcome);
+  /** What came of each, by the change's id, until it is said. */
+  const [outcomes, setOutcomes] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [said, setSaid] = useState({ words: '', times: 0 });
   const landed = useRef(new Set<string>());
 
   const put = ({ id }: MemoryChanged, next: Undoing | undefined) => {
@@ -143,12 +145,15 @@ export function useMemoryUndo({
     // With one that is final it stays known that it was pressed: that is what its line is about.
     put(change, after.undone === true ? undefined : { isBusy: false });
     const words = after.undone === true ? agentLineText(MEMORY_CHANGE_UNDONE[change.kind], agentName) : MEMORY_CHANGE_LEFT_AS_IS;
-    setOutcome((o) => ({ of: change.id, words, times: o.times + 1 }));
+    setOutcomes((all) => new Map(all).set(change.id, words));
   };
 
   useEffect(() => {
-    if (!landed.current.has(outcome.of)) setSaid(outcome);
-  }, [outcome]);
+    if (outcomes.size === 0) return;
+    const words = [...outcomes].filter(([id]) => !landed.current.has(id)).map(([, each]) => each);
+    if (words.length > 0) setSaid(({ times }) => ({ words: words.join(' '), times: times + 1 }));
+    setOutcomes((all) => new Map([...all].filter(([id, each]) => outcomes.get(id) !== each)));
+  }, [outcomes]);
   const onLanded = useCallback((change: MemoryChanged) => void landed.current.add(change.id), []);
 
   const undo: MemoryUndo = {
@@ -186,10 +191,11 @@ export function MemoryChanges({
   /** The first change's Undo, or what stands there: what has to be in sight. */
   endRef: RefObject<HTMLElement | null>;
 }) {
+  const lastAt = useRef<string>(undefined);
   return (
     <Stack gap="lg">
       {changes.map((change, i) => (
-        <Change key={change.id} change={change} agentName={agentName} undo={undo} {...(i === 0 ? { startRef, endRef } : {})} />
+        <Change key={change.id} change={change} agentName={agentName} undo={undo} lastAt={lastAt} {...(i === 0 ? { startRef, endRef } : {})} />
       ))}
     </Stack>
   );
@@ -199,16 +205,19 @@ function Change({
   change,
   agentName,
   undo,
+  lastAt,
   startRef,
   endRef,
 }: {
   change: MemoryChanged;
   agentName: string;
   undo: MemoryUndo;
+  /** The change whose button had the keyboard last. Once buttons are gone, nothing else says which of them had it. */
+  lastAt: RefObject<string | undefined>;
   startRef?: RefObject<HTMLElement | null>;
   endRef?: RefObject<HTMLElement | null>;
 }) {
-  const { kind, before, after } = change;
+  const { id, kind, before, after } = change;
   const { onLanded } = undo;
   const undoing = undo.of(change);
   const failure = undoing?.failure;
@@ -227,16 +236,31 @@ function Change({
     if (endRef !== undefined) endRef.current = line.current ?? notice.current ?? button.current ?? lastRow.current;
   });
 
+  useLayoutEffect(() => {
+    const at = notice.current ?? button.current;
+    const onFocusIn = () => {
+      lastAt.current = id;
+    };
+    at?.addEventListener('focusin', onFocusIn);
+    return () => at?.removeEventListener('focusin', onFocusIn);
+  }, [stands, lastAt, id]);
+  const press = () => {
+    // Safari doesn't give a button the keyboard when it is clicked.
+    lastAt.current = id;
+    undo.press(change);
+  };
+
   const stood = useRef(stands);
   useLayoutEffect(() => {
     if (stood.current === stands) return;
     stood.current = stands;
     const next = notice.current?.querySelector<HTMLElement>('button') ?? line.current ?? start.current;
-    // The button that was pressed has gone. The keyboard was on it if nothing around this has it now.
-    if (next === null || document.activeElement?.contains(next) !== true) return;
+    // This change's button has gone. The keyboard was on it if it was the last to have it, and nothing around this has it
+    // now.
+    if (lastAt.current !== id || next === null || document.activeElement?.contains(next) !== true) return;
     takeResolutionFocus(next);
     if (next === line.current) onLanded(change);
-  }, [stands, start, onLanded, change]);
+  }, [stands, start, onLanded, change, lastAt, id]);
 
   return (
     <Stack gap="sm">
@@ -255,12 +279,12 @@ function Change({
           <Line words={came} agentName={agentName} />
         </Text>
       ) : stands === 'final' ? null : failure !== undefined ? (
-        <Notice ref={notice} tone="danger" action={{ label: MEMORY_UNDO_RETRY, onClick: () => undo.press(change), busy: undoing?.isBusy === true }}>
+        <Notice ref={notice} tone="danger" action={{ label: MEMORY_UNDO_RETRY, onClick: press, busy: undoing?.isBusy === true }}>
           <Line words={failure} agentName={agentName} />
         </Notice>
       ) : (
         <Inline>
-          <Button ref={button} intent="secondary" size="sm" busy={undoing?.isBusy === true} aria-label={memoryChangeUndoLabel(change)} onClick={() => undo.press(change)}>
+          <Button ref={button} intent="secondary" size="sm" busy={undoing?.isBusy === true} aria-label={memoryChangeUndoLabel(change)} onClick={press}>
             {MEMORY_UNDO}
           </Button>
         </Inline>

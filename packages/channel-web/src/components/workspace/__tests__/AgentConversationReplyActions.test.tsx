@@ -449,6 +449,62 @@ describe('a reply that changed something in memory because it was asked to', () 
       expect(open()).toHaveTextContent('Changed back.');
     });
 
+    /** Both pressed, and the second has the keyboard. `answer` lets both answers come in one update. */
+    const pressBoth = async (first: RegExp, second: RegExp) => {
+      renderThread([person, reply(forgot, saved, fixed)]);
+      open();
+      const land: (() => void)[] = [];
+      unforget.mockImplementation((_agent, ids) => new Promise((done) => land.push(() => done({ restored: ids }))));
+      forget.mockImplementation(() => new Promise((done) => land.push(() => done({ forgotten: true }))));
+      await press(undo(first));
+      await press(undo(second));
+      return { answer: () => act(async () => land.forEach((one) => one())) };
+    };
+    const FORGETTING = /^Undo forgetting/;
+    const SAVING = /^Undo saving/;
+
+    it.each([
+      ['the lower one', FORGETTING, SAVING, 'Changed back.', 'Quill remembers this again.'],
+      ['the upper one', SAVING, FORGETTING, 'Quill remembers this again.', 'Changed back.'],
+    ])('two answered at once are both said: the keyboard was on %s, and stays there', async (_which, first, second, focused, other) => {
+      const { answer } = await pressBoth(first, second);
+      await answer();
+      expect(line(focused)).toHaveFocus();
+      expect(heard()).toEqual([other]);
+    });
+
+    it('also when the keyboard went back to the one pressed first', async () => {
+      const { answer } = await pressBoth(FORGETTING, SAVING);
+      undo(FORGETTING).focus();
+      await answer();
+      expect(line('Quill remembers this again.')).toHaveFocus();
+      expect(heard()).toEqual(['Changed back.']);
+    });
+
+    it('and both are heard when the popover was closed', async () => {
+      const { answer } = await pressBoth(FORGETTING, SAVING);
+      await escape();
+      await answer();
+      expect(heard()).toEqual(['Quill remembers this again. Changed back.']);
+
+      // Each once: the next one is said by itself.
+      open();
+      let last = () => {};
+      uncorrect.mockImplementation(() => new Promise((done) => { last = () => done({ undone: true }); }));
+      await press(undo(/^Undo fix/));
+      await escape();
+      await act(async () => last());
+      expect(heard()).toEqual(['Changed back.']);
+    });
+
+    it('one that fails and one that works at once: the keyboard goes where it was, and the other is said', async () => {
+      const { answer } = await pressBoth(SAVING, FORGETTING);
+      readAgain = (change) => (change.kind === 'forgot' ? {} : { undone: true });
+      await answer();
+      expect(within(popover()).getByRole('button', { name: 'Try again' })).toHaveFocus();
+      expect(heard()).toEqual(['Changed back.']);
+    });
+
     it('is one request for two presses', async () => {
       renderThread([person, reply(forgot)]);
       open();

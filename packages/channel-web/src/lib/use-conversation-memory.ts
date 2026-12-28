@@ -209,6 +209,10 @@ export function useConversationMemory({
   const batchSeq = useRef(0);
   /** Reads the list on screen again, as nothing new. */
   const rereadQuietly = useRef(() => {});
+  const ledger = useFixLedger(`${agentId}\u0000${conversationId ?? ''}`);
+  const { undoForget } = ledger;
+  const hidden = useRef(ledger.forgotten);
+  hidden.current = ledger.forgotten;
   const announceRef = useRef(announce);
   announceRef.current = announce;
 
@@ -261,6 +265,7 @@ export function useConversationMemory({
     const reread = (as: 'first' | 'batch' | 'quiet'): Promise<boolean> => {
       chain = chain.then(async () => {
         if (!alive() || (as === 'quiet' && now !== 'ready')) return false;
+        const wasHidden = hidden.current;
         let statements: FactMemoryStatement[];
         try {
           const page = await workspaceApi.recallMemory(agentId, { conversationId });
@@ -277,6 +282,13 @@ export function useConversationMemory({
           return false;
         }
         if (!alive()) return false;
+        // Forgotten in settings before this read, and in effect in it: an Undo under a reply brought it back. From here
+        // on the list goes by what is read.
+        for (const row of statements) {
+          if (wasHidden?.has(row.id) !== true) continue;
+          pinned.current.delete(row.id);
+          undoForget?.(row);
+        }
         const fetched = statements.filter((s) => !removed.current.has(s.id));
         const byId = new Map(fetched.map((s) => [s.id, s]));
         const current = rowsRef.current;
@@ -380,7 +392,7 @@ export function useConversationMemory({
       abort.abort();
       rereadQuietly.current = () => {};
     };
-  }, [agentId, conversationId, enabled, attempt, setRows]);
+  }, [agentId, conversationId, enabled, attempt, setRows, undoForget]);
 
   const markSeen = useCallback(() => setUnseen(0), []);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
@@ -412,7 +424,6 @@ export function useConversationMemory({
     The ledger lasts as long as the conversation on screen, a retry included:
     a retry re-reads the list, it does not take back a saved fix.
   */
-  const ledger = useFixLedger(`${agentId}\u0000${conversationId ?? ''}`);
   const { recordFix: record, undoFix: unrecord } = ledger;
   const recordFix = useCallback(
     (fix: SavedFix, reason: 'changed' | 'never-right') => {
@@ -435,7 +446,7 @@ export function useConversationMemory({
     [unrecord, replaceRow],
   );
 
-  const { recordForget: hide, undoForget } = ledger;
+  const { recordForget: hide } = ledger;
   const recordForget = useCallback((row: FactMemoryStatement) => {
     // A settings receipt lives outside this list. Keep its learned row even
     // when a recorded batch/reconnect stops returning the forgotten memory,

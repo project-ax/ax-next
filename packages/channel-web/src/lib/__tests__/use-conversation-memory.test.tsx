@@ -424,6 +424,35 @@ describe('useConversationMemory — after an Undo under a reply', () => {
     expect(ids(result)).toEqual(['z', 'a']);
   });
 
+  it('and when it was forgotten in settings before, which hides it', async () => {
+    const { result } = await mounted(st('a'), st('z'));
+    act(() => result.current.recordForget?.(st('a')));
+    recall.mockResolvedValueOnce(page(st('z')));
+    await act(async () => result.current.afterUndo());
+    expect(ids(result)).toEqual(['z']);
+    expect(result.current.forgotten?.has('a')).toBe(true);
+
+    recall.mockResolvedValueOnce(page(st('a'), st('z')));
+    await act(async () => result.current.afterUndo({ id: 'c2', kind: 'forgot', before: [st('a')], undone: true }));
+    expect(ids(result)).toEqual(['a', 'z']);
+    expect(result.current.forgotten?.has('a')).toBe(false);
+
+    // Forgotten again, by a reply: the list goes by what is read, and nothing keeps it.
+    recall.mockResolvedValueOnce(page(st('z')));
+    await act(async () => result.current.afterUndo());
+    expect(ids(result)).toEqual(['z']);
+  });
+
+  it('but a read from before that Forget doesn’t show it', async () => {
+    const { result } = await mounted(st('a'), st('z'));
+    let land = () => {};
+    recall.mockReturnValueOnce(new Promise((done) => { land = () => done(page(st('a'), st('z'))); }));
+    await act(async () => result.current.afterUndo());
+    act(() => result.current.recordForget?.(st('a')));
+    await act(async () => land());
+    expect(ids(result)).toEqual(['z']);
+  });
+
   it('what the change wrote goes also when a fix of it was undone here, which keeps a memory listed', async () => {
     const { result } = await mounted(st('b'));
     const fix = { row: st('b'), id: 'f', value: 'F' };
