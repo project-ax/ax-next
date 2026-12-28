@@ -1578,8 +1578,7 @@ describe('a note and what the person asked for', () => {
         "the one asking doesn't look after this memory",
         { asked: true },
         { source: 'routine' },
-        "This was marked as never right. Only the person who looks after this agent's memory can have it " +
-          'remembered again.',
+        'This was marked as never right. Only an owner of this agent can have it remembered again.',
       ],
     ] as const)('is refused when %s, and the good memory stays', async (_label, extra, who, message) => {
       for (const mentioned of [false, true]) {
@@ -1672,7 +1671,7 @@ describe('a note and what the person asked for', () => {
         error: 'forbidden',
         message:
           PREFIX +
-          "This was forgotten. Only the person who looks after this agent's memory can have it remembered again.",
+          'This was forgotten. Only an owner of this agent can have it remembered again.',
       });
     }
     expect(await openValues(h)).toEqual([]);

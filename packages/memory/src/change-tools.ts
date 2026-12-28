@@ -145,8 +145,7 @@ const FIX_FIELDS_MESSAGE =
   "pass recallId, one id from that memory_recall result, a non-empty value, and reason as 'changed' or " +
   "'never-right', and nothing else.";
 const UNKNOWN_IDS_MESSAGE = 'use only the Recall ID and IDs of a memory_recall result in this conversation.';
-const NOT_THEIRS_MESSAGE =
-  "only the person who looks after this agent's memory can have it changed, by asking for it in a chat.";
+const NOT_THEIRS_MESSAGE = 'only an owner of this agent can have its memory changed, by asking for it in a chat.';
 const ALREADY_CLOSED_MESSAGE =
   'one of these was already replaced or forgotten. Search again with memory_recall to see what is there now.';
 const NOT_FIXED_HERE_MESSAGE = "memories aren't being corrected in this conversation right now.";

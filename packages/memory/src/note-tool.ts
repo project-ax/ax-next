@@ -171,15 +171,14 @@ const FORGOTTEN_MESSAGE =
   'The person had this forgotten. If they just asked you to remember it, call memory_note again with ' +
   'asked: true. If they only mentioned it, ask whether to remember it again.';
 /** The same where nobody here can: a scheduled task, an outsider, a member who isn't an owner. */
-const FORGOTTEN_FOR_GOOD_MESSAGE =
-  "This was forgotten. Only the person who looks after this agent's memory can have it remembered again.";
+const FORGOTTEN_FOR_GOOD_MESSAGE = 'This was forgotten. Only an owner of this agent can have it remembered again.';
 
 /** The same two for a value marked never right, which memory hides unless it is the person's word. */
 const SAID_NEVER_RIGHT_MESSAGE =
   'The person said this was never right. If they just told you it is right after all, call memory_note again with ' +
   'asked: true. If they only mentioned it, ask first.';
 const NEVER_RIGHT_FOR_GOOD_MESSAGE =
-  "This was marked as never right. Only the person who looks after this agent's memory can have it remembered again.";
+  'This was marked as never right. Only an owner of this agent can have it remembered again.';
 
 /**
  * The person's own row in the slot says something else. An agent's note can't

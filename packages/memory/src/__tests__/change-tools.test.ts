@@ -1402,7 +1402,15 @@ describe('refuses', () => {
 
     const result = await env[tool](input, env.ctx(asker));
 
-    expect(result).toEqual({ ok: false, error, message: expect.stringMatching(/^NOT CHANGED: /) });
+    expect(result).toEqual({
+      ok: false,
+      error,
+      // It names who can, or the agent sends people to a workspace admin.
+      message:
+        error === 'forbidden'
+          ? 'NOT CHANGED: only an owner of this agent can have its memory changed, by asking for it in a chat.'
+          : expect.stringMatching(/^NOT CHANGED: /),
+    });
     expectNoText(env, result, id, 'made-up');
     expect(await env.rows()).toEqual(before);
     expect(await readMemoryChanges(env.h.bus, env.ctx(asker), CONV)).toEqual([]);
