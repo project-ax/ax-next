@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  isAttendedTurn,
   makeAgentContext,
   PluginError,
   type AgentContext,
@@ -145,7 +146,12 @@ const FIX_FIELDS_MESSAGE =
   "pass recallId, one id from that memory_recall result, a non-empty value, and reason as 'changed' or " +
   "'never-right', and nothing else.";
 const UNKNOWN_IDS_MESSAGE = 'use only the Recall ID and IDs of a memory_recall result in this conversation.';
+/** A scheduled task, an outsider: nobody here can. */
 const NOT_THEIRS_MESSAGE = 'only an owner of this agent can have its memory changed, by asking for it in a chat.';
+/** Someone a personal agent is shared with. Said in full, or the agent sends them to a workspace admin. */
+const NOT_AN_OWNER_MESSAGE =
+  'the person you are talking to is not an owner of this agent, and only its owners can have its memory changed. ' +
+  'Tell them to ask an owner.';
 const ALREADY_CLOSED_MESSAGE =
   'one of these was already replaced or forgotten. Search again with memory_recall to see what is there now.';
 const NOT_FIXED_HERE_MESSAGE = "memories aren't being corrected in this conversation right now.";
@@ -260,7 +266,9 @@ function broughtBack(before: readonly ExportFact[], now: readonly ExportFact[], 
 
 async function accessToChange(bus: HookBus, ctx: AgentContext, tool: string): Promise<MemoryAccess> {
   const access = await resolveMemoryAccess(bus, ctx);
-  if (!mayChangeMemory(ctx, access)) throw new MemoryToolRefusal(tool, NOT_THEIRS_MESSAGE, 'forbidden');
+  if (!mayChangeMemory(ctx, access)) {
+    throw new MemoryToolRefusal(tool, isAttendedTurn(ctx) ? NOT_AN_OWNER_MESSAGE : NOT_THEIRS_MESSAGE, 'forbidden');
+  }
   return access;
 }
 

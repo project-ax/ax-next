@@ -1344,17 +1344,23 @@ describe('refuses', () => {
     forget?: (ok: { recallId: string; ids: string[] }) => unknown;
     fix?: (ok: { recallId: string; id: string; value: string; reason: string }) => unknown;
     error: 'invalid-input' | 'forbidden';
+    message?: string;
   }
+  const message = 'only an owner of this agent can have its memory changed, by asking for it in a chat.';
   const cases: Case[] = [
-    { label: 'a scheduled task', asker: { source: 'routine' }, error: 'forbidden' },
-    { label: 'an outsider', asker: { source: 'external' }, error: 'forbidden' },
-    { label: 'a turn it cannot place', asker: { source: 'unrecognized' }, error: 'forbidden' },
+    { label: 'a scheduled task', asker: { source: 'routine' }, error: 'forbidden', message },
+    { label: 'an outsider', asker: { source: 'external' }, error: 'forbidden', message },
+    { label: 'a turn it cannot place', asker: { source: 'unrecognized' }, error: 'forbidden', message },
     {
       label: "a shared agent's member who isn't an owner",
       agent: { shared: true },
       searcher: { userId: BOB },
       asker: { userId: BOB },
       error: 'forbidden',
+      // It says who can, or the agent sends them to a workspace admin.
+      message:
+        'the person you are talking to is not an owner of this agent, and only its owners can have its memory ' +
+        'changed. Tell them to ask an owner.',
     },
     { label: 'an id from another chat', searcher: { conversationId: 'conv-other' }, error: 'invalid-input' },
     {
@@ -1390,7 +1396,7 @@ describe('refuses', () => {
     ...(c.forget === undefined || c.fix !== undefined ? [{ tool: 'fix' as const, ...c }] : []),
   ]);
 
-  it.each(table)('$tool: $label', async ({ tool, agent, searcher, asker, forget, fix, error }) => {
+  it.each(table)('$tool: $label', async ({ tool, agent, searcher, asker, forget, fix, error, message }) => {
     const env = await setup(agent !== undefined ? { agent } : {});
     const id = await save(env, 'Porto');
     const recallId = await search(env, 'Porto', env.ctx(searcher));
@@ -1405,11 +1411,7 @@ describe('refuses', () => {
     expect(result).toEqual({
       ok: false,
       error,
-      // It names who can, or the agent sends people to a workspace admin.
-      message:
-        error === 'forbidden'
-          ? 'NOT CHANGED: only an owner of this agent can have its memory changed, by asking for it in a chat.'
-          : expect.stringMatching(/^NOT CHANGED: /),
+      message: message === undefined ? expect.stringMatching(/^NOT CHANGED: /) : `NOT CHANGED: ${message}`,
     });
     expectNoText(env, result, id, 'made-up');
     expect(await env.rows()).toEqual(before);
