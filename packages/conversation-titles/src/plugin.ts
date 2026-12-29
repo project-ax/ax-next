@@ -59,7 +59,8 @@ const MAX_TITLE_ATTEMPT_TURNS = 3;
  * Default `provider/model` reference.
  *
  * GLM 5.3 Flash as of 2026-09-14, by model policy: this deployment runs GLM for
- * every service role and no Anthropic or xAI model. `parseModelRef` splits on
+ * the short helper texts, and no Anthropic or xAI model. Memory has its own
+ * (`DEFAULT_MEMORY_OPS_MODEL` in `@ax/memory`). `parseModelRef` splits on
  * the FIRST slash, so `openrouter` is the provider (hook
  * `llm:call:openrouter`) and `z-ai/glm-5.3-flash:nitro` is the model id the
  * call carries — a two-slash ref is expected here, not a typo.

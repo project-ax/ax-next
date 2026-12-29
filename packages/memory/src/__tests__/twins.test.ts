@@ -8,6 +8,7 @@ import {
   hasRetractedTwin,
   isCopyOf,
   isTwin,
+  namesValue,
   relationKey,
   type PriorRow,
 } from '../twins.js';
@@ -280,6 +281,14 @@ describe('hasRetractedTwin — a value the person said was never right (TASK-654
     const bob: PriorRow = { ...retracted('relocating to', 'Denver, in November 2026'), about: 'user:bob' };
     expect(hasRetractedTwin(s, [bob])).toBe(false);
   });
+
+  it('one that only says what is over is a twin under another label for the same slot', () => {
+    const said = { about: ME, relation: 'resides_in', value: 'no longer lives in Denver' };
+    const row = retracted('lives in', 'no longer lives in Denver');
+    expect(hasRetractedTwin(said, [row])).toBe(true);
+    expect(hasRetractedTwin(said, [{ ...row, slot: 'lives_in' }])).toBe(true);
+    expect(hasRetractedTwin(said, [retracted('lives in', 'no longer lives in Boston')])).toBe(false);
+  });
 });
 
 describe('hasForgottenTwin: a value the person forgot', () => {
@@ -308,6 +317,28 @@ describe('hasForgottenTwin: a value the person forgot', () => {
     expect(hasForgottenTwin(said, [home('Denver, Colorado')])).toBe(true);
     expect(hasForgottenTwin(said, [home('Boston')])).toBe(false);
     expect(hasForgottenTwin(said, [{ ...home('Denver'), about: 'user:bob' }])).toBe(false);
+  });
+
+  // The observer takes the slot off such a value until it knows what it closes, so either side can lack it.
+  it.each([
+    ['no longer lives in Denver', 'resides_in', 'lives_in'],
+    ['not currently employed', 'employer', 'works_at'],
+  ])('so does one that only says what is over, with or without its slot: "%s"', (value, relation, slot) => {
+    const row: PriorRow = { ...agent(slot, value), until: CLOSED };
+    const said = { about: ME, relation, value };
+    expect(hasForgottenTwin(said, [{ ...row, slot }])).toBe(true);
+    expect(hasForgottenTwin(said, [row])).toBe(true);
+    expect(hasForgottenTwin(said, [{ ...row, value: `${value} in Boston`, slot }])).toBe(false);
+  });
+
+  it('and one with a detail after it, under the same label', () => {
+    const row: PriorRow = { ...agent('name', 'not Will'), until: CLOSED };
+    expect(hasForgottenTwin({ about: ME, relation: 'name', value: 'not Will, as of June' }, [row])).toBe(true);
+  });
+
+  it('and a rewording of one, under the same label', () => {
+    const row: PriorRow = { ...agent('lives in', 'no longer lives in Denver'), until: CLOSED };
+    expect(hasForgottenTwin({ about: ME, relation: 'lives_in', value: 'no longer lives in Denver since May' }, [row])).toBe(true);
   });
 
   it.each([
@@ -426,5 +457,53 @@ describe('isCopyOf — a stored row that goes when another is forgotten', () => 
   it('needs the same subject, and the same relation or slot', () => {
     expect(isCopyOf({ ...fact('Seattle'), about: 'user:bob' }, fact('Seattle'))).toBe(false);
     expect(isCopyOf({ ...fact('Seattle'), relation: 'born in' }, fact('Seattle'))).toBe(false);
+  });
+});
+
+// What "no longer lives in Denver" names, against the values stored in that slot.
+describe('namesValue', () => {
+  it.each([
+    ['denver', 'Denver', 'lives_in'],
+    ['denver', 'Denver, Colorado', 'lives_in'],
+    ['denver, colorado', 'Denver', 'lives_in'],
+    ['brooklyn, new york', 'Brooklyn', 'lives_in'],
+    ['denver but visits often', 'Denver', 'lives_in'],
+    ['acme since may', 'Acme', 'works_at'],
+    ['acme for now', 'Acme', 'works_at'],
+    ['acme with bob', 'Acme', 'works_at'],
+    ['acme', 'Acme Corp', 'works_at'],
+    ['samantha', 'Samantha Lee', 'name'],
+    ['will', 'Will', 'name'],
+    ['she/her', 'she/her', 'pronouns'],
+    ['she/her, they/them', 'she/her', 'pronouns'],
+    ['teacher', 'a teacher', 'role'],
+    ['march 5', 'March 5, 1990', 'birthday'],
+    ['teacher and coach', 'teacher and coach', 'role'],
+  ])('"%s" is "%s" (%s)', (named, stored, slot) => {
+    expect(namesValue(named, stored, slot)).toBe(true);
+  });
+
+  // Ending a true fact is the worse mistake of the two, so these all stay.
+  it.each([
+    ['denver', 'Boston', 'lives_in'],
+    ['north london', 'London', 'lives_in'],
+    ['brooklyn, new york', 'New York', 'lives_in'],
+    ['kansas', 'Kansas City', 'lives_in'],
+    ['google maps team', 'Google', 'works_at'],
+    ['acme', 'Globex', 'works_at'],
+    ['stanford', 'Stanford and Google', 'works_at'],
+    ['acme', 'Acme, Globex', 'works_at'],
+    ['acme', 'Acme / Globex', 'works_at'],
+    ['acme until march', 'Acme', 'works_at'],
+    ['lead engineer', 'engineer', 'role'],
+    ['coach', 'teacher and coach', 'role'],
+    ['teacher', 'teacher/coach', 'role'],
+    ['teacher', 'teacher trainer', 'role'],
+    ['spanish', 'English, Spanish', 'language'],
+    ['samuel', 'Sam', 'name'],
+    ['march 15', 'March 1', 'birthday'],
+    ['', 'Denver', 'lives_in'],
+  ])('"%s" is not "%s" (%s)', (named, stored, slot) => {
+    expect(namesValue(named, stored, slot)).toBe(false);
   });
 });

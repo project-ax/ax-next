@@ -39,7 +39,7 @@ const FAST_MODEL_STORAGE_KEY = 'settings:fast-model';
 
 /**
  * The fallback summary model, by the same policy as conversation titles:
- * GLM for every service role. `parseModelRef` splits on the FIRST slash.
+ * GLM for the short helper texts. `parseModelRef` splits on the FIRST slash.
  */
 export const DEFAULT_SUMMARY_MODEL = 'openrouter/z-ai/glm-5.3-flash:nitro';
 

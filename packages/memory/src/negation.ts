@@ -1,4 +1,5 @@
 import type { ExtractedFact } from './extract.js';
+import { sameValue } from './profile.js';
 
 /**
  * A negated statement must never come back out of the extractor as the
@@ -304,23 +305,62 @@ export function isNegatedFact(
 }
 
 /** What can stand before the negation in a value: who it is about, and a helper verb. */
-const VALUE_LEAD_INS = new Set(['the', 'user', 'i', 'he', 'she', 'they', 'is', 'are', 'was', 'were', 'has', 'have', 'had', 'does', 'do', 'did']);
+const VALUE_LEAD_INS = new Set([
+  'the', 'user', 'i', 'he', 'she', 'they', 'is', 'are', 'was', 'were', 'has', 'have', 'had', 'does', 'do', 'did',
+  "i'm", "he's", "she's", "they're", "i've", "they've",
+]);
+
+/** Cues that answer the question themselves ("no pronouns", "none, use my name") or open a name ("No Starch Press"). */
+const ANSWERS = new Set(['no', 'nor', 'neither', 'none', 'nobody', 'nowhere']);
+
+/** Words that say how it is now, after what it no longer is: "no longer Denver, now Boston". */
+const HOW_IT_IS_NOW = /(?:[,;]|\band) ?now\b|\b(?:instead|retired)\b/u;
+
+/** What can stand between the negation and what it is about: "lives in", "working as a", "goes by". */
+const BEFORE_THE_NAME = new Set([
+  'currently', 'really', 'be', 'been', 'live', 'lives', 'lived', 'living', 'reside', 'resides', 'resided', 'residing',
+  'stay', 'stays', 'stayed', 'staying', 'based', 'located', 'work', 'works', 'worked', 'working', 'employed',
+  'use', 'uses', 'used', 'using', 'go', 'goes', 'going', 'called', 'speak', 'speaks', 'speaking',
+  'in', 'at', 'for', 'by', 'as', 'with', 'on', 'a', 'an', 'the',
+]);
+
+/** What can end such a value and names nothing: "anymore", "there", "at the moment". */
+const AFTER_THE_NAME =
+  /(?:^| )(?:any ?more|any longer|now|right now|currently|there|here|these days|at the moment|at present)$/u;
 
 /**
- * Whether a value OPENS with the negation: `lives_in | no longer lives in
- * Denver`. A faithful reading, so it's kept, but it names no new value, so it
- * must not take the slot: there it would close the home the person does have.
- * Only the opening counts: `Denver (not Boston)` does name one.
+ * What a value says is over, when that is all it says: "denver" for `lives_in |
+ * no longer lives in Denver`. Empty when it names nothing, which answers the
+ * question itself: "not working at the moment". Undefined for any other value.
+ *
+ * Only the opening counts: `Denver (not Boston)` names a home. And one that
+ * goes on to say how it is now is a value like any other.
+ */
+export function whatIsOver(value: string): string | undefined {
+  const text = sameValue(normalize(value.slice(0, 200)));
+  const words = text.split(' ');
+  while (VALUE_LEAD_INS.has(words[0] ?? '')) words.shift();
+  const [first = '', next] = words;
+  const twoWords = (first === 'no' && next === 'longer') || (first === 'used' && next === 'to');
+  const oneWord = (isCue(first) && !ANSWERS.has(first)) || first === 'formerly' || first === 'previously';
+  if (!twoWords && !oneWord) return undefined;
+  if (HOW_IT_IS_NOW.test(text)) return undefined;
+  words.splice(0, twoWords ? 2 : 1);
+  let rest = words.join(' ');
+  while (AFTER_THE_NAME.test(rest)) rest = rest.replace(AFTER_THE_NAME, '');
+  const named = rest.split(' ');
+  while (BEFORE_THE_NAME.has(named[0] ?? '')) named.shift();
+  return named.join(' ');
+}
+
+/**
+ * Whether all a value says is what is over. A faithful reading, so it's kept,
+ * but it gets no slot of its own: there it would close the home the person
+ * does have. It may close the one it names, which only the stored rows can
+ * tell (`observer.ts`'s `closingWhatTheyName`).
  */
 export function statesNegation(value: string): boolean {
-  const tokens = normalize(value.slice(0, 200)).match(TOKEN) ?? [];
-  const at = tokens.findIndex((token) => !VALUE_LEAD_INS.has(token));
-  const [first, next] = at === -1 ? [] : tokens.slice(at, at + 2);
-  if (first === undefined) return false;
-  // "No. 10 Downing Street" is a number, not a negation.
-  if (first === 'no') return next !== undefined && isWord(next);
-  if (first === 'used') return next === 'to';
-  return isCue(first) || first === 'formerly' || first === 'previously';
+  return whatIsOver(value) !== undefined;
 }
 
 /** Drop the facts {@link isNegatedFact} flags; count them. Order preserved. */

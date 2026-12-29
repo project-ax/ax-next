@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { attributeFacts, attributeSpeakers } from './attribution.js';
 import { speakerSubject, type SpeakerScope } from './audience.js';
 import { extractFacts, type ExtractedFact, type LlmCallFn } from './extract.js';
-import { dropNegatedFacts, statesNegation } from './negation.js';
-import { CLAIMED, OUTSIDE_TEXT_NOTE } from './outside-text.js';
+import { dropNegatedFacts, statesNegation, whatIsOver } from './negation.js';
+import { isClaim } from './outside-text.js';
 import { isAgentContextSelfReport, isTurnNarration } from './self-report.js';
 import { deriveSlot, type Slot } from './slots.js';
 import {
@@ -13,6 +13,7 @@ import {
   hasActiveTwin,
   hasForgottenTwin,
   hasRetractedTwin,
+  namesValue,
   type PriorRow,
 } from './twins.js';
 import type { MemoryStatementKind } from './types.js';
@@ -326,11 +327,12 @@ export interface RunObserverInput {
    */
   statementConversationId?: string | undefined;
   /**
-   * Whether the chat can hold words that are nobody's in it, such as a pasted
-   * email (`outside-text.ts`'s `holdsOutsideText`, over the raw turns). `true`
-   * when the caller can't tell. Required, so none can forget it.
+   * What the extractor is told about words that are nobody's in the chat, such
+   * as a pasted email (`outside-text.ts`'s `outsideTextNote`, over the raw
+   * turns). `undefined` when it can hold none, and the plain note when the
+   * caller can't tell. Required, so none can forget it.
    */
-  outsideText: boolean;
+  note: string | undefined;
   /** Model id passed verbatim to `llm:call:<provider>`. */
   model: string;
   /** Injected for deterministic tests. */
@@ -442,7 +444,7 @@ async function extractAndRecord(
         dialogue,
         now,
         model: input.model,
-        note: input.outsideText ? OUTSIDE_TEXT_NOTE : undefined,
+        note: input.note,
       }),
       input.timeoutMs,
     );
@@ -622,16 +624,43 @@ async function withoutRetractedTwins(
   } catch (err) {
     return { statements, retracted: 0, ran: false, error: asError(err) };
   }
+  const isGone = statements.some((s) => isClaim(s.relation)) ? claimsWhatIsGone(rows) : () => false;
+  // A claim is a whole sentence: two shared words don't make it the one that was never right.
   const isDropped = (s: ObserverStatement): boolean =>
     hasForgottenTwin(s, rows) ||
-    (s.relation === CLAIMED && claimsWhatIsGone(s, rows)) ||
-    (s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows));
+    (isClaim(s.relation)
+      ? isGone(s)
+      : s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows));
   const drop = new Set(statements.filter(isDropped));
   return {
-    statements: statements.filter((s) => !drop.has(s)),
+    statements: closingWhatTheyName(statements.filter((s) => !drop.has(s)), rows),
     retracted: drop.size,
     ran: true,
   };
+}
+
+/**
+ * Give a statement that only says what is over ("no longer lives in Denver")
+ * its slot when that closes the value it names and no other: Denver is all
+ * that is stored there, for no later date, and the same chat doesn't say where
+ * the person lives now. One that names nothing ("not working at the moment")
+ * is an answer like any other, except to what somebody's profession is.
+ * `toStatements` left the slot off, which is right for every other case.
+ *
+ * A shared turn sees shared rows only, so there it can still close a private
+ * value it can't see, as any statement with a slot can.
+ */
+function closingWhatTheyName(statements: ObserverStatement[], rows: readonly PriorRow[]): ObserverStatement[] {
+  return statements.map((s) => {
+    const named = s.slot === undefined ? whatIsOver(s.value) : undefined;
+    const slot = named === undefined ? null : deriveSlot(s.relation);
+    if (named === undefined || slot === null) return s;
+    if (statements.some((other) => other.about === s.about && other.slot === slot)) return s;
+    if (named === '') return slot === 'role' ? s : { ...s, slot };
+    const current = rows.filter((row) => row.until === undefined && row.about === s.about && row.slot === slot);
+    if (current.length === 0 || current.some((row) => Date.parse(row.when ?? '') > Date.parse(s.when))) return s;
+    return current.every((row) => namesValue(named, row.value, slot)) ? { ...s, slot } : s;
+  });
 }
 
 /**
@@ -872,6 +901,7 @@ export function toStatements(
       unusable += 1;
       continue;
     }
+    // A value that only says what is over gets one later, if any (`closingWhatTheyName`).
     const slot = statesNegation(fact.object) ? null : deriveSlot(fact.predicate);
     statements.push({
       // Design §3.2. The extractor canonicalizes whoever is speaking as the
@@ -905,7 +935,7 @@ export function toStatements(
       // store under this name. Not for a claim: its words are in the person's
       // turn because they pasted them, and their own word can bring back a
       // value they had marked never right.
-      ...(fact.predicate !== CLAIMED && (fact.sourceRole === 'user' || fact.sourceRole === 'assistant')
+      ...(!isClaim(fact.predicate) && (fact.sourceRole === 'user' || fact.sourceRole === 'assistant')
         ? { sourceRole: fact.sourceRole }
         : {}),
       ...(fact.kind !== undefined ? { kind: fact.kind } : {}),

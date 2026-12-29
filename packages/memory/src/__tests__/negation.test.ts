@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ExtractedFact } from '../extract.js';
-import { dropNegatedFacts, isNegatedFact, negationIndex, statesNegation } from '../negation.js';
+import { dropNegatedFacts, isNegatedFact, negationIndex, statesNegation, whatIsOver } from '../negation.js';
 import { SLOT_SYNONYMS } from '../slots.js';
 
 /**
@@ -94,6 +94,10 @@ describe('a value that opens with the negation', () => {
     'doesn’t live in Denver',
     'used to live in Denver',
     'formerly Denver',
+    "I'm no longer in Denver",
+    'does not live in Denver now',
+    'no longer working at Acme',
+    'used to be a teacher',
   ])('%s is one', (value) => {
     expect(statesNegation(value)).toBe(true);
   });
@@ -104,6 +108,54 @@ describe('a value that opens with the negation', () => {
       expect(statesNegation(value)).toBe(false);
     },
   );
+
+  // These say how it is now, so they replace what was there.
+  it.each([
+    'no longer Denver, now Boston',
+    'previously at Google, now at Stripe',
+    'used to live in Denver and now in Boston',
+    'no longer employed, retired',
+    'no pronouns, just use Sam',
+    'none, use the name Sam',
+    'No Starch Press',
+    'Nowhere, Oklahoma',
+  ])('%s says something new', (value) => {
+    expect(statesNegation(value)).toBe(false);
+  });
+
+  it.each([
+    ['no longer lives in Denver, Colorado', 'denver, colorado'],
+    ['The user does not live in Denver any longer.', 'denver'],
+    ['no longer lives in Denver but visits often', 'denver but visits often'],
+    ['not Denver but Boston', 'denver but boston'],
+    ['doesn’t work at Acme anymore', 'acme'],
+    ["hasn't worked at Acme since May", 'acme since may'],
+    ['no longer employed at Acme', 'acme'],
+    ['no longer based in Denver', 'denver'],
+    ['used to be a teacher', 'teacher'],
+    ['no longer the lead engineer', 'lead engineer'],
+    ['no longer on the Google Maps team', 'google maps team'],
+    ['no longer uses she/her', 'she/her'],
+    ['no longer goes by Will', 'will'],
+  ])('%s names "%s"', (value, name) => {
+    expect(whatIsOver(value)).toBe(name);
+  });
+
+  // An answer to the question itself: whatever was there is over.
+  it.each([
+    'not currently employed',
+    'not working at the moment',
+    'not employed right now',
+    'no longer works there',
+    "doesn't work anymore",
+    "doesn't live here any more",
+  ])('%s names nothing', (value) => {
+    expect(whatIsOver(value)).toBe('');
+  });
+
+  it.each(['not specified', 'not sure yet'])('%s is no such answer', (value) => {
+    expect(whatIsOver(value)).not.toBe('');
+  });
 });
 
 describe('a real positive statement is kept (controls)', () => {

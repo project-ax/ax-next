@@ -85,7 +85,7 @@ import {
   readRecallReceipts,
 } from './recall-receipts.js';
 import { forgottenHere, heedForgets, readMemoryChanges } from './changes.js';
-import { holdsOutsideText } from './outside-text.js';
+import { OUTSIDE_TEXT_NOTE, outsideTextNote } from './outside-text.js';
 import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
@@ -2147,7 +2147,7 @@ async function observeMessages(
   return runObserver({
     messages: await deps.readable(filterDialogue(messages)),
     // The runner sends the text of these and not which tools ran.
-    outsideText: true,
+    note: OUTSIDE_TEXT_NOTE,
     llmCall,
     record,
     priorRows,
@@ -2253,13 +2253,15 @@ async function runConversationPass(
       cfg.pendingCursors.get(conversationId) ?? 0,
     );
     let rawTurns: unknown[];
+    let origin: unknown;
     try {
-      const read = await bus.call<{ conversationId: string; userId: string }, { turns?: unknown } | null>(
+      const read = await bus.call<{ conversationId: string; userId: string }, { conversation?: { origin?: unknown }; turns?: unknown } | null>(
         CONVERSATIONS_GET_HOOK,
         ctx,
         { conversationId, userId },
       );
       rawTurns = Array.isArray(read?.turns) ? (read.turns as unknown[]) : [];
+      origin = read?.conversation?.origin;
     } catch (err) {
       if (!(trigger === 'chat-end' && err instanceof PluginError && err.code === 'not-found')) throw err;
       rawTurns = [];
@@ -2308,7 +2310,7 @@ async function runConversationPass(
       context,
       fresh,
       // Of the whole chat: a later reply can still repeat what a tool said.
-      outsideText: holdsOutsideText(rawTurns),
+      note: outsideTextNote(rawTurns, origin),
       llmCall,
       record,
       priorRows,
