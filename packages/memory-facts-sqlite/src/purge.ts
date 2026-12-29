@@ -1,6 +1,6 @@
 import type { Database as BetterSqliteDb } from 'better-sqlite3';
 import { PluginError } from '@ax/core';
-import { TABLE, deleteIndexedFactRows } from './schema.js';
+import { TABLE, INFINITY_SENTINEL, deleteIndexedFactRows } from './schema.js';
 import { agentScopeKeyForAgentId } from './agent-scope-key.js';
 
 const PLUGIN_NAME = '@ax/memory-facts-sqlite';
@@ -43,6 +43,40 @@ export function deleteFactsForKey(
     return db.prepare(`DELETE FROM ${TABLE} WHERE agent_key = ?`).run(agentKey).changes;
   });
   return forget();
+}
+
+/**
+ * `memory:facts:erase`: delete these rows of one partition for good, open ones
+ * excepted, and change no other row. Returns the ids erased, in the caller's
+ * order, each once.
+ *
+ * Nothing is re-settled, on purpose. A row an erased one had closed keeps its
+ * `valid_end` and its `closed_by`, which now names no row, and
+ * `resettleSlotGroups` reads that as an end it must not lift. Re-deriving here
+ * would open an old value on its own, weeks after anybody did anything.
+ *
+ * The open-row check is made here, inside the transaction, so an Undo that
+ * landed after the caller chose its ids is respected. The derived rows are
+ * keyed by id alone, so only ids the check passed are handed to their delete.
+ */
+export function eraseFactsById(
+  db: BetterSqliteDb,
+  agentKey: string,
+  ids: readonly string[],
+  vectorExtensionLoaded: boolean,
+): string[] {
+  const erase = db.transaction((): string[] => {
+    const closedRow = `FROM ${TABLE} WHERE id = ? AND agent_key = ? AND valid_end <> ?`;
+    const find = db.prepare(`SELECT 1 ${closedRow}`);
+    const drop = db.prepare(`DELETE ${closedRow}`);
+    const erased = [...new Set(ids)].filter(
+      (id) => find.get(id, agentKey, INFINITY_SENTINEL) !== undefined,
+    );
+    deleteIndexedFactRows(db, erased, vectorExtensionLoaded);
+    for (const id of erased) drop.run(id, agentKey, INFINITY_SENTINEL);
+    return erased;
+  });
+  return erase();
 }
 
 /**

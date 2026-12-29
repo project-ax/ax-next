@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { makeAgentContext, PluginError, type Plugin } from '@ax/core';
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import type {
   RecordInput,
   RecordOutput,
@@ -22,6 +22,8 @@ import type {
   Provenance,
   ReindexInput,
   ReindexOutput,
+  EraseInput,
+  EraseOutput,
   ResolvedSlot,
 } from '@ax/memory-facts-contract';
 import {
@@ -44,7 +46,7 @@ import {
 } from './closure.js';
 import { PENDING_SLOT, pendingStatus } from './pending.js';
 import { agentScopeKey } from './agent-scope-key.js';
-import { deleteFactsForKey, purgeFactsForAgentId } from './purge.js';
+import { deleteFactsForKey, eraseFactsById, purgeFactsForAgentId } from './purge.js';
 
 const PLUGIN_NAME = '@ax/memory-facts-postgres';
 
@@ -494,6 +496,7 @@ function validateScanInput(input: FactScanInput): {
   ownerUserId?: string;
   after?: string;
   limit: number;
+  retracted?: true;
 } {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
     throw new PluginError({
@@ -529,9 +532,19 @@ function validateScanInput(input: FactScanInput): {
       message: 'limit must be a positive integer when set',
     });
   }
+  // `true` or absent. Reading `false` or `null` as "no filter" would hand a
+  // caller who sends them the whole memory.
+  if (input.retracted !== undefined && input.retracted !== true) {
+    throw new PluginError({
+      code: 'invalid-payload',
+      plugin: PLUGIN_NAME,
+      message: 'retracted must be true when set',
+    });
+  }
   return {
     ...(input.ownerUserId !== undefined ? { ownerUserId: input.ownerUserId } : {}),
     ...(input.after !== undefined ? { after: input.after } : {}),
+    ...(input.retracted === true ? { retracted: true as const } : {}),
     limit: Math.min(input.limit ?? MAX_LIMIT, MAX_LIMIT),
   };
 }
@@ -752,6 +765,7 @@ export function createMemoryFactsPostgresPlugin(): Plugin {
         'memory:facts:supersede',
         'memory:facts:reinstate',
         'memory:facts:revert',
+        'memory:facts:erase',
         'memory:facts:clear',
         'memory:facts:reindex',
       ],
@@ -968,13 +982,18 @@ export function createMemoryFactsPostgresPlugin(): Plugin {
         'memory:facts:scan',
         PLUGIN_NAME,
         async (ctx, input) => {
-          const { ownerUserId, after, limit } = validateScanInput(input);
+          const { ownerUserId, after, limit, retracted } = validateScanInput(input);
           const agentKey = agentScopeKey(ctx);
 
           const rows = await inStore('memory:facts:scan', async () => {
             const store = requireDb();
             let query = store.selectFrom(TABLE).selectAll().where('agent_key', '=', agentKey);
             if (ownerUserId !== undefined) query = query.where('owner_user_id', '=', ownerUserId);
+            if (retracted === true) {
+              query = query
+                .where('closed_by', 'is', null)
+                .where('valid_end', '<>', sql.lit(INFINITY_SENTINEL));
+            }
             if (after !== undefined) query = query.where('id', '>', after);
             return (await query.orderBy('id', 'asc').limit(limit + 1).execute()) as FactRow[];
           });
@@ -1138,6 +1157,27 @@ export function createMemoryFactsPostgresPlugin(): Plugin {
           return inStore('memory:facts:revert', () =>
             revertIds(requireDb(), agentKey, input.id, input.restore, at, input.ownerUserId),
           );
+        },
+      );
+
+      bus.registerService<EraseInput, EraseOutput>(
+        'memory:facts:erase',
+        PLUGIN_NAME,
+        async (ctx, input) => {
+          // Validation before the store region — see `record`.
+          const ids: unknown = input?.ids;
+          if (!Array.isArray(ids) || !ids.every(isNonEmptyString)) {
+            throw new PluginError({
+              code: 'invalid-payload',
+              plugin: PLUGIN_NAME,
+              message: 'ids must be an array of non-empty strings',
+            });
+          }
+          if (ids.length === 0) return { erased: [] };
+          const agentKey = agentScopeKey(ctx);
+          return inStore('memory:facts:erase', async () => ({
+            erased: await eraseFactsById(requireDb(), agentKey, ids),
+          }));
         },
       );
 

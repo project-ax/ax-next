@@ -22,6 +22,8 @@ import type {
   Provenance,
   ReindexInput,
   ReindexOutput,
+  EraseInput,
+  EraseOutput,
   ResolvedSlot,
 } from '@ax/memory-facts-contract';
 import {
@@ -33,6 +35,7 @@ import {
   FTS_TABLE,
   VEC_TABLE,
   INFINITY_SENTINEL,
+  RETRACTED_PREDICATE,
   type FactRow,
 } from './schema.js';
 import {
@@ -59,7 +62,7 @@ import {
 } from './recall.js';
 import { embedTexts, rerankDocuments, type ProducerRef } from './producers.js';
 import { agentScopeKey } from './agent-scope-key.js';
-import { deleteFactsForKey, purgeFactsForAgentId } from './purge.js';
+import { deleteFactsForKey, eraseFactsById, purgeFactsForAgentId } from './purge.js';
 import type { Database as BetterSqliteDb } from 'better-sqlite3';
 
 const PLUGIN_NAME = '@ax/memory-facts-sqlite';
@@ -539,6 +542,7 @@ function validateScanInput(input: FactScanInput): {
   ownerUserId?: string;
   after?: string;
   limit: number;
+  retracted?: true;
 } {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
     throw new PluginError({
@@ -574,9 +578,19 @@ function validateScanInput(input: FactScanInput): {
       message: 'limit must be a positive integer when set',
     });
   }
+  // `true` or absent. Reading `false` or `null` as "no filter" would hand a
+  // caller who sends them the whole memory.
+  if (input.retracted !== undefined && input.retracted !== true) {
+    throw new PluginError({
+      code: 'invalid-payload',
+      plugin: PLUGIN_NAME,
+      message: 'retracted must be true when set',
+    });
+  }
   return {
     ...(input.ownerUserId !== undefined ? { ownerUserId: input.ownerUserId } : {}),
     ...(input.after !== undefined ? { after: input.after } : {}),
+    ...(input.retracted === true ? { retracted: true as const } : {}),
     limit: Math.min(input.limit ?? MAX_LIMIT, MAX_LIMIT),
   };
 }
@@ -1220,6 +1234,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
         'memory:facts:supersede',
         'memory:facts:reinstate',
         'memory:facts:revert',
+        'memory:facts:erase',
         'memory:facts:clear',
         'memory:facts:reindex',
       ],
@@ -1538,7 +1553,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
         'memory:facts:scan',
         PLUGIN_NAME,
         async (ctx, input) => {
-          const { ownerUserId, after, limit } = validateScanInput(input);
+          const { ownerUserId, after, limit, retracted } = validateScanInput(input);
           const agentKey = agentScopeKey(ctx);
 
           const rows = inStore('memory:facts:scan', () => {
@@ -1549,6 +1564,9 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
               conditions.push('owner_user_id = ?');
               params.push(ownerUserId);
             }
+            // The sentinel is spliced, not bound: SQLite only uses the partial
+            // index `idx_facts_retracted` when it can see the same predicate.
+            if (retracted === true) conditions.push(RETRACTED_PREDICATE);
             if (after !== undefined) {
               conditions.push('id > ?');
               params.push(after);
@@ -1723,6 +1741,41 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
           return inStore('memory:facts:revert', () =>
             revertIds(requireDriver(), agentKey, input.id, input.restore, at, input.ownerUserId),
           );
+        },
+      );
+
+      bus.registerService<EraseInput, EraseOutput>(
+        'memory:facts:erase',
+        PLUGIN_NAME,
+        async (ctx, input) => {
+          // Validation before the store region — see `record`.
+          const ids: unknown = input?.ids;
+          if (!Array.isArray(ids) || !ids.every(isNonEmptyString)) {
+            throw new PluginError({
+              code: 'invalid-payload',
+              plugin: PLUGIN_NAME,
+              message: 'ids must be an array of non-empty strings',
+            });
+          }
+          if (ids.length === 0) return { erased: [] };
+          const agentKey = agentScopeKey(ctx);
+          const erased = inStore('memory:facts:erase', () =>
+            eraseFactsById(requireDriver(), agentKey, ids, vectorExtensionLoaded),
+          );
+          // The write-ahead log still holds the pages as they were. Emptying it
+          // is best effort: the rows are already deleted, so a busy log must
+          // not report the erase as failed. A later checkpoint overwrites it.
+          try {
+            const [result] = requireDriver().pragma('wal_checkpoint(TRUNCATE)') as Array<{
+              busy: number;
+            }>;
+            if (result?.busy !== 0) {
+              ctx.logger.warn('memory_facts_erase_checkpoint_skipped', { reason: 'busy' });
+            }
+          } catch (err) {
+            ctx.logger.warn('memory_facts_erase_checkpoint_skipped', { err });
+          }
+          return { erased };
         },
       );
 

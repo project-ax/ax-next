@@ -269,6 +269,8 @@ interface GroupRow {
   valid_end: string;
   provenance: Provenance | null;
   closed_by: string | null;
+  /** Its `closed_by` names no row in the table: that row was erased. */
+  closer_erased: number | boolean;
 }
 
 /** A row's closure state during the replay — the two columns the rules decide. */
@@ -335,6 +337,14 @@ interface ReplayState extends ClosurePeer {
  * why {@link supersedeIds} calls this in the same transaction as the
  * retraction: the re-open is CAUSED by the retraction, so any gap between them
  * is a window in which `recall` returns neither A (closed) nor B (retracted).
+ *
+ * ## An end left behind by an erased row
+ *
+ * `memory:facts:erase` deletes a row and leaves the ones it had closed as they
+ * were, so their `closed_by` names no row. The replay cannot re-derive such a
+ * closure from rows that are left, so the stored end is a ceiling: the replay
+ * may end the row earlier, never later. A `closed_by` naming a row that is
+ * still in the table, retracted included, is re-derived as usual.
  */
 export function resettleSlotGroups(
   driver: BetterSqliteDb,
@@ -344,8 +354,12 @@ export function resettleSlotGroups(
   if (groups.length === 0) return [];
 
   const selectGroup = driver.prepare(
-    `SELECT id, valid_start, valid_end, provenance, closed_by
-       FROM ${TABLE}
+    `SELECT id, valid_start, valid_end, provenance, closed_by,
+            (closed_by IS NOT NULL AND NOT EXISTS (
+               SELECT 1 FROM ${TABLE} AS closer
+                WHERE closer.id = chain.closed_by AND closer.agent_key = chain.agent_key
+            )) AS closer_erased
+       FROM ${TABLE} AS chain
       WHERE agent_key = ? AND about = ? AND slot = ? AND slot <> ?
       ORDER BY transaction_time, COALESCE(batch_seq, 0), id`,
   );
@@ -387,6 +401,12 @@ export function resettleSlotGroups(
       if (outcome.bound !== null) {
         state.valid_end = outcome.bound.valid_start;
         state.closed_by = outcome.bound.id;
+      }
+      // The end an erased row had set. Applied before later rows arrive, so
+      // they can still shorten it.
+      if (row.closer_erased && state.valid_end > row.valid_end) {
+        state.valid_end = row.valid_end;
+        state.closed_by = row.closed_by;
       }
       live.push({ stored: row, state });
     }

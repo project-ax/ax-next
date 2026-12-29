@@ -391,13 +391,14 @@ describe('@ax/preset-k8s wiring', () => {
     // web-tools bundle correctly lives, because it needs an Anthropic
     // key; a facts engine has no LLM dependency).
     //
-    // All eight hooks are listed by name on purpose, the same way
+    // All nine hooks are listed by name on purpose, the same way
     // packages/cli/src/__tests__/memory-facts-wiring.test.ts lists them: a
     // hook that exists only in its own package's contract test is exactly the
     // half-wired shape this pins against, and `toEqual` means the NEXT hook
     // someone adds has to be added here too rather than quietly not being.
     // (TASK-630 added the seventh, `memory:facts:reinstate`, which is exactly
-    // how that played out, and TASK-634 the eighth, `memory:facts:revert`.)
+    // how that played out, and TASK-634 the eighth, `memory:facts:revert`,
+    // and `memory:facts:erase` the ninth.)
     const plugins = createK8sPlugins(stubConfig);
     const facts = plugins.find(
       (p) => p.manifest.name === '@ax/memory-facts-postgres',
@@ -410,6 +411,7 @@ describe('@ax/preset-k8s wiring', () => {
       'memory:facts:supersede',
       'memory:facts:reinstate',
       'memory:facts:revert',
+      'memory:facts:erase',
       'memory:facts:clear',
       'memory:facts:reindex',
     ]);

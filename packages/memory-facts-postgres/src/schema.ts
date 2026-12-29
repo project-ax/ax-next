@@ -200,4 +200,12 @@ export async function runFactsMigration<DB>(db: Kysely<DB>): Promise<void> {
     CREATE INDEX IF NOT EXISTS memory_facts_v1_pending_idx
       ON memory_facts_v1 (agent_key, slot)
   `.execute(db);
+
+  // `memory:facts:scan({ retracted: true })`, which the daily erase sweep asks
+  // for every agent. Partial, so it holds only the rows somebody took back.
+  await sql`
+    CREATE INDEX IF NOT EXISTS memory_facts_v1_retracted_idx
+      ON memory_facts_v1 (agent_key, id)
+      WHERE closed_by IS NULL AND valid_end <> ${sql.lit(INFINITY_SENTINEL)}
+  `.execute(db);
 }

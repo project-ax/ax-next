@@ -51,6 +51,13 @@ export function vectorToBlob(vector: readonly number[]): Buffer {
 /** Sentinel `valid_end` value meaning "still active" — never actually the year 9999. */
 export const INFINITY_SENTINEL = '9999-12-31T23:59:59.999Z';
 
+/**
+ * "Somebody took this back": closed, with no row that replaced it. One spelling
+ * for the partial index and the `retracted` scan, because SQLite only uses a
+ * partial index when the query repeats its predicate.
+ */
+export const RETRACTED_PREDICATE = `closed_by IS NULL AND valid_end <> '${INFINITY_SENTINEL}'`;
+
 export interface FactRow {
   id: string;
   agent_key: string;
@@ -176,6 +183,9 @@ export function openDatabase(databasePath: string): OpenDatabaseResult {
   } as ConstructorParameters<typeof BetterSqlite3>[1]);
   trackDriver(driver);
   driver.pragma('journal_mode = WAL');
+  // Overwrite deleted content with zeros. Without it a DELETE only marks the
+  // space free, and an erased memory stays readable in the file.
+  driver.pragma('secure_delete = ON');
 
   // Guarded, deliberately: a load failure here must degrade the dense
   // channel to unavailable, never fail the whole store. See
@@ -250,6 +260,13 @@ export function openDatabase(databasePath: string): OpenDatabaseResult {
   driver.exec(
     `CREATE INDEX IF NOT EXISTS idx_facts_temporal
        ON ${TABLE}(agent_key, valid_end, transaction_time DESC, valid_start DESC, id DESC);`,
+  );
+
+  // `memory:facts:scan({ retracted: true })`, which the daily erase sweep asks
+  // for every agent. Partial, so it holds only the rows taken back.
+  driver.exec(
+    `CREATE INDEX IF NOT EXISTS idx_facts_retracted
+       ON ${TABLE}(agent_key, id) WHERE ${RETRACTED_PREDICATE};`,
   );
 
   return { driver, vectorExtensionLoaded };
@@ -335,6 +352,10 @@ function migrateAddColumns(driver: BetterSqliteDb, vectorExtensionLoaded: boolea
       tokenize = 'porter unicode61'
     );
   `);
+  // The same for the search index, which has its own copy of every word: a
+  // plain FTS5 delete only adds a "this is gone" marker and leaves the word.
+  // Stored in the index's own config, so setting it again is harmless.
+  driver.exec(`INSERT INTO ${FTS_TABLE}(${FTS_TABLE}, rank) VALUES('secure-delete', 1);`);
 
   // Dense channel (TASK-434). Only created when the extension actually
   // loaded — `vec0` is a virtual-table module `sqlite-vec` registers, so
@@ -528,8 +549,8 @@ export function indexFactRow(
 
 /**
  * Drop the derived-index rows for a set of ids — the counterpart to
- * `indexFactRow`, used by `deleteFactsForKey` only (`memory:facts:clear` and
- * the `agents:deleted` purge both go through it).
+ * `indexFactRow`, used by `deleteFactsForKey` (`memory:facts:clear` and the
+ * `agents:deleted` purge) and `eraseFactsById` (`memory:facts:erase`).
  *
  * It exists because those DELETE the base rows: without this the FTS5
  * shadow would keep the tenant's statement text on disk forever, unreachable
