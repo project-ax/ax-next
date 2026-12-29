@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 // Keep the CVE-2026-85393 regression after replacing our local backport with
-// node-forge 1.4.1 (now 1.4.4: 1.4.3 also fixed GHSA-w4xr-hqv8-ch44,
-// GHSA-6cv4-p8m7-4r25 and GHSA-j8rw-jp99-435v, and 1.4.4 fixes
-// GHSA-w73w-hhm4-q25p, multi-prime keys read as two-prime). Test both consumers,
+// node-forge 1.4.1 (now 1.5.0: 1.4.3 also fixed GHSA-w4xr-hqv8-ch44,
+// GHSA-6cv4-p8m7-4r25 and GHSA-j8rw-jp99-435v, 1.4.4 fixes GHSA-w73w-hhm4-q25p,
+// multi-prime keys read as two-prime, and 1.5.0 fixes GHSA-q5xr-2c22-5qfr,
+// GHSA-v27q-xm59-5w47, GHSA-9qhm-wq3j-j774 and GHSA-j9p8-jr9h-jf4f). Test both consumers,
 // including the preset's test tools, in the unconditional scripts suite so a
 // dependency regression fails CI.
 for (const consumer of ['packages/credential-proxy', 'presets/k8s']) {
@@ -65,6 +66,48 @@ for (const consumer of ['packages/credential-proxy', 'presets/k8s']) {
       ]));
       expect(() => pki.privateKeyFromAsn1(multiPrime)).toThrow('Only two-prime RSAPrivateKey version 0 is supported.');
     });
+
+    // A certificate for `name`, read back from its PEM form.
+    function certificateFor(name, { issuer = name, extensions = [] } = {}) {
+      const { pki, md } = forge;
+      const cert = pki.createCertificate();
+      cert.publicKey = keys.publicKey;
+      cert.validity.notAfter = new Date(Date.now() + 86_400_000);
+      cert.setSubject([{ name: 'commonName', value: name }]);
+      cert.setIssuer([{ name: 'commonName', value: issuer }]);
+      cert.setExtensions([{ name: 'subjectAltName', altNames: [{ type: 2, value: name }] }, ...extensions]);
+      cert.sign(keys.privateKey, md.sha256.create());
+      return pki.certificateFromPem(pki.certificateToPem(cert));
+    }
+
+    // GHSA-q5xr-2c22-5qfr: <= 1.4.5 decoded a misplaced "=" to a character that is
+    // not a byte, so a changed certificate could keep a valid signature.
+    it('refuses base64 with a misplaced "="', () => {
+      expect(forge.util.decode64('YWI=')).toBe('ab');
+      expect(() => forge.util.decode64('=WJj')).toThrow('misplaced "="');
+    });
+
+    // GHSA-v27q-xm59-5w47: <= 1.4.5 kept only the low byte of a character above
+    // 0xFF, so a certificate for "adm\u0169n" was issued for "admin".
+    it('never issues a certificate for another name than the one asked for', () => {
+      expect('\u0169'.charCodeAt(0) & 0xff).toBe('i'.charCodeAt(0));
+      const cert = certificateFor('adm\u0169n.example.com');
+      expect(cert.subject.getField('CN').value).not.toBe('admin.example.com');
+      expect(cert.getExtension('subjectAltName').altNames[0].value).not.toBe('admin.example.com');
+    });
+
+    // GHSA-j9p8-jr9h-jf4f: < 1.5.0 accepted a certificate issued by one that is in
+    // the store but is not a CA, when the chain left the issuer out.
+    it('refuses a certificate whose issuer in the store is not a CA', () => {
+      const { pki } = forge;
+      const verify = (cA) => {
+        const issuer = certificateFor('issuer.example.com', { extensions: [{ name: 'basicConstraints', cA }] });
+        const leaf = certificateFor('leaf.example.com', { issuer: 'issuer.example.com' });
+        return pki.verifyCertificateChain(pki.createCaStore([issuer]), [leaf]);
+      };
+      expect(verify(true)).toBe(true);
+      expect(() => verify(false)).toThrow(expect.objectContaining({ message: 'Certificate issuer in the CA store is not a CA.' }));
+    });
   });
 }
 
@@ -73,8 +116,8 @@ it('uses the pinned upstream node-forge fix without a local patch or audit excep
   const manifest = JSON.parse(readFileSync(`${root}/package.json`, 'utf8'));
   const proxy = JSON.parse(readFileSync(`${root}/packages/credential-proxy/package.json`, 'utf8'));
   const preset = JSON.parse(readFileSync(`${root}/presets/k8s/package.json`, 'utf8'));
-  expect(proxy.dependencies['node-forge']).toBe('1.4.4');
-  expect(preset.devDependencies['node-forge']).toBe('1.4.4');
+  expect(proxy.dependencies['node-forge']).toBe('1.5.0');
+  expect(preset.devDependencies['node-forge']).toBe('1.5.0');
   expect(manifest.pnpm.patchedDependencies).not.toHaveProperty('node-forge@1.4.0');
   // The braces exception (GHSA-vfj7-8cjw-p6xm, TASK-750) has its own guard in
   // braces-dev-only-audit-exception.test.js. The zod one (GHSA-mrhx-c7xc-m3w5) is
