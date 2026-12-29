@@ -100,14 +100,13 @@ export interface ForgottenNote {
   relation: string;                         // '' when the label has no words
   slot?: string;                            // the slot it is in
   overSlot?: string;                        // `foldInItsSlot`'s slot, when that is another
-  commaAddsDetail: boolean;                 // for `slot`
-  overCommaAddsDetail: boolean;             // for `overSlot`
   value: string;
   fronts: { value: string; comma: boolean }[]; // every part before a detail; `comma`: only where a comma can open one
   words: string[];                          // parts(value, none), in order
   label: string[];                          // contextWords(row)
   claim: { words: string[]; about?: string[] }; // what `claimsWhatIsGone` compares
-  neverRight?: true;                        // marked never right, not forgotten: only `claimsWhatIsGone` counts it
+  neverRight?: true;                        // marked never right, not forgotten: `hasForgottenTwin` skips it
+  valueWords?: string[];                    // on a never-right note only: what `hasRetractedTwin` compares, nothing excluded yet
 }
 export function noteOf(row: TwinCandidate, hide: Hide): ForgottenNote;
 
@@ -115,6 +114,7 @@ export function noteOf(row: TwinCandidate, hide: Hide): ForgottenNote;
 export interface Forgotten { hide: Hide; notes: readonly ForgottenNote[] }
 export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorRow[], erased?: Forgotten): boolean;
 export function claimsWhatIsGone(rows: readonly PriorRow[], erased?: Forgotten): (claim: TwinCandidate) => boolean;
+export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorRow[], erased?: Forgotten): boolean;
 
 /** The rows an erase takes: forgotten at or before `cutoff`, and the closed copies saved before that Forget. */
 export function goneForGood<T extends PriorRow & { recordedAt: string }>(rows: readonly T[], cutoff: string): T[];
@@ -123,13 +123,17 @@ export function goneForGood<T extends PriorRow & { recordedAt: string }>(rows: r
 How, where the signature leaves a choice:
 - Rows go through the same matcher as notes: `noteOf(row, plain)`, with `plain = (_kind, text) => text`. So there is one set of rules, and the statement is prepared once per `Hide`.
 - `opens(short, long)` becomes set membership. `fronts(value)` is every `value.slice(0, i)`, `i >= 1`, where the detail pattern matches at `i`. "The forgotten value opens what was said" is "one of the said value's fronts is the forgotten value". The other way round is "one of the note's fronts is the said value".
+- Whether a comma can open a detail is not in the note, because it would name the slot: compare the hidden slot with `hide('slot', 'lives_in')` and `hide('slot', 'birthday')`. No front is longer than 8,192 characters, the most a stored value can have.
 - `parts(value, exclude)` is `parts(value, none)` minus `exclude`. The "last word counts" rule is applied before that, so excluding by hash gives the same list.
-- `goneForGood`: a row is due when `isForgotten` and `until <= cutoff`. With it go rows that are closed but NOT forgotten (replaced, or marked never right), saved at or before that Forget, for which `sameWithDetail` holds. An open row never goes, nor one forgotten later: its own 30 days still run. Owners aren't compared: on a shared agent the copies are other people's, and on a Just-me agent such a row is one nobody can see.
+- `goneForGood`: a row is due when `isForgotten` and `until <= cutoff`. With it go rows that are closed but NOT forgotten (replaced, or marked never right), saved at or before that Forget, for which `sameWithDetail` holds. An open row never goes, nor one forgotten later: its own 30 days still run. **An erase never changes what memory shows**: a never-right or replaced row can be the only thing that hides an open row with its value. If taking a Forget and its copies would change which open rows `rementionedSlotRows` hides, or which rows `selectProfileRows` picks, that Forget and its copies stay for now, and a later sweep looks again. Owners aren't compared: on a shared agent the copies are other people's, and on a Just-me agent such a row is one nobody can see.
 
 - [ ] **Step 1: Write the failing tests**
   - Run every existing `hasForgottenTwin` and `claimsWhatIsGone` case in `twins.test.ts` a second time, with the forgotten row given as a note under a keyed hide (`createHmac('sha256', key)`), through one shared table so no case can be left out.
   - `rows and notes agree`: 20,000 pairs built from a seeded generator (values with commas, brackets, numbers, signs, capitals, small words, other scripts; the same, near and other labels; slots, no slot, `pending`; claims; negations). `hasForgottenTwin` and `claimsWhatIsGone` give the same answer either way. At least 15% of the pairs match, and at least 15% don't, or the test fails for proving nothing.
   - `a note holds no text`: no word of 3 letters or more from about, relation, slot or value appears in `JSON.stringify(note)`. Two keys give notes with nothing in common.
+  - `an erase changes nothing that memory shows`: on seeded random memories, `rementionedSlotRows` and `selectProfileRows` answer the same before and after; and by hand, an open "Seattle" from an agent's reply that a never-right "Seattle" hides, and one that a replaced "Seattle" hides behind "Boston", each with "Seattle, Washington" due.
+  - `the three checks drop the same before and after an erase`: on the same memories, with notes for the forgotten and never-right rows that went.
+  - `today's code still knows yesterday's notes`: some 15 finished notes, committed as literals with a fixed key (numbers, signs, brackets, a claim, a "no longer", small words, a never-right one), each with a statement it must catch and one it must not.
   - `goneForGood`: forgotten 31 days ago goes, 29 days ago stays; an older replaced "Seattle" goes with a forgotten "Seattle, Washington"; so does a never-right one; "Seattle" saved again on purpose after the Forget stays; a second "Seattle" forgotten 5 days ago stays; "Boston" stays.
 - [ ] **Step 2: Run them.** `pnpm --filter @ax/memory exec vitest run src/__tests__/twins.test.ts src/__tests__/forgotten-notes.test.ts`. Expected: FAIL, `noteOf` is not exported.
 - [ ] **Step 3: Implement.** No behaviour change for rows: `twins.test.ts`, `forget.test.ts`, `forget-chat.test.ts`, `observer.test.ts` and `outside-text.test.ts` pass untouched. While working, compare old and new on the random pairs with the old file kept aside (not committed), and say in the report how many pairs were compared and that none differed.
@@ -146,7 +150,7 @@ Model: standard.
 - Test: `packages/memory/src/__tests__/{forgotten-notes,observer,note-tool,shared-agent}.test.ts`
 
 **Interfaces**
-- Consumes: Task 1's `scan({ retracted: true })`; Task 2's `noteOf`, `Forgotten`, and the new last parameter of the two checks.
+- Consumes: Task 1's `scan({ retracted: true })`; Task 2's `noteOf`, `Forgotten`, and the new last parameter of the three checks. `noteOf` takes the whole row: without `until` and `neverTrue` a never-right note would count as forgotten.
 - Produces, in `forgotten-notes.ts`:
 ```ts
 /** Where the row counted, so the note counts in the same places. */
@@ -214,7 +218,7 @@ Rules:
 - Snapshots are found with one `storage:list-prefix` per kind, read once per sweep and only when something is due. Each rewrite goes through `inWriteOrder` and reads the value again inside it. A value that can't be parsed is left alone and counted as failed.
 - In a receipt, a statement with an erased id goes, and a receipt with none left goes. In a change: `saved` and `fixed` go whole when any row in them is erased. A `forgot` stays as `{ id, at, kind, userId, before: [], erased: true }`: the after-chat pass needs to know when it happened (`sinceLastForget`), and nobody is shown it.
 - `agents:deleted`: delete the agent's notes, its key, and the snapshots that belong to it. Validate the payload like the stores do. Never throws.
-- Logs: `memory_forgotten_erased` (info: `agentId`, `erased`, `notes`), `memory_erase_failed` (error: `agentId`, `stage`, error name only), `memory_erase_sweep` (info: the report).
+- Logs: `memory_forgotten_erased` (info: `agentId`, `erased`, `notes`, and `waiting`: how many due ones stay for now), `memory_erase_failed` (error: `agentId`, `stage`, error name only), `memory_erase_sweep` (info: the report).
 
 Copy, in `memory-copy.ts`:
 - `MEMORY_FORGET_HELPER`: `This memory will be removed from active results. It stays in History for 30 days, then it's erased for good. Past conversations do not change.`
@@ -263,3 +267,4 @@ Model: standard.
 3. An old value can still open again in one rare case: a chat dates two things before a value that was later corrected by the person and erased, and then the newer of the two is forgotten. The end the erased row had set is lost with it.
 4. In the chat that asked to forget, the looser "any order" comparison stops after 30 days. The ordinary check goes on.
 5. Finding the snapshots reads all of them at once, on days when something is erased.
+6. A forgotten value that is also in an open row memory hides stays in the database, hidden, until that row is closed. It takes a Forget from before #1366, or a row added later by a shared channel or a pass that couldn't read the store. Erasing its copies would bring the value back. The sweep logs how many wait.
