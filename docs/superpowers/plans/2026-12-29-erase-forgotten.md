@@ -107,6 +107,7 @@ export interface ForgottenNote {
   words: string[];                          // parts(value, none), in order
   label: string[];                          // contextWords(row)
   claim: { words: string[]; about?: string[] }; // what `claimsWhatIsGone` compares
+  neverRight?: true;                        // marked never right, not forgotten: only `claimsWhatIsGone` counts it
 }
 export function noteOf(row: TwinCandidate, hide: Hide): ForgottenNote;
 
@@ -203,10 +204,10 @@ export function eraseForgotten(bus: HookBus, deps: { now: () => Date }): Promise
 One agent, in this order:
 1. `scan({ retracted: true })`. A row is due when it is forgotten and `max(until, since) <= now - 30 days`. `since` is `memory:erase-since`, written by the first sweep ever. Nothing due: next agent.
 2. Scan the whole memory, and take `goneForGood`.
-3. Write a note for each.
+3. Write a note for each that was forgotten or marked never right. A replaced copy gets none: no check counted it while it was there, and a note would drop more than the row did.
 4. Drop them from the snapshots (`dropFromReceipts`, `dropFromChanges`).
 5. `memory:facts:erase`.
-6. For each id that didn't come back as erased, `removeNote`: someone pressed Undo.
+6. For each noted id that didn't come back as erased, `removeNote`: someone pressed Undo.
 
 Rules:
 - Agents come from `agents:list-ids` (optional call, the same degradation). The context is `{ agentId, userId: 'system' }`. It calls no `agents:resolve` and acts as no person.
