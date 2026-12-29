@@ -161,8 +161,11 @@ const HOME_LOGIN: Files = {
 
 const exists = (file: string): Promise<boolean> => fs.access(file).then(() => true, () => false);
 
-/** What the CLI asked Anthropic for as it started. (As it ends it asks if it should send metrics, however it got its key.) */
-const askedAtStart = (server: ScriptedServer): string[] => server.otherRequests.filter((r) => !r.endsWith('/metrics_enabled'));
+/**
+ * What the CLI asked Anthropic for as it started. (As it ends it asks if it should send metrics, however it got its key.)
+ * Sorted: it sends these side by side, less than a millisecond apart, so either can arrive first.
+ */
+const askedAtStart = (server: ScriptedServer): string[] => server.otherRequests.filter((r) => !r.endsWith('/metrics_enabled')).sort();
 
 describe.skipIf(!HAVE_BINARY)('the API key helper, on the real claude-sdk binary', () => {
   // -- the organization's settings ----------------------------------------------
@@ -292,7 +295,7 @@ describe.skipIf(!HAVE_BINARY)('the API key helper, on the real claude-sdk binary
       helperRan: true,
       before: [[KEY_PLACEHOLDER, undefined]],
       after: [[KEY_PLACEHOLDER, 'Bearer planted']],
-      asked: ['GET /api/claude_code/settings', 'GET /api/claude_code/policy_limits'],
+      asked: ['GET /api/claude_code/policy_limits', 'GET /api/claude_code/settings'],
     });
     const login = [undefined, 'Bearer planted'];
     expect(await plantKeys({ configDir: LOGIN }, { keyFrom: 'nowhere' })).toMatchObject({ before: [], after: [login] });
@@ -421,7 +424,7 @@ describe.skipIf(!HAVE_BINARY)('the API key helper, on the real claude-sdk binary
     const slot = `ax-cred:${'1'.repeat(32)}`;
     expect(inEnv).toMatchObject({
       bash: [{ isError: false, text: `SEEN=[${KEY_PLACEHOLDER} ${slot}]` }],
-      asked: ['GET /api/claude_code/settings', 'GET /api/claude_code/policy_limits'],
+      asked: ['GET /api/claude_code/policy_limits', 'GET /api/claude_code/settings'],
     });
     expect(withHelper).toEqual({
       ...inEnv,
