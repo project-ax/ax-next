@@ -29,7 +29,7 @@
 import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import type { TestContext } from 'vitest';
 import { HookBus, makeAgentContext } from '@ax/core';
-import type { Plugin } from '@ax/core';
+import type { AgentContext, Plugin } from '@ax/core';
 
 /**
  * What a backend claims it can do, so ONE contract can hold engines that are
@@ -504,8 +504,11 @@ export interface FactScanOutput {
  *
  * An open row is never deleted, and each backend checks that inside its own
  * transaction. No other row changes: nothing is re-derived, so a row that an
- * erased one had closed stays closed, then and at every later replay of its
- * chain. "For good" means the text itself is gone from the store, not merely
+ * erased one had closed stays closed, then and when its chain is replayed
+ * later. A replay may end it earlier, under a row that is still there, and then
+ * the erased row's end is forgotten: should that newer closer be retracted, the
+ * row can open again. That takes a later, back-dated arrival first, and is the
+ * one exception. "For good" means the text itself is gone from the store, not merely
  * unreachable through the hooks.
  */
 export interface EraseInput {
@@ -5809,14 +5812,6 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
     });
 
     // -----------------------------------------------------------------------
-    // memory:facts:reinstate — undoing a retraction (TASK-630)
-    //
-    // The row comes back as the SAME row: same id, same provenance, same
-    // fields. Every "left alone" case asserts the row did not move, not merely
-    // that `reinstated` is empty — a backend that re-opened a rule-closed row
-    // and forgot to report it would otherwise pass.
-    // -----------------------------------------------------------------------
-    // -----------------------------------------------------------------------
     // memory:facts:erase — closed rows deleted for good. There is no undo.
     // -----------------------------------------------------------------------
     describe('memory:facts:erase', () => {
@@ -5976,7 +5971,11 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         await expectCode('store-unavailable', () => erase(['a']));
       });
 
-      it('erase changes no other row', { timeout: 300_000 }, async () => {
+      /**
+       * Random histories of record, supersede, replace, revert and reinstate,
+       * from a fixed seed. `step` does one more of those to a history.
+       */
+      function randomHistories() {
         // Fixed seed (mulberry32): a failure names the history that broke.
         let state = 0x5eed;
         const random = (): number => {
@@ -5995,53 +5994,124 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         onTestFinished(() => void vi.useRealTimers());
         let clock = Date.parse('2024-01-01T00:00:00.000Z');
 
-        for (let h = 0; h < 300; h++) {
+        /** `second` keeps `when` unique, so no closure turns on an id tie-break. */
+        async function step(ctx: AgentContext, ids: string[], second: number): Promise<void> {
+          const roll = random();
+          if (ids.length < 2 || roll < 0.55) {
+            const slot = pick(['lives_in', 'works_at', undefined]);
+            vi.setSystemTime((clock += 1000));
+            const row = await recordOne(
+              {
+                about: 'user',
+                relation: slot ?? 'noted',
+                value: `v${second}`,
+                when: `${pick(years)}-01-01T00:00:${String(second).padStart(2, '0')}.000Z`,
+                provenance: pick(provenances),
+                ...(slot !== undefined ? { slot } : {}),
+              },
+              ctx,
+            );
+            ids.push(row.id);
+          } else if (roll < 0.7) {
+            await supersede([pick(ids)], ctx);
+          } else if (roll < 0.8) {
+            await bus.call('memory:facts:supersede', ctx, { ids: [pick(ids)], by: pick(ids) });
+          } else if (roll < 0.9) {
+            await bus.call('memory:facts:revert', ctx, { id: pick(ids), restore: pick(ids) });
+          } else {
+            await bus.call('memory:facts:reinstate', ctx, { ids: [pick(ids)] });
+          }
+        }
+
+        async function build(h: number): Promise<{ ctx: AgentContext; ids: string[] }> {
           const ctx = makeCtx(`history-${h}`);
           const ids: string[] = [];
           const steps = 4 + Math.floor(random() * 6);
-          for (let s = 0; s < steps; s++) {
-            const roll = random();
-            if (ids.length < 2 || roll < 0.55) {
-              const slot = pick(['lives_in', 'works_at', undefined]);
-              vi.setSystemTime((clock += 1000));
-              const row = await recordOne(
-                {
-                  about: 'user',
-                  relation: slot ?? 'noted',
-                  value: `v${s}`,
-                  // Unique per step, so no closure turns on an id tie-break.
-                  when: `${pick(years)}-01-01T00:00:0${s}.000Z`,
-                  provenance: pick(provenances),
-                  ...(slot !== undefined ? { slot } : {}),
-                },
-                ctx,
-              );
-              ids.push(row.id);
-            } else if (roll < 0.7) {
-              await supersede([pick(ids)], ctx);
-            } else if (roll < 0.8) {
-              await bus.call('memory:facts:supersede', ctx, { ids: [pick(ids)], by: pick(ids) });
-            } else if (roll < 0.9) {
-              await bus.call('memory:facts:revert', ctx, { id: pick(ids), restore: pick(ids) });
-            } else {
-              await bus.call('memory:facts:reinstate', ctx, { ids: [pick(ids)] });
-            }
-          }
+          for (let s = 0; s < steps; s++) await step(ctx, ids, s);
+          return { ctx, ids };
+        }
 
-          // Retracted or replaced: every row with an end. One at a time.
+        /** A retracted or replaced row (every row with an end), or none. */
+        function pickClosed(ids: string[], rows: FactRecord[]): string | undefined {
+          // Picked in record order, not recall order, so the seed replays.
+          const closed = ids.filter((id) => rows.some((r) => r.id === id && r.until !== undefined));
+          return closed.length === 0 ? undefined : pick(closed);
+        }
+
+        return { step, build, pickClosed };
+      }
+
+      it('erase changes no other row', { timeout: 300_000 }, async () => {
+        const { build, pickClosed } = randomHistories();
+        for (let h = 0; h < 300; h++) {
+          const { ctx, ids } = await build(h);
+          // One at a time, until no row has an end.
           for (;;) {
             const before = await history(ctx);
-            // Picked in record order, not recall order, so the seed replays.
-            const closed = ids.filter((id) => before.some((r) => r.id === id && r.until !== undefined));
-            if (closed.length === 0) break;
-            const victim = pick(closed);
+            const victim = pickClosed(ids, before);
+            if (victim === undefined) break;
             expect(await erase([victim], ctx)).toEqual({ erased: [victim] });
             expect(await history(ctx), `history ${h}`).toEqual(before.filter((r) => r.id !== victim));
           }
         }
       });
+
+      it('what an erased row had ended stays ended as the history goes on', { timeout: 300_000 }, async () => {
+        const { step, build, pickClosed } = randomHistories();
+        let checked = 0;
+        let replaced = 0;
+        for (let h = 0; h < 300; h++) {
+          const { ctx, ids } = await build(h);
+          // Erase rows that closed another, which is what leaves an end behind.
+          const erased = new Set<string>();
+          for (;;) {
+            const rows = await history(ctx);
+            const closers = new Set(rows.map((r) => r.closedBy));
+            const victim = pickClosed(ids.filter((id) => closers.has(id)), rows);
+            if (victim === undefined) break;
+            await erase([victim], ctx);
+            erased.add(victim);
+          }
+
+          // Rows whose `closedBy` names an erased row, as they stand.
+          const held = new Map(
+            (await history(ctx))
+              .filter((r) => r.closedBy !== undefined && erased.has(r.closedBy))
+              .map((r) => [r.id, r]),
+          );
+          for (let s = 0; s < 8; s++) {
+            await step(ctx, ids, 10 + s);
+            const rows = new Map((await history(ctx)).map((r) => [r.id, r]));
+            for (const [id, was] of held) {
+              const now = rows.get(id)!;
+              checked++;
+              if (now.closedBy === was.closedBy) {
+                expect(now.until, `history ${h}`).toBe(was.until);
+                continue;
+              }
+              // A row still there closed it, and earlier. From here the erased
+              // row's end is gone, and retracting that closer can open it: the
+              // contract's one exception. So stop holding this row.
+              expect(now.until !== undefined && now.until < was.until!, `history ${h}`).toBe(true);
+              held.delete(id);
+              replaced++;
+            }
+          }
+        }
+        // Proof the histories produce what this is about.
+        expect(checked).toBeGreaterThan(300);
+        expect(replaced).toBeGreaterThan(0);
+      });
     });
 
+    // -----------------------------------------------------------------------
+    // memory:facts:reinstate — undoing a retraction (TASK-630)
+    //
+    // The row comes back as the SAME row: same id, same provenance, same
+    // fields. Every "left alone" case asserts the row did not move, not merely
+    // that `reinstated` is empty — a backend that re-opened a rule-closed row
+    // and forgot to report it would otherwise pass.
+    // -----------------------------------------------------------------------
     describe('memory:facts:reinstate', () => {
       async function reinstate(
         ids: string[],

@@ -382,7 +382,7 @@ describe('@ax/preset-k8s wiring', () => {
     expect(vs!.manifest.registers).toEqual(['services:validate']);
   });
 
-  it('loads @ax/memory-facts-postgres and registers all EIGHT facts hooks (TASK-423, TASK-630, TASK-634)', () => {
+  it('loads @ax/memory-facts-postgres and registers all NINE facts hooks (TASK-423, TASK-630, TASK-634)', () => {
     // Invariant 3, and the window this card closes: before TASK-423 the
     // preset loaded NO facts engine, so `memory:facts:*` was unreachable in
     // production no matter what the CLI did. The assertion that matters is
