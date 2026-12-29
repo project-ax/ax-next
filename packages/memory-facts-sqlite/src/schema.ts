@@ -23,8 +23,8 @@ export const EMBEDDING_META_TABLE = 'memory_facts_v1_embedding_meta';
 const FINGERPRINT_KEY = 'model';
 
 /**
- * The row that says this file holds nothing deleted before deletes were
- * overwritten — see {@link cleanOldDeletes}. It lives in the key/value table
+ * The row that says this file holds no leftover copy of anything deleted — see
+ * {@link rewriteFile}. An erase takes it away until it has rewritten the file. It lives in the key/value table
  * above rather than in `PRAGMA user_version`, because the CLI shares one file
  * between several plugins and that number belongs to none of them.
  */
@@ -191,22 +191,81 @@ export interface OpenDatabaseResult {
  * Empty the write-ahead log, which still holds pages as they were before a
  * delete. `false` when another connection's use of the log prevented it.
  */
-export function truncateWriteAheadLog(driver: BetterSqliteDb): boolean {
+function truncateWriteAheadLog(driver: BetterSqliteDb): boolean {
   const [result] = driver.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy: number }>;
   return result?.busy === 0;
 }
 
+/** Run `run` waiting at most `ms` for another connection, then wait as long as before. */
+function withBusyTimeout<T>(driver: BetterSqliteDb, ms: number, run: () => T): T {
+  const before = driver.pragma('busy_timeout', { simple: true }) as number;
+  driver.pragma(`busy_timeout = ${ms}`);
+  try {
+    return run();
+  } finally {
+    driver.pragma(`busy_timeout = ${before}`);
+  }
+}
+
+/** How long a step that is only tidying up may hold the host, which it blocks. */
+const SHORT_BUSY_TIMEOUT_MS = 100;
+
+function markCleaned(driver: BetterSqliteDb): void {
+  driver
+    .prepare(`INSERT OR REPLACE INTO ${EMBEDDING_META_TABLE} (key, value) VALUES (?, '1')`)
+    .run(CLEANED_KEY);
+}
+
+/** Say the file owes a {@link rewriteFile}. Call it in the transaction that deletes. */
+export function unmarkCleaned(driver: BetterSqliteDb): void {
+  driver.prepare(`DELETE FROM ${EMBEDDING_META_TABLE} WHERE key = ?`).run(CLEANED_KEY);
+}
+
 /**
- * Once per file: drop what was deleted before this version overwrote its
- * deletes. Old text can sit in free pages, and in FTS5 segments that still
- * list a word after its row went. `rebuild` writes the search index afresh
- * from the rows that exist, `VACUUM` writes the file afresh without the free
- * pages, and the log is emptied last. Only when all three worked is the file
- * marked, so a busy file or a full disk just means "next time".
+ * Write the file afresh, so that nothing deleted is left anywhere in it, then
+ * mark it. `secure_delete` alone is not enough: it overwrites the copy of a row
+ * being deleted, not the copies SQLite left behind when it moved that row
+ * between pages.
+ *
+ * `rebuild` writes the search index from the rows that exist, `VACUUM` writes
+ * the file without its free space, and the log is emptied last. Only when all
+ * three worked is the file marked. Never throws: the return value is a short
+ * code, never any of the file's text.
+ *
+ * `rebuild` is here even though an erase's own index deletes need none. There
+ * is one mark, and a file that still owes its first clean-up does need it; an
+ * erase must not mark such a file without it.
  *
  * `VACUUM` may renumber the rowids of a table with no `INTEGER PRIMARY KEY`,
  * and one of `vec0`'s shadow tables is such a table. The bundled SQLite keeps
  * them; `erase.test.ts` holds it to that.
+ */
+export function rewriteFile(driver: BetterSqliteDb, busyTimeoutMs?: number): string | undefined {
+  const rewrite = (): string | undefined => {
+    try {
+      driver.exec(`INSERT INTO ${FTS_TABLE}(${FTS_TABLE}) VALUES('rebuild')`);
+      driver.exec('VACUUM');
+      if (!truncateWriteAheadLog(driver)) return 'busy';
+      markCleaned(driver);
+      return undefined;
+    } catch (err) {
+      // A rewrite that ran out of disk can leave a log as big as the file.
+      try {
+        withBusyTimeout(driver, SHORT_BUSY_TIMEOUT_MS, () => truncateWriteAheadLog(driver));
+      } catch {
+        // Nothing more to try; the failure below is the one to report.
+      }
+      const { code, name } = err as { code?: string; name: string };
+      return code ?? name;
+    }
+  };
+  return busyTimeoutMs === undefined ? rewrite() : withBusyTimeout(driver, busyTimeoutMs, rewrite);
+}
+
+/**
+ * {@link rewriteFile} for a file that isn't marked: once for what was deleted
+ * before this version overwrote its deletes, and again after an erase whose own
+ * rewrite didn't finish. A file that never held facts is just marked.
  */
 function cleanOldDeletes(driver: BetterSqliteDb, hadFacts: boolean): string | undefined {
   try {
@@ -214,14 +273,8 @@ function cleanOldDeletes(driver: BetterSqliteDb, hadFacts: boolean): string | un
       .prepare(`SELECT 1 FROM ${EMBEDDING_META_TABLE} WHERE key = ?`)
       .get(CLEANED_KEY);
     if (done !== undefined) return undefined;
-    if (hadFacts) {
-      driver.exec(`INSERT INTO ${FTS_TABLE}(${FTS_TABLE}) VALUES('rebuild')`);
-      driver.exec('VACUUM');
-      if (!truncateWriteAheadLog(driver)) return 'busy';
-    }
-    driver
-      .prepare(`INSERT INTO ${EMBEDDING_META_TABLE} (key, value) VALUES (?, '1')`)
-      .run(CLEANED_KEY);
+    if (hadFacts) return rewriteFile(driver);
+    markCleaned(driver);
     return undefined;
   } catch (err) {
     const { code, name } = err as { code?: string; name: string };

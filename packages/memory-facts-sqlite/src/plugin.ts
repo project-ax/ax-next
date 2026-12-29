@@ -36,7 +36,7 @@ import {
   VEC_TABLE,
   INFINITY_SENTINEL,
   RETRACTED_PREDICATE,
-  truncateWriteAheadLog,
+  rewriteFile,
   type FactRow,
 } from './schema.js';
 import {
@@ -72,6 +72,9 @@ const PLUGIN_NAME = '@ax/memory-facts-sqlite';
 // `@ax/memory-strata-index-sqlite`'s MAX_TOP_K — a non-positive limit is a real risk to clamp/reject rather
 // than let through to `LIMIT -1` (unbounded in SQLite).
 const MAX_LIMIT = 200;
+
+/** How long the rewrite after an erase waits for another connection. */
+const ERASE_BUSY_TIMEOUT_MS = 100;
 
 const PROVENANCES: readonly Provenance[] = ['extracted', 'agent', 'human'];
 
@@ -1770,15 +1773,15 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
           const erased = inStore('memory:facts:erase', () =>
             eraseFactsById(requireDriver(), agentKey, ids, vectorExtensionLoaded),
           );
-          // The write-ahead log still holds the pages as they were. Emptying it
-          // is best effort: the rows are already deleted, so a busy log must
-          // not report the erase as failed. A later checkpoint overwrites it.
-          try {
-            if (!truncateWriteAheadLog(requireDriver())) {
-              ctx.logger.warn('memory_facts_erase_checkpoint_skipped', { reason: 'busy' });
+          // Best effort: the rows are already deleted, so a busy or full disk
+          // must not report the erase as failed. The file stays unmarked, and
+          // the next erase that removes something, or the next open, rewrites
+          // it. A short wait only, because this call blocks the host.
+          if (erased.length > 0) {
+            const failed = rewriteFile(requireDriver(), ERASE_BUSY_TIMEOUT_MS);
+            if (failed !== undefined) {
+              ctx.logger.warn('memory_facts_erase_rewrite_failed', { reason: failed });
             }
-          } catch (err) {
-            ctx.logger.warn('memory_facts_erase_checkpoint_skipped', { err });
           }
           return { erased };
         },

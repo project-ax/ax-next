@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HookBus, makeAgentContext } from '@ax/core';
 import BetterSqlite3 from 'better-sqlite3';
 import type {
@@ -22,11 +22,25 @@ import {
   deleteIndexedFactRows,
   indexFactRow,
   openDatabase,
+  rewriteFile,
   vectorToBlob,
 } from '../schema.js';
+import { eraseFactsById } from '../purge.js';
 
 // "Erased" means the bytes are gone, not that no query reaches them. Only the
 // file itself can say that, so these read it.
+
+// Row ids are random, and where SQLite puts a row follows from its id. A test
+// that needs a particular page layout restarts this sequence.
+const uuids = vi.hoisted(() => ({ next: 0 }));
+vi.mock('node:crypto', async (original) => ({
+  ...(await original<typeof import('node:crypto')>()),
+  randomUUID: () => {
+    uuids.next = (Math.imul(uuids.next, 1664525) + 1013904223) >>> 0;
+    const hex = uuids.next.toString(16).padStart(8, '0');
+    return `${hex}-0000-4000-8000-${hex}0000`;
+  },
+}));
 
 const ctx = makeAgentContext({
   sessionId: 's',
@@ -47,6 +61,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -294,5 +309,188 @@ describe('a file written before this release', () => {
     expect(isCleaned(free.driver)).toBe(true);
     expect(freePages(free.driver)).toBe(0);
     free.driver.close();
+  });
+});
+
+async function startPlugin() {
+  const bus = new HookBus();
+  const plugin = createMemoryFactsSqlitePlugin({ databasePath });
+  await plugin.init({ bus, config: {} });
+  const record = async (values: string[]) =>
+    (
+      await bus.call<RecordInput, RecordOutput>('memory:facts:record', ctx, {
+        statements: values.map((value) => ({
+          about: 'user',
+          relation: 'noted',
+          value,
+          when: '2023-01-01T00:00:00.000Z',
+        })),
+      })
+    ).records;
+  const forget = (ids: string[]) =>
+    bus.call<SupersedeInput, unknown>('memory:facts:supersede', ctx, { ids });
+  const erase = async (ids: string[]) =>
+    (await bus.call<EraseInput, EraseOutput>('memory:facts:erase', ctx, { ids })).erased;
+  return { record, forget, erase, stop: async () => plugin.shutdown?.() };
+}
+
+/** A read transaction on a second connection: the log can't be emptied while it lasts. */
+function holdReader() {
+  const other = new BetterSqlite3(databasePath);
+  other.exec('BEGIN');
+  other.prepare(`SELECT count(*) FROM ${TABLE}`).get();
+  return () => {
+    other.exec('COMMIT');
+    other.close();
+  };
+}
+
+function marked(): boolean {
+  const other = new BetterSqlite3(databasePath, { readonly: true });
+  try {
+    return (
+      other.prepare(`SELECT 1 FROM ${EMBEDDING_META_TABLE} WHERE key = 'cleaned'`).get() !==
+      undefined
+    );
+  } finally {
+    other.close();
+  }
+}
+
+describe('an erase leaves no older copy', () => {
+  // SQLite copies a row when it moves it to another page, and `secure_delete`
+  // only overwrites the copy being deleted. This seed and size leave two erased
+  // values readable unless the file is rewritten.
+  it('nor in a copy left behind when a row moved', { timeout: 60_000 }, async () => {
+    const SEED = 1;
+    uuids.next = SEED;
+    let state = SEED;
+    const random = (): number => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let clock = Date.parse('2024-01-01T00:00:00.000Z');
+    const store = await startPlugin();
+    const words = new Map<string, string>();
+    const open: string[] = [];
+    const gone: string[] = [];
+    let due: string[] = [];
+    for (let round = 0; round < 60; round++) {
+      vi.setSystemTime((clock += 1000));
+      const values = Array.from(
+        { length: 8 },
+        (_, i) => `secret${round}x${i}q ${'said '.repeat(Math.floor(random() * 120))}`,
+      );
+      for (const record of await store.record(values)) {
+        words.set(record.id, record.value.split(' ')[0]!);
+        open.push(record.id);
+      }
+      const forgotten = open.filter(() => random() < 0.15);
+      for (const id of forgotten) open.splice(open.indexOf(id), 1);
+      await store.forget(forgotten);
+      gone.push(...(await store.erase(due)));
+      due = forgotten;
+    }
+    await store.stop();
+
+    expect(gone.length).toBeGreaterThan(300);
+    const bytes = (await files()).toString('latin1');
+    expect(gone.map((id) => words.get(id)!).filter((word) => bytes.includes(word))).toEqual([]);
+  });
+
+  it("an erase that couldn't rewrite the file still erases, and the next open finishes", async () => {
+    const store = await startPlugin();
+    const [secret] = await store.record(['Zanzibarquokka', 'kept']);
+    await store.forget([secret!.id]);
+    const release = holdReader();
+
+    const started = Date.now();
+    expect(await store.erase([secret!.id])).toEqual([secret!.id]);
+    // Gave up quickly: the call is synchronous, so waiting freezes the host.
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(marked()).toBe(false);
+    release();
+    await store.stop();
+
+    await (await startPlugin()).stop();
+    expect(marked()).toBe(true);
+    expect(await textIn('zanzibarquokka')).toBe(false);
+  });
+
+  it('an erase that removed nothing does not rewrite the file', async () => {
+    const store = await startPlugin();
+    const rows = await store.record(
+      Array.from({ length: 200 }, (_, i) => `row ${i} ${'said '.repeat(50)}`),
+    );
+    // Free pages, which a rewrite would take away.
+    const other = new BetterSqlite3(databasePath);
+    other.prepare(`DELETE FROM ${TABLE} WHERE value LIKE 'row 1%'`).run();
+    const free = other.pragma('freelist_count', { simple: true }) as number;
+    expect(free).toBeGreaterThan(0);
+
+    expect(await store.erase([rows[0]!.id, 'no-such-row'])).toEqual([]);
+
+    expect(other.pragma('freelist_count', { simple: true })).toBe(free);
+    other.close();
+    expect(marked()).toBe(true);
+    await store.stop();
+  });
+
+  it('what an erase deletes is overwritten, before any rewrite', async () => {
+    const { driver } = openDatabase(databasePath);
+    for (let i = 0; i < 50; i++) {
+      write(driver, `row-${i}`, i === 25 ? 'Zanzibarquokka' : `ordinary memory number ${i}`);
+    }
+    driver.prepare(`UPDATE ${TABLE} SET valid_end = '2024-01-01' WHERE id = 'row-25'`).run();
+    expect(eraseFactsById(driver, 'k', ['row-25'], true)).toEqual(['row-25']);
+    expect(isCleaned(driver)).toBe(false);
+    driver.close();
+    expect(await textIn('zanzibarquokka')).toBe(false);
+  });
+
+  it('a rewrite gives the busy timeout back, and empties the log when it fails', async () => {
+    const { driver } = openDatabase(databasePath);
+    leaveFreePages(driver, 'a');
+    const timeout = driver.pragma('busy_timeout', { simple: true });
+    const exec = driver.exec.bind(driver);
+    vi.spyOn(driver, 'exec').mockImplementation((sql) => {
+      if (sql === 'VACUUM') throw Object.assign(new Error('full'), { code: 'SQLITE_FULL' });
+      return exec(sql);
+    });
+
+    expect(rewriteFile(driver, 100)).toBe('SQLITE_FULL');
+
+    expect(driver.pragma('busy_timeout', { simple: true })).toBe(timeout);
+    expect((await readFile(`${databasePath}-wal`)).length).toBe(0);
+    driver.close();
+  });
+
+  it("an erase doesn't mark an old file without rebuilding its search index", { timeout: 60_000 }, async () => {
+    const old = openAsBefore();
+    for (let i = 0; i < 50; i++) {
+      write(old, `row-${i}`, i === 25 ? 'Zanzibarquokka' : `ordinary memory number ${i}`);
+    }
+    // Indexed twice, then deleted the old way: the first copy stays in the index.
+    indexFactRow(
+      old,
+      { id: 'row-25', about: 'user', relation: 'noted', value: 'Zanzibarquokka' },
+      { vectorExtensionLoaded: true },
+    );
+    drop(old, ['row-25']);
+    old.prepare(`UPDATE ${TABLE} SET valid_end = '2024-01-01' WHERE id = 'row-7'`).run();
+    old.close();
+
+    // The one-time clean-up can't finish, and an erase comes along afterwards.
+    const release = holdReader();
+    const { driver, cleanupFailed } = openDatabase(databasePath);
+    expect(cleanupFailed).toBe('busy');
+    release();
+    expect(eraseFactsById(driver, 'k', ['row-7'], true)).toEqual(['row-7']);
+    expect(rewriteFile(driver, 100)).toBeUndefined();
+    driver.close();
+    expect(await textIn('zanzibarquokka')).toBe(false);
   });
 });
