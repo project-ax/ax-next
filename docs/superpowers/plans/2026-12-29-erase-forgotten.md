@@ -61,6 +61,7 @@ Rules:
 - `resettleSlotGroups` honours such an end. When a stored row's `closed_by` names no row in the table, the replay may end it earlier than the stored `valid_end`, never later: after the row's own arrival is settled, if its replayed end is later than the stored one, it takes the stored `valid_end` and `closed_by`. A `closed_by` that names a retracted row is still re-derived without it, as today.
 - Each store gets a partial index for `retracted`, on `(agent_key, id)`.
 - sqlite: a plain DELETE leaves the text in free pages and in the FTS5 index. Open the connection with `PRAGMA secure_delete = ON`, set FTS5's `secure-delete` option (`INSERT INTO <fts>(<fts>, rank) VALUES('secure-delete', 1)`), and delete through `deleteIndexedFactRows` first. After an erase, `wal_checkpoint(TRUNCATE)`, best effort: a busy checkpoint must not fail the erase.
+- sqlite, once per database file: what was written before these settings can still sit in free pages and in old FTS5 segments. On open, after the settings and the migrations, if the file isn't marked as cleaned: FTS5 `rebuild`, then `VACUUM`, then the checkpoint, and only then the mark. If any of it fails (busy, disk full), the store opens as usual, a warning is logged without any text, and the next open tries again. A new, empty file is just marked.
 
 - [ ] **Step 1: Write the failing tests,** in the shared contract:
   - `scan({ retracted: true }) returns forgotten and never-right rows, and no open or replaced one`, `… pages through them` (limit 2 of 5), `… keeps the owner scope`, `… refuses false, null and "true"`.
@@ -72,6 +73,8 @@ Rules:
   - `a value whose closer was forgotten, not erased, still comes back`: the existing re-open on `supersede` is unchanged.
   - `erase lists each id once, in the order asked`.
   - sqlite only, `the text is not in the file any more`: a database on disk, 50 rows, one with the value `zanzibarquokka`; supersede and erase it; close; read the `.db` and `-wal` bytes; neither contains it, in any case. Prove the test bites: it must fail without the two `secure-delete` settings.
+  - sqlite only, `nor when it was written before this release`: the same with a file written without the settings, in which the row was also indexed twice and other rows were cleared; open it with the new code, erase, close, read the bytes. It must fail without the `rebuild` and without the `VACUUM`.
+  - sqlite only, `the clean-up changes no answer`: every row reads back the same, and the keyword and the vector search give the same results before and after it, on a file with more than 1,024 vectors of which the first few hundred were deleted. `it runs once`, and `a failed one is tried again on the next open`.
 - [ ] **Step 2: Run them.** `pnpm --filter @ax/memory-facts-sqlite test` and `DOCKER_HOST=unix:///Users/vpulim/.orbstack/run/docker.sock pnpm --filter @ax/memory-facts-postgres test`. Expected: FAIL, `memory:facts:erase` not registered.
 - [ ] **Step 3: Implement** in both stores, and add the hook to both manifests.
 - [ ] **Step 4: Run them again.** Expected: PASS.
