@@ -57,7 +57,8 @@ export interface EraseOutput { erased: string[] }
 
 Rules:
 - `retracted` is `true` or absent. Anything else is `invalid-payload` (`false` and `null` included). In SQL: `closed_by IS NULL AND valid_end <> INFINITY_SENTINEL`. It pages like the plain scan, and a never-right row is in it.
-- `erase` runs in one transaction: delete the named rows of this agent whose `valid_end <> INFINITY_SENTINEL`, then `resettleSlotGroups` for the chains of the erased rows that have a real slot. The store ends as if they had never been recorded. Ids come back in the caller's order, each once. `ids` must be an array of non-empty strings, else `invalid-payload`. `[]` does nothing.
+- `erase` runs in one transaction: delete the named rows of this agent whose `valid_end <> INFINITY_SENTINEL`, and change no other row. It does not re-settle the chain. A row that an erased one had replaced keeps its `valid_end` and its `closed_by`, which then names a row that isn't there any more. Ids come back in the caller's order, each once. `ids` must be an array of non-empty strings, else `invalid-payload`. `[]` does nothing.
+- `resettleSlotGroups` honours such an end. When a stored row's `closed_by` names no row in the table, the replay may end it earlier than the stored `valid_end`, never later: after the row's own arrival is settled, if its replayed end is later than the stored one, it takes the stored `valid_end` and `closed_by`. A `closed_by` that names a retracted row is still re-derived without it, as today.
 - Each store gets a partial index for `retracted`, on `(agent_key, id)`.
 - sqlite: a plain DELETE leaves the text in free pages and in the FTS5 index. Open the connection with `PRAGMA secure_delete = ON`, set FTS5's `secure-delete` option (`INSERT INTO <fts>(<fts>, rank) VALUES('secure-delete', 1)`), and delete through `deleteIndexedFactRows` first. After an erase, `wal_checkpoint(TRUNCATE)`, best effort: a busy checkpoint must not fail the erase.
 
@@ -65,8 +66,10 @@ Rules:
   - `scan({ retracted: true }) returns forgotten and never-right rows, and no open or replaced one`, `… pages through them` (limit 2 of 5), `… keeps the owner scope`, `… refuses false, null and "true"`.
   - `erase removes a forgotten row`: recall with `activeOnly: false`, a plain scan and a `batchKey` replay no longer return it.
   - `erase refuses an open row`: `erased` is `[]` and recall still returns it. `… another agent's row`, `… an unknown id`, the same.
-  - `erase removes a replaced row and re-derives its chain`: Austin (2018), Seattle (2020), Boston (2023) in `lives_in`; erase Seattle; Austin's `until` is Boston's `when` and its `closedBy` is Boston; Boston is open.
-  - `erase never opens a row that was closed`: over 300 random histories of record, supersede, replace, revert and reinstate with a fixed seed, erasing any retracted or replaced row leaves the set of open ids the same.
+  - `erase removes a replaced row and leaves its neighbours as they were`: Austin (2018), Seattle (2020), Boston (2023) in `lives_in`; erase Seattle; Austin still ends at Seattle's `when`, with the same `closedBy`; Boston is open.
+  - `erase changes no other row`: over 300 random histories of record, supersede, replace, revert and reinstate with a fixed seed, erasing any retracted or replaced row leaves every other row exactly as it was.
+  - `a later change to the chain doesn't open what an erased row had ended`: Seattle (2020, extracted), Boston (2023, human), then Austin (2018, extracted), which Seattle bounds; erase Seattle; then supersede and reinstate Boston, and reindex a pending row into the chain. Austin stays closed at 2020 throughout.
+  - `a value whose closer was forgotten, not erased, still comes back`: the existing re-open on `supersede` is unchanged.
   - `erase lists each id once, in the order asked`.
   - sqlite only, `the text is not in the file any more`: a database on disk, 50 rows, one with the value `zanzibarquokka`; supersede and erase it; close; read the `.db` and `-wal` bytes; neither contains it, in any case. Prove the test bites: it must fail without the two `secure-delete` settings.
 - [ ] **Step 2: Run them.** `pnpm --filter @ax/memory-facts-sqlite test` and `DOCKER_HOST=unix:///Users/vpulim/.orbstack/run/docker.sock pnpm --filter @ax/memory-facts-postgres test`. Expected: FAIL, `memory:facts:erase` not registered.
@@ -252,6 +255,6 @@ Model: standard.
 
 1. What the agent looked up in a chat stays in that chat, as part of it.
 2. Postgres keeps deleted rows on disk until it vacuums, and backups until they expire.
-3. After 30 days a date in the files ("until March") can move to the next value's, because the row between them is gone. It shows at the next change to that memory.
+3. An old value can still open again in one rare case: a chat dates two things before a value that was later corrected by the person and erased, and then the newer of the two is forgotten. The end the erased row had set is lost with it.
 4. In the chat that asked to forget, the looser "any order" comparison stops after 30 days. The ordinary check goes on.
 5. Finding the snapshots reads all of them at once, on days when something is erased.
