@@ -12,8 +12,8 @@ export const FTS_TABLE = 'memory_facts_v1_fts';
 export const VEC_TABLE = 'memory_facts_v1_vec';
 
 /**
- * Key/value facts ABOUT the store's derived indexes (TASK-523). Today one
- * key, `model`: the embedding RECIPE fingerprint every vector in
+ * Key/value facts ABOUT the store (TASK-523). `cleaned` ({@link CLEANED_KEY}),
+ * and `model`: the embedding RECIPE fingerprint every vector in
  * {@link VEC_TABLE} was produced under — model plus how it was asked
  * (`plugin.ts`'s `embeddingFingerprint`, generation-suffixed since
  * TASK-590) — see {@link reconcileEmbeddingFingerprint}.
@@ -21,6 +21,14 @@ export const VEC_TABLE = 'memory_facts_v1_vec';
 export const EMBEDDING_META_TABLE = 'memory_facts_v1_embedding_meta';
 
 const FINGERPRINT_KEY = 'model';
+
+/**
+ * The row that says this file holds nothing deleted before deletes were
+ * overwritten — see {@link cleanOldDeletes}. It lives in the key/value table
+ * above rather than in `PRAGMA user_version`, because the CLI shares one file
+ * between several plugins and that number belongs to none of them.
+ */
+const CLEANED_KEY = 'cleaned';
 
 /**
  * Dimensionality of the stored embedding (bge-small, matching `dem-memory` and
@@ -172,6 +180,53 @@ export interface OpenDatabaseResult {
    * see the guarded `try`/`catch` below.
    */
   vectorExtensionLoaded: boolean;
+  /**
+   * Set when {@link cleanOldDeletes} could not finish: a short code, never any
+   * of the file's text. The store works; the next open tries again.
+   */
+  cleanupFailed?: string;
+}
+
+/**
+ * Empty the write-ahead log, which still holds pages as they were before a
+ * delete. `false` when another connection's use of the log prevented it.
+ */
+export function truncateWriteAheadLog(driver: BetterSqliteDb): boolean {
+  const [result] = driver.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy: number }>;
+  return result?.busy === 0;
+}
+
+/**
+ * Once per file: drop what was deleted before this version overwrote its
+ * deletes. Old text can sit in free pages, and in FTS5 segments that still
+ * list a word after its row went. `rebuild` writes the search index afresh
+ * from the rows that exist, `VACUUM` writes the file afresh without the free
+ * pages, and the log is emptied last. Only when all three worked is the file
+ * marked, so a busy file or a full disk just means "next time".
+ *
+ * `VACUUM` may renumber the rowids of a table with no `INTEGER PRIMARY KEY`,
+ * and one of `vec0`'s shadow tables is such a table. The bundled SQLite keeps
+ * them; `erase.test.ts` holds it to that.
+ */
+function cleanOldDeletes(driver: BetterSqliteDb, hadFacts: boolean): string | undefined {
+  try {
+    const done = driver
+      .prepare(`SELECT 1 FROM ${EMBEDDING_META_TABLE} WHERE key = ?`)
+      .get(CLEANED_KEY);
+    if (done !== undefined) return undefined;
+    if (hadFacts) {
+      driver.exec(`INSERT INTO ${FTS_TABLE}(${FTS_TABLE}) VALUES('rebuild')`);
+      driver.exec('VACUUM');
+      if (!truncateWriteAheadLog(driver)) return 'busy';
+    }
+    driver
+      .prepare(`INSERT INTO ${EMBEDDING_META_TABLE} (key, value) VALUES (?, '1')`)
+      .run(CLEANED_KEY);
+    return undefined;
+  } catch (err) {
+    const { code, name } = err as { code?: string; name: string };
+    return code ?? name;
+  }
 }
 
 export function openDatabase(databasePath: string): OpenDatabaseResult {
@@ -197,6 +252,12 @@ export function openDatabase(databasePath: string): OpenDatabaseResult {
   } catch {
     vectorExtensionLoaded = false;
   }
+
+  // Asked before the table is created: a file that never had it has nothing
+  // of ours to clean.
+  const hadFacts =
+    driver.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(TABLE) !==
+    undefined;
 
   // Fully static SQL — no user input, no injection risk.
   driver.exec(`
@@ -269,7 +330,12 @@ export function openDatabase(databasePath: string): OpenDatabaseResult {
        ON ${TABLE}(agent_key, id) WHERE ${RETRACTED_PREDICATE};`,
   );
 
-  return { driver, vectorExtensionLoaded };
+  const cleanupFailed = cleanOldDeletes(driver, hadFacts);
+  return {
+    driver,
+    vectorExtensionLoaded,
+    ...(cleanupFailed !== undefined ? { cleanupFailed } : {}),
+  };
 }
 
 /**
@@ -354,8 +420,14 @@ function migrateAddColumns(driver: BetterSqliteDb, vectorExtensionLoaded: boolea
   `);
   // The same for the search index, which has its own copy of every word: a
   // plain FTS5 delete only adds a "this is gone" marker and leaves the word.
-  // Stored in the index's own config, so setting it again is harmless.
-  driver.exec(`INSERT INTO ${FTS_TABLE}(${FTS_TABLE}, rank) VALUES('secure-delete', 1);`);
+  // Stored in the index's own config, and written only when it isn't there yet:
+  // an open should not need the write lock for something already done.
+  const secureDelete = driver
+    .prepare(`SELECT 1 FROM ${FTS_TABLE}_config WHERE k = 'secure-delete' AND v = 1`)
+    .get();
+  if (secureDelete === undefined) {
+    driver.exec(`INSERT INTO ${FTS_TABLE}(${FTS_TABLE}, rank) VALUES('secure-delete', 1);`);
+  }
 
   // Dense channel (TASK-434). Only created when the extension actually
   // loaded — `vec0` is a virtual-table module `sqlite-vec` registers, so

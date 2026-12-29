@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PluginError, type AgentContext, type HookBus, type Plugin } from '@ax/core';
+import { makeAgentContext, PluginError, type AgentContext, type HookBus, type Plugin } from '@ax/core';
 import type {
   RecordInput,
   RecordOutput,
@@ -36,6 +36,7 @@ import {
   VEC_TABLE,
   INFINITY_SENTINEL,
   RETRACTED_PREDICATE,
+  truncateWriteAheadLog,
   type FactRow,
 } from './schema.js';
 import {
@@ -1247,6 +1248,13 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
       const opened = openDatabase(config.databasePath);
       driver = opened.driver;
       vectorExtensionLoaded = opened.vectorExtensionLoaded;
+      if (opened.cleanupFailed !== undefined) {
+        makeAgentContext({
+          sessionId: 'init',
+          agentId: PLUGIN_NAME,
+          userId: 'system',
+        }).logger.warn('memory_facts_old_deletes_not_cleaned', { reason: opened.cleanupFailed });
+      }
 
       // TASK-523 decision 4: one embedding model per `vec0` table. Skipped
       // entirely — nothing read, nothing written — in two cases:
@@ -1766,10 +1774,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
           // is best effort: the rows are already deleted, so a busy log must
           // not report the erase as failed. A later checkpoint overwrites it.
           try {
-            const [result] = requireDriver().pragma('wal_checkpoint(TRUNCATE)') as Array<{
-              busy: number;
-            }>;
-            if (result?.busy !== 0) {
+            if (!truncateWriteAheadLog(requireDriver())) {
               ctx.logger.warn('memory_facts_erase_checkpoint_skipped', { reason: 'busy' });
             }
           } catch (err) {
