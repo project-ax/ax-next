@@ -303,6 +303,26 @@ export function isNegatedFact(
   return whole.negated && !whole.plain;
 }
 
+/** What can stand before the negation in a value: who it is about, and a helper verb. */
+const VALUE_LEAD_INS = new Set(['the', 'user', 'i', 'he', 'she', 'they', 'is', 'are', 'was', 'were', 'has', 'have', 'had', 'does', 'do', 'did']);
+
+/**
+ * Whether a value OPENS with the negation: `lives_in | no longer lives in
+ * Denver`. A faithful reading, so it's kept, but it names no new value, so it
+ * must not take the slot: there it would close the home the person does have.
+ * Only the opening counts: `Denver (not Boston)` does name one.
+ */
+export function statesNegation(value: string): boolean {
+  const tokens = normalize(value.slice(0, 200)).match(TOKEN) ?? [];
+  const at = tokens.findIndex((token) => !VALUE_LEAD_INS.has(token));
+  const [first, next] = at === -1 ? [] : tokens.slice(at, at + 2);
+  if (first === undefined) return false;
+  // "No. 10 Downing Street" is a number, not a negation.
+  if (first === 'no') return next !== undefined && isWord(next);
+  if (first === 'used') return next === 'to';
+  return isCue(first) || first === 'formerly' || first === 'previously';
+}
+
 /** Drop the facts {@link isNegatedFact} flags; count them. Order preserved. */
 export function dropNegatedFacts<T extends ExtractedFact>(
   facts: readonly T[],

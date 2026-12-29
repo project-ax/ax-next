@@ -129,8 +129,8 @@ describe('the observer records what chat:end produced', () => {
     // passes every other test in the file.
     //
     // `reasoningEffort` is pinned for the same reason and it is load-bearing:
-    // GLM reasons by default (~3.4s p50 vs ~865ms with `minimal`), and the
-    // whole 30s-deadline argument rests on the cheap setting. Dropping it is
+    // the model reasons at its highest setting when nobody says otherwise, and
+    // the whole 30s-deadline argument rests on the cheap one. Dropping it is
     // exactly the silent latency drift the timeout would then start eating.
     const h = await withLlm(() => reply(extraction([fact()])));
     await chatEnd(h);
@@ -138,7 +138,7 @@ describe('the observer records what chat:end produced', () => {
     const call = h.llmCalls[0];
     expect(call?.system).toBe(EXTRACTION_SYSTEM_PROMPT);
     expect(call?.reasoningEffort).toBe('minimal');
-    expect(call?.model).toBe('z-ai/glm-5.3-flash:nitro');
+    expect(call?.model).toBe('meta/muse-ember-1.1:nitro');
     // The dialogue rides the USER message, never the system prompt — the
     // system half is fixed text and must stay untrusted-content-free.
     expect(call?.system).not.toContain('I moved to Boston');
@@ -508,6 +508,29 @@ describe('the observer derives slots through the same normalizer', () => {
     expect(first.closed_by).toBe(second.id);
     const { statements } = await h.recall({ limit: 20 });
     expect(statements.map((s) => s.value)).toEqual(['Cambridge']);
+  });
+
+  // Muse Ember writes this for "I no longer live in Denver" (2 of 84 live runs).
+  it('a value that says the negation itself closes nothing', async () => {
+    const h = await withLlm((_input, call) =>
+      reply(
+        extraction([
+          fact({
+            object: call === 1 ? 'Boston' : 'no longer lives in Denver',
+            validStart: call === 1 ? JAN : '2023-06-01T09:00:00Z',
+          }),
+        ]),
+      ),
+    );
+
+    await chatEnd(h);
+    await chatEnd(h, {
+      messages: [...DIALOGUE, { role: 'user', content: 'I no longer live in Denver, by the way.' }],
+    });
+
+    const rows = readRows(h.databasePath);
+    expect(rows.find((r) => r.value === 'Boston')?.valid_end).toBe('9999-12-31T23:59:59.999Z');
+    expect(rows.find((r) => r.value === 'no longer lives in Denver')?.slot).toBeNull();
   });
 
   it('leaves an unmapped predicate inert — both rows stay active', async () => {

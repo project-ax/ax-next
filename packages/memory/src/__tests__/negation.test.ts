@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ExtractedFact } from '../extract.js';
-import { dropNegatedFacts, isNegatedFact, negationIndex } from '../negation.js';
+import { dropNegatedFacts, isNegatedFact, negationIndex, statesNegation } from '../negation.js';
 import { SLOT_SYNONYMS } from '../slots.js';
 
 /**
@@ -82,6 +82,28 @@ describe('a faithful reading of the negation is kept', () => {
   it.each(FAITHFUL)('%s  ->  %s | %s is kept', (dialogue, predicate, object) => {
     expect(dropped(dialogue, fact(predicate, object))).toBe(false);
   });
+});
+
+// Kept, but never in a slot: there it would close the true value.
+describe('a value that opens with the negation', () => {
+  it.each([
+    'no longer lives in Denver, Colorado',
+    'Not Denver anymore',
+    'User no longer lives in Denver',
+    'The user does not live in Denver',
+    'doesn’t live in Denver',
+    'used to live in Denver',
+    'formerly Denver',
+  ])('%s is one', (value) => {
+    expect(statesNegation(value)).toBe(true);
+  });
+
+  it.each(['Denver', 'Denver (not Boston)', 'Denver, not Boston anymore', 'Nora', 'Notting Hill', 'No. 10 Downing Street', ''])(
+    '%s is not',
+    (value) => {
+      expect(statesNegation(value)).toBe(false);
+    },
+  );
 });
 
 describe('a real positive statement is kept (controls)', () => {

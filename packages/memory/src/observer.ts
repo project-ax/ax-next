@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { attributeFacts, attributeSpeakers } from './attribution.js';
 import { speakerSubject, type SpeakerScope } from './audience.js';
 import { extractFacts, type ExtractedFact, type LlmCallFn } from './extract.js';
-import { dropNegatedFacts } from './negation.js';
+import { dropNegatedFacts, statesNegation } from './negation.js';
 import { CLAIMED, OUTSIDE_TEXT_NOTE } from './outside-text.js';
 import { isAgentContextSelfReport, isTurnNarration } from './self-report.js';
 import { deriveSlot, type Slot } from './slots.js';
@@ -872,7 +872,7 @@ export function toStatements(
       unusable += 1;
       continue;
     }
-    const slot = deriveSlot(fact.predicate);
+    const slot = statesNegation(fact.object) ? null : deriveSlot(fact.predicate);
     statements.push({
       // Design §3.2. The extractor canonicalizes whoever is speaking as the
       // literal subject `user`; the store is keyed by agent alone, so left

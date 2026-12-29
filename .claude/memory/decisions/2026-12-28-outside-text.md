@@ -8,6 +8,7 @@
 | 2026-12-28 | A `claimed` row gets no `sourceRole` and has no slot. | Its words are in the person's turn because they pasted them. Their own word can bring back a value marked never right; a pasted one must not. Without a slot it closes nothing. |
 | 2026-12-28 | A chat that has only `chat:end`'s own messages always gets the note. | They don't say whether a tool ran. The hosts we ship with a transcript don't come this way. |
 | 2026-12-28 | A claim that says again what the person forgot, or said was never right, is not saved, whoever makes it (`claimsWhatIsGone`): it has every word of the value, and one of the subject's unless that is the person. | "Nina is allergic to walnuts", forgotten, came back as "Carol claimed: Nina is allergic to walnuts", because the other checks go by subject and label. Too much is dropped sooner than too little: what is lost is what somebody else said. Another wording still gets through. |
+| 2026-12-28 | A message with a channel's label before it (`[Slack · #room · name (id)]:`) gets the note like any other, and the note says the label is no sign of a pasted text. | The label's colon looks like one before a quote, so nearly every Slack message got the note, and what a teammate typed was filed as a claim: 8 of 45 facts lost, and none with the sentence. Skipping the note for labelled messages was tried and dropped: anyone can type a label. |
 | 2026-12-28 | Rejected: leave the pasted text out of what the extractor reads. | The reply repeats it, so 17 of 24 chats still learned something from it. And it lost whose letter it was: a letter about someone's mother became "you: diagnosed with type 2 diabetes". |
 | 2026-12-28 | Rejected: drop, by comparing words, each fact that comes mostly from the pasted part. | Best on the pasted cases (0 of 24 wrong), but it kept only 3 of 8 of people's own pasted notes, and nothing records where a paste starts. |
 
@@ -18,6 +19,8 @@
 | Pasted, Haiku 5.5 (19 chats, 2 runs) | 16 of 38 | 5 of 38 |
 | Passed on by the agent, Haiku 5.5 (8 chats, 2 runs) | 9 of 16 | 4 of 16 |
 | Both, Haiku 4.5 without thinking (1 run) | 14 of 27 | 7 of 27 |
+| Both, Muse Ember 1.1, what production learns with now (2 runs) | 30 of 54 | 9 of 54 |
+| Both, Muse Ember 1.1, each message with a Slack label (2 runs) | | 8 of 54 |
 
 All five of the pasted ones that are left read like the person's own draft ("make this message friendlier: Hi team, as of today…").
 

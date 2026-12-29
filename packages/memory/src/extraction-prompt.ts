@@ -156,8 +156,9 @@ export const EXTRACTION_PROMPT_FINGERPRINT = 'e7466bf4';
 
 /**
  * The bare model id the cache fingerprint is measured with (dem-memory's
- * `DEFAULT_EXTRACT_MODEL`). NOT a `provider/model-id` ref — see
- * `DEFAULT_MEMORY_OPS_MODEL` in `observer.ts` for the routed form.
+ * `DEFAULT_EXTRACT_MODEL`). It names the bench's saved facts, so it stays
+ * what they were made with. NOT the model production learns with: that's
+ * `DEFAULT_MEMORY_OPS_MODEL` in `plugin.ts`.
  */
 export const EXTRACTION_MODEL_ID = 'z-ai/glm-5.3-flash:nitro';
 
