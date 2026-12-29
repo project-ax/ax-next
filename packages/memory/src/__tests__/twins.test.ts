@@ -4,7 +4,6 @@ import {
   dropTwins,
   findActiveExtractedTwin,
   hasActiveTwin,
-  hasForgottenTwin,
   hasRetractedTwin,
   isCopyOf,
   isTwin,
@@ -12,6 +11,7 @@ import {
   relationKey,
   type PriorRow,
 } from '../twins.js';
+import { WAYS } from './forgotten-pairs.js';
 
 /**
  * TASK-641 — an extracted statement that restates what the agent (or the
@@ -291,7 +291,8 @@ describe('hasRetractedTwin — a value the person said was never right (TASK-654
   });
 });
 
-describe('hasForgottenTwin: a value the person forgot', () => {
+// Every case below runs twice: while the forgotten row is there, and when only a note of it is left.
+describe.each(WAYS)('hasForgottenTwin: a value the person forgot, when $way', ({ hasForgottenTwin }) => {
   const CLOSED = '2026-09-28T00:00:00Z';
   const s = { about: ME, relation: 'relocating_to', value: 'Relocating to Denver in November' };
   const denver = agent('relocating to', 'Denver, in November 2026');
@@ -381,6 +382,9 @@ describe('hasForgottenTwin: a value the person forgot', () => {
     ['notifications', 'email alerts on', 'email alerts off', false],
     ['reaction', '\u{1F44D}', '\u{1F44E}', false],
     ['weekly report', 'weekly report', 'cancelled', false],
+    // A value with nothing in it opens no other one, and a label with no words is no label.
+    ['phone number', '(555) 123-4567', '.', false],
+    ['_', 'Boston', 'Boston', false],
   ])('%s: forgot "%s", now "%s": %s', (relation, forgot, value, expected) => {
     const row: PriorRow = { ...agent(relation, forgot), until: CLOSED };
     expect(hasForgottenTwin({ about: ME, relation, value }, [row])).toBe(expected);
@@ -409,10 +413,59 @@ describe('hasForgottenTwin: a value the person forgot', () => {
     expect(hasForgottenTwin(title('software engineer'), [row])).toBe(true);
   });
 
+  // Whichever of the two has the slot says whether a comma starts a detail or the next one of a list.
+  it.each([
+    ['works at', 'works_at', 'Acme, Globex', 'Acme', false],
+    ['works at', 'works_at', 'Acme (part time)', 'Acme', true],
+    ['works at', 'works_at', 'no longer works at Acme, Globex', 'no longer works at Acme', false],
+    ['lives in', 'lives_in', 'Portland, Oregon', 'Portland', true],
+    ['lives in', 'lives_in', 'Portland, Oregon (downtown)', 'Portland, Oregon', true],
+  ])('%s, with %s on either side or both: "%s" and "%s": %s', (relation, slot, long, short, expected) => {
+    const [without, within] = [{ about: ME, relation }, { about: ME, relation, slot }];
+    for (const [now, before] of [[without, within], [within, without], [within, within]] as const) {
+      expect(hasForgottenTwin({ ...now, value: short }, [{ ...before, value: long, until: CLOSED }])).toBe(expected);
+      expect(hasForgottenTwin({ ...now, value: long }, [{ ...before, value: short, until: CLOSED }])).toBe(expected);
+    }
+  });
+
   it('two relations still waiting for a slot are not one slot', () => {
     const waiting = { slot: 'pending' };
     const row: PriorRow = { ...agent('mentor', 'Sam Lee'), ...waiting, until: CLOSED };
     expect(hasForgottenTwin({ about: ME, relation: 'landlord', value: 'Sam Lee', ...waiting }, [row])).toBe(false);
+  });
+});
+
+describe.each(WAYS)('claimsWhatIsGone: a claim that says what is gone, when $way', ({ claimsWhatIsGone }) => {
+  const CLOSED = '2026-09-28T00:00:00Z';
+  const FRIDAY = 'the project deadline moved to Friday';
+  const nina = (value: string) => ({ about: 'nina', relation: 'allergic_to', value });
+  const mine = (relation: string, value: string) => ({ about: ME, relation, value });
+  const claimed = (value: string, about = 'carol') => ({ about, relation: 'claimed', value });
+
+  it.each([
+    [nina('walnuts, severe'), claimed('in an email: Nina has a severe allergy to walnuts'), true],
+    [nina('walnuts, severe'), claimed('in a message: a severe walnuts allergy', 'nina'), true],
+    [nina('walnuts, severe'), claimed('in an email about the severe walnuts allergy Nina has: she can eat them'), true],
+    [nina('walnuts, severe'), claimed('in an email: Nina found walnuts at the market'), false],
+    [nina('walnuts, severe'), claimed('in an email: Leo has a severe allergy to walnuts'), false],
+    [nina('walnuts, severe'), claimed('in an email: Nina brings the wine'), false],
+    // A text calls the person anything.
+    [mine('lives_in', 'Leeds'), claimed('in a letter: the customer moved to Leeds', 'council'), true],
+    // Where it was said is not what was said, unless that is what was forgotten.
+    [mine('prefers_contact_by', 'email'), claimed('in an email the user pasted: the invoice is overdue'), false],
+    [mine('uses', 'Slack'), claimed('in a Slack thread: the invoice is overdue'), false],
+    [mine('uses', 'Slack'), claimed('in a Slack thread: the customer uses Slack'), true],
+    [{ about: 'carol', relation: 'works_at', value: 'Notion' }, claimed('in an email from Notion: her contract was extended'), true],
+    [claimed(`in a Gmail message: ${FRIDAY}`), claimed(`in an email the user pasted: ${FRIDAY}`), true],
+    [claimed(`in a message from LinkedIn: ${FRIDAY}`), claimed(`in a LinkedIn message: ${FRIDAY}`), true],
+    [claimed(`in an email the user pasted: ${FRIDAY}`), claimed('in an email the user pasted: the project deadline is now 12 January'), false],
+    // Nothing to go by: no word in the value, or none in the subject.
+    [mine('reaction', '\u{1F44D}'), claimed('in a message: \u{1F44D}'), false],
+    [{ about: '???', relation: 'likes', value: 'tea' }, claimed('in a message: ??? likes tea'), false],
+  ])('gone: %o, now %o: %s', (gone, now, expected) => {
+    expect(claimsWhatIsGone([{ ...gone, until: CLOSED }])(now)).toBe(expected);
+    expect(claimsWhatIsGone([{ ...gone, until: CLOSED, neverTrue: true }])(now)).toBe(expected);
+    expect(claimsWhatIsGone([gone, { ...gone, until: CLOSED, closedBy: 'x' }])(now)).toBe(false);
   });
 });
 
