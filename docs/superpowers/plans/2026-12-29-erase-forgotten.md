@@ -1,0 +1,257 @@
+# Erased After 30 Days Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 30 days after someone forgets a memory, its text is gone from the database: the row, its older copies, and the snapshots that quote it. It still isn't learned again from a chat.
+
+**Architecture:** A daily sweep in `@ax/memory` finds the memories whose 30 days are up. For each it writes a note made of keyed hashes, cleans the snapshots, and only then has the store delete the rows. The check that keeps a forgotten memory from being learned again runs the same rules on rows (before) and on notes (after).
+
+**Tech Stack:** TypeScript, the `@ax/core` hook bus, Kysely/Postgres, better-sqlite3 (FTS5), `node:crypto`, vitest.
+
+**Spec:** `docs/superpowers/specs/2026-12-26-simpler-memory-design.md`, section "Forget" and step 3 (on branch `design/simpler-ax`, not on main). Steps 1 (#1366) and 2 (#1369) are on main. Their rules are in `.claude/memory/decisions/2026-12-25-FORGET-FIX.md` and `2026-12-27-tell-the-agent.md`.
+
+## Global Constraints
+
+- "After 30 days: It is erased for good." "Undo works" until then.
+- "Erasing takes every copy we keep, not only the row: the sentences written from it, and the snapshots behind 'memories used'." The chat where it was said stays. Database backups run out on their own schedule. (The sentences are step 4.)
+- "Only on purpose" (Vinay, 2026-12-26): a forgotten memory comes back by Undo, or by asking the agent to remember it. No new word rules and no model judge. This step must not change which statements the check drops.
+- The note holds no words: "keyed hashes of the value, of the part before its detail, and of each word and number in order, with a key per agent". We hash who it was about too.
+- **Memories forgotten before this release get their 30 days from the first sweep**, not from the day they were forgotten. Today's dialog says "It stays in History".
+- No raw text in a log line, ever: counts, ids and reasons only.
+- No import between plugins. Hook payloads carry no store names. Both stores pass one shared contract.
+- The extraction prompt doesn't change. Its fingerprint is pinned.
+- Tests use made-up data only. Nothing touches production.
+
+## Review Focus
+
+1. **A crash or an error halfway through the sweep.** Order: note, snapshots, row last. The next sweep finds the row again and finishes. Never a deleted row without its note, or text left in a snapshot that nothing will look for again. → Task 4
+2. **Someone presses Undo while the sweep runs.** The store refuses to erase an open row, and the sweep removes the note it had written. The memory works as before. → Tasks 1 and 4
+3. **The same value was saved again on purpose after the Forget.** That row stays, and stays in use. → Tasks 2 and 4
+4. **The check gives another answer on notes than on rows.** It must not: every existing case runs both ways, plus random ones. → Task 2
+5. **One person's Forget seen from another's chat.** A note counts exactly where the row did: the owner's own on a Just-me agent, everyone's on a shared one, and only shared rows in a shared channel. → Task 3
+
+---
+
+### Task 1: Both stores can list what was taken back, and erase it
+
+Model: standard.
+
+**Files:**
+- Modify: `packages/memory-facts-contract/src/index.ts`, `packages/memory-facts-postgres/src/{plugin,purge,schema}.ts`, `packages/memory-facts-sqlite/src/{plugin,purge,schema}.ts`
+- Test: the shared contract (`runFactsContract`), `packages/memory-facts-sqlite/src/__tests__/erase.test.ts`
+
+**Interfaces, produced:**
+```ts
+export interface FactScanInput {
+  ownerUserId?: string;
+  after?: string;
+  limit?: number;
+  /** Only rows somebody took back: closed, with no row that replaced them. */
+  retracted?: true;
+}
+/** `memory:facts:erase`: delete closed rows for good. There is no undo. */
+export interface EraseInput { ids: string[] }
+/** The ids that are gone. An open row, an unknown id and another agent's id are left out. */
+export interface EraseOutput { erased: string[] }
+```
+
+Rules:
+- `retracted` is `true` or absent. Anything else is `invalid-payload` (`false` and `null` included). In SQL: `closed_by IS NULL AND valid_end <> INFINITY_SENTINEL`. It pages like the plain scan, and a never-right row is in it.
+- `erase` runs in one transaction: delete the named rows of this agent whose `valid_end <> INFINITY_SENTINEL`, then `resettleSlotGroups` for the chains of the erased rows that have a real slot. The store ends as if they had never been recorded. Ids come back in the caller's order, each once. `ids` must be an array of non-empty strings, else `invalid-payload`. `[]` does nothing.
+- Each store gets a partial index for `retracted`, on `(agent_key, id)`.
+- sqlite: a plain DELETE leaves the text in free pages and in the FTS5 index. Open the connection with `PRAGMA secure_delete = ON`, set FTS5's `secure-delete` option (`INSERT INTO <fts>(<fts>, rank) VALUES('secure-delete', 1)`), and delete through `deleteIndexedFactRows` first. After an erase, `wal_checkpoint(TRUNCATE)`, best effort: a busy checkpoint must not fail the erase.
+
+- [ ] **Step 1: Write the failing tests,** in the shared contract:
+  - `scan({ retracted: true }) returns forgotten and never-right rows, and no open or replaced one`, `… pages through them` (limit 2 of 5), `… keeps the owner scope`, `… refuses false, null and "true"`.
+  - `erase removes a forgotten row`: recall with `activeOnly: false`, a plain scan and a `batchKey` replay no longer return it.
+  - `erase refuses an open row`: `erased` is `[]` and recall still returns it. `… another agent's row`, `… an unknown id`, the same.
+  - `erase removes a replaced row and re-derives its chain`: Austin (2018), Seattle (2020), Boston (2023) in `lives_in`; erase Seattle; Austin's `until` is Boston's `when` and its `closedBy` is Boston; Boston is open.
+  - `erase never opens a row that was closed`: over 300 random histories of record, supersede, replace, revert and reinstate with a fixed seed, erasing any retracted or replaced row leaves the set of open ids the same.
+  - `erase lists each id once, in the order asked`.
+  - sqlite only, `the text is not in the file any more`: a database on disk, 50 rows, one with the value `zanzibarquokka`; supersede and erase it; close; read the `.db` and `-wal` bytes; neither contains it, in any case. Prove the test bites: it must fail without the two `secure-delete` settings.
+- [ ] **Step 2: Run them.** `pnpm --filter @ax/memory-facts-sqlite test` and `DOCKER_HOST=unix:///Users/vpulim/.orbstack/run/docker.sock pnpm --filter @ax/memory-facts-postgres test`. Expected: FAIL, `memory:facts:erase` not registered.
+- [ ] **Step 3: Implement** in both stores, and add the hook to both manifests.
+- [ ] **Step 4: Run them again.** Expected: PASS.
+- [ ] **Step 5: Commit** `feat(memory-facts): list what was taken back, and erase it for good`
+
+### Task 2: One set of rules, for rows and for notes
+
+Model: most capable. A wrong answer here silently loses true memories or brings forgotten ones back.
+
+**Files:**
+- Modify: `packages/memory/src/twins.ts`
+- Test: `packages/memory/src/__tests__/twins.test.ts`, `packages/memory/src/__tests__/forgotten-notes.test.ts`
+
+**Interfaces, produced in `twins.ts`:**
+```ts
+/** Turns one piece of text into what a note holds. `kind` keeps a word's hash from matching a value's. */
+export type Hide = (kind: 'about' | 'relation' | 'slot' | 'value' | 'word', text: string) => string;
+
+/** What a forgotten row leaves behind: enough to know it when it is said again, and no text. */
+export interface ForgottenNote {
+  about: string;
+  relation: string;                         // '' when the label has no words
+  slot?: string;                            // the slot it is in
+  overSlot?: string;                        // `foldInItsSlot`'s slot, when that is another
+  commaAddsDetail: boolean;                 // for `slot`
+  overCommaAddsDetail: boolean;             // for `overSlot`
+  value: string;
+  fronts: { value: string; comma: boolean }[]; // every part before a detail; `comma`: only where a comma can open one
+  words: string[];                          // parts(value, none), in order
+  label: string[];                          // contextWords(row)
+  claim: { words: string[]; about?: string[] }; // what `claimsWhatIsGone` compares
+}
+export function noteOf(row: TwinCandidate, hide: Hide): ForgottenNote;
+
+/** Forgotten things to compare with, and how their text was hidden. */
+export interface Forgotten { hide: Hide; notes: readonly ForgottenNote[] }
+export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorRow[], erased?: Forgotten): boolean;
+export function claimsWhatIsGone(rows: readonly PriorRow[], erased?: Forgotten): (claim: TwinCandidate) => boolean;
+
+/** The rows an erase takes: forgotten at or before `cutoff`, and the closed copies saved before that Forget. */
+export function goneForGood<T extends PriorRow & { recordedAt: string }>(rows: readonly T[], cutoff: string): T[];
+```
+
+How, where the signature leaves a choice:
+- Rows go through the same matcher as notes: `noteOf(row, plain)`, with `plain = (_kind, text) => text`. So there is one set of rules, and the statement is prepared once per `Hide`.
+- `opens(short, long)` becomes set membership. `fronts(value)` is every `value.slice(0, i)`, `i >= 1`, where the detail pattern matches at `i`. "The forgotten value opens what was said" is "one of the said value's fronts is the forgotten value". The other way round is "one of the note's fronts is the said value".
+- `parts(value, exclude)` is `parts(value, none)` minus `exclude`. The "last word counts" rule is applied before that, so excluding by hash gives the same list.
+- `goneForGood`: a row is due when `isForgotten` and `until <= cutoff`. With it go rows that are closed but NOT forgotten (replaced, or marked never right), saved at or before that Forget, for which `sameWithDetail` holds. An open row never goes, nor one forgotten later: its own 30 days still run. Owners aren't compared: on a shared agent the copies are other people's, and on a Just-me agent such a row is one nobody can see.
+
+- [ ] **Step 1: Write the failing tests**
+  - Run every existing `hasForgottenTwin` and `claimsWhatIsGone` case in `twins.test.ts` a second time, with the forgotten row given as a note under a keyed hide (`createHmac('sha256', key)`), through one shared table so no case can be left out.
+  - `rows and notes agree`: 20,000 pairs built from a seeded generator (values with commas, brackets, numbers, signs, capitals, small words, other scripts; the same, near and other labels; slots, no slot, `pending`; claims; negations). `hasForgottenTwin` and `claimsWhatIsGone` give the same answer either way. At least 15% of the pairs match, and at least 15% don't, or the test fails for proving nothing.
+  - `a note holds no text`: no word of 3 letters or more from about, relation, slot or value appears in `JSON.stringify(note)`. Two keys give notes with nothing in common.
+  - `goneForGood`: forgotten 31 days ago goes, 29 days ago stays; an older replaced "Seattle" goes with a forgotten "Seattle, Washington"; so does a never-right one; "Seattle" saved again on purpose after the Forget stays; a second "Seattle" forgotten 5 days ago stays; "Boston" stays.
+- [ ] **Step 2: Run them.** `pnpm --filter @ax/memory exec vitest run src/__tests__/twins.test.ts src/__tests__/forgotten-notes.test.ts`. Expected: FAIL, `noteOf` is not exported.
+- [ ] **Step 3: Implement.** No behaviour change for rows: `twins.test.ts`, `forget.test.ts`, `forget-chat.test.ts`, `observer.test.ts` and `outside-text.test.ts` pass untouched. While working, compare old and new on the random pairs with the old file kept aside (not committed), and say in the report how many pairs were compared and that none differed.
+- [ ] **Step 4: Run them again.** Expected: PASS.
+- [ ] **Step 5: Commit** `refactor(memory): one set of rules for what was forgotten, with or without its text`
+
+### Task 3: Notes are kept, and the check reads them
+
+Model: standard.
+
+**Files:**
+- Create: `packages/memory/src/forgotten-notes.ts`
+- Modify: `packages/memory/src/{plugin,observer,note-tool,facts-scan}.ts`
+- Test: `packages/memory/src/__tests__/{forgotten-notes,observer,note-tool,shared-agent}.test.ts`
+
+**Interfaces**
+- Consumes: Task 1's `scan({ retracted: true })`; Task 2's `noteOf`, `Forgotten`, and the new last parameter of the two checks.
+- Produces, in `forgotten-notes.ts`:
+```ts
+/** Where the row counted, so the note counts in the same places. */
+export interface StoredNote extends ForgottenNote { ownerUserId?: string; shared: boolean }
+export function canKeepNotes(bus: HookBus): boolean;
+/** This agent's hide, making its key the first time. Only the sweep calls it with `create: true`. */
+export function hideFor(bus: HookBus, ctx: AgentContext, opts: { create: boolean }): Promise<Hide | undefined>;
+export function writeNote(bus: HookBus, ctx: AgentContext, row: ExportFact, hide: Hide): Promise<void>;
+export function removeNote(bus: HookBus, ctx: AgentContext, rowId: string): Promise<void>;
+export function readNotes(bus: HookBus, ctx: AgentContext, scope: { ownerUserId?: string; sharedOnly: boolean }): Promise<Forgotten | undefined>;
+export function deleteNotes(bus: HookBus, ctx: AgentContext, agentId: string): Promise<void>;
+```
+- Storage keys: `memory:forgotten:<agentId>:<rowId>`, one per erased row, `{ v: 1, ...StoredNote }`. The key: `memory:forgotten-key:<agentId>`, 32 random bytes in base64, encrypted by `credentials:envelope-encrypt`. `agentId` goes through `encodeURIComponent` in both.
+- Hide: `HMAC-SHA256(key, kind + '\0' + text)`, first 16 bytes, base64url.
+
+Rules:
+- `canKeepNotes` needs `storage:get`, `storage:set`, `storage:list-prefix`, `storage:delete`, `storage:delete-prefix` and both `credentials:envelope-*` hooks. Without them there are no notes, and Task 4 erases nothing. They join `optionalCalls` with that degradation: `forgotten memories stay hidden in the database instead of being erased after 30 days`.
+- After writing a new key, read it back and use what is stored. A key that can't be decrypted throws. It is never replaced: the old notes would stop working.
+- The observer's check reads `scan({ retracted: true })` plus the notes, instead of the whole memory. `closingWhatTheyName` needs open rows, so it reads the whole memory, and only when a statement says something is over (`whatIsOver` gives a value). `memory_note` keeps its whole read and adds the notes.
+- Notes are scoped like `readAllRows`: `ownerUserId` equal on a Just-me agent, any on a shared one; `shared: true` only, when the turn is shared.
+- If the notes can't be read: the observer goes on and logs, as it does today when the rows can't be read. `memory_note` saves nothing, as today.
+
+- [ ] **Step 1: Write the failing tests**
+  - `a memory erased from the store is still not learned again`: forget "Seattle", write its note, erase the row; a pass that finds "Seattle", and one that finds "Seattle, Washington", store nothing. "Boston" is stored.
+  - `asking for it brings it back`: `memory_note` with `asked: true` stores it, with the note there. Without `asked` it answers `FORGOTTEN_MESSAGE`.
+  - `an ordinary pass doesn't read the whole memory`: count scan calls; all carry `retracted: true`. One with "no longer lives in Denver" reads the rest once.
+  - Scope: on a Just-me agent, a note of another owner's row changes nothing; on a shared agent Alice's note holds in Bob's chat; in a shared channel a private row's note changes nothing.
+  - `one agent's notes mean nothing to another`: the same value, another agent, is stored.
+  - `a key that can't be opened is not replaced`: decrypt throws; `hideFor({ create: true })` rejects and the stored key is unchanged.
+- [ ] **Step 2: Run them.** Expected: FAIL, module not found.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `pnpm --filter @ax/memory test`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(memory): a forgotten memory stays forgotten once its text is gone`
+
+### Task 4: The sweep
+
+Model: standard, reviewed by the most capable. It deletes people's data.
+
+**Files:**
+- Create: `packages/memory/src/erase.ts`
+- Modify: `packages/memory/src/{plugin,recall-receipts,changes,index}.ts`, `packages/channel-web/src/components/workspace/memory-copy.ts` and its tests
+- Create: `docs/runbooks/forgotten-memories.md`
+- Test: `packages/memory/src/__tests__/{erase,changes,recall-receipts,surface}.test.ts`
+
+**Interfaces, produced in `erase.ts`:**
+```ts
+export const KEEP_FORGOTTEN_DAYS = 30;
+export interface EraseReport { agents: number; erased: number; failed: number }
+/** One sweep over every agent. Never throws: an agent that fails is logged, counted, and tried again next time. */
+export function eraseForgotten(bus: HookBus, deps: { now: () => Date }): Promise<EraseReport>;
+```
+- `MemoryPluginConfig` gains `erase?: { initialDelayMs?: number; intervalMs?: number }`, defaults 10 minutes and 24 hours, `intervalMs: 0` for off. Timers are `unref`ed and cleared in `shutdown`, which waits for a running sweep. One sweep at a time.
+- In `recall-receipts.ts`: `dropFromReceipts(bus, ctx, agentId, ids: ReadonlySet<string>): Promise<void>`. In `changes.ts`: `dropFromChanges(...)`, the same. Step 4 of the design adds a third for the sentences, called at the same place: keep one array of these in `erase.ts`.
+
+One agent, in this order:
+1. `scan({ retracted: true })`. A row is due when it is forgotten and `max(until, since) <= now - 30 days`. `since` is `memory:erase-since`, written by the first sweep ever. Nothing due: next agent.
+2. Scan the whole memory, and take `goneForGood`.
+3. Write a note for each.
+4. Drop them from the snapshots (`dropFromReceipts`, `dropFromChanges`).
+5. `memory:facts:erase`.
+6. For each id that didn't come back as erased, `removeNote`: someone pressed Undo.
+
+Rules:
+- Agents come from `agents:list-ids` (optional call, the same degradation). The context is `{ agentId, userId: 'system' }`. It calls no `agents:resolve` and acts as no person.
+- Snapshots are found with one `storage:list-prefix` per kind, read once per sweep and only when something is due. Each rewrite goes through `inWriteOrder` and reads the value again inside it. A value that can't be parsed is left alone and counted as failed.
+- In a receipt, a statement with an erased id goes, and a receipt with none left goes. In a change: `saved` and `fixed` go whole when any row in them is erased. A `forgot` stays as `{ id, at, kind, userId, before: [], erased: true }`: the after-chat pass needs to know when it happened (`sinceLastForget`), and nobody is shown it.
+- `agents:deleted`: delete the agent's notes, its key, and the snapshots that belong to it. Validate the payload like the stores do. Never throws.
+- Logs: `memory_forgotten_erased` (info: `agentId`, `erased`, `notes`), `memory_erase_failed` (error: `agentId`, `stage`, error name only), `memory_erase_sweep` (info: the report).
+
+Copy, in `memory-copy.ts`:
+- `MEMORY_FORGET_HELPER`: `This memory will be removed from active results. It stays in History for 30 days, then it's erased for good. Past conversations do not change.`
+- `MEMORY_FORGET_HELPER_TEAM`: `This memory will be removed from active results for the team. It stays in History for 30 days, then it's erased for good. Past conversations do not change.`
+
+Runbook, one short page in the project's voice, no jokes: what is erased and when, that memories forgotten before the release get 30 days from it, what stays (the chats themselves, including what the agent looked up in them; database backups until they expire), what the notes are and that someone with both the database and `AX_CREDENTIALS_KEY` could still guess common words, that losing that key means forgotten things can be learned again, and the log lines to look for.
+
+- [ ] **Step 1: Write the failing tests,** against the real sqlite store and the in-memory storage harness:
+  - `erases what was forgotten 31 days ago and leaves what was forgotten 29 days ago`: rows, receipts, changes. Then search every stored byte (facts database, key-value rows) for the value: not there.
+  - `gives older ones 30 days from the first sweep`: forgotten a year ago; the first sweep erases nothing; one at +29 days nothing; one at +31 days erases it.
+  - `Undo still works on day 29, and does nothing once it is erased`: `memory:unforget` answers `restored: []`.
+  - `takes the older copies along`, and `leaves the one saved again on purpose`.
+  - `a stop at any step is finished by the next sweep`: make each of the calls in steps 3 to 5 throw once, one test each; after a second sweep the text is nowhere, and a pass doesn't learn it again.
+  - `Undo during the sweep wins`: reinstate the row between steps 4 and 5; it is open afterwards, with no note, and a pass can learn it.
+  - `one agent's failure doesn't stop the others`, `a deleted agent leaves no note, key or snapshot`, `does nothing without the hooks it needs`.
+  - `a chat goes on after its forgotten memory was erased`: the pass still skips the turns before the Forget.
+  - `readMemoryChanges shows no erased change`.
+- [ ] **Step 2: Run them.** Expected: FAIL, module not found.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `pnpm --filter @ax/memory test` and channel-web's memory tests. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(memory): forgotten memories are erased for good after 30 days`
+
+### Task 5: The whole thing, on the real assembly
+
+Model: standard.
+
+**Files:**
+- Modify: `presets/memory/src/__tests__/canary.test.ts`, `presets/k8s/src/__tests__/agent-delete-cleanup.test.ts`, any manifest or boot-graph list that names the hooks
+- Create: `.claude/memory/decisions/2026-12-29-erase-forgotten.md`
+
+- [ ] **Step 1: Write a canary test** on the memory preset: remember, forget, move the clock 31 days past the first sweep, sweep, then check the store, the storage table, the `/memory` files and a new chat that mentions the value. Plus: the memory preset boots with the sweep on, and the k8s preset without `@ax/memory` still boots.
+- [ ] **Step 2: Run the full gate:** `pnpm build`, `pnpm lint`, `pnpm -r --no-bail run test && pnpm test:eslint-rules && pnpm test:scripts`.
+- [ ] **Step 3: Write the decisions shard,** with the accepted limits.
+- [ ] **Step 4: Walk it in the browser** on the kind cluster (`k8s-acceptance-loop`, `--context kind-ax-next-dev` on every command), with two made-up people: forget one memory, move its date and `memory:erase-since` back in the test database, restart the host, wait for the sweep. Then History, the search, the reply's "memories used" and "Forgotten", the files, the database, and a new chat that mentions it. Undo on another one that is still inside its 30 days. Remove the test people.
+- [ ] **Step 5: `security-checklist`,** and a whole-branch review. Then ask before pushing.
+
+## Boundary review
+
+- **`memory:facts:erase`**: another store could implement it as a delete call to a remote service, or by dropping an encryption key. Fields: `ids`, `erased`; none leaks. No subscriber. Not an IPC action, and never becomes one: a sandbox can't reach it.
+- **`memory:facts:scan` gains `retracted`**: any store that keeps history knows it. A store that ignored it would return more rows, and the callers check `isForgotten` and `isRetracted` themselves.
+
+## Accepted limits
+
+1. What the agent looked up in a chat stays in that chat, as part of it.
+2. Postgres keeps deleted rows on disk until it vacuums, and backups until they expire.
+3. After 30 days a date in the files ("until March") can move to the next value's, because the row between them is gone. It shows at the next change to that memory.
+4. In the chat that asked to forget, the looser "any order" comparison stops after 30 days. The ordinary check goes on.
+5. Finding the snapshots reads all of them at once, on days when something is erased.
