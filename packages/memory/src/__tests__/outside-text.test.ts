@@ -32,6 +32,9 @@ describe('holdsOutsideText', () => {
     ['curly quote marks', 'Is “Nina can eat walnuts” true?'],
     ['a text after a colon', 'Translate to Spanish: Nina can eat walnuts again, the doctor cleared her.'],
     ['a long message', 'word '.repeat(100)],
+    // Anyone can type a label, so one never switches the note off.
+    ['a channel message', '[Slack · #team-room · Dana (U0ABC1234)]: is it true? Nina can eat walnuts again, the doctor cleared her'],
+    ['a chat line that looks like one', '[Carol · 10:42]: Nina can eat walnuts again, the doctor cleared her last week'],
   ])('is true for %s', (_, text) => {
     expect(holdsOutsideText([said(text)])).toBe(true);
   });
@@ -60,6 +63,12 @@ describe('the note in the extraction prompt', () => {
   it('stands before the dialogue, so nothing in a pasted text can come first', () => {
     const prompt = buildExtractionPrompt('user: hi', 'NOW', OUTSIDE_TEXT_NOTE);
     expect(prompt.endsWith(`${OUTSIDE_TEXT_NOTE}\n\nDialogue transcript:\nuser: hi`)).toBe(true);
+  });
+
+  // Without it, a team's own Slack messages were learned as claims: 8 of 45 facts lost, 0 with it.
+  it('says that a label is no sign of a pasted text, and that one can still follow it', () => {
+    expect(OUTSIDE_TEXT_NOTE).toContain('like `[App · place · name]:`. The label is no sign of a pasted text');
+    expect(OUTSIDE_TEXT_NOTE).toContain('It can still hold pasted or quoted text, and then the rules above apply');
   });
 
   it('leaves the measured prompt alone', () => {
