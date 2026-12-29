@@ -62,6 +62,16 @@ describe('noteOf', () => {
     expect(noteOf(over, keyedHide('one'))).not.toHaveProperty('slot');
   });
 
+  it('says so when the row was marked never right, and only then', () => {
+    const until = '2026-11-20T10:00:00.000Z';
+    const { neverRight, ...rest } = noteOf({ ...HOME, until, neverTrue: true }, keyedHide('one'));
+    expect(neverRight).toBe(true);
+    expect(rest).toEqual(noteOf({ ...HOME, until }, keyedHide('one')));
+    for (const row of [{ ...HOME, until }, { ...HOME, neverTrue: true }, HOME]) {
+      expect(noteOf(row, keyedHide('one'))).not.toHaveProperty('neverRight');
+    }
+  });
+
   it('holds no text', () => {
     const rows: TwinCandidate[] = [
       HOME,
@@ -103,13 +113,14 @@ describe('the checks, on a row and on what is left of it', () => {
   it('rows and notes agree', () => {
     const pairs = randomPairs(20261229, 20_000);
     const differs: unknown[] = [];
-    const matches = { said: 0, claimed: 0 };
+    const matches = { said: 0, claimed: 0, neverRight: 0 };
     for (const { statement, row } of pairs) {
       const left = erased([row], hide);
       const said = [hasForgottenTwin(statement, [row]), hasForgottenTwin(statement, [], left)];
       const claimed = [claimsWhatIsGone([row])(statement), claimsWhatIsGone([], left)(statement)];
       if (said[0]) matches.said += 1;
       if (claimed[0]) matches.claimed += 1;
+      if (claimed[0] && row.neverTrue) matches.neverRight += 1;
       if (said[0] !== said[1] || claimed[0] !== claimed[1]) differs.push({ statement, row, said, claimed });
     }
     expect(differs.slice(0, 5)).toEqual([]);
@@ -117,6 +128,17 @@ describe('the checks, on a row and on what is left of it', () => {
     for (const share of [matches.said / pairs.length, matches.claimed / pairs.length]) {
       expect(share).toBeGreaterThan(0.15);
       expect(share).toBeLessThan(0.85);
+    }
+    expect(matches.neverRight).toBeGreaterThan(1_000);
+  });
+
+  it('a never-right note counts for claims only', () => {
+    const row: PriorRow = { ...HOME, value: 'Seattle', until: '2026-11-20T10:00:00.000Z', neverTrue: true };
+    const said = { ...HOME, value: 'Seattle, WA' };
+    const claim = { about: 'carol', relation: 'claimed', value: 'in an email: they moved to Seattle, WA' };
+    for (const [rows, left] of [[[row], undefined], [[], erased([row], hide)]] as const) {
+      expect(hasForgottenTwin(said, rows, left)).toBe(false);
+      expect(claimsWhatIsGone(rows, left)(claim)).toBe(true);
     }
   });
 

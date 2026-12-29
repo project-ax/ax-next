@@ -274,6 +274,8 @@ export interface ForgottenNote {
   label: string[];
   /** What {@link claimsWhatIsGone} compares. No `about` when that is a person who uses the agent. */
   claim: { words: string[]; about?: string[] };
+  /** Marked never right, not forgotten: only {@link claimsWhatIsGone} counts it, as it did the row. */
+  neverRight?: true;
 }
 
 /** Forgotten things to compare with, and how their text was hidden. */
@@ -336,7 +338,7 @@ function fold(row: TwinCandidate, hide: Hide = plain): Folded {
  * A note outlives its row, and can't be made again. So a change to how text is
  * taken apart here makes the notes already kept miss what they should know.
  */
-export function noteOf(row: TwinCandidate, hide: Hide): ForgottenNote {
+export function noteOf(row: PriorRow, hide: Hide): ForgottenNote {
   const overSlot = overSlotOf(row);
   const hidden = (all: readonly string[]): string[] => all.map((word) => hide('word', word));
   return {
@@ -349,6 +351,7 @@ export function noteOf(row: TwinCandidate, hide: Hide): ForgottenNote {
       words: hidden(parts(saidIn(row, APP))),
       ...(isPersonSubject(row.about) ? {} : { about: hidden(words(relationKey(row.about))) }),
     },
+    ...(isRetracted(row) ? { neverRight: true } : {}),
   };
 }
 
@@ -525,7 +528,7 @@ export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorR
   if (rows.some((row) => isForgotten(row) && saysAgain(said, noteOf(row, plain)))) return true;
   if (erased === undefined) return false;
   const hidden = noteOf(statement, erased.hide);
-  return erased.notes.some((note) => saysAgain(hidden, note));
+  return erased.notes.some((note) => note.neverRight !== true && saysAgain(hidden, note));
 }
 
 /**

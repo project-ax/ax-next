@@ -38,24 +38,23 @@ export function erased(rows: readonly PriorRow[], hide: Hide): Forgotten {
 
 const hide = keyedHide('a key for the tests');
 
-/** The two checks, on rows and on what is left of them. A row that isn't gone stays a row. */
+/** What a person took back. The rest, open or replaced, leaves no note. */
+const isGone = (row: PriorRow): boolean => isForgotten(row) || isRetracted(row);
+
+const split = (rows: readonly PriorRow[]): [PriorRow[], Forgotten] => [
+  rows.filter((row) => !isGone(row)),
+  erased(rows.filter(isGone), hide),
+];
+
+/** The two checks, on rows and on what is left of them. */
 export const WAYS = [
   { way: 'its row is there', hasForgottenTwin, claimsWhatIsGone },
   {
     way: 'only a note is left',
     hasForgottenTwin: (statement: TwinCandidate, rows: readonly PriorRow[]): boolean =>
-      hasForgottenTwin(
-        statement,
-        rows.filter((row) => !isForgotten(row)),
-        erased(rows.filter(isForgotten), hide),
-      ),
-    claimsWhatIsGone: (rows: readonly PriorRow[]): ((claim: TwinCandidate) => boolean) => {
-      const isGone = (row: PriorRow): boolean => isForgotten(row) || isRetracted(row);
-      return claimsWhatIsGone(
-        rows.filter((row) => !isGone(row)),
-        erased(rows.filter(isGone), hide),
-      );
-    },
+      hasForgottenTwin(statement, ...split(rows)),
+    claimsWhatIsGone: (rows: readonly PriorRow[]): ((claim: TwinCandidate) => boolean) =>
+      claimsWhatIsGone(...split(rows)),
   },
 ];
 
@@ -112,9 +111,10 @@ export interface Pair {
 }
 
 /**
- * `count` pairs of something said now and a row somebody forgot, the same ones
- * for the same seed. Half of what is said is the forgotten value, or that value
- * with a few changes; the rest has nothing to do with it.
+ * `count` pairs of something said now and a row somebody forgot or, one in
+ * five, marked never right. The same ones for the same seed. Most of what is
+ * said is the value of that row, or that value with a few changes; the rest has
+ * nothing to do with it.
  */
 export function randomPairs(seed: number, count: number): Pair[] {
   const below = randomBelow(seed);
@@ -157,18 +157,19 @@ export function randomPairs(seed: number, count: number): Pair[] {
     if (oneIn(3)) gone.value = reworded(gone.value);
 
     const said = { about: pick(ABOUTS), relation: pick(pick(LABELS)), value: pick(VALUES) };
-    if (!oneIn(4)) said.about = gone.about;
+    if (!oneIn(6)) said.about = gone.about;
     if (!oneIn(3)) said.relation = oneIn(2) ? gone.relation : pick(labels);
     if (!oneIn(4)) {
       said.value = gone.value;
       for (let changes = below(3); changes > 0; changes -= 1) said.value = reworded(said.value);
     }
     // How a pasted text says it: filed under who wrote it, with the subject in the sentence.
-    if (oneIn(4)) {
+    if (oneIn(5)) {
       said.value = `in an email: ${gone.about.replace(/_/g, ' ')} ${said.relation.replace(/_/g, ' ')} ${said.value}`;
       said.relation = 'claimed';
       said.about = pick(['carol', gone.about]);
     }
-    return { statement: slotted(said), row: { ...slotted(gone), until: '2026-11-20T10:00:00.000Z' } };
+    const row: PriorRow = { ...slotted(gone), until: '2026-11-20T10:00:00.000Z' };
+    return { statement: slotted(said), row: oneIn(5) ? { ...row, neverTrue: true } : row };
   });
 }
