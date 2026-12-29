@@ -13,7 +13,7 @@
  *     pnpm --filter @ax/memory build
  *     OPENROUTER_API_KEY=... node packages/memory/scripts/negation-eval.mjs [model]
  *
- * `model` defaults to the one the prompt's fingerprint is measured with.
+ * `model` defaults to the one the product learns with, called the same way.
  *
  * Per case it prints every extracted fact as KEPT or DROPPED, then flags:
  * - LEAK: a negation case where a kept fact's predicate maps to a profile
@@ -21,9 +21,10 @@
  * - OVER-DROP: a control case where a dropped fact held the value word.
  * Exit code is 1 when anything is flagged.
  */
-import { buildExtractionPrompt, EXTRACTION_MODEL_ID, EXTRACTION_SYSTEM_PROMPT } from '../dist/extraction-prompt.js';
+import { DEFAULT_MEMORY_OPS_MODEL } from '../dist/plugin.js';
+import { buildExtractionPrompt, EXTRACTION_SYSTEM_PROMPT } from '../dist/extraction-prompt.js';
 import { parseFacts } from '../dist/extract.js';
-import { isNegatedFact, negationIndex } from '../dist/negation.js';
+import { isNegatedFact, negationIndex, statesNegation } from '../dist/negation.js';
 import { deriveSlot } from '../dist/slots.js';
 
 const CASES = [
@@ -49,7 +50,7 @@ if (!key) {
   console.error('Set OPENROUTER_API_KEY to run the live eval. (We only spend your money when asked.)');
   process.exit(2);
 }
-const model = process.argv[2] ?? EXTRACTION_MODEL_ID;
+const model = process.argv[2] ?? DEFAULT_MEMORY_OPS_MODEL.replace(/^openrouter\//, '');
 
 async function extract(dialogue) {
   const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -59,6 +60,7 @@ async function extract(dialogue) {
       model,
       temperature: 0.2,
       max_tokens: 4096,
+      reasoning: { effort: 'minimal' },
       messages: [
         { role: 'system', content: EXTRACTION_SYSTEM_PROMPT },
         { role: 'user', content: buildExtractionPrompt(dialogue, new Date().toISOString()) },
@@ -89,7 +91,7 @@ for (const [said, word, negated] of CASES) {
     const drop = isNegatedFact(fact, index);
     const holdsWord = fact.object.toLowerCase().includes(word);
     let flag = '';
-    if (negated && !drop && holdsWord && deriveSlot(fact.predicate) !== null) flag = '  <-- LEAK';
+    if (negated && !drop && holdsWord && deriveSlot(fact.predicate) !== null && !statesNegation(fact.object)) flag = '  <-- LEAK';
     if (!negated && drop && holdsWord) flag = '  <-- OVER-DROP';
     if (flag !== '') flagged += 1;
     console.log(`  ${drop ? 'DROPPED' : 'KEPT   '} ${fact.subject} | ${fact.predicate} | ${fact.object}${flag}`);

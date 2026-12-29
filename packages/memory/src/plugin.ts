@@ -85,6 +85,7 @@ import {
   readRecallReceipts,
 } from './recall-receipts.js';
 import { forgottenHere, heedForgets, readMemoryChanges } from './changes.js';
+import { OUTSIDE_TEXT_NOTE, outsideTextNote } from './outside-text.js';
 import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
@@ -212,18 +213,22 @@ export const MEMORY_MOUNT_WITHHELD_EVENT = 'memory_mount_withheld';
  * The model every memory operation runs on — design §3.0's extractor, pinned.
  *
  * A `provider/model-id` REF: `parseModelRef` splits on the FIRST slash, so the
- * provider is `openrouter` and the model id is `z-ai/glm-5.3-flash:nitro`. A
+ * provider is `openrouter` and the model id is `meta/muse-ember-1.1:nitro`. A
  * two-slash value is expected here.
  *
  * **Pinned, not inherited from the calling agent.** The extractor is worth
  * ~57 points (gpt-4.1-nano 26.0% vs glm-5.3-flash 83-88% on identical
  * questions and answerer), so letting it follow whatever model a user picked
  * for chat would make memory quality unstatable — and would silently move it
- * every time somebody changed their chat model. Same call `@ax/memory-strata`
- * (deleted in TASK-608) made on 2026-09-14, and the same model, which is the one every number in
- * the design was measured on.
+ * every time somebody changed their chat model.
+ *
+ * Muse Ember since 2026-12-28, for glm-5.3-flash, which every older number in
+ * the design was measured on. Over 300 LongMemEval chats the answer was still
+ * in memory for 290 of them, 294 with GLM's saved facts, and 283 with Haiku
+ * 5.5. `extraction-prompt.ts`'s `EXTRACTION_MODEL_ID` stays GLM: it names
+ * those saved facts, not this.
  */
-export const DEFAULT_MEMORY_OPS_MODEL = 'openrouter/z-ai/glm-5.3-flash:nitro';
+export const DEFAULT_MEMORY_OPS_MODEL = 'openrouter/meta/muse-ember-1.1:nitro';
 
 /**
  * Hard deadline for the extraction round trip, retry included.
@@ -238,11 +243,10 @@ export const DEFAULT_OBSERVER_TIMEOUT_MS = 30_000;
  * Deliberation level for the extraction call.
  *
  * `minimal` because this is a schema-constrained extraction job with a hard
- * deadline, and GLM reasons by DEFAULT: `@ax/memory-strata` (since deleted,
- * TASK-608) measured p50 ~3.4s
- * with the field absent versus ~865ms with it. Blowing the deadline degrades
- * silently (a dropped batch), which is precisely the failure mode that hides a
- * slow model.
+ * deadline, and Muse Ember reasons at its HIGHEST setting when the field is
+ * absent. With it: p50 1.9s, p95 2.8s, slowest 8.7s over 300 chats. Blowing the
+ * deadline degrades silently (a dropped batch), which is precisely the failure
+ * mode that hides a slow model.
  */
 const MEMORY_OPS_REASONING = 'minimal' as const;
 
@@ -2142,6 +2146,8 @@ async function observeMessages(
   const { llmCall, record, priorRows, retractedValue, retractedRows, ownerUserId, speakerScope, speakerNames } = deps;
   return runObserver({
     messages: await deps.readable(filterDialogue(messages)),
+    // The runner sends the text of these and not which tools ran.
+    note: OUTSIDE_TEXT_NOTE,
     llmCall,
     record,
     priorRows,
@@ -2247,13 +2253,15 @@ async function runConversationPass(
       cfg.pendingCursors.get(conversationId) ?? 0,
     );
     let rawTurns: unknown[];
+    let origin: unknown;
     try {
-      const read = await bus.call<{ conversationId: string; userId: string }, { turns?: unknown } | null>(
+      const read = await bus.call<{ conversationId: string; userId: string }, { conversation?: { origin?: unknown }; turns?: unknown } | null>(
         CONVERSATIONS_GET_HOOK,
         ctx,
         { conversationId, userId },
       );
       rawTurns = Array.isArray(read?.turns) ? (read.turns as unknown[]) : [];
+      origin = read?.conversation?.origin;
     } catch (err) {
       if (!(trigger === 'chat-end' && err instanceof PluginError && err.code === 'not-found')) throw err;
       rawTurns = [];
@@ -2301,6 +2309,8 @@ async function runConversationPass(
     const result = await runTurnObserver({
       context,
       fresh,
+      // Of the whole chat: a later reply can still repeat what a tool said.
+      note: outsideTextNote(rawTurns, origin),
       llmCall,
       record,
       priorRows,

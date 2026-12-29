@@ -110,14 +110,18 @@ export const EXTRACTION_SYSTEM_PROMPT = [
  * The per-batch user message. `now` is the extractor's clock; `dialogue` is
  * the filtered transcript (see `transcript.ts` — user and assistant turns
  * only, string content only).
+ *
+ * `note` is not part of the pinned prompt: a chat that can hold outside text
+ * gets one (`outside-text.ts`), and without it this is the measured text.
  */
-export function buildExtractionPrompt(dialogue: string, now: string): string {
+export function buildExtractionPrompt(dialogue: string, now: string, note?: string): string {
   return [
     `Current time: ${now}`,
     "",
     "Reply with ONLY a JSON object of exactly this shape (no prose, no code fences):",
     '{"facts": [{"network": "world" | "experience" | "opinion", "subject": "<snake_case entity>", "predicate": "<snake_case relation>", "object": "<concise statement>", "validStart": "<ISO-8601 UTC date-time>", "invalidatesPrevious": <true|false>}]}',
     "",
+    ...(note !== undefined ? [note, ""] : []),
     "Dialogue transcript:",
     dialogue,
   ].join("\n");
@@ -152,8 +156,9 @@ export const EXTRACTION_PROMPT_FINGERPRINT = 'e7466bf4';
 
 /**
  * The bare model id the cache fingerprint is measured with (dem-memory's
- * `DEFAULT_EXTRACT_MODEL`). NOT a `provider/model-id` ref — see
- * `DEFAULT_MEMORY_OPS_MODEL` in `observer.ts` for the routed form.
+ * `DEFAULT_EXTRACT_MODEL`). It names the bench's saved facts, so it stays
+ * what they were made with. NOT the model production learns with: that's
+ * `DEFAULT_MEMORY_OPS_MODEL` in `plugin.ts`.
  */
 export const EXTRACTION_MODEL_ID = 'z-ai/glm-5.3-flash:nitro';
 

@@ -60,8 +60,11 @@
  * a plain object with it.
  */
 
+import { isPersonSubject } from './audience.js';
+import { statesNegation } from './negation.js';
+import { isClaim } from './outside-text.js';
 import { isForgotten, isRetracted, sameValue } from './profile.js';
-import { PENDING_SLOT } from './slots.js';
+import { PENDING_SLOT, deriveSlot } from './slots.js';
 
 /** Provenance tiers that suppress an extracted twin. */
 const HIGHER_TIERS: ReadonlySet<string> = new Set(['agent', 'human']);
@@ -89,6 +92,8 @@ export interface TwinCandidate {
 export interface PriorRow extends TwinCandidate {
   /** Absent means unknown, and unknown is never trusted as a higher tier. */
   provenance?: string;
+  /** When it became true, as far as anyone knows. */
+  when?: string;
   /** Set when the row is closed (fixed, forgotten, replaced). Absent = active. */
   until?: string;
   /** The row that replaced this one. Absent on a closed row a person retracted. */
@@ -158,11 +163,32 @@ function contextWords(row: TwinCandidate): string[] {
   return [...words(relationKey(row.relation)), ...words(row.about)];
 }
 
+/** The words a claim says where it was made with, and nothing else. */
+const WHERE_WORDS =
+  /(?<![\p{L}\p{N}])(?:in|on|from|via|an?|the|user|assistant|pasted|quoted|forwarded|shared|sent|read|e-?mail|letter|message|text|web ?page|web ?site|page|post|chat|log|file|document|note|article|thread|channel|dm|comment|ticket|newsletter)(?![\p{L}\p{N}])/giu;
+
+/** An app it can come from, and one that only says what kind of message it was: "in a Slack thread", not "from Slack". */
+const APP = /(?<![\p{L}\p{N}])(?:slack|teams|discord|whatsapp|telegram|linkedin|gmail|outlook|notion)(?![\p{L}\p{N}])/giu;
+const APP_MESSAGE = new RegExp(`${APP.source}(?=\\s(?:thread|channel|dm|message|post|chat|comment|page))`, 'giu');
+
+/**
+ * A row's value, for comparing by words. A claim starts with where it was made
+ * ("in an email the user pasted: …"), and two claims that share only that say
+ * different things. Any other word there stays, so what was forgotten can't
+ * come back by standing in front of the colon.
+ */
+function saidIn(row: TwinCandidate, app: RegExp = APP_MESSAGE): string {
+  if (!isClaim(row.relation)) return row.value;
+  return row.value.replace(/^\s*(?:in|on|from|via)\s[^:\n]{0,80}:\s/iu, (where) =>
+    where.replace(app, ' ').replace(WHERE_WORDS, ' '),
+  );
+}
+
 /** The shared-value-words half of the rule, for two rows about one subject. */
 function sharesValue(statement: TwinCandidate, prior: TwinCandidate): boolean {
   const exclude = new Set([...contextWords(statement), ...contextWords(prior)]);
-  const mine = valueWords(statement.value, exclude);
-  const theirs = valueWords(prior.value, exclude);
+  const mine = valueWords(saidIn(statement), exclude);
+  const theirs = valueWords(saidIn(prior), exclude);
   let shared = 0;
   for (const w of theirs) if (mine.has(w)) shared += 1;
   // Two shared words — or, when either value has only one, that one. A single
@@ -194,10 +220,12 @@ export function hasActiveTwin(statement: TwinCandidate, prior: readonly PriorRow
  * 2026-09-28: "observer checks at write"), with the same twin rule as
  * everything above and `profile.ts`'s `isRetracted` as the one retraction
  * rule. Tier-blind: an extracted row Fixed as never right is as retracted as
- * an agent note.
+ * an agent note. One that only says what is over also counts under another
+ * label for its slot ({@link foldInItsSlot}).
  */
 export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorRow[]): boolean {
-  return rows.some((row) => isRetracted(row) && sameFact(statement, row));
+  const said = foldInItsSlot(statement);
+  return rows.some((row) => isRetracted(row) && (sameFact(statement, row) || sameWithDetail(said, foldInItsSlot(row))));
 }
 
 /*
@@ -234,6 +262,16 @@ function fold(row: TwinCandidate): Folded {
     relation: relationKey(row.relation),
     value: sameValue(row.value),
   };
+}
+
+/**
+ * The same, with the slot its label has when the value only says what is over:
+ * the observer stores some of those without one (`closingWhatTheyName`), and
+ * decides which only after it has compared them with what was forgotten.
+ */
+function foldInItsSlot(row: TwinCandidate): Folded {
+  const slot = row.slot === undefined && statesNegation(row.value) ? deriveSlot(row.relation) : null;
+  return fold(slot === null ? row : { ...row, slot });
 }
 
 /** The same slot, or the same relation: `lives in` and `resides_in` are both `lives_in`. */
@@ -381,14 +419,71 @@ function sameSentence(a: TwinCandidate, b: TwinCandidate): boolean {
  */
 export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorRow[]): boolean {
   const said = fold(statement);
+  const saidInItsSlot = foldInItsSlot(statement);
   return rows.some((row) => {
     if (!isForgotten(row)) return false;
     const forgotten = fold(row);
-    if (sameWithDetail(said, forgotten)) return true;
+    if (sameWithDetail(said, forgotten) || sameWithDetail(saidInItsSlot, foldInItsSlot(row))) return true;
     if (said.slot !== undefined || forgotten.slot !== undefined) return false;
     if (sameSentence(statement, row)) return true;
     return sameQuestion(said, forgotten) && oneHoldsTheOther(statement, row);
   });
+}
+
+/**
+ * Whether a claim (`outside-text.ts`) says again what the person FORGOT, or
+ * said was NEVER right. It is filed under whoever wrote the text, so the rules
+ * above, which go by subject and label, can't see it: "nina | allergic_to |
+ * walnuts" comes back as "carol | claimed | in an email: Nina is allergic to
+ * walnuts".
+ *
+ * So it goes by words: every one of the value's, and one of the subject's,
+ * unless that is a person who uses the agent, whom a text calls anything ("the
+ * customer"). This drops too much sooner than too little: with a home in Leeds
+ * forgotten, "the Leeds office opens in March" is dropped too. What is lost is
+ * what somebody else said.
+ *
+ * The rows are read once, not once per claim: an agent can have thousands.
+ * What app a forgotten claim came from is no part of what it said.
+ */
+export function claimsWhatIsGone(rows: readonly PriorRow[]): (claim: TwinCandidate) => boolean {
+  const none: ReadonlySet<string> = new Set();
+  const gone = rows
+    .filter((row) => isForgotten(row) || isRetracted(row))
+    .map((row) => ({
+      value: parts(saidIn(row, APP), none),
+      about: isPersonSubject(row.about) ? undefined : words(relationKey(row.about)),
+    }))
+    .filter(({ value }) => value.length > 0);
+  return (claim) => {
+    const said = new Set([...parts(saidIn(claim), none), ...words(claim.about)]);
+    return gone.some(
+      ({ value, about }) =>
+        value.every((word) => said.has(word)) && (about === undefined || about.some((word) => said.has(word))),
+    );
+  };
+}
+
+/** Slots where the first words can stand for the whole: "Acme" for "Acme Corp", "Samantha" for "Samantha Lee". */
+const FIRST_WORDS_NAME_IT: ReadonlySet<string> = new Set(['works_at', 'name']);
+
+/** What can follow a name without making it another one: "Denver since May", "Denver but visits often". */
+const GOES_ON = /^(?:[,;]\s|\s?\(|\s(?:since|as of|after|because|due|area|with|for|and|or|but)\b)/;
+
+/**
+ * Whether what a statement says is over (`negation.ts`'s `whatIsOver`) is this
+ * stored value: the same, or one of the two with some detail after it. "Denver"
+ * is "Denver, Colorado". "North London" isn't "London", and one of a list isn't
+ * the list: who stops coaching can still teach.
+ *
+ * When in doubt it isn't. A value that is left can be corrected, and one closed
+ * by mistake is a true fact gone.
+ */
+export function namesValue(named: string, value: string, slot: string): boolean {
+  const stored = sameValue(value).replace(/^(?:an?|the) /, '');
+  if (named === stored || opens(stored, named, GOES_ON)) return true;
+  if (!COMMA_ADDS_DETAIL.has(slot) && /[,;/&]|\s(?:and|or)\s/.test(stored)) return false;
+  return opens(named, stored, FIRST_WORDS_NAME_IT.has(slot) ? /^\s/ : /^(?:[,;]\s|\s?\()/);
 }
 
 /**

@@ -17,6 +17,7 @@ import { buildBatchKey } from '../observer.js';
 import { EXTRACTION_SYSTEM_PROMPT } from '../extraction-prompt.js';
 import { OBSERVER_FAILED_EVENT, NO_CREDENTIAL_EVENT, OBSERVER_RUN_EVENT } from '../failure.js';
 import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
+import type { PriorRow } from '../twins.js';
 import {
   ALICE,
   BOB,
@@ -129,8 +130,8 @@ describe('the observer records what chat:end produced', () => {
     // passes every other test in the file.
     //
     // `reasoningEffort` is pinned for the same reason and it is load-bearing:
-    // GLM reasons by default (~3.4s p50 vs ~865ms with `minimal`), and the
-    // whole 30s-deadline argument rests on the cheap setting. Dropping it is
+    // the model reasons at its highest setting when nobody says otherwise, and
+    // the whole 30s-deadline argument rests on the cheap one. Dropping it is
     // exactly the silent latency drift the timeout would then start eating.
     const h = await withLlm(() => reply(extraction([fact()])));
     await chatEnd(h);
@@ -138,7 +139,7 @@ describe('the observer records what chat:end produced', () => {
     const call = h.llmCalls[0];
     expect(call?.system).toBe(EXTRACTION_SYSTEM_PROMPT);
     expect(call?.reasoningEffort).toBe('minimal');
-    expect(call?.model).toBe('z-ai/glm-5.3-flash:nitro');
+    expect(call?.model).toBe('meta/muse-ember-1.1:nitro');
     // The dialogue rides the USER message, never the system prompt — the
     // system half is fixed text and must stay untrusted-content-free.
     expect(call?.system).not.toContain('I moved to Boston');
@@ -508,6 +509,153 @@ describe('the observer derives slots through the same normalizer', () => {
     expect(first.closed_by).toBe(second.id);
     const { statements } = await h.recall({ limit: 20 });
     expect(statements.map((s) => s.value)).toEqual(['Cambridge']);
+  });
+
+  // Muse Ember writes this for "I no longer live in Denver" (2 of 84 live runs).
+  it('a value that says the negation itself closes nothing', async () => {
+    const h = await withLlm((_input, call) =>
+      reply(
+        extraction([
+          fact({
+            object: call === 1 ? 'Boston' : 'no longer lives in Denver',
+            validStart: call === 1 ? JAN : '2023-06-01T09:00:00Z',
+          }),
+        ]),
+      ),
+    );
+
+    await chatEnd(h);
+    await chatEnd(h, {
+      messages: [...DIALOGUE, { role: 'user', content: 'I no longer live in Denver, by the way.' }],
+    });
+
+    const rows = readRows(h.databasePath);
+    expect(rows.find((r) => r.value === 'Boston')?.valid_end).toBe('9999-12-31T23:59:59.999Z');
+    expect(rows.find((r) => r.value === 'no longer lives in Denver')?.slot).toBeNull();
+  });
+
+  const learnThen = async (before: string, after: string[]) => {
+    const h = await withLlm((_input, call) =>
+      reply(
+        extraction(
+          (call === 1 ? [before] : after).map((object) =>
+            fact({ object, validStart: call === 1 ? JAN : '2023-06-01T09:00:00Z' }),
+          ),
+        ),
+      ),
+    );
+    await chatEnd(h);
+    await chatEnd(h, { messages: [...DIALOGUE, { role: 'user', content: 'I left Denver, by the way.' }] });
+    const { statements } = await h.recall({ limit: 20 });
+    return statements.map((s) => s.value).sort();
+  };
+
+  it.each([
+    ['Denver', 'no longer lives in Denver'],
+    ['Denver, Colorado', 'no longer lives in Denver'],
+    ['Denver', "doesn't live in Denver, Colorado anymore"],
+  ])('but it closes the value it names: %s, then "%s"', async (before, after) => {
+    expect(await learnThen(before, [after])).toEqual([after]);
+  });
+
+  it('and one that names nothing closes what is there', async () => {
+    expect(await learnThen('Denver', ["doesn't live there anymore"])).toEqual(["doesn't live there anymore"]);
+  });
+
+  // "Not working at the moment" is no answer to what somebody's profession is.
+  it('but not a role', async () => {
+    const h = await withLlm((_input, call) =>
+      reply(extraction([fact({ predicate: 'occupation', object: call === 1 ? 'nurse' : 'not working at the moment', validStart: call === 1 ? JAN : '2023-06-01T09:00:00Z' })])),
+    );
+    await chatEnd(h);
+    await chatEnd(h, { messages: [...DIALOGUE, { role: 'user', content: 'I am not working at the moment.' }] });
+    const { statements } = await h.recall({ limit: 20 });
+    expect(statements.map((s) => s.value).sort()).toEqual(['not working at the moment', 'nurse']);
+  });
+
+  it('nor a job that is newer: then it is over itself', async () => {
+    const h = await withLlm(() => reply(extraction([fact({ predicate: 'employer', object: 'not currently employed', validStart: JAN })])));
+    await engineRecord(h.bus, h.ctx(), [
+      { about: `user:${ALICE}`, relation: 'works_at', slot: 'works_at', value: 'Acme', when: '2023-06-01T09:00:00.000Z', provenance: 'extracted', ownerUserId: ALICE },
+    ]);
+    await chatEnd(h, { messages: [...DIALOGUE, { role: 'user', content: 'I was not employed in January.' }] });
+    const { statements } = await h.recall({ limit: 20 });
+    expect(statements.map((s) => s.value)).toEqual(['Acme']);
+  });
+
+  // The slot comes off before the forgotten rows are compared, and back on after.
+  it.each([
+    ['not currently employed', 'works_at', 'employer', 'Acme'],
+    ['no longer lives in Denver', 'lives_in', 'resides_in', 'Denver'],
+  ])('and "%s", once forgotten, stays away under another label', async (object, first, later, before) => {
+    const h = await withLlm((_input, call) => reply(extraction([fact({ predicate: call === 1 ? first : later, object })])));
+    await engineRecord(h.bus, h.ctx(), [
+      { about: `user:${ALICE}`, relation: first, slot: first, value: before, when: '2022-01-01T00:00:00.000Z', provenance: 'extracted', ownerUserId: ALICE },
+    ]);
+    await chatEnd(h, { messages: [...DIALOGUE, { role: 'user', content: `To note: ${object}.` }] });
+    const learned = (await h.recall({ limit: 20 })).statements;
+    expect(learned.map((s) => s.value)).toEqual([object]);
+    await h.forget({ ids: [learned[0]!.id] });
+    await chatEnd(h, { messages: [...DIALOGUE, { role: 'user', content: `Again: ${object}.` }] });
+    expect((await h.recall({ limit: 20 })).statements.map((s) => s.value)).toEqual([before]);
+  });
+
+  it('and once marked never right, it stays away when the agent says it under another label', async () => {
+    const object = 'no longer lives in Denver';
+    const h = await withLlm((_input, call) => reply(extraction([fact({ predicate: call === 1 ? 'lives_in' : 'resides_in', object })])));
+    await chatEnd(h, { messages: [...DIALOGUE, { role: 'user', content: `To note: ${object}.` }] });
+    const [learned] = (await h.recall({ limit: 20 })).statements;
+    await h.correct({ id: learned!.id, about: learned!.about, relation: 'lives_in', value: 'Boston', reason: 'never-right' });
+    await chatEnd(h, { messages: [{ role: 'user', content: 'What do you know about me?' }, { role: 'assistant', content: `To note: ${object}.` }] });
+    expect((await h.recall({ limit: 20 })).statements.map((s) => s.value)).toEqual(['Boston']);
+  });
+
+  // What is stored before, and what is left once "no longer lives in Denver" was learned.
+  const seedThenLeave = async (stored: Array<Partial<PriorRow> & { value: string }>) => {
+    const h = await withLlm(() =>
+      reply(extraction([fact({ object: 'no longer lives in Denver', validStart: '2023-06-01T09:00:00Z' })])),
+    );
+    for (const row of stored) {
+      await engineRecord(h.bus, h.ctx(), [
+        { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', when: JAN, provenance: 'extracted', ownerUserId: ALICE, ...row } as never,
+      ]);
+    }
+    await chatEnd(h, { messages: [...DIALOGUE, { role: 'user', content: 'I left Denver, by the way.' }] });
+    const { statements } = await h.recall({ limit: 20 });
+    return statements.map((s) => s.value).sort();
+  };
+
+  it.each([
+    ["someone else's", { value: 'Boston', about: 'nina' }, ['Boston', 'no longer lives in Denver']],
+    ['one about something else', { value: 'Acme', relation: 'works_at', slot: 'works_at' }, ['Acme', 'no longer lives in Denver']],
+    ['one that is over', { value: 'Boston', when: '2022-01-01T00:00:00.000Z' }, ['no longer lives in Denver']],
+  ])('goes by what is stored there now, not by %s', async (_which, other, left) => {
+    expect(await seedThenLeave([other, { value: 'Denver' }])).toEqual(left);
+  });
+
+  // A shared turn can't see a private home, and in the slot it would close it.
+  it('gets no slot when nothing is stored there', async () => {
+    const h = await withLlm(() => reply(extraction([fact({ object: 'no longer lives in Denver' })])));
+    await chatEnd(h, { messages: [...DIALOGUE, { role: 'user', content: 'I left Denver, by the way.' }] });
+    expect(readRows(h.databasePath).map((r) => r.slot)).toEqual([null]);
+  });
+
+  // In the slot it would close Boston, and not Denver, which the agent saved.
+  it('closes nothing when another value is stored there too', async () => {
+    const rows = [{ value: 'Denver', provenance: 'agent' }, { value: 'Boston' }];
+    expect(await seedThenLeave(rows)).toEqual(['Boston', 'Denver', 'no longer lives in Denver']);
+  });
+
+  // In the slot the newer Denver would close it on arrival, and nobody would see it.
+  it('stays when what it names was stored for a later date', async () => {
+    const rows = [{ value: 'Denver', when: '2023-09-01T09:00:00.000Z' }];
+    expect(await seedThenLeave(rows)).toEqual(['Denver', 'no longer lives in Denver']);
+  });
+
+  it('and not the new home learned from the same message', async () => {
+    const said = ['Boston', 'no longer lives in Denver'];
+    expect(await learnThen('Denver', said)).toEqual(said);
+    expect(await learnThen('Denver', [...said].reverse())).toEqual(said);
   });
 
   it('leaves an unmapped predicate inert — both rows stay active', async () => {

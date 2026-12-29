@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
 import { HookBus, PluginError, bootstrap, makeAgentContext } from '../packages/core/dist/index.js';
 import { createMemoryPlugins } from '../presets/memory/dist/index.js';
-import { EXTRACTION_PROMPT_FINGERPRINT, EXTRACTION_PROMPT_MODEL_FINGERPRINT } from '../packages/memory/dist/index.js';
+import { EXTRACTION_PROMPT_FINGERPRINT, extractionFingerprint } from '../packages/memory/dist/index.js';
 import { BenchCache } from './memory-bench/cache.ts';
 import { loadLongMemEvalSSamples } from './memory-bench/longmemeval-s.ts';
 import { parseCorpusDate } from './memory-bench/corpus-date.ts';
@@ -388,7 +388,7 @@ export async function main(argv = process.argv.slice(2)) {
   mkdirSync(directory, { recursive: true });
   const sourceRevision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', cwd: resolve(HERE, '..') }).trim();
   const sourceDigest = sourceDigestOf(name => readFileSync(join(HERE, name)));
-  const identity = { input: pinned, configuration: CONFIG, sourceRevision, sourceDigest, preambleSha256: hash(ANSWER_PREAMBLE), extractionFingerprint: EXTRACTION_PROMPT_FINGERPRINT, extractionModelFingerprint: EXTRACTION_PROMPT_MODEL_FINGERPRINT };
+  const identity = { input: pinned, configuration: CONFIG, sourceRevision, sourceDigest, preambleSha256: hash(ANSWER_PREAMBLE), extractionFingerprint: EXTRACTION_PROMPT_FINGERPRINT, extractionModelFingerprint: extractionFingerprint(CONFIG.extractionModel) };
   const previous = readOptional(manifestPath);
   checkResumeIdentity(previous, identity);
   const manifest = previous ?? { runId: randomUUID(), sourceRevision, input: pinned, identity };

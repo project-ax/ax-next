@@ -3,14 +3,17 @@ import { createHash } from 'node:crypto';
 import { attributeFacts, attributeSpeakers } from './attribution.js';
 import { speakerSubject, type SpeakerScope } from './audience.js';
 import { extractFacts, type ExtractedFact, type LlmCallFn } from './extract.js';
-import { dropNegatedFacts } from './negation.js';
+import { dropNegatedFacts, statesNegation, whatIsOver } from './negation.js';
+import { isClaim } from './outside-text.js';
 import { isAgentContextSelfReport, isTurnNarration } from './self-report.js';
 import { deriveSlot, type Slot } from './slots.js';
 import {
+  claimsWhatIsGone,
   dropTwins,
   hasActiveTwin,
   hasForgottenTwin,
   hasRetractedTwin,
+  namesValue,
   type PriorRow,
 } from './twins.js';
 import type { MemoryStatementKind } from './types.js';
@@ -323,6 +326,13 @@ export interface RunObserverInput {
    * does not change with it.
    */
   statementConversationId?: string | undefined;
+  /**
+   * What the extractor is told about words that are nobody's in the chat, such
+   * as a pasted email (`outside-text.ts`'s `outsideTextNote`, over the raw
+   * turns). `undefined` when it can hold none, and the plain note when the
+   * caller can't tell. Required, so none can forget it.
+   */
+  note: string | undefined;
   /** Model id passed verbatim to `llm:call:<provider>`. */
   model: string;
   /** Injected for deterministic tests. */
@@ -429,7 +439,13 @@ async function extractAndRecord(
   let extraction;
   try {
     extraction = await raceTimeout(
-      extractFacts({ llmCall: input.llmCall, dialogue, now, model: input.model }),
+      extractFacts({
+        llmCall: input.llmCall,
+        dialogue,
+        now,
+        model: input.model,
+        note: input.note,
+      }),
       input.timeoutMs,
     );
   } catch (err) {
@@ -589,6 +605,9 @@ async function withoutTwins(
  * guess undoes a Forget. It comes back on purpose instead: Undo, or a note
  * the agent saves, which this check doesn't see (ruling, Vinay 2026-12-26).
  *
+ * Nor does it come back as something a pasted text claims, and the same for a
+ * value marked never right (`claimsWhatIsGone`).
+ *
  * Fails OPEN like the rest of the twin check: a read error keeps every
  * statement and is reported.
  */
@@ -605,15 +624,43 @@ async function withoutRetractedTwins(
   } catch (err) {
     return { statements, retracted: 0, ran: false, error: asError(err) };
   }
+  const isGone = statements.some((s) => isClaim(s.relation)) ? claimsWhatIsGone(rows) : () => false;
+  // A claim is a whole sentence: two shared words don't make it the one that was never right.
   const isDropped = (s: ObserverStatement): boolean =>
     hasForgottenTwin(s, rows) ||
-    (s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows));
+    (isClaim(s.relation)
+      ? isGone(s)
+      : s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows));
   const drop = new Set(statements.filter(isDropped));
   return {
-    statements: statements.filter((s) => !drop.has(s)),
+    statements: closingWhatTheyName(statements.filter((s) => !drop.has(s)), rows),
     retracted: drop.size,
     ran: true,
   };
+}
+
+/**
+ * Give a statement that only says what is over ("no longer lives in Denver")
+ * its slot when that closes the value it names and no other: Denver is all
+ * that is stored there, for no later date, and the same chat doesn't say where
+ * the person lives now. One that names nothing ("not working at the moment")
+ * is an answer like any other, except to what somebody's profession is.
+ * `toStatements` left the slot off, which is right for every other case.
+ *
+ * A shared turn sees shared rows only, so there it can still close a private
+ * value it can't see, as any statement with a slot can.
+ */
+function closingWhatTheyName(statements: ObserverStatement[], rows: readonly PriorRow[]): ObserverStatement[] {
+  return statements.map((s) => {
+    const named = s.slot === undefined ? whatIsOver(s.value) : undefined;
+    const slot = named === undefined ? null : deriveSlot(s.relation);
+    if (named === undefined || slot === null) return s;
+    if (statements.some((other) => other.about === s.about && other.slot === slot)) return s;
+    if (named === '') return slot === 'role' ? s : { ...s, slot };
+    const current = rows.filter((row) => row.until === undefined && row.about === s.about && row.slot === slot);
+    if (current.length === 0 || current.some((row) => Date.parse(row.when ?? '') > Date.parse(s.when))) return s;
+    return current.every((row) => namesValue(named, row.value, slot)) ? { ...s, slot } : s;
+  });
 }
 
 /**
@@ -854,7 +901,8 @@ export function toStatements(
       unusable += 1;
       continue;
     }
-    const slot = deriveSlot(fact.predicate);
+    // A value that only says what is over gets one later, if any (`closingWhatTheyName`).
+    const slot = statesNegation(fact.object) ? null : deriveSlot(fact.predicate);
     statements.push({
       // Design §3.2. The extractor canonicalizes whoever is speaking as the
       // literal subject `user`; the store is keyed by agent alone, so left
@@ -884,8 +932,10 @@ export function toStatements(
       // Provenance only (TASK-648), same source as `sourceTurnId`. An explicit
       // allowlist rather than a copy: the fact object passed through the
       // extractor's parse, so nothing but these two literals may reach the
-      // store under this name.
-      ...(fact.sourceRole === 'user' || fact.sourceRole === 'assistant'
+      // store under this name. Not for a claim: its words are in the person's
+      // turn because they pasted them, and their own word can bring back a
+      // value they had marked never right.
+      ...(!isClaim(fact.predicate) && (fact.sourceRole === 'user' || fact.sourceRole === 'assistant')
         ? { sourceRole: fact.sourceRole }
         : {}),
       ...(fact.kind !== undefined ? { kind: fact.kind } : {}),

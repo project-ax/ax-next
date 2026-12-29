@@ -10,7 +10,7 @@ export const CONFIG = Object.freeze({
   recallP95GateMs: 1600,
   maxToolTurns: 6,
   answerMaxTokens: 512,
-  extractionModel: 'z-ai/glm-5.3-flash:nitro',
+  extractionModel: 'meta/muse-ember-1.1:nitro', // the product's own, `DEFAULT_MEMORY_OPS_MODEL`
   answerModels: { sonnet: 'claude-sonnet-4-6', glm: 'z-ai/glm-5.3-flash:nitro' },
   judgeModel: 'x-ai/grok-4.3',
   openRouterMaxPrice: { prompt: 10, completion: 20, request: 0 },

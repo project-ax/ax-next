@@ -1838,7 +1838,7 @@ describe('@ax/preset-memory canary', () => {
       });
       await settleObserver();
       expect(llmCalls.length).toBeGreaterThan(before);
-      expect(String(llmCalls.at(-1)?.model)).toBe('z-ai/glm-5.3-flash:nitro');
+      expect(String(llmCalls.at(-1)?.model)).toBe('meta/muse-ember-1.1:nitro');
     };
     const historyFor = async () => {
       const r = await apiJson(

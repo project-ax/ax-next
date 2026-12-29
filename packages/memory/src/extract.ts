@@ -74,8 +74,10 @@ export async function extractFacts(input: {
   dialogue: string;
   now: string;
   model: string;
+  /** Said next to the pinned prompt, in both attempts. See `outside-text.ts`. */
+  note?: string | undefined;
 }): Promise<ExtractionResult> {
-  const first = await callExtractor(input, buildExtractionPrompt(input.dialogue, input.now));
+  const first = await callExtractor(input, buildExtractionPrompt(input.dialogue, input.now, input.note));
   const parsedFirst = parseFacts(first.text);
   if (parsedFirst.ok) {
     return { kind: 'facts', facts: parsedFirst.facts, retried: false };
@@ -86,6 +88,7 @@ export async function extractFacts(input: {
     buildRepairPrompt({
       dialogue: input.dialogue,
       now: input.now,
+      note: input.note,
       previous: first.text,
       detail: parsedFirst.detail,
     }),
@@ -127,11 +130,12 @@ async function callExtractor(
 export function buildRepairPrompt(input: {
   dialogue: string;
   now: string;
+  note?: string | undefined;
   previous: string;
   detail: string;
 }): string {
   return [
-    buildExtractionPrompt(input.dialogue, input.now),
+    buildExtractionPrompt(input.dialogue, input.now, input.note),
     '',
     'Your previous reply did not match the required shape. What was wrong with it:',
     input.detail,

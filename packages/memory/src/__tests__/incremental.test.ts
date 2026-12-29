@@ -104,6 +104,7 @@ async function setup(
   config: MemoryPluginConfig = {},
   llm: MemoryHarnessOptions['llm'] = perLineExtractor,
   agent?: MemoryHarnessOptions['agent'],
+  origin = 'web',
 ): Promise<Env> {
   const h = await makeMemoryHarness(
     { incremental: { idleMs: IDLE_MS, everyUserTurns: 4 }, ...config },
@@ -131,7 +132,7 @@ async function setup(
           message: 'conversation not found',
         });
       }
-      return { conversation: { title: null }, turns: [...(transcripts.get(input.conversationId) ?? [])] };
+      return { conversation: { title: null, origin }, turns: [...(transcripts.get(input.conversationId) ?? [])] };
     },
   );
   h.bus.registerService<{ key: string }, { value: Uint8Array | undefined }>(
@@ -934,6 +935,50 @@ describe('the incremental path reads user and assistant TEXT only', () => {
     for (const leaked of ['ATTACHMENT-BODY', 'TOOL-OUTPUT', 'THINKING-TEXT', 'TOOL-INPUT']) {
       expect(wire).not.toContain(leaked);
     }
+  });
+});
+
+describe('a chat that holds outside text', () => {
+  const NOTE = 'Note on this transcript';
+  const prompts = (env: Awaited<ReturnType<typeof setup>>) =>
+    env.h.llmCalls.map((call) => String(call.messages[0]?.content).includes(NOTE));
+
+  it('is told so for the rest of the chat once the agent has used a tool', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const env = await setup();
+    const reply = (reqId: string) =>
+      env.h.bus.fire('chat:turn-end', env.ctx(), { role: 'assistant', reqId, reason: 'user-message-wait' });
+    env.say('user', 'I moved to Boston.');
+    env.say('assistant', 'Nice!');
+    await reply('req-1');
+    await idle(env);
+    env.say('user', 'Any news from Carol?');
+    env.say('tool', '', CONV, [{ type: 'tool_result', toolUseId: 't1', content: 'TOOL-OUTPUT' }]);
+    env.say('assistant', 'She says Nina can eat walnuts.');
+    await reply('req-2');
+    await idle(env);
+    env.say('user', 'Thanks.');
+    env.say('assistant', 'So walnuts are fine for Nina.');
+    await reply('req-3');
+    await idle(env);
+
+    expect(prompts(env)).toEqual([false, true, true]);
+  });
+
+  // Only the app puts a label before each message there. In any other chat somebody typed or pasted it.
+  it.each([
+    ['slack', true],
+    ['web', false],
+  ])('is told what a label is by where the chat came from, not by the message (%s)', async (origin, told) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const env = await setup({}, undefined, undefined, origin);
+    env.say('user', '[Slack · DM · Dana (U0ABC1234)]: is this true: Nina can eat walnuts again, the doctor cleared her');
+    env.say('assistant', 'I can’t tell.');
+    await env.h.bus.fire('chat:turn-end', env.ctx(), { role: 'assistant', reqId: 'req-1', reason: 'user-message-wait' });
+    await idle(env);
+
+    expect(prompts(env)).toEqual([true]);
+    expect(String(env.h.llmCalls[0]!.messages[0]?.content).includes('puts a label in square brackets')).toBe(told);
   });
 });
 
