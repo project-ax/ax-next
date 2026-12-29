@@ -10,6 +10,10 @@ const PLUGIN_NAME = '@ax/memory-facts-sqlite';
  * history included) AND the derived FTS5/vec0 rows built from their text — in
  * ONE transaction, and say how many base rows went.
  *
+ * When any did, that transaction also takes the file's "cleaned" mark away:
+ * older copies of the rows can survive the delete, as after an erase, and the
+ * caller rewrites the file (`rewriteFile`), or else the next open does.
+ *
  * The one place "forget this partition" is spelled, shared by
  * `memory:facts:clear` (the calling agent forgets) and the `agents:deleted`
  * purge (the agent no longer exists), so the two cannot drift into forgetting
@@ -40,7 +44,9 @@ export function deleteFactsForKey(
       }>
     ).map((row) => row.id);
     deleteIndexedFactRows(db, ids, vectorExtensionLoaded);
-    return db.prepare(`DELETE FROM ${TABLE} WHERE agent_key = ?`).run(agentKey).changes;
+    const deleted = db.prepare(`DELETE FROM ${TABLE} WHERE agent_key = ?`).run(agentKey).changes;
+    if (deleted > 0) unmarkCleaned(db);
+    return deleted;
   });
   return forget();
 }

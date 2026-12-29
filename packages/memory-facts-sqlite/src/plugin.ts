@@ -73,8 +73,8 @@ const PLUGIN_NAME = '@ax/memory-facts-sqlite';
 // than let through to `LIMIT -1` (unbounded in SQLite).
 const MAX_LIMIT = 200;
 
-/** How long the rewrite after an erase waits for another connection. */
-const ERASE_BUSY_TIMEOUT_MS = 100;
+/** How long the rewrite after a delete waits for another connection. */
+const REWRITE_BUSY_TIMEOUT_MS = 100;
 
 const PROVENANCES: readonly Provenance[] = ['extracted', 'agent', 'human'];
 
@@ -804,6 +804,32 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
   // once at init and threaded everywhere instead of being re-derived — or,
   // as it was before, discovered by letting a write fail.
   let vectorExtensionLoaded = false;
+
+  /**
+   * Rewrite the file after rows were deleted, so no older copy of them stays.
+   * Best effort: the rows are already gone, so a busy or full disk must not
+   * report the delete as failed. The file stays unmarked, and the next delete
+   * that removes something, or the next open, rewrites it. A short wait only,
+   * because this call blocks the host.
+   */
+  function rewriteAfterDelete(ctx: AgentContext): void {
+    const failed = rewriteFile(requireDriver(), REWRITE_BUSY_TIMEOUT_MS);
+    if (failed !== undefined) {
+      ctx.logger.warn('memory_facts_rewrite_failed', { reason: failed });
+    }
+  }
+
+  /**
+   * On a host without `sqlite-vec`, a file that has the vector table keeps the
+   * erased rows' vectors, and nothing removes them later: say how many.
+   */
+  function warnIfVectorsKept(ctx: AgentContext, count: number): void {
+    if (vectorExtensionLoaded) return;
+    const table = requireDriver()
+      .prepare(`SELECT 1 FROM sqlite_master WHERE name = ?`)
+      .get(VEC_TABLE);
+    if (table !== undefined) ctx.logger.warn('memory_facts_erase_vectors_kept', { count });
+  }
 
   /**
    * The one legal way to reach the driver from a handler.
@@ -1773,15 +1799,9 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
           const erased = inStore('memory:facts:erase', () =>
             eraseFactsById(requireDriver(), agentKey, ids, vectorExtensionLoaded),
           );
-          // Best effort: the rows are already deleted, so a busy or full disk
-          // must not report the erase as failed. The file stays unmarked, and
-          // the next erase that removes something, or the next open, rewrites
-          // it. A short wait only, because this call blocks the host.
           if (erased.length > 0) {
-            const failed = rewriteFile(requireDriver(), ERASE_BUSY_TIMEOUT_MS);
-            if (failed !== undefined) {
-              ctx.logger.warn('memory_facts_erase_rewrite_failed', { reason: failed });
-            }
+            warnIfVectorsKept(ctx, erased.length);
+            rewriteAfterDelete(ctx);
           }
           return { erased };
         },
@@ -1795,12 +1815,13 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
           // `clear` returns void, so a swallowed failure would report success
           // for a tenant whose data is still there — the worst possible lie
           // for a "forget this" operation.
-          inStore('memory:facts:clear', () => {
+          const deleted = inStore('memory:facts:clear', () =>
             // The derived FTS5/vec0 rows go too, in the same transaction — see
             // `deleteFactsForKey` for why that is a retention question rather
             // than a ranking one.
-            deleteFactsForKey(requireDriver(), agentKey, vectorExtensionLoaded);
-          });
+            deleteFactsForKey(requireDriver(), agentKey, vectorExtensionLoaded),
+          );
+          if (deleted > 0) rewriteAfterDelete(ctx);
         },
       );
 
@@ -1826,6 +1847,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
         try {
           const purged = purgeFactsForAgentId(requireDriver(), agentId, vectorExtensionLoaded);
           ctx.logger.info('memory_facts_purged_for_deleted_agent', { agentId, purged });
+          if (purged > 0) rewriteAfterDelete(ctx);
         } catch (err) {
           ctx.logger.error('memory_facts_purge_for_deleted_agent_failed', { agentId, err });
         }

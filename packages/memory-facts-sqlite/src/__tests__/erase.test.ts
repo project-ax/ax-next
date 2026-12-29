@@ -5,9 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HookBus, makeAgentContext } from '@ax/core';
 import BetterSqlite3 from 'better-sqlite3';
 import type {
+  ClearInput,
   EraseInput,
   EraseOutput,
   RecordInput,
+  RecallInput,
+  RecallOutput,
   RecordOutput,
   SupersedeInput,
 } from '@ax/memory-facts-contract';
@@ -42,6 +45,19 @@ vi.mock('node:crypto', async (original) => ({
   },
 }));
 
+// Stands in for a host with no `sqlite-vec` binary, when a test asks for one.
+const vectors = vi.hoisted(() => ({ unavailable: false }));
+vi.mock('sqlite-vec', async (original) => {
+  const real = await original<typeof import('sqlite-vec')>();
+  return {
+    ...real,
+    load: (db: Parameters<typeof real.load>[0]) => {
+      if (vectors.unavailable) throw new Error('no prebuilt binary');
+      real.load(db);
+    },
+  };
+});
+
 const ctx = makeAgentContext({
   sessionId: 's',
   agentId: 'a',
@@ -62,6 +78,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
+  vectors.unavailable = false;
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -283,6 +300,9 @@ describe('a file written before this release', () => {
     driver.close();
   });
 
+  // Not covered: a locked older file that still needs a column, the search
+  // index's setting or a new index. Those are migrations, and like any
+  // migration they need the write lock, so that open fails.
   it.each([
     ['another writer holds the file', 'BEGIN IMMEDIATE', 'SQLITE_BUSY'],
     // The rewrite goes through, but the log holding the old pages can't be emptied.
@@ -331,7 +351,7 @@ async function startPlugin() {
     bus.call<SupersedeInput, unknown>('memory:facts:supersede', ctx, { ids });
   const erase = async (ids: string[]) =>
     (await bus.call<EraseInput, EraseOutput>('memory:facts:erase', ctx, { ids })).erased;
-  return { record, forget, erase, stop: async () => plugin.shutdown?.() };
+  return { bus, record, forget, erase, stop: async () => plugin.shutdown?.() };
 }
 
 /** A read transaction on a second connection: the log can't be emptied while it lasts. */
@@ -492,5 +512,179 @@ describe('an erase leaves no older copy', () => {
     expect(rewriteFile(driver, 100)).toBeUndefined();
     driver.close();
     expect(await textIn('zanzibarquokka')).toBe(false);
+  });
+});
+
+const otherAgent = makeAgentContext({
+  sessionId: 's',
+  agentId: 'b',
+  userId: 'u',
+  workspace: { rootPath: '/tmp' },
+});
+
+/**
+ * Two agents writing into one file, turn about. Their rows share pages, so
+ * moving rows around leaves copies of `a`'s beside `b`'s, where deleting every
+ * `a` row does not reach them. This seed leaves three readable without a rewrite.
+ */
+async function twoAgents() {
+  const SEED = 16;
+  uuids.next = SEED;
+  let state = SEED;
+  const random = (): number => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  vi.useFakeTimers({ toFake: ['Date'] });
+  let clock = Date.parse('2024-01-01T00:00:00.000Z');
+  const bus = new HookBus();
+  const plugin = createMemoryFactsSqlitePlugin({ databasePath });
+  await plugin.init({ bus, config: {} });
+  const open = new Map([
+    [ctx, [] as string[]],
+    [otherAgent, [] as string[]],
+  ]);
+  for (let round = 0; round < 30; round++) {
+    vi.setSystemTime((clock += 1000));
+    for (const [agent, ids] of open) {
+      const name = agent === ctx ? 'asecret' : 'bkept';
+      const { records } = await bus.call<RecordInput, RecordOutput>('memory:facts:record', agent, {
+        statements: Array.from({ length: 5 }, (_, i) => ({
+          about: 'user',
+          relation: 'noted',
+          value: `${name}${round}x${i}q ${'said '.repeat(Math.floor(random() * 300))}`,
+          when: '2023-01-01T00:00:00.000Z',
+        })),
+      });
+      ids.push(...records.map((record) => record.id));
+      const forgotten = ids.filter(() => random() < 0.1);
+      for (const id of forgotten) ids.splice(ids.indexOf(id), 1);
+      await bus.call<SupersedeInput, unknown>('memory:facts:supersede', agent, { ids: forgotten });
+    }
+  }
+  /** `b`'s rows, and what a search for one of its open rows finds. */
+  const theirs = async () => {
+    const recall = async (input: RecallInput) =>
+      (await bus.call<RecallInput, RecallOutput>('memory:facts:recall', otherAgent, input))
+        .statements;
+    const rows = await recall({ limit: 200, activeOnly: false });
+    // The oldest open row, which recency alone would not put first.
+    const word = [...rows].reverse().find((row) => row.until === undefined)!.value.split(' ')[0]!;
+    return { rows, word, found: await recall({ query: word, limit: 3 }) };
+  };
+  return { bus, theirs, stop: async () => plugin.shutdown?.() };
+}
+
+describe('a cleared or deleted agent leaves no copy', () => {
+  it.each([
+    [
+      'memory:facts:clear',
+      (bus: HookBus) => bus.call<ClearInput, void>('memory:facts:clear', ctx, {}),
+    ],
+    [
+      'agents:deleted',
+      (bus: HookBus) => bus.fire('agents:deleted', otherAgent, { agentId: 'a' }),
+    ],
+  ])('%s', { timeout: 60_000 }, async (_, remove) => {
+    const store = await twoAgents();
+    const before = await store.theirs();
+    expect(before.rows).toHaveLength(150);
+    expect(before.found.some((row) => row.value.startsWith(`${before.word} `))).toBe(true);
+    expect(await textIn('asecret')).toBe(true);
+
+    await remove(store.bus);
+
+    // While the store is still open: the log was emptied too.
+    expect((await files()).toString('latin1').match(/asecret\d+x\d+q/g)).toBeNull();
+    expect(await store.theirs()).toEqual(before);
+    expect(marked()).toBe(true);
+    await store.stop();
+    expect(await textIn('asecret')).toBe(false);
+  });
+
+  it.each([
+    [
+      'memory:facts:clear',
+      (bus: HookBus) => bus.call<ClearInput, void>('memory:facts:clear', ctx, {}),
+    ],
+    [
+      'agents:deleted',
+      (bus: HookBus) => bus.fire('agents:deleted', otherAgent, { agentId: 'a' }),
+    ],
+  ])('%s with a busy file still deletes, and the next open finishes', async (_, remove) => {
+    const store = await startPlugin();
+    await store.record(['Zanzibarquokka']);
+    const release = holdReader();
+    const started = Date.now();
+
+    await remove(store.bus);
+
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(marked()).toBe(false);
+    release();
+    await store.stop();
+    await (await startPlugin()).stop();
+    expect(marked()).toBe(true);
+    expect(await textIn('zanzibarquokka')).toBe(false);
+  });
+
+  it('a clear with nothing to delete does not rewrite the file', async () => {
+    const store = await twoAgentsEmpty();
+    const other = new BetterSqlite3(databasePath);
+    other.prepare(`DELETE FROM ${TABLE} WHERE value LIKE 'row 1%'`).run();
+    const free = other.pragma('freelist_count', { simple: true }) as number;
+    expect(free).toBeGreaterThan(0);
+
+    await store.bus.call<ClearInput, void>('memory:facts:clear', otherAgent, {});
+
+    expect(other.pragma('freelist_count', { simple: true })).toBe(free);
+    other.close();
+    await store.stop();
+  });
+});
+
+async function twoAgentsEmpty() {
+  const bus = new HookBus();
+  const plugin = createMemoryFactsSqlitePlugin({ databasePath });
+  await plugin.init({ bus, config: {} });
+  await bus.call<RecordInput, RecordOutput>('memory:facts:record', ctx, {
+    statements: Array.from({ length: 200 }, (_, i) => ({
+      about: 'user',
+      relation: 'noted',
+      value: `row ${i} ${'said '.repeat(50)}`,
+      when: '2023-01-01T00:00:00.000Z',
+    })),
+  });
+  return { bus, stop: async () => plugin.shutdown?.() };
+}
+
+describe('an erase on a host without the vector extension', () => {
+  it('says how many rows may have left a vector behind', async () => {
+    await (await startPlugin()).stop();
+    vectors.unavailable = true;
+    const store = await startPlugin();
+    const [one, two] = await store.record(['Zanzibarquokka', 'second', 'third']);
+    await store.forget([one!.id, two!.id]);
+    const warn = vi.spyOn(ctx.logger, 'warn');
+
+    await store.erase([one!.id, two!.id]);
+
+    expect(warn.mock.calls).toEqual([['memory_facts_erase_vectors_kept', { count: 2 }]]);
+    await store.stop();
+  });
+
+  it('says nothing when the file never had vectors', async () => {
+    vectors.unavailable = true;
+    const store = await startPlugin();
+    const [one] = await store.record(['Zanzibarquokka']);
+    await store.forget([one!.id]);
+    const warn = vi.spyOn(ctx.logger, 'warn');
+
+    await store.erase([one!.id]);
+
+    expect(warn).not.toHaveBeenCalled();
+    await store.stop();
   });
 });

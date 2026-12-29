@@ -24,7 +24,8 @@ const FINGERPRINT_KEY = 'model';
 
 /**
  * The row that says this file holds no leftover copy of anything deleted — see
- * {@link rewriteFile}. An erase takes it away until it has rewritten the file. It lives in the key/value table
+ * {@link rewriteFile}. An erase, a clear or an agent's purge takes it away
+ * until the file has been rewritten. It lives in the key/value table
  * above rather than in `PRAGMA user_version`, because the CLI shares one file
  * between several plugins and that number belongs to none of them.
  */
@@ -264,7 +265,7 @@ export function rewriteFile(driver: BetterSqliteDb, busyTimeoutMs?: number): str
 
 /**
  * {@link rewriteFile} for a file that isn't marked: once for what was deleted
- * before this version overwrote its deletes, and again after an erase whose own
+ * before this version overwrote its deletes, and again after a delete whose own
  * rewrite didn't finish. A file that never held facts is just marked.
  */
 function cleanOldDeletes(driver: BetterSqliteDb, hadFacts: boolean): string | undefined {
