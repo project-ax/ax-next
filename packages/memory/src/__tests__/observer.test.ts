@@ -8,7 +8,7 @@ import {
   type AgentContextSource,
   type MemoryPreCapturePayload,
 } from '@ax/core';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { conversationOf } from '../conversation.js';
 import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
@@ -30,6 +30,7 @@ import {
   type MemoryHarness,
   type MemoryHarnessOptions,
 } from './harness.js';
+import { eraseForGood, registerNoteStorage, type NoteStore } from './notes-harness.js';
 
 /**
  * The observer, driven END TO END through `bus.fire('chat:end')`.
@@ -1362,6 +1363,101 @@ describe('every failure path emits an event', () => {
 
     expect(h.llmCalls).toHaveLength(0);
     expect(eventsNamed(h.logs, OBSERVER_FAILED_EVENT)).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('a forgotten memory whose text is erased', () => {
+  const conversation = { conversationId: 'conv-1' };
+  const about = `user:${ALICE}`;
+
+  async function setUp(facts: () => Array<Record<string, unknown>>): Promise<{ h: MemoryHarness; store: NoteStore }> {
+    const h = await withLlm(() => reply(extraction(facts())));
+    return { h, store: registerNoteStorage(h.bus) };
+  }
+  /** Saved by the person, forgotten by them, and then erased. */
+  async function erasedSeattle(h: MemoryHarness, ctx = h.ctx()): Promise<void> {
+    const { id } = await h.remember({ about: 'user', relation: 'lives_in', value: 'Seattle' }, ctx);
+    await h.forget({ ids: [id] }, ctx);
+    await eraseForGood(h.bus, ctx, [id]);
+  }
+  const say = (h: MemoryHarness, text: string, ctx = h.ctx(conversation)): Promise<void> =>
+    chatEnd(h, { ctx, messages: [{ role: 'user', content: text }] });
+  const values = (h: MemoryHarness): string[] => readRows(h.databasePath).map((r) => r.value);
+
+  /** The `retracted` flag of every scan `work` sends. */
+  async function scans(h: MemoryHarness, work: () => Promise<unknown>): Promise<unknown[]> {
+    const spy = vi.spyOn(h.bus, 'call');
+    try {
+      await work();
+      return spy.mock.calls
+        .filter(([hook]) => hook === 'memory:facts:scan')
+        .map(([, , input]) => (input as { retracted?: unknown }).retracted);
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it('a memory erased from the store is still not learned again', async () => {
+    let said = 'Seattle';
+    const { h } = await setUp(() => [fact({ object: said })]);
+    await erasedSeattle(h);
+    expect(values(h)).toEqual([]);
+
+    for (said of ['Seattle', 'Seattle, Washington']) await say(h, `I live in ${said}.`);
+    expect(values(h)).toEqual([]);
+    said = 'Boston';
+    await say(h, 'I live in Boston.');
+    expect(values(h)).toEqual(['Boston']);
+  });
+
+  it("one agent's notes mean nothing to another", async () => {
+    const { h } = await setUp(() => [fact({ object: 'Seattle' })]);
+    await erasedSeattle(h);
+
+    await say(h, 'I live in Seattle.', h.ctx({ agentId: 'agent-2', ...conversation }));
+
+    expect(values(h)).toEqual(['Seattle']);
+  });
+
+  it("an ordinary pass doesn't read the whole memory", async () => {
+    let said = 'Boston';
+    const { h } = await setUp(() => [fact({ object: said })]);
+    await erasedSeattle(h);
+
+    expect(await scans(h, () => say(h, 'I live in Boston.'))).toEqual([true]);
+    said = 'no longer lives in Denver';
+    expect(await scans(h, () => say(h, 'I no longer live in Denver.'))).toEqual([true, undefined]);
+  });
+
+  it('closes what a statement says is over, from the whole memory', async () => {
+    const { h } = await setUp(() => [fact({ object: 'no longer lives in Denver' })]);
+    await engineRecord(h.bus, h.ctx(), [
+      { about, relation: 'lives_in', slot: 'lives_in', value: 'Denver', when: JAN, ownerUserId: ALICE, provenance: 'extracted' },
+    ]);
+
+    await say(h, 'I no longer live in Denver.');
+
+    const { statements } = await h.recall({ limit: 10 });
+    expect(statements.map((s) => s.value)).toEqual(['no longer lives in Denver']);
+  });
+
+  it("goes on with the rows it has when the notes can't be read, and says so", async () => {
+    const { h, store } = await setUp(() => [fact({ object: 'Seattle' }), fact({ predicate: 'works_at', object: 'Acme' })]);
+    await erasedSeattle(h);
+    const { id } = await h.remember({ about: 'user', relation: 'works_at', value: 'Acme' });
+    await h.forget({ ids: [id] });
+    store.broken.decrypt = true;
+
+    await say(h, 'I live in Seattle and work at Acme.');
+
+    // Acme's row is still there. Seattle's is not, and its note can't be read.
+    expect(readRows(h.databasePath).filter((r) => r.value === 'Acme')).toHaveLength(1);
+    expect(values(h)).toContain('Seattle');
+    const failed = eventsNamed(h.logs, OBSERVER_FAILED_EVENT).filter((e) => e.bindings.reason === 'twin-check-failed');
+    expect(failed).toHaveLength(1);
+    expect(JSON.stringify(h.logs)).not.toContain('Seattle');
   });
 });
 

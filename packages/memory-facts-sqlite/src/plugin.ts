@@ -1623,6 +1623,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
             statements: page.map((row) => ({
               ...rowToFactRecord(row),
               recordedAt: row.transaction_time,
+              ...(row.owner_user_id !== null ? { ownerUserId: row.owner_user_id } : {}),
             })),
             ...(rows.length > limit ? { nextAfter: page[page.length - 1]!.id } : {}),
           };

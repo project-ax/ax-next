@@ -120,6 +120,11 @@ describe('@ax/memory — manifest', () => {
       'storage:set',
       'auth:get-user',
       'teams:is-member',
+      'storage:list-prefix',
+      'storage:delete',
+      'storage:delete-prefix',
+      'credentials:envelope-encrypt',
+      'credentials:envelope-decrypt',
     ]);
     expect(manifest.optionalCalls?.[0]?.degradation).toContain('chat:end');
   });
@@ -155,8 +160,13 @@ describe('@ax/memory — manifest', () => {
       'storage:set',
       'auth:get-user',
       'teams:is-member',
+      'storage:list-prefix',
+      'storage:delete',
+      'storage:delete-prefix',
+      'credentials:envelope-encrypt',
+      'credentials:envelope-decrypt',
     ]);
-    for (const entry of off!.filter((oc) => oc.hook.startsWith('storage:'))) {
+    for (const entry of off!.filter((oc) => oc.hook === 'storage:get' || oc.hook === 'storage:set')) {
       expect(entry.degradation).not.toMatch(/chat:end/);
       expect(entry.degradation).toMatch(/recall receipts/);
     }

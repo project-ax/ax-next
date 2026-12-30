@@ -770,6 +770,23 @@ export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorR
 }
 
 /**
+ * Whether `statement` is a value in a slot that was marked NEVER right and is
+ * erased since. Its row hid what repeated it, on every read. No read looks at
+ * notes, so whoever writes has to ask.
+ */
+export function wasNeverRight(statement: TwinCandidate, erased: Forgotten | undefined): boolean {
+  if (erased === undefined) return false;
+  const said = fold(statement, erased.hide);
+  return (
+    said.slot !== undefined &&
+    erased.notes.some(
+      (note) =>
+        note.neverRight === true && note.about === said.about && note.slot === said.slot && note.value === said.value,
+    )
+  );
+}
+
+/**
  * Whether a claim (`outside-text.ts`) says again what the person FORGOT, or
  * said was NEVER right. It is filed under whoever wrote the text, so the rules
  * above, which go by subject and label, can't see it: "nina | allergic_to |

@@ -45,6 +45,7 @@ import {
   type LoggedEvent,
   type MemoryHarness,
 } from './harness.js';
+import { eraseForGood, registerNoteStorage, takenBack, type NoteStore } from './notes-harness.js';
 
 const FACTS_TABLE = 'memory_facts_v1';
 const JAN = '2023-01-15T09:00:00Z';
@@ -1508,6 +1509,114 @@ describe('a note and what the person asked for', () => {
 
     expect(await note(h, { ...SEATTLE, value: 'Seattle, Washington' }, ctx)).toEqual({ ok: true });
     expect(await openValues(h)).toEqual(['Seattle, Washington']);
+  });
+
+  describe('once the forgotten text is erased', () => {
+    async function erasedSeattle(): Promise<{ h: MemoryHarness; store: NoteStore; ctx: AgentContext }> {
+      const h = await withHarness({});
+      const store = registerNoteStorage(h.bus);
+      await forgotten(h);
+      await eraseForGood(h.bus, h.ctx(), await takenBack(h.bus, h.ctx()));
+      return { h, store, ctx: h.ctx({ conversationId: CONV }) };
+    }
+
+    it('asking for it brings it back', async () => {
+      const { h, ctx } = await erasedSeattle();
+
+      const refusal = await note(h, SEATTLE, ctx);
+      expect(refusal).toMatchObject({ ok: false, error: 'forbidden' });
+      expect((refusal as { message: string }).message).toContain('The person had this forgotten.');
+      expect(await openValues(h)).toEqual([]);
+
+      expect(await note(h, { ...SEATTLE, asked: true }, ctx)).toEqual({ ok: true });
+      expect(await openValues(h)).toEqual(['Seattle']);
+    });
+
+    it("saves nothing when the notes can't be read", async () => {
+      const { h, store, ctx } = await erasedSeattle();
+      store.broken.list = true;
+
+      for (const input of [SEATTLE, { ...SEATTLE, asked: true }]) {
+        expect(await note(h, input, ctx)).toMatchObject({ ok: false });
+      }
+
+      expect(await openValues(h)).toEqual([]);
+    });
+  });
+
+  // A Just-me agent. A shared channel saved it, so its row can be seen there
+  // after the owner said it was never right in their own chat.
+  describe('a never-right value stays away once it is erased', () => {
+    const HOME = { about: 'priya', relation: 'lives in', value: 'Seattle' };
+
+    async function setUp() {
+      const h = await withHarness(
+        {},
+        {
+          llm: () => ({
+            text: JSON.stringify({
+              facts: [{ network: 'world', subject: 'priya', predicate: 'lives_in', object: 'Seattle', validStart: '2026-01-01T00:00:00Z' }],
+            }),
+            stopReason: 'end_turn',
+            usage: { inputTokens: 1, outputTokens: 1 },
+          }),
+        },
+      );
+      registerNoteStorage(h.bus);
+      const channel = h.ctx({ conversationId: 'conv-channel', audience: 'shared' });
+      const own = h.ctx({ conversationId: CONV });
+      expect(await note(h, HOME, channel)).toEqual({ ok: true });
+      const [saved] = await scanFacts(h.bus, own, {});
+      await aMoment();
+      const fixed = await h.correct(
+        { id: saved!.id, about: 'priya', relation: 'lives in', value: 'Seattle, Washington', reason: 'never-right' },
+        own,
+      );
+      await aMoment();
+      await h.forget({ ids: [fixed.id] }, own);
+      await aMoment();
+      await eraseForGood(h.bus, own, await takenBack(h.bus, own));
+      expect(await scanFacts(h.bus, own, {})).toEqual([]);
+
+      const observe = async (messages: unknown[], conversationId: string): Promise<string[]> => {
+        const ctx = h.ctx({ conversationId, audience: 'shared' });
+        await h.bus.fire('chat:end', ctx, { outcome: { kind: 'complete', messages } });
+        await h.settleObserver();
+        return (await scanFacts(h.bus, own, {})).map((r) => r.value);
+      };
+      return { h, channel, own, observe };
+    }
+
+    it("isn't learned from the agent's reply, nor noted, until the person asks", async () => {
+      const { h, channel, own, observe } = await setUp();
+
+      expect(
+        await observe(
+          [
+            { role: 'user', content: 'Where does Priya live?' },
+            { role: 'assistant', content: 'Priya lives in Seattle.' },
+          ],
+          'conv-reply',
+        ),
+      ).toEqual([]);
+
+      const refusal = await note(h, HOME, channel);
+      expect(refusal).toMatchObject({ ok: false, error: 'forbidden' });
+      expect((refusal as { message: string }).message).toMatch(/never right/);
+      expect(await scanFacts(h.bus, own, {})).toEqual([]);
+
+      expect(await note(h, { ...HOME, asked: true }, own)).toEqual({ ok: true });
+      expect((await h.recall({ limit: 10 }, own)).statements.map((s) => s.value)).toEqual(['Seattle']);
+      // Memory says it now, so a plain note of it is no news. In the channel,
+      // which can't see that row, it is still refused.
+      expect(await note(h, HOME, own)).toEqual({ ok: true });
+      expect(await note(h, HOME, channel)).toMatchObject({ ok: false });
+    });
+
+    it('is learned when the person says it in their own turn', async () => {
+      const { observe } = await setUp();
+      expect(await observe([{ role: 'user', content: 'Priya lives in Seattle.' }], 'conv-said')).toEqual(['Seattle']);
+    });
   });
 
   describe('a value the person once said was never right', () => {

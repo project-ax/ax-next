@@ -14,6 +14,8 @@ import {
   hasForgottenTwin,
   hasRetractedTwin,
   namesValue,
+  wasNeverRight,
+  type Forgotten,
   type PriorRow,
 } from './twins.js';
 import type { MemoryStatementKind } from './types.js';
@@ -259,13 +261,18 @@ export type RetractedValueFn = (query: {
 }) => Promise<boolean>;
 
 /**
- * Reads every row this turn may see, active and closed, from EVERY
- * conversation, for the retracted-twin check (TASK-654): everyone's, where one
- * memory serves everyone who uses the agent. `neverTrue`, `slot` and
- * `closedBy` included, to tell a never-right row, a forgotten one and a
- * replaced one apart.
+ * Reads the rows somebody took back (forgotten, or marked never right) that
+ * this turn may see, from EVERY conversation, for the retracted-twin check
+ * (TASK-654): everyone's, where one memory serves everyone who uses the agent.
+ * `neverTrue`, `slot` and `closedBy` included, to tell them apart.
  */
 export type RetractedRowsFn = () => Promise<PriorRow[]>;
+
+/** What is left of those whose text is erased (`forgotten-notes.ts`). */
+export type ForgottenNotesFn = () => Promise<Forgotten | undefined>;
+
+/** Every row this turn may see, open ones too: to close what a statement says is over. */
+export type AllRowsFn = () => Promise<PriorRow[]>;
 
 /**
  * The statements that may be saved, going by what was forgotten in the batch's
@@ -354,6 +361,10 @@ export interface RunObserverInput {
    * {@link withoutTwins}. Absent = no check.
    */
   retractedRows?: RetractedRowsFn;
+  /** Checked along with {@link retractedRows}. */
+  forgottenNotes?: ForgottenNotesFn;
+  /** Read only when a statement says something is over. */
+  allRows?: AllRowsFn;
   /** See {@link SavableFn}. Absent = no check. */
   savable?: SavableFn;
 }
@@ -547,7 +558,13 @@ async function extractAndRecord(
 async function withoutTwins(
   input: Pick<
     RunObserverInput,
-    'priorRows' | 'retractedValue' | 'retractedRows' | 'ownerUserId' | 'statementConversationId'
+    | 'priorRows'
+    | 'retractedValue'
+    | 'retractedRows'
+    | 'forgottenNotes'
+    | 'allRows'
+    | 'ownerUserId'
+    | 'statementConversationId'
   >,
   statements: ObserverStatement[],
 ): Promise<{
@@ -608,34 +625,54 @@ async function withoutTwins(
  * Nor does it come back as something a pasted text claims, and the same for a
  * value marked never right (`claimsWhatIsGone`).
  *
- * Fails OPEN like the rest of the twin check: a read error keeps every
- * statement and is reported.
+ * ## Erased rows
+ *
+ * A forgotten or never-right row is erased after a while, and a note of it is
+ * checked in its place. A never-right value in a slot needs one more rule:
+ * its row hid what repeated it on every read, and a note hides nothing, so
+ * such a statement is dropped here (`wasNeverRight`) unless the person said it
+ * in their own turn.
+ *
+ * Fails OPEN like the rest of the twin check: what can't be read, rows or
+ * notes, drops nothing, and is reported.
  */
 async function withoutRetractedTwins(
-  input: Pick<RunObserverInput, 'retractedRows'>,
+  input: Pick<RunObserverInput, 'retractedRows' | 'forgottenNotes' | 'allRows'>,
   statements: ObserverStatement[],
 ): Promise<{ statements: ObserverStatement[]; retracted: number; ran: boolean; error?: Error }> {
   if (input.retractedRows === undefined || statements.length === 0) {
     return { statements, retracted: 0, ran: false };
   }
-  let rows: PriorRow[];
-  try {
-    rows = await input.retractedRows();
-  } catch (err) {
-    return { statements, retracted: 0, ran: false, error: asError(err) };
+  let error: Error | undefined;
+  const failed = (err: unknown): undefined => {
+    error ??= asError(err);
+    return undefined;
+  };
+  const taken = await input.retractedRows().catch(failed);
+  const erased = await input.forgottenNotes?.().catch(failed);
+  if (taken === undefined && erased === undefined) {
+    return { statements, retracted: 0, ran: false, ...(error !== undefined ? { error } : {}) };
   }
-  const isGone = statements.some((s) => isClaim(s.relation)) ? claimsWhatIsGone(rows) : () => false;
+  const rows = taken ?? [];
+  const isGone = statements.some((s) => isClaim(s.relation)) ? claimsWhatIsGone(rows, erased) : () => false;
   // A claim is a whole sentence: two shared words don't make it the one that was never right.
   const isDropped = (s: ObserverStatement): boolean =>
-    hasForgottenTwin(s, rows) ||
+    hasForgottenTwin(s, rows, erased) ||
+    (s.sourceRole !== 'user' && wasNeverRight(s, erased)) ||
     (isClaim(s.relation)
       ? isGone(s)
-      : s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows));
+      : s.sourceRole !== 'user' && s.slot === undefined && hasRetractedTwin(s, rows, erased));
   const drop = new Set(statements.filter(isDropped));
+  const kept = statements.filter((s) => !drop.has(s));
+  // The open rows are most of memory, so they are read only for a statement
+  // that names what is over.
+  const namesWhatIsOver = kept.some((s) => s.slot === undefined && Boolean(whatIsOver(s.value)));
+  const all = namesWhatIsOver ? await input.allRows?.().catch(failed) : undefined;
   return {
-    statements: closingWhatTheyName(statements.filter((s) => !drop.has(s)), rows),
+    statements: closingWhatTheyName(kept, all ?? []),
     retracted: drop.size,
     ran: true,
+    ...(error !== undefined ? { error } : {}),
   };
 }
 

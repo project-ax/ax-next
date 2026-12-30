@@ -492,6 +492,13 @@ export interface FactScanInput {
 
 export interface ScannedFactRecord extends FactRecord {
   recordedAt: string;
+  /**
+   * Whose the row is, as recorded. A scan says it because the daily sweep acts
+   * as no person, and what it keeps of an erased row must count exactly where
+   * the row did. It stays inside the host: nothing that answers a page or an
+   * agent passes it on.
+   */
+  ownerUserId?: string;
 }
 
 export interface FactScanOutput {
@@ -5058,6 +5065,20 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         expect((page as unknown as Record<string, unknown>).degraded).toBeUndefined();
         expect(spy.mock.calls.map((c) => c[0])).toEqual(['memory:facts:scan']);
         spy.mockRestore();
+      });
+
+      it('says whose a row is, as recorded, and nothing for a row with no owner', async () => {
+        const owned = await recordOne({
+          about: 'user:u',
+          relation: 'noted',
+          value: 'owned',
+          when: JAN,
+          ownerUserId: 'owner-alice',
+        });
+        const free = await recordOne({ about: 'user:u', relation: 'noted', value: 'free', when: JAN });
+        const rows = new Map((await scanAll()).map((r) => [r.id, r]));
+        expect(rows.get(owned.id)!.ownerUserId).toBe('owner-alice');
+        expect('ownerUserId' in rows.get(free.id)!).toBe(false);
       });
 
       // Forgotten and never right are "taken back". Open rows and rows that

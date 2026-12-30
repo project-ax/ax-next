@@ -39,6 +39,12 @@ export interface ExportFact {
    * Anything but `'user'` counts as not the person.
    */
   sourceRole?: string;
+  /**
+   * Whose the row is and who could see it, as a scan says it. For the notes
+   * kept of an erased row (`forgotten-notes.ts`): never rendered.
+   */
+  ownerUserId?: string;
+  audience?: string;
 }
 
 const PROVENANCES = new Set(['extracted', 'agent', 'human']);

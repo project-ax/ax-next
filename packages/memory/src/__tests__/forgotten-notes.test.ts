@@ -1,7 +1,10 @@
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { HookBus, makeAgentContext } from '@ax/core';
+import { beforeEach, describe, expect, it } from 'vitest';
 
-import { buildFactsExport } from '../export-render.js';
+import { buildFactsExport, type ExportFact } from '../export-render.js';
+import { canKeepNotes, deleteNotes, hideFor, keepNote, readNotes, removeNote } from '../forgotten-notes.js';
 import { isForgotten, rementionedSlotRows, retractedRementionRows, selectProfileRows } from '../profile.js';
 import {
   claimsWhatIsGone,
@@ -12,6 +15,7 @@ import {
   type ForgottenNote,
   type PriorRow,
   type TwinCandidate,
+  wasNeverRight,
 } from '../twins.js';
 import {
   daysAgo,
@@ -22,6 +26,7 @@ import {
   randomPairs,
   type StoredRow,
 } from './forgotten-pairs.js';
+import { registerNoteStorage, type NoteStore } from './notes-harness.js';
 
 /**
  * What is left of a forgotten memory once its text is erased, and which rows
@@ -544,5 +549,198 @@ describe('an erase changes nothing that memory shows', () => {
     expect(after).toBeGreaterThan(5_000);
     // And often only because of a note.
     for (const times of Object.values(dropped)) expect(times).toBeGreaterThan(100);
+  });
+});
+
+describe('the notes that are kept', () => {
+  const UNTIL = '2026-11-20T10:00:00.000Z';
+  let bus: HookBus;
+  let store: NoteStore;
+  beforeEach(() => {
+    bus = new HookBus();
+    store = registerNoteStorage(bus);
+  });
+  const ctxFor = (agentId: string) =>
+    makeAgentContext({ sessionId: 's', agentId, userId: 'u-1', workspace: { rootPath: '/tmp' } });
+  const ctx = ctxFor('agent-1');
+  const row = (id: string, over: Record<string, unknown> = {}): ExportFact =>
+    ({
+      ...HOME,
+      id,
+      when: UNTIL,
+      recordedAt: UNTIL,
+      until: UNTIL,
+      provenance: 'human',
+      ownerUserId: 'u-1',
+      audience: 'private',
+      ...over,
+    }) as ExportFact;
+  const keep = async (one: ExportFact, at = ctx): Promise<void> => {
+    await keepNote(bus, at, one, (await hideFor(bus, at, { create: true }))!);
+  };
+  const all = { sharedOnly: false };
+  const keys = (): string[] => [...store.values.keys()].sort();
+
+  it('hides with HMAC-SHA256 under a random key that is stored sealed', async () => {
+    const hide = (await hideFor(bus, ctx, { create: true }))!;
+    expect(keys()).toEqual(['memory:forgotten-key:agent-1']);
+    const sealed = store.values.get('memory:forgotten-key:agent-1')!;
+    const { plaintext } = await bus.call<{ ciphertext: Uint8Array }, { plaintext: string }>(
+      'credentials:envelope-decrypt',
+      ctx,
+      { ciphertext: sealed },
+    );
+    const key = Buffer.from(plaintext, 'base64');
+    expect(key).toHaveLength(32);
+    expect(Buffer.from(sealed).includes(plaintext)).toBe(false);
+    expect(hide('value', 'seattle')).toBe(
+      createHmac('sha256', key).update('value\0seattle').digest().subarray(0, 16).toString('base64url'),
+    );
+    // The same key the next time, and only the sweep makes one.
+    expect((await hideFor(bus, ctx, { create: true }))!('word', 'x')).toBe(hide('word', 'x'));
+    expect((await hideFor(bus, ctx, { create: false }))!('word', 'x')).toBe(hide('word', 'x'));
+    expect(await hideFor(bus, ctxFor('agent-2'), { create: false })).toBeUndefined();
+    expect(keys()).toHaveLength(1);
+  });
+
+  it('two first uses at once make one key', async () => {
+    const [a, b] = await Promise.all([hideFor(bus, ctx, { create: true }), hideFor(bus, ctx, { create: true })]);
+    expect(a!('word', 'x')).toBe(b!('word', 'x'));
+  });
+
+  it("a key that can't be opened is not replaced", async () => {
+    await keep(row('r1'));
+    const before = store.values.get('memory:forgotten-key:agent-1');
+    store.broken.decrypt = true;
+    await expect(hideFor(bus, ctx, { create: true })).rejects.toThrow();
+    await expect(readNotes(bus, ctx, all)).rejects.toThrow();
+    expect(store.values.get('memory:forgotten-key:agent-1')).toBe(before);
+  });
+
+  it('nor is one that is not a key', async () => {
+    const { ciphertext } = await bus.call<{ plaintext: string }, { ciphertext: Uint8Array }>(
+      'credentials:envelope-encrypt',
+      ctx,
+      { plaintext: 'too short' },
+    );
+    store.values.set('memory:forgotten-key:agent-1', ciphertext);
+    await expect(hideFor(bus, ctx, { create: true })).rejects.toThrow(/key/);
+    expect(store.values.get('memory:forgotten-key:agent-1')).toBe(ciphertext);
+  });
+
+  it('keeps one note per row, with no word of it, and where it counted', async () => {
+    await keep(row('r1'));
+    await keep(row('r2', { ownerUserId: undefined, audience: 'shared', neverTrue: true }));
+    expect(keys()).toEqual([
+      'memory:forgotten-key:agent-1',
+      'memory:forgotten:agent-1:r1',
+      'memory:forgotten:agent-1:r2',
+    ]);
+    const text = [...store.values.values()].map((v) => Buffer.from(v).toString('utf8')).join('\n').toLowerCase();
+    for (const word of ['seattle', 'ballard', 'lives']) expect(text).not.toContain(word);
+    const stored = JSON.parse(Buffer.from(store.values.get('memory:forgotten:agent-1:r1')!).toString('utf8'));
+    expect(stored).toMatchObject({ v: 1, ownerUserId: 'u-1', shared: false });
+    const hide = (await hideFor(bus, ctx, { create: false }))!;
+    expect(stored).toEqual({ v: 1, ...noteOf(row('r1'), hide), ownerUserId: 'u-1', shared: false });
+
+    const read = (await readNotes(bus, ctx, all))!;
+    expect(read.notes).toHaveLength(2);
+    expect(hasForgottenTwin(HOME, [], read)).toBe(true);
+    expect(wasNeverRight(HOME, read)).toBe(true);
+  });
+
+  it("reads the notes that count here: the owner's, and in a shared turn shared ones", async () => {
+    await keep(row('mine'));
+    await keep(row('theirs', { ownerUserId: 'u-2', audience: 'shared' }));
+    await keep(row('nobodys', { ownerUserId: undefined, audience: undefined }));
+    const count = async (scope: { ownerUserId?: string; sharedOnly: boolean }): Promise<number> =>
+      (await readNotes(bus, ctx, scope))?.notes.length ?? 0;
+    expect(await count({ sharedOnly: false })).toBe(3);
+    expect(await count({ ownerUserId: 'u-1', sharedOnly: false })).toBe(1);
+    expect(await count({ sharedOnly: true })).toBe(1);
+    expect(await count({ ownerUserId: 'u-1', sharedOnly: true })).toBe(0);
+  });
+
+  it("an agent's notes are its own, whatever its id holds", async () => {
+    await keep(row('r1'), ctxFor('a:b'));
+    await keep(row('r2'), ctxFor('a'));
+    expect(keys()).toContain('memory:forgotten:a%3Ab:r1');
+    expect((await readNotes(bus, ctxFor('a'), all))!.notes).toHaveLength(1);
+    await deleteNotes(bus, ctx, 'a');
+    expect(keys()).toEqual(['memory:forgotten-key:a%3Ab', 'memory:forgotten:a%3Ab:r1']);
+    expect(await readNotes(bus, ctxFor('a'), all)).toBeUndefined();
+  });
+
+  it('removes one note', async () => {
+    await keep(row('r1'));
+    await keep(row('r2'));
+    await removeNote(bus, ctx, 'r1');
+    expect((await readNotes(bus, ctx, all))!.notes).toHaveLength(1);
+  });
+
+  it('leaves out a note it cannot read, says so, and keeps the rest', async () => {
+    await keep(row('r1'));
+    for (const [id, text] of [['bad', 'not json'], ['old', '{"v":2}'], ['half', '{"v":1,"about":"x","shared":false}']]) {
+      store.values.set(`memory:forgotten:agent-1:${id}`, Buffer.from(text!));
+    }
+    const logged: unknown[] = [];
+    const warned = { ...ctx, logger: { ...ctx.logger, warn: (...line: unknown[]) => logged.push(line) } };
+    expect((await readNotes(bus, warned as typeof ctx, all))!.notes).toHaveLength(1);
+    expect(logged).toEqual([['memory_forgotten_note_unreadable', { agentId: 'agent-1', unreadable: 3 }]]);
+  });
+
+  it('notes with no key cannot be read', async () => {
+    await keep(row('r1'));
+    store.values.delete('memory:forgotten-key:agent-1');
+    await expect(readNotes(bus, ctx, all)).rejects.toThrow(/key/);
+  });
+
+  it.each([
+    'storage:get',
+    'storage:set',
+    'storage:list-prefix',
+    'storage:delete',
+    'storage:delete-prefix',
+    'credentials:envelope-encrypt',
+    'credentials:envelope-decrypt',
+  ])('keeps no notes without %s', async (missing) => {
+    const some = new HookBus();
+    for (const hook of [
+      'storage:get',
+      'storage:set',
+      'storage:list-prefix',
+      'storage:delete',
+      'storage:delete-prefix',
+      'credentials:envelope-encrypt',
+      'credentials:envelope-decrypt',
+    ]) {
+      if (hook !== missing) some.registerService(hook, 'stub', async () => ({}));
+    }
+    expect(canKeepNotes(some)).toBe(false);
+    expect(await readNotes(some, ctx, all)).toBeUndefined();
+  });
+
+  it('can keep them with all of those', () => {
+    expect(canKeepNotes(bus)).toBe(true);
+  });
+});
+
+describe('wasNeverRight', () => {
+  const hide = keyedHide('one');
+  const until = '2026-11-20T10:00:00.000Z';
+  const never = erased([{ ...HOME, value: 'Seattle', until, neverTrue: true }], hide);
+  const said = { about: HOME.about, relation: 'resides_in', value: 'seattle.', slot: 'lives_in' };
+
+  it('is the same value about the same one in the same slot', () => {
+    expect(wasNeverRight(said, never)).toBe(true);
+    expect(wasNeverRight({ ...said, value: 'Seattle, Washington' }, never)).toBe(false);
+    expect(wasNeverRight({ ...said, about: 'nina' }, never)).toBe(false);
+    expect(wasNeverRight({ ...said, slot: 'works_at' }, never)).toBe(false);
+    expect(wasNeverRight({ about: said.about, relation: 'lives in', value: 'Seattle' }, never)).toBe(false);
+  });
+
+  it('is not said of a forgotten one, or with no notes', () => {
+    expect(wasNeverRight(said, erased([{ ...HOME, value: 'Seattle', until }], hide))).toBe(false);
+    expect(wasNeverRight(said, undefined)).toBe(false);
   });
 });

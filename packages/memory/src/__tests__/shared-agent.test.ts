@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGENTS_RESOLVE_HOOK, mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from '../access.js';
 import { memoryMountSpec, volumeAgentKey } from '../export-volume.js';
 import { MEMORY_EXPORT_FLUSH_HOOK } from '../exporter.js';
+import { scanFacts } from '../facts-scan.js';
 import { OBSERVER_RUN_EVENT } from '../failure.js';
 import { MEMORY_NOTE_TOOL_HOOK, type MemoryNoteResult } from '../note-tool.js';
 import { createMemoryPlugin, FACTS_RECALL_HOOK } from '../plugin.js';
@@ -32,6 +33,7 @@ import {
   type MemoryHarness,
   type MemoryHarnessOptions,
 } from './harness.js';
+import { eraseForGood, registerNoteStorage } from './notes-harness.js';
 
 /**
  * TASK-1248: a personal agent shared with other people (`agents:resolve` says
@@ -582,6 +584,95 @@ describe("@ax/memory — on a shared agent an outsider's turn, and one from a so
       expect(await readdir(hostRoot)).toEqual([]);
     },
   );
+});
+
+describe('@ax/memory — what was forgotten and erased on a shared agent, and on a Just-me one', () => {
+  const HOME = { about: 'priya', relation: 'lives in', value: 'Seattle' };
+  const SAYS_IT = [{ role: 'user', content: 'Priya lives in Seattle.' }];
+  const learnsSeattle = () =>
+    extractionReply([{ subject: 'priya', predicate: 'lives_in', object: 'Seattle' }]);
+  const open = async (h: MemoryHarness, ctx: AgentContext): Promise<string[]> => values(await h.recall({ limit: 10 }, ctx));
+
+  async function forgetAndErase(h: MemoryHarness, ctx: AgentContext): Promise<void> {
+    registerNoteStorage(h.bus);
+    const { id } = await h.remember(HOME, ctx);
+    await h.forget({ ids: [id] }, ctx);
+    await eraseForGood(h.bus, ctx, [id]);
+  }
+
+  it("on a shared agent, one person's Forget holds in another's chat", async () => {
+    const h = await sharedAgent({ llm: learnsSeattle });
+    await forgetAndErase(h, h.ctx({ userId: ALICE }));
+    const bob = h.ctx({ userId: BOB, conversationId: 'conv-bob' });
+
+    await observeTurn(h, bob, SAYS_IT);
+
+    expect(await open(h, bob)).toEqual([]);
+    expect(await note(h, bob, HOME)).toMatchObject({ ok: false, error: 'forbidden' });
+  });
+
+  // A Just-me agent's shared turn reads shared rows only.
+  it("in a shared channel, a private row's note changes nothing", async () => {
+    harness = await makeMemoryHarness({}, { llm: learnsSeattle });
+    const h = harness;
+    await forgetAndErase(h, h.ctx());
+    const channel = h.ctx({ conversationId: 'conv-channel', audience: 'shared' });
+
+    await observeTurn(h, channel, SAYS_IT);
+
+    expect(await open(h, channel)).toEqual(['Seattle']);
+  });
+
+  it("on a Just-me agent, the note of another owner's row changes nothing", async () => {
+    harness = await makeMemoryHarness({}, { llm: learnsSeattle });
+    const h = harness;
+    registerNoteStorage(h.bus);
+    const ctx = h.ctx({ conversationId: 'conv-1' });
+    await engineRecord(h.bus, ctx, [{ ...HOME, when: JAN, slot: 'lives_in', ownerUserId: BOB }]);
+    const [theirs] = await scanFacts(h.bus, ctx, {});
+    await h.bus.call('memory:facts:supersede', ctx, { ids: [theirs!.id] });
+    await eraseForGood(h.bus, ctx, [theirs!.id]);
+
+    await observeTurn(h, ctx, SAYS_IT);
+
+    expect(await open(h, ctx)).toEqual(['Seattle']);
+  });
+
+  // A scanned row says whose it is. That is for the notes, and goes nowhere else.
+  it('no page, tool answer or /memory file says whose a row is', async () => {
+    const { h, flush, volumeText } = await sharedAgentWithExport();
+    registerNoteStorage(h.bus);
+    const owner = 'user-zebedee';
+    const ctx = h.ctx({ conversationId: 'conv-1' });
+    const rows = ['lives in', 'works at'].map((relation) => ({
+      about: 'priya', relation, value: `${relation} Porto`, when: JAN, ownerUserId: owner,
+      conversationId: 'conv-1', audience: 'private' as const,
+    }));
+    await engineRecord(h.bus, ctx, rows);
+    expect((await scanFacts(h.bus, ctx, {})).map((r) => (r as { ownerUserId?: string }).ownerUserId)).toEqual([owner, owner]);
+    const tool = (name: string, input: unknown) => h.bus.call(`tool:execute:${name}`, ctx, { name, input });
+    const found = (await tool('memory_recall', { query: 'Porto' })) as string;
+    const recallId = found.match(/Recall ID: ([a-f0-9-]+)/)![1]!;
+    const [first, second] = (await h.recall({ limit: 10 }, ctx)).statements;
+
+    const answers = [
+      found,
+      await h.recall({ limit: 10, activeOnly: false }, ctx),
+      await note(h, ctx, { about: 'priya', relation: 'likes', value: 'tea', asked: true }),
+      await tool('memory_fix', { recallId, id: first!.id, value: 'Lisbon', reason: 'changed' }),
+      await tool('memory_forget', { recallId, ids: [second!.id] }),
+      await h.bus.call('memory:recall-receipts', ctx, { conversationId: 'conv-1' }),
+      await h.unforget({ ids: [second!.id] }, ctx),
+    ];
+    await flush(ctx);
+    expect(answers[3]).toMatchObject({ ok: true });
+    expect(answers[4]).toMatchObject({ ok: true });
+
+    expect(JSON.stringify(answers)).toContain('Porto');
+    expect(JSON.stringify(answers)).not.toContain('zebedee');
+    expect(await volumeText()).toContain('Lisbon');
+    expect(await volumeText()).not.toContain('zebedee');
+  });
 });
 
 describe('@ax/memory — the /memory view and export of a shared agent (TASK-1248)', () => {
