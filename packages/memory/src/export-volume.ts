@@ -8,6 +8,7 @@ import { MEMORY_FACTS_EXPORT_ROOT, volumeAgentKey } from '@ax/sandbox-protocol';
 export { volumeAgentKey } from '@ax/sandbox-protocol';
 
 import { parseFactsPath, type FactsPath } from './export-paths.js';
+import { holdsValue } from './export-render.js';
 
 export const MEMORY_MOUNT_PATH = '/memory';
 
@@ -165,4 +166,74 @@ export async function syncFactsVolume(
   };
   await walk(factsDir);
   return { changed };
+}
+
+/**
+ * The agent's own slot in the volume, or `undefined` when it has none. Makes
+ * nothing, and refuses anything but a real directory in its own place.
+ */
+async function agentSlot(volume: MemoryVolumeConfig, agentId: string): Promise<string | undefined> {
+  validateVolumeConfig(volume);
+  const hostRoot = resolve(volume.hostRoot);
+  if ((await lstatOrAbsent(hostRoot)) === undefined) return undefined;
+  const hostReal = await fs.realpath(hostRoot);
+  if (hostReal === parse(hostReal).root) {
+    throw new Error('memory export volume hostRoot resolves to the filesystem root');
+  }
+  return childDir(hostReal, volumeAgentKey(agentId));
+}
+
+/** `parent/name` when it is a real directory, `undefined` when nothing is there. `parent` is a real path. */
+async function childDir(parent: string, name: string): Promise<string | undefined> {
+  const dir = join(parent, name);
+  const stat = await lstatOrAbsent(dir);
+  if (stat === undefined) return undefined;
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`export volume refuses a non-directory component: ${dir}`);
+  }
+  assertConfined(parent, await fs.realpath(dir));
+  return dir;
+}
+
+/** Every regular file under `dir`. A symlink or anything else in there is refused. */
+async function filesUnder(dir: string): Promise<string[]> {
+  const files: string[] = [];
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isSymbolicLink()) throw new Error(`export volume refuses a symlink inside the facts tree: ${path}`);
+    if (entry.isDirectory()) files.push(...(await filesUnder(path)));
+    else if (entry.isFile()) files.push(path);
+    else throw new Error(`export volume refuses a non-regular file: ${path}`);
+  }
+  return files;
+}
+
+/**
+ * Delete each of the agent's exported files that still holds one of these
+ * values, a half-written leftover included. The next export writes it again
+ * without them; the other files stay, for a session that is reading them.
+ */
+export async function removeFilesHolding(
+  volume: MemoryVolumeConfig,
+  agentId: string,
+  values: readonly string[],
+): Promise<void> {
+  let dir = await agentSlot(volume, agentId);
+  for (const segment of MEMORY_FACTS_EXPORT_ROOT.split('/')) {
+    if (dir !== undefined) dir = await childDir(dir, segment);
+  }
+  if (dir === undefined) return;
+  // All of them are listed first, so a refused one stops this before anything goes.
+  for (const file of await filesUnder(dir)) {
+    const text = await fs.readFile(file, 'utf-8');
+    if (values.some((value) => holdsValue(text, value))) await fs.unlink(file);
+  }
+}
+
+/** Delete the whole slot of an agent that is gone. */
+export async function removeAgentFiles(volume: MemoryVolumeConfig, agentId: string): Promise<void> {
+  const slot = await agentSlot(volume, agentId);
+  if (slot === undefined) return;
+  await filesUnder(slot);
+  await fs.rm(slot, { recursive: true, force: true });
 }

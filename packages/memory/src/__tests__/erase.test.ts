@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AgentContext, LlmCallInput } from '@ax/core';
@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { forgottenHere, readMemoryChanges, recordMemoryChange } from '../changes.js';
 import { eraseForgotten, KEEP_FORGOTTEN_DAYS, type EraseReport } from '../erase.js';
+import { createMemoryExporter, MEMORY_EXPORT_FLUSH_HOOK } from '../exporter.js';
+import { volumeAgentKey } from '../export-volume.js';
 import { scanFacts } from '../facts-scan.js';
 import { readNotes } from '../forgotten-notes.js';
 import { recordRecallReceipt } from '../recall-receipts.js';
@@ -82,12 +84,20 @@ async function setup(
     h.bus.registerService('agents:list-ids', 'test-agent-list', async () => ({ agentIds: [...agentIds] }));
   }
   const ctx: Env['ctx'] = (agentId = AGENT, conversationId = CONV) => h.ctx({ agentId, conversationId });
+  // The sweep's way to the files, as the plugin hands it its own exporter.
+  const exports = opts.config?.exports;
+  const files = exports === undefined ? undefined : createMemoryExporter(h.bus, exports);
   const env: Env = {
     h,
     store,
     agentIds,
     ctx,
-    sweep: (atDay) => eraseForgotten(h.bus, { now: () => day(atDay), logger: capturingLogger(h.logs) }),
+    sweep: (atDay) =>
+      eraseForgotten(h.bus, {
+        now: () => day(atDay),
+        logger: capturingLogger(h.logs),
+        ...(files === undefined ? {} : { files }),
+      }),
     save: async (value, agentId, relation = 'favourite_bakery') =>
       (await h.remember({ about: 'user', relation, value }, ctx(agentId))).id,
     forget: async (ids, agentId) => {
@@ -159,14 +169,14 @@ const keyStartsWith = (prefix: string) => (input: unknown): boolean =>
   String((input as { key?: string; prefix?: string }).key ?? (input as { prefix?: string }).prefix).startsWith(prefix);
 
 /** The pass after a chat, with a model that answers this memory again. */
-function relearns(value: string): MemoryHarnessOptions['llm'] {
+function relearns(value: string, predicate = 'favourite_bakery'): MemoryHarnessOptions['llm'] {
   return () => ({
     text: JSON.stringify({
       facts: [
         {
           network: 'world',
           subject: 'user',
-          predicate: 'favourite_bakery',
+          predicate,
           object: value,
           validStart: new Date().toISOString(),
           invalidatesPrevious: false,
@@ -365,6 +375,76 @@ describe('eraseForgotten', () => {
     expect((await env.rows()).map((row) => [row.id, row.until])).toEqual([[id, undefined]]);
     expect(env.notes()).toBe(0);
     expect(await readNotes(env.h.bus, env.ctx(), ALL)).toBeUndefined();
+    today(31);
+    await pass(env, 'Quillfern');
+    expect(env.h.llmCalls).toHaveLength(1);
+    expect((await env.values()).filter((value) => value === 'Quillfern')).toHaveLength(2);
+  });
+
+  // The store refuses to erase an open row only. An Undo can also bring a row
+  // back closed, and the person is told it is restored.
+  it.each([
+    ['as history, under the newer value in its slot', 'newer'],
+    ['and then replaced', 'replaced'],
+    ['and then forgotten again', 'again'],
+  ] as const)('an Undo after the reading wins: restored %s', async (_how, how) => {
+    const env = await setup({ llm: relearns('Quillfern', 'lives_in') });
+    const fact = { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', ownerUserId: ALICE };
+    await engineRecord(env.h.bus, env.ctx(), [{ ...fact, value: 'Quillfern', when: '2026-01-01T00:00:00Z' }]);
+    const id = (await env.rows())[0]!.id;
+    await env.forget([id]);
+    if (how === 'newer') {
+      today(2);
+      await engineRecord(env.h.bus, env.ctx(), [{ ...fact, value: 'Marrowgate', when: '2026-06-03T00:00:00Z' }]);
+    }
+    let restored: string[] = [];
+    const real = env.h.bus.call.bind(env.h.bus);
+    let ran = false;
+    vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+      if (!ran && name === 'storage:set' && keyStartsWith('memory:forgotten:')(input)) {
+        ran = true;
+        today(31);
+        restored = await env.unforget([id]);
+        if (how === 'replaced') {
+          const newer = await env.save('Marrowgate', AGENT, 'favourite_cafe');
+          await real('memory:facts:supersede', env.ctx(), { ids: [id], by: newer });
+        }
+        if (how === 'again') await env.forget([id]);
+      }
+      return real(name, ctx, input);
+    });
+
+    expect(await env.sweep(31)).toEqual({ agents: 1, erased: 0, failed: 0 });
+
+    vi.restoreAllMocks();
+    expect(restored).toEqual([id]);
+    expect((await env.rows()).map((row) => row.id)).toContain(id);
+    expect(env.notes()).toBe(0);
+    expect(eventsNamed(env.h.logs, 'memory_forgotten_erased').at(-1)?.bindings).toEqual({
+      agentId: AGENT,
+      erased: 0,
+      notes: 0,
+      waiting: 1,
+    });
+    if (how !== 'again') {
+      today(31);
+      await pass(env, 'Quillfern');
+      expect((await env.rows()).filter((row) => row.value === 'Quillfern' && row.until === undefined)).toHaveLength(1);
+    }
+  });
+
+  it('names the stage when a note cannot be taken back after the erase', async () => {
+    const env = await setup();
+    const id = await env.save('Quillfern');
+    await env.forget([id]);
+    const real = env.h.bus.call.bind(env.h.bus);
+    vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+      if (name === 'memory:facts:erase') await env.unforget([id]);
+      if (name === 'storage:delete') throw new Error('storage unavailable');
+      return real(name, ctx, input);
+    });
+    await env.sweep(31);
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings.stage)).toEqual(['take-notes-back']);
   });
 
   it.each([
@@ -495,7 +575,8 @@ describe('eraseForgotten', () => {
     expect((await env.sweep(62)).erased).toBe(1);
 
     const scans = spy.mock.calls.filter(([hook]) => hook === 'memory:facts:scan');
-    expect(scans.map(([, , input]) => (input as { retracted?: true }).retracted)).toEqual([undefined]);
+    // The whole memory, and the look again just before the erase. No third.
+    expect(scans.map(([, , input]) => (input as { retracted?: true }).retracted)).toEqual([undefined, true]);
   });
 
   it('counts the due ones that stay for now', async () => {
@@ -901,5 +982,263 @@ describe('the sweep runs by itself', () => {
     [{ intervalMs: -5 }],
   ])('refuses %j', async (erase) => {
     await expect(makeMemoryHarness({ erase })).rejects.toThrow(/erase/);
+  });
+});
+
+describe('the /memory files', () => {
+  const roots: string[] = [];
+  afterEach(async () => {
+    for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+  });
+
+  /** A sweep over a host that exports files. The debounce outlasts the test: only a flush writes them. */
+  async function exporting(erase?: { initialDelayMs: number }): Promise<
+    Env & {
+      hostRoot: string;
+      flush: (agentId?: string) => Promise<unknown>;
+      files: (agentId?: string) => Promise<Map<string, string>>;
+      folder: (agentId?: string) => string;
+      /** A save with no conversation, so that it is in no "recent" file. */
+      note: (about: string, value: string, agentId?: string) => Promise<string>;
+    }
+  > {
+    const hostRoot = await mkdtemp(join(tmpdir(), 'ax-erase-files-'));
+    roots.push(hostRoot);
+    const exports = { debounceMs: 600_000, volume: { hostRoot, backing: { server: 's', exportPath: '/e' } } };
+    const env = await setup({ config: { exports, ...(erase === undefined ? {} : { erase }) } });
+    const folder = (agentId = AGENT): string => join(hostRoot, volumeAgentKey(agentId));
+    return {
+      ...env,
+      hostRoot,
+      folder,
+      flush: (agentId) => env.h.bus.call(MEMORY_EXPORT_FLUSH_HOOK, env.h.ctx({ agentId: agentId ?? AGENT }), {}),
+      note: async (about, value, agentId = AGENT) =>
+        (await env.h.remember({ about, relation: 'favourite_bakery', value }, env.h.ctx({ agentId }))).id,
+      files: async (agentId) => {
+        const out = new Map<string, string>();
+        const names = await readdir(folder(agentId), { recursive: true }).catch(() => []);
+        for (const name of names) {
+          const text = await readFile(join(folder(agentId), name), 'utf8').catch(() => undefined);
+          if (text !== undefined) out.set(name, text);
+        }
+        return out;
+      },
+    };
+  }
+  const holding = (files: Map<string, string>, value: string): string[] =>
+    [...files].filter(([, text]) => text.includes(value)).map(([name]) => name);
+
+  it('are deleted where they still hold an erased memory, and written again by the next session', async () => {
+    const env = await exporting();
+    const id = await env.note('user', 'Quillfern');
+    await env.note('user', 'Tinderbox');
+    await env.note('nina', 'Marrowgate');
+    await env.flush();
+    // The export after the Forget never ran.
+    await env.forget([id]);
+    const before = await env.files();
+    const held = holding(before, 'Quillfern');
+    expect(held.length).toBeGreaterThan(0);
+
+    expect((await env.sweep(31)).erased).toBe(1);
+
+    const after = await env.files();
+    expect(holding(after, 'Quillfern')).toEqual([]);
+    expect([...after.keys()].sort()).toEqual([...before.keys()].filter((name) => !held.includes(name)).sort());
+    expect(holding(after, 'Marrowgate')).not.toEqual([]);
+
+    await env.flush();
+    const rewritten = await env.files();
+    expect(holding(rewritten, 'Quillfern')).toEqual([]);
+    expect(holding(rewritten, 'Tinderbox')).not.toEqual([]);
+  });
+
+  it("are cleared by the plugin's own daily sweep too", async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    today(0);
+    // Well before the waiting export would run by itself.
+    const env = await exporting({ initialDelayMs: 1000 });
+    const id = await env.note('user', 'Quillfern');
+    await env.flush();
+    await env.forget([id]);
+    today(31);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(async () => expect(await env.values()).toEqual([]));
+    expect(holding(await env.files(), 'Quillfern')).toEqual([]);
+  });
+
+  it('are cleared of the older copies too, whose words differ', async () => {
+    const env = await exporting();
+    const fact = { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', ownerUserId: ALICE };
+    for (const [value, when] of [
+      ['quillfern', '2026-01-01T00:00:00Z'],
+      ['Marrowgate', '2026-02-01T00:00:00Z'],
+      ['Quillfern', '2026-03-01T00:00:00Z'],
+    ]) {
+      await engineRecord(env.h.bus, env.ctx(), [{ ...fact, value: value!, when: when! }]);
+    }
+    await env.flush();
+    expect(holding(await env.files(), 'quillfern')).not.toEqual([]);
+    await env.forget([(await env.rows()).find((row) => row.until === undefined)!.id]);
+
+    expect((await env.sweep(31)).erased).toBe(2);
+
+    expect(holding(await env.files(), 'Quillfern')).toEqual([]);
+    expect(holding(await env.files(), 'quillfern')).toEqual([]);
+  });
+
+  // Beside one another, a pass that read before the Forget would write the value back.
+  it('are cleared after an export pass in progress, never beside it', async () => {
+    const env = await exporting();
+    const exporter = createMemoryExporter(env.h.bus, {
+      volume: { hostRoot: env.hostRoot, backing: { server: 's', exportPath: '/e' } },
+    });
+    await env.note('user', 'Quillfern');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let read = false;
+    const real = env.h.bus.call.bind(env.h.bus);
+    vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+      const out = await real(name, ctx, input);
+      if (name === 'memory:facts:scan') {
+        read = true;
+        await held;
+      }
+      return out as never;
+    });
+    const writing = exporter.flush(env.h.ctx());
+    await vi.waitFor(() => expect(read).toBe(true));
+    let removed = false;
+    const removing = exporter.removeHolding(AGENT, ['Quillfern']).then(() => (removed = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(removed).toBe(false);
+    release();
+    await Promise.all([writing, removing]);
+
+    expect(holding(await env.files(), 'Quillfern')).toEqual([]);
+  });
+
+  it('keep a file that only holds a longer value', async () => {
+    const env = await exporting();
+    const id = await env.note('user', 'Seattle');
+    await env.note('nina', 'Seattle Mariners');
+    await env.flush();
+    await env.forget([id]);
+    const theirs = holding(await env.files(), 'Seattle Mariners');
+
+    await env.sweep(31);
+
+    expect(holding(await env.files(), 'Seattle')).toEqual(theirs);
+  });
+
+  it('stop the erase when they cannot be cleared, and the next sweep does both', async () => {
+    const env = await exporting();
+    const id = await env.note('user', 'Quillfern');
+    await env.flush();
+    await env.forget([id]);
+    const link = join(env.folder(), 'permanent', 'memory', 'facts', 'link.md');
+    await symlink('/nowhere', link);
+
+    expect(await env.sweep(31)).toEqual({ agents: 1, erased: 0, failed: 1 });
+
+    expect(await env.values()).toEqual(['Quillfern']);
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+      { agentId: AGENT, stage: 'files', errorName: 'Error' },
+    ]);
+    await rm(link);
+    expect((await env.sweep(32)).erased).toBe(1);
+    expect(holding(await env.files(), 'Quillfern')).toEqual([]);
+  });
+
+  it("go with a deleted agent, its neighbour's stay, and a waiting export brings nothing back", async () => {
+    const env = await exporting();
+    for (const agentId of [AGENT, OTHER]) {
+      await env.note('user', 'Quillfern', agentId);
+      await env.flush(agentId);
+    }
+    await env.note('user', 'Tinderbox');
+    const theirs = await env.files(OTHER);
+
+    await env.h.bus.fire('agents:deleted', env.h.ctx(), { agentId: AGENT });
+    // A shutdown runs every export that is still waiting.
+    await env.h.memoryPlugin.shutdown!();
+
+    expect(await readdir(env.hostRoot)).toEqual([volumeAgentKey(OTHER)]);
+    expect(await env.files(OTHER)).toEqual(theirs);
+  });
+
+  it('of a deleted agent are removed by the next sweep when that failed', async () => {
+    const env = await exporting();
+    await env.note('user', 'Quillfern');
+    await env.flush();
+    const link = join(env.folder(), 'permanent', 'memory', 'facts', 'link.md');
+    await symlink('/nowhere', link);
+    env.agentIds.length = 0;
+
+    await env.h.bus.fire('agents:deleted', env.h.ctx(), { agentId: AGENT });
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+      { agentId: AGENT, stage: 'deleted-files', errorName: 'Error' },
+    ]);
+    expect(await env.sweep(1)).toEqual({ agents: 0, erased: 0, failed: 1 });
+    await rm(link);
+    expect(await env.sweep(2)).toEqual({ agents: 0, erased: 0, failed: 0 });
+
+    expect(await readdir(env.hostRoot)).toEqual([]);
+  });
+});
+
+describe('a clean-up after a deleted agent that failed', () => {
+  async function deletedWhileStorageWasDown(): Promise<Env> {
+    const env = await setup();
+    const id = await env.save('Quillfern');
+    await env.snapshot([id]);
+    await env.forget([id]);
+    env.agentIds.length = 0;
+    env.store.broken.list = true;
+    await env.h.bus.fire('agents:deleted', env.h.ctx(), { agentId: AGENT });
+    env.store.broken.list = false;
+    return env;
+  }
+  const holding = (env: Env): string[] =>
+    [...env.store.values].filter(([, v]) => Buffer.from(v).toString().includes('Quillfern')).map(([k]) => k);
+
+  it('is finished by the next sweep, and not tried after that', async () => {
+    const env = await deletedWhileStorageWasDown();
+    expect(holding(env)).toHaveLength(2);
+
+    expect(await env.sweep(1)).toEqual({ agents: 0, erased: 0, failed: 0 });
+
+    expect(holding(env)).toEqual([]);
+    const spy = vi.spyOn(env.h.bus, 'call');
+    await env.sweep(2);
+    expect(spy.mock.calls.filter(([hook]) => hook === 'storage:list-prefix')).toEqual([]);
+  });
+
+  it('is tried until it succeeds', async () => {
+    const env = await deletedWhileStorageWasDown();
+    env.store.broken.list = true;
+    expect((await env.sweep(1)).failed).toBe(1);
+    env.store.broken.list = false;
+    await env.sweep(2);
+    expect(holding(env)).toEqual([]);
+  });
+
+  it('is never guessed from an agent that is not listed', async () => {
+    const env = await setup();
+    await env.forget([await env.save('Quillfern')]);
+    await env.sweep(31);
+    env.agentIds.length = 0;
+    const before = [...env.store.values.keys()];
+    await env.sweep(32);
+    expect([...env.store.values.keys()]).toEqual(before);
+  });
+
+  it('counts the snapshots it cannot read', async () => {
+    const env = await setup();
+    env.store.values.set('memory:changes:conv-bad', Buffer.from('not json'));
+    await env.h.bus.fire('agents:deleted', env.h.ctx(), { agentId: AGENT });
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+      { stage: 'snapshot', errorName: 'UnreadableSnapshot' },
+    ]);
   });
 });

@@ -5,8 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MEMORY_FACTS_EXPORT_ROOT } from '@ax/sandbox-protocol';
 
 import { factsPath, type FactsPath } from '../export-paths.js';
+import { holdsValue } from '../export-render.js';
 import {
   memoryMountSpec,
+  removeAgentFiles,
+  removeFilesHolding,
   syncFactsVolume,
   validateVolumeConfig,
   volumeAgentKey,
@@ -239,5 +242,98 @@ describe('syncFactsVolume', () => {
     await syncFactsVolume(volume, 'agent-2', desired);
     expect(agentFactsDir('agent-1')).not.toBe(agentFactsDir('agent-2'));
     await expect(stat(join(agentFactsDir('agent-2'), 'profile.md'))).resolves.toBeDefined();
+  });
+});
+
+describe('holdsValue', () => {
+  it.each([
+    ['a journal line', '- 1 Jun 2026 · lives in · Seattle'],
+    ['a closed one', '- 1 Jun 2026 · lives in · Seattle (until 2 Jun 2026)'],
+    ['a profile line', '- lives_in: Seattle (noted June 2026)'],
+    ['a bare profile line', '- lives_in: Seattle'],
+    ['one among others', '# x\n\n- a · b · Tacoma\n- a · b · Seattle\n'],
+  ])('finds the value in %s', (_what, text) => {
+    expect(holdsValue(text, 'Seattle')).toBe(true);
+  });
+
+  it.each([
+    ['a longer value', '- 1 Jun 2026 · likes · Seattle Mariners', 'Seattle'],
+    ['a number inside another', '- 1 Jun 2026 · has · 15 people', '5'],
+    ['a word in the label', '- 1 Jun 2026 · Seattle · Mariners', 'Seattle'],
+    ['a heading', '## Seattle', 'Seattle'],
+    ['a value that escapes to nothing', '- a · b · ', '\u0000'],
+  ])('not in %s', (_what, text, value) => {
+    expect(holdsValue(text, value)).toBe(false);
+  });
+
+  it('finds it as the export writes it', () => {
+    expect(holdsValue('- a · b · two lines', 'two\nlines')).toBe(true);
+  });
+});
+
+describe('removing what is exported', () => {
+  const line = (value: string): string => `- 1 Jun 2026 · likes · ${value}\n`;
+  const put = async (agentId: string, name: string, text: string): Promise<string> => {
+    const path = join(agentFactsDir(agentId), name);
+    await mkdir(join(path, '..'), { recursive: true });
+    await writeFile(path, text);
+    return path;
+  };
+  const there = (path: string): Promise<boolean> =>
+    stat(path).then(
+      () => true,
+      () => false,
+    );
+
+  it('deletes each file that holds one of the values, a leftover too, and no other', async () => {
+    const gone = [
+      await put('agent-1', 'profile.md', line('Quillfern')),
+      await put('agent-1', 'user/2026-06.md', line('Marrowgate')),
+      await put('agent-1', '.export-abc.tmp', line('Quillfern')),
+    ];
+    const kept = [await put('agent-1', 'recent.md', line('Tinderbox')), await put('agent-2', 'profile.md', line('Quillfern'))];
+    await removeFilesHolding(volume, 'agent-1', ['Quillfern', 'Marrowgate']);
+    for (const path of gone) expect(await there(path)).toBe(false);
+    for (const path of kept) expect(await there(path)).toBe(true);
+  });
+
+  it('makes nothing for an agent, or a volume, with no files', async () => {
+    await removeFilesHolding(volume, 'agent-1', ['x']);
+    await removeAgentFiles(volume, 'agent-1');
+    await removeFilesHolding({ ...volume, hostRoot: join(dir, 'absent') }, 'agent-1', ['x']);
+    await removeAgentFiles({ ...volume, hostRoot: join(dir, 'absent') }, 'agent-1');
+    expect(await there(join(dir, volumeAgentKey('agent-1')))).toBe(false);
+    expect(await there(join(dir, 'absent'))).toBe(false);
+  });
+
+  it.each([
+    ['removeFilesHolding', () => removeFilesHolding(volume, 'agent-1', ['Quillfern'])],
+    ['removeAgentFiles', () => removeAgentFiles(volume, 'agent-1')],
+  ])('%s refuses a symlink, and follows none', async (_name, remove) => {
+    const outside = join(dir, 'outside.md');
+    await writeFile(outside, line('Quillfern'));
+    const kept = await put('agent-1', 'profile.md', line('Quillfern'));
+    await symlink(outside, join(agentFactsDir('agent-1'), 'recent.md'));
+    await expect(remove()).rejects.toThrow(/symlink|refuses/);
+    expect(await there(outside)).toBe(true);
+    expect(await there(kept)).toBe(true);
+  });
+
+  it.each([
+    ['removeFilesHolding', () => removeFilesHolding(volume, 'agent-1', ['Quillfern'])],
+    ['removeAgentFiles', () => removeAgentFiles(volume, 'agent-1')],
+  ])("%s refuses an agent folder that is another's", async (_name, remove) => {
+    const theirs = await put('agent-2', 'profile.md', line('Quillfern'));
+    await symlink(join(dir, volumeAgentKey('agent-2')), join(dir, volumeAgentKey('agent-1')));
+    await expect(remove()).rejects.toThrow(/refuses/);
+    expect(await there(theirs)).toBe(true);
+  });
+
+  it("removes a deleted agent's folder whole, and no other", async () => {
+    await put('agent-1', 'about/v-x.md', line('Quillfern'));
+    const theirs = await put('agent-2', 'profile.md', line('Quillfern'));
+    await removeAgentFiles(volume, 'agent-1');
+    expect(await there(join(dir, volumeAgentKey('agent-1')))).toBe(false);
+    expect(await there(theirs)).toBe(true);
   });
 });

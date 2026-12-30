@@ -1930,14 +1930,18 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       await registerMemoryFix(bus, allRows, correct);
 
       bus.subscribe<unknown>('agents:deleted', PLUGIN_NAME, async (ctx, payload) => {
-        await forgetDeletedAgent(bus, ctx, payload);
+        await forgetDeletedAgent(bus, ctx, payload, exporter);
         return undefined;
       });
 
       if (eraseCfg.intervalMs > 0) {
         const sweep = (): void => {
           if (shuttingDown || erasing !== undefined) return;
-          erasing = eraseForgotten(bus, { now: () => new Date(), stopped: () => shuttingDown })
+          erasing = eraseForgotten(bus, {
+            now: () => new Date(),
+            stopped: () => shuttingDown,
+            ...(exporter === undefined ? {} : { files: exporter }),
+          })
             // It never throws; a logger that does must not become a crash.
             .catch(() => {})
             .finally(() => {

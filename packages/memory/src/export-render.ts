@@ -113,6 +113,30 @@ function subjectText(about: string, labels: ReadonlyMap<string, string>): string
   return escapeStatementText(labels.get(about) ?? about, UNBOUNDED);
 }
 
+/**
+ * Whether an exported file holds this value: a line has it as written, after
+ * `· ` or `: ` and up to the end of the line or ` (`. So "5" is not found in
+ * "15 people". The erase goes by this to delete a file (`export-volume.ts`).
+ *
+ * The line forms are {@link statementLine}'s and the profile's in
+ * {@link buildProfile}. Change one of them and this has to change with it, or
+ * an erased value stays in the files.
+ */
+export function holdsValue(text: string, value: string): boolean {
+  const written = escapeStatementText(value, UNBOUNDED);
+  if (written === '') return false;
+  return text.split('\n').some((line) =>
+    ['· ', ': '].some((before) => {
+      const start = `${before}${written}`;
+      for (let at = line.indexOf(start); at >= 0; at = line.indexOf(start, at + 1)) {
+        const rest = line.slice(at + start.length);
+        if (rest === '' || rest.startsWith(' (')) return true;
+      }
+      return false;
+    }),
+  );
+}
+
 function statementLine(
   row: ExportFact,
   includeAbout: boolean,

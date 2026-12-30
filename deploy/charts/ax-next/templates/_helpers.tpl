@@ -407,7 +407,8 @@ it also needs, at minimum (each is in-process today and says so at its site):
   - @ax/memory's daily erase of forgotten memories (erase.ts) and the key it
     makes for an agent's notes (forgotten-notes.ts `makeKey`): two replicas
     could sweep at once and each make a key, and the notes made with the one
-    that was not kept would match nothing.
+    that was not kept would match nothing. Two sweeps at once can also take
+    back each other's note and leave a row gone without one.
   - @ax/memory's per-conversation recall-receipt write chain (TASK-628,
     recall-receipts.ts): two replicas could each append a receipt to the
     same conversation and one would be lost.

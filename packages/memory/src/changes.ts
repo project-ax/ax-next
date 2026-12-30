@@ -324,9 +324,14 @@ export async function dropFromChanges(
 }
 
 /** Delete every list of changes of an agent that is gone. */
-export async function deleteChanges(bus: HookBus, ctx: AgentContext, agentId: string): Promise<void> {
+export async function deleteChanges(
+  bus: HookBus,
+  ctx: AgentContext,
+  agentId: string,
+  sweep: SnapshotSweep = newSnapshotSweep(),
+): Promise<void> {
   const kind = { prefix: CHANGES_PREFIX, versions: [STORED_VERSION], list: 'changes', agentId };
-  await eachSnapshot(bus, ctx, kind, () => null, newSnapshotSweep());
+  await eachSnapshot(bus, ctx, kind, () => null, sweep);
 }
 
 /**

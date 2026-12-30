@@ -12,7 +12,9 @@ It erases:
 
 - the forgotten memory;
 - its older copies, the earlier rows that said the same thing;
-- what "memories used" and the lines under a reply kept of those rows.
+- what "memories used" and the lines under a reply kept of those rows;
+- the agent's `/memory` files that still hold the words. The next change or new
+  session writes them again, without them.
 
 Memories forgotten before this release get their 30 days from the first sweep,
 not from the day they were forgotten.
@@ -21,12 +23,36 @@ Now and then a memory waits longer. If erasing it would change what memory
 shows today, the sweep leaves it and looks again the next day. In rare cases it
 stays for good, hidden.
 
-Deleting an agent removes its notes, their key and its snapshots right away.
+An Undo during a sweep wins. We leave that agent for the next one.
+
+Deleting an agent removes its notes, their key, its snapshots and its `/memory`
+folder right away.
+
+## If cleaning up after a deleted agent fails
+
+The next sweep tries again, until it works. The host only remembers this while
+it is running. **A restart forgets it**, and nothing tries again. So look for
+`memory_erase_failed` with a `stage` starting `deleted-`. It names the agent.
+Remove by hand whatever that agent still has:
+
+| Stage | What to remove |
+| --- | --- |
+| `deleted-notes` | the stored keys starting `memory:forgotten:<agent id>:`, and `memory:forgotten-key:<agent id>` |
+| `deleted-receipts` | the stored keys starting `memory:recall-receipts:` whose value has that `agentId` |
+| `deleted-changes` | the stored keys starting `memory:changes:` whose value has that `agentId` |
+| `deleted-files` | the agent's folder in the memory export volume |
+
+In the two keys with `<agent id>` in them, the id is URL-encoded. The folder
+is named by a hash of the agent id. This prints it:
+
+```bash
+node -e 'console.log(require("crypto").createHash("sha256").update(JSON.stringify([process.argv[1]])).digest("hex"))' AGENT_ID
+```
 
 ## What stays
 
-- **The chats.** Nothing changes in past conversations, including what the
-  agent looked up in them.
+- **The chats.** The messages in past conversations don't change, including
+  what the agent looked up in them.
 - **Database backups**, until they expire.
 - **Notes.** For each erased memory we keep a note: whose it was (an account
   id), and keyed hashes of who it was about and of its words. The words
@@ -60,7 +86,8 @@ with them, so those agents can learn old forgotten things again.
 | --- | --- | --- |
 | `memory_erase_sweep` | info | One sweep finished: `agents`, `erased`, `failed`. |
 | `memory_forgotten_erased` | info | One agent had something due: `erased`, `notes`, and `waiting` (due, and staying for now). |
-| `memory_erase_failed` | error | Something stopped: `stage` and the error's name. The next sweep tries again. |
+| `memory_erase_failed` | error | Something stopped: `stage` and the error's name. The next sweep tries again (for a deleted agent, see above). |
+| `memory_erase_agent_deleted_ignored` | warn | We were told an agent was deleted, but not which one. Nothing was removed. |
 | `memory_forgotten_note_unreadable` | warn | A stored note could not be read and was skipped. |
 
 `memory_erase_failed` with `stage: snapshot` means a stored "memories used" or

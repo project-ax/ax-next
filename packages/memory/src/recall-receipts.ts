@@ -87,9 +87,14 @@ export async function dropFromReceipts(
 }
 
 /** Delete every receipt of an agent that is gone. */
-export async function deleteReceipts(bus: HookBus, ctx: AgentContext, agentId: string): Promise<void> {
+export async function deleteReceipts(
+  bus: HookBus,
+  ctx: AgentContext,
+  agentId: string,
+  sweep: SnapshotSweep = newSnapshotSweep(),
+): Promise<void> {
   const kind = { prefix: RECEIPTS_PREFIX, versions: ERASABLE_VERSIONS, list: 'receipts', agentId };
-  await eachSnapshot(bus, ctx, kind, () => null, newSnapshotSweep());
+  await eachSnapshot(bus, ctx, kind, () => null, sweep);
 }
 
 export function hasStorage(bus: HookBus): boolean {
