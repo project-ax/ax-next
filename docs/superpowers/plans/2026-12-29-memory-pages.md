@@ -688,7 +688,7 @@ export const DEFAULT_PAGES_MODEL = 'anthropic/claude-sonnet-5-6';
 export interface PagesConfig { model?: string; quietMs?: number; restMs?: number; callsPerDay?: number }  // 5 min, 30 min, 150 (at least 100)
 export type Sorting = 'idle' | 'working' | 'stopped';
 export interface PagesWorker {
-  /** The `llm:call:*` hook it uses, for the manifest. */
+  /** The `llm:call:*` hook it uses. */
   readonly modelHook: string;
   /** Memory changed: sort when it has been quiet for a while. */
   soon(ctx: AgentContext): void;
@@ -702,22 +702,25 @@ export interface PagesWorker {
   shutdown(): Promise<void>;
 }
 export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: () => Date }): PagesWorker;
+/** Checks the settings, too. For the manifest, which the plugin makes before it has a bus. */
+export function pagesSettings(config: PagesConfig): { modelHook: string; modelId: string; quietMs: number; restMs: number; callsPerDay: number };
 ```
 
 Rules:
 - `exporter.ts` is the pattern: a state for each agent, timers `unref`ed, a failure never leaves the worker.
-- `model` is read once, at construction, with `parseModelRef`, as the observer's is. A bad one, or a number that isn't positive, throws there. So does a `callsPerDay` under 100, and the message says why: one chunk can cost 25 calls in each of `CHECK`, `HOME`, `GROUP` and `TOPIC` before it is saved, and with fewer a day an agent could begin with the same notes every day.
-- `soon` waits until `quietMs` after the last call and `restMs` after the agent's last pass, whichever is later. `now` doesn't wait, except in the minute after a pass that stopped. During a pass, either counts from its end. `more: true` starts the next one at once.
+- `model` is read once, at construction, with `parseModelRef`, as the observer's is. A bad one, or a number that isn't positive, throws there. So do more than 24 days: a timer that is set for longer goes off at once. So does a `callsPerDay` under 100, and the message says why: one chunk can cost 25 calls in each of `CHECK`, `HOME`, `GROUP` and `TOPIC` before it is saved, and with fewer a day an agent could begin with the same notes every day.
+- `soon` waits until `quietMs` after the last call and `restMs` after the agent's last pass, whichever is later. `now` doesn't wait, except in the minute after a pass that stopped. That minute holds for `soon` too, however short `restMs` is. During a pass, either counts from its end. `more: true` starts the next one at once, behind those that are in line already.
 - `visit` is like `now`, but it does nothing within `restMs` after a pass that ended with `more: false`, when neither `soon` nor `now` has come since that pass **began**. What such a pass leaves over, the next one would leave too (a new memory of someone nobody can name), and an open page would start one after the other. Since it began, not since it ended: a change during a pass is one it hasn't seen. After a pass that stopped, the minute of `now` holds for `visit` too. During a pass of that agent it does nothing.
 - One pass for an agent, one for a person, two in a host. The others wait in line, in the order they came, and one whose person has a pass running lets the next go first. Two agents of one person at the same time would both count on the same calls, and use up the day before either has saved anything. Nothing starts when the host does: a sort begins with a change or a visit, so a deploy doesn't start them all.
-- The pass runs under a context of its own, `makeAgentContext({ sessionId: 'memory-pages', agentId, userId, logger })` with the user of the last call, never the chat's own: a chat in a shared channel may read less. It has to read all of the agent's memories. Those it can't see look erased to the pass, and leave the pages for good. `resolveMemoryAccess` first; when that refuses, the pass is over.
+- The pass runs under a context of its own, `makeAgentContext({ sessionId: 'memory-pages', agentId, userId, logger })` with the user of the last call, never the chat's own: a chat in a shared channel may read less. Someone who has no calls left today doesn't take over what another one has asked for: a colleague who chats on would keep it unsorted. It has to read all of the agent's memories. Those it can't see look erased to the pass, and leave the pages for good. `resolveMemoryAccess` first; when that refuses (`forbidden`, `not-found`), the pass is over: it leaves the state as it was, logs nothing, and what has changed still counts for the next visit. Any other error there is a store that failed.
 - A call is `bus.call(modelHook, ctx, { model, system, messages: [{ role: 'user', content: user }], maxTokens: 16_000, reasoningEffort: 'low' })`. Any `stopReason` but `end_turn` is `Unusable`: the answer was cut off (`max_tokens`) or refused (`unknown`). The hook takes no signal, and a call can last up to 5 minutes. So `ask` lets go of it on an abort and throws the signal's reason: a pass ends only when its calls have.
 - Calls are counted for each person and UTC day, over all their agents, in memory. A pass gets what is left when it starts as `callsLeft`, and none starts without any. That only bounds what it begins, and it can need more. So `ask` counts each call itself, before it makes it, also one that then fails. At `callsPerDay` it makes none, and throws `new PluginError({ code: 'pages-day-limit', plugin: PLUGIN_NAME, … })`, which ends the pass. Never an `Unusable`: `askEach` would take that for a refused note, and put it on no page for good. That person starts none until the next day.
-- `working` from a `now` or `visit` that a pass follows, at once or in line, or from the start of a pass, until its end. One that starts nothing leaves the state as it is: a `visit` as above, or either from someone who has no calls left today, also when it was in line. `stopped` when a call or a store failed, until a later pass gets an answer or ends without needing one. So it is still `stopped` while the next pass waits for its minute, and until its first answer. The page reads again every 5 seconds while it is `working`, and each read is a visit: without these two rules a missing key or a used-up day would keep it reading, and saying that it sorts, for as long as it is open. A pass that ends with `pages-day-limit` is `idle`, and logs `memory_pages_pass`: what it has saved is right, and the rest goes on the next day. A limit of the provider's (`rate-limited`) is `stopped`. With no `storage:*` or no model hook, `soon`, `now` and `visit` do nothing and the state is `stopped`.
-- Logs: `memory_pages_pass` (info: `agentId`, `calls`, `filed`, `written`, `ms`), `memory_pages_stopped` (warn: `agentId` and the codes `faultLogFields` gives).
+- `working` from a `now` or `visit` that a pass follows, at once or in line, or from the start of a pass, until its end. One that starts nothing leaves the state as it is: a `visit` as above, or either from someone who has no calls left today, also when it was in line. `stopped` when a call or a store failed, until a later pass gets an answer or ends without needing one. So it is still `stopped` while the next pass waits for its minute, and until its first answer. The page reads again every 5 seconds while it is `working`, and each read is a visit: without these two rules a missing key or a used-up day would keep it reading, and saying that it sorts, for as long as it is open. A pass that ends with `pages-day-limit` is `idle`, and logs `memory_pages_pass`: what it has saved is right, and the rest goes on with the first change or visit of the next day. A limit of the provider's (`rate-limited`) is `stopped`. With no `storage:*` or no model hook, `soon`, `now` and `visit` do nothing and the state is `stopped`.
+- Logs: `memory_pages_pass` (info: `agentId`, `calls`, `filed`, `written`, `ms`; at the day's limit `code: 'pages-day-limit'` instead of `filed` and `written`, which nobody knows then), `memory_pages_stopped` (warn: `agentId` and the codes `faultLogFields` gives).
 - `shutdown` clears the timers, aborts, and waits at most 5 seconds.
+- After `drop` nothing starts for that agent any more: an event of its last chat can come after it was deleted.
 
-- [ ] **Step 1: Write the failing tests,** with real timers and small numbers (`quietMs: 20`):
+- [ ] **Step 1: Write the failing tests,** with real timers and small numbers (`quietMs: 20`), and fake ones for the minute, the 5 seconds and the defaults:
   - `waits until it is quiet`: three `soon` within 20 ms are one pass, charged to the last one's user.
   - `rests between passes`, and `now doesn't`.
   - `one pass for a person, two in all`: three agents of Alice's and two of Bob's, a model that waits: never two passes for one person or for one agent, never more than two passes or eight calls at a time, and all five end up sorted, each person's in order. With agents of Alice's only, it is one pass at a time.
@@ -732,6 +735,7 @@ Rules:
   - `its context is its own`: started from a chat with `audience: 'shared'` and `source: 'external'`, the call's context has neither, and a private memory is sorted too.
   - `a deleted agent`: `drop` and `deletePagesDoc` while a call is out. When it answers, there is no document and no further call. The same when they come before the pass's first save. The pass ends at once, also when the call never answers.
   - `shutdown in the middle of a call` is over within 5 seconds, and nothing is written after it.
+  - `a pass that has to end in the middle`: the day's limit before, or a shutdown during, each call of a pass that takes every step but `ASIDE`. Nothing is in `loose`, and the next pass sorts it all.
 - [ ] **Step 2: Run them.** Expected: FAIL, module not found.
 - [ ] **Step 3: Implement.** In `deploy/charts/ax-next/templates/_helpers.tpl`, add to the list above `validateHostReplicas`: `@ax/memory's page sorting (pages-worker.ts): one pass per agent and per person, and the calls a person has left today, are kept in the process, so two replicas could sort the same agent twice.`
 - [ ] **Step 4: Run again.** Expected: PASS, three times in a row.
@@ -779,7 +783,7 @@ export interface MemoryPagesOutput {
 export interface MemoryForgetThingInput { thing: string }
 export interface MemoryForgetThingOutput { ids: string[] }
 ```
-- `MemoryPluginConfig` gains `pages?: PagesConfig`. The manifest registers both hooks and has the model's hook in `optionalCalls`: `the Memory page can't sort: it says so, and search still finds everything`.
+- `MemoryPluginConfig` gains `pages?: PagesConfig`. The manifest registers both hooks and has the model's hook (`pagesSettings(config.pages ?? {}).modelHook`) in `optionalCalls`: `the Memory page can't sort: it says so, and search still finds everything`.
 
 Both hooks start like the others, with `rejectPrivilegeFields`, and join the table in `audience.test.ts`.
 
