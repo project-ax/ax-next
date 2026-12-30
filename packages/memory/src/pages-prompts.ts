@@ -3,7 +3,7 @@ import { firstHiddenCharacter } from '@ax/core/surface-text';
 import type { ExportFact } from './export-render.js';
 import { memberKeyId, subjectText } from './member-names.js';
 import { isTold, type Written } from './pages-doc.js';
-import { withPlainNumbers } from './pages-names.js';
+import { SMALL_WORDS, withPlainNumbers } from './pages-names.js';
 import { topicsFor, type PagesAudience, type TopicId } from './pages-topics.js';
 import { escapeStatementText, formatDay } from './render.js';
 import { isRecord } from './snapshots.js';
@@ -392,6 +392,18 @@ function folded(word: string): string {
   return word.toLowerCase().replace(/’/g, "'");
 }
 
+function hasCapital(word: string): boolean {
+  return /[\p{Lu}\p{Lt}]/u.test(word);
+}
+
+const PRONOUNS: ReadonlySet<string> = new Set(['he', 'she', 'they', 'his', 'her', 'their']);
+
+/** Any sentence can start with it. "US" isn't "us", and "IT" isn't "it". */
+function isSmall(word: string): boolean {
+  if (word.length > 1 && word === word.toUpperCase()) return false;
+  return SMALL_WORDS.has(word.toLowerCase()) || PRONOUNS.has(word.toLowerCase());
+}
+
 /** They give nothing away, whichever note has them. */
 const ANYONES_WORDS =
   'January February March April May June July August September October November December ' +
@@ -402,7 +414,8 @@ const ANYONES_WORDS =
  * memory is forgotten the sentence stays, and would go on saying it. In no note
  * at all is fine: often a date worked out from another.
  *
- * The first word has a capital anyway, so a name there isn't noticed.
+ * The first word has a capital anyway. It counts when the other note has it with
+ * one in its value, or has it in its subject, where a name can be in small letters.
  */
 function borrowedWord(
   text: string,
@@ -411,7 +424,12 @@ function borrowedWord(
   thing: { name: string },
   who: Reader,
 ): string | undefined {
-  const marks = wordsIn(text).filter((word, at) => /\p{N}/u.test(word) || (at > 0 && /[\p{Lu}\p{Lt}]/u.test(word)));
+  const names = new Set(
+    others.flatMap((note) => [...wordsIn(aboutOf(note, who)), ...wordsIn(note.value).filter(hasCapital)]).map(folded),
+  );
+  const isMark = (word: string, at: number): boolean =>
+    /\p{N}/u.test(word) || (at > 0 ? hasCapital(word) : names.has(folded(word)) && !isSmall(word));
+  const marks = wordsIn(text).filter(isMark);
   const itsOwn = new Set(
     [
       ANYONES_WORDS,

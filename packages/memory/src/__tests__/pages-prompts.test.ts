@@ -430,7 +430,7 @@ describe('words borrowed from another memory', () => {
     });
   });
 
-  it.each([
+  it.each<[string, string, string, string?]>([
     ['a number at the start', '48,000 is the price.', PRICE],
     ['another currency sign', 'It costs $48,000.', PRICE],
     ['a number the note has without a comma', 'It costs £48,000.', 'harrow | value | 48000 GBP'],
@@ -445,8 +445,12 @@ describe('words borrowed from another memory', () => {
     ['a capital inside', 'They use the iPhone.', 'harrow | tool | iPhone'],
     ['a word of the relation', 'The target is Q3.', 'harrow | Q3_target | met'],
     ['a word of the subject', 'It went to Quillbrook.', 'quillbrook | won | the deal'],
-  ])('%s: "%s"', (_what, text, other) => {
-    expect(refusal(() => onSecond(text, other))).toBeInstanceOf(Unusable);
+    ['the first word, from a value', 'Maria runs the account.', 'harrow | contact | Maria', 'harrow | account | in good hands'],
+    ['the first word, from inside a value', 'Maria runs the account.', 'harrow | contact | ask Maria', 'harrow | account | in good hands'],
+    ['the first word, from a subject', 'Maria runs the account.', 'maria | runs | sales', 'harrow | account | in good hands'],
+    ['the first word, in capitals', 'IT signs it off.', 'harrow | approval | IT', 'harrow | order | signed off'],
+  ])('%s: "%s"', (_what, text, other, own?: string) => {
+    expect(refusal(() => onSecond(text, other, own))).toBeInstanceOf(Unusable);
   });
 
   it.each<[string, string, string, string?]>([
@@ -458,8 +462,10 @@ describe('words borrowed from another memory', () => {
     ['a month', 'They call in March.', 'harrow | renewal | March'],
     ['"you"', 'Maria said “You decide”.', 'harrow | motto | you decide'],
     ['the date of its own note', 'Maria took over on December 4, 2026.', 'harrow | seats | 4 since 2026'],
-    ['a small word', 'She decides on the price.', 'harrow | note | she decides on the price'],
-    ['the first word', 'Pricing is up to her.', 'harrow | page | Pricing'],
+    ['its own note has the first word', 'Maria runs the account.', 'maria | runs | sales, says Maria'],
+    ['the first word is a small one', 'The visit is on Thursday.', 'harrow | note | The office is in Leeds'],
+    ['the first word is a pronoun', 'She decides on the price.', 'harrow | note | She decides on the price'],
+    ['the first word is an ordinary one there', 'Pricing is up to her.', 'harrow | page | about pricing'],
   ])('%s: "%s" is fine', (_what, text, other, own) => {
     expect(onSecond(text, other, own)).toMatchObject({ sentences: [{ text, ids: ['id-2'] }] });
   });
@@ -473,9 +479,13 @@ describe('words borrowed from another memory', () => {
   });
 
   it('a colleague is known by their label', () => {
-    const bobs = 'user:user-bob | covers | support';
-    expect(refusal(() => onSecond('Ask Bob.', bobs, undefined, SHARED))).toBeInstanceOf(Unusable);
-    expect(onSecond('Ask Bob.', bobs, 'user:user-bob | knows | Maria', SHARED)).toMatchObject({ sentences: [{ ids: ['id-2'] }] });
+    // Nothing of the name is in the id.
+    const who = { ...SHARED, labels: new Map([['user:user-7', 'Bob']]) };
+    const bobs = 'user:user-7 | covers | support';
+    for (const text of ['Ask Bob.', 'Bob covers support.']) {
+      expect(refusal(() => onSecond(text, bobs, undefined, who))).toBeInstanceOf(Unusable);
+    }
+    expect(onSecond('Ask Bob.', bobs, 'user:user-7 | knows | Maria', who)).toMatchObject({ sentences: [{ ids: ['id-2'] }] });
   });
 });
 

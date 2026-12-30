@@ -16,7 +16,7 @@ export function allIn(thing: PageThing): string[] {
 }
 
 /** They say nothing by themselves. "New", "no", "team" or "she" can be all that a forgotten memory said. */
-const SMALL_WORDS: ReadonlySet<string> = new Set(
+export const SMALL_WORDS: ReadonlySet<string> = new Set(
   'a an and as at be by for from i in is it its me my of on or our per the this to us via we with you your'.split(' '),
 );
 
