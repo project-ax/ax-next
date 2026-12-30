@@ -51,12 +51,12 @@ import { deriveSlot } from './slots.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 import {
   findActiveExtractedTwin,
-  hasForgottenTwin,
   isCopyOf,
-  saysNeverRightAgain,
+  saysGoneAgain,
   saysTheSame,
   wasNeverRight,
   type Forgotten,
+  type InUse,
   type PriorRow,
   type TwinCandidate,
 } from './twins.js';
@@ -446,9 +446,8 @@ export async function registerMemoryNote(
         // What they were asked about counts as in use, once the agent says
         // they want it. What is in use doesn't come back: they have it already.
         const answered = askFirst.answered(ctx);
-        const withAnswers = [...open, ...answered];
-        const inUse = asked ? withAnswers : open;
-        const isTheirWish = asked && inUse.some((one) => saysTheSame(one, note));
+        const isAnswered = answered.some((one) => saysTheSame(one, note));
+        const isTheirWish = asked && (isAnswered || open.some((one) => saysTheSame(one, note)));
         // What is left of the forgotten ones that are erased. The same rule.
         // Their wish doesn't go by them, so a lost key costs them a question
         // and not the note.
@@ -463,19 +462,21 @@ export async function registerMemoryNote(
             return { ...failed, message: `${NOT_SAVED} ${ASK_FIRST.unknown}` };
           }
         }
-        // `isAnswered`: they were asked, and the agent only left out `asked`.
-        const refusal = (why: 'forgotten' | 'neverRight', isAnswered: boolean): NoteInputError => {
+        // `wasAsked`: they were, and the agent only left out `asked`.
+        const refusal = (why: 'forgotten' | 'neverRight', wasAsked: boolean): NoteInputError => {
           if (!mayChange) return new NoteInputError(FOR_GOOD[why], 'forbidden');
-          if (!isAnswered) askFirst.refused(ctx, note);
-          return new NoteInputError(isAnswered ? ANSWERED_MESSAGE : ASK_FIRST[why], 'forbidden');
+          if (!wasAsked) askFirst.refused(ctx, note);
+          return new NoteInputError(wasAsked ? ANSWERED_MESSAGE : ASK_FIRST[why], 'forbidden');
         };
-        if (hasForgottenTwin(note, rows, erased, inUse)) {
-          throw refusal('forgotten', !hasForgottenTwin(note, rows, erased, withAnswers));
+        const isAgain = (why: 'forgotten' | 'neverRight', shown: InUse['shown'], yes: InUse['answered']): boolean =>
+          saysGoneAgain(why, note, rows, erased, { shown, answered: yes });
+        if (isAgain('forgotten', open, asked ? answered : [])) {
+          throw refusal('forgotten', !isAgain('forgotten', open, answered));
         }
         // They had it remembered again. In a slot the note takes that row's
         // place. Outside one it would be a second line with the same value.
         const isBack = slot === null && open.some((row) => isCopyOf(note, row));
-        if (!asked && isBack && hasForgottenTwin(note, rows, erased)) return { ok: true };
+        if (!asked && isBack && isAgain('forgotten', [], [])) return { ok: true };
         // Memory hides a value marked never right in its slot, unless it is the
         // person's own word. An agent's note of it would close the good memory
         // there and then be hidden itself. It comes back by their wish, and as
@@ -484,7 +485,6 @@ export async function registerMemoryNote(
         const neverRight = slot !== null && isRetractedValue(rows, about, slot, note.value);
         const canComeBack = neverRight && savedByPerson(rows, about, slot, note.value);
         const comesBack = canComeBack && isTheirWish;
-        const isAnswered = answered.some((one) => saysTheSame(one, note));
         if (neverRight && !comesBack) {
           // Memory may show it with more detail, as what it was corrected to.
           // Then it isn't there as they ask for it, so that is no "saved".
@@ -500,8 +500,8 @@ export async function registerMemoryNote(
           throw refusal('neverRight', isAnswered);
         }
         // Outside a slot nothing ever hid it.
-        if (saysNeverRightAgain(note, rows, erased, inUse)) {
-          throw refusal('neverRight', !saysNeverRightAgain(note, rows, erased, withAnswers));
+        if (isAgain('neverRight', open, asked ? answered : [])) {
+          throw refusal('neverRight', !isAgain('neverRight', open, answered));
         }
         const inSlot = slot === null ? [] : open.filter((row) => row.about === about && row.slot === slot);
         const others = inSlot.filter((row) => !isCopyOf(row, note));

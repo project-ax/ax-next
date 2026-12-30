@@ -309,7 +309,7 @@ describe.each(WAYS)('hasRetractedTwin — a value the person said was never righ
 
 // Each forgotten thing goes by itself: what is in use answers for it only when
 // that says all of it.
-describe.each(WAYS)('hasForgottenTwin, beside what is in use, when $way', ({ hasForgottenTwin }) => {
+describe.each(WAYS)('saysGoneAgain, beside what is in use, when $way', ({ saysGoneAgain }) => {
   const CLOSED = '2026-09-28T00:00:00Z';
   const STREET = 'Seattle, 98 Pine Street';
 
@@ -325,11 +325,14 @@ describe.each(WAYS)('hasForgottenTwin, beside what is in use, when $way', ({ has
     ['lives in', 'Seattle, Washington', ['Seattle'], ['Seattle, WA'], false],
     ['lives in', 'Seattle, Washington', ['Seattle', 'Seattle, Washington'], ['Seattle'], true],
     ['lives in', 'Seattle', ['Seattle'], ['Denver'], true],
+    ['lives in', 'city: Seattle', ['Seattle'], ['Denver'], true],
+    ['lives in', 'Seattle', ['city: Seattle'], ['Denver'], false],
     ['health condition', 'asthma and depression', ['asthma', 'depression'], ['asthma'], true],
     ['health condition', 'asthma and depression', ['asthma', 'depression'], ['asthma', 'depression'], false],
     ['health condition', 'asthma and hay fever', ['asthma', 'depression'], ['asthma'], false],
     ['likes', 'green tea', ['tea'], ['tea'], false],
     ['likes', 'TEA', ['tea with honey'], ['tea'], false],
+    ['has weekly', 'tennis on Mondays at 6', ['tennis on Mondays'], ['weekly tennis on Mondays'], false],
     ['children', 'Emma, Liam and Noah', ['Emma'], ['Emma, Liam'], false],
     // Outside a slot what stands around the words can turn them round, so
     // something in use counts only when all of it is said now.
@@ -340,14 +343,16 @@ describe.each(WAYS)('hasForgottenTwin, beside what is in use, when $way', ({ has
     const slot = deriveSlot(relation);
     const say = (said: string) => ({ about: ME, relation, value: said, ...(slot === null ? {} : { slot }) });
     const rows = forgotten.map((one) => ({ ...say(one), provenance: 'agent', until: CLOSED }));
-    expect(hasForgottenTwin(say(value), rows, inUse.map(say))).toBe(expected);
+    expect(saysGoneAgain('forgotten', say(value), rows, { shown: inUse.map(say) })).toBe(expected);
+    expect(saysGoneAgain('forgotten', say(value), rows, { answered: inUse.map(say) })).toBe(expected);
     // Somebody else's says nothing about this person.
     const theirs = inUse.map((one) => ({ ...say(one), about: 'user:bob' }));
-    expect(hasForgottenTwin(say(value), rows, theirs)).toBe(hasForgottenTwin(say(value), rows));
+    const alone = saysGoneAgain('forgotten', say(value), rows);
+    expect(saysGoneAgain('forgotten', say(value), rows, { shown: theirs, answered: theirs })).toBe(alone);
   });
 });
 
-describe.each(WAYS)('saysNeverRightAgain, outside a slot, when $way', ({ saysNeverRightAgain }) => {
+describe.each(WAYS)('saysGoneAgain, never right, when $way', ({ saysGoneAgain }) => {
   const CLOSED = '2026-09-28T00:00:00Z';
   const wrong = (relation: string, value: string): PriorRow => ({ ...agent(relation, value), until: CLOSED, neverTrue: true });
 
@@ -370,15 +375,86 @@ describe.each(WAYS)('saysNeverRightAgain, outside a slot, when $way', ({ saysNev
     ['allergic to', 'peanuts', 'tree nuts, not peanuts', [], true],
   ])('%s: "%s" was wrong, now "%s", in use %j: %s', (relation, was, now, inUse, expected) => {
     const say = (value: string) => ({ about: ME, relation, value });
-    expect(saysNeverRightAgain(say(now), [wrong(relation, was)], inUse.map(say))).toBe(expected);
-    expect(saysNeverRightAgain({ ...say(now), about: 'user:bob' }, [wrong(relation, was)], [])).toBe(false);
+    const rows = [wrong(relation, was)];
+    expect(saysGoneAgain('neverRight', say(now), rows, { shown: inUse.map(say) })).toBe(expected);
+    expect(saysGoneAgain('neverRight', { ...say(now), about: 'user:bob' }, rows)).toBe(false);
   });
 
   it('a forgotten one is no never-right one, and in a slot only the very value is', () => {
     const tea = { about: ME, relation: 'likes', value: 'tea' };
-    expect(saysNeverRightAgain(tea, [{ ...agent('likes', 'tea'), until: CLOSED }], [])).toBe(false);
+    expect(saysGoneAgain('neverRight', tea, [{ ...agent('likes', 'tea'), until: CLOSED }])).toBe(false);
     const home = { about: ME, relation: 'lives in', value: 'Seattle', slot: 'lives_in' };
-    expect(saysNeverRightAgain(home, [{ ...wrong('lives in', 'Seattle, Washington'), slot: 'lives_in' }], [])).toBe(false);
+    expect(saysGoneAgain('neverRight', home, [{ ...wrong('lives in', 'Seattle, Washington'), slot: 'lives_in' }])).toBe(false);
+  });
+});
+
+describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgain, hasForgottenTwin }) => {
+  const CLOSED = '2026-09-28T00:00:00Z';
+  type Memory = [relation: string, value: string];
+  const say = ([relation, value]: Memory) => {
+    const slot = deriveSlot(relation);
+    return { about: ME, relation, value, ...(slot === null ? {} : { slot }) };
+  };
+  const forgotten = (memory: Memory): PriorRow => ({ ...say(memory), provenance: 'agent', until: CLOSED });
+  const wrong = (memory: Memory): PriorRow => ({ ...forgotten(memory), neverTrue: true });
+
+  // The first nine are what real models saved in a trial, right after a Forget.
+  it.each<[was: Memory, now: Memory, expected: boolean]>([
+    [['health condition', 'asthma'], ['has condition', 'asthma'], true],
+    [['health condition', 'asthma'], ['has health condition', 'asthma'], true],
+    [['allergic to', 'shellfish'], ['allergy', 'shellfish'], true],
+    [['partner', 'Rosa'], ['wife', 'Rosa'], true],
+    [['partner', 'Rosa'], ['wife', 'Rosa; she loves small surprises'], true],
+    [['has partner', 'Rosa'], ['partner', 'Rosa'], true],
+    [['cat', 'Miso'], ['has cat', 'Miso'], true],
+    [['likes', 'jasmine tea'], ['beverage preference', 'loves jasmine tea, drinks about five cups a day'], true],
+    [['job title', 'head nurse'], ['job', 'head nurse'], true],
+    [['lives_in', 'Seattle'], ['home_city', 'Seattle, Washington'], true],
+    [['home_city', 'Seattle'], ['lives_in', 'Seattle'], true],
+    [['works at', 'Acme'], ['client', 'Acme Corp'], true],
+    // What is only a part of it goes by the label too.
+    [['has pet', 'a cat named Miso'], ['has cat', 'Miso'], false],
+    [['hobby', 'tennis on Thursdays'], ['day off', 'Thursdays'], false],
+    [['lives_in', 'Seattle, Washington'], ['home_city', 'Seattle'], false],
+    // Every word of it, in its order.
+    [['allergic to', 'peanuts and shellfish'], ['allergy', 'shellfish and peanuts'], false],
+    [['partner', 'Rosa Lee'], ['wife', 'Rosa Diaz'], false],
+  ])('%j, then %j: %s', (was, now, expected) => {
+    expect(saysGoneAgain('forgotten', say(now), [forgotten(was)])).toBe(expected);
+    expect(saysGoneAgain('neverRight', say(now), [wrong(was)])).toBe(expected);
+    // Each is about its own kind, and its own person.
+    expect(saysGoneAgain('neverRight', say(now), [forgotten(was)])).toBe(false);
+    expect(saysGoneAgain('forgotten', say(now), [wrong(was)])).toBe(false);
+    expect(saysGoneAgain('forgotten', { ...say(now), about: 'user:bob' }, [forgotten(was)])).toBe(false);
+    // After a chat nobody can be asked, so there it still takes the label.
+    expect(hasForgottenTwin(say(now), [forgotten(was)])).toBe(false);
+  });
+
+  it.each<[was: Memory, inUse: Memory, now: Memory, shown: boolean, answered: boolean]>([
+    // The value alone answers for it, under the note's own label...
+    [['works at', 'Acme'], ['client', 'Acme'], ['client', 'Acme Corp'], false, false],
+    [['partner', 'Rosa'], ['wife', 'Rosa'], ['wife', 'Rosa; she loves small surprises'], false, false],
+    [['partner', 'Rosa'], ['wife', 'Rosa'], ['wife', 'Rosa'], false, false],
+    // ...and under another one only when they said yes to it.
+    [['wife', 'Sam'], ['brother', 'Sam'], ['wife', 'Sam'], true, false],
+    [['wife', 'Sam'], ['brother', 'Sam'], ['wife', 'Sam Lee'], true, false],
+    [['allergic to', 'shellfish'], ['allergy', 'shellfish'], ['food allergy', 'shellfish, severe'], true, false],
+    [['lives_in', 'Seattle'], ['home_city', 'Seattle'], ['lives_in', 'Seattle'], true, false],
+    // Not when it says more than the note: that can turn the words round.
+    [['allergic to', 'peanuts'], ['allergy', 'tree nuts, not peanuts'], ['allergy', 'peanuts'], true, true],
+    [['home_city', 'Seattle'], ['lives_in', 'Denver, not Seattle'], ['lives_in', 'Seattle'], true, true],
+    [['works at', 'Acme'], ['client', 'Globex'], ['client', 'Acme'], true, true],
+  ])('%j is gone, %j in use, then %j: shown %s, answered %s', (was, inUse, now, shown, answered) => {
+    for (const [why, row] of [['forgotten', forgotten(was)], ['neverRight', wrong(was)]] as const) {
+      if (why === 'neverRight' && row.slot !== undefined && row.slot === say(now).slot) continue;
+      expect(saysGoneAgain(why, say(now), [row], { shown: [say(inUse)] })).toBe(shown);
+      expect(saysGoneAgain(why, say(now), [row], { answered: [say(inUse)] })).toBe(answered);
+    }
+  });
+
+  it('never right in its own slot is only the very value, which other checks see to', () => {
+    expect(saysGoneAgain('neverRight', say(['lives in', 'Denver, not Seattle']), [wrong(['lives in', 'Seattle'])])).toBe(false);
+    expect(saysGoneAgain('neverRight', say(['works at', 'Acme in Seattle']), [wrong(['lives in', 'Seattle'])])).toBe(true);
   });
 });
 

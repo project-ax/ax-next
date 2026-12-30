@@ -1555,6 +1555,27 @@ describe('a fix to what the person took out of memory', () => {
     expect(await swap(env, 'Seattle, Washington', 'changed')).toEqual(CORRECTED);
   });
 
+  it.each([false, true])('one that was gone under another label gets a question (never right: %s)', async (neverTrue) => {
+    const env = await setup();
+    const gone = await row(env, 'shellfish', 'human', { relation: 'allergic to' });
+    await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [gone], neverTrue, ownerUserId: ALICE });
+    await aMoment();
+    await row(env, 'pollen', 'agent', { relation: 'allergy' });
+    expect(await swap(env, 'shellfish', 'changed')).toEqual(neverTrue ? ASK_IF_RIGHT : ASK_AGAIN);
+    expect(await shown(env)).toEqual(['pollen']);
+    await nextMessage(env.h.bus, env.ctx());
+    expect(await swap(env, 'shellfish', 'changed')).toEqual(CORRECTED);
+    expect(await shown(env)).toEqual(['shellfish']);
+  });
+
+  it('but not when the memory it corrects says it already', async () => {
+    const env = await setup();
+    await env.h.forget({ ids: [await row(env, 'Acme', 'human', { relation: 'works at' })] });
+    await aMoment();
+    await row(env, 'Acme', 'agent', { relation: 'client' });
+    expect(await swap(env, 'Acme Corp', 'changed')).toEqual(CORRECTED);
+  });
+
   describe('never right, outside a slot', () => {
     it.each([false, true])('asks, and a yes counts (erased: %s)', async (erased) => {
       const env = await setup({}, {}, { notes: true });

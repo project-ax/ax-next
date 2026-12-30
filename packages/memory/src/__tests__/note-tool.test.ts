@@ -1813,6 +1813,76 @@ describe('a note and what the person asked for', () => {
     });
   });
 
+  // A model picks another label for the same thing easily.
+  describe('under another label', () => {
+    async function isGone({ neverTrue = false, erased = false, relation = 'allergic to', value = 'shellfish' } = {}) {
+      const h = await withHarness({});
+      registerNoteStorage(h.bus);
+      const ctx = h.ctx({ conversationId: CONV });
+      const { id } = await h.remember({ about: 'user', relation, value });
+      await h.bus.call('memory:facts:supersede', ctx, { ids: [id], neverTrue, ownerUserId: ALICE });
+      await aMoment();
+      if (erased) await eraseForGood(h.bus, ctx, await takenBack(h.bus, ctx));
+      const say = (label: string, now: string, extra: object = {}, c = ctx) =>
+        note(h, { about: 'user', relation: label, value: now, ...extra }, c);
+      return { h, ctx, say };
+    }
+
+    it.each([
+      [false, false],
+      [false, true],
+      [true, false],
+      [true, true],
+    ])('needs the question too (never right: %s, erased: %s)', async (neverTrue, erased) => {
+      const { h, ctx, say } = await isGone({ neverTrue, erased });
+      const asksThem = refusal(neverTrue ? NEVER_RIGHT : FORGOTTEN);
+      const before = readRows(h.databasePath);
+      for (const extra of [{}, { asked: true }]) expect(await say('allergy', 'shellfish', extra)).toEqual(asksThem);
+      expect(readRows(h.databasePath)).toEqual(before);
+      expect(JSON.stringify(h.logs)).not.toContain('shellfish');
+
+      await nextMessage(h.bus, ctx);
+      expect(await say('allergy', 'shellfish')).toEqual(refusal(ANSWERED));
+      expect(await say('allergy', 'shellfish', { asked: true })).toEqual({ ok: true });
+      await aMoment();
+      await nextMessage(h.bus, ctx);
+      // In use now, but only under that label.
+      expect(await say('allergy', 'shellfish, severe')).toEqual({ ok: true });
+      expect(await say('food to avoid', 'shellfish')).toEqual(asksThem);
+    });
+
+    it("isn't asked about twice when the label changes after the yes", async () => {
+      const { h, ctx, say } = await isGone();
+      expect(await say('allergic to', 'shellfish', { asked: true })).toEqual(refusal(FORGOTTEN));
+      await nextMessage(h.bus, ctx);
+      expect(await say('allergy', 'shellfish')).toEqual(refusal(ANSWERED));
+      expect(await say('allergy', 'shellfish, severe', { asked: true })).toEqual({ ok: true });
+      expect(await openValues(h)).toEqual(['shellfish, severe']);
+    });
+
+    it('and once it is back, saying it again is one line and no question', async () => {
+      const { h, ctx, say } = await isGone();
+      expect(await noteAfterAsking(h, { about: 'user', relation: 'allergy', value: 'shellfish' }, ctx)).toEqual({ ok: true });
+      await aMoment();
+      const when = new Date().toISOString();
+      for (const extra of [{}, { when }]) expect(await say('allergy', 'shellfish', extra)).toEqual({ ok: true });
+      expect(await openValues(h)).toEqual(['shellfish']);
+    });
+
+    it('in a slot as well: "home_city" after "lives in"', async () => {
+      const { say } = await isGone({ relation: 'lives in', value: 'Seattle' });
+      expect(await say('home_city', 'Seattle')).toEqual(refusal(FORGOTTEN));
+      expect(await say('home_city', 'Denver')).toEqual({ ok: true });
+    });
+
+    it('stays away where nobody can be asked', async () => {
+      const { h, say } = await isGone();
+      const routine = h.ctx({ conversationId: CONV, source: 'routine' });
+      expect(await say('allergy', 'shellfish', { asked: true }, routine)).toMatchObject({ ok: false, error: 'forbidden' });
+      expect(await openValues(h)).toEqual([]);
+    });
+  });
+
   // The forgotten row stays in the store after the memory was brought back, and
   // must not make the agent ask about something it remembers.
   it.each([

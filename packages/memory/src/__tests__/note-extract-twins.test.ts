@@ -1102,6 +1102,19 @@ describe('a forgotten memory is not learned again', () => {
     expect(env.rows().map((r) => r.provenance)).toEqual(['agent']);
   });
 
+  // Here nobody can be asked, so a wrong guess would lose something for good.
+  // The tools do ask: `note-tool.test.ts`, "under another label".
+  it('the same value under another label is still learned', async () => {
+    vi.useFakeTimers();
+    const env = await setup();
+    await forgotten(env, { about: 'user', relation: 'works at', value: 'Acme' });
+    env.extract([{ subject: 'user', predicate: 'client', object: 'Acme' }]);
+    await env.exchange('Acme is a client of mine now.', 'Noted.', 'r1', minutesFromNow(5));
+    await env.idle();
+
+    expect(await active(env)).toEqual(['Acme']);
+  });
+
   it('a different value in the forgotten slot is still learned', async () => {
     vi.useFakeTimers();
     const env = await setup();

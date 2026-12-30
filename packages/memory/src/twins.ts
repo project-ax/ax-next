@@ -893,72 +893,87 @@ function saysAgain(said: Said, gone: ForgottenNote): boolean {
 }
 
 /**
- * Whether `statement` says again one of these things that are gone, and nothing
- * that is `inUse` answers for it. Each goes by itself, so with "Seattle" in use
- * "Seattle, 98 Pine Street" doesn't come back along with it. One in use answers
- * for a thing when it says all of it, and for all of them when it says all of
- * the statement: then nothing comes back.
- *
- * Outside a slot one counts only when the statement says all of that too. Words
- * around a value can turn it round there: "tree nuts, not peanuts" is no reason
- * to let "peanuts" back.
- */
-function bringsBack(
-  statement: TwinCandidate,
-  rows: readonly PriorRow[],
-  erased: Forgotten | undefined,
-  inUse: readonly TwinCandidate[],
-  counts: (gone: ForgottenNote) => boolean,
-): boolean {
-  if (!matchesAny(statement, rows, erased, (said, gone) => counts(gone) && saysAgain(said, gone))) return false;
-  // Only now, since most statements never get here: an agent can have thousands in use.
-  const now = noteOf(statement, plain);
-  const near = inUse.filter((one) => {
-    const used = noteOf(one, plain);
-    return now.slot === undefined ? saysAllOf(now, used, COMMA_ADDS_DETAIL) : sameQuestion(now, used);
-  });
-  if (near.some((one) => saysAllOf(noteOf(one, plain), now, COMMA_ADDS_DETAIL))) return false;
-  return matchesAny(
-    statement,
-    rows,
-    erased,
-    (said, gone, hide) =>
-      counts(gone) &&
-      saysAgain(said, gone) &&
-      !near.some((one) => saysAllOf(noteOf(one, hide), gone, said.commaAddsDetail)),
-  );
-}
-
-/**
  * Whether `statement` restates something the person FORGOT, in any
  * conversation the caller read: a row that is still there, or one that is
  * `erased`. The observer drops such a statement whoever said it: see
- * `observer.ts`'s `withoutRetractedTwins`. The tools also say what is `inUse`
- * ({@link bringsBack}).
+ * `observer.ts`'s `withoutRetractedTwins`.
  */
-export function hasForgottenTwin(
-  statement: TwinCandidate,
-  rows: readonly PriorRow[],
-  erased?: Forgotten,
-  inUse: readonly TwinCandidate[] = [],
-): boolean {
-  return bringsBack(statement, rows.filter(isForgotten), erased, inUse, (gone) => gone.neverRight !== true);
+export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorRow[], erased?: Forgotten): boolean {
+  const isAgain = (said: Said, gone: ForgottenNote): boolean => gone.neverRight !== true && saysAgain(said, gone);
+  return matchesAny(statement, rows.filter(isForgotten), erased, isAgain);
+}
+
+/** What answers for a thing that is gone ({@link saysGoneAgain}). */
+export interface InUse {
+  /** The rows memory shows. */
+  shown: readonly TwinCandidate[];
+  /** What this person was asked about, and wrote back to. */
+  answered: readonly TwinCandidate[];
+}
+
+/** Whether the value of `one` says all that the value of `other` does, whatever their labels. */
+function valueSaysAllOf(one: ForgottenNote, other: ForgottenNote): boolean {
+  return one.about === other.about && holds(one.words, other.words);
 }
 
 /**
- * The same for what was marked NEVER right outside a slot, where no read hides
- * it. For the tools, which tell the person so and ask them. {@link
- * hasRetractedTwin} goes by two shared words: that would hold up what is right
- * instead, "tennis on Thursdays" after "tennis on Mondays".
+ * For the tools, which can ask the person: whether `note` says again something
+ * they forgot, or marked never right, and nothing that is in use answers for it.
+ *
+ * Whatever the two labels, when its value says all of what is gone. A model
+ * picks another label easily: "allergy" after "allergic to". A note that is
+ * only a part of it goes by the label too, or "day off: Thursdays" would be
+ * "tennis on Thursdays". The observer goes by the label both ways: it can't
+ * ask, so there a wrong match loses something for good.
+ *
+ * Each gone thing goes by itself, so with "Seattle" in use "Seattle, 98 Pine
+ * Street" doesn't come back along with it. One in use answers for a thing when
+ * it says all of it, and for all of them when it says all of the note: then
+ * nothing comes back. What memory shows does so only under the note's own
+ * label: "brother: Sam" is no reason to let "wife: Sam" back.
+ *
+ * By its value alone, or outside a slot, it counts only when the note says all
+ * of that too. Words around a value can turn it round: "tree nuts, not peanuts"
+ * is no reason to let "peanuts" back.
  */
-export function saysNeverRightAgain(
-  statement: TwinCandidate,
+export function saysGoneAgain(
+  why: 'forgotten' | 'neverRight',
+  note: TwinCandidate,
   rows: readonly PriorRow[],
   erased: Forgotten | undefined,
-  inUse: readonly TwinCandidate[],
+  { shown, answered }: InUse,
 ): boolean {
-  const isWrong = (gone: ForgottenNote): boolean => gone.neverRight === true && gone.slot === undefined;
-  return bringsBack(statement, rows.filter(isRetracted), erased, inUse, isWrong);
+  const gone = rows.filter(why === 'forgotten' ? isForgotten : isRetracted);
+  const isAgain = (said: Said, one: ForgottenNote): boolean => {
+    if ((one.neverRight === true) !== (why === 'neverRight')) return false;
+    // In its own slot never right is only the very value: `wasNeverRight`.
+    if (one.neverRight === true && one.slot !== undefined && one.slot === said.slot) return false;
+    return saysAgain(said, one) || valueSaysAllOf(said, one);
+  };
+  if (!matchesAny(note, gone, erased, isAgain)) return false;
+
+  // Only now, since most notes never get here, and labels first: an agent can
+  // have thousands in use.
+  const now = noteOf(note, plain);
+  const near = [...shown, ...answered].flatMap((one, at) => {
+    const isSameQuestion = sameQuestion(now, fold(one));
+    if (!isSameQuestion && at < shown.length) return [];
+    const used = noteOf(one, plain);
+    const isAllSaid = saysAllOf(now, used, COMMA_ADDS_DETAIL) || valueSaysAllOf(now, used);
+    return isAllSaid || (isSameQuestion && now.slot !== undefined) ? [{ one, isAllSaid }] : [];
+  });
+  const answers = (other: ForgottenNote, hide: Hide, commaAddsDetail: ReadonlySet<string>): boolean =>
+    near.some(({ one, isAllSaid }) => {
+      const used = noteOf(one, hide);
+      return saysAllOf(used, other, commaAddsDetail) || (isAllSaid && valueSaysAllOf(used, other));
+    });
+  if (answers(now, plain, COMMA_ADDS_DETAIL)) return false;
+  return matchesAny(
+    note,
+    gone,
+    erased,
+    (said, one, hide) => isAgain(said, one) && !answers(one, hide, said.commaAddsDetail),
+  );
 }
 
 /**

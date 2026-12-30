@@ -506,21 +506,18 @@ describe('it can be learned again once it is remembered again', () => {
   });
 
   it.each([
-    ['under the same label', 'lives_in', 'Seattle', true],
-    ['with more detail', 'lives_in', 'Seattle, Washington', true],
-    // The host doesn't know this one for what was forgotten.
-    ['under another label', 'home_city', 'seattle', false],
-  ])('after they asked to have it remembered, %s', async (_label, relation, value, hasToAsk) => {
+    ['under the same label', 'lives_in', 'Seattle'],
+    ['with more detail', 'lives_in', 'Seattle, Washington'],
+    ['under another label', 'home_city', 'seattle'],
+  ])('after they asked to have it remembered, %s', async (_label, relation, value) => {
     const env = await setup();
     await save(env, 'Seattle');
     await forgetSeattle(env);
-    if (hasToAsk) {
-      await env.exchange('Remember it after all.', 'Shall I remember that you live in Seattle again?', async () => {
-        const input = { about: 'user', relation, value, asked: true };
-        expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input })).toMatchObject({ ok: false });
-      });
-      await nextMessage(env.h.bus, env.ctx());
-    }
+    await env.exchange('Remember it after all.', 'Shall I remember that you live in Seattle again?', async () => {
+      const input = { about: 'user', relation, value, asked: true };
+      expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input })).toMatchObject({ ok: false });
+    });
+    await nextMessage(env.h.bus, env.ctx());
     await env.exchange('Yes, remember it.', 'Saved.', () => note(env, relation, value, true));
 
     await saidAgain(env);

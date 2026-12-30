@@ -43,14 +43,7 @@ import {
 } from './profile.js';
 import { inWriteOrder, recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
-import {
-  hasForgottenTwin,
-  isCopyOf,
-  saysNeverRightAgain,
-  saysTheSame,
-  wasNeverRight,
-  type Forgotten,
-} from './twins.js';
+import { isCopyOf, saysGoneAgain, saysTheSame, wasNeverRight, type Forgotten } from './twins.js';
 import type {
   MemoryChange,
   MemoryCorrectInput,
@@ -477,11 +470,9 @@ export async function registerMemoryFix(
     // this fix has closed it and is called again to finish.
     const note = { about: old.about, relation: old.relation, value, ...(slot !== null ? { slot } : {}) };
     const hidden = retractedRementionRows(rows, rows);
-    const inUse = [
-      ...rows.filter((r) => r === row || (r.until === undefined && !hidden.has(r))),
-      ...askFirst.answered(ctx),
-    ];
-    if (!inUse.some((one) => saysTheSame(one, note))) {
+    const shown = rows.filter((r) => r === row || (r.until === undefined && !hidden.has(r)));
+    const inUse = { shown, answered: askFirst.answered(ctx) };
+    if (![...inUse.shown, ...inUse.answered].some((one) => saysTheSame(one, note))) {
       let erased: Forgotten | undefined;
       try {
         erased = await notes(ctx, access);
@@ -490,14 +481,14 @@ export async function registerMemoryFix(
         const refused = toolFailure(ctx, err, 'fix', CHANGE_FAILED_EVENT, NOT_CHANGED);
         return { ...refused, message: `${NOT_CHANGED} ${ASK_FIRST.unknown}` };
       }
-      const isForgottenValue = hasForgottenTwin(note, rows, erased, inUse);
+      const isForgottenValue = saysGoneAgain('forgotten', note, rows, erased, inUse);
       // The memory to correct may be marked never right by this very fix.
       const others = rows.filter((r) => r !== row);
       if (
         isForgottenValue ||
         neverRight ||
         wasNeverRight(note, erased) ||
-        saysNeverRightAgain(note, others, erased, inUse)
+        saysGoneAgain('neverRight', note, others, erased, inUse)
       ) {
         askFirst.refused(ctx, note);
         throw new MemoryToolRefusal(FIX, isForgottenValue ? ASK_FIRST.forgotten : ASK_FIRST.neverRight, 'forbidden');
