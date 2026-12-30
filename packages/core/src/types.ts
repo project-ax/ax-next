@@ -122,8 +122,9 @@ export interface LlmCallInput {
 
 /**
  * Normalized deliberation ladder, translated per provider by the registrar
- * plugin: OpenRouter `reasoning.effort`, Anthropic `thinking.budget_tokens`,
- * OpenAI `reasoning_effort`. A provider with no analogue ignores it.
+ * plugin: OpenRouter `reasoning.effort`, Anthropic `output_config.effort`
+ * (`thinking.budget_tokens` on its older models), OpenAI `reasoning_effort`.
+ * A provider with no analogue ignores it.
  *
  * This is a MODEL-VOCABULARY concept, not a backend one (invariant 1) — all
  * three vendor APIs express it first-class, which is exactly what separates it
