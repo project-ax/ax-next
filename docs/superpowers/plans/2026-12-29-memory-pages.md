@@ -331,7 +331,7 @@ What shows (`shown`):
 - A sentence shows while **every** memory behind it is live. The first four that do are `sentences`. `more` is every other live own memory, newest first.
 - No sentence shows, and there are live own memories: the four newest become `sentences` without a `text`, the others `more`.
 
-`nameStands`: take the words of the name with 3 letters or more, without `the and for with from new our team`, by their first five letters, any case. Each one that a forgotten or never-right memory of the thing has (in subject, relation or value) must be in a live one too. A name with letters of a script that has no spaces between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar) can't be compared like that: it doesn't stand as soon as a memory of the thing is forgotten or never right. A thing with no live memory isn't asked: it waits for Undo or for the 30 days.
+`nameStands`: take the words of the name with 3 letters or more, without `the and for with from new our team`, by their first five letters, any case, and every word with a digit in it, compared whole. Each one that a forgotten or never-right memory of the thing has (in subject, relation or value) must be in a live one too. A name with letters of a script that has no spaces between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar) can't be compared like that: it doesn't stand as soon as a memory of the thing is forgotten or never right. A thing with no live memory isn't asked: it waits for Undo or for the 30 days.
 
 `workIn`: `fresh` is every live memory with no place, and those of the things in `toPart` (things whose name doesn't stand). `typed` is those of `doc.typed` that are live. `toWrite` is every other thing with a live id in `unseen`, or with a sentence of which only some memories are live.
 
@@ -717,7 +717,7 @@ Both hooks start like the others, with `rejectPrivilegeFields`, and join the tab
 - `assertMayChangeMemory`. An unknown thing, or one that doesn't show, is `invalid-payload`.
 - Take the loop out of `memory:forget` as `forgetRows(ctx, access, ids, alsoIfReopened?: ReadonlySet<string>): Promise<string[]>`, which answers every id it closed. Use it for both. Here: the live memories of all five lists, and as `alsoIfReopened` every row whose chain of `closedBy` leads to one of them. Then `forgotThing`.
 
-Wire it up in `plugin.ts`: `onFactsChanged` also calls `worker.soon`. `memory:correct` calls `corrected`, then `worker.now`. `memory:uncorrect` calls `takenBack`, on an empty document when there is none for this audience, so the list never shows what was only taken back. `memory:unforget` calls `unforgot`, `shutdown` stops the worker. A memory change that worked never fails because the document couldn't be written: log `memory_pages_write_failed` and go on; the next pass files it.
+Wire it up in `plugin.ts`: `onFactsChanged` also calls `worker.soon`. `memory:correct` calls `corrected`, then `worker.now`. `memory:uncorrect` calls `takenBack`, on an empty document when there is none for this audience, so the list never shows what was only taken back. It gets only the ids the store really took back (`reverted`), which `takeBack` in correction.ts has to hand out: one the store left alone is still live, `fileNew` would refuse it, and it would be new work in every pass. `memory:unforget` calls `unforgot` with every id the store opened again (`reinstated`), copies included: one left out can be live and still in `undone`, so refused and new work in every pass too. `shutdown` stops the worker. A memory change that worked never fails because the document couldn't be written: log `memory_pages_write_failed` and go on; the next pass files it.
 
 - [ ] **Step 1: Write the failing tests**
   - `forget it and it is gone everywhere`: forget one memory behind a sentence. Its value and the sentence are nowhere in `JSON.stringify` of `topics`, `memory:recall` finds nothing, the export has nothing, and the sentence is in `forgotten`. `memory:unforget`: the answer equals the first one.
@@ -731,6 +731,7 @@ Wire it up in `plugin.ts`: `onFactsChanged` also calls `worker.soon`. `memory:co
   - `no key`: the first answer has `total: 3, unsorted: 3, topics: []`. A moment later `sorting` is `stopped`.
   - `a shared channel gets no pages`: on a Just-me agent, `ctx({ audience: 'shared' })` is `forbidden`.
   - `an answer never holds a person's id`: no `user:` and no `ownerUserId` (step 3 puts it on every scanned row) in the JSON of a shared agent with three people in it.
+  - `a name never stands alone`: a thing of which only a search-only memory is live is in no topic, and its name is nowhere in the answer.
   - `the store for the document is down`: `memory:correct` and `memory:forget-thing` still answer.
   - `the k8s preset, which has no memory, and the memory preset both boot`.
 - [ ] **Step 2: Run them.** Expected: FAIL, no such service.

@@ -205,6 +205,15 @@ describe('what shows of a thing', () => {
   });
 });
 
+describe('a thing with only search-only memories left', () => {
+  it('is there, with nothing to show', () => {
+    const more = [row('p', 7, 'fellside | contact_health | Maria is ill')];
+    const rows = open({ forgotten: ['a', 'b', 'c', 'd'] }, more);
+    // Not undefined: a new memory about it can still go there. The page lists only things with a sentence.
+    expect(shown({ ...thing, aside: ['p'] }, rows)).toEqual({ sentences: [], more: [], told: [] });
+  });
+});
+
 describe('the name of a thing', () => {
   const HARROW = [row('a', 1, 'harrow | plan | takeover by Quillbrook'), row('b', 2, 'harrow | renewal | March')];
   const named = (name: string): PagesDoc => docOf(thingOf({ id: 'h', name, left: ['a', 'b'] }));
@@ -262,6 +271,34 @@ describe('the name of a thing', () => {
     expect(nameStands(thingOf({ name, left: ['a', 'b'] }), rowsOf(HARROW))).toBe(true);
     expect(nameStands(thingOf({ name, left: ['a', 'b'] }), rowsOf(HARROW, { forgotten: ['a'] }))).toBe(false);
     expect(nameStands(thingOf({ name, left: ['a', 'b'] }), rowsOf(HARROW, { neverRight: ['a'] }))).toBe(false);
+  });
+
+  it.each([
+    ['Budget 2027', 'the board agreed on 2027', 'budget | note | for 2027 only'],
+    ['Q3 launch', 'moved to Q3', 'launch | note | not before q3'],
+    ['Team of 47', '47 people by May', 'team | size | 47'],
+  ])('%s: a number in a name can give something away too', (name, says, again) => {
+    const about = name.replace(/ ?(?:2027|Q3|of 47) ?/, '');
+    const rows = [row('a', 1, `${about} | plan | ${says}`), row('b', 2, `${about} | owner | Priya`)];
+    const filed = docOf(thingOf({ id: 'h', name, left: ['a', 'b'] }));
+    const forgotten = rowsOf(rows, { forgotten: ['a'] });
+    expect(show(filed, rowsOf(rows))).toBeDefined();
+    expect(show(filed, forgotten)).toBeUndefined();
+    expect(workIn(filed, forgotten)).toEqual({ ...NOTHING, fresh: ['b'], toPart: ['h'] });
+    expect(without(filed, new Set(['a']), forgotten)).toEqual(emptyPages('own'));
+    // It stands while a live memory says the number too.
+    const more = docOf(thingOf({ id: 'h', name, left: ['a', 'b', 'c'] }));
+    const said = rowsOf([...rows, row('c', 3, again)], { forgotten: ['a'] });
+    expect(show(more, said)!.sentences.map((s) => s.ids)).toEqual([['c'], ['b']]);
+    expect(workIn(more, said)).toEqual(NOTHING);
+    expect(without(more, new Set(['a']), said).things.map((t) => t.name)).toEqual([name]);
+  });
+
+  it('two numbers that begin alike are two numbers', () => {
+    const rows = rowsOf([row('a', 1, 'invoice | number | 4829117'), row('b', 2, 'invoice | number | 4829118')], { forgotten: ['a'] });
+    const named = (name: string): PageThing => thingOf({ name, left: ['a', 'b'] });
+    expect(nameStands(named('Invoice 4829117'), rows)).toBe(false);
+    expect(nameStands(named('Invoice 4829118'), rows)).toBe(true);
   });
 
   it('is the same word however its accents are written', () => {
@@ -613,8 +650,10 @@ describe('an erase', () => {
  * step does to the document is the code's.
  */
 
-const SAID = ['harrow', 'fellside', 'takeover', 'renewal', 'audit', 'merger', 'pilot', 'layoffs', 'quillbrook'];
-/** Every word a name here can have. No two share their first five letters. */
+/** The last two begin alike, and are two numbers. */
+const NUMBERS = ['2027', 'q3', '4829117', '4829118'];
+const SAID = ['harrow', 'fellside', 'takeover', 'renewal', 'audit', 'merger', 'pilot', 'layoffs', 'quillbrook', ...NUMBERS];
+/** Every word a name here can have. None is in another, and no two without a digit share their first five letters. */
 const TELLING = [...SAID, 'priya', 'assistant', 'nothing', 'much'];
 const NO_SPACES = '収購計画';
 

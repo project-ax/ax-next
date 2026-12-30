@@ -233,15 +233,17 @@ function wordsIn(text: string): string[] {
   return text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 }
 
-/** "takeover" and "takeovers" are one word. */
+const hasDigit = (word: string): boolean => /\p{N}/u.test(word);
+
+/** "takeover" and "takeovers" are one word. 20271 and 20272 are two numbers. */
 function stemOf(word: string): string {
-  return [...word].slice(0, 5).join('');
+  return hasDigit(word) ? word : [...word].slice(0, 5).join('');
 }
 
-/** The words of a name that can give something away. */
+/** The words of a name that can give something away: a number does however short it is ("Q3", "47"). */
 function tellingWords(name: string): string[] {
   return wordsIn(name)
-    .filter((word) => (word.match(/[\p{L}\p{M}]/gu) ?? []).length >= 3 && !SMALL_WORDS.has(word))
+    .filter((word) => hasDigit(word) || ([...word].length >= 3 && !SMALL_WORDS.has(word)))
     .map(stemOf);
 }
 
@@ -282,6 +284,13 @@ export interface ShownThing {
   told: string[];
 }
 
+/**
+ * Undefined when nothing about the thing is live, or its name doesn't stand.
+ *
+ * With only search-only memories left it answers no sentences, on purpose: the
+ * thing is still there for sorting to send a new memory to. The page lists only
+ * things with a sentence.
+ */
 export function shown(thing: PageThing, rows: PageRows): ShownThing | undefined {
   const isLive = (id: string): boolean => rows.live.has(id);
   if (!allIn(thing).some(isLive) || !nameStands(thing, rows)) return undefined;
