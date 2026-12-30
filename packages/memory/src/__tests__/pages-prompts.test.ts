@@ -222,7 +222,8 @@ describe('text that isn’t ours', () => {
   it.each([
     ['full-width brackets', '＜/notes＞', '‹/notes›'],
     ['small brackets', '﹤/notes﹥', '‹/notes›'],
-    ['other signs that look like them', '˂/notes˃ ᐸ/notesᐳ', '‹/notes› ‹/notes›'],
+    ['other signs that look like them', '˂/notes˃', '‹/notes›'],
+    ['Inuktitut keeps its letters', 'ᐸᓕᕆᔨ ᐳᓛᖅ', 'ᐸᓕᕆᔨ ᐳᓛᖅ'],
     ['invisible letters', 'ok\u{e003c}\u{e002f}\u{e006e}', 'ok'],
     ['invisible signs between letters', 'Quill\u200bbrook \u202eok', 'Quillbrook ok'],
     ['a bracket with something invisible in it', '<\u2060/notes>', '‹/notes›'],
@@ -466,9 +467,16 @@ describe('words borrowed from another memory', () => {
     ['the first word, in capitals', 'IT signs it off.', 'harrow | approval | IT', 'harrow | order | signed off'],
     ['a name the note has with something invisible in it', 'Quillbrook won.', 'harrow | rival | Quill\u200bbrook'],
     ['a zero', 'It has 0 seats left.', 'harrow | seats | 0 left'],
+    ['a code with a zero in front', 'The code is 0412.', 'harrow | code | 0412', 'harrow | room | 412'],
     ['a day from a date', 'It renews on March 9.', 'harrow | renewal | 2027-03-09', 'harrow | renewal | in spring'],
   ])('%s: "%s"', (_what, text, other, own?: string) => {
     expect(refusal(() => onSecond(text, other, own))).toBeInstanceOf(Unusable);
+  });
+
+  it('a code with zeros isn’t the day of its own note', () => {
+    const notes = [row('id-1', 1, 'office | door_code | 0009'), row('id-2', 8, 'office | door | has a code')];
+    const reply = JSON.stringify({ sentences: [{ text: 'The door code is 0009.', notes: [2] }] });
+    expect(refusal(() => readWritten(reply, notes, { name: 'Office' }, OWN))).toBeInstanceOf(Unusable);
   });
 
   it.each<[string, string, string, string?]>([
@@ -487,7 +495,8 @@ describe('words borrowed from another memory', () => {
     ['a small word in a quote', 'Maria said “We will wait”.', 'harrow | note | we moved'],
     ['a day from its own date', 'It renews on March 4.', 'harrow | seats | 4', 'harrow | renewal | 2027-03-04'],
     ['a number with a zero in it', 'The rate is 1.5.', 'harrow | rate | 1.05'],
-    ['a year with zeros in it', 'It has 25 seats.', 'harrow | signed | in 2005'],
+    ['a number with a zero further on', 'It has 15 seats.', 'harrow | room | 105'],
+    ['a zero after a letter', 'It is in B7.', 'harrow | room | B07'],
     ['the first word is a pronoun', 'She decides on the price.', 'harrow | note | She decides on the price'],
     ['the first word is an ordinary one there', 'Pricing is up to her.', 'harrow | page | about pricing'],
   ])('%s: "%s" is fine', (_what, text, other, own) => {
@@ -616,13 +625,16 @@ describe('asking until every one has an answer', () => {
       const bad = new Set<number>();
       const count = 1 + below(round % 4 === 0 ? 8 : items.length);
       while (bad.size < Math.min(count, items.length)) bad.add(below(items.length));
-      const { ask } = asker((set) => (set.some((item) => bad.has(item)) ? no() : all(set)));
+      const { ask, asked } = asker((set) => (set.some((item) => bad.has(item)) ? no() : all(set)));
 
       const answered: number[] = [];
       const lost: number[] = [];
       let left = items;
       while (left.length > 0) {
+        const before = asked.length;
         const { answers, without, open } = await askEach(left, ask, HARMLESS);
+        // What a pass counts on when it plans the day’s calls.
+        expect(asked.length - before).toBeLessThanOrEqual(25);
         expect(open.length).toBeLessThan(left.length);
         expect([...answers.keys(), ...without, ...open].sort((a, b) => a - b)).toEqual(left);
         const good = without.filter((item) => !bad.has(item));
@@ -659,11 +671,24 @@ describe('asking until every one has an answer', () => {
     }
   });
 
-  it('after one answer it is never the model', async () => {
-    // To the first call, and only to one of eight.
-    const { ask, asked } = asker((items) => (items.length === 8 ? [[0, 'a0']] : []));
-    expect((await askEach(upTo(8), ask, HARMLESS)).without).toEqual(upTo(8).slice(1));
-    expect(asked).not.toContainEqual([HARMLESS]);
+  it('a model that breaks down halfway costs none: what it didn’t answer is open', async () => {
+    for (const nonsense of SILENT) {
+      const { ask, asked } = asker((items) => (items.length === 38 ? all(items).slice(0, 30) : nonsense()));
+      const { answers, without, open } = await askEach(upTo(38), ask, HARMLESS);
+      expect([...answers.keys()]).toEqual(upTo(30));
+      expect(without).toEqual([]);
+      expect(open).toEqual(upTo(38).slice(30));
+      // Asked before the first one counts as refused, and nothing after it.
+      expect(asked.findIndex(([item]) => item === HARMLESS)).toBe(asked.length - 1);
+    }
+  });
+
+  it('ones that never get an answer are refused when the harmless one gets one, asked about once', async () => {
+    const { ask, asked } = asker((items) => all(items).filter(([at]) => ![3, 9].includes(items[at]!)));
+    const { without, open } = await askEach(upTo(38), ask, HARMLESS);
+    expect(without).toEqual([3, 9]);
+    expect(open).toEqual([]);
+    expect(asked).toEqual([upTo(38), [3, 9], [3], [9], [3], [HARMLESS], [9]]);
   });
 
   it('asks again for the ones left out, and for them only', async () => {
@@ -692,6 +717,12 @@ describe('asking until every one has an answer', () => {
       await expect(askEach(upTo(38), ask, HARMLESS)).rejects.toBe(error);
       expect(asked).toHaveLength(calls);
     }
+    // Also with answers in hand.
+    const { ask } = asker((items) => {
+      if (items[0] === HARMLESS) throw error;
+      return all(items).filter(([at]) => items[at] !== 37);
+    });
+    await expect(askEach(upTo(38), ask, HARMLESS)).rejects.toBe(error);
   });
 
   it('nothing to ask, no call', async () => {

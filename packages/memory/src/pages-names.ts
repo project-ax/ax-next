@@ -23,12 +23,12 @@ export const SMALL_WORDS: ReadonlySet<string> = new Set(
 /** "48,000", "48.000" and "48 000" are 48000. A date isn't one number: its parts aren't three digits long. */
 const THOUSANDS = /(?<![\p{L}\p{N}]|\d[.,'’ ])\d{1,3}([.,'’ ])\d{3}(?:\1\d{3})*(?!\d)/gu;
 
-/** "04" is 4. Not inside a number: 1.05 isn't 1.5. */
-const LEADING_ZEROS = /(?<![\p{L}\p{N}]|\d[.,:'’])0+(?=\d)/gu;
+/** "04" in a date is 4. A code keeps its zeros ("007", "0412"), and so does a number: 1.05 isn't 1.5. */
+const LEADING_ZERO = /(?<![\p{L}\p{N}]|\d[.,:'’])0(?=\d(?!\d))/gu;
 
 /** One spelling of a number. */
 export function withPlainNumbers(text: string): string {
-  return text.replace(THOUSANDS, (number) => number.replace(/\D/gu, '')).replace(LEADING_ZEROS, '');
+  return text.replace(THOUSANDS, (number) => number.replace(/\D/gu, '')).replace(LEADING_ZERO, '');
 }
 
 /**

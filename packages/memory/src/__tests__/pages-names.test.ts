@@ -75,6 +75,7 @@ describe('the name of a thing', () => {
     ['Q3 launch', 'launch | plan | moved to Q3', 'launch | plan | not before Q4'],
     ['FY27 budget', 'budget | note | for 2027', 'budget | owner | Priya'],
     ['Invoice 4829117', 'invoice | number | 4829117', 'invoice | number | 4829118'],
+    ['Case 007', 'case | number | 007', 'case | seats | 7'],
     ['Harrow £48,000', 'harrow | price | £48,000', 'harrow | seats | 48, at £12,000'],
     ['Harrow 48 000 kr', 'harrow | price | 48 000 kr', 'harrow | seats | 48, room 000, kr'],
     ['Harrow and Am\u00e9lie', 'harrow | contact | Ame\u0301lie', 'harrow | contact | Amir'],

@@ -166,8 +166,8 @@ function withoutHidden(text: string): string {
 /** On one line, and without a tag, or signs that look like one. */
 function inLine(text: string): string {
   return withoutHidden(escapeStatementText(text))
-    .replace(/[<＜﹤˂ᐸ]/g, '‹')
-    .replace(/[>＞﹥˃ᐳ]/g, '›');
+    .replace(/[<＜﹤˂]/g, '‹')
+    .replace(/[>＞﹥˃]/g, '›');
 }
 
 function inQuotes(text: string): string {
@@ -527,15 +527,17 @@ const MOST_CALLS = 24;
  * that is alone are asked twice, because a model can also fail for no reason.
  * The largest set goes next, so that little is still open when the calls run out.
  *
- * `without`: refused twice on its own. `open`: nobody got to it, so ask about it
+ * `without`: refused twice on its own. `open`: not settled, so ask about it
  * another time. Every run settles at least one item, or that would never end:
  * when it has no answer and none that was refused, all are `without`.
  *
- * Refused items and a broken model look alike. So when nothing in the whole set
- * got an answer, it asks once about `harmless`, which any working model answers.
- * No answer there either: `Unusable`, and no item is taken for a refused one. Else
- * it goes on to the end, or a few refused items would stop their agent's sorting
- * for good. That call isn't one of the 24. Any other error goes straight up.
+ * Refused items and a broken model look alike. So before it cuts the whole set,
+ * and before the first item counts as refused, it asks about `harmless`, which any
+ * working model answers: once in a run, and not as one of the 24. No answer there
+ * either: no item is taken for a refused one. All that have none are `open`, and
+ * when that is every item, it throws `Unusable`. Else it goes on to the end, or a
+ * few refused items would stop their agent's sorting for good. Any other error
+ * goes straight up.
  */
 export async function askEach<N, A>(
   items: readonly N[],
@@ -544,6 +546,7 @@ export async function askEach<N, A>(
 ): Promise<{ answers: Map<N, A>; without: N[]; open: N[] }> {
   const answers = new Map<N, A>();
   const refused = new Set<N>();
+  let works = false;
   const hasNone = (item: N): boolean => !answers.has(item);
   const setOf = (part: readonly N[]) => ({ items: part, tries: part.length === 1 ? 2 : 1 });
   let sets = [{ items, tries: 2 }];
@@ -566,9 +569,10 @@ export async function askEach<N, A>(
       sets.push({ items: rest, tries: next.tries - 1 });
       continue;
     }
-    if (rest.length === items.length) {
-      const known = await answersOrNone(ask, [harmless]);
-      if (!known.some(([at]) => at === 0)) throw new Unusable('There was no answer, not even about a harmless one.');
+    if (!works && (rest.length === items.length || rest.length === 1)) {
+      works = (await answersOrNone(ask, [harmless])).some(([at]) => at === 0);
+      if (!works && answers.size === 0) throw new Unusable('There was no answer, not even about a harmless one.');
+      if (!works) return { answers, without: [], open: items.filter(hasNone) };
     }
     const half = Math.ceil(rest.length / 2);
     if (rest.length > 1) sets.push(setOf(rest.slice(0, half)), setOf(rest.slice(half)));
