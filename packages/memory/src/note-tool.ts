@@ -173,7 +173,7 @@ function unfiledMessage(scope: SpeakerScope): string {
 const NOT_SAVED_HERE_MESSAGE = "Notes aren't being saved in this conversation right now.";
 
 /** The note says something the person took out of memory, and they can have it back. */
-const ASK_FIRST = askFirstMessages('call this again with asked: true.');
+const ASK_FIRST = askFirstMessages('call this again in the same words, with asked: true.');
 /** The same once they were asked and wrote back, for a note that doesn't say what they want. */
 const ANSWERED_MESSAGE =
   'The person had this taken out of memory, and you asked about it. If they said yes, call this again with asked: true.';

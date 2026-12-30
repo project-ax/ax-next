@@ -1413,12 +1413,12 @@ describe('a note and what the person asked for', () => {
   const SEATTLE = { about: 'user', relation: 'lives in', value: 'Seattle' };
   const FORGOTTEN =
     PREFIX +
-    'The person had this forgotten. Ask them whether to remember it again. ' +
-    'Only if they say yes in their next message, call this again with asked: true.';
+    'This says something the person had taken out of memory. Ask them whether to remember it again. ' +
+    'Only if they say yes in their next message, call this again in the same words, with asked: true.';
   const NEVER_RIGHT =
     PREFIX +
-    'The person said this was never right. Ask them whether it is right after all. ' +
-    'Only if they say yes in their next message, call this again with asked: true.';
+    'This says something the person marked as never right. Ask them whether it is right after all. ' +
+    'Only if they say yes in their next message, call this again in the same words, with asked: true.';
   /** They were asked, and wrote since. The agent left `asked` out. */
   const ANSWERED =
     PREFIX +
@@ -1908,7 +1908,7 @@ describe('a note and what the person asked for', () => {
             message:
               PREFIX +
               "It can't be checked whether the person had this forgotten. Ask them whether to remember it. " +
-              'Only if they say yes in their next message, call this again with asked: true.',
+              'Only if they say yes in their next message, call this again in the same words, with asked: true.',
           });
         }
         expect(await openValues(h)).toEqual([]);

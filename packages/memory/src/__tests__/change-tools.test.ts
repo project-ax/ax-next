@@ -215,15 +215,15 @@ const ASK_AGAIN = {
   ok: false,
   error: 'forbidden',
   message:
-    'NOT CHANGED: The person had this forgotten. Ask them whether to remember it again. ' +
-    'Only if they say yes in their next message, call this again.',
+    'NOT CHANGED: This says something the person had taken out of memory. Ask them whether to remember it again. ' +
+    'Only if they say yes in their next message, call this again with the same value.',
 };
 const ASK_IF_RIGHT = {
   ok: false,
   error: 'forbidden',
   message:
-    'NOT CHANGED: The person said this was never right. Ask them whether it is right after all. ' +
-    'Only if they say yes in their next message, call this again.',
+    'NOT CHANGED: This says something the person marked as never right. Ask them whether it is right after all. ' +
+    'Only if they say yes in their next message, call this again with the same value.',
 };
 const HALF_DONE = {
   ok: false,
@@ -1455,7 +1455,7 @@ describe('a fix to what the person took out of memory', () => {
       error: 'memory-unavailable',
       message:
         "NOT CHANGED: It can't be checked whether the person had this forgotten. Ask them whether to remember it. " +
-        'Only if they say yes in their next message, call this again.',
+        'Only if they say yes in their next message, call this again with the same value.',
     });
     expect(await openRows(env)).toEqual(['Denver: agent']);
     await nextMessage(env.h.bus, env.ctx());

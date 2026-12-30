@@ -106,13 +106,15 @@ export const NEVER_RIGHT_MESSAGE =
 
 /**
  * For what the person took out of memory themselves: the agent has to ask them,
- * and `ask-first.ts` says whether it did. `again` is how to call the tool then.
+ * and `ask-first.ts` says whether it did. `again` is how to call the tool then:
+ * as it was, because only what they were asked about is sure to go through. "Says
+ * something", since a note can hold more than what was taken out.
  */
 export function askFirstMessages(again: string): Record<'forgotten' | 'neverRight' | 'unknown', string> {
   const onlyAfterYes = `Only if they say yes in their next message, ${again}`;
   return {
-    forgotten: `The person had this forgotten. Ask them whether to remember it again. ${onlyAfterYes}`,
-    neverRight: `The person said this was never right. Ask them whether it is right after all. ${onlyAfterYes}`,
+    forgotten: `This says something the person had taken out of memory. Ask them whether to remember it again. ${onlyAfterYes}`,
+    neverRight: `This says something the person marked as never right. Ask them whether it is right after all. ${onlyAfterYes}`,
     // What is kept of the erased ones can't be read. Then a yes is all there is
     // to go by, and with it nothing they want remembered is lost.
     unknown: `It can't be checked whether the person had this forgotten. Ask them whether to remember it. ${onlyAfterYes}`,

@@ -172,7 +172,7 @@ const THEIRS_MESSAGE =
   'the person saved something about this themselves, and memory goes by that. ' +
   'Search again with memory_recall and correct that one.';
 /** The new value is something the person took out of memory, and a fix would bring it back. */
-const ASK_FIRST = askFirstMessages('call this again.');
+const ASK_FIRST = askFirstMessages('call this again with the same value.');
 
 const PARTLY_FORGOTTEN_MESSAGE =
   'PARTLY CHANGED: some of it is forgotten. Call memory_forget again with the same IDs to finish.';

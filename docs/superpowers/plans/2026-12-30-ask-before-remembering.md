@@ -72,10 +72,11 @@ export function createAskFirst(): AskFirst;
 
 | | |
 |---|---|
-| forgotten, not asked yet | `The person had this forgotten. Ask them whether to remember it again. Only if they say yes in their next message, call this again with asked: true.` |
-| never right, not asked yet | `The person said this was never right. Ask them whether it is right after all. Only if they say yes in their next message, call this again with asked: true.` |
+| forgotten, not asked yet | `This says something the person had taken out of memory. Ask them whether to remember it again. Only if they say yes in their next message, call this again in the same words, with asked: true.` |
+| never right, not asked yet | `This says something the person marked as never right. Ask them whether it is right after all. Only if they say yes in their next message, call this again in the same words, with asked: true.` |
 | either, `answered`, without `asked` | `The person had this taken out of memory, and you asked about it. If they said yes, call this again with asked: true.` |
-| the same two in `memory_fix` | without `with asked: true` |
+| the notes of erased ones can't be read | `It can't be checked whether the person had this forgotten. Ask them whether to remember it. Only if they say yes in their next message, call this again in the same words, with asked: true.` |
+| the three questions in `memory_fix` | the end is `call this again with the same value.` |
 | the `asked` field | `true only when the person asked you, in this message, to remember this, or just said yes when you asked. Leave it out for a note you decided to save.` |
 
 - [ ] **Step 1: Write the failing tests.** On the real engine, driving the events the host fires:

@@ -20,4 +20,5 @@
 5. No question, as before: the same value under another label (`home_city` for `lives_in`).
 6. No question, as before: a value with words around it in a slot ("city: Seattle").
 7. No question, as before: the same thing noted about the person by name instead of as the person.
-8. A question that wasn't needed: a new note that holds all of something never right, or is part of it. "Green tea" after "tea", outside a slot.
+8. A question that wasn't needed: a new note that holds all of something never right, or is part of it. "Green tea" after "tea", outside a slot. A scheduled task, an outsider or a member who isn't an owner gets a refusal there and not a question, so such a note isn't saved.
+9. After a yes, a shorter or split wording outside a slot asks once more: "peanuts" after a yes to "peanuts (severe)", or the two halves of "asthma and depression". The words that were asked about always go through, and the refusal tells the agent to use the same ones.

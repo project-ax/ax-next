@@ -2990,7 +2990,7 @@ describe('@ax/preset-memory canary: the agent asks before a forgotten memory com
       expect(await call()).toMatchObject({
         ok: false,
         error: 'forbidden',
-        message: expect.stringContaining('The person had this forgotten. Ask them whether to remember it again.'),
+        message: expect.stringContaining('This says something the person had taken out of memory. Ask them whether to remember it again.'),
       });
     }
     expect(await factRows(agentId)).toBe(before);
