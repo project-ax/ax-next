@@ -23,6 +23,11 @@ const SMALL_WORDS: ReadonlySet<string> = new Set(
 /** "48,000", "48.000" and "48 000" are 48000. A date isn't one number: its parts aren't three digits long. */
 const THOUSANDS = /(?<![\p{L}\p{N}]|\d[.,'’ ])\d{1,3}([.,'’ ])\d{3}(?:\1\d{3})*(?!\d)/gu;
 
+/** One spelling of a large number. */
+export function withPlainNumbers(text: string): string {
+  return text.replace(THOUSANDS, (number) => number.replace(/\D/gu, ''));
+}
+
 /**
  * The words of a text that can give something away. Whole ones, less a final "s":
  * two that only begin alike say different things, and in a script without
@@ -30,10 +35,7 @@ const THOUSANDS = /(?<![\p{L}\p{N}]|\d[.,'’ ])\d{1,3}([.,'’ ])\d{3}(?:\1\d{3
  */
 function tellingWords(text: string): Set<string> {
   // One spelling of an accented letter: a name and a memory can come with different ones.
-  const plain = text
-    .normalize('NFKC')
-    .replace(/(?<=[\p{L}\p{N}])['’]s(?![\p{L}\p{N}])/giu, '')
-    .replace(THOUSANDS, (number) => number.replace(/\D/gu, ''));
+  const plain = withPlainNumbers(text.normalize('NFKC').replace(/(?<=[\p{L}\p{N}])['’]s(?![\p{L}\p{N}])/giu, ''));
   const words = new Set<string>();
   let before = '';
   for (const word of plain.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) {
