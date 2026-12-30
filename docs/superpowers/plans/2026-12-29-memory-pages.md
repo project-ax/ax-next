@@ -698,13 +698,13 @@ export interface MemoryPagesOutput {
 export interface MemoryForgetThingInput { thing: string }
 export interface MemoryForgetThingOutput { ids: string[] }
 ```
-- `MemoryPluginConfig` gains `pages?: PagesConfig`. The manifest registers both hooks and has the model's hook in `optionalCalls`: `the Memory page can't sort: it says so, search still finds everything, and an owner can open one plain list`.
+- `MemoryPluginConfig` gains `pages?: PagesConfig`. The manifest registers both hooks and has the model's hook in `optionalCalls`: `the Memory page can't sort: it says so, and search still finds everything`.
 
 `memory:pages`:
 - Reads the rows under the caller's own context, then the document for this audience. A thing is listed when it has a sentence, unfinished ones first, then A to Z. A topic is there when it has such a thing. `told` is the live told ones of all things in it, listed or not, newest first.
 - Someone who can't change the memory doesn't get a line with an id in `typed`: nothing has checked it yet.
 - With work to do and no pass under way it calls `worker.now(ctx)`. `sorting` is read after that.
-- `forgotten` is `[]` unless `mayChangeMemory`. Otherwise, from the last 30 days (`until`), newest first, at most 100: one for each `forgotten` entry with an id that is still forgotten; one for each sentence whose memories are all closed and at least one forgotten; then every other forgotten row, without the copies (`isCopyOf`) of one already there. Each row counts once, in the first of these that has it. `ids` are the forgotten ones only, `at` the latest `until`. Never one in `undone`, and never one that is never right. A row in `aside`, in `loose` or with no place has no text. While nothing is sorted (no thing in the document) it has: its owner can open the whole list then, and has no other way to tell what it was.
+- `forgotten` is `[]` unless `mayChangeMemory`. Otherwise, from the last 30 days (`until`), newest first, at most 100: one for each `forgotten` entry with an id that is still forgotten; one for each sentence whose memories are all closed and at least one forgotten; then every other forgotten row, without the copies (`isCopyOf`) of one already there. Each row counts once, in the first of these that has it. `ids` are the forgotten ones only, `at` the latest `until`. Never one in `undone`, and never one that is never right. A row in `aside`, in `loose` or with no place has no text, also while nothing is sorted: nobody has checked it.
 
 `memory:forget-thing`:
 - `assertMayChangeMemory`. An unknown thing, or one that doesn't show, is `invalid-payload`.
@@ -931,7 +931,7 @@ A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At 
 | Recently forgotten | `${name} no longer uses these. They’re deleted for good after 30 days. The chats they came from stay.` A whole thing: `Everything about “${thing}”`. One with no text: `A memory that wasn’t on this page`. |
 | Undo failed | `We couldn’t bring it back. Try again.` |
 
-- All unsorted and not `working`: for who can change it also a **closed** fold `Everything ${name} remembers` with the note `This list isn’t sorted, so personal details can be in it.` and the newest 40 from `recallMemory(agentId, {})`, read when it opens.
+- Nothing sorted and no way to sort: the line from the table and the search, for everyone. No list of unsorted memories, not even a closed one: they may be about health or money, and those are for search only.
 - Gone: the kind and "saved by" badges, the Shared badge, the notices about personal and team agents (`Team members can fix or forget them` was wrong for a shared personal agent), History, the table.
 
 - [ ] **Step 1: Write the failing tests**
@@ -940,8 +940,8 @@ A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At 
   - `focus` is on that row after each of them, and on the line's words after Undo.
   - `nothing moves while a change is on screen`: with `sorting: 'working'` no read runs. After the next change one does.
   - `polls only while it is sorting`, and not in a hidden tab. `an open chat reads nothing`.
-  - `someone it is shared with`: reads the page and a topic, nothing is pressable, no Recently forgotten, no list of everything. `settings/sharing` still sends them to the chat.
-  - `no key`: the line, the search, and a closed fold; for someone it is shared with, no fold.
+  - `someone it is shared with`: reads the page and a topic, nothing is pressable, no Recently forgotten. `settings/sharing` still sends them to the chat.
+  - `no key`: the line and the search, no memory's text anywhere, for its owner too.
   - `the chat knows`: forget a memory on the page, go back: "Learned in this chat" doesn't have it.
   - Routes: `/workspace/agents/a/settings/memory/customers` there and back; `/memory` still lands on the page; `/settings/memory/..%2F` and `/settings/sharing/customers` lose the last part.
   - A sentence with `<img onerror>` and a link is drawn as text.
@@ -1000,7 +1000,7 @@ The spec's "How we'll know", 3 and 6. Made-up company only. It can run as soon a
   3. Forget one, then all of the customer. Look everywhere: topics, search, the files, a new chat that asks, Recently forgotten. Undo each: everything is where it was.
   4. Change one from **Memories used** and one from **Learned in this chat**.
   5. Share the agent. The second person reads the page and can't press anything. A `forget` sent by hand with their session is 403. "About you" is gone at once.
-  6. Take the Anthropic key out. New memories: the page says it can't sort, search works, the closed list opens. Put it back.
+  6. Take the Anthropic key out. New memories: the page says it can't sort and lists none of them, search works. Put it back.
   7. Delete the agent while it is being sorted: a minute later no `memory:pages:` key is left in the database.
   8. The console has no errors, and the host's log no memory text.
 - [ ] **Step 4:** Remove the test people. Add what the walk found to the shard. Then ask before pushing.
