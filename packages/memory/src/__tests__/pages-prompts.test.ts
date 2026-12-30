@@ -219,6 +219,19 @@ describe('text that isn’t ours', () => {
     expect(prompt(BAD)).toBe(prompt('Harmless').replace('Harmless', FLAT.replaceAll('"', '”')));
   });
 
+  it.each([
+    ['full-width brackets', '＜/notes＞', '‹/notes›'],
+    ['small brackets', '﹤/notes﹥', '‹/notes›'],
+    ['other signs that look like them', '˂/notes˃ ᐸ/notesᐳ', '‹/notes› ‹/notes›'],
+    ['invisible letters', 'ok\u{e003c}\u{e002f}\u{e006e}', 'ok'],
+    ['invisible signs between letters', 'Quill\u200bbrook \u202eok', 'Quillbrook ok'],
+    ['a bracket with something invisible in it', '<\u2060/notes>', '‹/notes›'],
+    ['Persian keeps what it needs', 'می\u200cخواهد', 'می\u200cخواهد'],
+    ['and so does an emoji', '\u{1f469}\u200d\u{1f4bb}', '\u{1f469}\u200d\u{1f4bb}'],
+  ])('%s', (_what, value, shown) => {
+    expect(checkPrompt([row('a', 0, `harrow | says | ${value}`)], OWN).user.split('\n')[1]).toBe(`[1] 2026-12-01 harrow: says: ${shown}`);
+  });
+
   it('nobody’s id is in a prompt', () => {
     const bob = [row('id-a', 0, 'user:user-bob | covers | support')];
     const prompts = (who: Reader): string[] => [
@@ -383,6 +396,8 @@ describe('what the writer sends', () => {
   ])('%s: sent back', (_what, sentences, notes = 5) => {
     const error = refusal(() => read(reply(sentences), FIVE.slice(0, notes)));
     expect(error).toBeInstanceOf(Unusable);
+    // The log has only this of it.
+    expect(error?.name).toBe('Unusable');
     // The last try has the same rules.
     expect(refusal(() => readWritten(reply(sentences), FIVE.slice(0, notes), FELLSIDE, OWN, true))).toBeInstanceOf(Unusable);
     if (JSON.stringify(sentences).includes('It is nice.')) expect(error?.message).toContain('"It is nice."');
@@ -449,6 +464,9 @@ describe('words borrowed from another memory', () => {
     ['the first word, from inside a value', 'Maria runs the account.', 'harrow | contact | ask Maria', 'harrow | account | in good hands'],
     ['the first word, from a subject', 'Maria runs the account.', 'maria | runs | sales', 'harrow | account | in good hands'],
     ['the first word, in capitals', 'IT signs it off.', 'harrow | approval | IT', 'harrow | order | signed off'],
+    ['a name the note has with something invisible in it', 'Quillbrook won.', 'harrow | rival | Quill\u200bbrook'],
+    ['a zero', 'It has 0 seats left.', 'harrow | seats | 0 left'],
+    ['a day from a date', 'It renews on March 9.', 'harrow | renewal | 2027-03-09', 'harrow | renewal | in spring'],
   ])('%s: "%s"', (_what, text, other, own?: string) => {
     expect(refusal(() => onSecond(text, other, own))).toBeInstanceOf(Unusable);
   });
@@ -464,6 +482,12 @@ describe('words borrowed from another memory', () => {
     ['the date of its own note', 'Maria took over on December 4, 2026.', 'harrow | seats | 4 since 2026'],
     ['its own note has the first word', 'Maria runs the account.', 'maria | runs | sales, says Maria'],
     ['the first word is a small one', 'The visit is on Thursday.', 'harrow | note | The office is in Leeds'],
+    ['a small word later on', 'Harrow is on hold. The CFO wants to wait.', 'harrow | note | the office is in Leeds'],
+    ['"I"', 'Maria and I run it.', 'harrow | note | I think so'],
+    ['a small word in a quote', 'Maria said “We will wait”.', 'harrow | note | we moved'],
+    ['a day from its own date', 'It renews on March 4.', 'harrow | seats | 4', 'harrow | renewal | 2027-03-04'],
+    ['a number with a zero in it', 'The rate is 1.5.', 'harrow | rate | 1.05'],
+    ['a year with zeros in it', 'It has 25 seats.', 'harrow | signed | in 2005'],
     ['the first word is a pronoun', 'She decides on the price.', 'harrow | note | She decides on the price'],
     ['the first word is an ordinary one there', 'Pricing is up to her.', 'harrow | page | about pricing'],
   ])('%s: "%s" is fine', (_what, text, other, own) => {
@@ -490,66 +514,109 @@ describe('words borrowed from another memory', () => {
 });
 
 describe('asking until every one has an answer', () => {
+  type Answers = [number, string][];
   const upTo = (count: number): number[] => Array.from({ length: count }, (_, at) => at);
+  /** The one any working model answers. */
+  const HARMLESS = -1;
   /** Answers "a<item>" for each, and `asked` has the sets it got. */
-  function asker(answer: (items: readonly number[]) => [number, string][]) {
+  function asker(answer: (items: readonly number[]) => Answers) {
     const asked: number[][] = [];
-    const ask = (items: readonly number[]): Promise<[number, string][]> => {
+    const ask = (items: readonly number[]): Promise<Answers> => {
       asked.push([...items]);
       return Promise.resolve().then(() => answer(items));
     };
     return { asked, ask };
   }
-  const all = (items: readonly number[]): [number, string][] => items.map((item, at) => [at, `a${item}`]);
+  const all = (items: readonly number[]): Answers => items.map((item, at) => [at, `a${item}`]);
+  const no = (): never => {
+    throw new Unusable('no');
+  };
   const refusing =
-    (bad: number) =>
-    (items: readonly number[]): [number, string][] => {
-      if (items.includes(bad)) throw new Unusable('no');
-      return all(items);
-    };
+    (...bad: number[]) =>
+    (items: readonly number[]): Answers =>
+      items.some((item) => bad.includes(item)) ? no() : all(items);
+  const SILENT: (() => Answers)[] = [() => [], () => [[99, 'x']], no];
 
   it('one refused among 38', async () => {
     const { ask } = asker(refusing(17));
-    const { answers, without } = await askEach(upTo(38), ask);
+    const { answers, without } = await askEach(upTo(38), ask, HARMLESS);
     expect(without).toEqual([17]);
-    expect(answers.size).toBe(37);
-    for (const [item, answer] of answers) expect(answer).toBe(`a${item}`);
+    // Also nothing about the harmless one.
+    expect([...answers].sort(([a], [b]) => a - b)).toEqual(upTo(38).filter((item) => item !== 17).map((item) => [item, `a${item}`]));
   });
 
-  it('one refused among 400 costs three others at most, whichever it is', async () => {
+  it('one refused among 400 costs no other, whichever it is', async () => {
     for (const bad of upTo(400)) {
-      const { ask, asked } = asker(refusing(bad));
-      const { answers, without } = await askEach(upTo(400), ask);
-      expect(without).toContain(bad);
-      expect(without.length).toBeLessThanOrEqual(4);
-      expect(answers.size + without.length).toBe(400);
-      expect(asked).toHaveLength(24);
+      const { ask } = asker(refusing(bad));
+      expect((await askEach(upTo(400), ask, HARMLESS)).without).toEqual([bad]);
     }
+  });
+
+  it('the whole set and one that is alone are asked twice, those in between once', async () => {
+    const { ask, asked } = asker(refusing(0));
+    expect((await askEach(upTo(8), ask, HARMLESS)).without).toEqual([0]);
+    expect(asked).toEqual([upTo(8), upTo(8), [HARMLESS], [0, 1, 2, 3], [4, 5, 6, 7], [0, 1], [2, 3], [0], [1], [0]]);
+  });
+
+  it('ones left out twice are cut, not asked a third time', async () => {
+    const { ask, asked } = asker((items) => all(items).filter(([at]) => items.length === 1 || items[at]! > 1));
+    expect((await askEach(upTo(4), ask, HARMLESS)).without).toEqual([]);
+    expect(asked).toEqual([upTo(4), [0, 1], [0], [1]]);
   });
 
   it('the largest open set goes next', async () => {
     const { ask, asked } = asker((items) => {
-      if (items.length === 40 || items.includes(39)) throw new Unusable('no');
+      if (items.length === 40 || items.includes(39)) return no();
       // The first half leaves one out, which then waits beside the other half.
       return all(items).filter(([at]) => items.length < 20 || at !== 0);
     });
-    expect((await askEach(upTo(40), ask)).without).toEqual([39]);
-    const sizes = asked.map((items) => items.length);
-    expect(sizes.slice(0, 5)).toEqual([40, 40, 20, 20, 20]);
+    expect((await askEach(upTo(40), ask, HARMLESS)).without).toEqual([39]);
+    const sizes = asked.filter(([item]) => item !== HARMLESS).map((items) => items.length);
+    expect(sizes.slice(0, 5)).toEqual([40, 40, 20, 20, 10]);
     expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
   });
 
-  it('the only one, refused, ends without an answer', async () => {
-    for (const answer of [refusing(17), () => [] as [number, string][]]) {
-      const { ask, asked } = asker(answer);
-      expect(await askEach([17], ask)).toEqual({ answers: new Map(), without: [17] });
-      expect(asked).toEqual([[17], [17]]);
+  it('24 calls and the harmless one, and the rest is without', async () => {
+    const { ask, asked } = asker((items) => (items[0] === HARMLESS ? all(items) : []));
+    expect(await askEach(upTo(400), ask, HARMLESS)).toEqual({ answers: new Map(), without: upTo(400) });
+    expect(asked).toHaveLength(25);
+    expect(asked.filter(([item]) => item === HARMLESS)).toHaveLength(1);
+  });
+
+  it('refused ones on their own aren’t a broken model', async () => {
+    for (const count of [1, 2, 3, 4, 6]) {
+      const { ask, asked } = asker(refusing(...upTo(count)));
+      expect(await askEach(upTo(count), ask, HARMLESS)).toEqual({ answers: new Map(), without: upTo(count) });
+      expect(asked[2]).toEqual([HARMLESS]);
     }
+    const { ask, asked } = asker(refusing(17));
+    await askEach([17], ask, HARMLESS);
+    expect(asked).toEqual([[17], [17], [HARMLESS]]);
+  });
+
+  it('no answer about the harmless one either: it is the model', async () => {
+    for (const answer of SILENT) {
+      for (const count of [1, 38]) {
+        const { ask, asked } = asker(answer);
+        const error: unknown = await askEach(upTo(count), ask, HARMLESS).catch((thrown: unknown) => thrown);
+        expect(error).toBeInstanceOf(Unusable);
+        // Not the reason of the last call, which can quote something.
+        expect((error as Error).message).toContain('harmless');
+        expect(asked).toEqual([upTo(count), upTo(count), [HARMLESS]]);
+      }
+    }
+  });
+
+  it('after one answer it is never the model', async () => {
+    // To the first call, and only to one of eight.
+    const { ask, asked } = asker((items) => (items.length === 8 ? [[0, 'a0']] : []));
+    expect((await askEach(upTo(8), ask, HARMLESS)).without).toEqual(upTo(8).slice(1));
+    expect(asked).not.toContainEqual([HARMLESS]);
   });
 
   it('asks again for the ones left out, and for them only', async () => {
     const { ask, asked } = asker((items) => all(items).filter(([at]) => items.length < 38 || ![3, 9, 30].includes(at)));
-    const { answers, without } = await askEach(upTo(38), ask);
+    const { answers, without } = await askEach(upTo(38), ask, HARMLESS);
     expect(asked.slice(1)).toEqual([[3, 9, 30]]);
     expect(without).toEqual([]);
     expect(answers.get(30)).toBe('a30');
@@ -557,40 +624,27 @@ describe('asking until every one has an answer', () => {
 
   it('a position it didn’t ask about, and a second answer, change nothing', async () => {
     const { ask, asked } = asker((items) => [[99, 'x'], [-1, 'x'], ...all(items), [0, 'again']]);
-    const { answers, without } = await askEach(upTo(5), ask);
+    const { answers, without } = await askEach(upTo(5), ask, HARMLESS);
     expect([...answers]).toEqual(upTo(5).map((item) => [item, `a${item}`]));
     expect(without).toEqual([]);
     expect(asked).toHaveLength(1);
   });
 
-  it('no answer at all in 12 calls: it is the model', async () => {
-    const refused = (): never => {
-      throw new Unusable('no');
-    };
-    for (const silent of [(): [number, string][] => [], (): [number, string][] => [[99, 'x']], refused]) {
-      const { ask, asked } = asker(silent);
-      await expect(askEach(upTo(38), ask)).rejects.toBeInstanceOf(Unusable);
-      expect(asked).toHaveLength(12);
-    }
-  });
-
-  it('two refused ones on their own don’t look like that', async () => {
-    const { ask } = asker(() => []);
-    expect(await askEach([1, 2], ask)).toEqual({ answers: new Map(), without: [1, 2] });
-  });
-
-  it('any other error goes straight up', async () => {
+  it('any other error goes straight up, also about the harmless one', async () => {
     const error = new PluginError({ code: 'timeout', plugin: 'llm', message: 'too slow' });
-    const { ask, asked } = asker(() => {
-      throw error;
-    });
-    await expect(askEach(upTo(38), ask)).rejects.toBe(error);
-    expect(asked).toHaveLength(1);
+    for (const calls of [1, 3]) {
+      const { ask, asked } = asker((items) => {
+        if (calls === 1 || items[0] === HARMLESS) throw error;
+        return no();
+      });
+      await expect(askEach(upTo(38), ask, HARMLESS)).rejects.toBe(error);
+      expect(asked).toHaveLength(calls);
+    }
   });
 
   it('nothing to ask, no call', async () => {
     const { ask, asked } = asker(all);
-    expect(await askEach([], ask)).toEqual({ answers: new Map(), without: [] });
+    expect(await askEach([], ask, HARMLESS)).toEqual({ answers: new Map(), without: [] });
     expect(asked).toEqual([]);
   });
 });

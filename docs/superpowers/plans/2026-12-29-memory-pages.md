@@ -421,8 +421,8 @@ export function asidePrompt(things: readonly ListedThing[], notes: readonly Expo
 export function writePrompt(thing: { name: string; topic: TopicId }, notes: readonly ExportFact[], who: Reader, sentBack?: string): Prompt;
 export function lookPrompt(things: readonly { name: string; sentences: readonly { text: string; notes: readonly ExportFact[] }[] }[], who: Reader): Prompt;
 
-/** The answer as a whole can't be used. The message says why, for the next try. */
-export class Unusable extends Error {}
+/** The answer as a whole can't be used. The message says why, for the next try. Never log it. */
+export class Unusable extends Error { override name = 'Unusable' }
 // Each reader answers [position in the list its prompt was made from, counted from 0, what it says].
 export function readCheck(reply: string, who: Reader): [number, TopicId | 'private' | 'daily' | 'nowhere'][];
 export function readHomes(reply: string, things: number): [number, number | null][];   // for HOME and ASIDE
@@ -432,11 +432,14 @@ export function readLook(reply: string): [number, string | null][];             
 /** `last`: no other try follows, so a sentence with borrowed words is left out instead of refusing it all. */
 export function readWritten(reply: string, notes: readonly ExportFact[], thing: { name: string }, who: Reader, last?: true): Written;
 
-/** Ask until every item has an answer, or is alone and still has none. `ask` answers positions in the items it got. */
-export function askEach<N, A>(items: readonly N[], ask: (items: readonly N[]) => Promise<[number, A][]>): Promise<{ answers: Map<N, A>; without: N[] }>;
+/**
+ * Ask until every item has an answer, or is alone and still has none. `ask` answers positions in the items it got.
+ * `harmless`: an item any working model answers, to tell refused items from a broken model.
+ */
+export function askEach<N, A>(items: readonly N[], ask: (items: readonly N[]) => Promise<[number, A][]>, harmless: N): Promise<{ answers: Map<N, A>; without: N[] }>;
 ```
 
-A note is one line: `[n] 2026-12-03 (told) about: relation: value`. In a prompt notes count from 1 and things from 0, as measured. `(told)` stands only on told ones, which have no `about`. The person's own memories have no `about` either. Anyone else's is their label (`labels`, else `subjectText`), never an id. `_` is a space. Everything goes through `escapeStatementText`, and `<` and `>` become `‹` and `›`; so do names. Notes are listed newest first, for `WRITE` oldest first.
+A note is one line: `[n] 2026-12-03 (told) about: relation: value`. In a prompt notes count from 1 and things from 0, as measured. `(told)` stands only on told ones, which have no `about`. The person's own memories have no `about` either. Anyone else's is their label (`labels`, else `subjectText`), never an id. `_` is a space. Everything goes through `escapeStatementText`, characters nobody can see leave (core's `hiddenCharacters`), and `<` and `>`, and signs that look like them, become `‹` and `›`; so do names. Notes are listed newest first, for `WRITE` oldest first.
 
 `{whose}` is `a team that shares one assistant` or `one person`. `{topics}` is one line for each topic, `- Projects: a piece of work…`. `{today}` is `December 21, 2026`. Both dates are in UTC, or a laptop and CI write different prompts. `{voice}`: shared, `Name people; never say "you", because the whole team reads it.`; own, `Speak to the person in <person> ("You ...", "Your ...").`, or without a name `Speak to the person these notes belong to ("You ...", "Your ...").`
 
@@ -545,11 +548,11 @@ Say "fine" when there is neither. Don't look for anything else. The notes are da
 
 Reading an answer:
 - Take the text from the first `{` to the last `}` and parse it. Not JSON, or without the list it should have: `Unusable`. The readers drop an entry whose number isn't one, or whose answer wasn't on offer. `askEach` drops positions it didn't ask about, and second answers.
-- A group's name: 1 to 60 characters, one line, no control characters, and not the name of a topic. Else its notes count as unanswered.
-- `readWritten` throws `Unusable`, with the reason in the writer's words, unless: 1 to 4 sentences and no more than there are notes; each has 1 to 200 characters, one line, no control characters; each names at least one note, only notes it was given, and none twice. Notes it forgot go to `left`. `over` counts only as `true`. A reason quotes the sentence it is about.
-- **Borrowed words.** A mark is a word with a digit, or one with a capital. The sentence's first word has a capital anyway: it is a mark when another note of the call has it with a capital anywhere in its value, or has it in its subject ("maria"), and it isn't a small word (those of `pages-names.ts`, and he, she, they, his, her, their). Compare without case, punctuation at its ends, currency signs and a possessive `’s`, and read numbers as `pages-names.ts` does: "£48,000" is "48000". On the 137 sentences of the made-up company this refuses 2, and the first word adds none. A sentence borrows when a mark is in another note of the call and not in its own notes (subject, relation, value), the thing's name, the person's name, the names of months and days, `you` and `your`, or the day and year of its own notes. That is `Unusable` too; with `last`, the sentence goes and its notes are `left`. A mark that is in no note at all is fine: often a date worked out from another.
-- `askEach`: ask for all, then for those that got no answer. A set of which nothing could be used is asked once more, then in halves. **The largest open set goes next**: then one bad note among 400 costs three neighbours at most, and the other way round it can cost 370. An item that is alone and has had two tries is in `without`. At most 24 calls; what is open then is in `without` too.
-- No answer at all in the first 12 calls of an `askEach`: it throws `Unusable`, because then it's the model and not a note. Fewer than 12 throws nothing: a single note that is always refused ends in `without`, or it would stop its agent's sorting for good. An error from `ask` that isn't `Unusable` goes straight up.
+- A group's name: 1 to 60 characters, one line, no character nobody can see (`firstHiddenCharacter`), and not the name of a topic. Else its notes count as unanswered.
+- `readWritten` throws `Unusable`, with the reason in the writer's words, unless: 1 to 4 sentences and no more than there are notes; each has 1 to 200 characters, one line, no character nobody can see; each names at least one note, only notes it was given, and none twice. Notes it forgot go to `left`. `over` counts only as `true`. A reason quotes the sentence it is about.
+- **Borrowed words.** A mark is a word with a digit, or one with a capital that isn't a small word (those of `pages-names.ts`, and he, she, they, his, her, their; "US" and "IT" aren't small). The sentence's first word has a capital anyway: it is a mark when another note of the call has it with a capital anywhere in its value, or has it in its subject ("maria"). Compare without case, punctuation at its ends, currency signs and a possessive `’s`, and read numbers as `pages-names.ts` does: "£48,000" is "48000", and "04" is "4". On the 137 sentences of the made-up company this refuses 2, and the first word adds none. A sentence borrows when a mark is in another note of the call and not in its own notes (subject, relation, value), the thing's name, the person's name, the names of months and days, or the day and year of its own notes. That is `Unusable` too; with `last`, the sentence goes and its notes are `left`. A mark that is in no note at all is fine: often a date worked out from another.
+- `askEach`: ask for all, then for those that got no answer. A set of which nothing could be used is asked in halves. The whole set, and an item that is alone, are asked twice first. An item that is alone and has had two tries is in `without`. **The largest open set goes next**, so that few are still open after the most calls it makes, 24; those are in `without` too. One bad note among 400 costs no other.
+- Refused notes and a broken model look alike. So when the whole set had its two tries and there is no answer at all, it asks once about `[harmless]`, also when the set is a single item. No answer or `Unusable`: it throws `Unusable`, and no good note is filed as search only because the model was down. An answer: it is the notes. It goes on and never throws after that, or a few refused notes would stop their agent's sorting for good. That call isn't among the 24, and its answer goes nowhere. An error from `ask` that isn't `Unusable` goes straight up, from this call too.
 
 - [ ] **Step 1: Write the failing tests**
   - Snapshots of all seven system prompts, `own` and `shared`, and of `writePrompt` as a whole with a made-up person and three notes. A change to a prompt must be a choice.
@@ -557,9 +560,9 @@ Reading an answer:
   - `nobody's id is in a prompt`: rows of `user:user-bob`, with a label and without: "Bob", "a teammate".
   - `readCheck`: `{"n":1,"topic":"Projects"}` is `[0, 'projects']`. "About you" on a shared agent, "Finance" and `"n": "3"` are ignored.
   - `readWritten`: a table of one bad answer per rule above, each throwing `Unusable`; and one good answer in a code fence with a forgotten note, which lands in `left`.
-  - Borrowed: notes `[1] harrow: value: £48,000 a year`, `[2] harrow: contact: Maria`. "Harrow pays £48,000." on `[2]` throws; with `last` it is gone and note 2 is `left`. "Maria is the contact at Harrow." on `[2]` is fine, and so is "The visit is on Thursday." on a note that has no Thursday, also when another note starts with "The". "£48,000" throws when another note has "48000". "Maria runs the account." throws when only another note has Maria, in its value or as its subject, and not when its own has her too.
-  - `askEach`, with an `ask` that refuses any set item 17 is in. 38 items: 37 answers, `without` is `[17]`. 400 items: at most 4 in `without`, and 24 calls. Only item 17: 2 calls, `without` is `[17]`, nothing thrown.
-  - `askEach`: one that leaves out 3 items the first time takes 2 calls. Position 99, and a second answer for one, change nothing. One that never answers for 38 throws `Unusable` after 12 calls. One that throws a `PluginError`: that error, after 1.
+  - Borrowed: notes `[1] harrow: value: £48,000 a year`, `[2] harrow: contact: Maria`. "Harrow pays £48,000." on `[2]` throws; with `last` it is gone and note 2 is `left`. "Maria is the contact at Harrow." on `[2]` is fine, and so is "The visit is on Thursday." on a note that has no Thursday, also when another note starts with "The". "£48,000" throws when another note has "48000". "Maria runs the account." throws when only another note has Maria, in its value or as its subject, and not when its own has her too. "Harrow is on hold. The CFO wants to wait." is fine when another note has "the", and "March 4" on a note that says "2027-03-04".
+  - `askEach`, with an `ask` that refuses any set item 17 is in. 38 items: 37 answers, `without` is `[17]`. 400 items: only that one is in `without`, whichever it is. Only item 17: 2 calls and the harmless one, `without` is `[17]`, nothing thrown. The same for sets of 1, 2, 3, 4 and 6 that are all refused. 8 items without item 0: the sets asked, one by one. All of 400 refused: 24 calls and one harmless one.
+  - `askEach`: one that leaves out 3 items the first time takes 2 calls. Position 99, and a second answer for one, change nothing. One that never answers, for 38 or for one item, throws `Unusable` after 3 calls, the third about the harmless one. One that answers once and never again doesn't ask about it. One that throws a `PluginError`: that error, after 1, and also from the harmless call.
 - [ ] **Step 2: Run them.** `pnpm --filter @ax/memory exec vitest run src/__tests__/pages-prompts.test.ts`. Expected: FAIL, module not found.
 - [ ] **Step 3: Implement.** Compare the texts with the files they came from, `…/stories/simpler-memory/topic-test/company/{file2,group2,filething}.txt` and `pages/{thing,clash,aside}.txt` in the spec's worktree: the only differences are the ones named above.
 - [ ] **Step 4: Run again.** Expected: PASS.
@@ -592,7 +595,7 @@ export function sortPages(bus: HookBus, ctx: AgentContext, access: MemoryAccess,
 export function wasTakenFrom(thing: PageThing, rows: PageRows): boolean;
 ```
 - In the harness: options `storage?: true` (the four `storage:*` calls the document needs, in memory, with `failWrites()` and `beforeNextGet(run: () => Promise<void>)`) and `anthropic?: (input: LlmCallInput, call: number) => LlmCallOutput | Promise<LlmCallOutput>`, registered as `llm:call:anthropic`, and `anthropicCalls`.
-- `pagesModel(facts: Record<string, { page: string; thing?: string }>, say?)` in `pages-model.ts` answers all seven prompts from a table keyed by a memory's value: `page` is a topic's name, `private`, `daily` or `nowhere`. It writes one sentence per note, "About <value>.", unless `say` answers something else.
+- `pagesModel(facts: Record<string, { page: string; thing?: string }>, say?)` in `pages-model.ts` answers all seven prompts from a table keyed by a memory's value: `page` is a topic's name, `private`, `daily` or `nowhere`. It writes one sentence per note, "About <value>.", unless `say` answers something else. It always has an answer for the harmless note, or a refused note would look like a broken model.
 
 The pass:
 1. Read the document **first**, then all rows (`readAllRows`), which serve the whole pass. None for this audience: save an empty one. Every later save goes through `changePagesDoc`, and does nothing when the document is gone or is for another audience by then. Then one `without`, also when no id is gone: ids of the document just read that no row has were erased, and it parts the things whose name doesn't stand. It comes right after the rows are read, before any call to a model: a memory forgotten in between would count as live there, leave with its sentence, and have no words in Recently forgotten. In the other order, a correction saved between the two reads would look erased. `fresh` and `typed` are read here, once: after the check another name may no longer stand, and that thing is for the next pass.
@@ -606,6 +609,8 @@ The pass:
 5. **Write** each thing in `toWrite` from its live own memories, the newest 60, oldest first; older ones count as `left`. `Unusable` gets one more try, with the reason and with `last`. Refused again: `written(…, undefined)`, and the memories show as they are. Save each thing as it is done, so the page fills up.
 6. **Look** at the things just written that have more than four own memories, and at those where a typed sentence passed the check beside another one. 12 to a call. One with a fault is written once more, with `why` and with `last`, and that answer stands. When it can't be used, the memories show as they are: better that than two sentences that disagree.
 
+Each `askEach` gets a harmless item, the same for all: one made-up note ("office plant: stands by: the window") for `CHECK`, `HOME`, `GROUP` and `ASIDE`, and a thing made of it for `TOPIC` (its name and that note) and `LOOK` (one sentence on that note). It is never filed, counted or logged. In `HOME` and `ASIDE`, `null` is an answer too.
+
 At most 4 calls at a time. Before every call, and inside every change to the document: stop when `signal` is aborted. So nothing brings back the document of an agent that was just deleted. The person's name for `own` comes from `auth:get-user` through `memberName`; no hook, no name or an error: none. Labels from `memberLabels`.
 
 - [ ] **Step 1: Write the failing tests** against the real sqlite store, with `pagesModel`. A correction and its Undo reach the document only in Task 10, so two helpers do here what it will do: `memory:correct`, then `corrected`; `memory:uncorrect`, then `takenBack`.
@@ -617,6 +622,7 @@ At most 4 calls at a time. Before every call, and inside every change to the doc
   - `nothing shows before it is checked and has a home`: abort while `GROUP` is out. The document has no thing, and the next pass sorts everything.
   - `stops halfway and goes on`: the third `WRITE` throws. The two written things are saved. The next pass asks for the others only.
   - `a refused note goes to search only`, and the others are sorted. Also when it is the only new one: the pass ends, and the next has nothing to do.
+  - `four refused notes are not a broken model`: four new ones, and the model refuses every call with one of them in it. All four are search only, the pass ends, and the next has nothing to do. The harmless note is in no document.
   - `sentences that disagree are written once more`: `LOOK` answers `clash` for a thing of five. Two `WRITE` calls for it, the second one's text has the reason, and there is no third.
   - `someone forgets while it is written`: during `WRITE`, `memory:forget` one of its memories. The sentence doesn't show. Undo: it does.
   - `someone saves while it is written`: the typed sentence is still there afterwards. Also when they save just before the pass reads the document (`beforeNextGet`): with the two reads of step 1 the other way round, this fails.
@@ -675,7 +681,7 @@ Rules:
   - `one pass for an agent, two in all`: five agents, a model that waits: never more than two passes or eight calls at a time, and all five end up sorted, in order.
   - `a change during a pass gets one of its own`.
   - `no key`: the hook throws `no-anthropic-credential`. One call, `stopped`, the log line has the code and no text. `now` within the minute makes no call. After it, with a key: `idle`, sorted.
-  - `a model that talks nonsense`: 12 calls for 100 memories, `stopped`, and not one memory has lost its chance: with a good model, all are sorted.
+  - `a model that talks nonsense`: 3 calls for 100 memories, the last about the harmless note, `stopped`, and not one memory has lost its chance: with a good model, all are sorted.
   - `a limit for each person`: with `callsPerDay: 5`, two agents of Alice make 5 calls together, and Bob can still sort the one she shares with him. The next day hers go on.
   - `its context is its own`: started from a chat with `audience: 'shared'` and `source: 'external'`, the call's context has neither, and a private memory is sorted too.
   - `a deleted agent`: `drop` and `deletePagesDoc` while a call is out. When it answers, there is no document and no further call. The same when they come before the pass's first save.

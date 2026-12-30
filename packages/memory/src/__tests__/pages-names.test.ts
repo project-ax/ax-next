@@ -129,6 +129,7 @@ describe('the name of a thing', () => {
     ['Harrow 100', 'harrow | plan | from Q3 100 seats'],
     ['Harrow 1,250,000.50', 'harrow | price | 1.250.000,50'],
     ['Harrow 2027', 'harrow | signed | 12.05.2027'],
+    ['Harrow March 4', 'harrow | signed | March, on 2027-03-04'],
     ['Harrow 2027', 'harrow | signed | 05.2027'],
     ['Harrow complaints', 'harrow | note | a complaint'],
     ['Harrow moves', 'harrow | note | a move'],

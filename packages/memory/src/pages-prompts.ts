@@ -1,4 +1,4 @@
-import { firstHiddenCharacter } from '@ax/core/surface-text';
+import { firstHiddenCharacter, hiddenCharacters } from '@ax/core/surface-text';
 
 import type { ExportFact } from './export-render.js';
 import { memberKeyId, subjectText } from './member-names.js';
@@ -152,9 +152,22 @@ function systemPrompt(text: string, who: Reader): string {
   return text.replace(/\{(whose|topics|today|voice)\}/g, (_, word: string) => words[word]!);
 }
 
-/** On one line, and without a tag. */
+/** Nobody sees them, but a model reads some of them as letters. */
+function withoutHidden(text: string): string {
+  let seen = '';
+  let from = 0;
+  for (const { index, codePoint } of hiddenCharacters(text)) {
+    seen += text.slice(from, index);
+    from = index + String.fromCodePoint(codePoint).length;
+  }
+  return seen + text.slice(from);
+}
+
+/** On one line, and without a tag, or signs that look like one. */
 function inLine(text: string): string {
-  return escapeStatementText(text).replace(/</g, '‹').replace(/>/g, '›');
+  return withoutHidden(escapeStatementText(text))
+    .replace(/[<＜﹤˂ᐸ]/g, '‹')
+    .replace(/[>＞﹥˃ᐳ]/g, '›');
 }
 
 function inQuotes(text: string): string {
@@ -279,7 +292,10 @@ export function lookPrompt(
  *
  * Never log the message: it can quote the sentence it is about, or a word of a memory.
  */
-export class Unusable extends Error {}
+export class Unusable extends Error {
+  /** All the log has of it (`faultLogFields`). */
+  override name = 'Unusable';
+}
 
 /** Without what `JSON.parse` says, which quotes the text. */
 function answerIn(reply: string): Record<string, unknown> {
@@ -398,7 +414,7 @@ function hasCapital(word: string): boolean {
 
 const PRONOUNS: ReadonlySet<string> = new Set(['he', 'she', 'they', 'his', 'her', 'their']);
 
-/** Any sentence can start with it. "US" isn't "us", and "IT" isn't "it". */
+/** It names nobody, also with a capital. "US" isn't "us", and "IT" isn't "it". */
 function isSmall(word: string): boolean {
   if (word.length > 1 && word === word.toUpperCase()) return false;
   return SMALL_WORDS.has(word.toLowerCase()) || PRONOUNS.has(word.toLowerCase());
@@ -407,7 +423,7 @@ function isSmall(word: string): boolean {
 /** They give nothing away, whichever note has them. */
 const ANYONES_WORDS =
   'January February March April May June July August September October November December ' +
-  'Monday Tuesday Wednesday Thursday Friday Saturday Sunday you your';
+  'Monday Tuesday Wednesday Thursday Friday Saturday Sunday';
 
 /**
  * A number or a name in the sentence that only a note not under it has. When that
@@ -425,10 +441,12 @@ function borrowedWord(
   who: Reader,
 ): string | undefined {
   const names = new Set(
-    others.flatMap((note) => [...wordsIn(aboutOf(note, who)), ...wordsIn(note.value).filter(hasCapital)]).map(folded),
+    others
+      .flatMap((note) => [...wordsIn(inLine(aboutOf(note, who))), ...wordsIn(inLine(note.value)).filter(hasCapital)])
+      .map(folded),
   );
   const isMark = (word: string, at: number): boolean =>
-    /\p{N}/u.test(word) || (at > 0 ? hasCapital(word) : names.has(folded(word)) && !isSmall(word));
+    /\p{N}/u.test(word) || (!isSmall(word) && (at > 0 ? hasCapital(word) : names.has(folded(word))));
   const marks = wordsIn(text).filter(isMark);
   const itsOwn = new Set(
     [
@@ -438,7 +456,7 @@ function borrowedWord(
       ...own.map((note) => saysOf(note, who)),
       ...own.map(({ when }) => {
         const [year, , day] = formatDay(when)!.split('-');
-        return `${year} ${day} ${Number(day)}`;
+        return `${year} ${day}`;
       }),
     ].flatMap((words) => wordsIn(words).map(folded)),
   );
@@ -499,28 +517,31 @@ export function readWritten(
 // Asking.
 
 const MOST_CALLS = 24;
-/** Without a single answer in this many, it is the model and not a note. */
-const SILENT_CALLS = 12;
 
 /**
  * Ask until every item has an answer, or is alone and still has none. `ask`
  * answers positions in the items it got.
  *
- * One item can make a model refuse the whole set it is in. So a set that got
- * nothing twice is cut in half, until that item is alone. The largest set goes
- * next: when the calls run out, only the last few around it are still open. The
- * other way round it would be most of them.
+ * One item can make a model refuse the whole set it is in. So a set without an
+ * answer is cut in half, until that item is alone. The whole set and an item
+ * that is alone are asked twice, because a model can also fail for no reason.
+ * The largest set goes next, so that little is still open when the calls run out.
  *
- * Only a model that never answers throws. One item it always refuses doesn't, or
- * it would stop its agent's sorting for good.
+ * Refused items and a broken model look alike. So when nothing in the whole set
+ * got an answer, it asks once about `harmless`, which any working model answers.
+ * No answer there either: `Unusable`, and no item is taken for a refused one. Else
+ * it goes on to the end, or a few refused items would stop their agent's sorting
+ * for good. That call isn't one of the 24. Any other error goes straight up.
  */
 export async function askEach<N, A>(
   items: readonly N[],
   ask: (items: readonly N[]) => Promise<[number, A][]>,
+  harmless: N,
 ): Promise<{ answers: Map<N, A>; without: N[] }> {
   const answers = new Map<N, A>();
   const isOpen = (item: N): boolean => !answers.has(item);
-  let open = [{ items, tries: 0 }];
+  const setOf = (part: readonly N[]) => ({ items: part, tries: part.length === 1 ? 2 : 1 });
+  let open = [{ items, tries: 2 }];
   for (let calls = 1; calls <= MOST_CALLS; calls += 1) {
     open = open.filter((set) => set.items.length > 0);
     if (open.length === 0) break;
@@ -530,13 +551,22 @@ export async function askEach<N, A>(
       const item = next.items[at];
       if (item !== undefined && isOpen(item)) answers.set(item, answer);
     }
-    if (calls === SILENT_CALLS && answers.size === 0) throw new Unusable(`There was no answer in ${calls} calls.`);
 
     const rest = next.items.filter(isOpen);
+    if (rest.length < next.items.length) {
+      open.push(setOf(rest));
+      continue;
+    }
+    if (next.tries > 1) {
+      open.push({ items: rest, tries: next.tries - 1 });
+      continue;
+    }
+    if (rest.length === items.length) {
+      const known = await answersOrNone(ask, [harmless]);
+      if (!known.some(([at]) => at === 0)) throw new Unusable('There was no answer, not even about a harmless one.');
+    }
     const half = Math.ceil(rest.length / 2);
-    if (rest.length < next.items.length) open.push({ items: rest, tries: 0 });
-    else if (next.tries === 0) open.push({ items: rest, tries: 1 });
-    else if (rest.length > 1) open.push({ items: rest.slice(0, half), tries: 0 }, { items: rest.slice(half), tries: 0 });
+    if (rest.length > 1) open.push(setOf(rest.slice(0, half)), setOf(rest.slice(half)));
   }
   return { answers, without: items.filter(isOpen) };
 }
