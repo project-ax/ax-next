@@ -7,8 +7,13 @@ import { expect, it } from 'vitest';
 // GHSA-3g3m-2fjr-6pw4 (glob 9.0.0–14.0.1, AbortSignal bypass) and
 // GHSA-c6wh-w8c3-cv3g (glob <= 14.0.5, an absolute `ignore` pattern is skipped
 // when root/cwd contains braces; the 13.x/14.x copies are already overridden to
-// 14.0.6+, glob 10 has no patched release) are fixed only in new majors, so
-// they sit in pnpm.auditConfig.ignoreGhsas. minimatch 11 is
+// 14.0.9+, glob 10 has no patched release) and
+// GHSA-ph72-6qx5-m2gq (glob 10.4.0–15.0.4, `includeChildMatches: false` takes a
+// folder's name for a pattern; neither consumer sets that option) are fixed only
+// in new majors, so they sit in pnpm.auditConfig.ignoreGhsas.
+// GHSA-p9q2-3w37-w9wr (minimatch 11.0.0–11.0.24, a crafted pattern takes seconds)
+// is there only until 11.0.25 is 7 days old. On or after 2027-01-02, drop it and add
+// the override "minimatch@>=11.0.0 <11.0.25": ">=11.0.25 <12.0.0". minimatch 11 is
 // an API rewrite (no makeRe/AST), so forcing it onto eslint's 10.x and glob
 // 10's 9.x is not a safe override; and none of those 9.x/10.x consumers calls
 // minimatch.escape() (glob 10 only re-exports it). That is only
