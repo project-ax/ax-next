@@ -36,8 +36,8 @@ On the test cluster, the person only mentioned a forgotten thing. Claude Haiku 4
 export interface AskFirst {
   /** A note that says something the person took back was refused. The agent has to ask. */
   refused(ctx: AgentContext, note: TwinCandidate): void;
-  /** Whether this person was asked about it, and this turn is about the message they sent next. */
-  mayComeBack(ctx: AgentContext, note: TwinCandidate): boolean;
+  /** What this person was asked about, while this turn is about the message they sent next. */
+  answered(ctx: AgentContext): readonly TwinCandidate[];
   /** `chat:turn-end` of the assistant: the reply is out. */
   replied(ctx: AgentContext): void;
   /** `chat:start`: a person's new message. */
@@ -54,19 +54,19 @@ export function createAskFirst(): AskFirst;
 | `asked` | | `message` from the same person |
 | `answered` | | the same person's next `message` drops it |
 
-- `mayComeBack` is true only for `answered`, and stays true for that whole turn, so a save that failed can be tried again.
+- `answered` lists only what is `answered`, for that whole turn, so a save that failed can be tried again.
 - A refusal of a note that is `answered` leaves it `answered`: the agent forgot to say `asked`. In any other state a refusal starts again at `refused`.
 - A message that comes in while the agent is still working on the reply finds `refused` and changes nothing: that person hasn't read a question yet.
 - Somebody else's message in the same conversation changes nothing for this person.
-- Is it the same thing? By the rule that refused it: the refused note, taken as a forgotten row, is a twin of the new one (`hasForgottenTwin`; for one marked never right, the same subject, slot and value). "Seattle" refused and "Seattle, Washington" after the yes is one thing. A yes to one thing brings back no other.
-- A turn with no conversation, and one nobody attends, can't be asked: never true.
+- Is it the same thing? Each forgotten thing a note says again needs its own question, unless something in use says all of it: a row memory shows, or a note this person just answered about. "Seattle" and "Seattle, 98 Pine Street" both forgotten: a yes to "Seattle" brings back "Seattle", and the address asks. Only "Seattle" forgotten: "Seattle, Washington" then needs no second question. In a slot, one marked never right is only the very value.
+- A turn with no conversation, and one nobody attends, can't be asked: no answers there.
 - Bounds: 20 notes a conversation, 1,000 conversations, oldest out first. After a restart the agent asks again.
 - Both events are heard always, also where the after-chat learning is off. Neither listener may throw, wait, or veto a message.
 
 **Where it counts.**
-- `memory_note`: wherever `asked` lifts a refusal today, for a forgotten thing and for one marked never right, erased or not, it takes `asked && mayComeBack`. Everywhere else `asked` works as before.
-- `memory_fix`: a new value that is a forgotten or never-right thing is the same way around, and has no check for a forgotten one today. It gets the same refusal, before anything is closed or written down. `memory_fix` has no `asked`, and needs none: calling it again after the yes is enough. A correction of a spelling of what is in use now is not a forgotten thing coming back: when an open row says it already, nothing changes.
-- The refusals where nobody here can ask (`FORGOTTEN_FOR_GOOD_MESSAGE`, `NEVER_RIGHT_FOR_GOOD_MESSAGE`) stay.
+- `memory_note`: wherever `asked` lifts a refusal today, for a forgotten thing and for one marked never right, erased or not, it takes `asked` and the answer. Everywhere else `asked` works as before.
+- `memory_fix`: a new value that is a forgotten or never-right thing is the same way around, and has no check for a forgotten one today. It gets the same refusal, before anything is closed or written down. `memory_fix` has no `asked`, and needs none: calling it again after the yes is enough. A correction of a spelling of what is in use now is not a forgotten thing coming back, by the rule above. A forgotten detail of it is.
+- The refusals where nobody here can ask (`FOR_GOOD`) stay.
 
 **The words.** They must not tell the agent a way around.
 

@@ -1603,6 +1603,74 @@ describe('a note and what the person asked for', () => {
       expect(await openValues(h)).toEqual(['Seattle, Washington']);
     });
 
+    // The yes is to what was asked about. A second thing that was forgotten
+    // gets its own question, also when the note says both.
+    it.each([
+      ['in a slot', SEATTLE, 'Seattle, 98 Pine Street', ['Seattle, 98 Pine Street', 'Seattle']],
+      ['outside one', { about: 'user', relation: 'health condition', value: 'asthma' }, 'asthma and depression', ['asthma', 'depression']],
+    ].flatMap(([label, ...rest]) => [[`${label}, still there`, false, ...rest] as const, [`${label}, erased`, true, ...rest] as const]) as Array<
+      [string, boolean, typeof SEATTLE, string, string[]]
+    >)('a yes to one of two forgotten things brings back that one: %s', async (_label, isErased, one, both, forgottenApart) => {
+      const h = await withHarness({});
+      registerNoteStorage(h.bus);
+      const ctx = h.ctx({ conversationId: CONV });
+      for (const value of forgottenApart) {
+        const { id } = await h.remember({ ...one, value });
+        await aMoment();
+        await h.forget({ ids: [id] });
+        await aMoment();
+      }
+      if (isErased) await eraseForGood(h.bus, ctx, await takenBack(h.bus, ctx));
+      const wide = { ...one, value: both };
+      expect(await asks(h, ctx, one)).toEqual(refusal(FORGOTTEN));
+      await nextMessage(h.bus, ctx);
+
+      // Before the first one is saved, and after.
+      expect(await asks(h, ctx, wide)).toEqual(refusal(FORGOTTEN));
+      expect(await asks(h, ctx, one)).toEqual({ ok: true });
+      await aMoment();
+      expect(await asks(h, ctx, wide)).toEqual(refusal(FORGOTTEN));
+      expect(await openValues(h)).toEqual([one.value]);
+
+      await nextMessage(h.bus, ctx);
+      expect(await note(h, wide, ctx)).toEqual(refusal(ANSWERED));
+      expect(await asks(h, ctx, wide)).toEqual({ ok: true });
+      expect(await openValues(h)).toContain(both);
+    });
+
+    // Keep the city, forget the street.
+    it.each([{}, { asked: true }])('a forgotten detail of something in use gets one too: %j', async (extra) => {
+      const { h } = await withStorage();
+      const ctx = h.ctx({ conversationId: CONV });
+      const street = { ...SEATTLE, value: 'Seattle, 98 Pine Street' };
+      const { id } = await h.remember(street);
+      await aMoment();
+      await h.forget({ ids: [id] });
+      await aMoment();
+      await h.remember(SEATTLE);
+      await aMoment();
+
+      expect(await note(h, { ...street, ...extra }, ctx)).toEqual(refusal(FORGOTTEN));
+      expect(await openValues(h)).toEqual(['Seattle']);
+      expect(await note(h, { ...SEATTLE, value: 'Seattle, Washington', ...extra }, ctx)).not.toEqual(refusal(FORGOTTEN));
+    });
+
+    it('adds no second line to what is back, unless they ask for a date', async () => {
+      const { h } = await withStorage();
+      const ctx = h.ctx({ conversationId: CONV });
+      const tea = { about: 'user', relation: 'likes', value: 'tea' };
+      const { id } = await h.remember(tea);
+      await aMoment();
+      await h.forget({ ids: [id] });
+      await aMoment();
+      await h.remember(tea);
+      const since = { ...tea, when: '2026-01-05' };
+      expect(await note(h, since, ctx)).toEqual({ ok: true });
+      expect(await openValues(h)).toEqual(['tea']);
+      expect(await note(h, { ...since, asked: true }, ctx)).toEqual({ ok: true });
+      expect(await openValues(h)).toEqual(['tea', 'tea']);
+    });
+
     it('the save failed: the same turn can try again', async () => {
       const { h, ctx } = await forgottenSeattle();
       await asks(h, ctx);
@@ -1686,6 +1754,62 @@ describe('a note and what the person asked for', () => {
 
       expect(await asks(h, ctx, memory)).toEqual({ ok: true });
       expect(await asks(h, ctx, { ...memory, value: memory.value.toUpperCase() })).toEqual({ ok: true });
+    });
+  });
+
+  // Nothing hides such a value on a read, so without a question it was back.
+  describe('a value that was never right, outside a slot', () => {
+    async function wasWrong(relation: string, value: string, { erased = false } = {}) {
+      const h = await withHarness({});
+      registerNoteStorage(h.bus);
+      const ctx = h.ctx({ conversationId: CONV });
+      const { id } = await h.remember({ about: 'user', relation, value });
+      await h.bus.call('memory:facts:supersede', ctx, { ids: [id], neverTrue: true, ownerUserId: ALICE });
+      await aMoment();
+      if (erased) await eraseForGood(h.bus, ctx, await takenBack(h.bus, ctx));
+      const say = (now: string, extra: object = {}, c = ctx) => note(h, { about: 'user', relation, value: now, ...extra }, c);
+      return { h, ctx, say };
+    }
+
+    it.each([false, true])('needs the question, and then is an ordinary note (erased: %s)', async (erased) => {
+      const { h, ctx, say } = await wasWrong('likes', 'tea', { erased });
+      const before = readRows(h.databasePath);
+      for (const extra of [{}, { asked: true }]) expect(await say('Tea', extra)).toEqual(refusal(NEVER_RIGHT));
+      expect(readRows(h.databasePath)).toEqual(before);
+      await nextMessage(h.bus, ctx);
+      expect(await say('tea')).toEqual(refusal(ANSWERED));
+
+      expect(await say('tea', { asked: true })).toEqual({ ok: true });
+      expect((await scanFacts(h.bus, ctx, {})).filter((row) => row.until === undefined)).toMatchObject([
+        { value: 'tea', provenance: 'agent' },
+      ]);
+      // It is in use now, and so is what goes on from it.
+      await aMoment();
+      expect(await say('tea')).toEqual({ ok: true });
+      expect(await say('green tea')).toEqual({ ok: true });
+    });
+
+    it('stays away where nobody here can have it back', async () => {
+      const { h, say } = await wasWrong('likes', 'tea');
+      const routine = h.ctx({ conversationId: CONV, source: 'routine' });
+      expect(await say('tea', { asked: true }, routine)).toEqual(
+        refusal(PREFIX + 'This was marked as never right. Only an owner of this agent can have it remembered again.'),
+      );
+    });
+
+    // Two shared words are no reason to doubt what is right.
+    it.each([
+      ['has weekly', 'Weekly tennis lesson on Mondays', 'Weekly tennis lesson on Thursdays'],
+      ['offsite budget', 'EUR 40,000', 'EUR 45,000'],
+    ])('costs the right one nothing: %s, "%s", then "%s"', async (relation, wrong, right) => {
+      const { say } = await wasWrong(relation, wrong);
+      expect(await say(right)).toEqual({ ok: true });
+    });
+
+    // The accepted cost.
+    it('and one question for what holds all of it: "green tea" after "tea"', async () => {
+      const { say } = await wasWrong('likes', 'tea');
+      expect(await say('green tea')).toEqual(refusal(NEVER_RIGHT));
     });
   });
 
@@ -2079,6 +2203,24 @@ describe('a note and what the person asked for', () => {
 
       expect(await note(h, { ...detail, asked: true }, ctx)).toEqual(refusal(NEVER_RIGHT));
       expect(await openValues(h)).not.toContain('Porto, Portugal');
+      expect(await note(h, { ...PORTO, asked: true }, ctx)).toEqual({ ok: true });
+    });
+
+    it('nor does a yes to one that was forgotten bring back one that was never right', async () => {
+      const { h } = await withStorage();
+      const detail = { ...PORTO, value: 'Porto, Portugal' };
+      const wrong = await h.remember(detail);
+      await aMoment();
+      await engineFix(h, wrong.id, 'Lisbon');
+      await aMoment();
+      const { id } = await h.remember(PORTO);
+      await aMoment();
+      await h.forget({ ids: [id] });
+      await aMoment();
+      const ctx = h.ctx({ conversationId: CONV });
+      expect(await note(h, { ...PORTO, asked: true }, ctx)).toEqual(refusal(FORGOTTEN));
+      await nextMessage(h.bus, ctx);
+      expect(await note(h, { ...detail, asked: true }, ctx)).toEqual(refusal(NEVER_RIGHT));
       expect(await note(h, { ...PORTO, asked: true }, ctx)).toEqual({ ok: true });
     });
 

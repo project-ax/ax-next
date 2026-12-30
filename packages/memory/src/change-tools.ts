@@ -43,7 +43,14 @@ import {
 } from './profile.js';
 import { inWriteOrder, recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
-import { hasForgottenTwin, isCopyOf, wasNeverRight, type Forgotten } from './twins.js';
+import {
+  hasForgottenTwin,
+  isCopyOf,
+  saysNeverRightAgain,
+  saysTheSame,
+  wasNeverRight,
+  type Forgotten,
+} from './twins.js';
 import type {
   MemoryChange,
   MemoryCorrectInput,
@@ -465,14 +472,16 @@ export async function registerMemoryFix(
       throw new MemoryToolRefusal(FIX, NEVER_RIGHT_MESSAGE, 'forbidden');
     }
     // What they took out of memory doesn't come back by way of a fix either:
-    // the agent asks first, as for a note. Not about what memory shows, which
-    // may only be spelled another way. That counts the memory to correct, also
-    // when this fix has closed it and is called again to finish.
+    // the agent asks first, as for a note. Not about what is in use, which may
+    // only be spelled another way. That counts the memory to correct, also when
+    // this fix has closed it and is called again to finish.
     const note = { about: old.about, relation: old.relation, value, ...(slot !== null ? { slot } : {}) };
     const hidden = retractedRementionRows(rows, rows);
-    const inUse = rows.filter((r) => r === row || (r.until === undefined && !hidden.has(r)));
-    const isShown = inUse.some((r) => isCopyOf(r, note) && sameValue(r.value) === sameValue(value));
-    if (!isShown && !askFirst.mayComeBack(ctx, note)) {
+    const inUse = [
+      ...rows.filter((r) => r === row || (r.until === undefined && !hidden.has(r))),
+      ...askFirst.answered(ctx),
+    ];
+    if (!inUse.some((one) => saysTheSame(one, note))) {
       let erased: Forgotten | undefined;
       try {
         erased = await notes(ctx, access);
@@ -481,10 +490,16 @@ export async function registerMemoryFix(
         const refused = toolFailure(ctx, err, 'fix', CHANGE_FAILED_EVENT, NOT_CHANGED);
         return { ...refused, message: `${NOT_CHANGED} ${ASK_FIRST.unknown}` };
       }
-      const saysIt = inUse.some((r) => isCopyOf(r, note) || isCopyOf(note, r));
-      const isForgottenValue = !saysIt && hasForgottenTwin(note, rows, erased);
-      if (isForgottenValue || neverRight || wasNeverRight(note, erased)) {
-        askFirst.refused(ctx, { ...note, neverTrue: !isForgottenValue });
+      const isForgottenValue = hasForgottenTwin(note, rows, erased, inUse);
+      // The memory to correct may be marked never right by this very fix.
+      const others = rows.filter((r) => r !== row);
+      if (
+        isForgottenValue ||
+        neverRight ||
+        wasNeverRight(note, erased) ||
+        saysNeverRightAgain(note, others, erased, inUse)
+      ) {
+        askFirst.refused(ctx, note);
         throw new MemoryToolRefusal(FIX, isForgottenValue ? ASK_FIRST.forgotten : ASK_FIRST.neverRight, 'forbidden');
       }
     }

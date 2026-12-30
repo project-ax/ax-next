@@ -1527,6 +1527,81 @@ describe('a fix to what the person took out of memory', () => {
     expect(await swap(env, 'Seattle', 'changed')).toEqual(CORRECTED);
   });
 
+  const STREET = 'Seattle, 98 Pine Street';
+
+  it('a yes to one of two forgotten things is one to that one', async () => {
+    const env = await setup();
+    for (const value of [STREET, 'Seattle']) await forgottenRow(env, value);
+    await row(env, 'Denver', 'agent');
+    expect(await swap(env, 'Seattle', 'changed')).toEqual(ASK_AGAIN);
+    await nextMessage(env.h.bus, env.ctx());
+
+    expect(await swap(env, STREET, 'changed')).toEqual(ASK_AGAIN);
+    expect(await shown(env)).toEqual(['Denver']);
+    expect(await swap(env, 'Seattle', 'changed')).toEqual(CORRECTED);
+    expect(await swap(env, STREET, 'changed')).toEqual(ASK_AGAIN);
+    expect(await shown(env)).toEqual(['Seattle']);
+
+    await nextMessage(env.h.bus, env.ctx());
+    expect(await swap(env, STREET, 'changed')).toEqual(CORRECTED);
+  });
+
+  it('a forgotten detail of the very memory it corrects gets a question', async () => {
+    const env = await setup();
+    await forgottenRow(env, STREET);
+    await row(env, 'Seattle', 'human');
+    expect(await swap(env, STREET, 'changed')).toEqual(ASK_AGAIN);
+    expect(await shown(env)).toEqual(['Seattle']);
+    expect(await swap(env, 'Seattle, Washington', 'changed')).toEqual(CORRECTED);
+  });
+
+  describe('never right, outside a slot', () => {
+    it.each([false, true])('asks, and a yes counts (erased: %s)', async (erased) => {
+      const env = await setup({}, {}, { notes: true });
+      const wrong = await row(env, 'tea', 'agent', { relation: 'likes' });
+      await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [wrong], neverTrue: true, ownerUserId: ALICE });
+      await aMoment();
+      if (erased) await eraseForGood(env.h.bus, env.ctx(), await takenBack(env.h.bus, env.ctx()));
+      await row(env, 'coffee', 'agent', { relation: 'likes' });
+      expect(await swap(env, 'tea', 'changed')).toEqual(ASK_IF_RIGHT);
+      expect(await shown(env)).toEqual(['coffee']);
+      await nextMessage(env.h.bus, env.ctx());
+      expect(await swap(env, 'tea', 'changed')).toEqual(CORRECTED);
+      expect(await openRows(env)).toEqual(['tea: agent']);
+    });
+
+    // "It was never peanuts, it's tree nuts." The new value often has the old one in it.
+    it.each([
+      ['has weekly', 'Tennis on Mondays', 'Tennis on Thursdays'],
+      ['has weekly', 'Tennis on Mondays', 'Tennis on Mondays at 6'],
+      ['offsite budget', 'EUR 40,000', 'EUR 45,000'],
+      ['allergic to', 'peanuts', 'tree nuts, not peanuts'],
+    ])('but not about the correction itself: %s, "%s", then "%s"', async (relation, wrong, right) => {
+      const env = await setup();
+      const id = await row(env, wrong, 'agent', { relation });
+      expect(await env.fix({ recallId: await search(env, wrong), id, value: right, reason: 'never-right' })).toEqual(CORRECTED);
+      // Nor when the agent notes it as well, in the same breath.
+      const input = { about: 'user', relation, value: right };
+      expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input })).toEqual({ ok: true });
+      expect(await shown(env)).toEqual([right]);
+
+      // The wrong one alone is another matter, whatever is in use now.
+      expect(await swap(env, wrong, 'changed')).toEqual(ASK_IF_RIGHT);
+    });
+
+    it.each([
+      ['Tennis on Mondays', 'Tennis on Mondays at 6'],
+      ['Tennis on Mondays and Fridays', 'Tennis on Mondays'],
+    ])('nor to finish one that stopped halfway: "%s", then "%s"', async (wrong, right) => {
+      const env = await setup();
+      const id = await row(env, wrong, 'agent', { relation: 'has weekly' });
+      const input = { recallId: await search(env, 'Tennis'), id, value: right, reason: 'never-right' };
+      breakHooks(env, { 'memory:facts:record': {} });
+      expect(await env.fix(input)).toMatchObject({ message: expect.stringMatching(/^PARTLY CHANGED: the old memory is gone/) });
+      expect(await env.fix(input)).toEqual(CORRECTED);
+    });
+  });
+
   it('a value nobody forgot is corrected at once', async () => {
     const env = await seattleForgotten();
     expect(await swap(env, 'Boston', 'changed')).toEqual(CORRECTED);

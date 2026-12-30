@@ -374,7 +374,8 @@ function fold(row: TwinCandidate, hide: Hide = plain): Folded {
 }
 
 /**
- * A row, as the Forget rules compare it. What is said now is made into one too.
+ * A row, as the Forget rules compare it. What is said now is made into one too,
+ * and what is in use.
  *
  * Only for a row that was forgotten or marked never right, and the whole row:
  * of any other one, or without its `until` and `neverTrue`, the note would
@@ -415,7 +416,7 @@ function matchesAny(
   statement: TwinCandidate,
   rows: readonly PriorRow[],
   erased: Forgotten | undefined,
-  matches: (said: Said, gone: ForgottenNote) => boolean,
+  matches: (said: Said, gone: ForgottenNote, hide: Hide) => boolean,
 ): boolean {
   const saidWith = (hide: Hide): Said => ({
     ...noteOf(statement, hide),
@@ -423,10 +424,10 @@ function matchesAny(
     commaAddsDetail: new Set([...COMMA_ADDS_DETAIL].map((slot) => hide('slot', slot))),
   });
   const said = saidWith(plain);
-  if (rows.some((row) => matches(said, noteOf(row, plain)))) return true;
+  if (rows.some((row) => matches(said, noteOf(row, plain), plain))) return true;
   if (erased === undefined) return false;
   const hidden = saidWith(erased.hide);
-  return erased.notes.some((note) => matches(hidden, note));
+  return erased.notes.some((note) => matches(hidden, note, erased.hide));
 }
 
 /** The same slot, or the same relation: `lives in` and `resides_in` are both `lives_in`. */
@@ -453,10 +454,20 @@ function isFrontOf(short: Folded, long: Folded, comma: boolean): boolean {
  * detail: "English" is not "English, Spanish".
  */
 function sameWithDetail(a: Folded, b: Folded, commaAddsDetail = COMMA_ADDS_DETAIL): boolean {
-  if (!sameQuestion(a, b)) return false;
-  const slot = a.slot ?? b.slot;
-  const comma = slot === undefined || commaAddsDetail.has(slot);
-  return a.value === b.value || isFrontOf(a, b, comma) || isFrontOf(b, a, comma);
+  return isSameOrMore(a, b, commaAddsDetail) || isSameOrMore(b, a, commaAddsDetail);
+}
+
+/** The same value, or it is `one` that has the detail. */
+function isSameOrMore(one: Folded, other: Folded, commaAddsDetail: ReadonlySet<string>): boolean {
+  if (!sameQuestion(one, other)) return false;
+  const slot = one.slot ?? other.slot;
+  return one.value === other.value || isFrontOf(other, one, slot === undefined || commaAddsDetail.has(slot));
+}
+
+/** Whether two say the very same about one thing, however it is spelled. */
+export function saysTheSame(a: TwinCandidate, b: TwinCandidate): boolean {
+  const [one, other] = [fold(a), fold(b)];
+  return sameQuestion(one, other) && one.value === other.value;
 }
 
 /**
@@ -836,7 +847,7 @@ export function oneWithinTheOther(a: string, b: string): boolean {
 }
 
 /**
- * Whether one of two slot-less values holds everything the other says:
+ * Whether one slot-less value holds everything another one says:
  * "Relocating to Denver in November" for "Denver, in November 2026". Each
  * having something the other lacks makes two facts: the summary on Friday is
  * not the one on Monday. So does another order: Boston to Denver is not
@@ -845,10 +856,10 @@ export function oneWithinTheOther(a: string, b: string): boolean {
  * Stricter than the twin rule above, because nothing said in chat overrules
  * it. What it misses is a rewording, and the person can forget that too.
  */
-function oneHoldsTheOther(a: ForgottenNote, b: ForgottenNote): boolean {
-  const context = new Set([...a.label, ...b.label]);
-  const [x, y] = [a.words.filter((w) => !context.has(w)), b.words.filter((w) => !context.has(w))];
-  return holds(x, y) || holds(y, x);
+function holdsTheOther(one: ForgottenNote, other: ForgottenNote): boolean {
+  const context = new Set([...one.label, ...other.label]);
+  const own = (note: ForgottenNote): string[] => note.words.filter((w) => !context.has(w));
+  return holds(own(one), own(other));
 }
 
 /** Below this many words, the label is too much of what a memory says to ignore. */
@@ -859,37 +870,95 @@ const SAME_SENTENCE_WORDS = 4;
  * The label is the extracting model's own choice, and it often picks another
  * one the next time: "loves" today, "prefers" tomorrow. Read twice, the
  * benchmark's chats brought 49 in 100 forgotten memories back, and this makes
- * it 21. So one must hold the other, and the shorter be most of the longer.
+ * it 21. So the `long` one must hold the other, and that be most of it.
  */
-function sameSentence(a: ForgottenNote, b: ForgottenNote): boolean {
-  if (a.about !== b.about) return false;
-  const [short, long] = a.words.length <= b.words.length ? [a.words, b.words] : [b.words, a.words];
-  if (short.length < SAME_SENTENCE_WORDS || short.length < 0.6 * long.length) return false;
-  return holds(long, short);
+function sameSentence(long: ForgottenNote, short: ForgottenNote): boolean {
+  if (long.about !== short.about) return false;
+  if (short.words.length < SAME_SENTENCE_WORDS || short.words.length < 0.6 * long.words.length) return false;
+  return holds(long.words, short.words);
 }
 
-/** Whether what is `said` now is this forgotten thing again. */
-function saysAgain(said: Said, forgotten: ForgottenNote): boolean {
-  if (sameWithDetail(said, forgotten, said.commaAddsDetail)) return true;
-  if (sameWithDetail(inItsSlot(said), inItsSlot(forgotten), said.commaAddsDetail)) return true;
-  if (said.slot !== undefined || forgotten.slot !== undefined) return false;
-  if (sameSentence(said, forgotten)) return true;
-  return sameQuestion(said, forgotten) && oneHoldsTheOther(said, forgotten);
+/** Whether `one` says all that `other` does: the same, or that and more. */
+function saysAllOf(one: ForgottenNote, other: ForgottenNote, commaAddsDetail: ReadonlySet<string>): boolean {
+  if (isSameOrMore(one, other, commaAddsDetail)) return true;
+  if (isSameOrMore(inItsSlot(one), inItsSlot(other), commaAddsDetail)) return true;
+  if (one.slot !== undefined || other.slot !== undefined) return false;
+  if (sameSentence(one, other)) return true;
+  return sameQuestion(one, other) && holdsTheOther(one, other);
+}
+
+/** Whether what is `said` now is this forgotten thing again: one of the two says all of the other. */
+function saysAgain(said: Said, gone: ForgottenNote): boolean {
+  return saysAllOf(said, gone, said.commaAddsDetail) || saysAllOf(gone, said, said.commaAddsDetail);
+}
+
+/**
+ * Whether `statement` says again one of these things that are gone, and nothing
+ * that is `inUse` answers for it. Each goes by itself, so with "Seattle" in use
+ * "Seattle, 98 Pine Street" doesn't come back along with it. One in use answers
+ * for a thing when it says all of it, and for all of them when it says all of
+ * the statement: then nothing comes back.
+ *
+ * Outside a slot one counts only when the statement says all of that too. Words
+ * around a value can turn it round there: "tree nuts, not peanuts" is no reason
+ * to let "peanuts" back.
+ */
+function bringsBack(
+  statement: TwinCandidate,
+  rows: readonly PriorRow[],
+  erased: Forgotten | undefined,
+  inUse: readonly TwinCandidate[],
+  counts: (gone: ForgottenNote) => boolean,
+): boolean {
+  if (!matchesAny(statement, rows, erased, (said, gone) => counts(gone) && saysAgain(said, gone))) return false;
+  // Only now, since most statements never get here: an agent can have thousands in use.
+  const now = noteOf(statement, plain);
+  const near = inUse.filter((one) => {
+    const used = noteOf(one, plain);
+    return now.slot === undefined ? saysAllOf(now, used, COMMA_ADDS_DETAIL) : sameQuestion(now, used);
+  });
+  if (near.some((one) => saysAllOf(noteOf(one, plain), now, COMMA_ADDS_DETAIL))) return false;
+  return matchesAny(
+    statement,
+    rows,
+    erased,
+    (said, gone, hide) =>
+      counts(gone) &&
+      saysAgain(said, gone) &&
+      !near.some((one) => saysAllOf(noteOf(one, hide), gone, said.commaAddsDetail)),
+  );
 }
 
 /**
  * Whether `statement` restates something the person FORGOT, in any
  * conversation the caller read: a row that is still there, or one that is
  * `erased`. The observer drops such a statement whoever said it: see
- * `observer.ts`'s `withoutRetractedTwins`.
+ * `observer.ts`'s `withoutRetractedTwins`. The tools also say what is `inUse`
+ * ({@link bringsBack}).
  */
-export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorRow[], erased?: Forgotten): boolean {
-  return matchesAny(
-    statement,
-    rows.filter(isForgotten),
-    erased,
-    (said, gone) => gone.neverRight !== true && saysAgain(said, gone),
-  );
+export function hasForgottenTwin(
+  statement: TwinCandidate,
+  rows: readonly PriorRow[],
+  erased?: Forgotten,
+  inUse: readonly TwinCandidate[] = [],
+): boolean {
+  return bringsBack(statement, rows.filter(isForgotten), erased, inUse, (gone) => gone.neverRight !== true);
+}
+
+/**
+ * The same for what was marked NEVER right outside a slot, where no read hides
+ * it. For the tools, which tell the person so and ask them. {@link
+ * hasRetractedTwin} goes by two shared words: that would hold up what is right
+ * instead, "tennis on Thursdays" after "tennis on Mondays".
+ */
+export function saysNeverRightAgain(
+  statement: TwinCandidate,
+  rows: readonly PriorRow[],
+  erased: Forgotten | undefined,
+  inUse: readonly TwinCandidate[],
+): boolean {
+  const isWrong = (gone: ForgottenNote): boolean => gone.neverRight === true && gone.slot === undefined;
+  return bringsBack(statement, rows.filter(isRetracted), erased, inUse, isWrong);
 }
 
 /**

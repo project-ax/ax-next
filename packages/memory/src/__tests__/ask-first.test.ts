@@ -33,23 +33,28 @@ function answer(ask: AskFirst, ctx: AgentContext): void {
   ask.message(ctx);
 }
 
+/** Whether they were asked about this one, and wrote since. */
+function hasAnswer(ask: AskFirst, ctx: AgentContext, note: typeof TEA): boolean {
+  return ask.answered(ctx).some((one) => one.value === note.value);
+}
+
 describe('what was refused may come back', () => {
   it('once the reply is out and the same person has sent their next message, and not before', () => {
     const ask = createAskFirst();
     const ctx = ctxOf();
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
     ask.refused(ctx, SEATTLE);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
     ask.replied(ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
     ask.message(ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(true);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(true);
     // For that whole turn, so a save that failed can be tried again.
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(true);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(true);
     ask.replied(ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(true);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(true);
     ask.message(ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
   });
 
   it('never because of a message sent before the reply was out', () => {
@@ -58,11 +63,11 @@ describe('what was refused may come back', () => {
     ask.refused(ctx, SEATTLE);
     ask.message(ctx);
     ask.message(ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
 
     // It still waits for the question.
     answer(ask, ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(true);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(true);
   });
 
   it('refused again: an answer stands, a question starts over', () => {
@@ -73,14 +78,14 @@ describe('what was refused may come back', () => {
     // Refused once more before the person said anything.
     ask.refused(ctx, SEATTLE);
     ask.message(ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
 
     answer(ask, ctx);
     ask.refused(ctx, SEATTLE);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(true);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(true);
     // It wasn't put on the list a second time either.
     answer(ask, ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
   });
 
   it.each([
@@ -93,17 +98,17 @@ describe('what was refused may come back', () => {
     ask.refused(ctx, SEATTLE);
     ask.replied(elsewhere);
     ask.message(ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
 
     ask.replied(ctx);
     ask.message(elsewhere);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
-    expect(ask.mayComeBack(elsewhere, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, elsewhere, SEATTLE)).toBe(false);
 
     ask.message(ctx);
     ask.message(elsewhere);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(true);
-    expect(ask.mayComeBack(elsewhere, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(true);
+    expect(hasAnswer(ask, elsewhere, SEATTLE)).toBe(false);
   });
 
   it.each<[string, Parameters<typeof ctxOf>[0]]>([
@@ -116,50 +121,38 @@ describe('what was refused may come back', () => {
     const ctx = ctxOf(opts);
     ask.refused(ctx, SEATTLE);
     answer(ask, ctx);
-    expect(ask.mayComeBack(ctx, SEATTLE)).toBe(false);
+    expect(hasAnswer(ask, ctx, SEATTLE)).toBe(false);
   });
 
   it('for a person whose turn says where it came from, and one whose turn does not', () => {
     const ask = createAskFirst();
     ask.refused(ctxOf({ source: 'user' }), SEATTLE);
     answer(ask, ctxOf());
-    expect(ask.mayComeBack(ctxOf({ source: 'user' }), SEATTLE)).toBe(true);
+    expect(hasAnswer(ask, ctxOf({ source: 'user' }), SEATTLE)).toBe(true);
   });
 });
 
-describe('a yes to one thing', () => {
-  function answered(...notes: Parameters<AskFirst['refused']>[1][]): (note: typeof TEA) => boolean {
+describe('what they were asked about', () => {
+  it('is each note that was refused, as it was said last', () => {
     const ask = createAskFirst();
     const ctx = ctxOf();
-    for (const note of notes) ask.refused(ctx, note);
+    const again = { ...SEATTLE, relation: 'resides_in', value: 'seattle.' };
+    for (const note of [SEATTLE, TEA, again]) ask.refused(ctx, note);
     answer(ask, ctx);
-    return (note) => ask.mayComeBack(ctx, note);
-  }
-
-  it('is one to another way of saying it', () => {
-    const may = answered(SEATTLE);
-    for (const value of ['seattle.', 'Seattle, Washington', 'Seattle (WA)']) expect(may({ ...SEATTLE, value })).toBe(true);
-    expect(may({ ...SEATTLE, relation: 'resides_in' })).toBe(true);
+    expect(ask.answered(ctx)).toEqual([TEA, again]);
   });
 
-  it('is none to another value, person or thing', () => {
-    const may = answered(SEATTLE);
-    expect(may({ ...SEATTLE, value: 'Porto' })).toBe(false);
-    expect(may({ ...SEATTLE, about: 'priya' })).toBe(false);
-    expect(may(TEA)).toBe(false);
-  });
-
-  it('of two that were refused goes for both', () => {
-    const may = answered(SEATTLE, TEA);
-    expect([may(SEATTLE), may(TEA)]).toEqual([true, true]);
-  });
-
-  // What was marked never right is one value, not all that is like it.
-  it('that was marked never right is one to that value only', () => {
-    const may = answered({ ...SEATTLE, neverTrue: true });
-    expect(may({ ...SEATTLE, value: 'seattle.' })).toBe(true);
-    expect(may({ ...SEATTLE, value: 'Seattle, Washington' })).toBe(false);
-    expect(may({ ...SEATTLE, about: 'priya' })).toBe(false);
+  // What a yes to one of them says about the other is for the tools to tell.
+  it('and one that is only like another needs its own question', () => {
+    const ask = createAskFirst();
+    const ctx = ctxOf();
+    const street = { ...SEATTLE, value: 'Seattle, 98 Pine Street' };
+    ask.refused(ctx, SEATTLE);
+    answer(ask, ctx);
+    ask.refused(ctx, street);
+    expect(ask.answered(ctx)).toEqual([SEATTLE]);
+    answer(ask, ctx);
+    expect(ask.answered(ctx)).toEqual([street]);
   });
 });
 
@@ -172,7 +165,7 @@ describe('how much is kept', () => {
     const ctx = ctxOf();
     for (let n = 1; n <= 21; n += 1) ask.refused(ctx, city(n));
     answer(ask, ctx);
-    expect([1, 2, 21].map((n) => ask.mayComeBack(ctx, city(n)))).toEqual([false, true, true]);
+    expect([1, 2, 21].map((n) => hasAnswer(ask, ctx, city(n)))).toEqual([false, true, true]);
   });
 
   it('1,000 chats: the 1,001st pushes out the oldest', () => {
@@ -180,7 +173,7 @@ describe('how much is kept', () => {
     const chat = (n: number) => ctxOf({ conversationId: `conv-${n}` });
     for (let n = 1; n <= 1001; n += 1) ask.refused(chat(n), SEATTLE);
     for (const n of [1, 2, 1001]) answer(ask, chat(n));
-    expect([1, 2, 1001].map((n) => ask.mayComeBack(chat(n), SEATTLE))).toEqual([false, true, true]);
+    expect([1, 2, 1001].map((n) => hasAnswer(ask, chat(n), SEATTLE))).toEqual([false, true, true]);
   });
 
   it('a chat where something was refused just now is not the oldest', () => {
@@ -190,7 +183,7 @@ describe('how much is kept', () => {
     ask.refused(chat(1), TEA);
     ask.refused(chat(1001), SEATTLE);
     for (const n of [1, 2]) answer(ask, chat(n));
-    expect([ask.mayComeBack(chat(1), SEATTLE), ask.mayComeBack(chat(2), SEATTLE)]).toEqual([true, false]);
+    expect([hasAnswer(ask, chat(1), SEATTLE), hasAnswer(ask, chat(2), SEATTLE)]).toEqual([true, false]);
   });
 
   // No store takes a value that long, so it couldn't come back anyway.
@@ -200,6 +193,6 @@ describe('how much is kept', () => {
     const long = { ...SEATTLE, value: `Seattle, ${'x'.repeat(20_000)}` };
     ask.refused(ctx, long);
     answer(ask, ctx);
-    expect(ask.mayComeBack(ctx, long)).toBe(false);
+    expect(hasAnswer(ask, ctx, long)).toBe(false);
   });
 });

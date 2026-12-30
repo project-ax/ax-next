@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { sameValue } from '../profile.js';
+import { deriveSlot } from '../slots.js';
 import {
   dropTwins,
   findActiveExtractedTwin,
@@ -303,6 +304,81 @@ describe.each(WAYS)('hasRetractedTwin — a value the person said was never righ
     ['_', 'Seattle', 'Seattle', false],
   ])('%s: "%s" was never right, now "%s": %s', (relation, wrong, value, expected) => {
     expect(hasRetractedTwin({ about: ME, relation, value }, [retracted(relation, wrong)])).toBe(expected);
+  });
+});
+
+// Each forgotten thing goes by itself: what is in use answers for it only when
+// that says all of it.
+describe.each(WAYS)('hasForgottenTwin, beside what is in use, when $way', ({ hasForgottenTwin }) => {
+  const CLOSED = '2026-09-28T00:00:00Z';
+  const STREET = 'Seattle, 98 Pine Street';
+
+  it.each<[label: string, now: string, forgotten: string[], inUse: string[], expected: boolean]>([
+    ['lives in', STREET, [STREET], ['Seattle'], true],
+    ['lives in', `${STREET}, Apt 4`, [STREET], ['Seattle'], true],
+    ['lives in', STREET, ['Seattle', STREET], ['Seattle'], true],
+    ['lives in', 'Seattle', ['Seattle', STREET], ['Seattle'], false],
+    ['lives in', 'SEATTLE', [STREET], ['Seattle'], false],
+    ['lives in', 'Seattle', [STREET], ['Seattle, Washington'], false],
+    ['lives in', 'Seattle, Washington', [STREET], ['Seattle'], false],
+    ['lives in', 'Seattle, Washington', ['Seattle'], ['Seattle'], false],
+    ['lives in', 'Seattle, Washington', ['Seattle'], ['Seattle, WA'], false],
+    ['lives in', 'Seattle, Washington', ['Seattle', 'Seattle, Washington'], ['Seattle'], true],
+    ['lives in', 'Seattle', ['Seattle'], ['Denver'], true],
+    ['health condition', 'asthma and depression', ['asthma', 'depression'], ['asthma'], true],
+    ['health condition', 'asthma and depression', ['asthma', 'depression'], ['asthma', 'depression'], false],
+    ['health condition', 'asthma and hay fever', ['asthma', 'depression'], ['asthma'], false],
+    ['likes', 'green tea', ['tea'], ['tea'], false],
+    ['likes', 'TEA', ['tea with honey'], ['tea'], false],
+    ['children', 'Emma, Liam and Noah', ['Emma'], ['Emma, Liam'], false],
+    // Outside a slot what stands around the words can turn them round, so
+    // something in use counts only when all of it is said now.
+    ['allergic to', 'peanuts', ['peanuts'], ['tree nuts, not peanuts'], true],
+    ['allergic to', 'peanuts and shellfish', ['peanuts'], ['tree nuts, not peanuts'], true],
+    ['likes', 'tea', ['tea'], ['green tea'], true],
+  ])('%s: "%s", forgotten %j, in use %j: %s', (relation, value, forgotten, inUse, expected) => {
+    const slot = deriveSlot(relation);
+    const say = (said: string) => ({ about: ME, relation, value: said, ...(slot === null ? {} : { slot }) });
+    const rows = forgotten.map((one) => ({ ...say(one), provenance: 'agent', until: CLOSED }));
+    expect(hasForgottenTwin(say(value), rows, inUse.map(say))).toBe(expected);
+    // Somebody else's says nothing about this person.
+    const theirs = inUse.map((one) => ({ ...say(one), about: 'user:bob' }));
+    expect(hasForgottenTwin(say(value), rows, theirs)).toBe(hasForgottenTwin(say(value), rows));
+  });
+});
+
+describe.each(WAYS)('saysNeverRightAgain, outside a slot, when $way', ({ saysNeverRightAgain }) => {
+  const CLOSED = '2026-09-28T00:00:00Z';
+  const wrong = (relation: string, value: string): PriorRow => ({ ...agent(relation, value), until: CLOSED, neverTrue: true });
+
+  it.each<[label: string, was: string, now: string, inUse: string[], expected: boolean]>([
+    ['likes', 'tea', 'tea', [], true],
+    ['likes', 'tea', 'Tea.', [], true],
+    ['allergic to', 'peanuts', 'peanuts', ['tree nuts, not peanuts'], true],
+    ['children', 'Emma', 'Emma', ['Emma, Liam'], true],
+    // What is right now shares words with what never was.
+    ['has weekly', 'Weekly tennis lesson on Mondays', 'Weekly tennis lesson on Thursdays', [], false],
+    ['offsite budget', 'EUR 40,000', 'EUR 45,000', [], false],
+    ['project launch', 'Project Falcon launch in March with Priya', 'Project Falcon launch in April with Priya', [], false],
+    ['children', 'Emma', 'Emma, Liam', ['Emma, Liam'], false],
+    ['children', 'Emma', 'Emma, Liam and Noah', ['Emma, Liam'], false],
+    ['allergic to', 'peanuts', 'tree nuts, not peanuts, and shellfish', ['tree nuts, not peanuts'], false],
+    ['likes', 'tea', 'green tea', ['tea'], false],
+    // The cost: one that holds all of the wrong value, or is a part of it.
+    ['likes', 'tea', 'green tea', [], true],
+    ['children', 'Emma, Liam', 'Emma', [], true],
+    ['allergic to', 'peanuts', 'tree nuts, not peanuts', [], true],
+  ])('%s: "%s" was wrong, now "%s", in use %j: %s', (relation, was, now, inUse, expected) => {
+    const say = (value: string) => ({ about: ME, relation, value });
+    expect(saysNeverRightAgain(say(now), [wrong(relation, was)], inUse.map(say))).toBe(expected);
+    expect(saysNeverRightAgain({ ...say(now), about: 'user:bob' }, [wrong(relation, was)], [])).toBe(false);
+  });
+
+  it('a forgotten one is no never-right one, and in a slot only the very value is', () => {
+    const tea = { about: ME, relation: 'likes', value: 'tea' };
+    expect(saysNeverRightAgain(tea, [{ ...agent('likes', 'tea'), until: CLOSED }], [])).toBe(false);
+    const home = { about: ME, relation: 'lives in', value: 'Seattle', slot: 'lives_in' };
+    expect(saysNeverRightAgain(home, [{ ...wrong('lives in', 'Seattle, Washington'), slot: 'lives_in' }], [])).toBe(false);
   });
 });
 

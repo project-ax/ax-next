@@ -7,6 +7,7 @@ import {
   hasForgottenTwin,
   hasRetractedTwin,
   noteOf,
+  saysNeverRightAgain,
   type Forgotten,
   type Hide,
   type PriorRow,
@@ -49,11 +50,33 @@ const split = (rows: readonly PriorRow[]): [PriorRow[], Forgotten] => [
 
 /** The three checks, on rows and on what is left of them. */
 export const WAYS = [
-  { way: 'its row is there', hasForgottenTwin, claimsWhatIsGone, hasRetractedTwin },
+  {
+    way: 'its row is there',
+    hasForgottenTwin: (
+      statement: TwinCandidate,
+      rows: readonly PriorRow[],
+      inUse?: readonly TwinCandidate[],
+    ): boolean => hasForgottenTwin(statement, rows, undefined, inUse),
+    saysNeverRightAgain: (
+      statement: TwinCandidate,
+      rows: readonly PriorRow[],
+      inUse: readonly TwinCandidate[],
+    ): boolean => saysNeverRightAgain(statement, rows, undefined, inUse),
+    claimsWhatIsGone,
+    hasRetractedTwin,
+  },
   {
     way: 'only a note is left',
-    hasForgottenTwin: (statement: TwinCandidate, rows: readonly PriorRow[]): boolean =>
-      hasForgottenTwin(statement, ...split(rows)),
+    hasForgottenTwin: (
+      statement: TwinCandidate,
+      rows: readonly PriorRow[],
+      inUse?: readonly TwinCandidate[],
+    ): boolean => hasForgottenTwin(statement, ...split(rows), inUse),
+    saysNeverRightAgain: (
+      statement: TwinCandidate,
+      rows: readonly PriorRow[],
+      inUse: readonly TwinCandidate[],
+    ): boolean => saysNeverRightAgain(statement, ...split(rows), inUse),
     claimsWhatIsGone: (rows: readonly PriorRow[]): ((claim: TwinCandidate) => boolean) =>
       claimsWhatIsGone(...split(rows)),
     hasRetractedTwin: (statement: TwinCandidate, rows: readonly PriorRow[]): boolean =>
