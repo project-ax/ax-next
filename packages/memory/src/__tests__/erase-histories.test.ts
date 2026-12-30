@@ -48,6 +48,8 @@ afterEach(async () => {
 
 /** By seed, the first time the erase and this test disagreed about a memory that was replaced. */
 const unsure = new Map<number, string>();
+/** The same, only where the erase took one it shouldn't have. That one is gone for good, so there may be fewer. */
+const wronglyErased = new Map<number, string>();
 const count = { fixedTogether: 0, passes: 0, erased: 0, replacedAgain: 0, inUse: 0, broughtBack: 0 };
 
 async function live(seed: number): Promise<void> {
@@ -182,7 +184,10 @@ async function live(seed: number): Promise<void> {
         const byForget = forgets(row).some(({ at, wasInUse }) => !wasInUse && (backInUse.get(row.id) ?? 0) <= at);
         // Accepted: what ended it was forgotten just then, and an Undo brought that back since. The rows don't say so.
         const replacedAgain = !byForget && forgets(row).some(({ closerWasForgotten }) => closerWasForgotten);
-        if (!byForget && !replacedAgain) disagree('erased, and nobody forgot it', row);
+        if (!byForget && !replacedAgain) {
+          disagree('erased, and nobody forgot it', row);
+          if (!wronglyErased.has(seed)) wronglyErased.set(seed, why(row));
+        }
         count.erased += 1;
         if (replacedAgain) count.replacedAgain += 1;
       }
@@ -220,6 +225,7 @@ it('an erase takes what was over at the Forget, and nothing that was still in us
   // the four that kept a memory wait on purpose, because erasing it would change what memory shows.
   // A bound, and no list of seeds: the ids are random, so a rare one doesn't always repeat. Usually it is 3.
   expect(unsure.size, [...unsure.values()].join('\n')).toBeLessThanOrEqual(6);
+  expect(wronglyErased.size, [...wronglyErased.values()].join('\n')).toBeLessThanOrEqual(2);
   expect(count.fixedTogether).toBeGreaterThan(100);
   expect(count.passes).toBeGreaterThan(200);
   expect(count.erased).toBeGreaterThan(100);
