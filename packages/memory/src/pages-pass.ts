@@ -28,6 +28,12 @@ const MOST_CALLS_AT_ONCE = 4;
 /** The most calls that one chunk can cost in one step: `askEach` also asks about its harmless item. */
 const CHUNK_COST = MOST_CALLS + 1;
 
+/** For all names together. A chat waits 2 seconds. Nobody waits for a pass, and without a name a new memory is left out. */
+const NAMES_DEADLINE_MS = 30_000;
+
+/** What a save throws when the document is gone, or is for another audience by now. Then the pass has nothing left to do. */
+export const PAGES_GONE = new Error('The pages of this pass are gone.');
+
 export interface PassDeps {
   /** One call. Throws what the provider throws, and `Unusable` when the answer was cut off or refused. */
   ask(prompt: Prompt): Promise<string>;
@@ -38,8 +44,10 @@ export interface PassDeps {
 }
 
 export interface Pass {
-  /** From its start. */
+  /** From its start. What came since is for the next pass. */
   rows: PageRows;
+  /** To see what of those has gone since. */
+  rowsNow(): Promise<PageRows>;
   who: Reader;
   /** As its last save left it. Only to read: a change gets the document as it is by then. */
   doc: PagesDoc;
@@ -49,7 +57,7 @@ export interface Pass {
   written: Set<string>;
   /** One call, unless the pass is over. */
   ask(prompt: Prompt): Promise<string>;
-  /** Nothing happens when the document is gone, or is for another audience by now. */
+  /** Throws `PAGES_GONE` when there is no document to change. */
   save(change: (doc: PagesDoc) => PagesDoc): Promise<void>;
   /** `askEach`, counted. What stays open is out of this pass, so that the next one finds it as it was. */
   settle<N, A>(
@@ -91,7 +99,8 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
 
   // The document first. The other way round, a correction saved between the two would look erased.
   const before = await readPagesDoc(bus, ctx, ctx.agentId, audience);
-  const rows = pageRows(await readAllRows(bus, ctx, access));
+  const rowsNow = async (): Promise<PageRows> => pageRows(await readAllRows(bus, ctx, access));
+  const rows = await rowsNow();
   const erased = new Set(before === undefined ? [] : idsIn(before).filter((id) => !rows.all.has(id)));
   // Also when nothing was erased: a name that doesn't stand goes. And before any call: what is
   // forgotten after these rows were read would leave its thing, and lose its words with it.
@@ -103,10 +112,11 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
 
   const person = await personName(bus, ctx, access);
   const subjects = [...rows.live].map((id) => rows.all.get(id)!.about);
-  const labels = await memberLabels(bus, ctx, access, subjects, undefined);
+  const labels = await memberLabels(bus, ctx, access, subjects, undefined, { deadlineMs: NAMES_DEADLINE_MS });
 
   const pass: Pass = {
     rows,
+    rowsNow,
     who: { audience, today: deps.now(), labels, ...(person === undefined ? {} : { person }) },
     doc,
     more: false,
@@ -119,7 +129,9 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
       return deps.ask(prompt);
     },
     save: async (change) => {
-      pass.doc = (await save((now) => now && change(now))) ?? pass.doc;
+      const saved = await save((now) => now && change(now));
+      if (saved === undefined) throw PAGES_GONE;
+      pass.doc = saved;
     },
     settle: async (items, ask, harmless) => {
       let calls = 0;

@@ -362,12 +362,21 @@ export function readHomes(reply: string, things: number): [number, number | null
 /** A thing called "Projects" would be a kind of thing, not one. */
 const TOPIC_NAMES: ReadonlySet<string> = new Set(topicsFor('own').map(({ name }) => name.toLowerCase()));
 
+/**
+ * A group that shares a note with an earlier one is no answer. Its name can have
+ * a word of that note, which is in the other thing: once it is forgotten,
+ * nothing would show that this name isn't right any more.
+ */
 export function readGroups(reply: string): [number, string][] {
+  const taken = new Set<number>();
   return listIn(answerIn(reply), 'things').flatMap((group): [number, string][] => {
     if (!isRecord(group) || !Array.isArray(group.notes)) return [];
     const name = readableLine(group.name, 60);
     if (name === undefined || TOPIC_NAMES.has(name.toLowerCase())) return [];
-    return group.notes.filter((n) => isNumberFrom(1, n)).map((n) => [n - 1, name]);
+    const notes = group.notes.filter((n) => isNumberFrom(1, n));
+    if (notes.some((n) => taken.has(n))) return [];
+    for (const n of notes) taken.add(n);
+    return notes.map((n) => [n - 1, name]);
   });
 }
 

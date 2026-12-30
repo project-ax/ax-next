@@ -289,6 +289,14 @@ describe('reading an answer', () => {
       [11, 'Harrow deal'],
       [0, 'Q3 hiring'],
     ]);
+    // One that shares a note with an earlier one is no answer: its name can come from that note.
+    const shared = [group('Projects', 1), group('Harrow', 1, 2, 2), group('Harrow takeover', 3, 2), group('Maria', 3)];
+    expect(readGroups(inJson({ things: shared }))).toEqual([
+      [0, 'Harrow'],
+      [1, 'Harrow'],
+      [1, 'Harrow'],
+      [2, 'Maria'],
+    ]);
     const long = 'x'.repeat(60);
     expect(readGroups(inJson({ things: [group(long, 1)] }))).toEqual([[0, long]]);
     for (const name of ['', '  ', `${long}x`, 'Two\nlines', 'A bell \u0007', 'Turned \u202e round', 'projects', 'About you', 7, undefined]) {

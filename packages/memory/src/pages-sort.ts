@@ -2,6 +2,7 @@ import type { AgentContext, HookBus } from '@ax/core';
 
 import type { MemoryAccess } from './access.js';
 import type { ExportFact } from './export-render.js';
+import { TEAMMATE_TEXT } from './member-names.js';
 import {
   checkedTyped,
   fileNew,
@@ -13,11 +14,12 @@ import {
   workIn,
   written,
   type Home,
+  type PageRows,
   type PageThing,
   type Written,
 } from './pages-doc.js';
-import { allIn, ownIn, wasTakenFrom } from './pages-names.js';
-import { startPass, type Pass, type PassDeps } from './pages-pass.js';
+import { allIn, nameStands, ownIn, wasTakenFrom } from './pages-names.js';
+import { PAGES_GONE, startPass, type Pass, type PassDeps } from './pages-pass.js';
 import {
   askEach,
   asidePrompt,
@@ -46,7 +48,9 @@ export type { PassDeps } from './pages-pass.js';
  *
  * It takes minutes, and people go on changing things meanwhile. So it works on
  * the rows from its start, never writes back a document it has read, and saves
- * by changes to the document as it is by then (`pages-doc.ts`).
+ * by changes to the document as it is by then (`pages-doc.ts`). What has gone
+ * since the start can still be in a prompt that checks or files, but in none
+ * that writes.
  *
  * Nothing shows before it was checked and has a home. And a pass can stop at any
  * call: what it has saved by then is right, and the next one takes the rest.
@@ -65,6 +69,7 @@ const NOTES_TO_CHECK = 38;
 const NOTES_TO_FIND_A_HOME = 60;
 const NOTES_TO_PUT_ASIDE = 45;
 const THINGS_TO_FILE = 40;
+/** Also what is written before the next look. */
 const THINGS_TO_LOOK_AT = 12;
 
 /** Any model that works has an answer about it. It is never filed or counted. */
@@ -83,7 +88,9 @@ const PLANT_PAGE = { id: '', name: 'Office plant', sentences: [{ text: 'The offi
 /**
  * `more`: memories are waiting, beyond the 400 of this pass or what the day's
  * calls allow, or because nobody got to them. That ends: a pass that gets to its
- * end has given at least one of them a place, or checked one a person typed.
+ * end has given at least one of them a place, or checked one a person typed. Or
+ * something went from a thing while it was written, and it is to be written again.
+ * That takes a new change each time.
  *
  * The counts are for the log: memories with a new place, and things written.
  */
@@ -95,16 +102,33 @@ export async function sortPages(
 ): Promise<{ more: boolean; filed: number; written: number }> {
   const pass = await startPass(bus, ctx, access, deps);
   if (pass === undefined) return { more: false, filed: 0, written: 0 };
+  try {
+    await sortAll(pass);
+  } catch (error) {
+    if (error !== PAGES_GONE) throw error;
+    pass.more = false;
+  }
+  return { more: pass.more, filed: pass.filed, written: pass.written.size };
+}
+
+async function sortAll(pass: Pass): Promise<void> {
   // Once. After the check another name may no longer stand, and that thing is for the next pass.
   const { fresh, typed } = workIn(pass.doc, pass.rows);
-  if (fresh.length > MOST_NEW) pass.more = true;
+  // Without their names two colleagues are one "a teammate", and would share a thing for good.
+  const named = fresh.filter((id) => pass.who.labels.get(pass.rows.all.get(id)!.about) !== TEAMMATE_TEXT);
+  if (named.length > MOST_NEW) pass.more = true;
 
-  const { onPage, offPage, passed } = await check(pass, fresh.slice(0, MOST_NEW), typed);
+  const { onPage, offPage, passed } = await check(pass, named.slice(0, MOST_NEW), typed);
   await file(pass, await homesFor(pass, onPage));
   await putAside(pass, offPage);
-  await pass.each(workIn(pass.doc, pass.rows).toWrite, (id) => writeThing(pass, id));
-  await lookAgain(pass, passed);
-  return { more: pass.more, filed: pass.filed, written: pass.written.size };
+
+  const toWrite = new Set(workIn(pass.doc, pass.rows).toWrite);
+  const others = pass.doc.things.filter((thing) => !toWrite.has(thing.id) && ownIn(thing).some((id) => passed.has(id)));
+  // A few at a time. What a pass has written when it stops, no other looks at.
+  for (const things of chunksOf([...others.map(({ id }) => id), ...toWrite], THINGS_TO_LOOK_AT)) {
+    await pass.each(things.filter((id) => toWrite.has(id)), (id) => writeThing(pass, id));
+    await lookAgain(pass, things, passed);
+  }
 }
 
 function chunksOf<T>(list: readonly T[], most: number, sizeOf: (one: T) => number = () => 1): T[][] {
@@ -183,27 +207,29 @@ async function check(pass: Pass, fresh: readonly string[], typed: readonly strin
     chunksOf(items, NOTES_TO_CHECK, (item) => item.notes.length),
     async (chunk) => {
       const { answers, without: refused } = await pass.settle(chunk, ask, { notes: [PLANT], isTyped: false });
-      const checked: string[] = [];
+      const checked = new Set<string>();
       const off = new Set<string>();
-      const homes = new Map<string, Home>();
-      const replaced = thingsByReplacement(pass);
       for (const item of chunk) {
         const shows = answers.get(item);
         if (shows === undefined && !refused.includes(item)) continue;
         for (const note of item.notes) {
-          if (item.isTyped) {
-            checked.push(note.id);
-            (shows === true ? passed : off).add(note.id);
-          } else if (shows === undefined) {
-            // No later call has it: it would only be refused again.
-            const thing = replaced.get(note.id);
-            homes.set(note.id, thing === undefined ? 'search' : { thing, aside: true });
+          if (!item.isTyped) {
+            if (shows !== undefined) answered.set(note, shows);
+          } else if (shows === true) {
+            checked.add(note.id);
+            passed.add(note.id);
           } else {
-            answered.set(note, shows);
+            for (const id of sameWordsIn(pass, note)) {
+              checked.add(id);
+              off.add(id);
+            }
           }
         }
       }
-      if (checked.length > 0) await pass.save((doc) => checkedTyped(doc, checked, off));
+      if (checked.size > 0) await pass.save((doc) => checkedTyped(doc, [...checked], off));
+      // No later call has a refused one: it would only be refused again.
+      const { homes, others } = withReplaced(pass, refused.flatMap((item) => (item.isTyped ? [] : item.notes)), true);
+      for (const { id } of others) homes.set(id, 'search');
       await file(pass, homes);
     },
     // The first goes alone: a model that isn't there, or talks nonsense, costs one chunk and not more.
@@ -218,13 +244,26 @@ async function check(pass: Pass, fresh: readonly string[], typed: readonly strin
   };
 }
 
+/**
+ * What a person typed, and all with the same words in its thing: also one that was
+ * checked before, or that only an Undo would bring back. A model can change its mind.
+ */
+function sameWordsIn(pass: Pass, note: ExportFact): string[] {
+  const things = pass.doc.things.map(allIn).filter((ids) => ids.includes(note.id));
+  return [note.id, ...things.flat().filter((id) => pass.rows.all.get(id)?.value === note.value)];
+}
+
 // Where does it belong?
 
 /**
- * For each memory that replaced one in a thing: that thing. Not in one without a
- * name, where nothing shows, and the next pass would sort it again.
+ * The notes that replaced one in a thing go to that thing, without a call. Not to one
+ * without a name, where nothing shows, and the next pass would sort it again.
  */
-function thingsByReplacement(pass: Pass): Map<string, string> {
+function withReplaced(
+  pass: Pass,
+  notes: readonly ExportFact[],
+  aside?: true,
+): { homes: Map<string, Home>; others: ExportFact[] } {
   const things = new Map<string, string>();
   for (const thing of pass.doc.things) {
     if (thing.name === '') continue;
@@ -233,7 +272,13 @@ function thingsByReplacement(pass: Pass): Map<string, string> {
       if (by !== undefined) things.set(by, thing.id);
     }
   }
-  return things;
+  const homes = new Map<string, Home>();
+  const others = notes.filter(({ id }) => {
+    const thing = things.get(id);
+    if (thing !== undefined) homes.set(id, aside === undefined ? { thing } : { thing, aside });
+    return thing === undefined;
+  });
+  return { homes, others };
 }
 
 /**
@@ -288,13 +333,7 @@ async function findThings(
 
 /** For notes that may show. One without an entry is for the next pass. */
 async function homesFor(pass: Pass, notes: readonly ExportFact[]): Promise<Map<string, Home>> {
-  const homes = new Map<string, Home>();
-  const replaced = thingsByReplacement(pass);
-  const others = notes.filter(({ id }) => {
-    const thing = replaced.get(id);
-    if (thing !== undefined) homes.set(id, { thing });
-    return thing === undefined;
-  });
+  const { homes, others } = withReplaced(pass, notes);
   const things = thingsOnOffer(pass);
   if (things.length === 0) {
     await makeThings(pass, others, homes);
@@ -353,13 +392,7 @@ async function makeThings(pass: Pass, notes: readonly ExportFact[], homes: Map<s
 
 /** Notes for search only, each with the thing it is forgotten with. */
 async function putAside(pass: Pass, notes: readonly ExportFact[]): Promise<void> {
-  const known = new Map<string, Home>();
-  const replaced = thingsByReplacement(pass);
-  const others = notes.filter(({ id }) => {
-    const thing = replaced.get(id);
-    if (thing !== undefined) known.set(id, { thing, aside: true });
-    return thing === undefined;
-  });
+  const { homes: known, others } = withReplaced(pass, notes, true);
   await file(pass, known);
   const things = thingsOnOffer(pass);
   await pass.each(chunksOf(others, NOTES_TO_PUT_ASIDE), async (chunk) => {
@@ -372,47 +405,75 @@ async function putAside(pass: Pass, notes: readonly ExportFact[]): Promise<void>
 
 // What does its page say?
 
+/** What is wrong with the sentences of a thing, and all the notes that the look read: it can quote each of them. */
+interface Fault {
+  why: string;
+  read: ExportFact[];
+}
+
 /**
- * `fault`: what is wrong with the sentences it has. Then there is one try, else
- * two. Without a usable answer its memories show as they are.
+ * With a `fault` there is one try, else two. Without a usable answer its memories
+ * show as they are.
+ *
+ * A model can put a word of one note into a sentence on another, and there it
+ * would stay when the one is forgotten. So it reads only what is still there,
+ * and when some of that has gone by the time of the answer, nothing comes of it.
+ * Nor of a second try, or a fault: what is wrong with a sentence can quote a note.
  */
-async function writeThing(pass: Pass, id: string, fault?: string): Promise<void> {
+async function writeThing(pass: Pass, id: string, fault?: Fault): Promise<void> {
   const thing = pass.doc.things.find((one) => one.id === id);
-  const seen = thing === undefined ? [] : toWriteFrom(pass.doc, thing, pass.rows);
-  if (thing === undefined || seen.length === 0) return;
+  if (thing === undefined) return;
+  const atFirst = await pass.rowsNow();
+  const seen = toWriteFrom(pass.doc, thing, pass.rows).filter((one) => atFirst.live.has(one));
+  if (seen.length === 0) return;
   const notes = notesOf(pass, seen.slice(0, MOST_NOTES)).reverse();
-  const attempt = async (sentBack?: string, last?: true): Promise<Written | Unusable> => {
+  const read = [...notes, ...(fault?.read ?? [])];
+  const isAllThere = (rows: PageRows): boolean => nameStands(thing, rows) && read.every((note) => rows.live.has(note.id));
+
+  /** Undefined when nothing may come of it. */
+  const attempt = async (sentBack?: string): Promise<Written | Unusable | undefined> => {
+    let answer: Written | Unusable;
     try {
-      return readWritten(await pass.ask(writePrompt(thing, notes, pass.who, sentBack)), notes, thing, pass.who, last);
+      const reply = await pass.ask(writePrompt(thing, notes, pass.who, sentBack));
+      answer = readWritten(reply, notes, thing, pass.who, sentBack === undefined ? undefined : true);
     } catch (error) {
-      if (error instanceof Unusable) return error;
-      throw error;
+      if (!(error instanceof Unusable)) throw error;
+      answer = error;
     }
+    return isAllThere(await pass.rowsNow()) ? answer : undefined;
   };
-  let answer = fault === undefined ? await attempt() : await attempt(fault, true);
-  if (answer instanceof Unusable && fault === undefined) answer = await attempt(answer.message, true);
+  let answer = isAllThere(atFirst) ? await attempt(fault?.why) : undefined;
+  if (answer instanceof Unusable && fault === undefined) answer = await attempt(answer.message);
+  if (answer === undefined) {
+    // It is still to be written. With a fault, the sentences from before stay.
+    if (fault === undefined) pass.more = true;
+    return;
+  }
   const usable = answer instanceof Unusable ? undefined : answer;
   await pass.save((doc) => written(doc, id, seen, usable, pass.rows));
   pass.written.add(id);
 }
 
-/** Things with many memories, and those where a person's own sentence stands beside others: do they agree? */
-async function lookAgain(pass: Pass, passed: ReadonlySet<string>): Promise<void> {
+/**
+ * Of these things, those with many memories that were just written, and those
+ * where a person's own sentence stands beside others: do they agree?
+ */
+async function lookAgain(pass: Pass, things: readonly string[], passed: ReadonlySet<string>): Promise<void> {
   const unchecked = new Set(pass.doc.typed);
+  const rows = await pass.rowsNow();
   const toLookAt = pass.doc.things.flatMap((thing) => {
-    const sentences = (shown(thing, pass.rows)?.sentences ?? []).flatMap(({ text, ids }) =>
+    if (!things.includes(thing.id)) return [];
+    const sentences = (shown(thing, rows)?.sentences ?? []).flatMap(({ text, ids }) =>
       text === undefined || ids.some((id) => unchecked.has(id)) ? [] : [{ text, notes: notesOf(pass, ids) }],
     );
     const isDue = pass.written.has(thing.id)
-      ? toWriteFrom(pass.doc, thing, pass.rows).length > 4
+      ? toWriteFrom(pass.doc, thing, rows).length > 4
       : sentences.length > 1 && sentences.some(({ notes }) => notes.some(({ id }) => passed.has(id)));
     return isDue && sentences.length > 0 ? [{ id: thing.id, name: thing.name, sentences }] : [];
   });
-  const faults: [thing: string, fault: string][] = [];
-  await pass.each(chunksOf(toLookAt, THINGS_TO_LOOK_AT), async (chunk) => {
-    // One without an answer has no fault that anybody found, and nobody asks again.
-    const { answers } = await askEach(chunk, async (some) => readLook(await pass.ask(lookPrompt(some, pass.who))), PLANT_PAGE);
-    for (const [{ id }, fault] of answers) if (fault !== null) faults.push([id, fault]);
-  });
-  await pass.each(faults, ([id, fault]) => writeThing(pass, id, fault));
+  // One without an answer has no fault that anybody found, and nobody asks again.
+  const { answers } = await askEach(toLookAt, async (some) => readLook(await pass.ask(lookPrompt(some, pass.who))), PLANT_PAGE);
+  const read = toLookAt.flatMap(({ sentences }) => sentences.flatMap(({ notes }) => notes));
+  const faults = [...answers].flatMap(([{ id }, why]) => (why === null ? [] : [{ id, why }]));
+  await pass.each(faults, ({ id, why }) => writeThing(pass, id, { why, read }));
 }
