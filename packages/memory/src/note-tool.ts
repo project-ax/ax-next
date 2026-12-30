@@ -438,7 +438,8 @@ export async function registerMemoryNote(
         const asked = input.asked === true && mayChange;
         const rows = await allRows(ctx, access);
         // What is left of the forgotten ones that are erased. The same rule.
-        const erased = await notes(ctx, access);
+        // Asked for, the note doesn't go by them, so a lost key doesn't stop it.
+        const erased = asked ? undefined : await notes(ctx, access);
         // What memory shows: a row it hides doesn't say anything already.
         const hidden = retractedRementionRows(rows, rows);
         const open = rows.filter((row) => row.until === undefined && !hidden.has(row));

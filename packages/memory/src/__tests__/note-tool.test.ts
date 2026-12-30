@@ -1532,15 +1532,60 @@ describe('a note and what the person asked for', () => {
       expect(await openValues(h)).toEqual(['Seattle']);
     });
 
-    it("saves nothing when the notes can't be read", async () => {
+    it("saves nothing when the notes can't be listed", async () => {
       const { h, store, ctx } = await erasedSeattle();
       store.broken.list = true;
 
-      for (const input of [SEATTLE, { ...SEATTLE, asked: true }]) {
-        expect(await note(h, input, ctx)).toMatchObject({ ok: false });
-      }
+      expect(await note(h, SEATTLE, ctx)).toMatchObject({ ok: false });
 
       expect(await openValues(h)).toEqual([]);
+    });
+
+    describe("with a key that can't be opened", () => {
+      async function lostKey(): Promise<{ h: MemoryHarness; ctx: AgentContext; key: string }> {
+        const { h, store, ctx } = await erasedSeattle();
+        const { plaintext: key } = await h.bus.call<{ ciphertext: Uint8Array }, { plaintext: string }>(
+          'credentials:envelope-decrypt',
+          ctx,
+          { ciphertext: store.values.get(`memory:forgotten-key:${ctx.agentId}`)! },
+        );
+        store.broken.decrypt = true;
+        return { h, ctx, key };
+      }
+
+      it('saves what the person asks for', async () => {
+        const { h, ctx } = await lostKey();
+
+        expect(await note(h, { ...SEATTLE, asked: true }, ctx)).toEqual({ ok: true });
+
+        expect(await openValues(h)).toEqual(['Seattle']);
+      });
+
+      it("saves nothing the person didn't ask for, and names neither memory nor key", async () => {
+        const { h, ctx, key } = await lostKey();
+
+        const refusal = await note(h, SEATTLE, ctx);
+
+        expect(refusal).toMatchObject({ ok: false });
+        expect((refusal as { message: string }).message.startsWith(PREFIX)).toBe(true);
+        expect(await openValues(h)).toEqual([]);
+        for (const said of [JSON.stringify(refusal), JSON.stringify(h.logs)]) {
+          expect(said).not.toContain('Seattle');
+          expect(said).not.toContain(key);
+        }
+      });
+
+      // A routine's turn: nobody is there to ask.
+      it("saves nothing for `asked` from a turn that may not change this memory", async () => {
+        const { h } = await lostKey();
+        const routine = h.ctx({ conversationId: CONV, source: 'routine' });
+
+        const refusal = await note(h, { ...SEATTLE, asked: true }, routine);
+
+        expect(refusal).toMatchObject({ ok: false });
+        expect((refusal as { message: string }).message.startsWith(PREFIX)).toBe(true);
+        expect(await openValues(h)).toEqual([]);
+      });
     });
   });
 
