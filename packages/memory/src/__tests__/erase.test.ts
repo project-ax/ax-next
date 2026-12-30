@@ -394,6 +394,60 @@ describe('eraseForgotten', () => {
 
     expect(env.notes()).toBe(0);
     expect(await env.values()).toEqual(['Quillfern']);
+    expect(await readNotes(env.h.bus, env.ctx(), ALL)).toBeUndefined();
+  });
+
+  it('a note left behind goes once the memory is undone and then replaced, and the value can be learned again', async () => {
+    const env = await setup({ llm: relearns('Quillfern') });
+    const id = await env.save('Quillfern');
+    await env.forget([id]);
+    breakCall(env.h, 'memory:facts:erase');
+    await env.sweep(31);
+    vi.restoreAllMocks();
+    await env.unforget([id]);
+    const newer = await env.save('Marrowgate');
+    await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [id], by: newer });
+    expect((await env.rows()).find((row) => row.id === id)?.until).toBeDefined();
+    expect(env.notes()).toBe(1);
+
+    await env.sweep(32);
+
+    expect(env.notes()).toBe(0);
+    today(32);
+    await pass(env, 'Quillfern');
+    expect((await env.rows()).filter((row) => row.until === undefined).map((row) => row.value).sort()).toEqual([
+      'Marrowgate',
+      'Quillfern',
+    ]);
+  });
+
+  it('removes a damaged note of a row that is there, and keeps one of a row that is gone', async () => {
+    const env = await setup();
+    const id = await env.save('Quillfern');
+    const there = `memory:forgotten:${AGENT}:${id}`;
+    const gone = `memory:forgotten:${AGENT}:no-such-row`;
+    for (const key of [there, gone]) env.store.values.set(key, Buffer.from('not json'));
+
+    await env.sweep(31);
+
+    expect(env.store.values.has(there)).toBe(false);
+    expect(env.store.values.has(gone)).toBe(true);
+  });
+
+  it.each([
+    ['the notes cannot be listed', 'storage:list-prefix', { when: keyStartsWith('memory:forgotten:') }],
+    ['the memory cannot be read', 'memory:facts:scan', {}],
+  ] as const)('removes no note and erases nothing when %s', async (_when, hook, opts) => {
+    const env = await setup();
+    const id = await env.save('Quillfern');
+    await env.forget([id]);
+    env.store.values.set(`memory:forgotten:${AGENT}:${id}`, Buffer.from('not json'));
+    breakCall(env.h, hook, opts);
+
+    expect(await env.sweep(31)).toEqual({ agents: 1, erased: 0, failed: 1 });
+
+    expect(env.notes()).toBe(1);
+    expect(await env.values()).toEqual(['Quillfern']);
   });
 
   it('keeps the notes of erased rows while taking back those of rows that are there', async () => {
@@ -410,7 +464,7 @@ describe('eraseForgotten', () => {
     expect(env.notes()).toBe(2);
     await env.unforget([id]);
 
-    await env.sweep(63);
+    for (const at of [63, 64, 200]) expect((await env.sweep(at)).erased).toBe(0);
 
     expect([...env.store.values.keys()].filter((key) => key.startsWith('memory:forgotten:'))).toEqual([
       `memory:forgotten:${AGENT}:${gone}`,
