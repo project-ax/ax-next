@@ -45,8 +45,10 @@ export interface PageThing {
   topic: TopicId;
   /** Finished: folded at the end of its topic. */
   over: boolean;
+  /** A memory that its name may come from has left it for good: see {@link nameStands}. Never false again. */
+  lost: boolean;
   sentences: Sentence[];
-  /** No sentence is about these: "N more". */
+  /** No sentence is about these: "N more". Also what was replaced, out of sight. */
   left: string[];
   /** Filed, not written yet: also "N more". */
   unseen: string[];
@@ -97,12 +99,13 @@ function toSentence(raw: unknown): Sentence | undefined {
 }
 
 function toThing(raw: unknown, audience: PagesAudience): PageThing | undefined {
-  if (!isRecord(raw) || !isString(raw.id) || !isString(raw.name) || typeof raw.over !== 'boolean') return undefined;
+  if (!isRecord(raw) || !isString(raw.id) || !isString(raw.name)) return undefined;
+  if (typeof raw.over !== 'boolean' || typeof raw.lost !== 'boolean') return undefined;
   const topic = topicsFor(audience).find(({ id }) => id === raw.topic)?.id;
   const sentences = listOf(raw.sentences, toSentence);
   const [left, unseen, told, aside] = [idsOf(raw.left), idsOf(raw.unseen), idsOf(raw.told), idsOf(raw.aside)];
   if (!topic || !sentences || !left || !unseen || !told || !aside) return undefined;
-  return { id: raw.id, name: raw.name, topic, over: raw.over, sentences, left, unseen, told, aside };
+  return { id: raw.id, name: raw.name, topic, over: raw.over, lost: raw.lost, sentences, left, unseen, told, aside };
 }
 
 function toForgotten(raw: unknown): PagesDoc['forgotten'][number] | undefined {
@@ -222,59 +225,78 @@ function placesIn(doc: PagesDoc): string[] {
 // What shows.
 
 /** They give nothing away. */
-const SMALL_WORDS: ReadonlySet<string> = new Set(['the', 'and', 'for', 'with', 'from', 'new', 'our', 'team']);
+const SMALL_WORDS: ReadonlySet<string> = new Set(
+  (
+    'a an and as at be by for from i in is it its me my new no not of on or our per she he the their they this to ' +
+    'team us via vs was we with you your'
+  ).split(' '),
+);
 
-/** A letter of a script that puts no space between words. */
-const UNSPACED =
-  /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|\p{Script=Thai}|\p{Script=Lao}|\p{Script=Khmer}|\p{Script=Myanmar}/u;
+/** "48,000", "48.000" and "48 000" are 48000. A date isn't one number: its parts aren't three digits long. */
+const THOUSANDS = /(?<![\p{L}\p{N}]|\d[.,'’ ])\d{1,3}([.,'’ ])\d{3}(?:\1\d{3})*(?!\d)/gu;
 
-function wordsIn(text: string): string[] {
+/** The words of a text that can give something away, so that two forms of one are the same. */
+function tellingWords(text: string): Set<string> {
   // One spelling of an accented letter: a name and a memory can come with different ones.
-  return text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const plain = text
+    .normalize('NFKC')
+    .replace(/(?<=[\p{L}\p{N}])['’]s(?![\p{L}\p{N}])/giu, '')
+    .replace(THOUSANDS, (number) => number.replace(/\D/gu, ''));
+  const words = new Set<string>();
+  for (const word of plain.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) {
+    const small = word.toLowerCase();
+    if (SMALL_WORDS.has(small)) {
+      // "US" isn't "us", and "IT" isn't "it".
+      if (word.length > 1 && word === word.toUpperCase()) words.add(word);
+    } else if (/\p{N}/u.test(word)) {
+      // 20271 and 20272 are two numbers.
+      words.add(small);
+    } else {
+      const letters = [...small];
+      if (letters.length > 4 && letters.at(-1) === 's') letters.pop();
+      words.add(letters.slice(0, 5).join(''));
+    }
+  }
+  return words;
 }
 
-const hasDigit = (word: string): boolean => /\p{N}/u.test(word);
-
-/** "takeover" and "takeovers" are one word. 20271 and 20272 are two numbers. */
-function stemOf(word: string): string {
-  return hasDigit(word) ? word : [...word].slice(0, 5).join('');
-}
-
-/** The words of a name that can give something away: a number does however short it is ("Q3", "47"). */
-function tellingWords(name: string): string[] {
-  return wordsIn(name)
-    .filter((word) => hasDigit(word) || ([...word].length >= 3 && !SMALL_WORDS.has(word)))
-    .map(stemOf);
-}
-
-/** Whether the name has a word that one of the `gone` memories has, and none of the `kept` ones. */
-function givesAway(name: string, gone: readonly string[], kept: readonly string[], rows: PageRows): boolean {
-  if (gone.length === 0) return false;
-  if (UNSPACED.test(name)) return true;
-  const wordsOf = (ids: readonly string[]): Set<string> =>
-    new Set(
-      ids.flatMap((id) => {
-        const row = rows.all.get(id);
-        return row === undefined ? [] : wordsIn(`${row.about} ${row.relation} ${row.value}`).map(stemOf);
-      }),
-    );
-  const [lost, known] = [wordsOf(gone), wordsOf(kept)];
-  return tellingWords(name).some((word) => lost.has(word) && !known.has(word));
+/** Forgotten or never right, or replaced by one that is. A successor that is gone was erased. */
+function isTakenAway(id: string, rows: PageRows): boolean {
+  const passed = new Set<string>();
+  let row = rows.all.get(id);
+  while (row !== undefined && !passed.has(row.id)) {
+    if (isForgotten(row) || isRetracted(row)) return true;
+    if (row.closedBy === undefined) return false;
+    passed.add(row.id);
+    row = rows.all.get(row.closedBy);
+    if (row === undefined) return true;
+  }
+  return false;
 }
 
 /**
- * "Harrow takeover" gives the takeover away after it was forgotten, so what a
- * forgotten or never-right memory says must be in a live one too. Not to be
- * asked about a thing with no live memory: that one waits for Undo, or for the
- * 30 days.
+ * "Harrow takeover" gives the takeover away after it was forgotten. A model made
+ * the name from the memories that were there, in its own words. So once one of
+ * them was taken away, or left for good (`lost`), only what the page shows
+ * vouches for the name: every word of it must be in a live memory, its own or a
+ * told one. Not in a search-only one, which no page may repeat. A word that isn't
+ * found, in whatever language, costs the thing a new name and nothing else.
+ *
+ * Not asked about a thing with nothing of its own live: its name is on no page,
+ * and it waits for an Undo.
  */
 export function nameStands(thing: PageThing, rows: PageRows): boolean {
-  const ids = allIn(thing);
-  const takenAway = ids.filter((id) => {
-    const row = rows.all.get(id);
-    return row !== undefined && (isForgotten(row) || isRetracted(row));
-  });
-  return !givesAway(thing.name, takenAway, ids.filter((id) => rows.live.has(id)), rows);
+  const isLive = (id: string): boolean => rows.live.has(id);
+  const own = ownIn(thing).filter(isLive);
+  if (own.length === 0) return true;
+  if (!thing.lost && !allIn(thing).some((id) => isTakenAway(id, rows))) return true;
+  const said = new Set(
+    [...own, ...thing.told.filter(isLive)].flatMap((id) => {
+      const { about, relation, value } = rows.all.get(id)!;
+      return [...tellingWords(`${about} ${relation} ${value}`)];
+    }),
+  );
+  return [...tellingWords(thing.name)].every((word) => said.has(word));
 }
 
 export interface ShownThing {
@@ -315,7 +337,7 @@ export function workIn(
   rows: PageRows,
 ): { fresh: string[]; typed: string[]; toPart: string[]; toWrite: string[] } {
   const isLive = (id: string): boolean => rows.live.has(id);
-  const toPart = doc.things.filter((thing) => allIn(thing).some(isLive) && !nameStands(thing, rows));
+  const toPart = doc.things.filter((thing) => !nameStands(thing, rows));
   const others = doc.things.filter((thing) => !toPart.includes(thing));
   const placed = new Set(placesIn({ ...doc, things: others }));
   // Written before one of its memories came back, or went.
@@ -378,7 +400,8 @@ function foldName(name: string): string {
 
 /**
  * A place for each id that has none yet and wasn't taken back meanwhile. A name
- * some thing already has, a hidden one too, is that thing.
+ * some thing already has, a hidden one too, is that thing. A topic that these
+ * pages don't have is none: a shared agent has no "About you".
  */
 export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: PageRows): PagesDoc {
   const settled = new Set([...placesIn(doc), ...doc.undone]);
@@ -389,18 +412,23 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
     aside: [...thing.aside],
   }));
   const loose = [...doc.loose];
+  /** Names that may come from a memory that isn't let in. */
+  const refused = new Set(
+    [...homes].flatMap(([id, home]) => (settled.has(id) && home !== 'search' && 'name' in home ? [foldName(home.name)] : [])),
+  );
   const thingFor = (home: Exclude<Home, 'search'>): PageThing | undefined => {
     if ('thing' in home) return things.find(({ id }) => id === home.thing);
     const { name, topic } = home;
     const known = things.find((thing) => foldName(thing.name) === foldName(name));
     if (known !== undefined) return known;
-    const made = { id: randomUUID(), name, topic, over: false, sentences: [], left: [], unseen: [], told: [], aside: [] };
+    const lost = refused.has(foldName(name));
+    const made = { id: randomUUID(), name, topic, over: false, lost, sentences: [], left: [], unseen: [], told: [], aside: [] };
     things.push(made);
     return made;
   };
   for (const [id, home] of homes) {
     if (settled.has(id)) continue;
-    if (home === 'search') {
+    if (home === 'search' || ('topic' in home && !topicsFor(doc.audience).some((topic) => topic.id === home.topic))) {
       loose.push(id);
       continue;
     }
@@ -435,35 +463,33 @@ export function written(
     const by = rows.all.get(id)?.closedBy;
     return by !== undefined && !undone.has(by);
   };
-  // What was replaced leaves the thing, or hidden sentences would pile up.
-  const stays = (id: string): boolean => about.has(id) || !isReplaced(id);
   const notSeen = (id: string): boolean => !about.has(id);
 
-  const next = inThing(doc, thing, (old) => {
+  return inThing(doc, thing, (old) => {
     const own = new Set(ownIn(old));
     /** Those of `seen` that are still in the thing, and have no new place yet. */
     const open = new Set(seen.filter((id) => own.has(id)));
     const isOlder = ({ ids }: Sentence): boolean => !ids.some((id) => about.has(id) || isReplaced(id));
     const sentences = old.sentences.filter(isOlder);
-    const unseen = old.sentences.filter((sentence) => !isOlder(sentence)).flatMap(({ ids }) => ids.filter(notSeen));
+    const gone = old.sentences.filter((sentence) => !isOlder(sentence));
+    const waiting = [...old.unseen, ...gone.flatMap(({ ids }) => ids)].filter(notSeen);
     for (const { text, ids } of answer?.sentences ?? []) {
       // Each id is taken once, whatever the answer says.
       const here = ids.filter((id) => open.delete(id));
       // One of them has left meanwhile: it was erased, taken back, or is for search only.
-      if (here.length < ids.length) unseen.push(...here);
+      if (here.length < ids.length) waiting.push(...here);
       else if (here.length > 0) sentences.push({ text, ids: here });
     }
     return {
       ...old,
       over: answer?.over ?? old.over,
       sentences,
-      left: [...old.left.filter(notSeen), ...open].filter(stays),
-      unseen: [...old.unseen.filter(notSeen), ...unseen].filter(stays),
-      told: old.told.filter(stays),
-      aside: old.aside.filter(stays),
+      // What was replaced loses its sentence, or hidden ones would pile up. It never
+      // leaves the thing: the name can come from it, and an Undo brings it back.
+      left: [...old.left.filter(notSeen), ...open, ...waiting.filter(isReplaced)],
+      unseen: waiting.filter((id) => !isReplaced(id)),
     };
   });
-  return typedWithPlace(next);
 }
 
 /**
@@ -500,12 +526,19 @@ export function corrected(
   return { ...inThing(doc, thing.id, (one) => ({ ...one, [list]: [...one[list], ...saved] })), typed };
 }
 
-/** The Undo of a correction. */
+/**
+ * The Undo of a correction. One that is still waiting for its check was put into
+ * a thing that had its name already, so that name can't come from it.
+ */
 export function takenBack(doc: PagesDoc, saved: readonly string[]): PagesDoc {
   const gone = new Set(saved);
+  const typed = new Set(doc.typed);
   return typedWithPlace({
     ...doc,
-    things: doc.things.map((thing) => leaving(thing, gone)),
+    things: doc.things.map((thing) => ({
+      ...leaving(thing, gone),
+      lost: thing.lost || allIn(thing).some((id) => gone.has(id) && !typed.has(id)),
+    })),
     loose: doc.loose.filter((id) => !gone.has(id)),
     undone: [...new Set([...doc.undone, ...saved])],
   });
@@ -551,20 +584,17 @@ export function unforgot(doc: PagesDoc, ids: readonly string[]): PagesDoc {
   };
 }
 
-/** These memories are erased. `rows` still has them, to see which names only they explain. */
-export function without(doc: PagesDoc, ids: ReadonlySet<string>, rows: PageRows): PagesDoc {
+/** These memories are erased. */
+export function without(doc: PagesDoc, ids: ReadonlySet<string>): PagesDoc {
   const stays = (id: string): boolean => !ids.has(id);
-  const explained = doc.things.filter((thing) => {
-    const all = allIn(thing);
-    return givesAway(thing.name, all.filter((id) => ids.has(id)), all.filter(stays), rows);
-  });
-  const left = partThings(doc, explained.map(({ id }) => id));
   return typedWithPlace({
-    ...left,
-    things: left.things.map((thing) => leaving(thing, ids)).filter((thing) => allIn(thing).length > 0),
-    loose: left.loose.filter(stays),
-    undone: left.undone.filter(stays),
-    forgotten: left.forgotten
+    ...doc,
+    things: doc.things
+      .map((thing) => ({ ...leaving(thing, ids), lost: thing.lost || !allIn(thing).every(stays) }))
+      .filter((thing) => allIn(thing).length > 0),
+    loose: doc.loose.filter(stays),
+    undone: doc.undone.filter(stays),
+    forgotten: doc.forgotten
       .map((entry) => ({ ...entry, ids: entry.ids.filter(stays) }))
       .filter((entry) => entry.ids.length > 0),
   });

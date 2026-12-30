@@ -247,7 +247,7 @@ Rules:
 **Files:**
 - Create: `packages/memory/src/{pages-topics,pages-doc}.ts`
 - Modify: `packages/memory/src/facts-scan.ts` (move `readAllRows` here from `plugin.ts:2459` and export it)
-- Test: `packages/memory/src/__tests__/pages-doc.test.ts`
+- Test: `packages/memory/src/__tests__/{pages-doc,pages-doc-random}.test.ts`
 
 **Interfaces, produced:**
 ```ts
@@ -265,8 +265,9 @@ export interface PageThing {
   name: string;
   topic: TopicId;
   over: boolean;                                // finished: folded at the end of its topic
+  lost: boolean;                                // a memory its name may come from has left it for good; never false again
   sentences: { text: string; ids: string[] }[];
-  left: string[];                               // no sentence is about these: "N more"
+  left: string[];                               // no sentence is about these: "N more"; also what was replaced, hidden
   unseen: string[];                             // filed, not written yet: also "N more"
   told: string[];
   aside: string[];                              // search only, but forgotten with the thing
@@ -309,7 +310,7 @@ export function takenBack(doc: PagesDoc, saved: readonly string[]): PagesDoc;
 export function checkedTyped(doc: PagesDoc, ids: readonly string[], offPage: ReadonlySet<string>): PagesDoc;
 export function forgotThing(doc: PagesDoc, thing: string, ids: readonly string[], at: string): PagesDoc;
 export function unforgot(doc: PagesDoc, ids: readonly string[]): PagesDoc;
-export function without(doc: PagesDoc, ids: ReadonlySet<string>, rows: PageRows): PagesDoc;
+export function without(doc: PagesDoc, ids: ReadonlySet<string>): PagesDoc;
 ```
 - Key: `memory:pages:<encodeURIComponent(agentId)>`. Read it the way `recall-receipts.ts` reads its document: field by field, and anything odd makes the whole document unreadable. Write through its `inWriteOrder(bus, key, …)`, reading again inside it. It holds ids, names and sentences, never a memory's text.
 
@@ -331,19 +332,25 @@ What shows (`shown`):
 - A sentence shows while **every** memory behind it is live. The first four that do are `sentences`. `more` is every other live own memory, newest first.
 - No sentence shows, and there are live own memories: the four newest become `sentences` without a `text`, the others `more`.
 
-`nameStands`: take the words of the name with 3 letters or more, without `the and for with from new our team`, by their first five letters, any case, and every word with a digit in it, compared whole. Each one that a forgotten or never-right memory of the thing has (in subject, relation or value) must be in a live one too. A name with letters of a script that has no spaces between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar) can't be compared like that: it doesn't stand as soon as a memory of the thing is forgotten or never right. A thing with no live memory isn't asked: it waits for Undo or for the 30 days.
+`nameStands`: once something was taken away from a thing, **every** word of its name must be in a memory the page shows. Not only the words that the lost one had: a model writes "acquisition" for "takeover", and what an erased one said is nowhere any more. Each part closes a way around that was found by search, so don't shorten it:
+- *Taken away*: the thing is `lost`; or one of its memories, or a row its chain of `closedBy` leads to, is forgotten or never right (whoever forgets the correction means the old words too); or that chain leads to a row that isn't there (it was erased). An id of the thing itself that the rows don't know is not: it was saved after they were read.
+- *A memory the page shows*: live, and the thing's own or told. Not a search-only one, which no page may repeat, and not a replaced one, which nobody sees.
+- *Words*: all but the small ones (`the and for with from new our team a an of to in on at by or as is it its we us my vs via per` and the like), however short: "Series B", "HR". A small word in capitals counts, or "US" would pass as "us". Without a digit: less one final "s" when more than three letters are left, then the first five letters, so "deals" is "deal". With a digit: whole, or 20271 would pass as 20272, and without the separators between groups of thousands, or "48 seats" would vouch for "48,000". A date keeps its parts. The same for every script: what can't be matched costs a new name, nothing else.
+- A thing with no live own memory isn't asked: its name is on no page, and parting it would leave its Undo nowhere to go.
+
+`lost` is for what no row can tell later. `without` and `takenBack` set it when they take any memory out, and `fileNew` for a thing with a new name when one of the memories it was made from isn't let in. Only `takenBack` of a memory still in `typed` doesn't: the name is older than that one. Nothing clears it but parting, because nothing can tell that the name is harmless by now.
 
 `workIn`: `fresh` is every live memory with no place, and those of the things in `toPart` (things whose name doesn't stand). `typed` is those of `doc.typed` that are live. `toWrite` is every other thing with a live id in `unseen`, or with a sentence of which only some memories are live.
 
 The changes. In all of them: a thing that isn't there any more changes nothing, and the next pass takes its memories. **A sentence never loses only some of its memories: when one leaves, the sentence goes and the others move to `unseen`.** Only ids with a place are in `typed`. A pass hands in the rows it read at its start, so people have changed things since: an id those rows don't know was saved later, and is neither live nor replaced; and *replaced* means closed by a memory that isn't in `undone`, or an Undo pressed while a model writes would lose the old sentence.
 - `partThings`: the things go, and their memories have no place any more.
-- `fileNew`: an id that has a place, or is in `undone`, stays as it is. Told goes to `told`, the rest to `unseen`, `aside: true` to `aside`, `'search'` to `loose`. A `name` that a thing already has (any case, quotes ignored, hidden things too) goes into that thing.
-- `written`: `seen` are the ids the answer is about. Those still in the thing get the places it says; with `undefined` (no usable answer) they are `left`. A sentence on an id that has left meanwhile (erased) isn't taken, and its other ids are `unseen`. An older sentence with none of `seen` stays, in front, unless one of its memories was replaced: it was typed meanwhile, or waits for Undo. The other older ones go, and their ids that aren't in `seen` are `unseen`. Last, an id that isn't in `seen` and whose memory was replaced leaves the thing, or hidden sentences would pile up.
+- `fileNew`: an id that has a place, or is in `undone`, stays as it is. Told goes to `told`, the rest to `unseen`, `aside: true` to `aside`, `'search'` to `loose`, and so does a topic this audience doesn't have: a thing under it would make the whole document unreadable. A `name` that a thing already has (any case, quotes ignored, hidden things too) goes into that thing.
+- `written`: `seen` are the ids the answer is about. Those still in the thing get the places it says; with `undefined` (no usable answer) they are `left`. A sentence on an id that has left meanwhile (erased) isn't taken, and its other ids are `unseen`. An older sentence with none of `seen` stays, in front, unless one of its memories was replaced: it was typed meanwhile, or waits for Undo. The other older ones go, and their ids that aren't in `seen` are `unseen`. What was replaced loses its sentence, or hidden ones would pile up, and its id moves to `left`. It never leaves the thing: the name can come from it, and an Undo finds it there.
 - `corrected`: when `old` covers a whole sentence, a new one with `text` and `saved` goes right after it, and the old one stays, hidden. Otherwise `saved` goes to the list the first `old` with a place is in: `left` and `unseen` stay there, part of a sentence means `unseen`, `told` means `left`, `aside` and `loose` stay. All but the last two are added to `typed`. No place at all: nothing.
-- `takenBack`: the ids leave their places and join `undone`.
+- `takenBack`: the ids leave their places and join `undone`; see `lost`.
 - `checkedTyped`: the ids leave `typed`. Those in `offPage` move to `aside`, with the other typed ones of the same sentence: they were saved with the same words.
 - `forgotThing` adds an entry with the thing's name. `unforgot` drops every entry that holds one of the ids, and takes the ids out of `undone`: a live memory that `fileNew` refuses would be new work in every pass, for good.
-- `without`: first a thing is parted when its name has a word (as in `nameStands`) that a memory in `ids` has and none of those that stay, or when it has letters of a script without spaces and loses any memory. Then the ids leave every list, and empty things and entries go.
+- `without`: the ids leave every list, and empty things and entries go. It parts nothing: a thing that lost one is `lost`, and `workIn` finds it when its name doesn't stand.
 
 - [ ] **Step 1: Write the failing tests.** A helper builds rows by hand. Names and assertions:
 
@@ -358,7 +365,10 @@ it('a sentence goes when one of its memories does, and comes back with it', () =
   - `nothing written yet`: six ids in `unseen` show the four newest without a `text`, `more` has two.
   - `an old value said again isn't live`: a slot row that `rementionedSlotRows` hides is in no `shown`.
   - `the name goes with what gave it away`: "Harrow takeover", `a` = "harrow | plan | takeover by Quillbrook" forgotten, `b` = "harrow | renewal | March". `shown` is undefined, and `workIn` has the thing in `toPart` and `b` in `fresh`. With the name "Harrow", it shows.
-  - `a name in a script without spaces`: "収購計画" with one of two memories forgotten doesn't show, and the other is in `fresh`. Filed again it shows, and `workIn` is empty.
+  - `goes with the only memory that says so`, a table of names: "Harrow M&A", "Series B", "US launch", "해로우 인수", "収購計画", "Harrow deals" (a deal), "Harrow hiring" (we hire), "Harrow £48,000" beside 48 seats and £12,000, "Budget 2027". Filed again under the same name it shows, and `workIn` is empty.
+  - `only what the page shows vouches for a word`: a told one does; a search-only one and a replaced one don't.
+  - `counts a memory that was replaced by one that was taken away`: corrected, then forgotten, before and after a `written`; and with the correction erased.
+  - `lost`: after `without`, after `takenBack` (not while the memory is in `typed`, but again once its thing was parted), after `fileNew` with one in `undone`; and still after every other change.
   - `an answer from before a Forget`: `written(doc, id, ['a', 'c'], { sentences: [{ text: 'X', ids: ['a'] }, …] }, rows)` with `a` forgotten: X doesn't show. It does once `a` is live again.
   - `typed while the pass was writing`: `corrected`, then `written` with the older `seen` and four sentences. The typed one shows, first.
   - `Undo while it is being written`: `corrected(doc, ['c'], ['n'], …)`, `takenBack(doc, ['n'])`, then `written` without `c` in `seen` and with rows from before the Undo, where `n` has closed `c`. With today's rows c's sentence shows, and `workIn` is empty.
@@ -367,11 +377,11 @@ it('a sentence goes when one of its memories does, and comes back with it', () =
   - `taken back, then un-forgotten`: it is in `fresh`, and `fileNew` gives it a place.
   - `erased while it was being written`: `without` a, then `written` with a sentence on `a` and `b`. The sentence isn't there, `a` has no place, `b` is in `unseen`.
   - `brought back`, for a sentence on `a` and `b`: `a` is forgotten, `written` runs with `b`, `a` is live again. Then `a` is in `more` and the thing in `toWrite`. Without the `written` in between, the sentence is back and `toWrite` is empty. For a sentence on `a` alone it is back in both cases.
-  - `hidden sentences don't pile up`: a memory replaced three times, with a `written` after each. One sentence, and none of the older ids.
+  - `hidden sentences don't pile up`: a memory corrected twelve times, with a `written` after each. One sentence, the older ids in `left`, none of them in `shown`, and no id twice.
   - `corrected`: a whole sentence; half of one; one in `left`, in `told`, in `aside`; one with no place. Then `takenBack` gives a `shown` equal to the first one. Two saved together, and one of them private: both are in `aside`.
   - `the same thing again`: `{ name: '“fellside”' }` goes into Fellside, also when all of it is forgotten.
-  - `without`: a `forgotten` entry with nothing left goes, `undone` loses the id. "Harrow takeover" is parted when the takeover is erased, also when nothing in it is live.
-  - `whatever happens in between`: 2,000 rounds of random changes from a seeded generator: add, replace, forget, un-forget, never right, correct and its Undo, forget a thing, erase, check, file, write. Filings and writes start before other changes, end after them, and use the rows from their start. Erase only what was closed before those began, and un-forget a memory that was taken back only while none is out (the app never offers it). After each: no id in two lists; none in `typed` without a place; no live or forgotten id lost, except by `partThings`, `takenBack` and `without`; an erased id never back; every sentence on exactly the memories it was written from. At the end three passes that nobody disturbs: `workIn` is empty and every live memory has a place, because work that never ends costs money on every visit. (The rules above held in a throwaway model, 120 seeds of 4,000 changes. Earlier wordings broke in eight ways, so don't shorten one.)
+  - `without`: a `forgotten` entry with nothing left goes, `undone` loses the id. "Harrow takeover" doesn't show once the takeover is erased, and is in `toPart`. With its last memory a thing goes, name and all.
+  - `whatever happens in between`: 2,000 rounds of random changes from a seeded generator: add, replace, forget, un-forget, never right, correct and its Undo, forget a thing, erase, check, file, write. Filings and writes start before other changes, end after them, and use the rows from their start. Erase only what was closed before those began, and un-forget a memory that was taken back only while none is out (the app never offers it). After each: no id in two lists; none in `typed` without a place; no id lost, except by `partThings`, `takenBack` and `without`; no thing with a sentence has a word in its name that something taken away gave it and that no live own or told memory has, by the test's own list of what each text means; an erased id never back; every sentence on exactly the memories it was written from. It is in a file of its own, `pages-doc-random.test.ts`. At the end passes that nobody disturbs, until three in a row part nothing; none parts a thing that one of them made, `workIn` is empty and every live memory has a place, because work that never ends costs money on every visit. (The rules above held in a throwaway model, 120 seeds of 4,000 changes. Earlier wordings broke in eight ways, so don't shorten one.)
   - `a document that is damaged, of another version or for another audience reads as none`, and `two changes at once both land`.
 - [ ] **Step 2: Run them.** `pnpm --filter @ax/memory exec vitest run src/__tests__/pages-doc.test.ts`. Expected: FAIL, module not found.
 - [ ] **Step 3: Implement.**
@@ -571,8 +581,8 @@ export function sortPages(bus: HookBus, ctx: AgentContext, access: MemoryAccess,
 - `pagesModel(facts: Record<string, { page: string; thing?: string }>, say?)` in `pages-model.ts` answers all seven prompts from a table keyed by a memory's value: `page` is a topic's name, `private`, `daily` or `nowhere`. It writes one sentence per note, "About <value>.", unless `say` answers something else.
 
 The pass:
-1. Read the document **first**, then all rows (`readAllRows`), which serve the whole pass. None for this audience: save an empty one. Every later save goes through `changePagesDoc`, and does nothing when the document is gone or is for another audience by then. Ids of the document just read that no row has were erased: `without`. In the other order, a correction saved between the two reads would look erased. Then part the things in `toPart`.
-2. **Check** the newest 400 of `fresh`, and all of `typed`, 38 to a call. The first 38 go alone: a model that isn't there, or talks nonsense, then costs one chunk and not four. Off the page: `private`, `daily`, on a shared agent also `nowhere`, and every one without an answer. Of the typed ones, which a person put there, only the `private` ones and those without an answer (`checkedTyped`).
+1. Read the document **first**, then all rows (`readAllRows`), which serve the whole pass. None for this audience: save an empty one. Every later save goes through `changePagesDoc`, and does nothing when the document is gone or is for another audience by then. Ids of the document just read that no row has were erased: `without`. In the other order, a correction saved between the two reads would look erased. Then part the things in `toPart`: also those that `without` just made `lost`. `fresh` and `typed` are read here, once: after the check another name may no longer stand, and that thing is for the next pass.
+2. **Check** the newest 400 of `fresh`, and all of `typed`, 38 to a call. The first 38 go alone: a model that isn't there, or talks nonsense, then costs one chunk and not four. Off the page: `private`, `daily`, on a shared agent also `nowhere`, and every one without an answer. Of the typed ones, which a person put there, only the `private` ones and those without an answer (`checkedTyped`). All typed ones with the same words go to one `checkedTyped` call, or half of what one sentence was saved as could stay on the page.
 3. **A home** for each one that may show:
    - It replaced a memory that is in a thing (`old.closedBy === id`): that thing. No call.
    - Otherwise `HOME`, 60 to a call, against every thing that shows. `says` is the first two sentences that show, or the two newest memories, 120 characters each. No things yet: skip it.
@@ -717,7 +727,7 @@ Both hooks start like the others, with `rejectPrivilegeFields`, and join the tab
 - `assertMayChangeMemory`. An unknown thing, or one that doesn't show, is `invalid-payload`.
 - Take the loop out of `memory:forget` as `forgetRows(ctx, access, ids, alsoIfReopened?: ReadonlySet<string>): Promise<string[]>`, which answers every id it closed. Use it for both. Here: the live memories of all five lists, and as `alsoIfReopened` every row whose chain of `closedBy` leads to one of them. Then `forgotThing`.
 
-Wire it up in `plugin.ts`: `onFactsChanged` also calls `worker.soon`. `memory:correct` calls `corrected`, then `worker.now`. `memory:uncorrect` calls `takenBack`, on an empty document when there is none for this audience, so the list never shows what was only taken back. It gets only the ids the store really took back (`reverted`), which `takeBack` in correction.ts has to hand out: one the store left alone is still live, `fileNew` would refuse it, and it would be new work in every pass. `memory:unforget` calls `unforgot` with every id the store opened again (`reinstated`), copies included: one left out can be live and still in `undone`, so refused and new work in every pass too. `shutdown` stops the worker. A memory change that worked never fails because the document couldn't be written: log `memory_pages_write_failed` and go on; the next pass files it.
+Wire it up in `plugin.ts`: `onFactsChanged` also calls `worker.soon`. `memory:correct` calls `corrected`, then `worker.now`. `memory:uncorrect` calls `takenBack`, on an empty document when there is none for this audience, so the list never shows what was only taken back. It gets only the ids the store really took back (`reverted`), which `takeBack` in correction.ts has to hand out: one the store left alone is still live, `fileNew` would refuse it, and it would be new work in every pass. After the check `takenBack` makes the thing `lost`, so its name may have to go: then the thing is on no page until the next pass, and a visit starts one. `memory:unforget` calls `unforgot` with every id the store opened again (`reinstated`), copies included: one left out can be live and still in `undone`, so refused and new work in every pass too. `shutdown` stops the worker. A memory change that worked never fails because the document couldn't be written: log `memory_pages_write_failed` and go on; the next pass files it.
 
 - [ ] **Step 1: Write the failing tests**
   - `forget it and it is gone everywhere`: forget one memory behind a sentence. Its value and the sentence are nowhere in `JSON.stringify` of `topics`, `memory:recall` finds nothing, the export has nothing, and the sentence is in `forgotten`. `memory:unforget`: the answer equals the first one.
@@ -749,14 +759,14 @@ Needs step 3 (`feat/erase-forgotten`) on this branch: `packages/memory/src/erase
 
 **Interfaces**
 - Consumes: step 3's list. Its members have the shape `(bus: HookBus, ctx: AgentContext, agentId: string, ids: ReadonlySet<string>) => Promise<void>` and run **before** the rows are erased, under `{ agentId, userId: 'system' }`.
-- Produces: `dropFromPages(bus, ctx, agentId, ids): Promise<void>` in `pages-doc.ts`, third in that list: reads the agent's rows with `scanFacts(bus, ctx, {})` and applies `without`. The ids can be replaced and never-right rows too. No document: nothing. It starts no pass: that would be charged to `system`.
+- Produces: `dropFromPages(bus, ctx, agentId, ids): Promise<void>` in `pages-doc.ts`, third in that list: applies `without`. It needs no rows: a thing that loses one is `lost`, and its name shows only while live memories say every word of it. The ids can be replaced and never-right rows too. No document: nothing. It starts no pass: that would be charged to `system`.
 - `agents:deleted` also calls `worker.drop(agentId)`, then `await deletePagesDoc(…)`. It doesn't wait for a call that is out: whoever deletes the agent would wait too.
 - Recently forgotten takes its 30 days from step 3's `KEEP_FORGOTTEN_DAYS`. A memory step 3 keeps longer isn't in `ids`, so its hidden sentence stays in the document as long as it does.
 
 - [ ] **Step 1: Write the failing tests**
   - `after 30 days nothing is left of it`: a sentence on two memories, one of them forgotten 31 days ago. After the sweep, search every stored byte (rows, key-value) for its value and for the sentence: not there. The other memory shows under "N more", and the next pass writes the thing again.
   - `a thing forgotten whole`: its name, its sentences and its entry in `forgotten` are gone.
-  - `a name only the erased memory explains goes with it`.
+  - `a name only the erased memory explains goes with it`: right after the sweep the thing is on no page, also when a search-only memory has the word; the next pass gives the others a new name, and then the old one is nowhere in the stored bytes.
   - `Undo on day 29 still brings back the sentence`.
   - `an agent deleted during a pass leaves no document`.
   - `the document can't be written`: the rows aren't erased this time, and the next sweep does both.
