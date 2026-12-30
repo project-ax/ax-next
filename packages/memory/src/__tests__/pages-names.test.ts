@@ -43,6 +43,7 @@ describe('the name of a thing', () => {
     ['HARROW renewals', true, 'any case, and one "s" more or less'],
     ['The new Harrow team', true, 'small words give nothing away'],
     ['A Harrow renewal', true, 'also with a capital'],
+    ['Harrow and a renewal', true, 'nor in the middle'],
     ['Harrow’s renewal', true, 'nor does a possessive'],
     ['Harrow takeover', false, 'only the forgotten one says it'],
     ['Harrow acquisition', false, 'a word no memory has can be another word for it'],
@@ -76,6 +77,18 @@ describe('the name of a thing', () => {
     ['Harrow £48,000', 'harrow | price | £48,000', 'harrow | seats | 48, at £12,000'],
     ['Harrow 48 000 kr', 'harrow | price | 48 000 kr', 'harrow | seats | 48, room 000, kr'],
     ['Harrow and Am\u00e9lie', 'harrow | contact | Ame\u0301lie', 'harrow | contact | Amir'],
+    // Words that only begin alike. In a script without spaces that can be the whole name.
+    ['プロジェクト中止', 'プロジェクト | 計画 | 中止', 'プロジェクト | 期限 | 三月'],
+    ['โครงการซื้อกิจการ', 'โครงการ | แผน | ซื้อกิจการ', 'โครงการ | กำหนด | มีนาคม'],
+    ['Harrow complaint', 'harrow | support | a complaint', 'harrow | setup | complete since May'],
+    ['Priya interview', 'priya | plan | an interview at Quillbrook', 'priya | task | the internal audit'],
+    ['Personalabbau', 'personal | plan | Personalabbau im Mai', 'personal | leitung | Priya'],
+    ['Harrow acquisition', 'harrow | plan | an acquisition', 'harrow | note | Quillbrook acquires it'],
+    ['Harrow loss', 'harrow | sale | at a loss', 'harrow | note | they lose a day'],
+    ['Harrow ring', 'harrow | office | on the ring road', 'harrow | logo | in red'],
+    // One capital letter is a word too, but not the first one of a sentence.
+    ['Series A', 'round | note | the Series A is in May', 'round | series | A long one. A second begins, in a series a year long'],
+    ['Harrow Phase I', 'harrow | plan | Phase I ends in May', 'harrow | phase | I think it is over, as I said'],
   ])('%s goes with the only memory that says so', (name, says, other) => {
     const rows = [row('a', 1, says), row('b', 2, other)];
     const filed = named(name);
@@ -99,7 +112,12 @@ describe('the name of a thing', () => {
     ['Harrow 1,250,000.50', 'harrow | price | 1.250.000,50'],
     ['Harrow 2027', 'harrow | signed | 12.05.2027'],
     ['Harrow 2027', 'harrow | signed | 05.2027'],
-    ['Harrow acquisition', 'harrow | note | Quillbrook acquires it'],
+    ['Harrow complaints', 'harrow | note | a complaint'],
+    ['Harrow deals', 'harrow | note | dealing with it'],
+    ['Harrow moving', 'harrow | note | they moved'],
+    ['Harrow moves', 'harrow | note | a move'],
+    ['Harrow hiring', 'harrow | note | we hire in June'],
+    ['Harrow Series A', 'harrow | note | the series A round'],
     ['Harrow US', 'harrow | office | in the US'],
     ['収購計画', 'harrow | 収購計画 | March'],
     ['Harrow and Am\u00e9lie', 'harrow | contact | Ame\u0301lie'],
@@ -163,6 +181,50 @@ describe('the name of a thing', () => {
       expect(workIn(filed, rowsOf(HARROW))).toEqual(NOTHING);
     });
 
+    describe('or one that was learned again, and then forgotten', () => {
+      // Corrected to a merger. A later chat learned the takeover again, and there somebody forgot it.
+      const m = row('m', 3, 'harrow | plan | a merger with Quillbrook');
+      const f = row('f', 4, 'harrow | plan | Takeover by Quillbrook.');
+      const other = thingOf({ name: 'Quillbrook', left: ['f'] });
+
+      it.each([
+        ['and has no place yet', {}],
+        ['search only, and about none of the things', { loose: ['f'] }],
+        ['search only, and about this one', docOf(thingOf({ id: 'h', name: '', left: ['a', 'm'], aside: ['f'] }))],
+        ['in another thing', docOf(thingOf({ id: 'h', name: '', left: ['a', 'm'] }), other)],
+      ] as [string, Partial<PagesDoc>][])('%s', (_what, part) => {
+        const filed = (name: string): PagesDoc => {
+          const before = { ...named(name, { left: ['a', 'm'] }), ...part };
+          return { ...before, things: before.things.map((one) => (one.id === 'h' ? { ...one, name } : one)) };
+        };
+        const learned = rowsOf([...HARROW, m, f], { replaced: { a: 'm' } });
+        const forgotten = rowsOf([...HARROW, m, f], { replaced: { a: 'm' }, forgotten: ['f'] });
+        expect(show(filed('Harrow takeover'), learned)).toBeDefined();
+        expect(show(filed('Harrow takeover'), forgotten)).toBeUndefined();
+        expect(workIn(filed('Harrow takeover'), forgotten).toPart).toEqual(['h']);
+        expect(show(filed('Harrow merger'), forgotten)).toBeDefined();
+      });
+
+      it('also when the one it was corrected to was corrected too', () => {
+        const rows = [...HARROW, m, f, row('l', 5, 'harrow | plan | nothing in the end')];
+        // First to the merger, then to the takeover, and that is what was learned again.
+        const now = { replaced: { m: 'a', a: 'l' }, forgotten: ['f'] };
+        expect(show(named('Harrow merger', { left: ['m', 'b'] }), rowsOf(rows, now))).toBeUndefined();
+      });
+
+      it('and after the Undo of a correction back to it: the store keeps that like a Forget', () => {
+        const back = corrected(named('Harrow takeover', { left: ['a', 'm'] }), ['m'], ['f'], 'Quillbrook takes over.');
+        const rows = rowsOf([...HARROW, m, f], { replaced: { a: 'm' }, forgotten: ['f'] });
+        expect(show(takenBack(back, ['f']), rows)).toBeUndefined();
+        expect(show(takenBack(back, ['f']), rowsOf([...HARROW, m], { replaced: { a: 'm' } }))).toBeDefined();
+      });
+
+      it('but not one that somebody saved on purpose after that', () => {
+        const rows = [HARROW[1]!, row('a', 6, 'harrow | plan | takeover by Quillbrook', { until: day(7), closedBy: 'l' }), row('l', 7, 'harrow | plan | a merger'), { ...f, until: day(5) }];
+        expect(show(named('Harrow takeover', { left: ['a', 'b', 'l'] }), rowsOf(rows))).toBeDefined();
+      });
+    });
+
     it('in a circle, which no store makes, it ends', () => {
       expect(show(named('Harrow takeover'), rowsOf(HARROW, { replaced: { a: 'a' } }))).toBeDefined();
     });
@@ -179,6 +241,23 @@ describe('the name of a thing', () => {
       expect(workIn(next, left)).toEqual({ ...NOTHING, fresh: ['b'] });
       expect(without(named('Harrow'), new Set(['a']), left)).toEqual(named('Harrow', { left: ['b'], lost: true }));
       expect(without(named('Harrow takeover'), new Set(['x']), rowsOf(HARROW))).toEqual(named('Harrow takeover'));
+    });
+
+    it('and all of it is forgotten: the name waits for the Undo while one of these says it', () => {
+      const all = { forgotten: ['a', 'b'] };
+      const hidden = forgotThing(named('Harrow takeover', { lost: true }), 'h', ['a', 'b'], day(20));
+      expect(workIn(hidden, rowsOf(HARROW, all))).toEqual(NOTHING);
+      expect(without(hidden, new Set(), rowsOf(HARROW, all))).toEqual(hidden);
+      expect(show(unforgot(hidden, ['a', 'b']), rowsOf(HARROW))).toBeDefined();
+      // Of these two only `a` does, and the other one is back alone.
+      expect(workIn(hidden, rowsOf(HARROW, { forgotten: ['a'] })).toPart).toEqual(['h']);
+      // Not one for search only.
+      const aside = named('Harrow takeover', { lost: true, left: ['b'], aside: ['a'] });
+      expect(workIn(aside, rowsOf(HARROW, all)).toPart).toEqual(['h']);
+      // Nor one that was replaced, or never right.
+      for (const now of [{ neverRight: ['a'] }, { replaced: { a: 'b' } }]) {
+        expect(workIn(hidden, rowsOf(HARROW, { ...now, forgotten: ['b'] })).toPart).toEqual(['h']);
+      }
     });
 
     it.each([

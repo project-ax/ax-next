@@ -63,13 +63,18 @@ const MEANINGS: Readonly<Record<string, { named: readonly string[]; said: readon
   // These two begin alike.
   invoice: { named: ['4829117'], said: ['no. 4829117'] },
   nextInvoice: { named: ['4829118'], said: ['no. 4829118'] },
-  // The second has an ending: one word to a reader, another one to a program.
-  purchase: { named: ['인수'], said: ['인수', '인수를'] },
+  // These begin alike too, and say different things.
+  complaint: { named: ['complaint', 'Complaints'], said: ['a complaint'] },
+  complete: { named: ['complete'], said: ['complete since May'] },
+  project: { named: ['プロジェクト'], said: ['プロジェクト'] },
+  cancelled: { named: ['プロジェクト中止'], said: ['中止', 'プロジェクト中止'] },
+  seriesA: { named: ['Series A'], said: ['the Series A', 'Series A in May'] },
+  purchase: { named: ['인수'], said: ['인수', '인수를'] }, // The second has an ending: another word to a program.
   plan: { named: ['収購計画'], said: ['収購計画', '収購'] },
 };
 const MEANT = Object.keys(MEANINGS);
 /** Texts that mean none of these, with small words in them. */
-const IDLE = ['let us know', 'it is with the team', 'as we said to you'];
+const IDLE = ['let us know', 'it is with the team', 'as we said to you', 'A call is due', 'and so I said'];
 
 const bare = (name: string): string => name.replace(/[“”]/g, '').toLowerCase();
 
@@ -95,6 +100,8 @@ const tally = {
   joinedHidden: 0,
   /** Names that had to go: only replaced memories said it, and what replaced them was taken away. */
   hiddenByReplaced: 0,
+  /** Only a replaced one said it, and what was forgotten is the same thing, learned again. */
+  hiddenByCopy: 0,
   /** Though a search-only memory still says it. */
   hiddenThoughAside: 0,
   /** What said it was erased before a pass had parted the thing. */
@@ -109,6 +116,8 @@ const tally = {
   keptPlace: 0,
   /** Of these, the ones an Undo brought back. */
   backWithoutName: 0,
+  /** Forgotten whole after it had lost a memory for good: name and entry wait for the Undo all the same. */
+  wholeWaits: 0,
   /** A model answered a name with nothing in it. */
   noName: 0,
   /** Among the passes at the end, which nobody disturbs. */
@@ -162,10 +171,26 @@ function live(seed: number, changes: number): void {
   const waiting = new Set<string>();
   /** Things that may ask more of their name: something was taken from them once, or was never let in. */
   const strict = new Set<string>();
+  /** What was in a thing when it was forgotten whole, by the time of that. */
+  const gaveWhole = new Map<string, ReadonlySet<string>>();
+  /** Learned once more after it was replaced. */
+  const again = new Set<string>();
   /** Of these, the ones that lost it for good: no Undo brings it back into them. */
   const poorer = new Set<string>();
-  const isAway = (id: string): boolean => {
-    for (let at: string | undefined = id; at !== undefined; at = replacedBy.get(at)) if (takenAway.has(at)) return true;
+  /** The same, give or take what comes after a comma. */
+  const saysTheSame = (a: ExportFact, b: ExportFact): boolean =>
+    a.about === b.about && a.relation === b.relation && (`${a.value}, `.startsWith(`${b.value}, `) || `${b.value}, `.startsWith(`${a.value}, `));
+  const forgottenLike = (id: string, wasOver: (old: ExportFact, one: ExportFact) => boolean): boolean => {
+    const old = store.get(id);
+    if (old?.closedBy === undefined) return false;
+    return stored().some((one) => isForgotten(one) && old.recordedAt <= one.until! && wasOver(old, one) && saysTheSame(old, one));
+  };
+  /** Replaced, and over when somebody forgot the same thing: they meant this one too. */
+  const wasMeant = (id: string): boolean => forgottenLike(id, (old, one) => old.until! <= one.until!);
+  /** This store leaves two open in one slot, and no real one does. The older one of them can count as over. */
+  const mayBeMeant = (id: string): boolean => forgottenLike(id, (old, one) => old.until! <= one.until! || old.slot !== undefined);
+  const isAway = (id: string, meant = wasMeant): boolean => {
+    for (let at: string | undefined = id; at !== undefined; at = replacedBy.get(at)) if (takenAway.has(at) || meant(at)) return true;
     return false;
   };
   const vouches = (t: PageThing, what: string, isLive: ReadonlySet<string>): boolean =>
@@ -177,9 +202,14 @@ function live(seed: number, changes: number): void {
       return by.length === 0 || vouches(t, what, isLive) ? [] : [{ what, by }];
     });
 
+  /** Forgotten, and still there with all its words. */
+  const waits = (id: string): boolean => store.has(id) && isForgotten(store.get(id)!);
+  /** On no page, what was forgotten vouches for the name too. */
+  const vouching = (t: PageThing, isLive: ReadonlySet<string>): ReadonlySet<string> =>
+    own(t).some((id) => isLive.has(id)) ? isLive : new Set([...isLive, ...[...own(t), ...t.told].filter(waits)]);
   /** What a stored name says that only something erased said. */
   const outlives = (t: PageThing, isLive: ReadonlySet<string>): { what: string; by: string[] }[] =>
-    givenAway(t, isLive).map(({ what, by }) => ({ what, by: by.filter((id) => erased.has(id)) })).filter(({ by }) => by.length > 0);
+    givenAway(t, vouching(t, isLive)).map(({ what, by }) => ({ what, by: by.filter((id) => erased.has(id)) })).filter(({ by }) => by.length > 0);
 
   const nameOf = (what: readonly string[]): string => {
     const name = pick([(one: string) => one, (one: string) => `“${one}”`])(what.map((one) => pick(MEANINGS[one]!.named)).join(' '));
@@ -205,6 +235,15 @@ function live(seed: number, changes: number): void {
       provenance: pick(['extracted', 'agent', 'human']),
       ...more,
     });
+    return id;
+  };
+  const learnAgain = (old: string): string => {
+    const id = `m${(made += 1)}`;
+    const { until: _until, closedBy: _closedBy, ...same } = store.get(old)!;
+    const at = new Date(T0 + now * 60_000).toISOString();
+    store.set(id, { ...same, id, when: at, recordedAt: at, provenance: pick(['extracted', 'agent', 'human']) });
+    means.set(id, means.get(old)!);
+    again.add(id);
     return id;
   };
   const close = (id: string, how: Partial<ExportFact> = {}): void =>
@@ -260,14 +299,16 @@ function live(seed: number, changes: number): void {
       const theirs = gave.get(t.id) ?? new Set();
       for (const id of all(t)) theirs.add(id);
       gave.set(t.id, theirs);
-      if ([...theirs].some(isAway)) strict.add(t.id);
+      if ([...theirs].some((id) => isAway(id, mayBeMeant))) strict.add(t.id);
     }
     const places = placed(pages);
     const has = new Set(places);
     const wasAside = new Set(before.things.flatMap((t) => t.aside));
     for (const id of pages.things.flatMap((t) => [...own(t), ...t.told])) hold(!wasAside.has(id), () => `${id} was for search only, and nobody has checked it since`);
+    for (const entry of pages.forgotten) hold(entry.thing !== '', () => `"Forget all of" nothing: ${entry.ids.join()}`);
     for (const t of pages.things) hold((t.name === '') === nameless.has(t.id), () => `${t.id} is called "${t.name}"`);
     const isLive = liveNow();
+    const rows = pageRows(stored());
     hold(has.size === places.length, () => `an id has two places: ${places.filter((id, i) => places.indexOf(id) !== i).join()}`);
     for (const id of waiting) if (!has.has(id)) waiting.delete(id);
     hold([...pages.typed].sort().join() === [...waiting].sort().join(), () => `typed are ${pages.typed.join()}, and ${[...waiting].join()} wait for a check`);
@@ -285,14 +326,14 @@ function live(seed: number, changes: number): void {
       }
       const agentSaidIt = (id: string): boolean => store.get(id)!.about === 'assistant' && store.get(id)!.provenance !== 'human';
       hold(t.told.every(agentSaidIt) && !own(t).some(agentSaidIt), () => `"${t.name}" mixes up what the agent told: ${t.told.join()}`);
-      looks(t, isLive);
+      looks(t, isLive, rows);
     }
-    work(isLive);
+    work(isLive, rows);
   };
 
   /** What shows of a thing, by the rules. */
-  const looks = (t: PageThing, isLive: ReadonlySet<string>): void => {
-    const page = shown(t, pageRows(stored()));
+  const looks = (t: PageThing, isLive: ReadonlySet<string>, rows: PageRows): void => {
+    const page = shown(t, rows);
     if (page === undefined) {
       if (nameless.has(t.id)) return;
       // A word it can't find costs a name, but only once somebody took something away. On no page, only what lost something goes.
@@ -320,11 +361,19 @@ function live(seed: number, changes: number): void {
   };
 
   /** What there is to do, by the rules. */
-  const work = (isLive: ReadonlySet<string>): void => {
-    const found = workIn(pages, pageRows(stored()));
+  const work = (isLive: ReadonlySet<string>, rows: PageRows): void => {
+    const found = workIn(pages, rows);
     const anyLive = (ids: readonly string[]): boolean => ids.some((id) => isLive.has(id));
-    // Exactly what doesn't show although something of its own is live, and what can't get back what it lost.
-    const toPart = pages.things.filter((t) => (nameless.has(t.id) ? anyLive(all(t)) : anyLive(own(t)) ? shown(t, pageRows(stored())) === undefined : poorer.has(t.id)));
+    // On no page, what lost something for good has to go when nothing that waits there says what its name says.
+    // It may go when one does, in other words.
+    const hasToGo = (t: PageThing): boolean => {
+      if (!poorer.has(t.id)) return false;
+      const isUnsaid = [...nameMeans.get(t.name)!].some((what) => !vouches(t, what, vouching(t, isLive)));
+      return isUnsaid || found.toPart.includes(t.id);
+    };
+    // Besides these, exactly what doesn't show although something of its own is live.
+    const toPart = pages.things.filter((t) => (nameless.has(t.id) ? anyLive(all(t)) : anyLive(own(t)) ? shown(t, rows) === undefined : hasToGo(t)));
+    tally.wholeWaits += pages.forgotten.filter(({ thing }) => pages.things.some((t) => t.name === thing && poorer.has(t.id) && !toPart.includes(t))).length;
     const others = pages.things.filter((t) => !toPart.includes(t));
     const filed = new Set([...others.flatMap(all), ...pages.loose]);
     const expected = {
@@ -353,6 +402,7 @@ function live(seed: number, changes: number): void {
       const given = !showed.has(t.id) || !own(t).some((id) => isLive.has(id)) ? [] : givenAway(t, isLive);
       if (given.length === 0) continue;
       if (given.every(({ by }) => by.every((id) => !takenAway.has(id)))) tally.hiddenByReplaced += 1;
+      if (given.every(({ by }) => by.every((id) => !isAway(id, () => false)))) tally.hiddenByCopy += 1;
       if (given.some(({ what }) => t.aside.some((id) => isLive.has(id) && means.get(id)!.has(what)))) tally.hiddenThoughAside += 1;
     }
     hold(JSON.stringify(before) === copy, () => 'the old document was changed');
@@ -537,7 +587,7 @@ function live(seed: number, changes: number): void {
     const inUse = stored().filter((one) => one.until === undefined).map((one) => one.id);
     const forgotten = stored().filter(isForgotten).map((one) => one.id);
     const what = pick([
-      'add', 'add', 'add', 'learn', 'forget', 'forget', 'un-forget', 'un-forget', 'never right', 'correct', 'correct', 'correct',
+      'add', 'add', 'add', 'learn', 'learn again', 'forget', 'forget', 'un-forget', 'un-forget', 'never right', 'correct', 'correct', 'correct',
       'undo', 'undo', 'forget a thing', 'un-forget a thing', 'un-forget a thing', 'erase',
       'begin', 'begin', 'begin', 'begin', 'go on', 'go on', 'go on', 'go on', 'go on', 'go on',
     ] as const);
@@ -546,8 +596,14 @@ function live(seed: number, changes: number): void {
       step(`add ${id}, ${store.get(id)!.about}: ${store.get(id)!.value}`, pages);
     } else if (what === 'learn' && inUse.length > 0) {
       replace([aim(inUse)], false);
+    } else if (what === 'learn again') {
+      const replaced = stored().filter((one) => one.closedBy !== undefined).map((one) => one.id);
+      if (replaced.length === 0) return;
+      const old = aim(replaced);
+      step(`learn ${old} again, as ${learnAgain(old)}`, pages);
     } else if (what === 'forget' && inUse.length > 0) {
-      const id = aim(inUse);
+      const twice = inUse.filter((one) => again.has(one));
+      const id = twice.length > 0 && maybe(2) ? pick(twice) : aim(inUse);
       if (beingWritten().has(id)) tally.forgottenMeanwhile += 1;
       close(id);
       takenAway.add(id);
@@ -581,7 +637,9 @@ function live(seed: number, changes: number): void {
       // One that a pass had filed already isn't waiting: then the thing may have to go.
       const unchecked = saved.every((id) => waiting.has(id));
       undoFix(saved);
-      const after = pages.things.map((t, i) => shown(t, pageRows(stored())) ?? (unchecked ? undefined : before[i]));
+      // Nor when it was corrected back to what an older one says: the store keeps what was taken back like a Forget.
+      const older = saved.some((id) => stored().some((one) => one.closedBy !== undefined && saysTheSame(one, store.get(id)!)));
+      const after = pages.things.map((t, i) => shown(t, pageRows(stored())) ?? (unchecked && !older ? undefined : before[i]));
       hold(JSON.stringify(after) === JSON.stringify(before), () => `an Undo right after moved something: ${JSON.stringify(before)}, now ${JSON.stringify(after)}`);
     } else if (what === 'undo' && fixes.length > 0) {
       // Often one that a model is finding a home for just now.
@@ -589,7 +647,8 @@ function live(seed: number, changes: number): void {
       const near = fixes.findIndex(({ saved }) => saved.some((id) => asked.includes(id)));
       undoFix(fixes.splice(near >= 0 ? near : maybe(2) ? -1 : below(fixes.length), 1)[0]!.saved);
     } else if (what === 'forget a thing') {
-      const showing = pages.things.filter((t) => !nameless.has(t.id) && all(t).some((id) => isLive.has(id)));
+      // Also one that a pass has parted since the person opened the page.
+      const showing = pages.things.filter((t) => all(t).some((id) => isLive.has(id)));
       if (showing.length === 0) return;
       const t = pick(showing);
       const ids = all(t).filter((id) => isLive.has(id));
@@ -597,7 +656,9 @@ function live(seed: number, changes: number): void {
         close(id);
         takenAway.add(id);
       }
-      step(`forget all of "${t.name}": ${ids.join()}`, forgotThing(pages, t.id, ids, new Date(T0 + now * 60_000).toISOString()));
+      const at = new Date(T0 + now * 60_000).toISOString();
+      gaveWhole.set(at, new Set(gave.get(t.id)));
+      step(`forget all of "${t.name}": ${ids.join()}`, forgotThing(pages, t.id, ids, at));
     } else if (what === 'un-forget a thing' && pages.forgotten.length > 0) {
       unforget(pick(pages.forgotten).ids.filter((id) => forgotten.includes(id)));
     } else if (what === 'erase') {
@@ -612,18 +673,22 @@ function live(seed: number, changes: number): void {
       const rows = pageRows(stored().filter((one) => !ids.includes(one.id)));
       const next = without(pages, new Set(ids), rows);
       const goes = [...ids];
-      const whole = pages.forgotten.filter((entry) => !entry.ids.some((id) => ids.includes(id)));
+      const nameGoes = new Set<string>();
       for (const t of pages.things) {
         const now = next.things.find((one) => one.id === t.id);
         const left = all(t).filter((id) => !ids.includes(id));
         if (left.length === 0) hold(now === undefined, () => `"${t.name}" stays at the erase of ${ids.join()}`);
-        else if (now === undefined || (now.name === '' && (!nameless.has(t.id) || left.some((id) => rows.live.has(id))))) goes.push(...parting(t, now, rows, ids));
+        else if (now === undefined || (now.name === '' && (!nameless.has(t.id) || left.some((id) => rows.live.has(id))))) {
+          goes.push(...parting(t, now, rows, ids));
+          nameGoes.add(t.name);
+        }
         else hold(all(now).length === left.length, () => `"${t.name}" has lost more than ${ids.join()}`);
         if (left.length === all(t).length) continue;
         poorer.add(t.id);
         const alone = givenAway(t, isLive).some(({ by }) => by.some((id) => ids.includes(id) && all(t).includes(id)));
         if (alone && left.length > 0) tally[own(t).some((id) => isLive.has(id)) ? 'erasedUnparted' : 'erasedHidden'] += 1;
       }
+      const whole = pages.forgotten.filter((entry) => !entry.ids.some((id) => ids.includes(id)) && !nameGoes.has(entry.thing));
       for (const id of ids) {
         erased.add(id);
         takenAway.add(id);
@@ -633,6 +698,14 @@ function live(seed: number, changes: number): void {
       // All in the same go, so that nobody has to visit for a word to leave the document.
       hold(workIn(pages, pageRows(stored())).toPart.length === 0, () => 'after an erase there is still something to part');
       hold(JSON.stringify(pages.forgotten) === JSON.stringify(whole), () => `"Forget all of" has ${JSON.stringify(pages.forgotten)}, not ${JSON.stringify(whole)}`);
+      for (const { at, thing, ids: theirs } of pages.forgotten) {
+        // It is looked at below, and the entry goes with it.
+        if (pages.things.some((t) => t.name === thing)) continue;
+        for (const what of nameMeans.get(thing)!) {
+          const by = [...gaveWhole.get(at)!].filter((id) => erased.has(id) && means.get(id)!.has(what));
+          hold(by.length === 0 || theirs.some((id) => means.get(id)!.has(what)), () => `"Forget all of ${thing}" is still stored, and only ${by.join()} said ${what}, now erased`);
+        }
+      }
       for (const t of pages.things) {
         // An erase can make an older value live again.
         const kept = outlives(t, liveNow());
@@ -711,11 +784,13 @@ describe('whatever happens in between', () => {
     expect(tally.parted).toBeGreaterThan(100);
     expect(tally.joinedHidden).toBeGreaterThan(30);
     expect(tally.hiddenByReplaced).toBeGreaterThan(20);
+    expect(tally.hiddenByCopy).toBeGreaterThan(5);
     expect(tally.hiddenThoughAside).toBeGreaterThan(10);
     expect(tally.erasedUnparted).toBeGreaterThan(25);
     expect(tally.erasedHidden).toBeGreaterThan(25);
     expect(tally.keptPlace).toBeGreaterThan(100);
     expect(tally.backWithoutName).toBeGreaterThan(30);
+    expect(tally.wholeWaits).toBeGreaterThan(100);
     expect(tally.noName).toBeGreaterThan(20);
     expect(tally.undoneBeforeCheck).toBeGreaterThan(500);
     expect(tally.undoneAfterCheck).toBeGreaterThan(400);

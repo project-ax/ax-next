@@ -81,8 +81,9 @@ Step 4 of `docs/superpowers/specs/2026-12-26-simpler-memory-design.md`. The plan
 1. Someone's exact words last until their thing is written again, when something new comes in about it.
 2. A first sort that a restart cuts short loses at most its first steps, about 12 calls and $0.35.
 3. A colleague's name inside a sentence stays when they change it, until the next write.
-4. Measured in English only. Headings are compared with memories word by word, by the first five letters. With other endings, or in a script without spaces, a word is often not found though a memory has it, and then a thing gets a new heading after a Forget in it for nothing. The check for borrowed names doesn't work in a script without spaces.
+4. Measured in English only. Headings are compared with memories by whole words, less an ending (s, ing, ed, e). Another form of a word ("acquisition", "acquires"), or a script without spaces, isn't matched, and then a thing gets a new heading after a Forget in it for nothing. Two words that differ only in such an ending count as one: "Sam" and "same". The check for borrowed names doesn't work in a script without spaces.
 5. A person who corrects a sentence, leaves the page open, and presses Undo after a pass: the old memory is back at once under "N more", and its sentence comes with the next pass. When the heading has a word that no memory of the thing has, the thing is on no page until then.
 6. A real memory was never used to test this. A real agent can sort worse than the made-up one.
 7. On a team agent every member may change the memory, so all of them see a typed correction before it is checked.
 8. When step 3 has to keep a forgotten memory past its 30 days, its hidden sentence stays in the document as long as the memory does. It shows nowhere.
+9. Someone corrects a memory back to an older value and then takes that back. The store keeps this like a Forget of that value, and so do the files and the erase. A heading with a word of it gets a new name in the next pass.

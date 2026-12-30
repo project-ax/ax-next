@@ -527,6 +527,11 @@ describe('a correction', () => {
 });
 
 describe('forgetting a whole thing', () => {
+  it('that a pass has parted meanwhile makes no entry', () => {
+    const parted = docOf({ ...thing, name: '' });
+    expect(forgotThing(parted, 'fellside', ['a', 'b'], day(20))).toEqual(parted);
+  });
+
   it('keeps its name for the Undo, which brings everything back', () => {
     const next = forgotThing(doc, 'fellside', ['a', 'b', 'c', 'd'], day(20));
     expect(next).toEqual({ ...doc, forgotten: [{ at: day(20), thing: 'Fellside', ids: ['a', 'b', 'c', 'd'] }] });
@@ -537,6 +542,22 @@ describe('forgetting a whole thing', () => {
 });
 
 describe('an erase', () => {
+  it('takes a name out of "Forget all of" too, when its thing loses it', () => {
+    // Only `a` said takeover, and that was replaced before all of it was forgotten.
+    const rows = [row('a', 1, 'harrow | plan | takeover'), row('b', 2, 'harrow | renewal | March'), row('n', 3, 'harrow | plan | a merger')];
+    const now = { replaced: { a: 'n' }, forgotten: ['b', 'n', 'c'] };
+    const entries = (name: string): PagesDoc['forgotten'] => [
+      { at: day(20), thing: name, ids: ['n', 'b'] },
+      { at: day(21), thing: 'Priya', ids: ['c'] },
+    ];
+    const filed = (name: string): PagesDoc => ({ ...docOf(thingOf({ id: 'h', name, left: ['a', 'n', 'b'] })), forgotten: entries(name) });
+    const next = without(filed('Harrow takeover'), new Set(['a']), rowsOf(rows.slice(1), now));
+    // What is left of it keeps its words, one by one.
+    expect(next).toEqual({ ...docOf(thingOf({ id: 'h', name: '', left: ['n', 'b'], lost: true })), forgotten: entries('').slice(1) });
+    // While `a` is there, nothing has to go.
+    expect(without(filed('Harrow takeover'), new Set(['x']), rowsOf(rows, now))).toEqual(filed('Harrow takeover'));
+  });
+
   it('takes the ids out of every list, and what is empty then goes', () => {
     const before: PagesDoc = {
       ...docOf({ ...thing, unseen: ['e'], told: ['f'], aside: ['g'] }, thingOf({ name: 'Other', left: ['h'] }), thingOf({ name: 'Priya', left: ['i'] })),

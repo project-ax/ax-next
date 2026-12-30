@@ -10,6 +10,7 @@ import { isForgotten, rementionedSlotRows } from './profile.js';
 import { isString } from './recall-receipts.js';
 import { isAgentSubject } from './self-report.js';
 import { isRecord, STORAGE_DELETE_HOOK } from './snapshots.js';
+import { replacedCopiesOfForgotten } from './twins.js';
 import { inWriteOrder } from './write-order.js';
 
 /**
@@ -185,6 +186,8 @@ export interface PageRows {
   all: ReadonlyMap<string, ExportFact>;
   /** What recall goes by: open, and not an old value said again. */
   live: ReadonlySet<string>;
+  /** Replaced, and then somebody forgot the same thing where it was learned again. They meant these too. */
+  forgottenCopies: ReadonlySet<string>;
 }
 
 export function pageRows(rows: readonly ExportFact[]): PageRows {
@@ -193,6 +196,7 @@ export function pageRows(rows: readonly ExportFact[]): PageRows {
   return {
     all: new Map(rows.map((row) => [row.id, row])),
     live: new Set(open.filter((row) => !hidden.has(row)).map((row) => row.id)),
+    forgottenCopies: new Set([...replacedCopiesOfForgotten(rows)].map((row) => row.id)),
   };
 }
 
@@ -312,7 +316,8 @@ function leaving(thing: PageThing, gone: ReadonlySet<string>): PageThing {
  * What was forgotten keeps its place until it is erased: Recently forgotten has
  * words only for what was on a page. So one for search only stays just that. A
  * replaced or never-right one leaves with the rest: that list never has it, and
- * after its own Undo the next pass files it.
+ * after its own Undo the next pass files it. A "Forget all of" entry goes with
+ * the name it has.
  */
 export function partThings(doc: PagesDoc, things: readonly string[], rows: PageRows): PagesDoc {
   const isKept = (id: string): boolean => {
@@ -324,7 +329,12 @@ export function partThings(doc: PagesDoc, things: readonly string[], rows: PageR
       ? { ...leaving(thing, new Set(allIn(thing).filter((id) => !isKept(id)))), name: '' }
       : thing,
   );
-  return typedWithPlace({ ...doc, things: parted.filter((thing) => thing.name !== '' || allIn(thing).length > 0) });
+  const names = new Set(doc.things.filter(({ id }) => things.includes(id)).map(({ name }) => name));
+  return typedWithPlace({
+    ...doc,
+    things: parted.filter((thing) => thing.name !== '' || allIn(thing).length > 0),
+    forgotten: doc.forgotten.filter((entry) => !names.has(entry.thing)),
+  });
 }
 
 /** In any case, and without quotes. */
@@ -504,7 +514,8 @@ export function checkedTyped(doc: PagesDoc, ids: readonly string[], offPage: Rea
 /** "Forget all of". The thing stays, hidden, for the Undo. */
 export function forgotThing(doc: PagesDoc, thing: string, ids: readonly string[], at: string): PagesDoc {
   const name = doc.things.find(({ id }) => id === thing)?.name;
-  if (name === undefined) return doc;
+  // Without a name, its memories are listed one by one.
+  if (!name) return doc;
   return { ...doc, forgotten: [...doc.forgotten, { at, thing: name, ids: [...ids] }] };
 }
 
@@ -532,7 +543,7 @@ export function without(doc: PagesDoc, ids: ReadonlySet<string>, rows: PageRows)
     things: doc.things.map((thing) => ({ ...leaving(thing, ids), lost: thing.lost || !allIn(thing).every(stays) })),
     loose: doc.loose.filter(stays),
     undone: doc.undone.filter(stays),
-    // It has the thing's name too. All of it was forgotten at once, so all of it is past its time.
+    // All of it was forgotten at once, so all of it is past its time.
     forgotten: doc.forgotten.filter((entry) => entry.ids.every(stays)),
   });
   return partThings(next, workIn(next, rows).toPart, rows);

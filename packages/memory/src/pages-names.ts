@@ -26,7 +26,11 @@ const SMALL_WORDS: ReadonlySet<string> = new Set(
 /** "48,000", "48.000" and "48 000" are 48000. A date isn't one number: its parts aren't three digits long. */
 const THOUSANDS = /(?<![\p{L}\p{N}]|\d[.,'’ ])\d{1,3}([.,'’ ])\d{3}(?:\1\d{3})*(?!\d)/gu;
 
-/** The words of a text that can give something away, so that two forms of one are the same. */
+/**
+ * The words of a text that can give something away. Whole ones, less an ending:
+ * two that only begin alike say different things, and in a script without
+ * spaces a word can be a whole name.
+ */
 function tellingWords(text: string): Set<string> {
   // One spelling of an accented letter: a name and a memory can come with different ones.
   const plain = text
@@ -34,29 +38,32 @@ function tellingWords(text: string): Set<string> {
     .replace(/(?<=[\p{L}\p{N}])['’]s(?![\p{L}\p{N}])/giu, '')
     .replace(THOUSANDS, (number) => number.replace(/\D/gu, ''));
   const words = new Set<string>();
+  let before = '';
   for (const word of plain.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) {
     const small = word.toLowerCase();
     if (SMALL_WORDS.has(small)) {
-      // "US" isn't "us", and "IT" isn't "it".
-      if (word.length > 1 && word === word.toUpperCase()) words.add(word);
+      // "US" isn't "us", and "IT" isn't "it". One letter counts with the word before it: "Series A" isn't "A series".
+      if (word === word.toUpperCase() && (word.length > 1 || before !== '')) words.add(word.length > 1 ? word : `${before} ${word}`);
     } else if (/\p{N}/u.test(word)) {
       // 20271 and 20272 are two numbers.
       words.add(small);
     } else {
-      const letters = [...small];
-      if (letters.length > 4 && letters.at(-1) === 's') letters.pop();
-      words.add(letters.slice(0, 5).join(''));
+      words.add(small.replace(/(?<=\p{L}{2}[^s])s$/u, '').replace(/(?<=\p{L}{3})(?:ing|ed|e)$/u, ''));
     }
+    before = small;
   }
   return words;
 }
 
-/** Forgotten or never right, or replaced by one that is. A successor that is gone was erased. */
+/**
+ * Forgotten or never right, or replaced by one that is. A successor that is gone
+ * was erased. A copy of a forgotten one counts too, as in the agent's files.
+ */
 function isTakenAway(id: string, rows: PageRows): boolean {
   const passed = new Set<string>();
   let row = rows.all.get(id);
   while (row !== undefined && !passed.has(row.id)) {
-    if (isForgotten(row) || isRetracted(row)) return true;
+    if (isForgotten(row) || isRetracted(row) || rows.forgottenCopies.has(row.id)) return true;
     if (row.closedBy === undefined) return false;
     passed.add(row.id);
     row = rows.all.get(row.closedBy);
@@ -74,19 +81,20 @@ function isTakenAway(id: string, rows: PageRows): boolean {
  * found, in whatever language, costs the thing a new name and nothing else.
  *
  * With nothing of its own live, a thing is on no page and waits for an Undo.
- * Unless it is `lost`: its name may be all that is left of an erased memory. And
- * without a name it can't show, so what comes back in it needs a new home.
+ * When it is `lost`, what was forgotten vouches for the name too: it is in the
+ * store as long as the name is, words and all. Without a name a thing can't show,
+ * so what comes back in it needs a new home.
  */
 export function nameStands(thing: PageThing, rows: PageRows): boolean {
   const isLive = (id: string): boolean => rows.live.has(id);
   if (thing.name === '') return !allIn(thing).some(isLive);
-  const own = ownIn(thing).filter(isLive);
-  if (own.length === 0) return !thing.lost;
-  if (!thing.lost && !allIn(thing).some((id) => isTakenAway(id, rows))) return true;
+  const isHidden = !ownIn(thing).some(isLive);
+  if (!thing.lost && (isHidden || !allIn(thing).some((id) => isTakenAway(id, rows)))) return true;
   const said = new Set(
-    [...own, ...thing.told.filter(isLive)].flatMap((id) => {
-      const { about, relation, value } = rows.all.get(id)!;
-      return [...tellingWords(`${about} ${relation} ${value}`)];
+    [...ownIn(thing), ...thing.told].flatMap((id) => {
+      const row = rows.all.get(id);
+      if (row === undefined || !(isLive(id) || (isHidden && isForgotten(row)))) return [];
+      return [row.about, row.relation, row.value].flatMap((text) => [...tellingWords(text)]);
     }),
   );
   return [...tellingWords(thing.name)].every((word) => said.has(word));
