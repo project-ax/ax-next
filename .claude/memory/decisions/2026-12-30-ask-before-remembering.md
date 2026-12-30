@@ -15,7 +15,7 @@
 
 **Accepted limits**
 
-1. The host sees that a reply went out and a message came in. It doesn't see whether the reply asked, or whether the answer was yes. What comes back has its line and Undo under the reply.
+1. The host sees that a reply went out and a message came in. It doesn't see whether the reply asked, or whether the answer was yes. In the web chat, what comes back has its line and Undo under the reply. Slack shows neither.
 2. A stopped reply counts as one that went out.
 3. A message sent before the host has heard that the reply is out is no answer, and the agent asks again. In Slack, one written in a thread while the agent is still replying is held back until the reply is out. So it counts as the answer, and the real yes after it gets a second question. So does a yes that comes after a message about something else.
 4. With two replicas an answer can reach the one that never asked (`ax-next.validateHostReplicas` lists it).
@@ -27,4 +27,4 @@
 10. An agent that asks by itself, before it calls the tool, asks twice: the host has refused nothing yet, so that yes doesn't count. Seen once in 83 chats.
 11. No question, as before: a note whose label is in use already and has the forgotten words in it, whatever its value says. Where "anniversary with Rosa: tenth" was there before the Forget, or came in after one yes, "anniversary with Rosa: Rosa is my wife since 2016" goes in too.
 12. A memory that names something forgotten asks every time it is corrected: "tennis with Rosa on Mondays" to "on Tuesdays", and a week later to "on Fridays", with "partner: Rosa" gone. Memory shows her name in it, but not as the thing they forgot. It ends once "partner: Rosa" is back.
-13. What was brought back in another way isn't back itself: after "partner: Rosa" was forgotten and "wife: Rosa" or "partner: Rosa Lee" saved, notes about Rosa under other labels go on asking.
+13. What was brought back in another way isn't back itself: after "partner: Rosa" was forgotten and "wife: Rosa" or "partner: Rosa Lee" saved, notes about Rosa under other labels go on asking. That is common: in 17 of 61 chats with real models where something was saved after a yes, it had another label or wording ("allergy" for "allergic to"). Letting any label with the same value count would bring back what a yes to something else must not: "allergic to: peanuts" after "likes: peanuts".
