@@ -745,7 +745,23 @@ export async function reinstateIds(
   if (ids.length === 0) return { reinstated: [], resettled: [] };
 
   return db.transaction().execute(async (trx) => {
-    // One statement for the whole id list. A foreign, foreign-owner, missing,
+    // The rows to re-open, locked by id, as `revertIds` locks its old rows, so
+    // the two can't deadlock over them. The UPDATE alone would lock them in
+    // whatever order it finds them.
+    let lock = trx
+      .selectFrom(TABLE)
+      .select('id')
+      .where('agent_key', '=', agentKey)
+      .where('closed_by', 'is', null)
+      .where('valid_end', '<>', INFINITY_SENTINEL)
+      .where('id', 'in', [...ids])
+      .orderBy('id')
+      .forUpdate();
+    if (ownerUserId !== undefined) lock = lock.where('owner_user_id', '=', ownerUserId);
+    const locked = (await lock.execute()).map((row) => row.id);
+    if (locked.length === 0) return { reinstated: [], resettled: [] };
+
+    // One statement for all of them. A foreign, foreign-owner, missing,
     // active or rule-closed id fails the predicate and is absent from
     // RETURNING, so RETURNING is the single authority on what was re-opened.
     let update = trx
@@ -754,7 +770,7 @@ export async function reinstateIds(
       .where('agent_key', '=', agentKey)
       .where('closed_by', 'is', null)
       .where('valid_end', '<>', INFINITY_SENTINEL)
-      .where('id', 'in', [...ids]);
+      .where('id', 'in', locked);
     if (ownerUserId !== undefined) update = update.where('owner_user_id', '=', ownerUserId);
     const reopened = await update.returning(['id', 'about', 'slot']).execute();
 

@@ -6016,6 +6016,8 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
           return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
         };
         const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
+        /** How many Undos opened no row, one, or two. */
+        const reverts = [0, 0, 0];
         const years = ['2018', '2019', '2020', '2021', '2022', '2023'];
         const provenances: Provenance[] = ['extracted', 'agent', 'human'];
         // A chain replays in `transaction_time` order. Two records in one
@@ -6024,6 +6026,32 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         vi.useFakeTimers({ toFake: ['Date'] });
         onTestFinished(() => void vi.useRealTimers());
         let clock = Date.parse('2024-01-01T00:00:00.000Z');
+
+        /**
+         * Undo with one old row, two, or one and an id that names no row, and
+         * hold the answer against the rows as they stood. No step here says a
+         * value was never right, so an old row opens only when `id` closed it.
+         */
+        async function revertSome(ctx: AgentContext, ids: string[]): Promise<void> {
+          const before = await history(ctx);
+          const rows = new Map(before.map((r) => [r.id, r]));
+          const closedBy = (id: string) => ids.filter((o) => rows.get(o)?.closedBy === id);
+          // Any id, but more often one that fits: by chance alone almost none do.
+          const lean = (fits: string[]) => pick(fits.length > 0 && random() < 0.7 ? fits : ids);
+          const open = before.filter((r) => r.until === undefined).map((r) => r.id);
+          const id = lean(ids.filter((n) => open.includes(n) && closedBy(n).length > 0));
+          const restore = [lean(closedBy(id))];
+          const more = random();
+          if (more < 0.5) restore.push(lean(closedBy(id).filter((o) => !restore.includes(o))));
+          else if (more < 0.7) restore.push('no-such-row');
+
+          const goes = open.includes(id) && !restore.includes(id) && restore.some((o) => rows.has(o));
+          const opens = goes ? [...new Set(restore)].filter((o) => closedBy(id).includes(o)) : [];
+          const out = await bus.call<RevertInput, RevertOutput>('memory:facts:revert', ctx, { id, restore });
+          expect([out.reverted, out.restored]).toEqual([goes ? [id] : [], opens]);
+          if (!goes) expect(await history(ctx)).toEqual(before);
+          reverts[opens.length]!++;
+        }
 
         /** `second` keeps `when` unique, so no closure turns on an id tie-break. */
         async function step(ctx: AgentContext, ids: string[], second: number): Promise<void> {
@@ -6046,9 +6074,13 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
           } else if (roll < 0.7) {
             await supersede([pick(ids)], ctx);
           } else if (roll < 0.8) {
-            await bus.call('memory:facts:supersede', ctx, { ids: [pick(ids)], by: pick(ids) });
+            // In the place of one row, or of every open one it can close. An
+            // Undo of several needs the second, so one follows it.
+            const all = random() < 0.5;
+            await bus.call('memory:facts:supersede', ctx, { ids: all ? ids : [pick(ids)], by: pick(ids) });
+            if (all) await revertSome(ctx, ids);
           } else if (roll < 0.9) {
-            await bus.call('memory:facts:revert', ctx, { id: pick(ids), restore: [pick(ids)] });
+            await revertSome(ctx, ids);
           } else {
             await bus.call('memory:facts:reinstate', ctx, { ids: [pick(ids)] });
           }
@@ -6069,7 +6101,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
           return closed.length === 0 ? undefined : pick(closed);
         }
 
-        return { step, build, pickClosed };
+        return { step, build, pickClosed, reverts };
       }
 
       it('erase changes no other row', { timeout: 300_000 }, async () => {
@@ -6088,7 +6120,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
       });
 
       it('what an erased row had ended stays ended as the history goes on', { timeout: 300_000 }, async () => {
-        const { step, build, pickClosed } = randomHistories();
+        const { step, build, pickClosed, reverts } = randomHistories();
         let checked = 0;
         let replaced = 0;
         for (let h = 0; h < 300; h++) {
@@ -6132,6 +6164,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         // Proof the histories produce what this is about.
         expect(checked).toBeGreaterThan(300);
         expect(replaced).toBeGreaterThan(0);
+        expect(reverts[2]).toBeGreaterThan(0);
       });
     });
 

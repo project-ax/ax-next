@@ -39,9 +39,15 @@ export async function deleteFactsForKey(store: FactsDatabase, agentKey: string):
  * `resettleSlotGroups` reads that as an end it must not lift. Re-deriving here
  * would open an old value on its own, weeks after anybody did anything.
  *
- * One statement is one transaction, and the open-row check is part of it, so an
- * Undo that committed after the caller chose its ids is respected. `RETURNING`
- * is the authority on what went.
+ * One transaction, and the open-row check is part of the lock, so an Undo that
+ * committed after the caller chose its ids is respected. The locked rows are the
+ * authority on what goes.
+ *
+ * It never waits for a row, so it can't deadlock with a write that wants the
+ * same ones. No order would do instead: an Undo starts with the new row,
+ * whatever its id. One row that is taken fails the whole erase, and the caller
+ * tries again later. Skipping just that one could leave a copy behind whose
+ * forgotten row is gone, and nothing would find it again.
  *
  * Postgres keeps a deleted row's bytes in its page, and in its write-ahead log,
  * until vacuum and later writes overwrite them. There is no per-statement
@@ -53,15 +59,24 @@ export async function eraseFactsById(
   agentKey: string,
   ids: readonly string[],
 ): Promise<string[]> {
-  const deleted = await db
-    .deleteFrom(TABLE)
-    .where('agent_key', '=', agentKey)
-    .where('valid_end', '<>', sql.lit(INFINITY_SENTINEL))
-    .where('id', 'in', [...ids])
-    .returning('id')
-    .execute();
-  const gone = new Set(deleted.map((row) => row.id));
-  return [...new Set(ids)].filter((id) => gone.has(id));
+  return db.transaction().execute(async (trx) => {
+    const locked = await trx
+      .selectFrom(TABLE)
+      .select('id')
+      .where('agent_key', '=', agentKey)
+      .where('valid_end', '<>', sql.lit(INFINITY_SENTINEL))
+      .where('id', 'in', [...ids])
+      .orderBy('id')
+      .forUpdate()
+      .noWait()
+      .execute();
+    const gone = new Set(locked.map((row) => row.id));
+    if (gone.size === 0) return [];
+    // Only the locked ones. A row closed since then isn't locked, and the
+    // DELETE could wait for it.
+    await trx.deleteFrom(TABLE).where('agent_key', '=', agentKey).where('id', 'in', [...gone]).execute();
+    return [...new Set(ids)].filter((id) => gone.has(id));
+  });
 }
 
 /**
