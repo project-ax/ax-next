@@ -87,6 +87,12 @@ import {
   readRecallReceipts,
 } from './recall-receipts.js';
 import { forgottenHere, heedForgets, readMemoryChanges } from './changes.js';
+import {
+  AGENTS_LIST_IDS_HOOK,
+  eraseForgotten,
+  FACTS_ERASE_HOOK,
+  forgetDeletedAgent,
+} from './erase.js';
 import { OUTSIDE_TEXT_NOTE, outsideTextNote } from './outside-text.js';
 import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
@@ -429,9 +435,34 @@ export interface MemoryPluginConfig {
    * it in every audience, an outsider's included (TASK-1209).
    */
   exports?: MemoryExportConfig;
+  /**
+   * When the sweep that erases forgotten memories for good runs (`erase.ts`):
+   * first after `initialDelayMs` (default 10 min), then every `intervalMs`
+   * (default 24 h). `intervalMs: 0` turns it off.
+   */
+  erase?: { initialDelayMs?: number; intervalMs?: number };
 }
 
 const DEFAULT_MAX_RECALL_LIMIT = 100;
+
+const DEFAULT_ERASE_DELAY_MS = 10 * 60_000;
+const DEFAULT_ERASE_INTERVAL_MS = 24 * 60 * 60_000;
+/** The longest a Node timer waits; a longer one fires at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+function resolveEraseConfig(value: MemoryPluginConfig['erase']): { initialDelayMs: number; intervalMs: number } {
+  const initialDelayMs = value?.initialDelayMs ?? DEFAULT_ERASE_DELAY_MS;
+  const intervalMs = value?.intervalMs ?? DEFAULT_ERASE_INTERVAL_MS;
+  const isWait = (ms: number): boolean => Number.isFinite(ms) && ms >= 0 && ms <= MAX_TIMER_MS;
+  if ((value !== undefined && (value === null || typeof value !== 'object')) || !isWait(initialDelayMs) || !isWait(intervalMs)) {
+    throw new PluginError({
+      code: 'invalid-payload',
+      plugin: PLUGIN_NAME,
+      message: `erase must hold delays of 0 to ${MAX_TIMER_MS} milliseconds`,
+    });
+  }
+  return { initialDelayMs, intervalMs };
+}
 
 /**
  * The most rows the history read asks the engine for while refilling a page
@@ -565,6 +596,10 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
   }
 
   const incrementalCfg = resolveIncrementalConfig(config.incremental);
+  const eraseCfg = resolveEraseConfig(config.erase);
+  let eraseStart: ReturnType<typeof setTimeout> | undefined;
+  let eraseTimer: ReturnType<typeof setInterval> | undefined;
+  let erasing: Promise<unknown> | undefined;
 
   // Resolved ONCE, at construction, so a malformed ref throws HERE rather than
   // degrading on every turn: an unparseable model ref is a static
@@ -699,12 +734,21 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         },
         // The notes that keep an erased memory forgotten (`forgotten-notes.ts`).
         // `storage:get` and `storage:set` are declared above.
-        ...NOTE_HOOKS.filter((hook) => hook !== STORAGE_GET_HOOK && hook !== STORAGE_SET_HOOK).map((hook) => ({
+        // And what else the sweep needs (`erase.ts`).
+        ...[
+          ...NOTE_HOOKS.filter((hook) => hook !== STORAGE_GET_HOOK && hook !== STORAGE_SET_HOOK),
+          FACTS_ERASE_HOOK,
+          AGENTS_LIST_IDS_HOOK,
+        ].map((hook) => ({
           hook,
           degradation: NO_NOTES_DEGRADATION,
         })),
       ],
-      subscribes: [CHAT_END_HOOK, ...(incrementalCfg !== undefined ? [CHAT_TURN_END_HOOK] : [])],
+      subscribes: [
+        CHAT_END_HOOK,
+        ...(incrementalCfg !== undefined ? [CHAT_TURN_END_HOOK] : []),
+        'agents:deleted',
+      ],
     },
 
     async init({ bus }: { bus: HookBus }) {
@@ -1883,9 +1927,35 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       );
       await registerMemoryForget(bus, allRows);
       await registerMemoryFix(bus, allRows, correct);
+
+      bus.subscribe<unknown>('agents:deleted', PLUGIN_NAME, async (ctx, payload) => {
+        await forgetDeletedAgent(bus, ctx, payload);
+        return undefined;
+      });
+
+      if (eraseCfg.intervalMs > 0) {
+        const sweep = (): void => {
+          if (erasing !== undefined) return;
+          erasing = eraseForgotten(bus, { now: () => new Date() })
+            // It never throws; a logger that does must not become a crash.
+            .catch(() => {})
+            .finally(() => {
+              erasing = undefined;
+            });
+        };
+        eraseStart = setTimeout(() => {
+          sweep();
+          eraseTimer = setInterval(sweep, eraseCfg.intervalMs);
+          eraseTimer.unref?.();
+        }, eraseCfg.initialDelayMs);
+        eraseStart.unref?.();
+      }
     },
 
     async shutdown() {
+      clearTimeout(eraseStart);
+      clearInterval(eraseTimer);
+      await erasing;
       schedulerRef?.shutdown();
       await exporterRef?.shutdown();
     },

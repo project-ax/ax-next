@@ -7,6 +7,7 @@ import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, retractedRementionRows, sameValue } from './profile.js';
 import { hasStorage, inWriteOrder, isString, toUsedStatement, warn } from './recall-receipts.js';
 import type { DialogueTurn } from './transcript.js';
+import { eachSnapshot, isRecord, newSnapshotSweep, type Snapshot, type SnapshotSweep } from './snapshots.js';
 import { isCopyOf, oneWithinTheOther } from './twins.js';
 import type { MemoryChange, MemoryUsedStatement } from './types.js';
 
@@ -25,7 +26,13 @@ const CHANGES_CAP = 200;
 
 const STORED_VERSION = 1;
 
-type StoredChange = MemoryChange & { userId: string };
+/**
+ * `erased`: a Forget whose rows are gone. The pass after a chat still needs to
+ * know when it happened ({@link sinceLastForget}), and nobody is shown it.
+ */
+type KeptChange = MemoryChange & { erased?: true };
+
+type StoredChange = KeptChange & { userId: string };
 
 interface StoredChanges {
   v: 1;
@@ -33,8 +40,10 @@ interface StoredChanges {
   changes: StoredChange[];
 }
 
+const CHANGES_PREFIX = 'memory:changes:';
+
 function changesKey(conversationId: string): string {
-  return `memory:changes:${conversationId}`;
+  return `${CHANGES_PREFIX}${conversationId}`;
 }
 
 /**
@@ -43,11 +52,12 @@ function changesKey(conversationId: string): string {
  * would not be read back. `after` may be missing: a change is written down
  * before it is made, and the new row is added once there is one.
  */
-function toChange(raw: unknown): MemoryChange | undefined {
+function toChange(raw: unknown): KeptChange | undefined {
   if (raw === null || typeof raw !== 'object') return undefined;
   const c = raw as Record<string, unknown>;
   if (!isString(c.id) || !isString(c.at) || !Array.isArray(c.before)) return undefined;
   if (c.kind !== 'saved' && c.kind !== 'fixed' && c.kind !== 'forgot') return undefined;
+  if (c.erased === true && c.kind === 'forgot') return { id: c.id, at: c.at, kind: c.kind, before: [], erased: true };
   const before = (c.before as unknown[])
     .map(toUsedStatement)
     .filter((s): s is MemoryUsedStatement => s !== undefined);
@@ -271,7 +281,7 @@ export async function readMemoryChanges(
     return [];
   }
   const mine = stored
-    .filter((c) => c.userId === ctx.userId)
+    .filter((c) => c.userId === ctx.userId && c.erased !== true)
     .map(({ userId: _userId, ...change }) => change);
   if (mine.length === 0 || readRows === undefined) return mine;
   try {
@@ -281,6 +291,42 @@ export async function readMemoryChanges(
     warn(ctx, 'changes', err);
     return mine;
   }
+}
+
+/**
+ * `snapshot` without what says the words of these rows, or `undefined` when
+ * nothing in it does.
+ */
+function withoutRows(snapshot: Snapshot, ids: ReadonlySet<string>): Snapshot | undefined {
+  const isErased = (row: unknown): boolean => isRecord(row) && isString(row.id) && ids.has(row.id);
+  let changed = false;
+  const changes = (snapshot.changes as unknown[]).flatMap((change) => {
+    if (!isRecord(change)) return [change];
+    const before = Array.isArray(change.before) ? (change.before as unknown[]) : [];
+    if (!before.some(isErased) && !isErased(change.after)) return [change];
+    changed = true;
+    const { id, at, kind, userId } = change;
+    return kind === 'forgot' ? [{ id, at, kind, userId, before: [], erased: true }] : [];
+  });
+  return changed ? { ...snapshot, changes } : undefined;
+}
+
+/** Take erased rows out of this agent's lists of changes, in every conversation. */
+export async function dropFromChanges(
+  bus: HookBus,
+  ctx: AgentContext,
+  agentId: string,
+  ids: ReadonlySet<string>,
+  sweep: SnapshotSweep = newSnapshotSweep(),
+): Promise<void> {
+  const kind = { prefix: CHANGES_PREFIX, versions: [STORED_VERSION], list: 'changes', agentId };
+  await eachSnapshot(bus, ctx, kind, (snapshot) => withoutRows(snapshot, ids), sweep);
+}
+
+/** Delete every list of changes of an agent that is gone. */
+export async function deleteChanges(bus: HookBus, ctx: AgentContext, agentId: string): Promise<void> {
+  const kind = { prefix: CHANGES_PREFIX, versions: [STORED_VERSION], list: 'changes', agentId };
+  await eachSnapshot(bus, ctx, kind, () => null, newSnapshotSweep());
 }
 
 /**

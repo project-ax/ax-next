@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { PluginError, type AgentContext } from '@ax/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HookBus, makeAgentContext, PluginError, type AgentContext } from '@ax/core';
 
 import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
 import {
@@ -8,7 +8,10 @@ import {
   RECALL_RECEIPTS_CAP,
   recallReceiptsKey,
   recordRecallReceipt,
+  dropFromReceipts,
+  inWriteOrder,
 } from '../recall-receipts.js';
+import { newSnapshotSweep } from '../snapshots.js';
 import type {
   MemoryRecallReceiptsInput,
   MemoryRecallReceiptsOutput,
@@ -22,6 +25,7 @@ import {
   type MemoryHarness,
   type MemoryHarnessOptions,
 } from './harness.js';
+import { registerNoteStorage } from './notes-harness.js';
 
 /**
  * TASK-628 — recall receipts: what `memory_recall` handed the model inside a
@@ -443,5 +447,71 @@ describe('memory_use validation and isolation', () => {
       v: 1, agentId: 'agent-1', userId: ALICE, receipts: [{ at: new Date().toISOString(), statements }],
     })));
     expect((await env.receipts()).receipts).toEqual([]);
+  });
+});
+
+/** Receipts written straight into storage, for what the sweep does to them. */
+function store(opts: { ignoresCase?: boolean } = {}): { bus: HookBus; values: Map<string, Uint8Array> } {
+  const bus = new HookBus();
+  return { bus, values: registerNoteStorage(bus, opts).values };
+}
+
+describe('dropFromReceipts', () => {
+  const ctx = makeAgentContext({ sessionId: 's', agentId: 'agent-1', userId: ALICE, workspace: { rootPath: '/tmp' } });
+  const statement = (id: string) => ({ id, about: 'user:u', relation: 'likes', value: `value-${id}`, when: 'now' });
+  const receipts = (agentId: string, groups: string[][], v = 2) => ({
+    v,
+    agentId,
+    userId: ALICE,
+    receipts: groups.map((ids) => ({ at: 'then', selected: true, statements: ids.map(statement) })),
+  });
+  const put = (values: Map<string, Uint8Array>, key: string, body: unknown): void => {
+    values.set(key, Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)));
+  };
+  const read = (values: Map<string, Uint8Array>, key: string): unknown =>
+    JSON.parse(Buffer.from(values.get(key)!).toString('utf8'));
+
+  it('takes the statements with those ids, and a receipt with none left', async () => {
+    const { bus, values } = store();
+    put(values, recallReceiptsKey('a'), receipts('agent-1', [['gone', 'kept'], ['gone']]));
+    put(values, recallReceiptsKey('old'), receipts('agent-1', [['gone']], 1));
+    await dropFromReceipts(bus, ctx, 'agent-1', new Set(['gone']));
+    expect(read(values, recallReceiptsKey('a'))).toEqual(receipts('agent-1', [['kept']]));
+    expect(read(values, recallReceiptsKey('old'))).toEqual(receipts('agent-1', [], 1));
+  });
+
+  it("leaves another agent's, one it cannot read, and one with nothing to take", async () => {
+    const { bus, values } = store({ ignoresCase: true });
+    put(values, recallReceiptsKey('theirs'), receipts('Agent-1', [['gone']]));
+    put(values, recallReceiptsKey('bad'), 'value-gone, not json');
+    put(values, recallReceiptsKey('newer'), receipts('agent-1', [['gone']], 3));
+    put(values, recallReceiptsKey('other-ids'), receipts('agent-1', [['kept']]));
+    put(values, 'MEMORY:RECALL-RECEIPTS:elsewhere', receipts('agent-1', [['gone']]));
+    const before = new Map(values);
+    const spy = vi.spyOn(bus, 'call');
+    const sweep = newSnapshotSweep();
+    await dropFromReceipts(bus, ctx, 'agent-1', new Set(['gone']), sweep);
+    await dropFromReceipts(bus, ctx, 'agent-2', new Set(['gone']), sweep);
+    expect(values).toEqual(before);
+    expect([...sweep.unreadable].sort()).toEqual([recallReceiptsKey('bad'), recallReceiptsKey('newer')]);
+    // Listed once for the whole sweep.
+    expect(spy.mock.calls.filter(([hook]) => hook === 'storage:list-prefix')).toHaveLength(1);
+  });
+
+  it('waits for a write in progress, and keeps it', async () => {
+    const { bus, values } = store();
+    const key = recallReceiptsKey('a');
+    put(values, key, receipts('agent-1', [['gone']]));
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const writing = inWriteOrder(bus, key, async () => {
+      await held;
+      put(values, key, receipts('agent-1', [['gone'], ['new']]));
+    });
+    const dropping = dropFromReceipts(bus, ctx, 'agent-1', new Set(['gone']));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    finish();
+    await Promise.all([writing, dropping]);
+    expect(read(values, key)).toEqual(receipts('agent-1', [['new']]));
   });
 });

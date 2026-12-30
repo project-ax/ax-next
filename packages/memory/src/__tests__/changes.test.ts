@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentContext } from '@ax/core';
+import { HookBus, makeAgentContext, type AgentContext } from '@ax/core';
 
 import {
+  dropFromChanges,
   forgottenHere,
   readMemoryChanges,
   recordMemoryChange,
@@ -22,6 +23,7 @@ import type {
   MemoryUsedStatement,
 } from '../types.js';
 import { BOB, eventsNamed, makeMemoryHarness, type MemoryHarness } from './harness.js';
+import { registerNoteStorage } from './notes-harness.js';
 
 /**
  * What a reply changed: the store the forget and fix tools write to, and the
@@ -497,5 +499,59 @@ describe('recalledStatements', () => {
     await expect(read(found.recallId, ids, env.ctx({ conversationId: 'other' }))).rejects.toMatchObject(refused);
     await expect(read(found.recallId, ids, env.ctx({ userId: BOB }))).rejects.toMatchObject(refused);
     await expect(read(found.recallId, ids, env.ctx({ agentId: 'agent-2' }))).rejects.toMatchObject(refused);
+  });
+});
+
+describe('dropFromChanges', () => {
+  const statement = (id: string) => ({ id, about: 'user:u', relation: 'likes', value: `value-${id}`, when: 'now' });
+  const at = '2026-06-01T12:00:00.000Z';
+  const change = (id: string, kind: string, before: string[], after?: string) => ({
+    userId: 'u-1',
+    id,
+    at,
+    kind,
+    before: before.map(statement),
+    ...(after === undefined ? {} : { after: statement(after) }),
+  });
+  const ctx = makeAgentContext({
+    sessionId: 's',
+    agentId: 'agent-1',
+    userId: 'u-1',
+    conversationId: 'c',
+    workspace: { rootPath: '/tmp' },
+  });
+
+  it('drops what was saved or fixed, and keeps only when a Forget happened', async () => {
+    const bus = new HookBus();
+    const { values } = registerNoteStorage(bus);
+    values.set(
+      'memory:changes:c',
+      Buffer.from(
+        JSON.stringify({
+          v: 1,
+          agentId: 'agent-1',
+          changes: [
+            change('saved', 'saved', [], 'gone'),
+            change('fixed-old', 'fixed', ['gone'], 'kept'),
+            change('fixed-new', 'fixed', ['kept'], 'gone'),
+            change('forgot', 'forgot', ['gone', 'kept']),
+            change('other', 'saved', [], 'kept'),
+          ],
+        }),
+      ),
+    );
+
+    await dropFromChanges(bus, ctx, 'agent-1', new Set(['gone']));
+
+    const stored = JSON.parse(Buffer.from(values.get('memory:changes:c')!).toString('utf8')) as { changes: unknown[] };
+    expect(stored.changes).toEqual([
+      { id: 'forgot', at, kind: 'forgot', userId: 'u-1', before: [], erased: true },
+      change('other', 'saved', [], 'kept'),
+    ]);
+    expect((await readMemoryChanges(bus, ctx, 'c')).map((c) => c.id)).toEqual(['other']);
+    expect((await forgottenHere(bus, ctx, 'c')).map((c) => [c.id, c.at])).toEqual([['forgot', at]]);
+    // A later write keeps the line that says when.
+    await recordMemoryChange(bus, ctx, { id: 'next', at, kind: 'saved', before: [] });
+    expect((await forgottenHere(bus, ctx, 'c')).map((c) => c.id)).toEqual(['forgot']);
   });
 });

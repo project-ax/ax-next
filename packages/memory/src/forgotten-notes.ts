@@ -6,6 +6,7 @@ import type { ExportFact } from './export-render.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { inWriteOrder, isString } from './recall-receipts.js';
+import { STORAGE_DELETE_HOOK, STORAGE_LIST_PREFIX_HOOK } from './snapshots.js';
 import { noteOf, type Forgotten, type ForgottenNote, type Hide } from './twins.js';
 
 /**
@@ -16,8 +17,6 @@ import { noteOf, type Forgotten, type ForgottenNote, type Hide } from './twins.j
  * Nothing here logs a note, the key or a memory's text.
  */
 
-const STORAGE_LIST_PREFIX_HOOK = 'storage:list-prefix';
-const STORAGE_DELETE_HOOK = 'storage:delete';
 const ENCRYPT_HOOK = 'credentials:envelope-encrypt';
 const DECRYPT_HOOK = 'credentials:envelope-decrypt';
 

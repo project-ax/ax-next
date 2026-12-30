@@ -1,0 +1,746 @@
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { AgentContext, LlmCallInput } from '@ax/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { forgottenHere, readMemoryChanges, recordMemoryChange } from '../changes.js';
+import { eraseForgotten, KEEP_FORGOTTEN_DAYS, type EraseReport } from '../erase.js';
+import { scanFacts } from '../facts-scan.js';
+import { readNotes } from '../forgotten-notes.js';
+import { recordRecallReceipt } from '../recall-receipts.js';
+import type { MemoryStatement } from '../types.js';
+import {
+  ALICE,
+  capturingLogger,
+  engineRecord,
+  eventsNamed,
+  makeMemoryHarness,
+  type MemoryHarness,
+  type MemoryHarnessOptions,
+} from './harness.js';
+import { registerNoteStorage, type NoteStore } from './notes-harness.js';
+
+/**
+ * The daily sweep that erases forgotten memories for good. Over the REAL sqlite
+ * engine; storage and the envelope hooks are in memory. All data is made up.
+ */
+
+const DAY = 24 * 60 * 60 * 1000;
+const T0 = Date.parse('2026-06-01T12:00:00.000Z');
+const day = (n: number): Date => new Date(T0 + n * DAY);
+/** Move the clock the engine and the plugin stamp with. */
+const today = (n: number): void => {
+  vi.setSystemTime(day(n));
+};
+
+const AGENT = 'agent-1';
+const OTHER = 'agent-2';
+const CONV = 'conv-erase';
+const ALL = { sharedOnly: false };
+
+let harness: MemoryHarness | undefined;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  today(0);
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await harness?.teardown();
+  harness = undefined;
+  vi.useRealTimers();
+});
+
+interface Env {
+  h: MemoryHarness;
+  store: NoteStore;
+  agentIds: string[];
+  ctx: (agentId?: string, conversationId?: string) => AgentContext;
+  sweep: (atDay: number) => Promise<EraseReport>;
+  /** Save a memory, as the person. */
+  save: (value: string, agentId?: string, relation?: string) => Promise<string>;
+  forget: (ids: string[], agentId?: string) => Promise<void>;
+  unforget: (ids: string[], agentId?: string) => Promise<string[]>;
+  /** Put these rows in a "memories used" receipt and in a "Forgot" line. */
+  snapshot: (ids: string[], agentId?: string, conversationId?: string) => Promise<void>;
+  rows: (agentId?: string) => Promise<Array<{ id: string; value: string; until?: string }>>;
+  values: (agentId?: string) => Promise<string[]>;
+  notes: (agentId?: string) => number;
+  /** Every stored byte: the facts database's files and every key-value row. */
+  everything: () => Promise<string>;
+}
+
+async function setup(
+  opts: MemoryHarnessOptions & { firstSweep?: false; listIds?: false } = {},
+): Promise<Env> {
+  const h = await makeMemoryHarness({}, opts);
+  harness = h;
+  const store = registerNoteStorage(h.bus);
+  const agentIds = [AGENT];
+  if (opts.listIds !== false) {
+    h.bus.registerService('agents:list-ids', 'test-agent-list', async () => ({ agentIds: [...agentIds] }));
+  }
+  const ctx: Env['ctx'] = (agentId = AGENT, conversationId = CONV) => h.ctx({ agentId, conversationId });
+  const env: Env = {
+    h,
+    store,
+    agentIds,
+    ctx,
+    sweep: (atDay) => eraseForgotten(h.bus, { now: () => day(atDay), logger: capturingLogger(h.logs) }),
+    save: async (value, agentId, relation = 'favourite_bakery') =>
+      (await h.remember({ about: 'user', relation, value }, ctx(agentId))).id,
+    forget: async (ids, agentId) => {
+      await h.forget({ ids }, ctx(agentId));
+    },
+    unforget: async (ids, agentId) => (await h.unforget({ ids }, ctx(agentId))).restored,
+    snapshot: async (ids, agentId, conversationId) => {
+      const at = new Date().toISOString();
+      const c = ctx(agentId, conversationId);
+      const statements = (await scanFacts(h.bus, c, {}))
+        .filter((row) => ids.includes(row.id))
+        .map((row) => ({ id: row.id, about: row.about, relation: row.relation, value: row.value, when: row.when }));
+      await recordRecallReceipt(h.bus, c, statements as MemoryStatement[], at);
+      for (const statement of statements) {
+        await recordMemoryChange(h.bus, c, { id: `change-${statement.id}`, at, kind: 'forgot', before: [statement] });
+      }
+    },
+    rows: async (agentId) => scanFacts(h.bus, ctx(agentId), {}),
+    values: async (agentId) => (await env.rows(agentId)).map((row) => row.value).sort(),
+    notes: (agentId = AGENT) =>
+      [...store.values.keys()].filter((key) => key.startsWith(`memory:forgotten:${agentId}:`)).length,
+    everything: async () => {
+      const dir = dirname(h.databasePath);
+      const files = await Promise.all((await readdir(dir)).map((name) => readFile(join(dir, name))));
+      return [...files, ...[...store.values.values()].map((v) => Buffer.from(v))]
+        .map((bytes) => bytes.toString('latin1'))
+        .join('\n')
+        .toLowerCase();
+    },
+  };
+  if (opts.firstSweep !== false) await env.sweep(0);
+  return env;
+}
+
+/** Throw on the `times` calls of `hook` that `when` matches; `after` throws once the call was made. */
+function breakCall(
+  h: MemoryHarness,
+  hook: string,
+  opts: { when?: (input: unknown, ctx: AgentContext) => boolean; after?: boolean; times?: number } = {},
+): { hit: () => number } {
+  const real = h.bus.call.bind(h.bus);
+  let hits = 0;
+  vi.spyOn(h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+    if (name === hook && (opts.when?.(input, ctx) ?? true) && hits < (opts.times ?? 1)) {
+      hits += 1;
+      if (opts.after) await real(name, ctx, input);
+      throw new Error('broke with Quillfern in its message');
+    }
+    return real(name, ctx, input);
+  });
+  return { hit: () => hits };
+}
+
+/** Run `work` just before the first call of `hook`. */
+function duringCall(h: MemoryHarness, hook: string, work: () => Promise<unknown>): { ran: () => boolean } {
+  const real = h.bus.call.bind(h.bus);
+  let ran = false;
+  vi.spyOn(h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+    if (name === hook && !ran) {
+      ran = true;
+      await work();
+    }
+    return real(name, ctx, input);
+  });
+  return { ran: () => ran };
+}
+
+const keyStartsWith = (prefix: string) => (input: unknown): boolean =>
+  String((input as { key?: string; prefix?: string }).key ?? (input as { prefix?: string }).prefix).startsWith(prefix);
+
+/** The pass after a chat, with a model that answers this memory again. */
+function relearns(value: string): MemoryHarnessOptions['llm'] {
+  return () => ({
+    text: JSON.stringify({
+      facts: [
+        {
+          network: 'world',
+          subject: 'user',
+          predicate: 'favourite_bakery',
+          object: value,
+          validStart: new Date().toISOString(),
+          invalidatesPrevious: false,
+        },
+      ],
+    }),
+    stopReason: 'end_turn' as const,
+    usage: { inputTokens: 1, outputTokens: 1 },
+  });
+}
+
+async function pass(env: Env, value: string): Promise<void> {
+  await env.h.bus.fire('chat:end', env.h.ctx({ conversationId: 'conv-later' }), {
+    outcome: { kind: 'complete', messages: [{ role: 'user', content: `My favourite bakery is ${value}.` }] },
+  });
+  await env.h.settleObserver();
+}
+
+describe('eraseForgotten', () => {
+  it('keeps forgotten memories for 30 days', () => {
+    expect(KEEP_FORGOTTEN_DAYS).toBe(30);
+  });
+
+  it('erases what was forgotten 31 days ago and leaves what was forgotten 29 days ago', async () => {
+    const env = await setup();
+    const old = await env.save('Quillfern');
+    const recent = await env.save('Marrowgate', AGENT, 'favourite_cafe');
+    await env.snapshot([old, recent]);
+    await env.forget([old]);
+    today(2);
+    await env.forget([recent]);
+    expect(await env.everything()).toContain('quillfern');
+
+    expect(await env.sweep(31)).toEqual({ agents: 1, erased: 1, failed: 0 });
+
+    expect(await env.values()).toEqual(['Marrowgate']);
+    const receipts = await env.h.bus.call<unknown, { receipts: Array<{ statements: Array<{ id: string }> }> }>(
+      'memory:recall-receipts',
+      env.ctx(),
+      { conversationId: CONV },
+    );
+    expect(receipts.receipts.flatMap((r) => r.statements.map((s) => s.id))).toEqual([recent]);
+    const changes = await readMemoryChanges(env.h.bus, env.ctx(), CONV);
+    expect(changes.map((change) => change.before.map((s) => s.id))).toEqual([[recent]]);
+    const everything = await env.everything();
+    expect(everything).not.toContain('quillfern');
+    expect(everything).toContain('marrowgate');
+    expect(env.notes()).toBe(1);
+    expect(eventsNamed(env.h.logs, 'memory_forgotten_erased').map((e) => [e.level, e.bindings])).toEqual([
+      ['info', { agentId: AGENT, erased: 1, notes: 1, waiting: 0 }],
+    ]);
+    expect(eventsNamed(env.h.logs, 'memory_erase_sweep').at(-1)?.bindings).toEqual({ agents: 1, erased: 1, failed: 0 });
+    expect(JSON.stringify(env.h.logs).toLowerCase()).not.toContain('quillfern');
+  });
+
+  it('gives older ones 30 days from the first sweep', async () => {
+    today(-365);
+    const env = await setup({ firstSweep: false });
+    const id = await env.save('Quillfern');
+    await env.forget([id]);
+    today(0);
+    for (const at of [0, 29]) expect((await env.sweep(at)).erased).toBe(0);
+    expect(await env.values()).toEqual(['Quillfern']);
+    expect((await env.sweep(31)).erased).toBe(1);
+    expect(await env.values()).toEqual([]);
+  });
+
+  it('Undo still works on day 29, and does nothing once it is erased', async () => {
+    const env = await setup();
+    const id = await env.save('Quillfern');
+    await env.forget([id]);
+    await env.sweep(29);
+    expect(await env.unforget([id])).toEqual([id]);
+    today(29);
+    await env.forget([id]);
+    expect((await env.sweep(60)).erased).toBe(1);
+    expect(await env.unforget([id])).toEqual([]);
+    expect(await env.values()).toEqual([]);
+  });
+
+  it('takes the older copies along', async () => {
+    const env = await setup();
+    const fact = { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', ownerUserId: ALICE };
+    for (const [value, when] of [
+      ['Quillfern', '2026-01-01T00:00:00Z'],
+      ['Marrowgate', '2026-02-01T00:00:00Z'],
+      ['Quillfern, North End', '2026-03-01T00:00:00Z'],
+    ]) {
+      await engineRecord(env.h.bus, env.ctx(), [{ ...fact, value: value!, when: when! }]);
+    }
+    const open = (await env.rows()).find((row) => row.until === undefined)!;
+    await env.forget([open.id]);
+
+    expect((await env.sweep(31)).erased).toBe(2);
+
+    expect(await env.values()).toEqual(['Marrowgate']);
+    // A note for the forgotten one only, not for the copy that was replaced.
+    expect(env.notes()).toBe(1);
+  });
+
+  it('keeps a note of a never-right copy that goes along', async () => {
+    const env = await setup();
+    const first = await env.save('Quillfern');
+    await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [first], neverTrue: true });
+    const second = await env.save('Quillfern');
+    await env.forget([second]);
+
+    expect((await env.sweep(31)).erased).toBe(2);
+
+    expect(env.notes()).toBe(2);
+  });
+
+  it.each([
+    ['the key', 'credentials:envelope-encrypt', {}],
+    ['a note', 'storage:set', { when: keyStartsWith('memory:forgotten:') }],
+  ] as const)('touches no snapshot when %s cannot be written', async (_what, hook, opts) => {
+    const env = await setup();
+    const id = await env.save('Quillfern');
+    await env.snapshot([id]);
+    await env.forget([id]);
+    const snapshots = (): unknown[] =>
+      [...env.store.values].filter(([key]) => /^memory:(recall-receipts|changes):/.test(key));
+    const before = snapshots();
+    expect(before).toHaveLength(2);
+    breakCall(env.h, hook, opts);
+
+    await env.sweep(31);
+
+    expect(snapshots()).toEqual(before);
+    expect(await env.values()).toEqual(['Quillfern']);
+  });
+
+  it('leaves the one saved again on purpose', async () => {
+    const env = await setup();
+    const old = await env.save('Quillfern');
+    await env.forget([old]);
+    today(1);
+    const again = await env.save('Quillfern');
+
+    expect((await env.sweep(40)).erased).toBe(1);
+
+    expect((await env.rows()).map((row) => [row.id, row.until])).toEqual([[again, undefined]]);
+  });
+
+  it.each([
+    ['making the key', 'credentials:envelope-encrypt', {}],
+    ['writing the note', 'storage:set', { when: keyStartsWith('memory:forgotten:') }],
+    ['listing the receipts', 'storage:list-prefix', { when: keyStartsWith('memory:recall-receipts:') }],
+    ['rewriting a receipt', 'storage:set', { when: keyStartsWith('memory:recall-receipts:') }],
+    ['listing the changes', 'storage:list-prefix', { when: keyStartsWith('memory:changes:') }],
+    ['rewriting the changes', 'storage:set', { when: keyStartsWith('memory:changes:') }],
+    ['erasing, before it is done', 'memory:facts:erase', {}],
+    ['erasing, after it is done', 'memory:facts:erase', { after: true }],
+  ] as const)('a stop at %s is finished by the next sweep', async (_step, hook, opts) => {
+    const env = await setup({ llm: relearns('Quillfern') });
+    const id = await env.save('Quillfern');
+    await env.snapshot([id]);
+    await env.forget([id]);
+    const broke = breakCall(env.h, hook, opts);
+
+    expect((await env.sweep(31)).failed).toBe(1);
+
+    expect(broke.hit()).toBe(1);
+    // A row that is gone has its note.
+    if ((await env.rows()).length === 0) expect(env.notes()).toBe(1);
+    const failed = eventsNamed(env.h.logs, 'memory_erase_failed');
+    expect(failed.map((e) => [e.level, e.bindings.agentId, e.bindings.errorName])).toEqual([['error', AGENT, 'Error']]);
+    expect(Object.keys(failed[0]!.bindings).sort()).toEqual(['agentId', 'errorName', 'stage']);
+    vi.restoreAllMocks();
+
+    expect((await env.sweep(32)).failed).toBe(0);
+
+    expect(await env.values()).toEqual([]);
+    expect(await env.everything()).not.toContain('quillfern');
+    expect(env.notes()).toBe(1);
+    today(32);
+    await pass(env, 'Quillfern');
+    expect(env.h.llmCalls).toHaveLength(1);
+    expect(await env.values()).toEqual([]);
+    expect(JSON.stringify(env.h.logs).toLowerCase()).not.toContain('quillfern');
+  });
+
+  it('Undo during the sweep wins', async () => {
+    const env = await setup({ llm: relearns('Quillfern') });
+    const id = await env.save('Quillfern');
+    await env.forget([id]);
+    let restored: string[] = [];
+    duringCall(env.h, 'memory:facts:erase', async () => {
+      expect(env.notes()).toBe(1);
+      restored = await env.unforget([id]);
+    });
+
+    expect((await env.sweep(31)).erased).toBe(0);
+
+    expect(restored).toEqual([id]);
+    expect((await env.rows()).map((row) => [row.id, row.until])).toEqual([[id, undefined]]);
+    expect(env.notes()).toBe(0);
+    expect(await readNotes(env.h.bus, env.ctx(), ALL)).toBeUndefined();
+  });
+
+  it.each([
+    ['the erase failed', 'memory:facts:erase', {}],
+    ['the note could not be taken back', 'storage:delete', { when: keyStartsWith('memory:forgotten:') }],
+  ] as const)('a note left behind when %s goes once the memory is undone', async (_why, hook, opts) => {
+    const env = await setup();
+    const id = await env.save('Quillfern');
+    await env.forget([id]);
+    if (hook === 'storage:delete') {
+      // Undo lands while the sweep is at it, and then taking the note back fails.
+      const real = env.h.bus.call.bind(env.h.bus);
+      vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+        if (name === 'memory:facts:erase') await env.unforget([id]);
+        if (name === hook && opts.when!(input)) throw new Error('storage unavailable');
+        return real(name, ctx, input);
+      });
+      await env.sweep(31);
+    } else {
+      breakCall(env.h, hook);
+      await env.sweep(31);
+      await env.unforget([id]);
+    }
+    vi.restoreAllMocks();
+    expect(env.notes()).toBe(1);
+
+    // Nothing is due now, and the note goes all the same.
+    expect(await env.sweep(32)).toEqual({ agents: 1, erased: 0, failed: 0 });
+
+    expect(env.notes()).toBe(0);
+    expect(await env.values()).toEqual(['Quillfern']);
+  });
+
+  it('keeps the notes of erased rows while taking back those of rows that are there', async () => {
+    const env = await setup();
+    const gone = await env.save('Quillfern');
+    await env.forget([gone]);
+    await env.sweep(31);
+    today(31);
+    const id = await env.save('Marrowgate', AGENT, 'favourite_cafe');
+    await env.forget([id]);
+    breakCall(env.h, 'memory:facts:erase');
+    await env.sweep(62);
+    vi.restoreAllMocks();
+    expect(env.notes()).toBe(2);
+    await env.unforget([id]);
+
+    await env.sweep(63);
+
+    expect([...env.store.values.keys()].filter((key) => key.startsWith('memory:forgotten:'))).toEqual([
+      `memory:forgotten:${AGENT}:${gone}`,
+    ]);
+  });
+
+  it('reads the whole memory only for an agent with something due or a note', async () => {
+    const env = await setup();
+    await env.save('Marrowgate');
+    const spy = vi.spyOn(env.h.bus, 'call');
+    await env.sweep(31);
+    const hooks = spy.mock.calls.map(([hook, , input]) => [hook, (input as { retracted?: true }).retracted]);
+    expect(hooks.filter(([hook]) => hook === 'memory:facts:scan')).toEqual([['memory:facts:scan', true]]);
+    expect(spy.mock.calls.some(([, , input]) => keyStartsWith('memory:changes:')(input ?? {}))).toBe(false);
+  });
+
+  it('counts the due ones that stay for now', async () => {
+    // A replaced copy is all that hides an open row with the value marked never right.
+    const env = await setup();
+    const fact = { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', ownerUserId: ALICE };
+    await engineRecord(env.h.bus, env.ctx(), [{ ...fact, value: 'Quillfern', when: '2026-01-01T00:00:00Z' }]);
+    const [first] = await env.rows();
+    await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [first!.id], neverTrue: true });
+    await engineRecord(env.h.bus, env.ctx(), [
+      { ...fact, value: 'Quillfern', when: '2026-02-01T00:00:00Z', provenance: 'human' },
+    ]);
+    const open = (await env.rows()).find((row) => row.until === undefined)!;
+    await env.forget([open.id]);
+    await engineRecord(env.h.bus, env.ctx(), [
+      { ...fact, value: 'Quillfern', when: '2026-04-01T00:00:00Z', sourceRole: 'assistant' },
+    ]);
+
+    expect((await env.sweep(31)).erased).toBe(0);
+
+    expect(eventsNamed(env.h.logs, 'memory_forgotten_erased').map((e) => e.bindings)).toEqual([
+      { agentId: AGENT, erased: 0, notes: 0, waiting: 1 },
+    ]);
+  });
+
+  it('a chat goes on after its forgotten memory was erased', async () => {
+    const env = await setup({
+      llm: () => ({ text: '{"facts":[]}', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } }),
+    });
+    const turns: Array<Record<string, unknown>> = [];
+    const say = (role: 'user' | 'assistant', text: string): void => {
+      turns.push({
+        turnId: `${turns.length}`,
+        turnIndex: turns.length,
+        role,
+        contentBlocks: [{ type: 'text', text }],
+        createdAt: new Date().toISOString(),
+      });
+      vi.setSystemTime(Date.now() + 1000);
+    };
+    env.h.bus.registerService('conversations:get', 'test-conversations', async () => ({ turns: [...turns] }));
+    say('user', 'Quillfern is my bakery.');
+    const id = await env.save('Quillfern');
+    await env.snapshot([id]);
+    await env.forget([id]);
+    await env.sweep(31);
+    today(31);
+    say('user', 'What a morning.');
+    say('assistant', 'Tell me more.');
+    say('user', 'My new bike is red.');
+
+    await env.h.bus.fire('chat:end', env.ctx(), { outcome: { kind: 'complete', messages: [] } });
+    await env.h.settleObserver();
+
+    const read = env.h.llmCalls.map((call: LlmCallInput) => String(call.messages[0]?.content)).join('\n');
+    expect(read).toContain('My new bike is red.');
+    expect(read).not.toContain('Quillfern is my bakery.');
+    expect(await readMemoryChanges(env.h.bus, env.ctx(), CONV)).toEqual([]);
+    expect(await forgottenHere(env.h.bus, env.ctx(), CONV)).toEqual([
+      { id: `change-${id}`, at: expect.any(String), kind: 'forgot', before: [], erased: true },
+    ]);
+  });
+
+  it("one agent's failure doesn't stop the others", async () => {
+    const env = await setup();
+    env.agentIds.push(OTHER);
+    for (const agentId of [AGENT, OTHER]) await env.forget([await env.save('Quillfern', agentId)], agentId);
+    breakCall(env.h, 'memory:facts:scan', { when: (_input, ctx) => ctx.agentId === AGENT });
+
+    expect(await env.sweep(31)).toEqual({ agents: 2, erased: 1, failed: 1 });
+
+    expect(await env.values(AGENT)).toEqual(['Quillfern']);
+    expect(await env.values(OTHER)).toEqual([]);
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+      { agentId: AGENT, stage: 'scan', errorName: 'Error' },
+    ]);
+    expect(JSON.stringify(env.h.logs)).not.toContain('Quillfern');
+  });
+
+  it('acts as no person, and asks nobody whether it may', async () => {
+    const env = await setup();
+    await env.forget([await env.save('Quillfern')]);
+    const asked = env.h.resolveCalls.length;
+    const spy = vi.spyOn(env.h.bus, 'call');
+    await env.sweep(31);
+    expect(env.h.resolveCalls).toHaveLength(asked);
+    expect(new Set(spy.mock.calls.map(([, ctx]) => ctx.userId))).toEqual(new Set(['system']));
+  });
+
+  it.each([
+    ['the key cannot be opened', (env: Env) => void (env.store.broken.decrypt = true)],
+    ['there are notes and no key', (env: Env) => void env.store.values.delete(`memory:forgotten-key:${AGENT}`)],
+    ['the notes cannot be listed', (env: Env) => void (env.store.broken.list = true)],
+  ])('erases nothing for an agent when %s', async (_when, spoil) => {
+    const env = await setup();
+    await env.forget([await env.save('Marrowgate')]);
+    await env.sweep(31);
+    today(31);
+    await env.forget([await env.save('Quillfern', AGENT, 'favourite_cafe')]);
+    spoil(env);
+
+    expect(await env.sweep(62)).toEqual({ agents: 1, erased: 0, failed: 1 });
+
+    expect(await env.values()).toEqual(['Quillfern']);
+  });
+
+  it.each([['not a time'], ['1']])('erases nothing when the first sweep is recorded as %j', async (stored) => {
+    const env = await setup();
+    await env.forget([await env.save('Quillfern')]);
+    env.store.values.set('memory:erase-since', Buffer.from(stored));
+
+    expect(await env.sweep(31)).toEqual({ agents: 0, erased: 0, failed: 1 });
+
+    expect(await env.values()).toEqual(['Quillfern']);
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+      { stage: 'since', errorName: 'PluginError' },
+    ]);
+  });
+
+  // Read as "nothing was erased", it would take back the notes of rows that are gone.
+  it('keeps the notes when the erase answers nothing it can read', async () => {
+    const env = await setup();
+    await env.forget([await env.save('Quillfern')]);
+    const real = env.h.bus.call.bind(env.h.bus);
+    vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+      const out = await real(name, ctx, input);
+      return (name === 'memory:facts:erase' ? {} : out) as never;
+    });
+
+    expect((await env.sweep(31)).failed).toBe(1);
+
+    expect(await env.values()).toEqual([]);
+    expect(env.notes()).toBe(1);
+  });
+
+  it('erases nothing when the agents cannot be listed', async () => {
+    const env = await setup();
+    await env.forget([await env.save('Quillfern')]);
+    breakCall(env.h, 'agents:list-ids');
+    expect(await env.sweep(31)).toEqual({ agents: 0, erased: 0, failed: 1 });
+    expect(await env.values()).toEqual(['Quillfern']);
+  });
+
+  it('leaves a snapshot it cannot read, counts it, and erases all the same', async () => {
+    const env = await setup();
+    env.agentIds.push(OTHER);
+    const bad = Buffer.from('not json, Marrowgate');
+    env.store.values.set('memory:recall-receipts:conv-bad', bad);
+    env.store.values.set('memory:changes:conv-bad', bad);
+    for (const agentId of [AGENT, OTHER]) await env.forget([await env.save('Quillfern', agentId)], agentId);
+
+    expect(await env.sweep(31)).toEqual({ agents: 2, erased: 2, failed: 2 });
+
+    expect(env.store.values.get('memory:recall-receipts:conv-bad')).toBe(bad);
+    expect(env.store.values.get('memory:changes:conv-bad')).toBe(bad);
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+      { stage: 'snapshot', errorName: 'UnreadableSnapshot' },
+    ]);
+  });
+
+  it.each([
+    'storage:list-prefix',
+    'storage:delete',
+    'credentials:envelope-encrypt',
+    'memory:facts:erase',
+    'memory:facts:scan',
+    'agents:list-ids',
+  ])('does nothing without %s', async (missing) => {
+    const env = await setup({ firstSweep: false });
+    await env.forget([await env.save('Quillfern')]);
+    const has = env.h.bus.hasService.bind(env.h.bus);
+    vi.spyOn(env.h.bus, 'hasService').mockImplementation((hook) => hook !== missing && has(hook));
+    const spy = vi.spyOn(env.h.bus, 'call');
+
+    expect(await env.sweep(62)).toEqual({ agents: 0, erased: 0, failed: 0 });
+
+    expect(spy).not.toHaveBeenCalled();
+    expect(env.store.values.size).toBe(0);
+  });
+});
+
+describe('a deleted agent', () => {
+  async function kept(env: Env, agentId: string): Promise<void> {
+    const id = await env.save('Quillfern', agentId);
+    await env.snapshot([id], agentId, `conv-${agentId}`);
+    await env.forget([id], agentId);
+  }
+  const under = (env: Env, agentId: string): string[] =>
+    [...env.store.values]
+      .filter(([key, value]) => key.includes(agentId) || Buffer.from(value).includes(`"agentId":"${agentId}"`))
+      .map(([key]) => key);
+  const deleted = (env: Env, agentId: unknown): Promise<unknown> =>
+    env.h.bus.fire('agents:deleted', env.h.ctx({ agentId: 'whoever-asked' }), { agentId });
+
+  it('leaves no note, key or snapshot', async () => {
+    const env = await setup();
+    env.agentIds.push(OTHER);
+    for (const agentId of [AGENT, OTHER]) await kept(env, agentId);
+    await env.sweep(31);
+    today(31);
+    await kept(env, AGENT);
+    const others = under(env, OTHER);
+    expect(others).toHaveLength(4);
+    expect(under(env, AGENT).length).toBeGreaterThanOrEqual(4);
+
+    await deleted(env, AGENT);
+
+    expect(under(env, AGENT)).toEqual([]);
+    expect(under(env, OTHER)).toEqual(others);
+  });
+
+  it.each([[undefined], [''], [7]])('ignores a payload whose agentId is %j', async (agentId) => {
+    const env = await setup();
+    await kept(env, AGENT);
+    const before = [...env.store.values.keys()];
+    await deleted(env, agentId);
+    expect([...env.store.values.keys()]).toEqual(before);
+    expect(eventsNamed(env.h.logs, 'memory_erase_agent_deleted_ignored')).toHaveLength(1);
+  });
+
+  it('never throws, and goes on to the snapshots when the notes cannot be deleted', async () => {
+    const env = await setup();
+    await kept(env, AGENT);
+    env.store.broken.list = false;
+    breakCall(env.h, 'storage:list-prefix', { when: keyStartsWith('memory:forgotten:') });
+
+    await deleted(env, AGENT);
+
+    expect(under(env, AGENT)).toEqual([]);
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+      { agentId: AGENT, stage: 'deleted-notes', errorName: 'Error' },
+    ]);
+  });
+
+  it.each(['credentials:envelope-encrypt', 'memory:facts:erase'])(
+    'leaves nothing either when it is deleted while the sweep is at it (%s)',
+    async (hook) => {
+      const env = await setup();
+      await kept(env, AGENT);
+      const during = duringCall(env.h, hook, () => deleted(env, AGENT));
+
+      await env.sweep(31);
+
+      expect(during.ran()).toBe(true);
+      expect([...env.store.values.keys()]).toEqual(['memory:erase-since']);
+    },
+  );
+});
+
+describe('the sweep runs by itself', () => {
+  const faked = ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] as const;
+  const MINUTE = 60_000;
+
+  async function running(
+    erase?: { initialDelayMs?: number; intervalMs?: number },
+    listIds: () => Promise<{ agentIds: string[] }> = async () => ({ agentIds: [] }),
+  ): Promise<{ h: MemoryHarness; sweeps: () => number }> {
+    vi.useFakeTimers({ toFake: [...faked] });
+    const h = await makeMemoryHarness(erase === undefined ? {} : { erase });
+    harness = h;
+    registerNoteStorage(h.bus);
+    let count = 0;
+    h.bus.registerService('agents:list-ids', 'test-agent-list', async () => {
+      count += 1;
+      return listIds();
+    });
+    return { h, sweeps: () => count };
+  }
+
+  it('first after 10 minutes, then once a day', async () => {
+    const { sweeps } = await running();
+    await vi.advanceTimersByTimeAsync(10 * MINUTE - 1);
+    expect(sweeps()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sweeps()).toBe(1);
+    await vi.advanceTimersByTimeAsync(DAY);
+    expect(sweeps()).toBe(2);
+  });
+
+  it('not at all with an interval of 0', async () => {
+    const { sweeps } = await running({ intervalMs: 0 });
+    await vi.advanceTimersByTimeAsync(3 * DAY);
+    expect(sweeps()).toBe(0);
+  });
+
+  it('not after shutdown', async () => {
+    const { h, sweeps } = await running({ initialDelayMs: 5, intervalMs: 10 });
+    await vi.advanceTimersByTimeAsync(5);
+    await h.memoryPlugin.shutdown!();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sweeps()).toBe(1);
+  });
+
+  it('one at a time, and shutdown waits for it', async () => {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const { h, sweeps } = await running({ initialDelayMs: 5, intervalMs: 10 }, async () => {
+      await held;
+      return { agentIds: [] };
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sweeps()).toBe(1);
+    let stopped = false;
+    const stopping = h.memoryPlugin.shutdown!().then(() => (stopped = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopped).toBe(false);
+    finish();
+    await stopping;
+    expect(stopped).toBe(true);
+  });
+
+  it.each([
+    [{ initialDelayMs: -1 }],
+    [{ intervalMs: Number.NaN }],
+    [{ intervalMs: -5 }],
+  ])('refuses %j', async (erase) => {
+    await expect(makeMemoryHarness({ erase })).rejects.toThrow(/erase/);
+  });
+});
