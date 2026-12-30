@@ -329,7 +329,7 @@ What shows (`shown`):
 - A sentence shows while **every** memory behind it is live. The first four that do are `sentences`. `more` is every other live own memory, newest first.
 - No sentence shows, and there are live own memories: the four newest become `sentences` without a `text`, the others `more`.
 
-`nameStands`: take the words of the name with 3 letters or more, without `the and for with from new our team`, by their first five letters, any case. Each one that a forgotten or never-right memory of the thing has (in subject, relation or value) must be in a live one too. A thing with no live memory isn't asked: it waits for Undo or for the 30 days.
+`nameStands`: take the words of the name with 3 letters or more, without `the and for with from new our team`, by their first five letters, any case. Each one that a forgotten or never-right memory of the thing has (in subject, relation or value) must be in a live one too. A name with letters of a script that has no spaces between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar) can't be compared like that: it doesn't stand as soon as a memory of the thing is forgotten or never right. A thing with no live memory isn't asked: it waits for Undo or for the 30 days.
 
 `workIn`: `fresh` is every live memory with no place, and those of the things in `toPart` (things whose name doesn't stand). `typed` is those of `doc.typed` that are live. `toWrite` is every other thing with a live id in `unseen`, or with a sentence of which only some memories are live.
 
@@ -341,7 +341,7 @@ The changes. In all of them: a thing that isn't there any more changes nothing, 
 - `takenBack`: the ids leave their places and join `undone`.
 - `checkedTyped`: the ids leave `typed`. Those in `offPage` move to `aside`, with the other typed ones of the same sentence: they were saved with the same words.
 - `forgotThing` adds an entry with the thing's name. `unforgot` drops every entry that holds one of the ids, and takes the ids out of `undone`: a live memory that `fileNew` refuses would be new work in every pass, for good.
-- `without`: first a thing is parted when its name has a word (as in `nameStands`) that a memory in `ids` has and none of those that stay. Then the ids leave every list, and empty things and entries go.
+- `without`: first a thing is parted when its name has a word (as in `nameStands`) that a memory in `ids` has and none of those that stay, or when it has letters of a script without spaces and loses any memory. Then the ids leave every list, and empty things and entries go.
 
 - [ ] **Step 1: Write the failing tests.** A helper builds rows by hand. Names and assertions:
 
@@ -356,6 +356,7 @@ it('a sentence goes when one of its memories does, and comes back with it', () =
   - `nothing written yet`: six ids in `unseen` show the four newest without a `text`, `more` has two.
   - `an old value said again isn't live`: a slot row that `rementionedSlotRows` hides is in no `shown`.
   - `the name goes with what gave it away`: "Harrow takeover", `a` = "harrow | plan | takeover by Quillbrook" forgotten, `b` = "harrow | renewal | March". `shown` is undefined, and `workIn` has the thing in `toPart` and `b` in `fresh`. With the name "Harrow", it shows.
+  - `a name in a script without spaces`: "収購計画" with one of two memories forgotten doesn't show, and the other is in `fresh`. Filed again it shows, and `workIn` is empty.
   - `an answer from before a Forget`: `written(doc, id, ['a', 'c'], { sentences: [{ text: 'X', ids: ['a'] }, …] }, rows)` with `a` forgotten: X doesn't show. It does once `a` is live again.
   - `typed while the pass was writing`: `corrected`, then `written` with the older `seen` and four sentences. The typed one shows, first.
   - `Undo while it is being written`: `corrected(doc, ['c'], ['n'], …)`, `takenBack(doc, ['n'])`, then `written` without `c` in `seen` and with rows from before the Undo, where `n` has closed `c`. With today's rows c's sentence shows, and `workIn` is empty.
@@ -415,7 +416,7 @@ export function askEach<N, A>(items: readonly N[], ask: (items: readonly N[]) =>
 
 A note is one line: `[n] 2026-12-03 (told) about: relation: value`. In a prompt notes count from 1 and things from 0, as measured. `(told)` stands only on told ones, which have no `about`. The person's own memories have no `about` either. Anyone else's is their label (`labels`, else `subjectText`), never an id. `_` is a space. Everything goes through `escapeStatementText`, and `<` and `>` become `‹` and `›`; so do names. Notes are listed newest first, for `WRITE` oldest first.
 
-`{whose}` is `a team that shares one assistant` or `one person`. `{topics}` is one line for each topic, `- Projects: a piece of work…`. `{today}` is `December 21, 2026`. `{voice}`: shared, `Name people; never say "you", because the whole team reads it.`; own, `Speak to the person in <person> ("You ...", "Your ...").`, or without a name `Speak to the person these notes belong to ("You ...", "Your ...").`
+`{whose}` is `a team that shares one assistant` or `one person`. `{topics}` is one line for each topic, `- Projects: a piece of work…`. `{today}` is `December 21, 2026`. Both dates are in UTC, or a laptop and CI write different prompts. `{voice}`: shared, `Name people; never say "you", because the whole team reads it.`; own, `Speak to the person in <person> ("You ...", "Your ...").`, or without a name `Speak to the person these notes belong to ("You ...", "Your ...").`
 
 The prompts:
 
@@ -1012,6 +1013,7 @@ The spec's "How we'll know", 3 and 6. Made-up company only. It can run as soon a
   7. Delete the agent while it is being sorted: a minute later no `memory:pages:` key is left in the database.
   8. The console has no errors, and the host's log no memory text.
 - [ ] **Step 4:** Remove the test people. Add what the walk found to the shard. Then ask before pushing.
+- [ ] **Step 5: Before a release:** the install has a working `provider:anthropic` key. Look for its name only, never its value. Without it the page is one line and a search field.
 
 One thing stays open after this: the spec's fifth check, a non-technical person who finds a customer, corrects a fact and forgets a thing. An agent can't stand in for that.
 
