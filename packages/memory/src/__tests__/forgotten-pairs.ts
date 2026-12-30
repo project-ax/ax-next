@@ -5,6 +5,7 @@ import { deriveSlot } from '../slots.js';
 import {
   claimsWhatIsGone,
   hasForgottenTwin,
+  hasRetractedTwin,
   noteOf,
   type Forgotten,
   type Hide,
@@ -14,8 +15,8 @@ import {
 
 /**
  * What the tests of the Forget rules share: a hide with a key, the two ways a
- * forgotten thing is there (its row, or only a note), and made-up pairs of a
- * statement and a forgotten row.
+ * forgotten thing is there (its row, or only a note), made-up pairs of a
+ * statement and a forgotten row, and made-up memories.
  */
 
 export function keyedHide(key: string): Hide {
@@ -39,22 +40,24 @@ export function erased(rows: readonly PriorRow[], hide: Hide): Forgotten {
 const hide = keyedHide('a key for the tests');
 
 /** What a person took back. The rest, open or replaced, leaves no note. */
-const isGone = (row: PriorRow): boolean => isForgotten(row) || isRetracted(row);
+export const isGone = (row: PriorRow): boolean => isForgotten(row) || isRetracted(row);
 
 const split = (rows: readonly PriorRow[]): [PriorRow[], Forgotten] => [
   rows.filter((row) => !isGone(row)),
   erased(rows.filter(isGone), hide),
 ];
 
-/** The two checks, on rows and on what is left of them. */
+/** The three checks, on rows and on what is left of them. */
 export const WAYS = [
-  { way: 'its row is there', hasForgottenTwin, claimsWhatIsGone },
+  { way: 'its row is there', hasForgottenTwin, claimsWhatIsGone, hasRetractedTwin },
   {
     way: 'only a note is left',
     hasForgottenTwin: (statement: TwinCandidate, rows: readonly PriorRow[]): boolean =>
       hasForgottenTwin(statement, ...split(rows)),
     claimsWhatIsGone: (rows: readonly PriorRow[]): ((claim: TwinCandidate) => boolean) =>
       claimsWhatIsGone(...split(rows)),
+    hasRetractedTwin: (statement: TwinCandidate, rows: readonly PriorRow[]): boolean =>
+      hasRetractedTwin(statement, ...split(rows)),
   },
 ];
 
@@ -171,5 +174,63 @@ export function randomPairs(seed: number, count: number): Pair[] {
     }
     const row: PriorRow = { ...slotted(gone), until: '2026-11-20T10:00:00.000Z' };
     return { statement: slotted(said), row: oneIn(5) ? { ...row, neverTrue: true } : row };
+  });
+}
+
+export const NOW = Date.parse('2026-12-29T12:00:00.000Z');
+export const daysAgo = (days: number): string => new Date(NOW - days * 86_400_000).toISOString();
+
+/** A stored row, with what `goneForGood` and the rules for showing it read. */
+export type StoredRow = PriorRow & { id: string; when: string; recordedAt: string; provenance: string };
+
+const PLACES = [
+  ['Seattle', 'Seattle', 'Seattle, Washington', 'Seattle (WA)', 'seattle.'],
+  ['Boston', 'Boston', 'Boston, Massachusetts'],
+  ['no longer lives in Denver', 'no longer lives in Denver, Colorado'],
+];
+
+/**
+ * `count` memories of a few rows each, the same ones for the same seed: values
+ * that are often one another's copies, open, replaced, never right and
+ * forgotten, mostly in one slot. With each, a few things that may be said next.
+ */
+export function randomMemories(seed: number, count: number): { rows: StoredRow[]; said: TwinCandidate[] }[] {
+  const below = randomBelow(seed);
+  const pick = <T>(from: readonly T[]): T => from[below(from.length)]!;
+  const statement = (): TwinCandidate => {
+    const about = below(8) === 0 ? 'nina' : 'user:u-1';
+    const relation = pick(['lives_in', 'lives_in', 'lives_in', 'resides_in', 'employer', 'favorite city']);
+    const value = pick(PLACES[below(3) === 0 ? 1 + below(2) : 0]!);
+    const slot = deriveSlot(relation);
+    return { about, relation, value, ...(slot === null || below(6) === 0 ? {} : { slot }) };
+  };
+  return Array.from({ length: count }, () => {
+    const size = 5 + below(8);
+    const rows = Array.from({ length: size }, (_, i): StoredRow => {
+      const saved = 20 + below(120);
+      const provenance = pick(['human', 'agent', 'agent', 'extracted', 'extracted', 'extracted']);
+      const closed = { until: daysAgo(below(saved)) };
+      return {
+        id: `row-${i}`,
+        ...statement(),
+        when: daysAgo(saved + below(3) * below(60)),
+        recordedAt: daysAgo(saved),
+        provenance,
+        ...(provenance === 'extracted' ? { sourceRole: pick(['user', 'assistant', 'assistant']) } : {}),
+        ...(below(3) === 0 ? {} : { audience: pick(['shared', 'private']) }),
+        ...pick([
+          {},
+          closed,
+          { ...closed, neverTrue: true },
+          { ...closed, closedBy: `row-${below(size + 1)}` },
+        ]),
+      };
+    });
+    const said = Array.from({ length: 4 }, (): TwinCandidate => {
+      const next = statement();
+      if (below(3) === 0) next.value = `${next.value} ${pick(['in the summer', 'since May', 'with Sam'])}`;
+      return below(3) === 0 ? { about: 'carol', relation: 'claimed', value: `in an email: they moved to ${next.value}` } : next;
+    });
+    return { rows, said };
   });
 }

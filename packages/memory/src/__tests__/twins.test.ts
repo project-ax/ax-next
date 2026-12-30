@@ -4,7 +4,6 @@ import {
   dropTwins,
   findActiveExtractedTwin,
   hasActiveTwin,
-  hasRetractedTwin,
   isCopyOf,
   isTwin,
   namesValue,
@@ -244,7 +243,8 @@ describe('findActiveExtractedTwin — the reverse order (TASK-649)', () => {
   });
 });
 
-describe('hasRetractedTwin — a value the person said was never right (TASK-654)', () => {
+// The cases of the three checks below run twice: while the row is there, and when only a note of it is left.
+describe.each(WAYS)('hasRetractedTwin — a value the person said was never right (TASK-654), when $way', ({ hasRetractedTwin }) => {
   const CLOSED = '2026-09-28T00:00:00Z';
   const retracted = (relation: string, value: string, provenance = 'agent'): PriorRow => ({
     about: ME,
@@ -289,9 +289,20 @@ describe('hasRetractedTwin — a value the person said was never right (TASK-654
     expect(hasRetractedTwin(said, [{ ...row, slot: 'lives_in' }])).toBe(true);
     expect(hasRetractedTwin(said, [retracted('lives in', 'no longer lives in Boston')])).toBe(false);
   });
+
+  // It goes by other words than the Forget rules do: no signs, no last word that is a small one.
+  it.each([
+    ['favorite city', 'Seattle', 'Seattle in the summer', true],
+    ['favorite city', 'Seattle', 'Portland in the summer', false],
+    ['monthly budget', 'EUR 40,000 for rent', 'rent is 40 thousand', true],
+    ['blood type', 'O+ since birth', 'O- since 1980', false],
+    ['likes', 'User likes Bjork', 'User likes Radiohead', false],
+    ['_', 'Seattle', 'Seattle', false],
+  ])('%s: "%s" was never right, now "%s": %s', (relation, wrong, value, expected) => {
+    expect(hasRetractedTwin({ about: ME, relation, value }, [retracted(relation, wrong)])).toBe(expected);
+  });
 });
 
-// Every case below runs twice: while the forgotten row is there, and when only a note of it is left.
 describe.each(WAYS)('hasForgottenTwin: a value the person forgot, when $way', ({ hasForgottenTwin }) => {
   const CLOSED = '2026-09-28T00:00:00Z';
   const s = { about: ME, relation: 'relocating_to', value: 'Relocating to Denver in November' };
@@ -420,6 +431,7 @@ describe.each(WAYS)('hasForgottenTwin: a value the person forgot, when $way', ({
     ['works at', 'works_at', 'no longer works at Acme, Globex', 'no longer works at Acme', false],
     ['lives in', 'lives_in', 'Portland, Oregon', 'Portland', true],
     ['lives in', 'lives_in', 'Portland, Oregon (downtown)', 'Portland, Oregon', true],
+    ['lives in', 'lives_in', 'Portland - Seattle', 'Portland', false],
   ])('%s, with %s on either side or both: "%s" and "%s": %s', (relation, slot, long, short, expected) => {
     const [without, within] = [{ about: ME, relation }, { about: ME, relation, slot }];
     for (const [now, before] of [[without, within], [within, without], [within, within]] as const) {

@@ -1,15 +1,27 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import { buildFactsExport } from '../export-render.js';
+import { isForgotten, rementionedSlotRows, retractedRementionRows, selectProfileRows } from '../profile.js';
 import {
   claimsWhatIsGone,
   goneForGood,
   hasForgottenTwin,
+  hasRetractedTwin,
   noteOf,
   type ForgottenNote,
   type PriorRow,
   type TwinCandidate,
 } from '../twins.js';
-import { erased, keyedHide, randomPairs } from './forgotten-pairs.js';
+import {
+  daysAgo,
+  erased,
+  isGone,
+  keyedHide,
+  randomMemories,
+  randomPairs,
+  type StoredRow,
+} from './forgotten-pairs.js';
 
 /**
  * What is left of a forgotten memory once its text is erased, and which rows
@@ -37,8 +49,6 @@ describe('noteOf', () => {
       about: '<about user:u-1>',
       relation: '<relation lives in>',
       slot: '<slot lives_in>',
-      commaAddsDetail: true,
-      overCommaAddsDetail: true,
       value: '<value seattle, wa (ballard)>',
       fronts: [
         { value: '<value seattle>', comma: true },
@@ -54,9 +64,7 @@ describe('noteOf', () => {
   it('keeps the slot of a label whose value only says what is over, and whose words a claim must have', () => {
     const over = { about: 'nina', relation: 'employer', value: 'no longer works at Acme, Globex' };
     expect(noteOf(over, (kind, text) => `<${kind} ${text}>`)).toMatchObject({
-      commaAddsDetail: true,
       overSlot: '<slot works_at>',
-      overCommaAddsDetail: false,
       claim: { about: ['<word nina>'] },
     });
     expect(noteOf(over, keyedHide('one'))).not.toHaveProperty('slot');
@@ -64,12 +72,32 @@ describe('noteOf', () => {
 
   it('says so when the row was marked never right, and only then', () => {
     const until = '2026-11-20T10:00:00.000Z';
-    const { neverRight, ...rest } = noteOf({ ...HOME, until, neverTrue: true }, keyedHide('one'));
+    const { neverRight, valueWords, ...rest } = noteOf({ ...HOME, until, neverTrue: true }, keyedHide('one'));
     expect(neverRight).toBe(true);
+    expect(valueWords).toHaveLength(3);
     expect(rest).toEqual(noteOf({ ...HOME, until }, keyedHide('one')));
     for (const row of [{ ...HOME, until }, { ...HOME, neverTrue: true }, HOME]) {
       expect(noteOf(row, keyedHide('one'))).not.toHaveProperty('neverRight');
+      expect(noteOf(row, keyedHide('one'))).not.toHaveProperty('valueWords');
     }
+  });
+
+  it("doesn't give away which slot it is about", () => {
+    const shape = (slot: string): unknown =>
+      JSON.parse(JSON.stringify(noteOf({ ...HOME, slot }, keyedHide('one'))), (_key, value: unknown) =>
+        typeof value === 'string' ? '' : value,
+      );
+    expect(shape('birthday')).toEqual(shape('works_at'));
+    expect(shape('lives_in')).toEqual(shape('works_at'));
+  });
+
+  it('has no front longer than a stored value can be', () => {
+    const fronts = (value: string): string[] =>
+      noteOf({ ...HOME, value }, (_kind, text) => text).fronts.map((front) => front.value);
+    expect(fronts('ab, '.repeat(10_000))).toHaveLength(2048);
+    const [most, more] = ['x'.repeat(8192), 'x'.repeat(8193)];
+    expect(fronts(`${most}, and more`)).toEqual([most]);
+    expect(fronts(`${more}, and more`)).toEqual([]);
   });
 
   it('holds no text', () => {
@@ -113,11 +141,14 @@ describe('the checks, on a row and on what is left of it', () => {
   it('rows and notes agree', () => {
     const pairs = randomPairs(20261229, 20_000);
     const differs: unknown[] = [];
-    const matches = { said: 0, claimed: 0, neverRight: 0 };
+    const matches = { said: 0, claimed: 0, neverRight: 0, retracted: 0 };
     for (const { statement, row } of pairs) {
       const left = erased([row], hide);
       const said = [hasForgottenTwin(statement, [row]), hasForgottenTwin(statement, [], left)];
       const claimed = [claimsWhatIsGone([row])(statement), claimsWhatIsGone([], left)(statement)];
+      const retracted = [hasRetractedTwin(statement, [row]), hasRetractedTwin(statement, [], left)];
+      if (retracted[0]) matches.retracted += 1;
+      if (retracted[0] !== retracted[1]) differs.push({ statement, row, retracted });
       if (said[0]) matches.said += 1;
       if (claimed[0]) matches.claimed += 1;
       if (claimed[0] && row.neverTrue) matches.neverRight += 1;
@@ -129,16 +160,19 @@ describe('the checks, on a row and on what is left of it', () => {
       expect(share).toBeGreaterThan(0.15);
       expect(share).toBeLessThan(0.85);
     }
+    // Only one row in five was never right.
     expect(matches.neverRight).toBeGreaterThan(1_000);
+    expect(matches.retracted).toBeGreaterThan(500);
   });
 
-  it('a never-right note counts for claims only', () => {
+  it('a never-right note is not a forgotten one', () => {
     const row: PriorRow = { ...HOME, value: 'Seattle', until: '2026-11-20T10:00:00.000Z', neverTrue: true };
     const said = { ...HOME, value: 'Seattle, WA' };
     const claim = { about: 'carol', relation: 'claimed', value: 'in an email: they moved to Seattle, WA' };
     for (const [rows, left] of [[[row], undefined], [[], erased([row], hide)]] as const) {
       expect(hasForgottenTwin(said, rows, left)).toBe(false);
       expect(claimsWhatIsGone(rows, left)(claim)).toBe(true);
+      expect(hasRetractedTwin(said, rows, left)).toBe(true);
     }
   });
 
@@ -164,11 +198,39 @@ describe('the checks, on a row and on what is left of it', () => {
   });
 });
 
-describe('goneForGood', () => {
-  const NOW = Date.parse('2026-12-29T12:00:00.000Z');
-  const daysAgo = (days: number): string => new Date(NOW - days * 86_400_000).toISOString();
-  const CUTOFF = daysAgo(30);
+/**
+ * Notes made on 2026-12-29, as they would lie in storage. Their rows are gone,
+ * so when one of these fails, the code is what has to change: made again, they
+ * would show nothing. What is said `again` has a word more or less, because an
+ * equal value is known without looking at its words.
+ */
+describe("today's code still knows yesterday's notes", () => {
+  interface Yesterday {
+    check: 'hasForgottenTwin' | 'hasRetractedTwin' | 'claimsWhatIsGone';
+    was: string;
+    again: TwinCandidate;
+    other: TwinCandidate;
+    note: ForgottenNote;
+  }
+  const yesterday = JSON.parse(
+    readFileSync(new URL('./fixtures/forgotten-notes.json', import.meta.url), 'utf8'),
+  ) as Yesterday[];
+  const hide = keyedHide('yesterday');
 
+  it.each(yesterday)('$was', ({ check, again, other, note }) => {
+    const left = { hide, notes: [note] };
+    const catches = (said: TwinCandidate): boolean =>
+      check === 'claimsWhatIsGone'
+        ? claimsWhatIsGone([], left)(said)
+        : { hasForgottenTwin, hasRetractedTwin }[check](said, [], left);
+    expect(catches(again)).toBe(true);
+    expect(catches(other)).toBe(false);
+  });
+});
+
+const CUTOFF = daysAgo(30);
+
+describe('goneForGood', () => {
   type Row = PriorRow & { recordedAt: string };
   const home = (value: string, savedDaysAgo: number, more: Partial<PriorRow> = {}): Row => ({
     about: 'user:u-1',
@@ -192,6 +254,9 @@ describe('goneForGood', () => {
     const replaced = home('Seattle', 200, { until: daysAgo(100), closedBy: 'boston' });
     const neverRight = home('seattle, washington.', 200, { until: daysAgo(100), neverTrue: true });
     expect(goneForGood([replaced, seattle, neverRight], CUTOFF)).toEqual([replaced, seattle, neverRight]);
+    // Also one saved at that very moment.
+    const atOnce = { ...replaced, recordedAt: seattle.until! };
+    expect(goneForGood([seattle, atOnce], CUTOFF)).toEqual([seattle, atOnce]);
     // Without a Forget they are history like any other.
     expect(goneForGood([replaced, neverRight], CUTOFF)).toEqual([]);
   });
@@ -217,5 +282,188 @@ describe('goneForGood', () => {
   it('goes by the moment, however the time is written', () => {
     const sameMoment = { ...seattle, until: CUTOFF.replace('.000Z', '+00:00') };
     expect(goneForGood([sameMoment], CUTOFF)).toEqual([sameMoment]);
+  });
+});
+
+describe('an erase changes nothing that memory shows', () => {
+  const row = (id: string, value: string, savedDaysAgo: number, more: Partial<StoredRow> = {}): StoredRow => ({
+    id,
+    about: 'user:u-1',
+    relation: 'lives_in',
+    slot: 'lives_in',
+    value,
+    when: daysAgo(savedDaysAgo),
+    recordedAt: daysAgo(savedDaysAgo),
+    provenance: 'extracted',
+    ...more,
+  });
+  const ids = (rows: Iterable<StoredRow>): string[] => [...rows].map(({ id }) => id);
+  const gone = (rows: readonly StoredRow[]): string[] => ids(goneForGood(rows, CUTOFF));
+
+  /** The open rows memory hides, and the ones it picks for each subject's profile. */
+  const shown = (rows: readonly StoredRow[]): unknown => ({
+    hidden: ids(rementionedSlotRows(rows, rows)),
+    picked: [...new Set(rows.map(({ about }) => about))]
+      .sort()
+      .map((about) => rows.filter((one) => one.about === about))
+      .map((mine) => ids(selectProfileRows(mine, 99, mine)))
+      .filter((picked) => picked.length > 0),
+  });
+  /**
+   * That, and the rows History leaves out, for the person and for a shared
+   * channel. And every file the agent reads. History does lose the ones `taken`.
+   */
+  const everything = (rows: readonly StoredRow[], taken: ReadonlySet<StoredRow>): unknown => [
+    ...[rows, rows.filter(({ audience }) => audience === 'shared')].map((read) => [
+      shown(read),
+      ids([...retractedRementionRows(read, read)].filter((one) => !taken.has(one))),
+    ]),
+    ...(['personal', 'team'] as const).map((visibility) => [
+      ...buildFactsExport(rows, { userId: 'u-1', visibility, isOwner: true }),
+    ]),
+  ];
+
+  const forgotten = row('forgotten', 'Seattle, Washington', 80, { provenance: 'human', until: daysAgo(40) });
+  const reply = row('reply', 'Seattle', 60, { sourceRole: 'assistant' });
+  const boston = row('boston', 'Boston', 70, { provenance: 'agent' });
+  const neverRight = row('never-right', 'Seattle', 90, { until: daysAgo(80), neverTrue: true });
+  const replaced = row('replaced', 'Seattle', 90, { provenance: 'agent', until: daysAgo(70), closedBy: 'boston' });
+
+  it.each([
+    ['a never-right row hides it', [neverRight, forgotten, reply], []],
+    ['a replaced row hides it behind another value', [replaced, boston, reply, forgotten], ['boston']],
+  ])('the Forget and its copies stay while %s', (_label, rows, picked) => {
+    expect(shown(rows)).toEqual({ hidden: ['reply'], picked: picked.length > 0 ? [picked] : [] });
+    expect(gone(rows)).toEqual([]);
+    // Once that one is closed too, nothing is left to hide.
+    const later = rows.map((one) => (one === reply ? { ...one, until: daysAgo(35) } : one));
+    expect(gone(later).sort()).toEqual(ids(later.filter(({ id }) => id !== 'boston')).sort());
+  });
+
+  it('nothing waits for a copy that hides nothing', () => {
+    const again = row('again', 'Seattle', 20, { provenance: 'human' });
+    const rows = [replaced, row('boston', 'Boston', 70, { until: daysAgo(20), closedBy: 'again' }), forgotten, again];
+    expect(shown(rows)).toEqual({ hidden: [], picked: [['again']] });
+    expect(gone(rows)).toEqual(['replaced', 'forgotten']);
+  });
+
+  it('others go as usual', () => {
+    const rows = [
+      row('mass', 'Boston, Massachusetts', 85, { until: daysAgo(50) }),
+      row('old-boston', 'Boston', 88, { until: daysAgo(85), closedBy: 'mass' }),
+      row('tea', 'tea', 80, { slot: undefined, relation: 'likes', until: daysAgo(40) } as never),
+      row('hers', 'Seattle, Washington', 80, { about: 'nina', until: daysAgo(40) }),
+      neverRight,
+      forgotten,
+      reply,
+    ];
+    expect(gone(rows)).toEqual(['mass', 'old-boston', 'tea', 'hers']);
+  });
+
+  it('a copy of two stays when one of them does', () => {
+    // Forgotten before the never-right row was saved, so only the other one takes that.
+    const early = row('early', 'Seattle (WA)', 99, { until: daysAgo(89.5) });
+    const copy = row('copy', 'Seattle', 100, { until: daysAgo(99), closedBy: 'early' });
+    expect(gone([early, copy, forgotten])).toEqual(['early', 'copy', 'forgotten']);
+    expect(gone([early, copy, { ...neverRight, recordedAt: daysAgo(89) }, forgotten, reply])).toEqual(['early']);
+  });
+
+  it('one that stays can keep another', () => {
+    // An agent's note said an older "Seattle, Washington" again. That doesn't make it a value of the past,
+    // but it would be one if the note went and the older row stayed: memory would go by Boston.
+    const older = row('older', 'Seattle, Washington', 90, { until: daysAgo(80), closedBy: 'note' });
+    const note = row('note', 'Seattle, Washington', 80, { provenance: 'agent', until: daysAgo(45) });
+    const wrong = row('wrong', 'Seattle, Oregon', 90, { until: daysAgo(80), neverTrue: true });
+    const both = row('both', 'Seattle', 95, { until: daysAgo(40) });
+    const open = [row('boston', 'Boston', 70), row('later', 'Seattle, Washington', 60)];
+    const hidden = { ...reply, value: 'Seattle, Oregon' };
+    expect(shown([older, note, wrong, both, ...open, hidden])).toEqual({ hidden: ['reply'], picked: [['later']] });
+    expect(gone([older, note, wrong, both, ...open])).toEqual(['older', 'note', 'wrong', 'both']);
+    expect(gone([older, note, wrong, ...open, hidden])).toEqual(['older', 'note']);
+    expect(gone([older, note, wrong, both, ...open, hidden])).toEqual([]);
+  });
+
+  it('a row in no slot can be what says another one was only said again', () => {
+    const older = row('older', 'Seattle', 90, { until: daysAgo(80), closedBy: 'note' });
+    const { slot: _slot, ...note } = row('note', 'Seattle', 80, {
+      relation: 'favorite city',
+      provenance: 'agent',
+      until: daysAgo(45),
+    });
+    const rows = [older, note, row('boston', 'Boston', 70, { provenance: 'agent' }), row('later', 'Seattle', 60, { sourceRole: 'assistant' })];
+    expect(shown(rows)).not.toEqual(shown(rows.filter((one) => one !== note)));
+    expect(gone(rows)).toEqual([]);
+    expect(gone(rows.slice(0, 3))).toEqual(['note']);
+  });
+
+  it('looks at what a shared channel shows as well', () => {
+    const inChannel = { audience: 'shared' };
+    // The later never-right row hides the reply too, but not in a channel, where nobody reads it.
+    const later = row('later', 'Seattle', 25, { until: daysAgo(20), neverTrue: true, audience: 'private' });
+    const rows = [{ ...neverRight, ...inChannel }, forgotten, { ...reply, ...inChannel }, later];
+    expect(gone(rows)).toEqual([]);
+    expect(gone(rows.map((one) => ({ ...one, ...inChannel })))).toEqual(['never-right', 'forgotten']);
+  });
+
+  it('nor does a closed row come back into History', () => {
+    const closed = { ...reply, recordedAt: daysAgo(20), until: daysAgo(10), closedBy: 'boston' };
+    const rows = [neverRight, forgotten, boston, closed];
+    expect(gone([neverRight, forgotten, boston])).toEqual(['never-right', 'forgotten']);
+    expect(gone(rows)).toEqual([]);
+  });
+
+  it('in random memories, and takes all it can', () => {
+    const count = { took: 0, stayed: 0, both: 0 };
+    for (const { rows } of randomMemories(20261229, 5_000)) {
+      const taken = new Set(goneForGood(rows, CUTOFF));
+      const without = (some: ReadonlySet<StoredRow>): StoredRow[] => rows.filter((one) => !some.has(one));
+      expect(everything(without(taken), taken), JSON.stringify(rows)).toEqual(everything(rows, taken));
+
+      // Two closed rows alone hide nothing, so this says which ones a Forget takes.
+      const due = rows.filter((one) => isForgotten(one) && one.until! <= CUTOFF);
+      const takenBy = (one: StoredRow): StoredRow[] => rows.filter((copy) => goneForGood([one, copy], CUTOFF).includes(copy));
+      const wants = due.map((one) => [one, ...takenBy(one).filter((copy) => !isForgotten(copy) && copy.until !== undefined)]);
+      expect([...taken].filter((one) => !wants.flat().includes(one))).toEqual([]);
+      const stays = wants.filter(([one]) => !taken.has(one!));
+      expect(stays.flat().filter((one) => taken.has(one))).toEqual([]);
+      // Nothing waits when taking everything would have been fine.
+      const all = new Set(wants.flat());
+      if (stays.length > 0) expect(everything(without(all), all)).not.toEqual(everything(rows, all));
+
+      if (taken.size > 0) count.took += 1;
+      if (stays.length > 0) count.stayed += 1;
+      if (taken.size > 0 && stays.length > 0) count.both += 1;
+    }
+    expect(count.took).toBeGreaterThan(1_000);
+    expect(count.stayed).toBeGreaterThan(200);
+    expect(count.both).toBeGreaterThan(50);
+  });
+
+  it('the three checks drop the same before and after an erase', () => {
+    const hide = keyedHide('a key for the memories');
+    const dropped = { hasForgottenTwin: 0, hasRetractedTwin: 0, claimsWhatIsGone: 0 };
+    let after = 0;
+    for (const { rows, said } of randomMemories(7, 5_000)) {
+      const taken = goneForGood(rows, CUTOFF);
+      if (taken.length === 0) continue;
+      const rest = rows.filter((one) => !taken.includes(one));
+      const left = erased(taken.filter(isGone), hide);
+      for (const statement of said) {
+        const drops = (stored: readonly StoredRow[], notes?: typeof left) => ({
+          hasForgottenTwin: hasForgottenTwin(statement, stored, notes),
+          hasRetractedTwin: hasRetractedTwin(statement, stored, notes),
+          claimsWhatIsGone: claimsWhatIsGone(stored, notes)(statement),
+        });
+        const before = drops(rows);
+        expect(drops(rest, left), JSON.stringify({ statement, rows })).toEqual(before);
+        for (const check of ['hasForgottenTwin', 'hasRetractedTwin', 'claimsWhatIsGone'] as const) {
+          if (before[check] && !drops(rest)[check]) dropped[check] += 1;
+        }
+        after += 1;
+      }
+    }
+    expect(after).toBeGreaterThan(5_000);
+    // And often only because of a note.
+    for (const times of Object.values(dropped)) expect(times).toBeGreaterThan(100);
   });
 });
