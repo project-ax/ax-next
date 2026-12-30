@@ -273,3 +273,4 @@ Model: standard.
 4. In the chat that asked to forget, the looser "any order" comparison stops after 30 days. The ordinary check goes on.
 5. Finding the snapshots reads all of them at once, on days when something is erased.
 6. A Forget waits past its 30 days, hidden, when erasing it and its copies would bring a value back: mostly because of an open row with that value, which memory hides, and then until that row is closed. It takes a Forget from before #1366, or a row added later by a shared channel or a pass that couldn't read the store. Very rarely it waits for good: when the hidden row was replaced, and is in another slot than the Forget. The sweep logs how many wait.
+7. On an agent only one person uses, a shared channel can learn a value again that was forgotten in private, because it can't see that Forget. That is so today. An older shared copy of the value may have hidden it, and then only until the erase.
