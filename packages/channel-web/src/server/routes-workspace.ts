@@ -2462,6 +2462,25 @@ function connectorWriteRefused(res: RouteResponse, err: unknown): boolean {
 }
 
 /**
+ * Answer a refusal from `@ax/memory`, and say whether it was one. `forbidden`
+ * (someone who may use the agent but not change its memory, or a co-owner of a
+ * Just-me agent) is a 403, not a 404: the caller already passed
+ * `agents:resolve`. The hook's own words stay on the server.
+ */
+function memoryCallRefused(res: RouteResponse, err: unknown): boolean {
+  if (!(err instanceof PluginError)) return false;
+  if (err.code === 'forbidden') {
+    res.status(403).json({ error: 'forbidden' });
+    return true;
+  }
+  if (err.code === 'invalid-payload') {
+    res.status(400).json({ error: 'invalid-memory-request' });
+    return true;
+  }
+  return false;
+}
+
+/**
  * Resolve the agent for ACL. `not-found` / `forbidden` → 404 (do not leak
  * existence). Any other failure is a host fault: logged (with the error) and
  * answered 503 `agent-unavailable`. Either way the response is written and
@@ -4495,7 +4514,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
    * The shared shape of the two `{ ids }` memory routes — Forget and its Undo
    * (TASK-630): auth, reachable agent, the service present, a body that is
    * exactly `{ ids: string[] }` of 1..100 non-empty ids. `run` does the call
-   * and returns the 200 body; an `invalid-payload` from the hook is a 400.
+   * and returns the 200 body; a refusal is `memoryCallRefused`'s to answer.
    */
   async function idsFactsRoute(
     req: RouteRequest,
@@ -4547,10 +4566,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       const out = await run(agentWorkspaceCtx(agentId, userId), body.ids as string[]);
       res.status(200).json(out);
     } catch (err) {
-      if (err instanceof PluginError && err.code === 'invalid-payload') {
-        res.status(400).json({ error: 'invalid-memory-request' });
-        return;
-      }
+      if (memoryCallRefused(res, err)) return;
       throw err;
     }
   }
@@ -10362,10 +10378,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         );
         res.status(200).json(out);
       } catch (err) {
-        if (err instanceof PluginError && err.code === 'invalid-payload') {
-          res.status(400).json({ error: 'invalid-memory-request' });
-          return;
-        }
+        if (memoryCallRefused(res, err)) return;
         throw err;
       }
     },
@@ -10425,10 +10438,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         );
         res.status(200).json({ id: out.id });
       } catch (err) {
-        if (err instanceof PluginError && err.code === 'invalid-payload') {
-          res.status(400).json({ error: 'invalid-memory-request' });
-          return;
-        }
+        if (memoryCallRefused(res, err)) return;
         throw err;
       }
     },
@@ -10500,10 +10510,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         );
         res.status(200).json({ id: out.id });
       } catch (err) {
-        if (err instanceof PluginError && err.code === 'invalid-payload') {
-          res.status(400).json({ error: 'invalid-memory-request' });
-          return;
-        }
+        if (memoryCallRefused(res, err)) return;
         throw err;
       }
     },
@@ -10600,10 +10607,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         }
         res.status(200).json({ undone });
       } catch (err) {
-        if (err instanceof PluginError && err.code === 'invalid-payload') {
-          res.status(400).json({ error: 'invalid-memory-request' });
-          return;
-        }
+        if (memoryCallRefused(res, err)) return;
         throw err;
       }
     },

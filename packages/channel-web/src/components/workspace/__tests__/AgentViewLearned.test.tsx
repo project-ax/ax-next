@@ -426,6 +426,19 @@ describe('AgentView — the memories under an answer and the rail share one set 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: MEMORY_FIX_TITLE })).toBeNull());
   }
 
+  it('someone the agent is only shared with sees both lists, and can fix or forget in neither', async () => {
+    withAnswers();
+    agentMock.mockResolvedValue({ ...(await agentMock('a-quill')), agent: { ...quill, access: 'audience' } });
+    renderView();
+    const railEl = await rail();
+    expect(await within(railEl).findByText(bostonText)).toBeTruthy();
+    expect(within(railEl).queryByRole('button', { name: /^(Fix|Forget)/ })).toBeNull();
+
+    const answer = await usedIn();
+    expect(within(answer).getByText(bostonText)).toBeTruthy();
+    expect(within(answer).queryByRole('button', { name: /^(Fix|Forget)/ })).toBeNull();
+  });
+
   it('a fix saved under an answer shows in the rail at once, and its Undo puts the rail row back', async () => {
     withAnswers();
     renderView();

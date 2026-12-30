@@ -34,6 +34,7 @@ import {
   makeMemoryHarness,
   registerMemoryAgents,
   TEAM_ID,
+  tellAgent,
   type LoggedEvent,
   type MemoryHarness,
   type MemoryHarnessOptions,
@@ -1431,8 +1432,8 @@ describe('memberLabels on a personal agent shared with other people (TASK-1248)'
   it('an owner is named with no rows of their own: its creator, and a co-owner', async () => {
     const h = await makeHarness({ agent: { ...sharedWith(BOB), coOwners: [CAROL] }, authUser: authWith() });
     const bobTurn = h.ctx({ userId: BOB });
-    await h.remember({ about: `user:${ALICE}`, relation: 'favorite_color', value: 'teal' }, bobTurn);
-    await h.remember({ about: `user:${CAROL}`, relation: 'lives_in', value: 'Lisbon' }, bobTurn);
+    await tellAgent(h, bobTurn, { about: `user:${ALICE}`, relation: 'favorite_color', value: 'teal' });
+    await tellAgent(h, bobTurn, { about: `user:${CAROL}`, relation: 'lives_in', value: 'Lisbon' });
     expect(await engineRecall(h.bus, bobTurn, { ownerUserId: ALICE, limit: 10, activeOnly: false })).toMatchObject({ statements: [] });
     expect(await engineRecall(h.bus, bobTurn, { ownerUserId: CAROL, limit: 10, activeOnly: false })).toMatchObject({ statements: [] });
 
@@ -1462,7 +1463,7 @@ describe('memberLabels on a personal agent shared with other people (TASK-1248)'
     expect(h.authCalls).not.toContain(DAVE);
 
     // Dave speaks to it: his own turn files his row under him, stamped with him.
-    await h.remember({ about: 'user', relation: 'likes', value: 'tea' }, h.ctx({ userId: DAVE }));
+    await tellAgent(h, h.ctx({ userId: DAVE }), { about: 'user', relation: 'likes', value: 'tea' });
     expect(aboutTexts(await h.recall({}, aliceTurn))).toEqual({ Acme: 'Dave Diaz', tea: 'Dave Diaz' });
     expect(h.authCalls).toContain(DAVE);
   });
@@ -1471,7 +1472,7 @@ describe('memberLabels on a personal agent shared with other people (TASK-1248)'
   it("a row in another agent's memory doesn't count", async () => {
     const h = await makeHarness({ agent: sharedWith(EVE), authUser: authWith() });
     // Eve spoke to another agent Alice shares with everyone.
-    await h.remember({ about: 'user', relation: 'lives_in', value: 'Paris' }, h.ctx({ agentId: 'agent-2', userId: EVE }));
+    await tellAgent(h, h.ctx({ agentId: 'agent-2', userId: EVE }), { about: 'user', relation: 'lives_in', value: 'Paris' });
     const aliceTurn = h.ctx();
     await h.remember({ about: `user:${EVE}`, relation: 'works_at', value: 'Initech' }, aliceTurn);
 
@@ -1487,7 +1488,7 @@ describe('memberLabels on a personal agent shared with other people (TASK-1248)'
   it('a row written by one person about user:<another> makes its writer nameable, never the person it names', async () => {
     const h = await makeHarness({ agent: sharedWith(BOB, EVE), authUser: authWith() });
     const bobTurn = h.ctx({ userId: BOB });
-    await h.remember({ about: `user:${EVE}`, relation: 'lives_in', value: 'Paris' }, bobTurn);
+    await tellAgent(h, bobTurn, { about: `user:${EVE}`, relation: 'lives_in', value: 'Paris' });
     expect(await engineRecall(h.bus, bobTurn, { ownerUserId: EVE, limit: 10, activeOnly: false })).toMatchObject({ statements: [] });
     expect(await engineRecall(h.bus, bobTurn, { ownerUserId: BOB, limit: 10, activeOnly: false })).toMatchObject({
       statements: [{ about: `user:${EVE}`, value: 'Paris' }],

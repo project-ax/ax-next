@@ -1036,13 +1036,21 @@ describe('@ax/preset-memory canary', () => {
   // memory, channel-web and channel-slack. Without that, a sharee's k8s session
   // failed at `memory_mounts_failed`.
   it('a personal agent shared with everyone: someone it is shared with uses its memory, and loses it when it is Just me again (TASK-1248)', async () => {
-    const value = `canary-1248-${randomBytes(4).toString('hex')}`;
+    const word = `canary-1248-${randomBytes(4).toString('hex')}`;
+    const alices = `${word}-alices`;
+    const bobs = `${word}-bobs`;
     const audience = `/admin/agents/${aliceAgentId}/audience`;
     const slack = `/settings/slack/${aliceAgentId}`;
     const recallFor = (user: string) =>
-      apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/recall`, user, { query: value });
-    const found = (r: { json: Record<string, unknown> }): boolean =>
-      (r.json.statements as Array<{ value: string }>).some((s) => s.value === value);
+      apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/recall`, user, { query: word });
+    const remember = (user: string, value: string) =>
+      apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/remember`, user, {
+        about: 'user',
+        relation: 'likes',
+        value,
+      });
+    const found = (r: { json: Record<string, unknown> }): string[] =>
+      (r.json.statements as Array<{ value: string }>).map((s) => s.value).filter((v) => v.startsWith(word)).sort();
     const mounts = () =>
       bus.call<unknown, { mounts: Array<Record<string, unknown>> }>(
         'sandbox:memory-mounts',
@@ -1066,18 +1074,20 @@ describe('@ax/preset-memory canary', () => {
       expect(detail.status).toBe(200);
       expect((detail.json.memory as { factsVisibility?: string }).factsVisibility).toBe('team');
 
-      // What Bob teaches it, Alice's recall finds.
-      const remembered = await apiJson(
-        'POST',
-        `/api/workspace/agents/${aliceAgentId}/memory/remember`,
-        BOB,
-        { about: 'user', relation: 'likes', value },
-      );
-      expect(remembered.status).toBe(200);
-      const alices = await recallFor(ALICE);
-      expect(alices.status).toBe(200);
-      expect(found(alices)).toBe(true);
-      expect(found(await recallFor(BOB))).toBe(true);
+      // Alice's to change. Bob reads what she saved.
+      expect(await remember(BOB, bobs)).toEqual({ status: 403, json: { error: 'forbidden' } });
+      expect((await remember(ALICE, alices)).status).toBe(200);
+      const bobReads = await recallFor(BOB);
+      expect(bobReads.status).toBe(200);
+      expect(found(bobReads)).toEqual([alices]);
+
+      // What his own chat teaches it, Alice's recall finds.
+      const noted = await bus.call<unknown, { ok: boolean }>('tool:execute:memory_note', ctxFor(aliceAgentId, BOB), {
+        input: { about: 'user', relation: 'likes', value: bobs },
+      });
+      expect(noted.ok).toBe(true);
+      expect(found(await recallFor(ALICE))).toEqual([alices, bobs]);
+      expect(found(await recallFor(BOB))).toEqual([alices, bobs]);
 
       // Bob's session gets the agent's /memory mount (the k8s `memory_mounts_failed` gap).
       const bobMounts = await mounts();
@@ -1104,7 +1114,7 @@ describe('@ax/preset-memory canary', () => {
     await expect(mounts()).rejects.toMatchObject({ code: 'forbidden' });
     const afterNarrow = await recallFor(ALICE);
     expect(afterNarrow.status).toBe(200);
-    expect(found(afterNarrow)).toBe(false);
+    expect(found(afterNarrow)).toEqual([alices]);
     expect((await apiJson('GET', slack, BOB)).status).toBe(404);
   });
 

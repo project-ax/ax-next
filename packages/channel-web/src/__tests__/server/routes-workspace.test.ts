@@ -5578,6 +5578,32 @@ describe('channel-web agent-workspace BFF', () => {
       expect(captured.body).toEqual({ error: 'invalid-memory-request' });
     });
 
+    // The hook refuses someone who may use the agent but not change its memory,
+    // and a co-owner of a Just-me agent, whose memory is its creator's alone.
+    it.each([
+      ['recall', 'recallFacts', {}],
+      ['remember', 'rememberFact', { about: 'u', relation: 'r', value: 'v' }],
+      ['correct', 'correctFact', { id: 'm1', about: 'u', relation: 'r', value: 'v', reason: 'changed' }],
+      ['forget', 'forgetFacts', { ids: ['m1'] }],
+      ['unforget', 'unforgetFacts', { ids: ['m1'] }],
+      ['uncorrect', 'uncorrectFact', { id: 'm2', restore: 'm1' }],
+    ] as const)('403s when memory:%s says forbidden, never echoing the detail', async (hook, handler, body) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const forbidden = new PluginError({
+        code: 'forbidden',
+        plugin: '@ax/memory',
+        message: 'internal detail about the refusal',
+      });
+      const state = { calls: [] as Array<{ hook: string }>, [`${hook}Throws`]: forbidden };
+      registerFacts(state as never);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h[handler](mkReq({ agentId: 'a1' }, body), res);
+      expect(state.calls.map((c) => c.hook)).toEqual([hook]);
+      expect(captured.statusCode).toBe(403);
+      expect(captured.body).toEqual({ error: 'forbidden' });
+    });
+
     it('propagates a product failure rather than claiming it forgot', async () => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = {

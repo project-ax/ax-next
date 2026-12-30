@@ -1256,7 +1256,7 @@ describe('a forgotten memory is not learned again', () => {
   // One memory for everyone who uses the agent, so one Forget for everyone.
   describe.each([
     ['a team agent', { visibility: 'team' as const }],
-    ['a shared personal agent', { shared: true }],
+    ['a shared personal agent, for its owners', { shared: true, coOwners: [BOB] }],
   ])('%s', (_name, agent) => {
     it.each([
       ["another member's memory", ALICE, BOB],

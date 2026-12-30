@@ -8,9 +8,9 @@
  * and Fix anything wrong right where they noticed it. It starts closed: the answer is the point, and the memories
  * behind it are a footnote a person opens when they wonder.
  *
- * Fix is the shared `MemoryFixDialog`, with the shared words from `memory-copy.ts`. Once a fix saves, that row stops
- * offering Fix and says what happened instead — the same words the server uses for a row that was closed before this
- * read (`closedSince`), so a reload reads the same.
+ * Fix is the shared `MemoryFixDialog`, with the shared words from `memory-copy.ts`. Someone the agent is only shared with
+ * reads the list without it. Once a fix saves, that row stops offering Fix and says what happened instead — the same
+ * words the server uses for a row that was closed before this read (`closedSince`), so a reload reads the same.
  *
  * WHAT CLOSES IT. Escape, a press outside or its icon, but not while a memory is being fixed: the dialog is in front, and
  * goes first. A fix that can still be undone doesn't hold it open. What it knows is kept here, outside the popover, so
@@ -21,6 +21,7 @@
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ReplyIcon } from '@/composites/ReplyIcon';
+import { canManageAgent } from '@/lib/agent-sharing';
 import { returnFocusToConsentRegion, takeResolutionFocus } from '@/lib/consent-focus';
 import { useKeepsChat } from '@/lib/kept-chat';
 import { PageCovered } from '@/lib/page-covered';
@@ -62,7 +63,7 @@ export function MemoriesUsed({
   used: MemoryUsed | undefined;
   /** What the reply changed because it was asked to. */
   changes: readonly MemoryChanged[];
-  agent: Pick<WorkspaceAgent, 'id' | 'name'>;
+  agent: Pick<WorkspaceAgent, 'id' | 'name' | 'access'>;
   /** Kept by the reply, which draws the icon for as long as this is open. */
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
@@ -193,9 +194,11 @@ export function MemoriesUsed({
                           // The receipt under a row says the same, and more.
                           i !== about && <StatusBadge tone="neutral">{MEMORY_USED_SINCE[since]}</StatusBadge>
                         ) : (
-                          <Button intent="quiet" size="sm" aria-label={memoryFixLabel(row.value)} onClick={() => setFixTarget(row)}>
-                            {MEMORY_FIX}
-                          </Button>
+                          canManageAgent(agent) && (
+                            <Button intent="quiet" size="sm" aria-label={memoryFixLabel(row.value)} onClick={() => setFixTarget(row)}>
+                              {MEMORY_FIX}
+                            </Button>
+                          )
                         )
                       }
                       below={i === about ? said : undefined}

@@ -12,7 +12,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { toast, ToastRegion } from '@project-ax/ui';
 import { isChatKept } from '@/lib/kept-chat';
 import { workspaceApi } from '@/lib/workspace-api';
-import type { MemoryUsed, MemoryUsedStatement } from '@/lib/workspace-types';
+import type { AgentAccess, MemoryUsed, MemoryUsedStatement } from '@/lib/workspace-types';
 import { PageCovered } from '@/lib/page-covered';
 import { MemoriesUsed } from '../MemoriesUsed';
 import {
@@ -79,9 +79,9 @@ const used = (statements: MemoryUsedStatement[], visibility?: 'personal' | 'team
 });
 
 /** As a reply has it, which keeps whether the list is open. */
-function Memories({ used: of }: { used: MemoryUsed }) {
+function Memories({ used: of, access = 'creator' }: { used: MemoryUsed; access?: AgentAccess }) {
   const [isOpen, setIsOpen] = useState(false);
-  return <MemoriesUsed used={of} changes={[]} agent={{ id: 'a1', name: 'Quill' }} isOpen={isOpen} onOpenChange={setIsOpen} />;
+  return <MemoriesUsed used={of} changes={[]} agent={{ id: 'a1', name: 'Quill', access }} isOpen={isOpen} onOpenChange={setIsOpen} />;
 }
 
 const trigger = (): HTMLElement => screen.getByRole('button', { name: 'Memories used' });
@@ -132,6 +132,22 @@ describe('MemoriesUsed', () => {
     expect(within(rows[0]!).getByText(memoryStatementText(boston))).toBeTruthy();
     expect(within(rows[0]!).getByRole('button', { name: memoryFixLabel('Boston') })).toBeTruthy();
     expect(within(rows[1]!).getByRole('button', { name: memoryFixLabel('tea') })).toBeTruthy();
+  });
+
+  it('offers no Fix to someone the agent is only shared with, and still lists the memories', () => {
+    render(<Memories used={used([boston, { ...tea, closedSince: 'replaced' }], 'team')} access="audience" />);
+    open();
+    expect(within(popover()).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(popover()).getByText(memoryStatementText(boston))).toBeInTheDocument();
+    // What became of a memory since is for everyone to see.
+    expect(within(popover()).getByText(MEMORY_USED_SINCE.replaced)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Fix|Forget)/ })).toBeNull();
+  });
+
+  it.each(['creator', 'co-owner', 'team'] as const)('offers Fix to someone who may change it: %s', (access) => {
+    render(<Memories used={used([boston], 'team')} access={access} />);
+    open();
+    expect(within(popover()).getByRole('button', { name: memoryFixLabel('Boston') })).toBeInTheDocument();
   });
 
   it('shows a long memory in full, as wrapping text, not cut to one line', () => {

@@ -12,7 +12,13 @@ import {
 } from '@ax/core';
 
 import { PLUGIN_NAME } from './plugin-name.js';
-import { AGENTS_RESOLVE_HOOK, memoryReadScope, resolveMemoryAccess, type MemoryAccess } from './access.js';
+import {
+  AGENTS_RESOLVE_HOOK,
+  assertMayChangeMemory,
+  memoryReadScope,
+  resolveMemoryAccess,
+  type MemoryAccess,
+} from './access.js';
 import { recallAudienceScope, recallFacts, recordFacts, speakerScope, type SpeakerScope } from './audience.js';
 import { CAPTURE_REFUSED_EVENT, captureCheck } from './capture.js';
 import { deriveSlot, SLOTS } from './slots.js';
@@ -1381,6 +1387,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         async (ctx: AgentContext, input: MemoryRememberInput) => {
           rejectPrivilegeFields(input, MEMORY_REMEMBER_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
+          assertMayChangeMemory(ctx, access, MEMORY_REMEMBER_HOOK);
           const id = await recordOne(ctx, access, input, MEMORY_REMEMBER_HOOK, 'human');
           onFactsChanged(ctx);
           return { id };
@@ -1492,6 +1499,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         async (ctx: AgentContext, input: MemoryCorrectInput) => {
           rejectPrivilegeFields(input, MEMORY_CORRECT_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
+          assertMayChangeMemory(ctx, access, MEMORY_CORRECT_HOOK);
           return correct(ctx, access, input, { provenance: 'human' });
         },
       );
@@ -1505,6 +1513,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         async (ctx: AgentContext, input: MemoryForgetInput) => {
           rejectPrivilegeFields(input, MEMORY_FORGET_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
+          assertMayChangeMemory(ctx, access, MEMORY_FORGET_HOOK);
 
           if (!Array.isArray(input?.ids)) {
             throw invalid('ids must be an array', MEMORY_FORGET_HOOK);
@@ -1590,6 +1599,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         async (ctx: AgentContext, input: MemoryUnforgetInput) => {
           rejectPrivilegeFields(input, MEMORY_UNFORGET_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
+          assertMayChangeMemory(ctx, access, MEMORY_UNFORGET_HOOK);
 
           if (!Array.isArray(input?.ids)) {
             throw invalid('ids must be an array', MEMORY_UNFORGET_HOOK);
@@ -1664,6 +1674,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         async (ctx: AgentContext, input: MemoryUncorrectInput) => {
           rejectPrivilegeFields(input, MEMORY_UNCORRECT_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
+          assertMayChangeMemory(ctx, access, MEMORY_UNCORRECT_HOOK);
           const id = requireNonEmptyString(input?.id, 'id', MEMORY_UNCORRECT_HOOK);
           const restore = requireNonEmptyString(input?.restore, 'restore', MEMORY_UNCORRECT_HOOK);
 

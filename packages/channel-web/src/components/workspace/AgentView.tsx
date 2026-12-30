@@ -2323,6 +2323,7 @@ export function AgentView({
       memory={learned}
       agentId={agentId}
       agentName={agent.name}
+      access={agent.access}
       visibility={
         detail.memory.factsVisibility === 'team' || detail.memory.factsVisibility === 'personal'
           ? detail.memory.factsVisibility

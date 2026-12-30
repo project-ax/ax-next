@@ -22,6 +22,10 @@
  *   `teamId` or `agentId` below: whether memory is shared is a property of
  *   the resolved agent (`agents:resolve` on every call), not of the request.
  * - **The tenant (`agentId`) is likewise ambient**, from `ctx`.
+ * - **Everyone who can use an agent may read its memory; not all may change
+ *   it.** On a personal agent shared with other people only its owners may, and
+ *   nobody may in a turn no person started (`mayChangeMemory`). Every hook here
+ *   that changes memory refuses the rest `forbidden`, before it reads anything.
  *
  * Nothing here names a backend. No `validStart`, `valid_end`, `bankId`,
  * `rerankPool`, `poolSize`, `RRF`, `vec0`, `FTS5` or `cosine` reaches a
@@ -298,8 +302,8 @@ export interface MemoryForgetInput {
  * caller may not touch is REFUSED by not taking effect, and saying which ids
  * were refused would hand a caller an existence oracle. The honest caller
  * cannot hit the case — on a personal agent `memory:recall` is owner-scoped
- * so the only ids it has ever seen are its own, and on a team agent every id
- * it has seen is one it may retract.
+ * so the only ids it has ever seen are its own, and where the memory is shared
+ * someone who may change it at all may retract every id they have seen.
  */
 export type MemoryForgetOutput = Record<string, never>;
 

@@ -9,6 +9,7 @@ import {
   engineRecall,
   engineRecord,
   makeMemoryHarness,
+  tellAgent,
   type MemoryHarness,
 } from './harness.js';
 
@@ -109,7 +110,8 @@ describe('@ax/memory — speaker rewrite and the ownership stamp', () => {
   it('records a ROUTINE turn under the routine owner\'s real userId', async () => {
     // A routine fire mints its ctx with `source: 'routine'` and the routine
     // OWNER's real userId — there is no live person, and no synthetic actor
-    // is invented for one either. `@ax/memory` must not branch on `source`.
+    // is invented for one either. Whose memory the agent's note is doesn't
+    // depend on `source`.
     // The agent is Bob's personal one, so Bob's routine ctx is the owner.
     harness = await makeMemoryHarness({}, { agent: { ownerUserId: BOB } });
     const routineCtx = harness.ctx({
@@ -117,13 +119,10 @@ describe('@ax/memory — speaker rewrite and the ownership stamp', () => {
       source: 'routine',
       sessionId: 'routine-agent-1-morning-pass',
     });
-    const { id } = await harness.remember(
-      { about: 'user', relation: 'lives_in', value: 'Lisbon' },
-      routineCtx,
-    );
+    await tellAgent(harness, routineCtx, { about: 'user', relation: 'lives_in', value: 'Lisbon' });
 
     const { statements } = await engineRecall(harness.bus, harness.ctx(), { limit: 10 });
-    expect(statements.map((s) => s.id)).toEqual([id]);
+    expect(statements.map((s) => s.about)).toEqual([`user:${BOB}`]);
     // Stored under BOB, and reachable by BOB — which is the whole test: a
     // synthetic owner would store it somewhere nobody can read. On a personal
     // agent a foreign caller is refused outright, not merely filtered.
@@ -137,10 +136,11 @@ describe('@ax/memory — speaker rewrite and the ownership stamp', () => {
     // Stored, owned — and not attributed to the routine's hidden
     // conversation, which would count as a conversation the person had.
     harness = await makeMemoryHarness({}, { agent: { ownerUserId: BOB } });
-    await harness.remember(
-      { about: 'user', relation: 'lives_in', value: 'Lisbon' },
-      harness.ctx({ userId: BOB, source: 'routine', conversationId: 'conv-routine' }),
-    );
+    await tellAgent(harness, harness.ctx({ userId: BOB, source: 'routine', conversationId: 'conv-routine' }), {
+      about: 'user',
+      relation: 'lives_in',
+      value: 'Lisbon',
+    });
     await harness.remember(
       { about: 'user', relation: 'works_at', value: 'Acme' },
       harness.ctx({ userId: BOB, conversationId: 'conv-real' }),

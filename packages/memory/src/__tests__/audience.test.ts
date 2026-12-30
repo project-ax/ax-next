@@ -1216,7 +1216,9 @@ describe("@ax/memory — every write carries its turn's audience; a shared turn 
     async (about) => {
       const h = await makeHarness();
       const spy = vi.spyOn(h.bus, 'call');
-      const failure: unknown = await h.remember({ about, relation: 'lives_in', value: 'Paris' }, sharedCtx(h)).then(
+      // The owner's own turn in a channel: an outsider's is refused before this.
+      const own = h.ctx({ conversationId: CHANNEL, source: 'user', audience: 'shared' });
+      const failure: unknown = await h.remember({ about, relation: 'lives_in', value: 'Paris' }, own).then(
         () => undefined,
         (err: unknown) => err,
       );

@@ -103,9 +103,9 @@ export function sharedAgentChoices(agents: AdminAgent[], currentId: string): Adm
   );
 }
 
-/** Settings, for everyone but a person the agent is only shared with. A
- *  missing `access` reads as the reader's own agent. */
-export function canManageAgent(a: { access?: AgentAccess }): boolean {
+/** Settings, and changing its memory, for everyone but a person the agent is
+ *  only shared with. A missing `access` reads as the reader's own agent. */
+export function canManageAgent(a: { access?: AgentAccess | undefined }): boolean {
   return a.access !== 'audience';
 }
 

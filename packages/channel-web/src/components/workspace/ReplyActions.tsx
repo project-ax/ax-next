@@ -24,7 +24,7 @@ export function ReplyActions({
   onCopied,
 }: {
   reply: ReplyGroup;
-  agent: Pick<WorkspaceAgent, 'id' | 'name'>;
+  agent: Pick<WorkspaceAgent, 'id' | 'name' | 'access'>;
   isFinished: boolean;
   /** Once for each copy: a screen reader hears it from the chat's own voice (`useCopiedNews`). */
   onCopied: () => void;

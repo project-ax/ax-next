@@ -14,6 +14,7 @@ import {
   engineRecord,
   eventsNamed,
   makeMemoryHarness,
+  tellAgent,
   type MemoryHarness,
 } from './harness.js';
 
@@ -304,11 +305,8 @@ describe('memory facts export — real engine + real volume', () => {
       { about: 'user', relation: 'lives in', value: 'Seattle' },
       h.ctx({ userId: ALICE }),
     );
-    await h.remember(
-      { about: 'user', relation: 'works at', value: 'Bob Co' },
-      h.ctx({ userId: BOB }),
-    );
     const bobCtx = h.ctx({ userId: BOB });
+    await tellAgent(h, bobCtx, { about: 'user', relation: 'works at', value: 'Bob Co' });
     await flush(bobCtx);
     const paths = await listPaths(bobCtx);
     const journal = paths.find((p) => p.startsWith(`${ROOT}/user/`))!;

@@ -19,6 +19,7 @@ import {
 import { createMemoryFactsSqlitePlugin } from '@ax/memory-facts-sqlite';
 
 import { AGENTS_RESOLVE_HOOK } from '../access.js';
+import { MEMORY_NOTE_TOOL_HOOK, type MemoryNoteResult } from '../note-tool.js';
 import { createMemoryPlugin, type MemoryPluginConfig } from '../plugin.js';
 import type {
   MemoryCorrectInput,
@@ -488,6 +489,19 @@ export function capturingLogger(sink: LoggedEvent[]): Logger {
     child: () => logger,
   };
   return logger;
+}
+
+/**
+ * Save through the agent's own `memory_note`: how a memory gets in for someone
+ * who may use the agent but not change its memory, and in a scheduled task.
+ */
+export async function tellAgent(
+  h: Pick<MemoryHarness, 'bus'>,
+  ctx: AgentContext,
+  input: { about: string; relation: string; value: string },
+): Promise<void> {
+  const out = await h.bus.call<unknown, MemoryNoteResult>(MEMORY_NOTE_TOOL_HOOK, ctx, { input });
+  if (!out.ok) throw new Error(`memory_note refused: ${JSON.stringify(out)}`);
 }
 
 /** Find every captured line with this event name. */

@@ -19,6 +19,7 @@ import {
   type TurnSource,
 } from '@/lib/thread-jump';
 import { isChatKept } from '@/lib/kept-chat';
+import type { AgentAccess } from '@/lib/workspace-types';
 import { expectDocumentOrder } from '@/test-utils/document-order';
 import { LearnedAnnouncer, LearnedInChat, LEARNED_ROW_CAP } from '../LearnedInChat';
 import {
@@ -101,6 +102,7 @@ function Harness({
   onOpenModelKeys,
   sources = new Map(),
   panel = false,
+  access = 'creator',
 }: {
   enabled?: boolean;
   conversationId?: string | null;
@@ -109,6 +111,7 @@ function Harness({
   onOpenModelKeys?: () => void;
   sources?: ReadonlyMap<string, TurnSource>;
   panel?: boolean;
+  access?: AgentAccess;
 }) {
   const memory = useConversationMemory({
     agentId: 'a1',
@@ -121,6 +124,7 @@ function Harness({
       <LearnedInChat
         memory={memory}
         agentId="a1"
+        access={access}
         visibility="personal"
         onOpenModelKeys={onOpenModelKeys}
         onJumpToSource={onJump}
@@ -442,6 +446,21 @@ describe('LearnedInChat — rows', () => {
     fireEvent.click(screen.getByRole('button', { name: learnedMore(2) }));
     expect(screen.getAllByRole('button', { name: /^Fix: / })).toHaveLength(7);
     expect(screen.queryByRole('button', { name: learnedMore(2) })).toBeNull();
+  });
+
+  it('offers no Fix and no Forget to someone the agent is only shared with, and still lists the memories', async () => {
+    recall.mockResolvedValueOnce({ statements: [st('a')], degraded: [] });
+    renderExpanded(<Harness access="audience" />);
+    expect(await screen.findByText(memoryStatementText(st('a')))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^(Fix|Forget)/ })).toBeNull();
+  });
+
+  it.each(['creator', 'co-owner', 'team'] as const)('offers Fix and Forget to someone who may change it: %s', async (access) => {
+    recall.mockResolvedValueOnce({ statements: [st('a')], degraded: [] });
+    renderExpanded(<Harness access={access} />);
+    const text = memoryStatementText(st('a'));
+    expect(await screen.findByRole('button', { name: memoryFixLabel(text) })).toBeTruthy();
+    expect(screen.getByRole('button', { name: memoryForgetLabel(text) })).toBeTruthy();
   });
 
   it('See all memory opens the Memory tab', async () => {

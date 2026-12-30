@@ -141,15 +141,30 @@ export async function resolveMemoryAccess(
 }
 
 /**
- * Whether the agent may change its memory because this person asked: only in a
- * turn they started, and on an agent shared with other people only for one of
- * its owners. A team agent has no owners, so any member may.
+ * Whether memory may change because this person asked, in a chat or on the
+ * page: only in a turn they started, and on an agent shared with other people
+ * only for one of its owners. A team agent has no owners, so any member may.
  */
 export function mayChangeMemory(
   ctx: Pick<AgentContext, 'source'>,
   access: Pick<MemoryAccess, 'isOwner' | 'memberCheck'>,
 ): boolean {
   return isAttendedTurn(ctx) && (access.memberCheck !== 'agent' || access.isOwner);
+}
+
+/**
+ * Refuses, as `forbidden`, a change that {@link mayChangeMemory} doesn't
+ * allow. Call it before reading anything, so the refusal can't say whether a
+ * memory exists.
+ */
+export function assertMayChangeMemory(ctx: AgentContext, access: MemoryAccess, hookName: string): void {
+  if (mayChangeMemory(ctx, access)) return;
+  throw new PluginError({
+    code: 'forbidden',
+    plugin: PLUGIN_NAME,
+    hookName,
+    message: 'Only an owner of this agent may change its memory, and only when they ask for it',
+  });
 }
 
 /**

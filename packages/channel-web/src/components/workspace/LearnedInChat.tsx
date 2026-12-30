@@ -16,8 +16,10 @@
  */
 import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 'react';
 import { Announcer, Button, Disclosure, Inline, List, ListRow, Section, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { canManageAgent } from '@/lib/agent-sharing';
 import { useKeepsChat } from '@/lib/kept-chat';
 import type { FactMemoryStatement } from '@/lib/workspace-api';
+import type { AgentAccess } from '@/lib/workspace-types';
 import type { ConversationMemory, LearnedRow } from '@/lib/use-conversation-memory';
 import { previewSource, type TurnSource } from '@/lib/thread-jump';
 import { MemoryFixDialog, MemoryForgetDialog, MemoryReceipt, useMemoryReceipt } from './MemoryCorrection';
@@ -64,6 +66,8 @@ interface Props {
   memory: ConversationMemory;
   agentId: string;
   agentName?: string;
+  /** What the reader is to the agent: someone it is only shared with reads its memory, without Fix and Forget. */
+  access: AgentAccess | undefined;
   visibility: MemoryVisibility;
   /** Present only for an admin: opens Settings on AI model keys. */
   onOpenModelKeys?: (() => void) | undefined;
@@ -91,6 +95,7 @@ export function LearnedInChat({
   memory,
   agentId,
   agentName = 'this agent',
+  access,
   visibility,
   onOpenModelKeys,
   onJumpToSource,
@@ -289,8 +294,11 @@ export function LearnedInChat({
                         : sourceOf(statement.sourceTurnId)
                     }
                     onJump={onJumpToSource}
-                    onFix={() => setFixTarget(statement)}
-                    onForget={() => setForgetTarget(statement)}
+                    change={
+                      canManageAgent({ access })
+                        ? { onFix: () => setFixTarget(statement), onForget: () => setForgetTarget(statement) }
+                        : undefined
+                    }
                   />
                 ),
               };
@@ -461,8 +469,7 @@ function LearnedLine({
   source,
   onJump,
   below,
-  onFix,
-  onForget,
+  change,
 }: {
   learned: LearnedRow;
   /** The row's words: where focus lands after an Undo (`useMemoryReceipt().rowRef`). */
@@ -474,8 +481,8 @@ function LearnedLine({
   /** The row's source turn, when that turn is in the thread on screen. */
   source: TurnSource | undefined;
   onJump: (turnId: string) => void;
-  onFix: () => void;
-  onForget: () => void;
+  /** Left out for someone who can't change the agent's memory: the server would refuse them. */
+  change: { onFix: () => void; onForget: () => void } | undefined;
 }) {
   const { row, arrivedAt } = learned;
   const text = memoryStatementText(row);
@@ -534,27 +541,29 @@ function LearnedLine({
         </>
       }
       trailing={
-        <>
-          {/* Styled like GrantLine's Revoke, and never behind a ⋯ menu. */}
-          <Button
-            type="button"
-            intent="quiet"
-            size="sm"
-            aria-label={memoryFixLabel(text)}
-            onClick={onFix}
-          >
-            {MEMORY_FIX}
-          </Button>
-          <Button
-            type="button"
-            intent="quiet"
-            size="sm"
-            aria-label={memoryForgetLabel(text)}
-            onClick={onForget}
-          >
-            {MEMORY_FORGET}
-          </Button>
-        </>
+        change !== undefined && (
+          <>
+            {/* Styled like GrantLine's Revoke, and never behind a ⋯ menu. */}
+            <Button
+              type="button"
+              intent="quiet"
+              size="sm"
+              aria-label={memoryFixLabel(text)}
+              onClick={change.onFix}
+            >
+              {MEMORY_FIX}
+            </Button>
+            <Button
+              type="button"
+              intent="quiet"
+              size="sm"
+              aria-label={memoryForgetLabel(text)}
+              onClick={change.onForget}
+            >
+              {MEMORY_FORGET}
+            </Button>
+          </>
+        )
       }
       {...(below !== null ? { below } : {})}
     />
