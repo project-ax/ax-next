@@ -148,8 +148,10 @@ async function eraseAgent(
     for (const id of noted) if (there.has(id)) await removeNote(bus, ctx, id);
   }
 
+  // From the one reading, when there is one: a second could disagree with it
+  // about an Undo in between.
   at('scan');
-  const due = (await scanFacts(bus, ctx, { retracted: true })).filter(
+  const due = (whole ?? (await scanFacts(bus, ctx, { retracted: true }))).filter(
     (row) => isForgotten(row) && Math.max(Date.parse(row.until!), times.since) <= times.cutoff,
   );
   if (due.length === 0) return 0;
@@ -223,10 +225,14 @@ export async function forgetDeletedAgent(bus: HookBus, ctx: AgentContext, payloa
   await forgetAgent(bus, contextFor(agentId, ctx.logger), agentId);
 }
 
-/** One sweep over every agent. Never throws: an agent that fails is logged, counted, and tried again next time. */
+/**
+ * One sweep over every agent. Never throws: an agent that fails is logged,
+ * counted, and tried again next time. Once `stopped` answers true it finishes
+ * the agent it is at and starts no other.
+ */
 export async function eraseForgotten(
   bus: HookBus,
-  deps: { now: () => Date; logger?: Logger },
+  deps: { now: () => Date; logger?: Logger; stopped?: () => boolean },
 ): Promise<EraseReport> {
   const report: EraseReport = { agents: 0, erased: 0, failed: 0 };
   if (!canErase(bus)) return report;
@@ -236,6 +242,7 @@ export async function eraseForgotten(
   running.set(bus, sweeps.add(deleted));
   const snapshots = newSnapshotSweep();
   let stage = 'since';
+  let cutShort = false;
   try {
     const now = deps.now();
     const times = { since: await eraseSince(bus, ctx, now), cutoff: now.getTime() - KEEP_FORGOTTEN_DAYS * DAY_MS };
@@ -245,6 +252,10 @@ export async function eraseForgotten(
       throw unreadable(`${AGENTS_LIST_IDS_HOOK} returned no agent ids`);
     }
     for (const agentId of new Set(out.agentIds as string[])) {
+      if (deps.stopped?.()) {
+        cutShort = true;
+        break;
+      }
       report.agents += 1;
       const agentCtx = contextFor(agentId, deps.logger);
       let at = 'old-notes';
@@ -268,6 +279,6 @@ export async function eraseForgotten(
     report.failed += snapshots.unreadable.size;
     ctx.logger.error(ERASE_FAILED_EVENT, { stage: 'snapshot', errorName: 'UnreadableSnapshot' });
   }
-  ctx.logger.info(ERASE_SWEEP_EVENT, { ...report });
+  ctx.logger.info(ERASE_SWEEP_EVENT, { ...report, ...(cutShort ? { stopped: true } : {}) });
   return report;
 }

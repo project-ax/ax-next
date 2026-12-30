@@ -600,6 +600,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
   let eraseStart: ReturnType<typeof setTimeout> | undefined;
   let eraseTimer: ReturnType<typeof setInterval> | undefined;
   let erasing: Promise<unknown> | undefined;
+  let shuttingDown = false;
 
   // Resolved ONCE, at construction, so a malformed ref throws HERE rather than
   // degrading on every turn: an unparseable model ref is a static
@@ -1935,8 +1936,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
 
       if (eraseCfg.intervalMs > 0) {
         const sweep = (): void => {
-          if (erasing !== undefined) return;
-          erasing = eraseForgotten(bus, { now: () => new Date() })
+          if (shuttingDown || erasing !== undefined) return;
+          erasing = eraseForgotten(bus, { now: () => new Date(), stopped: () => shuttingDown })
             // It never throws; a logger that does must not become a crash.
             .catch(() => {})
             .finally(() => {
@@ -1944,6 +1945,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             });
         };
         eraseStart = setTimeout(() => {
+          if (shuttingDown) return;
           sweep();
           eraseTimer = setInterval(sweep, eraseCfg.intervalMs);
           eraseTimer.unref?.();
@@ -1953,11 +1955,18 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
     },
 
     async shutdown() {
+      shuttingDown = true;
       clearTimeout(eraseStart);
       clearInterval(eraseTimer);
-      await erasing;
-      schedulerRef?.shutdown();
-      await exporterRef?.shutdown();
+      // All three at once: the kernel gives a plugin only so long, and a sweep
+      // finishing its agent must not use up the time the export needs.
+      const done = await Promise.allSettled([
+        erasing,
+        (async () => schedulerRef?.shutdown())(),
+        (async () => exporterRef?.shutdown())(),
+      ]);
+      const broke = done.find((one) => one.status === 'rejected');
+      if (broke !== undefined) throw broke.reason;
     },
   };
 }

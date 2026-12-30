@@ -1,4 +1,5 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AgentContext, LlmCallInput } from '@ax/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +19,7 @@ import {
   type MemoryHarness,
   type MemoryHarnessOptions,
 } from './harness.js';
+import type { MemoryPluginConfig } from '../plugin.js';
 import { registerNoteStorage, type NoteStore } from './notes-harness.js';
 
 /**
@@ -70,9 +72,9 @@ interface Env {
 }
 
 async function setup(
-  opts: MemoryHarnessOptions & { firstSweep?: false; listIds?: false } = {},
+  opts: MemoryHarnessOptions & { firstSweep?: false; listIds?: false; config?: MemoryPluginConfig } = {},
 ): Promise<Env> {
-  const h = await makeMemoryHarness({}, opts);
+  const h = await makeMemoryHarness(opts.config ?? {}, opts);
   harness = h;
   const store = registerNoteStorage(h.bus);
   const agentIds = [AGENT];
@@ -481,6 +483,21 @@ describe('eraseForgotten', () => {
     expect(spy.mock.calls.some(([, , input]) => keyStartsWith('memory:changes:')(input ?? {}))).toBe(false);
   });
 
+  // Two readings at different moments could disagree about an Undo in between.
+  it('takes the due rows from the one reading of the whole memory, when it made one', async () => {
+    const env = await setup();
+    await env.forget([await env.save('Marrowgate')]);
+    await env.sweep(31);
+    today(31);
+    await env.forget([await env.save('Quillfern', AGENT, 'favourite_cafe')]);
+    const spy = vi.spyOn(env.h.bus, 'call');
+
+    expect((await env.sweep(62)).erased).toBe(1);
+
+    const scans = spy.mock.calls.filter(([hook]) => hook === 'memory:facts:scan');
+    expect(scans.map(([, , input]) => (input as { retracted?: true }).retracted)).toEqual([undefined]);
+  });
+
   it('counts the due ones that stay for now', async () => {
     // A replaced copy is all that hides an open row with the value marked never right.
     const env = await setup();
@@ -770,6 +787,94 @@ describe('the sweep runs by itself', () => {
     await h.memoryPlugin.shutdown!();
     await vi.advanceTimersByTimeAsync(100);
     expect(sweeps()).toBe(1);
+  });
+
+  it('not when shutdown comes during the first delay', async () => {
+    const { h, sweeps } = await running({ initialDelayMs: 10, intervalMs: 10 });
+    await vi.advanceTimersByTimeAsync(5);
+    await h.memoryPlugin.shutdown!();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sweeps()).toBe(0);
+  });
+
+  it('finishes the agent it is at when shutdown comes, and starts no other', async () => {
+    vi.useFakeTimers({ toFake: [...faked] });
+    today(0);
+    const env = await setup({ config: { erase: { initialDelayMs: 1000 } } });
+    env.agentIds.push(OTHER);
+    for (const agentId of [AGENT, OTHER]) await env.forget([await env.save('Quillfern', agentId)], agentId);
+    today(31);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let reached = false;
+    const real = env.h.bus.call.bind(env.h.bus);
+    vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+      if (name === 'memory:facts:erase') {
+        reached = true;
+        await held;
+      }
+      return real(name, ctx, input);
+    });
+    // The timer's sweep logs to the default logger: read what it reports off the bus calls instead.
+    const written: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      written.push(String(chunk));
+      return true;
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(reached).toBe(true));
+
+    const stopping = env.h.memoryPlugin.shutdown!();
+    release();
+    await stopping;
+
+    expect(await env.values(AGENT)).toEqual([]);
+    expect(await env.values(OTHER)).toEqual(['Quillfern']);
+    const report = written.find((line) => line.includes('memory_erase_sweep'))!;
+    expect(JSON.parse(report)).toMatchObject({ agents: 1, erased: 1, failed: 0, stopped: true });
+
+    vi.restoreAllMocks();
+    expect((await env.sweep(32)).erased).toBe(1);
+    expect(await env.values(OTHER)).toEqual([]);
+    expect(eventsNamed(env.h.logs, 'memory_erase_sweep').at(-1)?.bindings).not.toHaveProperty('stopped');
+  });
+
+  it('a sweep that hangs does not keep the export from being flushed', async () => {
+    const hostRoot = await mkdtemp(join(tmpdir(), 'ax-erase-export-'));
+    const h = await makeMemoryHarness({
+      erase: { initialDelayMs: 0 },
+      // Far longer than the test: only a shutdown writes it.
+      exports: { debounceMs: 600_000, volume: { hostRoot, backing: { server: 's', exportPath: '/e' } } },
+    });
+    harness = h;
+    registerNoteStorage(h.bus);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let reached = false;
+    h.bus.registerService('agents:list-ids', 'test-agent-list', async () => {
+      reached = true;
+      await held;
+      return { agentIds: [] };
+    });
+    const exported = async (): Promise<boolean> => {
+      for (const name of await readdir(hostRoot, { recursive: true })) {
+        const text = await readFile(join(hostRoot, name), 'utf8').catch(() => '');
+        if (text.includes('Quillfern')) return true;
+      }
+      return false;
+    };
+    await vi.waitFor(() => expect(reached).toBe(true));
+    await h.remember({ about: 'user', relation: 'favourite_bakery', value: 'Quillfern' });
+    expect(await exported()).toBe(false);
+
+    const stopping = h.memoryPlugin.shutdown!();
+    try {
+      await vi.waitFor(async () => expect(await exported()).toBe(true));
+    } finally {
+      release();
+      await stopping;
+      await rm(hostRoot, { recursive: true, force: true });
+    }
   });
 
   it('one at a time, and shutdown waits for it', async () => {
