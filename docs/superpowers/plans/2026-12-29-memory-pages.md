@@ -201,6 +201,7 @@ Needs `security-checklist`. Today only the agent's own tools check this. The fiv
 **Files:**
 - Modify: `packages/memory/src/{plugin,types,change-tools}.ts`, `packages/channel-web/src/server/routes-workspace.ts` (`correctFact`, `uncorrectFact`), `packages/channel-web/src/lib/{workspace-api,use-conversation-memory}.ts`, `packages/channel-web/src/components/workspace/{MemoryCorrection,MemoryChanges,MemoriesUsed,LearnedInChat,FactsMemory}.tsx`, `memory-copy.ts`
 - Test: `packages/memory/src/__tests__/{correct,uncorrect,change-tools}.test.ts`, `routes-workspace.test.ts`, `workspace-api-facts.test.ts`, `use-conversation-memory.test.tsx`, and in channel-web's `components/workspace/__tests__`: `MemoriesUsed`, `LearnedInChat`, `FactsMemory`, `AgentViewLearned`, `AgentConversationReplyActions` (where `MemoryChanges` is tested)
+- They send or answer the old shape too: `packages/memory/src/__tests__/{harness.ts:317,audience.test.ts:667-670,1192,shadowed-slot.test.ts:302-436}`, `presets/memory/src/__tests__/canary.test.ts:711-741,1333-1360`, `packages/channel-web/src/__tests__/server/plugin.test.ts:469`, `packages/channel-web/stories/data/reply-actions.ts:48,80`
 
 **Interfaces**
 - Consumes: Task 3's `restore: string[]`, Task 4's check.
@@ -231,12 +232,12 @@ Rules:
   - `one dated next week is still replaced`.
   - `"Renewal date: April 3" for renewal_date is saved as "April 3"`, and `"Priya prefers: cider"` for priya, prefers as "cider": that is how Task 13 shows a short one.
   - `a closed, unknown or foreign id among good ones`: `invalid-payload`, and the row count is unchanged.
-  - `memory_fix still marks a memory as never right`.
+  - `memory_fix still marks a memory as never right`. A person can't say so in the dialog any more, so the other tests about it change: `shadowed-slot.test.ts` uses its own `retract` and a human `record` instead of `correct`, then `uncorrect`; the canary at `:711` expects Globex closed by the new row instead of `retracted`.
   - Routes: 200 with `{ saved }`; the old body is 400.
   - `MemoryChanges`: Undo of a fix the agent made sends `{ saved: [{ id: after.id, replaced: [before[0].id] }] }`.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement** the hooks, routes, client and the old dialog in one commit, so nothing in between is broken. Update `types.ts`: its comments still explain `reason` and "stays in History".
-- [ ] **Step 4: Run** `@ax/memory`, `@ax/channel-web` and `pnpm --filter @ax/channel-web exec tsc --noEmit`. Expected: PASS.
+- [ ] **Step 4: Run** `@ax/memory`, `@ax/channel-web`, `@ax/preset-memory`, `pnpm --filter @ax/channel-web exec tsc --noEmit` and `pnpm --filter @ax/channel-web typecheck` (the stories). Expected: PASS.
 - [ ] **Step 5: Commit** `feat(memory): a correction can replace several memories, and its Undo brings back all of them`
 
 ### Task 6: The document behind the pages [tier: sensitive]
@@ -663,7 +664,7 @@ Needs `security-checklist`: it decides who sees what.
 **Files:**
 - Create: `packages/memory/src/pages-hooks.ts`
 - Modify: `packages/memory/src/{plugin,types,index}.ts`
-- Test: `packages/memory/src/__tests__/pages-hooks.test.ts`, `surface.test.ts:14,116-123,152-158`, `presets/memory/src/__tests__/boot-graph.test.ts`
+- Test: `packages/memory/src/__tests__/pages-hooks.test.ts`, `audience.test.ts:664` (the table of guarded hooks), `surface.test.ts:14,116-123,152-158`, `presets/memory/src/__tests__/boot-graph.test.ts`
 
 **Interfaces**
 - Consumes: Tasks 4 to 9.
@@ -700,7 +701,10 @@ export interface MemoryForgetThingOutput { ids: string[] }
 ```
 - `MemoryPluginConfig` gains `pages?: PagesConfig`. The manifest registers both hooks and has the model's hook in `optionalCalls`: `the Memory page can't sort: it says so, and search still finds everything`.
 
+Both hooks start like the others, with `rejectPrivilegeFields`, and join the table in `audience.test.ts`.
+
 `memory:pages`:
+- `forbidden` for a turn that may not read all of this memory (`recallAudienceScope(ctx, access)` isn't empty: a shared channel, on a Just-me agent). The name of a thing is made from all its memories, so leaving out rows isn't enough. The page is always a person's own request.
 - Reads the rows under the caller's own context, then the document for this audience. A thing is listed when it has a sentence, unfinished ones first, then A to Z. A topic is there when it has such a thing. `told` is the live told ones of all things in it, listed or not, newest first.
 - Someone who can't change the memory doesn't get a line with an id in `typed`: nothing has checked it yet.
 - With work to do and no pass under way it calls `worker.now(ctx)`. `sorting` is read after that.
@@ -722,6 +726,7 @@ Wire it up in `plugin.ts`: `onFactsChanged` also calls `worker.soon`. `memory:co
   - `typed, and not checked yet`: Alice corrects a sentence on an agent she shares. Her page has the new words. Bob's has neither them nor the old ones, until the check is done.
   - `a correction shows at once, and its Undo leaves nothing`: the new sentence stands where the old one did; after Undo the first answer again, and `forgotten` is empty. Also before anything was sorted.
   - `no key`: the first answer has `total: 3, unsorted: 3, topics: []`. A moment later `sorting` is `stopped`.
+  - `a shared channel gets no pages`: on a Just-me agent, `ctx({ audience: 'shared' })` is `forbidden`.
   - `an answer never holds a person's id`: no `user:` and no `ownerUserId` (step 3 puts it on every scanned row) in the JSON of a shared agent with three people in it.
   - `the store for the document is down`: `memory:correct` and `memory:forget-thing` still answer.
   - `the k8s preset, which has no memory, and the memory preset both boot`.
@@ -762,13 +767,13 @@ Needs `security-checklist`.
 
 **Files:**
 - Modify: `packages/channel-web/src/server/{routes-workspace,plugin}.ts`, `packages/channel-web/src/lib/{workspace-api,workspace-types}.ts`
-- Test: `routes-workspace.test.ts` (memory part, 5016-5600), `manifest-declarations.test.ts`, `plugin.test.ts:398,1035`, `workspace-api-facts.test.ts`, `presets/k8s/src/__tests__/skill-write-routes.test.ts:225`
+- Test: `routes-workspace.test.ts` (memory part, 5016-5600), `manifest-declarations.test.ts`, `plugin.test.ts:398,1035`, `workspace-api-facts.test.ts`, `presets/k8s/src/__tests__/skill-write-routes.test.ts:225`, `presets/memory/src/__tests__/canary.test.ts:650-690,725-742,1842,1923`
 
 **Interfaces, produced:**
 - `GET /api/workspace/agents/:agentId/memory/pages`: 200 with `memory:pages`' answer.
 - `POST /api/workspace/agents/:agentId/memory/forget-thing`, body exactly `{ thing: string }`, 1 to 100 characters: 200 `{ ids }`.
 - `POST …/memory/unforget` takes up to 1000 ids. `forget` stays at 100.
-- `POST …/memory/recall` takes `{ query }`, `{ conversationId }` or `{}`. `history` and `profile` are 400 now: only the old list sent one, and nobody the other.
+- `POST …/memory/recall` takes `{ query }`, `{ conversationId }` or `{}`, and `{}` only until Task 14. `history` and `profile` are 400 now: only the old list sent one, and no page the other. The canary asks the route for both, so it reads closed rows with `memory:facts:scan` instead, as it does at `:1328`, and the profile with `bus.call('memory:recall', ctx, { profile: true })`.
 - Client: `readMemoryPages(agentId): Promise<MemoryPages>`, `forgetMemoryThing(agentId, thing): Promise<{ ids: string[] }>`. `MemoryPages` and `PageMemory` in `workspace-types.ts` are the hook's shapes, written out there as `FactMemoryStatement` is. `isMemoryPages` checks every field before a page sees it.
 - Both hooks in the plugin's `optionalCalls`: `GET …/memory/pages answers 503 memory-unavailable` and the same for `forget-thing`.
 
@@ -865,9 +870,9 @@ In the chat:
 
 **Files:**
 - Create: `packages/channel-web/src/lib/use-memory-pages.ts`, `packages/channel-web/src/components/workspace/{MemoryPage,MemoryTopicPage}.tsx`
-- Modify: `lib/workspace-route.ts`, `components/workspace/{AgentView,AgentSettings,WorkspaceShell}.tsx`, `memory-copy.ts`
+- Modify: `lib/{workspace-route,workspace-api}.ts`, `components/workspace/{AgentView,AgentSettings,WorkspaceShell}.tsx`, `memory-copy.ts`, `server/routes-workspace.ts` (`recallFacts`)
 - Delete: `FactsMemory.tsx` with its test, `MemoryFixDialog` and `MemoryForgetDialog`, the strings only they used, `scripts/check-agent-memory-layout.mjs` (nothing runs it)
-- Test: `__tests__/{MemoryPage,MemoryTopicPage,AgentSettings,AgentView,AgentViewSharing,WorkspaceShellRouting}.test.tsx`, `lib/__tests__/{use-memory-pages.test.tsx,workspace-route.test.ts}`, `src/__tests__/page-convention.test.ts:55` (add both pages)
+- Test: `__tests__/{MemoryPage,MemoryTopicPage,AgentSettings,AgentView,AgentViewSharing,WorkspaceShellRouting}.test.tsx`, `lib/__tests__/{use-memory-pages.test.tsx,workspace-route.test.ts,workspace-api-facts.test.ts}`, `routes-workspace.test.ts:5095-5277`, `src/__tests__/page-convention.test.ts:55` (add both pages)
 
 **Interfaces**
 - Consumes: Task 12's client, Task 13's dialog and `memoryText`.
@@ -933,6 +938,7 @@ A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At 
 | Undo failed | `We couldn’t bring it back. Try again.` |
 
 - Nothing sorted and no way to sort: the line from the table and the search, for everyone. No list of unsorted memories, not even a closed one: they may be about health or money, and those are for search only.
+- So the route behind the old list closes with it: `POST …/memory/recall` refuses `{}` with 400, and `recallMemory` takes `{ query }` or `{ conversationId }`. Nobody asks for everything any more, and nothing has checked those memories.
 - Gone: the kind and "saved by" badges, the Shared badge, the notices about personal and team agents (`Team members can fix or forget them` was wrong for a shared personal agent), History, the table.
 
 - [ ] **Step 1: Write the failing tests**
@@ -946,6 +952,7 @@ A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At 
   - `the chat knows`: forget a memory on the page, go back: "Learned in this chat" doesn't have it.
   - Routes: `/workspace/agents/a/settings/memory/customers` there and back; `/memory` still lands on the page; `/settings/memory/..%2F` and `/settings/sharing/customers` lose the last part.
   - A sentence with `<img onerror>` and a link is drawn as text.
+  - `recall` with `{}` is 400. The route tests for 401, 404 and 503 that send `{}` send `{ query: 'x' }` now.
   - `state-language-convention`, `rows-status-convention` and `page-convention` pass.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.** Compare with the prototype on a phone and on a desktop: `pnpm storybook` in the spec's worktree, stories "Simpler memory".
