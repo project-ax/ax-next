@@ -10,6 +10,7 @@ import {
 } from '@ax/core';
 
 import { mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
+import type { AskFirst } from './ask-first.js';
 import { speakerScope, speakerSubject } from './audience.js';
 import { toolCaptureCheck } from './capture.js';
 import {
@@ -23,6 +24,7 @@ import {
 import { conversationOf } from './conversation.js';
 import type { ExportFact } from './export-render.js';
 import {
+  askFirstMessages,
   CHANGE_FAILED_EVENT,
   FAILURE_MESSAGES,
   MemoryToolRefusal,
@@ -41,7 +43,7 @@ import {
 } from './profile.js';
 import { inWriteOrder, recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
-import { isCopyOf } from './twins.js';
+import { hasForgottenTwin, isCopyOf, wasNeverRight, type Forgotten } from './twins.js';
 import type {
   MemoryChange,
   MemoryCorrectInput,
@@ -162,6 +164,8 @@ const SAME_VALUE_MESSAGE = 'the new value is the same as the old one, so there i
 const THEIRS_MESSAGE =
   'the person saved something about this themselves, and memory goes by that. ' +
   'Search again with memory_recall and correct that one.';
+/** The new value is something the person took out of memory, and a fix would bring it back. */
+const ASK_FIRST = askFirstMessages('call this again.');
 
 const PARTLY_FORGOTTEN_MESSAGE =
   'PARTLY CHANGED: some of it is forgotten. Call memory_forget again with the same IDs to finish.';
@@ -379,7 +383,13 @@ export async function registerMemoryForget(bus: HookBus, allRows: AllRowsFn): Pr
   });
 }
 
-export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correct: CorrectFn): Promise<void> {
+export async function registerMemoryFix(
+  bus: HookBus,
+  allRows: AllRowsFn,
+  correct: CorrectFn,
+  notes: (ctx: AgentContext, access: MemoryAccess) => Promise<Forgotten | undefined>,
+  askFirst: AskFirst,
+): Promise<void> {
   const fix = async (ctx: AgentContext, input: unknown): Promise<MemoryChangeToolResult> => {
     if (
       !isInput(input, ['recallId', 'id', 'value', 'reason']) ||
@@ -453,6 +463,30 @@ export async function registerMemoryFix(bus: HookBus, allRows: AllRowsFn, correc
     const neverRight = slot !== null && isRetractedValue(rows, old.about, slot, value);
     if (neverRight && !savedByPerson(rows, old.about, slot, value)) {
       throw new MemoryToolRefusal(FIX, NEVER_RIGHT_MESSAGE, 'forbidden');
+    }
+    // What they took out of memory doesn't come back by way of a fix either:
+    // the agent asks first, as for a note. Not about what memory shows, which
+    // may only be spelled another way. That counts the memory to correct, also
+    // when this fix has closed it and is called again to finish.
+    const note = { about: old.about, relation: old.relation, value, ...(slot !== null ? { slot } : {}) };
+    const hidden = retractedRementionRows(rows, rows);
+    const inUse = rows.filter((r) => r === row || (r.until === undefined && !hidden.has(r)));
+    const isShown = inUse.some((r) => isCopyOf(r, note) && sameValue(r.value) === sameValue(value));
+    if (!isShown && !askFirst.mayComeBack(ctx, note)) {
+      let erased: Forgotten | undefined;
+      try {
+        erased = await notes(ctx, access);
+      } catch (err) {
+        askFirst.refused(ctx, note);
+        const refused = toolFailure(ctx, err, 'fix', CHANGE_FAILED_EVENT, NOT_CHANGED);
+        return { ...refused, message: `${NOT_CHANGED} ${ASK_FIRST.unknown}` };
+      }
+      const saysIt = inUse.some((r) => isCopyOf(r, note) || isCopyOf(note, r));
+      const isForgottenValue = !saysIt && hasForgottenTwin(note, rows, erased);
+      if (isForgottenValue || neverRight || wasNeverRight(note, erased)) {
+        askFirst.refused(ctx, { ...note, neverTrue: !isForgottenValue });
+        throw new MemoryToolRefusal(FIX, isForgottenValue ? ASK_FIRST.forgotten : ASK_FIRST.neverRight, 'forbidden');
+      }
     }
     const provenance = row.provenance === 'human' || neverRight ? 'human' : 'agent';
     // True from now, or from just after a memory dated ahead, to take its place.

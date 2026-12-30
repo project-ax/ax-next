@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NOTE_FAILED_EVENT, OBSERVER_FAILED_EVENT, OBSERVER_RUN_EVENT } from '../failure.js';
 import { MEMORY_NOTE_TOOL_HOOK, NOTE_TWIN_EVENT, type MemoryNoteResult } from '../note-tool.js';
 import type { MemoryStatement } from '../types.js';
-import { ALICE, BOB, engineRecord, eventsNamed, makeMemoryHarness, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
+import { ALICE, BOB, engineRecord, eventsNamed, makeMemoryHarness, nextMessage, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
 
 /**
  * TASK-641 — an agent note and the extracted copy of the same fact.
@@ -61,6 +61,8 @@ interface Env {
   /** What the stub extractor answers on its next calls. */
   extract: (facts: Fact[]) => void;
   note: (input: { about: string; relation: string; value: string }, ctx?: AgentContext) => Promise<void>;
+  /** The same for what they had forgotten: the agent is refused, asks, and is told yes. */
+  noteAfterAsking: (input: { about: string; relation: string; value: string }) => Promise<void>;
   /** A user message and its reply, then the assistant turn-end. */
   exchange: (
     user: string,
@@ -141,6 +143,12 @@ async function setup(options: MemoryHarnessOptions = {}): Promise<Env> {
     note: async (input, c = ctx()) => {
       const out = await h.bus.call<unknown, MemoryNoteResult>(MEMORY_NOTE_TOOL_HOOK, c, { input });
       expect(out).toEqual({ ok: true });
+    },
+    noteAfterAsking: async (input) => {
+      const note = () => h.bus.call(MEMORY_NOTE_TOOL_HOOK, ctx(), { input: { ...input, asked: true } });
+      expect(await note()).toMatchObject({ ok: false, error: 'forbidden' });
+      await nextMessage(h.bus, ctx());
+      expect(await note()).toEqual({ ok: true });
     },
     exchange: async (user, assistant, reqId, saidAt, c = ctx()) => {
       say('user', user, saidAt);
@@ -430,7 +438,7 @@ describe('an agent note restating an extracted row is not stored (TASK-649)', ()
     const [extracted] = await env.feed();
     await env.h.forget({ ids: [extracted!.id] }, env.ctx());
 
-    await env.note({ ...DENVER_NOTE, asked: true });
+    await env.noteAfterAsking(DENVER_NOTE);
     expect(values(await env.feed())).toEqual(['Denver, in November 2026']);
   });
 
@@ -1126,7 +1134,7 @@ describe('a forgotten memory is not learned again', () => {
     vi.useFakeTimers();
     const env = await setup();
     await forgotten(env);
-    await env.note({ ...DENVER_NOTE, asked: true });
+    await env.noteAfterAsking(DENVER_NOTE);
     env.extract([DENVER_EXTRACTED]);
     await env.exchange('Remember that I am relocating to Denver in November.', 'Saved.', 'r1', minutesFromNow(5));
     await env.idle();

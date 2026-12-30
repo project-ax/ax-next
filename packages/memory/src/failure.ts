@@ -105,6 +105,21 @@ export const NEVER_RIGHT_MESSAGE =
   'this was marked as never right. Undo under the earlier reply brings it back, or the Memory page.';
 
 /**
+ * For what the person took out of memory themselves: the agent has to ask them,
+ * and `ask-first.ts` says whether it did. `again` is how to call the tool then.
+ */
+export function askFirstMessages(again: string): Record<'forgotten' | 'neverRight' | 'unknown', string> {
+  const onlyAfterYes = `Only if they say yes in their next message, ${again}`;
+  return {
+    forgotten: `The person had this forgotten. Ask them whether to remember it again. ${onlyAfterYes}`,
+    neverRight: `The person said this was never right. Ask them whether it is right after all. ${onlyAfterYes}`,
+    // What is kept of the erased ones can't be read. Then a yes is all there is
+    // to go by, and with it nothing they want remembered is lost.
+    unknown: `It can't be checked whether the person had this forgotten. Ask them whether to remember it. ${onlyAfterYes}`,
+  };
+}
+
+/**
  * A refusal authored by a memory tool. Its message is one of that tool's fixed
  * strings and never carries caller-supplied keys or values, so it is safe to
  * return to the model. `forbidden` for what the turn may not do at all.

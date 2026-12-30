@@ -455,6 +455,25 @@ export function answerSpeakerNames(
   return asked;
 }
 
+/**
+ * What the host fires between a reply and the same person's next message, in
+ * its order: the reply's tool results, the reply, and then the message. A tool
+ * call after this answers whatever the reply asked.
+ */
+export async function nextMessage(bus: HookBus, ctx: AgentContext): Promise<void> {
+  await replyIsOut(bus, ctx);
+  await messageComesIn(bus, ctx);
+}
+
+export async function replyIsOut(bus: HookBus, ctx: AgentContext): Promise<void> {
+  for (const role of ['tool', 'assistant']) await bus.fire('chat:turn-end', ctx, { role, reason: 'user-message-wait' });
+}
+
+export async function messageComesIn(bus: HookBus, ctx: AgentContext): Promise<void> {
+  const sent = await bus.fire('chat:start', ctx, { message: { role: 'user', content: 'Yes, please.' } });
+  if (sent.rejected) throw new Error('the message was refused');
+}
+
 export function capturingLogger(sink: LoggedEvent[]): Logger {
   const at =
     (level: LoggedEvent['level']) =>

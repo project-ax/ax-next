@@ -652,7 +652,17 @@ function chatsWith(agentId: string) {
       await aMoment();
       await say('assistant', 'Done, I have forgotten it.');
     };
-    return { say, aMoment, replies, answerFrom, forgetOnRequest };
+    /** The agent's reply goes out, and the person's next message comes in: what the host fires, in its order. */
+    const askAndHear = async (question: string, answer: string) => {
+      await say('assistant', question);
+      for (const role of ['tool', 'assistant']) {
+        await bus.fire('chat:turn-end', ctx, { role, reqId: `ask-${conversationId}`, reason: 'user-message-wait' });
+      }
+      const sent = await bus.fire('chat:start', ctx, { message: { role: 'user', content: answer } });
+      expect(sent.rejected).toBe(false);
+      await say('user', answer);
+    };
+    return { say, aMoment, replies, answerFrom, forgetOnRequest, askAndHear, recall };
   };
 
   return { newChat, memory, exportedDir, exportedFiles, givenToANewChat, talkIn };
@@ -2947,6 +2957,72 @@ describe('@ax/preset-memory canary', () => {
   });
 });
 
+// The agent says "the person asked for this" on its first call whenever it wants
+// to save. So the host waits for the reply and for the person's next message.
+describe('@ax/preset-memory canary: the agent asks before a forgotten memory comes back', () => {
+  beforeAll(async () => {
+    await boot();
+  }, 120_000);
+
+  afterAll(async () => {
+    await teardown();
+  }, 120_000);
+
+  /** Forget "Quillfern", have the agent say it again with a tool, and answer what that saved. */
+  async function forgottenThenBack(
+    /** What the memory beside it is about. */
+    relation: string,
+    callFor: (recallId: string, marrowgate: string) => { tool: string; input: Record<string, unknown> },
+  ): Promise<unknown> {
+    const agentId = await newAgent('Comfrey');
+    const { newChat, givenToANewChat, talkIn } = chatsWith(agentId);
+    const { ctx, conversationId } = await newChat();
+    const chat = talkIn({ ctx, conversationId });
+    await chat.forgetOnRequest(await remember(agentId, 'lives in', 'Quillfern'), 'Forget that I live in Quillfern.');
+    const marrowgate = await remember(agentId, relation, 'Marrowgate');
+
+    await chat.say('user', 'I passed through Quillfern again last week.');
+    const { tool, input } = callFor(await chat.recall('Marrowgate'), marrowgate);
+    const call = () => bus.call(`tool:execute:${tool}`, ctx, { input });
+    const seen = async () => JSON.stringify(await givenToANewChat());
+    const before = await factRows(agentId);
+    for (let again = 0; again < 2; again += 1) {
+      expect(await call()).toMatchObject({
+        ok: false,
+        error: 'forbidden',
+        message: expect.stringContaining('The person had this forgotten. Ask them whether to remember it again.'),
+      });
+    }
+    expect(await factRows(agentId)).toBe(before);
+    expect(await seen()).not.toContain('Quillfern');
+
+    await chat.askAndHear('You had me forget Quillfern. Shall I remember it again?', 'Yes, please.');
+    expect(await call()).toMatchObject({ ok: true });
+    await chat.say('assistant', 'Done.');
+
+    expect(await seen()).toContain('Quillfern');
+    return (await chat.replies()).at(-1)!.memoryChanged;
+  }
+
+  it('as a note', async () => {
+    const changed = await forgottenThenBack('works at', () => ({
+      tool: 'memory_note',
+      input: { about: 'user', relation: 'lives in', value: 'Quillfern', asked: true },
+    }));
+    expect(changed).toMatchObject([{ kind: 'saved', after: { value: 'Quillfern' } }]);
+  }, 120_000);
+
+  it('as the new value of a fix', async () => {
+    const changed = await forgottenThenBack('lives in', (recallId, id) => ({
+      tool: 'memory_fix',
+      input: { recallId, id, value: 'Quillfern', reason: 'changed' },
+    }));
+    expect(changed).toMatchObject([
+      { kind: 'fixed', before: [{ value: 'Marrowgate' }], after: { value: 'Quillfern' } },
+    ]);
+  }, 120_000);
+});
+
 describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', () => {
   beforeAll(async () => {
     await boot();
@@ -3064,10 +3140,14 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
     expect(await factRows(agentId)).not.toContain('Quillfern');
 
     await said.say('user', 'Remember that I live in Quillfern.');
-    const noted = await bus.call('tool:execute:memory_note', later.ctx, {
-      input: { about: 'user', relation: 'lives in', value: 'Quillfern', asked: true },
-    });
-    expect(noted).toMatchObject({ ok: true });
+    const note = () =>
+      bus.call('tool:execute:memory_note', later.ctx, {
+        input: { about: 'user', relation: 'lives in', value: 'Quillfern', asked: true },
+      });
+    expect(await note()).toMatchObject({ ok: false, error: 'forbidden' });
+    expect(await factRows(agentId)).not.toContain('Quillfern');
+    await said.askAndHear('You had me forget that. Shall I remember it again?', 'Yes, please.');
+    expect(await note()).toMatchObject({ ok: true });
     expect(await factRows(agentId)).toContain('Quillfern');
   });
 

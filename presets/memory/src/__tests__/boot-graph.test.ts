@@ -94,6 +94,17 @@ describe('@ax/preset-memory boots through the kernel graph checks', () => {
     expect(uses('@ax/usage-limits')).not.toContain('agent:interrupt');
   });
 
+  // Without either event a forgotten memory never comes back, whatever the
+  // person answers (`@ax/memory`'s ask-first.ts), and nothing would say why.
+  it('the memory hears a new message and the end of a reply, and what sends them is there', () => {
+    const plugins = createMemoryPlugins(withVolume);
+    const memory = plugins.find((p) => p.manifest.name === '@ax/memory')!.manifest;
+    expect(memory.subscribes).toEqual(expect.arrayContaining(['chat:start', 'chat:turn-end']));
+    expect(plugins.filter((p) => p.manifest.registers.includes('agent:invoke')).map((p) => p.manifest.name)).toEqual([
+      '@ax/chat-orchestrator',
+    ]);
+  });
+
   const shapes: Array<[string, MemoryPresetConfig]> = [
     ['assembled by loadMemoryConfigFromEnv from the deployed env', loadMemoryConfigFromEnv(deployedEnv)],
     ['with the memory export volume (deployed shape)', withVolume],

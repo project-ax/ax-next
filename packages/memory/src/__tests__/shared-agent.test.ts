@@ -28,6 +28,7 @@ import {
   engineRecord,
   eventsNamed,
   makeMemoryHarness,
+  nextMessage,
   registerMemoryAgents,
   TEAM_ID,
   type MemoryHarness,
@@ -609,6 +610,37 @@ describe('@ax/memory — what was forgotten and erased on a shared agent, and on
 
     expect(await open(h, bob)).toEqual([]);
     expect(await note(h, bob, HOME)).toMatchObject({ ok: false, error: 'forbidden' });
+  });
+
+  it.each([
+    ['an owner is asked, and their yes brings it back', ALICE, ['Seattle']],
+    ["someone who isn't one can't bring it back, whatever they answer", BOB, []],
+  ])('on a shared agent, %s', async (_label, userId, back) => {
+    const h = await sharedAgent();
+    await forgetAndErase(h, h.ctx({ userId: ALICE }));
+    const ctx = h.ctx({ userId, conversationId: 'conv-asked' });
+
+    expect(await note(h, ctx, { ...HOME, asked: true })).toMatchObject({ ok: false, error: 'forbidden' });
+    expect(await open(h, ctx)).toEqual([]);
+    await nextMessage(h.bus, ctx);
+    expect(await note(h, ctx, { ...HOME, asked: true })).toMatchObject({ ok: back.length > 0 });
+
+    expect(await open(h, ctx)).toEqual(back);
+  });
+
+  // A team agent has no owners: any member may change its memory. Each answers
+  // for themselves.
+  it("on a team agent, one member's yes is not another's", async () => {
+    harness = await makeMemoryHarness({}, { agent: { visibility: 'team' } });
+    const h = harness;
+    await forgetAndErase(h, h.ctx({ userId: ALICE }));
+    const [alice, bob] = [ALICE, BOB].map((userId) => h.ctx({ userId, conversationId: `conv-${userId}` }));
+    for (const ctx of [alice!, bob!]) expect(await note(h, ctx, { ...HOME, asked: true })).toMatchObject({ ok: false });
+
+    await nextMessage(h.bus, alice!);
+
+    expect(await note(h, bob!, { ...HOME, asked: true })).toMatchObject({ ok: false, error: 'forbidden' });
+    expect(await note(h, alice!, { ...HOME, asked: true })).toEqual({ ok: true });
   });
 
   // A Just-me agent's shared turn reads shared rows only.
