@@ -755,6 +755,8 @@ export interface ReinstateOutput extends ResettleOutcome {
  *    includes "already reverted"), or `id` equals `restore`, nothing else is
  *    touched and every list in the answer is empty. That is what makes a
  *    second revert a no-op and a foreign `id` a refusal with no oracle.
+ *    The same when `restore` names no row in that scope. O can have been
+ *    erased, 30 days after a Forget, and without it N is all that is left.
  * 2. O is re-opened, as the same row with its own provenance, iff N closed it
  *    (`closedBy: N`) or it is a never-true retraction. A plain Forget of O
  *    (retracted without `neverTrue`) is NOT re-opened: that is not something
@@ -6754,6 +6756,36 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         expect(after.get(o.id)).toEqual(oBefore);
         expect(after.get(n.id)!.until).toBeDefined();
         expect(await activeIds()).toEqual([]);
+      });
+
+      it.each<[string, (o: string) => Promise<string>]>([
+        [
+          'it was erased',
+          async (o) => {
+            const out = await bus.call<EraseInput, EraseOutput>('memory:facts:erase', makeCtx(), { ids: [o] });
+            expect(out).toEqual({ erased: [o] });
+            return o;
+          },
+        ],
+        ['it never existed', async () => 'no-such-row'],
+        [
+          "it is another owner's",
+          async () => (await recordOne({ ...DENVER, about: 'nina', ownerUserId: 'owner-bob' })).id,
+        ],
+      ])('changes nothing when there is no row to restore: %s', async (_label, restoreFor) => {
+        const artist = { about: 'user', relation: 'likes_artist', ownerUserId: 'owner-alice' };
+        const o = await recordOne({ ...artist, value: 'Khalid', when: JUN });
+        const n = await fixChanged(o.id, { ...artist, value: 'Sade', when: SEP });
+        const restore = await restoreFor(o.id);
+        const before = await rows();
+
+        expect(await revert({ id: n, restore, ownerUserId: 'owner-alice' })).toEqual({
+          reverted: [],
+          restored: [],
+          resettled: [],
+        });
+        expect(await rows()).toEqual(before);
+        expect(await activeIds()).toEqual([n]);
       });
 
       it.each(['extracted', 'agent'] as const)(

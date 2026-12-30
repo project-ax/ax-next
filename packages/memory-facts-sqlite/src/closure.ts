@@ -793,7 +793,8 @@ export interface RevertResult {
  *    ACTIVE in this tenant and owner scope. `changes === 0` — missing,
  *    foreign, already closed (a second revert) — or `id === restore` returns
  *    all-empty with nothing else touched. That is the idempotency, and a
- *    foreign N learns nothing about O.
+ *    foreign N learns nothing about O. The same when O is no row in that
+ *    scope: it can have been erased, and then N is all that is left.
  * 2. O is re-opened in one UPDATE whose predicate names exactly what a Fix
  *    could have done to it: closed BY N (the slot rule, or {@link replaceIds}
  *    for a slot-less "it changed"), or a never-true retraction ("it was never
@@ -818,6 +819,11 @@ export function revertIds(
     const ownerClause = ownerUserId === undefined ? '' : ' AND owner_user_id = ?';
     const ownerParams: string[] = ownerUserId === undefined ? [] : [ownerUserId];
 
+    const readGroup = driver.prepare(
+      `SELECT about, slot FROM ${TABLE} WHERE id = ? AND agent_key = ?${ownerClause}`,
+    );
+    if (readGroup.get(restore, agentKey, ...ownerParams) === undefined) return nothing();
+
     const retract = driver
       .prepare(
         `UPDATE ${TABLE} SET valid_end = ?
@@ -838,9 +844,6 @@ export function revertIds(
 
     // Keyed structurally for the same reason as in `supersedeIds`.
     const groups = new Map<string, SlotGroup>();
-    const readGroup = driver.prepare(
-      `SELECT about, slot FROM ${TABLE} WHERE id = ? AND agent_key = ?${ownerClause}`,
-    );
     // Both chains, whether or not O moved: the replay writes only what
     // actually changes, so an untouched chain costs a read and nothing else.
     for (const rowId of [id, restore]) {

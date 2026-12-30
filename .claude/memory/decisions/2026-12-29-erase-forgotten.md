@@ -14,6 +14,7 @@
 | 2026-12-29 | The sweep acts as no person and asks `agents:resolve` nothing. Its log lines hold counts, ids, stages and error names. | It is the system's own clean-up, and an error's message may quote a memory. |
 | 2026-12-29 | What an erase takes along, and the export hides, is an earlier row that says the same, give or take some detail, and was already over at the Forget. One that was still in use stays, also when it says the very same and is replaced later. | "Copy" was read as widely for the erase as for not learning again. There a wrong match costs one lesson. Here it erased history nobody had forgotten, for good. An undone Fix looks like a Forget, so the value alone can't say what somebody forgot. |
 | 2026-12-29 | The text a session was started with (`agent_config_json`, `@ax/session-postgres`) is emptied in rows older than 7 days, ended or not: 3 minutes after the host starts, then daily. No hook changes. | It holds the memory block, so an erased memory lived on there. A runner reads it once, when it starts. Going by age also gets the sessions that a crash left unended. |
+| 2026-12-30 | The Undo of a Fix whose old memory is no longer there is refused, in both facts stores. In Postgres it locks both rows first, the new one before the old one. | An erase can take the old memory while a page still offers that Undo. It then took the new one out of use as well and said it had worked. A Forget writes the two rows in that order; the other way round they deadlock. |
 
 **Accepted limits**
 

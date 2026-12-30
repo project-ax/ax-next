@@ -417,6 +417,27 @@ describe('eraseForgotten', () => {
     expect((await env.rows()).filter((row) => row.until === undefined).map((row) => row.id)).toEqual([id]);
   });
 
+  it('a Fix whose old memory is erased can no longer be undone, and what it saved stays', async () => {
+    const env = await setup();
+    const relation = 'allergic_to';
+    const fix = async (restore: string, value: string) => {
+      const { id } = await env.h.correct({ id: restore, about: 'user', relation, value, reason: 'changed' }, env.ctx());
+      return { id, restore };
+    };
+    const first = await fix(await env.save('peanuts', AGENT, relation), 'eggs');
+    today(1);
+    const milk = await env.save('milk', AGENT, relation);
+    // Undone, it looks like a Forget of "peanuts".
+    await env.h.uncorrect(await fix(milk, 'peanuts'), env.ctx());
+    expect((await env.sweep(32)).erased).toBe(2);
+
+    // From a page that was opened before the sweep.
+    expect(await env.h.uncorrect(first, env.ctx())).toEqual({ undone: false });
+
+    const inUse = (await env.rows()).filter((row) => row.until === undefined);
+    expect(inUse.map((row) => row.value).sort()).toEqual(['eggs', 'milk']);
+  });
+
   it('nor does an undone Fix take the same value from another memory', async () => {
     const env = await setup();
     const about = { about: 'user', relation: 'allergic_to' };

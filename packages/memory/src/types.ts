@@ -351,7 +351,8 @@ export interface MemoryUncorrectInput {
 /**
  * `undone` is true when this call took the Fix back. False means there was
  * nothing to undo — the new memory is no longer in effect (a second Undo, a
- * retry after a lost response, a second tab) or the caller may not touch it.
+ * retry after a lost response, a second tab), the fixed one has been erased
+ * (then the new one stays in effect), or the caller may not touch it.
  * No oracle: an out-of-scope id and a missing one both read `false`.
  */
 export interface MemoryUncorrectOutput {

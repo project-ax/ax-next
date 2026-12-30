@@ -12,7 +12,7 @@
 // queries ran, and what exactly a destroyed instance throws — need a handle on
 // the driver that the db plugin does not expose.
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import {
   stopPostgresContainer,
@@ -29,6 +29,8 @@ import type {
   RecallOutput,
   ReindexInput,
   ReindexOutput,
+  RevertInput,
+  RevertOutput,
   SupersedeInput,
   SupersedeOutput,
 } from '@ax/memory-facts-contract';
@@ -260,6 +262,83 @@ describe('a destroyed shared Kysely reads as store-unavailable', () => {
     expect(cause).toBeInstanceOf(Error);
     expect(cause).not.toBeInstanceOf(PluginError);
     expect((cause as Error).message).toBe('driver has already been destroyed');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// An Undo of a Fix beside another write. The conformance suite makes one call
+// after another, so it can't see what either of them waits for.
+//
+// Each case holds the other write open, as its own transaction, until the Undo
+// waits for it.
+// ---------------------------------------------------------------------------
+describe('a revert while something else changes the same rows', () => {
+  let other: pg.Client;
+  beforeEach(async () => {
+    other = new pg.Client({ connectionString });
+    await other.connect();
+  });
+  afterEach(async () => {
+    await other.end();
+  });
+
+  /** "Boston", which a Fix replaced with "Denver". */
+  async function fixed(): Promise<{ id: string; restore: string }> {
+    const home = { about: 'user', relation: 'lives_in', slot: 'lives_in' };
+    const old = await record({ statements: [{ ...home, value: 'Boston', when: JAN }] });
+    const now = await record({
+      statements: [{ ...home, value: 'Denver', when: '2023-02-01T00:00:00.000Z', provenance: 'human' }],
+    });
+    expect(now.records[0]!.closes).toEqual([old.records[0]!.id]);
+    return { id: now.records[0]!.id, restore: old.records[0]!.id };
+  }
+
+  function revert(input: RevertInput): Promise<RevertOutput> {
+    return bus.call<RevertInput, RevertOutput>('memory:facts:revert', ctx, input);
+  }
+
+  async function untilOneWaits(): Promise<void> {
+    await vi.waitFor(
+      async () => {
+        const waiting = await sql`SELECT 1 FROM pg_locks WHERE NOT granted`.execute(db);
+        expect(waiting.rows).toHaveLength(1);
+      },
+      { timeout: 10_000 },
+    );
+  }
+
+  const nothing = { reverted: [], restored: [], resettled: [] };
+
+  // Against a plain read: the row is still there to see, "Denver" is taken
+  // back, and then there is no "Boston" to put in its place.
+  it('changes nothing when an erase takes the old row first', async () => {
+    const fix = await fixed();
+    await other.query('BEGIN');
+    await other.query('DELETE FROM memory_facts_v1 WHERE id = $1', [fix.restore]);
+    const undo = revert(fix);
+    await untilOneWaits();
+    await other.query('COMMIT');
+
+    expect(await undo).toEqual(nothing);
+    expect((await recall({ about: 'user', limit: 10 })).statements.map((s) => s.value)).toEqual(['Denver']);
+  });
+
+  // Against an Undo that locks the old row first: each waits for the other's
+  // row, and the database ends one of them with an error.
+  it('waits for a Forget of the new row, which changes the old one after it', async () => {
+    const fix = await fixed();
+    await other.query('BEGIN');
+    await other.query('UPDATE memory_facts_v1 SET valid_end = $2 WHERE id = $1', [fix.id, '2023-03-01T00:00:00.000Z']);
+    const undo = revert(fix);
+    await untilOneWaits();
+    await other.query('UPDATE memory_facts_v1 SET valid_end = $2, closed_by = NULL WHERE id = $1', [
+      fix.restore,
+      '9999-12-31T23:59:59.999Z',
+    ]);
+    await other.query('COMMIT');
+
+    expect(await undo).toEqual(nothing);
+    expect((await recall({ about: 'user', limit: 10 })).statements.map((s) => s.value)).toEqual(['Boston']);
   });
 });
 

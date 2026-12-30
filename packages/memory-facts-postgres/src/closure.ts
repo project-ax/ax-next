@@ -797,10 +797,11 @@ export interface RevertResult {
  * Undo a person's Fix (TASK-634) — the twin of the sqlite engine's
  * `revertIds`; see that docstring for the full rationale. In short, one
  * transaction: retract `id` (N) like a plain supersede, only if ACTIVE in
- * this tenant and owner scope (else — or when `id === restore` — return
- * all-empty, touching nothing); re-open `restore` (O) iff N closed it or it is
- * a never-true retraction, clearing `never_true`; replay the chains of N and
- * O. `RETURNING` is the authority on what each UPDATE did.
+ * this tenant and owner scope and only while `restore` (O) is a row there (else
+ * — or when `id === restore` — return all-empty, touching nothing); re-open O
+ * iff N closed it or it is a never-true retraction, clearing `never_true`;
+ * replay the chains of N and O. `RETURNING` is the authority on what each
+ * UPDATE did.
  */
 export async function revertIds(
   db: FactsDatabase,
@@ -814,6 +815,20 @@ export async function revertIds(
   if (id === restore) return nothing();
 
   return db.transaction().execute(async (trx) => {
+    // Locked until this commits, so an erase of O running now is over first or
+    // waits for this. N before O, the order in which a Forget of N writes them:
+    // the other way round the two could deadlock.
+    let lock = trx
+      .selectFrom(TABLE)
+      .select(['id', 'about', 'slot'])
+      .where('id', 'in', [id, restore])
+      .where('agent_key', '=', agentKey)
+      .orderBy((eb) => eb('id', '=', restore))
+      .forUpdate();
+    if (ownerUserId !== undefined) lock = lock.where('owner_user_id', '=', ownerUserId);
+    const restoreRow = (await lock.execute()).find((row) => row.id === restore);
+    if (restoreRow === undefined) return nothing();
+
     let retract = trx
       .updateTable(TABLE)
       .set({ valid_end: at })
@@ -843,22 +858,12 @@ export async function revertIds(
     const reopened = await reopen.returning(['id']).execute();
     const restored = reopened.length > 0 ? [restore] : [];
 
-    // O's chain is read even when O did not move, matching the sqlite twin;
-    // the replay writes only what changes, so an untouched chain is a read.
-    let readRestore = trx
-      .selectFrom(TABLE)
-      .select(['about', 'slot'])
-      .where('id', '=', restore)
-      .where('agent_key', '=', agentKey);
-    if (ownerUserId !== undefined) {
-      readRestore = readRestore.where('owner_user_id', '=', ownerUserId);
-    }
-    const restoreRow = await readRestore.executeTakeFirst();
-
     // Keyed structurally for the same reason as in `supersedeIds`.
     const groups = new Map<string, SlotGroup>();
+    // Both chains, whether or not O moved, like the sqlite twin: the replay
+    // writes only what changes.
     for (const row of [retracted[0]!, restoreRow]) {
-      if (row === undefined || row.slot === null || row.slot === PENDING_SLOT) continue;
+      if (row.slot === null || row.slot === PENDING_SLOT) continue;
       groups.set(JSON.stringify([row.about, row.slot]), { about: row.about, slot: row.slot });
     }
 
