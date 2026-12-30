@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MEMORY_FACTS_EXPORT_ROOT } from '@ax/sandbox-protocol';
 
 import { factsPath, type FactsPath } from '../export-paths.js';
-import { asExported, holdsAny } from '../export-render.js';
+import { asExported, holdsAny, searchExport, SEARCH_WORK_LIMIT } from '../export-render.js';
 import { escapeStatementText } from '../render.js';
 import {
   memoryMountSpec,
@@ -262,6 +262,11 @@ function heldOneByOne(text: string, value: string): boolean {
   );
 }
 
+// Words that cut a line into as many pieces as it can be cut into. They can come from any memory.
+const manyCuts = `- a · b · ${': ('.repeat(2730)}`;
+/** One value of each length from a third of a value's most to all of it, none of them in a file. */
+const manyLengths = Array.from({ length: 5000 }, (_, i) => 'q'.repeat(3000 + i));
+
 describe('holdsAny', () => {
   const holds = (text: string, ...values: string[]): boolean => holdsAny(text, asExported(values));
 
@@ -303,6 +308,7 @@ describe('holdsAny', () => {
       // Half of them made to be there, or nearly all answers would be no.
       const line = round % 2 === 0 ? `\n- x · ${escapeStatementText(values[0]!, Number.POSITIVE_INFINITY)}${some(3)}` : '';
       const expected = values.some((value) => heldOneByOne(text + line, value));
+      expect(searchExport(text + line, asExported(values)).work).toBeLessThan(SEARCH_WORK_LIMIT);
       if (expected) found += 1;
       expect({ text: text + line, values, held: holds(text + line, ...values) }).toEqual({
         text: text + line,
@@ -314,13 +320,46 @@ describe('holdsAny', () => {
     expect(found).toBeLessThan(2700);
   });
 
-  it('takes well under a second for 3,000 values in an 800 KB file', () => {
-    const values = Array.from({ length: 3000 }, (_, i) => `Quillfern ${i}`);
-    const text = '- 1 Jun 2026 · likes · Tinderbox and a few more words\n'.repeat(15_000);
-    expect(text.length).toBeGreaterThan(800_000);
-    const from = performance.now();
-    expect(holdsAny(text, asExported(values))).toBe(false);
-    expect(performance.now() - from).toBeLessThan(1000);
+  it('finds a value that only shares its length with the others in the file', () => {
+    const text = '- a · b · Renton (noted June 2026)\n- a · b · Tacoma';
+    expect(holds(text, 'Tacoma')).toBe(true);
+    expect(holds(text, 'Yakima')).toBe(false);
+  });
+
+  it('cuts out only the pieces that are as long as an erased value', () => {
+    // 2,731 places a piece can start at and 3.7 million it can end at, and one value of the longest kind.
+    const found = searchExport(manyCuts, asExported(['q'.repeat(8192)]));
+    expect(found.held).toBe(false);
+    // What is left is the looking: cutting each piece out would be thousands of times this.
+    expect(found.work).toBeLessThan(5_000_000);
+  });
+
+  it('gives up at a fixed amount of work, and answers that the file holds one', () => {
+    const found = searchExport(manyCuts, asExported(manyLengths));
+    expect(found.held).toBe(true);
+    // It stops at the piece that went over.
+    expect(found.work).toBeGreaterThan(SEARCH_WORK_LIMIT);
+    expect(found.work).toBeLessThan(SEARCH_WORK_LIMIT + 10_000);
+  });
+
+  it('counts the work of the whole file, not of each line', () => {
+    const one = searchExport(manyCuts, asExported(['q'.repeat(8192)])).work;
+    const lines = Array.from({ length: Math.ceil(SEARCH_WORK_LIMIT / one) + 1 }, () => manyCuts).join('\n');
+    expect(searchExport(lines, asExported(['q'.repeat(8192)])).held).toBe(true);
+  });
+
+  it('stays far from that for a large ordinary file and many values it does not hold', () => {
+    // Exports have no cap on rows. This is 2 MB, far more than a month's journal
+    // holds, and 3,000 erased values of 300 lengths.
+    const text = Array.from(
+      { length: 25_000 },
+      (_, i) => `- 1 Jun 2026 · likes · Tinderbox number ${i} and a few words (until 2 Jun 2026)`,
+    ).join('\n');
+    expect(text.length).toBeGreaterThan(2_000_000);
+    const values = Array.from({ length: 3000 }, (_, i) => `Quillfern ${'x'.repeat(i % 300)}`);
+    const found = searchExport(text, asExported(values));
+    expect(found.held).toBe(false);
+    expect(found.work).toBeLessThan(SEARCH_WORK_LIMIT / 2);
   });
 });
 
@@ -348,6 +387,12 @@ describe('removing what is exported', () => {
     await removeFilesHolding(volume, 'agent-1', ['Quillfern', 'Marrowgate']);
     for (const path of gone) expect(await there(path)).toBe(false);
     for (const path of kept) expect(await there(path)).toBe(true);
+  });
+
+  it('deletes a file that would take too long to search', async () => {
+    const path = await put('agent-1', 'user/2026-06.md', manyCuts);
+    await removeFilesHolding(volume, 'agent-1', manyLengths);
+    expect(await there(path)).toBe(false);
   });
 
   it('makes nothing for an agent, or a volume, with no files', async () => {

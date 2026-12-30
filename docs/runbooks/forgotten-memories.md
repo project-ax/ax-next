@@ -14,7 +14,8 @@ It erases:
 - its older copies, the earlier rows that said the same thing;
 - what "memories used" and the lines under a reply kept of those rows;
 - the agent's `/memory` files that still hold the words. The next change or new
-  session writes them again, without them.
+  session writes them again, without them. A file that would take too long to
+  search counts as holding them.
 
 Memories forgotten before this release get their 30 days from the first sweep,
 not from the day they were forgotten.
