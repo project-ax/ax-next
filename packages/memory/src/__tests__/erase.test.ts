@@ -483,6 +483,30 @@ describe('eraseForgotten', () => {
     expect(await isPastLine(env, value)).toBe(false);
   });
 
+  it('nor does one come back when what ended it is forgotten too, and a chat had learned a newer one', async () => {
+    const env = await setup();
+    const relation = 'lives_in';
+    const learn = (value: string) =>
+      engineRecord(env.h.bus, env.ctx(), [
+        { about: `user:${ALICE}`, relation, slot: relation, value, ownerUserId: ALICE, when: new Date().toISOString(), provenance: 'extracted' },
+      ]);
+    await learn('Seattle');
+    today(1);
+    const boston = await env.save('Boston', AGENT, relation);
+    today(2);
+    const last = await env.save('Seattle', AGENT, relation);
+    today(3);
+    await env.forget([last]);
+    today(4);
+    await learn('Denver');
+    today(5);
+    await env.forget([boston]);
+    expect(await isPastLine(env, 'Seattle')).toBe(false);
+
+    expect((await env.sweep(34)).erased).toBe(2);
+    expect(await env.values()).toEqual(['Boston', 'Denver']);
+  });
+
   it('one that comes back by a later Forget is forgotten with it, and goes on its own time', async () => {
     const env = await setup();
     const relation = 'lives_in';

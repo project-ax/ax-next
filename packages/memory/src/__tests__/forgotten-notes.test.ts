@@ -330,8 +330,10 @@ describe('goneForGood', () => {
     ['never right, said since the Forget', { until: daysAgo(30), neverTrue: true }, true],
     ['never right, said by then', { until: daysAgo(31), neverTrue: true }, false],
     ['forgotten by then', { until: daysAgo(31) }, false],
-    // That Forget closed what came back by it, or it was an undone Fix, and that puts it back in use.
-    ['forgotten since the Forget', { until: daysAgo(30) }, false],
+    // Then it was in use again in between, unless what closes it now (Denver) was there already.
+    ['forgotten before Denver was saved', { until: daysAgo(30) }, false],
+    ['forgotten just when Denver was saved', { until: daysAgo(5) }, false],
+    ['forgotten after Denver was saved', { until: daysAgo(4) }, true],
     ['in another slot', { slot: 'home_town' }, false],
     ['about somebody else', { about: 'nina' }, false],
     ['saved on a date nobody can read', { recordedAt: '' }, false],
@@ -568,8 +570,10 @@ describe('an erase changes nothing that memory shows', () => {
   /** What a slot held at a time: its rows put in again as they came, each ending others or ended itself, as a store does it. */
   const overInSlot = (rows: readonly StoredRow[], stored: StoredRow, at: string): boolean => {
     const rank = (one: StoredRow): number => ['extracted', 'agent', 'human'].indexOf(one.provenance);
+    // Closed by one saved before that Forget, it never came back in between.
+    const since = rows.find((one) => one.id === stored.closedBy)?.recordedAt ?? stored.until!;
     const takenBack = (one: StoredRow): boolean =>
-      isForgotten(one) || (one.until !== undefined && one.closedBy === undefined && one.until <= at);
+      (isForgotten(one) && since >= one.until!) || (one.until !== undefined && one.closedBy === undefined && one.until <= at);
     const arrivals = rows
       .filter((one) => one.slot !== undefined && one.slot === stored.slot && one.about === stored.about)
       .filter((one) => one.recordedAt <= at && !takenBack(one))

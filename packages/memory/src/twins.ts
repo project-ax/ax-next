@@ -493,12 +493,13 @@ function questionsOf({ about, slot, relation }: Folded): string[] {
   ];
 }
 
-/** What says whether one row of a slot ends another there. One marked never right ends nothing from then on (`wrongSince`). */
+/** What says whether one row of a slot ends another there. One marked never right, or forgotten, ends nothing from `upTo` on. */
 interface InSlot {
   saved: number;
   when: number;
   rank: number;
-  wrongSince: number;
+  upTo: number;
+  forgotten: boolean;
 }
 
 function inSlot(row: PriorRow & { recordedAt: string }): InSlot {
@@ -506,7 +507,8 @@ function inSlot(row: PriorRow & { recordedAt: string }): InSlot {
     saved: Date.parse(row.recordedAt),
     when: Date.parse(row.when ?? ''),
     rank: PROVENANCE_RANK.get(row.provenance ?? 'extracted') ?? NaN,
-    wrongSince: row.until === undefined || row.closedBy !== undefined ? Infinity : Date.parse(row.until),
+    upTo: row.until === undefined || row.closedBy !== undefined ? Infinity : Date.parse(row.until),
+    forgotten: isForgotten(row),
   };
 }
 
@@ -550,28 +552,25 @@ function holdsTime(spans: readonly Span[], at: number): boolean {
 }
 
 /**
- * Says of a closed row of this `whole` memory whether it was already over at
- * some time: since the row that closed it was saved. If that one is gone, or
- * there is none, since its own `until`: when what closed it became true,
- * normally no later than that.
- *
- * In a slot the row that closed it can be a newer one than the first that did:
- * once that is marked never right, the store has the next one close it. So
- * there it was over as well while any other row was there that ends it. One that
- * is forgotten by now doesn't count: a Forget closes what comes back by it, and
- * an undone Fix puts that back in use on purpose. If the store has a newer row
- * end it instead, it counts as over since that one, which can be too late.
+ * Says of a closed row whether it was already over at some time: from when what
+ * closed it was saved, or from its own `until` if that one is gone. In a slot
+ * the store can link it to a newer row later, so there any other row that ends
+ * it counts as well. One in force has ended it ever since it was saved. One
+ * marked never right did so until then, and its correction closed the row right
+ * after. One forgotten did so until then, but counts only if what closes the row
+ * now was saved before that: if not, the row was in use again in between.
  */
 function overIn<T extends PriorRow & { recordedAt: string }>(whole: readonly T[]): (row: T, at: number) => boolean {
   const savedAt = new Map(whole.map((row) => [row.id, Date.parse(row.recordedAt)]));
   const slotKeys = (row: T): string[] => (slotOf(row) === undefined ? [] : [JSON.stringify([row.about, row.slot])]);
-  const there = whole.filter((row) => !isForgotten(row));
-  const slots = new Map([...groupBy(there, slotKeys)].map(([key, rows]) => [key, rows.map(inSlot)]));
+  const slots = new Map([...groupBy(whole, slotKeys)].map(([key, rows]) => [key, rows.map(inSlot)]));
   const spansOf = (row: T): Span[] => {
     const since = (row.closedBy === undefined ? undefined : savedAt.get(row.closedBy)) ?? Date.parse(row.until!);
     const itself = inSlot(row);
-    const enders = slotKeys(row).flatMap((key) => (slots.get(key) ?? []).filter((one) => ends(one, itself)));
-    return joined([[since, Infinity], ...enders.map(({ saved, wrongSince }): Span => [saved, wrongSince])]);
+    const enders = slotKeys(row)
+      .flatMap((key) => slots.get(key) ?? [])
+      .filter((one) => ends(one, itself) && (!one.forgotten || since < one.upTo));
+    return joined([[since, Infinity], ...enders.map(({ saved, upTo }): Span => [saved, upTo])]);
   };
   // Once per row: a slot can hold many, and each closed one is compared with each forgotten one.
   const known = new Map<T, Span[]>();
