@@ -283,6 +283,8 @@ const DAY = 24 * 60 * MINUTE;
  * first run sets.
  */
 let sweepTimer: { first: () => void; daily?: () => void };
+/** The session plugin's own first run, that empties the text old sessions were started with. */
+let emptyStartTexts: () => void;
 
 async function boot(opts: { withVolume: boolean } = { withVolume: true }): Promise<void> {
   createdPods.length = 0;
@@ -398,10 +400,15 @@ async function boot(opts: { withVolume: boolean } = { withVolume: true }): Promi
   bus = new HookBus();
   const timeouts = vi.spyOn(globalThis, 'setTimeout');
   const handle = await bootstrap({ bus, plugins: all, config: {} });
-  const firstRuns = timeouts.mock.calls.filter(([, ms]) => ms === 10 * MINUTE).map(([run]) => run as () => void);
+  /** What was set to run this long after the boot, by one plugin only. */
+  const setFor = (delay: number): (() => void) => {
+    const runs = timeouts.mock.calls.filter(([, ms]) => ms === delay).map(([run]) => run as () => void);
+    expect(runs).toHaveLength(1);
+    return runs[0]!;
+  };
+  sweepTimer = { first: setFor(10 * MINUTE) };
+  emptyStartTexts = setFor(3 * MINUTE);
   timeouts.mockRestore();
-  expect(firstRuns).toHaveLength(1);
-  sweepTimer = { first: firstRuns[0]! };
   shutdown = () => handle.shutdown();
   httpPort = httpPlugin?.boundPort?.() ?? 0;
   const appsBridge = all.find((p) => p.manifest.name === '@ax/apps-bridge') as
@@ -718,6 +725,28 @@ async function factsDatabaseBytes(): Promise<string> {
   expect(names).toEqual(expect.arrayContaining(['facts.db', 'facts.db-wal']));
   const files = await Promise.all(names.map((name) => fsp.readFile(path.join(dir, name))));
   return files.map((bytes) => bytes.toString('latin1')).join('\n').toLowerCase();
+}
+
+/** Run SQL on the test database, and answer the lines it prints. */
+async function psql(query: string): Promise<string[]> {
+  const { output, exitCode } = await container!.exec([
+    'psql', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', container!.getUsername(), '-d', container!.getDatabase(), '-c', query,
+  ]);
+  expect(exitCode, output).toBe(0);
+  return output.split('\n').filter((line) => line !== '');
+}
+
+/** Every table of the database with a row that holds the word, in any column and whatever its case. */
+async function tablesWith(word: string): Promise<string[]> {
+  // `escape`: bytes print as the text they are.
+  return psql(`
+    SET bytea_output = 'escape';
+    SELECT table_name FROM information_schema.tables
+     WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')
+       AND query_to_xml(
+             format('SELECT 1 FROM %I.%I AS whole_row WHERE whole_row::text ILIKE %L', table_schema, table_name, '%${word}%'),
+             false, true, '')::text <> ''
+     ORDER BY table_name`);
 }
 
 describe('@ax/preset-memory canary', () => {
@@ -1909,17 +1938,7 @@ describe('@ax/preset-memory canary', () => {
   });
 
   it('"forget that" in a chat: the next chat, a search and the files hold nothing of it, the reply shows it, and Undo brings it back', async () => {
-    const { agent } = await bus.call<unknown, { agent: { id: string } }>('agents:create', ctxFor('seed', ALICE), {
-      actor: { userId: ALICE, isAdmin: false },
-      input: {
-        displayName: 'Quill',
-        allowedTools: [],
-        mcpConfigIds: [],
-        model: 'anthropic/claude-sonnet-4-6',
-        visibility: 'personal',
-      },
-    });
-    const { newChat, memory, givenToANewChat, talkIn } = chatsWith(agent.id);
+    const { newChat, memory, givenToANewChat, talkIn } = chatsWith(await newAgent('Quill'));
     const GHENT = expect.stringContaining('Ghent') as unknown as string;
     const NO_GHENT = expect.not.stringContaining('Ghent') as unknown as string;
 
@@ -2937,13 +2956,17 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
     await teardown();
   }, 120_000);
 
-  /** Kept: the value in no row, stored key, byte of the database, or file. */
-  async function expectNowhere(agentId: string, value: RegExp): Promise<void> {
+  /** No row, stored key, byte of the facts database, or file holds the word, whatever its case. */
+  async function expectNowhere(agentId: string, word: string): Promise<void> {
+    const value = new RegExp(word, 'i');
     expect(await factRows(agentId)).not.toMatch(value);
     expect(JSON.stringify(await storedForMemory())).not.toMatch(value);
-    expect(await factsDatabaseBytes()).not.toMatch(new RegExp(value.source, 'i'));
+    expect(await factsDatabaseBytes()).not.toMatch(value);
     expect([...(await chatsWith(agentId).exportedFiles()).values()].join('\n')).not.toMatch(value);
   }
+
+  const SESSIONS = 'session_postgres_v2_session_agent';
+  const CHAT = 'conversations_v1_events';
 
   it('erases it from every copy, keeps the others, and only asking brings it back', async () => {
     const agentId = await newAgent('Sorrel');
@@ -2953,7 +2976,24 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
 
     const chat = talkIn(await newChat());
     await chat.answerFrom([quillfern, marrowgate], 'Where do I live, and where do I work?', 'Quillfern, and Marrowgate.');
-    await givenToANewChat();
+    const { block } = await givenToANewChat();
+    // A session is started with that, 31 days before the day it is searched.
+    await bus.call('session:create', ctxFor(agentId, ALICE), {
+      sessionId: 's-erase',
+      workspaceRoot: '/tmp/ws',
+      owner: {
+        userId: ALICE,
+        agentId,
+        agentConfig: {
+          displayName: 'Sorrel',
+          systemPromptAugment: block,
+          allowedTools: [],
+          mcpConfigIds: [],
+          model: 'anthropic/claude-sonnet-4-6',
+          runner: 'claude-sdk',
+        },
+      },
+    });
     const before = await exportedFiles();
     expect([...before.values()].join('\n')).toContain('Quillfern');
     await chat.forgetOnRequest(quillfern, 'Forget that I live in Quillfern.');
@@ -2976,13 +3016,21 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
     ]);
     expect(await history()).toContain('Quillfern');
     expect(await factsDatabaseBytes()).toContain('quillfern');
+    // The three that hold it now, so the search below can find it in each.
+    expect(await tablesWith('quillfern')).toEqual([CHAT, SESSIONS, 'storage_postgres_v1_kv']);
 
     // A host that died before the export after the Forget leaves the words in the files.
     await Promise.all([...before].map(([file, text]) => fsp.writeFile(file, text)));
 
     expect(await sweepOn(31)).toMatchObject({ erased: 1, failed: 0 });
 
-    await expectNowhere(agentId, /Quillfern/);
+    await psql(`UPDATE ${SESSIONS} SET created_at = NOW() - INTERVAL '31 days' WHERE session_id = 's-erase'`);
+    emptyStartTexts();
+    await vi.waitFor(async () => expect(await tablesWith('quillfern')).not.toContain(SESSIONS), { timeout: 30_000 });
+    // The chat keeps what was said in it. No other table may.
+    expect(await tablesWith('quillfern')).toEqual([CHAT]);
+
+    await expectNowhere(agentId, 'Quillfern');
     expect(await factRows(agentId)).toContain('Marrowgate');
     expect((await storedForMemory()).some(({ text }) => text.includes('Marrowgate'))).toBe(true);
     expect(await factsDatabaseBytes()).toContain('marrowgate');
@@ -3041,7 +3089,7 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
     expect((await givenToANewChat()).files).toContain('Quillfern');
     // One note, of the one that was erased.
     const notes = (await storedForMemory()).filter(({ key }) => key.startsWith(`memory:forgotten:${agentId}:`));
-    expect(notes).toHaveLength(1);
+    expect(notes.map(({ key }) => key.split(':').at(-1))).toEqual([marrowgate]);
   });
 
   it('leaves nothing of a deleted agent, and everything of another', async () => {
@@ -3079,6 +3127,8 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
     const theirKeys = await keysOf(stays);
     const theirRows = await factRows(stays);
     const theirFiles = await chatsWith(stays).exportedFiles();
+    expect(theirRows).toContain('kayaking');
+    expect([...theirFiles.values()].join('\n')).toContain('kayaking');
     const folder = path.dirname(path.dirname(path.dirname(await chatsWith(gone).exportedDir())));
     expect(fs.existsSync(folder)).toBe(true);
 
