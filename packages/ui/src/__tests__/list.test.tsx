@@ -120,6 +120,35 @@ describe('ListRow', () => {
     expect(title.getAttribute('title')).toBe('GitHub');
   });
 
+  it('a pressable title wraps when asked', () => {
+    render(
+      <List label="L">
+        <ListRow title={LONG} wrapTitle onOpen={() => {}} />
+      </List>,
+    );
+    const title = screen.getByRole('button', { name: LONG });
+    expect(classes(title)).toEqual(expect.arrayContaining(['ax-break-words', 'ax-min-w-none']));
+    expect(classes(title)).not.toContain('ax-truncate');
+    expect(title.getAttribute('title')).toBeNull();
+  });
+
+  it.each([
+    ['link', { href: '/x' }, 'link'],
+    ['expand toggle', { expandable: { content: 'c' } }, 'button'],
+  ] as const)('the %s title wraps when asked, like the button', (_n, action, role) => {
+    render(
+      <List label="L">
+        <ListRow title={LONG} wrapTitle {...action} />
+      </List>,
+    );
+    const title = screen.getByRole(role, { name: LONG });
+    expect(classes(title)).toEqual(expect.arrayContaining(['ax-break-words', 'ax-min-w-none', 'ax-text-left']));
+    expect(classes(title)).not.toContain('ax-truncate');
+    expect(title.getAttribute('title')).toBeNull();
+    // The whole row is still the target.
+    expect(classes(title)).toEqual(expect.arrayContaining(['after:ax-absolute', 'after:ax-inset-none', 'after:ax-content-empty']));
+  });
+
   it.each([
     ['button', { onOpen: () => {} }, 'button'],
     ['link', { href: '/x' }, 'link'],

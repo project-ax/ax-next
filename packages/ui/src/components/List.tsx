@@ -35,6 +35,9 @@ export function List({ label, density = 'comfortable', children }: ListProps) {
 
 interface ListRowCommon {
   title: string;
+  // The title of a pressable row wraps instead of staying on one line. For a row whose title is a sentence. A plain
+  // title always wraps.
+  wrapTitle?: boolean;
   // One line under the title, muted (a Timestamp, "3 tools"). Under the click layer on actionable rows: see ListRowProps.
   meta?: ReactNode;
   // Up to two lines, clamped.
@@ -88,7 +91,7 @@ type ListRowAction =
  * - `onOpen` receives the click event (`currentTarget` is the title button), e.g. to return focus to it later.
  * - The title control is described by the row's `meta` and `description` (aria-describedby), so rows whose titles
  *   match are told apart by what is under them. A plain-text title (no action, no `expandable`) wraps; a control's
- *   title stays on one line (full text in `title`).
+ *   title stays on one line (full text in `title`) unless `wrapTitle` is set.
  * - `titleRef` reaches the title control. On a plain-text title it makes the title a focus landing (`tabIndex=-1`, with
  *   the focus ring), never a Tab stop: for a caller that moves focus to the row's words (an answer).
  * - `below` renders under the row box in the same li, outside the click layer: interactive content is fine there. It is
@@ -134,9 +137,12 @@ const CONTENT: Record<ListDensity, string> = {
 };
 
 // Shared by the button, the link and the expand-only toggle: the click layer (internal/click-layer.ts) covers the whole
-// row, so the row hover underlines the title. The title's overflow-hidden (truncate) doesn't clip the layer: its
-// containing block is an ancestor of the title.
-const ACTION = cx(CLICK_LAYER, 'ax-truncate ax-no-underline hover:ax-underline after:ax-rounded-md');
+// row, so the row hover underlines the title. A one-line title hides its overflow, which doesn't clip the layer: the
+// layer's containing block is an ancestor of the title.
+const ACTION = cx(CLICK_LAYER, 'ax-no-underline hover:ax-underline after:ax-rounded-md');
+const ONE_LINE = 'ax-truncate';
+// Every line, with a long unbroken run broken rather than pushing the row wider.
+const WRAPPED = 'ax-min-w-none ax-break-words';
 
 // The row's own controls sit above the stretched layer. Their z-index only competes inside the row: the row box is
 // isolated (its own stacking context), so a sticky header or overlay elsewhere on the page still paints over them.
@@ -153,7 +159,7 @@ const INDICATOR_BOX: Record<ListDensity, string> = {
 const INDICATOR = 'ax-h-lg ax-w-lg ax-text-fg-muted';
 
 // Tab order is DOM order: the title control, then trailing controls, then (openable rows only) the expand button.
-export function ListRow({ title, meta, description, leading, trailing, below, titleRef, expandable, onOpen, href, onNavigate }: ListRowProps) {
+export function ListRow({ title, wrapTitle, meta, description, leading, trailing, below, titleRef, expandable, onOpen, href, onNavigate }: ListRowProps) {
   const density = useContext(DensityContext);
   const partId = useId();
   const metaId = `${partId}-meta`;
@@ -162,14 +168,16 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
   const [open, setOpen] = useState(expandable?.defaultOpen ?? false);
   const Chevron = open ? ChevronUp : ChevronDown;
 
-  const titleClass = cx(ACTION, TITLE_TEXT[density]);
+  const titleClass = cx(ACTION, wrapTitle ? WRAPPED : ONE_LINE, TITLE_TEXT[density]);
+  // A title cut to one line keeps the full text on hover. A wrapped one shows it all.
+  const hoverText = wrapTitle ? undefined : title;
   let titleNode: ReactNode;
   if (onOpen) {
     titleNode = (
       <button
         ref={titleRef as Ref<HTMLButtonElement> | undefined}
         type="button"
-        title={title}
+        title={hoverText}
         aria-describedby={describedBy}
         className={titleClass}
         onClick={(event) => onOpen(event)}
@@ -182,7 +190,7 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
       <a
         ref={titleRef as Ref<HTMLAnchorElement> | undefined}
         href={href}
-        title={title}
+        title={hoverText}
         aria-describedby={describedBy}
         className={titleClass}
         onClick={onNavigate}
@@ -195,7 +203,7 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
     titleNode = (
       <Collapsible.Trigger
         ref={titleRef as Ref<HTMLButtonElement> | undefined}
-        title={title}
+        title={hoverText}
         aria-describedby={describedBy}
         className={titleClass}
       >
