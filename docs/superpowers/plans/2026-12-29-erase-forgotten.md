@@ -259,14 +259,28 @@ Runbook, one short page in the project's voice, no jokes: what is erased and whe
 Model: standard.
 
 **Files:**
-- Modify: `presets/memory/src/__tests__/canary.test.ts`, `presets/k8s/src/__tests__/agent-delete-cleanup.test.ts`, any manifest or boot-graph list that names the hooks
+- Modify: `packages/memory/src/erase.ts`, `exporter.ts`, `export-volume.ts`, `export-render.ts`, `snapshots.ts` and their tests; `docs/runbooks/forgotten-memories.md`
+- Modify: `presets/memory/src/__tests__/canary.test.ts`, any manifest or boot-graph list that names the hooks
 - Create: `.claude/memory/decisions/2026-12-29-erase-forgotten.md`
 
-- [ ] **Step 1: Write a canary test** on the memory preset: remember, forget, move the clock 31 days past the first sweep, sweep, then check the store, the storage table, the `/memory` files and a new chat that mentions the value. Plus: the memory preset boots with the sweep on, and the k8s preset without `@ax/memory` still boots.
-- [ ] **Step 2: Run the full gate:** `pnpm build`, `pnpm lint`, `pnpm -r --no-bail run test && pnpm test:eslint-rules && pnpm test:scripts`.
-- [ ] **Step 3: Write the decisions shard,** with the accepted limits.
-- [ ] **Step 4: Walk it in the browser** on the kind cluster (`k8s-acceptance-loop`, `--context kind-ax-next-dev` on every command), with two made-up people: forget one memory, move its date and `memory:erase-since` back in the test database, restart the host, wait for the sweep. Then History, the search, the reply's "memories used" and "Forgotten", the files, the database, and a new chat that mentions it. Undo on another one that is still inside its 30 days. Remove the test people.
-- [ ] **Step 5: `security-checklist`,** and a whole-branch review. Then ask before pushing.
+Production and the kind cluster run the memory preset, which keeps memories in the SQLite store. Nothing calls the Postgres twin's hooks today; the shared contract covers it.
+
+- [ ] **Step 1: Four small things from Task 4's review,** each with a test that fails first. One commit.
+  - The clearing of the files, the second reading and the erase happen in one turn of that agent's files, so no export can read before the erase and write after the clearing. `ExportFiles.removeHolding(agentId, values)` becomes `clearing<T>(agentId, values, then: () => Promise<T>): Promise<T>`: it deletes the files, runs `then`, and only then lets the turn go. Without an export configured, `then` just runs. The stages stay `files`, `recheck`, `erase`, `take-notes-back`. Test: an export asked for during the second reading starts after the erase.
+  - `holdsValue(text, value)` becomes `holdsAny(text, values)`: each value is escaped once, each file split once, and the cost no longer grows with values times lines. The same answers as before on random lines and values (keep the old function in the test to compare). 3,000 values in an 800 KB file take well under a second.
+  - `snapshots.ts` parses each stored snapshot once per sweep and groups them by agent, instead of parsing all of them again for each agent. The second read, in the writers' queue, stays. Test: with three agents due, a stored snapshot is parsed once for the listing.
+  - The test for older copies puts the copy, written in another case, in a file of its own (another month), so that it fails when only the noted rows' values are passed on.
+- [ ] **Step 2: Runbook,** two lines under "If cleaning up after a deleted agent fails": an agent deleted before this release keeps its folder and its snapshots, and nothing looks at them again; and a host that dies in the middle of the clean-up logs nothing.
+- [ ] **Step 3: Canary tests** on the memory preset's real assembly, beside `"forget that" in a chat …`. The plugin's own timer starts the sweep (catch the callback it gives `setTimeout` for its first run while the preset boots), and only `Date` is faked. No new setting in the preset for the test.
+  - Remember two memories over the real route, with a chat whose reply used one of them; forget that one. First sweep on day 0, a sweep on day 29: nothing erased, Undo is still offered. Sweep on day 31: the value is in no row, no stored key, no byte of the SQLite file and its `-wal`, and no `/memory` file. History, a search and a new chat don't have it. The reply's "memories used" and its "Forgotten" line don't either. The other memory is still in all of them.
+  - After the erase, a chat mentions the value again and is learned from: it isn't saved. Asked to remember it, the agent saves it.
+  - Forget and Undo inside the 30 days, then a sweep on day 40: the memory is still there, no note.
+  - Delete an agent with the real `agents:delete`: none of its notes, key, receipts, changes or files are left, and another agent's are.
+  - The preset without the export volume sweeps too. The k8s preset without `@ax/memory` still boots (its existing tests).
+- [ ] **Step 4: Run the full gate:** `pnpm build`, `pnpm lint`, `pnpm -r --no-bail run test && pnpm test:eslint-rules && pnpm test:scripts`.
+- [ ] **Step 5: Write the decisions shard,** with the accepted limits.
+- [ ] **Step 6 (the controller): Walk it in the browser** on the kind cluster (`k8s-acceptance-loop`, `--context kind-ax-next-dev` on every command), with two made-up people: forget one memory, move its date and `memory:erase-since` back in the test database, restart the host, wait for the sweep. Then History, the search, the reply's "memories used" and "Forgotten", the files, the database, and a new chat that mentions it. Undo on another one that is still inside its 30 days. Remove the test people. Ask first.
+- [ ] **Step 7 (the controller): `security-checklist`,** and a whole-branch review. Then ask before pushing.
 
 ## Boundary review
 
@@ -283,3 +297,5 @@ Model: standard.
 5. Finding the snapshots reads all of them at once, on days when something is erased.
 6. A Forget waits past its 30 days, hidden, when erasing it and its copies would bring a value back: mostly because of an open row with that value, which memory hides, and then until that row is closed. It takes a Forget from before #1366, or a row added later by a shared channel or a pass that couldn't read the store. Very rarely it waits for good: when the hidden row was replaced, and is in another slot than the Forget. The sweep logs how many wait.
 7. On an agent only one person uses, a shared channel can learn a value again that was forgotten in private, because it can't see that Forget. That is so today. An older shared copy of the value may have hidden it, and then only until the erase.
+8. When a value was saved again on purpose after its Forget, the erase also deletes the up-to-date `/memory` files that show it. They come back with the next change or session; a session open at that moment misses them until then.
+9. The host remembers a deleted agent's failed clean-up only while it runs. The runbook says what to remove by hand.
