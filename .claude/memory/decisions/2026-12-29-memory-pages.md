@@ -87,3 +87,5 @@ Step 4 of `docs/superpowers/specs/2026-12-26-simpler-memory-design.md`. The plan
 7. On a team agent every member may change the memory, so all of them see a typed correction before it is checked.
 8. When step 3 has to keep a forgotten memory past its 30 days, its hidden sentence stays in the document as long as the memory does. It shows nowhere.
 9. Someone corrects a memory back to an older value and then takes that back. The store keeps this like a Forget of that value, and so do the files and the erase. A heading with a word of it gets a new name in the next pass.
+10. The words of a heading are looked for one by one, so a live memory can vouch for one in another sense. "Ross leaving" stays after that was forgotten when another memory says that Ross covers for someone who is leaving. Asking for all words in one memory doesn't close this, and costs more new headings.
+11. Capitals count only in small words. So "May launch" stays beside "it may slip", and so does the name of someone called Will or Mark beside those words.

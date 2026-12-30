@@ -15,12 +15,9 @@ export function allIn(thing: PageThing): string[] {
   return [...ownIn(thing), ...thing.told, ...thing.aside];
 }
 
-/** They give nothing away. */
+/** They say nothing by themselves. "New", "no", "team" or "she" can be all that a forgotten memory said. */
 const SMALL_WORDS: ReadonlySet<string> = new Set(
-  (
-    'a an and as at be by for from i in is it its me my new no not of on or our per she he the their they this to ' +
-    'team us via vs was we with you your'
-  ).split(' '),
+  'a an and as at be by for from i in is it its me my of on or our per the this to us via we with you your'.split(' '),
 );
 
 /** "48,000", "48.000" and "48 000" are 48000. A date isn't one number: its parts aren't three digits long. */

@@ -61,14 +61,17 @@ const MEANINGS: Readonly<Record<string, { named: readonly string[]; said: readon
   year: { named: ['2027'], said: ['in 2027', 'on 12.05.2027'] },
   quarter: { named: ['Q3'], said: ['by q3'] },
   // These two begin alike.
-  invoice: { named: ['4829117'], said: ['no. 4829117'] },
-  nextInvoice: { named: ['4829118'], said: ['no. 4829118'] },
+  invoice: { named: ['4829117'], said: ['invoice 4829117'] },
+  nextInvoice: { named: ['4829118'], said: ['invoice 4829118'] },
   // These begin alike too, and say different things.
   complaint: { named: ['complaint', 'Complaints'], said: ['a complaint'] },
   complete: { named: ['complete'], said: ['complete since May'] },
   project: { named: ['プロジェクト'], said: ['プロジェクト'] },
   cancelled: { named: ['プロジェクト中止'], said: ['中止', 'プロジェクト中止'] },
   seriesA: { named: ['Series A'], said: ['the Series A', 'Series A in May'] },
+  // Short, and yet they say something.
+  novelty: { named: ['new', 'New'], said: ['a new one'] },
+  refusal: { named: ['no', 'No'], said: ['no more of it'] },
   purchase: { named: ['인수'], said: ['인수', '인수를'] }, // The second has an ending: another word to a program.
   plan: { named: ['収購計画'], said: ['収購計画', '収購'] },
 };

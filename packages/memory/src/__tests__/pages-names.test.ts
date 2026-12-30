@@ -41,7 +41,8 @@ describe('the name of a thing', () => {
 
   it.each([
     ['HARROW renewals', true, 'any case, and one "s" more or less'],
-    ['The new Harrow team', true, 'small words give nothing away'],
+    ['Our renewal with Harrow', true, 'small words give nothing away'],
+    ['The new Harrow renewal', false, 'but "new" can be all that was forgotten'],
     ['A Harrow renewal', true, 'also with a capital'],
     ['Harrow and a renewal', true, 'nor in the middle'],
     ['Harrow’s renewal', true, 'nor does a possessive'],
@@ -89,7 +90,19 @@ describe('the name of a thing', () => {
     ['Simone', 'simone | role | designer', 'design | owner | Simon'],
     ['Ross', 'ross | role | designer', 'design | owner | Ros'],
     ['Harrow gas', 'harrow | bill | for gas', 'harrow | office | in GA'],
-    // What that costs.
+    // Short, and all that the forgotten one said.
+    ['New CEO', 'ceo | plan | a new CEO from June', 'ceo | name | Ross'],
+    ['New office', 'office | plan | a new office in June', 'office | address | 4 Mill Lane'],
+    ['No bonus', 'bonus | plan | no bonus this year', 'bonus | date | paid in May'],
+    ['Harrow not renewing', 'harrow | plan | not renewing', 'harrow | badge | Maria is renewing it'],
+    ['Harrow vs Quillbrook', 'harrow | court | vs Quillbrook', 'harrow | partner | Quillbrook'],
+    ['Priya’s team', 'priya | role | leads a team', 'priya | start | March'],
+    ['Ross was CEO', 'ross | role | was CEO until May', 'ross | task | reports to the CEO'],
+    ['How she works', 'sam | pronouns | she', 'sam | how | works best alone'],
+    ['How he works', 'sam | pronouns | he', 'sam | how | works best alone'],
+    ['How they work', 'sam | pronouns | they', 'sam | how | works best alone'],
+    ['Their habits', 'sam | pronouns | their', 'sam | habits | up early'],
+    // What only a final "s" costs.
     ['Harrow hiring', 'harrow | plan | hiring in June', 'harrow | note | they hire in June'],
     // One capital letter is a word too, but not the first one of a sentence.
     ['Series A', 'round | note | the Series A is in May', 'round | series | A long one. A second begins, in a series a year long'],
