@@ -18,7 +18,6 @@ import { noteOf, type Forgotten, type ForgottenNote, type Hide } from './twins.j
 
 const STORAGE_LIST_PREFIX_HOOK = 'storage:list-prefix';
 const STORAGE_DELETE_HOOK = 'storage:delete';
-const STORAGE_DELETE_PREFIX_HOOK = 'storage:delete-prefix';
 const ENCRYPT_HOOK = 'credentials:envelope-encrypt';
 const DECRYPT_HOOK = 'credentials:envelope-decrypt';
 
@@ -28,7 +27,6 @@ export const NOTE_HOOKS = [
   STORAGE_SET_HOOK,
   STORAGE_LIST_PREFIX_HOOK,
   STORAGE_DELETE_HOOK,
-  STORAGE_DELETE_PREFIX_HOOK,
   ENCRYPT_HOOK,
   DECRYPT_HOOK,
 ] as const;
@@ -78,7 +76,12 @@ async function openKey(bus: HookBus, ctx: AgentContext, sealed: Uint8Array): Pro
   return key;
 }
 
-/** Make this agent's key. What is used is what a read gives back afterwards. */
+/**
+ * Make this agent's key. What is used is what a read gives back afterwards.
+ *
+ * This is safe on one host only: two hosts could each make a key, and the notes
+ * made with the one that was not kept would match nothing.
+ */
 async function makeKey(bus: HookBus, ctx: AgentContext): Promise<Uint8Array> {
   return inWriteOrder(bus, keyName(ctx.agentId), async () => {
     const there = await storedKey(bus, ctx);
@@ -165,6 +168,12 @@ function toNote(bytes: Uint8Array): StoredNote | undefined {
   const claimAbout = strings(claim.about);
   const valueWords = strings(n.valueWords);
   if (n.v !== STORED_VERSION || typeof n.shared !== 'boolean') return undefined;
+  // A part that is there and can't be read makes the whole note unreadable,
+  // also an optional one. Left out quietly, a claim would match anybody.
+  const isWrong = (value: unknown, read: unknown): boolean => value !== undefined && read === undefined;
+  if (isWrong(claim.about, claimAbout) || isWrong(n.valueWords, valueWords)) return undefined;
+  if ([n.slot, n.overSlot, n.ownerUserId].some((one) => one !== undefined && !isString(one))) return undefined;
+  if (n.neverRight !== undefined && n.neverRight !== true) return undefined;
   if (!isString(n.about) || !isString(n.relation) || !isString(n.value)) return undefined;
   if (fronts === undefined || words === undefined || label === undefined || claimWords === undefined) return undefined;
   return {
@@ -184,6 +193,27 @@ function toNote(bytes: Uint8Array): StoredNote | undefined {
   };
 }
 
+/** What is stored under one agent's notes, readable or not. */
+async function storedNotes(
+  bus: HookBus,
+  ctx: AgentContext,
+  agentId: string,
+): Promise<Array<{ key: string; value: Uint8Array }>> {
+  const prefix = notesPrefix(agentId);
+  const out = await bus.call<{ prefix: string }, { entries?: unknown } | null>(STORAGE_LIST_PREFIX_HOOK, ctx, {
+    prefix,
+  });
+  if (!Array.isArray(out?.entries)) throw unreadableKey('the notes of forgotten memories could not be listed');
+  // A store may match a prefix without regard to case.
+  return (out.entries as Array<{ key: string; value: Uint8Array }>).filter(({ key }) => key.startsWith(prefix));
+}
+
+/** The ids of the rows this agent keeps notes of. */
+export async function notedRows(bus: HookBus, ctx: AgentContext): Promise<string[]> {
+  const prefix = notesPrefix(ctx.agentId);
+  return (await storedNotes(bus, ctx, ctx.agentId)).map(({ key }) => key.slice(prefix.length));
+}
+
 /**
  * The notes that count in this turn: those of rows it would have read.
  * `undefined` when there are none. Throws when they can't be read. One note
@@ -195,16 +225,9 @@ export async function readNotes(
   scope: { ownerUserId?: string; sharedOnly: boolean },
 ): Promise<Forgotten | undefined> {
   if (!canKeepNotes(bus)) return undefined;
-  const prefix = notesPrefix(ctx.agentId);
-  const out = await bus.call<{ prefix: string }, { entries?: unknown } | null>(STORAGE_LIST_PREFIX_HOOK, ctx, {
-    prefix,
-  });
-  if (!Array.isArray(out?.entries)) throw unreadableKey('the notes of forgotten memories could not be listed');
   const notes: StoredNote[] = [];
   let unreadable = 0;
-  for (const { key, value } of out.entries as Array<{ key: string; value: Uint8Array }>) {
-    // A store may match a prefix without regard to case.
-    if (!key.startsWith(prefix)) continue;
+  for (const { value } of await storedNotes(bus, ctx, ctx.agentId)) {
     const note = toNote(value);
     if (note === undefined) unreadable += 1;
     else if (
@@ -221,8 +244,14 @@ export async function readNotes(
   return { hide, notes };
 }
 
-/** Everything kept for an agent that is gone: its notes and its key. */
+/**
+ * Everything kept for an agent that is gone: its notes and its key. Each by its
+ * exact key: a store that ignores case would take another agent's notes along
+ * with a delete by prefix, and they can't be made again.
+ */
 export async function deleteNotes(bus: HookBus, ctx: AgentContext, agentId: string): Promise<void> {
-  await bus.call<{ prefix: string }, unknown>(STORAGE_DELETE_PREFIX_HOOK, ctx, { prefix: notesPrefix(agentId) });
+  for (const { key } of await storedNotes(bus, ctx, agentId)) {
+    await bus.call<{ key: string }, unknown>(STORAGE_DELETE_HOOK, ctx, { key });
+  }
   await bus.call<{ key: string }, unknown>(STORAGE_DELETE_HOOK, ctx, { key: keyName(agentId) });
 }

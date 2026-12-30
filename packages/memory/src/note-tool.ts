@@ -470,7 +470,7 @@ export async function registerMemoryNote(
         }
         // Once such a row is erased nothing hides the value, and nothing says
         // whose word it was. Asked for, it is an ordinary note.
-        if (!asked && !neverRight && wasNeverRight(note, erased)) {
+        if (wasNeverRight(note, erased)) {
           if (saysIt) return { ok: true };
           throw new NoteInputError(mayChange ? SAID_NEVER_RIGHT_MESSAGE : NEVER_RIGHT_FOR_GOOD_MESSAGE, 'forbidden');
         }

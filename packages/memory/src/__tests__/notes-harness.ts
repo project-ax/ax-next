@@ -15,7 +15,13 @@ export interface NoteStore {
   broken: { decrypt: boolean; list: boolean };
 }
 
-export function registerNoteStorage(bus: HookBus): NoteStore {
+export function registerNoteStorage(
+  bus: HookBus,
+  /** Match a prefix without regard to case, as a store may. */
+  opts: { ignoresCase?: boolean } = {},
+): NoteStore {
+  const under = (key: string, prefix: string): boolean =>
+    opts.ignoresCase ? key.toLowerCase().startsWith(prefix.toLowerCase()) : key.startsWith(prefix);
   const values = new Map<string, Uint8Array>();
   const broken = { decrypt: false, list: false };
   const master = randomBytes(32);
@@ -28,12 +34,12 @@ export function registerNoteStorage(bus: HookBus): NoteStore {
   });
   on('storage:list-prefix', ({ prefix }: { prefix: string }) => {
     if (broken.list) throw new Error('storage unavailable');
-    return { entries: [...values].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value })) };
+    return { entries: [...values].filter(([key]) => under(key, prefix)).map(([key, value]) => ({ key, value })) };
   });
   on('storage:delete', ({ key }: { key: string }) => ({ deleted: values.delete(key) ? 1 : 0 }));
   on('storage:delete-prefix', ({ prefix }: { prefix: string }) => {
     let deleted = 0;
-    for (const key of [...values.keys()]) if (key.startsWith(prefix) && values.delete(key)) deleted += 1;
+    for (const key of [...values.keys()]) if (under(key, prefix) && values.delete(key)) deleted += 1;
     return { deleted };
   });
   on('credentials:envelope-encrypt', ({ plaintext }: { plaintext: string }) => {

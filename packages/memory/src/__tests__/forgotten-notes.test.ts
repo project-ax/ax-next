@@ -689,6 +689,36 @@ describe('the notes that are kept', () => {
     expect(logged).toEqual([['memory_forgotten_note_unreadable', { agentId: 'agent-1', unreadable: 3 }]]);
   });
 
+  // A part dropped quietly would leave a note that matches more than it should.
+  it.each([
+    ['slot', { slot: 7 }],
+    ['overSlot', { overSlot: null }],
+    ['neverRight', { neverRight: 'true' }],
+    ['valueWords', { valueWords: 'seattle' }],
+    ['ownerUserId', { ownerUserId: 7 }],
+    ['claim.about', { claim: { words: [], about: [7] } }],
+    ['claim', { claim: null }],
+  ])('leaves out a note whose %s is of the wrong type', async (_name, wrong) => {
+    await keep(row('r1'));
+    await keep(row('r2'));
+    const stored = JSON.parse(Buffer.from(store.values.get('memory:forgotten:agent-1:r1')!).toString('utf8'));
+    store.values.set('memory:forgotten:agent-1:r1', Buffer.from(JSON.stringify({ ...stored, ...wrong })));
+    expect((await readNotes(bus, ctx, all))!.notes).toHaveLength(1);
+  });
+
+  it("deletes only its own notes, in a store that matches a prefix without regard to case", async () => {
+    const loose = new HookBus();
+    const { values } = registerNoteStorage(loose, { ignoresCase: true });
+    for (const agentId of ['Agent-A', 'agent-a']) {
+      const at = ctxFor(agentId);
+      await keepNote(loose, at, row(`r-${agentId}`), (await hideFor(loose, at, { create: true }))!);
+    }
+
+    await deleteNotes(loose, ctx, 'agent-a');
+
+    expect([...values.keys()].sort()).toEqual(['memory:forgotten-key:Agent-A', 'memory:forgotten:Agent-A:r-Agent-A']);
+  });
+
   it('notes with no key cannot be read', async () => {
     await keep(row('r1'));
     store.values.delete('memory:forgotten-key:agent-1');
@@ -700,7 +730,6 @@ describe('the notes that are kept', () => {
     'storage:set',
     'storage:list-prefix',
     'storage:delete',
-    'storage:delete-prefix',
     'credentials:envelope-encrypt',
     'credentials:envelope-decrypt',
   ])('keeps no notes without %s', async (missing) => {
@@ -710,7 +739,6 @@ describe('the notes that are kept', () => {
       'storage:set',
       'storage:list-prefix',
       'storage:delete',
-      'storage:delete-prefix',
       'credentials:envelope-encrypt',
       'credentials:envelope-decrypt',
     ]) {

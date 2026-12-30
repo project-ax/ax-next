@@ -1461,6 +1461,54 @@ describe('a forgotten memory whose text is erased', () => {
   });
 });
 
+describe('erased rows, when the rows cannot be read', () => {
+  const about = `user:${ALICE}`;
+
+  /** The `n`th scan from now on throws, and every one after it when `onwards`. */
+  function failScans(h: MemoryHarness, n: number, onwards = false): () => void {
+    const real = h.bus.call.bind(h.bus);
+    let seen = 0;
+    const spy = vi.spyOn(h.bus, 'call').mockImplementation(async (hook, ctx, input) => {
+      if (hook === 'memory:facts:scan') {
+        seen += 1;
+        if (onwards ? seen >= n : seen === n) throw new Error('store unavailable');
+      }
+      return real(hook, ctx, input);
+    });
+    return () => spy.mockRestore();
+  }
+
+  it('the notes still count', async () => {
+    const h = await withLlm(() => reply(extraction([fact({ object: 'Seattle' })])));
+    registerNoteStorage(h.bus);
+    const { id } = await h.remember({ about: 'user', relation: 'lives_in', value: 'Seattle' });
+    await h.forget({ ids: [id] });
+    await eraseForGood(h.bus, h.ctx(), [id]);
+    const restore = failScans(h, 1);
+    await chatEnd(h, { messages: [{ role: 'user', content: 'I live in Seattle.' }] });
+    restore();
+
+    expect(readRows(h.databasePath)).toEqual([]);
+    expect(eventsNamed(h.logs, OBSERVER_FAILED_EVENT).map((e) => e.bindings.reason)).toContain('twin-check-failed');
+  });
+
+  it('nothing is closed when the read of the whole memory fails, and it says so', async () => {
+    const h = await withLlm(() => reply(extraction([fact({ object: 'no longer lives in Denver' })])));
+    await engineRecord(h.bus, h.ctx(), [
+      { about, relation: 'lives_in', slot: 'lives_in', value: 'Denver', when: JAN, ownerUserId: ALICE, provenance: 'extracted' },
+    ]);
+    // The first read is of what was taken back, the second of everything.
+    const restore = failScans(h, 2, true);
+    await chatEnd(h, { messages: [{ role: 'user', content: 'I no longer live in Denver.' }] });
+    restore();
+
+    expect(readRows(h.databasePath).map((r) => r.value).sort()).toEqual(['Denver', 'no longer lives in Denver']);
+    const { statements } = await h.recall({ limit: 10 });
+    expect(statements.map((s) => s.value)).toContain('Denver');
+    expect(eventsNamed(h.logs, OBSERVER_FAILED_EVENT).map((e) => e.bindings.reason)).toContain('twin-check-failed');
+  });
+});
+
 // ---------------------------------------------------------------------------
 
 describe('the observer on a shared team agent', () => {

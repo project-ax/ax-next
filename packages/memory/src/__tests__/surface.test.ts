@@ -122,7 +122,6 @@ describe('@ax/memory — manifest', () => {
       'teams:is-member',
       'storage:list-prefix',
       'storage:delete',
-      'storage:delete-prefix',
       'credentials:envelope-encrypt',
       'credentials:envelope-decrypt',
     ]);
@@ -162,7 +161,6 @@ describe('@ax/memory — manifest', () => {
       'teams:is-member',
       'storage:list-prefix',
       'storage:delete',
-      'storage:delete-prefix',
       'credentials:envelope-encrypt',
       'credentials:envelope-decrypt',
     ]);
