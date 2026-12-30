@@ -20,6 +20,7 @@ import { UserProvider } from '@/lib/user-context';
 import type { AgentSettingsSection, AgentTab } from '@/lib/workspace-route';
 import type { MemoryChanged } from '@/lib/workspace-types';
 import { HIGHLIGHT_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
+import { savedAs } from '@/test-utils/memory';
 import { AgentView } from '../AgentView';
 import {
   MEMORIES_USED,
@@ -401,7 +402,7 @@ describe('AgentView — the memories under an answer and the rail share one set 
       }),
     );
     recall.mockResolvedValue({ statements: [boston], degraded: [] });
-    correct.mockResolvedValue({ id: 'm1-fixed' });
+    correct.mockImplementation(savedAs('m1-fixed'));
     uncorrect.mockResolvedValue({ undone: true });
   }
 
@@ -458,7 +459,9 @@ describe('AgentView — the memories under an answer and the rail share one set 
 
     fireEvent.click(within(answer).getByRole('button', { name: memoryUndoFixLabel('Denver') }));
     await waitFor(() =>
-      expect(uncorrect).toHaveBeenCalledWith('a-quill', { id: 'm1-fixed', restore: 'm1' }),
+      expect(uncorrect).toHaveBeenCalledWith('a-quill', {
+        saved: [{ id: 'm1-fixed', value: 'Denver', replaced: ['m1'] }],
+      }),
     );
     expect(await within(railEl).findByText(bostonText)).toBeTruthy();
     expect(within(railEl).queryByText(fixedText)).toBeNull();

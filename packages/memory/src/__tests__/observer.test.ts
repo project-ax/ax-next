@@ -25,6 +25,7 @@ import {
   engineRecall,
   engineRecord,
   eventsNamed,
+  fixWithReason,
   makeMemoryHarness,
   type LoggedEvent,
   type MemoryHarness,
@@ -606,7 +607,7 @@ describe('the observer derives slots through the same normalizer', () => {
     const h = await withLlm((_input, call) => reply(extraction([fact({ predicate: call === 1 ? 'lives_in' : 'resides_in', object })])));
     await chatEnd(h, { messages: [...DIALOGUE, { role: 'user', content: `To note: ${object}.` }] });
     const [learned] = (await h.recall({ limit: 20 })).statements;
-    await h.correct({ id: learned!.id, about: learned!.about, relation: 'lives_in', value: 'Boston', reason: 'never-right' });
+    await fixWithReason(h, { id: learned!.id, about: learned!.about, relation: 'lives_in', value: 'Boston', reason: 'never-right' });
     await chatEnd(h, { messages: [{ role: 'user', content: 'What do you know about me?' }, { role: 'assistant', content: `To note: ${object}.` }] });
     expect((await h.recall({ limit: 20 })).statements.map((s) => s.value)).toEqual(['Boston']);
   });

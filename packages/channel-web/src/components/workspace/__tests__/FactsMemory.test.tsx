@@ -1,3 +1,4 @@
+import { savedAs } from '@/test-utils/memory';
 import { freezeClock, thawClock, visibleText } from '@/test-utils/time';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -60,7 +61,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   recallMock.mockResolvedValue({ statements: [], degraded: [] });
   rememberMock.mockResolvedValue({ id: 'mem-new' });
-  correctMock.mockResolvedValue({ id: 'mem-new' });
+  correctMock.mockImplementation(savedAs('mem-new'));
   forgetMock.mockResolvedValue({ forgotten: true });
 });
 
@@ -329,81 +330,38 @@ describe('MemorySurface', () => {
     fireEvent.change(input, { target: { value: 'Cambridge' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(correctMock).toHaveBeenCalledWith('a1', {
-        id: 'm1',
-        about: 'user:alice',
-        relation: 'lives_in',
-        value: 'Cambridge',
-        reason: 'changed',
-      }),
+      expect(correctMock).toHaveBeenCalledWith('a1', { ids: ['m1'], value: 'Cambridge' }),
     );
     expect(rememberMock).not.toHaveBeenCalled();
     await waitFor(() => expect(recallMock).toHaveBeenCalledTimes(2));
     expect(screen.queryByText('Fix this memory')).toBeNull();
   });
 
-  it('asks what happened, defaulting to "It changed"', async () => {
+  it('asks for the value and nothing else', async () => {
     recallMock.mockResolvedValue({ statements: [fact({ id: 'm1' })], degraded: [] });
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     fireEvent.click(await memoryAction('Fix: Boston'));
-    const group = await screen.findByRole('radiogroup');
-    expect(group).toBeInTheDocument();
-    expect(screen.getByText('What happened?')).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'It changed' })).toBeChecked();
-    expect(screen.getByRole('radio', { name: 'It was never right' })).not.toBeChecked();
-    expect(
-      screen.getByText(
-        "I'll treat the old version as a mistake, not as something that used to be true.",
-      ),
-    ).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Fix this memory' });
+    expect(within(dialog).getAllByRole('textbox')).toEqual([
+      within(dialog).getByLabelText('What should I remember?'),
+    ]);
+    expect(within(dialog).queryByRole('radiogroup')).toBeNull();
+    expect(dialog).not.toHaveTextContent('What happened?');
   });
 
-  it.each([
-    ['It changed', 'changed'],
-    ['It was never right', 'never-right'],
-  ] as const)('choosing "%s" sends reason %s', async (label, reason) => {
+  // The server leaves out a label typed before the value.
+  it('says what was saved, not what was typed', async () => {
     recallMock.mockResolvedValue({ statements: [fact({ id: 'm1' })], degraded: [] });
+    correctMock.mockResolvedValue({
+      saved: [{ id: 'm2', value: 'Cambridge', replaced: ['m1'] }],
+    });
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     fireEvent.click(await memoryAction('Fix: Boston'));
     fireEvent.change(await screen.findByLabelText('What should I remember?'), {
-      target: { value: 'Denver' },
+      target: { value: 'Lives in: Cambridge' },
     });
-    // Pick the other option first, so each case proves its click lands.
-    fireEvent.click(
-      screen.getByRole('radio', {
-        name: reason === 'changed' ? 'It was never right' : 'It changed',
-      }),
-    );
-    fireEvent.click(screen.getByRole('radio', { name: label }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() =>
-      expect(correctMock).toHaveBeenCalledWith('a1', {
-        id: 'm1',
-        about: 'user:alice',
-        relation: 'lives_in',
-        value: 'Denver',
-        reason,
-      }),
-    );
-  });
-
-  it('resets the answer to "It changed" when Fix opens on another memory', async () => {
-    recallMock.mockResolvedValue({
-      statements: [
-        fact({ id: 'm1', value: 'Boston' }),
-        fact({ id: 'm2', relation: 'works_at', value: 'Acme' }),
-      ],
-      degraded: [],
-    });
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
-    fireEvent.click(await memoryAction('Fix: Boston'));
-    fireEvent.click(await screen.findByRole('radio', { name: 'It was never right' }));
-    expect(screen.getByRole('radio', { name: 'It was never right' })).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText('Fix this memory')).toBeNull());
-
-    fireEvent.click(await memoryAction('Fix: Acme'));
-    expect(await screen.findByRole('radio', { name: 'It changed' })).toBeChecked();
+    expect(await screen.findByRole('button', { name: 'Undo fix: Cambridge' })).toBeInTheDocument();
   });
 
   it('keeps the dialog and the draft when the save fails', async () => {
@@ -768,7 +726,8 @@ describe('MemorySurface', () => {
     recallMock.mockResolvedValue({ statements: [fact({ id: 'm1' })], degraded: [] });
     let release: (() => void) | undefined;
     correctMock.mockImplementation(
-      () => new Promise<{ id: string }>((resolve) => { release = () => resolve({ id: 'x' }); }),
+      (agentId, input) =>
+        new Promise((resolve) => { release = () => resolve(savedAs('x')(agentId, input)); }),
     );
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     fireEvent.click(await memoryAction('Fix: Boston'));
@@ -779,7 +738,6 @@ describe('MemorySurface', () => {
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     expect(screen.getByText('Fix this memory')).toBeInTheDocument();
-    for (const radio of screen.getAllByRole('radio')) expect(radio).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(correctMock).toHaveBeenCalledTimes(1);
 
@@ -986,9 +944,9 @@ describe('MemorySurface — where focus goes after Undo or when the receipt runs
       current = [];
       return Promise.resolve({ forgotten: true });
     });
-    correctMock.mockImplementation(() => {
+    correctMock.mockImplementation((agentId, input) => {
       current = [fact({ id: 'm2', value: 'Cambridge' })];
-      return Promise.resolve({ id: 'm2' });
+      return savedAs('m2')(agentId, input);
     });
   });
 
@@ -1249,9 +1207,9 @@ describe('MemorySurface — settings manager (TASK-890)', () => {
   it('publishes a settings Fix and its Undo through the shared ledger', async () => {
     let current = fact({ id: 'm1' });
     recallMock.mockImplementation(async () => ({ statements: [current], degraded: [] }));
-    correctMock.mockImplementation(async () => {
+    correctMock.mockImplementation(async (agentId, input) => {
       current = fact({ id: 'm2', value: 'Cambridge' });
-      return { id: 'm2' };
+      return savedAs('m2')(agentId, input);
     });
     vi.mocked(workspaceApi.uncorrectMemory).mockImplementation(async () => {
       current = fact({ id: 'm1' });

@@ -20,11 +20,10 @@
  *     an approval gets, so the app has one idea of "just happened". A change
  *     the AGENT made because it was asked to is the exception: its reply stays
  *     in the chat, and so does its Undo, for as long as it can be undone.
- *   - History says **Replaced / Forgotten / Overridden / Retracted**. Fix
- *     asks one question — "It changed" or "It was never right" — and the
- *     answer decides which of the first and last a fixed memory gets:
- *     Replaced keeps the old version as something that used to be true,
- *     Retracted marks it as a mistake (TASK-624).
+ *   - History says **Replaced / Forgotten / Overridden / Retracted**. A fixed
+ *     memory is Replaced: something that used to be true. Retracted marks a
+ *     mistake, and only a person telling the agent in the chat that it was
+ *     never right does that (TASK-624).
  *
  * Every string is a constant or a function of the row, never a sentence built
  * by string surgery out of another sentence. A test renders the Memory tab and
@@ -63,25 +62,6 @@ export const MEMORY_FIX_SAVE_FAILED =
 export function memoryFixHelper(visibility: MemoryVisibility): string {
   return visibility === 'team' ? MEMORY_FIX_HELPER_TEAM : MEMORY_FIX_HELPER;
 }
-
-/**
- * Fix's one question: did this memory change, or was it never right? The
- * answer is sent as `MemoryFixReason`; "It changed" is the default because it
- * is the common case (people move, jobs change) and the gentler claim.
- *
- * The two helpers are written as a pair on purpose. The difference between
- * the options is exactly what happens to the OLD version, so each one says
- * that and nothing else.
- */
-export type MemoryFixReason = 'changed' | 'never-right';
-
-export const MEMORY_FIX_REASON_LEGEND = 'What happened?';
-export const MEMORY_FIX_REASON_CHANGED = 'It changed';
-export const MEMORY_FIX_REASON_CHANGED_HELPER =
-  "I'll keep the old version as something that used to be true.";
-export const MEMORY_FIX_REASON_NEVER_RIGHT = 'It was never right';
-export const MEMORY_FIX_REASON_NEVER_RIGHT_HELPER =
-  "I'll treat the old version as a mistake, not as something that used to be true.";
 
 /** Said once a Fix has been saved. */
 export const MEMORY_UPDATED = 'Updated.';
@@ -161,9 +141,9 @@ export function memoryUndoSecondsLeft(since: number, now: number = Date.now()): 
 /**
  * Every way a memory stops being the one in effect, as a History badge.
  *
- * `retracted` is a memory someone fixed with "It was never right": History
+ * `retracted` is a memory someone told the agent was never right: History
  * shows it struck through, because it was a mistake rather than something
- * that used to be true. "It changed" leaves the old row `replaced`.
+ * that used to be true. Fix on a page leaves the old row `replaced`.
  */
 export type MemoryClosureKind = NonNullable<FactMemoryStatement['closure']>;
 
@@ -234,10 +214,10 @@ export function memorySlotText(row: FactMemoryStatement): string {
  * everything the agent remembers, and not what it might have looked at. A row
  * that has been closed since says how, in words that match what happened to it:
  *
- *   - `retracted` — someone fixed it with "It was never right": Fixed.
- *   - `replaced` — a newer version replaced it. That is a person's "It
- *     changed" fix OR a later chat learning something new, and the list
- *     cannot honestly tell the two apart, so it says "Updated", not "Fixed".
+ *   - `retracted` — someone told the agent it was never right: Fixed.
+ *   - `replaced` — a newer version replaced it. That is a person's fix OR a
+ *     later chat learning something new, and the list cannot honestly tell
+ *     the two apart, so it says "Updated", not "Fixed".
  *   - `forgotten` — someone forgot it.
  */
 export const MEMORIES_USED = 'Memories used';

@@ -473,7 +473,7 @@ function memoryMockPlugin(state: {
             userId: ctx.userId ?? '',
             input,
           });
-          return { id: 'mem-fixed' };
+          return { saved: [{ id: 'mem-fixed', value: 'Denver', replaced: ['mem-1'] }] };
         });
         bus.registerService('memory:uncorrect', 'mock-memory', async (ctx, input) => {
           facts.calls.push({
@@ -1551,13 +1551,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
       expect(memory.facts.calls[1]).toMatchObject({ hook: 'remember', userId: 'userA' });
       expect(memory.facts.calls[2]).toMatchObject({ hook: 'forget', userId: 'userA' });
 
-      const correctBody = {
-        id: 'mem-1',
-        about: 'user',
-        relation: 'lives_in',
-        value: 'Denver',
-        reason: 'never-right',
-      };
+      const correctBody = { ids: ['mem-1'], value: 'Denver' };
       const correctNoCsrf = await fetch(`${base}/correct`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -1571,7 +1565,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
         body: JSON.stringify(correctBody),
       });
       expect(correct.status).toBe(200);
-      expect(await correct.json()).toEqual({ id: 'mem-fixed' });
+      expect(await correct.json()).toEqual({ saved: [{ id: 'mem-fixed', value: 'Denver', replaced: ['mem-1'] }] });
       expect(memory.facts.calls[3]).toEqual({
         hook: 'correct',
         agentId: 'agt_test',
@@ -1601,16 +1595,17 @@ describe('@ax/channel-web server plugin (integration)', () => {
       });
 
       // TASK-634: the Fix receipt's Undo, mounted and CSRF-guarded like correct.
+      const uncorrectBody = { saved: [{ id: 'mem-fixed', replaced: ['mem-1'] }] };
       const uncorrectNoCsrf = await fetch(`${base}/uncorrect`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: 'mem-fixed', restore: 'mem-1' }),
+        body: JSON.stringify(uncorrectBody),
       });
       expect(uncorrectNoCsrf.status).toBe(403);
       const uncorrect = await fetch(`${base}/uncorrect`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-requested-with': 'ax-admin' },
-        body: JSON.stringify({ id: 'mem-fixed', restore: 'mem-1' }),
+        body: JSON.stringify(uncorrectBody),
       });
       expect(uncorrect.status).toBe(200);
       expect(await uncorrect.json()).toEqual({ undone: true });
@@ -1618,7 +1613,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
         hook: 'uncorrect',
         agentId: 'agt_test',
         userId: 'userA',
-        input: { id: 'mem-fixed', restore: 'mem-1' },
+        input: uncorrectBody,
       });
     });
 

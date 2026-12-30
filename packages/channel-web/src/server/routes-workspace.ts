@@ -308,7 +308,7 @@ import type {
   WorkspaceReadStatus,
 } from '../lib/workspace-types.js';
 import type { ThreadArtifact } from '../lib/workspace-types.js';
-import { AGENT_ABILITIES, isOpenDecision, ROUTINE_DECISION_OPERATIONS } from '../lib/workspace-types.js';
+import { AGENT_ABILITIES, areCorrectedMemories, isOpenDecision, ROUTINE_DECISION_OPERATIONS } from '../lib/workspace-types.js';
 import { byVerdict } from '../lib/permission-frames.js';
 import { fenceBlock, fenceLine } from '../lib/fence-line.js';
 import { shownText } from '../lib/skill-line.js';
@@ -2480,6 +2480,26 @@ function memoryCallRefused(res: RouteResponse, err: unknown): boolean {
   return false;
 }
 
+/** `value` as 1 to `max` ids, or nothing when it is anything else. */
+function memoryIds(value: unknown, max: number): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > max) return undefined;
+  return value.every((id): id is string => typeof id === 'string' && id.trim() !== '') ? value : undefined;
+}
+
+/** `value` as an object with these fields and no other, or nothing. */
+function onlyFields(value: unknown, fields: readonly string[]): Record<string, unknown> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  return Object.keys(value).every((key) => fields.includes(key)) ? (value as Record<string, unknown>) : undefined;
+}
+
+/** The body of Forget and of its Undo: exactly `{ ids }`, 1 to 100 of them. */
+function readForgetIds(body: unknown): string[] | undefined {
+  return memoryIds(onlyFields(body, ['ids'])?.ids, 100);
+}
+
+/** How many memories one correction takes, and its Undo. `@ax/memory` has the same limit. */
+const MAX_CORRECTED_MEMORIES = 20;
+
 /**
  * Resolve the agent for ACL. `not-found` / `forbidden` → 404 (do not leak
  * existence). Any other failure is a host fault: logged (with the error) and
@@ -4511,16 +4531,18 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
   const now = deps.now ?? ((): Date => new Date());
 
   /**
-   * The shared shape of the two `{ ids }` memory routes — Forget and its Undo
-   * (TASK-630): auth, reachable agent, the service present, a body that is
-   * exactly `{ ids: string[] }` of 1..100 non-empty ids. `run` does the call
-   * and returns the 200 body; a refusal is `memoryCallRefused`'s to answer.
+   * The shared shape of the routes that change memories a person was shown:
+   * Forget, a correction, and the Undo of each. Auth, reachable agent, the
+   * service present, and a body that `read` accepts (else it answers nothing,
+   * a 400). `run` does the call and returns the 200 body; a refusal is
+   * `memoryCallRefused`'s to answer.
    */
-  async function idsFactsRoute(
+  async function changeFactsRoute<I>(
     req: RouteRequest,
     res: RouteResponse,
     hook: string,
-    run: (ctx: AgentContext, ids: string[]) => Promise<unknown>,
+    read: (body: unknown) => I | undefined,
+    run: (ctx: AgentContext, input: I) => Promise<unknown>,
   ): Promise<void> {
     const userId = await authOr401(bus, initCtx, req, res);
     if (userId === null) return;
@@ -4544,18 +4566,8 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       res.status(400).json({ error: 'invalid-json' });
       return;
     }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      res.status(400).json({ error: 'invalid-memory-request' });
-      return;
-    }
-    const body = parsed as Record<string, unknown>;
-    if (
-      Object.keys(body).some((k) => k !== 'ids') ||
-      !Array.isArray(body.ids) ||
-      body.ids.length === 0 ||
-      body.ids.length > 100 ||
-      body.ids.some((id) => typeof id !== 'string' || id === '')
-    ) {
+    const input = read(parsed);
+    if (input === undefined) {
       res.status(400).json({ error: 'invalid-memory-request' });
       return;
     }
@@ -4563,7 +4575,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
     try {
       // Awaited BEFORE `res.status` is touched: a failed call must not have
       // already stamped a 200 on the response.
-      const out = await run(agentWorkspaceCtx(agentId, userId), body.ids as string[]);
+      const out = await run(agentWorkspaceCtx(agentId, userId), input);
       res.status(200).json(out);
     } catch (err) {
       if (memoryCallRefused(res, err)) return;
@@ -10444,79 +10456,28 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
     },
 
     /**
-     * POST /api/workspace/agents/:agentId/memory/correct — the Fix dialog's
-     * save. Carries WHICH row is being corrected (`id`) and the person's
-     * answer to "did it change, or was it never right?" (`reason`), which
-     * plain `remember` has no room for. `@ax/memory` owns what each reason
-     * does to the old row; this route only checks the shape and the caller.
+     * POST /api/workspace/agents/:agentId/memory/correct — what a person says
+     * instead of the memories they were shown (`ids`, and one `value`).
+     * `@ax/memory` finds what they are about and closes them. The answer names
+     * each new memory with the ones it took the place of: that is what
+     * `uncorrect` takes.
      */
     async correctFact(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const userId = await authOr401(bus, initCtx, req, res);
-      if (userId === null) return;
-      const agentId = req.params.agentId ?? '';
-      if (agentId.length === 0) {
-        res.status(400).json({ error: 'missing-agent-id' });
-        return;
-      }
-      const agent = await resolveAgentOr404(bus, initCtx, agentId, userId, res);
-      if (agent === null) return;
-
-      if (!bus.hasService('memory:correct')) {
-        res.status(503).json({ error: 'memory-unavailable' });
-        return;
-      }
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(req.body.toString('utf-8'));
-      } catch {
-        res.status(400).json({ error: 'invalid-json' });
-        return;
-      }
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        res.status(400).json({ error: 'invalid-memory-request' });
-        return;
-      }
-      const body = parsed as Record<string, unknown>;
-      if (
-        Object.keys(body).some(
-          (k) => k !== 'id' && k !== 'about' && k !== 'relation' && k !== 'value' && k !== 'reason',
-        ) ||
-        typeof body.id !== 'string' ||
-        body.id.trim() === '' ||
-        typeof body.about !== 'string' ||
-        body.about.trim() === '' ||
-        typeof body.relation !== 'string' ||
-        body.relation.trim() === '' ||
-        typeof body.value !== 'string' ||
-        body.value.trim() === '' ||
-        (body.reason !== 'changed' && body.reason !== 'never-right')
-      ) {
-        res.status(400).json({ error: 'invalid-memory-request' });
-        return;
-      }
-
-      try {
-        const out = await bus.call<unknown, { id: string }>(
-          'memory:correct',
-          agentWorkspaceCtx(agentId, userId),
-          {
-            id: body.id,
-            about: body.about,
-            relation: body.relation,
-            value: body.value,
-            reason: body.reason,
-          },
-        );
-        res.status(200).json({ id: out.id });
-      } catch (err) {
-        if (memoryCallRefused(res, err)) return;
-        throw err;
-      }
+      const read = (body: unknown) => {
+        const { ids: list, value } = onlyFields(body, ['ids', 'value']) ?? {};
+        const ids = memoryIds(list, MAX_CORRECTED_MEMORIES);
+        return ids !== undefined && typeof value === 'string' && value.trim() !== '' ? { ids, value } : undefined;
+      };
+      await changeFactsRoute(req, res, 'memory:correct', read, async (ctx, input) => {
+        const out = await bus.call<unknown, { saved?: unknown } | null>('memory:correct', ctx, input);
+        const saved = out?.saved;
+        if (!areCorrectedMemories(saved)) throw new Error('memory:correct did not say what it saved');
+        return { saved: saved.map(({ id, value, replaced }) => ({ id, value, replaced })) };
+      });
     },
 
     async forgetFacts(req: RouteRequest, res: RouteResponse): Promise<void> {
-      await idsFactsRoute(req, res, 'memory:forget', async (ctx, ids) => {
+      await changeFactsRoute(req, res, 'memory:forget', readForgetIds, async (ctx, ids) => {
         await bus.call<unknown, unknown>('memory:forget', ctx, { ids });
         return { forgotten: true };
       });
@@ -10531,7 +10492,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
      * bring it back and nobody else.
      */
     async unforgetFacts(req: RouteRequest, res: RouteResponse): Promise<void> {
-      await idsFactsRoute(req, res, 'memory:unforget', async (ctx, ids) => {
+      await changeFactsRoute(req, res, 'memory:unforget', readForgetIds, async (ctx, ids) => {
         const out = await bus.call<unknown, { restored?: unknown } | null>(
           'memory:unforget',
           ctx,
@@ -10546,70 +10507,32 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
     },
 
     /**
-     * POST /api/workspace/agents/:agentId/memory/uncorrect — the Fix
-     * receipt's Undo (TASK-634). `id` is the row the Fix wrote and `restore`
-     * the row it fixed; `memory:uncorrect` retracts the first and re-opens
-     * the second as it was. `undone: false` means there was nothing left to
-     * undo (a retry after a lost response) — the fix is already gone. Scope
-     * and auth are `unforget`'s: whoever could fix a memory here can take the
-     * fix back, and nobody else.
+     * POST /api/workspace/agents/:agentId/memory/uncorrect — the Undo of a
+     * correction (TASK-634), and of a fix the agent made. `saved` is what
+     * `correct` answered, without the values. `memory:uncorrect` takes each
+     * new memory back and re-opens the ones it replaced as they were.
+     * `undone: false` means nothing was taken back (a retry after a lost
+     * response, or the memories have changed since). Scope and auth are
+     * `unforget`'s: whoever could fix a memory here can take the fix back, and
+     * nobody else.
      */
     async uncorrectFact(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const userId = await authOr401(bus, initCtx, req, res);
-      if (userId === null) return;
-      const agentId = req.params.agentId ?? '';
-      if (agentId.length === 0) {
-        res.status(400).json({ error: 'missing-agent-id' });
-        return;
-      }
-      const agent = await resolveAgentOr404(bus, initCtx, agentId, userId, res);
-      if (agent === null) return;
-
-      if (!bus.hasService('memory:uncorrect')) {
-        res.status(503).json({ error: 'memory-unavailable' });
-        return;
-      }
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(req.body.toString('utf-8'));
-      } catch {
-        res.status(400).json({ error: 'invalid-json' });
-        return;
-      }
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        res.status(400).json({ error: 'invalid-memory-request' });
-        return;
-      }
-      const body = parsed as Record<string, unknown>;
-      if (
-        Object.keys(body).some((k) => k !== 'id' && k !== 'restore') ||
-        typeof body.id !== 'string' ||
-        body.id.trim() === '' ||
-        typeof body.restore !== 'string' ||
-        body.restore.trim() === ''
-      ) {
-        res.status(400).json({ error: 'invalid-memory-request' });
-        return;
-      }
-
-      try {
-        // Awaited BEFORE `res.status` is touched: a failed call must not have
-        // already stamped a 200 on the response.
-        const out = await bus.call<unknown, { undone?: unknown } | null>(
-          'memory:uncorrect',
-          agentWorkspaceCtx(agentId, userId),
-          { id: body.id, restore: body.restore },
-        );
+      const read = (body: unknown) => {
+        const list = onlyFields(body, ['saved'])?.saved;
+        if (!Array.isArray(list) || list.length === 0 || list.length > MAX_CORRECTED_MEMORIES) return undefined;
+        const saved = list.flatMap((one: unknown) => {
+          const { id, replaced: old } = onlyFields(one, ['id', 'replaced']) ?? {};
+          const replaced = memoryIds(old, MAX_CORRECTED_MEMORIES);
+          return typeof id === 'string' && id.trim() !== '' && replaced !== undefined ? [{ id, replaced }] : [];
+        });
+        return saved.length === list.length ? { saved } : undefined;
+      };
+      await changeFactsRoute(req, res, 'memory:uncorrect', read, async (ctx, input) => {
+        const out = await bus.call<unknown, { undone?: unknown } | null>('memory:uncorrect', ctx, input);
         const undone = out?.undone;
-        if (typeof undone !== 'boolean') {
-          throw new Error('memory:uncorrect returned no undone flag');
-        }
-        res.status(200).json({ undone });
-      } catch (err) {
-        if (memoryCallRefused(res, err)) return;
-        throw err;
-      }
+        if (typeof undone !== 'boolean') throw new Error('memory:uncorrect returned no undone flag');
+        return { undone };
+      });
     },
 
     /**

@@ -148,12 +148,12 @@ describe('@ax/memory — memory:recall hides a re-mention of a value the person 
 
 // ---------------------------------------------------------------------------
 // TASK-633 — a value the person said was NEVER right must not come back on the
-// next chat mention either. "Never right" (memory:correct, TASK-624) retracts
+// next chat mention either. "Never right" (`memory_fix`, TASK-624) retracts
 // the old row as never-true — closed with NO successor — then writes the
 // person's value. Before this, only a row closed WITH a successor counted as
 // replaced, so the retracted value, said again in chat, read as news.
 //
-// Built from the engine calls memory:correct makes (supersede neverTrue, then
+// Built from the engine calls `memory_fix` makes (supersede neverTrue, then
 // a human record), so each row can carry an explicit date.
 // ---------------------------------------------------------------------------
 
@@ -302,14 +302,9 @@ describe('@ax/memory — a retracted value re-mentioned with NO rival in its slo
   it('Undo of a never-right Fix: neither the Fix value nor the restored value is suppressed', async () => {
     harness = await makeMemoryHarness();
     const [seattle] = await record(harness, row('Seattle, Washington', JAN, 'agent'));
-    const { id: fixed } = await harness.correct({
-      id: seattle!,
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Denver, Colorado',
-      reason: 'never-right',
-    });
-    expect(await harness.uncorrect({ id: fixed, restore: seattle! })).toEqual({ undone: true });
+    await retract(harness, seattle!);
+    const [fixed] = await record(harness, row('Denver, Colorado', FEB, 'human'));
+    expect(await harness.uncorrect({ saved: [{ id: fixed!, replaced: [seattle!] }] })).toEqual({ undone: true });
     expect(values(await harness.recall({ profile: true }))).toEqual(['Seattle, Washington']);
 
     // The model says the Fix's value again: it is news, and the newest wins.
@@ -330,21 +325,16 @@ describe('@ax/memory — a retracted value re-mentioned with NO rival in its slo
 // value in their own chat message brings it back; the agent repeating it in
 // its reply does not. The observer marks which turn a fact came from
 // (`sourceRole`); the row itself stays `extracted`. Driven through the real
-// engine and `memory:correct`, so the Fix's human correction is the rival.
+// engine, with the person's own correction as the rival.
 // ---------------------------------------------------------------------------
 
 describe('@ax/memory — the person restating a retracted value in chat (TASK-648)', () => {
   /** Denver (extracted) → Fix "never right" → Boston (human). */
   async function fixedNeverRight(h: MemoryHarness): Promise<{ denver: string; boston: string }> {
     const [denver] = await record(h, row('Denver, Colorado', JAN, 'extracted'));
-    const { id: boston } = await h.correct({
-      id: denver!,
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Boston, Massachusetts',
-      reason: 'never-right',
-    });
-    return { denver: denver!, boston };
+    await retract(h, denver!);
+    const [boston] = await record(h, row('Boston, Massachusetts', new Date().toISOString(), 'human'));
+    return { denver: denver!, boston: boston! };
   }
   // The Fix's correction is dated NOW (a correction is true from now), so the
   // chat restatement — which the observer dates when it is said — comes after.
@@ -404,13 +394,8 @@ describe('@ax/memory — the person restating a retracted value in chat (TASK-64
     harness = await makeMemoryHarness();
     await fixedNeverRight(harness);
     const [again] = await record(harness, restated('user'));
-    await harness.correct({
-      id: again!,
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Austin, Texas',
-      reason: 'never-right',
-    });
+    await retract(harness, again!);
+    await record(harness, row('Austin, Texas', new Date().toISOString(), 'human'));
 
     expect(values(await harness.recall({ profile: true }))).toEqual(['Austin, Texas']);
     expect(values(await harness.recall({}))).not.toContain('Denver, Colorado');
@@ -420,7 +405,7 @@ describe('@ax/memory — the person restating a retracted value in chat (TASK-64
     harness = await makeMemoryHarness();
     const { denver, boston } = await fixedNeverRight(harness);
     await record(harness, restated('user'));
-    expect(await harness.uncorrect({ id: boston, restore: denver })).toEqual({ undone: true });
+    expect(await harness.uncorrect({ saved: [{ id: boston, replaced: [denver] }] })).toEqual({ undone: true });
 
     expect(values(await harness.recall({ profile: true }))).toEqual(['Denver, Colorado']);
   });
@@ -428,13 +413,7 @@ describe('@ax/memory — the person restating a retracted value in chat (TASK-64
   it('a REPLACED value the person restates is unchanged: their correction still wins', async () => {
     harness = await makeMemoryHarness();
     const [denver] = await record(harness, row('Denver, Colorado', JAN, 'extracted'));
-    await harness.correct({
-      id: denver!,
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Boston, Massachusetts',
-      reason: 'changed',
-    });
+    await harness.correct({ ids: [denver!], value: 'Boston, Massachusetts' });
     await record(harness, restated('user'));
 
     expect(values(await harness.recall({ profile: true }))).toEqual(['Boston, Massachusetts']);

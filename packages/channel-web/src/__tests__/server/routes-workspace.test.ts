@@ -5021,6 +5021,7 @@ describe('channel-web agent-workspace BFF', () => {
       rememberThrows?: PluginError;
       forgetThrows?: PluginError;
       correctThrows?: PluginError;
+      correctReturns?: unknown;
       unforgetThrows?: Error;
       unforgetReturns?: unknown;
       uncorrectThrows?: Error;
@@ -5074,7 +5075,9 @@ describe('channel-web agent-workspace BFF', () => {
           input,
         });
         if (state.correctThrows !== undefined) throw state.correctThrows;
-        return { id: 'mem-2' };
+        return state.correctReturns !== undefined
+          ? state.correctReturns
+          : { saved: [{ id: 'mem-2', value: 'v', replaced: (input as { ids: string[] }).ids }] };
       });
       bus.registerService('memory:uncorrect', 'memory', async (ctx, input) => {
         state.calls.push({
@@ -5096,8 +5099,8 @@ describe('channel-web agent-workspace BFF', () => {
         [h.rememberFact, { about: 'u', relation: 'r', value: 'v' }],
         [h.forgetFacts, { ids: ['m1'] }],
         [h.unforgetFacts, { ids: ['m1'] }],
-        [h.correctFact, { id: 'm1', about: 'u', relation: 'r', value: 'v', reason: 'changed' }],
-        [h.uncorrectFact, { id: 'm2', restore: 'm1' }],
+        [h.correctFact, { ids: ['m1'], value: 'v' }],
+        [h.uncorrectFact, { saved: [{ id: 'm2', replaced: ['m1'] }] }],
       ] as const) {
         const { res, captured } = mkRes();
         await handler(mkReq({ agentId: 'a1' }, body), res);
@@ -5115,8 +5118,8 @@ describe('channel-web agent-workspace BFF', () => {
         [h.rememberFact, { about: 'u', relation: 'r', value: 'v' }],
         [h.forgetFacts, { ids: ['m1'] }],
         [h.unforgetFacts, { ids: ['m1'] }],
-        [h.correctFact, { id: 'm1', about: 'u', relation: 'r', value: 'v', reason: 'changed' }],
-        [h.uncorrectFact, { id: 'm2', restore: 'm1' }],
+        [h.correctFact, { ids: ['m1'], value: 'v' }],
+        [h.uncorrectFact, { saved: [{ id: 'm2', replaced: ['m1'] }] }],
       ] as const) {
         const { res, captured } = mkRes();
         await handler(mkReq({ agentId: 'a9' }, body), res);
@@ -5135,8 +5138,8 @@ describe('channel-web agent-workspace BFF', () => {
         [h.rememberFact, { about: 'u', relation: 'r', value: 'v' }],
         [h.forgetFacts, { ids: ['m1'] }],
         [h.unforgetFacts, { ids: ['m1'] }],
-        [h.correctFact, { id: 'm1', about: 'u', relation: 'r', value: 'v', reason: 'changed' }],
-        [h.uncorrectFact, { id: 'm2', restore: 'm1' }],
+        [h.correctFact, { ids: ['m1'], value: 'v' }],
+        [h.uncorrectFact, { saved: [{ id: 'm2', replaced: ['m1'] }] }],
       ];
       for (const [handler, body] of cases) {
         const { res, captured } = mkRes();
@@ -5324,23 +5327,24 @@ describe('channel-web agent-workspace BFF', () => {
       ]);
     });
 
-    const goodCorrect = {
-      id: 'm1',
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Denver',
-      reason: 'never-right',
-    };
+    const goodCorrect = { ids: ['m1', 'm3'], value: 'Denver' };
+    const saved = [
+      { id: 'mem-2', value: 'Denver', replaced: ['m1'] },
+      { id: 'mem-3', value: 'Denver', replaced: ['m3'] },
+    ];
 
     it.each([
-      ['a missing id', { ...goodCorrect, id: undefined }],
-      ['a blank id', { ...goodCorrect, id: ' ' }],
-      ['a blank about', { ...goodCorrect, about: '' }],
-      ['a missing relation', { ...goodCorrect, relation: undefined }],
+      ['no ids', { value: 'Denver' }],
+      ['an empty ids', { ...goodCorrect, ids: [] }],
+      ['21 ids', { ...goodCorrect, ids: Array.from({ length: 21 }, (_, i) => `m${i}`) }],
+      ['ids that is one id', { ...goodCorrect, ids: 'm1' }],
+      ['a blank id', { ...goodCorrect, ids: ['m1', ' '] }],
+      ['a non-string id', { ...goodCorrect, ids: ['m1', 7] }],
+      ['no value', { ids: ['m1'] }],
       ['a blank value', { ...goodCorrect, value: '  ' }],
-      ['a missing reason', { ...goodCorrect, reason: undefined }],
-      ['an unknown reason', { ...goodCorrect, reason: 'oops' }],
-      ['a non-string reason', { ...goodCorrect, reason: true }],
+      ['a non-string value', { ...goodCorrect, value: { text: 'Denver' } }],
+      ['the old fields', { id: 'm1', about: 'user', relation: 'lives_in', value: 'Denver', reason: 'changed' }],
+      ['a reason', { ...goodCorrect, reason: 'never-right' }],
       ['a smuggled when', { ...goodCorrect, when: '2026-01-01T00:00:00Z' }],
       ['an authority field', { ...goodCorrect, ownerUserId: 'user-x' }],
       ['an array body', [goodCorrect]],
@@ -5356,29 +5360,37 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([]);
     });
 
-    it.each(['changed', 'never-right'] as const)(
-      'corrects on the agent ctx with reason %s and returns only the new id',
-      async (reason) => {
-        registerAuth({ id: 'u1', isAdmin: false });
-        const state = {
-          calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
-        };
-        registerFacts(state);
-        const h = makeWorkspaceHandlers({ bus, initCtx });
-        const { res, captured } = mkRes();
-        await h.correctFact(mkReq({ agentId: 'a1' }, { ...goodCorrect, reason }), res);
-        expect(captured.statusCode).toBe(200);
-        expect(captured.body).toEqual({ id: 'mem-2' });
-        expect(state.calls).toEqual([
-          {
-            hook: 'correct',
-            agentId: 'a1',
-            userId: 'u1',
-            input: { ...goodCorrect, reason },
-          },
-        ]);
-      },
-    );
+    it('corrects on the agent ctx, and answers what was saved and nothing else', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const state = {
+        calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
+        correctReturns: { saved: saved.map((one) => ({ ...one, about: 'user:u1' })), internal: true },
+      };
+      registerFacts(state);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h.correctFact(mkReq({ agentId: 'a1' }, goodCorrect), res);
+      expect(captured.statusCode).toBe(200);
+      expect(captured.body).toEqual({ saved });
+      expect(state.calls).toEqual([{ hook: 'correct', agentId: 'a1', userId: 'u1', input: goodCorrect }]);
+    });
+
+    // Without the ids there would be no Undo.
+    it.each([
+      ['nothing', null],
+      ['the old answer', { id: 'mem-2' }],
+      ['none saved', { saved: [] }],
+      ['one without an id', { saved: [{ ...saved[0], id: '' }] }],
+      ['one without a value', { saved: [{ id: 'mem-2', replaced: ['m1'] }] }],
+      ['one that replaced nothing', { saved: [{ ...saved[0], replaced: [] }] }],
+    ])('refuses to answer 200 when the correct hook returns %s', async (_name, correctReturns) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      registerFacts({ calls: [], correctReturns } as never);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await expect(h.correctFact(mkReq({ agentId: 'a1' }, goodCorrect), res)).rejects.toThrow(/saved/);
+      expect(captured.statusCode).toBe(0);
+    });
 
     it('400s a correct request whose body is not JSON', async () => {
       registerAuth({ id: 'u1', isAdmin: false });
@@ -5507,15 +5519,31 @@ describe('channel-web agent-workspace BFF', () => {
       expect(captured.body).toEqual({ error: 'invalid-memory-request' });
     });
 
+    const goodUncorrect = {
+      saved: [
+        { id: 'm2', replaced: ['m1'] },
+        { id: 'm4', replaced: ['m3', 'm5'] },
+      ],
+    };
+
     it.each([
       ['not an object', 42],
-      ['an array', [{ id: 'm2', restore: 'm1' }]],
-      ['a missing id', { restore: 'm1' }],
-      ['a missing restore', { id: 'm2' }],
-      ['a blank id', { id: '  ', restore: 'm1' }],
-      ['a blank restore', { id: 'm2', restore: '' }],
-      ['a non-string id', { id: 7, restore: 'm1' }],
-      ['an extra field', { id: 'm2', restore: 'm1', ownerUserId: 'user-x' }],
+      ['an array', [goodUncorrect]],
+      ['no saved', {}],
+      ['an empty saved', { saved: [] }],
+      ['21 saved', { saved: Array.from({ length: 21 }, (_, i) => ({ id: `n${i}`, replaced: ['m1'] })) }],
+      ['a saved that is no object', { saved: ['m2'] }],
+      ['a missing id', { saved: [{ replaced: ['m1'] }] }],
+      ['a blank id', { saved: [{ id: '  ', replaced: ['m1'] }] }],
+      ['a non-string id', { saved: [{ id: 7, replaced: ['m1'] }] }],
+      ['no replaced', { saved: [{ id: 'm2' }] }],
+      ['an empty replaced', { saved: [{ id: 'm2', replaced: [] }] }],
+      ['21 replaced', { saved: [{ id: 'm2', replaced: Array.from({ length: 21 }, (_, i) => `m${i}`) }] }],
+      ['a blank replaced', { saved: [{ id: 'm2', replaced: [''] }] }],
+      ['a value', { saved: [{ id: 'm2', value: 'Denver', replaced: ['m1'] }] }],
+      ['one good and one bad', { saved: [...goodUncorrect.saved, { id: 'm4' }] }],
+      ['the old fields', { id: 'm2', restore: 'm1' }],
+      ['an extra field', { ...goodUncorrect, ownerUserId: 'user-x' }],
     ])('400s an uncorrect body with %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = { calls: [] as Array<unknown> };
@@ -5539,11 +5567,11 @@ describe('channel-web agent-workspace BFF', () => {
         registerFacts(state);
         const h = makeWorkspaceHandlers({ bus, initCtx });
         const { res, captured } = mkRes();
-        await h.uncorrectFact(mkReq({ agentId: 'a1' }, { id: 'm2', restore: 'm1' }), res);
+        await h.uncorrectFact(mkReq({ agentId: 'a1' }, goodUncorrect), res);
         expect(captured.statusCode).toBe(200);
         expect(captured.body).toEqual({ undone });
         expect(state.calls).toEqual([
-          { hook: 'uncorrect', agentId: 'a1', userId: 'u1', input: { id: 'm2', restore: 'm1' } },
+          { hook: 'uncorrect', agentId: 'a1', userId: 'u1', input: goodUncorrect },
         ]);
       },
     );
@@ -5555,7 +5583,7 @@ describe('channel-web agent-workspace BFF', () => {
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
       await expect(
-        h.uncorrectFact(mkReq({ agentId: 'a1' }, { id: 'm2', restore: 'm1' }), res),
+        h.uncorrectFact(mkReq({ agentId: 'a1' }, goodUncorrect), res),
       ).rejects.toThrow(/undone/);
       expect(captured.statusCode).toBe(0);
     });
@@ -5573,7 +5601,7 @@ describe('channel-web agent-workspace BFF', () => {
       registerFacts(state as never);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
-      await h.uncorrectFact(mkReq({ agentId: 'a1' }, { id: 'm2', restore: 'm1' }), res);
+      await h.uncorrectFact(mkReq({ agentId: 'a1' }, goodUncorrect), res);
       expect(captured.statusCode).toBe(400);
       expect(captured.body).toEqual({ error: 'invalid-memory-request' });
     });
@@ -5583,10 +5611,10 @@ describe('channel-web agent-workspace BFF', () => {
     it.each([
       ['recall', 'recallFacts', {}],
       ['remember', 'rememberFact', { about: 'u', relation: 'r', value: 'v' }],
-      ['correct', 'correctFact', { id: 'm1', about: 'u', relation: 'r', value: 'v', reason: 'changed' }],
+      ['correct', 'correctFact', { ids: ['m1'], value: 'v' }],
       ['forget', 'forgetFacts', { ids: ['m1'] }],
       ['unforget', 'unforgetFacts', { ids: ['m1'] }],
-      ['uncorrect', 'uncorrectFact', { id: 'm2', restore: 'm1' }],
+      ['uncorrect', 'uncorrectFact', { saved: [{ id: 'm2', replaced: ['m1'] }] }],
     ] as const)('403s when memory:%s says forbidden, never echoing the detail', async (hook, handler, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const forbidden = new PluginError({

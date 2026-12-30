@@ -181,7 +181,7 @@ export function MemoriesUsed({
               </Text>
               <List label={MEMORIES_USED}>
                 {statements.map((row, i) => {
-                  const since: MemoryUsedSinceKind | undefined = fixes.get(row.id)?.kind ?? row.closedSince;
+                  const since: MemoryUsedSinceKind | undefined = fixes.has(row.id) ? 'replaced' : row.closedSince;
                   return (
                     <ListRow
                       key={`${i}-${row.id}`}
@@ -218,14 +218,10 @@ export function MemoriesUsed({
         visibility={used?.visibility}
         outcomeLine={receipt.landings.outcomeLine}
         onClose={() => setFixTarget(null)}
-        onSaved={(reason, saved) => {
-          const target = fixTarget;
+        onSaved={(fix) => {
           setFixTarget(null);
-          if (target !== null) {
-            const fix = { row: target, ...saved };
-            recordFix(fix, reason);
-            receipt.updated(fix);
-          }
+          recordFix(fix);
+          receipt.updated(fix);
         }}
       />
     </>

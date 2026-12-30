@@ -288,7 +288,7 @@ describe('@ax/memory — a personal agent shared with other people shares its me
 
     // Bob's Fix of the creator's row.
     await expect(
-      h.correct({ id: first.id, about: 'priya', relation: 'works_at', value: 'Beta', reason: 'changed' }, bob),
+      h.correct({ ids: [first.id], value: 'Beta' }, bob),
     ).rejects.toMatchObject({ code: 'forbidden' });
 
     const history = await h.recall({ limit: 10, activeOnly: false }, alice);
@@ -415,20 +415,17 @@ async function seedMemories(h: MemoryHarness): Promise<Seeded> {
   const { id: forgotten } = await h.remember({ about: 'rex', relation: 'eats', value: 'kibble', when: JAN }, alice);
   await h.forget({ ids: [forgotten] }, alice);
   const { id: fixed } = await h.remember({ about: 'miso', relation: 'sleeps_in', value: 'the attic', when: JAN }, alice);
-  const { id: fix } = await h.correct(
-    { id: fixed, about: 'miso', relation: 'sleeps_in', value: 'the cellar', reason: 'changed' },
-    alice,
-  );
-  return { open, forgotten, fixed, fix };
+  const { saved } = await h.correct({ ids: [fixed], value: 'the cellar' }, alice);
+  return { open, forgotten, fixed, fix: saved[0]!.id };
 }
 
 /** Every hook that changes memory for a person, with a call that does change something. */
 const CHANGES: ReadonlyArray<readonly [hook: string, input: (seeded: Seeded) => Record<string, unknown>]> = [
   ['memory:remember', () => ({ about: 'priya', relation: 'likes', value: 'tea' })],
-  ['memory:correct', ({ open }) => ({ id: open, about: 'priya', relation: 'works_at', value: 'Beta', reason: 'changed' })],
+  ['memory:correct', ({ open }) => ({ ids: [open], value: 'Beta' })],
   ['memory:forget', ({ open }) => ({ ids: [open] })],
   ['memory:unforget', ({ forgotten }) => ({ ids: [forgotten] })],
-  ['memory:uncorrect', ({ fixed, fix }) => ({ id: fix, restore: fixed })],
+  ['memory:uncorrect', ({ fixed, fix }) => ({ saved: [{ id: fix, replaced: [fixed] }] })],
 ];
 
 type Asker = Parameters<MemoryHarness['ctx']>[0];
@@ -599,9 +596,8 @@ describe('@ax/memory — a Just-me agent is unchanged, and only `shared: true` s
     await expect(h.recall(smuggled({ limit: 10 }), bob)).rejects.toMatchObject(refused);
     await expect(h.remember(smuggled({ about: 'a', relation: 'r', value: 'v' }), bob)).rejects.toMatchObject(refused);
     await expect(h.forget(smuggled({ ids: ['x'] }), bob)).rejects.toMatchObject(refused);
-    await expect(
-      h.correct(smuggled({ id: 'x', about: 'a', relation: 'r', value: 'v', reason: 'changed' }), bob),
-    ).rejects.toMatchObject(refused);
+    await expect(h.correct(smuggled({ ids: ['x'], value: 'v' }), bob)).rejects.toMatchObject(refused);
+    await expect(h.uncorrect(smuggled({ saved: [{ id: 'x', replaced: ['y'] }] }), bob)).rejects.toMatchObject(refused);
     expect(h.resolveCalls).toEqual([]);
   });
 });

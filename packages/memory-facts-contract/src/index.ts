@@ -517,6 +517,9 @@ export interface FactScanOutput {
  * row can open again. That takes a later, back-dated arrival first, and is the
  * one exception. "For good" means the text itself is gone from the store, not merely
  * unreachable through the hooks.
+ *
+ * An erase may fail as a whole because a row is in use at that moment, and
+ * calling it again later is safe.
  */
 export interface EraseInput {
   ids: string[];
@@ -6464,11 +6467,12 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
     // memory:facts:revert — undoing a person's Fix (TASK-634)
     //
     // Each case simulates the Fix through the engine hooks exactly as
-    // `memory:correct` drives them: "changed" records the person-saved row N
-    // and then supersedes O `by` N; "never right" retracts O with `neverTrue`
-    // FIRST and records N after. The assertion that matters is the whole-store
-    // one: after the revert every pre-existing row reads back byte-for-byte as
-    // it did BEFORE the Fix, and N is a plain retraction.
+    // `memory_fix` drives them, and `memory:correct` too for "changed": that
+    // records the person-saved row N and then supersedes O `by` N; "never
+    // right" retracts O with `neverTrue` FIRST and records N after. The
+    // assertion that matters is the whole-store one: after the revert every
+    // pre-existing row reads back byte-for-byte as it did BEFORE the Fix, and N
+    // is a plain retraction.
     //
     // Replay is path-dependent under ties (two `record` calls landing in the
     // same millisecond fall back to comparing random ids), so whenever a case
@@ -6507,7 +6511,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         return out.statements.map((s) => s.id).sort();
       }
 
-      /** memory:correct, reason 'changed', as engine calls. */
+      /** A Fix, "it changed", as engine calls. */
       async function fixChanged(
         o: string,
         statement: FactStatementInput,
@@ -6519,7 +6523,7 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         return n.id;
       }
 
-      /** memory:correct, reason 'never-right', as engine calls. */
+      /** A Fix, "it was never right", as engine calls. */
       async function fixNeverRight(
         o: string,
         statement: FactStatementInput,

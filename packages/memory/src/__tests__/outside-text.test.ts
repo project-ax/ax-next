@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildExtractionPrompt, extractionFingerprint, EXTRACTION_PROMPT_FINGERPRINT } from '../extraction-prompt.js';
 import { holdsOutsideText, isClaim, OUTSIDE_TEXT_NOTE, outsideTextNote } from '../outside-text.js';
 import type { MemoryHarness } from './harness.js';
-import { ALICE, engineRecord, makeMemoryHarness } from './harness.js';
+import { ALICE, engineRecord, fixWithReason, makeMemoryHarness } from './harness.js';
 
 /**
  * A chat can hold words that are nobody's in it: an email the person pasted, a
@@ -198,7 +198,7 @@ describe('learning from a chat that holds outside text', () => {
       ]);
       const id = records[0]!.id;
       if (how === 'forget') await h.forget({ ids: [id] });
-      else await h.correct({ id, about: gone.about, relation: gone.relation, value: 'none', reason: 'never-right' } as never);
+      else await fixWithReason(h, { id, about: gone.about, relation: gone.relation, value: 'none', reason: 'never-right' } as never);
       await h.bus.fire('chat:end', h.ctx({ conversationId: 'another-chat' }), {
         outcome: { kind: 'complete', messages: [{ role: 'user', content: 'What does this say?' }, { role: 'assistant', content: 'See above.' }] },
       });

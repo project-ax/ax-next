@@ -107,6 +107,7 @@ import type {
   AgentConnectorsRead,
   AgentMemoryRead,
   AgentRailData,
+  CorrectedMemory,
 CounterRow,
   Decision,
   DecisionCheckIn,
@@ -138,6 +139,7 @@ CounterRow,
   WorkspaceAgent,
   WorkspaceReadStatus,
 } from '@/lib/workspace-types';
+import { areCorrectedMemories } from '@/lib/workspace-types';
 
 export type {
   AgentMemoryRead,
@@ -2098,29 +2100,20 @@ export const workspaceApi = {
     ),
 
   /**
-   * The Fix dialog's save (TASK-624). Unlike `rememberMemory` it names the
-   * row being fixed and why: `changed` keeps the old value in History as what
-   * used to be true; `never-right` marks it as a mistake.
+   * Says what is right instead of the memories in `ids`. `saved` is the new
+   * memory in place of them, or one for each thing they are about, and all
+   * that `uncorrectMemory` needs. A label typed before the value is left out,
+   * so its `value` is what to show.
    */
-  correctMemory: (
-    agentId: string,
-    input: {
-      id: string;
-      about: string;
-      relation: string;
-      value: string;
-      reason: 'changed' | 'never-right';
-    },
-  ) =>
+  correctMemory: (agentId: string, input: { ids: string[]; value: string }) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/correct`, {
       method: 'POST',
       body: input,
     }).then((body) =>
-      checkedRead<{ id: string }>(
+      checkedRead<{ saved: CorrectedMemory[] }>(
         `/agents/${encodeURIComponent(agentId)}/memory/correct`,
         body,
-        (v): v is { id: string } =>
-          isRecord(v) && !Array.isArray(v) && typeof v.id === 'string' && v.id.trim() !== '',
+        (v) => isRecord(v) && !Array.isArray(v) && areCorrectedMemories(v.saved),
       ),
     ),
 
@@ -2159,16 +2152,17 @@ export const workspaceApi = {
     ),
 
   /**
-   * The Fix receipt's Undo (TASK-634). `id` is the row the Fix wrote and
-   * `restore` the row it fixed; the old one comes back as it was. `undone:
-   * false` means there was nothing to undo: the fix was already undone (a
-   * retry after a lost response), a newer value has replaced it since, or the
-   * row is not one this caller may touch — deliberately indistinguishable.
+   * The Undo of `correctMemory` (TASK-634), and of a fix the agent made. Every
+   * memory that was replaced comes back as it was. `undone: false` means there
+   * was nothing to undo: it was already undone (a retry after a lost
+   * response), a newer value has replaced it since, or the memory is not one
+   * this caller may touch — deliberately indistinguishable.
    */
-  uncorrectMemory: (agentId: string, input: { id: string; restore: string }) =>
+  uncorrectMemory: (agentId: string, input: { saved: readonly Pick<CorrectedMemory, 'id' | 'replaced'>[] }) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/uncorrect`, {
       method: 'POST',
-      body: { id: input.id, restore: input.restore },
+      // Without the values, which the server would refuse.
+      body: { saved: input.saved.map(({ id, replaced }) => ({ id, replaced })) },
     }).then((body) =>
       checkedRead<{ undone: boolean }>(
         `/agents/${encodeURIComponent(agentId)}/memory/uncorrect`,

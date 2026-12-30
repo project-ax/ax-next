@@ -5,7 +5,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NOTE_FAILED_EVENT, OBSERVER_FAILED_EVENT, OBSERVER_RUN_EVENT } from '../failure.js';
 import { MEMORY_NOTE_TOOL_HOOK, NOTE_TWIN_EVENT, type MemoryNoteResult } from '../note-tool.js';
 import type { MemoryStatement } from '../types.js';
-import { ALICE, BOB, engineRecord, eventsNamed, makeMemoryHarness, nextMessage, type MemoryHarness, type MemoryHarnessOptions } from './harness.js';
+import {
+  ALICE,
+  BOB,
+  engineRecord,
+  eventsNamed,
+  fixWithReason,
+  makeMemoryHarness,
+  nextMessage,
+  type MemoryHarness,
+  type MemoryHarnessOptions,
+} from './harness.js';
 
 /**
  * TASK-641 — an agent note and the extracted copy of the same fact.
@@ -261,10 +271,7 @@ describe('a Fix on the note leaves nothing of the old value showing', () => {
     const goLive = (await env.feed()).find((s) => s.value === 'October 14, 2026');
     expect(goLive).toBeDefined();
 
-    await env.h.correct(
-      { id: goLive!.id, about: 'user', relation: goLive!.relation, value: 'October 20, 2026', reason: 'changed' },
-      env.ctx(),
-    );
+    await env.h.correct({ ids: [goLive!.id], value: 'October 20, 2026' }, env.ctx());
 
     const all = (await env.h.recall({ about: 'user', limit: 50 }, env.ctx())).statements;
     expect(values(all)).toEqual(['Denver, in November 2026', 'October 20, 2026']);
@@ -281,10 +288,7 @@ describe('a Fix on the note leaves nothing of the old value showing', () => {
       // The corrected value shares no word with the extracted one, so only
       // the CLOSED note can recognise the extractor's copy — the check must
       // read closed rows, not just active ones.
-      await env.h.correct(
-        { id: noted!.id, about: 'user', relation: noted!.relation, value: 'Pushed to spring', reason },
-        env.ctx(),
-      );
+      await fixWithReason(env.h, { id: noted!.id, relation: noted!.relation, value: 'Pushed to spring', reason }, env.ctx());
 
       env.extract([GO_LIVE_EXTRACTED]);
       await env.exchange('Our product go-live moved to Oct 14.', 'Saved.', 'r1');
@@ -303,10 +307,7 @@ describe('a Fix on the note leaves nothing of the old value showing', () => {
     const env = await setup();
     await env.note(GO_LIVE_NOTE);
     const [noted] = await env.feed();
-    await env.h.correct(
-      { id: noted!.id, about: 'user', relation: noted!.relation, value: 'October 20, 2026', reason: 'changed' },
-      env.ctx(),
-    );
+    await env.h.correct({ ids: [noted!.id], value: 'October 20, 2026' }, env.ctx());
 
     env.extract([{ ...GO_LIVE_EXTRACTED, object: 'Product go-live moved to October 20' }]);
     await env.exchange('Actually the go-live moved to Oct 20.', 'Updated.', 'r1');
@@ -323,12 +324,9 @@ describe('a Fix on the note leaves nothing of the old value showing', () => {
     const env = await setup();
     await notedThenExtracted(env);
     const goLive = (await env.feed()).find((s) => s.value === 'October 14, 2026')!;
-    const fixed = await env.h.correct(
-      { id: goLive.id, about: 'user', relation: goLive.relation, value: 'October 20, 2026', reason: 'never-right' },
-      env.ctx(),
-    );
+    const fixed = await fixWithReason(env.h, { id: goLive.id, relation: goLive.relation, value: 'October 20, 2026', reason: 'never-right' }, env.ctx());
 
-    const undo = await env.h.uncorrect({ id: fixed.id, restore: goLive.id }, env.ctx());
+    const undo = await env.h.uncorrect(fixed.undo, env.ctx());
     expect(undo).toEqual({ undone: true });
     const all = (await env.h.recall({ about: 'user', limit: 50 }, env.ctx())).statements;
     expect(values(all)).toEqual(['Denver, in November 2026', 'October 14, 2026']);
@@ -447,15 +445,12 @@ describe('an agent note restating an extracted row is not stored (TASK-649)', ()
     const env = await setup();
     await extractedThenNoted(env);
     const [row] = await env.feed();
-    const fixed = await env.h.correct(
-      { id: row!.id, about: 'user', relation: row!.relation, value: 'Staying in Boston', reason: 'never-right' },
-      env.ctx(),
-    );
+    const fixed = await fixWithReason(env.h, { id: row!.id, relation: row!.relation, value: 'Staying in Boston', reason: 'never-right' }, env.ctx());
     const all = async (): Promise<string[]> =>
       values((await env.h.recall({ about: 'user', limit: 50 }, env.ctx())).statements);
     expect(await all()).toEqual(['Staying in Boston']);
 
-    expect(await env.h.uncorrect({ id: fixed.id, restore: row!.id }, env.ctx())).toEqual({ undone: true });
+    expect(await env.h.uncorrect(fixed.undo, env.ctx())).toEqual({ undone: true });
     expect(await all()).toEqual(['Relocating to Denver in November']);
   });
 
@@ -516,10 +511,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
     const old = env.h.ctx({ conversationId: OLD });
     await env.note(LIVES, old);
     const [noted] = (await env.h.recall({ conversationId: OLD }, old)).statements;
-    await env.h.correct(
-      { id: noted!.id, about: 'user', relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' },
-      old,
-    );
+    await fixWithReason(env.h, { id: noted!.id, relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' }, old);
   }
   /** An agent note of the retracted value, from before `memory_note` refused one. */
   async function notedAnyway(env: Env): Promise<void> {
@@ -631,10 +623,7 @@ describe('a user restatement of a retracted value survives an agent-note twin', 
     const env = await setup();
     await env.note(LIVES);
     const [noted] = await env.feed();
-    await env.h.correct(
-      { id: noted!.id, about: 'user', relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' },
-      env.ctx(),
-    );
+    await fixWithReason(env.h, { id: noted!.id, relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' }, env.ctx());
     env.extract([restatement()]);
     await env.exchange('I live in Denver, Colorado.', 'Saved.', 'r1');
     await env.idle();
@@ -660,10 +649,7 @@ describe('a negation in the person’s own message never resurfaces a retracted 
     const old = env.h.ctx({ conversationId: OLD });
     await env.note(LIVES, old);
     const [noted] = (await env.h.recall({ conversationId: OLD }, old)).statements;
-    await env.h.correct(
-      { id: noted!.id, about: 'user', relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' },
-      old,
-    );
+    await fixWithReason(env.h, { id: noted!.id, relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' }, old);
   }
   // The misreading an extractor can produce for every phrasing below. Dated
   // after the Fix, so if it were stored it would win the slot.
@@ -758,10 +744,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     const old = env.h.ctx({ conversationId: OLD });
     await env.note(DENVER_NOTE, old);
     const [noted] = (await env.h.recall({ conversationId: OLD }, old)).statements;
-    const { id } = await env.h.correct(
-      { id: noted!.id, about: 'user', relation: noted!.relation, value: CORRECTED, reason: 'never-right' },
-      old,
-    );
+    const { id } = await fixWithReason(env.h, { id: noted!.id, relation: noted!.relation, value: CORRECTED, reason: 'never-right' }, old);
     return { notedId: noted!.id, correctionId: id };
   }
   /** Every active row the owner has, any conversation. */
@@ -829,7 +812,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     vi.useFakeTimers();
     const env = await setup();
     const { notedId, correctionId } = await retracted(env);
-    const { undone } = await env.h.uncorrect({ id: correctionId, restore: notedId }, env.ctx());
+    const { undone } = await env.h.uncorrect({ saved: [{ id: correctionId, replaced: [notedId] }] }, env.ctx());
     expect(undone).toBe(true);
 
     env.extract([DENVER_EXTRACTED]);
@@ -845,10 +828,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     const old = env.h.ctx({ conversationId: OLD });
     await env.note(DENVER_NOTE, old);
     const [noted] = (await env.h.recall({ conversationId: OLD }, old)).statements;
-    await env.h.correct(
-      { id: noted!.id, about: 'user', relation: noted!.relation, value: CORRECTED, reason: 'changed' },
-      old,
-    );
+    await env.h.correct({ ids: [noted!.id], value: CORRECTED }, old);
 
     env.extract([DENVER_EXTRACTED]);
     await env.exchange('Where was I moving before?', 'You were relocating to Denver in November.', 'r1');
@@ -866,10 +846,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
     const old = env.h.ctx({ conversationId: OLD });
     await env.note({ about: 'user', relation: 'lives in', value: 'Denver, Colorado' }, old);
     const [noted] = (await env.h.recall({ conversationId: OLD }, old)).statements;
-    await env.h.correct(
-      { id: noted!.id, about: 'user', relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' },
-      old,
-    );
+    await fixWithReason(env.h, { id: noted!.id, relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' }, old);
 
     env.extract([{ subject: 'user', predicate: 'lives_in', object: 'Denver, Colorado' }]);
     await env.exchange('Where do I live?', 'You live in Denver, Colorado.', 'r1');
@@ -1011,10 +988,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
       const old = env.h.ctx({ conversationId: OLD });
       await env.note({ about: 'user', relation: 'lives in', value: 'Denver, Colorado' }, old);
       const [noted] = (await env.h.recall({ conversationId: OLD }, old)).statements;
-      await env.h.correct(
-        { id: noted!.id, about: 'user', relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' },
-        old,
-      );
+      await fixWithReason(env.h, { id: noted!.id, relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' }, old);
 
       // Dated after the Fix's correction (a correction is true from now).
       const validStart = new Date(Date.now() + 86_400_000).toISOString();
@@ -1032,10 +1006,7 @@ describe('a slot-less value marked never right is not re-extracted from the agen
       const old = env.h.ctx({ conversationId: OLD });
       await env.note({ about: 'user', relation: 'lives in', value: 'Denver, Colorado' }, old);
       const [noted] = (await env.h.recall({ conversationId: OLD }, old)).statements;
-      await env.h.correct(
-        { id: noted!.id, about: 'user', relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' },
-        old,
-      );
+      await fixWithReason(env.h, { id: noted!.id, relation: noted!.relation, value: 'Boston, Massachusetts', reason: 'never-right' }, old);
 
       // Dated after the Fix too, so only the speaker keeps it hidden.
       const validStart = new Date(Date.now() + 86_400_000).toISOString();

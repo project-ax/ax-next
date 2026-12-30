@@ -33,7 +33,7 @@ import {
   type FactMemoryStatement,
   type MemoryEventFrame,
 } from './workspace-api';
-import type { MemoryChanged } from './workspace-types';
+import type { CorrectedMemory, MemoryChanged } from './workspace-types';
 
 /** One listed memory, and which read brought it in. */
 export interface LearnedRow {
@@ -53,23 +53,18 @@ export type LearnedStatus =
   | 'ready';
 
 /**
- * A saved Fix: the row it closed (`row`) and the row it wrote in its place
- * (`id`, `value`). The same shape as `MemoryCorrection`'s `MemoryFix`.
+ * A saved Fix: the row it closed (`row`), the row it wrote in its place (`id`,
+ * `value`), and all it `saved`, which its Undo is sent.
  */
 export interface SavedFix {
   row: FactMemoryStatement;
   id: string;
   value: string;
+  saved: CorrectedMemory[];
 }
 
-/** What a Fix did to the row it closed, as "Memories used" words it. */
-export interface FixEntry {
-  /** `retracted` = "It was never right"; `replaced` = "It changed". */
-  kind: 'replaced' | 'retracted';
-  /** The row written in its place. */
-  id: string;
-  value: string;
-}
+/** The row a Fix wrote in the place of the one it closed. */
+export type FixEntry = Pick<SavedFix, 'id' | 'value'>;
 
 /** The fixes made on screen, and the only way to add or take one back. */
 export interface MemoryFixes {
@@ -79,7 +74,7 @@ export interface MemoryFixes {
   forgotten?: ReadonlySet<string> | undefined;
   recordForget?: ((row: FactMemoryStatement) => void) | undefined;
   undoForget?: ((row: FactMemoryStatement) => void) | undefined;
-  recordFix: (fix: SavedFix, reason: 'changed' | 'never-right') => void;
+  recordFix: (fix: SavedFix) => void;
   /** After a Fix's Undo worked: the closed row is back in effect. */
   undoFix: (fix: SavedFix) => void;
 }
@@ -112,14 +107,8 @@ export function useFixLedger(resetKey: string): MemoryFixes {
       return next;
     });
   }, []);
-  const recordFix = useCallback((fix: SavedFix, reason: 'changed' | 'never-right') => {
-    setFixes((m) =>
-      new Map(m).set(fix.row.id, {
-        kind: reason === 'never-right' ? 'retracted' : 'replaced',
-        id: fix.id,
-        value: fix.value,
-      }),
-    );
+  const recordFix = useCallback((fix: SavedFix) => {
+    setFixes((m) => new Map(m).set(fix.row.id, { id: fix.id, value: fix.value }));
   }, []);
   const undoFix = useCallback((fix: SavedFix) => {
     setFixes((m) => {
@@ -427,8 +416,8 @@ export function useConversationMemory({
   */
   const { recordFix: record, undoFix: unrecord } = ledger;
   const recordFix = useCallback(
-    (fix: SavedFix, reason: 'changed' | 'never-right') => {
-      record(fix, reason);
+    (fix: SavedFix) => {
+      record(fix);
       const listed = rowsRef.current.find((r) => r.row.id === fix.row.id);
       if (listed === undefined) return;
       displaced.current.set(fix.id, listed.row);

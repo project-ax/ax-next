@@ -19,6 +19,7 @@ import {
   type FactMemoryStatement,
 } from '@/lib/workspace-api';
 import { UNDO_WINDOW_MS, type MemoryChanged } from '@/lib/workspace-types';
+import { savedAs } from '@/test-utils/memory';
 import { MemorySurface } from '../FactsMemory';
 import * as copy from '../memory-copy';
 import {
@@ -91,7 +92,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   recallMock.mockResolvedValue({ statements: [boston], degraded: [] });
   rememberMock.mockResolvedValue({ id: 'mem-new' });
-  vi.mocked(workspaceApi.correctMemory).mockResolvedValue({ id: 'mem-new' });
+  vi.mocked(workspaceApi.correctMemory).mockImplementation(savedAs('mem-new'));
   forgetMock.mockResolvedValue({ forgotten: true });
   unforgetMock.mockResolvedValue({ restored: ['m1'] });
   uncorrectMock.mockResolvedValue({ undone: true });
@@ -143,27 +144,6 @@ describe('memory-copy — the Memory manager says what the module says', () => {
     expect(within(dialog).getByRole('heading').textContent).toBe(MEMORY_FIX_TITLE);
     expect(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL)).toBeInTheDocument();
     expect(within(dialog).getByText(MEMORY_FIX_HELPER)).toBeInTheDocument();
-  });
-
-  it('the Fix question draws its legend, options and helpers from the module', async () => {
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    fireEvent.click(await rowAction(memoryFixLabel('Boston')));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(copy.MEMORY_FIX_REASON_LEGEND)).toBeInTheDocument();
-    expect(within(dialog).getAllByRole('radio')).toHaveLength(2);
-    expect(
-      within(dialog).getByRole('radio', { name: copy.MEMORY_FIX_REASON_CHANGED }),
-    ).toBeInTheDocument();
-    expect(
-      within(dialog).getByRole('radio', { name: copy.MEMORY_FIX_REASON_NEVER_RIGHT }),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText(copy.MEMORY_FIX_REASON_CHANGED_HELPER)).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(copy.MEMORY_FIX_REASON_NEVER_RIGHT_HELPER),
-    ).toBeInTheDocument();
-    expect(copy.MEMORY_FIX_REASON_NEVER_RIGHT_HELPER).toBe(
-      "I'll treat the old version as a mistake, not as something that used to be true.",
-    );
   });
 
   it('a shared agent gets the team helper on Fix', async () => {
@@ -280,6 +260,9 @@ describe('memory-copy — the Forgotten receipt', () => {
   });
 });
 
+/** What that saved. */
+const SAVED = [{ id: 'mem-new', value: 'Cambridge', replaced: ['m1'] }];
+
 async function fixBostonToCambridge(): Promise<void> {
   fireEvent.click(await rowAction(memoryFixLabel('Boston')));
   fireEvent.change(await screen.findByLabelText(MEMORY_FIX_FIELD_LABEL), {
@@ -324,7 +307,7 @@ describe('memory-copy — the Updated receipt (TASK-634)', () => {
     const recallsBefore = recallMock.mock.calls.length;
     fireEvent.click(await screen.findByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
     await waitFor(() =>
-      expect(uncorrectMock).toHaveBeenCalledWith('a1', { id: 'mem-new', restore: 'm1' }),
+      expect(uncorrectMock).toHaveBeenCalledWith('a1', { saved: SAVED }),
     );
     expect(await screen.findByText(MEMORY_FIX_UNDONE, VISIBLE)).toBeInTheDocument();
     await waitFor(() => expect(recallMock.mock.calls.length).toBeGreaterThan(recallsBefore));
@@ -357,7 +340,7 @@ describe('memory-copy — the Updated receipt (TASK-634)', () => {
     fireEvent.click(screen.getByRole('button', { name: MEMORY_UNDO_RETRY }));
     expect(await screen.findByText(MEMORY_FIX_UNDONE, VISIBLE)).toBeInTheDocument();
     expect(uncorrectMock).toHaveBeenCalledTimes(2);
-    expect(uncorrectMock).toHaveBeenLastCalledWith('a1', { id: 'mem-new', restore: 'm1' });
+    expect(uncorrectMock).toHaveBeenLastCalledWith('a1', { saved: SAVED });
   });
 });
 

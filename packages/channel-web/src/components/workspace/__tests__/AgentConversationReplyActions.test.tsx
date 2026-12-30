@@ -407,7 +407,7 @@ describe('a reply that changed something in memory because it was asked to', () 
   describe('Undo puts it back', () => {
     it.each<[string, MemoryChanged, () => void, string]>([
       ['forgot', forgot, () => expect(unforget.mock.calls).toEqual([['a1', ['m1', 'm2']]]), 'Quill remembers this again.'],
-      ['fixed', fixed, () => expect(uncorrect.mock.calls).toEqual([['a1', { id: 'm3', restore: 'm1' }]]), 'Changed back.'],
+      ['fixed', fixed, () => expect(uncorrect.mock.calls).toEqual([['a1', { saved: [{ id: 'm3', replaced: ['m1'] }] }]]), 'Changed back.'],
       ['saved', saved, () => expect(forget.mock.calls).toEqual([['a1', ['m3']]]), 'Changed back.'],
     ])('what it %s, and says so where Undo was, once', async (_kind, change, asked, words) => {
       renderThread([person, reply(change)]);

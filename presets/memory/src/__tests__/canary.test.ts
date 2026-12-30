@@ -945,7 +945,7 @@ describe('@ax/preset-memory canary', () => {
     expect(romeAfter?.closure).toBe('forgotten');
   });
 
-  it('correct "never right" over the real route: the mistake reads retracted, the fix is active (TASK-624)', async () => {
+  it('a correction over the real route takes the place of the memory it is about (TASK-624)', async () => {
     const remember = (value: string, when: string) =>
       apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/remember`, ALICE, {
         about: 'user',
@@ -962,17 +962,13 @@ describe('@ax/preset-memory canary', () => {
       'POST',
       `/api/workspace/agents/${aliceAgentId}/memory/correct`,
       ALICE,
-      {
-        id: globex.json.id,
-        about: 'user',
-        relation: 'works at',
-        value: 'Initech',
-        reason: 'never-right',
-      },
+      { ids: [globex.json.id], value: 'Initech' },
     );
     expect(fixed.status).toBe(200);
-    const initechId = fixed.json.id as string;
-    expect(typeof initechId).toBe('string');
+    expect(fixed.json).toEqual({
+      saved: [{ id: expect.any(String), value: 'Initech', replaced: [globex.json.id] }],
+    });
+    const initechId = (fixed.json.saved as Array<{ id: string }>)[0]!.id;
 
     const history = await apiJson(
       'POST',
@@ -989,11 +985,14 @@ describe('@ax/preset-memory canary', () => {
       closedBy?: string;
     }>;
     const byId = new Map(rows.map((r) => [r.id, r]));
-    expect(byId.get(globex.json.id as string)?.closure).toBe('retracted');
-    // The retracted row is not in the chain: Acme runs straight to Initech.
-    expect(byId.get(acme.json.id as string)).toMatchObject({
+    expect(byId.get(globex.json.id as string)).toMatchObject({
       closure: 'replaced',
       closedBy: initechId,
+    });
+    // The one before it is still what it was before it.
+    expect(byId.get(acme.json.id as string)).toMatchObject({
+      closure: 'replaced',
+      closedBy: globex.json.id,
     });
     const initech = byId.get(initechId);
     expect(initech?.value).toBe('Initech');
@@ -1592,19 +1591,16 @@ describe('@ax/preset-memory canary', () => {
     expect(before?.provenance).toBe('agent');
 
     const fixed = await apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/correct`, ALICE, {
-      id: before!.id,
-      about: 'user',
-      relation: 'collects',
+      ids: [before!.id],
       value: 'coins',
-      reason: 'changed',
     });
     expect(fixed.status).toBe(200);
-    const newId = (fixed.json as { id: string }).id;
+    const [{ id: newId, replaced }] = fixed.json.saved as [{ id: string; replaced: string[] }];
+    expect(replaced).toEqual([before!.id]);
     expect((await scan()).find((s) => s.id === before!.id)?.closedBy).toBe(newId);
 
     const undone = await apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/uncorrect`, ALICE, {
-      id: newId,
-      restore: before!.id,
+      saved: [{ id: newId, replaced }],
     });
     expect(undone.status).toBe(200);
     expect(undone.json).toEqual({ undone: true });
@@ -1616,8 +1612,7 @@ describe('@ax/preset-memory canary', () => {
     expect(rows.find((s) => s.id === newId)?.until).toBeDefined();
 
     const again = await apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/uncorrect`, ALICE, {
-      id: newId,
-      restore: before!.id,
+      saved: [{ id: newId, replaced }],
     });
     expect(again.json).toEqual({ undone: false });
   });

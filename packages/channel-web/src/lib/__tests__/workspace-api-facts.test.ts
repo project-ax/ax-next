@@ -102,20 +102,31 @@ describe('workspaceApi facts memory boundary', () => {
     expect(page.statements[0]?.closure).toBe('retracted');
   });
 
-  it('correctMemory posts id + reason and resolves only a nonblank id', async () => {
-    const input = {
-      id: 'm1',
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Denver',
-      reason: 'never-right' as const,
-    };
-    const fetchMock = respondWith({ id: 'mem-new' });
-    await expect(workspaceApi.correctMemory('a 1', input)).resolves.toEqual({ id: 'mem-new' });
+  it('correctMemory posts { ids, value } and resolves only what was saved', async () => {
+    const input = { ids: ['m1', 'm2'], value: 'Denver' };
+    const saved = [
+      { id: 'n1', value: 'Denver', replaced: ['m1'] },
+      { id: 'n2', value: 'Denver', replaced: ['m2'] },
+    ];
+    const fetchMock = respondWith({ saved });
+    await expect(workspaceApi.correctMemory('a 1', input)).resolves.toEqual({ saved });
     expect(fetchMock.mock.calls[0]?.[0] as string).toContain('/agents/a%201/memory/correct');
     expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify(input));
 
-    for (const body of [{}, null, { id: '' }, { id: 7 }, []]) {
+    const [one] = saved;
+    for (const body of [
+      {},
+      null,
+      [],
+      { id: 'n1' },
+      { saved: [] },
+      { saved: [null] },
+      { saved: [{ ...one, id: ' ' }] },
+      { saved: [{ ...one, value: 7 }] },
+      { saved: [{ ...one, replaced: 'm1' }] },
+      { saved: [{ ...one, replaced: [] }] },
+      { saved: [one, { ...one, replaced: [7] }] },
+    ]) {
       respondWith(body);
       await expect(workspaceApi.correctMemory('a1', input)).rejects.toBeInstanceOf(
         WorkspaceShapeError,
@@ -153,25 +164,34 @@ describe('workspaceApi facts memory boundary', () => {
     }
   });
 
-  it('uncorrectMemory posts { id, restore } and resolves only a { undone: boolean } body', async () => {
+  // The route takes ids only, so the values of what was saved stay here.
+  it('uncorrectMemory posts { saved } without the values, and resolves only a { undone: boolean } body', async () => {
+    const input = {
+      saved: [
+        { id: 'n1', value: 'Denver', replaced: ['m1', 'm3'] },
+        { id: 'n2', replaced: ['m2'] },
+      ],
+    };
     const fetchMock = respondWith({ undone: true });
     await expect(
-      workspaceApi.uncorrectMemory('a 1', { id: 'm2', restore: 'm1' }),
+      workspaceApi.uncorrectMemory('a 1', input),
     ).resolves.toEqual({ undone: true });
     expect(fetchMock.mock.calls[0]?.[0] as string).toContain('/agents/a%201/memory/uncorrect');
-    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ id: 'm2', restore: 'm1' }));
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(
+      JSON.stringify({ saved: [{ id: 'n1', replaced: ['m1', 'm3'] }, { id: 'n2', replaced: ['m2'] }] }),
+    );
     vi.restoreAllMocks();
 
     respondWith({ undone: false });
     await expect(
-      workspaceApi.uncorrectMemory('a1', { id: 'm2', restore: 'm1' }),
+      workspaceApi.uncorrectMemory('a1', input),
     ).resolves.toEqual({ undone: false });
 
     for (const body of [{}, null, { undone: 'yes' }, { undone: 1 }, { restored: [] }, []]) {
       vi.restoreAllMocks();
       respondWith(body);
       await expect(
-        workspaceApi.uncorrectMemory('a1', { id: 'm2', restore: 'm1' }),
+        workspaceApi.uncorrectMemory('a1', input),
       ).rejects.toBeInstanceOf(WorkspaceShapeError);
     }
   });

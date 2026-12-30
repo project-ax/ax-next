@@ -21,6 +21,7 @@ import {
 import { isChatKept } from '@/lib/kept-chat';
 import type { AgentAccess } from '@/lib/workspace-types';
 import { expectDocumentOrder } from '@/test-utils/document-order';
+import { savedAs } from '@/test-utils/memory';
 import { LearnedAnnouncer, LearnedInChat, LEARNED_ROW_CAP } from '../LearnedInChat';
 import {
   LEARNED_EARLIER,
@@ -518,23 +519,16 @@ describe('LearnedInChat — "N new"', () => {
 describe('LearnedInChat — Fix, Forget, Undo', () => {
   it('Fix uses the shared dialog, keeps the row in its fixed form and says "Updated."', async () => {
     recall.mockResolvedValueOnce({ statements: [st('a', { value: 'Boston' })], degraded: [] });
-    correct.mockResolvedValue({ id: 'a2' });
+    correct.mockImplementation(savedAs('a2'));
     renderExpanded(<Harness />);
     const text = memoryStatementText(st('a', { value: 'Boston' }));
     fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel(text) }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Denver' } });
-    fireEvent.click(within(dialog).getByRole('radio', { name: 'It was never right' }));
     fireEvent.click(within(dialog).getByRole('button', { name: MEMORY_FIX_SAVE }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(correct).toHaveBeenCalledWith('a1', {
-      id: 'a',
-      about: 'user',
-      relation: 'likes',
-      value: 'Denver',
-      reason: 'never-right',
-    });
+    expect(correct).toHaveBeenCalledWith('a1', { ids: ['a'], value: 'Denver' });
     expect(screen.getByText(memoryStatementText(st('a2', { value: 'Denver' })))).toBeTruthy();
     expect(screen.getByText(MEMORY_UPDATED)).toBeTruthy();
 
@@ -558,7 +552,7 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
   it('Undo on a Fix puts the original row back in place of the fixed one (TASK-634)', async () => {
     const original = st('a', { value: 'Boston' });
     recall.mockResolvedValueOnce({ statements: [original], degraded: [] });
-    correct.mockResolvedValue({ id: 'a2' });
+    correct.mockImplementation(savedAs('a2'));
     uncorrect.mockResolvedValue({ undone: true });
     renderExpanded(<Harness />);
     fireEvent.click(
@@ -572,7 +566,11 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     expect(screen.getByText(fixedText)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: memoryUndoFixLabel('Denver') }));
-    await waitFor(() => expect(uncorrect).toHaveBeenCalledWith('a1', { id: 'a2', restore: 'a' }));
+    await waitFor(() =>
+      expect(uncorrect).toHaveBeenCalledWith('a1', {
+        saved: [{ id: 'a2', value: 'Denver', replaced: ['a'] }],
+      }),
+    );
     expect(await screen.findByText(memoryStatementText(original))).toBeTruthy();
     expect(screen.queryByText(fixedText)).toBeNull();
     // The receipt follows the row back: it sits on the original, which offers Fix again.
@@ -762,7 +760,7 @@ function press(el: HTMLElement): void {
 describe('LearnedInChat — where focus goes when a dialog closes (TASK-644)', () => {
   it('Fix → Save lands on the "Updated." line under the fixed row, with Undo the next stop', async () => {
     recall.mockResolvedValueOnce({ statements: [st('a', { value: 'Boston' })], degraded: [] });
-    correct.mockResolvedValue({ id: 'a2' });
+    correct.mockImplementation(savedAs('a2'));
     renderExpanded(<Harness />);
     const text = memoryStatementText(st('a', { value: 'Boston' }));
     press(await screen.findByRole('button', { name: memoryFixLabel(text) }));
@@ -867,7 +865,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
 
   it('Fix → Undo lands on the earlier version the Undo put back', async () => {
     recall.mockResolvedValueOnce({ statements: [boston], degraded: [] });
-    correct.mockResolvedValue({ id: 'a2' });
+    correct.mockImplementation(savedAs('a2'));
     uncorrect.mockResolvedValue({ undone: true });
     renderExpanded(<Harness />);
     await fixBoston();
@@ -920,7 +918,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
   it('an Updated receipt that runs out while it has focus hands focus to the fixed row', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     recall.mockResolvedValueOnce({ statements: [boston], degraded: [] });
-    correct.mockResolvedValue({ id: 'a2' });
+    correct.mockImplementation(savedAs('a2'));
     renderExpanded(<Harness />);
     await fixBoston();
     await act(async () => {

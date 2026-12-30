@@ -664,10 +664,10 @@ describe('@ax/memory — a shared turn recalls shared statements only (TASK-1091
   const GUARDED_HOOKS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
     ['memory:recall', {}],
     ['memory:remember', REMEMBER],
-    ['memory:correct', { id: 'row-1', ...REMEMBER, reason: 'changed' }],
+    ['memory:correct', { ids: ['row-1'], value: PUBLIC }],
     ['memory:forget', { ids: ['row-1'] }],
     ['memory:unforget', { ids: ['row-1'] }],
-    ['memory:uncorrect', { id: 'row-2', restore: 'row-1' }],
+    ['memory:uncorrect', { saved: [{ id: 'row-2', replaced: ['row-1'] }] }],
     ['memory:recall-receipts', { conversationId: CHANNEL }],
   ];
   it.each(
@@ -1189,7 +1189,7 @@ describe("@ax/memory — every write carries its turn's audience; a shared turn 
 
     // The person's writes...
     const { id } = await h.remember({ about: 'launch_plan', relation: 'date', value: 'March' }, ctx);
-    await h.correct({ id, about: 'launch_plan', relation: 'date', value: 'April', reason: 'changed' }, ctx);
+    await h.correct({ ids: [id], value: 'April' }, ctx);
     // ...the agent's note...
     expect(
       await h.bus.call(MEMORY_NOTE_TOOL_HOOK, ctx, {

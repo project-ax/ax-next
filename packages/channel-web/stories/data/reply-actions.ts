@@ -45,7 +45,10 @@ export const replied = (memories: MemoryUsedStatement[] = [], over: Partial<Repl
     ],
     ...chat,
   }),
-  'POST /api/workspace/agents/:agentId/memory/correct': { id: 'memory-fixed' },
+  'POST /api/workspace/agents/:agentId/memory/correct': ({ body }) => {
+    const { ids, value } = body as { ids: string[]; value: string };
+    return { saved: [{ id: 'memory-fixed', value, replaced: ids }] };
+  },
   'POST /api/workspace/agents/:agentId/memory/uncorrect': { undone: true },
 });
 

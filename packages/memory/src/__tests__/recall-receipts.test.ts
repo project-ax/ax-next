@@ -21,6 +21,7 @@ import {
   ALICE,
   BOB,
   eventsNamed,
+  fixWithReason,
   makeMemoryHarness,
   type MemoryHarness,
   type MemoryHarnessOptions,
@@ -343,14 +344,8 @@ describe('memory:recall-receipts — closedSince', () => {
     }
 
     await env.h.forget({ ids: [deadline] }, env.ctx());
-    await env.h.correct(
-      { id: acme, about: 'user', relation: 'works_at', value: 'Initech', reason: 'never-right' },
-      env.ctx(),
-    );
-    await env.h.correct(
-      { id: seattle, about: 'user', relation: 'lives_in', value: 'Denver', reason: 'changed' },
-      env.ctx(),
-    );
+    await fixWithReason(env.h, { id: acme, relation: 'works_at', value: 'Initech', reason: 'never-right' }, env.ctx());
+    await env.h.correct({ ids: [seattle], value: 'Denver' }, env.ctx());
 
     const byId = new Map(
       (await env.receipts()).receipts.flatMap((r) => r.statements).map((s) => [s.id, s]),

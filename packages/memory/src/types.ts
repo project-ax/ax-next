@@ -70,8 +70,8 @@ export interface MemoryStatement {
    * - `replaced` — a later row in the same slot closed it (`closedBy`).
    * - `forgotten` — a person retracted it (`memory:forget`), which says
    *   nothing about whether it once held.
-   * - `retracted` — a person said it was NEVER right (`memory:correct` with
-   *   `reason: 'never-right'`). Same closure columns as `forgotten`; told
+   * - `retracted` — a person told the agent it was NEVER right (`memory_fix`
+   *   with `reason: 'never-right'`). Same closure columns as `forgotten`; told
    *   apart by the engine's stored never-true bit, never by guessing.
    *
    * `overridden` appears only on history reads (`activeOnly: false`), on a
@@ -234,51 +234,41 @@ export interface MemoryRememberOutput {
 }
 
 /**
- * `memory:correct` — a person fixing ONE memory they were shown, and saying
- * why it was wrong.
+ * `memory:correct` input: a person says what is right instead of what memory
+ * says. 1 to 20 live memories that say one thing, and the new value.
  *
- * Provenance is `human` because of the hook, exactly as for
- * `memory:remember`; it is never a field, and a payload carrying one is
- * refused. `when` is deliberately absent: a correction is true from now.
+ * What the new ones are about, and their relation, come from the old ones. It
+ * is the person's word because of the hook, as for `memory:remember`, and true
+ * from now. A payload with any other field is refused.
  *
- * - `id` names the row being corrected — the id `memory:recall` handed out.
- *   It is a scope-checked reference, not a capability: on a personal agent a
- *   row owned by somebody else is not retracted (the owner scope goes down
- *   with the call, as for `memory:forget`), and the correction write still
- *   lands under the caller.
- * - `reason: 'changed'` — the old value WAS true and stopped being. This is
- *   the `memory:remember` write plus one close: the slot rule closes a
- *   SLOTTED old row as `replaced`, and a SLOT-LESS old row (in no chain, so
- *   nothing else would close it) is closed explicitly BY the new row, also as
- *   `replaced` (TASK-632). A slotted old row in a different chain from the
- *   new one is left active, as before.
- * - `reason: 'never-right'` — the old value was never true. The old row is
- *   retracted as never-true BEFORE the new write, so the `(about, slot)`
- *   chain re-settles around it: whatever it had closed re-opens, and the
- *   correction then closes THAT row. Boston → Seattle (wrong) → Denver reads
- *   Boston replaced by Denver, Seattle `retracted`.
+ * Every id has to be a live memory the caller may change. If one isn't, the
+ * call is refused `invalid-payload` and nothing is written. The refusal is the
+ * same for a closed, an unknown and another person's id, so it tells nothing
+ * about who has what.
  *
- * `reason` is required: the hook does not guess which of the two a person
- * meant.
+ * - **With slots:** one new memory in each `(about, slot)`, and it takes the
+ *   place of all that is live there. Those without a slot are closed by the
+ *   first new one.
+ * - **Without:** one new memory, with the subject and relation of the newest.
  *
- * ⚠ **Failure window.** Both reasons are two engine calls. never-right: if
- * the retract lands and the write fails, the old row is retracted and the new
- * value is unsaved, and the caller sees the error. A retry converges: the
- * second retract is a no-op (the row is no longer active) and the write lands.
- * changed: if the write lands and the close fails, the new row stands beside a
- * still-active old one and the caller sees the error.
+ * The old ones are closed as `replaced`, never as `forgotten` or `retracted`.
+ *
+ * The value is saved without the label a page shows before it: "Priya
+ * prefers: cider" becomes "cider". `saved` says what it became.
+ *
+ * ⚠ **When the store fails halfway.** The new ones are saved together or not at
+ * all. If closing the old ones then fails, the new ones are taken back, and
+ * memory is as it was. If that fails too, the new ones stand beside old ones
+ * that are still live. An old one is never closed with nothing in its place.
  */
 export interface MemoryCorrectInput {
-  id: string;
-  about: string;
-  relation: string;
+  ids: string[];
   value: string;
-  reason: 'changed' | 'never-right';
 }
 
-/** The id of the NEW row the correction wrote. */
+/** One new memory in each slot, or one in all. `replaced`: which of `ids` it took the place of. */
 export interface MemoryCorrectOutput {
-  id: string;
+  saved: { id: string; value: string; replaced: string[] }[];
 }
 
 /**
@@ -334,30 +324,31 @@ export interface MemoryUnforgetOutput {
 }
 
 /**
- * `memory:uncorrect` input (TASK-634) — Undo for a Fix. `id` is the NEW
- * memory the Fix saved (what `memory:correct` returned); `restore` is the
- * memory that was fixed (what `memory:correct` was given as `id`).
+ * `memory:uncorrect` input: Undo for a correction. It is what `memory:correct`
+ * answered, without the values. For a fix the agent made, it is the one new
+ * memory and the one it fixed.
  *
- * Undo takes the new memory back (it is then forgotten like any other) and puts
- * the fixed one back exactly as it was: same id, same "who saved it", and not
- * "replaced" or "never right" any more — whichever answer the Fix gave. It is
- * not `memory:unforget`: a memory an "It changed" Fix replaced was never
- * forgotten, so there is no retraction for unforget to undo.
+ * Undo takes each new memory back (it is then forgotten like any other) and
+ * puts the old ones back exactly as they were: same id, same "who saved it",
+ * and not "replaced" or "never right" any more. It is not `memory:unforget`: a
+ * replaced memory was never forgotten, so there is nothing to unforget.
  *
- * Scoped exactly like `memory:forget`: whoever could forget the new memory
- * can undo the Fix, and nobody else.
+ * Scoped exactly like `memory:forget`: whoever could forget the new memories
+ * can undo the correction, and nobody else.
  */
 export interface MemoryUncorrectInput {
-  id: string;
-  restore: string;
+  saved: { id: string; replaced: string[] }[];
 }
 
 /**
- * `undone` is true when this call took the Fix back. False means there was
- * nothing to undo — the new memory is no longer in effect (a second Undo, a
- * retry after a lost response, a second tab), the fixed one has been erased
- * (then the new one stays in effect), or the caller may not touch it.
- * No oracle: an out-of-scope id and a missing one both read `false`.
+ * `undone` is true when this call took any of `saved` back. One is left alone
+ * when it is no longer in effect (a second Undo, a retry after a lost response,
+ * a second tab), when all it replaced has been erased (then it stays in
+ * effect), or when the caller may not touch it. No oracle: an out-of-scope id
+ * and a missing one read the same.
+ *
+ * Each is taken back on its own. If the store fails between two, asking again
+ * finishes it.
  */
 export interface MemoryUncorrectOutput {
   undone: boolean;

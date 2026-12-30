@@ -951,8 +951,8 @@ export interface FactMemoryStatement {
    * `until`) that the equivalent active read would hide because a
    * higher-provenance row outranks it. It never appears on an active read.
    *
-   * `retracted` (TASK-624) is a closed row a person fixed with "It was never
-   * right": the old value was a mistake, not something that used to be true.
+   * `retracted` (TASK-624) is a closed row that was never right, as a person
+   * told the agent: a mistake, not something that used to be true.
    * `forgotten` is a plain Forget; `replaced` is a row a newer one closed.
    */
   closure?: 'replaced' | 'forgotten' | 'overridden' | 'retracted';
@@ -1013,6 +1013,26 @@ export interface MemoryChanged {
   undone?: true;
   /** It changed again since, or is gone: Undo would do nothing. */
   final?: true;
+}
+
+/** One new memory that a correction saved, and the ones it took the place of. */
+export interface CorrectedMemory {
+  id: string;
+  value: string;
+  replaced: string[];
+}
+
+/** Whether this is what a correction saved, with every id its Undo needs. */
+export function areCorrectedMemories(v: unknown): v is CorrectedMemory[] {
+  const isId = (id: unknown) => typeof id === 'string' && id.trim() !== '';
+  return (
+    Array.isArray(v) &&
+    v.length > 0 &&
+    v.every((one: Partial<CorrectedMemory> | null) => {
+      const replaced: unknown = one?.replaced;
+      return isId(one?.id) && typeof one?.value === 'string' && Array.isArray(replaced) && replaced.length > 0 && replaced.every(isId);
+    })
+  );
 }
 
 export interface FactMemoryPage {

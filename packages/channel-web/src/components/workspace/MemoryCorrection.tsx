@@ -25,18 +25,14 @@ import {
   type RefCallback,
   type RefObject,
 } from 'react';
-import { Announcer, Button, ConfirmAction, FormDialog, Inline, Notice, RadioGroup, Stack, Text, TextField } from '@project-ax/ui';
+import { Announcer, Button, ConfirmAction, FormDialog, Inline, Notice, Text, TextField } from '@project-ax/ui';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { takeResolutionFocus } from '@/lib/consent-focus';
+import type { SavedFix } from '@/lib/use-conversation-memory';
 import { workspaceApi, type FactMemoryStatement } from '@/lib/workspace-api';
 import { UNDO_WINDOW_MS } from '@/lib/workspace-types';
 import {
   MEMORY_FIX_FIELD_LABEL,
-  MEMORY_FIX_REASON_CHANGED,
-  MEMORY_FIX_REASON_CHANGED_HELPER,
-  MEMORY_FIX_REASON_LEGEND,
-  MEMORY_FIX_REASON_NEVER_RIGHT,
-  MEMORY_FIX_REASON_NEVER_RIGHT_HELPER,
   MEMORY_FIX_SAVE,
   MEMORY_FIX_SAVE_FAILED,
   MEMORY_FIX_TITLE,
@@ -58,7 +54,6 @@ import {
   memoryUndoLabel,
   memoryUndoSecondsLeft,
   memoryUndoTime,
-  type MemoryFixReason,
   type MemoryVisibility,
 } from './memory-copy';
 
@@ -136,39 +131,31 @@ export function MemoryFixDialog({
    */
   outcomeLine?: RefObject<HTMLElement | null>;
   /**
-   * Called once the fix is saved, with the answer to "What happened?" and
-   * the fixed memory's new id and value. A fix writes a NEW row and closes
-   * the old one, so a surface that keeps the row on screen (the rail block,
-   * TASK-627) needs both to redraw it; the Memory tab just re-reads.
+   * Called once the fix is saved. It wrote a NEW row and closed the old one,
+   * so a surface that keeps the row on screen (the rail block, TASK-627) needs
+   * the new one to redraw it; the Memory tab just re-reads.
    */
-  onSaved: (reason: MemoryFixReason, saved: { id: string; value: string }) => void;
+  onSaved: (fix: SavedFix) => void;
 }) {
   const [value, setValue] = useState('');
-  const [reason, setReason] = useState<MemoryFixReason>('changed');
   const land = useLandOnOutcome(outcomeLine);
   const { disarm } = land;
 
   useEffect(() => {
     if (target !== null) {
       setValue(target.value);
-      // A new memory is a new question: never carry the last answer over.
-      setReason('changed');
       disarm();
     }
   }, [target, disarm]);
 
   async function save() {
     if (target === null) return;
-    const saved = await workspaceApi.correctMemory(agentId, {
-      id: target.id,
-      about: target.about,
-      relation: target.relation,
-      value,
-      reason,
-    });
+    const { saved } = await workspaceApi.correctMemory(agentId, { ids: [target.id], value });
+    // For one memory the server saves one, and it never answers with none.
+    const { id, value: said } = saved[0]!;
     // Armed before the close: the landing runs from `onClosed`, once focus has gone back to the (by then detached) opener.
     land.arm();
-    onSaved(reason, { id: saved.id, value });
+    onSaved({ row: target, id, value: said, saved });
   }
 
   return (
@@ -186,18 +173,7 @@ export function MemoryFixDialog({
       errorMessage={() => MEMORY_FIX_SAVE_FAILED}
       onClosed={land.landNow}
     >
-      <Stack>
-        <TextField label={MEMORY_FIX_FIELD_LABEL} value={value} onChange={setValue} />
-        <RadioGroup
-          label={MEMORY_FIX_REASON_LEGEND}
-          value={reason}
-          onChange={setReason}
-          options={[
-            { value: 'changed', label: MEMORY_FIX_REASON_CHANGED, description: MEMORY_FIX_REASON_CHANGED_HELPER },
-            { value: 'never-right', label: MEMORY_FIX_REASON_NEVER_RIGHT, description: MEMORY_FIX_REASON_NEVER_RIGHT_HELPER },
-          ]}
-        />
-      </Stack>
+      <TextField label={MEMORY_FIX_FIELD_LABEL} value={value} onChange={setValue} />
     </FormDialog>
   );
 }
@@ -255,25 +231,14 @@ export function MemoryForgetDialog({
 }
 
 /**
- * A saved Fix: the row it corrected (`row`), and the row it wrote in that
- * row's place (`id`, `value`). The receipt keeps both so Undo can name the two
- * rows `memory:uncorrect` needs, and a surface can redraw the old one.
- */
-export interface MemoryFix {
-  row: FactMemoryStatement;
-  id: string;
-  value: string;
-}
-
-/**
  * What just happened to a memory. One at a time: a new correction replaces the
  * previous receipt, the way a second approval replaces the first one's toast.
  */
 export type MemoryReceiptState =
   | { kind: 'forgotten'; row: FactMemoryStatement; since: number; status: 'idle' | 'undoing' }
   | { kind: 'undo-failed'; row: FactMemoryStatement; status: 'idle' | 'undoing' }
-  | { kind: 'updated'; fix: MemoryFix; since: number; status: 'idle' | 'undoing' }
-  | { kind: 'fix-undo-failed'; fix: MemoryFix; status: 'idle' | 'undoing' }
+  | { kind: 'updated'; fix: SavedFix; since: number; status: 'idle' | 'undoing' }
+  | { kind: 'fix-undo-failed'; fix: SavedFix; status: 'idle' | 'undoing' }
   | { kind: 'restored'; rowId: string; since: number }
   | { kind: 'fix-undone'; rowId: string; since: number };
 
@@ -354,7 +319,7 @@ export function useMemoryReceipt(
   agentId: string,
   onChanged: () => void,
   options?: {
-    onFixUndone?: (fix: MemoryFix) => void;
+    onFixUndone?: (fix: SavedFix) => void;
     /** Runs when a Fix's Undo didn't work, also if the surface has gone by then. Pass a stable function. */
     onFixUndoFailed?: () => void;
     /**
@@ -503,7 +468,7 @@ export function useMemoryReceipt(
     [start],
   );
   const updated = useCallback(
-    (fix: MemoryFix) => start((since) => ({ kind: 'updated', fix, since, status: 'idle' })),
+    (fix: SavedFix) => start((since) => ({ kind: 'updated', fix, since, status: 'idle' })),
     [start],
   );
 
@@ -548,7 +513,7 @@ export function useMemoryReceipt(
   );
 
   const undoFix = useCallback(
-    async (fix: MemoryFix) => {
+    async (fix: SavedFix) => {
       const held = holdsFocus();
       setReceipt((r) =>
         r !== null && (r.kind === 'updated' || r.kind === 'fix-undo-failed')
@@ -558,7 +523,7 @@ export function useMemoryReceipt(
       try {
         // `undone: false` means the fix was already taken back (a retry after
         // a lost response) — the old row IS in effect, so the receipt says so.
-        await workspaceApi.uncorrectMemory(agentId, { id: fix.id, restore: fix.row.id });
+        await workspaceApi.uncorrectMemory(agentId, { saved: fix.saved });
         landAfterUndo(held, fix.row.id, true);
         start((since) => ({ kind: 'fix-undone', rowId: fix.row.id, since }));
         onFixUndone?.(fix);
@@ -630,7 +595,7 @@ export function MemoryReceipt({
   /** `useMemoryReceipt().landings`: the hook reads focus and lands through these. */
   landings: MemoryLandings;
   onUndo: (row: FactMemoryStatement) => void;
-  onUndoFix: (fix: MemoryFix) => void;
+  onUndoFix: (fix: SavedFix) => void;
 }) {
   if (receipt.kind === 'restored' || receipt.kind === 'fix-undone') {
     // Said by the hook's `announcer`, not here (TASK-651): see `useMemoryReceipt`.

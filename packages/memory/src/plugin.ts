@@ -1,7 +1,6 @@
 import {
   MEMORY_PRE_CAPTURE_SUBSCRIBER_TIMEOUT_MS as CORE_MEMORY_PRE_CAPTURE_SUBSCRIBER_TIMEOUT_MS,
   PluginError,
-  isOutsiderTurn,
   parseModelRef,
   type AgentContext,
   type AgentContextSource,
@@ -24,6 +23,7 @@ import { CAPTURE_REFUSED_EVENT, captureCheck } from './capture.js';
 import { deriveSlot, SLOTS } from './slots.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 import {
+  CHANGE_FAILED_EVENT,
   NO_CREDENTIAL_EVENT,
   OBSERVER_FAILED_EVENT,
   OBSERVER_RUN_EVENT,
@@ -78,14 +78,16 @@ import {
   selectProfileRows,
 } from './profile.js';
 import { formatEvidenceWhen } from './evidence.js';
-import { AUTH_GET_USER_HOOK, memberLabels, subjectText, TEAMS_IS_MEMBER_HOOK } from './member-names.js';
+import { AUTH_GET_USER_HOOK, subjectTexts, TEAMS_IS_MEMBER_HOOK } from './member-names.js';
 import { MEMORY_RECALL_TOOL_HOOK, registerMemoryRecall, registerMemoryUse } from './recall-tool.js';
 import { MEMORY_NOTE_TOOL_HOOK, registerMemoryNote } from './note-tool.js';
 import {
+  isStorable,
   MEMORY_FIX_TOOL_HOOK,
   MEMORY_FORGET_TOOL_HOOK,
   registerMemoryFix,
   registerMemoryForget,
+  withoutLabel,
   type CorrectFn,
 } from './change-tools.js';
 import {
@@ -105,6 +107,8 @@ import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type Untruste
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
 import { NOTE_HOOKS, readNotes } from './forgotten-notes.js';
+import { statesNegation } from './negation.js';
+import { inWriteOrder } from './write-order.js';
 import {
   createMemoryExporter,
   MEMORY_EXPORT_FLUSH_HOOK,
@@ -165,13 +169,13 @@ export const MEMORY_FORGET_HOOK = 'memory:forget';
  */
 export const MEMORY_UNFORGET_HOOK = 'memory:unforget';
 /**
- * Undo for a Fix (TASK-634) — takes the Fix's new row back and puts the fixed
- * row back exactly as it was. See `MemoryUncorrectInput`.
+ * Undo for a correction: takes the new rows back and puts the ones they
+ * replaced back exactly as they were. See `MemoryUncorrectInput`.
  */
 export const MEMORY_UNCORRECT_HOOK = 'memory:uncorrect';
 /**
- * A person's Fix, carrying WHY the old value was wrong — see
- * `MemoryCorrectInput`. Provenance: human, by hook.
+ * What a person says instead of one or more memories. See `MemoryCorrectInput`.
+ * Provenance: human, by hook.
  */
 export const MEMORY_CORRECT_HOOK = 'memory:correct';
 /**
@@ -526,6 +530,36 @@ function requireNonEmptyString(value: unknown, field: string, hookName: string):
     throw invalid(`${field} must be a non-empty string`, hookName);
   }
   return value;
+}
+
+/** How many memories one correction takes, and its Undo. */
+const MAX_CORRECTED = 20;
+
+/** Exactly these fields. An older caller is refused, not half understood. */
+function requireFields(input: unknown, fields: readonly string[], hookName: string): Record<string, unknown> {
+  if (
+    input === null ||
+    typeof input !== 'object' ||
+    Array.isArray(input) ||
+    Object.keys(input).some((key) => !fields.includes(key))
+  ) {
+    throw invalid(`pass ${fields.join(' and ')}, and nothing else`, hookName);
+  }
+  return input as Record<string, unknown>;
+}
+
+function requireSome(value: unknown, field: string, hookName: string): unknown[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_CORRECTED) {
+    throw invalid(`${field} must be a list of 1 to ${MAX_CORRECTED}`, hookName);
+  }
+  // `Array.from` fills a hole, which a check of each would skip.
+  return Array.from(value as unknown[]);
+}
+
+/** Each id once. */
+function requireIds(value: unknown, field: string, hookName: string): string[] {
+  const ids = requireSome(value, field, hookName);
+  return [...new Set(ids.map((id, i) => requireNonEmptyString(id, `${field}[${i}]`, hookName)))];
 }
 
 /**
@@ -1172,26 +1206,9 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             }
           }
           const visibleIds = new Set(page.map((row) => row.id));
-          // The person talking, rendered `you`. In an outsider's turn
-          // (TASK-1204) that is never the caller: the turn runs as the
-          // requester who answers for the channel. So there no row is `you`,
-          // and the requester's key reads as any other member's. On a team
-          // agent an outsider's turn reads every row (TASK-1209), the
-          // requester's own included, so this is what keeps their memory
-          // from reading as the person talking.
-          // (`about: 'user'` and `profile: true` above still mean the caller's
-          // own key: only owner routes send them.)
-          const ownSubject = isOutsiderTurn(ctx) ? undefined : rewriteSpeaker(SPEAKER_SUBJECT, ownerUserId);
-          // Every other member's key on this page, by their display name
-          // (TASK-1209): only on an agent whose memory is shared (a team
-          // agent, or a personal agent shared with other people, TASK-1248),
-          // only in a turn whose recall reads everything, only for someone
-          // who can use the agent now, and never failing the read. The
-          // caller (`ownSubject`) is asked too when another member key is on
-          // the page, only so a teammate who takes their name reads "a
-          // teammate" (TASK-1213). Empty on a Just-me agent, which asks
-          // nobody.
-          const labels = await memberLabels(bus, ctx, access, page.map((row) => row.about), ownSubject);
+          // How each subject reads. (`about: 'user'` and `profile: true` above
+          // still mean the caller's own key: only owner routes send them.)
+          const aboutText = await subjectTexts(bus, ctx, access, page.map((row) => row.about));
 
           // Per-answer conversation ordinals (design doc "Signal" section,
           // TASK-611): a copy of `page` sorted chronologically the same way
@@ -1230,14 +1247,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
                     : undefined;
               return {
                 ...mapped,
-                // Another person's speaker subject is `user:<their id>`; a
-                // caller is never handed that id. On an agent whose memory is
-                // shared a current member's reads as their display name where
-                // `memberLabels` has one; anyone else's, "a teammate". Only
-                // the caller's own key reads `you`.
-                aboutText:
-                  (row.about === ownSubject ? undefined : labels.get(row.about)) ??
-                  subjectText(row.about, ownSubject),
+                aboutText: aboutText(row.about),
                 // No until suffix: `closure` owns closure, and a "→ superseded"
                 // beside a Forgotten badge is the contradiction TASK-526 fixed.
                 whenText: formatEvidenceWhen({ when: mapped.when }, asOf),
@@ -1276,9 +1286,87 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       );
 
       // ---------------------------------------------------------------
-      // One statement saved on purpose, shared by memory:remember and a Fix.
-      // Validates its own fields; the caller has already refused privilege
-      // fields and resolved access, and says whose write it is.
+      // Statements saved on purpose, in one batch: all of them or none. The
+      // caller has checked them and resolved access, and says whose write it
+      // is. Answers their ids, in order.
+      // ---------------------------------------------------------------
+      const recordAll = async (
+        ctx: AgentContext,
+        access: MemoryAccess,
+        statements: ReadonlyArray<{ about: string; relation: string; value: string; when: string; slot?: string }>,
+        hookName: string,
+        provenance: 'agent' | 'human',
+        speakerNames?: readonly string[],
+      ): Promise<string[]> => {
+        // `recordFacts`, like every engine write here: it stamps the turn's
+        // audience on the statement (TASK-1091). In a turn that isn't
+        // private it refuses, before anything is written, a statement the
+        // speaker rule doesn't file as written: in a turn that keeps the
+        // rule, the rewritten speaker below included. Handed the access
+        // already resolved, so it knows whose memory this is (TASK-1204).
+        const raw = await recordFacts<EngineRecordOutput>(
+          bus,
+          ctx,
+          access,
+          FACTS_RECORD_HOOK,
+          {
+            // No `batchKey`. Idempotency keys exist because `chat:end` can
+            // fire twice on the same dialogue; a person pressing "remember"
+            // twice means it twice, and dedup here would silently discard
+            // the second one.
+            statements: statements.map(({ about, slot, ...said }) => ({
+              ...said,
+              about: rewriteSpeaker(about, access.userId),
+              // The supersession key. OMITTED, not nulled, when there is none:
+              // `FactStatementInput.slot` is optional and absent means "no
+              // slot" — stored, retrievable, inert. Sending `slot: null` would
+              // be a different (and unsupported) claim.
+              //
+              // Most relations land here with no slot and that is the
+              // measured baseline, not a gap: a false positive
+              // (`visited` -> `lives_in`) CLOSES a true fact and no read
+              // path recovers it, while a false negative merely leaves two
+              // rows. See `slots.ts` for the rung-0 numbers that killed the
+              // embedding half.
+              //
+              // Never `PENDING_SLOT` either — and here it is unreachable
+              // rather than merely declined, because `deriveSlot` is a
+              // synchronous table lookup with no producer to be unavailable.
+              ...(slot !== undefined ? { slot } : {}),
+              // The provenance rule: `human` from the hooks a person's own
+              // write comes through (`memory:remember`, `memory:correct`),
+              // which hardcode it. `memory_fix` picks its own. Nothing
+              // reachable from a payload can change it.
+              provenance,
+              ownerUserId: access.userId,
+              // Provenance only, never a retrieval key — and absent
+              // rather than faked when the turn has no conversation
+              // (a canary, an admin probe) or is a routine run
+              // (`conversationOf`, TASK-616).
+              ...conversationField(ctx),
+            })),
+          },
+          speakerNames,
+        );
+
+        const result = requireEngineResult(raw, hookName, FACTS_RECORD_HOOK);
+        return statements.map((_, i) => {
+          const id = result.records?.[i]?.id;
+          if (typeof id !== 'string' || id === '') {
+            throw new PluginError({
+              code: 'invalid-return',
+              plugin: PLUGIN_NAME,
+              hookName,
+              message: `${FACTS_RECORD_HOOK} recorded no statement for one it was sent`,
+            });
+          }
+          return id;
+        });
+      };
+
+      // ---------------------------------------------------------------
+      // One of them, shared by memory:remember and memory_fix. Validates its
+      // own fields; the caller has already refused privilege fields.
       // ---------------------------------------------------------------
       const recordOne = async (
         ctx: AgentContext,
@@ -1288,8 +1376,6 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         provenance: 'agent' | 'human',
         speakerNames?: readonly string[],
       ): Promise<string> => {
-        const ownerUserId = access.userId;
-
         const about = requireNonEmptyString(input?.about, 'about', hookName);
         const relation = requireNonEmptyString(input?.relation, 'relation', hookName);
         const value = requireNonEmptyString(input?.value, 'value', hookName);
@@ -1307,75 +1393,10 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         // takes a slot it is given (design §3.3/§3.5) and has no vocabulary
         // of its own. Cannot throw and cannot reach a network — see
         // `deriveSlot`.
-        const slot = deriveSlot(relation);
-
-        // `recordFacts`, like every engine write here: it stamps the turn's
-        // audience on the statement (TASK-1091). In a turn that isn't
-        // private it refuses, before anything is written, a statement the
-        // speaker rule doesn't file as written: in a turn that keeps the
-        // rule, the rewritten speaker below included. Handed the access
-        // already resolved, so it knows whose memory this is (TASK-1204).
-        const raw = await recordFacts<EngineRecordOutput>(
-          bus,
-          ctx,
-          access,
-          FACTS_RECORD_HOOK,
-          {
-            // No `batchKey`. Idempotency keys exist because `chat:end` can
-            // fire twice on the same dialogue; a person pressing "remember"
-            // twice means it twice, and dedup here would silently discard
-            // the second one.
-            statements: [
-              {
-                about: rewriteSpeaker(about, ownerUserId),
-                relation,
-                value,
-                when,
-                // The derived supersession key. OMITTED, not nulled, when
-                // the relation has no slot: `FactStatementInput.slot` is
-                // optional and absent means "no slot" — stored, retrievable,
-                // inert. Sending `slot: null` would be a different (and
-                // unsupported) claim.
-                //
-                // Most relations land here with no slot and that is the
-                // measured baseline, not a gap: a false positive
-                // (`visited` -> `lives_in`) CLOSES a true fact and no read
-                // path recovers it, while a false negative merely leaves two
-                // rows. See `slots.ts` for the rung-0 numbers that killed the
-                // embedding half.
-                //
-                // Never `PENDING_SLOT` either — and here it is unreachable
-                // rather than merely declined, because `deriveSlot` is a
-                // synchronous table lookup with no producer to be unavailable.
-                ...(slot !== null ? { slot } : {}),
-                // The provenance rule: `human` from the hooks a person's own
-                // write comes through (`memory:remember`, `memory:correct`),
-                // which hardcode it. `memory_fix` picks its own. Nothing
-                // reachable from a payload can change it.
-                provenance,
-                ownerUserId,
-                // Provenance only, never a retrieval key — and absent
-                // rather than faked when the turn has no conversation
-                // (a canary, an admin probe) or is a routine run
-                // (`conversationOf`, TASK-616).
-                ...conversationField(ctx),
-              },
-            ],
-          },
-          speakerNames,
-        );
-
-        const result = requireEngineResult(raw, hookName, FACTS_RECORD_HOOK);
-        const id = result.records?.[0]?.id;
-        if (typeof id !== 'string' || id === '') {
-          throw new PluginError({
-            code: 'invalid-return',
-            plugin: PLUGIN_NAME,
-            hookName,
-            message: `${FACTS_RECORD_HOOK} recorded no statement for a single-statement batch`,
-          });
-        }
-        return id;
+        const slot = deriveSlot(relation) ?? undefined;
+        const statement = { about, relation, value, when, ...(slot !== undefined ? { slot } : {}) };
+        const [id] = await recordAll(ctx, access, [statement], hookName, provenance, speakerNames);
+        return id!;
       };
 
       // ---------------------------------------------------------------
@@ -1395,15 +1416,13 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       );
 
       // ---------------------------------------------------------------
-      // A Fix, with WHY the old memory was wrong. The body of
-      // `memory:correct`, and what `memory_fix` is handed. `trusted` is this
-      // plugin's own word and never comes from a payload.
+      // The agent's fix of one memory, with WHY it was wrong: what
+      // `memory_fix` is handed. `trusted` is this plugin's own word and never
+      // comes from a payload.
       // ---------------------------------------------------------------
       const correct: CorrectFn = async (ctx, access, input, trusted) => {
         // Everything is validated BEFORE the retract, so a refused call
-        // has written nothing. `when` is not a field of the hook: a
-        // correction is true from now, unless this plugin's own caller
-        // says otherwise.
+        // has written nothing.
         const id = requireNonEmptyString(input?.id, 'id', MEMORY_CORRECT_HOOK);
         requireNonEmptyString(input?.about, 'about', MEMORY_CORRECT_HOOK);
         requireNonEmptyString(input?.relation, 'relation', MEMORY_CORRECT_HOOK);
@@ -1435,8 +1454,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           // the retract stands and the error propagates. A retry converges —
           // the second retract is a no-op on a row no longer active. The one
           // refusal a retry can't clear is `recordFacts` refusing a person in
-          // a shared turn (TASK-1091): the owner routes' ctx carries no
-          // audience, and `memory_fix` checks for it before it calls this.
+          // a shared turn (TASK-1091), and `memory_fix` checks for it before
+          // it calls this.
           const newId = await recordOne(
             ctx,
             access,
@@ -1491,8 +1510,140 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       };
 
       // ---------------------------------------------------------------
-      // memory:correct — a person's own Fix. Provenance: human.
+      // Take a correction back: each new row is retracted, and what it
+      // replaced opens again as the SAME row, in one transaction per new row.
+      // Nothing is recorded. Unforget cannot do this: a replaced row is not a
+      // retraction, and forgetting the new row alone re-opens an old row in a
+      // slot but never one without. Answers whether any was taken back.
+      //
+      // The SAME scope `memory:forget` sends: whoever could forget the new
+      // rows can take them back; a foreign id is refused by not taking effect.
       // ---------------------------------------------------------------
+      const takeBack = async (
+        ctx: AgentContext,
+        access: MemoryAccess,
+        saved: MemoryUncorrectInput['saved'],
+        hookName: string,
+      ): Promise<boolean> => {
+        let undone = false;
+        try {
+          for (const { id, replaced } of saved) {
+            const raw = await bus.call<unknown, { reverted?: unknown; restored?: unknown } | null>(
+              FACTS_REVERT_HOOK,
+              ctx,
+              { id, restore: replaced, ...memoryReadScope(access) },
+            );
+            const result = requireEngineResult(raw, hookName, FACTS_REVERT_HOOK);
+            if (
+              !Array.isArray(result.reverted) ||
+              result.reverted.some((v) => typeof v !== 'string') ||
+              !Array.isArray(result.restored) ||
+              result.restored.some((v) => typeof v !== 'string')
+            ) {
+              throw new PluginError({
+                code: 'invalid-return',
+                plugin: PLUGIN_NAME,
+                hookName,
+                message: `${FACTS_REVERT_HOOK} returned no reverted/restored lists`,
+              });
+            }
+            if (result.reverted.length > 0) undone = true;
+          }
+        } finally {
+          // Even when a later one failed: the files must not keep the others.
+          if (undone) onFactsChanged(ctx);
+        }
+        return undone;
+      };
+
+      // ---------------------------------------------------------------
+      // memory:correct — what a person says instead of these memories.
+      // Provenance: human.
+      // ---------------------------------------------------------------
+      const correctAll = async (
+        ctx: AgentContext,
+        access: MemoryAccess,
+        ids: readonly string[],
+        value: string,
+      ): Promise<MemoryCorrectOutput> => {
+        const live = (await readAllRows(bus, ctx, access)).filter((row) => row.until === undefined);
+        const olds = ids.flatMap((id) => live.find((row) => row.id === id) ?? []);
+        if (olds.length < ids.length) {
+          // The same words for a closed, an unknown and another person's id.
+          throw invalid('every id must be a memory that is in use', MEMORY_CORRECT_HOOK);
+        }
+
+        const inSlot = new Map<string, ExportFact[]>();
+        for (const row of olds) {
+          if (row.slot === undefined) continue;
+          const key = JSON.stringify([row.about, row.slot]);
+          inSlot.set(key, [...(inSlot.get(key) ?? []), row]);
+        }
+        const loose = olds.filter((row) => row.slot === undefined);
+        const groups = inSlot.size > 0 ? [...inSlot.values()] : [loose];
+
+        const aboutText = await subjectTexts(bus, ctx, access, olds.map((row) => row.about));
+        const now = Date.now();
+        const news = groups.map((group, i) => {
+          const model = newestOf(group);
+          const { about, relation } = model;
+          const said = withoutLabel(value, { about, aboutText: aboutText(about), relation, value: model.value });
+          // In the slot of the old one. One without a slot can still have a
+          // label that has one, and then the new one is in it: not when it only
+          // says what is over, which must not end what is true now.
+          const slot = model.slot ?? (statesNegation(said) ? undefined : (deriveSlot(relation) ?? undefined));
+          const closes = i === 0 && inSlot.size > 0 ? [...group, ...loose] : group;
+          // Later than all that is live in that slot, named or not: one dated
+          // ahead would end the new one as it arrives.
+          const there = live.filter((row) => slot !== undefined && row.about === about && row.slot === slot);
+          const after = Date.parse(newestOf([...closes, ...there]).when) + 1;
+          return {
+            statement: {
+              about,
+              relation,
+              value: said,
+              when: new Date(Math.max(now, after)).toISOString(),
+              ...(slot !== undefined ? { slot } : {}),
+            },
+            replaced: ids.filter((id) => closes.some((row) => row.id === id)),
+          };
+        });
+
+        try {
+          const statements = news.map(({ statement }) => statement);
+          const newIds = await recordAll(ctx, access, statements, MEMORY_CORRECT_HOOK, 'human');
+          const saved = news.map(({ statement, replaced }, i) => ({ id: newIds[i]!, value: statement.value, replaced }));
+          if (loose.length > 0) {
+            try {
+              // The slot rule closed the ones in a slot. These are in no chain,
+              // so the first new one closes them.
+              await bus.call<unknown, unknown>(FACTS_SUPERSEDE_HOOK, ctx, {
+                ids: loose.map((row) => row.id),
+                by: saved[0]!.id,
+                ...memoryReadScope(access),
+              });
+            } catch (err) {
+              // Both would be in use now. Better none of it, so that trying
+              // again works. Should that fail too, both are: what they said is
+              // never lost.
+              await takeBack(ctx, access, saved, MEMORY_CORRECT_HOOK).catch((failure: unknown) => {
+                ctx.logger.warn(CHANGE_FAILED_EVENT, {
+                  agentId: ctx.agentId,
+                  path: 'correct',
+                  errorName: failure instanceof Error ? failure.name : typeof failure,
+                });
+              });
+              throw err;
+            }
+          }
+          return { saved };
+        } finally {
+          // Even when it failed: some of it may be saved, and the files must
+          // not keep the old ones.
+          onFactsChanged(ctx);
+        }
+      };
+
       bus.registerService<MemoryCorrectInput, MemoryCorrectOutput>(
         MEMORY_CORRECT_HOOK,
         PLUGIN_NAME,
@@ -1500,7 +1651,15 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           rejectPrivilegeFields(input, MEMORY_CORRECT_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
           assertMayChangeMemory(ctx, access, MEMORY_CORRECT_HOOK);
-          return correct(ctx, access, input, { provenance: 'human' });
+          const fields = requireFields(input, ['ids', 'value'], MEMORY_CORRECT_HOOK);
+          const ids = requireIds(fields.ids, 'ids', MEMORY_CORRECT_HOOK);
+          const value = requireNonEmptyString(fields.value, 'value', MEMORY_CORRECT_HOOK).trim();
+          if (!isStorable(value)) {
+            throw invalid('value is too long, or has a control character', MEMORY_CORRECT_HOOK);
+          }
+          // One after the other, so a second correction of the same memory
+          // sees that the first has closed it.
+          return inWriteOrder(bus, `memory:correct:${ctx.agentId}`, () => correctAll(ctx, access, ids, value));
         },
       );
 
@@ -1659,15 +1818,9 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       );
 
       // ---------------------------------------------------------------
-      // memory:uncorrect — Undo for a Fix (TASK-634). Provenance: UNCHANGED.
+      // memory:uncorrect — Undo for a correction (TASK-634), and for a fix
+      // the agent made. Provenance: UNCHANGED.
       // ---------------------------------------------------------------
-      //
-      // Nothing is recorded. The engine retracts the Fix's new row and
-      // re-opens the fixed one as the SAME row — in one transaction, whether
-      // the Fix said "it changed" (replaced, slotted or slot-less) or "it was
-      // never right" (a never-true retraction). Unforget cannot do this: a
-      // replaced row is not a retraction, and forgetting the new row alone
-      // re-opens a slotted old row but never a slot-less one.
       bus.registerService<MemoryUncorrectInput, MemoryUncorrectOutput>(
         MEMORY_UNCORRECT_HOOK,
         PLUGIN_NAME,
@@ -1675,34 +1828,15 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           rejectPrivilegeFields(input, MEMORY_UNCORRECT_HOOK);
           const access = await resolveMemoryAccess(bus, ctx);
           assertMayChangeMemory(ctx, access, MEMORY_UNCORRECT_HOOK);
-          const id = requireNonEmptyString(input?.id, 'id', MEMORY_UNCORRECT_HOOK);
-          const restore = requireNonEmptyString(input?.restore, 'restore', MEMORY_UNCORRECT_HOOK);
-
-          // The SAME scope `memory:forget` sends: whoever could forget the
-          // Fix's row can undo the Fix; a foreign id is refused by not taking
-          // effect.
-          const raw = await bus.call<unknown, { reverted?: unknown; restored?: unknown } | null>(
-            FACTS_REVERT_HOOK,
-            ctx,
-            { id, restore: [restore], ...memoryReadScope(access) },
-          );
-          const result = requireEngineResult(raw, MEMORY_UNCORRECT_HOOK, FACTS_REVERT_HOOK);
-          if (
-            !Array.isArray(result.reverted) ||
-            result.reverted.some((v) => typeof v !== 'string') ||
-            !Array.isArray(result.restored) ||
-            result.restored.some((v) => typeof v !== 'string')
-          ) {
-            throw new PluginError({
-              code: 'invalid-return',
-              plugin: PLUGIN_NAME,
-              hookName: MEMORY_UNCORRECT_HOOK,
-              message: `${FACTS_REVERT_HOOK} returned no reverted/restored lists`,
-            });
-          }
-          const undone = result.reverted.length > 0;
-          if (undone) onFactsChanged(ctx);
-          return { undone };
+          const fields = requireFields(input, ['saved'], MEMORY_UNCORRECT_HOOK);
+          const saved = requireSome(fields.saved, 'saved', MEMORY_UNCORRECT_HOOK).map((one, i) => {
+            const { id, replaced } = requireFields(one, ['id', 'replaced'], MEMORY_UNCORRECT_HOOK);
+            return {
+              id: requireNonEmptyString(id, `saved[${i}].id`, MEMORY_UNCORRECT_HOOK),
+              replaced: requireIds(replaced, `saved[${i}].replaced`, MEMORY_UNCORRECT_HOOK),
+            };
+          });
+          return { undone: await takeBack(ctx, access, saved, MEMORY_UNCORRECT_HOOK) };
         },
       );
 
@@ -2614,6 +2748,13 @@ async function readAllRows(
     if ([id, about, relation, value].some((field) => typeof field !== 'string')) return false;
     return !sharedOnly || audience === 'shared';
   });
+}
+
+/** The one dated last, and of two dated the same, the one saved last. */
+function newestOf(rows: readonly ExportFact[]): ExportFact {
+  const age = (a: ExportFact, b: ExportFact): number =>
+    Date.parse(a.when) - Date.parse(b.when) || Date.parse(a.recordedAt) - Date.parse(b.recordedAt);
+  return rows.reduce((newest, row) => (age(row, newest) > 0 ? row : newest));
 }
 
 /** The notes of erased rows that count where {@link readAllRows} would have read the row. */

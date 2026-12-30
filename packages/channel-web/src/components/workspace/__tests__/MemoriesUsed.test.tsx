@@ -6,6 +6,7 @@
  * instead of offering Fix again. Nothing half done goes when the list closes.
  */
 import { useState } from 'react';
+import { savedAs } from '@/test-utils/memory';
 import { freezeClock, NOON, thawClock } from '@/test-utils/time';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -20,7 +21,6 @@ import {
   MEMORY_FIX,
   MEMORY_FIX_FIELD_LABEL,
   MEMORY_FIX_HELPER_TEAM,
-  MEMORY_FIX_REASON_NEVER_RIGHT,
   MEMORY_FIX_TITLE,
   MEMORY_FIX_UNDO_FAILED,
   MEMORY_FIX_UNDONE,
@@ -54,6 +54,9 @@ vi.mock('@/lib/workspace-api', async () => {
 
 const correctMock = vi.mocked(workspaceApi.correctMemory);
 const uncorrectMock = vi.mocked(workspaceApi.uncorrectMemory);
+
+/** What a fix of Boston to Cambridge saved. */
+const SAVED = [{ id: 'mem-new', value: 'Cambridge', replaced: ['m1'] }];
 
 const boston: MemoryUsedStatement = {
   id: 'm1',
@@ -112,7 +115,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month
 beforeEach(() => {
   freezeClock();
   vi.clearAllMocks();
-  correctMock.mockResolvedValue({ id: 'mem-new' });
+  correctMock.mockImplementation(savedAs('mem-new'));
   uncorrectMock.mockResolvedValue({ undone: true });
 });
 
@@ -215,13 +218,7 @@ describe('MemoriesUsed', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 
     await waitFor(() =>
-      expect(correctMock).toHaveBeenCalledWith('a1', {
-        id: 'm1',
-        about: 'user:alice',
-        relation: 'lives_in',
-        value: 'Cambridge',
-        reason: 'changed',
-      }),
+      expect(correctMock).toHaveBeenCalledWith('a1', { ids: ['m1'], value: 'Cambridge' }),
     );
     expect(await screen.findByText(MEMORY_UPDATED)).toBeInTheDocument();
     await waitFor(() => expect(queryFixDialog()).toBeNull());
@@ -237,24 +234,6 @@ describe('MemoriesUsed', () => {
     await waitFor(() => expect(isChatKept()).toBe(false));
   });
 
-  it('"It was never right" flips the row to Fixed', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    render(<Memories used={used([boston])} />);
-    open();
-    fireEvent.click(await screen.findByRole('button', { name: memoryFixLabel('Boston') }));
-    const dialog = await fixDialog();
-    fireEvent.click(within(dialog).getByRole('radio', { name: MEMORY_FIX_REASON_NEVER_RIGHT }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() =>
-      expect(correctMock).toHaveBeenCalledWith('a1', expect.objectContaining({ reason: 'never-right' })),
-    );
-    await screen.findByText(MEMORY_UPDATED);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(11_000);
-    });
-    expect(screen.getByText(MEMORY_USED_SINCE.retracted)).toBeInTheDocument();
-  });
-
   it('Undo on the receipt takes the fix back, and the row offers Fix again (TASK-634)', async () => {
     render(<Memories used={used([boston])} />);
     open();
@@ -268,7 +247,7 @@ describe('MemoriesUsed', () => {
 
     fireEvent.click(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
     await waitFor(() =>
-      expect(uncorrectMock).toHaveBeenCalledWith('a1', { id: 'mem-new', restore: 'm1' }),
+      expect(uncorrectMock).toHaveBeenCalledWith('a1', { saved: SAVED }),
     );
     expect(await screen.findByText(MEMORY_FIX_UNDONE, VISIBLE)).toBeInTheDocument();
     expect(screen.queryByText(MEMORY_USED_SINCE.replaced)).toBeNull();
@@ -580,7 +559,7 @@ describe('MemoriesUsed — what closes the list, and what keeps it open', () => 
     // It opens at the receipt, which may be far down, and not at the first Fix: the time is running.
     await waitFor(() => expect(document.activeElement).toBe(screen.getByText(MEMORY_UPDATED)));
     press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
-    await waitFor(() => expect(uncorrectMock).toHaveBeenCalledWith('a1', { id: 'mem-new', restore: 'm1' }));
+    await waitFor(() => expect(uncorrectMock).toHaveBeenCalledWith('a1', { saved: SAVED }));
     expect(await screen.findByRole('button', { name: memoryFixLabel('Boston') })).toBeVisible();
   });
 

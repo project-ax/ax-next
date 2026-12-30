@@ -216,13 +216,10 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
         visibility={visibility}
         outcomeLine={receipt.landings.outcomeLine}
         onClose={() => setFixTarget(null)}
-        onSaved={(reason, saved) => {
+        onSaved={(fix) => {
           forgottenRef.current = null;
-          if (fixTarget !== null) {
-            const fix = { row: fixTarget, ...saved };
-            shared?.recordFix(fix, reason);
-            receipt.updated(fix);
-          }
+          shared?.recordFix(fix);
+          receipt.updated(fix);
           setFixTarget(null);
           bump();
         }}
@@ -319,8 +316,8 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
         <Text {...(current ? { landing: true, ref: rowRef(row.id) } : {})}>
           <Text role="meta" inline>{`${memorySubjectText(row)} — ${memorySlotText(row)}:`}</Text>{' '}
           {/*
-            A memory fixed with "It was never right" reads struck through: it was a mistake, not something that used
-            to be true. The Retracted badge beside it is what a screen reader hears.
+            A memory that was never right reads struck through: it was a mistake, not something that used to be true.
+            The Retracted badge beside it is what a screen reader hears.
           */}
           {row.closure === 'retracted' ? <s>{row.value}</s> : <Text inline>{row.value}</Text>}
         </Text>

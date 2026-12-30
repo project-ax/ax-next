@@ -7,6 +7,7 @@ import {
   BOB,
   engineRecall,
   engineRecord,
+  fixWithReason,
   makeMemoryHarness,
   type MemoryHarness,
 } from './harness.js';
@@ -139,13 +140,7 @@ describe('@ax/memory — memory:unforget', () => {
       value: 'Seattle',
       when: '2025-06-01T00:00:00Z',
     });
-    const { id: denver } = await harness.correct({
-      id: seattle,
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Denver',
-      reason: 'never-right',
-    });
+    const { id: denver } = await fixWithReason(harness, { id: seattle, relation: 'lives_in', value: 'Denver', reason: 'never-right' });
     expect((await history(harness)).get(seattle)!.closure).toBe('retracted');
 
     expect(await harness.unforget({ ids: [seattle] })).toEqual({ restored: [seattle] });

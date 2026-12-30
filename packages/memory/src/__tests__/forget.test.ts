@@ -1,7 +1,15 @@
 import type { AgentContext } from '@ax/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ALICE, BOB, engineRecord, makeMemoryHarness, type MemoryHarness } from './harness.js';
+import {
+  ALICE,
+  BOB,
+  engineRecord,
+  fixWithReason,
+  makeMemoryHarness,
+  undoOf,
+  type MemoryHarness,
+} from './harness.js';
 
 /**
  * Forget, when an older copy of the same fact exists.
@@ -271,13 +279,7 @@ describe('Forget finds the copies nothing had closed', () => {
     const newest = await lives(harness, 'Seattle', 3, by);
     await harness.forget({ ids: [newest] });
     await aMoment();
-    const denver = await harness.correct({
-      id: boston,
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Denver',
-      reason: 'never-right',
-    });
+    const denver = await fixWithReason(harness, { id: boston, relation: 'lives_in', value: 'Denver', reason: 'never-right' });
     expect(await active(harness)).toEqual(['Denver']);
 
     await harness.forget({ ids: [denver.id] });
@@ -386,8 +388,7 @@ describe('Undo puts everything back the way it was', () => {
     const h = harness;
     const older = await lives(h, 'Seattle', 1);
     await aMoment();
-    const fix = { id: older, about: 'user', relation: 'lives_in' };
-    const boston = await h.correct({ ...fix, value: 'Boston', reason: 'changed' });
+    const boston = await h.correct({ ids: [older], value: 'Boston' });
     await aMoment();
     const [newer] = (
       await engineRecord(h.bus, h.ctx(), [
@@ -405,9 +406,9 @@ describe('Undo puts everything back the way it was', () => {
     await aMoment();
     await h.forget({ ids: [newer!.id] });
     await aMoment();
-    await h.uncorrect({ id: boston.id, restore: older });
+    await h.uncorrect(undoOf(boston));
     await aMoment();
-    await h.correct({ ...fix, value: 'Denver', reason: 'never-right' });
+    await fixWithReason(h, { id: older, relation: 'lives_in', value: 'Denver', reason: 'never-right' });
     await aMoment();
 
     await h.unforget({ ids: [newer!.id] });
@@ -418,16 +419,11 @@ describe('Undo puts everything back the way it was', () => {
   it('Fix, Forget, Undo the Forget, Undo the Fix', async () => {
     harness = await makeMemoryHarness();
     const old = await lives(harness, 'seattle', 1);
-    const fixed = await harness.correct({
-      id: old,
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Seattle',
-      reason: 'changed',
-    });
-    await harness.forget({ ids: [fixed.id] });
-    await harness.unforget({ ids: [fixed.id] });
-    await harness.uncorrect({ id: fixed.id, restore: old });
+    const fixed = await harness.correct({ ids: [old], value: 'Seattle' });
+    const ids = fixed.saved.map((one) => one.id);
+    await harness.forget({ ids });
+    await harness.unforget({ ids });
+    await harness.uncorrect(undoOf(fixed));
     expect(await active(harness)).toEqual(['seattle']);
   });
 });

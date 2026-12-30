@@ -46,8 +46,6 @@ import { deriveSlot } from './slots.js';
 import { isCopyOf, saysGoneAgain, saysTheSame, wasNeverRight, type Forgotten } from './twins.js';
 import type {
   MemoryChange,
-  MemoryCorrectInput,
-  MemoryCorrectOutput,
   MemoryForgetInput,
   MemoryForgetOutput,
   MemoryUsedStatement,
@@ -76,18 +74,28 @@ export type MemoryChangeToolResult =
 /** Every row the caller may change, open and closed: plugin.ts's `readAllRows`. */
 type AllRowsFn = (ctx: AgentContext, access: MemoryAccess) => Promise<readonly ExportFact[]>;
 
+/** One memory the agent corrects, with why the old one was wrong. */
+export interface FixInput {
+  id: string;
+  about: string;
+  relation: string;
+  value: string;
+  reason: 'changed' | 'never-right';
+}
+
 /**
- * A Fix as plugin.ts makes it. `trusted` is what only this plugin may decide,
- * so it is no part of the `memory:correct` hook: whose word the new row is,
- * when it is true from if not now, and the names a `captureCheck` already
- * answered.
+ * A fix as plugin.ts makes it, answering the new row's id. `trusted` is what
+ * only this plugin may decide: whose word the new row is, when it is true from
+ * if not now, and the names a `captureCheck` already answered.
+ *
+ * Not the `memory:correct` hook, which is the person's own and gives no reason.
  */
 export type CorrectFn = (
   ctx: AgentContext,
   access: MemoryAccess,
-  input: MemoryCorrectInput,
+  input: FixInput,
   trusted: { provenance: 'agent' | 'human'; when?: string; speakerNames?: readonly string[] },
-) => Promise<MemoryCorrectOutput>;
+) => Promise<{ id: string }>;
 
 const MAX_IDS = 40;
 const MAX_ID_CHARS = 256;
@@ -209,10 +217,10 @@ function isId(v: unknown): v is string {
 
 /**
  * Whether the engines take this as a value: at most 8192 characters, and no
- * control characters but a tab or a new line. Asked here because a never-right
- * fix closes the old memory before an engine sees the new value.
+ * control characters but a tab or a new line. Asked before the write, because a
+ * never-right fix closes the old memory before an engine sees the new value.
  */
-function isStorable(value: string): boolean {
+export function isStorable(value: string): boolean {
   return value.length <= 8192 && !/[^\P{Cc}\t\n]/u.test(value);
 }
 
@@ -228,16 +236,20 @@ function labelOf(value: string): string[] {
 }
 
 /**
- * The new value without the label a model may write before it, though it is
- * told not to: "Fellside offsite city: Lisbon", where Lisbon was meant. A label
- * has only words of the memory's subject and relation. For the person's own,
- * those include `user`, from the key, and `you`, from the text.
+ * The new value without the label before it: "Fellside offsite city: Lisbon",
+ * where Lisbon was meant. A model may write one though it is told not to, and a
+ * person may leave the one a page shows. A label has only words of the memory's
+ * subject and relation. For the person's own, those include `user`, from the
+ * key, and `you`, from the text.
  *
  * Not when the old value starts the same way: then that is how this memory is
  * written. Nor when another label follows, as in "Rex: Monday, Miso: Tuesday":
  * then each belongs to its own part.
  */
-function withoutLabel(value: string, old: MemoryUsedStatement): string {
+export function withoutLabel(
+  value: string,
+  old: Pick<MemoryUsedStatement, 'about' | 'aboutText' | 'relation' | 'value'>,
+): string {
   const label = labelOf(value);
   const known = new Set(labelWords(`${old.about} ${old.aboutText ?? ''} ${old.relation}`));
   if (label.length === 0 || !label.every((word) => known.has(word))) return value;

@@ -68,7 +68,9 @@ async function takeBack(
       return { rest: left.length === ids.length ? rest : left };
     }
     case 'fixed': {
-      const { undone } = await workspaceApi.uncorrectMemory(agentId, { id: idOf(after), restore: idOf(before[0]) });
+      const { undone } = await workspaceApi.uncorrectMemory(agentId, {
+        saved: [{ id: idOf(after), replaced: [idOf(before[0])] }],
+      });
       return { hasWorked: undone };
     }
     case 'saved':

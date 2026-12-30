@@ -184,16 +184,21 @@ async function swap(env: Env, value: string, reason: 'changed' | 'never-right'):
 }
 
 /** A test that also reads the exported profile. */
-async function withFiles(run: (env: Env, profile: () => Promise<string>) => Promise<void>): Promise<void> {
+async function withFiles(
+  /** `profile` writes the files first, and `file` reads what is there. */
+  run: (env: Env, profile: () => Promise<string>, file: () => Promise<string>) => Promise<void>,
+): Promise<void> {
   const hostRoot = await mkdtemp(join(tmpdir(), 'ax-change-tools-'));
   try {
     const volume = { hostRoot, backing: { server: 'nfs.internal', exportPath: '/srv/ax/memory' } };
     const env = await setup({}, { exports: { debounceMs: 5, volume } });
-    await run(env, async () => {
+    const dir = join(hostRoot, volumeAgentKey(env.ctx().agentId), ...MEMORY_FACTS_EXPORT_ROOT.split('/'));
+    const file = (): Promise<string> => readFile(join(dir, 'profile.md'), 'utf-8');
+    const profile = async (): Promise<string> => {
       await env.h.bus.call(MEMORY_EXPORT_FLUSH_HOOK, env.ctx(), {});
-      const dir = join(hostRoot, volumeAgentKey(env.ctx().agentId), ...MEMORY_FACTS_EXPORT_ROOT.split('/'));
-      return readFile(join(dir, 'profile.md'), 'utf-8');
-    });
+      return file();
+    };
+    await run(env, profile, file);
   } finally {
     await harness?.teardown();
     harness = undefined;
@@ -533,19 +538,36 @@ describe('memory_fix', () => {
     ]);
   });
 
+  // A person can't say so on a page any more. Here they still can.
+  it('memory_fix still marks a memory as never right', async () => {
+    const env = await setup();
+    const boston = await save(env, 'Boston');
+    const seattle = await save(env, 'Seattle');
+    const recallId = await search(env, 'Seattle');
+    expect(await env.fix({ recallId, id: seattle, value: 'Denver', reason: 'never-right' })).toEqual(CORRECTED);
+
+    const { statements } = await env.h.recall({ about: 'user', activeOnly: false });
+    const rows = new Map(statements.map((s) => [s.value, s]));
+    expect(rows.get('Seattle')).toMatchObject({ id: seattle, closure: 'retracted' });
+    expect(rows.get('Seattle')).not.toHaveProperty('closedBy');
+    // It was never there, so the one before it was true until now.
+    expect(rows.get('Boston')).toMatchObject({ id: boston, closure: 'replaced', closedBy: rows.get('Denver')!.id });
+    expect(await shown(env)).toEqual(['Denver']);
+  });
+
   it.each(['changed', 'never-right'] as const)('a fix can be undone from its record (%s)', async (reason) => {
     const env = await setup();
     const id = await save(env, 'tea', 'likes');
     await env.fix({ recallId: await search(env, 'tea'), id, value: 'coffee', reason });
     const [change] = await env.changes();
 
-    expect(await env.h.uncorrect({ id: change!.after!.id, restore: change!.before[0]!.id })).toEqual({ undone: true });
+    expect(await env.h.uncorrect({ saved: [{ id: change!.after!.id, replaced: [change!.before[0]!.id] }] })).toEqual({ undone: true });
     expect(isOpen((await env.rows()).get('tea'))).toBe(true);
     expect(await env.changes()).toEqual([{ ...change, undone: true }]);
   });
 
-  // `memory:correct` closes the old row first when it was never right, and the
-  // write would then be refused, which loses the memory.
+  // A never-right fix closes the old row first, and the write would then be
+  // refused, which loses the memory.
   describe('a fix the turn may not save writes nothing', () => {
     /** Alice, a member, in a channel other people read. */
     const inChannel = { source: 'user', audience: 'shared' } as const;
@@ -656,6 +678,26 @@ describe('memory_fix', () => {
     expect(changes[0]).toMatchObject({ kind: 'fixed', before: [{ id }], after: { value: 'Lisbon' } });
   });
 
+  // The old value is out of memory by then, and the files must not keep it.
+  it.each([
+    ["wasn't saved", false],
+    ['was saved, though the answer was lost', true],
+  ])('a never-right fix whose new value %s still updates the files', async (_label, late) => {
+    await withFiles(async (env, profile, file) => {
+      const id = await save(env, 'Porto');
+      const recallId = await search(env, 'Porto');
+      expect(await profile()).toContain('Porto');
+      breakHooks(env, { 'memory:facts:record': { late } });
+      await env.fix({ recallId, id, value: 'Lisbon', reason: 'never-right' });
+
+      // No flush here: the fix itself has to ask for the update.
+      await vi.waitFor(async () => {
+        expect(await file()).not.toContain('Porto');
+        if (late) expect(await file()).toContain('Lisbon');
+      });
+    });
+  });
+
   it('a fix that saved the new value but left the old one says so, and can be undone', async () => {
     const env = await setup();
     const id = await save(env, 'tea', 'likes');
@@ -669,7 +711,7 @@ describe('memory_fix', () => {
     expect(isOpen(coffee)).toBe(true);
     expect(isOpen((await env.rows()).get('tea'))).toBe(true);
     expect(await env.changes()).toMatchObject([{ kind: 'fixed', before: [{ id }], after: { id: coffee.id } }]);
-    await env.h.uncorrect({ id: coffee.id, restore: id });
+    await env.h.uncorrect({ saved: [{ id: coffee.id, replaced: [id] }] });
     expect((await env.changes())[0]!.undone).toBe(true);
   });
 
@@ -846,7 +888,7 @@ describe("a fix beside the person's own memory of the same thing", () => {
     expect(await env.fix({ recallId: await search(env, 'Denver'), id: theirs, value: 'Boston', reason })).toEqual(CORRECTED);
     expect(await openRows(env)).toEqual(['Boston: human']);
     const [change] = await env.changes();
-    expect(await env.h.uncorrect({ id: change!.after!.id, restore: theirs })).toEqual({ undone: true });
+    expect(await env.h.uncorrect({ saved: [{ id: change!.after!.id, replaced: [theirs] }] })).toEqual({ undone: true });
     expect(await shown(env)).toContain('Denver');
   });
 
@@ -952,7 +994,7 @@ describe('a second fix of what the first one corrected', () => {
     expect(changes).toMatchObject([{ kind: 'fixed', before: [{ id: first }], after: { value: 'Austin' } }]);
     expect(changes[0]).not.toHaveProperty('final');
     // Both are back, as after the first fix alone.
-    expect(await env.h.uncorrect({ id: changes[0]!.after!.id, restore: first })).toEqual({ undone: true });
+    expect(await env.h.uncorrect({ saved: [{ id: changes[0]!.after!.id, replaced: [first] }] })).toEqual({ undone: true });
     expect((await openRows(env)).sort()).toEqual(['Denver: extracted', `Denver: ${was}`].sort());
   });
 
@@ -1059,7 +1101,7 @@ describe('a note of what a fix just saved', () => {
       expect(await env.changes()).toEqual(changes);
       const [fixed] = changes;
       expect(fixed).not.toHaveProperty('final');
-      expect(await env.h.uncorrect({ id: fixed!.after!.id, restore: id })).toEqual({ undone: true });
+      expect(await env.h.uncorrect({ saved: [{ id: fixed!.after!.id, replaced: [id] }] })).toEqual({ undone: true });
       expect(await openRows(env)).toEqual([`Seattle: ${was}`]);
       await env.h.teardown();
       harness = undefined;
@@ -1114,7 +1156,7 @@ describe('who a fixed memory is from', () => {
         const [change] = await env.changes();
         expect(change!.after).toMatchObject({ id: lisbon.id, savedBy: becomes === 'human' ? 'person' : 'agent' });
 
-        expect(await env.h.uncorrect({ id: lisbon.id, restore: id })).toEqual({ undone: true });
+        expect(await env.h.uncorrect({ saved: [{ id: lisbon.id, replaced: [id] }] })).toEqual({ undone: true });
         expect(await shown(env)).toEqual(['Porto']);
         expect((await env.rows()).get('Porto')!.provenance).toBe(was);
         expect((await env.changes())[0]!.undone).toBe(true);
@@ -1155,7 +1197,7 @@ describe('who a fixed memory is from', () => {
       const change = (await env.changes()).at(-1)!;
       expect(change.after).toMatchObject({ value: 'Porto', savedBy: 'person' });
 
-      expect(await env.h.uncorrect({ id: change.after!.id, restore: change.before[0]!.id })).toEqual({ undone: true });
+      expect(await env.h.uncorrect({ saved: [{ id: change.after!.id, replaced: [change.before[0]!.id] }] })).toEqual({ undone: true });
       expect(await shown(env)).toEqual(['Lisbon']);
       expect(await openRows(env)).toEqual(['Lisbon: agent']);
       expect(await profile()).toContain('Lisbon');
@@ -1311,7 +1353,7 @@ describe('who a fixed memory is from', () => {
     expect(old.neverTrue).toBeUndefined();
     expect(old.closedBy).toBe((await env.rows()).get('Lisbon')!.id);
     const [change] = await env.changes();
-    expect(await env.h.uncorrect({ id: change!.after!.id, restore: id })).toEqual({ undone: true });
+    expect(await env.h.uncorrect({ saved: [{ id: change!.after!.id, replaced: [id] }] })).toEqual({ undone: true });
     expect(await shown(env)).toEqual(['lisbon']);
   });
 

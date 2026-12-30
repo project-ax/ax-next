@@ -319,13 +319,11 @@ export function LearnedInChat({
         visibility={visibility}
         outcomeLine={receipt.landings.outcomeLine}
         onClose={() => setFixTarget(null)}
-        onSaved={(reason, { id, value }) => {
-          if (fixTarget !== null) {
-            // Through the shared ledger, so the memories under an answer show it too.
-            recordFix({ row: fixTarget, id, value }, reason);
-            setReceiptRowId(id);
-            receipt.updated({ row: fixTarget, id, value });
-          }
+        onSaved={(fix) => {
+          // Through the shared ledger, so the memories under an answer show it too.
+          recordFix(fix);
+          setReceiptRowId(fix.id);
+          receipt.updated(fix);
           setFixTarget(null);
         }}
       />

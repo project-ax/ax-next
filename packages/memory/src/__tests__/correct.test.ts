@@ -1,368 +1,439 @@
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { FACTS_RECORD_HOOK, FACTS_SUPERSEDE_HOOK, MEMORY_CORRECT_HOOK } from '../plugin.js';
-import type { MemoryCorrectInput, MemoryStatement } from '../types.js';
-import {
-  ALICE,
-  BOB,
-  engineRecall,
-  engineRecord,
-  makeMemoryHarness,
-  type MemoryHarness,
-} from './harness.js';
+import type { ExportFact } from '../export-render.js';
+import { scanFacts } from '../facts-scan.js';
+import { FACTS_RECORD_HOOK, FACTS_REVERT_HOOK, FACTS_SUPERSEDE_HOOK, MEMORY_CORRECT_HOOK } from '../plugin.js';
+import type { MemoryCorrectOutput } from '../types.js';
+import { ALICE, aMoment, BOB, engineRecord, makeMemoryHarness, undoOf, type MemoryHarness } from './harness.js';
+
+/**
+ * `memory:correct`: what a person says instead of one or more memories. Over
+ * the REAL sqlite engine: which memories are closed, and by what, is the two
+ * plugins together. All data is made up.
+ */
 
 let harness: MemoryHarness | undefined;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await harness?.teardown();
   harness = undefined;
 });
 
-// ---------------------------------------------------------------------------
-// memory:correct (TASK-624) — a person's Fix, with WHY the old value was wrong.
-//
-// 'changed'     → the plain human write; the slot rule closes a slotted old
-//                 row, and a slot-less one is closed BY the new row (TASK-632).
-// 'never-right' → retract the old row as never-true FIRST, then the same write,
-//                 so the (about, slot) chain re-settles around the mistake.
-//
-// Over the REAL sqlite engine: the property is the two plugins together.
-// ---------------------------------------------------------------------------
+const DAY = 24 * 60 * 60 * 1000;
+const JAN = '2025-01-01T00:00:00.000Z';
+const JUN = '2025-06-01T00:00:00.000Z';
+const nextWeek = (): string => new Date(Date.now() + 7 * DAY).toISOString();
 
-/** Boston (Jan) → Seattle (Jun), both person-saved into the `lives_in` slot. */
-async function bostonThenSeattle(h: MemoryHarness): Promise<{ boston: string; seattle: string }> {
-  const { id: boston } = await h.remember({
-    about: 'user',
-    relation: 'lives_in',
-    value: 'Boston',
-    when: '2025-01-01T00:00:00Z',
-  });
-  const { id: seattle } = await h.remember({
-    about: 'user',
-    relation: 'lives_in',
-    value: 'Seattle',
-    when: '2025-06-01T00:00:00Z',
-  });
-  return { boston, seattle };
+type Row = Parameters<typeof engineRecord>[2][number];
+
+/** One the agent noted about Alice, unless said otherwise. */
+const row = (relation: string, value: string, more: Partial<Row> = {}): Row => ({
+  about: `user:${ALICE}`,
+  relation,
+  value,
+  when: JAN,
+  provenance: 'agent',
+  ownerUserId: ALICE,
+  ...more,
+});
+
+/** Each in a call of its own, as they get in, and never two in one millisecond: those have no order. */
+async function store(h: MemoryHarness, ...rows: Row[]): Promise<string[]> {
+  const ids: string[] = [];
+  for (const one of rows) {
+    ids.push((await engineRecord(h.bus, h.ctx(), [one])).records[0]!.id);
+    await aMoment();
+  }
+  return ids;
 }
 
-async function history(h: MemoryHarness): Promise<Map<string, MemoryStatement>> {
-  const { statements } = await h.recall({ about: 'user', activeOnly: false, limit: 50 });
-  return new Map(statements.map((s) => [s.id, s]));
+/** Every row there is, whoever's it is. */
+async function all(h: MemoryHarness): Promise<Map<string, ExportFact>> {
+  return new Map((await scanFacts(h.bus, h.ctx(), {})).map((one) => [one.id, one]));
 }
 
-function correction(id: string, reason: MemoryCorrectInput['reason']): MemoryCorrectInput {
-  return { id, about: 'user', relation: 'lives_in', value: 'Denver', reason };
+async function open(h: MemoryHarness): Promise<string[]> {
+  return [...(await all(h)).values()].filter((one) => one.until === undefined).map((one) => one.id).sort();
 }
 
-describe('@ax/memory — memory:correct', () => {
-  it("'never-right' leaves Boston replaced BY Denver and Seattle retracted", async () => {
-    harness = await makeMemoryHarness();
-    const { boston, seattle } = await bostonThenSeattle(harness);
+/** The engine writes a call makes, in order. */
+function writes(h: MemoryHarness): () => Array<[string, unknown]> {
+  const spy = vi.spyOn(h.bus, 'call');
+  const hooks = [FACTS_RECORD_HOOK, FACTS_SUPERSEDE_HOOK, FACTS_REVERT_HOOK];
+  return () => spy.mock.calls.filter(([hook]) => hooks.includes(hook)).map(([hook, , input]) => [hook, input]);
+}
 
-    const { id: denver } = await harness.correct(correction(seattle, 'never-right'));
-
-    const rows = await history(harness);
-    expect(rows.size).toBe(3);
-    // Boston's validity runs straight to Denver: Seattle is not in the chain.
-    expect(rows.get(boston)).toMatchObject({ closure: 'replaced', closedBy: denver });
-    expect(rows.get(seattle)!.closure).toBe('retracted');
-    expect(rows.get(seattle)!.until).toBeDefined();
-    expect('closedBy' in rows.get(seattle)!).toBe(false);
-    const d = rows.get(denver)!;
-    expect(d).toMatchObject({ value: 'Denver', savedBy: 'person' });
-    expect(d.until).toBeUndefined();
-    expect('closure' in d).toBe(false);
-
-    // The active read shows only Denver.
-    const active = await harness.recall({ about: 'user' });
-    expect(active.statements.map((s) => s.id)).toEqual([denver]);
+/** Fail the next call of `hook`. With `late`, only once its work is done. */
+function breakOnce(h: MemoryHarness, hook: string, { late = false } = {}): void {
+  const real = h.bus.call.bind(h.bus);
+  let done = false;
+  vi.spyOn(h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+    if (name !== hook || done) return real(name, ctx, input);
+    done = true;
+    if (late) await real(name, ctx, input);
+    throw new Error('the store is away');
   });
+}
 
-  it("'changed' is the plain write: Seattle is replaced, not retracted", async () => {
-    harness = await makeMemoryHarness();
-    const { boston, seattle } = await bostonThenSeattle(harness);
+const ids = (out: MemoryCorrectOutput): string[] => out.saved.map((one) => one.id);
 
-    const { id: denver } = await harness.correct(correction(seattle, 'changed'));
+describe('memory:correct', () => {
+  it('one memory', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const [old] = await store(h, row('drives', 'a Civic'));
 
-    const rows = await history(harness);
-    expect(rows.get(seattle)).toMatchObject({ closure: 'replaced', closedBy: denver });
-    expect(rows.get(boston)).toMatchObject({ closure: 'replaced', closedBy: seattle });
-    expect([...rows.values()].some((r) => r.closure === 'retracted')).toBe(false);
-    expect(rows.get(denver)!.until).toBeUndefined();
-  });
+    const out = await h.correct({ ids: [old!], value: ' a Tesla ' });
 
-  it('a Forget still reads as forgotten, not retracted', async () => {
-    harness = await makeMemoryHarness();
-    const { seattle } = await bostonThenSeattle(harness);
-    await harness.forget({ ids: [seattle] });
-    expect((await history(harness)).get(seattle)!.closure).toBe('forgotten');
-  });
-
-  it('records the correction with provenance human', async () => {
-    harness = await makeMemoryHarness();
-    const { seattle } = await bostonThenSeattle(harness);
-    const { id } = await harness.correct(correction(seattle, 'never-right'));
-    const engine = await harness.bus.call<
-      { limit: number; activeOnly: boolean },
-      { statements: Array<{ id: string; provenance: string }> }
-    >('memory:facts:recall', harness.ctx(), { limit: 10, activeOnly: false });
-    expect(engine.statements.find((s) => s.id === id)?.provenance).toBe('human');
-  });
-
-  // `memory_fix` saves as the agent, but only through a function this plugin
-  // hands it. The hook is the person's own Fix and takes nobody's word on it.
-  it('is always the person\'s own write, and refuses a payload that says otherwise', async () => {
-    harness = await makeMemoryHarness();
-    const { records } = await engineRecord(harness.bus, harness.ctx(), [
-      {
-        about: `user:${ALICE}`,
-        relation: 'lives_in',
-        value: 'Boston',
-        when: '2025-01-01T00:00:00Z',
-        slot: 'lives_in',
-        provenance: 'extracted',
-        ownerUserId: ALICE,
-      },
-    ]);
-    const input = correction(records[0]!.id, 'changed');
-    await expect(harness.correct({ ...input, provenance: 'agent' } as never)).rejects.toMatchObject({
-      code: 'invalid-payload',
-    });
-
-    const { id } = await harness.correct(input);
-    expect((await history(harness)).get(id)).toMatchObject({ value: 'Denver', savedBy: 'person' });
-  });
-
-  it('never-right calls supersede (neverTrue, owner-scoped) BEFORE record; changed closes BY the new row AFTER it', async () => {
-    harness = await makeMemoryHarness();
-    const { seattle } = await bostonThenSeattle(harness);
-    const spy = vi.spyOn(harness.bus, 'call');
-
-    await harness.correct(correction(seattle, 'never-right'));
-    const engineWrites = (): Array<[string, unknown]> =>
-      spy.mock.calls
-        .filter(([hook]) => hook === FACTS_SUPERSEDE_HOOK || hook === FACTS_RECORD_HOOK)
-        .map(([hook, , payload]) => [hook as string, payload]);
-    expect(engineWrites().map(([h]) => h)).toEqual([FACTS_SUPERSEDE_HOOK, FACTS_RECORD_HOOK]);
-    expect(engineWrites()[0]![1]).toEqual({ ids: [seattle], neverTrue: true, ownerUserId: ALICE });
-
-    spy.mockClear();
-    const again = await harness.remember({ about: 'user', relation: 'lives_in', value: 'Austin' });
-    spy.mockClear();
-    const { id: fixed } = await harness.correct(correction(again.id, 'changed'));
-    expect(engineWrites().map(([h]) => h)).toEqual([FACTS_RECORD_HOOK, FACTS_SUPERSEDE_HOOK]);
-    // `by`, never `neverTrue`: a changed value is replaced, not retracted.
-    expect(engineWrites()[1]![1]).toEqual({ ids: [again.id], by: fixed, ownerUserId: ALICE });
-  });
-
-  // -------------------------------------------------------------------------
-  // TASK-632 — 'changed' on a SLOT-LESS row. Nothing in the slot rule can close
-  // a row that is in no chain, so before this the old value stayed active
-  // beside the new one. `drives` has no slot (see `slots.ts`).
-  // -------------------------------------------------------------------------
-
-  it("'changed' on a slot-less row closes it as replaced BY the new row", async () => {
-    harness = await makeMemoryHarness();
-    const { id: civic } = await harness.remember({
-      about: 'user',
-      relation: 'drives',
-      value: 'a Civic',
-      when: '2025-01-01T00:00:00Z',
-    });
-
-    const { id: tesla } = await harness.correct({
-      id: civic,
-      about: 'user',
+    expect(out).toEqual({ saved: [{ id: expect.any(String), value: 'a Tesla', replaced: [old] }] });
+    const rows = await all(h);
+    const saved = rows.get(ids(out)[0]!)!;
+    expect(saved).toMatchObject({
+      about: `user:${ALICE}`,
       relation: 'drives',
       value: 'a Tesla',
-      reason: 'changed',
+      provenance: 'human',
+      ownerUserId: ALICE,
     });
-
-    const rows = await history(harness);
-    expect(rows.get(civic)).toMatchObject({ closure: 'replaced', closedBy: tesla });
-    expect(rows.get(civic)!.until).toBeDefined();
-    expect(rows.get(tesla)!.until).toBeUndefined();
-    expect('closure' in rows.get(tesla)!).toBe(false);
-
-    const active = await harness.recall({ about: 'user' });
-    expect(active.statements.map((s) => s.id)).toEqual([tesla]);
-  });
-
-  it("'changed' leaves a slotted row in a DIFFERENT chain active, exactly as before", async () => {
-    harness = await makeMemoryHarness();
-    const { id: boston } = await harness.remember({
-      about: 'user',
-      relation: 'lives_in',
-      value: 'Boston',
-      when: '2025-01-01T00:00:00Z',
-    });
-
-    // The person rewrote the relation too: the new row is not in `lives_in`,
-    // so the slot rule does not close Boston, and the explicit close refuses a
-    // slotted row (its closure belongs to its chain).
-    const { id: fixed } = await harness.correct({
-      id: boston,
-      about: 'user',
-      relation: 'drives',
-      value: 'a Tesla',
-      reason: 'changed',
-    });
-
-    const rows = await history(harness);
-    expect(rows.get(boston)!.until).toBeUndefined();
-    expect('closure' in rows.get(boston)!).toBe(false);
-    expect(rows.get(fixed)!.until).toBeUndefined();
-  });
-
-  it("personal agent: 'changed' on another owner's slot-less id does not close it", async () => {
-    harness = await makeMemoryHarness();
-    const foreign = await engineRecord(harness.bus, harness.ctx(), [
-      {
-        about: `user:${BOB}`,
-        relation: 'drives',
-        value: 'a Civic',
-        when: '2025-01-01T00:00:00Z',
-        provenance: 'human',
-        ownerUserId: BOB,
-      },
-    ]);
-    const foreignId = foreign.records[0]!.id;
-
-    const { id } = await harness.correct(
-      { id: foreignId, about: 'user', relation: 'drives', value: 'a Tesla', reason: 'changed' },
-      harness.ctx({ userId: ALICE }),
-    );
-
-    const bobs = await engineRecall(harness.bus, harness.ctx(), {
-      limit: 10,
-      activeOnly: false,
-      ownerUserId: BOB,
-    });
-    expect(bobs.statements.map((s) => s.id)).toEqual([foreignId]);
-    expect(bobs.statements[0]!.until).toBeUndefined();
-    expect('closedBy' in bobs.statements[0]!).toBe(false);
-
-    const mine = await harness.recall({ about: 'user' }, harness.ctx({ userId: ALICE }));
-    expect(mine.statements.map((s) => [s.id, s.value])).toEqual([[id, 'a Tesla']]);
-  });
-
-  it("team agent: a member's 'changed' replaces a teammate-saved slot-less row", async () => {
-    harness = await makeMemoryHarness({}, { agent: { visibility: 'team' } });
-    const { id: seed } = await harness.remember(
-      { about: 'acme_corp', relation: 'stage', value: 'seed' },
-      harness.ctx({ userId: BOB }),
-    );
-    const { id: seriesB } = await harness.correct(
-      { id: seed, about: 'acme_corp', relation: 'stage', value: 'series B', reason: 'changed' },
-      harness.ctx({ userId: ALICE }),
-    );
-    const { statements } = await harness.recall(
-      { about: 'acme_corp', activeOnly: false },
-      harness.ctx({ userId: ALICE }),
-    );
-    expect(statements.find((s) => s.id === seed)).toMatchObject({
-      closure: 'replaced',
-      closedBy: seriesB,
-    });
-    expect(statements.find((s) => s.id === seriesB)!.until).toBeUndefined();
-  });
-
-  it.each([
-    ['reason missing', { id: 'x', about: 'user', relation: 'lives_in', value: 'Denver' }],
-    ['reason unknown', { id: 'x', about: 'user', relation: 'lives_in', value: 'Denver', reason: 'oops' }],
-    ['reason wrong type', { id: 'x', about: 'user', relation: 'lives_in', value: 'Denver', reason: true }],
-    ['id missing', { about: 'user', relation: 'lives_in', value: 'Denver', reason: 'changed' }],
-    ['id blank', { id: ' ', about: 'user', relation: 'lives_in', value: 'Denver', reason: 'never-right' }],
-    ['value blank', { id: 'x', about: 'user', relation: 'lives_in', value: '', reason: 'changed' }],
-    ['about missing', { id: 'x', relation: 'lives_in', value: 'Denver', reason: 'changed' }],
-    ['relation missing', { id: 'x', about: 'user', value: 'Denver', reason: 'changed' }],
-  ])('refuses %s as invalid-payload and writes nothing', async (_label, payload) => {
-    harness = await makeMemoryHarness();
-    const { boston, seattle } = await bostonThenSeattle(harness);
-    const hostile = { ...payload, ...('id' in payload && payload.id === 'x' ? { id: seattle } : {}) };
-    const spy = vi.spyOn(harness.bus, 'call');
-    await expect(harness.bus.call(MEMORY_CORRECT_HOOK, harness.ctx(), hostile)).rejects.toMatchObject({
-      code: 'invalid-payload',
-    });
-    expect(
-      spy.mock.calls.some(([hook]) => hook === FACTS_SUPERSEDE_HOOK || hook === FACTS_RECORD_HOOK),
-    ).toBe(false);
-    const rows = await history(harness);
-    expect([...rows.keys()].sort()).toEqual([boston, seattle].sort());
-    expect(rows.get(seattle)!.until).toBeUndefined();
-  });
-
-  it.each([
-    ['provenance', 'human'],
-    ['savedBy', 'person'],
-    ['ownerUserId', BOB],
-    ['agentId', 'agent-other'],
-    ['visibility', 'team'],
-  ])('refuses a payload carrying %s', async (field, value) => {
-    harness = await makeMemoryHarness();
-    const { seattle } = await bostonThenSeattle(harness);
-    await expect(
-      harness.bus.call(MEMORY_CORRECT_HOOK, harness.ctx(), {
-        ...correction(seattle, 'never-right'),
-        [field]: value,
-      }),
-    ).rejects.toThrow(new RegExp(`${field} is not a caller-settable field`));
-    const rows = await history(harness);
+    expect(saved.until).toBeUndefined();
+    expect(rows.get(old!)).toMatchObject({ value: 'a Civic', provenance: 'agent', closedBy: saved.id });
     expect(rows.size).toBe(2);
-    expect(rows.get(seattle)!.until).toBeUndefined();
   });
 
-  it("personal agent: never-right on another owner's id does not retract it, and the write still lands", async () => {
-    harness = await makeMemoryHarness();
-    const foreign = await engineRecord(harness.bus, harness.ctx(), [
-      {
-        about: `user:${BOB}`,
-        relation: 'lives_in',
-        value: 'Lisbon',
-        slot: 'lives_in',
-        when: '2025-01-01T00:00:00Z',
-        provenance: 'human',
-        ownerUserId: BOB,
-      },
+  it('two without a slot', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const olds = await store(
+      h,
+      row('allergic_to', 'peanuts', { when: JAN }),
+      row('avoids', 'peanut butter', { when: JUN }),
+    );
+
+    const out = await h.correct({ ids: olds, value: 'cashews' });
+
+    expect(out).toEqual({ saved: [{ id: expect.any(String), value: 'cashews', replaced: olds }] });
+    const rows = await all(h);
+    const [id] = ids(out);
+    // The words of the newest one, whichever was named first.
+    expect(rows.get(id!)).toMatchObject({ relation: 'avoids', value: 'cashews' });
+    for (const old of olds) expect(rows.get(old)!.closedBy).toBe(id);
+    expect(await open(h)).toEqual([id]);
+  });
+
+  it('two slots', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const [work, role] = await store(
+      h,
+      row('works_at', 'Fellside', { slot: 'works_at' }),
+      row('role', 'operations lead', { slot: 'role' }),
+    );
+
+    const out = await h.correct({ ids: [work!, role!], value: 'COO at Fellside' });
+
+    expect(out.saved).toEqual([
+      { id: expect.any(String), value: 'COO at Fellside', replaced: [work] },
+      { id: expect.any(String), value: 'COO at Fellside', replaced: [role] },
     ]);
-    const foreignId = foreign.records[0]!.id;
-
-    const { id } = await harness.correct(
-      { id: foreignId, about: 'user', relation: 'lives_in', value: 'Denver', reason: 'never-right' },
-      harness.ctx({ userId: ALICE }),
-    );
-
-    const bobs = await engineRecall(harness.bus, harness.ctx(), {
-      limit: 10,
-      activeOnly: false,
-      ownerUserId: BOB,
-    });
-    expect(bobs.statements.map((s) => s.id)).toEqual([foreignId]);
-    expect(bobs.statements[0]!.until).toBeUndefined();
-    expect('neverTrue' in bobs.statements[0]!).toBe(false);
-
-    const mine = await harness.recall({ about: 'user' }, harness.ctx({ userId: ALICE }));
-    expect(mine.statements.map((s) => [s.id, s.value])).toEqual([[id, 'Denver']]);
+    const rows = await all(h);
+    const [first, second] = ids(out);
+    expect(rows.get(first!)).toMatchObject({ relation: 'works_at', slot: 'works_at', provenance: 'human' });
+    expect(rows.get(second!)).toMatchObject({ relation: 'role', slot: 'role', provenance: 'human' });
+    expect(rows.get(work!)!.closedBy).toBe(first);
+    expect(rows.get(role!)!.closedBy).toBe(second);
+    expect(await open(h)).toEqual([first!, second!].sort());
   });
 
-  it('team agent: a member may retract a teammate-saved row as never-right', async () => {
-    harness = await makeMemoryHarness({}, { agent: { visibility: 'team' } });
-    const { id: wrong } = await harness.remember(
-      { about: 'acme_corp', relation: 'stage', value: 'seed' },
-      harness.ctx({ userId: BOB }),
+  it('two in one slot, and one without: one new memory, in the slot', async () => {
+    const h = (harness = await makeMemoryHarness());
+    // The person's own stands beside what a chat said later: that can't close it.
+    const [theirs, heard, loose] = await store(
+      h,
+      row('lives_in', 'Seattle', { slot: 'lives_in', provenance: 'human' }),
+      row('based_in', 'Tacoma', { slot: 'lives_in', when: JUN, provenance: 'extracted' }),
+      row('has_flat_in', 'Seattle', { when: nextWeek() }),
     );
-    const spy = vi.spyOn(harness.bus, 'call');
-    await harness.correct(
-      { id: wrong, about: 'acme_corp', relation: 'stage', value: 'series B', reason: 'never-right' },
-      harness.ctx({ userId: ALICE }),
+    expect(await open(h)).toEqual([theirs!, heard!, loose!].sort());
+
+    const out = await h.correct({ ids: [loose!, theirs!, heard!], value: 'Denver' });
+
+    expect(out.saved).toEqual([{ id: expect.any(String), value: 'Denver', replaced: [loose, theirs, heard] }]);
+    const rows = await all(h);
+    const [id] = ids(out);
+    expect(rows.get(id!)).toMatchObject({ relation: 'based_in', slot: 'lives_in' });
+    for (const old of [theirs!, heard!, loose!]) expect(rows.get(old)!.closedBy).toBe(id);
+    expect(await open(h)).toEqual([id]);
+  });
+
+  it('two subjects with the same slot: one new memory for each', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const olds = await store(
+      h,
+      row('lives_in', 'Seattle', { about: 'priya', slot: 'lives_in' }),
+      row('lives_in', 'Seattle', { about: 'tomas', slot: 'lives_in' }),
     );
-    const supersede = spy.mock.calls.find(([hook]) => hook === FACTS_SUPERSEDE_HOOK)!;
-    // Team scope: no owner filter, exactly as memory:forget sends it.
-    expect(supersede[2]).toEqual({ ids: [wrong], neverTrue: true });
-    const { statements } = await harness.recall(
-      { about: 'acme_corp', activeOnly: false },
-      harness.ctx({ userId: ALICE }),
+    const out = await h.correct({ ids: olds, value: 'Denver' });
+    expect(out.saved.map((one) => one.replaced)).toEqual(olds.map((id) => [id]));
+    const rows = await all(h);
+    expect(ids(out).map((id) => rows.get(id)!.about)).toEqual(['priya', 'tomas']);
+  });
+
+  it('leaves what was not named alone', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const [old, other, home] = await store(
+      h,
+      row('likes', 'tea'),
+      row('likes', 'cider'),
+      row('lives_in', 'Seattle', { slot: 'lives_in' }),
     );
-    expect(statements.find((s) => s.id === wrong)!.closure).toBe('retracted');
+    const out = await h.correct({ ids: [old!], value: 'coffee' });
+    expect(await open(h)).toEqual([...ids(out), other!, home!].sort());
+  });
+
+  describe('a memory dated ahead', () => {
+    it('one dated next week is still replaced', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const ahead = nextWeek();
+      const olds = await store(
+        h,
+        row('lives_in', 'Seattle', { slot: 'lives_in', when: ahead }),
+        row('drives', 'a Civic', { when: ahead }),
+      );
+      for (const old of olds) {
+        const out = await h.correct({ ids: [old], value: 'something else' });
+        const rows = await all(h);
+        const saved = rows.get(ids(out)[0]!)!;
+        expect(rows.get(old)!.closedBy).toBe(saved.id);
+        expect(saved.until).toBeUndefined();
+        expect(Date.parse(saved.when)).toBe(Date.parse(ahead) + 1);
+      }
+    });
+
+    it('one in the same slot that was not named does not end the new one', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const [heard, ahead] = await store(
+        h,
+        row('lives_in', 'Seattle', { slot: 'lives_in', provenance: 'agent' }),
+        row('lives_in', 'Tacoma', { slot: 'lives_in', provenance: 'extracted', when: nextWeek() }),
+      );
+      expect(await open(h)).toEqual([heard!, ahead!].sort());
+
+      const out = await h.correct({ ids: [heard!], value: 'Denver' });
+
+      // A slot has one value, and the person has just said it.
+      expect(out.saved).toMatchObject([{ replaced: [heard] }]);
+      expect(await open(h)).toEqual(ids(out));
+      // Their Undo brings both back.
+      expect(await h.uncorrect(undoOf(out))).toEqual({ undone: true });
+      expect(await open(h)).toEqual([heard!, ahead!].sort());
+    });
+
+    it('is saved as true from now otherwise', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const [old] = await store(h, row('drives', 'a Civic'));
+      const before = Date.now();
+      const out = await h.correct({ ids: [old!], value: 'a Tesla' });
+      const when = Date.parse((await all(h)).get(ids(out)[0]!)!.when);
+      expect(when).toBeGreaterThanOrEqual(before);
+      expect(when).toBeLessThanOrEqual(Date.now());
+    });
+  });
+
+  // A row that says what is over has no slot, though its label has one.
+  it('correcting what is over leaves what is true now', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const [over, home] = await store(
+      h,
+      row('lives_in', 'no longer in Boston'),
+      row('lives_in', 'Seattle', { slot: 'lives_in', when: JUN }),
+    );
+    const out = await h.correct({ ids: [over!], value: 'no longer in Tacoma' });
+    expect(await open(h)).toEqual([...ids(out), home!].sort());
+
+    // Said as what is true now, it is.
+    const now = await h.correct({ ids: ids(out), value: 'Denver' });
+    expect(await open(h)).toEqual(ids(now));
+    expect((await all(h)).get(ids(now)[0]!)).toMatchObject({ value: 'Denver', slot: 'lives_in' });
+  });
+
+  describe('takes the label off a value', () => {
+    it.each([
+      ['launch', 'renewal_date', 'April 1', 'Renewal date: April 3', 'April 3'],
+      ['priya', 'prefers', 'tea', 'Priya prefers: cider', 'cider'],
+      [`user:${ALICE}`, 'sister', 'Lena', 'You sister: Mina', 'Mina'],
+      ['launch', 'note', 'Bring slides', 'Deadline: March 19', 'Deadline: March 19'],
+    ])('%s, %s, "%s": "%s" is saved as "%s"', async (about, relation, old, value, left) => {
+      const h = (harness = await makeMemoryHarness());
+      const stored = await store(h, row(relation, old, { about }));
+      const out = await h.correct({ ids: stored, value });
+      expect(out.saved.map((one) => one.value)).toEqual([left]);
+      expect((await all(h)).get(ids(out)[0]!)!.value).toBe(left);
+    });
+
+    it("another member's name, on a shared agent", async () => {
+      const h = (harness = await makeMemoryHarness(
+        {},
+        {
+          agent: { visibility: 'team' },
+          authUser: (id) => ({ id, displayName: id === BOB ? 'Robin Miller' : 'Alex Reed' }),
+        },
+      ));
+      const stored = await store(h, row('prefers', 'tea', { about: `user:${BOB}`, ownerUserId: BOB }));
+      // The name is what the page shows for this memory.
+      const { statements } = await h.recall({});
+      expect(statements.map((one) => one.aboutText)).toEqual(['Robin Miller']);
+
+      const out = await h.correct({ ids: stored, value: 'Robin Miller prefers: cider' });
+      expect(out.saved.map((one) => one.value)).toEqual(['cider']);
+    });
+  });
+
+  describe('refuses, and writes nothing', () => {
+    it('a closed, unknown or foreign id among good ones', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const [good, forgotten, replaced, now, foreign] = await store(
+        h,
+        row('likes', 'tea'),
+        row('likes', 'cider'),
+        row('lives_in', 'Boston', { slot: 'lives_in', when: JAN }),
+        row('lives_in', 'Seattle', { slot: 'lives_in', when: JUN }),
+        row('likes', 'cocoa', { about: `user:${BOB}`, ownerUserId: BOB }),
+      );
+      await h.forget({ ids: [forgotten!] });
+      expect((await all(h)).get(replaced!)!.closedBy).toBe(now);
+      const before = await all(h);
+
+      const messages: string[] = [];
+      for (const bad of [forgotten!, replaced!, foreign!, 'no-such-memory']) {
+        const refused: { code: string; message: string } = await h
+          .correct({ ids: [good!, bad], value: 'coffee' })
+          .then(() => expect.unreachable(), (err) => err);
+        expect(refused.code).toBe('invalid-payload');
+        messages.push(refused.message);
+      }
+      // Whose it is, or whether it was ever there, is not said.
+      expect(new Set(messages).size).toBe(1);
+      expect(await all(h)).toEqual(before);
+    });
+
+    it.each<[string, (id: string) => unknown]>([
+      ['nothing', () => undefined],
+      ['no ids', () => ({ value: 'Denver' })],
+      ['an empty list', () => ({ ids: [], value: 'Denver' })],
+      ['ids that are no list', (id) => ({ ids: id, value: 'Denver' })],
+      ['a blank id', (id) => ({ ids: [id, ' '], value: 'Denver' })],
+      ['an id that is no text', (id) => ({ ids: [id, 7], value: 'Denver' })],
+      ['more than 20 ids', (id) => ({ ids: Array.from({ length: 21 }, () => id), value: 'Denver' })],
+      ['no value', (id) => ({ ids: [id] })],
+      ['an empty value', (id) => ({ ids: [id], value: ' \n ' })],
+      ['a value that is no text', (id) => ({ ids: [id], value: 7 })],
+      ['a value that is too long', (id) => ({ ids: [id], value: 'x'.repeat(8193) })],
+      ['a value with a control character', (id) => ({ ids: [id], value: 'Den\u0000ver' })],
+      ['the old shape', (id) => ({ id, about: 'user', relation: 'lives_in', value: 'Denver', reason: 'changed' })],
+      ['an old field: id', (id) => ({ ids: [id], value: 'Denver', id })],
+      ['an old field: about', (id) => ({ ids: [id], value: 'Denver', about: 'user' })],
+      ['an old field: relation', (id) => ({ ids: [id], value: 'Denver', relation: 'lives_in' })],
+      ['an old field: reason', (id) => ({ ids: [id], value: 'Denver', reason: 'changed' })],
+      ['a date', (id) => ({ ids: [id], value: 'Denver', when: JAN })],
+      ['whose word it is', (id) => ({ ids: [id], value: 'Denver', provenance: 'human' })],
+      ['whose memory it is', (id) => ({ ids: [id], value: 'Denver', ownerUserId: BOB })],
+      ['which agent', (id) => ({ ids: [id], value: 'Denver', agentId: 'agent-other' })],
+    ])('%s', async (_label, input) => {
+      const h = (harness = await makeMemoryHarness());
+      const [old] = await store(h, row('lives_in', 'Seattle', { slot: 'lives_in' }));
+      const before = await all(h);
+      const written = writes(h);
+
+      await expect(h.bus.call(MEMORY_CORRECT_HOOK, h.ctx(), input(old!))).rejects.toMatchObject({
+        code: 'invalid-payload',
+      });
+
+      expect(written()).toEqual([]);
+      expect(await all(h)).toEqual(before);
+    });
+  });
+
+  it('takes 20, and one named twice counts once', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const olds = await store(h, ...Array.from({ length: 19 }, (_, i) => row('likes', `tea ${i}`)));
+    const out = await h.correct({ ids: [...olds, olds[0]!], value: 'coffee' });
+    expect(out.saved.map((one) => one.replaced)).toEqual([olds]);
+    expect(await open(h)).toEqual(ids(out));
+  });
+
+  it('on a shared agent, replaces what someone else saved there', async () => {
+    const h = (harness = await makeMemoryHarness({}, { agent: { visibility: 'team' } }));
+    const [old] = await store(h, row('stage', 'seed', { about: 'acme_corp', ownerUserId: BOB }));
+    const out = await h.correct({ ids: [old!], value: 'series B' });
+    const rows = await all(h);
+    expect(rows.get(old!)!.closedBy).toBe(ids(out)[0]);
+    expect(rows.get(ids(out)[0]!)).toMatchObject({ about: 'acme_corp', ownerUserId: ALICE });
+  });
+
+  it('corrected in two tabs at once: the second is refused', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const [old] = await store(h, row('likes', 'tea'));
+    const [first, second] = await Promise.allSettled([
+      h.correct({ ids: [old!], value: 'coffee' }),
+      h.correct({ ids: [old!], value: 'cocoa' }),
+    ]);
+    expect(first.status).toBe('fulfilled');
+    expect(second).toMatchObject({ status: 'rejected', reason: { code: 'invalid-payload' } });
+    expect([...(await all(h)).values()].filter((one) => one.until === undefined).map((one) => one.value)).toEqual([
+      'coffee',
+    ]);
+  });
+
+  // What a person is left with. Never an old memory closed with nothing in its place.
+  describe('when the store fails', () => {
+    /** In two slots, and two without one. */
+    async function mixed(): Promise<{ h: MemoryHarness; olds: string[] }> {
+      const h = (harness = await makeMemoryHarness());
+      const olds = await store(
+        h,
+        row('works_at', 'Fellside', { slot: 'works_at' }),
+        row('role', 'operations lead', { slot: 'role' }),
+        row('runs', 'operations'),
+        row('reports_to', 'Dana'),
+      );
+      return { h, olds };
+    }
+
+    it('to save the new ones: the old ones stay as they were', async () => {
+      const { h, olds } = await mixed();
+      const before = await all(h);
+      breakOnce(h, FACTS_RECORD_HOOK);
+      await expect(h.correct({ ids: olds, value: 'COO at Fellside' })).rejects.toThrow('the store is away');
+      expect(await all(h)).toEqual(before);
+    });
+
+    it.each([false, true])('to close the ones without a slot: all of it is taken back (it was done: %s)', async (late) => {
+      const { h, olds } = await mixed();
+      breakOnce(h, FACTS_SUPERSEDE_HOOK, { late });
+      await expect(h.correct({ ids: olds, value: 'COO at Fellside' })).rejects.toThrow('the store is away');
+      vi.restoreAllMocks();
+      expect(await open(h)).toEqual([...olds].sort());
+
+      // So trying again works.
+      const out = await h.correct({ ids: olds, value: 'COO at Fellside' });
+      expect(await open(h)).toEqual(ids(out).sort());
+    });
+
+    it('and to take it back as well: the new ones are there, beside the old ones left open', async () => {
+      const { h, olds } = await mixed();
+      const real = h.bus.call.bind(h.bus);
+      vi.spyOn(h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+        if (name === FACTS_SUPERSEDE_HOOK) throw new Error('the store is away');
+        if (name === FACTS_REVERT_HOOK) throw new Error('and stays away');
+        return real(name, ctx, input);
+      });
+      // The first failure is the one that says what went wrong.
+      await expect(h.correct({ ids: olds, value: 'COO at Fellside' })).rejects.toThrow('the store is away');
+      vi.restoreAllMocks();
+      const rows = await all(h);
+      for (const old of olds) {
+        const { until, closedBy } = rows.get(old)!;
+        if (until !== undefined) expect(rows.get(closedBy!)).toMatchObject({ value: 'COO at Fellside' });
+      }
+      const values = [...rows.values()].filter((one) => one.until === undefined).map((one) => one.value);
+      expect(values.sort()).toEqual(['COO at Fellside', 'COO at Fellside', 'Dana', 'operations']);
+    });
   });
 });

@@ -504,6 +504,33 @@ export async function tellAgent(
   if (!out.ok) throw new Error(`memory_note refused: ${JSON.stringify(out)}`);
 }
 
+/** Long enough that the next write has a later time. */
+export const aMoment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 2));
+
+/** What Undo of this correction is sent. */
+export function undoOf(out: MemoryCorrectOutput): MemoryUncorrectInput {
+  return { saved: out.saved.map(({ id, replaced }) => ({ id, replaced })) };
+}
+
+/**
+ * Correct one memory and say why, which only `memory_fix` still does. Here it
+ * is the person's own word. `undo` is what Undo is sent.
+ */
+export async function fixWithReason(
+  h: Pick<MemoryHarness, 'bus' | 'ctx' | 'correct' | 'remember'>,
+  input: { id: string; about?: string; relation: string; value: string; reason: 'changed' | 'never-right' },
+  c: AgentContext = h.ctx(),
+): Promise<{ id: string; undo: MemoryUncorrectInput }> {
+  const { id: old, about = 'user', relation, value, reason } = input;
+  if (reason === 'changed') {
+    const out = await h.correct({ ids: [old], value }, c);
+    return { id: out.saved[0]!.id, undo: undoOf(out) };
+  }
+  await h.bus.call('memory:facts:supersede', c, { ids: [old], neverTrue: true });
+  const { id } = await h.remember({ about, relation, value }, c);
+  return { id, undo: { saved: [{ id, replaced: [old] }] } };
+}
+
 /** Find every captured line with this event name. */
 export function eventsNamed(logs: readonly LoggedEvent[], event: string): LoggedEvent[] {
   return logs.filter((line) => line.event === event);
