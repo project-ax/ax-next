@@ -207,7 +207,7 @@ export interface EraseReport { agents: number; erased: number; failed: number }
 /** One sweep over every agent. Never throws: an agent that fails is logged, counted, and tried again next time. */
 export function eraseForgotten(bus: HookBus, deps: { now: () => Date }): Promise<EraseReport>;
 ```
-- `MemoryPluginConfig` gains `erase?: { initialDelayMs?: number; intervalMs?: number }`, defaults 10 minutes and 24 hours, `intervalMs: 0` for off. Timers are `unref`ed and cleared in `shutdown`, which waits for a running sweep. One sweep at a time.
+- `MemoryPluginConfig` gains `erase?: { initialDelayMs?: number; intervalMs?: number }`, defaults 10 minutes and 24 hours, `intervalMs: 0` for off. Timers are `unref`ed and cleared in `shutdown`, which tells a running sweep to stop after the agent it is at, and waits for that beside the scheduler and the exporter, not before them: the kernel gives a plugin 10 seconds. One sweep at a time.
 - In `recall-receipts.ts`: `dropFromReceipts(bus, ctx, agentId, ids: ReadonlySet<string>): Promise<void>`. In `changes.ts`: `dropFromChanges(...)`, the same. Step 4 of the design adds a third for the sentences, called at the same place: keep one array of these in `erase.ts`.
 
 One agent, in this order:
