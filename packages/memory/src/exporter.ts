@@ -144,9 +144,17 @@ export function createMemoryExporter(bus: HookBus, config: MemoryExportConfig) {
   }
 
   return {
-    /** Delete the agent's files that still hold one of these values. */
-    removeHolding(agentId: string, values: readonly string[]): Promise<void> {
-      return inTurn(agentId, () => removeFilesHolding(config.volume, agentId, values));
+    /**
+     * Delete the agent's files that still hold one of these values, then run
+     * `then` before anything else may write them. An export that read the memory
+     * while the rows were being erased could write an older copy back.
+     * `then` must not wait for an export: it would wait for itself.
+     */
+    clearing<T>(agentId: string, values: readonly string[], then: () => Promise<T>): Promise<T> {
+      return inTurn(agentId, async () => {
+        await removeFilesHolding(config.volume, agentId, values);
+        return then();
+      });
     },
 
     /** Delete the files of an agent that is gone, and drop an export that is waiting for it. */

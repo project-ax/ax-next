@@ -737,6 +737,23 @@ describe('eraseForgotten', () => {
     ]);
   });
 
+  it('parses a stored snapshot once for the listing, however many agents are due', async () => {
+    const env = await setup();
+    env.agentIds.push(OTHER, 'agent-3');
+    for (const agentId of [AGENT, OTHER, 'agent-3']) {
+      await env.forget([await env.save('Quillfern', agentId)], agentId);
+    }
+    // Nothing of this one is due.
+    await env.snapshot([await env.save('Tinderbox', 'agent-4')], 'agent-4', 'conv-bystander');
+    const parse = vi.spyOn(JSON, 'parse');
+
+    expect((await env.sweep(31)).erased).toBe(3);
+
+    const theirs = parse.mock.calls.filter(([text]) => text.includes('"agentId":"agent-4"'));
+    // Its receipt and its list of changes.
+    expect(theirs).toHaveLength(2);
+  });
+
   it.each([
     'storage:list-prefix',
     'storage:delete',
@@ -1070,15 +1087,20 @@ describe('the /memory files', () => {
   it('are cleared of the older copies too, whose words differ', async () => {
     const env = await exporting();
     const fact = { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', ownerUserId: ALICE };
-    for (const [value, when] of [
-      ['quillfern', '2026-01-01T00:00:00Z'],
-      ['Marrowgate', '2026-02-01T00:00:00Z'],
-      ['Quillfern', '2026-03-01T00:00:00Z'],
-    ]) {
-      await engineRecord(env.h.bus, env.ctx(), [{ ...fact, value: value!, when: when! }]);
+    // Each journal holds the month a row was saved in. The copy, in another
+    // case, gets a file the forgotten words are not in.
+    for (const [value, when, saved] of [
+      ['quillfern', '2026-01-01T00:00:00Z', -60],
+      ['Marrowgate', '2026-02-01T00:00:00Z', 0],
+      ['Quillfern', '2026-03-01T00:00:00Z', 0],
+    ] as const) {
+      today(saved);
+      await engineRecord(env.h.bus, env.ctx(), [{ ...fact, value, when }]);
     }
     await env.flush();
-    expect(holding(await env.files(), 'quillfern')).not.toEqual([]);
+    const files = await env.files();
+    const older = holding(files, 'quillfern');
+    expect(older.filter((name) => !holding(files, 'Quillfern').includes(name))).not.toEqual([]);
     await env.forget([(await env.rows()).find((row) => row.until === undefined)!.id]);
 
     expect((await env.sweep(31)).erased).toBe(2);
@@ -1109,13 +1131,43 @@ describe('the /memory files', () => {
     const writing = exporter.flush(env.h.ctx());
     await vi.waitFor(() => expect(read).toBe(true));
     let removed = false;
-    const removing = exporter.removeHolding(AGENT, ['Quillfern']).then(() => (removed = true));
+    const removing = exporter.clearing(AGENT, ['Quillfern'], async () => {}).then(() => (removed = true));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(removed).toBe(false);
     release();
     await Promise.all([writing, removing]);
 
     expect(holding(await env.files(), 'Quillfern')).toEqual([]);
+  });
+
+  // An export reads the memory in pages. One that straddled the erase could write an older copy back.
+  it('are not written from the time they are cleared until the row is gone', async () => {
+    const env = await exporting();
+    const id = await env.note('user', 'Quillfern');
+    await env.flush();
+    await env.forget([id]);
+    const real = env.h.bus.call.bind(env.h.bus);
+    const order: string[] = [];
+    let looks = 0;
+    let asked: Promise<unknown> | undefined;
+    vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+      const sweeping = ctx.sessionId === 'memory-erase';
+      // The second reading of the sweep: the look again just before the erase.
+      if (sweeping && name === 'memory:facts:scan' && (input as { retracted?: true }).retracted && ++looks === 2) {
+        asked = env.flush();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!sweeping && name === 'memory:facts:scan') order.push('export reads');
+      const out = await real(name, ctx, input);
+      if (name === 'memory:facts:erase') order.push('erased');
+      return out as never;
+    });
+
+    expect((await env.sweep(31)).erased).toBe(1);
+    await asked;
+
+    expect(order[0]).toBe('erased');
+    expect(order).toContain('export reads');
   });
 
   it('keep a file that only holds a longer value', async () => {

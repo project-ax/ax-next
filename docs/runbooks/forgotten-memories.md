@@ -42,6 +42,10 @@ Remove by hand whatever that agent still has:
 | `deleted-changes` | the stored keys starting `memory:changes:` whose value has that `agentId` |
 | `deleted-files` | the agent's folder in the memory export volume |
 
+An agent deleted before this release keeps its folder and its snapshots, and
+nothing looks at them again. A host that dies in the middle of the clean-up logs
+nothing.
+
 In the two keys with `<agent id>` in them, the id is URL-encoded. The folder
 is named by a hash of the agent id. This prints it:
 

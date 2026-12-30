@@ -25,7 +25,8 @@ import { goneForGood, type Hide } from './twins.js';
  * can't be read stops that agent's turn before anything of theirs is erased.
  * The order is what makes a stop at any point safe: the note first, then the
  * snapshots and the files, then the row. No row is gone without its note.
- * (That holds for one sweep at a time, on one host.)
+ * (That holds for one sweep at a time, on one host.) From the files to the row
+ * it holds that agent's turn at them, so no export writes them in between.
  *
  * It acts as no person and asks `agents:resolve` nothing. Nothing here logs a
  * memory's text, a key, or an error's message, which may quote one.
@@ -54,7 +55,7 @@ export interface EraseReport {
 
 /** The exported `/memory` files (`exporter.ts`), on a host that has them. */
 export interface ExportFiles {
-  removeHolding(agentId: string, values: readonly string[]): Promise<void>;
+  clearing<T>(agentId: string, values: readonly string[], then: () => Promise<T>): Promise<T>;
   removeAgent(agentId: string): Promise<void>;
 }
 
@@ -195,20 +196,27 @@ async function eraseAgent(
     }
     at('snapshots');
     for (const drop of SNAPSHOT_DROPPERS) await drop(bus, ctx, ctx.agentId, ids, snapshots);
-    at('files');
-    await files?.removeHolding(ctx.agentId, gone.map((row) => row.value));
     // The store refuses open rows only, and an Undo can bring one back closed.
     // So look again just before the erase, and if one of them was undone, leave
     // the lot for the next sweep to work out.
-    at('recheck');
-    const still = new Map((await scanFacts(bus, ctx, { retracted: true })).map((row) => [row.id, row.until]));
-    if (toNote.some((row) => still.get(row.id) !== row.until)) {
+    const eraseUnlessUndone = async (): Promise<Set<string> | undefined> => {
+      at('recheck');
+      const still = new Map((await scanFacts(bus, ctx, { retracted: true })).map((row) => [row.id, row.until]));
+      if (toNote.some((row) => still.get(row.id) !== row.until)) return undefined;
+      at('erase');
+      return eraseIds(bus, ctx, [...ids]);
+    };
+    at('files');
+    const done =
+      files === undefined
+        ? await eraseUnlessUndone()
+        : await files.clearing(ctx.agentId, gone.map((row) => row.value), eraseUnlessUndone);
+    if (done === undefined) {
       await takeBack(toNote);
       log(0, 0, due.length);
       return 0;
     }
-    at('erase');
-    erased = await eraseIds(bus, ctx, [...ids]);
+    erased = done;
     notes = toNote.filter((row) => erased.has(row.id)).length;
     // One that is still there was undone meanwhile: no note for it.
     await takeBack(toNote.filter((row) => !erased.has(row.id)));

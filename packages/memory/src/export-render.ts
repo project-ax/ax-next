@@ -113,24 +113,49 @@ function subjectText(about: string, labels: ReadonlyMap<string, string>): string
   return escapeStatementText(labels.get(about) ?? about, UNBOUNDED);
 }
 
+/** Values as the export writes them, prepared once for any number of files. */
+export interface ExportedValues {
+  written: ReadonlySet<string>;
+  longest: number;
+}
+
+export function asExported(values: readonly string[]): ExportedValues {
+  const written = new Set<string>();
+  let longest = 0;
+  for (const value of values) {
+    const text = escapeStatementText(value, UNBOUNDED);
+    if (text === '') continue;
+    written.add(text);
+    longest = Math.max(longest, text.length);
+  }
+  return { written, longest };
+}
+
 /**
- * Whether an exported file holds this value: a line has it as written, after
- * `· ` or `: ` and up to the end of the line or ` (`. So "5" is not found in
- * "15 people". The erase goes by this to delete a file (`export-volume.ts`).
+ * Whether an exported file holds one of these values: a line has it as written,
+ * after `· ` or `: ` and up to the end of the line or ` (`. So "5" is not found
+ * in "15 people". The erase goes by this to delete a file (`export-volume.ts`).
+ *
+ * The line is cut at those places and each piece looked up, so that the time
+ * doesn't grow with the number of values: every memory forgotten before the
+ * first sweep comes due at once.
  *
  * The line forms are {@link statementLine}'s and the profile's in
  * {@link buildProfile}. Change one of them and this has to change with it, or
  * an erased value stays in the files.
  */
-export function holdsValue(text: string, value: string): boolean {
-  const written = escapeStatementText(value, UNBOUNDED);
-  if (written === '') return false;
+export function holdsAny(text: string, values: ExportedValues): boolean {
+  if (values.written.size === 0) return false;
   return text.split('\n').some((line) =>
     ['· ', ': '].some((before) => {
-      const start = `${before}${written}`;
-      for (let at = line.indexOf(start); at >= 0; at = line.indexOf(start, at + 1)) {
-        const rest = line.slice(at + start.length);
-        if (rest === '' || rest.startsWith(' (')) return true;
+      for (let at = line.indexOf(before); at >= 0; at = line.indexOf(before, at + 1)) {
+        const start = at + before.length;
+        let end = line.indexOf(' (', start);
+        while (end >= 0 && end - start <= values.longest) {
+          if (values.written.has(line.slice(start, end))) return true;
+          end = line.indexOf(' (', end + 1);
+        }
+        if (line.length - start <= values.longest && values.written.has(line.slice(start))) return true;
       }
       return false;
     }),

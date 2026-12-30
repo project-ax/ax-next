@@ -8,7 +8,7 @@ import { MEMORY_FACTS_EXPORT_ROOT, volumeAgentKey } from '@ax/sandbox-protocol';
 export { volumeAgentKey } from '@ax/sandbox-protocol';
 
 import { parseFactsPath, type FactsPath } from './export-paths.js';
-import { holdsValue } from './export-render.js';
+import { asExported, holdsAny } from './export-render.js';
 
 export const MEMORY_MOUNT_PATH = '/memory';
 
@@ -223,10 +223,11 @@ export async function removeFilesHolding(
     if (dir !== undefined) dir = await childDir(dir, segment);
   }
   if (dir === undefined) return;
+  const exported = asExported(values);
   // All of them are listed first, so a refused one stops this before anything goes.
   for (const file of await filesUnder(dir)) {
     const text = await fs.readFile(file, 'utf-8');
-    if (values.some((value) => holdsValue(text, value))) await fs.unlink(file);
+    if (holdsAny(text, exported)) await fs.unlink(file);
   }
 }
 

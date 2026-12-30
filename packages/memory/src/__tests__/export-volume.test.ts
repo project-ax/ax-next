@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MEMORY_FACTS_EXPORT_ROOT } from '@ax/sandbox-protocol';
 
 import { factsPath, type FactsPath } from '../export-paths.js';
-import { holdsValue } from '../export-render.js';
+import { asExported, holdsAny } from '../export-render.js';
+import { escapeStatementText } from '../render.js';
 import {
   memoryMountSpec,
   removeAgentFiles,
@@ -245,7 +246,25 @@ describe('syncFactsVolume', () => {
   });
 });
 
-describe('holdsValue', () => {
+/** The search as it was, one value at a time: the answers must not have changed. */
+function heldOneByOne(text: string, value: string): boolean {
+  const written = escapeStatementText(value, Number.POSITIVE_INFINITY);
+  if (written === '') return false;
+  return text.split('\n').some((line) =>
+    ['· ', ': '].some((before) => {
+      const start = `${before}${written}`;
+      for (let at = line.indexOf(start); at >= 0; at = line.indexOf(start, at + 1)) {
+        const rest = line.slice(at + start.length);
+        if (rest === '' || rest.startsWith(' (')) return true;
+      }
+      return false;
+    }),
+  );
+}
+
+describe('holdsAny', () => {
+  const holds = (text: string, ...values: string[]): boolean => holdsAny(text, asExported(values));
+
   it.each([
     ['a journal line', '- 1 Jun 2026 · lives in · Seattle'],
     ['a closed one', '- 1 Jun 2026 · lives in · Seattle (until 2 Jun 2026)'],
@@ -253,7 +272,8 @@ describe('holdsValue', () => {
     ['a bare profile line', '- lives_in: Seattle'],
     ['one among others', '# x\n\n- a · b · Tacoma\n- a · b · Seattle\n'],
   ])('finds the value in %s', (_what, text) => {
-    expect(holdsValue(text, 'Seattle')).toBe(true);
+    expect(holds(text, 'Seattle')).toBe(true);
+    expect(holds(text, 'Spokane', 'Seattle')).toBe(true);
   });
 
   it.each([
@@ -263,11 +283,44 @@ describe('holdsValue', () => {
     ['a heading', '## Seattle', 'Seattle'],
     ['a value that escapes to nothing', '- a · b · ', '\u0000'],
   ])('not in %s', (_what, text, value) => {
-    expect(holdsValue(text, value)).toBe(false);
+    expect(holds(text, value)).toBe(false);
   });
 
   it('finds it as the export writes it', () => {
-    expect(holdsValue('- a · b · two lines', 'two\nlines')).toBe(true);
+    expect(holds('- a · b · two lines', 'two\nlines')).toBe(true);
+  });
+
+  it('answers as the search for one value at a time did', () => {
+    // A fixed seed, so a failure shows again. The pieces are what the line forms are made of.
+    let seed = 1;
+    const random = (n: number): number => (seed = (seed * 48271) % 2147483647) % n;
+    const pieces = ['a', 'b', '5', ' ', ' ', '· ', ': ', ' (', ')', '(', '·', ':', '\n', '\t', '|', '\\', '\u0000'];
+    const some = (most: number): string => Array.from({ length: random(most + 1) }, () => pieces[random(pieces.length)]).join('');
+    let found = 0;
+    for (let round = 0; round < 3000; round += 1) {
+      const text = some(30);
+      const values = Array.from({ length: 1 + random(3) }, () => some(5));
+      // Half of them made to be there, or nearly all answers would be no.
+      const line = round % 2 === 0 ? `\n- x · ${escapeStatementText(values[0]!, Number.POSITIVE_INFINITY)}${some(3)}` : '';
+      const expected = values.some((value) => heldOneByOne(text + line, value));
+      if (expected) found += 1;
+      expect({ text: text + line, values, held: holds(text + line, ...values) }).toEqual({
+        text: text + line,
+        values,
+        held: expected,
+      });
+    }
+    expect(found).toBeGreaterThan(300);
+    expect(found).toBeLessThan(2700);
+  });
+
+  it('takes well under a second for 3,000 values in an 800 KB file', () => {
+    const values = Array.from({ length: 3000 }, (_, i) => `Quillfern ${i}`);
+    const text = '- 1 Jun 2026 · likes · Tinderbox and a few more words\n'.repeat(15_000);
+    expect(text.length).toBeGreaterThan(800_000);
+    const from = performance.now();
+    expect(holdsAny(text, asExported(values))).toBe(false);
+    expect(performance.now() - from).toBeLessThan(1000);
   });
 });
 

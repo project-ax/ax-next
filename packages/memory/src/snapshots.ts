@@ -18,9 +18,12 @@ interface Entry {
   value: Uint8Array;
 }
 
-/** What one sweep shares: each kind is listed once, and what can't be read is counted once. */
+/** One kind's snapshots, by the agent each one is of. */
+type ByAgent = Map<string, Array<{ key: string; snapshot: Snapshot }>>;
+
+/** What one sweep shares: each kind is listed and parsed once, and what can't be read is counted once. */
 export interface SnapshotSweep {
-  listed: Map<string, Entry[]>;
+  listed: Map<string, ByAgent>;
   unreadable: Set<string>;
 }
 
@@ -50,11 +53,21 @@ function parse(bytes: Uint8Array, versions: readonly number[], list: string): Sn
   return value as Snapshot;
 }
 
-async function listed(bus: HookBus, ctx: AgentContext, prefix: string, sweep: SnapshotSweep): Promise<Entry[]> {
-  let entries = sweep.listed.get(prefix);
-  if (entries === undefined) {
+/**
+ * Every snapshot of a kind, parsed once and grouped. Parsing them all again for
+ * each agent would hold the host up: every memory forgotten before the first
+ * sweep comes due at once.
+ */
+async function listed(
+  bus: HookBus,
+  ctx: AgentContext,
+  kind: { prefix: string; versions: readonly number[]; list: string },
+  sweep: SnapshotSweep,
+): Promise<ByAgent> {
+  let byAgent = sweep.listed.get(kind.prefix);
+  if (byAgent === undefined) {
     const out = await bus.call<{ prefix: string }, { entries?: unknown } | null>(STORAGE_LIST_PREFIX_HOOK, ctx, {
-      prefix,
+      prefix: kind.prefix,
     });
     if (!Array.isArray(out?.entries)) {
       throw new PluginError({
@@ -63,11 +76,22 @@ async function listed(bus: HookBus, ctx: AgentContext, prefix: string, sweep: Sn
         message: 'the snapshots of memories could not be listed',
       });
     }
-    // A store may match a prefix without regard to case.
-    entries = (out.entries as Entry[]).filter(({ key }) => key.startsWith(prefix));
-    sweep.listed.set(prefix, entries);
+    byAgent = new Map();
+    for (const { key, value } of out.entries as Entry[]) {
+      // A store may match a prefix without regard to case.
+      if (!key.startsWith(kind.prefix)) continue;
+      const snapshot = parse(value, kind.versions, kind.list);
+      if (snapshot === undefined) {
+        sweep.unreadable.add(key);
+        continue;
+      }
+      const theirs = byAgent.get(snapshot.agentId);
+      if (theirs === undefined) byAgent.set(snapshot.agentId, [{ key, snapshot }]);
+      else theirs.push({ key, snapshot });
+    }
+    sweep.listed.set(kind.prefix, byAgent);
   }
-  return entries;
+  return byAgent;
 }
 
 /**
@@ -87,9 +111,8 @@ export async function eachSnapshot(
     if (snapshot === undefined) sweep.unreadable.add(key);
     return snapshot?.agentId === kind.agentId ? snapshot : undefined;
   };
-  for (const { key, value } of await listed(bus, ctx, kind.prefix, sweep)) {
-    const first = read(key, value);
-    if (first === undefined || edit(first) === undefined) continue;
+  for (const { key, snapshot: first } of (await listed(bus, ctx, kind, sweep)).get(kind.agentId) ?? []) {
+    if (edit(first) === undefined) continue;
     // Read again in the writers' own queue: they may have written since.
     await inWriteOrder(bus, key, async () => {
       const now = await bus.call<{ key: string }, { value?: Uint8Array } | null>(STORAGE_GET_HOOK, ctx, { key });
