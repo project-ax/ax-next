@@ -657,7 +657,7 @@ describe('@ax/memory — a shared turn recalls shared statements only (TASK-1091
 
   const REMEMBER = { about: 'launch_plan', relation: 'date', value: PUBLIC };
   /**
-   * Every hook `rejectPrivilegeFields` guards in `plugin.ts`, each with a
+   * Every hook `rejectPrivilegeFields` guards, each with a
    * payload that is otherwise well formed, so the field is the only thing
    * left to refuse.
    */

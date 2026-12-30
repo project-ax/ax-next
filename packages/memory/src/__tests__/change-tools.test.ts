@@ -1076,6 +1076,47 @@ describe('a second fix of what the first one corrected', () => {
   });
 });
 
+// The agent in the chat, and the person on the page.
+it('a fix and a correction of one memory at the same moment: only the first is saved', async () => {
+  const env = await setup();
+  const id = await row(env, 'tea', 'agent', { relation: 'likes' });
+  const recallId = await search(env, 'tea');
+  const real = env.h.bus.call.bind(env.h.bus);
+  let writes = 0;
+  vi.spyOn(env.h.bus, 'call').mockImplementation(async (hook, c, input) => {
+    // The first write waits until the other call would have written too.
+    if (hook === 'memory:facts:record' && ++writes === 1) await vi.waitFor(() => expect(writes).toBe(2)).catch(() => {});
+    return real(hook, c, input);
+  });
+
+  const [fixed, corrected] = await Promise.allSettled([
+    env.fix({ recallId, id, value: 'coffee', reason: 'changed' }),
+    env.h.correct({ ids: [id], value: 'cocoa' }, env.ctx()),
+  ]);
+
+  // Whichever came first.
+  const saved = [
+    ...(fixed.status === 'fulfilled' && fixed.value.ok ? ['coffee: agent'] : []),
+    ...(corrected.status === 'fulfilled' ? ['cocoa: human'] : []),
+  ];
+  expect(saved).toHaveLength(1);
+  expect(await openRows(env)).toEqual(saved);
+});
+
+it('a failed fix is logged under its own name', async () => {
+  const env = await setup();
+  const id = await row(env, 'tea', 'agent', { relation: 'likes' });
+  const recallId = await search(env, 'tea');
+  const real = env.h.bus.call.bind(env.h.bus);
+  vi.spyOn(env.h.bus, 'call').mockImplementation(async (hook, ...rest) =>
+    hook === 'memory:facts:record' ? null : real(hook, ...rest),
+  );
+  expect(await env.fix({ recallId, id, value: 'coffee', reason: 'changed' })).toMatchObject({ ok: false });
+  expect(env.h.logs.map((line) => line.bindings).filter(({ path }) => path === 'fix')).toMatchObject([
+    { code: 'invalid-return', hookName: MEMORY_FIX_TOOL_HOOK },
+  ]);
+});
+
 // The agent often notes what it has just corrected. A second row with the same
 // value ended the Undo of the fix, or outlived it.
 describe('a note of what a fix just saved', () => {

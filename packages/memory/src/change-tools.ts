@@ -41,7 +41,7 @@ import {
   sameValue,
   savedByPerson,
 } from './profile.js';
-import { inWriteOrder, recalledStatements } from './recall-receipts.js';
+import { recalledStatements } from './recall-receipts.js';
 import { deriveSlot } from './slots.js';
 import { isCopyOf, saysGoneAgain, saysTheSame, wasNeverRight, type Forgotten } from './twins.js';
 import type {
@@ -50,6 +50,7 @@ import type {
   MemoryForgetOutput,
   MemoryUsedStatement,
 } from './types.js';
+import { inCorrectionOrder } from './write-order.js';
 
 /**
  * `memory_forget` and `memory_fix`: the agent changes memory because the person
@@ -84,7 +85,7 @@ export interface FixInput {
 }
 
 /**
- * A fix as plugin.ts makes it, answering the new row's id. `trusted` is what
+ * A fix as correction.ts makes it, answering the new row's id. `trusted` is what
  * only this plugin may decide: whose word the new row is, when it is true from
  * if not now, and the names a `captureCheck` already answered.
  *
@@ -563,9 +564,8 @@ export async function registerMemoryFix(
     );
     return { ok: true, done: copyLeft === true ? CORRECTED_COPY_LEFT : CORRECTED };
   };
-  // One reply can fix several memories at once. One after the other, so each
-  // sees what the one before it closed.
+  // One reply can fix several memories at once.
   await registerChangeTool(bus, MEMORY_FIX_DESCRIPTOR, 'fix', (ctx, input) =>
-    inWriteOrder(bus, `memory:fix:${conversationOf(ctx) ?? ''}`, () => fix(ctx, input)),
+    inCorrectionOrder(bus, ctx.agentId, () => fix(ctx, input)),
   );
 }

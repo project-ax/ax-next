@@ -40,7 +40,7 @@ import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
  * {@link breaksSpeakerRule}).
  *
  * `ctx.audience` is stamped by the host and never read off a payload (see
- * `FORBIDDEN_PAYLOAD_FIELDS` in `plugin.ts`), so this scope comes from `ctx`
+ * `FORBIDDEN_PAYLOAD_FIELDS` in `checks.ts`), so this scope comes from `ctx`
  * alone, like the owner scope. It is deliberately NOT folded into
  * `memoryReadScope`: that scope also rides the forget/correct/undo writes and
  * the `/memory` export, which audience must not narrow.

@@ -225,6 +225,19 @@ describe('memory:correct', () => {
       expect(await open(h)).toEqual([heard!, ahead!].sort());
     });
 
+    it('nor does one that recall hides', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const [, seattle, again] = await store(
+        h,
+        row('lives_in', 'Portland', { slot: 'lives_in' }),
+        row('lives_in', 'Seattle', { slot: 'lives_in', when: JUN, provenance: 'human' }),
+        row('lives_in', 'Portland', { slot: 'lives_in', when: nextWeek(), provenance: 'extracted' }),
+      );
+      expect(await open(h)).toEqual([seattle!, again!].sort());
+      const out = await h.correct({ ids: [seattle!], value: 'Denver' });
+      expect(await open(h)).toEqual(ids(out));
+    });
+
     it('is saved as true from now otherwise', async () => {
       const h = (harness = await makeMemoryHarness());
       const [old] = await store(h, row('drives', 'a Civic'));
@@ -236,22 +249,44 @@ describe('memory:correct', () => {
     });
   });
 
-  // A row that says what is over has no slot, though its label has one.
-  it('correcting what is over leaves what is true now', async () => {
+  // A row that says what is over has no slot, though its label has one. What a
+  // person makes of it has none either: it would end what is true now, which
+  // nobody named.
+  it.each([
+    'no longer in Tacoma',
+    'left Tacoma in 2023',
+    'lived in Tacoma until 2023',
+    'Tacoma, until 2023',
+    // Said as what is true now, it stands beside the other. Two lines are better than one lost.
+    'Denver',
+  ])('correcting what is over leaves what is true now: "%s"', async (value) => {
     const h = (harness = await makeMemoryHarness());
     const [over, home] = await store(
       h,
       row('lives_in', 'no longer in Boston'),
       row('lives_in', 'Seattle', { slot: 'lives_in', when: JUN }),
     );
-    const out = await h.correct({ ids: [over!], value: 'no longer in Tacoma' });
+    const out = await h.correct({ ids: [over!], value });
+    expect(out.saved).toMatchObject([{ value, replaced: [over] }]);
     expect(await open(h)).toEqual([...ids(out), home!].sort());
-
-    // Said as what is true now, it is.
-    const now = await h.correct({ ids: ids(out), value: 'Denver' });
-    expect(await open(h)).toEqual(ids(now));
-    expect((await all(h)).get(ids(now)[0]!)).toMatchObject({ value: 'Denver', slot: 'lives_in' });
+    expect((await all(h)).get(ids(out)[0]!)!.slot).toBeUndefined();
   });
+
+  it.each(['left Acme in 2023', 'worked at Acme until 2023', 'Acme, until 2023'])(
+    "and a person's own word about now: \"%s\"",
+    async (value) => {
+      const h = (harness = await makeMemoryHarness());
+      const [over, job] = await store(
+        h,
+        row('works_at', 'no longer at Acme', { provenance: 'extracted' }),
+        row('works_at', 'Initech', { slot: 'works_at', when: JUN, provenance: 'human' }),
+      );
+      const out = await h.correct({ ids: [over!], value });
+      expect(await open(h)).toEqual([...ids(out), job!].sort());
+      const { statements } = await h.recall({ profile: true });
+      expect(statements.map((one) => one.value)).toEqual(['Initech']);
+    },
+  );
 
   describe('takes the label off a value', () => {
     it.each([
@@ -265,6 +300,34 @@ describe('memory:correct', () => {
       const out = await h.correct({ ids: stored, value });
       expect(out.saved.map((one) => one.value)).toEqual([left]);
       expect((await all(h)).get(ids(out)[0]!)!.value).toBe(left);
+    });
+
+    // A sentence can stand on several, and the label is that of one.
+    it.each<[string, string, string, Row[]]>([
+      [
+        'of one of two slots',
+        'Role: COO at Fellside',
+        'COO at Fellside',
+        [row('works_at', 'Fellside', { slot: 'works_at' }), row('role', 'operations lead', { slot: 'role' })],
+      ],
+      [
+        'of one without a slot',
+        'Runs: all of Fellside',
+        'all of Fellside',
+        [row('works_at', 'Fellside', { slot: 'works_at' }), row('runs', 'operations')],
+      ],
+      [
+        'of the older of two without a slot',
+        'Runs: all of Fellside',
+        'all of Fellside',
+        [row('runs', 'operations'), row('leads', 'the Fellside team', { when: JUN })],
+      ],
+    ])('%s, from all that is saved', async (_label, value, left, rows) => {
+      const h = (harness = await makeMemoryHarness());
+      const out = await h.correct({ ids: await store(h, ...rows), value });
+      expect(new Set(out.saved.map((one) => one.value))).toEqual(new Set([left]));
+      const saved = await all(h);
+      expect(ids(out).map((id) => saved.get(id)!.value)).toEqual(ids(out).map(() => left));
     });
 
     it("another member's name, on a shared agent", async () => {
@@ -286,27 +349,39 @@ describe('memory:correct', () => {
   });
 
   describe('refuses, and writes nothing', () => {
-    it('a closed, unknown or foreign id among good ones', async () => {
+    it('a closed, hidden, unknown or foreign id among good ones', async () => {
       const h = (harness = await makeMemoryHarness());
-      const [good, forgotten, replaced, now, foreign] = await store(
+      const [good, forgotten, replaced, now, foreign, wrong] = await store(
         h,
         row('likes', 'tea'),
         row('likes', 'cider'),
-        row('lives_in', 'Boston', { slot: 'lives_in', when: JAN }),
-        row('lives_in', 'Seattle', { slot: 'lives_in', when: JUN }),
+        row('lives_in', 'Portland', { slot: 'lives_in', when: JAN }),
+        row('lives_in', 'Seattle', { slot: 'lives_in', when: JUN, provenance: 'human' }),
         row('likes', 'cocoa', { about: `user:${BOB}`, ownerUserId: BOB }),
+        row('works_at', 'Acme', { slot: 'works_at' }),
       );
       await h.forget({ ids: [forgotten!] });
       expect((await all(h)).get(replaced!)!.closedBy).toBe(now);
+      await h.bus.call(FACTS_SUPERSEDE_HOOK, h.ctx(), { ids: [wrong!], neverTrue: true });
+      // A chat says both again. They are open, and nobody is shown them.
+      const heard = { provenance: 'extracted', when: new Date().toISOString() } as const;
+      const [saidAgain, neverRight] = await store(
+        h,
+        row('lives_in', 'Portland', { slot: 'lives_in', ...heard }),
+        row('works_at', 'Acme', { slot: 'works_at', ...heard }),
+      );
+      expect(await open(h)).toEqual([good!, now!, foreign!, saidAgain!, neverRight!].sort());
+      expect((await h.recall({ activeOnly: true })).statements.map((one) => one.id).sort()).toEqual([good!, now!].sort());
       const before = await all(h);
 
       const messages: string[] = [];
-      for (const bad of [forgotten!, replaced!, foreign!, 'no-such-memory']) {
+      for (const bad of [forgotten!, replaced!, saidAgain!, neverRight!, foreign!, 'no-such-memory']) {
         const refused: { code: string; message: string } = await h
           .correct({ ids: [good!, bad], value: 'coffee' })
           .then(() => expect.unreachable(), (err) => err);
         expect(refused.code).toBe('invalid-payload');
         messages.push(refused.message);
+        await expect(h.correct({ ids: [bad], value: 'coffee' })).rejects.toThrow(refused.message);
       }
       // Whose it is, or whether it was ever there, is not said.
       expect(new Set(messages).size).toBe(1);

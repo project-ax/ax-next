@@ -24,3 +24,12 @@ export async function inWriteOrder<T>(
     if (tails.get(key) === work) tails.delete(key);
   }
 }
+
+/**
+ * Run a correction after every earlier one of this agent's memory, made on the
+ * page or by the agent, so a second one of the same memory sees that the first
+ * has closed it.
+ */
+export function inCorrectionOrder<T>(bus: HookBus, agentId: string, action: () => Promise<T>): Promise<T> {
+  return inWriteOrder(bus, `memory:correct:${agentId}`, action);
+}

@@ -241,15 +241,17 @@ export interface MemoryRememberOutput {
  * is the person's word because of the hook, as for `memory:remember`, and true
  * from now. A payload with any other field is refused.
  *
- * Every id has to be a live memory the caller may change. If one isn't, the
- * call is refused `invalid-payload` and nothing is written. The refusal is the
- * same for a closed, an unknown and another person's id, so it tells nothing
- * about who has what.
+ * Every id has to be a live memory the caller may change: open, and not one
+ * that recall hides because its value was replaced or never right. If one isn't,
+ * the call is refused `invalid-payload` and nothing is written. The refusal is
+ * the same for a closed, a hidden, an unknown and another person's id, so it
+ * tells nothing about who has what.
  *
  * - **With slots:** one new memory in each `(about, slot)`, and it takes the
  *   place of all that is live there. Those without a slot are closed by the
  *   first new one.
- * - **Without:** one new memory, with the subject and relation of the newest.
+ * - **Without:** one new memory, with the subject and relation of the newest,
+ *   and no slot either. So it can't end a memory that nobody named.
  *
  * The old ones are closed as `replaced`, never as `forgotten` or `retracted`.
  *
