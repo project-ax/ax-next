@@ -317,7 +317,7 @@ function leaving(thing: PageThing, gone: ReadonlySet<string>): PageThing {
  * words only for what was on a page. So one for search only stays just that. A
  * replaced or never-right one leaves with the rest: that list never has it, and
  * after its own Undo the next pass files it. A "Forget all of" entry goes with
- * the name it has.
+ * the name it has, or it would keep a word that was erased.
  */
 export function partThings(doc: PagesDoc, things: readonly string[], rows: PageRows): PagesDoc {
   const isKept = (id: string): boolean => {

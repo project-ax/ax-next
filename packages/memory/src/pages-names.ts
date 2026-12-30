@@ -27,9 +27,9 @@ const SMALL_WORDS: ReadonlySet<string> = new Set(
 const THOUSANDS = /(?<![\p{L}\p{N}]|\d[.,'’ ])\d{1,3}([.,'’ ])\d{3}(?:\1\d{3})*(?!\d)/gu;
 
 /**
- * The words of a text that can give something away. Whole ones, less an ending:
+ * The words of a text that can give something away. Whole ones, less a final "s":
  * two that only begin alike say different things, and in a script without
- * spaces a word can be a whole name.
+ * spaces a word can be a whole name. Other endings stay, or "Sam" is "same".
  */
 function tellingWords(text: string): Set<string> {
   // One spelling of an accented letter: a name and a memory can come with different ones.
@@ -48,7 +48,7 @@ function tellingWords(text: string): Set<string> {
       // 20271 and 20272 are two numbers.
       words.add(small);
     } else {
-      words.add(small.replace(/(?<=\p{L}{2}[^s])s$/u, '').replace(/(?<=\p{L}{3})(?:ing|ed|e)$/u, ''));
+      words.add(small.replace(/(?<=\p{L}{2}[^s])s$/u, ''));
     }
     before = small;
   }
@@ -81,9 +81,14 @@ function isTakenAway(id: string, rows: PageRows): boolean {
  * found, in whatever language, costs the thing a new name and nothing else.
  *
  * With nothing of its own live, a thing is on no page and waits for an Undo.
- * When it is `lost`, what was forgotten vouches for the name too: it is in the
- * store as long as the name is, words and all. Without a name a thing can't show,
- * so what comes back in it needs a new home.
+ * When it is `lost`, what was forgotten vouches for the name too, its own and the
+ * told ones: they are in the store as long as the name is, words and all, and
+ * without the name an Undo would find nothing. Once one of its own is live, only
+ * live ones count again, because then the name is on a page.
+ *
+ * A name that doesn't stand goes from its "Forget all of" entry too (`partThings`),
+ * or the entry would keep a word that was erased. Without a name a thing can't
+ * show, so what comes back in it needs a new home.
  */
 export function nameStands(thing: PageThing, rows: PageRows): boolean {
   const isLive = (id: string): boolean => rows.live.has(id);

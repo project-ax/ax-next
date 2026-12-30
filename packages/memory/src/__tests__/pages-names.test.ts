@@ -84,8 +84,13 @@ describe('the name of a thing', () => {
     ['Priya interview', 'priya | plan | an interview at Quillbrook', 'priya | task | the internal audit'],
     ['Personalabbau', 'personal | plan | Personalabbau im Mai', 'personal | leitung | Priya'],
     ['Harrow acquisition', 'harrow | plan | an acquisition', 'harrow | note | Quillbrook acquires it'],
-    ['Harrow loss', 'harrow | sale | at a loss', 'harrow | note | they lose a day'],
-    ['Harrow ring', 'harrow | office | on the ring road', 'harrow | logo | in red'],
+    // Only a final "s" comes off: with other endings two people are one, and a person is a small word.
+    ['Sam’s sister', 'sam | family | a sister in Leeds', 'priya | sister | here the same week'],
+    ['Simone', 'simone | role | designer', 'design | owner | Simon'],
+    ['Ross', 'ross | role | designer', 'design | owner | Ros'],
+    ['Harrow gas', 'harrow | bill | for gas', 'harrow | office | in GA'],
+    // What that costs.
+    ['Harrow hiring', 'harrow | plan | hiring in June', 'harrow | note | they hire in June'],
     // One capital letter is a word too, but not the first one of a sentence.
     ['Series A', 'round | note | the Series A is in May', 'round | series | A long one. A second begins, in a series a year long'],
     ['Harrow Phase I', 'harrow | plan | Phase I ends in May', 'harrow | phase | I think it is over, as I said'],
@@ -113,10 +118,7 @@ describe('the name of a thing', () => {
     ['Harrow 2027', 'harrow | signed | 12.05.2027'],
     ['Harrow 2027', 'harrow | signed | 05.2027'],
     ['Harrow complaints', 'harrow | note | a complaint'],
-    ['Harrow deals', 'harrow | note | dealing with it'],
-    ['Harrow moving', 'harrow | note | they moved'],
     ['Harrow moves', 'harrow | note | a move'],
-    ['Harrow hiring', 'harrow | note | we hire in June'],
     ['Harrow Series A', 'harrow | note | the series A round'],
     ['Harrow US', 'harrow | office | in the US'],
     ['収購計画', 'harrow | 収購計画 | March'],
@@ -258,6 +260,22 @@ describe('the name of a thing', () => {
       for (const now of [{ neverRight: ['a'] }, { replaced: { a: 'b' } }]) {
         expect(workIn(hidden, rowsOf(HARROW, { ...now, forgotten: ['b'] })).toPart).toEqual(['h']);
       }
+    });
+
+    it('and one of the forgotten ones is back: then only what is live vouches for it', () => {
+      const more = [...HARROW, row('c', 3, 'harrow | office | Leeds')];
+      const ids = ['a', 'b', 'c'];
+      const whole = forgotThing(named('Harrow takeover', { left: ids }), 'h', ids, day(20));
+      // `c` is erased. `a` still says it, and waits.
+      const left = more.slice(0, 2);
+      const hidden = without(whole, new Set(['c']), rowsOf(left, { forgotten: ['a', 'b'] }));
+      expect(hidden).toEqual(named('Harrow takeover', { lost: true }));
+      // `b` is back, and only the forgotten `a` says takeover.
+      const rows = rowsOf(left, { forgotten: ['a'] });
+      expect(show(hidden, rows)).toBeUndefined();
+      expect(workIn(hidden, rows)).toEqual({ ...NOTHING, fresh: ['b'], toPart: ['h'] });
+      expect(partThings(hidden, ['h'], rows)).toEqual(named('', { left: ['a'], lost: true }));
+      expect(show(hidden, rowsOf(left, { forgotten: ['b'] }))).toBeDefined();
     });
 
     it.each([
