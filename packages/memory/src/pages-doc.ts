@@ -48,9 +48,9 @@ export interface PageThing {
   /** A memory that its name may come from has left it for good: see {@link nameStands}. Never false again. */
   lost: boolean;
   sentences: Sentence[];
-  /** No sentence is about these: "N more". Also what was replaced, out of sight. */
+  /** No sentence is about these: "N more". */
   left: string[];
-  /** Filed, not written yet: also "N more". */
+  /** Filed, not written yet: also "N more". And what was replaced, out of sight until an Undo. */
   unseen: string[];
   /** What the agent said itself. */
   told: string[];
@@ -282,13 +282,14 @@ function isTakenAway(id: string, rows: PageRows): boolean {
  * told one. Not in a search-only one, which no page may repeat. A word that isn't
  * found, in whatever language, costs the thing a new name and nothing else.
  *
- * Not asked about a thing with nothing of its own live: its name is on no page,
- * and it waits for an Undo.
+ * With nothing of its own live, a thing is on no page and waits for an Undo.
+ * Unless it is `lost`: its name may be all that is left of an erased memory, so it
+ * goes, and what can still come back is sorted again by the next pass.
  */
 export function nameStands(thing: PageThing, rows: PageRows): boolean {
   const isLive = (id: string): boolean => rows.live.has(id);
   const own = ownIn(thing).filter(isLive);
-  if (own.length === 0) return true;
+  if (own.length === 0) return !thing.lost;
   if (!thing.lost && !allIn(thing).some((id) => isTakenAway(id, rows))) return true;
   const said = new Set(
     [...own, ...thing.told.filter(isLive)].flatMap((id) => {
@@ -471,6 +472,8 @@ export function written(
     const open = new Set(seen.filter((id) => own.has(id)));
     const isOlder = ({ ids }: Sentence): boolean => !ids.some((id) => about.has(id) || isReplaced(id));
     const sentences = old.sentences.filter(isOlder);
+    // What was replaced loses its sentence, or hidden ones would pile up. It never leaves
+    // the thing: the name can come from it, and after an Undo it is written again.
     const gone = old.sentences.filter((sentence) => !isOlder(sentence));
     const waiting = [...old.unseen, ...gone.flatMap(({ ids }) => ids)].filter(notSeen);
     for (const { text, ids } of answer?.sentences ?? []) {
@@ -484,10 +487,8 @@ export function written(
       ...old,
       over: answer?.over ?? old.over,
       sentences,
-      // What was replaced loses its sentence, or hidden ones would pile up. It never
-      // leaves the thing: the name can come from it, and an Undo brings it back.
-      left: [...old.left.filter(notSeen), ...open, ...waiting.filter(isReplaced)],
-      unseen: waiting.filter((id) => !isReplaced(id)),
+      left: [...old.left.filter(notSeen), ...open],
+      unseen: waiting,
     };
   });
 }

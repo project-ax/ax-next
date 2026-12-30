@@ -374,6 +374,32 @@ describe('the name of a thing', () => {
       expect(lostIn(without(named('Harrow takeover'), new Set(['x'])))).toEqual([false]);
     });
 
+    it.each([
+      ['for search only, though it says the word', { aside: ['p'] }, {}],
+      ['what the agent told', { told: ['t'] }, {}],
+      ['forgotten', { left: ['b'] }, { forgotten: ['b'] }],
+      ['never right', { left: ['b'] }, { neverRight: ['b'] }],
+      ['replaced', { left: ['b'] }, { replaced: { b: 'n' } }],
+    ] as [string, Partial<PageThing>, Now][])('and is parted when what is left of it is %s', (_what, part, now) => {
+      const more = [
+        row('p', 3, 'harrow | contact_health | ill since the takeover'),
+        row('t', 4, 'assistant | told_user | the takeover is off'),
+        row('n', 5, 'harrow | renewal | April'),
+      ];
+      const before = named('Harrow takeover', { left: [], ...part, unseen: ['a'] });
+      const next = without(before, new Set(['a']));
+      const rows = rowsOf([HARROW[1]!, ...more], now);
+      expect(show(next, rows)).toBeUndefined();
+      expect(workIn(next, rows).toPart).toEqual(['h']);
+      // Nothing is stored that says it, and what is live is sorted again.
+      const parted = partThings(next, ['h']);
+      expect(parted).toEqual(emptyPages('own'));
+      expect(workIn(parted, rows).fresh).toEqual(expect.arrayContaining(part.aside ?? part.told ?? []));
+      // The same thing while `a` can still come back: it waits.
+      const waits = rowsOf([...HARROW, ...more], { ...now, forgotten: ['a', ...(now.forgotten ?? [])] });
+      expect(workIn(before, waits).toPart).toEqual([]);
+    });
+
     it('a replaced memory with the word does not bring it back', () => {
       const rows = [row('r', 1, 'harrow | plan | takeover by Quillbrook'), row('m', 2, 'harrow | plan | a merger'), row('a', 3, 'harrow | note | the takeover is secret')];
       const filed = named('Harrow takeover', { left: ['r', 'm', 'a'] });
@@ -673,7 +699,7 @@ describe('a write', () => {
     const text = 'n12 runs the account.';
     // The older ones keep a place, each only one: the name can come from them, and an Undo can bring them back.
     expect(next).toEqual({
-      ...docOf(thingOf({ name: 'Fellside', sentences: [{ text, ids: ['n12'] }], left: ['c', ...ids.slice(0, -1)] })),
+      ...docOf(thingOf({ name: 'Fellside', sentences: [{ text, ids: ['n12'] }], unseen: ['c', ...ids.slice(0, -1)] })),
       typed: ids,
     });
     const rows = open({ replaced }, more);
@@ -681,15 +707,24 @@ describe('a write', () => {
     expect(workIn(next, rows)).toMatchObject({ toPart: [], toWrite: [], typed: ['n12'] });
   });
 
-  it('what was replaced stays in its list, out of sight, and an Undo finds it there', () => {
+  it('what was replaced stays in the thing, out of sight, and an Undo finds it there', () => {
     const more = [row('t', 5, 'assistant | told_user | the contract is ready'), row('p', 6, 'fellside | contact_health | ill'), N, row('u', 8, 'fellside | phone | none')];
     const replaced = { c: 'n', d: 'n', u: 'n', t: 'n', p: 'n' };
     const typed = corrected(docOf({ ...thing, unseen: ['u'], told: ['t'], aside: ['p'] }), ['c'], ['n'], 'Tom runs the account.');
     const next = written(typed, 'fellside', ['a', 'b', 'n'], { sentences: [{ text: 'New.', ids: ['n'] }], left: ['a', 'b'], over: false }, open({ replaced }, more));
-    expect(next.things).toEqual([{ ...thing, sentences: [{ text: 'New.', ids: ['n'] }], left: ['d', 'a', 'b', 'u', 'c'], told: ['t'], aside: ['p'] }]);
+    expect(next.things).toEqual([{ ...thing, sentences: [{ text: 'New.', ids: ['n'] }], left: ['d', 'a', 'b'], unseen: ['u', 'c'], told: ['t'], aside: ['p'] }]);
     expect(show(next, open({ replaced }, more))).toEqual({ sentences: [{ text: 'New.', ids: ['n'] }], more: ['b', 'a'], told: [] });
     // Never a private one among the others, also once it is back.
     expect(show(takenBack(next, ['n']), open({ forgotten: ['n'] }, more))).toMatchObject({ sentences: [{ ids: ['u'] }, { ids: ['d'] }, { ids: ['c'] }, { ids: ['b'] }], more: ['a'], told: ['t'] });
+  });
+
+  it('after the Undo of a correction that was written already, the old one gets its sentence back', () => {
+    const checked = checkedTyped(corrected(doc, ['c'], ['n'], 'Tom runs the account.'), ['n'], new Set());
+    const answer = { sentences: [{ text: 'Fellside renews in March.', ids: ['a', 'b'] }, { text: 'Tom runs the account.', ids: ['n'] }], left: ['d'], over: false };
+    const undone = takenBack(written(checked, 'fellside', ['a', 'b', 'd', 'n'], answer, open({ replaced: { c: 'n' } }, [N])), ['n']);
+    const rows = open({ forgotten: ['n'] }, [N]);
+    expect(show(undone, rows)).toEqual({ sentences: [{ text: 'Fellside renews in March.', ids: ['a', 'b'] }], more: ['d', 'c'], told: [] });
+    expect(workIn(undone, rows)).toEqual({ ...NOTHING, toWrite: ['fellside'] });
   });
 });
 

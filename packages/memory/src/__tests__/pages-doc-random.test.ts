@@ -99,6 +99,8 @@ const tally = {
   hiddenThoughAside: 0,
   /** What said it was erased before a pass had parted the thing. */
   erasedUnparted: 0,
+  /** Nothing of the thing's own was live then: its name was on no page, and would have stayed in the document. */
+  erasedHidden: 0,
   undoneBeforeCheck: 0,
   undoneAfterCheck: 0,
   /** A memory gave a name, and was taken back or put elsewhere before it was filed. */
@@ -152,6 +154,8 @@ function live(seed: number, changes: number): void {
   const waiting = new Set<string>();
   /** Things that may ask more of their name: something was taken from them once, or was never let in. */
   const strict = new Set<string>();
+  /** Of these, the ones that lost it for good: no Undo brings it back into them. */
+  const poorer = new Set<string>();
   const isAway = (id: string): boolean => {
     for (let at: string | undefined = id; at !== undefined; at = replacedBy.get(at)) if (takenAway.has(at)) return true;
     return false;
@@ -164,6 +168,10 @@ function live(seed: number, changes: number): void {
       const by = [...gave.get(t.id)!].filter((id) => means.get(id)!.has(what) && isAway(id));
       return by.length === 0 || vouches(t, what, isLive) ? [] : [{ what, by }];
     });
+
+  /** What a stored name says that only something erased said. */
+  const outlives = (t: PageThing, isLive: ReadonlySet<string>): { what: string; by: string[] }[] =>
+    givenAway(t, isLive).map(({ what, by }) => ({ what, by: by.filter((id) => erased.has(id)) })).filter(({ by }) => by.length > 0);
 
   const nameOf = (what: readonly string[]): string => {
     const name = pick([(one: string) => one, (one: string) => `“${one}”`])(what.map((one) => pick(MEANINGS[one]!.named)).join(' '));
@@ -274,8 +282,8 @@ function live(seed: number, changes: number): void {
   const looks = (t: PageThing, isLive: ReadonlySet<string>): void => {
     const page = shown(t, pageRows(stored()));
     if (page === undefined) {
-      // A word it can't find costs a name, but only once somebody took something away.
-      hold(!all(t).some((id) => isLive.has(id)) || (own(t).some((id) => isLive.has(id)) && strict.has(t.id)), () => `"${t.name}" does not show`);
+      // A word it can't find costs a name, but only once somebody took something away. On no page, only what lost something goes.
+      hold(!all(t).some((id) => isLive.has(id)) || (own(t).some((id) => isLive.has(id)) ? strict : poorer).has(t.id), () => `"${t.name}" does not show`);
       return;
     }
     if (page.sentences.length > 0) {
@@ -301,8 +309,8 @@ function live(seed: number, changes: number): void {
   const work = (isLive: ReadonlySet<string>): void => {
     const found = workIn(pages, pageRows(stored()));
     const anyLive = (ids: readonly string[]): boolean => ids.some((id) => isLive.has(id));
-    // Exactly what doesn't show although something of its own is live.
-    const toPart = pages.things.filter((t) => anyLive(own(t)) && shown(t, pageRows(stored())) === undefined);
+    // Exactly what doesn't show although something of its own is live, and what can't get back what it lost.
+    const toPart = pages.things.filter((t) => (anyLive(own(t)) ? shown(t, pageRows(stored())) === undefined : poorer.has(t.id)));
     const others = pages.things.filter((t) => !toPart.includes(t));
     const filed = new Set([...others.flatMap(all), ...pages.loose]);
     const expected = {
@@ -389,6 +397,7 @@ function live(seed: number, changes: number): void {
       gave.set(t.id, new Set(by));
       if (by.every((id) => all(t).includes(id))) continue;
       strict.add(t.id);
+      poorer.add(t.id);
       tally.namedByOneThatNeverCame += 1;
     }
     step(`file ${JSON.stringify([...homes])}`, next);
@@ -462,7 +471,10 @@ function live(seed: number, changes: number): void {
       tally[waiting.has(id) ? 'undoneBeforeCheck' : 'undoneAfterCheck'] += 1;
       // Before the check it is as if it had never been there: the thing had its name already.
       if (waiting.has(id)) for (const ids of gave.values()) ids.delete(id);
-      else takenAway.add(id);
+      else {
+        takenAway.add(id);
+        for (const t of pages.things) if (all(t).includes(id)) poorer.add(t.id);
+      }
       waiting.delete(id);
     }
     const busy = beingWritten();
@@ -568,7 +580,10 @@ function live(seed: number, changes: number): void {
       const kept = new Set(next.things.map((t) => t.id));
       for (const t of pages.things) {
         hold(kept.has(t.id) === all(t).some((id) => !ids.includes(id)), () => `"${t.name}" ${kept.has(t.id) ? 'stays' : 'goes'} at the erase of ${ids.join()}`);
-        if (own(t).some((id) => isLive.has(id)) && givenAway(t, isLive).some(({ by }) => by.some((id) => ids.includes(id) && all(t).includes(id)))) tally.erasedUnparted += 1;
+        if (!all(t).some((id) => ids.includes(id))) continue;
+        poorer.add(t.id);
+        const alone = givenAway(t, isLive).some(({ by }) => by.some((id) => ids.includes(id) && all(t).includes(id)));
+        if (alone && kept.has(t.id)) tally[own(t).some((id) => isLive.has(id)) ? 'erasedUnparted' : 'erasedHidden'] += 1;
       }
       for (const id of ids) {
         erased.add(id);
@@ -576,6 +591,13 @@ function live(seed: number, changes: number): void {
         store.delete(id);
       }
       step(`erase ${ids.join()}`, next, ids);
+      // In the same go, so that nobody has to visit for a word to leave the document.
+      partWhatTells(pageRows(stored()));
+      for (const t of pages.things) {
+        // An erase can make an older value live again.
+        const kept = outlives(t, liveNow());
+        hold(kept.length === 0, () => `"${t.name}" is still stored, and only ${kept.map(({ what, by }) => `${by.join()} said ${what}`).join(', ')}, now erased`);
+      }
     } else if (what === 'begin' && out.length < 3) {
       const { fresh, typed } = workIn(pages, pageRows(stored()));
       begin(fresh.length > 0 && maybe(2) ? 'file' : typed.length > 0 && maybe(3) ? 'check' : 'write');
@@ -651,6 +673,7 @@ describe('whatever happens in between', () => {
     expect(tally.hiddenByReplaced).toBeGreaterThan(20);
     expect(tally.hiddenThoughAside).toBeGreaterThan(10);
     expect(tally.erasedUnparted).toBeGreaterThan(25);
+    expect(tally.erasedHidden).toBeGreaterThan(25);
     expect(tally.undoneBeforeCheck).toBeGreaterThan(500);
     expect(tally.undoneAfterCheck).toBeGreaterThan(400);
     expect(tally.namedByOneThatNeverCame).toBeGreaterThan(30);
