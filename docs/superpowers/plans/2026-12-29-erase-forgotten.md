@@ -159,7 +159,7 @@ export interface StoredNote extends ForgottenNote { ownerUserId?: string; shared
 export function canKeepNotes(bus: HookBus): boolean;
 /** This agent's hide, making its key the first time. Only the sweep calls it with `create: true`. */
 export function hideFor(bus: HookBus, ctx: AgentContext, opts: { create: boolean }): Promise<Hide | undefined>;
-export function writeNote(bus: HookBus, ctx: AgentContext, row: ExportFact, hide: Hide): Promise<void>;
+export function keepNote(bus: HookBus, ctx: AgentContext, row: ExportFact, hide: Hide): Promise<void>;
 export function removeNote(bus: HookBus, ctx: AgentContext, rowId: string): Promise<void>;
 export function readNotes(bus: HookBus, ctx: AgentContext, scope: { ownerUserId?: string; sharedOnly: boolean }): Promise<Forgotten | undefined>;
 export function deleteNotes(bus: HookBus, ctx: AgentContext, agentId: string): Promise<void>;
@@ -173,13 +173,15 @@ Rules:
 - After writing a new key, read it back and use what is stored. A key that can't be decrypted throws. It is never replaced: the old notes would stop working.
 - The observer's check reads `scan({ retracted: true })` plus the notes, instead of the whole memory. `closingWhatTheyName` needs open rows, so it reads the whole memory, and only when a statement says something is over (`whatIsOver` gives a value). `memory_note` keeps its whole read and adds the notes.
 - Notes are scoped like `readAllRows`: `ownerUserId` equal on a Just-me agent, any on a shared one; `shared: true` only, when the turn is shared.
-- If the notes can't be read: the observer goes on and logs, as it does today when the rows can't be read. `memory_note` saves nothing, as today.
+- If the notes can't be read: the observer goes on with the rows it has and logs, as it does today when the rows can't be read. `memory_note` saves nothing, as today.
+- **A never-right value in a slot.** Today its row hides what repeats it, on every read. After the erase only the note is left, and no read looks at notes. So `twins.ts` gets `wasNeverRight(statement: TwinCandidate, erased: Forgotten | undefined): boolean`: a never-right note with the same `about`, slot and value (`sameValue`). The observer drops such a statement unless the person said it in their own turn (`sourceRole: 'user'`). `memory_note` without `asked` answers as it does for a never-right row: `{ ok: true }` when an open row says it, else `SAID_NEVER_RIGHT_MESSAGE`, or `NEVER_RIGHT_FOR_GOOD_MESSAGE` where they may not change this memory. With `asked` it is an ordinary note and saved as the agent's: nothing hides it any more, so it needn't be the person's own. `memory_fix` stays as it is, because the person asks for every fix.
 
 - [ ] **Step 1: Write the failing tests**
   - `a memory erased from the store is still not learned again`: forget "Seattle", write its note, erase the row; a pass that finds "Seattle", and one that finds "Seattle, Washington", store nothing. "Boston" is stored.
   - `asking for it brings it back`: `memory_note` with `asked: true` stores it, with the note there. Without `asked` it answers `FORGOTTEN_MESSAGE`.
   - `an ordinary pass doesn't read the whole memory`: count scan calls; all carry `retracted: true`. One with "no longer lives in Denver" reads the rest once.
   - Scope: on a Just-me agent, a note of another owner's row changes nothing; on a shared agent Alice's note holds in Bob's chat; in a shared channel a private row's note changes nothing.
+  - `a never-right value stays away once it is erased`, on a Just-me agent: a shared channel saved "Seattle", its owner fixed it to "Seattle, Washington" as never right, and later forgot that. Notes for both, both erased. "Seattle" from the agent's reply in the channel isn't stored, and `memory_note` refuses it there. With `asked: true` in the owner's own chat it is saved and shown. Said by the owner in their own turn in that channel, the observer stores it.
   - `one agent's notes mean nothing to another`: the same value, another agent, is stored.
   - `a key that can't be opened is not replaced`: decrypt throws; `hideFor({ create: true })` rejects and the stored key is unchanged.
 - [ ] **Step 2: Run them.** Expected: FAIL, module not found.
