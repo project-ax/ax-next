@@ -967,6 +967,7 @@ In the chat:
 // use-memory-pages.ts
 export interface MemoryPagesRead {
   pages: MemoryPages | null;
+  /** The first read failed, or it has stopped reading again because nobody answers. */
   failed: boolean;
   retry: () => void;
   /** The last change on this page, shown where it happened until the next one. `key`: the row it stands in for. */
@@ -989,6 +990,7 @@ export function MemoryTopicPage(props: { agent: WorkspaceAgent; read: MemoryPage
 
 Reading:
 - Read when `open` turns true. While `sorting` is `working`, and no change is on screen, read again every 5 seconds while the tab is visible. A later read that fails keeps what is there.
+- It stops reading again after a 401, 403 or 404 (`WorkspaceApiError.status`): signed out, or the agent is deleted or no longer shared with them. Also after three failed reads in a row, whatever the reason. One good read starts the count anew. What is there stays, without the `working` line: nobody knows any more whether it is being sorted. With no topic there the page would be empty, so then it says `We could not read these memories.` with Try again. Try again, a change, and opening the page again each start it anew.
 - A change is drawn over the answer it was made on: the row says `Forgotten.` or the new text, with `Undo` beside it. It stays until the next change or until the person leaves the page; then read again. So nothing jumps under someone's hand.
 - Tell the chat's lists too (`MemoryFixesContext`): `recordForget`, `recordFix` and their undo for each memory touched.
 
@@ -1012,9 +1014,9 @@ A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At 
 | reading, failed | skeleton rows; `We could not read these memories.` with Try again |
 | `total` is 0 | `Nothing yet` / `${name} picks things up as you talk. You can also just say “remember this”.`, no search |
 | no topic, `working` | `${name} is sorting what it remembers. The first time takes a few minutes. Search already finds everything.` |
-| no topic, `stopped`, all unsorted | `${name} can’t sort what it remembers right now. Search still finds everything.` |
-| no topic, `idle`, all unsorted | `${name} hasn’t sorted what it remembers yet. Search already finds everything.` |
-| no topic, and some are sorted | `Nothing to show here. What ${name} remembers is personal or only for the day, and search finds it.` |
+| no topic, `stopped`, `unsorted` > 0 | `${name} can’t sort what it remembers right now. Search still finds everything.` |
+| no topic, `idle`, `unsorted` > 0 | `${name} hasn’t sorted what it remembers yet. Search already finds everything.` |
+| no topic, not `working`, `unsorted` is 0 | `Nothing to show here. Search finds everything ${name} remembers.` |
 | topics, and `unsorted` > 0 | `${n} memories aren’t sorted yet. Search finds them.` (`1 memory isn’t sorted yet. Search finds it.`) |
 | paused | `${name} isn’t remembering anything new right now. An admin can switch it back on under Admin → AI model keys. What’s here still works.` |
 | quiet line | `Drafts, reminders and personal details like health or pay aren’t listed here, but search finds them.` (only with the Topics list), and for who can change it `To add or change something, just tell ${name}.` |
@@ -1031,6 +1033,9 @@ A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At 
   - `focus` is on that row after each of them, and on the line's words after Undo.
   - `nothing moves while a change is on screen`: with `sorting: 'working'` no read runs. After the next change one does.
   - `polls only while it is sorting`, and not in a hidden tab. `an open chat reads nothing`.
+  - `stops asking when nobody answers`: `working`, then one 401: no further read. The same for 403 and 404. With 503 there are three, and with 503, 503, a good answer, 503, 503 it goes on. The topics stay, and `is sorting` is nowhere. With no topic there is the line with Try again, and pressing it reads.
+  - `some wait, and some never will`: no topic, `total: 5`, `unsorted: 3`. `stopped`: `can’t sort`. `idle`: `hasn’t sorted`. Neither says `Nothing to show here`.
+  - `nothing waits`: no topic, `total: 2`, `unsorted: 0`, `idle` or `stopped`: `Nothing to show here. Search finds everything Juniper remembers.`, with the search, and not a word on why.
   - `someone it is shared with`: reads the page and a topic, nothing is pressable, no Recently forgotten. `settings/sharing` still sends them to the chat.
   - `no key`: the line and the search, no memory's text anywhere, for its owner too.
   - `the chat knows`: forget a memory on the page, go back: "Learned in this chat" doesn't have it.
