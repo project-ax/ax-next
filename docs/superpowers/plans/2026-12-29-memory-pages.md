@@ -161,13 +161,13 @@ export interface RevertOutput extends ResettleOutcome { reverted: string[]; rest
 ```
 - `restore` has at least one id, each a non-empty string, else `invalid-payload`. A list that holds `id` itself is the no-op that `id === restore` is today.
 - One transaction. Each id is opened under the same conditions as today (closed by `id`, or never right; same owner). One that fails them is left out, and the others still open. Every chain touched settles once, at the end.
-- When none of `restore` names a row any more (erased after its 30 days), nothing is reverted and the answer is `reverted: []`. Today `id` is closed all the same, and the person has neither value. A row that is there but was forgotten still doesn't stop the revert, as today.
+- When none of `restore` names a row any more (erased after its 30 days), nothing is reverted and the answer is `reverted: []`. `feat/erase-forgotten` already does this for its one id, in both stores; keep it for the list. In Postgres keep its one locking read too, `id` before `restore`: a Forget writes them in that order, and the other way round they deadlock. A row that is there but was forgotten still doesn't stop the revert, as today.
 
 - [ ] **Step 1: Write the failing tests** in the contract. The existing cases send `[o.id]`. New ones:
   - `opens every memory the correction closed`: `a` and `b` without a slot, `n` recorded, `supersede({ ids: [a, b], by: n })`. `revert({ id: n, restore: [a, b] })` is `{ reverted: [n], restored: [a, b], resettled: [] }`. Then `a` and `b` are open and `n` is closed.
   - `leaves alone what the correction didn't close`: `b` was forgotten before. `restored` is `[a]`.
   - `someone else's memory in the list stays closed`, with `ownerUserId`.
-  - `keeps the new value when what it replaced is gone`: `a` is erased with `memory:facts:erase` after it was replaced and forgotten along. `revert({ id: n, restore: [a] })` answers three empty lists, and `n` is still open.
+  - `changes nothing when there is no row to restore` exists for one id. Add the list: with `a` erased and `b` there, `restored` is `[b]`; with both erased, three empty lists, and `n` is still open.
   - `invalid-payload` for `restore` as `[]`, `'a'`, `['']`, `[7]`, and missing.
 - [ ] **Step 2: Run them.** `pnpm --filter @ax/memory-facts-contract build && pnpm --filter @ax/memory-facts-sqlite exec vitest run src/__tests__/contract.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** in both stores.
@@ -938,7 +938,7 @@ A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At 
 | paused | `${name} isn’t remembering anything new right now. An admin can switch it back on under Admin → AI model keys. What’s here still works.` |
 | quiet line | `Drafts, reminders and personal details like health or pay aren’t listed here, but search finds them.` (only with the Topics list), and for who can change it `To add or change something, just tell ${name}.` |
 | Recently forgotten | `${name} no longer uses these. They’re deleted for good after 30 days. The chats they came from stay.` A whole thing: `Everything about “${thing}”`. One with no text: `A memory that wasn’t on this page`. |
-| Undo failed | `We couldn’t bring it back. Try again.` |
+| Undo failed, or `uncorrectMemory` answers `undone: false` and the read after it still shows the new words | `We couldn’t bring it back. Try again.` |
 
 - Nothing sorted and no way to sort: the line from the table and the search, for everyone. No list of unsorted memories, not even a closed one: they may be about health or money, and those are for search only.
 - So the route behind the old list closes with it: `POST …/memory/recall` refuses `{}` with 400, and `recallMemory` takes `{ query }` or `{ conversationId }`. Nobody asks for everything any more, and nothing has checked those memories.
