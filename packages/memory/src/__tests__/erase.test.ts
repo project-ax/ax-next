@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { forgottenHere, readMemoryChanges, recordMemoryChange } from '../changes.js';
 import { eraseForgotten, KEEP_FORGOTTEN_DAYS, type EraseReport } from '../erase.js';
+import { buildFactsExport } from '../export-render.js';
 import { createMemoryExporter, MEMORY_EXPORT_FLUSH_HOOK } from '../exporter.js';
 import { volumeAgentKey } from '../export-volume.js';
 import { scanFacts } from '../facts-scan.js';
@@ -319,6 +320,80 @@ describe('eraseForgotten', () => {
     expect((await env.sweep(40)).erased).toBe(1);
 
     expect((await env.rows()).map((row) => [row.id, row.until])).toEqual([[again, undefined]]);
+  });
+
+  // The person was told that one is another memory, and never asked for it to go.
+  describe.each(['changed', 'never-right'] as const)('leaves one that Forget had left, fixed on day 30 (%s)', (reason) => {
+    it.each([
+      ['peanuts', 'peanuts, shellfish', 'peanuts, shellfish, eggs'],
+      ['Emma, Liam', 'Emma', 'Emma, Noah'],
+    ])('"%s" is forgotten and "%s" is not', async (forgotten, kept, fixed) => {
+      const env = await setup();
+      const about = { about: 'user', relation: 'allergic_to' };
+      const first = await env.save(forgotten, AGENT, about.relation);
+      const left = await env.save(kept, AGENT, about.relation);
+      await env.forget([first]);
+      today(30);
+      const { id } = await env.h.correct({ id: left, ...about, value: fixed, reason }, env.ctx());
+      // As after any other Fix: what changed is a line with its end, what was never right is no line.
+      const line = async (): Promise<boolean> =>
+        [...buildFactsExport(await scanFacts(env.h.bus, env.ctx(), {}), { userId: ALICE, visibility: 'personal' }).values()]
+          .join('\n')
+          .includes(`· ${kept} (until`);
+      expect(await line()).toBe(reason === 'changed');
+
+      today(31);
+      expect((await env.sweep(31)).erased).toBe(1);
+
+      const { statements } = await env.h.recall({ about: 'user', activeOnly: false }, env.ctx());
+      expect(statements.map((s) => s.value).sort()).toEqual([kept, fixed].sort());
+      expect(await line()).toBe(reason === 'changed');
+      expect(await env.h.uncorrect({ id, restore: left }, env.ctx())).toEqual({ undone: true });
+      const open = (await env.rows()).filter((row) => row.until === undefined);
+      expect(open.map((row) => [row.id, row.value])).toEqual([[left, kept]]);
+
+      // Forgotten itself, it goes when its own 30 days are over.
+      today(35);
+      await env.forget([left]);
+      await env.sweep(64);
+      expect(await env.values()).toEqual([kept]);
+      await env.sweep(66);
+      expect(await env.values()).toEqual([]);
+    });
+  });
+
+  it.each([
+    ['depression, since 2024', 'depression'],
+    ['depression', 'depression, since 2024'],
+  ])('takes the earlier wording of what was forgotten: "%s", then "%s"', async (before, now) => {
+    const env = await setup();
+    const relation = 'being_treated_for';
+    const id = await env.save(before, AGENT, relation);
+    const fix = await env.h.correct({ id, about: 'user', relation, value: now, reason: 'changed' }, env.ctx());
+    today(1);
+    await env.forget([fix.id]);
+
+    expect((await env.sweep(32)).erased).toBe(2);
+
+    expect(await env.values()).toEqual([]);
+  });
+
+  it('goes by the slot of the row, as the Forget does, not by that of the forgotten one', async () => {
+    const env = await setup();
+    const fact = { about: `user:${ALICE}`, relation: 'lives_in', ownerUserId: ALICE, when: '2026-01-01T00:00:00Z' };
+    const { records } = await engineRecord(env.h.bus, env.ctx(), [
+      { ...fact, value: 'Quillfern', slot: 'lives_in' },
+      { ...fact, value: 'Quillfern, North End' },
+    ]);
+    const [forgotten, left] = records.map((record) => record.id) as [string, string];
+    await env.forget([forgotten]);
+    expect((await env.rows()).find((row) => row.id === left)?.until).toBeUndefined();
+    today(30);
+    await env.h.correct({ id: left, about: 'user', relation: 'lives_in', value: 'Marrowgate', reason: 'changed' }, env.ctx());
+
+    expect((await env.sweep(31)).erased).toBe(1);
+
+    expect(await env.values()).toEqual(['Marrowgate', 'Quillfern, North End']);
   });
 
   it.each([

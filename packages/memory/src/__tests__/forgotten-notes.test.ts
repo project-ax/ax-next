@@ -11,6 +11,7 @@ import {
   goneForGood,
   hasForgottenTwin,
   hasRetractedTwin,
+  isCopyOf,
   noteOf,
   type ForgottenNote,
   type PriorRow,
@@ -277,6 +278,34 @@ describe('goneForGood', () => {
     expect(goneForGood([row, seattle], CUTOFF)).toEqual([seattle]);
   });
 
+  it('takes what the Forget itself would have left only when it was over by then', () => {
+    const note = (value: string, more: Partial<PriorRow> = {}): Row => home(value, 90, { slot: undefined, ...more } as never);
+    const gone = note('peanuts', { until: daysAgo(40) });
+    const kept = note('peanuts, shellfish', { until: daysAgo(80), closedBy: 'fixed' });
+    const fixed = (savedDaysAgo: number): Row => ({ ...note('peanuts, shellfish, eggs', { id: 'fixed' }), recordedAt: daysAgo(savedDaysAgo) });
+    const takes = (row: Row, closer?: Row): boolean =>
+      goneForGood([gone, row, ...(closer === undefined ? [] : [closer])], CUTOFF).includes(row);
+    // Over since the row that replaced it was saved. Its own end is when that became true, which can be long before.
+    expect(takes(kept, fixed(39))).toBe(false);
+    expect(takes(kept, fixed(40))).toBe(true);
+    expect(takes(kept, fixed(41))).toBe(true);
+    // Nobody can say since when, if that one is gone.
+    expect(takes(kept)).toBe(true);
+    // Without one, since its own end.
+    const neverRight = (days: number): Row => note('peanuts, shellfish', { until: daysAgo(days), neverTrue: true });
+    expect(takes(neverRight(39))).toBe(false);
+    expect(takes(neverRight(41))).toBe(true);
+    // An equal value the Forget would have taken, and in a slot one with more detail too.
+    expect(takes({ ...kept, value: 'Peanuts.' }, fixed(39))).toBe(true);
+    const inSlot = [home('Seattle', 200, { until: daysAgo(5), closedBy: 'fixed' }), seattle, fixed(5)];
+    expect(goneForGood(inSlot, CUTOFF)).toEqual(inSlot.slice(0, 2));
+    // Whose slot counts is the row's. This one the Forget left open.
+    const unslotted = { ...inSlot[0]!, slot: undefined } as never;
+    expect(goneForGood([unslotted, seattle, fixed(5)], CUTOFF)).toEqual([seattle]);
+    // A date nobody can read is no reason to take it.
+    expect(takes(kept, { ...fixed(41), recordedAt: '' })).toBe(false);
+  });
+
   it('takes nothing on a date it cannot read', () => {
     const replaced = home('Seattle', 200, { until: daysAgo(100), closedBy: 'boston' });
     expect(goneForGood([{ ...seattle, until: 'soon' }, replaced], CUTOFF)).toEqual([]);
@@ -492,7 +521,7 @@ describe('an erase changes nothing that memory shows', () => {
   });
 
   it('in random memories, and takes all it can', () => {
-    const count = { took: 0, stayed: 0, both: 0 };
+    const count = { took: 0, stayed: 0, both: 0, left: 0 };
     for (const { rows } of randomMemories(20261229, 5_000)) {
       const taken = new Set(goneForGood(rows, CUTOFF));
       const without = (some: ReadonlySet<StoredRow>): StoredRow[] => rows.filter((one) => !some.has(one));
@@ -501,12 +530,24 @@ describe('an erase changes nothing that memory shows', () => {
       // Two closed rows alone hide nothing, so this says which ones a Forget takes. For a hidden one it doesn't matter when it was saved.
       const due = rows.filter((one) => isForgotten(one) && one.until! <= CUTOFF);
       const hidden = retractedRementionRows(rows, rows);
-      const takenBy = (one: StoredRow): StoredRow[] =>
-        rows.filter((stored) => {
-          const copy = hidden.has(stored) ? { ...stored, recordedAt: one.until! } : stored;
+      // What closed the copy isn't there either, so it counts as over: this is all that could belong to that Forget.
+      const closed = rows.filter((one) => one.until !== undefined && !isForgotten(one));
+      const couldTake = (one: StoredRow): StoredRow[] =>
+        closed.filter((stored) => {
+          const copy = { ...stored, closedBy: 'gone', ...(hidden.has(stored) ? { recordedAt: one.until! } : {}) };
           return goneForGood([one, copy], CUTOFF).includes(copy);
         });
-      const wants = due.map((one) => [one, ...takenBy(one).filter((copy) => !isForgotten(copy) && copy.until !== undefined)]);
+      // Of those, a row it would have left and that was open at the time is one nobody forgot.
+      const closer = new Map(rows.map((one) => [one.id, one.recordedAt]));
+      const overSince = (one: StoredRow): string => (one.closedBy === undefined ? one.until! : (closer.get(one.closedBy) ?? ''));
+      const left = (one: StoredRow, stored: StoredRow): boolean => !isCopyOf(stored, one) && overSince(stored) > one.until!;
+      const wants = due.map((one) => [one, ...couldTake(one).filter((stored) => !left(one, stored))]);
+      const nobodyForgot = closed.filter((stored) => {
+        const its = due.filter((one) => couldTake(one).includes(stored));
+        return its.length > 0 && its.every((one) => left(one, stored));
+      });
+      expect(nobodyForgot.filter((one) => taken.has(one)), JSON.stringify(rows)).toEqual([]);
+      count.left += nobodyForgot.length;
       expect([...taken].filter((one) => !wants.flat().includes(one))).toEqual([]);
       const stays = wants.filter(([one]) => !taken.has(one!));
       expect(stays.flat().filter((one) => taken.has(one))).toEqual([]);
@@ -521,6 +562,7 @@ describe('an erase changes nothing that memory shows', () => {
     expect(count.took).toBeGreaterThan(1_000);
     expect(count.stayed).toBeGreaterThan(150);
     expect(count.both).toBeGreaterThan(50);
+    expect(count.left).toBeGreaterThan(50);
   });
 
   it('the three checks drop the same before and after an erase', () => {

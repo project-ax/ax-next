@@ -62,7 +62,7 @@ export const WAYS = [
 ];
 
 /** Whole numbers below `n`, the same ones for the same seed (mulberry32). */
-function randomBelow(seed: number): (n: number) => number {
+export function randomBelow(seed: number): (n: number) => number {
   let state = seed;
   return (n) => {
     state = (state + 0x6d2b79f5) | 0;

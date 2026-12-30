@@ -331,6 +331,8 @@ function overSlotOf(row: TwinCandidate): string | undefined {
 /** Where a detail starts. The punctuation makes it one: "Google" doesn't open "Google DeepMind", nor "$1" "$1,000". */
 const DETAIL = /[,;]\s|\s?\(/;
 const BEFORE_DETAIL = new RegExp(`(?=${DETAIL.source})`, 'g');
+const STARTS_WITH_DETAIL = new RegExp(`^(?:${DETAIL.source})`);
+const STARTS_WITH_BRACKET = /^\s?\(/;
 
 /** The longest value a store takes. A longer front opens nothing, and each one costs a hash of all of it. */
 const LONGEST_VALUE = 8192;
@@ -344,7 +346,10 @@ function hideAll(all: Iterable<string>, hide: Hide): string[] {
   return [...all].map((word) => hide('word', word));
 }
 
-/** The part of a note that says whether two rows have the same value. */
+/**
+ * The part of a note that says whether two rows have the same value. Of a row
+ * that is still there, `fronts` is empty: {@link isFrontOf} reads its value.
+ */
 type Folded = Pick<ForgottenNote, 'about' | 'relation' | 'slot' | 'value' | 'fronts'>;
 
 function fold(row: TwinCandidate, hide: Hide = plain): Folded {
@@ -355,12 +360,15 @@ function fold(row: TwinCandidate, hide: Hide = plain): Folded {
     relation: relationOf(row, hide),
     ...(slot === undefined ? {} : { slot: hide('slot', slot) }),
     value: hide('value', value),
-    fronts: [...value.matchAll(BEFORE_DETAIL)]
-      .filter(({ index }) => index > 0 && index <= LONGEST_VALUE)
-      .map(({ index }) => ({
-        value: hide('value', value.slice(0, index)),
-        comma: value[index] === ',' || value[index] === ';',
-      })),
+    fronts:
+      hide === plain
+        ? []
+        : [...value.matchAll(BEFORE_DETAIL)]
+            .filter(({ index }) => index > 0 && index <= LONGEST_VALUE)
+            .map(({ index }) => ({
+              value: hide('value', value.slice(0, index)),
+              comma: value[index] === ',' || value[index] === ';',
+            })),
   };
 }
 
@@ -428,6 +436,17 @@ function sameQuestion(a: Folded, b: Folded): boolean {
 }
 
 /**
+ * Whether `short` is one of `long`'s fronts. In a row there is one place to
+ * look, right behind `short`. Going through all of them takes thousands of
+ * steps for some values, and each forgotten row is compared with each closed one.
+ */
+function isFrontOf(short: Folded, long: Folded, comma: boolean): boolean {
+  const detail = comma ? STARTS_WITH_DETAIL : STARTS_WITH_BRACKET;
+  if (short.value.length <= LONGEST_VALUE && opens(short.value, long.value, detail)) return true;
+  return long.fronts.some((front) => front.value === short.value && (comma || !front.comma));
+}
+
+/**
  * The same value, give or take the detail after it: "Seattle" opens "Seattle,
  * Washington" and "Seattle (WA)". In a slot that can hold a list a comma isn't
  * detail: "English" is not "English, Spanish".
@@ -436,9 +455,7 @@ function sameWithDetail(a: Folded, b: Folded, commaAddsDetail = COMMA_ADDS_DETAI
   if (!sameQuestion(a, b)) return false;
   const slot = a.slot ?? b.slot;
   const comma = slot === undefined || commaAddsDetail.has(slot);
-  const isFrontOf = (short: Folded, long: Folded): boolean =>
-    long.fronts.some((front) => front.value === short.value && (comma || !front.comma));
-  return a.value === b.value || isFrontOf(a, b) || isFrontOf(b, a);
+  return a.value === b.value || isFrontOf(a, b, comma) || isFrontOf(b, a, comma);
 }
 
 /**
@@ -451,8 +468,11 @@ function sameWithDetail(a: Folded, b: Folded, commaAddsDetail = COMMA_ADDS_DETAI
  * person sees the row that stays, and can forget it too.
  */
 export function isCopyOf(row: TwinCandidate, named: TwinCandidate): boolean {
-  const [a, b] = [fold(row), fold(named)];
-  return a.slot !== undefined ? sameWithDetail(a, b) : sameQuestion(a, b) && a.value === b.value;
+  return isCopy(fold(row), fold(named));
+}
+
+function isCopy(row: Folded, named: Folded): boolean {
+  return row.slot !== undefined ? sameWithDetail(row, named) : sameQuestion(row, named) && row.value === named.value;
 }
 
 function addTo<T>(groups: Map<string, T[]>, key: string, one: T): void {
@@ -476,17 +496,27 @@ function questionsOf({ about, slot, relation }: Folded): string[] {
 }
 
 /**
- * For each of these `forgotten` rows, the ones that hold what it does and were
- * there when it was forgotten. A row saved after that was saved on purpose,
- * unless it is one of the `hidden`.
+ * For each of these `forgotten` rows, the `closed` ones that hold what it does
+ * and were there when it was forgotten. A row saved after that was saved on
+ * purpose, unless it is one of the `hidden`.
+ *
+ * One that Forget left open ({@link isCopyOf}) is another memory, and nobody
+ * forgot it: "peanuts, shellfish" beside "peanuts". Only when it was over by
+ * then is it an earlier wording. Over since the row that closed it was saved,
+ * which is why this wants the `whole` memory. If that row is gone, it counts
+ * as over.
  */
 function copiesOf<T extends PriorRow & { recordedAt: string }>(
   forgotten: readonly T[],
-  rows: readonly T[],
+  closed: readonly T[],
+  whole: readonly T[],
   hidden: ReadonlySet<T> = new Set(),
 ): Map<T, T[]> {
+  const savedAt = new Map(whole.map((row) => [row.id, Date.parse(row.recordedAt)]));
+  const overSince = ({ closedBy, until }: T): number =>
+    closedBy === undefined ? Date.parse(until!) : (savedAt.get(closedBy) ?? -Infinity);
   const all = groupBy(
-    rows.map((row) => ({ row, value: fold(row), saved: Date.parse(row.recordedAt) })),
+    closed.map((row) => ({ row, value: fold(row), saved: Date.parse(row.recordedAt), over: overSince(row) })),
     ({ value }) => questionsOf(value),
   );
   return new Map(
@@ -494,7 +524,8 @@ function copiesOf<T extends PriorRow & { recordedAt: string }>(
       const [value, at] = [fold(gone), Date.parse(gone.until!)];
       const copies = new Set<T>();
       for (const one of questionsOf(value).flatMap((question) => all.get(question) ?? [])) {
-        if ((one.saved <= at || hidden.has(one.row)) && sameWithDetail(one.value, value)) copies.add(one.row);
+        const wasThere = one.saved <= at || hidden.has(one.row);
+        if (wasThere && sameWithDetail(one.value, value) && (one.over <= at || isCopy(one.value, value))) copies.add(one.row);
       }
       return [gone, [...copies]];
     }),
@@ -512,14 +543,15 @@ export function replacedCopiesOfForgotten<T extends PriorRow & { recordedAt: str
   const forgotten = rows.filter(isForgotten);
   if (forgotten.length === 0) return new Set();
   const replaced = rows.filter((row) => row.closedBy !== undefined);
-  return new Set([...copiesOf(forgotten, replaced).values()].flat());
+  return new Set([...copiesOf(forgotten, replaced, rows).values()].flat());
 }
 
 /**
  * The rows an erase takes: forgotten at or before `cutoff`, and their closed
- * copies. Those saved before that Forget, and of the later ones those memory
- * hides as never right: what a person saves on purpose is never hidden that
- * way. Never an open row, nor one forgotten later, which has its own time to run.
+ * copies ({@link copiesOf}). Those saved before that Forget, and of the later
+ * ones those memory hides as never right: what a person saves on purpose is
+ * never hidden that way. Never an open row, nor one forgotten later, which has
+ * its own time to run.
  *
  * Whose the copies are doesn't matter: on a shared agent they are other
  * people's, and on any other such a row is one nobody can see.
@@ -534,7 +566,7 @@ export function goneForGood<T extends PriorRow & { recordedAt: string }>(rows: r
   const latest = Date.parse(cutoff);
   const due = rows.filter((row) => isForgotten(row) && Date.parse(row.until!) <= latest);
   const closed = rows.filter((row) => row.until !== undefined && !isForgotten(row));
-  const copies = copiesOf(due, closed, retractedRementionRows(rows, rows));
+  const copies = copiesOf(due, closed, rows, retractedRementionRows(rows, rows));
   // A Forget, its copies and what they hide are all about one subject.
   const subjects = groupBy(rows, (row) => [row.about]);
   const gone = new Set<T>();
@@ -829,9 +861,13 @@ const FIRST_WORDS_NAME_IT: ReadonlySet<string> = new Set(['works_at', 'name']);
 /** What can follow a name without making it another one: "Denver since May", "Denver but visits often". */
 const GOES_ON = new RegExp(`^(?:${DETAIL.source}|\\s(?:since|as of|after|because|due|area|with|for|and|or|but)\\b)`);
 
-/** Whether `long` is `short` and then something that fits `after`. */
+/**
+ * Whether `long` is `short` and then something that fits `after`. The cheap part
+ * first, and `===` rather than `startsWith`, which is slow on two long values
+ * with thousands of characters in common.
+ */
 function opens(short: string, long: string, after: RegExp): boolean {
-  return short !== '' && long.startsWith(short) && after.test(long.slice(short.length));
+  return short !== '' && after.test(long.slice(short.length)) && long.slice(0, short.length) === short;
 }
 
 /**
@@ -847,7 +883,7 @@ export function namesValue(named: string, value: string, slot: string): boolean 
   const stored = sameValue(value).replace(/^(?:an?|the) /, '');
   if (named === stored || opens(stored, named, GOES_ON)) return true;
   if (!COMMA_ADDS_DETAIL.has(slot) && /[,;/&]|\s(?:and|or)\s/.test(stored)) return false;
-  return opens(named, stored, FIRST_WORDS_NAME_IT.has(slot) ? /^\s/ : new RegExp(`^(?:${DETAIL.source})`));
+  return opens(named, stored, FIRST_WORDS_NAME_IT.has(slot) ? /^\s/ : STARTS_WITH_DETAIL);
 }
 
 /**

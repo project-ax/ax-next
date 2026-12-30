@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
+import { sameValue } from '../profile.js';
 import {
   dropTwins,
   findActiveExtractedTwin,
+  goneForGood,
   hasActiveTwin,
   isCopyOf,
   isTwin,
   namesValue,
   relationKey,
+  replacedCopiesOfForgotten,
   type PriorRow,
 } from '../twins.js';
-import { WAYS } from './forgotten-pairs.js';
+import { randomBelow, WAYS } from './forgotten-pairs.js';
 
 /**
  * TASK-641 — an extracted statement that restates what the agent (or the
@@ -517,6 +520,48 @@ describe('isCopyOf — a stored row that goes when another is forgotten', () => 
     expect(isCopyOf(fact('Thai'), fact('thai.'))).toBe(true);
     expect(isCopyOf(fact('Thai'), fact('Thai, spicy'))).toBe(false);
     expect(isCopyOf(fact('Thai, spicy'), fact('Thai'))).toBe(false);
+  });
+
+  it('finds the same details as a look at every place where one can start', () => {
+    const fronts = (value: string) =>
+      [...value.matchAll(/(?=[,;]\s|\s?\()/g)]
+        .filter(({ index }) => index > 0 && index <= 8192)
+        .map(({ index }) => ({ value: value.slice(0, index), comma: value[index] === ',' || value[index] === ';' }));
+    const opens = (short: string, long: string, comma: boolean): boolean =>
+      fronts(long).some((front) => front.value === short && (comma || !front.comma));
+
+    const below = randomBelow(6);
+    const pieces = ['a', 'b', 'a', 'B', ',', ', ', ';', '; ', ' ', '(', ' (', ')', '. ', '\n', 'é', '\u{1F44D}'];
+    const text = (size: number): string => Array.from({ length: size }, () => pieces[below(pieces.length)]!).join('');
+    const count = { equal: 0, opens: 0, onlyWithComma: 0, none: 0 };
+    for (let i = 0; i < 40_000; i += 1) {
+      const long = text(1 + below(12));
+      const short = below(3) === 0 ? text(1 + below(4)) : long.slice(0, below(long.length + 1));
+      const [a, b] = [sameValue(short), sameValue(long)];
+      const same = (comma: boolean): boolean => a === b || opens(a, b, comma) || opens(b, a, comma);
+      for (const [slot, comma] of [['lives_in', true], ['language', false]] as const) {
+        expect(isCopyOf(fact(short, slot), fact(long, slot)), JSON.stringify([short, long])).toBe(same(comma));
+        expect(isCopyOf(fact(long, slot), fact(short, slot)), JSON.stringify([long, short])).toBe(same(comma));
+      }
+      count[a === b ? 'equal' : same(false) ? 'opens' : same(true) ? 'onlyWithComma' : 'none'] += 1;
+    }
+    for (const [kind, times] of Object.entries(count)) expect(times, kind).toBeGreaterThan(500);
+    // Nothing that long is stored, and no note says it.
+    const long = 'a'.repeat(8_193);
+    expect(isCopyOf(fact(long, 'lives_in'), fact(`${long}, b`, 'lives_in'))).toBe(opens(long, `${long}, b`, true));
+  });
+
+  it('a value of thousands of details takes no longer to compare than another one', () => {
+    // Every export and every sweep compares each forgotten row with each closed one. This took half a minute.
+    const long = (i: string) => ({ ...fact(`${i}${', a'.repeat(2_700)}`.slice(0, 8_192)), recordedAt: '2026-01-01T00:00:00.000Z' });
+    const rows = Array.from({ length: 800 }, (_, i) => [
+      { ...long(`f${i}`), id: `f${i}`, until: '2026-02-01T00:00:00.000Z' },
+      { ...long(`r${i}`), id: `r${i}`, until: '2026-01-15T00:00:00.000Z', closedBy: 'other' },
+    ]).flat();
+    const start = performance.now();
+    expect(replacedCopiesOfForgotten(rows).size).toBe(0);
+    expect(goneForGood(rows, '2026-06-01T00:00:00.000Z')).toHaveLength(800);
+    expect(performance.now() - start).toBeLessThan(2_500);
   });
 
   it('needs the same subject, and the same relation or slot', () => {
