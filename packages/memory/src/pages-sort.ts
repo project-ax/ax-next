@@ -2,29 +2,21 @@ import type { AgentContext, HookBus } from '@ax/core';
 
 import type { MemoryAccess } from './access.js';
 import type { ExportFact } from './export-render.js';
-import { readAllRows } from './facts-scan.js';
-import { AUTH_GET_USER_HOOK, memberLabels, memberName } from './member-names.js';
 import {
-  changePagesDoc,
   checkedTyped,
-  emptyPages,
   fileNew,
   foldName,
   newestFirst,
-  pageRows,
   placesIn,
-  readPagesDoc,
   shown,
-  without,
   workIn,
   written,
   type Home,
-  type PageRows,
-  type PagesDoc,
   type PageThing,
   type Written,
 } from './pages-doc.js';
 import { allIn, ownIn, wasTakenFrom } from './pages-names.js';
+import { startPass, type Pass, type PassDeps } from './pages-pass.js';
 import {
   askEach,
   asidePrompt,
@@ -32,7 +24,6 @@ import {
   groupPrompt,
   homePrompt,
   lookPrompt,
-  MOST_CALLS,
   readCheck,
   readGroups,
   readHomes,
@@ -44,11 +35,9 @@ import {
   Unusable,
   writePrompt,
   type ListedThing,
-  type Prompt,
-  type Reader,
 } from './pages-prompts.js';
-import type { PagesAudience } from './pages-topics.js';
-import { isRecord } from './snapshots.js';
+
+export type { PassDeps } from './pages-pass.js';
 
 /**
  * One pass over an agent's memories: each new one is checked and gets a place,
@@ -67,7 +56,6 @@ import { isRecord } from './snapshots.js';
 
 /** The new memories of one pass. The others wait for the next. */
 const MOST_NEW = 400;
-const MOST_CALLS_AT_ONCE = 4;
 /** What a model is shown of one thing. */
 const MOST_NOTES = 60;
 
@@ -77,9 +65,6 @@ const NOTES_TO_FIND_A_HOME = 60;
 const NOTES_TO_PUT_ASIDE = 45;
 const THINGS_TO_FILE = 40;
 const THINGS_TO_LOOK_AT = 12;
-
-/** The most calls that one chunk can cost in one step: `askEach` also asks about its harmless item. */
-const CHUNK_COST = MOST_CALLS + 1;
 
 /** Any model that works has an answer about it. It is never filed or counted. */
 const PLANT: ExportFact = {
@@ -93,15 +78,6 @@ const PLANT: ExportFact = {
 };
 const PLANT_THING = { name: 'Office plant', notes: [PLANT] };
 const PLANT_PAGE = { id: '', name: 'Office plant', sentences: [{ text: 'The office plant stands by the window.', notes: [PLANT] }] };
-
-export interface PassDeps {
-  /** One call. Throws what the provider throws, and `Unusable` when the answer was cut off or refused. */
-  ask(prompt: Prompt): Promise<string>;
-  /** What this person has left today when the pass starts, at least 1. */
-  callsLeft: number;
-  now(): Date;
-  signal: AbortSignal;
-}
 
 /**
  * `more`: memories are waiting, beyond the 400 of this pass or what the day's
@@ -128,145 +104,6 @@ export async function sortPages(
   await pass.each(workIn(pass.doc, pass.rows).toWrite, (id) => writeThing(pass, id));
   await lookAgain(pass, passed);
   return { more: pass.more, filed: pass.filed, written: pass.written.size };
-}
-
-interface Pass {
-  /** From its start. */
-  rows: PageRows;
-  who: Reader;
-  /** As its last save left it. Only to read: a change gets the document as it is by then. */
-  doc: PagesDoc;
-  more: boolean;
-  filed: number;
-  /** Ids of things. */
-  written: Set<string>;
-  /** One call, unless the pass is over. */
-  ask(prompt: Prompt): Promise<string>;
-  /** Nothing happens when the document is gone, or is for another audience by now. */
-  save(change: (doc: PagesDoc) => PagesDoc): Promise<void>;
-  /** `askEach`, counted. What stays open is out of this pass, so that the next one finds it as it was. */
-  settle<N, A>(
-    items: readonly N[],
-    ask: (items: readonly N[]) => Promise<[number, A][]>,
-    harmless: N,
-  ): Promise<{ answers: Map<N, A>; without: N[] }>;
-  /** Whether the day's calls cover one more chunk, with `out` others out and `steps` to come before the save. */
-  hasRoom(out: number, steps: number): boolean;
-  /**
-   * Runs a few at a time, each with one call out at most. True when some were
-   * not taken, because `mayTake` never allowed it. After an error it takes no
-   * more, lets those that are out save what they have, and throws.
-   */
-  each<T>(
-    list: readonly T[],
-    run: (one: T) => Promise<void>,
-    mayTake?: (out: number, taken: number) => boolean,
-  ): Promise<boolean>;
-}
-
-/** Undefined when somebody has deleted the document meanwhile. */
-async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryAccess, deps: PassDeps): Promise<Pass | undefined> {
-  const audience: PagesAudience = access.visibility === 'team' ? 'shared' : 'own';
-  let failure: { error: unknown } | undefined;
-  /** Without the calls of chunks that are out. */
-  let callsDone = 0;
-
-  const save = async (change: (doc: PagesDoc | undefined) => PagesDoc | undefined): Promise<PagesDoc | undefined> => {
-    const saved: { doc?: PagesDoc | undefined } = {};
-    await changePagesDoc(bus, ctx, ctx.agentId, (now) => {
-      // Here too, or a pass could bring back the document of an agent that was just deleted.
-      deps.signal.throwIfAborted();
-      saved.doc = change(now?.audience === audience ? now : undefined);
-      return saved.doc;
-    });
-    return saved.doc;
-  };
-
-  // The document first. The other way round, a correction saved between the two would look erased.
-  const before = await readPagesDoc(bus, ctx, ctx.agentId, audience);
-  const rows = pageRows(await readAllRows(bus, ctx, access));
-  const erased = new Set(before === undefined ? [] : idsIn(before).filter((id) => !rows.all.has(id)));
-  // Also when nothing was erased: a name that doesn't stand goes. And before any call: what is
-  // forgotten after these rows were read would leave its thing, and lose its words with it.
-  const doc = await save((now) => {
-    const known = now ?? (before === undefined ? emptyPages(audience) : undefined);
-    return known && without(known, erased, rows);
-  });
-  if (doc === undefined) return undefined;
-
-  const person = await personName(bus, ctx, access);
-  const subjects = [...rows.live].map((id) => rows.all.get(id)!.about);
-  const labels = await memberLabels(bus, ctx, access, subjects, undefined);
-
-  const pass: Pass = {
-    rows,
-    who: { audience, today: deps.now(), labels, ...(person === undefined ? {} : { person }) },
-    doc,
-    more: false,
-    filed: 0,
-    written: new Set(),
-    ask: async (prompt) => {
-      deps.signal.throwIfAborted();
-      // Not that error itself: `askEach` would take an `Unusable` for a refused note.
-      if (failure !== undefined) throw new Error('This pass has stopped.');
-      return deps.ask(prompt);
-    },
-    save: async (change) => {
-      pass.doc = (await save((now) => now && change(now))) ?? pass.doc;
-    },
-    settle: async (items, ask, harmless) => {
-      let calls = 0;
-      const counted: typeof ask = (some) => {
-        calls += 1;
-        return ask(some);
-      };
-      try {
-        const { answers, without, open } = await askEach(items, counted, harmless);
-        if (open.length > 0) pass.more = true;
-        return { answers, without };
-      } finally {
-        callsDone += calls;
-      }
-    },
-    hasRoom: (out, steps) => callsDone + CHUNK_COST * (out + 1 + steps) <= deps.callsLeft,
-    each: async (list, run, mayTake = () => true) => {
-      const out = new Set<Promise<void>>();
-      let taken = 0;
-      const canTake = (): boolean =>
-        failure === undefined && taken < list.length && out.size < MOST_CALLS_AT_ONCE && mayTake(out.size, taken);
-      while (out.size > 0 || canTake()) {
-        while (canTake()) {
-          const work = run(list[taken]!)
-            .catch((error: unknown) => {
-              failure ??= { error };
-            })
-            .finally(() => out.delete(work));
-          out.add(work);
-          taken += 1;
-        }
-        await Promise.race(out);
-      }
-      if (failure !== undefined) throw failure.error;
-      return taken < list.length;
-    },
-  };
-  return pass;
-}
-
-function idsIn(doc: PagesDoc): string[] {
-  return [...placesIn(doc), ...doc.undone, ...doc.forgotten.flatMap(({ ids }) => ids)];
-}
-
-/** The name of the person whose own agent this is, if there is one. The pages do without. */
-async function personName(bus: HookBus, ctx: AgentContext, access: MemoryAccess): Promise<string | undefined> {
-  if (access.visibility === 'team' || !bus.hasService(AUTH_GET_USER_HOOK)) return undefined;
-  const { userId } = access;
-  try {
-    const user = await bus.call<{ userId: string }, unknown>(AUTH_GET_USER_HOOK, ctx, { userId });
-    return isRecord(user) && user.id === userId ? memberName(user.displayName, access.agentName) : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function chunksOf<T>(list: readonly T[], most: number, sizeOf: (one: T) => number = () => 1): T[][] {

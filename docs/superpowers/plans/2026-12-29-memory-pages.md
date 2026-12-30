@@ -47,7 +47,8 @@
 | `pages-doc.ts` | the document: its shape, reading and writing it, every change to it, what shows of it |
 | `pages-names.ts` | whether a thing can keep its name |
 | `pages-prompts.ts` | the prompts, and reading the answers |
-| `pages-sort.ts` | one pass |
+| `pages-pass.ts` | the frame of a pass: its two reads, asking, saving, counting its calls, four at a time |
+| `pages-sort.ts` | one pass: its six steps |
 | `pages-worker.ts` | when a pass runs, and what bounds it |
 | `pages-hooks.ts` | `memory:pages` and `memory:forget-thing` |
 
@@ -575,7 +576,7 @@ Reading an answer:
 Needs `security-checklist`.
 
 **Files:**
-- Create: `packages/memory/src/pages-sort.ts`, `packages/memory/src/__tests__/pages-model.ts` (a stand-in for the model)
+- Create: `packages/memory/src/pages-sort.ts`, `packages/memory/src/pages-pass.ts` (the frame; `pages-sort.ts` hands on its `PassDeps`), `packages/memory/src/__tests__/pages-model.ts` (a stand-in for the model)
 - Modify: `packages/memory/src/__tests__/harness.ts`, `packages/memory/src/pages-names.ts` (`wasTakenFrom`), and exports only: `MOST_CALLS` and `saysOf` in `packages/memory/src/pages-prompts.ts`, `placesIn`, `newestFirst` and `foldName` in `packages/memory/src/pages-doc.ts`
 - Test: `packages/memory/src/__tests__/pages-sort.test.ts`
 
