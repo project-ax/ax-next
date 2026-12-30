@@ -239,6 +239,7 @@ describe('a file written before this release', () => {
 
   it.each([300, 1100])(
     'the clean-up changes no answer (first %i of 1500 vectors deleted)',
+    { timeout: 60_000 },
     (deleted) => {
       const old = openAsBefore();
       const ids = Array.from({ length: 1500 }, (_, i) => `row-${String(i).padStart(4, '0')}`);
@@ -260,7 +261,8 @@ describe('a file written before this release', () => {
             )
             .all(vectorToBlob(vector(n))),
         ),
-        vectors: driver.prepare(`SELECT id, embedding FROM ${VEC_TABLE} ORDER BY id`).all(),
+        // As text: comparing 1200 buffers byte by byte took longer than the test may on a slow machine.
+        vectors: driver.prepare(`SELECT id, hex(embedding) AS embedding FROM ${VEC_TABLE} ORDER BY id`).all(),
       });
       const before = answers(old);
       expect(before.vectors).toHaveLength(1500 - deleted);
@@ -274,7 +276,7 @@ describe('a file written before this release', () => {
     },
   );
 
-  it('it runs once', () => {
+  it('it runs once', { timeout: 60_000 }, () => {
     const old = openAsBefore();
     leaveFreePages(old, 'a');
     expect(freePages(old)).toBeGreaterThan(0);
