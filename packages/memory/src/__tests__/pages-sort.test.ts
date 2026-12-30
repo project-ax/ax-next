@@ -1362,6 +1362,65 @@ describe('what someone changes while a pass is out wins', () => {
     expect(w.asked().at(-1)).toMatchObject({ step: 'look', things: expect.arrayContaining(['Alder', 'Birch']) });
   });
 
+  it('what it found can have a word of any note the first writing read, and of no other', async () => {
+    const more = ['twelve', 'Leeds', 'Maria', 'Mondays'].map((value, at): Memory => [`harrow | note ${at} | ${value}`, CUSTOMER, 'Harrow']);
+    const clash = JSON.stringify({ things: [{ n: 0, is: 'clash', why: 'sold to a rival, or it renews' }] });
+    // Gone before the first writing, which so never read it, or after it: then the sentence on March has its word.
+    for (const [when, writes] of [['check', 2], ['look', 1]] as const) {
+      const w = await world([...HARROW, ...more]);
+      const forget = during(when, () => w.forget(RIVAL));
+      w.say = async (asked, call) => {
+        await forget(asked, call);
+        return asked.step === 'look' ? clash : borrows(asked);
+      };
+      expect([when, await w.sort()]).toEqual([when, { more: false, filed: 6, written: 1 }]);
+      const said = w.asked().filter(({ step }) => step === 'write');
+      expect([when, said.length]).toEqual([when, writes]);
+    }
+
+    // Written by an earlier pass, and looked at for what a person typed. Nobody knows what that writing read of Harrow.
+    for (const [gone, steps] of [[RIVAL, ['check', 'look']], ['a van', ['check', 'look', 'write']]] as const) {
+      const w = await world([...HARROW, ...more, ['quill | sent | a van', CUSTOMER, 'Quill']]);
+      await w.sort();
+      w.know('It has thirteen seats.', { page: CUSTOMER, thing: 'Harrow' });
+      await w.correct(['twelve'], 'It has thirteen seats.');
+      const calls = w.calls();
+      w.say = async ({ step }) => {
+        if (step !== 'look') return undefined;
+        await w.forget(gone);
+        return clash;
+      };
+      expect(await w.sort()).toMatchObject({ more: false });
+      expect([gone, w.steps(calls)]).toEqual([gone, steps]);
+    }
+  });
+
+  it('a second pass in the middle of the first: the look takes what is there by then', async () => {
+    const five = ['one', 'two', 'three', 'four', 'five'].map((value, at): Memory => [`harrow | note ${at} | ${value}`, CUSTOMER, 'Harrow']);
+    const clash = JSON.stringify({ things: [{ n: 0, is: 'clash', why: 'in Leeds, or not' }] });
+    // What it finds can quote the new memory, so that one has to be there too.
+    for (const [isForgotten, last] of [[false, 'write'], [true, 'look']] as const) {
+      const w = await world(five);
+      let isSecond = false;
+      const second = during('write', async () => {
+        await w.add(['harrow | office | Leeds', CUSTOMER, 'Harrow']);
+        isSecond = true;
+        await w.sort();
+        isSecond = false;
+      });
+      w.say = async (asked, call) => {
+        await second(asked, call);
+        if (asked.step !== 'look' || isSecond) return undefined;
+        expect(asked.values).toEqual(expect.arrayContaining(['Leeds', 'four']));
+        expect((await w.page()).Harrow).toContain('About Leeds.');
+        if (isForgotten) await w.forget('Leeds');
+        return clash;
+      };
+      expect(await w.sort()).toMatchObject({ more: false, written: 1 });
+      expect([isForgotten, w.steps().at(-1)]).toEqual([isForgotten, last]);
+    }
+  });
+
   it('the second look reads nothing that has gone', async () => {
     const more = ['twelve', 'Leeds', 'Maria', 'Mondays'].map((value, at): Memory => [`harrow | note ${at} | ${value}`, CUSTOMER, 'Harrow']);
     const w = await world([...QUILL, ...more, ...HARROW]);
@@ -1593,6 +1652,27 @@ describe('what a person typed', () => {
     expect(w.calls()).toBe(calls);
     expect((await w.doc())!.things.find(({ name }) => name === 'Priya')!.aside.sort()).toEqual(saved.map(({ id }) => id).sort());
     expect(await w.page()).toEqual({ Priya: ['About tea.'], Sam: [`About ${text}.`] });
+  });
+
+  it('takes none along that only happens to say the same: one learned in a chat stays', async () => {
+    const w = await world([
+      ['priya | desk | in Leeds', PERSON, 'Priya'],
+      ['priya | next_stop | in Rome', PERSON, 'Priya'],
+      ['priya | likes | tea', PERSON, 'Priya'],
+      ['sam | desk | upstairs', PERSON, 'Sam'],
+    ]);
+    await w.sort();
+    // Typed too, but in other words, or about someone else.
+    w.know('coffee', { page: PERSON, thing: 'Priya' });
+    await w.correct(['tea'], 'coffee');
+    w.know('in Leeds', { page: PERSON, thing: 'Sam' });
+    await w.correct(['upstairs'], 'in Leeds');
+    await w.sort();
+    w.know('in Leeds', { page: 'private', thing: 'Priya' });
+    const { saved } = await w.correct(['in Rome'], 'in Leeds');
+    await w.sort();
+    expect((await w.doc())!.things.flatMap(({ aside }) => aside)).toEqual(saved.map(({ id }) => id));
+    expect(await w.page()).toEqual({ Priya: ['About in Leeds.', 'coffee'], Sam: ['in Leeds'] });
   });
 
   /** So many refused ones beside it, and some good ones, that nobody gets to the typed one. */

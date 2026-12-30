@@ -1,6 +1,7 @@
 import type { AgentContext, HookBus } from '@ax/core';
 
 import type { MemoryAccess } from './access.js';
+import type { ExportFact } from './export-render.js';
 import { readAllRows } from './facts-scan.js';
 import { AUTH_GET_USER_HOOK, memberLabels, memberName } from './member-names.js';
 import {
@@ -53,8 +54,8 @@ export interface Pass {
   doc: PagesDoc;
   more: boolean;
   filed: number;
-  /** Ids of things. */
-  written: Set<string>;
+  /** Ids of things, each with the notes that its writer read. */
+  written: Map<string, readonly ExportFact[]>;
   /** One call, unless the pass is over. */
   ask(prompt: Prompt): Promise<string>;
   /** Throws `PAGES_GONE` when there is no document to change. */
@@ -121,7 +122,7 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
     doc,
     more: false,
     filed: 0,
-    written: new Set(),
+    written: new Map(),
     ask: async (prompt) => {
       deps.signal.throwIfAborted();
       // Not that error itself: `askEach` would take an `Unusable` for a refused note.

@@ -245,12 +245,17 @@ async function check(pass: Pass, fresh: readonly string[], typed: readonly strin
 }
 
 /**
- * What a person typed, and all with the same words in its thing: also one that was
- * checked before, or that only an Undo would bring back. A model can change its mind.
+ * What a person typed, and all that people typed in the same words in its thing: also
+ * one that was checked before, or that only an Undo would bring back. A model can
+ * change its mind. One learned in a chat says the same by chance.
  */
 function sameWordsIn(pass: Pass, note: ExportFact): string[] {
   const things = pass.doc.things.map(allIn).filter((ids) => ids.includes(note.id));
-  return [note.id, ...things.flat().filter((id) => pass.rows.all.get(id)?.value === note.value)];
+  const same = things.flat().filter((id) => {
+    const row = pass.rows.all.get(id);
+    return row?.value === note.value && row.provenance === 'human';
+  });
+  return [note.id, ...same];
 }
 
 // Where does it belong?
@@ -405,7 +410,7 @@ async function putAside(pass: Pass, notes: readonly ExportFact[]): Promise<void>
 
 // What does its page say?
 
-/** What is wrong with the sentences of a thing, and all the notes that the look read: it can quote each of them. */
+/** What is wrong with the sentences of a thing, and all the notes that it can have a word of. */
 interface Fault {
   why: string;
   read: ExportFact[];
@@ -451,7 +456,13 @@ async function writeThing(pass: Pass, id: string, fault?: Fault): Promise<void> 
   }
   const usable = answer instanceof Unusable ? undefined : answer;
   await pass.save((doc) => written(doc, id, seen, usable, pass.rows));
-  pass.written.add(id);
+  pass.written.set(id, notes);
+}
+
+/** What the writer of a thing's sentences read. In an earlier pass that can have been any of its notes. */
+function writtenFrom(pass: Pass, id: string): readonly ExportFact[] {
+  const things = pass.doc.things.filter((thing) => thing.id === id);
+  return pass.written.get(id) ?? notesOf(pass, things.flatMap((thing) => toWriteFrom(pass.doc, thing, pass.rows)));
 }
 
 /**
@@ -463,8 +474,9 @@ async function lookAgain(pass: Pass, things: readonly string[], passed: Readonly
   const rows = await pass.rowsNow();
   const toLookAt = pass.doc.things.flatMap((thing) => {
     if (!things.includes(thing.id)) return [];
+    // Notes from these rows: another pass can have put one there that is newer than this one.
     const sentences = (shown(thing, rows)?.sentences ?? []).flatMap(({ text, ids }) =>
-      text === undefined || ids.some((id) => unchecked.has(id)) ? [] : [{ text, notes: notesOf(pass, ids) }],
+      text === undefined || ids.some((id) => unchecked.has(id)) ? [] : [{ text, notes: ids.map((id) => rows.all.get(id)!) }],
     );
     const isDue = pass.written.has(thing.id)
       ? toWriteFrom(pass.doc, thing, rows).length > 4
@@ -473,7 +485,8 @@ async function lookAgain(pass: Pass, things: readonly string[], passed: Readonly
   });
   // One without an answer has no fault that anybody found, and nobody asks again.
   const { answers } = await askEach(toLookAt, async (some) => readLook(await pass.ask(lookPrompt(some, pass.who))), PLANT_PAGE);
-  const read = toLookAt.flatMap(({ sentences }) => sentences.flatMap(({ notes }) => notes));
+  // A fault can quote each thing of the call. And a sentence can have a word of a note it isn't on, but its writer read.
+  const read = toLookAt.flatMap(({ id, sentences }) => [...sentences.flatMap(({ notes }) => notes), ...writtenFrom(pass, id)]);
   const faults = [...answers].flatMap(([{ id }, why]) => (why === null ? [] : [{ id, why }]));
   await pass.each(faults, ({ id, why }) => writeThing(pass, id, { why, read }));
 }
