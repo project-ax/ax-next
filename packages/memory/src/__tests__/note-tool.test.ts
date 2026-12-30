@@ -1869,6 +1869,27 @@ describe('a note and what the person asked for', () => {
       expect(await openValues(h)).toEqual(['shellfish']);
     });
 
+    it.each([
+      [false, false],
+      [true, true],
+    ])('needs the question for a name in the label (never right: %s, erased: %s)', async (neverTrue, erased) => {
+      const { h, ctx, say } = await isGone({ neverTrue, erased, relation: 'partner', value: 'Rosa' });
+      const asksThem = refusal(neverTrue ? NEVER_RIGHT : FORGOTTEN);
+      for (const extra of [{}, { asked: true }]) {
+        expect(await say('anniversary with Rosa', 'tenth, next week', extra)).toEqual(asksThem);
+      }
+      expect(await openValues(h)).toEqual([]);
+      expect(JSON.stringify(h.logs)).not.toContain('Rosa');
+
+      await nextMessage(h.bus, ctx);
+      expect(await say('anniversary with Rosa', 'tenth, next week', { asked: true })).toEqual({ ok: true });
+      await aMoment();
+      await nextMessage(h.bus, ctx);
+      // It is a label in use now. Her name anywhere else is not.
+      expect(await say('anniversary with Rosa', 'dinner at the harbour')).toEqual({ ok: true });
+      expect(await say('trip with Rosa', 'Porto')).toEqual(asksThem);
+    });
+
     it('in a slot as well: "home_city" after "lives in"', async () => {
       const { say } = await isGone({ relation: 'lives in', value: 'Seattle' });
       expect(await say('home_city', 'Seattle')).toEqual(refusal(FORGOTTEN));

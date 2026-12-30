@@ -333,6 +333,7 @@ describe.each(WAYS)('saysGoneAgain, beside what is in use, when $way', ({ saysGo
     ['likes', 'green tea', ['tea'], ['tea'], false],
     ['likes', 'TEA', ['tea with honey'], ['tea'], false],
     ['has weekly', 'tennis on Mondays at 6', ['tennis on Mondays'], ['weekly tennis on Mondays'], false],
+    ['has weekly', 'tennis on Mondays at 6', ['tennis on Mondays'], ['tennis on Mondays, weekly'], false],
     ['children', 'Emma, Liam and Noah', ['Emma'], ['Emma, Liam'], false],
     // Outside a slot what stands around the words can turn them round, so
     // something in use counts only when all of it is said now.
@@ -419,6 +420,15 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     // Every word of it, in its order.
     [['allergic to', 'peanuts and shellfish'], ['allergy', 'shellfish and peanuts'], false],
     [['partner', 'Rosa Lee'], ['wife', 'Rosa Diaz'], false],
+    [['weekly', 'therapy on Tuesdays'], ['appointment', 'therapy on Tuesday'], false],
+    // The words of the new label count with its value.
+    [['partner', 'Rosa'], ['anniversary with Rosa', 'tenth, coming up next week'], true],
+    [['partner', 'Rosa'], ['anniversary_with_rosa', 'tenth'], true],
+    [['training for', 'the Lisbon marathon'], ['Lisbon trip', 'for the marathon in May'], true],
+    [['hobby', 'tennis on Thursdays'], ['tennis partner', 'Sam'], false],
+    [['anniversary with Rosa', 'tenth'], ['partner', 'Rosa'], false],
+    // The cost: a label can be the very word.
+    [['status', 'home'], ['home', 'Denver'], true],
   ])('%j, then %j: %s', (was, now, expected) => {
     expect(saysGoneAgain('forgotten', say(now), [forgotten(was)])).toBe(expected);
     expect(saysGoneAgain('neverRight', say(now), [wrong(was)])).toBe(expected);
@@ -444,12 +454,27 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     [['allergic to', 'peanuts'], ['allergy', 'tree nuts, not peanuts'], ['allergy', 'peanuts'], true, true],
     [['home_city', 'Seattle'], ['lives_in', 'Denver, not Seattle'], ['lives_in', 'Seattle'], true, true],
     [['works at', 'Acme'], ['client', 'Globex'], ['client', 'Acme'], true, true],
+    // A name in the label, which memory shows already, or they said yes to.
+    [['partner', 'Rosa'], ['anniversary with Rosa', 'tenth'], ['anniversary with Rosa', 'eleventh'], false, false],
+    [['partner', 'Rosa'], ['partner', 'Rosa'], ['anniversary with Rosa', 'tenth'], true, false],
+    [['partner', 'Rosa'], ['anniversary with Rosa', 'tenth'], ['tenth anniversary', 'with Rosa'], true, false],
+    [['partner', 'Rosa'], ['anniversary with Rosa', 'tenth'], ['tenth anniversary', 'with Rosa, at the harbour'], true, false],
+    // That is no reason for what only the rest of the note says...
+    [['partner', 'Rosa'], ['anniversary', 'tenth'], ['anniversary', 'tenth, with Rosa'], true, true],
+    [['partner', 'Rosa Lee'], ['anniversary with Rosa', 'tenth'], ['anniversary with Rosa', 'dinner with Lee'], true, true],
+    // ...or only its label.
+    [['client', 'Acme'], ['wife', 'Sam'], ['Acme contact', 'Sam'], true, true],
   ])('%j is gone, %j in use, then %j: shown %s, answered %s', (was, inUse, now, shown, answered) => {
     for (const [why, row] of [['forgotten', forgotten(was)], ['neverRight', wrong(was)]] as const) {
       if (why === 'neverRight' && row.slot !== undefined && row.slot === say(now).slot) continue;
       expect(saysGoneAgain(why, say(now), [row], { shown: [say(inUse)] })).toBe(shown);
       expect(saysGoneAgain(why, say(now), [row], { answered: [say(inUse)] })).toBe(answered);
     }
+  });
+
+  it('a label memory shows stays in use beside a yes to something else', () => {
+    const inUse = { shown: [say(['anniversary with Rosa', 'tenth'])], answered: [say(['likes', 'tea'])] };
+    expect(saysGoneAgain('forgotten', say(['anniversary with Rosa', 'eleventh']), [forgotten(['partner', 'Rosa'])], inUse)).toBe(false);
   });
 
   it('never right in its own slot is only the very value, which other checks see to', () => {

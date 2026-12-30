@@ -407,8 +407,15 @@ function inItsSlot(note: ForgottenNote): Folded {
 /** A statement, as it compares with notes whose text was hidden the same way. */
 interface Said extends ForgottenNote {
   valueWords: string[];
+  /** Its label's words, in order ({@link labelWords}). */
+  ownLabel: string[];
   /** {@link COMMA_ADDS_DETAIL}, hidden. A note doesn't say this about its slot: it would give away which one it is. */
   commaAddsDetail: ReadonlySet<string>;
+}
+
+/** The words of a label, in order. A stored note has none: only what is said now, or in use, is read with them. */
+function labelWords(row: TwinCandidate, hide: Hide): string[] {
+  return hideAll(parts(row.relation), hide);
 }
 
 /** Whether a statement `matches` one of these rows, or one of the notes left of others. */
@@ -421,6 +428,7 @@ function matchesAny(
   const saidWith = (hide: Hide): Said => ({
     ...noteOf(statement, hide),
     valueWords: wordsOf(statement, hide).valueWords,
+    ownLabel: labelWords(statement, hide),
     commaAddsDetail: new Set([...COMMA_ADDS_DETAIL].map((slot) => hide('slot', slot))),
   });
   const said = saidWith(plain);
@@ -911,26 +919,28 @@ export interface InUse {
   answered: readonly TwinCandidate[];
 }
 
-/** Whether the value of `one` says all that the value of `other` does, whatever their labels. */
-function valueSaysAllOf(one: ForgottenNote, other: ForgottenNote): boolean {
-  return one.about === other.about && holds(one.words, other.words);
+/** Whether `one` has every word of the value of `other`, in the words of its `label` and then its own value. */
+function hasAllWordsOf(one: ForgottenNote, label: readonly string[], other: ForgottenNote): boolean {
+  return one.about === other.about && holds([...label, ...one.words], other.words);
 }
 
 /**
  * For the tools, which can ask the person: whether `note` says again something
  * they forgot, or marked never right, and nothing that is in use answers for it.
  *
- * Whatever the two labels, when its value says all of what is gone. A model
- * picks another label easily: "allergy" after "allergic to". A note that is
- * only a part of it goes by the label too, or "day off: Thursdays" would be
- * "tennis on Thursdays". The observer goes by the label both ways: it can't
- * ask, so there a wrong match loses something for good.
+ * Whatever the two labels, when it has every word of what is gone. A model
+ * picks another label easily: "allergy" after "allergic to". Its own label's
+ * words count with its value: "anniversary with Rosa: tenth" says "partner:
+ * Rosa" again, unless something in use has that label already. A note that is
+ * only a part of what is gone goes by the label too, or "day off: Thursdays"
+ * would be "tennis on Thursdays". The observer goes by the label both ways: it
+ * can't ask, so there a wrong match loses something for good.
  *
  * Each gone thing goes by itself, so with "Seattle" in use "Seattle, 98 Pine
  * Street" doesn't come back along with it. One in use answers for a thing when
- * it says all of it, and for all of them when it says all of the note: then
- * nothing comes back. What memory shows does so only under the note's own
- * label: "brother: Sam" is no reason to let "wife: Sam" back.
+ * it says all of it, and for everything in the note's value when it says all of
+ * that. What memory shows does so only under the note's own label: "brother:
+ * Sam" is no reason to let "wife: Sam" back.
  *
  * By its value alone, or outside a slot, it counts only when the note says all
  * of that too. Words around a value can turn it round: "tree nuts, not peanuts"
@@ -944,36 +954,37 @@ export function saysGoneAgain(
   { shown, answered }: InUse,
 ): boolean {
   const gone = rows.filter(why === 'forgotten' ? isForgotten : isRetracted);
-  const isAgain = (said: Said, one: ForgottenNote): boolean => {
+  const isAgain = (said: Said, one: ForgottenNote, label = said.ownLabel): boolean => {
     if ((one.neverRight === true) !== (why === 'neverRight')) return false;
     // In its own slot never right is only the very value: `wasNeverRight`.
     if (one.neverRight === true && one.slot !== undefined && one.slot === said.slot) return false;
-    return saysAgain(said, one) || valueSaysAllOf(said, one);
+    return saysAgain(said, one) || hasAllWordsOf(said, label, one);
   };
-  if (!matchesAny(note, gone, erased, isAgain)) return false;
+  if (!matchesAny(note, gone, erased, (said, one) => isAgain(said, one))) return false;
 
   // Only now, since most notes never get here, and labels first: an agent can
   // have thousands in use.
   const now = noteOf(note, plain);
+  const nowLabel = labelWords(note, plain);
+  let isLabelInUse = false;
   const near = [...shown, ...answered].flatMap((one, at) => {
     const isSameQuestion = sameQuestion(now, fold(one));
     if (!isSameQuestion && at < shown.length) return [];
+    isLabelInUse ||= isSameQuestion;
     const used = noteOf(one, plain);
-    const isAllSaid = saysAllOf(now, used, COMMA_ADDS_DETAIL) || valueSaysAllOf(now, used);
+    const isAllSaid = saysAllOf(now, used, COMMA_ADDS_DETAIL) || hasAllWordsOf(now, nowLabel, used);
     return isAllSaid || (isSameQuestion && now.slot !== undefined) ? [{ one, isAllSaid }] : [];
   });
   const answers = (other: ForgottenNote, hide: Hide, commaAddsDetail: ReadonlySet<string>): boolean =>
     near.some(({ one, isAllSaid }) => {
       const used = noteOf(one, hide);
-      return saysAllOf(used, other, commaAddsDetail) || (isAllSaid && valueSaysAllOf(used, other));
+      return saysAllOf(used, other, commaAddsDetail) || (isAllSaid && hasAllWordsOf(used, labelWords(one, hide), other));
     });
-  if (answers(now, plain, COMMA_ADDS_DETAIL)) return false;
-  return matchesAny(
-    note,
-    gone,
-    erased,
-    (said, one, hide) => isAgain(said, one) && !answers(one, hide, said.commaAddsDetail),
-  );
+  const isValueInUse = answers(now, plain, COMMA_ADDS_DETAIL);
+  return matchesAny(note, gone, erased, (said, one, hide) => {
+    if (!isAgain(said, one) || (isValueInUse && isAgain(said, one, []))) return false;
+    return !(isLabelInUse && holds(said.ownLabel, one.words)) && !answers(one, hide, said.commaAddsDetail);
+  });
 }
 
 /**

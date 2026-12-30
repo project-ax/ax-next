@@ -1568,6 +1568,19 @@ describe('a fix to what the person took out of memory', () => {
     expect(await shown(env)).toEqual(['shellfish']);
   });
 
+  // The label stays as it is, and memory shows it.
+  it('but not for a name in the label of the memory it corrects, unless the new value adds to it', async () => {
+    const env = await setup();
+    for (const value of ['Rosa', 'Rosa Lee']) {
+      await env.h.forget({ ids: [await row(env, value, 'human', { relation: 'partner' })] });
+      await aMoment();
+    }
+    await row(env, 'tenth', 'agent', { relation: 'anniversary with Rosa' });
+    expect(await swap(env, 'dinner with Lee', 'changed')).toEqual(ASK_AGAIN);
+    expect(await swap(env, 'eleventh', 'never-right')).toEqual(CORRECTED);
+    expect(await shown(env)).toEqual(['eleventh']);
+  });
+
   it('but not when the memory it corrects says it already', async () => {
     const env = await setup();
     await env.h.forget({ ids: [await row(env, 'Acme', 'human', { relation: 'works at' })] });
