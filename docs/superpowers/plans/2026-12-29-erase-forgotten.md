@@ -214,8 +214,8 @@ One agent, in this order:
 1. `scan({ retracted: true })`. A row is due when it is forgotten and `max(until, since) <= now - 30 days`. `since` is `memory:erase-since`, written by the first sweep ever. Nothing due: next agent.
 2. Scan the whole memory, and take `goneForGood`.
 3. Write a note for each that was forgotten or marked never right. A replaced copy gets none: no check counted it while it was there, and a note would drop more than the row did.
-4. Drop them from the snapshots (`dropFromReceipts`, `dropFromChanges`).
-5. `memory:facts:erase`.
+4. Drop them from the snapshots (`dropFromReceipts`, `dropFromChanges`), and delete each `/memory` file of this agent that still holds one of their values: a failed export, or a Forget from before #1366, can have left one. The next change or session writes the file again.
+5. `scan({ retracted: true })` once more: if a noted row is missing or has another `until`, someone pressed Undo. Then take the notes back and end this agent's turn. Else `memory:facts:erase`.
 6. For each noted id that didn't come back as erased, `removeNote`: someone pressed Undo.
 
 Rules:
@@ -223,7 +223,7 @@ Rules:
 - Agents come from `agents:list-ids` (optional call, the same degradation). The context is `{ agentId, userId: 'system' }`. It calls no `agents:resolve` and acts as no person.
 - Snapshots are found with one `storage:list-prefix` per kind, read once per sweep and only when something is due. Each rewrite goes through `inWriteOrder` and reads the value again inside it. A value that can't be parsed is left alone and counted as failed.
 - In a receipt, a statement with an erased id goes, and a receipt with none left goes. In a change: `saved` and `fixed` go whole when any row in them is erased. A `forgot` stays as `{ id, at, kind, userId, before: [], erased: true }`: the after-chat pass needs to know when it happened (`sinceLastForget`), and nobody is shown it.
-- `agents:deleted`: delete the agent's notes, its key, and the snapshots that belong to it. Validate the payload like the stores do. Never throws. An agent deleted while the sweep is at it leaves nothing either: the sweep remembers which were deleted meanwhile and cleans up again after its turn with that one, instead of making the delete wait.
+- `agents:deleted`: delete the agent's notes, its key, the snapshots that belong to it, and its folder of `/memory` files, which nothing removed before. What fails is tried again by the next sweep of the same host; a restart forgets it, and the runbook says what to remove by hand. A delete is never inferred from an id missing in the agent list. Validate the payload like the stores do. Never throws. An agent deleted while the sweep is at it leaves nothing either: the sweep remembers which were deleted meanwhile and cleans up again after its turn with that one, instead of making the delete wait.
 - Logs: `memory_forgotten_erased` (info: `agentId`, `erased`, `notes`, and `waiting`: how many due ones stay for now), `memory_erase_failed` (error: `agentId`, `stage`, error name only), `memory_erase_sweep` (info: the report).
 
 Before the first note is ever written (from Task 3's review, in `forgotten-notes.ts` unless named):
