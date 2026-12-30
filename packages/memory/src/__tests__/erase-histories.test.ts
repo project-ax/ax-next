@@ -3,16 +3,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { eraseForgotten, KEEP_FORGOTTEN_DAYS } from '../erase.js';
 import type { ExportFact } from '../export-render.js';
 import { scanFacts } from '../facts-scan.js';
-import { isForgotten, sameValue } from '../profile.js';
+import { isForgotten, isRetracted, sameValue } from '../profile.js';
 import { randomBelow } from './forgotten-pairs.js';
-import { capturingLogger, makeMemoryHarness, type MemoryHarness } from './harness.js';
+import { ALICE, capturingLogger, engineRecord, makeMemoryHarness, type MemoryHarness } from './harness.js';
 import { registerNoteStorage } from './notes-harness.js';
 
 /**
  * Random histories on the REAL sqlite store, made of what a person can do:
- * save, forget, fix, undo either, and wait. After each change the test writes
- * down what is in use. So it knows what a Forget took, or an undone Fix, which
- * looks like one, without asking the rule that decides what an erase takes.
+ * save, forget, fix, undo either, and wait. And of chat passes that learn two
+ * homes at once. After each change the test writes down what is in use. So it
+ * knows what a Forget took, or an undone Fix, which looks like one, without
+ * asking the rule that decides what an erase takes.
  */
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -43,7 +44,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const count = { erased: 0, replacedAgain: 0, inUse: 0, broughtBack: 0 };
+const count = { passes: 0, erased: 0, replacedAgain: 0, inUse: 0, broughtBack: 0 };
 
 async function live(seed: number): Promise<void> {
   const below = randomBelow(seed);
@@ -63,7 +64,9 @@ async function live(seed: number): Promise<void> {
 
   /** In the order they were saved. The ids are random. */
   const stored = async (): Promise<ExportFact[]> =>
-    (await scanFacts(h.bus, h.ctx(), {})).sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt));
+    (await scanFacts(h.bus, h.ctx(), {})).sort(
+      (a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt) || a.value.localeCompare(b.value),
+    );
 
   const log: string[] = [];
   const name = (row: ExportFact): string => `"${row.value}" of ${row.recordedAt}`;
@@ -78,12 +81,22 @@ async function live(seed: number): Promise<void> {
   const change = async (rows: readonly ExportFact[]): Promise<void> => {
     const open = rows.filter((row) => row.until === undefined);
     const forgotten = rows.filter(isForgotten);
-    const what = pick(['save', 'save', 'save', 'forget', 'forget', 'fix', 'fix', 'fix', 'undo a Forget', 'undo a Fix'] as const);
+    const what = pick(['learn', 'learn', 'save', 'save', 'save', 'forget', 'forget', 'fix', 'fix', 'fix', 'undo a Forget', 'undo a Fix'] as const);
     const relation = pick(Object.keys(VALUES));
     if (what === 'save') {
       const value = pick(VALUES[relation]!);
       log.push(`save "${value}"`);
       await h.remember({ about: 'user', relation, value });
+    } else if (what === 'learn') {
+      // What was forgotten or never right isn't learned again.
+      const learned = { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', ownerUserId: ALICE, when: new Date(now).toISOString() };
+      const values = [pick(VALUES.lives_in!), pick(VALUES.lives_in!)].filter(
+        (value) => !rows.some((row) => (isForgotten(row) || isRetracted(row)) && alike(row, { ...row, relation: 'lives_in', value })),
+      );
+      if (values.length < 2 || values[0] === values[1]) return;
+      log.push(`a chat pass learns "${values.join('" and "')}"`);
+      await engineRecord(h.bus, h.ctx(), values.map((value) => ({ ...learned, value, provenance: 'extracted' as const })));
+      count.passes += 1;
     } else if (what === 'forget' && open.length > 0) {
       const row = pick(open);
       log.push(`forget ${name(row)}`);
@@ -177,8 +190,11 @@ it('an erase takes what was over at the Forget, and nothing that was still in us
     await harness!.teardown();
     harness = undefined;
   }
+  expect(count.passes).toBeGreaterThan(200);
   expect(count.erased).toBeGreaterThan(100);
-  expect(count.replacedAgain).toBeGreaterThan(0);
   expect(count.inUse).toBeGreaterThan(10);
-  expect(count.broughtBack).toBeGreaterThan(0);
+  expect(count.broughtBack).toBeGreaterThan(3);
+  // Rare, and it has to stay so.
+  expect(count.replacedAgain).toBeGreaterThan(0);
+  expect(count.replacedAgain).toBeLessThan(3);
 });

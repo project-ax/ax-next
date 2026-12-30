@@ -169,10 +169,15 @@ function duringCall(h: MemoryHarness, hook: string, work: () => Promise<unknown>
 const keyStartsWith = (prefix: string) => (input: unknown): boolean =>
   String((input as { key?: string; prefix?: string }).key ?? (input as { prefix?: string }).prefix).startsWith(prefix);
 
-/** Whether the /memory files have this value as one of the past, with the day it ended. */
-async function isPastLine(env: Env, value: string): Promise<boolean> {
+/** All that the /memory files say. */
+async function filesOf(env: Env): Promise<string> {
   const files = buildFactsExport(await scanFacts(env.h.bus, env.ctx(), {}), { userId: ALICE, visibility: 'personal' });
-  return [...files.values()].join('\n').includes(`· ${value} (until`);
+  return [...files.values()].join('\n');
+}
+
+/** Whether they have this value as one of the past, with the day it ended. */
+async function isPastLine(env: Env, value: string): Promise<boolean> {
+  return (await filesOf(env)).includes(`· ${value} (until`);
 }
 
 /** The pass after a chat, with a model that answers this memory again. */
@@ -526,6 +531,31 @@ describe('eraseForgotten', () => {
 
     expect((await env.sweep(34)).erased).toBe(2);
     expect(await env.values()).toEqual(['Boston', 'Denver']);
+  });
+
+  // As a chat pass saves them: the same moment, date and rank.
+  it.each([false, true])('of two learned at once, one was never right, and had replaced a copy (its correction forgotten too: %s)', async (isForgottenToo) => {
+    const env = await setup();
+    const relation = 'lives_in';
+    const learned = { about: `user:${ALICE}`, relation, slot: relation, ownerUserId: ALICE, when: day(0).toISOString() };
+    const pass = ['Seattle', 'Boston'].map((value) => ({ ...learned, value, provenance: 'extracted' as const }));
+    const [seattle, boston] = (await engineRecord(env.h.bus, env.ctx(), pass)).records.map((row) => row.id);
+    today(2);
+    const last = await env.save('Seattle', AGENT, relation);
+    today(3);
+    await env.forget([last]);
+    today(4);
+    const denver = await env.h.correct({ id: boston!, about: 'user', relation, value: 'Denver', reason: 'never-right' }, env.ctx());
+    expect((await env.rows()).find((row) => row.id === seattle)).toMatchObject({ closedBy: denver.id });
+    expect(await filesOf(env)).not.toContain('Seattle');
+    today(5);
+    if (isForgottenToo) await env.forget([denver.id]);
+    const inUse = (await env.rows()).filter((row) => row.until === undefined);
+    expect(inUse.map((row) => row.value)).toEqual(isForgottenToo ? [] : ['Denver']);
+
+    await env.sweep(35);
+    expect(await env.values()).toEqual(isForgottenToo ? ['Boston'] : ['Boston', 'Denver']);
+    expect(await filesOf(env)).not.toContain('Seattle');
   });
 
   it('one that comes back by a later Forget is forgotten with it, and goes on its own time', async () => {

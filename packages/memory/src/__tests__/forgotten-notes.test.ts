@@ -326,6 +326,9 @@ describe('goneForGood', () => {
     ['saved in the same moment, and dated the same', { recordedAt: daysAgo(100), when: daysAgo(100) }, false],
     ['saved in the same moment, of a higher rank', { recordedAt: daysAgo(100), provenance: 'human' }, false],
     ['saved in the same moment, of a lower rank', { recordedAt: daysAgo(100), provenance: 'extracted' }, false],
+    // Unless it is marked never right: that is done to an open row, so it was the one that the store had left open.
+    ['the same in all three, never right since', { recordedAt: daysAgo(100), when: daysAgo(100), until: daysAgo(30), neverTrue: true }, true],
+    ['the same in all three, forgotten since', { recordedAt: daysAgo(100), when: daysAgo(100), until: daysAgo(4) }, false],
     ['replaced since', { until: daysAgo(70), closedBy: 'other' }, true],
     ['never right, said since the Forget', { until: daysAgo(30), neverTrue: true }, true],
     ['never right, said by then', { until: daysAgo(31), neverTrue: true }, false],

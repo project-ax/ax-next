@@ -518,8 +518,16 @@ function inSlot(row: PriorRow & { recordedAt: string }): InSlot {
  * the same or higher, or it is the one that ends, at a row dated later that
  * ranks the same or lower. Nobody can say which of two saved in the same moment
  * came first, so then both have to hold. A date nobody can read ends nothing.
+ *
+ * Two that one chat pass learned often share their date and rank too. The store
+ * leaves one of them open, and a row is open when it is marked never right. So
+ * that one had ended the other, if the other was replaced.
  */
 function ends(one: InSlot, row: InSlot): boolean {
+  if (one.saved === row.saved && one.when === row.when && one.rank === row.rank) {
+    const isNeverRight = one.upTo !== Infinity && !one.forgotten;
+    return isNeverRight && row.upTo === Infinity;
+  }
   return (
     (one.saved < row.saved || (one.when >= row.when && one.rank >= row.rank)) &&
     (one.saved > row.saved || (one.when > row.when && one.rank <= row.rank))
@@ -556,9 +564,10 @@ function holdsTime(spans: readonly Span[], at: number): boolean {
  * closed it was saved, or from its own `until` if that one is gone. In a slot
  * the store can link it to a newer row later, so there any other row that ends
  * it counts as well. One in force has ended it ever since it was saved. One
- * marked never right did so until then, and its correction closed the row right
- * after. One forgotten did so until then, but counts only if what closes the row
- * now was saved before that: if not, the row was in use again in between.
+ * marked never right did so until then. Its correction then closes the row, but
+ * not if it ranks lower: the row is in use again, and this doesn't see that. One
+ * forgotten did so until then, and counts only if what closes the row now was
+ * saved before that. If not, the row was in use again in between.
  */
 function overIn<T extends PriorRow & { recordedAt: string }>(whole: readonly T[]): (row: T, at: number) => boolean {
   const savedAt = new Map(whole.map((row) => [row.id, Date.parse(row.recordedAt)]));
