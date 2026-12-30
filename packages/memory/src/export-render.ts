@@ -135,7 +135,7 @@ export function asExported(values: readonly string[]): ExportedValues {
   return { written, lengths, longest };
 }
 
-/** What one file may cost to search: about 1 for a piece looked at and 1 for a character cut out. */
+/** What one file may cost to search: about 1 for a place a piece starts at, 1 for a piece looked at and 1 for a character cut out. */
 export const SEARCH_WORK_LIMIT = 16_000_000;
 
 /**
@@ -167,6 +167,8 @@ export function searchExport(text: string, values: ExportedValues): { held: bool
     for (const before of ['· ', ': ']) {
       let first = 0;
       for (let at = line.indexOf(before); at >= 0; at = line.indexOf(before, at + 1)) {
+        work += 1;
+        if (work > SEARCH_WORK_LIMIT) return { held: true, work };
         const start = at + before.length;
         while (ends[first]! < start) first += 1;
         for (let i = first; i < ends.length; i += 1) {

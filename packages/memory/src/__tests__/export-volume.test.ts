@@ -342,6 +342,12 @@ describe('holdsAny', () => {
     expect(found.work).toBeLessThan(SEARCH_WORK_LIMIT + 10_000);
   });
 
+  it('counts the places a piece starts at too, or a line of nothing else would cost nothing', () => {
+    expect(searchExport('· '.repeat(1000), asExported(['q'])).work).toBeGreaterThanOrEqual(1000);
+    const found = searchExport(': '.repeat(SEARCH_WORK_LIMIT + 1000), asExported(['q']));
+    expect(found).toEqual({ held: true, work: SEARCH_WORK_LIMIT + 1 });
+  });
+
   it('counts the work of the whole file, not of each line', () => {
     const one = searchExport(manyCuts, asExported(['q'.repeat(8192)])).work;
     const lines = Array.from({ length: Math.ceil(SEARCH_WORK_LIMIT / one) + 1 }, () => manyCuts).join('\n');

@@ -4,10 +4,10 @@ import { deleteChanges, dropFromChanges } from './changes.js';
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
 import {
-  canKeepNotes,
   deleteNotes,
   hideFor,
   keepNote,
+  NOTE_HOOKS,
   notedRows,
   removeNote,
 } from './forgotten-notes.js';
@@ -40,6 +40,7 @@ export const AGENTS_LIST_IDS_HOOK = 'agents:list-ids';
 export const ERASED_EVENT = 'memory_forgotten_erased';
 export const ERASE_FAILED_EVENT = 'memory_erase_failed';
 export const ERASE_SWEEP_EVENT = 'memory_erase_sweep';
+export const ERASE_UNAVAILABLE_EVENT = 'memory_erase_unavailable';
 export const DELETED_IGNORED_EVENT = 'memory_erase_agent_deleted_ignored';
 
 /** When the first sweep ever ran. What was forgotten before gets its 30 days from then. */
@@ -91,11 +92,9 @@ function unreadable(message: string): PluginError {
   return new PluginError({ code: 'invalid-return', plugin: PLUGIN_NAME, message });
 }
 
-function canErase(bus: HookBus): boolean {
-  return (
-    canKeepNotes(bus) &&
-    [FACTS_SCAN_HOOK, FACTS_ERASE_HOOK, AGENTS_LIST_IDS_HOOK].every((hook) => bus.hasService(hook))
-  );
+/** What this host lacks to erase anything. */
+function missingToErase(bus: HookBus): string[] {
+  return [...NOTE_HOOKS, FACTS_SCAN_HOOK, FACTS_ERASE_HOOK, AGENTS_LIST_IDS_HOOK].filter((hook) => !bus.hasService(hook));
 }
 
 async function storedSince(bus: HookBus, ctx: AgentContext): Promise<Uint8Array | undefined> {
@@ -287,7 +286,8 @@ export async function forgetDeletedAgent(
     return;
   }
   // Before anything is awaited: a running sweep cleans up again after its turn
-  // with this agent, instead of the delete waiting for it.
+  // with this agent. The delete doesn't wait for that turn, only for its last
+  // part: removing the files waits while the sweep clears them and erases.
   for (const deleted of running.get(bus) ?? []) deleted.add(agentId);
   const snapshots = newSnapshotSweep();
   const own = contextFor(agentId, ctx.logger);
@@ -312,7 +312,10 @@ export async function eraseForgotten(
     if (!(await forgetAgent(bus, agentCtx, agentId, deps.files, snapshots))) report.failed += 1;
   }
   const ctx = contextFor(PLUGIN_NAME, deps.logger);
-  if (!canErase(bus)) {
+  const missing = missingToErase(bus);
+  if (missing.length > 0) {
+    // Each time: the page goes on saying that what is forgotten gets erased.
+    ctx.logger.warn(ERASE_UNAVAILABLE_EVENT, { missing });
     logUnreadable(ctx, snapshots);
     return report;
   }

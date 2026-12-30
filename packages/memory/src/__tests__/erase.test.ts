@@ -787,6 +787,18 @@ describe('eraseForgotten', () => {
     expect(env.notes()).toBe(1);
   });
 
+  it('says so at every sweep on a host that cannot erase', async () => {
+    const env = await setup({ listIds: false, firstSweep: false });
+    await env.forget([await env.save('Quillfern')]);
+
+    expect(await env.sweep(31)).toEqual({ agents: 0, erased: 0, failed: 0 });
+    expect(await env.sweep(32)).toEqual({ agents: 0, erased: 0, failed: 0 });
+
+    expect(await env.values()).toEqual(['Quillfern']);
+    const line = ['warn', { missing: ['agents:list-ids'] }];
+    expect(eventsNamed(env.h.logs, 'memory_erase_unavailable').map((e) => [e.level, e.bindings])).toEqual([line, line]);
+  });
+
   it('erases nothing when the agents cannot be listed', async () => {
     const env = await setup();
     await env.forget([await env.save('Quillfern')]);
@@ -1275,6 +1287,41 @@ describe('the /memory files', () => {
     await rm(link);
     expect((await env.sweep(32)).erased).toBe(1);
     expect(holding(await env.files(), 'Quillfern')).toEqual([]);
+  });
+
+  it.each(['recheck', 'erase'])('are written again when the sweep stopped at the %s, and the next one erases', async (stage) => {
+    const env = await exporting();
+    const id = await env.note('user', 'Quillfern');
+    await env.note('user', 'Tinderbox');
+    await env.flush();
+    // The export after the Forget never ran.
+    await env.forget([id]);
+    let looks = 0;
+    const broke =
+      stage === 'erase'
+        ? breakCall(env.h, 'memory:facts:erase')
+        : breakCall(env.h, 'memory:facts:scan', {
+            // The sweep's second look at what is forgotten.
+            when: (input, ctx) =>
+              ctx.sessionId === 'memory-erase' && (input as { retracted?: true }).retracted === true && ++looks === 2,
+          });
+
+    expect(await env.sweep(31)).toEqual({ agents: 1, erased: 0, failed: 1 });
+
+    expect(broke.hit()).toBe(1);
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+      { agentId: AGENT, stage, errorName: 'Error' },
+    ]);
+    expect(await env.values()).toEqual(['Quillfern', 'Tinderbox']);
+    expect(env.notes()).toBe(1);
+    expect(holding(await env.files(), 'Tinderbox')).toEqual([]);
+    await env.flush();
+    expect(holding(await env.files(), 'Tinderbox')).not.toEqual([]);
+    expect(holding(await env.files(), 'Quillfern')).toEqual([]);
+
+    expect(await env.sweep(32)).toEqual({ agents: 1, erased: 1, failed: 0 });
+    expect(await env.values()).toEqual(['Tinderbox']);
+    expect(env.notes()).toBe(1);
   });
 
   it("go with a deleted agent, its neighbour's stay, and a waiting export brings nothing back", async () => {

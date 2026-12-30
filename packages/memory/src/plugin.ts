@@ -1963,7 +1963,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       clearTimeout(eraseStart);
       clearInterval(eraseTimer);
       // All three at once: the kernel gives a plugin only so long, and a sweep
-      // finishing its agent must not use up the time the export needs.
+      // finishing its agent must not use up the time the exports need. Only that
+      // agent's own export waits, while the sweep clears its files and erases.
       const done = await Promise.allSettled([
         erasing,
         (async () => schedulerRef?.shutdown())(),

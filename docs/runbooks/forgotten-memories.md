@@ -19,6 +19,10 @@ It erases:
   session writes them again, without them. A file that would take too long to
   search counts as holding them.
 
+What an agent is told when a session starts holds its memory too, and we keep it
+with the session. That text goes after 7 days, whether anything was forgotten or
+not. The host looks about 3 minutes after it starts, then every 24 hours.
+
 Memories forgotten before this release get their 30 days from the first sweep,
 not from the day they were forgotten.
 
@@ -87,6 +91,20 @@ If the old key is gone, those values can't be opened by anyone. Delete them,
 and delete the values under `memory:forgotten:` as well. The notes are lost
 with them, so those agents can learn old forgotten things again.
 
+## Going back to the release before this one
+
+The older version works with the same data, but it knows nothing of the erase:
+
+- nothing more is erased, and what is forgotten stays hidden in the database;
+- it doesn't read the notes, so an agent can learn an erased thing again from a
+  later chat;
+- an older value can come back. If the row that ended it was erased, and the one
+  after that is then forgotten, the older version opens it again. It stays open
+  when this release returns;
+- the text sessions were started with is kept again until the agent is deleted.
+
+What was erased stays erased.
+
 ## Log lines to look for
 
 | Event | Level | Meaning |
@@ -94,8 +112,11 @@ with them, so those agents can learn old forgotten things again.
 | `memory_erase_sweep` | info | One sweep finished: `agents`, `erased`, `failed`. |
 | `memory_forgotten_erased` | info | One agent had something due: `erased`, `notes`, and `waiting` (due, and staying for now). |
 | `memory_erase_failed` | error | Something stopped: `stage` and the error's name. The next sweep tries again (for a deleted agent, see above). |
+| `memory_erase_unavailable` | warn | This host can't erase: `missing` names what it lacks. Forgotten memories stay hidden in the database. Logged at every sweep. |
 | `memory_erase_agent_deleted_ignored` | warn | We were told an agent was deleted, but not which one. Nothing was removed. |
 | `memory_forgotten_note_unreadable` | warn | A stored note could not be read and was skipped. |
+| `session_postgres_start_texts_emptied` | info | The text that old sessions were started with is gone: `sessions` says how many. |
+| `session_postgres_empty_start_texts_failed` | error | That stopped, with the error's code. The next day tries again. |
 
 `memory_erase_failed` with `stage: snapshot` means a stored "memories used" or
 changes list could not be read. We leave it alone, and it may still hold the
