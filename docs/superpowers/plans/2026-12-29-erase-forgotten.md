@@ -197,6 +197,7 @@ Model: standard, reviewed by the most capable. It deletes people's data.
 - Create: `packages/memory/src/erase.ts`
 - Modify: `packages/memory/src/{plugin,recall-receipts,changes,index}.ts`, `packages/channel-web/src/components/workspace/memory-copy.ts` and its tests
 - Create: `docs/runbooks/forgotten-memories.md`
+- Modify: `deploy/charts/ax-next/templates/hook-secret.yaml` (one line in its comment)
 - Test: `packages/memory/src/__tests__/{erase,changes,recall-receipts,surface}.test.ts`
 
 **Interfaces, produced in `erase.ts`:**
@@ -228,7 +229,7 @@ Copy, in `memory-copy.ts`:
 - `MEMORY_FORGET_HELPER`: `This memory will be removed from active results. It stays in History for 30 days, then it's erased for good. Past conversations do not change.`
 - `MEMORY_FORGET_HELPER_TEAM`: `This memory will be removed from active results for the team. It stays in History for 30 days, then it's erased for good. Past conversations do not change.`
 
-Runbook, one short page in the project's voice, no jokes: what is erased and when, that memories forgotten before the release get 30 days from it, what stays (the chats themselves, including what the agent looked up in them; database backups until they expire), what the notes are and that someone with both the database and `AX_CREDENTIALS_KEY` could still guess common words, that losing that key means forgotten things can be learned again, and the log lines to look for.
+Runbook, one short page in the project's voice, no jokes: what is erased and when, that memories forgotten before the release get 30 days from it, what stays (the chats themselves, including what the agent looked up in them; database backups until they expire), what the notes are and that someone with both the database and `AX_CREDENTIALS_KEY` could still guess common words, and the log lines to look for. Also what a lost or changed `AX_CREDENTIALS_KEY` does to an agent that has notes: the pass after a chat can learn forgotten things again, the agent saves no notes of its own, and nothing more is erased, while what a person asks for still works. So whoever changes the key encrypts the values under `memory:forgotten-key:` again as well, and when the old key is gone, deletes those and the ones under `memory:forgotten:`. The comment on changing the key in `deploy/charts/ax-next/templates/hook-secret.yaml` gets a line pointing here.
 
 - [ ] **Step 1: Write the failing tests,** against the real sqlite store and the in-memory storage harness:
   - `erases what was forgotten 31 days ago and leaves what was forgotten 29 days ago`: rows, receipts, changes. Then search every stored byte (facts database, key-value rows) for the value: not there.
