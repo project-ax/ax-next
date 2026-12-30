@@ -527,6 +527,10 @@ const MOST_CALLS = 24;
  * that is alone are asked twice, because a model can also fail for no reason.
  * The largest set goes next, so that little is still open when the calls run out.
  *
+ * `without`: refused twice on its own. `open`: nobody got to it, so ask about it
+ * another time. Every run settles at least one item, or that would never end:
+ * when it has no answer and none that was refused, all are `without`.
+ *
  * Refused items and a broken model look alike. So when nothing in the whole set
  * got an answer, it asks once about `harmless`, which any working model answers.
  * No answer there either: `Unusable`, and no item is taken for a refused one. Else
@@ -537,28 +541,29 @@ export async function askEach<N, A>(
   items: readonly N[],
   ask: (items: readonly N[]) => Promise<[number, A][]>,
   harmless: N,
-): Promise<{ answers: Map<N, A>; without: N[] }> {
+): Promise<{ answers: Map<N, A>; without: N[]; open: N[] }> {
   const answers = new Map<N, A>();
-  const isOpen = (item: N): boolean => !answers.has(item);
+  const refused = new Set<N>();
+  const hasNone = (item: N): boolean => !answers.has(item);
   const setOf = (part: readonly N[]) => ({ items: part, tries: part.length === 1 ? 2 : 1 });
-  let open = [{ items, tries: 2 }];
+  let sets = [{ items, tries: 2 }];
   for (let calls = 1; calls <= MOST_CALLS; calls += 1) {
-    open = open.filter((set) => set.items.length > 0);
-    if (open.length === 0) break;
-    const next = open.reduce((largest, set) => (set.items.length > largest.items.length ? set : largest));
-    open = open.filter((set) => set !== next);
+    sets = sets.filter((set) => set.items.length > 0);
+    if (sets.length === 0) break;
+    const next = sets.reduce((largest, set) => (set.items.length > largest.items.length ? set : largest));
+    sets = sets.filter((set) => set !== next);
     for (const [at, answer] of await answersOrNone(ask, next.items)) {
       const item = next.items[at];
-      if (item !== undefined && isOpen(item)) answers.set(item, answer);
+      if (item !== undefined && hasNone(item)) answers.set(item, answer);
     }
 
-    const rest = next.items.filter(isOpen);
+    const rest = next.items.filter(hasNone);
     if (rest.length < next.items.length) {
-      open.push(setOf(rest));
+      sets.push(setOf(rest));
       continue;
     }
     if (next.tries > 1) {
-      open.push({ items: rest, tries: next.tries - 1 });
+      sets.push({ items: rest, tries: next.tries - 1 });
       continue;
     }
     if (rest.length === items.length) {
@@ -566,9 +571,16 @@ export async function askEach<N, A>(
       if (!known.some(([at]) => at === 0)) throw new Unusable('There was no answer, not even about a harmless one.');
     }
     const half = Math.ceil(rest.length / 2);
-    if (rest.length > 1) open.push(setOf(rest.slice(0, half)), setOf(rest.slice(half)));
+    if (rest.length > 1) sets.push(setOf(rest.slice(0, half)), setOf(rest.slice(half)));
+    else refused.add(rest[0]!);
   }
-  return { answers, without: items.filter(isOpen) };
+
+  if (answers.size === 0 && refused.size === 0) return { answers, without: [...items], open: [] };
+  return {
+    answers,
+    without: items.filter((item) => refused.has(item)),
+    open: items.filter((item) => hasNone(item) && !refused.has(item)),
+  };
 }
 
 async function answersOrNone<N, A>(

@@ -539,8 +539,9 @@ describe('asking until every one has an answer', () => {
 
   it('one refused among 38', async () => {
     const { ask } = asker(refusing(17));
-    const { answers, without } = await askEach(upTo(38), ask, HARMLESS);
+    const { answers, without, open } = await askEach(upTo(38), ask, HARMLESS);
     expect(without).toEqual([17]);
+    expect(open).toEqual([]);
     // Also nothing about the harmless one.
     expect([...answers].sort(([a], [b]) => a - b)).toEqual(upTo(38).filter((item) => item !== 17).map((item) => [item, `a${item}`]));
   });
@@ -548,7 +549,7 @@ describe('asking until every one has an answer', () => {
   it('one refused among 400 costs no other, whichever it is', async () => {
     for (const bad of upTo(400)) {
       const { ask } = asker(refusing(bad));
-      expect((await askEach(upTo(400), ask, HARMLESS)).without).toEqual([bad]);
+      expect(await askEach(upTo(400), ask, HARMLESS)).toMatchObject({ without: [bad], open: [] });
     }
   });
 
@@ -576,17 +577,68 @@ describe('asking until every one has an answer', () => {
     expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
   });
 
-  it('24 calls and the harmless one, and the rest is without', async () => {
+  it('what 24 calls didn’t settle is open, not refused', async () => {
+    const bad = [50, 200, 350];
+    const { ask, asked } = asker(refusing(...bad));
+    const { answers, without, open } = await askEach(upTo(400), ask, HARMLESS);
+    expect(asked.filter(([item]) => item !== HARMLESS)).toHaveLength(24);
+    expect(open.length).toBeGreaterThan(0);
+    expect(bad).toEqual(expect.arrayContaining(without));
+    expect([...answers.keys(), ...without, ...open].sort((a, b) => a - b)).toEqual(upTo(400));
+  });
+
+  it('one that was alone once isn’t refused yet', async () => {
+    // All nine are refused, and the calls run out among the second tries.
+    const { ask, asked } = asker(refusing(...upTo(9)));
+    const { answers, without, open } = await askEach(upTo(9), ask, HARMLESS);
+    const timesAlone = (item: number): number => asked.filter((items) => items.length === 1 && items[0] === item).length;
+    expect(answers.size).toBe(0);
+    expect(without.map(timesAlone)).toEqual([2, 2, 2, 2, 2, 2]);
+    expect(open.map(timesAlone)).toEqual([1, 1, 1]);
+  });
+
+  it('nothing settled in 24 calls: all are without, or the next run would be the same', async () => {
     const { ask, asked } = asker((items) => (items[0] === HARMLESS ? all(items) : []));
-    expect(await askEach(upTo(400), ask, HARMLESS)).toEqual({ answers: new Map(), without: upTo(400) });
+    expect(await askEach(upTo(400), ask, HARMLESS)).toEqual({ answers: new Map(), without: upTo(400), open: [] });
     expect(asked).toHaveLength(25);
     expect(asked.filter(([item]) => item === HARMLESS)).toHaveLength(1);
+  });
+
+  it('asked again and again for what is open, it ends, and loses a good one only in a run without an answer', async () => {
+    let seed = 11;
+    const below = (count: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return Math.floor((seed / 2_147_483_648) * count);
+    };
+    for (let round = 0; round < 400; round += 1) {
+      const items = upTo(4 + below(397));
+      // Every fourth time a few, else any number, up to all of them.
+      const bad = new Set<number>();
+      const count = 1 + below(round % 4 === 0 ? 8 : items.length);
+      while (bad.size < Math.min(count, items.length)) bad.add(below(items.length));
+      const { ask } = asker((set) => (set.some((item) => bad.has(item)) ? no() : all(set)));
+
+      const answered: number[] = [];
+      const lost: number[] = [];
+      let left = items;
+      while (left.length > 0) {
+        const { answers, without, open } = await askEach(left, ask, HARMLESS);
+        expect(open.length).toBeLessThan(left.length);
+        expect([...answers.keys(), ...without, ...open].sort((a, b) => a - b)).toEqual(left);
+        const good = without.filter((item) => !bad.has(item));
+        if (answers.size > 0) expect(good).toEqual([]);
+        answered.push(...answers.keys());
+        lost.push(...good);
+        left = open;
+      }
+      expect([...answered, ...lost].sort((a, b) => a - b)).toEqual(items.filter((item) => !bad.has(item)));
+    }
   });
 
   it('refused ones on their own aren’t a broken model', async () => {
     for (const count of [1, 2, 3, 4, 6]) {
       const { ask, asked } = asker(refusing(...upTo(count)));
-      expect(await askEach(upTo(count), ask, HARMLESS)).toEqual({ answers: new Map(), without: upTo(count) });
+      expect(await askEach(upTo(count), ask, HARMLESS)).toEqual({ answers: new Map(), without: upTo(count), open: [] });
       expect(asked[2]).toEqual([HARMLESS]);
     }
     const { ask, asked } = asker(refusing(17));
@@ -644,7 +696,7 @@ describe('asking until every one has an answer', () => {
 
   it('nothing to ask, no call', async () => {
     const { ask, asked } = asker(all);
-    expect(await askEach([], ask, HARMLESS)).toEqual({ answers: new Map(), without: [] });
+    expect(await askEach([], ask, HARMLESS)).toEqual({ answers: new Map(), without: [], open: [] });
     expect(asked).toEqual([]);
   });
 });
