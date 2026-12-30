@@ -74,6 +74,11 @@ function isTakenAway(id: string, rows: PageRows): boolean {
   return false;
 }
 
+/** The thing is `lost`, or one of its memories was taken away. Then its name can tell what nobody may read any more. */
+export function wasTakenFrom(thing: PageThing, rows: PageRows): boolean {
+  return thing.lost || allIn(thing).some((id) => isTakenAway(id, rows));
+}
+
 /**
  * "Harrow takeover" gives the takeover away after it was forgotten. A model made
  * the name from the memories that were there, in its own words. So once one of
@@ -96,7 +101,7 @@ export function nameStands(thing: PageThing, rows: PageRows): boolean {
   const isLive = (id: string): boolean => rows.live.has(id);
   if (thing.name === '') return !allIn(thing).some(isLive);
   const isHidden = !ownIn(thing).some(isLive);
-  if (!thing.lost && (isHidden || !allIn(thing).some((id) => isTakenAway(id, rows)))) return true;
+  if (!wasTakenFrom(thing, rows) || (isHidden && !thing.lost)) return true;
   const said = new Set(
     [...ownIn(thing), ...thing.told].flatMap((id) => {
       const row = rows.all.get(id);

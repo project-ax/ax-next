@@ -93,6 +93,10 @@ export interface MemoryHarness {
   logs: LoggedEvent[];
   /** Every `llm:call:openrouter` request the observer made, in order. */
   llmCalls: LlmCallInput[];
+  /** Every `llm:call:anthropic` request, in order: what sorts the pages. */
+  anthropicCalls: LlmCallInput[];
+  /** What `options.storage` stores, and how to disturb it. */
+  storage: StorageFake;
   toolDescriptors: ToolDescriptor[];
   /**
    * Await every DETACHED observer run started so far.
@@ -124,6 +128,14 @@ export interface MemoryHarness {
   teardown: () => Promise<void>;
 }
 
+export interface StorageFake {
+  values: Map<string, Uint8Array>;
+  /** From now on every write fails. */
+  failWrites: () => void;
+  /** Runs once, before the next read answers. */
+  beforeNextGet: (run: () => Promise<void>) => void;
+}
+
 export const DEFAULT_AGENT = 'agent-1';
 export const ALICE = 'user-alice';
 export const BOB = 'user-bob';
@@ -138,6 +150,10 @@ export interface MemoryHarnessOptions {
    * `optionalCalls` entry describes.
    */
   llm?: (input: LlmCallInput, call: number) => Promise<LlmCallOutput> | LlmCallOutput;
+  /** The stub that sorts the pages, registered as `llm:call:anthropic`. Omitted, there is no such service. */
+  anthropic?: (input: LlmCallInput, call: number) => Promise<LlmCallOutput> | LlmCallOutput;
+  /** Registers the four `storage:*` calls that the pages' document needs, in memory. */
+  storage?: true;
   agent?: {
     visibility?: 'personal' | 'team';
     ownerUserId?: string;
@@ -195,6 +211,7 @@ export async function makeMemoryHarness(
 
   const logs: LoggedEvent[] = [];
   const llmCalls: LlmCallInput[] = [];
+  const anthropicCalls: LlmCallInput[] = [];
   const toolDescriptors: ToolDescriptor[] = [];
   const detached: Array<Promise<void>> = [];
 
@@ -261,6 +278,15 @@ export async function makeMemoryHarness(
     );
   }
 
+  if (options.anthropic !== undefined) {
+    const anthropic = options.anthropic;
+    bus.registerService<LlmCallInput, LlmCallOutput>('llm:call:anthropic', 'stub-llm', async (_ctx, input) => {
+      anthropicCalls.push(input);
+      return anthropic(input, anthropicCalls.length);
+    });
+  }
+  const storage = storageFake(options.storage === true ? bus : undefined);
+
   const memoryPlugin = createMemoryPlugin({
     ...config,
     onObserverDetached: (work) => {
@@ -291,6 +317,8 @@ export async function makeMemoryHarness(
     databasePath,
     logs,
     llmCalls,
+    anthropicCalls,
+    storage,
     toolDescriptors,
     teamMembers,
     authCalls,
@@ -322,6 +350,39 @@ export async function makeMemoryHarness(
       await memoryPlugin.shutdown?.();
       await engine.shutdown?.();
       await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function storageFake(bus: HookBus | undefined): StorageFake {
+  const values = new Map<string, Uint8Array>();
+  let failing = false;
+  let first: (() => Promise<void>) | undefined;
+  const on = <I, O>(hook: string, run: (input: I) => O | Promise<O>): void => {
+    bus?.registerService<I, O>(hook, '@ax/test-storage', async (_ctx, input) => run(input));
+  };
+  on('storage:get', async ({ key }: { key: string }) => {
+    const run = first;
+    // Before it runs: it may read too.
+    first = undefined;
+    await run?.();
+    return { value: values.get(key) };
+  });
+  on('storage:set', ({ key, value }: { key: string; value: Uint8Array }) => {
+    if (failing) throw new PluginError({ code: 'store-unavailable', plugin: '@ax/test-storage', message: 'no writes' });
+    values.set(key, value);
+  });
+  on('storage:delete', ({ key }: { key: string }) => ({ deleted: values.delete(key) ? 1 : 0 }));
+  on('storage:list-prefix', ({ prefix }: { prefix: string }) => ({
+    entries: [...values].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value })),
+  }));
+  return {
+    values,
+    failWrites: () => {
+      failing = true;
+    },
+    beforeNextGet: (run) => {
+      first = run;
     },
   };
 }

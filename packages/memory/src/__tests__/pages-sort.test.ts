@@ -1,0 +1,1325 @@
+import { PluginError, type AgentContext, type LlmCallInput, type LlmCallOutput } from '@ax/core';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { resolveMemoryAccess } from '../access.js';
+import { readAllRows } from '../facts-scan.js';
+import {
+  changePagesDoc,
+  corrected,
+  deletePagesDoc,
+  emptyPages,
+  forgotThing,
+  pageRows,
+  readPagesDoc,
+  shown,
+  takenBack,
+  type PagesDoc,
+} from '../pages-doc.js';
+import { Unusable, type Prompt } from '../pages-prompts.js';
+import { sortPages, type PassDeps } from '../pages-sort.js';
+import { topicsFor } from '../pages-topics.js';
+import type { MemoryCorrectOutput } from '../types.js';
+import {
+  ALICE,
+  BOB,
+  DEFAULT_AGENT,
+  engineRecord,
+  makeMemoryHarness,
+  undoOf,
+  type MemoryHarness,
+  type MemoryHarnessOptions,
+} from './harness.js';
+import { askedIn, HARMLESS, pagesModel, REFUSED, type Asked, type Placed, type Step } from './pages-model.js';
+
+const CUSTOMER = 'Customers and partners';
+const PROJECT = 'Projects';
+const PERSON = 'People';
+const START = Date.parse('2026-06-01T00:00:00.000Z');
+const HOUR = 60 * 60 * 1000;
+const TODAY = new Date('2026-12-30T12:00:00.000Z');
+
+/** What it says ("about | relation | value"), and where the model puts it. */
+type Memory = [says: string, page: string, thing?: string, more?: { slot?: string; owner?: string }];
+type Say = (asked: Asked, call: number) => string | undefined | Promise<string | undefined>;
+
+const harnesses: MemoryHarness[] = [];
+afterEach(async () => {
+  for (const h of harnesses.splice(0)) await h.teardown();
+});
+
+/** An agent with these memories, oldest first, and a model that knows them. */
+async function world(memories: readonly Memory[], options: MemoryHarnessOptions = {}) {
+  const table: Record<string, Placed> = {};
+  const w = { say: undefined as Say | undefined };
+  const h = await makeMemoryHarness(
+    {},
+    { storage: true, anthropic: pagesModel(table, (asked, call) => w.say?.(asked, call)), ...options },
+  );
+  harnesses.push(h);
+  const ctx = h.ctx();
+  let hours = 0;
+
+  const add = async (...more: Memory[]): Promise<string[]> => {
+    const statements = more.map(([says, page, thing, { slot, owner = ALICE } = {}]) => {
+      const [about, relation, value] = says.split(' | ') as [string, string, string];
+      table[value] = thing === undefined ? { page } : { page, thing };
+      const when = new Date(START + (hours += 1) * HOUR).toISOString();
+      return { about, relation, value, when, ownerUserId: owner, ...(slot === undefined ? {} : { slot }) };
+    });
+    return (await engineRecord(h.bus, ctx, statements)).records.map(({ id }) => id);
+  };
+  await add(...memories);
+
+  const access = () => resolveMemoryAccess(h.bus, ctx);
+  const rows = async () => pageRows(await readAllRows(h.bus, ctx, await access()));
+  const doc = () => readPagesDoc(h.bus, ctx, DEFAULT_AGENT);
+  const valueOf = async (): Promise<(id: string) => string> => {
+    const { all } = await rows();
+    return (id) => all.get(id)?.value ?? `erased ${id}`;
+  };
+  const idOf = async (value: string): Promise<string> => {
+    const { all } = await rows();
+    const found = [...all.values()].filter((row) => row.value === value);
+    // A closed one only when no other says it.
+    return (found.find((row) => row.until === undefined) ?? found[0]!).id;
+  };
+  const edit = (change: (doc: PagesDoc) => PagesDoc): Promise<void> =>
+    changePagesDoc(h.bus, ctx, DEFAULT_AGENT, (now) => now && change(now));
+
+  return Object.assign(w, {
+    h,
+    ctx,
+    add,
+    /** What the pages know of it, also when the model isn't asked: a memory a person typed. */
+    know: (value: string, placed: Placed): void => void (table[value] = placed),
+    sort: async (deps: Partial<PassDeps> & { ctx?: AgentContext } = {}) =>
+      sortPages(h.bus, deps.ctx ?? ctx, await access(), {
+        ask: asker(h, ctx),
+        callsLeft: 150,
+        now: () => TODAY,
+        signal: new AbortController().signal,
+        ...deps,
+      }),
+    rows,
+    doc,
+    idOf,
+    edit,
+    /** Where each memory is, by its value: "Fellside", "Fellside: aside", "loose". One without a place is left out. */
+    places: async (): Promise<Record<string, string>> => {
+      const [now, value] = [(await doc()) ?? emptyPages('own'), await valueOf()];
+      const found: Record<string, string> = {};
+      const put = (ids: readonly string[], place: string): void => ids.forEach((id) => (found[value(id)] = place));
+      for (const { name, sentences, left, unseen, told, aside } of now.things) {
+        put([...sentences.flatMap(({ ids }) => ids), ...left, ...unseen], name);
+        put(told, `${name}: told`);
+        put(aside, `${name}: aside`);
+      }
+      put(now.loose, 'loose');
+      return found;
+    },
+    /** What shows: the sentences of each thing, and the values of memories shown as they are in brackets. */
+    page: async (): Promise<Record<string, string[]>> => {
+      const [now, all, value] = [(await doc()) ?? emptyPages('own'), await rows(), await valueOf()];
+      return Object.fromEntries(
+        now.things.flatMap((thing) => {
+          const { sentences, more, told } = shown(thing, all) ?? { sentences: [], more: [], told: [] };
+          const says = [
+            ...sentences.map(({ text, ids }) => text ?? `(${ids.map(value).join(', ')})`),
+            ...[...more, ...told].map((id) => `(${value(id)})`),
+          ];
+          return says.length === 0 ? [] : [[thing.name, says]];
+        }),
+      );
+    },
+    asked: (from = 0): Asked[] => h.anthropicCalls.slice(from).map(askedIn),
+    steps: (from = 0): Step[] => h.anthropicCalls.slice(from).map((input) => askedIn(input).step),
+    /** How many calls there were. */
+    calls: (): number => h.anthropicCalls.length,
+    /** What the dialog does: Task 10 puts these two together. */
+    correct: async (values: readonly string[], text: string): Promise<MemoryCorrectOutput> => {
+      const ids = await Promise.all(values.map(idOf));
+      const out = await h.correct({ ids, value: text });
+      await edit((now) => corrected(now, ids, out.saved.map(({ id }) => id), text));
+      return out;
+    },
+    undo: async (out: MemoryCorrectOutput): Promise<void> => {
+      await h.uncorrect(undoOf(out));
+      await edit((now) => takenBack(now, out.saved.map(({ id }) => id)));
+    },
+    forget: async (value: string): Promise<void> => void (await h.forget({ ids: [await idOf(value)] })),
+    unforget: async (value: string): Promise<void> => void (await h.unforget({ ids: [await idOf(value)] })),
+  });
+}
+
+/** One call the way the worker makes it. */
+function asker(h: MemoryHarness, ctx: AgentContext): PassDeps['ask'] {
+  return async ({ system, user }: Prompt) => {
+    const out = await h.bus.call<LlmCallInput, LlmCallOutput>('llm:call:anthropic', ctx, {
+      system,
+      messages: [{ role: 'user', content: user }],
+    });
+    if (out.stopReason !== 'end_turn') throw new Unusable('It was cut off.');
+    return out.text;
+  };
+}
+
+/** Refuses each prompt of this step with one of these values in it. */
+const refusing =
+  (step: Step, bad: Iterable<string>): Say =>
+  ({ step: asked, values }) => {
+    const all = new Set(bad);
+    return asked === step && values.some((value) => all.has(value)) ? REFUSED : undefined;
+  };
+
+const TIMES = new PluginError({ code: 'rate-limited', plugin: 'llm', message: 'not now' });
+const aTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+async function until(done: () => boolean | Promise<boolean>): Promise<void> {
+  for (let turns = 0; turns < 5000; turns += 1) {
+    if (await done()) return;
+    await aTurn();
+  }
+  throw new Error('it never came');
+}
+
+/** Of ten things in turn, except where `own` names one. Oldest first, and `fact 1` is the newest. */
+function manyFacts(count: number, own: (n: number) => string | undefined = () => undefined): Memory[] {
+  return Array.from({ length: count }, (_, at) => count - at).map((n) => {
+    const thing = own(n) ?? `Area ${n % 10}`;
+    return [`${thing.toLowerCase()} | note | fact ${n}`, PROJECT, thing];
+  });
+}
+const fact = (n: number): string => `fact ${n}`;
+const every25th = (from: number, count: number): number[] =>
+  Array.from({ length: count }, (_, at) => at + 1).filter((n) => n % 25 === from % 25);
+
+const FELLSIDE: Memory[] = [
+  ['fellside | renewal | March', CUSTOMER, 'Fellside'],
+  ['fellside | contact | Maria', CUSTOMER, 'Fellside'],
+];
+const QUILL: Memory[] = [
+  ['quill | launch | in May', PROJECT, 'Quill'],
+  ['quill | budget | 20k', PROJECT, 'Quill'],
+];
+const LUNCH: Memory = ['lunch | booked_for | one on Friday', 'daily'];
+
+describe('one pass', () => {
+  it('sorts everything the first time', async () => {
+    const w = await world([
+      ...FELLSIDE,
+      ['fellside | office | Leeds', CUSTOMER, 'Fellside'],
+      ['assistant | told_user | Fellside pays late', CUSTOMER, 'Fellside'],
+      ...QUILL,
+      ['quill | owner | Sam', PROJECT, 'Quill'],
+      ['quill | risk | the printer', PROJECT, 'Quill'],
+      ['maria | covers | sales', PERSON, 'Maria'],
+      ['maria | prefers | mornings', PERSON, 'Maria'],
+      ['maria | desk | by the door', PERSON, 'Maria'],
+      ['maria | knows | Welsh', PERSON, 'Maria'],
+      ['maria | health | a bad back', 'private', 'Maria'],
+      ['assistant | drafted | a mail to Maria about the renewal', 'daily', 'Fellside'],
+      LUNCH,
+    ]);
+    expect(await w.sort()).toEqual({ more: false, filed: 15, written: 3 });
+
+    expect(await w.places()).toEqual({
+      March: 'Fellside',
+      Maria: 'Fellside',
+      Leeds: 'Fellside',
+      'Fellside pays late': 'Fellside: told',
+      'in May': 'Quill',
+      '20k': 'Quill',
+      Sam: 'Quill',
+      'the printer': 'Quill',
+      sales: 'Maria',
+      mornings: 'Maria',
+      'by the door': 'Maria',
+      Welsh: 'Maria',
+      'a bad back': 'Maria: aside',
+      'a mail to Maria about the renewal': 'Fellside: aside',
+      'one on Friday': 'loose',
+    });
+    expect(await w.page()).toEqual({
+      Fellside: ['About March.', 'About Maria.', 'About Leeds.', '(Fellside pays late)'],
+      Quill: ['About in May.', 'About 20k.', 'About Sam.', 'About the printer.'],
+      Maria: ['About sales.', 'About mornings.', 'About by the door.', 'About Welsh.'],
+    });
+    const topics = Object.fromEntries((await w.doc())!.things.map(({ name, topic }) => [name, topic]));
+    expect(topics).toEqual({ Fellside: 'customers', Quill: 'projects', Maria: 'people' });
+    // Nothing was there to be the home of a note.
+    expect(w.steps()).toEqual(['check', 'group', 'topic', 'aside', 'write', 'write', 'write']);
+  });
+
+  it('a second pass with nothing new makes no call', async () => {
+    const w = await world([...FELLSIDE, LUNCH]);
+    await w.sort();
+    const [before, calls] = [await w.doc(), w.calls()];
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(w.calls()).toBe(calls);
+    expect(await w.doc()).toEqual(before);
+  });
+
+  it('with no memory at all there is an empty document', async () => {
+    const w = await world([]);
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(await w.doc()).toEqual(emptyPages('own'));
+    expect(w.calls()).toBe(0);
+  });
+
+  it('a new memory goes to the thing it is about, and only that thing is written again', async () => {
+    const w = await world([...FELLSIDE, ...QUILL]);
+    await w.sort();
+    const idsAndNames = async () => (await w.doc())!.things.map(({ id, name, topic }) => ({ id, name, topic }));
+    const [before, calls] = [await idsAndNames(), w.calls()];
+    await w.add(['fellside | seats | twelve', CUSTOMER, 'Fellside']);
+    expect(await w.sort()).toEqual({ more: false, filed: 1, written: 1 });
+    expect(w.steps(calls)).toEqual(['check', 'home', 'write']);
+    expect(await idsAndNames()).toEqual(before);
+    expect((await w.page()).Fellside).toEqual(['About March.', 'About Maria.', 'About twelve.']);
+  });
+
+  it('notes go in newest first, and to the writer oldest first', async () => {
+    const w = await world([...FELLSIDE, ['fellside | seats | twelve', CUSTOMER, 'Fellside']]);
+    await w.sort();
+    const values = Object.fromEntries(w.asked().map((asked) => [asked.step, asked.values]));
+    const newest = ['twelve', 'Maria', 'March'];
+    expect(values).toEqual({ check: newest, group: newest, topic: newest, write: [...newest].reverse() });
+  });
+
+  it('those without a home are grouped newest first, whichever answer came first', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    await w.add(...manyFacts(61));
+    const calls = w.calls();
+    w.say = async ({ step, values }) => {
+      if (step === 'home' && values.includes(fact(1))) for (let turns = 0; turns < 20; turns += 1) await aTurn();
+      return undefined;
+    };
+    await w.sort({ callsLeft: 10_000 });
+    const grouped = w.asked(calls).find(({ step }) => step === 'group')!.values;
+    expect(grouped).toEqual(Array.from({ length: 61 }, (_, at) => fact(at + 1)));
+  });
+
+  it('the writer knows what day it is', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    expect(JSON.stringify(w.h.anthropicCalls.at(-1))).toContain('Today is December 30, 2026');
+  });
+
+  it('two at the same time file nothing twice', async () => {
+    const w = await world([...FELLSIDE, ...QUILL, LUNCH]);
+    const passes = await Promise.all([w.sort(), w.sort()]);
+    expect(passes.map(({ filed }) => filed).sort()).toEqual([0, 5]);
+    expect((await w.doc())!.things.map(({ name }) => name)).toEqual(['Quill', 'Fellside']);
+    expect((await w.doc())!.loose).toHaveLength(1);
+  });
+
+  it('with nothing that may show there is no thing to put it with', async () => {
+    const w = await world([LUNCH, ['maria | health | a bad back', 'private', 'Maria']]);
+    expect(await w.sort()).toEqual({ more: false, filed: 2, written: 0 });
+    expect(await w.places()).toEqual({ 'one on Friday': 'loose', 'a bad back': 'loose' });
+    expect(w.steps()).toEqual(['check']);
+  });
+
+  it('a home is offered with the first of what its page says', async () => {
+    const w = await world([...FELLSIDE, ...QUILL, ['fellside | office | Leeds', CUSTOMER, 'Fellside']]);
+    const long = `Quill ${'goes on '.repeat(30)}`.trim();
+    // Quill gets no sentence, and its newest memory is a long one.
+    await w.add([`quill | plan | ${long}`, PROJECT, 'Quill']);
+    w.say = ({ step, things }) => (step === 'write' && things[0] === 'Quill' ? REFUSED : undefined);
+    await w.sort();
+    const calls = w.calls();
+    await w.add(LUNCH, ['fellside | seats | twelve', CUSTOMER, 'Fellside']);
+    await w.sort();
+    const home = w.asked(calls).find(({ step }) => step === 'home')!;
+    expect(home.user.split('\n').filter((line) => line.startsWith('[')).sort()).toEqual([
+      `[0] Quill (Projects): ${`quill: plan: ${long}`.slice(0, 120).trim()} quill: budget: 20k`,
+      '[1] 2026-06-01 fellside: seats: twelve',
+      '[1] Fellside (Customers and partners): About March. About Maria.',
+    ]);
+  });
+});
+
+describe('a name that may tell', () => {
+  /** Harrow, whose own memory a private one replaced, so that only a search-only one is live. */
+  const onlyAside = async (...more: Memory[]) => {
+    const w = await world([...FELLSIDE, ['harrow | role | our oldest customer', CUSTOMER, 'Harrow', { slot: 'role' }], ...more]);
+    await w.sort();
+    await w.add(['harrow | role | a customer in debt', 'private', 'Harrow', { slot: 'role' }]);
+    await w.sort();
+    expect((await w.places())['a customer in debt']).toBe('Harrow: aside');
+    return w;
+  };
+  /** Which prompts of the next pass have it. */
+  const promptsWith = async (w: Awaited<ReturnType<typeof world>>, name: string): Promise<Step[]> => {
+    const calls = w.calls();
+    await w.add(['fellside | seats | twelve', CUSTOMER, 'Fellside'], LUNCH);
+    await w.sort();
+    expect(w.steps(calls)).toEqual(expect.arrayContaining(['home', 'aside']));
+    return w.asked(calls).flatMap(({ step, user }) => (user.includes(name) ? [step] : []));
+  };
+
+  it('is offered while nothing was taken away', async () => {
+    expect(await promptsWith(await onlyAside(), 'Harrow')).toEqual(['home', 'aside']);
+  });
+
+  it('is not after a Forget', async () => {
+    const w = await onlyAside(['harrow | plan | a takeover', CUSTOMER, 'Harrow']);
+    await w.forget('a takeover');
+    // It keeps its name for the Undo.
+    expect((await w.doc())!.things.map(({ name }) => name)).toContain('Harrow');
+    expect(await promptsWith(w, 'Harrow')).toEqual([]);
+    expect((await w.doc())!.things.map(({ name }) => name)).toContain('Harrow');
+  });
+
+  it('is not when a memory is gone for good', async () => {
+    const w = await world([
+      ...FELLSIDE,
+      ['harrow | plan | a takeover', CUSTOMER, 'Harrow'],
+      ['assistant | told_user | Harrow is in Leeds', CUSTOMER, 'Harrow'],
+    ]);
+    await w.sort();
+    const id = await w.idOf('a takeover');
+    await w.forget('a takeover');
+    await w.h.bus.call('memory:facts:erase', w.ctx, { ids: [id] });
+    expect(await promptsWith(w, 'Harrow')).toEqual([]);
+    // What it told still explains the name.
+    expect((await w.doc())!.things.find(({ name }) => name === 'Harrow')).toMatchObject({ lost: true });
+  });
+
+  it('is offered while other memories of its own show, without what was forgotten', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    await w.forget('Maria');
+    const calls = w.calls();
+    await w.add(['fellside | seats | twelve', CUSTOMER, 'Fellside']);
+    await w.sort();
+    expect(w.steps(calls)).toEqual(['check', 'home', 'write']);
+    expect(w.asked(calls)[1]!.things).toEqual(['Fellside']);
+    for (const { user } of w.asked(calls)) expect(user).not.toContain('Maria');
+  });
+
+  it('nothing in the document is about a memory that is gone for good', async () => {
+    const w = await world([...FELLSIDE, ...QUILL]);
+    await w.sort();
+    w.know('It renews in May.', { page: CUSTOMER, thing: 'Fellside' });
+    const out = await w.correct(['March'], 'It renews in May.');
+    await w.undo(out);
+    const quill = (await w.doc())!.things.find(({ name }) => name === 'Quill')!;
+    const ids = [out.saved[0]!.id, await w.idOf('in May'), await w.idOf('20k')];
+    await w.edit((now) => forgotThing(now, quill.id, ids.slice(1), TODAY.toISOString()));
+    for (const value of ['in May', '20k']) await w.forget(value);
+    expect(await w.doc()).toMatchObject({ undone: [ids[0]], forgotten: [{ thing: 'Quill' }] });
+
+    await w.h.bus.call('memory:facts:erase', w.ctx, { ids });
+    await w.sort();
+    expect(await w.doc()).toMatchObject({ undone: [], forgotten: [] });
+    expect(JSON.stringify(await w.doc())).not.toContain('Quill');
+  });
+
+  it('goes before the first call, with its memories', async () => {
+    const w = await world([
+      ...FELLSIDE,
+      ['harrow | plan | a takeover', CUSTOMER, 'Harrow takeover'],
+      ['harrow | contact | Priya', CUSTOMER, 'Harrow takeover'],
+    ]);
+    await w.sort();
+    await w.forget('a takeover');
+    w.know('Priya', { page: CUSTOMER, thing: 'Harrow' });
+    const calls = w.calls();
+    await w.sort();
+    expect(w.asked(calls).map(({ step }) => step)).toEqual(['check', 'home', 'group', 'topic', 'write']);
+    for (const { user } of w.asked(calls)) expect(user).not.toContain('takeover');
+    expect(await w.places()).toMatchObject({ Priya: 'Harrow', 'a takeover': '' });
+  });
+});
+
+describe('a memory that replaced one', () => {
+  it('goes to the same thing, also when it is off the page', async () => {
+    const w = await world([
+      ...FELLSIDE,
+      ['priya | role | designer', PERSON, 'Priya', { slot: 'role' }],
+      ['priya | lives_in | Leeds', PERSON, 'Priya', { slot: 'lives_in' }],
+      ['priya | likes | tea', PERSON, 'Priya'],
+    ]);
+    await w.sort();
+    const calls = w.calls();
+    await w.add(
+      // The model would put them elsewhere.
+      ['priya | role | head of design', PERSON, 'Design', { slot: 'role' }],
+      ['priya | lives_in | a hotel this week', 'daily', 'Hotels', { slot: 'lives_in' }],
+    );
+    expect(await w.sort()).toMatchObject({ more: false, filed: 2 });
+    expect(w.steps(calls)).toEqual(['check', 'write']);
+    expect(await w.places()).toMatchObject({ 'head of design': 'Priya', 'a hotel this week': 'Priya: aside' });
+    expect((await w.page()).Priya).toEqual(['About tea.', 'About head of design.']);
+  });
+
+  it('goes with that thing when it is refused', async () => {
+    const w = await world([['priya | role | designer', PERSON, 'Priya', { slot: 'role' }]]);
+    await w.sort();
+    await w.add(['priya | role | head of design', PERSON, 'Priya', { slot: 'role' }]);
+    const calls = w.calls();
+    w.say = refusing('check', ['head of design']);
+    await w.sort();
+    expect(new Set(w.steps(calls))).toEqual(new Set(['check']));
+    expect((await w.places())['head of design']).toBe('Priya: aside');
+  });
+
+  it('gets a home of its own when the other is in a thing without a name', async () => {
+    const w = await world([
+      ...FELLSIDE,
+      ['harrow | role | a takeover', CUSTOMER, 'Harrow takeover', { slot: 'role' }],
+      ['harrow | contact | Priya', CUSTOMER, 'Harrow takeover'],
+    ]);
+    await w.sort();
+    await w.forget('a takeover');
+    w.know('Priya', { page: CUSTOMER, thing: 'Harrow' });
+    await w.sort();
+    expect((await w.places())['a takeover']).toBe('');
+    await w.unforget('a takeover');
+    await w.add(['harrow | role | a merger', CUSTOMER, 'Harrow', { slot: 'role' }]);
+    await w.sort();
+    expect((await w.places())['a merger']).toBe('Harrow');
+    expect((await w.page()).Harrow).toEqual(['About Priya.', 'About a merger.']);
+  });
+});
+
+describe('a pass that stops', () => {
+  it('nothing shows before it is checked and has a home', async () => {
+    const w = await world([...FELLSIDE, ...QUILL, LUNCH]);
+    const stop = new AbortController();
+    w.say = ({ step }) => {
+      if (step === 'group') stop.abort();
+      return undefined;
+    };
+    await expect(w.sort({ signal: stop.signal })).rejects.toThrow(stop.signal.reason);
+    expect(await w.doc()).toEqual(emptyPages('own'));
+    expect(w.steps()).toEqual(['check', 'group']);
+    w.say = undefined;
+    expect(await w.sort()).toMatchObject({ more: false, filed: 5 });
+  });
+
+  it('is over before its first save, too', async () => {
+    const w = await world(FELLSIDE);
+    const stop = new AbortController();
+    w.h.storage.beforeNextGet(async () => stop.abort());
+    await expect(w.sort({ signal: stop.signal })).rejects.toThrow(stop.signal.reason);
+    expect(await w.doc()).toBeUndefined();
+    expect(w.calls()).toBe(0);
+  });
+
+  it('writes nothing that comes back after it was stopped', async () => {
+    const w = await world(FELLSIDE);
+    const stop = new AbortController();
+    w.say = async ({ step }) => {
+      if (step === 'write') {
+        stop.abort();
+        await deletePagesDoc(w.h.bus, w.ctx, DEFAULT_AGENT);
+      }
+      return undefined;
+    };
+    await expect(w.sort({ signal: stop.signal })).rejects.toThrow(stop.signal.reason);
+    expect(await w.doc()).toBeUndefined();
+  });
+
+  it('goes on where it stopped', async () => {
+    const things = ['Alder', 'Birch', 'Cedar', 'Doum', 'Elm', 'Fir'];
+    const w = await world(things.map((name) => [`${name.toLowerCase()} | note | about ${name}`, PROJECT, name]));
+    const written = async () => (await w.doc())!.things.filter(({ sentences }) => sentences.length > 0).map(({ name }) => name);
+    let writes = 0;
+    w.say = async ({ step }) => {
+      if (step !== 'write' || (writes += 1) !== 3) return undefined;
+      await until(async () => (await written()).length >= 2);
+      throw TIMES;
+    };
+    await expect(w.sort()).rejects.toMatchObject({ code: 'rate-limited' });
+    const done = await written();
+    expect(done.length).toBeGreaterThanOrEqual(2);
+    // An answer that was already on its way is saved.
+    expect(w.steps().filter((step) => step === 'write')).toHaveLength(done.length + 1);
+
+    w.say = undefined;
+    const calls = w.calls();
+    await w.sort();
+    expect(w.steps(calls).every((step) => step === 'write')).toBe(true);
+    expect(w.asked(calls).map(({ things: [name] }) => name).sort()).toEqual(things.filter((name) => !done.includes(name)));
+    expect((await written()).sort()).toEqual(things);
+  });
+
+  it('in the middle of putting aside: what has an answer keeps it', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    const secrets = Array.from({ length: 90 }, (_, n): Memory => [`person ${n} | health | illness ${n}`, 'private']);
+    await w.add(...secrets);
+    const loose = async () => (await w.doc())!.loose.length;
+    let asides = 0;
+    w.say = async ({ step }) => {
+      if (step !== 'aside' || (asides += 1) !== 2) return undefined;
+      await until(async () => (await loose()) > 0);
+      throw TIMES;
+    };
+    await expect(w.sort()).rejects.toMatchObject({ code: 'rate-limited' });
+    expect(await loose()).toBe(45);
+    w.say = undefined;
+    const calls = w.calls();
+    expect(await w.sort()).toMatchObject({ more: false, filed: 45 });
+    expect(w.asked(calls).flatMap(({ step, values }) => (step === 'check' ? values : []))).toHaveLength(45);
+    expect(await loose()).toBe(90);
+  });
+
+  it('makes no further call after one has failed it', async () => {
+    const w = await world(manyFacts(200));
+    let checks = 0;
+    let failed = false;
+    w.say = async ({ step }) => {
+      if (step !== 'check') return undefined;
+      checks += 1;
+      expect(failed).toBe(false);
+      if (checks === 1) return undefined;
+      if (checks === 3) {
+        await until(() => checks === 5);
+        failed = true;
+        throw TIMES;
+      }
+      // The others get nothing they can use, and would ask again.
+      await until(() => failed);
+      await aTurn();
+      return REFUSED;
+    };
+    await expect(w.sort({ callsLeft: 10_000 })).rejects.toMatchObject({ code: 'rate-limited' });
+    expect(checks).toBe(5);
+  });
+
+  it('takes no note for a refused one because the pass has failed', async () => {
+    const w = await world(manyFacts(100));
+    // The second chunk is refused as a whole, but the model works. Then the third gets no answer at all.
+    const [second, third] = [fact(39), fact(77)];
+    let harmless = 0;
+    let halves = 0;
+    w.say = async ({ step, values }) => {
+      if (step !== 'check') return undefined;
+      if (values[0] === HARMLESS) return (harmless += 1) === 1 ? undefined : REFUSED;
+      if (values.includes(third)) {
+        await until(() => halves > 0);
+        return REFUSED;
+      }
+      if (!values.includes(second)) return undefined;
+      if (values.length < 38) {
+        halves += 1;
+        await until(() => harmless === 2);
+        for (let turns = 0; turns < 20; turns += 1) await aTurn();
+      }
+      return REFUSED;
+    };
+    await expect(w.sort({ callsLeft: 10_000 })).rejects.toBeInstanceOf(Unusable);
+    expect((await w.doc())!.loose).toEqual([]);
+  });
+
+  it('is over when the store can’t keep anything', async () => {
+    const w = await world(FELLSIDE);
+    w.h.storage.failWrites();
+    await expect(w.sort()).rejects.toMatchObject({ code: 'store-unavailable' });
+    expect(w.calls()).toBe(0);
+  });
+
+  it('doesn’t bring back a document that went meanwhile, or change one for others', async () => {
+    for (const other of [undefined, emptyPages('shared')]) {
+      const w = await world(FELLSIDE);
+      w.say = async ({ step }) => {
+        if (step !== 'group') return undefined;
+        await deletePagesDoc(w.h.bus, w.ctx, DEFAULT_AGENT);
+        if (other !== undefined) await changePagesDoc(w.h.bus, w.ctx, DEFAULT_AGENT, () => other);
+        return undefined;
+      };
+      expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+      expect(await w.doc()).toEqual(other);
+    }
+  });
+
+  it('a document that went before the first save stays away', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    const calls = w.calls();
+    // Gone between its first read and the one of its first save.
+    w.h.storage.beforeNextGet(async () => w.h.storage.beforeNextGet(async () => w.h.storage.values.clear()));
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(await w.doc()).toBeUndefined();
+    expect(w.calls()).toBe(calls);
+  });
+});
+
+describe('notes the model refuses', () => {
+  it('go to search only, and the others are sorted', async () => {
+    const w = await world([...FELLSIDE, ['fellside | said | something odd', CUSTOMER, 'Fellside']]);
+    w.say = refusing('check', ['something odd']);
+    expect(await w.sort()).toMatchObject({ more: false, filed: 3 });
+    expect(await w.places()).toEqual({ March: 'Fellside', Maria: 'Fellside', 'something odd': 'loose' });
+
+    // Also when it is the only new one.
+    w.say = refusing('check', ['something odder']);
+    await w.add(['fellside | said | something odder', CUSTOMER, 'Fellside']);
+    expect(await w.sort()).toMatchObject({ more: false, filed: 1 });
+    expect((await w.places())['something odder']).toBe('loose');
+    const calls = w.calls();
+    await w.sort();
+    expect(w.calls()).toBe(calls);
+  });
+
+  it('are not a broken model when there are four', async () => {
+    const odd = ['one', 'two', 'three', 'four'].map((n) => `odd ${n}`);
+    const w = await world(odd.map((value) => [`x | said | ${value}`, PROJECT, 'X']));
+    w.say = ({ values }) => (values.some((value) => odd.includes(value)) ? REFUSED : undefined);
+    expect(await w.sort()).toEqual({ more: false, filed: 4, written: 0 });
+    expect(await w.places()).toEqual(Object.fromEntries(odd.map((value) => [value, 'loose'])));
+    // The harmless one was asked about, and is nowhere.
+    expect(w.asked().some(({ values }) => values.includes(HARMLESS))).toBe(true);
+    expect((await w.doc())!.loose).toHaveLength(4);
+    expect(JSON.stringify(await w.doc())).not.toMatch(/plant|window/);
+    const calls = w.calls();
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(w.calls()).toBe(calls);
+  });
+
+  it('three of 400 when they are grouped cost no other', async () => {
+    const bad = [50, 200, 350];
+    const w = await world(manyFacts(400, (n) => (bad.includes(n) ? `Odd ${n}` : undefined)));
+    w.say = refusing('group', bad.map(fact));
+    expect(await w.sort()).toMatchObject({ more: true, filed: 364 });
+    const first = await w.places();
+    expect(Object.keys(first)).toHaveLength(364);
+    expect(Object.values(first)).not.toContain('loose');
+
+    expect(await w.sort()).toMatchObject({ more: false, filed: 36 });
+    const expected = Object.fromEntries(
+      Array.from({ length: 400 }, (_, at) => at + 1).map((n) => [fact(n), bad.includes(n) ? 'loose' : `Area ${n % 10}`]),
+    );
+    expect(await w.places()).toEqual(expected);
+  });
+
+  it('are taken for private when the answers differ', async () => {
+    for (const topics of [[CUSTOMER, 'private'], ['private', CUSTOMER]]) {
+      const w = await world([['maria | health | a bad back', CUSTOMER, 'Maria']]);
+      w.say = ({ step }) => (step === 'check' ? JSON.stringify({ notes: topics.map((topic) => ({ n: 1, topic })) }) : undefined);
+      await w.sort();
+      expect(await w.places()).toEqual({ 'a bad back': 'loose' });
+    }
+  });
+
+  it('are asked about nowhere else', async () => {
+    const w = await world([...FELLSIDE, ['fellside | said | something odd', CUSTOMER, 'Fellside']]);
+    w.say = refusing('check', ['something odd']);
+    await w.sort();
+    for (const { step, values } of w.asked()) if (step !== 'check') expect(values).not.toContain('something odd');
+  });
+
+  it('a thing without a topic is search only, and so are its notes', async () => {
+    const w = await world([...FELLSIDE, ...QUILL]);
+    w.say = ({ step, things }) => (step === 'topic' && things.includes('Quill') ? REFUSED : undefined);
+    expect(await w.sort()).toMatchObject({ more: false, filed: 4 });
+    expect(await w.places()).toEqual({ March: 'Fellside', Maria: 'Fellside', 'in May': 'loose', '20k': 'loose' });
+  });
+
+  it('a name of quotes only is none', async () => {
+    const w = await world([...FELLSIDE, ['x | said | odd', PROJECT, '“”']]);
+    await w.sort();
+    expect((await w.places()).odd).toBe('loose');
+    expect(w.asked().find(({ step }) => step === 'topic')!.things).toEqual(['Fellside']);
+  });
+
+  it('one refused on the way to a home finds it by the name of its thing', async () => {
+    const w = await world([...FELLSIDE, ...QUILL]);
+    await w.sort();
+    await w.add(['fellside | seats | twelve', CUSTOMER, 'Fellside'], ['quill | owner | Sam', PROJECT, 'Quill']);
+    const calls = w.calls();
+    w.say = refusing('home', ['twelve']);
+    expect(await w.sort()).toMatchObject({ more: false, filed: 2 });
+    expect(w.asked(calls).filter(({ step }) => step === 'group').map(({ values }) => values)).toEqual([['twelve']]);
+    expect(await w.places()).toMatchObject({ twelve: 'Fellside', Sam: 'Quill' });
+  });
+
+  it('one refused while things are put aside is search only', async () => {
+    const w = await world([...FELLSIDE, ['fellside | drafted | a mail', 'daily', 'Fellside'], ['fellside | drafted | a reply', 'daily', 'Fellside']]);
+    w.say = refusing('aside', ['a mail']);
+    expect(await w.sort()).toMatchObject({ more: false, filed: 4 });
+    expect(await w.places()).toMatchObject({ 'a mail': 'loose', 'a reply': 'Fellside: aside' });
+  });
+});
+
+describe('what a day has room for', () => {
+  /** How many calls there were when a thing was in the document for the first time. */
+  const firstSave = (w: Awaited<ReturnType<typeof world>>, inner?: Say): { calls?: number } => {
+    const seen: { calls?: number } = {};
+    w.say = async (asked, call) => {
+      if (seen.calls === undefined && ((await w.doc())?.things.length ?? 0) > 0) seen.calls = call - 1;
+      return inner?.(asked, call);
+    };
+    return seen;
+  };
+  /** The notes this step was asked about. */
+  const checked = (asked: readonly Asked[], step: Step): Set<string> =>
+    new Set(asked.flatMap((one) => (one.step === step ? one.values.filter((value) => value !== HARMLESS) : [])));
+
+  it('16 of 400 refused in the check: it saves in time, and goes on another day', async () => {
+    const bad = every25th(13, 400);
+    expect(bad).toHaveLength(16);
+    const w = await world(manyFacts(400));
+    const save = firstSave(w, refusing('check', bad.map(fact)));
+    expect(await w.sort()).toMatchObject({ more: true });
+    expect(checked(w.asked(), 'check').size).toBe(3 * 38);
+    expect(save.calls).toBeLessThan(150);
+    const places = await w.places();
+    const refused = bad.filter((n) => n <= 3 * 38).map(fact);
+    expect(Object.keys(places)).toHaveLength(3 * 38);
+    expect(refused.map((value) => places[value])).toEqual(refused.map(() => 'loose'));
+    expect(w.steps()).not.toContain('aside');
+  });
+
+  it('with 100 calls it is one chunk, saved before the hundredth', async () => {
+    const w = await world(manyFacts(400));
+    const save = firstSave(w, refusing('check', every25th(13, 400).map(fact)));
+    expect(await w.sort({ callsLeft: 100 })).toMatchObject({ more: true, filed: 38 });
+    expect(checked(w.asked(), 'check').size).toBe(38);
+    expect(save.calls).toBeLessThan(100);
+  });
+
+  it('400 with nothing refused go through at once, two checks at a time', async () => {
+    const w = await world(manyFacts(400));
+    const out: Partial<Record<Step, number>> = {};
+    const most: Partial<Record<Step, number>> = {};
+    let all = 0;
+    w.say = async ({ step }) => {
+      out[step] = (out[step] ?? 0) + 1;
+      all += 1;
+      most[step] = Math.max(most[step] ?? 0, out[step]);
+      expect(all).toBeLessThanOrEqual(4);
+      if (step === 'check' && w.steps().filter((one) => one === 'check').length === 1) {
+        // The first one goes alone.
+        for (let turns = 0; turns < 20; turns += 1) await aTurn();
+        expect(w.calls()).toBe(1);
+      }
+      await aTurn();
+      out[step] -= 1;
+      all -= 1;
+      return undefined;
+    };
+    expect(await w.sort()).toEqual({ more: false, filed: 400, written: 10 });
+    expect(most).toMatchObject({ check: 2, write: 4 });
+    expect(Object.values(await w.places())).toHaveLength(400);
+  });
+
+  it('the first chunk goes however few are left', async () => {
+    const w = await world(manyFacts(38));
+    expect(await w.sort({ callsLeft: 1 })).toMatchObject({ more: false, filed: 38 });
+    await w.add(...manyFacts(39).map(([says, page, thing]): Memory => [says.replace('fact', 'news'), page, thing!]));
+    // The first of the homes too.
+    expect(await w.sort({ callsLeft: 1 })).toMatchObject({ more: true, filed: 38 });
+    expect(await w.sort({ callsLeft: 1 })).toMatchObject({ more: false, filed: 1 });
+  });
+
+  /** The most calls of each step that were out at a time. */
+  const mostAtOnce = (w: Awaited<ReturnType<typeof world>>): Partial<Record<Step, number>> => {
+    const out: Partial<Record<Step, number>> = {};
+    const most: Partial<Record<Step, number>> = {};
+    w.say = async ({ step }) => {
+      out[step] = (out[step] ?? 0) + 1;
+      most[step] = Math.max(most[step] ?? 0, out[step]);
+      for (let turns = 0; turns < 5; turns += 1) await aTurn();
+      out[step] -= 1;
+      return undefined;
+    };
+    return most;
+  };
+
+  it('a chunk goes when the calls just cover it, up to the save', async () => {
+    // One call is done. The second chunk can cost 25, and so can each of the three steps after it.
+    for (const [callsLeft, count] of [[100, 38], [101, 39]] as const) {
+      const w = await world(manyFacts(39));
+      expect(await w.sort({ callsLeft })).toMatchObject({ more: count < 39, filed: count });
+    }
+    // Two at a time: 25 more for the one that is out.
+    for (const [callsLeft, atOnce] of [[125, 1], [126, 2]] as const) {
+      const w = await world(manyFacts(3 * 38));
+      const most = mostAtOnce(w);
+      expect(await w.sort({ callsLeft })).toMatchObject({ more: false });
+      expect(most.check).toBe(atOnce);
+    }
+    // Four checks are done, and after a home there are two steps.
+    for (const [callsLeft, atOnce] of [[103, 1], [104, 2]] as const) {
+      const w = await world(FELLSIDE);
+      await w.sort();
+      await w.add(...manyFacts(4 * 38));
+      const most = mostAtOnce(w);
+      expect(await w.sort({ callsLeft })).toMatchObject({ more: false });
+      expect(most.home).toBe(atOnce);
+    }
+  });
+
+  it('there is room for the search for a home, too', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    await w.add(...manyFacts(400));
+    const calls = w.calls();
+    const save: { calls?: number } = {};
+    const bad = refusing('home', every25th(13, 400).map(fact));
+    w.say = async (asked, call) => {
+      if (save.calls === undefined && (await w.doc())!.things.length > 1) save.calls = call - 1 - calls;
+      return bad(asked, call);
+    };
+    expect(await w.sort()).toMatchObject({ more: true });
+    expect(checked(w.asked(calls), 'check').size).toBe(400);
+    expect(checked(w.asked(calls), 'home').size).toBe(3 * 60);
+    expect(save.calls).toBeLessThan(150);
+    expect(Object.values(await w.places())).not.toContain('loose');
+  });
+
+  it('what no home was looked for waits, though nothing else does', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    await w.add(...manyFacts(4 * 38));
+    const calls = w.calls();
+    // One refused in each of the first two chunks: that takes the calls of the third.
+    w.say = refusing('home', [fact(13), fact(73)]);
+    expect(await w.sort({ callsLeft: 103 })).toMatchObject({ more: true, filed: 120 });
+    expect(checked(w.asked(calls), 'home').size).toBe(120);
+  });
+
+  it('no call asks about more than was measured', async () => {
+    const things = 41;
+    const w = await world(
+      Array.from({ length: things * 5 }, (_, at): Memory => [`shop ${at % things} | note | point ${at}`, CUSTOMER, `Shop ${at % things}`]),
+    );
+    expect(await w.sort({ callsLeft: 10_000 })).toMatchObject({ more: false, filed: things * 5 });
+    const thingsIn = (step: Step): number[] => w.asked().flatMap((one) => (one.step === step ? [one.things.length] : []));
+    expect(thingsIn('topic')).toEqual([40, 1]);
+    expect(thingsIn('look')).toEqual([12, 12, 12, 5]);
+    // Two that were saved as one stay together, and count as two.
+    const text = 'Shop 1 is closed.';
+    w.know(text, { page: CUSTOMER, thing: 'Shop 1' });
+    await w.add(['shop 1 | role | the first', CUSTOMER, 'Shop 1', { slot: 'role' }], ['shop 1 | lives_in | Leeds', CUSTOMER, 'Shop 1', { slot: 'lives_in' }]);
+    await w.sort();
+    expect((await w.correct(['the first', 'Leeds'], text)).saved).toHaveLength(2);
+    await w.add(...manyFacts(37));
+    const calls = w.calls();
+    await w.sort();
+    expect(w.asked(calls).flatMap(({ step, values }) => (step === 'check' ? [values.length] : []))).toEqual([38, 1]);
+  });
+
+  it('401 memories: the oldest waits', async () => {
+    const w = await world(manyFacts(401));
+    expect(await w.sort({ callsLeft: 10_000 })).toMatchObject({ more: true, filed: 400 });
+    expect((await w.places())[fact(401)]).toBeUndefined();
+    expect(checked(w.asked(), 'check').has(fact(401))).toBe(false);
+    expect(await w.sort()).toMatchObject({ more: false, filed: 1 });
+  });
+});
+
+describe('a thing the model stumbles over', () => {
+  const stumbling: Say = ({ user }) => (user.includes('Harrow') ? REFUSED : undefined);
+
+  it('stops nobody: the others find their thing by its name', async () => {
+    const w = await world([...FELLSIDE, ['harrow | renewal | in June', CUSTOMER, 'Harrow']]);
+    await w.sort();
+    await w.add(
+      ['fellside | seats | twelve', CUSTOMER, 'fellside'],
+      ['quill | launch | in May', PROJECT, 'Quill'],
+      ['maria | health | a bad back', 'private', 'Maria'],
+    );
+    w.say = stumbling;
+    expect(await w.sort()).toMatchObject({ more: false, filed: 3 });
+    expect(await w.places()).toMatchObject({ twelve: 'Fellside', 'in May': 'Quill', 'a bad back': 'loose' });
+    // It had a topic already.
+    expect(w.asked().filter(({ step }) => step === 'topic').at(-1)!.things).toEqual(['Quill']);
+  });
+
+  it('is told apart from a model that is down', async () => {
+    const w = await world([...FELLSIDE, ['harrow | renewal | in June', CUSTOMER, 'Harrow']]);
+    await w.sort();
+    const before = await w.doc();
+    await w.add(['quill | launch | in May', PROJECT, 'Quill'], LUNCH);
+    w.say = ({ step }) => (step === 'check' ? undefined : REFUSED);
+    const error: unknown = await w.sort().catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Unusable);
+    expect((error as Error).message).not.toMatch(/quill|May|Harrow/i);
+    expect(await w.doc()).toEqual(before);
+  });
+});
+
+describe('the sentences', () => {
+  const FIVE: Memory[] = ['one', 'two', 'three', 'four', 'five'].map((n) => [`fellside | note | point ${n}`, CUSTOMER, 'Fellside']);
+  const writesIn = (asked: readonly Asked[]): Asked[] => asked.filter(({ step }) => step === 'write');
+  const sentence = (text: string, ...notes: number[]): unknown => ({ text, notes });
+  const answer = (...sentences: unknown[]): string => JSON.stringify({ sentences, left: [], over: false });
+
+  it('that disagree are written once more', async () => {
+    const w = await world([...FIVE, ...QUILL]);
+    w.say = ({ step, user }) => {
+      if (step === 'look') return JSON.stringify({ things: [{ n: 0, is: 'clash', why: 'two dates for it' }] });
+      return user.includes('two dates') ? answer(sentence('All is well.', 1, 2, 3, 4, 5)) : undefined;
+    };
+    expect(await w.sort()).toMatchObject({ more: false, written: 2 });
+    const writes = writesIn(w.asked()).filter(({ things: [name] }) => name === 'Fellside');
+    expect(writes).toHaveLength(2);
+    expect(writes[1]!.user).toContain('An earlier try was sent back: two dates for it');
+    // Nobody looks twice, and a thing of two is not looked at.
+    expect(w.asked().filter(({ step }) => step === 'look').map(({ things }) => things)).toEqual([['Fellside']]);
+    expect((await w.page()).Fellside).toEqual(['All is well.']);
+  });
+
+  it('that disagree and can’t be written better go: the memories show as they are', async () => {
+    const w = await world(FIVE);
+    w.say = ({ step, user }) => {
+      if (step === 'look') return JSON.stringify({ things: [{ n: 0, is: 'old', why: 'it moved' }] });
+      return user.includes('it moved') ? REFUSED : undefined;
+    };
+    await w.sort();
+    expect(writesIn(w.asked())).toHaveLength(2);
+    expect((await w.page()).Fellside).toEqual(['five', 'four', 'three', 'two', 'one'].map((n) => `(point ${n})`));
+    const calls = w.calls();
+    await w.sort();
+    expect(w.calls()).toBe(calls);
+  });
+
+  it('nobody could look at stay, and are not looked at again', async () => {
+    const w = await world(FIVE);
+    w.say = ({ step, things }) => (step === 'look' && things.includes('Fellside') ? REFUSED : undefined);
+    expect(await w.sort()).toMatchObject({ more: false });
+    expect((await w.page()).Fellside).toHaveLength(5);
+    const calls = w.calls();
+    await w.sort();
+    expect(w.calls()).toBe(calls);
+  });
+
+  it('nobody got to look at are no reason for another pass', async () => {
+    const w = await world(Array.from({ length: 12 }, (_, n) => FIVE.map(([, page], at): Memory => [`shop ${n} | note | point ${n} ${at}`, page, `Shop ${n}`])).flat());
+    // With eleven refused ones the calls run out.
+    w.say = ({ step, things }) => (step === 'look' && things.some((name) => /^Shop (?!11)/.test(name)) ? REFUSED : undefined);
+    expect(await w.sort()).toMatchObject({ more: false, written: 12 });
+    expect(w.steps().filter((step) => step === 'look')).toHaveLength(25);
+  });
+
+  it('there are none of are not looked at', async () => {
+    const w = await world(FIVE);
+    w.say = ({ step }) => (step === 'write' ? REFUSED : undefined);
+    await w.sort();
+    expect(w.steps()).toEqual(['check', 'group', 'topic', 'write', 'write']);
+  });
+
+  it('get a second try with the reason, and no third', async () => {
+    for (const second of [undefined, REFUSED]) {
+      const w = await world(FELLSIDE);
+      w.say = ({ step, user }) => {
+        if (step !== 'write') return undefined;
+        return user.includes('sent back') ? second : answer(sentence('Nobody runs it.', 3));
+      };
+      await w.sort();
+      const writes = writesIn(w.asked());
+      expect(writes).toHaveLength(2);
+      expect(writes[1]!.user).toContain('There is no note with a number given for the sentence');
+      expect((await w.page()).Fellside).toEqual(second === undefined ? ['About March.', 'About Maria.'] : ['(Maria)', '(March)']);
+    }
+  });
+
+  it('with a word of another memory are left out the last time, and only those', async () => {
+    // Maria is in the note after it.
+    const borrowed = answer(sentence('Maria renews it.', 1), sentence('All is well.', 3, 4, 5));
+    const five: Memory[] = [...FELLSIDE, ...FIVE.slice(0, 3)];
+    const page = ['All is well.', '(Maria)', '(March)'];
+
+    const w = await world(five);
+    w.say = ({ step }) => (step === 'write' ? borrowed : undefined);
+    await w.sort();
+    expect(writesIn(w.asked())).toHaveLength(2);
+    expect((await w.page()).Fellside).toEqual(page);
+
+    // The same when the first ones had a fault.
+    const again = await world(five);
+    again.say = ({ step, user }) => {
+      if (step === 'look') return JSON.stringify({ things: [{ n: 0, is: 'clash', why: 'two dates for it' }] });
+      return user.includes('two dates') ? borrowed : undefined;
+    };
+    await again.sort();
+    expect(writesIn(again.asked())).toHaveLength(2);
+    expect((await again.page()).Fellside).toEqual(page);
+  });
+
+  it('are written from the newest sixty', async () => {
+    const w = await world(manyFacts(70, () => 'Fellside'));
+    await w.sort();
+    const values = writesIn(w.asked())[0]!.values;
+    expect(values).toEqual(Array.from({ length: 60 }, (_, at) => fact(60 - at)));
+    // For its topic, too.
+    expect(w.asked().find(({ step }) => step === 'topic')!.values).toEqual([...values].reverse());
+    const [thing] = (await w.doc())!.things;
+    expect(thing!.left).toHaveLength(66);
+    expect(thing!.unseen).toEqual([]);
+  });
+});
+
+describe('what someone changes while a pass is out wins', () => {
+  const during = (step: Step, run: () => Promise<void>): Say => {
+    let ran = false;
+    return async (asked) => {
+      if (asked.step === step && !ran) {
+        ran = true;
+        await run();
+      }
+      return undefined;
+    };
+  };
+
+  it('a Forget', async () => {
+    const w = await world(FELLSIDE);
+    w.say = during('write', () => w.forget('March'));
+    await w.sort();
+    expect((await w.page()).Fellside).toEqual(['About Maria.']);
+    await w.unforget('March');
+    expect((await w.page()).Fellside).toEqual(['About March.', 'About Maria.']);
+  });
+
+  it('a correction, made just before it reads or during any step', async () => {
+    for (const when of ['read', 'check', 'home', 'group', 'topic', 'aside', 'write'] as const) {
+      const w = await world([...FELLSIDE, ...QUILL]);
+      await w.sort();
+      w.know('Maria is away on Fridays.', { page: CUSTOMER, thing: 'Fellside' });
+      w.know('It renews in May.', { page: CUSTOMER, thing: 'Fellside' });
+      // One that this pass checks, and one that comes too late for it.
+      await w.correct(['Maria'], 'Maria is away on Fridays.');
+      const correct = async () => void (await w.correct(['March'], 'It renews in May.'));
+      await w.add(['quill | owner | Sam', PROJECT, 'Quill'], ['harrow | renewal | in June', CUSTOMER, 'Harrow'], LUNCH);
+      if (when === 'read') w.h.storage.beforeNextGet(correct);
+      else w.say = during(when, correct);
+      const page = {
+        Fellside: ['It renews in May.', 'Maria is away on Fridays.'],
+        Quill: ['About in May.', 'About 20k.', 'About Sam.'],
+        Harrow: ['About in June.'],
+      };
+      await w.sort();
+      expect([when, await w.page()]).toEqual([when, page]);
+      // And it is checked, now or with the next pass.
+      await w.sort();
+      expect((await w.doc())!.typed).toEqual([]);
+      expect(await w.page()).toEqual(page);
+    }
+  });
+
+  it('a correction in the thing that is being written', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    w.know('It renews in May.', { page: CUSTOMER, thing: 'Fellside' });
+    await w.add(['fellside | seats | twelve', CUSTOMER, 'Fellside']);
+    w.say = during('write', async () => void (await w.correct(['March'], 'It renews in May.')));
+    await w.sort();
+    expect((await w.page()).Fellside).toEqual(['It renews in May.', 'About Maria.', 'About twelve.']);
+  });
+
+  it('an Undo', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    w.know('It renews in May.', { page: CUSTOMER, thing: 'Fellside' });
+    const out = await w.correct(['March'], 'It renews in May.');
+    await w.add(['fellside | seats | twelve', CUSTOMER, 'Fellside']);
+    w.say = during('write', () => w.undo(out));
+    await w.sort();
+    expect((await w.page()).Fellside).toContain('About March.');
+    expect(JSON.stringify(await w.page())).not.toContain('It renews in May.');
+  });
+});
+
+describe('what a person typed', () => {
+  const typed = async (page: string, text = 'It renews in May.') => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    w.know(text, { page, thing: 'Fellside' });
+    await w.correct(['March'], text);
+    return { w, calls: w.calls() };
+  };
+
+  it('is off the page when it is private', async () => {
+    const { w } = await typed('private');
+    expect(await w.sort()).toMatchObject({ more: false, filed: 0 });
+    expect((await w.places())['It renews in May.']).toBe('Fellside: aside');
+    expect((await w.page()).Fellside).toEqual(['About Maria.']);
+    expect((await w.doc())!.typed).toEqual([]);
+  });
+
+  it('or refused', async () => {
+    const { w, calls } = await typed(CUSTOMER);
+    w.say = refusing('check', ['It renews in May.']);
+    expect(await w.sort()).toMatchObject({ more: false });
+    expect((await w.places())['It renews in May.']).toBe('Fellside: aside');
+    expect(w.steps(calls)).not.toContain('aside');
+  });
+
+  it('stays when it is only daily, or fits nowhere: a person put it there', async () => {
+    for (const page of ['daily', 'nowhere']) {
+      const { w } = await typed(page);
+      await w.sort();
+      expect((await w.page()).Fellside).toEqual(['It renews in May.', 'About Maria.']);
+      expect((await w.doc())!.typed).toEqual([]);
+    }
+  });
+
+  it('is looked at beside the other sentences, once it passed', async () => {
+    const { w, calls } = await typed(CUSTOMER);
+    await w.sort();
+    expect(w.steps(calls)).toEqual(['check', 'look']);
+    expect(w.asked(calls)[1]!.user).toContain('- It renews in May.');
+
+    const alone = await world([['fellside | renewal | March', CUSTOMER, 'Fellside']]);
+    await alone.sort();
+    alone.know('It renews in May.', { page: CUSTOMER, thing: 'Fellside' });
+    await alone.correct(['March'], 'It renews in May.');
+    const before = alone.calls();
+    await alone.sort();
+    expect(alone.steps(before)).toEqual(['check']);
+  });
+
+  it('is one note when it was saved as two: both wait for both answers, and one is enough to hide them', async () => {
+    const w = await world([
+      ['priya | role | designer', PERSON, 'Priya', { slot: 'role' }],
+      ['priya | lives_in | Leeds', PERSON, 'Priya', { slot: 'lives_in' }],
+      ['priya | likes | tea', PERSON, 'Priya'],
+    ]);
+    w.say = ({ step }) =>
+      step === 'write'
+        ? JSON.stringify({ sentences: [{ text: 'She designs in Leeds.', notes: [1, 2] }, { text: 'About tea.', notes: [3] }], left: [] })
+        : undefined;
+    await w.sort();
+    const text = 'Priya is on leave.';
+    w.know(text, { page: PERSON, thing: 'Priya' });
+    expect((await w.correct(['designer', 'Leeds'], text)).saved).toHaveLength(2);
+
+    // The first time there is an answer about only one of them, which is that it is private.
+    const calls = w.calls();
+    let checks = 0;
+    w.say = ({ step, values }) => {
+      if (step !== 'check') return undefined;
+      checks += 1;
+      const notes = values.map((_, at) => ({ n: at + 1, topic: at === 0 ? 'private' : 'People' }));
+      return JSON.stringify({ notes: checks === 1 ? notes.slice(0, 1) : notes });
+    };
+    expect(await w.sort()).toMatchObject({ more: false });
+    expect(w.asked(calls).map(({ values }) => values)).toEqual([[text, text], [text, text]]);
+    expect((await w.doc())!.things[0]!.aside).toHaveLength(2);
+    expect((await w.page()).Priya).toEqual(['About tea.']);
+  });
+
+  it('is not in what others read while nobody has checked it', async () => {
+    const w = await world(FELLSIDE);
+    await w.sort();
+    const text = 'Maria is ill.';
+    w.know(text, { page: 'private', thing: 'Fellside' });
+    await w.correct(['Maria'], text);
+    // The typed one comes first, and then these. With so many refused ones beside it, nobody gets to it.
+    const odd = Array.from({ length: 20 }, (_, n) => `odd ${n}`);
+    await w.add(
+      ...['six', 'seven', 'eight', 'nine'].map((n): Memory => [`fellside | seats | ${n}`, CUSTOMER, 'Fellside']),
+      ...manyFacts(9),
+      ...odd.map((value): Memory => [`x | said | ${value}`, PROJECT, 'X']),
+    );
+    const calls = w.calls();
+    w.say = refusing('check', [text, ...odd]);
+    expect(await w.sort()).toMatchObject({ more: true });
+    expect((await w.doc())!.typed).toHaveLength(1);
+
+    const said = w.asked(calls).filter(({ step }) => step === 'write' || step === 'look');
+    expect(said.filter(({ things }) => things.includes('Fellside')).map(({ step }) => step)).toEqual(['write', 'look']);
+    for (const { user } of said) expect(user).not.toContain(text);
+    // It stands where it did, for those who may change it.
+    expect((await w.page()).Fellside![0]).toBe(text);
+  });
+});
+
+describe('who reads it', () => {
+  const names: Record<string, string> = { [ALICE]: 'Alice Moss', [BOB]: 'Bob Reed' };
+  const authUser = (id: string): unknown => ({ id, displayName: names[id], email: `${id}@example.com` });
+  const OWN: Memory[] = [[`user:${ALICE} | prefers | mornings`, 'About you', 'Calls']];
+
+  it('their name is in the writer’s prompt', async () => {
+    const w = await world(OWN, { authUser });
+    await w.sort();
+    expect(w.asked().at(-1)!.user).toContain('<person>Alice Moss</person>');
+    expect(w.asked().map(({ user }) => user).join()).not.toContain(ALICE);
+    expect((await w.doc())!.things[0]!.topic).toBe('you');
+  });
+
+  it.each<[string, MemoryHarnessOptions]>([
+    ['no such service', {}],
+    ['an error', { authUser: () => Promise.reject(new Error('down')) }],
+    ['the answer is about someone else', { authUser: () => authUser(BOB) }],
+    ['a name that is none', { authUser: (id) => ({ id, displayName: 'you' }) }],
+    ['no account', { authUser: () => null }],
+  ])('without a name it does without: %s', async (_why, options) => {
+    const w = await world(OWN, options);
+    expect(await w.sort()).toMatchObject({ filed: 1, written: 1 });
+    expect(w.asked().at(-1)!.user).not.toContain('<person>');
+  });
+
+  it('on a shared agent colleagues have their names, nobody an id, and there is no "About you"', async () => {
+    const memories: Memory[] = [
+      [`user:${ALICE} | covers | sales`, PERSON, 'Alice', { owner: ALICE }],
+      [`user:${BOB} | covers | support`, PERSON, 'Bob', { owner: BOB }],
+      [`user:${BOB} | wonders | what it all means`, 'nowhere', 'Bob', { owner: BOB }],
+      [`user:${BOB} | likes | long walks`, 'About you', 'Walks', { owner: BOB }],
+    ];
+    const askedFor: string[] = [];
+    const w = await world(memories, { agent: { shared: true }, authUser: (id) => (askedFor.push(id), authUser(id)) });
+    w.say = ({ step, things }) => {
+      if (step === 'check') return JSON.stringify({ notes: [{ n: 1, topic: PERSON }, { n: 2, topic: 'nowhere' }, { n: 3, topic: PERSON }, { n: 4, topic: PERSON }] });
+      // For Walks it answers "About you", which isn't on offer here.
+      return step === 'topic' && things.includes('Walks') && things.length === 1 ? REFUSED : undefined;
+    };
+    await w.sort();
+    const users = w.asked().map(({ user }) => user).join('\n');
+    expect(users).toContain('Alice Moss: covers: sales');
+    expect(users).toContain('Bob Reed: covers: support');
+    expect(users).not.toMatch(/user-(alice|bob)/);
+    expect(users).not.toContain('<person>');
+    // Nobody's name is asked for that isn't in the memories, or twice.
+    expect(askedFor.sort()).toEqual([ALICE, BOB]);
+    expect(await w.doc()).toMatchObject({ audience: 'shared' });
+    // Nowhere is off the page here.
+    expect(await w.places()).toEqual({ sales: 'Alice', support: 'Bob', 'what it all means': 'Bob: aside', 'long walks': 'loose' });
+    const topics = new Set(topicsFor('shared').map(({ id }) => id));
+    for (const { topic } of (await w.doc())!.things) expect(topics.has(topic)).toBe(true);
+  });
+
+  it('on an agent of their own what fits nowhere can show', async () => {
+    const w = await world([['x | wonders | what it all means', 'nowhere', 'Thoughts']]);
+    w.say = ({ step }) => (step === 'topic' ? JSON.stringify({ things: [{ n: 0, topic: 'About you' }] }) : undefined);
+    await w.sort();
+    expect(await w.page()).toEqual({ Thoughts: ['About what it all means.'] });
+  });
+});
+
+describe('what stays inside', () => {
+  const ALL: Memory[] = [
+    ...FELLSIDE,
+    ['assistant | told_user | the contract is ready', CUSTOMER, 'Fellside'],
+    ['maria | health | a bad back', 'private', 'Maria'],
+    LUNCH,
+  ];
+
+  it('the document holds no memory’s text', async () => {
+    const w = await world(ALL);
+    w.say = ({ step }) => (step === 'write' ? JSON.stringify({ sentences: [{ text: 'All is well.', notes: [1, 2] }] }) : undefined);
+    await w.sort();
+    const bytes = [...w.h.storage.values].filter(([key]) => key.startsWith('memory:pages:'));
+    expect(bytes).toHaveLength(1);
+    const text = new TextDecoder().decode(bytes[0]![1]);
+    expect(text).toContain('All is well.');
+    for (const [says] of ALL) expect(text).not.toContain(says.split(' | ')[2]);
+  });
+
+  it('no prompt has a memory’s id, and nothing is logged', async () => {
+    const w = await world(ALL);
+    await w.sort();
+    const { all } = await w.rows();
+    const prompts = w.h.anthropicCalls.map((input) => JSON.stringify(input)).join();
+    for (const id of all.keys()) expect(prompts).not.toContain(id);
+    w.say = () => REFUSED;
+    await w.add(...QUILL);
+    await expect(w.sort()).rejects.toBeInstanceOf(Unusable);
+    expect(w.h.logs).toEqual([]);
+  });
+});

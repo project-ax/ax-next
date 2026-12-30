@@ -206,7 +206,7 @@ export function isTold(row: ExportFact): boolean {
 }
 
 /** Only ids that `rows` has. */
-function newestFirst(ids: readonly string[], rows: PageRows): string[] {
+export function newestFirst(ids: readonly string[], rows: PageRows): string[] {
   const age = (a: ExportFact, b: ExportFact): number =>
     Date.parse(b.when) - Date.parse(a.when) || Date.parse(b.recordedAt) - Date.parse(a.recordedAt);
   return ids
@@ -215,7 +215,8 @@ function newestFirst(ids: readonly string[], rows: PageRows): string[] {
     .map((row) => row.id);
 }
 
-function placesIn(doc: PagesDoc): string[] {
+/** Every id that has a place. */
+export function placesIn(doc: PagesDoc): string[] {
   return [...doc.things.flatMap(allIn), ...doc.loose];
 }
 
@@ -337,8 +338,8 @@ export function partThings(doc: PagesDoc, things: readonly string[], rows: PageR
   });
 }
 
-/** In any case, and without quotes. */
-function foldName(name: string): string {
+/** What makes two names one: in any case, and without quotes. Empty when nothing is left. */
+export function foldName(name: string): string {
   return name.normalize('NFKC').replace(/["'`“”„‟‘’‚‛«»‹›]/gu, '').replace(/\s+/gu, ' ').trim().toLowerCase();
 }
 

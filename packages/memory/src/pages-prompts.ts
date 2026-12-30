@@ -187,7 +187,7 @@ function aboutOf(note: ExportFact, who: Reader): string {
 }
 
 /** What a note says, as the model reads it. */
-function saysOf(note: ExportFact, who: Reader): string {
+export function saysOf(note: ExportFact, who: Reader): string {
   return [aboutOf(note, who), note.relation.replace(/_/g, ' '), note.value]
     .map(inLine)
     .filter((text) => text !== '')
@@ -516,7 +516,8 @@ export function readWritten(
 
 // Asking.
 
-const MOST_CALLS = 24;
+/** Of one run of {@link askEach}, without the one about its harmless item. */
+export const MOST_CALLS = 24;
 
 /**
  * Ask until every item has an answer, or is alone and still has none. `ask`
