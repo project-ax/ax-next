@@ -32,18 +32,19 @@ export interface ProfileRow {
 const SLOT_RANK = new Map<string, number>(SLOTS.map((slot, i) => [slot, i]));
 
 /**
- * Trust rank. Used two ways, and only two:
+ * Trust rank. Used three ways, and only three:
  *
  * - by {@link rementionedSlotRows}, to ask whether a re-mention sits under a
  *   higher-provenance active row (the recall path);
  * - by {@link selectProfileRows}, to single out `human` rows (a person's own
- *   edit is authoritative) and to break a tie on `when`.
+ *   edit is authoritative) and to break a tie on `when`;
+ * - by `twins.ts`, to tell which rows of a slot the store lets end another.
  *
  * It is NOT "highest provenance wins the profile" any more (TASK-602): among
  * non-human rows the newest non-re-mention value wins. Storage rule 3 is a
  * separate thing and still uses `human > agent > extracted` for closure.
  */
-const PROVENANCE_RANK = new Map<string, number>([
+export const PROVENANCE_RANK: ReadonlyMap<string, number> = new Map<string, number>([
   ['human', 3],
   ['agent', 2],
   ['extracted', 1],

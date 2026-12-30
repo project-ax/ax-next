@@ -169,6 +169,12 @@ function duringCall(h: MemoryHarness, hook: string, work: () => Promise<unknown>
 const keyStartsWith = (prefix: string) => (input: unknown): boolean =>
   String((input as { key?: string; prefix?: string }).key ?? (input as { prefix?: string }).prefix).startsWith(prefix);
 
+/** Whether the /memory files have this value as one of the past, with the day it ended. */
+async function isPastLine(env: Env, value: string): Promise<boolean> {
+  const files = buildFactsExport(await scanFacts(env.h.bus, env.ctx(), {}), { userId: ALICE, visibility: 'personal' });
+  return [...files.values()].join('\n').includes(`· ${value} (until`);
+}
+
 /** The pass after a chat, with a model that answers this memory again. */
 function relearns(value: string, predicate = 'favourite_bakery'): MemoryHarnessOptions['llm'] {
   return () => ({
@@ -336,10 +342,7 @@ describe('eraseForgotten', () => {
       today(30);
       const { id } = await env.h.correct({ id: left, ...about, value: fixed, reason }, env.ctx());
       // As after any other Fix: what changed is a line with its end, what was never right is no line.
-      const line = async (): Promise<boolean> =>
-        [...buildFactsExport(await scanFacts(env.h.bus, env.ctx(), {}), { userId: ALICE, visibility: 'personal' }).values()]
-          .join('\n')
-          .includes(`· ${kept} (until`);
+      const line = () => isPastLine(env, kept);
       expect(await line()).toBe(reason === 'changed');
 
       today(31);
@@ -360,6 +363,146 @@ describe('eraseForgotten', () => {
       await env.sweep(66);
       expect(await env.values()).toEqual([]);
     });
+  });
+
+  // Undoing a Fix takes the Fix's own row back, which looks like a Forget. Nobody forgot anything here.
+  it.each([
+    ['lives_in', 'Seattle, Washington', 'Seattle', 'Boston'],
+    ['birthday', 'March 5, 1980', 'March 5', 'March 6, 1980'],
+  ])('leaves what an undone Fix gave back, fixed again on day 31 (%s)', async (relation, value, tried, later) => {
+    const env = await setup();
+    const id = await env.save(value, AGENT, relation);
+    const fix = (to: string) => env.h.correct({ id, about: 'user', relation, value: to, reason: 'changed' }, env.ctx());
+    today(1);
+    const undone = await fix(tried);
+    today(1.1);
+    await env.h.uncorrect({ id: undone.id, restore: id }, env.ctx());
+    today(31);
+    const fixed = await fix(later);
+    expect(await isPastLine(env, value)).toBe(true);
+
+    expect((await env.sweep(31.5)).erased).toBe(1);
+
+    expect(await env.values()).toEqual([value, later].sort());
+    expect(await isPastLine(env, value)).toBe(true);
+    expect(await env.h.uncorrect({ id: fixed.id, restore: id }, env.ctx())).toEqual({ undone: true });
+    expect((await env.rows()).filter((row) => row.until === undefined).map((row) => row.id)).toEqual([id]);
+  });
+
+  it('nor when that Fix was the second one, and both were undone', async () => {
+    const env = await setup();
+    const relation = 'lives_in';
+    const fix = async (restore: string, value: string) => {
+      const { id } = await env.h.correct({ id: restore, about: 'user', relation, value, reason: 'changed' }, env.ctx());
+      return { id, restore };
+    };
+    const id = await env.save('Seattle, Washington', AGENT, relation);
+    today(1);
+    const first = await fix(id, 'Boston');
+    today(1.1);
+    const second = await fix(first.id, 'Seattle');
+    today(1.2);
+    // Boston still ends the first one at this point, and a moment later it doesn't.
+    await env.h.uncorrect(second, env.ctx());
+    today(1.3);
+    await env.h.uncorrect(first, env.ctx());
+    today(31.5);
+    const third = await fix(id, 'Denver');
+    expect(await isPastLine(env, 'Seattle, Washington')).toBe(true);
+
+    expect((await env.sweep(31.6)).erased).toBe(2);
+
+    expect(await env.values()).toEqual(['Denver', 'Seattle, Washington']);
+    expect(await env.h.uncorrect(third, env.ctx())).toEqual({ undone: true });
+    expect((await env.rows()).filter((row) => row.until === undefined).map((row) => row.id)).toEqual([id]);
+  });
+
+  it('nor does an undone Fix take the same value from another memory', async () => {
+    const env = await setup();
+    const about = { about: 'user', relation: 'allergic_to' };
+    const peanuts = await env.save('peanuts', AGENT, about.relation);
+    const eggs = await env.save('eggs', AGENT, about.relation);
+    today(1);
+    const undone = await env.h.correct({ id: eggs, ...about, value: 'peanuts', reason: 'changed' }, env.ctx());
+    today(1.1);
+    await env.h.uncorrect({ id: undone.id, restore: eggs }, env.ctx());
+    today(31);
+    const fixed = await env.h.correct({ id: peanuts, ...about, value: 'cashews', reason: 'changed' }, env.ctx());
+    expect(await isPastLine(env, 'peanuts')).toBe(true);
+
+    expect((await env.sweep(31.5)).erased).toBe(1);
+
+    expect(await env.values()).toEqual(['cashews', 'eggs', 'peanuts']);
+    expect(await env.h.uncorrect({ id: fixed.id, restore: peanuts }, env.ctx())).toEqual({ undone: true });
+    const open = (await env.rows()).filter((row) => row.until === undefined);
+    expect(open.map((row) => row.id).sort()).toEqual([peanuts, eggs].sort());
+  });
+
+  it.each(['changed', 'never-right'] as const)('a copy that went along takes no copy of its own (%s)', async (reason) => {
+    const env = await setup();
+    const relation = 'lives_in';
+    const oregon = await env.save('Portland, Oregon', AGENT, relation);
+    today(0.1);
+    await env.save('Portland', AGENT, relation);
+    today(0.2);
+    const maine = await env.save('Portland, Maine', AGENT, relation);
+    today(1);
+    // "Portland" goes with it, and "Portland, Oregon" is in use again.
+    await env.forget([maine]);
+    expect((await env.rows()).filter((row) => row.until === undefined).map((row) => row.id)).toEqual([oregon]);
+    today(30);
+    const fixed = await env.h.correct({ id: oregon, about: 'user', relation, value: 'Boston', reason }, env.ctx());
+    expect(await isPastLine(env, 'Portland, Oregon')).toBe(reason === 'changed');
+
+    expect((await env.sweep(31.5)).erased).toBe(2);
+
+    expect(await env.values()).toEqual(['Boston', 'Portland, Oregon']);
+    expect(await env.h.uncorrect({ id: fixed.id, restore: oregon }, env.ctx())).toEqual({ undone: true });
+    expect((await env.rows()).filter((row) => row.until === undefined).map((row) => row.id)).toEqual([oregon]);
+  });
+
+  // What ended it was marked never right later, and then the store has a newer row end it.
+  it.each(['Seattle', 'Seattle, Washington'])('takes "%s", over before the Forget of "Seattle", whatever ends it now', async (value) => {
+    const env = await setup();
+    const relation = 'lives_in';
+    const first = await env.save(value, AGENT, relation);
+    today(1);
+    const boston = await env.save('Boston', AGENT, relation);
+    today(2);
+    const last = await env.save('Seattle', AGENT, relation);
+    today(3);
+    await env.forget([last]);
+    today(4);
+    const denver = await env.h.correct({ id: boston, about: 'user', relation, value: 'Denver', reason: 'never-right' }, env.ctx());
+    expect((await env.rows()).find((row) => row.id === first)).toMatchObject({ closedBy: denver.id });
+    expect(await isPastLine(env, value)).toBe(false);
+
+    expect((await env.sweep(34)).erased).toBe(2);
+
+    expect(await env.values()).toEqual(['Boston', 'Denver']);
+    expect(await isPastLine(env, value)).toBe(false);
+  });
+
+  it('one that comes back by a later Forget is forgotten with it, and goes on its own time', async () => {
+    const env = await setup();
+    const relation = 'lives_in';
+    const first = await env.save('Seattle', AGENT, relation);
+    today(1);
+    const boston = await env.save('Boston', AGENT, relation);
+    today(2);
+    const last = await env.save('Seattle', AGENT, relation);
+    today(3);
+    await env.forget([last]);
+    today(10);
+    await env.forget([boston]);
+    const closed = (await env.rows()).find((row) => row.id === first);
+    expect(closed).toMatchObject({ until: day(10).toISOString() });
+    expect(closed).not.toHaveProperty('closedBy');
+
+    expect((await env.sweep(34)).erased).toBe(1);
+    expect((await env.rows()).map((row) => row.id).sort()).toEqual([first, boston].sort());
+    expect((await env.sweep(41)).erased).toBe(2);
+    expect(await env.values()).toEqual([]);
   });
 
   it.each([
@@ -413,10 +556,7 @@ describe('eraseForgotten', () => {
     today(5);
     const fix = await env.h.correct({ id: left, about: 'user', relation: 'moved_to', value: 'Marrowgate', reason: 'changed' }, env.ctx());
     await env.forget([fix.id]);
-    const line = async (): Promise<boolean> =>
-      [...buildFactsExport(await scanFacts(env.h.bus, env.ctx(), {}), { userId: ALICE, visibility: 'personal' }).values()]
-        .join('\n')
-        .includes('· Quillfern, North End (until');
+    const line = () => isPastLine(env, 'Quillfern, North End');
     expect(await line()).toBe(true);
 
     expect((await env.sweep(36)).erased).toBe(1);

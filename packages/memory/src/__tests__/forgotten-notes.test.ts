@@ -11,8 +11,8 @@ import {
   goneForGood,
   hasForgottenTwin,
   hasRetractedTwin,
-  isCopyOf,
   noteOf,
+  replacedCopiesOfForgotten,
   type ForgottenNote,
   type PriorRow,
   type TwinCandidate,
@@ -278,7 +278,7 @@ describe('goneForGood', () => {
     expect(goneForGood([row, seattle], CUTOFF)).toEqual([seattle]);
   });
 
-  it('takes what the Forget itself would have left only when it was over by then', () => {
+  it('takes only what was over by then', () => {
     const note = (value: string, more: Partial<PriorRow> = {}): Row => home(value, 90, { slot: undefined, ...more } as never);
     const gone = note('peanuts', { until: daysAgo(40) });
     const kept = note('peanuts, shellfish', { until: daysAgo(80), closedBy: 'fixed' });
@@ -297,15 +297,53 @@ describe('goneForGood', () => {
     const neverRight = (days: number): Row => note('peanuts, shellfish', { until: daysAgo(days), neverTrue: true });
     expect(takes(neverRight(39))).toBe(false);
     expect(takes(neverRight(41))).toBe(true);
-    // An equal value the Forget would have taken, and in a slot one with more detail too.
-    expect(takes({ ...kept, value: 'Peanuts.' }, fixed(39))).toBe(true);
-    const inSlot = [home('Seattle', 200, { until: daysAgo(5), closedBy: 'fixed' }), seattle, fixed(5)];
-    expect(goneForGood(inSlot, CUTOFF)).toEqual(inSlot.slice(0, 2));
-    // Whose slot counts is the row's. This one the Forget left open.
-    const unslotted = { ...inSlot[0]!, slot: undefined } as never;
-    expect(goneForGood([unslotted, seattle, fixed(5)], CUTOFF)).toEqual([seattle]);
+    // It makes no difference that it says the very same, or that it is in a slot.
+    expect(takes({ ...kept, value: 'Peanuts.' }, fixed(39))).toBe(false);
+    expect(takes({ ...kept, value: 'Peanuts.' }, fixed(40))).toBe(true);
+    const inSlot = home('Seattle', 200, { until: daysAgo(100), closedBy: 'fixed' });
+    expect(goneForGood([inSlot, seattle, fixed(30)], CUTOFF)).toEqual([seattle]);
+    expect(goneForGood([inSlot, seattle, fixed(31)], CUTOFF)).toEqual([inSlot, seattle]);
     // A date nobody can read is no reason to take it.
     expect(takes(kept, { ...fixed(41), recordedAt: '' })).toBe(false);
+  });
+
+  // The row that closes one in a slot can be a newer one than the first that did.
+  it.each<[string, Partial<Row>, boolean]>([
+    ['saved after it, and dated later', {}, true],
+    ['dated the same', { when: daysAgo(100) }, true],
+    ['dated before it', { when: daysAgo(101) }, false],
+    ['of a higher rank', { provenance: 'human' }, true],
+    ['of a lower rank', { provenance: 'extracted' }, false],
+    ['of a rank nobody gave', { provenance: undefined }, false],
+    ['saved at the Forget', { recordedAt: daysAgo(31) }, true],
+    ['saved after the Forget', { recordedAt: daysAgo(30) }, false],
+    ['saved before it, and dated later', { recordedAt: daysAgo(120) }, true],
+    ['saved before it, and dated the same', { recordedAt: daysAgo(120), when: daysAgo(100) }, false],
+    ['saved before it, of a lower rank', { recordedAt: daysAgo(120), provenance: 'extracted' }, true],
+    ['saved before it, of a higher rank', { recordedAt: daysAgo(120), provenance: 'human' }, false],
+    // Nobody can say which came first, so it has to be so either way.
+    ['saved in the same moment, and dated later', { recordedAt: daysAgo(100) }, true],
+    ['saved in the same moment, and dated the same', { recordedAt: daysAgo(100), when: daysAgo(100) }, false],
+    ['saved in the same moment, of a higher rank', { recordedAt: daysAgo(100), provenance: 'human' }, false],
+    ['saved in the same moment, of a lower rank', { recordedAt: daysAgo(100), provenance: 'extracted' }, false],
+    ['replaced since', { until: daysAgo(70), closedBy: 'other' }, true],
+    ['never right, said since the Forget', { until: daysAgo(30), neverTrue: true }, true],
+    ['never right, said by then', { until: daysAgo(31), neverTrue: true }, false],
+    ['forgotten by then', { until: daysAgo(31) }, false],
+    // That Forget closed what came back by it, or it was an undone Fix, and that puts it back in use.
+    ['forgotten since the Forget', { until: daysAgo(30) }, false],
+    ['in another slot', { slot: 'home_town' }, false],
+    ['about somebody else', { about: 'nina' }, false],
+    ['saved on a date nobody can read', { recordedAt: '' }, false],
+    ['dated so nobody can read it', { when: 'soon' }, false],
+    ['never right since a date nobody can read', { until: 'soon', neverTrue: true }, false],
+  ])('in a slot, one that another row had ended by then: %s (%o): %s', (_label, more, expected) => {
+    const old = home('Seattle', 100, { id: 'old', when: daysAgo(100), provenance: 'agent', until: daysAgo(5), closedBy: 'denver' });
+    const boston = { ...home('Boston', 80, { id: 'boston', when: daysAgo(80), provenance: 'agent' }), ...more } as Row;
+    const denver = home('Denver', 5, { id: 'denver', when: daysAgo(5), provenance: 'human' });
+    expect(goneForGood([old, boston, denver, seattle], CUTOFF).includes(old)).toBe(expected);
+    // The export goes by the same.
+    expect(replacedCopiesOfForgotten([old, boston, denver, seattle]).has(old)).toBe(expected);
   });
 
   it('takes nothing on a date it cannot read', () => {
@@ -350,18 +388,23 @@ describe('an erase changes nothing that memory shows', () => {
     [undefined, 'u-1', 'u-2']
       .map((owner) => rows.filter(({ ownerUserId }) => owner === undefined || ownerUserId === owner))
       .flatMap((read) => [read, read.filter(({ audience }) => audience === 'shared')]);
-  /**
-   * That, and the rows History leaves out, for everyone who reads some of it.
-   * And every file the agent reads. History does lose the ones `taken`.
-   */
-  const everything = (rows: readonly StoredRow[], taken: ReadonlySet<StoredRow>): unknown => [
-    ...reads(rows).map((read) => [
+  /** That, and the rows History leaves out, for everyone who reads some of it. History does lose the ones `taken`. */
+  const everyRead = (rows: readonly StoredRow[], taken: ReadonlySet<StoredRow>): unknown =>
+    reads(rows).map((read) => [
       shown(read),
       ids([...retractedRementionRows(read, read)].filter((one) => !taken.has(one))),
-    ]),
-    ...(['personal', 'team'] as const).map((visibility) => [
-      ...buildFactsExport(rows, { userId: 'u-1', visibility, isOwner: true }),
-    ]),
+    ]);
+  /** Every file the agent reads. */
+  const files = (rows: readonly StoredRow[]): [name: string, text: string][] =>
+    (['personal', 'team'] as const).flatMap((visibility) =>
+      [...buildFactsExport(rows, { userId: 'u-1', visibility, isOwner: true })].map(([path, text]): [string, string] => [
+        `${visibility} ${path}`,
+        text,
+      ]),
+    );
+  const everything = (rows: readonly StoredRow[], taken: ReadonlySet<StoredRow>): unknown => [
+    everyRead(rows, taken),
+    files(rows),
   ];
 
   const forgotten = row('forgotten', 'Seattle, Washington', 80, { provenance: 'human', until: daysAgo(40) });
@@ -522,12 +565,61 @@ describe('an erase changes nothing that memory shows', () => {
     expect(gone([neverRight, unslotted, boston, closed])).toEqual([]);
   });
 
+  /** What a slot held at a time: its rows put in again as they came, each ending others or ended itself, as a store does it. */
+  const overInSlot = (rows: readonly StoredRow[], stored: StoredRow, at: string): boolean => {
+    const rank = (one: StoredRow): number => ['extracted', 'agent', 'human'].indexOf(one.provenance);
+    const takenBack = (one: StoredRow): boolean =>
+      isForgotten(one) || (one.until !== undefined && one.closedBy === undefined && one.until <= at);
+    const arrivals = rows
+      .filter((one) => one.slot !== undefined && one.slot === stored.slot && one.about === stored.about)
+      .filter((one) => one.recordedAt <= at && !takenBack(one))
+      .sort((one, other) => one.recordedAt.localeCompare(other.recordedAt));
+    const there: StoredRow[] = [];
+    const over = new Set<StoredRow>();
+    for (const arrival of arrivals) {
+      for (const one of there.filter((peer) => rank(peer) <= rank(arrival))) over.add(one.when <= arrival.when ? one : arrival);
+      there.push(arrival);
+    }
+    return over.has(stored);
+  };
+
+  /**
+   * The rows left whose line in the files comes or goes with an erase. That can
+   * only be when a row that had ended it is gone too. So with one of those back
+   * it's as before: under another value, so that it ends rows and is no Forget
+   * of theirs.
+   */
+  const linesTurned = (rows: readonly StoredRow[], left: readonly StoredRow[], taken: ReadonlySet<StoredRow>): StoredRow[] => {
+    const [before, after] = [replacedCopiesOfForgotten(rows), replacedCopiesOfForgotten(left)];
+    // One that is hidden as never right has no line anyway.
+    const hidden = retractedRementionRows(rows, rows);
+    const turned = left.filter((one) => before.has(one) !== after.has(one) && !hidden.has(one));
+    for (const one of turned) {
+      const hadEndedIt = [...taken].filter(
+        ({ id, about, slot }) => id === one.closedBy || (slot !== undefined && slot === one.slot && about === one.about),
+      );
+      const back = replacedCopiesOfForgotten([...left, ...hadEndedIt.map((row) => ({ ...row, value: 'elsewhere' }))]);
+      expect(back.has(one), JSON.stringify({ one, rows })).toBe(before.has(one));
+    }
+    return turned;
+  };
+
   it('in random memories, and takes all it can', () => {
-    const count = { took: 0, stayed: 0, both: 0, left: 0 };
-    for (const { rows } of randomMemories(20261229, 5_000)) {
+    const count = { took: 0, stayed: 0, both: 0, left: 0, turned: 0 };
+    for (const { rows } of randomMemories(9, 5_000)) {
       const taken = new Set(goneForGood(rows, CUTOFF));
       const without = (some: ReadonlySet<StoredRow>): StoredRow[] => rows.filter((one) => !some.has(one));
-      expect(everything(without(taken), taken), JSON.stringify(rows)).toEqual(everything(rows, taken));
+      const rest = without(taken);
+      expect(everyRead(rest, taken), JSON.stringify(rows)).toEqual(everyRead(rows, taken));
+      const turned = linesTurned(rows, rest, taken);
+      count.turned += turned.length;
+      /** Without the lines of those rows. A page or a heading that only stood there for one of them goes with it. */
+      const lines = (some: readonly StoredRow[]): string[] =>
+        files(some)
+          .flatMap(([name, text]) => text.split('\n').map((line) => `${name}: ${line}`))
+          .filter((line) => line.includes(': - ') && !turned.some((one) => line.includes(`${one.value} (until`)));
+      if (turned.length === 0) expect(files(rest), JSON.stringify(rows)).toEqual(files(rows));
+      else expect(lines(rest), JSON.stringify(rows)).toEqual(lines(rows));
 
       // Two closed rows alone hide nothing, so this says which ones a Forget takes. For a hidden one it doesn't matter when it was saved.
       const due = rows.filter((one) => isForgotten(one) && one.until! <= CUTOFF);
@@ -539,10 +631,11 @@ describe('an erase changes nothing that memory shows', () => {
           const copy = { ...stored, closedBy: 'gone', until: one.until!, ...(hidden.has(stored) ? { recordedAt: one.until! } : {}) };
           return goneForGood([one, copy], CUTOFF).includes(copy);
         });
-      // Of those, a row it would have left and that was open at the time is one nobody forgot.
+      // Of those, a row that was still in use at the time is one nobody forgot.
       const closer = new Map(rows.map((one) => [one.id, one.recordedAt]));
       const overSince = (one: StoredRow): string => (one.closedBy === undefined ? undefined : closer.get(one.closedBy)) ?? one.until!;
-      const left = (one: StoredRow, stored: StoredRow): boolean => !isCopyOf(stored, one) && overSince(stored) > one.until!;
+      const left = (one: StoredRow, stored: StoredRow): boolean =>
+        !hidden.has(stored) && overSince(stored) > one.until! && !overInSlot(rows, stored, one.until!);
       const wants = due.map((one) => [one, ...couldTake(one).filter((stored) => !left(one, stored))]);
       const nobodyForgot = closed.filter((stored) => {
         const its = due.filter((one) => couldTake(one).includes(stored));
@@ -553,18 +646,20 @@ describe('an erase changes nothing that memory shows', () => {
       expect([...taken].filter((one) => !wants.flat().includes(one))).toEqual([]);
       const stays = wants.filter(([one]) => !taken.has(one!));
       expect(stays.flat().filter((one) => taken.has(one))).toEqual([]);
+      expect(wants.flat().filter((one) => !taken.has(one) && !stays.flat().includes(one)), JSON.stringify(rows)).toEqual([]);
       // Nothing waits when taking everything would have been fine.
       const all = new Set(wants.flat());
-      if (stays.length > 0) expect(everything(without(all), all)).not.toEqual(everything(rows, all));
+      if (stays.length > 0) expect(everyRead(without(all), all)).not.toEqual(everyRead(rows, all));
 
       if (taken.size > 0) count.took += 1;
       if (stays.length > 0) count.stayed += 1;
       if (taken.size > 0 && stays.length > 0) count.both += 1;
     }
     expect(count.took).toBeGreaterThan(1_000);
-    expect(count.stayed).toBeGreaterThan(150);
+    expect(count.stayed).toBeGreaterThan(100);
     expect(count.both).toBeGreaterThan(50);
     expect(count.left).toBeGreaterThan(50);
+    expect(count.turned).toBeGreaterThan(0);
   });
 
   it('the three checks drop the same before and after an erase', () => {

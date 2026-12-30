@@ -11,9 +11,10 @@ the host starts, then every 24 hours.
 It erases:
 
 - the forgotten memory;
-- its older copies, the earlier rows that said the same thing. A row that says
-  more or less than that, and was still in use when the memory was forgotten,
-  is another memory and stays;
+- its older copies: earlier rows that said the same thing, give or take some
+  detail, and were already replaced or marked wrong when it was forgotten. One
+  that was still in use then is another memory and stays, also when it is
+  replaced later;
 - what "memories used" and the lines under a reply kept of those rows;
 - the agent's `/memory` files that still hold the words. The next change or new
   session writes them again, without them. A file that would take too long to

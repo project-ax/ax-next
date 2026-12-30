@@ -1,0 +1,184 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { eraseForgotten, KEEP_FORGOTTEN_DAYS } from '../erase.js';
+import type { ExportFact } from '../export-render.js';
+import { scanFacts } from '../facts-scan.js';
+import { isForgotten, sameValue } from '../profile.js';
+import { randomBelow } from './forgotten-pairs.js';
+import { capturingLogger, makeMemoryHarness, type MemoryHarness } from './harness.js';
+import { registerNoteStorage } from './notes-harness.js';
+
+/**
+ * Random histories on the REAL sqlite store, made of what a person can do:
+ * save, forget, fix, undo either, and wait. After each change the test writes
+ * down what is in use. So it knows what a Forget took, or an undone Fix, which
+ * looks like one, without asking the rule that decides what an erase takes.
+ */
+
+const DAY = 24 * 60 * 60 * 1000;
+const T0 = Date.parse('2026-06-01T12:00:00.000Z');
+
+/** `lives_in` has one value at a time, `allergic_to` any number. */
+const VALUES: Record<string, readonly string[]> = {
+  lives_in: ['Seattle', 'Seattle, Washington', 'Seattle (WA)', 'seattle', 'Boston', 'Boston, Massachusetts'],
+  allergic_to: ['peanuts', 'Peanuts.', 'peanuts, shellfish', 'peanuts, shellfish, eggs', 'peanuts (mild)', 'eggs', 'shellfish'],
+};
+
+const opens = (short: string, long: string): boolean =>
+  long.startsWith(short) && /^(?:, | \()/.test(long.slice(short.length));
+
+/** The same thing, give or take the detail after it. */
+function alike(a: ExportFact, b: ExportFact): boolean {
+  const [x, y] = [sameValue(a.value), sameValue(b.value)];
+  return a.relation === b.relation && (x === y || opens(x, y) || opens(y, x));
+}
+
+let harness: MemoryHarness | undefined;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+});
+afterEach(async () => {
+  await harness?.teardown();
+  harness = undefined;
+  vi.useRealTimers();
+});
+
+const count = { erased: 0, replacedAgain: 0, inUse: 0, broughtBack: 0 };
+
+async function live(seed: number): Promise<void> {
+  const below = randomBelow(seed);
+  const pick = <T>(from: readonly T[]): T => from[below(from.length)]!;
+  let now = T0;
+  const wait = (ms: number): void => {
+    now += ms;
+    vi.setSystemTime(now);
+  };
+  wait(0);
+  const h = await makeMemoryHarness();
+  harness = h;
+  registerNoteStorage(h.bus);
+  h.bus.registerService('agents:list-ids', 'test-agent-list', async () => ({ agentIds: ['agent-1'] }));
+  const sweep = () => eraseForgotten(h.bus, { now: () => new Date(now), logger: capturingLogger(h.logs) });
+  await sweep();
+
+  /** In the order they were saved. The ids are random. */
+  const stored = async (): Promise<ExportFact[]> =>
+    (await scanFacts(h.bus, h.ctx(), {})).sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt));
+
+  const log: string[] = [];
+  const name = (row: ExportFact): string => `"${row.value}" of ${row.recordedAt}`;
+  const fixes: { id: string; restore: string }[] = [];
+  /** Every row right after a change, by when that was. */
+  const rowsAfter = new Map<string, ExportFact[]>();
+  const wasAfter = (at: string, id: string | undefined): ExportFact | undefined => rowsAfter.get(at)!.find((row) => row.id === id);
+  /** When an Undo last brought a memory back, in use or as one that was replaced. */
+  const broughtBack = new Map<string, number>();
+  const backInUse = new Map<string, number>();
+
+  const change = async (rows: readonly ExportFact[]): Promise<void> => {
+    const open = rows.filter((row) => row.until === undefined);
+    const forgotten = rows.filter(isForgotten);
+    const what = pick(['save', 'save', 'save', 'forget', 'forget', 'fix', 'fix', 'fix', 'undo a Forget', 'undo a Fix'] as const);
+    const relation = pick(Object.keys(VALUES));
+    if (what === 'save') {
+      const value = pick(VALUES[relation]!);
+      log.push(`save "${value}"`);
+      await h.remember({ about: 'user', relation, value });
+    } else if (what === 'forget' && open.length > 0) {
+      const row = pick(open);
+      log.push(`forget ${name(row)}`);
+      await h.forget({ ids: [row.id] });
+    } else if (what === 'fix' && open.length > 0) {
+      const row = pick(open);
+      const value = pick(VALUES[row.relation]!);
+      const reason = pick(['changed', 'changed', 'never-right'] as const);
+      log.push(`fix ${name(row)} to "${value}" (${reason})`);
+      const { id } = await h.correct({ id: row.id, about: 'user', relation: row.relation, value, reason });
+      fixes.push({ id, restore: row.id });
+    } else if (what === 'undo a Forget' && forgotten.length > 0) {
+      const row = pick(forgotten);
+      log.push(`undo the Forget of ${name(row)}`);
+      await h.unforget({ ids: [row.id] });
+    } else if (what === 'undo a Fix' && fixes.length > 0) {
+      log.push('undo the last Fix');
+      await h.uncorrect(fixes.pop()!);
+    } else {
+      return;
+    }
+    const after = await stored();
+    rowsAfter.set(new Date(now).toISOString(), after);
+    if (!what.startsWith('undo')) return;
+    for (const row of after) {
+      const before = rows.find((one) => one.id === row.id)!;
+      const isBack = row.until === undefined ? before.until !== undefined : isForgotten(before) && !isForgotten(row);
+      if (isBack) broughtBack.set(row.id, now);
+      if (isBack && row.until === undefined) backInUse.set(row.id, now);
+    }
+  };
+
+  const erase = async (before: readonly ExportFact[]): Promise<void> => {
+    log.push('sweep');
+    await sweep();
+    const after = await stored();
+    const left = new Set(after.map((row) => row.id));
+    const gone = before.filter((row) => !left.has(row.id));
+    const why = (row: ExportFact): string => `${name(row)} in history ${seed}:\n${log.join('\n')}\n`;
+    /** The Forgets that are gone now and can be about this row. */
+    const forgets = (row: ExportFact) =>
+      gone
+        .filter((one) => isForgotten(one) && alike(one, row) && row.recordedAt <= one.until!)
+        .map((one) => {
+          const closer = wasAfter(one.until!, row.closedBy);
+          return {
+            at: Date.parse(one.until!),
+            wasInUse: wasAfter(one.until!, row.id)!.until === undefined,
+            closerWasForgotten: closer !== undefined && isForgotten(closer),
+          };
+        });
+
+    expect(after).toEqual(before.filter((row) => left.has(row.id)));
+    for (const row of gone) {
+      expect(row.until, `erased while in use: ${why(row)}`).toBeDefined();
+      if (isForgotten(row)) {
+        expect(now - Date.parse(row.until!), why(row)).toBeGreaterThanOrEqual(KEEP_FORGOTTEN_DAYS * DAY);
+      } else {
+        const byForget = forgets(row).some(({ at, wasInUse }) => !wasInUse && (backInUse.get(row.id) ?? 0) <= at);
+        // Accepted: what ended it was forgotten just then, and an Undo brought that back since. The rows don't say so.
+        const replacedAgain = !byForget && forgets(row).some(({ closerWasForgotten }) => closerWasForgotten);
+        expect(byForget || replacedAgain, `erased, and nobody forgot it: ${why(row)}`).toBe(true);
+        count.erased += 1;
+        if (replacedAgain) count.replacedAgain += 1;
+      }
+    }
+    for (const row of after.filter((one) => one.until !== undefined && !isForgotten(one))) {
+      const over = forgets(row).filter((one) => !one.wasInUse);
+      const back = broughtBack.get(row.id) ?? 0;
+      expect(over.every(({ at }) => at < back), `left, and over at the Forget: ${why(row)}`).toBe(true);
+      if (over.length > 0) count.broughtBack += 1;
+      else if (forgets(row).length > 0) count.inUse += 1;
+    }
+  };
+
+  for (let step = 0; step < 34; step += 1) {
+    wait(below(3) === 0 ? DAY * (1 + below(9)) : 60_000 * (1 + below(500)));
+    if (below(8) === 0) {
+      if (below(3) === 0) wait(31 * DAY);
+      await erase(await stored());
+    } else {
+      log.push(new Date(now).toISOString());
+      await change(await stored());
+    }
+  }
+}
+
+it('an erase takes what was over at the Forget, and nothing that was still in use', async () => {
+  for (let seed = 1; seed <= 200; seed += 1) {
+    await live(seed);
+    await harness!.teardown();
+    harness = undefined;
+  }
+  expect(count.erased).toBeGreaterThan(100);
+  expect(count.replacedAgain).toBeGreaterThan(0);
+  expect(count.inUse).toBeGreaterThan(10);
+  expect(count.broughtBack).toBeGreaterThan(0);
+});

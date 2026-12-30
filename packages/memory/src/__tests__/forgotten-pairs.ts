@@ -178,7 +178,8 @@ export function randomPairs(seed: number, count: number): Pair[] {
 }
 
 export const NOW = Date.parse('2026-12-29T12:00:00.000Z');
-export const daysAgo = (days: number): string => new Date(NOW - days * 86_400_000).toISOString();
+const DAY_MS = 86_400_000;
+export const daysAgo = (days: number): string => new Date(NOW - days * DAY_MS).toISOString();
 
 /** A stored row, with what `goneForGood` and the rules for showing it read. */
 export type StoredRow = PriorRow & {
@@ -221,7 +222,8 @@ export function randomMemories(seed: number, count: number): { rows: StoredRow[]
         id: `row-${i}`,
         ...statement(),
         when: daysAgo(saved + below(3) * below(60)),
-        recordedAt: daysAgo(saved),
+        // No two in the same moment, as nobody could say which came first.
+        recordedAt: daysAgo(saved - i / DAY_MS),
         provenance,
         ...(provenance === 'extracted' ? { sourceRole: pick(['user', 'assistant', 'assistant']) } : {}),
         ...(below(3) === 0 ? {} : { audience: pick(['shared', 'private']) }),

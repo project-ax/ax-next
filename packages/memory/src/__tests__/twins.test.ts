@@ -564,6 +564,28 @@ describe('isCopyOf — a stored row that goes when another is forgotten', () => 
     expect(performance.now() - start).toBeLessThan(2_500);
   });
 
+  // For each pair, what ended the closed one can be any row of the slot. Asked once per pair, the first took 8 seconds and the second minutes.
+  it.each([
+    ['no row ends another', 0],
+    ['hundreds had ended them all, each until it was marked never right', 800],
+  ])('nor do hundreds of them in one slot: %s', (_label, wrong) => {
+    const at = (minute: number) => new Date(Date.parse('2026-02-01T00:00:00.000Z') + minute * 60_000).toISOString();
+    const home = { ...fact('Seattle', 'lives_in'), recordedAt: at(0), when: at(0), provenance: 'agent' };
+    const rows = Array.from({ length: 800 }, (_, i) => [
+      { ...home, id: `f${i}`, recordedAt: at(2 * i + 1), until: at(2 * i + 2), provenance: 'extracted' },
+      { ...home, id: `r${i}`, until: at(5_000), closedBy: 'boston' },
+    ]).flat();
+    const boston = { ...home, value: 'Boston', provenance: 'human' };
+    const neverRight = Array.from({ length: wrong }, (_, i) => (
+      { ...boston, id: `n${i}`, recordedAt: at(2 * i + 1), when: at(2 * i + 1), until: at(2 * i + 2), neverTrue: true }
+    ));
+    const all = [...rows, ...neverRight, { ...boston, id: 'boston', recordedAt: at(5_000), when: at(5_000) }];
+    const start = performance.now();
+    expect(replacedCopiesOfForgotten(all).size).toBe(0);
+    expect(goneForGood(all, '2026-06-01T00:00:00.000Z')).toHaveLength(800);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
   it('needs the same subject, and the same relation or slot', () => {
     expect(isCopyOf({ ...fact('Seattle'), about: 'user:bob' }, fact('Seattle'))).toBe(false);
     expect(isCopyOf({ ...fact('Seattle'), relation: 'born in' }, fact('Seattle'))).toBe(false);

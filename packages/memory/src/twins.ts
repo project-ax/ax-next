@@ -64,6 +64,7 @@ import { isPersonSubject } from './audience.js';
 import { statesNegation } from './negation.js';
 import { isClaim } from './outside-text.js';
 import {
+  PROVENANCE_RANK,
   isForgotten,
   isRetracted,
   rementionedSlotRows,
@@ -468,11 +469,8 @@ function sameWithDetail(a: Folded, b: Folded, commaAddsDetail = COMMA_ADDS_DETAI
  * person sees the row that stays, and can forget it too.
  */
 export function isCopyOf(row: TwinCandidate, named: TwinCandidate): boolean {
-  return isCopy(fold(row), fold(named));
-}
-
-function isCopy(row: Folded, named: Folded): boolean {
-  return row.slot !== undefined ? sameWithDetail(row, named) : sameQuestion(row, named) && row.value === named.value;
+  const [a, b] = [fold(row), fold(named)];
+  return a.slot !== undefined ? sameWithDetail(a, b) : sameQuestion(a, b) && a.value === b.value;
 }
 
 function addTo<T>(groups: Map<string, T[]>, key: string, one: T): void {
@@ -495,16 +493,103 @@ function questionsOf({ about, slot, relation }: Folded): string[] {
   ];
 }
 
+/** What says whether one row of a slot ends another there. One marked never right ends nothing from then on (`wrongSince`). */
+interface InSlot {
+  saved: number;
+  when: number;
+  rank: number;
+  wrongSince: number;
+}
+
+function inSlot(row: PriorRow & { recordedAt: string }): InSlot {
+  return {
+    saved: Date.parse(row.recordedAt),
+    when: Date.parse(row.when ?? ''),
+    rank: PROVENANCE_RANK.get(row.provenance ?? 'extracted') ?? NaN,
+    wrongSince: row.until === undefined || row.closedBy !== undefined ? Infinity : Date.parse(row.until),
+  };
+}
+
+/**
+ * Whether `one` ends `row`, by the rules the facts stores settle a slot with
+ * (`settleArrival`): the one saved later is dated the same or later and ranks
+ * the same or higher, or it is the one that ends, at a row dated later that
+ * ranks the same or lower. Nobody can say which of two saved in the same moment
+ * came first, so then both have to hold. A date nobody can read ends nothing.
+ */
+function ends(one: InSlot, row: InSlot): boolean {
+  return (
+    (one.saved < row.saved || (one.when >= row.when && one.rank >= row.rank)) &&
+    (one.saved > row.saved || (one.when > row.when && one.rank <= row.rank))
+  );
+}
+
+/** From one time up to another. */
+type Span = [from: number, to: number];
+
+/** The same time in all, in order and in as few pieces as it takes. */
+function joined(spans: readonly Span[]): Span[] {
+  const out: Span[] = [];
+  for (const [from, to] of spans.filter(([from, to]) => from < to).sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last === undefined || last[1] < from) out.push([from, to]);
+    else last[1] = Math.max(last[1], to);
+  }
+  return out;
+}
+
+/** Whether one of these holds `at`. They are {@link joined}, so it is the last one that starts by then or none. */
+function holdsTime(spans: readonly Span[], at: number): boolean {
+  let [low, high] = [0, spans.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (spans[middle]![0] <= at) low = middle + 1;
+    else high = middle;
+  }
+  return low > 0 && at < spans[low - 1]![1];
+}
+
+/**
+ * Says of a closed row of this `whole` memory whether it was already over at
+ * some time: since the row that closed it was saved. If that one is gone, or
+ * there is none, since its own `until`: when what closed it became true,
+ * normally no later than that.
+ *
+ * In a slot the row that closed it can be a newer one than the first that did:
+ * once that is marked never right, the store has the next one close it. So
+ * there it was over as well while any other row was there that ends it. One that
+ * is forgotten by now doesn't count: a Forget closes what comes back by it, and
+ * an undone Fix puts that back in use on purpose. If the store has a newer row
+ * end it instead, it counts as over since that one, which can be too late.
+ */
+function overIn<T extends PriorRow & { recordedAt: string }>(whole: readonly T[]): (row: T, at: number) => boolean {
+  const savedAt = new Map(whole.map((row) => [row.id, Date.parse(row.recordedAt)]));
+  const slotKeys = (row: T): string[] => (slotOf(row) === undefined ? [] : [JSON.stringify([row.about, row.slot])]);
+  const there = whole.filter((row) => !isForgotten(row));
+  const slots = new Map([...groupBy(there, slotKeys)].map(([key, rows]) => [key, rows.map(inSlot)]));
+  const spansOf = (row: T): Span[] => {
+    const since = (row.closedBy === undefined ? undefined : savedAt.get(row.closedBy)) ?? Date.parse(row.until!);
+    const itself = inSlot(row);
+    const enders = slotKeys(row).flatMap((key) => (slots.get(key) ?? []).filter((one) => ends(one, itself)));
+    return joined([[since, Infinity], ...enders.map(({ saved, wrongSince }): Span => [saved, wrongSince])]);
+  };
+  // Once per row: a slot can hold many, and each closed one is compared with each forgotten one.
+  const known = new Map<T, Span[]>();
+  return (row, at) => {
+    const spans = known.get(row) ?? spansOf(row);
+    known.set(row, spans);
+    return holdsTime(spans, at);
+  };
+}
+
 /**
  * For each of these `forgotten` rows, the `closed` ones that hold what it does
- * and were there when it was forgotten. A row saved after that was saved on
- * purpose, unless it is one of the `hidden`.
+ * and were there, and already over, when it was forgotten. One saved after that
+ * was saved on purpose. One that was still in use is another memory, and nobody
+ * forgot it, also when it says the very same. The `hidden` go along whenever
+ * they were saved.
  *
- * One that Forget left open ({@link isCopyOf}) is another memory, and nobody
- * forgot it: "peanuts, shellfish" beside "peanuts". Only when it was over by
- * then is it an earlier wording. Over since the row that closed it was saved,
- * which is why this wants the `whole` memory. If that row is gone, since its
- * own `until`: when what closed it became true, normally no later than that.
+ * Only the `whole` memory says when a row was over ({@link overIn}).
  */
 function copiesOf<T extends PriorRow & { recordedAt: string }>(
   forgotten: readonly T[],
@@ -512,20 +597,18 @@ function copiesOf<T extends PriorRow & { recordedAt: string }>(
   whole: readonly T[],
   hidden: ReadonlySet<T> = new Set(),
 ): Map<T, T[]> {
-  const savedAt = new Map(whole.map((row) => [row.id, Date.parse(row.recordedAt)]));
-  const overSince = ({ closedBy, until }: T): number =>
-    (closedBy === undefined ? undefined : savedAt.get(closedBy)) ?? Date.parse(until!);
+  const wasOver = overIn(whole);
   const all = groupBy(
-    closed.map((row) => ({ row, value: fold(row), saved: Date.parse(row.recordedAt), over: overSince(row) })),
+    closed.map((row) => ({ row, value: fold(row), saved: Date.parse(row.recordedAt) })),
     ({ value }) => questionsOf(value),
   );
   return new Map(
     forgotten.map((gone) => {
       const [value, at] = [fold(gone), Date.parse(gone.until!)];
       const copies = new Set<T>();
-      for (const one of questionsOf(value).flatMap((question) => all.get(question) ?? [])) {
-        const wasThere = one.saved <= at || hidden.has(one.row);
-        if (wasThere && sameWithDetail(one.value, value) && (one.over <= at || isCopy(one.value, value))) copies.add(one.row);
+      for (const { row, saved, value: other } of questionsOf(value).flatMap((question) => all.get(question) ?? [])) {
+        if (!sameWithDetail(other, value)) continue;
+        if (hidden.has(row) || (saved <= at && wasOver(row, at))) copies.add(row);
       }
       return [gone, [...copies]];
     }),
