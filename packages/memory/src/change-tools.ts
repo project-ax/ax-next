@@ -72,7 +72,7 @@ export type MemoryChangeToolResult =
   | { ok: true; done: string }
   | { ok: false; error: MemoryNoteErrorCode; message: string };
 
-/** Every row the caller may change, open and closed: plugin.ts's `readAllRows`. */
+/** Every row the caller may change, open and closed: facts-scan.ts's `readAllRows`. */
 type AllRowsFn = (ctx: AgentContext, access: MemoryAccess) => Promise<readonly ExportFact[]>;
 
 /** One memory the agent corrects, with why the old one was wrong. */

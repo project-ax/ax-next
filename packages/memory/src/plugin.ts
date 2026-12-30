@@ -111,7 +111,7 @@ import {
 import { OUTSIDE_TEXT_NOTE, outsideTextNote } from './outside-text.js';
 import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
-import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
+import { FACTS_SCAN_HOOK, readAllRows } from './facts-scan.js';
 import { NOTE_HOOKS, readNotes } from './forgotten-notes.js';
 import {
   createMemoryExporter,
@@ -2180,35 +2180,6 @@ async function readRetractedValue(
     throw new Error(`${FACTS_RECALL_HOOK} returned no statements array for the twin check's chain read`);
   }
   return isRetractedValue(raw.statements, query.about, query.slot, query.value);
-}
-
-/**
- * Every row this caller may change, open and closed: what `memory:forget` and
- * its Undo compare to find the copies of a fact. With `retracted`, only those
- * somebody took back, which is what the observer checks before it learns
- * something again. Else the whole store, because the row that
- * matters can sit under any number of newer ones, and the export reads as much
- * after every change. The scope is the one the Forget itself is sent with: where
- * one memory serves everyone who uses the agent, what one of them forgot must
- * not be learned again in another's chat.
- *
- * Audience-scoped like every other read (`recallFacts`), here by filtering,
- * since a scan has no audience of its own: a shared turn compares shared rows
- * only. A row whose text can't be read matches nothing.
- */
-async function readAllRows(
-  bus: HookBus,
-  ctx: AgentContext,
-  access: MemoryAccess,
-  only: { retracted?: true } = {},
-): Promise<ExportFact[]> {
-  const sharedOnly = recallAudienceScope(ctx, access).audience === 'shared';
-  return (await scanFacts(bus, ctx, { ...memoryReadScope(access), ...only })).filter((row: unknown) => {
-    if (row === null || typeof row !== 'object') return false;
-    const { id, about, relation, value, audience } = row as Record<string, unknown>;
-    if ([id, about, relation, value].some((field) => typeof field !== 'string')) return false;
-    return !sharedOnly || audience === 'shared';
-  });
 }
 
 /** The notes of erased rows that count where {@link readAllRows} would have read the row. */
