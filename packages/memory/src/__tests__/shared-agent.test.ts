@@ -379,11 +379,12 @@ describe('@ax/memory — a personal agent shared with other people shares its me
     const asked = h.resolveCalls.length;
 
     await expect(h.recall({ limit: 10 }, bob)).rejects.toMatchObject({ code: 'forbidden' });
-    await expect(h.remember({ about: 'a', relation: 'r', value: 'v' }, bob)).rejects.toMatchObject({
-      code: 'forbidden',
-    });
-    await expect(h.forget({ ids: [bobs!.id] }, bob)).rejects.toMatchObject({ code: 'forbidden' });
-    // Each one asked `agents:resolve` afresh, and was refused there.
+    // Bob may not change memory while the agent is shared either: then it is
+    // `@ax/memory` that refuses. Here it is `agents:resolve`, as `plugin` says.
+    const notAdmitted = { code: 'forbidden', plugin: '@ax/test-agents' };
+    await expect(h.remember({ about: 'a', relation: 'r', value: 'v' }, bob)).rejects.toMatchObject(notAdmitted);
+    await expect(h.forget({ ids: [bobs!.id] }, bob)).rejects.toMatchObject(notAdmitted);
+    // Each one asked it afresh.
     expect(h.resolveCalls.slice(asked)).toEqual([BOB, BOB, BOB]);
 
     // The creator's reads are hers alone again: Bob's row isn't in them...

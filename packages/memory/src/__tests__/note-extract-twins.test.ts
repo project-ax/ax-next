@@ -1279,4 +1279,31 @@ describe('a forgotten memory is not learned again', () => {
       expect(values((await env.h.recall({ about: 'acme' }, bob)).statements)).toEqual([]);
     });
   });
+
+  // Bob can't forget anything here, and Bob's chat can't bring back what Alice forgot.
+  it('an owner forgets a memory, then it comes up in the chat of someone the agent is only shared with', async () => {
+    vi.useFakeTimers();
+    const env = await setup({ agent: { shared: true, members: new Set([BOB]) } });
+    const launch = { about: 'acme', relation: 'launch date', value: 'October 14' };
+    const alice = env.h.ctx({ conversationId: OLD, userId: ALICE });
+    await env.note(launch, alice);
+    const [row] = (await env.h.recall({ about: 'acme' }, alice)).statements;
+    await env.h.forget({ ids: [row!.id] }, alice);
+
+    env.extract([{ subject: 'acme', predicate: 'launch_date', object: 'October 14' }]);
+    const bob = env.h.ctx({ conversationId: CONV, userId: BOB });
+    await env.exchange('When does Acme launch?', 'Acme launches October 14.', 'r1', minutesFromNow(5), bob);
+    await env.idle();
+
+    // The learning pass read Bob's chat, and left it out.
+    expect(env.h.llmCalls).toHaveLength(1);
+    expect(values((await env.h.recall({ about: 'acme' }, bob)).statements)).toEqual([]);
+
+    // Nor can the agent save it there.
+    const noted = await env.h.bus.call<unknown, MemoryNoteResult>(MEMORY_NOTE_TOOL_HOOK, bob, { input: launch });
+    expect(noted).toMatchObject({ ok: false, error: 'forbidden' });
+    expect(values((await env.h.recall({ about: 'acme' }, alice)).statements)).toEqual([]);
+    // Only the forgotten row is stored: it isn't erased yet.
+    expect(env.rows()).toHaveLength(1);
+  });
 });
