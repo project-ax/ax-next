@@ -1,0 +1,294 @@
+import { describe, expect, it } from 'vitest';
+
+import type { ExportFact } from '../export-render.js';
+import {
+  checkedTyped,
+  corrected,
+  emptyPages,
+  fileNew,
+  forgotThing,
+  partThings,
+  shown,
+  takenBack,
+  unforgot,
+  without,
+  workIn,
+  written,
+  type Home,
+  type PagesDoc,
+  type PageThing,
+} from '../pages-doc.js';
+import { nameStands } from '../pages-names.js';
+import { NOTHING, day, docOf, open, row, rowsOf, show, thing, thingOf, type Now } from './pages-harness.js';
+
+describe('the name of a thing', () => {
+  const HARROW = [row('a', 1, 'harrow | plan | takeover by Quillbrook'), row('b', 2, 'harrow | renewal | March')];
+  const named = (name: string, more: Partial<PageThing> = {}): PagesDoc => docOf(thingOf({ id: 'h', name, left: ['a', 'b'], ...more }));
+
+  it('the name goes with what gave it away', () => {
+    for (const now of [{ forgotten: ['a'] }, { neverRight: ['a'] }]) {
+      const rows = rowsOf(HARROW, now);
+      expect(show(named('Harrow takeover'), rows)).toBeUndefined();
+      expect(workIn(named('Harrow takeover'), rows)).toEqual({ ...NOTHING, fresh: ['b'], toPart: ['h'] });
+      expect(show(named('Harrow'), rows)).toEqual({ sentences: [{ ids: ['b'] }], more: [], told: [] });
+      expect(workIn(named('Harrow'), rows)).toEqual(NOTHING);
+    }
+    expect(show(named('Harrow takeover'), rowsOf(HARROW))).toBeDefined();
+    // What was only replaced is past: nobody asked for it to go.
+    const rows = rowsOf([...HARROW, row('n', 3, 'harrow | plan | a merger')], { replaced: { a: 'n' } });
+    expect(show(named('Harrow takeover'), rows)).toBeDefined();
+  });
+
+  it.each([
+    ['HARROW renewals', true, 'any case, and one "s" more or less'],
+    ['The new Harrow team', true, 'small words give nothing away'],
+    ['A Harrow renewal', true, 'also with a capital'],
+    ['Harrow’s renewal', true, 'nor does a possessive'],
+    ['Harrow takeover', false, 'only the forgotten one says it'],
+    ['Harrow acquisition', false, 'a word no memory has can be another word for it'],
+    ['Harrow B', false, 'one letter is a word too'],
+    ['Harrow 47', false, 'and so is a number'],
+  ])('once something was taken away, "%s" stands: %s, %s', (name, stands) => {
+    expect(nameStands(named(name).things[0]!, rowsOf(HARROW))).toBe(true);
+    expect(nameStands(named(name).things[0]!, rowsOf(HARROW, { forgotten: ['a'] }))).toBe(stands);
+    // A thing that lost one for good is asked as strictly.
+    expect(nameStands(named(name, { left: ['b'], lost: true }).things[0]!, rowsOf(HARROW))).toBe(stands);
+  });
+
+  it.each([
+    ['Harrow M&A', 'harrow | plan | M&A talks with Quillbrook', 'harrow | plan | a deal'],
+    ['Series B', 'round | plan | a Series B in May', 'series | note | renewed for a year'],
+    ['Harrow HR', 'harrow | contact | their HR', 'harrow | contact | Maria'],
+    ['US launch', 'launch | place | the US first', 'launch | note | let us know by Friday'],
+    ['IT move', 'move | plan | all of IT', 'move | note | it is in May'],
+    ['해로우 인수', '해로우 | 계획 | 인수', '해로우 | 갱신 | 3월'],
+    ['해로우 구조조정', '해로우 | 계획 | 구조조정을 한다', '해로우 | 갱신 | 3월'],
+    ['הראו רכישה', 'הראו | תוכנית | רכישה', 'הראו | חידוש | מרץ'],
+    ['मीना अधिग्रहण', 'मीना | योजना | अधिग्रहण', 'मीना | तारीख | मार्च'],
+    ['収購計画', '収購 | plan | Quillbrook', '収購 | date | March'],
+    ['Harrow deals', 'harrow | plan | a deal in June', 'harrow | renewal | March'],
+    ['Harrow hiring', 'harrow | plan | we hire in June', 'harrow | renewal | March'],
+    ['Office move', 'office | plan | moving to Leeds', 'office | rent | March'],
+    ['Budget 2027', 'budget | note | the board agreed on 2027', 'budget | owner | Priya, since 20271'],
+    ['Q3 launch', 'launch | plan | moved to Q3', 'launch | plan | not before Q4'],
+    ['FY27 budget', 'budget | note | for 2027', 'budget | owner | Priya'],
+    ['Invoice 4829117', 'invoice | number | 4829117', 'invoice | number | 4829118'],
+    ['Harrow £48,000', 'harrow | price | £48,000', 'harrow | seats | 48, at £12,000'],
+    ['Harrow 48 000 kr', 'harrow | price | 48 000 kr', 'harrow | seats | 48, room 000, kr'],
+    ['Harrow and Am\u00e9lie', 'harrow | contact | Ame\u0301lie', 'harrow | contact | Amir'],
+  ])('%s goes with the only memory that says so', (name, says, other) => {
+    const rows = [row('a', 1, says), row('b', 2, other)];
+    const filed = named(name);
+    expect(show(filed, rowsOf(rows))).toBeDefined();
+    const forgotten = rowsOf(rows, { forgotten: ['a'] });
+    expect(show(filed, forgotten)).toBeUndefined();
+    expect(workIn(filed, forgotten)).toEqual({ ...NOTHING, fresh: ['b'], toPart: ['h'] });
+    // Filed again under the same name, it is the model's own word, and stays.
+    const again = fileNew(partThings(filed, ['h'], forgotten), new Map<string, Home>([['b', { name, topic: 'projects' }]]), forgotten);
+    expect(shown(again.things[1]!, forgotten)).toEqual({ sentences: [{ ids: ['b'] }], more: [], told: [] });
+    expect(workIn(again, forgotten)).toMatchObject({ fresh: [], toPart: [] });
+  });
+
+  it.each([
+    ['Harrow deals', 'harrow | note | no deal yet'],
+    ['Harrow £48,000', 'harrow | price | 48.000 a year'],
+    ['Harrow £48,000', 'harrow | price | 48000'],
+    ['Harrow £48,000', 'harrow | price | 48\u202f000 a year'],
+    ['Harrow £48,000', 'harrow | price | 48’000 a year'],
+    ['Harrow 100', 'harrow | plan | from Q3 100 seats'],
+    ['Harrow 1,250,000.50', 'harrow | price | 1.250.000,50'],
+    ['Harrow 2027', 'harrow | signed | 12.05.2027'],
+    ['Harrow 2027', 'harrow | signed | 05.2027'],
+    ['Harrow acquisition', 'harrow | note | Quillbrook acquires it'],
+    ['Harrow US', 'harrow | office | in the US'],
+    ['収購計画', 'harrow | 収購計画 | March'],
+    ['Harrow and Am\u00e9lie', 'harrow | contact | Ame\u0301lie'],
+  ])('%s stands while a live memory says "%s"', (name, says) => {
+    const rows = rowsOf([...HARROW, row('c', 3, says)], { forgotten: ['a'] });
+    expect(nameStands(named(name).things[0]!, rows)).toBe(false);
+    expect(nameStands(named(name, { left: ['a', 'b', 'c'] }).things[0]!, rows)).toBe(true);
+  });
+
+  it('only what the page shows vouches for a word', () => {
+    const more = [
+      ...HARROW,
+      row('p', 3, 'harrow | contact_health | ill since the takeover'),
+      row('t', 4, 'assistant | told_user | the takeover is off'),
+      row('r', 5, 'harrow | plan | takeover in May'),
+      row('m', 6, 'harrow | plan | a merger'),
+    ];
+    const stands = (part: Partial<PageThing>, now: Now): boolean => nameStands(named('Harrow takeover', part).things[0]!, rowsOf(more, now));
+    expect(stands({ aside: ['p'] }, { forgotten: ['a'] })).toBe(false);
+    expect(stands({ left: ['a', 'b', 'r', 'm'] }, { forgotten: ['a'], replaced: { r: 'm' } })).toBe(false);
+    expect(stands({ told: ['t'] }, { forgotten: ['a'] })).toBe(true);
+    // It counts wherever in the thing the forgotten one is.
+    expect(stands({ left: ['b'], aside: ['p'] }, { forgotten: ['p'] })).toBe(false);
+    expect(stands({ left: ['b'], told: ['t'] }, { forgotten: ['t'] })).toBe(false);
+  });
+
+  it('nobody asks about a name that is on no page', () => {
+    const rows = rowsOf([...HARROW, row('p', 3, 'harrow | contact_health | ill')], { forgotten: ['a', 'b'] });
+    const hidden = named('Harrow takeover', { aside: ['p'] });
+    expect(show(hidden, rows)).toEqual({ sentences: [], more: [], told: [] });
+    expect(workIn(hidden, rows)).toEqual(NOTHING);
+    // So an Undo finds it where it was.
+    expect(show(hidden, rowsOf([...HARROW, row('p', 3, 'harrow | contact_health | ill')]))).toBeDefined();
+  });
+
+  describe('counts a memory that was replaced by one that was taken away', () => {
+    const N = row('n', 3, 'harrow | plan | Quillbrook buys it in June');
+    const M = row('m', 4, 'harrow | plan | in July');
+
+    it.each([
+      ['corrected, then forgotten', { left: ['a', 'b', 'n'] }, [N], { replaced: { a: 'n' }, forgotten: ['n'] }],
+      ['replaced twice, then never right', { left: ['a', 'b', 'm'] }, [N, M], { replaced: { a: 'n', n: 'm' }, neverRight: ['m'] }],
+      ['by one that had no place yet', { left: ['a', 'b'] }, [N], { replaced: { a: 'n' }, forgotten: ['n'] }],
+      ['by one that is erased by now', { left: ['a', 'b'] }, [], { replaced: { a: 'n' } }],
+    ] as [string, Partial<PageThing>, ExportFact[], Now][])('%s', (_what, part, more, now) => {
+      expect(show(named('Harrow takeover', part), rowsOf([...HARROW, ...more], now))).toBeUndefined();
+      expect(show(named('Harrow', part), rowsOf([...HARROW, ...more], now))).toBeDefined();
+    });
+
+    it('after a write too', () => {
+      const filed = corrected(named('Harrow takeover'), ['a'], ['n'], 'Quillbrook buys it in June.');
+      const next = written(filed, 'h', ['b', 'n'], undefined, rowsOf([...HARROW, N], { replaced: { a: 'n' } }));
+      expect(show(next, rowsOf([...HARROW, N], { replaced: { a: 'n' }, forgotten: ['n'] }))).toBeUndefined();
+      // Undo, and then the old one is forgotten before the next pass.
+      expect(show(takenBack(next, ['n']), rowsOf([...HARROW, N], { forgotten: ['a', 'n'] }))).toBeUndefined();
+    });
+
+    it('and one saved after the rows were read is not one that is gone', () => {
+      // `n` was typed after this pass began.
+      const filed = named('Harrow project', { left: ['a', 'b', 'n'] });
+      expect(workIn(filed, rowsOf(HARROW))).toEqual(NOTHING);
+    });
+
+    it('in a circle, which no store makes, it ends', () => {
+      expect(show(named('Harrow takeover'), rowsOf(HARROW, { replaced: { a: 'a' } }))).toBeDefined();
+    });
+  });
+
+  describe('of a thing that lost a memory for good', () => {
+    const lostIn = (of: PagesDoc): boolean[] => of.things.map((one) => one.lost);
+
+    it('when it was erased', () => {
+      const left = rowsOf(HARROW.slice(1));
+      // Nobody vouches for the takeover any more, so it goes in the same go.
+      const next = without(named('Harrow takeover'), new Set(['a']), left);
+      expect(next).toEqual(emptyPages('own'));
+      expect(workIn(next, left)).toEqual({ ...NOTHING, fresh: ['b'] });
+      expect(without(named('Harrow'), new Set(['a']), left)).toEqual(named('Harrow', { left: ['b'], lost: true }));
+      expect(without(named('Harrow takeover'), new Set(['x']), rowsOf(HARROW))).toEqual(named('Harrow takeover'));
+    });
+
+    it.each([
+      ['for search only, though it says the word', { aside: ['p'] }, {}, undefined],
+      ['what the agent told', { told: ['t'] }, {}, undefined],
+      ['never right', { left: ['b'] }, { neverRight: ['b'] }, undefined],
+      ['replaced', { left: ['b'] }, { replaced: { b: 'n' } }, undefined],
+      ['forgotten', { left: ['b'] }, { forgotten: ['b'] }, { left: ['b'] }],
+      ['told, and forgotten', { told: ['t'] }, { forgotten: ['t'] }, { told: ['t'] }],
+      // It never was on a page. It has no words in the list of what was forgotten, and gets none by this.
+      ['forgotten, one of them for search only', { left: ['b'], aside: ['p'] }, { forgotten: ['b', 'p'] }, { left: ['b'], aside: ['p'] }],
+    ] as [string, Partial<PageThing>, Now, Partial<PageThing> | undefined][])(
+      'and has no name when what is left of it is %s: only what was forgotten keeps its place',
+      (_what, part, now, stays) => {
+        const more = [
+          row('p', 3, 'harrow | contact_health | ill since the takeover'),
+          row('t', 4, 'assistant | told_user | the takeover is off'),
+          row('n', 5, 'harrow | renewal | April'),
+        ];
+        const before = named('Harrow takeover', { left: [], ...part, unseen: ['a'] });
+        const rows = rowsOf([HARROW[1]!, ...more], now);
+        const next = without(before, new Set(['a']), rows);
+        expect(next).toEqual(stays === undefined ? emptyPages('own') : named('', { left: [], ...stays, lost: true }));
+        // What is live is sorted again, and that is all there is to do.
+        const live = [...rows.live].sort();
+        expect({ ...workIn(next, rows), fresh: [...workIn(next, rows).fresh].sort() }).toEqual({ ...NOTHING, fresh: live });
+        // The same thing while `a` can still come back: it waits.
+        const waits = rowsOf([...HARROW, ...more], { ...now, forgotten: ['a', ...(now.forgotten ?? [])] });
+        expect(workIn(before, waits).toPart).toEqual([]);
+      },
+    );
+
+    it('a replaced memory with the word does not bring it back', () => {
+      const rows = [row('r', 1, 'harrow | plan | takeover by Quillbrook'), row('m', 2, 'harrow | plan | a merger'), row('a', 3, 'harrow | note | the takeover is secret')];
+      const filed = named('Harrow takeover', { left: ['r', 'm', 'a'] });
+      expect(show(filed, rowsOf(rows, { replaced: { r: 'm' }, forgotten: ['a'] }))).toBeUndefined();
+      expect(without(filed, new Set(['a']), rowsOf(rows.slice(0, 2), { replaced: { r: 'm' } }))).toEqual(emptyPages('own'));
+    });
+
+    it('nor does a search-only one that is un-forgotten', () => {
+      const rows = [row('a', 1, 'priya | leave | Tom covers her leave'), row('p', 2, 'priya | health | on leave, back in March'), row('b', 3, 'priya | notes | in the Leeds folder')];
+      const filed = named('Priya leave', { left: ['a', 'b'], aside: ['p'] });
+      expect(without(filed, new Set(['a']), rowsOf(rows.slice(1)))).toEqual(emptyPages('own'));
+    });
+
+    it('when a correction was taken back after its check: the name can come from it', () => {
+      const filed = named('Harrow takeover', { left: ['n', 'b'] });
+      expect(lostIn(takenBack(filed, ['n']))).toEqual([true]);
+      expect(show(takenBack(filed, ['n']), rowsOf(HARROW))).toBeUndefined();
+      expect(lostIn(takenBack(filed, ['x']))).toEqual([false]);
+    });
+
+    it('but not before: then the name is older', () => {
+      const typed = corrected(named('Harrow project'), ['b'], ['n'], 'The renewal is in April.');
+      expect(takenBack(typed, ['n'])).toEqual({ ...named('Harrow project'), undone: ['n'] });
+      // Its thing was parted, and it was there when the new one got its name.
+      const parted = partThings(typed, ['h'], rowsOf(HARROW));
+      expect(parted.typed).toEqual([]);
+      const homes = new Map<string, Home>(['b', 'n'].map((id) => [id, { name: 'Harrow April', topic: 'projects' }]));
+      expect(lostIn(takenBack(fileNew(parted, homes, rowsOf(HARROW)), ['n']))).toEqual([true]);
+    });
+
+    it('when one that gave the name never came in', () => {
+      const homes = new Map<string, Home>([
+        ['n', { name: 'Harrow takeover', topic: 'projects' }],
+        ['b', { name: '“harrow takeover”', topic: 'projects' }],
+        ['c', { name: 'Priya', topic: 'people' }],
+      ]);
+      const rows = rowsOf([...HARROW, row('n', 3, 'harrow | plan | takeover'), row('c', 4, 'priya | role | designer')]);
+      expect(lostIn(fileNew(emptyPages('own'), homes, rows))).toEqual([false, false]);
+      // Taken back while the model was naming, or put somewhere else by the person who typed it.
+      const there = thingOf({ name: 'Fellside', left: ['n'] });
+      for (const before of [{ ...emptyPages('own'), undone: ['n'] }, docOf(there)]) {
+        const next = fileNew(before, homes, rows);
+        expect(next.things.slice(-2).map(({ name, lost }) => [name, lost])).toEqual([['“harrow takeover”', true], ['Priya', false]]);
+        expect(workIn(next, rows).toPart).toEqual([next.things.at(-2)!.id]);
+      }
+    });
+
+    it('stays one, whatever else happens to it', () => {
+      const before = { ...docOf({ ...thing, lost: true }), typed: ['c'] };
+      const rows = open({ forgotten: ['a'] });
+      const after = [
+        written(before, 'fellside', ['b', 'c', 'd'], { sentences: [], left: [], over: false }, rows),
+        corrected(before, ['c'], ['n'], 'Typed.'),
+        checkedTyped(before, ['c'], new Set(['c'])),
+        fileNew(before, new Map<string, Home>([['n', { thing: 'fellside' }]]), rows),
+        unforgot(forgotThing(before, 'fellside', ['a'], day(20)), ['a']),
+        without(before, new Set(['x']), rows),
+        takenBack(before, ['x']),
+      ];
+      for (const next of after) expect(lostIn(next)).toEqual([true]);
+    });
+
+    it('a new name that meets a hidden thing of that name costs one more pass, not one for good', () => {
+      // Two things called the same thing: the one that is parted, and one that waits for its Undo.
+      const rows = rowsOf([...HARROW, row('c', 3, 'harrow | plan | a takeover')], { forgotten: ['a', 'c'] });
+      let now = docOf(thingOf({ id: 'h1', name: 'Harrow deal', left: ['a', 'b'] }), thingOf({ id: 'h2', name: 'Harrow project', left: ['c'] }));
+      const parted: string[][] = [];
+      for (let pass = 1; pass <= 4; pass += 1) {
+        const { toPart } = workIn(now, rows);
+        parted.push(toPart);
+        now = partThings(now, toPart, rows);
+        const homes = workIn(now, rows).fresh.map((id): [string, Home] => [id, { name: 'Harrow project', topic: 'projects' }]);
+        now = fileNew(now, new Map(homes), rows);
+      }
+      expect(parted).toEqual([['h1'], ['h2'], [], []]);
+      expect(show(now, rows, 2)).toEqual({ sentences: [{ ids: ['b'] }], more: [], told: [] });
+      // What was forgotten is still where it was, without a name.
+      expect(now.things.map(({ name, left }) => [name, left])).toEqual([['', ['a']], ['', ['c']], ['Harrow project', []]]);
+    });
+  });
+});
