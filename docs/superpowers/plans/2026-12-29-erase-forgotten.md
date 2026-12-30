@@ -219,6 +219,7 @@ One agent, in this order:
 6. For each noted id that didn't come back as erased, `removeNote`: someone pressed Undo.
 
 Rules:
+- A note stands in for a row that is gone. A sweep that stopped can leave one whose row is still there, and Undo would then not be the end of it. So an agent's turn starts by removing every note whose row is still in the memory, whatever its state; step 3 writes it again when the row is due. That takes one whole scan a day for an agent with notes, shared with step 2.
 - Agents come from `agents:list-ids` (optional call, the same degradation). The context is `{ agentId, userId: 'system' }`. It calls no `agents:resolve` and acts as no person.
 - Snapshots are found with one `storage:list-prefix` per kind, read once per sweep and only when something is due. Each rewrite goes through `inWriteOrder` and reads the value again inside it. A value that can't be parsed is left alone and counted as failed.
 - In a receipt, a statement with an erased id goes, and a receipt with none left goes. In a change: `saved` and `fixed` go whole when any row in them is erased. A `forgot` stays as `{ id, at, kind, userId, before: [], erased: true }`: the after-chat pass needs to know when it happened (`sinceLastForget`), and nobody is shown it.
