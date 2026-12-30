@@ -61,8 +61,11 @@ export async function runSessionMigration<DB>(db: Kysely<DB>): Promise<void> {
   // agent_config_json} that minted it. We do NOT add columns to v1 —
   // forward-only schema evolution lets a rolling deploy run old code
   // (which doesn't know about user/agent) alongside new code, and keeps
-  // I10 (session ↔ agent immutability) crisp: this table is INSERT-once
-  // per session, never UPDATEd. Existing v1 sessions that pre-date 9.5
+  // I10 (session ↔ agent immutability) crisp: who a session belongs to is
+  // written once and never changes. One thing in the row does: after 7 days
+  // the text the session was started with is emptied (`emptyStartTexts` in
+  // store.ts), because it holds the agent's memory, and what a person has
+  // forgotten must not live on here. Existing v1 sessions that pre-date 9.5
   // simply have no v2 row — `resolveToken` returns nulls for those, and
   // the orchestrator decides what to do.
   //
@@ -106,7 +109,7 @@ export async function runSessionMigration<DB>(db: Kysely<DB>): Promise<void> {
   // — the runner treats null as "no prior conversation to rehydrate".
   //
   // Why a column on v2 instead of bumping to v3? The session ↔ agent
-  // immutability contract (I10) says this row is INSERT-once-per-session;
+  // immutability contract (I10) says who a session belongs to is written once;
   // conversationId joins the same write. There's no UPDATE path that
   // changes it, so adding a nullable column doesn't violate I10 — it
   // widens the insert without changing the immutability promise.
@@ -126,7 +129,7 @@ export async function runSessionMigration<DB>(db: Kysely<DB>): Promise<void> {
   // now reads it to store a routine turn's rows with no conversation —
   // TASK-616.) Existing rows are NULL → treated as user.
   //
-  // INSERT-once with the rest of the owner triple (no UPDATE path), so a
+  // INSERT-once with the owner's ids (no UPDATE path), so a
   // nullable column doesn't dent I10 (session ↔ agent immutability). Stored as
   // plain TEXT and constrained in code (the store only ever writes the two
   // host-derived literals) — no CHECK constraint so a forward deploy can't
@@ -174,10 +177,14 @@ export interface InboxRow {
 
 /**
  * v2 side-table pairing a session with its {user_id, agent_id} owners and
- * the FROZEN agent config snapshot. Insert-once per session_id (the PK
+ * the FROZEN agent config snapshot. One insert per session_id (the PK
  * enforces it); there is intentionally no `updated_at` — Invariant I10
  * (session ↔ agent immutability) is the contract and we want a missing
  * UPDATE-time column to make the contract obvious to anyone reading.
+ *
+ * The one update empties the text the session was started with, after 7 days:
+ * it holds the agent's memory, and what a person has forgotten must not live
+ * on here (`emptyStartTexts` in store.ts).
  *
  * `agent_config_json` is stored as JSONB but is opaque at the SQL layer.
  * Shape lives in TypeScript (`SessionAgentConfig` in store.ts) — kept off

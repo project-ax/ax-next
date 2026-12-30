@@ -35,7 +35,8 @@ export interface AgentConfig {
    * agent has no identity text of its own (TASK-142, TASK-989). */
   displayName: string;
   /** The joined host `system-prompt:augment:*` contributions, prepended on top of the
-   * composed prompt. Empty when no augment provider contributes. */
+   * composed prompt. Empty when no augment provider contributes, and in a
+   * stored row older than 7 days (`emptyStartTexts`). */
   systemPromptAugment: string;
   /** The `rules` section of the host `system-prompt:augment:*` contributions
    * that the runner prepends in bootstrap mode.
@@ -187,6 +188,16 @@ export interface SessionStore {
    * is nothing left to flip a flag on.
    */
   deleteForAgent(agentId: string): Promise<AgentPurgeCounts>;
+  /**
+   * Empty the text sessions were started with, in rows older than 7 days: it
+   * holds the agent's memory, and what a person has forgotten must not live on
+   * here. A runner reads it once, when it starts, and is long gone by then.
+   *
+   * By age, not when a session ends: after a crash some are never marked as
+   * ended. Goes 500 rows at a time, and stops between two once `stopped`
+   * answers true. Answers how many rows it changed.
+   */
+  emptyStartTexts(stopped?: () => boolean): Promise<number>;
 }
 
 export interface AgentSessionRef {
@@ -198,6 +209,9 @@ export interface AgentPurgeCounts {
   sessions: number;
   inboxEntries: number;
 }
+
+/** Few enough that one statement stays far inside `statementTimeoutMs`. */
+const START_TEXT_BATCH = 500;
 
 function requireAgentId(agentId: unknown, method: string): asserts agentId is string {
   if (typeof agentId !== 'string' || agentId.length === 0) {
@@ -468,6 +482,33 @@ export function createSessionStore(db: Kysely<SessionDatabase>): SessionStore {
           .executeTakeFirst();
         return { sessions: Number(res.numDeletedRows), inboxEntries };
       });
+    },
+
+    async emptyStartTexts(stopped = () => false) {
+      let changed = 0;
+      while (!stopped()) {
+        // SKIP LOCKED: an agent being deleted takes its rows with it, and the
+        // two must not end up waiting for each other.
+        const { numAffectedRows } = await sql`
+          WITH old AS (
+            SELECT session_id FROM session_postgres_v2_session_agent
+             WHERE created_at < NOW() - INTERVAL '7 days'
+               AND (agent_config_json ->> 'systemPromptAugment' <> ''
+                 OR agent_config_json ->> 'systemPromptBootstrapAugment' <> '')
+             LIMIT ${START_TEXT_BATCH}
+               FOR UPDATE SKIP LOCKED
+          )
+          UPDATE session_postgres_v2_session_agent AS a
+             SET agent_config_json =
+                   (a.agent_config_json - 'systemPromptBootstrapAugment') || '{"systemPromptAugment": ""}'
+            FROM old
+           WHERE a.session_id = old.session_id
+        `.execute(db);
+        const batch = Number(numAffectedRows ?? 0);
+        changed += batch;
+        if (batch < START_TEXT_BATCH) break;
+      }
+      return changed;
     },
   };
 }
