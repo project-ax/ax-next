@@ -125,7 +125,7 @@ How, where the signature leaves a choice:
 - `opens(short, long)` becomes set membership. `fronts(value)` is every `value.slice(0, i)`, `i >= 1`, where the detail pattern matches at `i`. "The forgotten value opens what was said" is "one of the said value's fronts is the forgotten value". The other way round is "one of the note's fronts is the said value".
 - Whether a comma can open a detail is not in the note, because it would name the slot: compare the hidden slot with `hide('slot', 'lives_in')` and `hide('slot', 'birthday')`. No front is longer than 8,192 characters, the most a stored value can have.
 - `parts(value, exclude)` is `parts(value, none)` minus `exclude`. The "last word counts" rule is applied before that, so excluding by hash gives the same list.
-- `goneForGood`: a row is due when `isForgotten` and `until <= cutoff`. With it go rows that are closed but NOT forgotten (replaced, or marked never right), saved at or before that Forget, for which `sameWithDetail` holds. An open row never goes, nor one forgotten later: its own 30 days still run. **An erase never changes what memory shows**: a never-right or replaced row can be the only thing that hides an open row with its value. If taking a Forget and its copies would change which open rows `rementionedSlotRows` hides, or which rows `selectProfileRows` picks, that Forget and its copies stay for now, and a later sweep looks again. Owners aren't compared: on a shared agent the copies are other people's, and on a Just-me agent such a row is one nobody can see.
+- `goneForGood`: a row is due when `isForgotten` and `until <= cutoff`. With it go rows that are closed but NOT forgotten (replaced, or marked never right), saved at or before that Forget, for which `sameWithDetail` holds. So does a closed one saved later, if memory hides it as a value marked never right (`retractedRementionRows`): what a person says on purpose is never hidden that way. An open row never goes, nor one forgotten later: its own 30 days still run. **An erase never changes what memory shows**: a never-right or replaced row can be the only thing that hides an open row with its value. If taking a Forget and its copies would change which open rows `rementionedSlotRows` hides, or which rows `selectProfileRows` picks, that Forget and its copies stay for now, and a later sweep looks again. The same must hold for what a shared channel reads (shared rows only) and for what each owner reads (their own rows only). Owners aren't compared: on a shared agent the copies are other people's, and on a Just-me agent such a row is one nobody can see.
 
 - [ ] **Step 1: Write the failing tests**
   - Run every existing `hasForgottenTwin` and `claimsWhatIsGone` case in `twins.test.ts` a second time, with the forgotten row given as a note under a keyed hide (`createHmac('sha256', key)`), through one shared table so no case can be left out.
@@ -145,6 +145,7 @@ How, where the signature leaves a choice:
 Model: standard.
 
 **Files:**
+- Modify: `packages/memory-facts-contract/src/index.ts` and both stores' `scan` (`ownerUserId` on a row), with a contract test
 - Create: `packages/memory/src/forgotten-notes.ts`
 - Modify: `packages/memory/src/{plugin,observer,note-tool,facts-scan}.ts`
 - Test: `packages/memory/src/__tests__/{forgotten-notes,observer,note-tool,shared-agent}.test.ts`
@@ -165,6 +166,7 @@ export function deleteNotes(bus: HookBus, ctx: AgentContext, agentId: string): P
 ```
 - Storage keys: `memory:forgotten:<agentId>:<rowId>`, one per erased row, `{ v: 1, ...StoredNote }`. The key: `memory:forgotten-key:<agentId>`, 32 random bytes in base64, encrypted by `credentials:envelope-encrypt`. `agentId` goes through `encodeURIComponent` in both.
 - Hide: `HMAC-SHA256(key, kind + '\0' + text)`, first 16 bytes, base64url.
+- `ScannedFactRecord` in the contract gains `ownerUserId?: string`, returned by both stores as recorded, because the sweep acts as no person and a note must count exactly where its row did. It stays inside the host: nothing that answers a page or an agent passes it on.
 
 Rules:
 - `canKeepNotes` needs `storage:get`, `storage:set`, `storage:list-prefix`, `storage:delete`, `storage:delete-prefix` and both `credentials:envelope-*` hooks. Without them there are no notes, and Task 4 erases nothing. They join `optionalCalls` with that degradation: `forgotten memories stay hidden in the database instead of being erased after 30 days`.
@@ -258,6 +260,7 @@ Model: standard.
 ## Boundary review
 
 - **`memory:facts:erase`**: another store could implement it as a delete call to a remote service, or by dropping an encryption key. Fields: `ids`, `erased`; none leaks. No subscriber. Not an IPC action, and never becomes one: a sandbox can't reach it.
+- **`memory:facts:scan` rows gain `ownerUserId`**: the same field `record` takes and `scan` filters on, so any store has it.
 - **`memory:facts:scan` gains `retracted`**: any store that keeps history knows it. A store that ignored it would return more rows, and the callers check `isForgotten` and `isRetracted` themselves.
 
 ## Accepted limits
