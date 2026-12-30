@@ -289,9 +289,11 @@ describe('goneForGood', () => {
     expect(takes(kept, fixed(39))).toBe(false);
     expect(takes(kept, fixed(40))).toBe(true);
     expect(takes(kept, fixed(41))).toBe(true);
-    // Nobody can say since when, if that one is gone.
-    expect(takes(kept)).toBe(true);
-    // Without one, since its own end.
+    // If that one is gone, since its own end.
+    expect(takes({ ...kept, until: daysAgo(39) })).toBe(false);
+    expect(takes({ ...kept, until: daysAgo(40) })).toBe(true);
+    expect(takes({ ...kept, until: 'soon' })).toBe(false);
+    // Without one, too.
     const neverRight = (days: number): Row => note('peanuts, shellfish', { until: daysAgo(days), neverTrue: true });
     expect(takes(neverRight(39))).toBe(false);
     expect(takes(neverRight(41))).toBe(true);
@@ -530,16 +532,16 @@ describe('an erase changes nothing that memory shows', () => {
       // Two closed rows alone hide nothing, so this says which ones a Forget takes. For a hidden one it doesn't matter when it was saved.
       const due = rows.filter((one) => isForgotten(one) && one.until! <= CUTOFF);
       const hidden = retractedRementionRows(rows, rows);
-      // What closed the copy isn't there either, so it counts as over: this is all that could belong to that Forget.
+      // The copy is made to end with that Forget, by a row that isn't there. So it was over by then, and this is all that could belong to it.
       const closed = rows.filter((one) => one.until !== undefined && !isForgotten(one));
       const couldTake = (one: StoredRow): StoredRow[] =>
         closed.filter((stored) => {
-          const copy = { ...stored, closedBy: 'gone', ...(hidden.has(stored) ? { recordedAt: one.until! } : {}) };
+          const copy = { ...stored, closedBy: 'gone', until: one.until!, ...(hidden.has(stored) ? { recordedAt: one.until! } : {}) };
           return goneForGood([one, copy], CUTOFF).includes(copy);
         });
       // Of those, a row it would have left and that was open at the time is one nobody forgot.
       const closer = new Map(rows.map((one) => [one.id, one.recordedAt]));
-      const overSince = (one: StoredRow): string => (one.closedBy === undefined ? one.until! : (closer.get(one.closedBy) ?? ''));
+      const overSince = (one: StoredRow): string => (one.closedBy === undefined ? undefined : closer.get(one.closedBy)) ?? one.until!;
       const left = (one: StoredRow, stored: StoredRow): boolean => !isCopyOf(stored, one) && overSince(stored) > one.until!;
       const wants = due.map((one) => [one, ...couldTake(one).filter((stored) => !left(one, stored))]);
       const nobodyForgot = closed.filter((stored) => {

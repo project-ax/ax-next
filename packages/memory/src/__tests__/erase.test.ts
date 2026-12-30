@@ -396,6 +396,42 @@ describe('eraseForgotten', () => {
     expect(await env.values()).toEqual(['Marrowgate', 'Quillfern, North End']);
   });
 
+  it('leaves one that Forget had left, when what replaced it since is erased first', async () => {
+    const env = await setup();
+    const fact = { about: `user:${ALICE}`, relation: 'lives_in', ownerUserId: ALICE, when: '2026-01-01T00:00:00Z' };
+    const home = { ...fact, slot: 'lives_in' };
+    const record = async (one: Parameters<typeof engineRecord>[2][number]): Promise<string> =>
+      (await engineRecord(env.h.bus, env.ctx(), [one])).records[0]!.id;
+    const wrong = await record({ ...home, value: 'Quillfern' });
+    await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [wrong], neverTrue: true });
+    const forgotten = await record({ ...home, value: 'Quillfern', provenance: 'human' });
+    const left = await record({ ...fact, value: 'Quillfern, North End' });
+    await env.forget([forgotten]);
+    expect((await env.rows()).find((row) => row.id === left)?.until).toBeUndefined();
+    // Hidden as never right. The Forget waits as long as this one is open.
+    await record({ ...home, value: 'Quillfern', sourceRole: 'assistant' });
+    today(5);
+    const fix = await env.h.correct({ id: left, about: 'user', relation: 'moved_to', value: 'Marrowgate', reason: 'changed' }, env.ctx());
+    await env.forget([fix.id]);
+    const line = async (): Promise<boolean> =>
+      [...buildFactsExport(await scanFacts(env.h.bus, env.ctx(), {}), { userId: ALICE, visibility: 'personal' }).values()]
+        .join('\n')
+        .includes('· Quillfern, North End (until');
+    expect(await line()).toBe(true);
+
+    expect((await env.sweep(36)).erased).toBe(1);
+    expect(eventsNamed(env.h.logs, 'memory_forgotten_erased').at(-1)?.bindings).toMatchObject({ waiting: 1 });
+    expect(await env.values()).toEqual(['Quillfern', 'Quillfern', 'Quillfern', 'Quillfern, North End']);
+    expect(await line()).toBe(true);
+
+    today(37);
+    await record({ ...home, value: 'Tinderbox', provenance: 'human', when: day(37).toISOString() });
+    expect((await env.sweep(37)).erased).toBe(3);
+
+    expect(await env.values()).toEqual(['Quillfern, North End', 'Tinderbox']);
+    expect(await line()).toBe(true);
+  });
+
   it.each([
     ['making the key', 'credentials:envelope-encrypt', {}],
     ['writing the note', 'storage:set', { when: keyStartsWith('memory:forgotten:') }],

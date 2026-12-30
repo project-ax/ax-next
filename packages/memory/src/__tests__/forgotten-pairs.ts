@@ -234,6 +234,11 @@ export function randomMemories(seed: number, count: number): { rows: StoredRow[]
         ]),
       };
     });
+    // A store ends a replaced row when what replaced it became true, but never before the row itself did.
+    for (const row of rows) {
+      const closer = rows.find((one) => one.id === row.closedBy);
+      if (closer !== undefined) row.until = row.when > closer.when ? row.when : closer.when;
+    }
     const said = Array.from({ length: 4 }, (): TwinCandidate => {
       const next = statement();
       if (below(3) === 0) next.value = `${next.value} ${pick(['in the summer', 'since May', 'with Sam'])}`;

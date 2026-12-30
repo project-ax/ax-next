@@ -503,8 +503,8 @@ function questionsOf({ about, slot, relation }: Folded): string[] {
  * One that Forget left open ({@link isCopyOf}) is another memory, and nobody
  * forgot it: "peanuts, shellfish" beside "peanuts". Only when it was over by
  * then is it an earlier wording. Over since the row that closed it was saved,
- * which is why this wants the `whole` memory. If that row is gone, it counts
- * as over.
+ * which is why this wants the `whole` memory. If that row is gone, since its
+ * own `until`: when what closed it became true, normally no later than that.
  */
 function copiesOf<T extends PriorRow & { recordedAt: string }>(
   forgotten: readonly T[],
@@ -514,7 +514,7 @@ function copiesOf<T extends PriorRow & { recordedAt: string }>(
 ): Map<T, T[]> {
   const savedAt = new Map(whole.map((row) => [row.id, Date.parse(row.recordedAt)]));
   const overSince = ({ closedBy, until }: T): number =>
-    closedBy === undefined ? Date.parse(until!) : (savedAt.get(closedBy) ?? -Infinity);
+    (closedBy === undefined ? undefined : savedAt.get(closedBy)) ?? Date.parse(until!);
   const all = groupBy(
     closed.map((row) => ({ row, value: fold(row), saved: Date.parse(row.recordedAt), over: overSince(row) })),
     ({ value }) => questionsOf(value),
