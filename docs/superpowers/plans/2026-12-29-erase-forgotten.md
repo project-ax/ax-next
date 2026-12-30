@@ -197,7 +197,7 @@ Model: standard, reviewed by the most capable. It deletes people's data.
 - Create: `packages/memory/src/erase.ts`
 - Modify: `packages/memory/src/{plugin,recall-receipts,changes,index}.ts`, `packages/channel-web/src/components/workspace/memory-copy.ts` and its tests
 - Create: `docs/runbooks/forgotten-memories.md`
-- Modify: `deploy/charts/ax-next/templates/hook-secret.yaml` (one line in its comment)
+- Modify: `deploy/charts/ax-next/templates/{hook-secret.yaml,_helpers.tpl}` (comments only), `packages/memory/src/{forgotten-notes,note-tool}.ts`
 - Test: `packages/memory/src/__tests__/{erase,changes,recall-receipts,surface}.test.ts`
 
 **Interfaces, produced in `erase.ts`:**
@@ -222,8 +222,15 @@ Rules:
 - Agents come from `agents:list-ids` (optional call, the same degradation). The context is `{ agentId, userId: 'system' }`. It calls no `agents:resolve` and acts as no person.
 - Snapshots are found with one `storage:list-prefix` per kind, read once per sweep and only when something is due. Each rewrite goes through `inWriteOrder` and reads the value again inside it. A value that can't be parsed is left alone and counted as failed.
 - In a receipt, a statement with an erased id goes, and a receipt with none left goes. In a change: `saved` and `fixed` go whole when any row in them is erased. A `forgot` stays as `{ id, at, kind, userId, before: [], erased: true }`: the after-chat pass needs to know when it happened (`sinceLastForget`), and nobody is shown it.
-- `agents:deleted`: delete the agent's notes, its key, and the snapshots that belong to it. Validate the payload like the stores do. Never throws.
+- `agents:deleted`: delete the agent's notes, its key, and the snapshots that belong to it. Validate the payload like the stores do. Never throws. An agent deleted while the sweep is at it leaves nothing either: the sweep remembers which were deleted meanwhile and cleans up again after its turn with that one, instead of making the delete wait.
 - Logs: `memory_forgotten_erased` (info: `agentId`, `erased`, `notes`, and `waiting`: how many due ones stay for now), `memory_erase_failed` (error: `agentId`, `stage`, error name only), `memory_erase_sweep` (info: the report).
+
+Before the first note is ever written (from Task 3's review, in `forgotten-notes.ts` unless named):
+- `toNote`: a field that is there with the wrong type makes the note unreadable (skipped and counted), also an optional one: `slot`, `overSlot`, `neverRight`, `valueWords`, `ownerUserId`, `claim.about`. Dropped silently, a claim would match anybody.
+- `deleteNotes`: list, keep the keys that start with the prefix exactly, delete each by key, then the agent's key. A store may match a prefix without regard to case, and these notes can't be made again. Snapshots are matched by the `agentId` inside them. A test for each with a store that ignores case.
+- The comment on `makeKey` says that it is safe on one host only, and the list in `deploy/charts/ax-next/templates/_helpers.tpl` (`validateHostReplicas`) names it with the sweep.
+- `observer.ts`: one test for rows that can't be read while notes can (the notes still count), one for the whole read failing after the first (nothing is closed, the error is reported).
+- `note-tool.ts`: `if (wasNeverRight(note, erased))` is enough; the two conditions before it are always true there.
 
 Copy, in `memory-copy.ts`:
 - `MEMORY_FORGET_HELPER`: `This memory will be removed from active results. It stays in History for 30 days, then it's erased for good. Past conversations do not change.`
@@ -238,7 +245,7 @@ Runbook, one short page in the project's voice, no jokes: what is erased and whe
   - `takes the older copies along`, and `leaves the one saved again on purpose`.
   - `a stop at any step is finished by the next sweep`: make each of the calls in steps 3 to 5 throw once, one test each; after a second sweep the text is nowhere, and a pass doesn't learn it again.
   - `Undo during the sweep wins`: reinstate the row between steps 4 and 5; it is open afterwards, with no note, and a pass can learn it.
-  - `one agent's failure doesn't stop the others`, `a deleted agent leaves no note, key or snapshot`, `does nothing without the hooks it needs`.
+  - `one agent's failure doesn't stop the others`, `a deleted agent leaves no note, key or snapshot`, also when it is deleted while the sweep is at it, `does nothing without the hooks it needs`.
   - `a chat goes on after its forgotten memory was erased`: the pass still skips the turns before the Forget.
   - `readMemoryChanges shows no erased change`.
 - [ ] **Step 2: Run them.** Expected: FAIL, module not found.
