@@ -141,8 +141,9 @@ describe('@ax/memory — memory:uncorrect', () => {
     const spy = vi.spyOn(harness.bus, 'call');
     await harness.uncorrect({ id: fixed, restore: target });
     const hooks = spy.mock.calls.map(([hook]) => hook);
-    expect(hooks).toContain(FACTS_REVERT_HOOK);
     expect(hooks).not.toContain(FACTS_RECORD_HOOK);
+    const reverts = spy.mock.calls.filter(([hook]) => hook === FACTS_REVERT_HOOK);
+    expect(reverts.map(([, , input]) => input)).toEqual([{ id: fixed, restore: [target], ownerUserId: ALICE }]);
   });
 
   it("on a personal agent, cannot undo somebody else's Fix", async () => {

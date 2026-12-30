@@ -787,7 +787,7 @@ export async function reinstateIds(
 export interface RevertResult {
   /** `[id]` when this call retracted it; `[]` means nothing moved at all. */
   reverted: string[];
-  /** `[restore]` when this call re-opened it. */
+  /** Those of `restore` this call re-opened, in the order asked, each once. */
   restored: string[];
   /** Ids whose closure CHANGED as a fallout — see {@link resettleSlotGroups}. */
   resettled: string[];
@@ -797,37 +797,41 @@ export interface RevertResult {
  * Undo a person's Fix (TASK-634) — the twin of the sqlite engine's
  * `revertIds`; see that docstring for the full rationale. In short, one
  * transaction: retract `id` (N) like a plain supersede, only if ACTIVE in
- * this tenant and owner scope and only while `restore` (O) is a row there (else
- * — or when `id === restore` — return all-empty, touching nothing); re-open O
- * iff N closed it or it is a never-true retraction, clearing `never_true`;
- * replay the chains of N and O. `RETURNING` is the authority on what each
- * UPDATE did.
+ * this tenant and owner scope and only while one of `restore` (each an O) is a
+ * row there (else — or when `restore` holds `id` — return all-empty, touching
+ * nothing); re-open each O iff N closed it or it is a never-true retraction,
+ * clearing `never_true`; replay the chains of N and every O. `RETURNING` is the
+ * authority on what each UPDATE did.
  */
 export async function revertIds(
   db: FactsDatabase,
   agentKey: string,
   id: string,
-  restore: string,
+  restore: readonly string[],
   at: string,
   ownerUserId?: string,
 ): Promise<RevertResult> {
   const nothing = (): RevertResult => ({ reverted: [], restored: [], resettled: [] });
-  if (id === restore) return nothing();
+  if (restore.includes(id)) return nothing();
 
   return db.transaction().execute(async (trx) => {
-    // Locked until this commits, so an erase of O running now is over first or
-    // waits for this. N before O, the order in which a Forget of N writes them:
-    // the other way round the two could deadlock.
+    // Locked until this commits, so an erase of an O running now is over first
+    // or waits for this. N before any O, the order in which a Forget of N writes
+    // them: the other way round the two could deadlock. The Os by id, whatever
+    // order they were asked in, so two Undos can't deadlock over them either.
     let lock = trx
       .selectFrom(TABLE)
       .select(['id', 'about', 'slot'])
-      .where('id', 'in', [id, restore])
+      .where('id', 'in', [id, ...restore])
       .where('agent_key', '=', agentKey)
-      .orderBy((eb) => eb('id', '=', restore))
+      .orderBy((eb) => eb('id', '<>', id))
+      .orderBy('id')
       .forUpdate();
     if (ownerUserId !== undefined) lock = lock.where('owner_user_id', '=', ownerUserId);
-    const restoreRow = (await lock.execute()).find((row) => row.id === restore);
-    if (restoreRow === undefined) return nothing();
+    const locked = new Map((await lock.execute()).map((row) => [row.id, row]));
+    // The caller's order, each id once, as the sqlite twin answers.
+    const restoreRows = [...new Set(restore)].flatMap((rowId) => locked.get(rowId) ?? []);
+    if (restoreRows.length === 0) return nothing();
 
     let retract = trx
       .updateTable(TABLE)
@@ -842,7 +846,7 @@ export async function revertIds(
     let reopen = trx
       .updateTable(TABLE)
       .set({ valid_end: INFINITY_SENTINEL, closed_by: null, never_true: null })
-      .where('id', '=', restore)
+      .where('id', 'in', [...restore])
       .where('agent_key', '=', agentKey)
       .where((eb) =>
         eb.or([
@@ -855,14 +859,14 @@ export async function revertIds(
         ]),
       );
     if (ownerUserId !== undefined) reopen = reopen.where('owner_user_id', '=', ownerUserId);
-    const reopened = await reopen.returning(['id']).execute();
-    const restored = reopened.length > 0 ? [restore] : [];
+    const reopened = new Set((await reopen.returning(['id']).execute()).map((row) => row.id));
+    const restored = restoreRows.map((row) => row.id).filter((rowId) => reopened.has(rowId));
 
     // Keyed structurally for the same reason as in `supersedeIds`.
     const groups = new Map<string, SlotGroup>();
-    // Both chains, whether or not O moved, like the sqlite twin: the replay
+    // Every chain, whether or not its O moved, like the sqlite twin: the replay
     // writes only what changes.
-    for (const row of [retracted[0]!, restoreRow]) {
+    for (const row of [retracted[0]!, ...restoreRows]) {
       if (row.slot === null || row.slot === PENDING_SLOT) continue;
       groups.set(JSON.stringify([row.about, row.slot]), { about: row.about, slot: row.slot });
     }

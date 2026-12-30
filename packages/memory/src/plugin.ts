@@ -1673,7 +1673,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           const raw = await bus.call<unknown, { reverted?: unknown; restored?: unknown } | null>(
             FACTS_REVERT_HOOK,
             ctx,
-            { id, restore, ...memoryReadScope(access) },
+            { id, restore: [restore], ...memoryReadScope(access) },
           );
           const result = requireEngineResult(raw, MEMORY_UNCORRECT_HOOK, FACTS_REVERT_HOOK);
           if (

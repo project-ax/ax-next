@@ -283,14 +283,14 @@ describe('a revert while something else changes the same rows', () => {
   });
 
   /** "Boston", which a Fix replaced with "Denver". */
-  async function fixed(): Promise<{ id: string; restore: string }> {
+  async function fixed(): Promise<{ id: string; old: string }> {
     const home = { about: 'user', relation: 'lives_in', slot: 'lives_in' };
     const old = await record({ statements: [{ ...home, value: 'Boston', when: JAN }] });
     const now = await record({
       statements: [{ ...home, value: 'Denver', when: '2023-02-01T00:00:00.000Z', provenance: 'human' }],
     });
     expect(now.records[0]!.closes).toEqual([old.records[0]!.id]);
-    return { id: now.records[0]!.id, restore: old.records[0]!.id };
+    return { id: now.records[0]!.id, old: old.records[0]!.id };
   }
 
   function revert(input: RevertInput): Promise<RevertOutput> {
@@ -314,8 +314,8 @@ describe('a revert while something else changes the same rows', () => {
   it('changes nothing when an erase takes the old row first', async () => {
     const fix = await fixed();
     await other.query('BEGIN');
-    await other.query('DELETE FROM memory_facts_v1 WHERE id = $1', [fix.restore]);
-    const undo = revert(fix);
+    await other.query('DELETE FROM memory_facts_v1 WHERE id = $1', [fix.old]);
+    const undo = revert({ id: fix.id, restore: [fix.old] });
     await untilOneWaits();
     await other.query('COMMIT');
 
@@ -329,16 +329,44 @@ describe('a revert while something else changes the same rows', () => {
     const fix = await fixed();
     await other.query('BEGIN');
     await other.query('UPDATE memory_facts_v1 SET valid_end = $2 WHERE id = $1', [fix.id, '2023-03-01T00:00:00.000Z']);
-    const undo = revert(fix);
+    const undo = revert({ id: fix.id, restore: [fix.old] });
     await untilOneWaits();
     await other.query('UPDATE memory_facts_v1 SET valid_end = $2, closed_by = NULL WHERE id = $1', [
-      fix.restore,
+      fix.old,
       '9999-12-31T23:59:59.999Z',
     ]);
     await other.query('COMMIT');
 
     expect(await undo).toEqual(nothing);
     expect((await recall({ about: 'user', limit: 10 })).statements.map((s) => s.value)).toEqual(['Boston']);
+  });
+
+  // Against an Undo that locks the old rows as they come: two of them, each
+  // holding one row and waiting for the other's.
+  it('locks several old rows in one order, whatever order they are asked in', async () => {
+    const artist = { about: 'user', relation: 'likes_artist' };
+    const old = await record({
+      statements: ['Khalid', 'Adele'].map((value) => ({ ...artist, value, when: JAN })),
+    });
+    const [first, second] = old.records.map((r) => r.id).sort() as [string, string];
+    const now = await record({
+      statements: [{ ...artist, value: 'Sade', when: '2023-02-01T00:00:00.000Z', provenance: 'human' }],
+    });
+    const id = now.records[0]!.id;
+    // Closed one after the other, so in the table `second` comes before `first`.
+    await bus.call<SupersedeInput, SupersedeOutput>('memory:facts:supersede', ctx, { ids: [second, first], by: id });
+
+    // The other Undo has the first row and goes on to the second. NOWAIT makes
+    // that an error at once if this one holds it.
+    const lock = 'SELECT 1 FROM memory_facts_v1 WHERE id = $1 FOR UPDATE NOWAIT';
+    await other.query('BEGIN');
+    await other.query(lock, [first]);
+    const undo = revert({ id, restore: [second, first] });
+    await untilOneWaits();
+    await other.query(lock, [second]);
+    await other.query('COMMIT');
+
+    expect(await undo).toEqual({ reverted: [id], restored: [second, first], resettled: [] });
   });
 });
 
