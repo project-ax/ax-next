@@ -179,8 +179,8 @@ const ANSWERED_MESSAGE =
   'The person had this taken out of memory, and you asked about it. If they said yes, call this again with asked: true.';
 /** The same where nobody here can: a scheduled task, an outsider, a member who isn't an owner. */
 const FOR_GOOD = {
-  forgotten: 'This was forgotten. Only an owner of this agent can have it remembered again.',
-  neverRight: 'This was marked as never right. Only an owner of this agent can have it remembered again.',
+  forgotten: 'This says something that was forgotten. Only an owner of this agent can have it remembered again.',
+  neverRight: 'This says something that was marked as never right. Only an owner of this agent can have it remembered again.',
 };
 
 /**

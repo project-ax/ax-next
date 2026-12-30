@@ -12,9 +12,10 @@ import {
   namesValue,
   relationKey,
   replacedCopiesOfForgotten,
+  saysGoneAgain,
   type PriorRow,
 } from '../twins.js';
-import { randomBelow, WAYS } from './forgotten-pairs.js';
+import { erased, keyedHide, randomBelow, WAYS } from './forgotten-pairs.js';
 
 /**
  * TASK-641 — an extracted statement that restates what the agent (or the
@@ -446,17 +447,31 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     [['partner', 'Rosa'], ['wife', 'Rosa'], ['wife', 'Rosa; she loves small surprises'], false, false],
     [['partner', 'Rosa'], ['wife', 'Rosa'], ['wife', 'Rosa'], false, false],
     // ...and under another one only when they said yes to it.
-    [['wife', 'Sam'], ['brother', 'Sam'], ['wife', 'Sam'], true, false],
-    [['wife', 'Sam'], ['brother', 'Sam'], ['wife', 'Sam Lee'], true, false],
+    [['allergic to', 'shellfish'], ['allergy', 'shellfish'], ['allergy', 'shellfish'], false, false],
     [['allergic to', 'shellfish'], ['allergy', 'shellfish'], ['food allergy', 'shellfish, severe'], true, false],
-    [['lives_in', 'Seattle'], ['home_city', 'Seattle'], ['lives_in', 'Seattle'], true, false],
+    [['allergic to', 'peanuts'], ['likes', 'peanuts'], ['snack', 'peanuts'], true, false],
+    // Under its own label it needs its own yes: they may have meant only the other.
+    [['allergic to', 'peanuts'], ['likes', 'peanuts'], ['allergic to', 'peanuts'], true, true],
+    [['wife', 'Sam'], ['brother', 'Sam'], ['wife', 'Sam'], true, true],
+    [['wife', 'Sam'], ['brother', 'Sam'], ['wife', 'Sam Lee'], true, true],
+    [['lives_in', 'Seattle'], ['home_city', 'Seattle'], ['lives_in', 'Seattle'], true, true],
+    [['lives_in', 'Seattle'], ['home_city', 'Seattle'], ['based in', 'Seattle'], true, true],
+    // Shown again itself, it isn't gone any more, for no label.
+    [['partner', 'Rosa'], ['partner', 'Rosa'], ['gift idea', 'silver earrings for Rosa'], false, false],
+    [['partner', 'Rosa'], ['Partner', 'ROSA'], ['trip with Rosa', 'Porto in May'], false, false],
+    [['lives_in', 'Seattle'], ['based in', 'Seattle'], ['flight', 'to Seattle on Friday'], false, false],
+    // A yes is less than that: it goes by what they were asked about.
+    [['allergy', 'tree nuts, not peanuts'], ['allergy', 'tree nuts, not peanuts'], ['allergy', 'peanuts'], false, true],
+    [['partner', 'Rosa'], ['wife', 'Rosa'], ['gift idea', 'silver earrings for Rosa'], true, false],
+    [['partner', 'Rosa'], ['partner', 'Rosa Lee'], ['gift idea', 'silver earrings for Rosa'], true, true],
     // Not when it says more than the note: that can turn the words round.
     [['allergic to', 'peanuts'], ['allergy', 'tree nuts, not peanuts'], ['allergy', 'peanuts'], true, true],
     [['home_city', 'Seattle'], ['lives_in', 'Denver, not Seattle'], ['lives_in', 'Seattle'], true, true],
     [['works at', 'Acme'], ['client', 'Globex'], ['client', 'Acme'], true, true],
     // A name in the label, which memory shows already, or they said yes to.
     [['partner', 'Rosa'], ['anniversary with Rosa', 'tenth'], ['anniversary with Rosa', 'eleventh'], false, false],
-    [['partner', 'Rosa'], ['partner', 'Rosa'], ['anniversary with Rosa', 'tenth'], true, false],
+    [['partner', 'Rosa'], ['partner', 'Rosa'], ['anniversary with Rosa', 'tenth'], false, false],
+    [['partner', 'Rosa'], ['wife', 'Rosa'], ['anniversary with Rosa', 'tenth'], true, false],
     [['partner', 'Rosa'], ['anniversary with Rosa', 'tenth'], ['tenth anniversary', 'with Rosa'], true, false],
     [['partner', 'Rosa'], ['anniversary with Rosa', 'tenth'], ['tenth anniversary', 'with Rosa, at the harbour'], true, false],
     // That is no reason for what only the rest of the note says...
@@ -472,6 +487,14 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     }
   });
 
+  it('one that is back says nothing for another that is not, nor for somebody else', () => {
+    const [trip, partner] = [say(['trip', 'Porto with Rosa']), say(['partner', 'Rosa'])];
+    const both = [forgotten(['partner', 'Rosa']), forgotten(['emergency contact', 'Rosa'])];
+    expect(saysGoneAgain('forgotten', trip, both, { shown: [partner] })).toBe(true);
+    expect(saysGoneAgain('forgotten', trip, both, { shown: [partner, say(['emergency contact', 'Rosa'])] })).toBe(false);
+    expect(saysGoneAgain('forgotten', trip, [both[0]!], { shown: [{ ...partner, about: 'user:bob' }] })).toBe(true);
+  });
+
   it('a label memory shows stays in use beside a yes to something else', () => {
     const inUse = { shown: [say(['anniversary with Rosa', 'tenth'])], answered: [say(['likes', 'tea'])] };
     expect(saysGoneAgain('forgotten', say(['anniversary with Rosa', 'eleventh']), [forgotten(['partner', 'Rosa'])], inUse)).toBe(false);
@@ -481,6 +504,16 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     expect(saysGoneAgain('neverRight', say(['lives in', 'Denver, not Seattle']), [wrong(['lives in', 'Seattle'])])).toBe(false);
     expect(saysGoneAgain('neverRight', say(['works at', 'Acme in Seattle']), [wrong(['lives in', 'Seattle'])])).toBe(true);
   });
+});
+
+it('saysGoneAgain knows what is back beside one forgotten before that, which is erased by now', () => {
+  const trip = { about: ME, relation: 'trip', value: 'Porto with Rosa and Sam' };
+  const [rosa, sam] = [agent('partner', 'Rosa'), agent('brother', 'Sam')];
+  const gone = (row: PriorRow): PriorRow => ({ ...row, until: '2026-09-28T00:00:00Z' });
+  const left = erased([gone(rosa), gone(sam)], keyedHide('k'));
+  const ask = (shown: PriorRow[]) => saysGoneAgain('forgotten', trip, [gone(rosa)], left, { shown, answered: [] });
+  expect(ask([rosa, sam])).toBe(false);
+  expect(ask([rosa])).toBe(true);
 });
 
 describe.each(WAYS)('hasForgottenTwin: a value the person forgot, when $way', ({ hasForgottenTwin }) => {

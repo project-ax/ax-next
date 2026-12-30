@@ -1793,7 +1793,10 @@ describe('a note and what the person asked for', () => {
       const { h, say } = await wasWrong('likes', 'tea');
       const routine = h.ctx({ conversationId: CONV, source: 'routine' });
       expect(await say('tea', { asked: true }, routine)).toEqual(
-        refusal(PREFIX + 'This was marked as never right. Only an owner of this agent can have it remembered again.'),
+        refusal(
+          PREFIX +
+            'This says something that was marked as never right. Only an owner of this agent can have it remembered again.',
+        ),
       );
     });
 
@@ -1888,6 +1891,57 @@ describe('a note and what the person asked for', () => {
       // It is a label in use now. Her name anywhere else is not.
       expect(await say('anniversary with Rosa', 'dinner at the harbour')).toEqual({ ok: true });
       expect(await say('trip with Rosa', 'Porto')).toEqual(asksThem);
+    });
+
+    it.each([
+      [false, false],
+      [false, true],
+      [true, false],
+      [true, true],
+    ])('what they had back needs no more questions (never right: %s, erased: %s)', async (neverTrue, erased) => {
+      const { h, ctx, say } = await isGone({ neverTrue, erased, relation: 'partner', value: 'Rosa' });
+      expect(await noteAfterAsking(h, { about: 'user', relation: 'partner', value: 'Rosa' }, ctx)).toEqual({ ok: true });
+      await aMoment();
+      await nextMessage(h.bus, ctx);
+
+      expect(await say('gift idea', 'silver earrings for Rosa')).toEqual({ ok: true });
+      expect(await say('trip with Rosa', 'Porto in May')).toEqual({ ok: true });
+      const routine = h.ctx({ conversationId: 'conv-routine', source: 'routine' });
+      expect(await say('dinner', 'with Rosa on Friday', {}, routine)).toEqual({ ok: true });
+
+      // Until they have it forgotten again.
+      const back = (await scanFacts(h.bus, ctx, {})).filter((r) => r.until === undefined && r.relation === 'partner');
+      expect(back).toHaveLength(1);
+      await h.forget({ ids: [back[0]!.id] });
+      await aMoment();
+      expect(await say('concert', 'with Rosa in June')).toEqual(refusal(FORGOTTEN));
+    });
+
+    it.each([false, true])('a yes to one thing is none to another with the same value (erased: %s)', async (erased) => {
+      const { h, ctx, say } = await isGone({ neverTrue: true, erased, relation: 'allergic to', value: 'peanuts' });
+      const { id } = await h.remember({ about: 'user', relation: 'likes', value: 'peanuts' });
+      await aMoment();
+      await h.forget({ ids: [id] });
+      await aMoment();
+      if (erased) await eraseForGood(h.bus, ctx, await takenBack(h.bus, ctx));
+      expect(await say('likes', 'peanuts', { asked: true })).toEqual(refusal(FORGOTTEN));
+      await nextMessage(h.bus, ctx);
+
+      expect(await say('allergic to', 'peanuts', { asked: true })).toEqual(refusal(NEVER_RIGHT));
+      expect(await say('likes', 'peanuts', { asked: true })).toEqual({ ok: true });
+      const open = (await scanFacts(h.bus, ctx, {})).filter((r) => r.until === undefined);
+      expect(open.map((r) => r.relation)).toEqual(['likes']);
+    });
+
+    it('nor is a yes to what was never forgotten one to what was', async () => {
+      const { h, ctx, say } = await isGone({ relation: 'partner', value: 'Rosa' });
+      expect(await say('emergency contact', 'Rosa', { asked: true })).toEqual(refusal(FORGOTTEN));
+      await nextMessage(h.bus, ctx);
+      expect(await say('partner', 'Rosa', { asked: true })).toEqual(refusal(FORGOTTEN));
+      expect(await say('emergency contact', 'Rosa', { asked: true })).toEqual({ ok: true });
+      // It was asked about now, so the next yes counts for it.
+      await nextMessage(h.bus, ctx);
+      expect(await say('partner', 'Rosa', { asked: true })).toEqual({ ok: true });
     });
 
     it('in a slot as well: "home_city" after "lives in"', async () => {
@@ -2229,7 +2283,7 @@ describe('a note and what the person asked for', () => {
         "the one asking doesn't look after this memory",
         { asked: true },
         { source: 'routine' },
-        PREFIX + 'This was marked as never right. Only an owner of this agent can have it remembered again.',
+        PREFIX + 'This says something that was marked as never right. Only an owner of this agent can have it remembered again.',
       ],
     ] as const)('is refused when %s, and the good memory stays', async (_label, extra, who, message) => {
       for (const mentioned of [false, true]) {
@@ -2381,7 +2435,7 @@ describe('a note and what the person asked for', () => {
     // Nor after another message: there was nobody here to ask.
     for (const extra of [{}, { asked: true }, { asked: true }]) {
       expect(await note(h, { ...about, value: 'Seattle', ...extra }, ctx)).toEqual(
-        refusal(PREFIX + 'This was forgotten. Only an owner of this agent can have it remembered again.'),
+        refusal(PREFIX + 'This says something that was forgotten. Only an owner of this agent can have it remembered again.'),
       );
       await nextMessage(h.bus, ctx);
     }

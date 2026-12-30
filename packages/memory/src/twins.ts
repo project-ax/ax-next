@@ -472,10 +472,13 @@ function isSameOrMore(one: Folded, other: Folded, commaAddsDetail: ReadonlySet<s
   return one.value === other.value || isFrontOf(other, one, slot === undefined || commaAddsDetail.has(slot));
 }
 
+function isTheSame(one: Folded, other: Folded): boolean {
+  return sameQuestion(one, other) && one.value === other.value;
+}
+
 /** Whether two say the very same about one thing, however it is spelled. */
 export function saysTheSame(a: TwinCandidate, b: TwinCandidate): boolean {
-  const [one, other] = [fold(a), fold(b)];
-  return sameQuestion(one, other) && one.value === other.value;
+  return isTheSame(fold(a), fold(b));
 }
 
 /**
@@ -937,10 +940,16 @@ function hasAllWordsOf(one: ForgottenNote, label: readonly string[], other: Forg
  * can't ask, so there a wrong match loses something for good.
  *
  * Each gone thing goes by itself, so with "Seattle" in use "Seattle, 98 Pine
- * Street" doesn't come back along with it. One in use answers for a thing when
- * it says all of it, and for everything in the note's value when it says all of
- * that. What memory shows does so only under the note's own label: "brother:
- * Sam" is no reason to let "wife: Sam" back.
+ * Street" doesn't come back along with it. One that memory shows again, under
+ * its own label and with its own value, isn't gone any more: with "partner:
+ * Rosa" back, "gift idea: earrings for Rosa" needs no question.
+ *
+ * Something else in use answers for a thing when it says all of it, and for
+ * everything in the note's value when it says all of that. What memory shows
+ * does so only under the note's own label: "brother: Sam" is no reason to let
+ * "wife: Sam" back. What they said yes to does so under any, except for a note
+ * with the gone thing's own label: a yes to "likes: peanuts" is none to
+ * "allergic to: peanuts".
  *
  * By its value alone, or outside a slot, it counts only when the note says all
  * of that too. Words around a value can turn it round: "tree nuts, not peanuts"
@@ -973,17 +982,28 @@ export function saysGoneAgain(
     isLabelInUse ||= isSameQuestion;
     const used = noteOf(one, plain);
     const isAllSaid = saysAllOf(now, used, COMMA_ADDS_DETAIL) || hasAllWordsOf(now, nowLabel, used);
-    return isAllSaid || (isSameQuestion && now.slot !== undefined) ? [{ one, isAllSaid }] : [];
+    return isAllSaid || (isSameQuestion && now.slot !== undefined) ? [{ one, isAllSaid, isSameQuestion }] : [];
   });
-  const answers = (other: ForgottenNote, hide: Hide, commaAddsDetail: ReadonlySet<string>): boolean =>
-    near.some(({ one, isAllSaid }) => {
+  const answers = (by: typeof near, other: ForgottenNote, hide: Hide, commaAddsDetail: ReadonlySet<string>): boolean =>
+    by.some(({ one, isAllSaid }) => {
       const used = noteOf(one, hide);
       return saysAllOf(used, other, commaAddsDetail) || (isAllSaid && hasAllWordsOf(used, labelWords(one, hide), other));
     });
-  const isValueInUse = answers(now, plain, COMMA_ADDS_DETAIL);
+  const answering = (by: typeof near) => ({ by, isValueInUse: answers(by, now, plain, COMMA_ADDS_DETAIL) });
+  const underAny = answering(near);
+  const underItsOwn = answering(near.filter(({ isSameQuestion }) => isSameQuestion));
+  // Read once, not once for each gone thing: a long note can say many again.
+  const shownAs = new Map<Hide, Folded[]>();
+  const isShown = (one: ForgottenNote, hide: Hide): boolean => {
+    const all = shownAs.get(hide) ?? shown.map((row) => fold(row, hide));
+    shownAs.set(hide, all);
+    return all.some((row) => isTheSame(row, one));
+  };
   return matchesAny(note, gone, erased, (said, one, hide) => {
+    const { by, isValueInUse } = sameQuestion(said, one) ? underItsOwn : underAny;
     if (!isAgain(said, one) || (isValueInUse && isAgain(said, one, []))) return false;
-    return !(isLabelInUse && holds(said.ownLabel, one.words)) && !answers(one, hide, said.commaAddsDetail);
+    if (isLabelInUse && holds(said.ownLabel, one.words)) return false;
+    return !answers(by, one, hide, said.commaAddsDetail) && !isShown(one, hide);
   });
 }
 

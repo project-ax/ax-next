@@ -1568,6 +1568,40 @@ describe('a fix to what the person took out of memory', () => {
     expect(await shown(env)).toEqual(['shellfish']);
   });
 
+  it.each([false, true])('one that was gone and is back gets none, until it is gone again (never right: %s)', async (neverTrue) => {
+    const env = await setup();
+    const gone = await row(env, 'Rosa', 'human', { relation: 'partner' });
+    await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [gone], neverTrue, ownerUserId: ALICE });
+    await aMoment();
+    const back = await row(env, 'Rosa', 'human', { relation: 'partner' });
+    const id = await row(env, 'Porto in May', 'agent', { relation: 'trip' });
+    const fix = async (old: string, value: string) => {
+      const [now] = (await scanFacts(env.h.bus, env.ctx(), {})).filter((r) => isOpen(r) && r.relation === 'trip');
+      return env.fix({ recallId: await search(env, old), id: now?.id ?? id, value, reason: 'changed' });
+    };
+    expect(await fix('Porto', 'Porto with Rosa')).toEqual(CORRECTED);
+
+    await env.h.forget({ ids: [back] });
+    await aMoment();
+    expect(await fix('Porto', 'Lisbon with Rosa')).toEqual(ASK_AGAIN);
+  });
+
+  it('a yes to one thing is none to another with the same value', async () => {
+    const env = await setup();
+    const wrong = await row(env, 'peanuts', 'human', { relation: 'allergic to' });
+    await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [wrong], neverTrue: true, ownerUserId: ALICE });
+    await env.h.forget({ ids: [await row(env, 'peanuts', 'human', { relation: 'likes' })] });
+    await aMoment();
+    const likes = await row(env, 'almonds', 'agent', { relation: 'likes' });
+    const allergy = await row(env, 'pollen', 'agent', { relation: 'allergic to' });
+    const fix = async (old: string, id: string) =>
+      env.fix({ recallId: await search(env, old), id, value: 'peanuts', reason: 'changed' });
+    expect(await fix('almonds', likes)).toEqual(ASK_AGAIN);
+    await nextMessage(env.h.bus, env.ctx());
+    expect(await fix('pollen', allergy)).toEqual(ASK_IF_RIGHT);
+    expect(await fix('almonds', likes)).toEqual(CORRECTED);
+  });
+
   // The label stays as it is, and memory shows it.
   it('but not for a name in the label of the memory it corrects, unless the new value adds to it', async () => {
     const env = await setup();

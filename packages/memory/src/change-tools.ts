@@ -467,7 +467,7 @@ export async function registerMemoryFix(
     // What they took out of memory doesn't come back by way of a fix either:
     // the agent asks first, as for a note. Not about what is in use, which may
     // only be spelled another way. That counts the memory to correct, also when
-    // this fix has closed it and is called again to finish.
+    // this fix has closed it, as never right even, and is called again to finish.
     const note = { about: old.about, relation: old.relation, value, ...(slot !== null ? { slot } : {}) };
     const hidden = retractedRementionRows(rows, rows);
     const shown = rows.filter((r) => r === row || (r.until === undefined && !hidden.has(r)));
@@ -482,13 +482,11 @@ export async function registerMemoryFix(
         return { ...refused, message: `${NOT_CHANGED} ${ASK_FIRST.unknown}` };
       }
       const isForgottenValue = saysGoneAgain('forgotten', note, rows, erased, inUse);
-      // The memory to correct may be marked never right by this very fix.
-      const others = rows.filter((r) => r !== row);
       if (
         isForgottenValue ||
         neverRight ||
         wasNeverRight(note, erased) ||
-        saysGoneAgain('neverRight', note, others, erased, inUse)
+        saysGoneAgain('neverRight', note, rows, erased, inUse)
       ) {
         askFirst.refused(ctx, note);
         throw new MemoryToolRefusal(FIX, isForgottenValue ? ASK_FIRST.forgotten : ASK_FIRST.neverRight, 'forbidden');
