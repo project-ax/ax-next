@@ -586,10 +586,12 @@ Needs `security-checklist`.
 export interface PassDeps {
   /** One call. Throws what the provider throws, and `Unusable` when the answer was cut off or refused. */
   ask(prompt: Prompt): Promise<string>;
+  /** What this person has left today when the pass starts, at least 1. */
+  callsLeft: number;
   now(): Date;
   signal: AbortSignal;
 }
-/** `more`: memories are waiting, beyond the 400 of this pass or because nobody got to them (`open`). The counts are for the log. */
+/** `more`: memories are waiting, beyond the 400 of this pass or its share of the day's calls, or because nobody got to them (`open`). The counts are for the log. */
 export function sortPages(bus: HookBus, ctx: AgentContext, access: MemoryAccess, deps: PassDeps): Promise<{ more: boolean; filed: number; written: number }>;
 
 // pages-names.ts, taken out of `nameStands`, which asks the same
@@ -601,19 +603,21 @@ export function wasTakenFrom(thing: PageThing, rows: PageRows): boolean;
 
 The pass:
 1. Read the document **first**, then all rows (`readAllRows`), which serve the whole pass. None for this audience: save an empty one. Every later save goes through `changePagesDoc`, and does nothing when the document is gone or is for another audience by then. Then one `without`, also when no id is gone: ids of the document just read that no row has were erased, and it parts the things whose name doesn't stand. It comes right after the rows are read, before any call to a model: a memory forgotten in between would count as live there, leave with its sentence, and have no words in Recently forgotten. In the other order, a correction saved between the two reads would look erased. `fresh` and `typed` are read here, once: after the check another name may no longer stand, and that thing is for the next pass.
-2. **Check** the newest 400 of `fresh`, and all of `typed`, 38 to a call. The first 38 go alone: a model that isn't there, or talks nonsense, then costs one chunk and not four. Off the page: `private`, `daily`, on a shared agent also `nowhere`, and every refused one. Of the typed ones, which a person put there, only the `private` ones and the refused ones (`checkedTyped`). All typed ones with the same words go to one `checkedTyped` call, or half of what one sentence was saved as could stay on the page. So they are one item of `askEach`: `private` when one of them is, and unanswered until all have an answer. As items of their own, one of them could be open in every pass, and the others would wait for it for good.
+2. **Check** the newest 400 of `fresh`, and all of `typed`, 38 to a call. The first 38 go alone: a model that isn't there, or talks nonsense, then costs one chunk and not four. It takes no new chunk once it has made 2/5 of `callsLeft`: the others wait like those beyond the 400, and `more` is true. The first save comes only after step 3. A pass that uses up the day before it saves nothing, and the next one starts with the same notes. The first chunk always goes. Off the page: `private`, `daily`, on a shared agent also `nowhere`, and every refused one. Of the typed ones, which a person put there, only the `private` ones and the refused ones (`checkedTyped`). All typed ones with the same words go to one `checkedTyped` call, or half of what one sentence was saved as could stay on the page. So they are one item of `askEach`: `private` when one of them is, and unanswered until all have an answer. As items of their own, one of them could be open in every pass, and the others would wait for it for good.
 3. **A home** for each one that may show:
    - It replaced a memory that is in a thing with a name (`old.closedBy === id`): that thing. No call. In one without a name it would show nowhere, and be sorted again in the next pass.
-   - Otherwise `HOME`, 60 to a call, against every thing that shows. One with nothing of its own live is among them only when nothing was taken away from it (`wasTakenFrom`). Its name can hold a forgotten word, which would go to the model, and what is filed there would be sorted twice. The same for `ASIDE` in step 4. `says` is the first two sentences that show, or the two newest memories, 120 characters each. No things yet: skip it.
+   - Otherwise `HOME`, 60 to a call, against every thing that shows. One with nothing of its own live is among them only when nothing was taken away from it (`wasTakenFrom`). Its name can hold a forgotten word, which would go to the model, and what is filed there would be sorted twice. The same for `ASIDE` in step 4. `says` is the first two sentences that show, or the two newest memories, 120 characters each. No things yet: skip it. When an `askEach` here throws `Unusable`, all its notes go to `GROUP`. The list of things is in every one of these calls, the harmless one too, so one thing that the model refuses or that confuses it looks like a broken model, in every pass. `GROUP` has no such list, and finds a thing by its name. If the model is really down, `GROUP` throws next, and nothing is saved.
    - What gets `null` or is refused goes to one `GROUP` call. A name a thing already has is that thing. The new ones get a topic with `TOPIC`, 40 things to a call, each with its newest 60 notes. No name or no topic in the end: `'search'`.
    - Save (`fileNew`).
-4. **Off the page**: one that replaced a memory of a thing with a name goes with that thing, again without a call. The others: `ASIDE`, 45 to a call, against every thing that shows. An answer: `{ thing, aside: true }`. `null` or refused: `'search'`. Save.
+4. **Off the page**: one that replaced a memory of a thing with a name goes with that thing, again without a call. The others: `ASIDE`, 45 to a call, against every thing that shows. An answer: `{ thing, aside: true }`. `null` or refused: `'search'`. `Unusable`, for the same reason as `HOME`: `'search'` for all its notes. Save.
 5. **Write** each thing in `toWrite` from its live own memories, the newest 60, oldest first; older ones count as `left`. `Unusable` gets one more try, with the reason and with `last`. Refused again: `written(…, undefined)`, and the memories show as they are. Save each thing as it is done, so the page fills up.
 6. **Look** at the things just written that have more than four own memories, and at those where a typed sentence passed the check beside another one. 12 to a call. One with a fault is written once more, with `why` and with `last`, and that answer stands. When it can't be used, the memories show as they are: better that than two sentences that disagree.
 
 **Refused and open** part ways right after each `askEach`. A refused one (`without`) goes on as above: off the page after `CHECK`, to `GROUP` after `HOME`, `'search'` after `GROUP`, `TOPIC` and `ASIDE`. An open one (`open`) is out of this pass: no later call has it, and `fileNew` doesn't get it. So it has no place in the document and is `fresh` in the next pass. With an open thing of `TOPIC`, all its notes are. A typed one that is open stays typed. After any of these, `more` is true. In `LOOK`, both mean that nothing was found wrong, and `more` stays as it is.
 
 So `more` ends: a pass that gets to its end has given at least one waiting memory a place, or taken one off `typed`. Each `askEach` settles one of its items, and what one step settles is what the next one asks about.
+
+`Unusable` from any other `askEach` stops the pass, and so does every error that isn't `Unusable`, from any call.
 
 Each `askEach` gets a harmless item, the same for all: one made-up note ("office plant: stands by: the window") for `CHECK`, `HOME`, `GROUP` and `ASIDE`, and a thing made of it for `TOPIC` (its name and that note) and `LOOK` (one sentence on that note). It is never filed, counted or logged. In `HOME` and `ASIDE`, `null` is an answer too.
 
@@ -630,6 +634,8 @@ At most 4 calls at a time. Before every call, and inside every change to the doc
   - `a refused note goes to search only`, and the others are sorted. Also when it is the only new one: the pass ends, and the next has nothing to do.
   - `four refused notes are not a broken model`: four new ones, and the model refuses every call with one of them in it. All four are search only, the pass ends, and the next has nothing to do. The harmless note is in no document.
   - `400 new notes, three refused`: the 50th, 200th and 350th are each about something of their own, the others about ten things in turn, and the model refuses every `GROUP` call with one of them in it. After the first pass `more` is true, 364 have a place, and none is in `loose`. After the second `more` is false, the 397 others are in their things, and the three are in `loose`.
+  - `16 of 400 refused in CHECK`: every 25th from the 13th on, with `callsLeft: 150`. The first save comes before the 150th call, and has things in it. The pass answers `more: true`.
+  - `a thing the model stumbles over`: it refuses every prompt that has the name of one certain thing in it. Three new notes, about another thing that is there, about a new one, and a private one. After one pass the first is in its thing and the second in a new one, the private one is in `loose`, and `more` is false. When the model answers nothing at all after `CHECK`, the pass stops, and the document is what it was.
   - `sentences that disagree are written once more`: `LOOK` answers `clash` for a thing of five. Two `WRITE` calls for it, the second one's text has the reason, and there is no third.
   - `someone forgets while it is written`: during `WRITE`, `memory:forget` one of its memories. The sentence doesn't show. Undo: it does.
   - `someone saves while it is written`: the typed sentence is still there afterwards. Also when they save just before the pass reads the document (`beforeNextGet`): with the two reads of step 1 the other way round, this fails.
@@ -677,7 +683,7 @@ Rules:
 - One pass for an agent, two in a host, the others in line in the order they came. Nothing starts when the host does: a sort begins with a change or a visit, so a deploy doesn't start them all.
 - The pass runs under a context of its own, `makeAgentContext({ sessionId: 'memory-pages', agentId, userId, logger })` with the user of the last call, never the chat's own: a chat in a shared channel may read less. `resolveMemoryAccess` first; when that refuses, the pass is over.
 - A call is `bus.call(modelHook, ctx, { model, system, messages: [{ role: 'user', content: user }], maxTokens: 16_000, reasoningEffort: 'low' })`. Any `stopReason` but `end_turn` is `Unusable`: the answer was cut off (`max_tokens`) or refused (`unknown`).
-- Calls are counted for each person and UTC day, over all their agents, in memory. At `callsPerDay` the pass ends, and that person starts none until the next day.
+- Calls are counted for each person and UTC day, over all their agents, in memory. A pass gets what is left when it starts as `callsLeft`, and none starts without any. At `callsPerDay` the pass ends, and that person starts none until the next day.
 - `working` from `now` or the start of a pass until its end. `stopped` when a call or a store failed, until a later pass gets an answer. A day's limit of ours is `idle`. With no `storage:*` or no model hook, `soon` and `now` do nothing and the state is `stopped`.
 - Logs: `memory_pages_pass` (info: `agentId`, `calls`, `filed`, `written`, `ms`), `memory_pages_stopped` (warn: `agentId` and the codes `faultLogFields` gives).
 - `shutdown` clears the timers, aborts, and waits at most 5 seconds.
@@ -690,6 +696,7 @@ Rules:
   - `no key`: the hook throws `no-anthropic-credential`. One call, `stopped`, the log line has the code and no text. `now` within the minute makes no call. After it, with a key: `idle`, sorted.
   - `a model that talks nonsense`: 3 calls for 100 memories, the last about the harmless note, `stopped`, and not one memory has lost its chance: with a good model, all are sorted.
   - `a limit for each person`: with `callsPerDay: 5`, two agents of Alice make 5 calls together, and Bob can still sort the one she shares with him. The next day hers go on.
+  - `hands over what is left`: with a stand-in for `sortPages` and `callsPerDay: 100`. The pass of Alice's first agent gets `callsLeft: 100` and makes 90 calls, that of her second gets 10, Bob's 100. After ten more of hers, none of her agents starts. The next day it is 100 again.
   - `its context is its own`: started from a chat with `audience: 'shared'` and `source: 'external'`, the call's context has neither, and a private memory is sorted too.
   - `a deleted agent`: `drop` and `deletePagesDoc` while a call is out. When it answers, there is no document and no further call. The same when they come before the pass's first save.
   - `shutdown in the middle of a call` is over within 5 seconds, and nothing is written after it.
