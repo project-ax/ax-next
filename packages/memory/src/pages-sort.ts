@@ -9,6 +9,7 @@ import {
   newestFirst,
   placesIn,
   shown,
+  toWriteFrom,
   workIn,
   written,
   type Home,
@@ -372,22 +373,12 @@ async function putAside(pass: Pass, notes: readonly ExportFact[]): Promise<void>
 // What does its page say?
 
 /**
- * Its live own memories, newest first. Without those a person typed that nobody
- * has checked yet: only some see them, and their words could get into a sentence
- * on other memories, which all see.
- */
-function toWriteFrom(pass: Pass, thing: PageThing): string[] {
-  const unchecked = new Set(pass.doc.typed);
-  return newestFirst(ownIn(thing).filter((id) => pass.rows.live.has(id) && !unchecked.has(id)), pass.rows);
-}
-
-/**
  * `fault`: what is wrong with the sentences it has. Then there is one try, else
  * two. Without a usable answer its memories show as they are.
  */
 async function writeThing(pass: Pass, id: string, fault?: string): Promise<void> {
   const thing = pass.doc.things.find((one) => one.id === id);
-  const seen = thing === undefined ? [] : toWriteFrom(pass, thing);
+  const seen = thing === undefined ? [] : toWriteFrom(pass.doc, thing, pass.rows);
   if (thing === undefined || seen.length === 0) return;
   const notes = notesOf(pass, seen.slice(0, MOST_NOTES)).reverse();
   const attempt = async (sentBack?: string, last?: true): Promise<Written | Unusable> => {
@@ -413,7 +404,7 @@ async function lookAgain(pass: Pass, passed: ReadonlySet<string>): Promise<void>
       text === undefined || ids.some((id) => unchecked.has(id)) ? [] : [{ text, notes: notesOf(pass, ids) }],
     );
     const isDue = pass.written.has(thing.id)
-      ? toWriteFrom(pass, thing).length > 4
+      ? toWriteFrom(pass.doc, thing, pass.rows).length > 4
       : sentences.length > 1 && sentences.some(({ notes }) => notes.some(({ id }) => passed.has(id)));
     return isDue && sentences.length > 0 ? [{ id: thing.id, name: thing.name, sentences }] : [];
   });

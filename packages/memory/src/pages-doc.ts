@@ -254,6 +254,22 @@ export function shown(thing: PageThing, rows: PageRows): ShownThing | undefined 
   };
 }
 
+/**
+ * What a model may write about: the thing's live own memories, newest first.
+ *
+ * Not from one a person typed that nobody has checked. Only some see it until
+ * then, and its words could get into a sentence on other memories, which all
+ * see. The sentence it is in stays as it is, so what else is in there waits too.
+ */
+export function toWriteFrom(doc: PagesDoc, thing: PageThing, rows: PageRows): string[] {
+  const isLive = (id: string): boolean => rows.live.has(id);
+  const waiting = new Set(doc.typed);
+  for (const { ids } of thing.sentences) {
+    if (ids.every(isLive) && ids.some((id) => waiting.has(id))) for (const id of ids) waiting.add(id);
+  }
+  return newestFirst(ownIn(thing).filter((id) => isLive(id) && !waiting.has(id)), rows);
+}
+
 /** `fresh`: newest first. `toPart` and `toWrite`: ids of things. */
 export function workIn(
   doc: PagesDoc,
@@ -263,14 +279,20 @@ export function workIn(
   const toPart = doc.things.filter((thing) => !nameStands(thing, rows));
   const others = doc.things.filter((thing) => !toPart.includes(thing));
   const placed = new Set(placesIn({ ...doc, things: others }));
-  // Written before one of its memories came back, or went.
-  const isHalfLive = ({ ids }: Sentence): boolean => ids.some(isLive) && !ids.every(isLive);
+  /** New ones, and those of a sentence that was written before one of its memories came back, or went. */
+  const unwritten = (thing: PageThing): string[] => [
+    ...thing.unseen,
+    ...thing.sentences.flatMap(({ ids }) => (ids.every(isLive) ? [] : ids)),
+  ];
   return {
     fresh: newestFirst([...rows.live].filter((id) => !placed.has(id)), rows),
     typed: doc.typed.filter(isLive),
     toPart: toPart.map((thing) => thing.id),
     toWrite: others
-      .filter((thing) => thing.unseen.some(isLive) || thing.sentences.some(isHalfLive))
+      .filter((thing) => {
+        const can = new Set(toWriteFrom(doc, thing, rows));
+        return unwritten(thing).some((id) => can.has(id));
+      })
       .map((thing) => thing.id),
   };
 }

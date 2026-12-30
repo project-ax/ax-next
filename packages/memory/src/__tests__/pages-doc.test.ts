@@ -18,6 +18,7 @@ import {
   takenBack,
   unforgot,
   without,
+  toWriteFrom,
   workIn,
   written,
   type Home,
@@ -165,6 +166,35 @@ describe('what there is to do', () => {
   it('typed ones wait for their check only while they are live', () => {
     const typed = { ...doc, typed: ['c', 'd'] };
     expect(workIn(typed, open({ forgotten: ['c'] }))).toEqual({ ...NOTHING, typed: ['d'] });
+  });
+
+  it('nothing is written from a typed one before its check', () => {
+    const more = [row('e', 5, 'fellside | seats | twelve'), row('f', 6, 'fellside | plan | gold')];
+    const alone = { ...docOf({ ...thing, unseen: ['e'] }), typed: ['e'] };
+    // A thing with nothing else to write would come up in every pass.
+    expect(workIn(alone, open({}, more.slice(0, 1)))).toEqual({ ...NOTHING, typed: ['e'] });
+    expect(workIn({ ...alone, typed: [] }, open({}, more.slice(0, 1)))).toEqual({ ...NOTHING, toWrite: ['fellside'] });
+
+    const beside = { ...docOf({ ...thing, unseen: ['e', 'f'] }), typed: ['e'] };
+    expect(workIn(beside, open({}, more))).toEqual({ ...NOTHING, typed: ['e'], toWrite: ['fellside'] });
+    expect(toWriteFrom(beside, beside.things[0]!, open({}, more))).toEqual(['f', 'd', 'c', 'b', 'a']);
+  });
+
+  it('nor from the others in its sentence, which stays as it is', () => {
+    const typed = { ...docOf({ ...thing, unseen: ['e'] }), typed: ['a'] };
+    const more = [row('e', 5, 'fellside | seats | twelve')];
+    const from = toWriteFrom(typed, thing, open({}, more));
+    expect(from).toEqual(['d', 'c']);
+    const next = written(typed, 'fellside', ['e', ...from], { sentences: [{ text: 'New.', ids: ['e', 'c'] }], left: ['d'], over: false }, open({}, more));
+    expect(show(next, open({}, more))!.sentences.map(({ text }) => text)).toEqual(['Fellside renews in March.', 'New.']);
+
+    // It doesn't show once one of them is forgotten. Then the other is written, but not a typed one.
+    const without = (id: string) => open({ forgotten: [id] });
+    const half = { ...doc, typed: ['a'] };
+    expect(toWriteFrom(half, thing, without('a'))).toEqual(['d', 'c', 'b']);
+    expect(workIn(half, without('a'))).toEqual({ ...NOTHING, toWrite: ['fellside'] });
+    expect(toWriteFrom(half, thing, without('b'))).toEqual(['d', 'c']);
+    expect(workIn(half, without('b'))).toEqual({ ...NOTHING, typed: ['a'] });
   });
 });
 

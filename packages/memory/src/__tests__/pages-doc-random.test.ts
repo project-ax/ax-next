@@ -13,6 +13,7 @@ import {
   takenBack,
   unforgot,
   without,
+  toWriteFrom,
   workIn,
   written,
   type Home,
@@ -115,6 +116,8 @@ const tally = {
   undoneAfterCheck: 0,
   /** A memory gave a name, and was taken back or put elsewhere before it was filed. */
   namedByOneThatNeverCame: 0,
+  /** A write left out one that waits for its check. */
+  leftOutUnchecked: 0,
   /** Forgotten ones that kept their place when their thing was parted. */
   keptPlace: 0,
   /** Of these, the ones an Undo brought back. */
@@ -384,7 +387,11 @@ function live(seed: number, changes: number): void {
       typed: pages.typed.filter((id) => isLive.has(id)).sort(),
       toPart: toPart.map((t) => t.id).sort(),
       toWrite: others
-        .filter((t) => anyLive(t.unseen) || t.sentences.some((s) => anyLive(s.ids) && !s.ids.every((id) => isLive.has(id))))
+        .filter((t) => {
+          const broken = t.sentences.filter((s) => !s.ids.every((id) => isLive.has(id))).flatMap((s) => s.ids);
+          // One that a person typed waits for its check.
+          return anyLive([...t.unseen, ...broken].filter((id) => !pages.typed.includes(id)));
+        })
         .map((t) => t.id)
         .sort(),
     };
@@ -438,6 +445,19 @@ function live(seed: number, changes: number): void {
     const goes = pages.things.filter((t) => toPart.includes(t.id)).flatMap((t) => parting(t, next.things.find((one) => one.id === t.id), rows));
     step(`part ${toPart.length} things, and ${goes.join() || 'nothing'} goes`, next, goes);
   };
+  /**
+   * All that is live, but nothing a person typed that waits for its check, nor what shows in one sentence with it.
+   * No history here has a checked one in such a sentence. `pages-doc.test.ts` does.
+   */
+  const mayWrite = (t: PageThing, rows: PageRows): string[] => {
+    const ids = toWriteFrom(pages, t, rows);
+    const waits = pages.typed.filter((id) => rows.live.has(id));
+    const kept = t.sentences.filter((s) => s.ids.every((id) => rows.live.has(id)) && s.ids.some((id) => waits.includes(id))).flatMap((s) => s.ids);
+    if (own(t).some((id) => waits.includes(id))) tally.leftOutUnchecked += 1;
+    const expected = own(t).filter((id) => rows.live.has(id) && !waits.includes(id) && !kept.includes(id));
+    hold([...ids].sort().join() === expected.sort().join(), () => `${ids.join()} may be written, and not ${expected.join()}`);
+    return ids;
+  };
   const ask = (job: Out): void => {
     if (job.kind === 'file') {
       partWhatTells(job.rows);
@@ -449,7 +469,7 @@ function live(seed: number, changes: number): void {
       const { toWrite } = workIn(pages, job.rows);
       const due = can.filter((t) => toWrite.includes(t.id));
       const t = due.length > 0 && !maybe(4) ? pick(due) : can.length > 0 ? pick(can) : undefined;
-      job.asked = t === undefined ? { ids: [] } : { ids: own(t).filter((id) => job.rows.live.has(id)), thing: t.id };
+      job.asked = t === undefined ? { ids: [] } : { ids: mayWrite(t, job.rows), thing: t.id };
     }
     steps.push(`the ${job.kind} asks about ${job.asked.ids.join() || 'nothing'}`);
   };
@@ -733,7 +753,7 @@ function live(seed: number, changes: number): void {
     if (typed.length > 0) checked(typed, some(typed, 3));
     if (fresh.length > 0) file(fresh, rows, true);
     for (const id of workIn(pages, rows).toWrite) {
-      write(id, own(pages.things.find((t) => t.id === id)!).filter((one) => rows.live.has(one)), rows);
+      write(id, mayWrite(pages.things.find((t) => t.id === id)!, rows), rows);
     }
   };
 
@@ -798,5 +818,6 @@ describe('whatever happens in between', () => {
     expect(tally.undoneBeforeCheck).toBeGreaterThan(500);
     expect(tally.undoneAfterCheck).toBeGreaterThan(400);
     expect(tally.namedByOneThatNeverCame).toBeGreaterThan(30);
+    expect(tally.leftOutUnchecked).toBeGreaterThan(50);
   });
 });

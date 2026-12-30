@@ -302,6 +302,8 @@ export function shown(thing: PageThing, rows: PageRows): ShownThing | undefined;
 export function nameStands(thing: PageThing, rows: PageRows): boolean;
 /** `fresh`: newest first. `toPart` and `toWrite`: ids of things. */
 export function workIn(doc: PagesDoc, rows: PageRows): { fresh: string[]; typed: string[]; toPart: string[]; toWrite: string[] };
+/** What a model may write about, newest first. */
+export function toWriteFrom(doc: PagesDoc, thing: PageThing, rows: PageRows): string[];
 
 // changes: each answers a new document
 export type Home = { thing: string; aside?: true } | { name: string; topic: TopicId } | 'search';
@@ -346,7 +348,9 @@ What shows (`shown`):
 
 `lost` is for what no row can tell later. `without` and `takenBack` set it when they take any memory out, and `fileNew` for a thing with a new name when one of the memories it was made from isn't let in. Only `takenBack` of a memory still in `typed` doesn't: the name is older than that one. Nothing clears it but parting, because nothing can tell that the name is harmless by now.
 
-`workIn`: `fresh` is every live memory with no place, and those of the things in `toPart` (things whose name doesn't stand). `typed` is those of `doc.typed` that are live. `toWrite` is every other thing with a live id in `unseen`, or with a sentence of which only some memories are live.
+`workIn`: `fresh` is every live memory with no place, and those of the things in `toPart` (things whose name doesn't stand). `typed` is those of `doc.typed` that are live. `toWrite` is every other thing with a live id in `unseen`, or with a sentence of which only some memories are live. Only ids that `toWriteFrom` has count, or a thing with nothing but unchecked ones would come up in every pass.
+
+`toWriteFrom` (from Task 8): the live own memories of a thing, but none that is still in `typed`, and none that stands in one sentence with such a one while that sentence shows. So the sentence stays as the person typed it until the check, also when it stands on a checked memory too. That happens: a correction is saved as two memories, one of them is forgotten, a pass checks the other and stops before it writes, and Undo brings the one back.
 
 The changes. In all of them: a thing that isn't there any more changes nothing, and the next pass takes its memories. **A sentence never loses only some of its memories: when one leaves, the sentence goes and the others move to `unseen`.** Only ids with a place are in `typed`. A pass hands in the rows it read at its start, so people have changed things since: an id those rows don't know was saved later, and is neither live nor replaced; and *replaced* means closed by a memory that isn't in `undone`, or an Undo pressed while a model writes would lose the old sentence.
 - `partThings`: the name becomes `''`, and all leave but the forgotten ones; what is live is sorted again. **What was forgotten keeps its place until it is erased**, with the sentences that stand only on such ones, because Recently forgotten has words only for what was on a page. One in `aside` stays in `aside`: nobody has checked it, so it has no words there. Replaced and never-right ones leave too: that list never has them, and after their own Undo the next pass files them. With nothing forgotten in it the thing goes. A "Forget all of" entry with the name goes too, here and not only in `without`, or it would keep a word that was erased. Recently forgotten then lists what is left of it one by one. The price: the Undo of a Forget that parted its thing comes back with the next pass, not at once.
@@ -611,7 +615,7 @@ The pass:
    - What gets `null` or is refused goes to one `GROUP` call. A name a thing already has is that thing. The new ones get a topic with `TOPIC`, 40 things to a call, each with its newest 60 notes. No name or no topic in the end: `'search'`.
    - Save (`fileNew`).
 4. **Off the page**: one that replaced a memory of a thing with a name goes with that thing, again without a call. The others that `CHECK` answered: `ASIDE`, 45 to a call, against every thing that shows. An answer: `{ thing, aside: true }`. `null` or refused: `'search'`. No things yet: `'search'`, without a call. `Unusable`, for the same reason as `HOME`: `'search'` for all its notes. Save after each chunk.
-5. **Write** each thing in `toWrite` from its live own memories, the newest 60, oldest first; older ones count as `left`. Not from those still in `typed`: only some see them until they are checked, and their words could get into a sentence on other memories, which all see. A thing with nothing else is skipped. `Unusable` gets one more try, with the reason and with `last`. Refused again: `written(…, undefined)`, and the memories show as they are. Save each thing as it is done, so the page fills up.
+5. **Write** each thing in `toWrite` from its live own memories, the newest 60, oldest first; older ones count as `left`. Only what `toWriteFrom` answers for the document as it is when that thing's turn comes: one that passed the check in this pass is written like any other. Not from those still in `typed`: only some see them until they are checked, and their words could get into a sentence on other memories, which all see. When nothing is left to write about, because somebody has taken it back meanwhile, the thing is skipped, and `more` stays as it is. `Unusable` gets one more try, with the reason and with `last`. Refused again: `written(…, undefined)`, and the memories show as they are. Save each thing as it is done, so the page fills up.
 6. **Look** at the things just written that have more than four own memories, and at those where a typed sentence passed the check beside another one. Only at sentences that show, and at none on a memory still in `typed`. 12 to a call. One with a fault is written once more, with `why` and with `last`, and that answer stands. When it can't be used, the memories show as they are: better that than two sentences that disagree.
 
 **Room for a chunk.** The things of a pass are saved only after `CHECK`, `HOME`, `GROUP` and `TOPIC`. A pass that uses up the day before that starts with the same notes the next day, for good. So `CHECK` and `HOME` take a new chunk only while
@@ -628,7 +632,7 @@ So `more` ends: a pass that gets to its end has given at least one waiting memor
 
 Each `askEach` gets a harmless item, the same for all: one made-up note ("office plant: stands by: the window") for `CHECK`, `HOME`, `GROUP` and `ASIDE`, and a thing made of it for `TOPIC` (its name and that note) and `LOOK` (one sentence on that note). It is never filed, counted or logged. In `HOME` and `ASIDE`, `null` is an answer too.
 
-After an error that stops the pass there are no further calls. What is out then still saves the answer it gets. `sortPages` throws the first error, and only when all have ended.
+After a call that failed the pass there are no further calls. What is out then still saves the answer it gets. After an abort nothing is saved any more, also not an answer that is there. In both cases `sortPages` ends, with a result or the first error, only when every call that was out has ended and its save is done: Task 9 starts the next pass right after, and there must never be two.
 
 At most 4 calls at a time. Before every call, and inside every change to the document: stop when `signal` is aborted. So nothing brings back the document of an agent that was just deleted. The person's name for `own` comes from `auth:get-user` through `memberName`; no hook, no name or an error: none. Labels from `memberLabels`.
 

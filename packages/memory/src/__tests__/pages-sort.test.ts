@@ -13,6 +13,7 @@ import {
   readPagesDoc,
   shown,
   takenBack,
+  workIn,
   type PagesDoc,
 } from '../pages-doc.js';
 import { Unusable, type Prompt } from '../pages-prompts.js';
@@ -21,6 +22,7 @@ import { topicsFor } from '../pages-topics.js';
 import type { MemoryCorrectOutput } from '../types.js';
 import {
   ALICE,
+  aMoment,
   BOB,
   DEFAULT_AGENT,
   engineRecord,
@@ -138,6 +140,8 @@ async function world(memories: readonly Memory[], options: MemoryHarnessOptions 
     /** What the dialog does: Task 10 puts these two together. */
     correct: async (values: readonly string[], text: string): Promise<MemoryCorrectOutput> => {
       const ids = await Promise.all(values.map(idOf));
+      // Not in the millisecond in which they were saved: the store can't tell then which came first.
+      await aMoment();
       const out = await h.correct({ ids, value: text });
       await edit((now) => corrected(now, ids, out.saved.map(({ id }) => id), text));
       return out;
@@ -387,15 +391,22 @@ describe('a name that may tell', () => {
   });
 
   it('is offered while other memories of its own show, without what was forgotten', async () => {
-    const w = await world(FELLSIDE);
+    const w = await world([...FELLSIDE, ...QUILL]);
+    // Quill has no sentences, so its memories are shown as they are.
+    w.say = ({ step, things }) => (step === 'write' && things[0] === 'Quill' ? REFUSED : undefined);
     await w.sort();
-    await w.forget('Maria');
+    for (const value of ['Maria', '20k']) await w.forget(value);
     const calls = w.calls();
-    await w.add(['fellside | seats | twelve', CUSTOMER, 'Fellside']);
+    await w.add(['fellside | seats | twelve', CUSTOMER, 'Fellside'], LUNCH);
     await w.sort();
-    expect(w.steps(calls)).toEqual(['check', 'home', 'write']);
-    expect(w.asked(calls)[1]!.things).toEqual(['Fellside']);
-    for (const { user } of w.asked(calls)) expect(user).not.toContain('Maria');
+    expect(w.steps(calls)).toEqual(['check', 'home', 'aside', 'write']);
+    for (const { step, user } of w.asked(calls)) {
+      expect(user).not.toMatch(/Maria|20k/);
+      // The other list has only names.
+      if (step !== 'home') continue;
+      expect(user).toContain('Fellside (Customers and partners): About March.\n');
+      expect(user).toContain('Quill (Projects): quill: launch: in May\n');
+    }
   });
 
   it('nothing in the document is about a memory that is gone for good', async () => {
@@ -520,6 +531,59 @@ describe('a pass that stops', () => {
     };
     await expect(w.sort({ signal: stop.signal })).rejects.toThrow(stop.signal.reason);
     expect(await w.doc()).toBeUndefined();
+  });
+
+  it('saves no answer after it was stopped, also not one that is there', async () => {
+    const names = ['Alder', 'Birch', 'Cedar', 'Doum', 'Elm'];
+    const w = await world(names.map((name) => [`${name.toLowerCase()} | note | about ${name}`, PROJECT, name]));
+    const stop = new AbortController();
+    let before: PagesDoc | undefined;
+    let writes = 0;
+    w.say = async ({ step }) => {
+      if (step !== 'write') return undefined;
+      writes += 1;
+      before ??= await w.doc();
+      await until(() => writes === 4);
+      // All four have their answer in the same turn.
+      stop.abort();
+      return undefined;
+    };
+    await expect(w.sort({ signal: stop.signal })).rejects.toThrow(stop.signal.reason);
+    expect(writes).toBe(4);
+    expect(before!.things).toHaveLength(5);
+    expect(await w.doc()).toEqual(before);
+  });
+
+  it('is over only when every call that was out has ended, and is saved', async () => {
+    for (const why of ['a failure', 'a stop'] as const) {
+      const w = await world([...FELLSIDE, ...QUILL]);
+      const stop = new AbortController();
+      let isOut = false;
+      let answer = (): void => {};
+      const slow = new Promise<void>((resolve) => (answer = resolve));
+      w.say = async ({ step, things }) => {
+        if (step !== 'write') return undefined;
+        if (things[0] === 'Fellside') {
+          isOut = true;
+          await slow;
+          return undefined;
+        }
+        await until(() => isOut);
+        if (why === 'a stop') stop.abort();
+        throw TIMES;
+      };
+      let end: string | undefined;
+      const pass = w.sort({ signal: stop.signal }).then(
+        () => (end = 'done'),
+        async () => (end = JSON.stringify(await w.page())),
+      );
+      await until(() => isOut);
+      for (let turns = 0; turns < 50; turns += 1) await aTurn();
+      expect([why, end]).toEqual([why, undefined]);
+      answer();
+      await pass;
+      expect(end!.includes('About March.')).toBe(why === 'a failure');
+    }
   });
 
   it('goes on where it stopped', async () => {
@@ -1204,21 +1268,139 @@ describe('what a person typed', () => {
     expect((await w.page()).Priya).toEqual(['About tea.']);
   });
 
+  /** So many refused ones beside it, and some good ones, that nobody gets to the typed one. */
+  const crowd = Array.from({ length: 20 }, (_, n) => `odd ${n}`);
+  const crowded = (text: string): Say => refusing('check', [text, ...crowd]);
+  const addCrowd = (w: Awaited<ReturnType<typeof world>>) =>
+    w.add(...manyFacts(13), ...crowd.map((value): Memory => [`x | said | ${value}`, PROJECT, 'X']));
+  /** Fellside with nothing but what a person typed, saved after a pass that stopped before it wrote. */
+  const onlyTyped = async () => {
+    const w = await world([['fellside | renewal | March', CUSTOMER, 'Fellside']]);
+    w.say = ({ step }) => {
+      if (step === 'write') throw TIMES;
+      return undefined;
+    };
+    await expect(w.sort()).rejects.toMatchObject({ code: 'rate-limited' });
+    w.say = undefined;
+    w.know('in May', { page: CUSTOMER, thing: 'Fellside' });
+    return w;
+  };
+
+  it('is written like any other in the pass that checks it', async () => {
+    const w = await onlyTyped();
+    await w.correct(['March'], 'in May');
+    const calls = w.calls();
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 1 });
+    expect(w.asked(calls).map(({ step, values }) => [step, values])).toEqual([['check', ['in May']], ['write', ['in May']]]);
+    expect((await w.page()).Fellside).toEqual(['About in May.']);
+  });
+
+  it('is not written before that, and its thing doesn’t come up', async () => {
+    const w = await onlyTyped();
+    await w.correct(['March'], 'in May');
+    await addCrowd(w);
+    const calls = w.calls();
+    w.say = crowded('in May');
+    expect(await w.sort()).toMatchObject({ more: true });
+    expect((await w.doc())!.typed).toHaveLength(1);
+    expect(workIn((await w.doc())!, await w.rows()).toWrite).toEqual([]);
+    const written = w.asked(calls).flatMap(({ step, things }) => (step === 'write' ? things : []));
+    expect(written).not.toEqual([]);
+    expect(written).not.toContain('Fellside');
+    expect((await w.page()).Fellside).toEqual(['(in May)']);
+  });
+
+  it('one that comes in too late for the check is no reason for another pass', async () => {
+    const w = await onlyTyped();
+    // Saved as a memory before the pass, and in the document while it checks.
+    const old = await w.idOf('March');
+    const { saved } = await w.h.correct({ ids: [old], value: 'in May' });
+    let isIn = false;
+    w.say = async ({ step }) => {
+      if (step === 'check' && !isIn) await w.edit((now) => corrected(now, [old], saved.map(({ id }) => id), 'in May'));
+      isIn = true;
+      return undefined;
+    };
+    const calls = w.calls();
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(w.steps(calls)).toEqual(['check']);
+    // The next one checks it as what it is, and then there is nothing left.
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 1 });
+    const done = w.calls();
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(w.calls()).toBe(done);
+  });
+
+  it('taken back before its thing is written, there is nothing to write, and no reason for another pass', async () => {
+    // The newest go first, so Elm waits for one of the four before it.
+    const names = ['Elm', 'Doum', 'Cedar', 'Birch', 'Alder'];
+    const w = await world(names.map((name) => [`${name.toLowerCase()} | note | about ${name}`, PROJECT, name]));
+    w.say = ({ step }) => {
+      if (step === 'write') throw TIMES;
+      return undefined;
+    };
+    await expect(w.sort()).rejects.toMatchObject({ code: 'rate-limited' });
+    w.know('Elm is closed.', { page: PROJECT, thing: 'Elm' });
+    const out = await w.correct(['about Elm'], 'Elm is closed.');
+    let undone: Promise<void> | undefined;
+    w.say = async ({ step }) => {
+      if (step === 'write') await (undone ??= w.undo(out));
+      return undefined;
+    };
+    const calls = w.calls();
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 4 });
+    const written = w.asked(calls).flatMap(({ step, things }) => (step === 'write' ? things : []));
+    expect(written.sort()).toEqual(names.slice(1).sort());
+    // The old one is back, and for the next pass.
+    expect((await w.page()).Elm).toEqual(['(about Elm)']);
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 1 });
+  });
+
+  it('keeps its sentence, with all that is in it, until its check', async () => {
+    const w = await world([
+      ['priya | role | designer', PERSON, 'Priya', { slot: 'role' }],
+      ['priya | lives_in | Leeds', PERSON, 'Priya', { slot: 'lives_in' }],
+    ]);
+    w.say = ({ step }) => (step === 'write' ? JSON.stringify({ sentences: [{ text: 'She designs in Leeds.', notes: [1, 2] }] }) : undefined);
+    await w.sort();
+    const text = 'Priya is on leave.';
+    w.know(text, { page: PERSON, thing: 'Priya' });
+    const { saved } = await w.correct(['designer', 'Leeds'], text);
+    // One of the two is forgotten, a pass checks the other and stops before it writes, and then the one is back.
+    const one = { ids: [saved[1]!.id] };
+    await w.h.forget(one);
+    w.say = ({ step }) => {
+      if (step === 'write') throw TIMES;
+      return undefined;
+    };
+    await expect(w.sort()).rejects.toMatchObject({ code: 'rate-limited' });
+    await w.h.unforget(one);
+    expect(await w.doc()).toMatchObject({ things: [{ sentences: [{}, { text, ids: saved.map(({ id }) => id) }] }], typed: one.ids });
+    await w.add(['priya | likes | tea', PERSON, 'Priya']);
+    await addCrowd(w);
+    w.say = crowded(text);
+    const calls = w.calls();
+    expect(await w.sort()).toMatchObject({ more: true });
+    expect((await w.doc())!.typed).toEqual([saved[1]!.id]);
+    expect(w.asked(calls).flatMap(({ step, things, values }) => (step === 'write' && things[0] === 'Priya' ? [values] : []))).toEqual([['tea']]);
+    expect((await w.page()).Priya).toEqual([text, 'About tea.']);
+    // Checked, it still stands, and nobody writes it again.
+    w.say = undefined;
+    while ((await w.sort()).more);
+    expect((await w.doc())!.typed).toEqual([]);
+    expect((await w.page()).Priya).toEqual([text, 'About tea.']);
+  });
+
   it('is not in what others read while nobody has checked it', async () => {
     const w = await world(FELLSIDE);
     await w.sort();
     const text = 'Maria is ill.';
     w.know(text, { page: 'private', thing: 'Fellside' });
     await w.correct(['Maria'], text);
-    // The typed one comes first, and then these. With so many refused ones beside it, nobody gets to it.
-    const odd = Array.from({ length: 20 }, (_, n) => `odd ${n}`);
-    await w.add(
-      ...['six', 'seven', 'eight', 'nine'].map((n): Memory => [`fellside | seats | ${n}`, CUSTOMER, 'Fellside']),
-      ...manyFacts(9),
-      ...odd.map((value): Memory => [`x | said | ${value}`, PROJECT, 'X']),
-    );
+    await w.add(...['six', 'seven', 'eight', 'nine'].map((n): Memory => [`fellside | seats | ${n}`, CUSTOMER, 'Fellside']));
+    await addCrowd(w);
     const calls = w.calls();
-    w.say = refusing('check', [text, ...odd]);
+    w.say = crowded(text);
     expect(await w.sort()).toMatchObject({ more: true });
     expect((await w.doc())!.typed).toHaveLength(1);
 
