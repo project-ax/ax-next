@@ -704,7 +704,7 @@ export interface MemoryForgetThingOutput { ids: string[] }
 - Reads the rows under the caller's own context, then the document for this audience. A thing is listed when it has a sentence, unfinished ones first, then A to Z. A topic is there when it has such a thing. `told` is the live told ones of all things in it, listed or not, newest first.
 - Someone who can't change the memory doesn't get a line with an id in `typed`: nothing has checked it yet.
 - With work to do and no pass under way it calls `worker.now(ctx)`. `sorting` is read after that.
-- `forgotten` is `[]` unless `mayChangeMemory`. Otherwise, from the last 30 days (`until`), newest first, at most 100: one for each `forgotten` entry with an id that is still forgotten; one for each sentence whose memories are all closed and at least one forgotten; then every other forgotten row, without the copies (`isCopyOf`) of one already there. Each row counts once, in the first of these that has it. `ids` are the forgotten ones only, `at` the latest `until`. Never one in `undone`, and never one that is never right. A row in `aside`, in `loose` or with no place has no text, also while nothing is sorted: nobody has checked it.
+- `forgotten` is `[]` unless `mayChangeMemory`. Otherwise it is made from the rows forgotten in the last 30 days (`until`), newest first, at most 100: one for each `forgotten` entry with such a row; one for each sentence whose memories are all closed, with at least one such row and none forgotten longer ago; then every other such row, without the copies (`isCopyOf`) of one already there. Each row counts once, in the first of these that has it. `ids` are those rows only, `at` the latest `until`. **A row forgotten longer ago counts as erased here, though it may still be there:** now and then step 3 has to keep one past its 30 days, hidden, because erasing it would bring a value back. Never one in `undone`, and never one that is never right. A row in `aside`, in `loose` or with no place has no text, also while nothing is sorted: nobody has checked it.
 
 `memory:forget-thing`:
 - `assertMayChangeMemory`. An unknown thing, or one that doesn't show, is `invalid-payload`.
@@ -718,6 +718,7 @@ Wire it up in `plugin.ts`: `onFactsChanged` also calls `worker.soon`. `memory:co
   - `someone the agent is shared with`: the same `topics`, `canChange: false`, `forgotten: []`, and `forget-thing` is `forbidden`.
   - `Just me, then shared`: at once no topic and `unsorted === total`. "About you" never appears for Bob. Back to Just me: sorted anew.
   - `never on the page, never in the list`: a forgotten private memory has `at` and `ids` only.
+  - `after 30 days it is out of the list, erased or not`: a sentence on `a`, forgotten 31 days ago and still in the store, and on `b`, forgotten today. Neither `a` nor the sentence is anywhere in `forgotten`; `b` is, on its own. A thing forgotten whole 31 days ago isn't there either.
   - `typed, and not checked yet`: Alice corrects a sentence on an agent she shares. Her page has the new words. Bob's has neither them nor the old ones, until the check is done.
   - `a correction shows at once, and its Undo leaves nothing`: the new sentence stands where the old one did; after Undo the first answer again, and `forgotten` is empty. Also before anything was sorted.
   - `no key`: the first answer has `total: 3, unsorted: 3, topics: []`. A moment later `sorting` is `stopped`.
@@ -741,7 +742,7 @@ Needs step 3 (`feat/erase-forgotten`) on this branch: `packages/memory/src/erase
 - Consumes: step 3's list. Its members have the shape `(bus: HookBus, ctx: AgentContext, agentId: string, ids: ReadonlySet<string>) => Promise<void>` and run **before** the rows are erased, under `{ agentId, userId: 'system' }`.
 - Produces: `dropFromPages(bus, ctx, agentId, ids): Promise<void>` in `pages-doc.ts`, third in that list: reads the agent's rows with `scanFacts(bus, ctx, {})` and applies `without`. The ids can be replaced and never-right rows too. No document: nothing. It starts no pass: that would be charged to `system`.
 - `agents:deleted` also calls `worker.drop(agentId)`, then `await deletePagesDoc(…)`. It doesn't wait for a call that is out: whoever deletes the agent would wait too.
-- Recently forgotten takes its 30 days from step 3's `KEEP_FORGOTTEN_DAYS`.
+- Recently forgotten takes its 30 days from step 3's `KEEP_FORGOTTEN_DAYS`. A memory step 3 keeps longer isn't in `ids`, so its hidden sentence stays in the document as long as it does.
 
 - [ ] **Step 1: Write the failing tests**
   - `after 30 days nothing is left of it`: a sentence on two memories, one of them forgotten 31 days ago. After the sweep, search every stored byte (rows, key-value) for its value and for the sentence: not there. The other memory shows under "N more", and the next pass writes the thing again.
@@ -913,7 +914,7 @@ The page, top to bottom (all words as in the prototype unless the table says oth
 3. Search, a `TextField type="search"` in a `Form`: `Search everything ${name} remembers`. It runs on Enter or its button, as today: each search costs an embedding and a ranking. While there is a search, only its results are below it: list `Found`, at most 20, each `clip(memoryText(row))` with topic and date, pressable like the rest. Topic and thing come from the ids in the pages, so the dialog can offer `Forget all of` there too; one that is on no page has its date only. Today's notice for a search that is running at half strength stays.
 4. Up to 8 lines in all topics together: one list `What ${name} remembers`, in topic order, without headings. Then the folds `${n} more` and `What ${name} told you`. The dialog has no `Forget all of`.
 5. From 9: list `Topics`. A row is the topic's name, and under it the things in it: biggest first by how many memories stand behind its sentences plus the told ones, unfinished before finished, the first four, joined with `, `, as many as fit in 60 characters.
-6. The quiet line at the end, and the fold `Recently forgotten` when it holds something, each row with `Undo`.
+6. The quiet line at the end, and the fold `Recently forgotten` when it holds something, each row with `Undo` and the day it was forgotten. No row says when it will be deleted, or how many days are left: that can't be promised for each one.
 
 A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At the end the folds `Finished` (its things, as sections) and `What ${name} told you`. For who can change it every line is pressable, those in the folds too.
 

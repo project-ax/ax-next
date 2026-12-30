@@ -15,6 +15,7 @@ Step 4 of `docs/superpowers/specs/2026-12-26-simpler-memory-design.md`. The plan
 | 2026-12-29 | Not sorted and no way to sort (no key, a limit): a line and the search, for everyone. No list of unsorted memories. | Nothing has checked them, and Vinay settled that health and money are for search only. The spec: "a fact that isn't sorted yet is found by search". | A closed list of everything for the owner, with a warning. It was in the first version of the plan. | An install without an Anthropic key can't browse its memories, only search them. |
 | 2026-12-29 | What someone types into the dialog shows at once, but only to those who may change the memory. Everyone else sees it once it is checked. | Rule 5: each memory is checked on its own. The person who typed it must see that it was saved. | Show it to all; or to nobody until then. | For a minute, a private line on a shared agent's page. |
 | 2026-12-29 | Recently forgotten is for those who may change the memory. What was never on the page is a neutral line with a date. | Someone the agent is shared with must not read what its owner took back, and "private things never reach a page" holds there too. | Show every text. | A forgotten diagnosis in a list. |
+| 2026-12-29 | In Recently forgotten, a memory forgotten more than 30 days ago counts as erased, even when it is still in the store. A sentence that stands on one isn't listed. No row says when it will be deleted. | From step 3: now and then erasing a memory would bring a value back, so it stays, hidden. | List what is still in the store. | The list shows, and offers to bring back, what we said was gone. |
 
 **Model and prompts**
 
@@ -82,3 +83,4 @@ Step 4 of `docs/superpowers/specs/2026-12-26-simpler-memory-design.md`. The plan
 5. A person who corrects a sentence, leaves the page open, and presses Undo after a pass: the old memory comes back through the next pass, not at once.
 6. A real memory was never used to test this. A real agent can sort worse than the made-up one.
 7. On a team agent every member may change the memory, so all of them see a typed correction before it is checked.
+8. When step 3 has to keep a forgotten memory past its 30 days, its hidden sentence stays in the document as long as the memory does. It shows nowhere.
