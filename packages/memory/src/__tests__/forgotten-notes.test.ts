@@ -309,12 +309,17 @@ describe('an erase changes nothing that memory shows', () => {
       .map((mine) => ids(selectProfileRows(mine, 99, mine)))
       .filter((picked) => picked.length > 0),
   });
+  /** What a read can be limited to: nothing, or one owner's rows. And in a channel, the shared ones of those. */
+  const reads = (rows: readonly StoredRow[]): StoredRow[][] =>
+    [undefined, 'u-1', 'u-2']
+      .map((owner) => rows.filter(({ ownerUserId }) => owner === undefined || ownerUserId === owner))
+      .flatMap((read) => [read, read.filter(({ audience }) => audience === 'shared')]);
   /**
-   * That, and the rows History leaves out, for the person and for a shared
-   * channel. And every file the agent reads. History does lose the ones `taken`.
+   * That, and the rows History leaves out, for everyone who reads some of it.
+   * And every file the agent reads. History does lose the ones `taken`.
    */
   const everything = (rows: readonly StoredRow[], taken: ReadonlySet<StoredRow>): unknown => [
-    ...[rows, rows.filter(({ audience }) => audience === 'shared')].map((read) => [
+    ...reads(rows).map((read) => [
       shown(read),
       ids([...retractedRementionRows(read, read)].filter((one) => !taken.has(one))),
     ]),
@@ -358,6 +363,20 @@ describe('an erase changes nothing that memory shows', () => {
       reply,
     ];
     expect(gone(rows)).toEqual(['mass', 'old-boston', 'tea', 'hers']);
+    expect(gone([...rows].reverse())).toEqual(['hers', 'tea', 'old-boston', 'mass']);
+  });
+
+  it('what another row says of the value only helps when it says the same', () => {
+    const later = row('later', 'Seattle', 60, { sourceRole: 'assistant' });
+    // "Replaced" makes the later one a value of the past. Only said again doesn't, and that row was saved after the Forget.
+    const restated = row('restated', 'Seattle', 39, { until: daysAgo(38), closedBy: 'note', provenance: 'human' });
+    const note = row('note', 'Seattle', 38, { until: daysAgo(10), closedBy: 'boston', provenance: 'human' });
+    const lasting = { ...restated, closedBy: 'boston' };
+    expect(gone([replaced, forgotten, boston, later, lasting])).toEqual(['replaced', 'forgotten']);
+    expect(gone([replaced, forgotten, boston, later, restated, { ...note, slot: 'home_town' }])).toEqual([]);
+    // "Never right" hides it even when nothing else is there. "Replaced" doesn't.
+    expect(gone([neverRight, forgotten, later, lasting])).toEqual([]);
+    expect(gone([neverRight, forgotten, later, { ...lasting, neverTrue: true }])).toEqual(['never-right', 'forgotten']);
   });
 
   it('a copy of two stays when one of them does', () => {
@@ -405,11 +424,66 @@ describe('an erase changes nothing that memory shows', () => {
     expect(gone(rows.map((one) => ({ ...one, ...inChannel })))).toEqual(['never-right', 'forgotten']);
   });
 
-  it('nor does a closed row come back into History', () => {
-    const closed = { ...reply, recordedAt: daysAgo(20), until: daysAgo(10), closedBy: 'boston' };
-    const rows = [neverRight, forgotten, boston, closed];
-    expect(gone([neverRight, forgotten, boston])).toEqual(['never-right', 'forgotten']);
+  it("a channel doesn't know that a value was only said again when it can't read by whom", () => {
+    const shared = { audience: 'shared' };
+    const older = row('older', 'Seattle', 90, { until: daysAgo(80), closedBy: 'note', ...shared });
+    const note = row('note', 'Seattle', 80, { provenance: 'agent', until: daysAgo(45), audience: 'private' });
+    const open = [row('boston', 'Boston', 70, shared), row('later', 'Seattle', 60, shared)];
+    // There "Seattle" is a value of the past, and Boston is the home. Without the older row it wouldn't be.
+    expect(shown([older, ...open])).toEqual({ hidden: [], picked: [['boston']] });
+    expect(shown([older, note, ...open])).toEqual({ hidden: [], picked: [['later']] });
+    expect(gone([older, note, ...open])).toEqual([]);
+    expect(gone([older, { ...note, ...shared }, ...open])).toEqual(['older', 'note']);
+  });
+
+  it('looks at what each owner reads as well', () => {
+    // Two people told the agent about Nina. The other one's never-right row hides the reply too, but not from its owner.
+    const [mine, theirs] = [{ about: 'nina', ownerUserId: 'u-1' }, { about: 'nina', ownerUserId: 'u-2' }];
+    const later = row('later', 'Seattle', 25, { until: daysAgo(20), neverTrue: true });
+    const rows = [neverRight, forgotten, reply].map((one) => ({ ...one, ...mine }));
+    expect(gone([...rows, { ...later, ...theirs }])).toEqual([]);
+    expect(gone([...rows, { ...later, ...mine }])).toEqual(['never-right', 'forgotten']);
+    // Without an owner it's in what everyone reads, and in nobody's own.
+    expect(gone([...rows, { ...later, about: 'nina' }])).toEqual([]);
+  });
+
+  it("looks at an owner's own rows in a shared channel as well", () => {
+    const [mine, theirs] = [{ audience: 'shared', ownerUserId: 'u-1' }, { audience: 'shared', ownerUserId: 'u-2' }];
+    const later = (id: string, more: Partial<StoredRow>) => row(id, 'Seattle', 25, { until: daysAgo(20), neverTrue: true, ...more });
+    const rows = [
+      ...[neverRight, forgotten, reply].map((one) => ({ ...one, ...mine })),
+      // One hides the reply from its owner, the other one in the channel. None does both.
+      later('private', { ...mine, audience: 'private' }),
+      later('theirs', theirs),
+    ];
     expect(gone(rows)).toEqual([]);
+    expect(gone([...rows, later('both', mine)])).toEqual(['never-right', 'forgotten']);
+  });
+
+  it('a closed row that memory hides goes too, whenever it was saved', () => {
+    // It can't be closed again, so the Forget would have to stay for good.
+    const closed = { ...reply, recordedAt: daysAgo(35), until: daysAgo(20), closedBy: 'boston' };
+    expect(everything([boston, closed], new Set())).not.toEqual(everything([boston], new Set()));
+    expect(gone([neverRight, forgotten, boston, closed])).toEqual(['never-right', 'forgotten', 'reply']);
+    // Not when something of it still shows, or would.
+    expect(gone([forgotten, boston, closed])).toEqual(['forgotten']);
+    expect(gone([neverRight, forgotten, boston, { ...closed, sourceRole: 'user' }])).toEqual(['never-right', 'forgotten']);
+    expect(gone([neverRight, forgotten, boston, { ...closed, provenance: 'human' }])).toEqual(['never-right', 'forgotten']);
+    expect(gone([neverRight, forgotten, boston, closed, { ...reply, id: 'open' }])).toEqual([]);
+    // One forgotten later has its own time to run, and doesn't come back when the others go.
+    const { closedBy: _closedBy, ...alsoForgotten } = closed;
+    expect(gone([neverRight, forgotten, boston, alsoForgotten])).toEqual([]);
+    // Nor does it go for a Forget that is about something else.
+    const oregon = { ...forgotten, value: 'Portland, Oregon' };
+    expect(gone([neverRight, oregon, boston, closed])).toEqual(['forgotten']);
+  });
+
+  it('nor does one come back into History that is no copy of what was forgotten', () => {
+    // A row without a slot goes by its label, and "resides in" is another one.
+    const { slot: _slot, ...unslotted } = forgotten;
+    const closed = { ...reply, relation: 'resides_in', recordedAt: daysAgo(35), until: daysAgo(20), closedBy: 'boston' };
+    expect(gone([neverRight, unslotted, boston])).toEqual(['never-right', 'forgotten']);
+    expect(gone([neverRight, unslotted, boston, closed])).toEqual([]);
   });
 
   it('in random memories, and takes all it can', () => {
@@ -419,9 +493,14 @@ describe('an erase changes nothing that memory shows', () => {
       const without = (some: ReadonlySet<StoredRow>): StoredRow[] => rows.filter((one) => !some.has(one));
       expect(everything(without(taken), taken), JSON.stringify(rows)).toEqual(everything(rows, taken));
 
-      // Two closed rows alone hide nothing, so this says which ones a Forget takes.
+      // Two closed rows alone hide nothing, so this says which ones a Forget takes. For a hidden one it doesn't matter when it was saved.
       const due = rows.filter((one) => isForgotten(one) && one.until! <= CUTOFF);
-      const takenBy = (one: StoredRow): StoredRow[] => rows.filter((copy) => goneForGood([one, copy], CUTOFF).includes(copy));
+      const hidden = retractedRementionRows(rows, rows);
+      const takenBy = (one: StoredRow): StoredRow[] =>
+        rows.filter((stored) => {
+          const copy = hidden.has(stored) ? { ...stored, recordedAt: one.until! } : stored;
+          return goneForGood([one, copy], CUTOFF).includes(copy);
+        });
       const wants = due.map((one) => [one, ...takenBy(one).filter((copy) => !isForgotten(copy) && copy.until !== undefined)]);
       expect([...taken].filter((one) => !wants.flat().includes(one))).toEqual([]);
       const stays = wants.filter(([one]) => !taken.has(one!));
@@ -435,7 +514,7 @@ describe('an erase changes nothing that memory shows', () => {
       if (taken.size > 0 && stays.length > 0) count.both += 1;
     }
     expect(count.took).toBeGreaterThan(1_000);
-    expect(count.stayed).toBeGreaterThan(200);
+    expect(count.stayed).toBeGreaterThan(150);
     expect(count.both).toBeGreaterThan(50);
   });
 

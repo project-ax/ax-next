@@ -181,7 +181,13 @@ export const NOW = Date.parse('2026-12-29T12:00:00.000Z');
 export const daysAgo = (days: number): string => new Date(NOW - days * 86_400_000).toISOString();
 
 /** A stored row, with what `goneForGood` and the rules for showing it read. */
-export type StoredRow = PriorRow & { id: string; when: string; recordedAt: string; provenance: string };
+export type StoredRow = PriorRow & {
+  id: string;
+  when: string;
+  recordedAt: string;
+  provenance: string;
+  ownerUserId?: string;
+};
 
 const PLACES = [
   ['Seattle', 'Seattle', 'Seattle, Washington', 'Seattle (WA)', 'seattle.'],
@@ -192,7 +198,8 @@ const PLACES = [
 /**
  * `count` memories of a few rows each, the same ones for the same seed: values
  * that are often one another's copies, open, replaced, never right and
- * forgotten, mostly in one slot. With each, a few things that may be said next.
+ * forgotten, mostly in one slot and of two owners. With each, a few things that
+ * may be said next.
  */
 export function randomMemories(seed: number, count: number): { rows: StoredRow[]; said: TwinCandidate[] }[] {
   const below = randomBelow(seed);
@@ -218,6 +225,7 @@ export function randomMemories(seed: number, count: number): { rows: StoredRow[]
         provenance,
         ...(provenance === 'extracted' ? { sourceRole: pick(['user', 'assistant', 'assistant']) } : {}),
         ...(below(3) === 0 ? {} : { audience: pick(['shared', 'private']) }),
+        ...(below(5) === 0 ? {} : { ownerUserId: pick(['u-1', 'u-1', 'u-2']) }),
         ...pick([
           {},
           closed,

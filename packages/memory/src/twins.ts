@@ -112,6 +112,7 @@ export interface PriorRow extends TwinCandidate {
   id?: string;
   sourceRole?: string;
   audience?: string;
+  ownerUserId?: string;
 }
 
 /**
@@ -454,19 +455,48 @@ export function isCopyOf(row: TwinCandidate, named: TwinCandidate): boolean {
   return a.slot !== undefined ? sameWithDetail(a, b) : sameQuestion(a, b) && a.value === b.value;
 }
 
+function addTo<T>(groups: Map<string, T[]>, key: string, one: T): void {
+  const group = groups.get(key);
+  if (group === undefined) groups.set(key, [one]);
+  else group.push(one);
+}
+
+function groupBy<T>(all: readonly T[], keysOf: (one: T) => readonly string[]): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const one of all) for (const key of keysOf(one)) addTo(groups, key, one);
+  return groups;
+}
+
+/** Two rows are about the {@link sameQuestion} when they have one of these in common. */
+function questionsOf({ about, slot, relation }: Folded): string[] {
+  return [
+    ...(slot === undefined ? [] : [JSON.stringify([about, 'slot', slot])]),
+    ...(relation === '' ? [] : [JSON.stringify([about, 'relation', relation])]),
+  ];
+}
+
 /**
  * For each of these `forgotten` rows, the ones that hold what it does and were
- * there when it was forgotten. A row saved after that was saved on purpose.
+ * there when it was forgotten. A row saved after that was saved on purpose,
+ * unless it is one of the `hidden`.
  */
 function copiesOf<T extends PriorRow & { recordedAt: string }>(
   forgotten: readonly T[],
   rows: readonly T[],
+  hidden: ReadonlySet<T> = new Set(),
 ): Map<T, T[]> {
-  const all = rows.map((row) => ({ row, value: fold(row), saved: Date.parse(row.recordedAt) }));
+  const all = groupBy(
+    rows.map((row) => ({ row, value: fold(row), saved: Date.parse(row.recordedAt) })),
+    ({ value }) => questionsOf(value),
+  );
   return new Map(
     forgotten.map((gone) => {
       const [value, at] = [fold(gone), Date.parse(gone.until!)];
-      return [gone, all.filter((one) => one.saved <= at && sameWithDetail(one.value, value)).map(({ row }) => row)];
+      const copies = new Set<T>();
+      for (const one of questionsOf(value).flatMap((question) => all.get(question) ?? [])) {
+        if ((one.saved <= at || hidden.has(one.row)) && sameWithDetail(one.value, value)) copies.add(one.row);
+      }
+      return [gone, [...copies]];
     }),
   );
 }
@@ -486,9 +516,10 @@ export function replacedCopiesOfForgotten<T extends PriorRow & { recordedAt: str
 }
 
 /**
- * The rows an erase takes: forgotten at or before `cutoff`, and the closed
- * copies saved before that Forget. Never an open row, nor one forgotten later,
- * which has its own time to run.
+ * The rows an erase takes: forgotten at or before `cutoff`, and their closed
+ * copies. Those saved before that Forget, and of the later ones those memory
+ * hides as never right: what a person saves on purpose is never hidden that
+ * way. Never an open row, nor one forgotten later, which has its own time to run.
  *
  * Whose the copies are doesn't matter: on a shared agent they are other
  * people's, and on any other such a row is one nobody can see.
@@ -496,34 +527,29 @@ export function replacedCopiesOfForgotten<T extends PriorRow & { recordedAt: str
  * An erase never changes what memory shows. A copy can be all that hides an
  * open row with its value, and no read looks at notes. Then that Forget and its
  * copies stay for now, and it's for a later erase to look again. So it wants
- * whole rows: `id`, `sourceRole` and `audience` decide what is shown.
- *
- * They stay for good when what they hide was saved after the Forget and has
- * been replaced since: it can't be closed again, and without them it would show
- * up in History as a value of the past.
+ * whole rows: `id`, `sourceRole`, `audience` and `ownerUserId` decide what is
+ * shown, and to whom.
  */
 export function goneForGood<T extends PriorRow & { recordedAt: string }>(rows: readonly T[], cutoff: string): T[] {
   const latest = Date.parse(cutoff);
   const due = rows.filter((row) => isForgotten(row) && Date.parse(row.until!) <= latest);
+  const closed = rows.filter((row) => row.until !== undefined && !isForgotten(row));
+  const copies = copiesOf(due, closed, retractedRementionRows(rows, rows));
   // A Forget, its copies and what they hide are all about one subject.
-  const gone = new Set(
-    [...new Set(due.map((row) => row.about))].flatMap((about) =>
-      goneTogether(
-        due.filter((row) => row.about === about),
-        rows.filter((row) => row.about === about),
-      ),
-    ),
-  );
+  const subjects = groupBy(rows, (row) => [row.about]);
+  const gone = new Set<T>();
+  for (const [about, forgotten] of groupBy(due, (row) => [row.about])) {
+    for (const row of goneTogether(forgotten, copies, readsOf(subjects.get(about)!))) gone.add(row);
+  }
   return rows.filter((row) => gone.has(row));
 }
 
 /** The `due` Forgets of one subject that can go, with their copies: all of them, or else as many as change nothing. */
-function goneTogether<T extends PriorRow & { recordedAt: string }>(due: readonly T[], rows: readonly T[]): T[] {
-  const copies = copiesOf(due, rows.filter((row) => row.until !== undefined && !isForgotten(row)));
-  // Only rows in a slot, and the ones that closed them, decide what is shown.
-  const closers = new Set(rows.map((row) => row.closedBy));
-  const decides = (row: T): boolean => row.slot !== undefined || (row.id !== undefined && closers.has(row.id));
-  const deciding = rows.filter(decides);
+function goneTogether<T extends PriorRow>(
+  due: readonly T[],
+  copies: ReadonlyMap<T, readonly T[]>,
+  reads: ReadonlyMap<T, ReadonlySet<Read<T>>>,
+): Set<T> {
   const staying = new Set<T>();
   for (;;) {
     // A copy of one that stays does too, also when another one could take it.
@@ -531,42 +557,121 @@ function goneTogether<T extends PriorRow & { recordedAt: string }>(due: readonly
     const going = due
       .filter((row) => !staying.has(row))
       .map((row) => ({ row, takes: [row, ...copies.get(row)!.filter((copy) => !kept.has(copy))] }));
-    const all = going.flatMap(({ takes }) => takes);
-    if (showsTheSame(deciding, all)) return all;
+    const all = new Set(going.flatMap(({ takes }) => takes));
+    if (showsTheSame(reads, all, all)) return all;
     // One at a time then, each on top of those before it. One that stays keeps
     // copies the others counted on, so after that they are all looked at again.
-    // Each round keeps at least one more, so this ends.
-    let taken: T[] = [];
+    const taken = new Set<T>();
+    const before = staying.size;
     for (const { row, takes } of going) {
-      const next = [...taken, ...takes.filter(decides)];
-      if (next.length === taken.length || showsTheSame(deciding, next)) taken = next;
-      else staying.add(row);
+      const more = new Set(takes.filter((one) => !taken.has(one)));
+      for (const one of more) taken.add(one);
+      if (showsTheSame(reads, taken, more)) continue;
+      for (const one of more) taken.delete(one);
+      staying.add(row);
     }
+    if (staying.size === before) return taken;
   }
 }
 
-/**
- * Whether memory shows the same of a subject's `rows` when these are `gone`:
- * `profile.ts` hides the same ones, and picks the same ones for the profile.
- * Also in a shared channel, which gets to read the shared rows only.
- */
-function showsTheSame(rows: readonly PriorRow[], gone: readonly PriorRow[]): boolean {
-  const isGone = new Set(gone);
-  return [rows, rows.filter((row) => row.audience === 'shared')].every((read) => {
-    const left = read.filter((row) => !isGone.has(row));
-    if (left.length === read.length) return true;
-    const [before, after] = [showing(read), showing(left)];
-    return left.every((row) => before.every((some, i) => some.has(row) === after[i]!.has(row)));
-  });
+/** One slot, as one reader gets it: what `profile.ts` shows is decided slot by slot, from the rows that were read. */
+interface Read<T> {
+  rows: T[];
+  byValue: Map<string, T[]>;
+  /** By the row it closed: the one that said the same again. That doesn't make it a value of the past. */
+  saidAgain: Map<T, T>;
+  /** What it shows while all of them are there, once that was asked. */
+  shows?: ReadonlySet<PriorRow>[];
 }
 
-/** The rows memory hides, open and closed, and the ones it picks. */
-function showing(rows: readonly PriorRow[]): ReadonlySet<PriorRow>[] {
-  return [
-    rementionedSlotRows(rows, rows),
-    retractedRementionRows(rows, rows),
-    new Set<PriorRow>(selectProfileRows(rows as readonly (PriorRow & ProfileRow)[], rows.length, rows)),
-  ];
+/** Who gets to read a row: whoever reads all of them, or its owner's only. In a shared channel either gets the shared ones. */
+function readersOf(row: PriorRow): string[] {
+  const readers = row.ownerUserId === undefined ? ['all'] : ['all', `owner ${row.ownerUserId}`];
+  return row.audience === 'shared' ? readers.flatMap((reader) => [reader, `shared, ${reader}`]) : readers;
+}
+
+/** For each of a subject's `rows`, the reads where it decides what is shown. In no slot, that is only by having closed another. */
+function readsOf<T extends PriorRow>(rows: readonly T[]): Map<T, Set<Read<T>>> {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const reads = new Map<string, Read<T>>();
+  const decidesIn = new Map(rows.map((row) => [row, new Set<Read<T>>()]));
+  for (const row of rows) {
+    if (row.slot === undefined) continue;
+    const value = sameValue(row.value);
+    const closer = row.closedBy === undefined ? undefined : byId.get(row.closedBy);
+    const again = closer !== undefined && sameValue(closer.value) === value ? closer : undefined;
+    for (const reader of readersOf(row)) {
+      const key: string = JSON.stringify([row.slot, reader]);
+      const read: Read<T> = reads.get(key) ?? { rows: [], byValue: new Map(), saidAgain: new Map() };
+      reads.set(key, read);
+      read.rows.push(row);
+      addTo(read.byValue, value, row);
+      decidesIn.get(row)!.add(read);
+      if (again === undefined || !readersOf(again).includes(reader)) continue;
+      read.saidAgain.set(row, again);
+      decidesIn.get(again)!.add(read);
+    }
+  }
+  return decidesIn;
+}
+
+/**
+ * Whether memory shows the same without the rows that are `gone`, given that
+ * it does with the last ones, `more`, still there.
+ *
+ * Working out what a slot shows takes all of its rows, and there can be
+ * thousands of Forgets to try. So that is only for when something is no longer
+ * said of a value: as long as another row says it too, nothing changes.
+ */
+function showsTheSame<T extends PriorRow>(
+  reads: ReadonlyMap<T, ReadonlySet<Read<T>>>,
+  gone: ReadonlySet<T>,
+  more: ReadonlySet<T>,
+): boolean {
+  const changed = new Map<Read<T>, Set<string>>();
+  for (const row of more) {
+    for (const read of reads.get(row) ?? []) {
+      changed.set(read, (changed.get(read) ?? new Set()).add(sameValue(row.value)));
+    }
+  }
+  return [...changed].every(
+    ([read, values]) =>
+      [...values].every(
+        (value) => saidOf(value, read, (row) => gone.has(row)) === saidOf(value, read, (row) => gone.has(row) && !more.has(row)),
+      ) || readsTheSame(read, gone),
+  );
+}
+
+/**
+ * All that closed rows say of a value, as far as `profile.ts` goes by it: never
+ * right, replaced, or only said again. A rule there that goes by anything else
+ * of a closed row needs it here too.
+ */
+function saidOf<T extends PriorRow>(value: string, read: Read<T>, isGone: (row: T) => boolean): string {
+  const said = new Set<string>();
+  for (const row of read.byValue.get(value) ?? []) {
+    if (row.until === undefined || isForgotten(row) || isGone(row)) continue;
+    const again = read.saidAgain.get(row);
+    const closed = row.closedBy === undefined ? '' : again !== undefined && !isGone(again) ? 'said again' : 'replaced';
+    said.add(isRetracted(row) ? `never right ${closed}` : closed);
+  }
+  return [...said].sort().join();
+}
+
+/** Whether this read hides the same rows without the ones that are `gone`, open and closed, and picks the same one. */
+function readsTheSame<T extends PriorRow>(read: Read<T>, gone: ReadonlySet<T>): boolean {
+  const showing = (isLeft: (row: T) => boolean): ReadonlySet<PriorRow>[] => {
+    const rows = read.rows.filter(isLeft);
+    const history = [...rows, ...[...read.saidAgain.values()].filter(isLeft)];
+    return [
+      rementionedSlotRows(rows, history),
+      retractedRementionRows(rows, history),
+      new Set(selectProfileRows(rows as readonly (T & ProfileRow)[], 1, history)),
+    ];
+  };
+  read.shows ??= showing(() => true);
+  const after = showing((row) => !gone.has(row));
+  return read.rows.every((row) => gone.has(row) || read.shows!.every((some, i) => some.has(row) === after[i]!.has(row)));
 }
 
 /** A number, or a word with the sign it ends in. A dash after a longer word is punctuation. */
