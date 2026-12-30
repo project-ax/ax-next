@@ -105,6 +105,12 @@ const tally = {
   undoneAfterCheck: 0,
   /** A memory gave a name, and was taken back or put elsewhere before it was filed. */
   namedByOneThatNeverCame: 0,
+  /** Forgotten ones that kept their place when their thing was parted. */
+  keptPlace: 0,
+  /** Of these, the ones an Undo brought back. */
+  backWithoutName: 0,
+  /** A model answered a name with nothing in it. */
+  noName: 0,
   /** Among the passes at the end, which nobody disturbs. */
   partingsInARow: 0,
 };
@@ -144,7 +150,9 @@ function live(seed: number, changes: number): void {
   /** What each memory means. It stays when the memory is erased. */
   const means = new Map<string, ReadonlySet<string>>();
   /** What each name means. */
-  const nameMeans = new Map<string, ReadonlySet<string>>();
+  const nameMeans = new Map<string, ReadonlySet<string>>([['', new Set()]]);
+  /** Things that were parted, and are still there for what was forgotten. */
+  const nameless = new Set<string>();
   /** Every memory that was ever in a thing, or there when a model named it. */
   const gave = new Map<string, Set<string>>();
   /** Forgotten, never right, taken back after the check, or erased. */
@@ -233,7 +241,8 @@ function live(seed: number, changes: number): void {
     if (maybe(6)) return 'search';
     const topic = pick<TopicId>(['projects', 'customers', 'you']);
     // Now and then it finds the very name of a thing nobody can see.
-    const hidden = pages.things.filter((t) => !showing.includes(t));
+    if (maybe(40)) return { name: pick(['', '“”']), topic };
+    const hidden = pages.things.filter((t) => !showing.includes(t) && !nameless.has(t.id));
     if (hidden.length > 0 && maybe(4)) {
       const { name } = pick(hidden);
       const other = pick([name, name.toUpperCase(), `“${name}”`]);
@@ -255,6 +264,9 @@ function live(seed: number, changes: number): void {
     }
     const places = placed(pages);
     const has = new Set(places);
+    const wasAside = new Set(before.things.flatMap((t) => t.aside));
+    for (const id of pages.things.flatMap((t) => [...own(t), ...t.told])) hold(!wasAside.has(id), () => `${id} was for search only, and nobody has checked it since`);
+    for (const t of pages.things) hold((t.name === '') === nameless.has(t.id), () => `${t.id} is called "${t.name}"`);
     const isLive = liveNow();
     hold(has.size === places.length, () => `an id has two places: ${places.filter((id, i) => places.indexOf(id) !== i).join()}`);
     for (const id of waiting) if (!has.has(id)) waiting.delete(id);
@@ -282,10 +294,12 @@ function live(seed: number, changes: number): void {
   const looks = (t: PageThing, isLive: ReadonlySet<string>): void => {
     const page = shown(t, pageRows(stored()));
     if (page === undefined) {
+      if (nameless.has(t.id)) return;
       // A word it can't find costs a name, but only once somebody took something away. On no page, only what lost something goes.
       hold(!all(t).some((id) => isLive.has(id)) || (own(t).some((id) => isLive.has(id)) ? strict : poorer).has(t.id), () => `"${t.name}" does not show`);
       return;
     }
+    hold(!nameless.has(t.id), () => `${t.id} has no name, and shows`);
     if (page.sentences.length > 0) {
       const given = givenAway(t, isLive);
       hold(given.length === 0, () => `"${t.name}" shows, and only ${given.map(({ what, by }) => `${by.join()} said ${what}`).join(', ')}`);
@@ -310,7 +324,7 @@ function live(seed: number, changes: number): void {
     const found = workIn(pages, pageRows(stored()));
     const anyLive = (ids: readonly string[]): boolean => ids.some((id) => isLive.has(id));
     // Exactly what doesn't show although something of its own is live, and what can't get back what it lost.
-    const toPart = pages.things.filter((t) => (anyLive(own(t)) ? shown(t, pageRows(stored())) === undefined : poorer.has(t.id)));
+    const toPart = pages.things.filter((t) => (nameless.has(t.id) ? anyLive(all(t)) : anyLive(own(t)) ? shown(t, pageRows(stored())) === undefined : poorer.has(t.id)));
     const others = pages.things.filter((t) => !toPart.includes(t));
     const filed = new Set([...others.flatMap(all), ...pages.loose]);
     const expected = {
@@ -352,12 +366,24 @@ function live(seed: number, changes: number): void {
     out.push({ kind, since: now, rows });
     steps.push(`a ${kind} begins`);
   };
+  /** What a parted thing may give up: all but what the rows call forgotten. Answers the ids that went. */
+  const parting = (t: PageThing, now: PageThing | undefined, rows: PageRows, erasedNow: readonly string[] = []): string[] => {
+    const stays = all(t).filter((id) => !erasedNow.includes(id) && rows.all.has(id) && isForgotten(rows.all.get(id)!));
+    const kept = now === undefined ? [] : all(now);
+    hold([...kept].sort().join() === [...stays].sort().join(), () => `"${t.name}" is parted, and keeps ${kept.join()}, not ${stays.join()}`);
+    hold(now === undefined || kept.length > 0, () => `"${t.name}" is parted, and stays without a memory`);
+    tally.parted += 1;
+    tally.keptPlace += kept.length;
+    if (now === undefined) nameless.delete(t.id);
+    else nameless.add(t.id);
+    return all(t).filter((id) => !stays.includes(id));
+  };
   const partWhatTells = (rows: PageRows): void => {
     const { toPart } = workIn(pages, rows);
     if (toPart.length === 0) return;
-    tally.parted += toPart.length;
-    const theirs = pages.things.filter((t) => toPart.includes(t.id)).flatMap(all);
-    step(`part ${toPart.length} things: ${theirs.join()}`, partThings(pages, toPart), theirs);
+    const next = partThings(pages, toPart, rows);
+    const goes = pages.things.filter((t) => toPart.includes(t.id)).flatMap((t) => parting(t, next.things.find((one) => one.id === t.id), rows));
+    step(`part ${toPart.length} things, and ${goes.join() || 'nothing'} goes`, next, goes);
   };
   const ask = (job: Out): void => {
     if (job.kind === 'file') {
@@ -386,6 +412,10 @@ function live(seed: number, changes: number): void {
     const namers = new Map<string, string[]>();
     for (const [id, home] of homes) {
       if (typeof home !== 'object' || !('name' in home)) continue;
+      if (bare(home.name) === '') {
+        tally.noName += 1;
+        continue;
+      }
       namers.set(bare(home.name), [...(namers.get(bare(home.name)) ?? []), id]);
       const same = pages.things.find((t) => bare(t.name) === bare(home.name));
       if (same !== undefined && !all(same).some((one) => isLive.has(one))) tally.joinedHidden += 1;
@@ -393,7 +423,8 @@ function live(seed: number, changes: number): void {
     const next = fileNew(pages, homes, rows);
     for (const t of next.things) {
       if (pages.things.some((one) => one.id === t.id)) continue;
-      const by = namers.get(bare(t.name))!;
+      const by = namers.get(bare(t.name)) ?? [];
+      hold(by.length > 0, () => `a thing is called "${t.name}", and nothing was filed under that name`);
       gave.set(t.id, new Set(by));
       if (by.every((id) => all(t).includes(id))) continue;
       strict.add(t.id);
@@ -485,6 +516,8 @@ function live(seed: number, changes: number): void {
     // The app never offers to bring back what a person took back themselves. If somebody does, no pass is out.
     if (ids.length === 0 || (out.length > 0 && ids.some((id) => pages.undone.includes(id)))) return;
     for (const id of ids) reopen(id);
+    const without = pages.things.filter((t) => nameless.has(t.id)).flatMap(all);
+    tally.backWithoutName += ids.filter((id) => without.includes(id)).length;
     step(`un-forget ${ids.join()}`, unforgot(pages, ids));
   };
 
@@ -556,7 +589,7 @@ function live(seed: number, changes: number): void {
       const near = fixes.findIndex(({ saved }) => saved.some((id) => asked.includes(id)));
       undoFix(fixes.splice(near >= 0 ? near : maybe(2) ? -1 : below(fixes.length), 1)[0]!.saved);
     } else if (what === 'forget a thing') {
-      const showing = pages.things.filter((t) => all(t).some((id) => isLive.has(id)));
+      const showing = pages.things.filter((t) => !nameless.has(t.id) && all(t).some((id) => isLive.has(id)));
       if (showing.length === 0) return;
       const t = pick(showing);
       const ids = all(t).filter((id) => isLive.has(id));
@@ -576,23 +609,30 @@ function live(seed: number, changes: number): void {
       const ids = (near.length > 0 && maybe(2) ? near : some(old, 4)).map((one) => one.id);
       if (ids.length === 0) return;
       tally.erased += ids.length;
-      const next = without(pages, new Set(ids));
-      const kept = new Set(next.things.map((t) => t.id));
+      const rows = pageRows(stored().filter((one) => !ids.includes(one.id)));
+      const next = without(pages, new Set(ids), rows);
+      const goes = [...ids];
+      const whole = pages.forgotten.filter((entry) => !entry.ids.some((id) => ids.includes(id)));
       for (const t of pages.things) {
-        hold(kept.has(t.id) === all(t).some((id) => !ids.includes(id)), () => `"${t.name}" ${kept.has(t.id) ? 'stays' : 'goes'} at the erase of ${ids.join()}`);
-        if (!all(t).some((id) => ids.includes(id))) continue;
+        const now = next.things.find((one) => one.id === t.id);
+        const left = all(t).filter((id) => !ids.includes(id));
+        if (left.length === 0) hold(now === undefined, () => `"${t.name}" stays at the erase of ${ids.join()}`);
+        else if (now === undefined || (now.name === '' && (!nameless.has(t.id) || left.some((id) => rows.live.has(id))))) goes.push(...parting(t, now, rows, ids));
+        else hold(all(now).length === left.length, () => `"${t.name}" has lost more than ${ids.join()}`);
+        if (left.length === all(t).length) continue;
         poorer.add(t.id);
         const alone = givenAway(t, isLive).some(({ by }) => by.some((id) => ids.includes(id) && all(t).includes(id)));
-        if (alone && kept.has(t.id)) tally[own(t).some((id) => isLive.has(id)) ? 'erasedUnparted' : 'erasedHidden'] += 1;
+        if (alone && left.length > 0) tally[own(t).some((id) => isLive.has(id)) ? 'erasedUnparted' : 'erasedHidden'] += 1;
       }
       for (const id of ids) {
         erased.add(id);
         takenAway.add(id);
         store.delete(id);
       }
-      step(`erase ${ids.join()}`, next, ids);
-      // In the same go, so that nobody has to visit for a word to leave the document.
-      partWhatTells(pageRows(stored()));
+      step(`erase ${ids.join()}`, next, goes);
+      // All in the same go, so that nobody has to visit for a word to leave the document.
+      hold(workIn(pages, pageRows(stored())).toPart.length === 0, () => 'after an erase there is still something to part');
+      hold(JSON.stringify(pages.forgotten) === JSON.stringify(whole), () => `"Forget all of" has ${JSON.stringify(pages.forgotten)}, not ${JSON.stringify(whole)}`);
       for (const t of pages.things) {
         // An erase can make an older value live again.
         const kept = outlives(t, liveNow());
@@ -643,7 +683,7 @@ function live(seed: number, changes: number): void {
       calm = tally.parted === before ? calm + 1 : 0;
       partings += calm === 0 ? 1 : 0;
       tally.partingsInARow = Math.max(tally.partingsInARow, partings);
-      const now = pages.things.map((t) => t.id);
+      const now = pages.things.filter((t) => t.name !== '').map((t) => t.id);
       hold([...fromQuiet].every((id) => now.includes(id)), () => 'a quiet pass parted what another one had made');
       for (const id of now) if (!old.has(id)) fromQuiet.add(id);
     }
@@ -674,6 +714,9 @@ describe('whatever happens in between', () => {
     expect(tally.hiddenThoughAside).toBeGreaterThan(10);
     expect(tally.erasedUnparted).toBeGreaterThan(25);
     expect(tally.erasedHidden).toBeGreaterThan(25);
+    expect(tally.keptPlace).toBeGreaterThan(100);
+    expect(tally.backWithoutName).toBeGreaterThan(30);
+    expect(tally.noName).toBeGreaterThan(20);
     expect(tally.undoneBeforeCheck).toBeGreaterThan(500);
     expect(tally.undoneAfterCheck).toBeGreaterThan(400);
     expect(tally.namedByOneThatNeverCame).toBeGreaterThan(30);

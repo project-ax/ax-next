@@ -41,6 +41,7 @@ interface Sentence {
 export interface PageThing {
   /** Random. */
   id: string;
+  /** Empty once it was parted, and is only there for what was forgotten: see {@link partThings}. */
   name: string;
   topic: TopicId;
   /** Finished: folded at the end of its topic. */
@@ -283,11 +284,12 @@ function isTakenAway(id: string, rows: PageRows): boolean {
  * found, in whatever language, costs the thing a new name and nothing else.
  *
  * With nothing of its own live, a thing is on no page and waits for an Undo.
- * Unless it is `lost`: its name may be all that is left of an erased memory, so it
- * goes, and what can still come back is sorted again by the next pass.
+ * Unless it is `lost`: its name may be all that is left of an erased memory. And
+ * without a name it can't show, so what comes back in it needs a new home.
  */
 export function nameStands(thing: PageThing, rows: PageRows): boolean {
   const isLive = (id: string): boolean => rows.live.has(id);
+  if (thing.name === '') return !allIn(thing).some(isLive);
   const own = ownIn(thing).filter(isLive);
   if (own.length === 0) return !thing.lost;
   if (!thing.lost && !allIn(thing).some((id) => isTakenAway(id, rows))) return true;
@@ -389,9 +391,25 @@ function leaving(thing: PageThing, gone: ReadonlySet<string>): PageThing {
   };
 }
 
-/** The things go, and their memories have no place any more. */
-export function partThings(doc: PagesDoc, things: readonly string[]): PagesDoc {
-  return typedWithPlace({ ...doc, things: doc.things.filter(({ id }) => !things.includes(id)) });
+/**
+ * These things lose their name, and their live memories, which are sorted again.
+ *
+ * What was forgotten keeps its place until it is erased: Recently forgotten has
+ * words only for what was on a page. So one for search only stays just that. A
+ * replaced or never-right one leaves with the rest: that list never has it, and
+ * after its own Undo the next pass files it.
+ */
+export function partThings(doc: PagesDoc, things: readonly string[], rows: PageRows): PagesDoc {
+  const isKept = (id: string): boolean => {
+    const row = rows.all.get(id);
+    return row !== undefined && isForgotten(row);
+  };
+  const parted = doc.things.map((thing) =>
+    things.includes(thing.id)
+      ? { ...leaving(thing, new Set(allIn(thing).filter((id) => !isKept(id)))), name: '' }
+      : thing,
+  );
+  return typedWithPlace({ ...doc, things: parted.filter((thing) => thing.name !== '' || allIn(thing).length > 0) });
 }
 
 /** In any case, and without quotes. */
@@ -402,7 +420,8 @@ function foldName(name: string): string {
 /**
  * A place for each id that has none yet and wasn't taken back meanwhile. A name
  * some thing already has, a hidden one too, is that thing. A topic that these
- * pages don't have is none: a shared agent has no "About you".
+ * pages don't have is none: a shared agent has no "About you". Nor is a name of
+ * quotes only, which would be that of every thing that lost its own.
  */
 export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: PageRows): PagesDoc {
   const settled = new Set([...placesIn(doc), ...doc.undone]);
@@ -417,6 +436,8 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
   const refused = new Set(
     [...homes].flatMap(([id, home]) => (settled.has(id) && home !== 'search' && 'name' in home ? [foldName(home.name)] : [])),
   );
+  const isNone = (home: Exclude<Home, 'search'>): boolean =>
+    'name' in home && (foldName(home.name) === '' || !topicsFor(doc.audience).some(({ id }) => id === home.topic));
   const thingFor = (home: Exclude<Home, 'search'>): PageThing | undefined => {
     if ('thing' in home) return things.find(({ id }) => id === home.thing);
     const { name, topic } = home;
@@ -429,7 +450,7 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
   };
   for (const [id, home] of homes) {
     if (settled.has(id)) continue;
-    if (home === 'search' || ('topic' in home && !topicsFor(doc.audience).some((topic) => topic.id === home.topic))) {
+    if (home === 'search' || isNone(home)) {
       loose.push(id);
       continue;
     }
@@ -585,18 +606,19 @@ export function unforgot(doc: PagesDoc, ids: readonly string[]): PagesDoc {
   };
 }
 
-/** These memories are erased. */
-export function without(doc: PagesDoc, ids: ReadonlySet<string>): PagesDoc {
+/**
+ * These memories are erased, and `rows` are those that stay. Nothing in the
+ * document says anything of theirs afterwards, also in a thing nobody sees.
+ */
+export function without(doc: PagesDoc, ids: ReadonlySet<string>, rows: PageRows): PagesDoc {
   const stays = (id: string): boolean => !ids.has(id);
-  return typedWithPlace({
+  const next = typedWithPlace({
     ...doc,
-    things: doc.things
-      .map((thing) => ({ ...leaving(thing, ids), lost: thing.lost || !allIn(thing).every(stays) }))
-      .filter((thing) => allIn(thing).length > 0),
+    things: doc.things.map((thing) => ({ ...leaving(thing, ids), lost: thing.lost || !allIn(thing).every(stays) })),
     loose: doc.loose.filter(stays),
     undone: doc.undone.filter(stays),
-    forgotten: doc.forgotten
-      .map((entry) => ({ ...entry, ids: entry.ids.filter(stays) }))
-      .filter((entry) => entry.ids.length > 0),
+    // It has the thing's name too. All of it was forgotten at once, so all of it is past its time.
+    forgotten: doc.forgotten.filter((entry) => entry.ids.every(stays)),
   });
+  return partThings(next, workIn(next, rows).toPart, rows);
 }
