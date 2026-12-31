@@ -209,7 +209,7 @@ const teamTopics = (): Topic[] => [
 ];
 
 /** Fern is the team's, and Sam may change what it remembers. */
-export const fern = answersFor(FERN, pagesOf(teamTopics(), { shared: true, unsorted: 3 }));
+export const fern = answersFor(FERN, pagesOf(teamTopics(), { shared: true, total: countOf(teamTopics()) + 3, unsorted: 3 }));
 /** Sage is Noor's: Sam can read it, and no more. */
 export const sage = answersFor(SAGE, pagesOf(teamTopics(), { shared: true, canChange: false }));
 
