@@ -17,7 +17,7 @@ const onForget = vi.fn<() => Promise<void>>();
 const onForgetThing = vi.fn<() => Promise<void>>();
 const onClose = vi.fn();
 
-type Extra = Partial<Pick<Parameters<typeof MemoryDialog>[0], 'shared' | 'onForgetThing'>>;
+type Extra = Partial<Pick<Parameters<typeof MemoryDialog>[0], 'onForgetThing'>>;
 /** A page with two things to open it on. A save or a forget takes the opener away, and draws what came of it. */
 function Host({ targets, ...extra }: { targets: MemoryTarget[] } & Extra) {
   const [target, setTarget] = useState<MemoryTarget | null>(null);
@@ -463,12 +463,12 @@ describe('what it came from', () => {
 
   it('several: each with its date', () => {
     show(two);
-    const list = within(dialog()).getByRole('list', { name: 'From your chats' });
+    const list = within(dialog()).getByRole('list', { name: 'What this is based on' });
     const rows = within(list).getAllByRole('listitem');
     expect(rows.map((row) => [row.textContent?.includes('Sep 1'), row.textContent?.includes('Aug 15')])).toEqual([[true, false], [false, true]]);
     expect(within(rows[0]!).getByText('Lives in: Boston')).toBeInTheDocument();
     expect(within(rows[1]!).getByText('You want to move to Denver')).toBeInTheDocument();
-    expect(within(dialog()).getByText('From your chats')).toBeInTheDocument();
+    expect(within(dialog()).getByText('What this is based on')).toBeInTheDocument();
   });
   it('two that say the same are two', () => {
     show({ ...one, memories: [boston, { ...boston, id: 'm3' }] });
@@ -482,10 +482,10 @@ describe('what it came from', () => {
     expect(text).toHaveLength(200);
     expect(text).toMatch(/ moved and…$/);
   });
-  it('on an agent that others use too, they may not be your chats', () => {
-    show(two, { shared: true });
-    expect(within(dialog()).getByRole('list', { name: 'From chats' })).toBeInTheDocument();
-    expect(dialog()).not.toHaveTextContent('your chats');
+  it('typed by hand, or from who knows whose chat: it says neither', () => {
+    show({ ...two, memories: [{ ...boston, savedBy: 'person' }, move] });
+    expect(within(dialog()).getByRole('list', { name: 'What this is based on' })).toBeInTheDocument();
+    expect(dialog()).not.toHaveTextContent('chat');
   });
   it('nothing to go by, nothing said', () => {
     show({ text: 'You live in Boston.', memories: [] });

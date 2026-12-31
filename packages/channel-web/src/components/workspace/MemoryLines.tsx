@@ -113,7 +113,6 @@ export function MemoryLines({ agentName, read, pages, landing, children }: {
       {children}
       <MemoryDialog
         agentName={agentName}
-        shared={pages.shared}
         target={target}
         onClose={close}
         onSave={(text) => ask((key, { memories }) => read.save(key, memories, text))()}

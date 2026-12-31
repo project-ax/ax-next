@@ -3,7 +3,7 @@
  * A search finds the rest, and what no page lists.
  */
 import { useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
-import { AsyncState, Button, Disclosure, EmptyState, Form, List, ListPage, ListRow, Notice, Stack, Text, TextField, Timestamp } from '@project-ax/ui';
+import { Announcer, AsyncState, Button, Disclosure, EmptyState, Form, List, ListPage, ListRow, Notice, Stack, Text, TextField, Timestamp } from '@project-ax/ui';
 import { Search } from 'lucide-react';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { focusFirstWhenReady, keyboardIsClaimed } from '@/lib/focus-when-ready';
@@ -30,6 +30,7 @@ import {
   memoryAll,
   memoryCantSort,
   memoryEverythingAbout,
+  memoryFoundCount,
   memoryJustTell,
   memoryMore,
   memoryNotFound,
@@ -171,25 +172,26 @@ function MemorySearch({ agent, read, pages, canForgetThings, field, children }: 
   children: ReactNode;
 }) {
   const [typed, setTyped] = useState('');
-  const [asked, setAsked] = useState<{ query: string; answer: FactMemoryPage | 'waiting' | 'failed' } | null>(null);
+  const [asked, setAsked] = useState<{ query: string; nth: number; answer: FactMemoryPage | 'waiting' | 'failed' } | null>(null);
   const latest = useRef(0);
 
   /** Only when somebody asks: each search costs a model and a ranking. */
   function find(query: string) {
-    const mine = (latest.current += 1);
+    const nth = (latest.current += 1);
     // What was changed a moment ago can't be seen any more.
     read.leave();
     if (query === '') return setAsked(null);
-    setAsked({ query, answer: 'waiting' });
+    setAsked({ query, nth, answer: 'waiting' });
     const show = (answer: FactMemoryPage | 'failed') => {
-      if (mine !== latest.current) return;
+      if (nth !== latest.current) return;
       if (answer !== 'failed') read.found(answer.statements);
-      setAsked({ query, answer });
+      setAsked({ query, nth, answer });
     };
     workspaceApi.recallMemory(agent.id, { query }).then(show, () => show('failed'));
   }
 
   const label = memorySearchLabel(agent.name);
+  const answer = asked === null || typeof asked.answer === 'string' ? null : asked.answer;
   return (
     <>
       <Form onSubmit={() => find(typed.trim())}>
@@ -207,9 +209,10 @@ function MemorySearch({ agent, read, pages, canForgetThings, field, children }: 
           }}
         />
       </Form>
+      <Announcer>{answer === null ? '' : memoryFoundCount(shownOf(answer).length)}</Announcer>
       {asked === null ? (
         children
-      ) : typeof asked.answer === 'string' ? (
+      ) : answer === null ? (
         <AsyncState
           status={asked.answer === 'failed' ? 'error' : 'loading'}
           skeleton="rows"
@@ -217,22 +220,35 @@ function MemorySearch({ agent, read, pages, canForgetThings, field, children }: 
           error={{ message: MEMORY_NOT_READ, onRetry: () => find(asked.query) }}
         />
       ) : (
-        <Found agentName={agent.name} query={asked.query} answer={asked.answer} read={read} pages={pages} canForgetThings={canForgetThings} />
+        <Found agentName={agent.name} query={asked.query} answer={answer} read={read} pages={pages} canForgetThings={canForgetThings}>
+          <RecentlyForgotten
+            agentName={agent.name}
+            read={read}
+            forgotten={pages.forgotten}
+            search={field}
+            // It may be what was looked for. Not when something else is by now, or nothing.
+            onBack={() => asked.nth === latest.current && find(asked.query)}
+          />
+        </Found>
       )}
     </>
   );
 }
 
-function Found({ agentName, query, answer, read, pages, canForgetThings }: {
+const shownOf = ({ statements }: FactMemoryPage) => statements.slice(0, MOST_FOUND);
+
+/** What was found. When there is nothing, `children`: it may be there. */
+function Found({ agentName, query, answer, read, pages, canForgetThings, children }: {
   agentName: string;
   query: string;
   answer: FactMemoryPage;
   read: MemoryPagesRead;
   pages: MemoryPages;
   canForgetThings: boolean;
+  children: ReactNode;
 }) {
   const places = placesIn(pages);
-  const lines = answer.statements.slice(0, MOST_FOUND).map((memory) => {
+  const lines = shownOf(answer).map((memory) => {
     const { topic, thing } = places.get(memory.id) ?? {};
     // Everything about a thing goes from here too, and then it is this row that says so.
     return memoryLine(memory, { topic, whole: canForgetThings && thing ? { ...thing, key: lineKey([memory]) } : undefined });
@@ -241,7 +257,14 @@ function Found({ agentName, query, answer, read, pages, canForgetThings }: {
   return (
     <>
       {answer.degraded.length > 0 && <Notice tone="info">{MEMORY_SEARCH_DEGRADED}</Notice>}
-      {hasNone ? <Text role="meta">{memoryNotFound(agentName, query)}</Text> : <LineList label={MEMORY_FOUND} lines={lines} />}
+      {hasNone ? (
+        <>
+          <Text role="meta">{memoryNotFound(agentName, query)}</Text>
+          {children}
+        </>
+      ) : (
+        <LineList label={MEMORY_FOUND} lines={lines} />
+      )}
     </>
   );
 }
@@ -254,11 +277,13 @@ function wordsOf({ thing, text, memory }: Forgotten): string {
   return memory === undefined ? MEMORY_WITHOUT_WORDS : clip(memoryText(memory));
 }
 
-function RecentlyForgotten({ agentName, read, forgotten, search }: {
+function RecentlyForgotten({ agentName, read, forgotten, search, onBack }: {
   agentName: string;
   read: MemoryPagesRead;
   forgotten: readonly Forgotten[];
   search: RefObject<HTMLInputElement | null>;
+  /** One of them is there again. */
+  onBack?: () => unknown;
 }) {
   const summary = useRef<HTMLButtonElement>(null);
   if (forgotten.length === 0) return null;
@@ -268,7 +293,15 @@ function RecentlyForgotten({ agentName, read, forgotten, search }: {
         <Text role="meta">{memoryRecentlyForgottenHelper(agentName)}</Text>
         <List label={MEMORY_RECENTLY_FORGOTTEN}>
           {forgotten.map((one) => (
-            <ForgottenOne key={one.ids[0]} one={one} read={read} onBack={() => focusAfterRemoval(() => summary.current, () => search.current)} />
+            <ForgottenOne
+              key={one.ids[0]}
+              one={one}
+              read={read}
+              onBack={() => {
+                onBack?.();
+                focusAfterRemoval(() => summary.current, () => search.current);
+              }}
+            />
           ))}
         </List>
       </Stack>

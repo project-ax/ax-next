@@ -345,20 +345,22 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
             takeBack: ids.length === 0 ? undefined : forgot(ids.map((id) => ({ id }))),
           };
         }),
-      undo: () =>
-        inTurn(async () => {
-          const { last } = now.current;
-          if (last?.takeBack === undefined) return;
-          put({ ...now.current, undo: 'working' });
-          const [fresh, worked] = await last.takeBack().then(
+      undo: async () => {
+        // What it was pressed on. By its turn, one before it may have ended that change, and it still has to go back.
+        const { last, undo } = now.current;
+        if (last?.takeBack === undefined || undo === 'working') return;
+        const { made: undone, takeBack } = last;
+        put({ ...now.current, undo: 'working' });
+        await inTurn(async () => {
+          const [fresh, worked] = await takeBack().then(
             (answer) => [answer, true] as const,
             () => [null, false] as const,
           );
           if (!isOpen.current) return;
           if (now.current.last !== last) {
-            // Its page was left before the answer. What was read since doesn't have it.
+            // Its page was left before the answer, or another change came first. What was read since doesn't have it.
             if (!worked) return;
-            put({ ...now.current, earlier: now.current.earlier.filter(({ made }) => made !== last.made), isOld: true });
+            put({ ...now.current, earlier: now.current.earlier.filter(({ made }) => made !== undone), isOld: true });
             void read();
             return;
           }
@@ -369,7 +371,8 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
           const back: Shown = { ...now.current, last: null, undo: 'idle' };
           if (fresh === null) put(back);
           else draw(back, fresh);
-        }),
+        });
+      },
       bringBack: (ids: readonly string[]) =>
         inTurn(async () => {
           await unforget(agentId, ids);

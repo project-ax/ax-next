@@ -1,5 +1,5 @@
 /** The Memory page: what an agent knows, by topic, and the search over all of it. */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
 import type { MemoryPages } from '@/lib/workspace-types';
@@ -303,6 +303,27 @@ describe('search', () => {
     await search('Porto');
     expect(times('Juniper doesn’t remember anything about “Porto”.')).toBe(1);
     expect(screen.queryByRole('list', { name: 'Found' })).toBeNull();
+  });
+
+  it('is told to a screen reader: how many there are, or that there is nothing, and nothing after that', async () => {
+    const said = () => screen.getAllByRole('status').map((one) => one.textContent).filter((words) => words !== '');
+    finds(seats, renewal);
+    await show();
+    expect(said()).toEqual([]);
+    await search('Fellside');
+    expect(said()).toEqual(['2 memories found']);
+    await press(/^Fellside note: dropped 40 seats/);
+    await press('Forget this');
+    expect(said().filter((words) => words!.includes('found'))).toEqual(['2 memories found']);
+    finds(seats);
+    await search('seats');
+    expect(said()).toEqual(['1 memory found']);
+    finds();
+    await search('Porto');
+    expect(said()).toEqual(['Nothing found']);
+    fireEvent.change(searchField(), { target: { value: '' } });
+    await settle();
+    expect(said()).toEqual([]);
   });
 
   it('failed, and Try again searches for the same', async () => {
@@ -656,6 +677,43 @@ describe('recently forgotten', () => {
     expect(api.unforgetMemory.mock.calls).toEqual([['a1', ['f1', 'f2']]]);
     expect(listed('Recently forgotten')).toHaveLength(3);
     await waitFor(() => expect(button('Recently forgotten')).toHaveFocus());
+  });
+
+  it('Undo brings back the one it stands on, not the first', async () => {
+    await open();
+    await click('Undo forgetting: Harbor renews in May.');
+    await click('Undo forgetting: Harbor note: wants a demo');
+    expect(api.unforgetMemory.mock.calls).toEqual([['a1', ['f3']], ['a1', ['f4']]]);
+  });
+
+  it('is there under a search that found nothing, and what it brings back is searched for again', async () => {
+    answers({ ...COMPANY, forgotten: FORGOTTEN });
+    await show();
+    await search('Harbor');
+    expect(times('Juniper doesn’t remember anything about “Harbor”.')).toBe(1);
+    expect(screen.queryByRole('list', { name: 'Topics' })).toBeNull();
+    await press('Recently forgotten');
+    finds(row('f3', 'renews in May', { aboutText: 'Harbor' }));
+    await press('Undo forgetting: Harbor renews in May.');
+    expect(api.unforgetMemory.mock.calls).toEqual([['a1', ['f3']]]);
+    expect(api.recallMemory.mock.calls).toEqual([['a1', { query: 'Harbor' }], ['a1', { query: 'Harbor' }]]);
+    expect(listed('Found')).toHaveLength(1);
+    expect(times('doesn’t remember anything')).toBe(0);
+    await waitFor(() => expect(searchField()).toHaveFocus());
+  });
+
+  it('but not under one that found something, and never for who isn’t told of it', async () => {
+    finds(seats);
+    answers({ ...COMPANY, forgotten: FORGOTTEN });
+    await show();
+    await search('seats');
+    expect(screen.queryByRole('button', { name: 'Recently forgotten' })).toBeNull();
+    cleanup();
+    finds();
+    answers({ ...COMPANY, shared: true, canChange: false });
+    await show({ own: true });
+    await search('Porto');
+    expect(screen.queryByRole('button', { name: 'Recently forgotten' })).toBeNull();
   });
 
   it('the last one takes the fold with it, and the keyboard goes to the search', async () => {

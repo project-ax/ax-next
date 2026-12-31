@@ -503,6 +503,35 @@ describe('a change', () => {
     expect(at(view, 'm9')).toMatchObject({ kind: 'forgot' });
   });
 
+  it.each([
+    ['a Forget', (view: View) => forget(view, [m3]), () => expect(api.unforgetMemory.mock.calls).toEqual([['a1', ['m9']], ['a1', ['m3']]])],
+    [
+      'a correction',
+      (view: View) => save(view, [m3], 'Fellside signed.'),
+      () => expect(api.uncorrectMemory).toHaveBeenCalledExactlyOnceWith('a1', { saved: [{ id: 'n-m3', value: 'Fellside signed.', replaced: ['m3'] }] }),
+    ],
+  ])('an Undo of %s that was pressed while another was out waits for it, and isn’t dropped', async (_which, make, wasTakenBack) => {
+    const view = await opened();
+    await make(view);
+    const slow = later<{ restored: string[] }>();
+    api.unforgetMemory.mockReturnValueOnce(slow.promise);
+    let both!: Promise<unknown>;
+    await act(async () => {
+      const { read } = view.result.current;
+      // Twice: somebody who sees nothing happen presses again.
+      both = Promise.all([read.bringBack(['m9']), read.undo(), read.undo()]);
+    });
+    expect(at(view, 'm3')).toMatchObject({ undoing: true });
+    expect(api.unforgetMemory).toHaveBeenCalledTimes(1);
+    slow.give({ restored: ['m9'] });
+    await act(() => both);
+    await settle();
+    wasTakenBack();
+    expect(at(view, 'm3')).toBeUndefined();
+    expect(view.result.current.ledger.fixes.size).toBe(0);
+    expect([...view.result.current.ledger.forgotten!]).toEqual([]);
+  });
+
   it('one at a time: the next one waits for the one before', async () => {
     const view = await opened();
     const slow = later<{ forgotten: true }>();

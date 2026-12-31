@@ -73,10 +73,8 @@ export const MEMORY_FORGET_THIS_NOT_YOURS =
 export function memoryOrigin({ savedBy }: Pick<FactMemoryStatement, 'savedBy'>): string {
   return savedBy === 'person' ? 'Saved by hand' : 'From a chat';
 }
-/** The memories behind what a page says. With an agent that others use too, they can come from somebody else's chat. */
-export function memoryOrigins(shared: boolean): string {
-  return shared ? 'From chats' : 'From your chats';
-}
+/** Over the memories behind what a page says. Some were typed by hand, and on a shared agent some come from somebody else's chat. */
+export const MEMORY_BASED_ON = 'What this is based on';
 
 // ── The receipt ──────────────────────────────────────────────────────────────
 
@@ -401,6 +399,11 @@ export function memorySearchLabel(agentName: string): string {
 export const MEMORY_SEARCH = 'Search';
 export const MEMORY_SEARCHING = 'Searching';
 export const MEMORY_FOUND = 'Found';
+/** What a screen reader hears once a search has answered. */
+export function memoryFoundCount(count: number): string {
+  if (count === 0) return 'Nothing found';
+  return count === 1 ? '1 memory found' : `${count} memories found`;
+}
 export function memoryNotFound(agentName: string, query: string): string {
   return `${agentName} doesn’t remember anything about “${query}”.`;
 }

@@ -11,6 +11,7 @@ import { Button, formatTimestamp, FormDialog, Inline, List, ListRow, Notice, Sta
 import { HttpError } from '@/lib/http';
 import { useLandOnOutcome } from './MemoryCorrection';
 import {
+  MEMORY_BASED_ON,
   MEMORY_DIALOG_TITLE,
   MEMORY_FIX_SAVE,
   MEMORY_FORGET_THIS,
@@ -24,7 +25,6 @@ import {
   memoryDialogField,
   memoryForgetThing,
   memoryOrigin,
-  memoryOrigins,
 } from './memory-copy';
 import { clip, memoryText } from './memory-text';
 
@@ -71,8 +71,6 @@ function whyNotForgotten(err: unknown): string {
 
 interface Props {
   agentName: string;
-  /** More than one person can read this memory, so what it came from may be someone else's chat. */
-  shared?: boolean;
   target: MemoryTarget | null;
   onClose: () => void;
   /** Each resolves when it is done and rejects when it isn't. The dialog closes itself then. */
@@ -92,7 +90,7 @@ export function MemoryDialog(props: Props): ReactElement {
   return <OneMemory key={about} {...props} />;
 }
 
-function OneMemory({ agentName, shared = false, target, onClose, onSave, onForget, onForgetThing, outcomeLine }: Props) {
+function OneMemory({ agentName, target, onClose, onSave, onForget, onForgetThing, outcomeLine }: Props) {
   const isOpen = target !== null;
   const [wasOpen, setWasOpen] = useState(false);
   const [words, setWords] = useState('');
@@ -173,7 +171,7 @@ function OneMemory({ agentName, shared = false, target, onClose, onSave, onForge
     >
       <Stack gap="md">
         <TextArea label={memoryDialogField(agentName)} rows={3} value={words} onChange={setWords} disabled={forgetting !== null} />
-        {target !== null && <Origins target={target} shared={shared} />}
+        {target !== null && <Origins target={target} />}
         <Inline gap="sm" wrap>
           <Button intent="secondary" size="sm" busy={forgetting === 'this'} disabled={forgetting === 'thing'} onClick={() => void forget('this', onForget)}>
             {MEMORY_FORGET_THIS}
@@ -202,7 +200,7 @@ function OneMemory({ agentName, shared = false, target, onClose, onSave, onForge
 }
 
 /** What the words in the field came from: one memory that says just that, or the ones that a sentence was made of. */
-function Origins({ target: { text, memories }, shared }: { target: MemoryTarget; shared: boolean }) {
+function Origins({ target: { text, memories } }: { target: MemoryTarget }) {
   const [first] = memories;
   if (first === undefined) return null;
   if (memories.length === 1 && memoryText(first) === text) {
@@ -218,11 +216,10 @@ function Origins({ target: { text, memories }, shared }: { target: MemoryTarget;
       </Text>
     );
   }
-  const label = memoryOrigins(shared);
   return (
     <Stack gap="xs">
-      <Text role="meta">{label}</Text>
-      <List label={label}>
+      <Text role="meta">{MEMORY_BASED_ON}</Text>
+      <List label={MEMORY_BASED_ON}>
         {memories.map((row) => (
           <ListRow key={row.id} title={clip(memoryText(row), 200)} meta={<Timestamp value={row.when} />} />
         ))}
