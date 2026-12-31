@@ -270,7 +270,8 @@ export const axPreset: Config = {
       working: { from: { backgroundPosition: '100% 0' }, to: { backgroundPosition: '-100% 0' } },
     },
     // Added on top of the token scales: control heights (Button, IconButton), the 44px touch target below md, the
-    // skeleton block height / 90% line width, FileTile's 200px image preview, and the sidebar column (258px expanded,
+    // skeleton block height / 90% line width, the Switch's track (36px: its thumb travels 12px of it, so it doesn't follow a
+    // control's size), FileTile's 200px image preview, and the sidebar column (258px expanded,
     // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer). Menu and Combobox cap their
     // height at half the viewport or the room Radix measured, whichever is smaller; Menu width="trigger" and Combobox are
     // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys. A url Frame (an
@@ -292,6 +293,7 @@ export const axPreset: Config = {
         ...AVATAR,
         ...IMAGE,
         '9/10': '90%',
+        switch: '36px',
         narrow: v('width-narrow'),
         sidebar: '258px',
         'sidebar-collapsed': '56px',

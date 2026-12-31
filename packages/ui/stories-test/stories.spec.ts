@@ -181,6 +181,26 @@ test('components-list--basic draws no line on any row', async ({ page }) => {
   expect(widths).toEqual(['0px 0px 0px 0px', '0px 0px 0px 0px', '0px 0px 0px 0px']);
 });
 
+// The thumb is a pseudo-element, so jsdom can't place it. Its offset counts from inside the track's border.
+for (const [story, side] of [['default', 'start'], ['checked', 'end']] as const) {
+  test(`components-switch--${story}: the thumb is inside the track, 4px from its ${side}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=components-switch--${story}&viewMode=story`);
+    const sw = page.getByRole('switch');
+    await sw.waitFor();
+    const at = await sw.evaluate((el) => {
+      const thumb = getComputedStyle(el, '::before');
+      const px = (v: string) => Number.parseFloat(v);
+      const border = px(getComputedStyle(el).borderLeftWidth);
+      const start = border + px(thumb.left) + px(thumb.borderLeftWidth);
+      return { start, end: el.getBoundingClientRect().width - start - px(thumb.width) };
+    });
+    // The fill is 16px between two transparent borders, and what shows is 4px in from the track's edge.
+    expect(at[side]).toBe(4);
+    expect(at.start).toBeGreaterThanOrEqual(4);
+    expect(at.end).toBeGreaterThanOrEqual(4);
+  });
+}
+
 // Review Focus 3: the row opens from anywhere on it, but never from its own trailing controls.
 test('components-list--openable-with-trailing-switch: row body opens, trailing controls do not', async ({ page }) => {
   await page.goto('/iframe.html?id=components-list--openable-with-trailing-switch&viewMode=story');

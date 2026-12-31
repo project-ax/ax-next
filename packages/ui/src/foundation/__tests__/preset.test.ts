@@ -113,6 +113,11 @@ describe('the new look\'s utilities', () => {
     expect(css).toContain('.ax-h-control-md{height:30px}');
   });
 
+  // A switch keeps its own width: its thumb's travel is fixed, and a small control's size may change.
+  it('a switch is 36px wide, whatever a small control is', async () => {
+    expect(await compile('ax-w-switch')).toContain('.ax-w-switch{width:36px}');
+  });
+
   it('display and title are tightened a little', async () => {
     const css = await compile('ax-text-display ax-text-title ax-text-body');
     expect(css).toMatch(/\.ax-text-display\{[^}]*letter-spacing:-0\.012em/);

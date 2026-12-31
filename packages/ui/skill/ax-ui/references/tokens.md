@@ -54,7 +54,8 @@ No type in tokens.ts names these keys.
 
 ## line
 
-`input` outlines a text field, so it reaches 3:1; `message` is the message box's fainter outline.
+`input` outlines a text field, so it reaches 3:1; `message` is the message box's fainter outline. `overlay` is a line
+inside a menu, whose dark background is as light as `border`.
 
 No type in tokens.ts names these keys.
 
@@ -64,15 +65,18 @@ No type in tokens.ts names these keys.
 | `soft` | `160 10% 93%` | `160 8% 14%` | `--ax-line-soft` | `ax-{bg,text,border,outline}-line-soft` |
 | `input` | `160 8% 54%` | `160 8% 44%` | `--ax-line-input` | `ax-{bg,text,border,outline}-line-input` |
 | `message` | `160 8% 78%` | `160 7% 29%` | `--ax-line-message` | `ax-{bg,text,border,outline}-line-message` |
+| `overlay` | `160 10% 90%` | `160 8% 23%` | `--ax-line-overlay` | `ax-{bg,text,border,outline}-line-overlay` |
 | `ring` | `164 55% 34%` | `158 45% 58%` | `--ax-line-ring` | `ax-{bg,text,border,outline}-line-ring` |
 
 ## brand
+
+The product's name beside its logo: the normal text colour, so it goes with a logo of any colour.
 
 No type in tokens.ts names these keys.
 
 | Key | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|
-| `base` | `164 62% 21%` | `158 42% 68%` | `--ax-brand` | `ax-{bg,text,border,outline}-brand` |
+| `base` | `165 22% 10%` | `150 10% 90%` | `--ax-brand` | `ax-{bg,text,border,outline}-brand` |
 
 ## fill
 

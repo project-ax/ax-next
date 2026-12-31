@@ -30,6 +30,8 @@ describe('ReplyIcon', () => {
     expect(button).toHaveClass('ax-text-fg-muted');
     // The word takes the button's colour, so it changes with it.
     expect(screen.getByText('Forgotten').className).not.toMatch(/ax-text-fg/);
+    // The size of the time beside it, which is larger on a phone.
+    expect(`${button.className} ${screen.getByText('Forgotten').className}`).toMatch(/ax-text-meta( |$)/);
   });
 
   // Muted words are too faint on a fill (4.3 to 1 on a dark menu), so with one behind them they are not muted.

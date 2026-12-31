@@ -19,10 +19,12 @@ import { defineComposite, Tooltip } from '@project-ax/ui';
 const ICONS = { copy: Copy, copied: Check, memories: Brain } satisfies Record<string, LucideIcon>;
 
 // Its sides hang out by what the row leaves between two of them (`ReplyActionRow`), half each.
+// `enabled:` on a class ui.css has too keeps this one from undoing the package's own rules (`composites-css.test.ts`). The
+// button is never disabled.
 const BUTTON =
   'ax-box-border ax-flex ax-shrink-0 ax-items-center ax-gap-xs ax-whitespace-nowrap ax-rounded-md ax-border-none enabled:ax-bg-transparent ' +
   '-ax-mx-sm ax-px-sm ax-py-sm max-md:-ax-mx-md max-md:ax-min-h-touch max-md:ax-px-md ' +
-  'ax-text-fg-muted ax-font-sans ax-text-caption ax-cursor-pointer motion-safe:ax-transition motion-safe:ax-duration-fast motion-safe:active:ax-scale-press ' +
+  'ax-text-fg-muted ax-font-sans enabled:ax-text-meta ax-cursor-pointer motion-safe:ax-transition motion-safe:ax-duration-fast motion-safe:active:ax-scale-press ' +
   'enabled:hover:ax-bg-fill enabled:hover:ax-text-fg enabled:aria-expanded:ax-bg-fill enabled:aria-expanded:ax-text-fg ' +
   'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
 

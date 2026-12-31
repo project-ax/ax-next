@@ -66,10 +66,17 @@ const OPENS: Record<'idle' | 'failed' | 'row', string> = {
   row: 'ax-transition-colors ax-duration-fast hover:ax-bg-hover',
 };
 
-const ICON_BOX: Record<FileTileVariant, string> = {
-  card: 'ax-h-control-md ax-w-control-md',
-  row: 'ax-h-control-md ax-w-control-md',
-  chip: 'ax-h-control-sm ax-w-control-sm',
+const ICON_HEIGHT: Record<FileTileVariant, string> = {
+  card: 'ax-h-control-md',
+  row: 'ax-h-control-md',
+  chip: 'ax-h-control-sm',
+};
+// A picture gets a square, and so does a row's icon, on a fill of its own. An icon on a filled tile gets neither: a box
+// in the tile's own colour couldn't be seen, and the icon starts at the tile's padding without one.
+const ICON_SQUARE: Record<FileTileVariant, string> = {
+  card: 'ax-w-control-md ax-overflow-hidden ax-rounded-md',
+  row: 'ax-w-control-md ax-overflow-hidden ax-rounded-md',
+  chip: 'ax-w-control-sm ax-overflow-hidden ax-rounded-md',
 };
 
 const ICON_TONE: Record<'idle' | 'failed', string> = {
@@ -97,6 +104,9 @@ const META_TONE: Record<'idle' | 'failed', string> = {
 
 // The click layer, as in ListRow (internal/click-layer.ts): it covers the whole tile and its focus ring outlines it.
 const ACTION = cx(CLICK_LAYER, 'ax-min-w-none');
+// High contrast drops a row's highlight, so there a pointed-at name is underlined, as in ListRow. A card and a chip show
+// their border there.
+const ROW_ACTION = 'ax-no-underline forced-colors:hover:ax-underline';
 
 const LAYER_RADIUS: Record<FileTileVariant, string> = {
   card: 'after:ax-rounded-lg',
@@ -189,7 +199,7 @@ export function FileTile({
       aria-busy={working ? true : undefined}
       aria-disabled={working ? true : undefined}
       onClick={working ? suppress : (event) => onOpen(event)}
-      className={cx(ACTION, LAYER_RADIUS[variant], NAME_TEXT[variant])}
+      className={cx(ACTION, variant === 'row' && ROW_ACTION, LAYER_RADIUS[variant], NAME_TEXT[variant])}
     >
       {nameNode}
     </button>
@@ -237,7 +247,7 @@ export function FileTile({
       <span
         data-part="preview"
         className={cx(
-          'ax-flex ax-h-file-preview ax-w-full ax-items-center ax-justify-center ax-overflow-hidden ax-rounded-md ax-bg-muted',
+          'ax-flex ax-h-file-preview ax-w-full ax-items-center ax-justify-center ax-overflow-hidden ax-rounded-md',
           ICON_TONE[tone],
         )}
       >
@@ -253,8 +263,10 @@ export function FileTile({
       <span
         data-part="icon"
         className={cx(
-          'ax-flex ax-shrink-0 ax-items-center ax-justify-center ax-overflow-hidden ax-rounded-md ax-bg-muted',
-          ICON_BOX[variant],
+          'ax-flex ax-shrink-0 ax-items-center ax-justify-center',
+          ICON_HEIGHT[variant],
+          (variant === 'row' || previewUrl !== undefined) && ICON_SQUARE[variant],
+          variant === 'row' && 'ax-bg-muted',
           ICON_TONE[tone],
         )}
       >

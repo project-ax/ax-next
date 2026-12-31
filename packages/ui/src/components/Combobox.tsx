@@ -71,7 +71,7 @@ const CONTENT = cx(
 // relative: holds cmdk's visually hidden label.
 const ROOT = 'ax-relative ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-outline-none';
 const SEARCH_ROW =
-  'ax-box-border ax-flex ax-shrink-0 ax-items-center ax-gap-sm ax-border-0 ax-border-b ax-border-solid ax-border-line-border ' +
+  'ax-box-border ax-flex ax-shrink-0 ax-items-center ax-gap-sm ax-border-0 ax-border-b ax-border-solid ax-border-line-overlay ' +
   'ax-px-md ax-min-h-touch md:ax-min-h-control-md';
 const SEARCH_ICON = 'ax-h-lg ax-w-lg ax-shrink-0 ax-text-fg-muted';
 const INPUT =

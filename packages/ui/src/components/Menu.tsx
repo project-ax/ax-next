@@ -81,7 +81,7 @@ const QUIET_LINE = 'ax-px-sm ax-py-xs ax-text-caption ax-text-fg-muted';
 const GLYPH = 'ax-h-lg ax-w-lg ax-shrink-0';
 const LEAD = 'ax-flex ax-shrink-0 ax-items-center';
 const HEADER = 'ax-px-sm ax-py-xs';
-const DIVIDER = 'ax-my-xs ax-border-0 ax-border-t ax-border-solid ax-border-line-border';
+const DIVIDER = 'ax-my-xs ax-border-0 ax-border-t ax-border-solid ax-border-line-overlay';
 
 // An item records its action here; Menu runs it once the menu has closed and focus is back on the trigger.
 const RecordAction = createContext<(action: () => void) => void>((action) => action());

@@ -64,9 +64,7 @@ describe.each(themes)('contrast (%s)', (t) => {
     for (const s of surfaces) {
       for (const k of ['base', 'hover'] as const) checkOver(`fg on fill.${k} over bg.${s}`, fg[t].default, fill[t][k], bg[t][s], 4.5);
     }
-    for (const s of ['surface', 'overlay', 'muted'] as const) {
-      checkOver(`danger on fill over bg.${s}`, status.danger[t].base, fill[t].base, bg[t][s], 4.5);
-    }
+    for (const s of surfaces) checkOver(`danger on fill over bg.${s}`, status.danger[t].base, fill[t].base, bg[t][s], 4.5);
   });
 
   it('text on surfaces', () => {
@@ -107,6 +105,16 @@ describe.each(themes)('contrast (%s)', (t) => {
     check('surface-raised thumb on action.base (Switch on)', bg[t]['surface-raised'], action[t].base, 3.0);
   });
 
+  // What is drawn in the accent, all 3:1 non-text: Icon and ToggleGroup's dot on whatever they sit on (the dot also on an
+  // item that is on), and Progress's bar on its track.
+  it('Icon, ToggleGroup\'s dot and Progress\'s bar', () => {
+    for (const s of surfaces) {
+      check(`accent.base on bg.${s} (Icon, ToggleGroup dot)`, accent[t].base, bg[t][s], 3.0);
+      checkOver(`accent.base on fill.base over bg.${s} (Progress bar on its track)`, accent[t].base, fill[t].base, bg[t][s], 3.0);
+      checkOver(`accent.base on fill.hover over bg.${s} (ToggleGroup dot, item on)`, accent[t].base, fill[t].hover, bg[t][s], 3.0);
+    }
+  });
+
   // A toast has no tint: its words, in their tone's colour, sit on the overlay background.
   it('toast words', () => {
     for (const tone of ['info', 'success', 'warning', 'danger'] as const) {
@@ -137,6 +145,8 @@ describe.each(themes)('contrast (%s)', (t) => {
 const HIGHLIGHT_SOURCES = ['Menu.tsx', 'Combobox.tsx'];
 const HIGHLIGHT_CLASS = /\b(?:focus|aria-selected|aria-expanded):ax-bg-([\w-]+)/g;
 const MIN_HIGHLIGHT_DISTANCE = 10;
+// A line on one side only, so not a field's outline.
+const LINE_CLASS = /\bax-border-[tb] ax-border-solid ax-border-(line-[\w-]+)/g;
 
 const distance = (x: string, y: string): number => {
   const [a, b] = [rgb(x), rgb(y)];
@@ -170,6 +180,16 @@ describe('the highlighted item in an overlay (Menu, Combobox)', () => {
     return [...text.matchAll(RING_CLASS)].map((m) => ({ file, key: m[1]! }));
   });
 
+  // The line between a menu's groups and under a combobox's search box.
+  const lines = HIGHLIGHT_SOURCES.flatMap((file) => {
+    const text = readFileSync(new URL(`../../components/${file}`, import.meta.url), 'utf8');
+    return [...text.matchAll(LINE_CLASS)].map((m) => ({ file, key: m[1]! }));
+  });
+
+  it('every overlay component has a line', () => {
+    expect(new Set(lines.map((f) => f.file))).toEqual(new Set(HIGHLIGHT_SOURCES));
+  });
+
   it('every overlay component has a highlight fill', () => {
     expect(new Set(found.map((f) => f.file))).toEqual(new Set(HIGHLIGHT_SOURCES));
   });
@@ -194,6 +214,11 @@ describe('the highlighted item in an overlay (Menu, Combobox)', () => {
     it.each(found.map((f) => [f.file, f.key] as const))('%s ax-bg-%s is a different colour from the overlay', (_file, key) => {
       const d = distance(colorOf(t, key), bg[t].overlay);
       expect(d, `ax-bg-${key} vs bg.overlay = ${d.toFixed(1)} (< ${MIN_HIGHLIGHT_DISTANCE})`).toBeGreaterThanOrEqual(MIN_HIGHLIGHT_DISTANCE);
+    });
+
+    it.each(lines.map((f) => [f.file, f.key] as const))('%s ax-border-%s can be seen on the overlay', (_file, key) => {
+      const d = distance(colorOf(t, key), bg[t].overlay);
+      expect(d, `ax-border-${key} vs bg.overlay = ${d.toFixed(1)} (< ${MIN_HIGHLIGHT_DISTANCE})`).toBeGreaterThanOrEqual(MIN_HIGHLIGHT_DISTANCE);
     });
 
     // The ring is a non-text indicator: 3:1 against the overlay around the item and the highlight fill inside it.

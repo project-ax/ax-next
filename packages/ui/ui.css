@@ -298,6 +298,9 @@
 .ax-w-sm {
     width: var(--ax-space-sm)
 }
+.ax-w-switch {
+    width: 36px
+}
 .ax-w-touch {
     width: 44px
 }
@@ -599,6 +602,10 @@
 .ax-border-line-input {
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-line-input) / var(--tw-border-opacity, 1))
+}
+.ax-border-line-overlay {
+    --tw-border-opacity: 1;
+    border-color: hsl(var(--ax-line-overlay) / var(--tw-border-opacity, 1))
 }
 .ax-border-line-soft {
     --tw-border-opacity: 1;
@@ -1362,9 +1369,8 @@
     --tw-text-opacity: 1;
     color: hsl(var(--ax-fg-default) / var(--tw-text-opacity, 1))
 }
-.progress-track\:ax-bg-muted::-webkit-progress-bar {
-    --tw-bg-opacity: 1;
-    background-color: hsl(var(--ax-bg-muted) / var(--tw-bg-opacity, 1))
+.progress-track\:ax-bg-transparent::-webkit-progress-bar {
+    background-color: transparent
 }
 .progress-fill\:ax-rounded-full::-webkit-progress-value {
     border-radius: var(--ax-radius-full)

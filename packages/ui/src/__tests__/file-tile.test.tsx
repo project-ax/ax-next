@@ -79,6 +79,43 @@ describe('FileTile', () => {
     expect(box).not.toContain('ax-bg-muted');
   });
 
+  // The bar shows how much is left only while its track differs from what it sits on.
+  it.each(['card', 'chip'] as const)('%s: the progress track is not the tile\'s own fill', (variant) => {
+    const { container } = render(<FileTile variant={variant} name="a.pdf" status="working" progress={40} />);
+    const fills = (el: Element | null) => classes(el).filter((c) => c.startsWith('ax-bg-'));
+    expect(fills(container.firstElementChild)).toEqual(['ax-bg-muted']);
+    expect(fills(container.querySelector('progress'))).toEqual(['ax-bg-fill']);
+  });
+
+  // High contrast drops the row's highlight, so a pointed-at name is underlined there, as in ListRow.
+  it('row: a pointed-at name is underlined in high contrast only', () => {
+    const name = () => classes(screen.getByRole('button', { name: 'Open a.pdf' }));
+    const { rerender } = render(<List label="Artifacts"><FileTile variant="row" name="a.pdf" onOpen={() => {}} /></List>);
+    expect(name()).toContain('forced-colors:hover:ax-underline');
+    expect(name()).not.toContain('hover:ax-underline');
+    // A card and a chip show their border there.
+    for (const variant of ['card', 'chip'] as const) {
+      rerender(<FileTile variant={variant} name="a.pdf" onOpen={() => {}} />);
+      expect(name().filter((c) => c.includes('underline'))).toEqual([]);
+    }
+  });
+
+  // On a filled tile a box of the same fill would be invisible, and only push the icon in from the tile's padding.
+  it('only a row draws a box around its icon', () => {
+    const slot = (el: Element, part = 'icon') => classes(el.querySelector(`[data-part="${part}"]`));
+    const tile = (variant: 'card' | 'chip' | 'row', extra = {}) => render(<FileTile variant={variant} name="a.png" {...extra} />).container;
+    expect(slot(tile('row'))).toEqual(expect.arrayContaining(['ax-bg-muted', 'ax-w-control-md']));
+    for (const variant of ['card', 'chip'] as const) {
+      const icon = slot(tile(variant));
+      expect(icon.filter((c) => /^ax-(bg|w)-/.test(c)), variant).toEqual([]);
+    }
+    // A picture still gets its square, and a preview its room.
+    expect(slot(tile('chip', { previewUrl: '/a.png' }))).toContain('ax-w-control-sm');
+    const preview = slot(tile('card', { previewUrl: '/a.png' }), 'preview');
+    expect(preview).toContain('ax-h-file-preview');
+    expect(preview.filter((c) => c.startsWith('ax-bg-'))).toEqual([]);
+  });
+
   it('row: a borderless list item, for use inside a List', () => {
     render(
       <List label="Artifacts">

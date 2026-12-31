@@ -97,13 +97,14 @@ describe('tokens', () => {
     expect(accent.dark).toEqual({ base: '158 46% 70%', soft: '160 12% 15.5%', hover: '158 48% 76%', fg: '165 40% 8%' });
     expect(action.light).toEqual({ base: '164 62% 21%', hover: '164 66% 16%' });
     expect(action.dark).toEqual({ base: '158 42% 68%', hover: '158 48% 76%' });
-    expect(brand.light.base).toBe('164 62% 21%');
-    expect(brand.dark.base).toBe('158 42% 68%');
+    // The product's name is plain text beside its logo, whatever colours the logo has.
+    expect(brand).toEqual({ light: { base: '165 22% 10%' }, dark: { base: '150 10% 90%' } });
     expect(line.light).toEqual({
       border: '160 10% 90%',
       soft: '160 10% 93%',
       input: '160 8% 54%',
       message: '160 8% 78%',
+      overlay: '160 10% 90%',
       ring: '164 55% 34%',
     });
     expect(line.dark).toEqual({
@@ -111,6 +112,7 @@ describe('tokens', () => {
       soft: '160 8% 14%',
       input: '160 8% 44%',
       message: '160 7% 29%',
+      overlay: '160 8% 23%',
       ring: '158 45% 58%',
     });
     expect(status.danger.light).toEqual({ base: '8 68% 42%', soft: '10 60% 96%', hover: '8 70% 36%', fg: '0 0% 100%' });

@@ -60,13 +60,15 @@ export const action = {
   dark: { base: '158 42% 68%', hover: '158 48% 76%' },
 } as const;
 
-// `input` outlines a text field, so it reaches 3:1; `message` is the message box's fainter outline.
+// `input` outlines a text field, so it reaches 3:1; `message` is the message box's fainter outline. `overlay` is a line
+// inside a menu, whose dark background is as light as `border`.
 export const line = {
   light: {
     border: '160 10% 90%',
     soft: '160 10% 93%',
     input: '160 8% 54%',
     message: '160 8% 78%',
+    overlay: '160 10% 90%',
     ring: '164 55% 34%',
   },
   dark: {
@@ -74,13 +76,15 @@ export const line = {
     soft: '160 8% 14%',
     input: '160 8% 44%',
     message: '160 7% 29%',
+    overlay: '160 8% 23%',
     ring: '158 45% 58%',
   },
 } as const;
 
+// The product's name beside its logo: the normal text colour, so it goes with a logo of any colour.
 export const brand = {
-  light: { base: '164 62% 21%' },
-  dark: { base: '158 42% 68%' },
+  light: { base: '165 22% 10%' },
+  dark: { base: '150 10% 90%' },
 } as const;
 
 // How strongly the text colour is laid over what's behind a filled button (the `fill` background), at rest and under the

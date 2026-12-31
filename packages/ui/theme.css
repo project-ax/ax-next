@@ -23,8 +23,9 @@
   --ax-line-soft: 160 10% 93%;
   --ax-line-input: 160 8% 54%;
   --ax-line-message: 160 8% 78%;
+  --ax-line-overlay: 160 10% 90%;
   --ax-line-ring: 164 55% 34%;
-  --ax-brand: 164 62% 21%;
+  --ax-brand: 165 22% 10%;
   --ax-status-neutral: 165 7% 38%;
   --ax-status-neutral-soft: 155 16% 96.5%;
   --ax-status-neutral-fg: 0 0% 100%;
@@ -132,8 +133,9 @@
     --ax-line-soft: 160 8% 14%;
     --ax-line-input: 160 8% 44%;
     --ax-line-message: 160 7% 29%;
+    --ax-line-overlay: 160 8% 23%;
     --ax-line-ring: 158 45% 58%;
-    --ax-brand: 158 42% 68%;
+    --ax-brand: 150 10% 90%;
     --ax-status-neutral: 155 6% 62%;
     --ax-status-neutral-soft: 160 10% 11.5%;
     --ax-status-neutral-fg: 165 40% 8%;
@@ -182,8 +184,9 @@
   --ax-line-soft: 160 8% 14%;
   --ax-line-input: 160 8% 44%;
   --ax-line-message: 160 7% 29%;
+  --ax-line-overlay: 160 8% 23%;
   --ax-line-ring: 158 45% 58%;
-  --ax-brand: 158 42% 68%;
+  --ax-brand: 150 10% 90%;
   --ax-status-neutral: 155 6% 62%;
   --ax-status-neutral-soft: 160 10% 11.5%;
   --ax-status-neutral-fg: 165 40% 8%;

@@ -55,6 +55,18 @@ describe('StatusBadge', () => {
     }
   });
 
+  // With no fill to pad, its words line up with what is above and below. The room at the end is for what follows it.
+  it.each(['sm', 'md'] as const)('a quiet %s badge starts at its edge; one with a fill pads both sides', (size) => {
+    const sides = (tone: StatusTone) => {
+      const { container, unmount } = render(<StatusBadge tone={tone} size={size}>x</StatusBadge>);
+      const found = container.firstElementChild!.className.split(' ').filter((c) => /^ax-p[xselr]-/.test(c));
+      unmount();
+      return found;
+    };
+    for (const tone of ['neutral', 'info', 'success'] as const) expect(sides(tone), tone).toEqual(['ax-pe-xs']);
+    for (const tone of ['warning', 'danger'] as const) expect(sides(tone), tone).toEqual([size === 'sm' ? 'ax-px-sm' : 'ax-px-md']);
+  });
+
   it('dot renders a StatusMark of the same tone, and none by default', () => {
     const { container, unmount } = render(
       <StatusBadge tone="warning" dot>
