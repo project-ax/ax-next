@@ -14,7 +14,7 @@ import { saysTheSame, type TwinCandidate } from './twins.js';
  * - `answered` while the agent works on that message, and gone with the one after.
  *
  * It can't see whether the reply really asked, nor whether the answer was yes.
- * That stays with the agent, and what comes back is shown with an Undo.
+ * That stays with the agent. In the web chat, what comes back is shown with an Undo.
  *
  * Kept in memory only, and so in one process: after a restart the agent asks again.
  */
