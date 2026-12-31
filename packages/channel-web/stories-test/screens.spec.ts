@@ -214,6 +214,11 @@ test('what has the keyboard on Today is in full view above the message box', asy
   }
 });
 
+// A passing message closes itself after TOAST_MS (`DEFAULT_DURATION_MS` in @project-ax/ui's Toast), and a slow machine takes
+// its picture after that. In these stories that one timeout never fires. Playwright's clock would stop every other timer too.
+const KEEPS_ITS_TOAST = ['workspace-skill-sharing--asked-for-it'];
+const TOAST_MS = 5000;
+
 for (const { id } of stories) {
   for (const { name, width, height, theme } of VIEWS) {
     test(`${id} (${name})`, async ({ page, baseURL }) => {
@@ -229,6 +234,14 @@ for (const { id } of stories) {
       });
 
       await page.setViewportSize({ width, height });
+      if (KEEPS_ITS_TOAST.includes(id)) {
+        await page.addInitScript((held) => {
+          const later = window.setTimeout.bind(window);
+          // 0 is no timer's number, so clearing it does nothing.
+          window.setTimeout = ((run: TimerHandler, ms?: number, ...args: unknown[]) =>
+            ms === held ? 0 : later(run, ms, ...args)) as typeof window.setTimeout;
+        }, TOAST_MS);
+      }
       await page.goto(`/iframe.html?id=${id}&globals=theme:${theme}&viewMode=story`);
       // Before the checks: axe can't judge contrast below the fold.
       await showWholePage(page, width, height);
