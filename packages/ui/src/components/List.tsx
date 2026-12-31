@@ -84,8 +84,8 @@ type ListRowAction =
  *
  * - `meta`, `description` and `leading` sit under that layer on actionable rows: give them no interactive content
  *   (a link there can't be clicked, and a `Timestamp`'s hover title is covered). Controls go in `trailing`.
- * - `trailing` sits beside the title. When the row is too narrow to leave the title 144px, it goes under the title and
- *   meta, at the end of the row. A `leading` part raises that to 192px for the two together. On a phone wide buttons go
+ * - `trailing` sits beside the title. When the row is too narrow to leave the title 173px, it goes under the title and
+ *   meta, at the end of the row. A `leading` part raises that to 221px for the two together. On a phone wide buttons go
  *   under, and so can a badge with a menu; a lone icon button nearly always stays.
  * - `onOpen` receives the click event (`currentTarget` is the title button), e.g. to return focus to it later.
  * - The title control is described by the row's `meta` and `description` (aria-describedby), so rows whose titles
@@ -106,12 +106,12 @@ const ROW_GAP: Record<ListDensity, string> = { comfortable: 'ax-gap-md', compact
 // The highlight is on the row's own box: the title's click layer covers it, and the trailing controls sit inside it.
 const ROW_OPENS = 'ax-transition-colors ax-duration-fast hover:ax-bg-hover';
 
-// The words and the trailing controls share a line while the words can have their 144px (`row-words`), and grow into
+// The words and the trailing controls share a line while the words can have their 173px (`row-words`), and grow into
 // what is left. Otherwise the controls wrap to a line of their own, at the end. It is the flex line that breaks, so it
 // follows the row's own width with no container query, and no caller has to say how wide its controls are. The basis is
 // one width, not the title's own, so rows with the same controls break alike whatever their names. The leading part
 // belongs to the words' line, so it stays level with them; `row-led` adds room for the largest (an lg Avatar and the
-// gap), so words beside a smaller one ask for a little more than 144px. The chevron stays outside, at the end of the row.
+// gap), so words beside a smaller one ask for a little more than 173px. The chevron stays outside, at the end of the row.
 // The minimum repeats the basis because a browser ignores a flex-basis when it sizes a box by its content: without it, a
 // list in such a box (a popover, an aligned Stack) gets no room for the basis, and even a short name loses its controls.
 const LINES: Record<ListDensity, string> = {

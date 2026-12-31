@@ -259,7 +259,7 @@ export function TaskForm({
   const openChip = (name: Chip) => (open: boolean) => setChip(open ? name : null);
 
   function textInput(label: string, field: TaskField, value: string | number, onChange: (value: string) => void,
-    options: { type?: 'number'; maxLength?: number; placeholder?: string; help?: string; key?: string; focus?: boolean; error?: boolean } = {}) {
+    options: { type?: 'number'; code?: boolean; maxLength?: number; placeholder?: string; help?: string; key?: string; focus?: boolean; error?: boolean } = {}) {
     // `error: false`: the problem is said once, under the inputs that share it.
     const own = options.error !== false;
     return (
@@ -270,6 +270,7 @@ export function TaskForm({
         aria-describedby={own ? undefined : describedBy(field)}
         description={options.help}
         {...(options.type ? { type: options.type } : {})}
+        {...(options.code ? { code: true } : {})}
         {...(options.maxLength ? { maxLength: options.maxLength } : {})}
         {...(options.placeholder ? { placeholder: options.placeholder } : {})} />
     );
@@ -450,7 +451,7 @@ export function TaskForm({
               : <Grid columns={{ base: 1, md: 2 }} gap="md">
                 {textInput('Cron expression', 'customSchedule', form.schedule.expr, value => {
                   if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, expr: value });
-                }, { key: 'expr', error: false })}
+                }, { key: 'expr', code: true, error: false })}
                 {textInput('Time zone', 'customSchedule', form.schedule.tz, value => {
                   if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, tz: value });
                 }, { key: 'tz', focus: false, error: false })}

@@ -337,10 +337,10 @@
     min-width: var(--radix-popover-trigger-width)
 }
 .ax-min-w-row-led {
-    min-width: 192px
+    min-width: 221px
 }
 .ax-min-w-row-words {
-    min-width: 144px
+    min-width: 173px
 }
 .ax-min-w-touch {
     min-width: 44px
@@ -388,10 +388,10 @@
     flex-grow: 1
 }
 .ax-basis-row-led {
-    flex-basis: 192px
+    flex-basis: 221px
 }
 .ax-basis-row-words {
-    flex-basis: 144px
+    flex-basis: 173px
 }
 .ax-border-collapse {
     border-collapse: collapse
@@ -1619,6 +1619,9 @@
 }
 .focus-control\:ax-outline-line-ring:has(> :is(input, textarea):focus-visible) {
     outline-color: hsl(var(--ax-line-ring) / 1)
+}
+.disabled-unchecked\:ax-opacity-50:disabled:not(:checked) {
+    opacity: 0.5
 }
 @media (prefers-reduced-motion: no-preference) {
     @keyframes ax-working {

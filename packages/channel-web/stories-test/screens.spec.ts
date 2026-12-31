@@ -107,14 +107,66 @@ test('things on the task page line up', async ({ page }) => {
       expect.soft(Math.abs(box - menu), `a step's box and its menu at ${width}`).toBeLessThanOrEqual(3);
     }
     if (width < 768) continue;
-    const quote = (await page.getByText('The email is written and the list is checked.').boundingBox())!;
-    expect.soft((await title.boundingBox())!.x - (quote.x + quote.width), 'room between the columns').toBeGreaterThanOrEqual(32);
+    // The paragraph the quote is in: the quote itself is as wide as its words, and a space at the end of a line sticks out.
+    const said = (await page.getByRole('paragraph').filter({ hasText: 'The email is written and the list is checked.' }).boundingBox())!;
+    expect.soft((await title.boundingBox())!.x - (said.x + said.width), 'room between the columns').toBeGreaterThanOrEqual(32);
     // The sidebar's own column: the person at the bottom starts where the icons above do.
     const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
     const icon = (await sidebar.getByRole('button', { name: 'Skills' }).locator('svg').boundingBox())!;
     const person = (await sidebar.getByRole('button', { name: /Sam Rivera/ }).locator('> *').first().boundingBox())!;
     expect.soft(Math.abs(icon.x - person.x), 'the person and the icons above').toBeLessThanOrEqual(1);
   }
+});
+
+// A row's second line and the message box's text are cut where their room ends, and a picture of that looks meant.
+test('a memory under a reply shows its whole second line', async ({ page }) => {
+  for (const id of ['workspace-under-a-reply--some-memories', 'workspace-under-a-reply--used-and-changed']) {
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+      await settled(page);
+      const noted = page.getByRole('list', { name: 'Memories used' }).getByText(/^Noted by the agent · /);
+      const lines = await noted.evaluateAll((all) => all.map((line) => ({ words: line.textContent, cut: line.scrollWidth - line.clientWidth })));
+      expect.soft(lines.length, `${id} at ${width}`).toBeGreaterThan(0);
+      expect.soft(lines.filter((line) => line.cut > 0), `${id} at ${width}`).toEqual([]);
+    }
+  }
+});
+
+// The room a row's words keep is one number for the whole app (`row-words`, in @project-ax/ui). 2px more than now, and the
+// routine that is off would drop its switch under its words, alone among the others.
+test('every routine on a phone keeps its switch beside its words', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/iframe.html?id=settings--routines&viewMode=story');
+  await settled(page);
+  const places: string[] = [];
+  for (const name of ['Monday plan', /^Read new customer reviews/, 'Overdue invoice check', 'Match a new payment']) {
+    const row = page.getByRole('listitem').filter({ hasText: name });
+    const words = (await row.getByText(name).first().boundingBox())!;
+    const toggle = (await row.getByRole('switch').boundingBox())!;
+    places.push(toggle.x >= words.x + words.width ? 'beside' : 'under');
+  }
+  expect(places).toEqual(['beside', 'beside', 'beside', 'beside']);
+});
+
+test("Today's message box on a phone has its text on a line of its own, and a chat's hasn't", async ({ page }) => {
+  // How far the text and Send start below the plus's end: under 0, they are beside it.
+  const under = async (id: string, width: number, name: string) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+    await settled(page);
+    const box = page.getByRole('group', { name });
+    const plus = (await box.getByRole('button', { name: 'Add to your message' }).boundingBox())!;
+    const [text, send] = [(await box.getByRole('textbox').boundingBox())!, (await box.getByRole('button', { name: 'Send' }).boundingBox())!];
+    return { text: text.y - (plus.y + plus.height), send: send.y - (plus.y + plus.height) };
+  };
+  const today = await under('workspace-today--empty', 390, 'Message an agent');
+  expect.soft(today.text, 'the text on Today').toBeGreaterThanOrEqual(0);
+  expect.soft(today.send, 'Send on Today').toBeGreaterThanOrEqual(0);
+  // With only a plus before it, the text has room beside it, on the narrowest phone too.
+  const chat = await under('workspace-under-a-reply--finished', 320, 'Message Juniper');
+  expect.soft(chat.text, 'the text in a chat').toBeLessThan(0);
+  expect.soft(chat.send, 'Send in a chat').toBeLessThan(0);
 });
 
 // A screen that takes a list's place has its own way back, over its title.

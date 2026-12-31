@@ -196,6 +196,13 @@ describe('task form validation', () => {
     expect(screen.getByLabelText('Time zone')).toHaveAccessibleDescription(words);
   });
 
+  it('shows a cron expression in the code font, where its spaces are as wide as its stars', async () => {
+    await edit({ ...task, schedule: { kind: 'cron', expr: '0 8 * * 1-5', tz: 'UTC' } });
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+    expect(screen.getByLabelText('Cron expression')).toHaveClass('ax-font-mono');
+    expect(screen.getByLabelText('Time zone')).not.toHaveClass('ax-font-mono');
+  });
+
   it('gives the Interval input and its help their own ids', () => {
     create();
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));

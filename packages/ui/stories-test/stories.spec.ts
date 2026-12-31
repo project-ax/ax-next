@@ -125,11 +125,11 @@ test('components-list: controls that leave the name no room go under it, small o
     expect.soft(sideways, `wide controls at ${width}`).toBeLessThanOrEqual(0);
     expect.soft(rows.map((r) => r.place), `wide controls at ${width}`).toEqual(['beside', 'beside', 'beside', 'beside']);
   }
-  for (const width of [360, 390, 640, 1100]) {
+  for (const width of [375, 390, 640, 1100]) {
     const { sideways, rows } = await look('long-title-small-trailing', 'Small controls', width);
     expect.soft(sideways, `small controls at ${width}`).toBeLessThanOrEqual(0);
     expect.soft(rows.map((r) => r.place), `small controls at ${width}`).toEqual(['beside', 'beside', 'beside']);
-    for (const r of rows) expect.soft(r.words, `small controls at ${width}`).toBeGreaterThanOrEqual(144);
+    for (const r of rows) expect.soft(r.words, `small controls at ${width}`).toBeGreaterThanOrEqual(173);
   }
   // In a narrower place, an avatar and a badge together no longer leave the name its room.
   const narrow = await look('long-title-small-trailing', 'Small controls', 326);
@@ -179,6 +179,19 @@ test('components-list--basic draws no line on any row', async ({ page }) => {
     }),
   );
   expect(widths).toEqual(['0px 0px 0px 0px', '0px 0px 0px 0px', '0px 0px 0px 0px']);
+});
+
+// In the dark theme a browser draws a disabled box or radio almost like one that can be picked, so ours is dimmed. One that
+// is picked isn't: dimmed as well, it looked like the ones that aren't.
+test('a disabled checkbox or radio is dimmed, but not a picked one', async ({ page }) => {
+  const opacity = async (story: string, role: 'checkbox' | 'radio', names: string[]) => {
+    await page.goto(`/iframe.html?id=components-${story}&globals=theme:dark&viewMode=story`);
+    return Promise.all(names.map((name) => page.getByRole(role, { name }).evaluate((el) => getComputedStyle(el).opacity)));
+  };
+  expect.soft(await opacity('checkbox--disabled', 'checkbox', ['Disabled, off', 'Disabled, on'])).toEqual(['0.5', '1']);
+  // Juniper is picked, and only Scout is disabled.
+  expect.soft(await opacity('radiogroup--list', 'radio', ['Juniper', 'Fern', 'Scout'])).toEqual(['1', '1', '0.5']);
+  expect.soft(await opacity('radiogroup--disabled', 'radio', ['Juniper', 'Fern', 'Scout'])).toEqual(['1', '0.5', '0.5']);
 });
 
 // The thumb is a pseudo-element, so jsdom can't place it. Its offset counts from inside the track's border.
@@ -951,7 +964,7 @@ test('components-composer--default grows with its lines, caps, scrolls, and shri
   expect(await height()).toBeGreaterThan(one);
 });
 
-// The message box in a real browser. What sits before the text shares its line while the text keeps 144px; with less, the
+// The message box in a real browser. What sits before the text shares its line while the text keeps 173px; with less, the
 // text takes the next line. Send is beside the text on either, never alone on a line, and nothing is wider than the box.
 interface Box {
   x: number;
@@ -979,7 +992,7 @@ test('components-composer--long-agent-name at 320px: the text keeps its room and
   await page.getByRole('group', { name: 'Message an agent' }).waitFor();
   await page.evaluate(() => document.fonts.ready);
   const { group, text, send, tools } = await messageBox(page, 'Message an agent');
-  expect(text.width).toBeGreaterThanOrEqual(144);
+  expect(text.width).toBeGreaterThanOrEqual(173);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   for (const b of [text, send, ...tools]) {
     expect(b.x).toBeGreaterThanOrEqual(group.x);
@@ -1009,10 +1022,11 @@ test('components-composer--with-attach-and-tools: Send is beside the text at eve
   await page.evaluate(() => document.fonts.ready);
   let oneLine = 0;
   let twoLines = 0;
-  for (let width = 260; width <= 440; width += 4) {
+  // From the narrowest phone there is. Under 264px the text's room and Send no longer fit on one line.
+  for (let width = 280; width <= 480; width += 4) {
     await page.setViewportSize({ width, height: 600 });
     const { group, text, send, tools } = await messageBox(page, 'Message an agent');
-    expect(text.width, `${width}px`).toBeGreaterThanOrEqual(144);
+    expect(text.width, `${width}px`).toBeGreaterThanOrEqual(173);
     expect(foot(send), `${width}px`).toBe(foot(text));
     expect(send.x - end(text), `${width}px`).toBeCloseTo(4, 1);
     // Send ends at the box's own padding and outline, so the text has all the room there is.
@@ -1025,19 +1039,20 @@ test('components-composer--with-attach-and-tools: Send is beside the text at eve
   expect(twoLines).toBeGreaterThan(5);
 });
 
-for (const [width, control] of [
-  [800, 30],
-  [390, 44],
-] as const) {
-  test(`components-composer--with-attach-and-tools at ${width}px: one line of text is as tall as the buttons, which stay at the bottom as it grows`, async ({ page }) => {
+// At 390px the buttons before the text have a line of their own, 4px over it: they stay there, and Send stays with the text.
+for (const { width, control, over } of [
+  { width: 800, control: 30, over: 0 },
+  { width: 390, control: 44, over: 48 },
+]) {
+  test(`components-composer--with-attach-and-tools at ${width}px: one line of text is as tall as the buttons, which keep their place as it grows`, async ({ page }) => {
     await page.setViewportSize({ width, height: 600 });
     await page.goto('/iframe.html?id=components-composer--with-attach-and-tools&viewMode=story');
     await page.getByRole('group', { name: 'Message an agent' }).waitFor();
     const { group, text, send } = await messageBox(page, 'Message an agent');
     expect(text.height).toBe(control);
     expect(send.height).toBe(control);
-    // The box is that line and its own padding and outline.
-    expect(group.height).toBe(control + 10);
+    // The box is that line, the one over it if there is one, and its own padding and outline.
+    expect(group.height).toBe(over + control + 10);
     await page.getByRole('textbox', { name: 'Message an agent' }).click();
     for (const line of ['one', 'two', 'three']) {
       await page.keyboard.type(line);
@@ -1045,7 +1060,9 @@ for (const [width, control] of [
     }
     const grown = await messageBox(page, 'Message an agent');
     expect(grown.text.height).toBe(control + 60);
-    for (const b of [grown.send, ...grown.tools]) expect(Math.abs(foot(b) - foot(grown.text))).toBeLessThanOrEqual(1);
+    expect(Math.abs(foot(grown.send) - foot(grown.text))).toBeLessThanOrEqual(1);
+    const place = over === 0 ? foot(grown.text) : grown.text.y - 4;
+    for (const b of grown.tools) expect(Math.abs(foot(b) - place)).toBeLessThanOrEqual(1);
   });
 }
 

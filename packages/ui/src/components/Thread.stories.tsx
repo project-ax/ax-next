@@ -224,12 +224,12 @@ export const Centered: Story = {
 
 /**
  * The welcome on a phone, in a pane shorter than it: it starts at the top (nothing cut off above) and the whole column,
- * composer included, scrolls.
+ * composer included, scrolls. The pane ends partway down the message box, so the picture shows there is more.
  */
 export const CenteredPhone: Story = {
   tags: ['phone'],
   render: () => (
-    <Pane height={180}>
+    <Pane height={200}>
       <Welcome />
     </Pane>
   ),

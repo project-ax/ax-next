@@ -23,7 +23,7 @@
  */
 const ROW = ['ax-flex', 'ax-inline-flex', 'flex', 'inline-flex'] as const;
 const COLUMN = ['ax-flex-col', 'flex-col'] as const;
-/** Any set min-width replaces the automatic one (min-content), not only zero: ListRow's two hold 144px and 192px. */
+/** Any set min-width replaces the automatic one (min-content), not only zero: ListRow's two hold 173px and 221px. */
 const SHRINKS = ['ax-min-w-none', 'min-w-0', 'ax-min-w-row-words', 'ax-min-w-row-led'] as const;
 /** A column that doesn't stretch its items sizes each one to its content, so a long token holds it wide too. */
 const UNSTRETCHED = ['ax-items-start', 'ax-items-center', 'ax-items-end', 'items-start', 'items-center', 'items-end'] as const;

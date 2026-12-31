@@ -150,6 +150,14 @@ const focusControlVariant: { handler: PluginHandler } = {
   },
 };
 
+// `disabled-unchecked`: a checkbox or radio that can't be picked and isn't. Checkbox and RadioGroup dim it with this. A
+// named variant, because Tailwind has none for "not checked".
+const disabledUncheckedVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('disabled-unchecked', '&:disabled:not(:checked)');
+  },
+};
+
 // break-words only wraps a word that would overflow; `anywhere` also lowers the word's min-content width, which a
 // table cell needs so a 200-character word doesn't widen the table past a phone screen.
 const wrapUtilities: { handler: PluginHandler } = {
@@ -258,8 +266,12 @@ const fieldSizingUtilities: { handler: PluginHandler } = {
 };
 
 // The room a ListRow's words keep beside its trailing controls; with less, the controls go under them. `row-led` is the
-// same for words that follow a leading part: 48px more, an lg Avatar and the gap after it.
-const ROW_ROOM = { 'row-words': '144px', 'row-led': '192px' };
+// same for words that follow a leading part: 48px more, an lg Avatar and the gap after it. A Composer's text keeps
+// `row-words` too, and takes the next line with less.
+// The number is measured, and sits between two of the app's screens. In "Memories used" under a reply, a memory has 172px
+// beside its note: too little for its second line, so the note has to go under. In Routines on a 390px phone, a routine
+// that is off has 174px beside its switch and buttons, which have to stay. The app's screens.spec.ts checks both.
+const ROW_ROOM = { 'row-words': '173px', 'row-led': '221px' };
 
 export const axPreset: Config = {
   content: [],
@@ -407,6 +419,7 @@ export const axPreset: Config = {
     filledVariant,
     notFirstVariant,
     focusControlVariant,
+    disabledUncheckedVariant,
     highlightVariant,
     wrapUtilities,
     cellLabelUtilities,

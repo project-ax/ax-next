@@ -337,8 +337,8 @@ describe('ListRow', () => {
     expect(classes(head)).toEqual(expect.arrayContaining(['ax-basis-row-led', 'ax-min-w-row-led', 'ax-grow']));
     expect(classes(head)).not.toContain('ax-basis-row-words');
     expect(classes(head.parentElement)).toEqual(expect.arrayContaining(['ax-flex-wrap', 'ax-justify-end', 'ax-min-w-none']));
-    expect(css).toMatch(/\.ax-basis-row-words \{\s*flex-basis: 144px\s*\}/);
-    expect(css).toMatch(/\.ax-basis-row-led \{\s*flex-basis: 192px\s*\}/);
+    expect(css).toMatch(/\.ax-basis-row-words \{\s*flex-basis: 173px\s*\}/);
+    expect(css).toMatch(/\.ax-basis-row-led \{\s*flex-basis: 221px\s*\}/);
     // Too wide even for a line of their own, the controls wrap among themselves instead of pushing the row wide.
     expect(classes(trailing)).toContain('ax-flex-wrap');
     expect(classes(trailing)).not.toContain('ax-shrink-0');
