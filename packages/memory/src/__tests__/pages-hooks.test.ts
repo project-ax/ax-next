@@ -214,6 +214,13 @@ describe('what the page says', () => {
       ['customers', CUSTOMER, [['Fellside', false]]],
       ['people', PERSON, [['Maria', false], ['Priya', false]]],
     ]);
+    expect(page.emptyTopics).toEqual([
+      { id: 'goals', name: 'Strategy and goals' },
+      { id: 'market', name: 'Market' },
+      { id: 'products', name: 'Products' },
+      { id: 'operations', name: 'Operations' },
+      { id: 'you', name: 'About you' },
+    ]);
     expect(says(page).Fellside).toEqual(['About twelve.', 'About spring.', 'About March.', 'About Maria.', '+ Leeds']);
     // Also of a thing that has nothing else to say, and so isn't listed.
     expect(page.topics.map(({ told }) => told.map(({ value }) => value))).toEqual([
@@ -239,6 +246,15 @@ describe('what the page says', () => {
     const after = await w.pages();
     expect(after.topics[0]!.told.map(({ value }) => value)).toEqual(['the printer works', 'the printer is slow']);
     expect(after.forgotten).toMatchObject([{ ids, memory: { value: 'Alder is over' } }]);
+  });
+
+  it('a topic whose last line went is named among the empty ones', async () => {
+    const w = await agent(FELLSIDE);
+    expect((await w.sorted()).emptyTopics.map(({ id }) => id)).not.toContain('customers');
+    await w.forgetThing('Fellside');
+    const page = await w.pages();
+    expect(page.topics).toEqual([]);
+    expect(page.emptyTopics).toContainEqual({ id: 'customers', name: CUSTOMER });
   });
 
   it('what a pass left over is sorted when somebody looks', async () => {
@@ -1590,6 +1606,7 @@ describe('who may read it, and who may change it', () => {
     expect(alices).toMatchObject({ shared: true, canChange: true, forgotten: [{ text: 'About twelve.' }] });
     expect(bobs).toMatchObject({ shared: true, canChange: false, forgotten: [] });
     expect(bobs.topics).toEqual(alices.topics);
+    expect(bobs.emptyTopics.map(({ id }) => id)).toEqual(['goals', 'projects', 'market', 'products', 'operations']);
     expect(thingsIn(bobs)).not.toEqual([]);
     await expect(w.forgetThing('Fellside', w.bob)).rejects.toMatchObject({ code: 'forbidden' });
     expect((await w.pages()).total).toBe(alices.total);

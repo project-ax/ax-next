@@ -418,6 +418,8 @@ export interface MemoryPagesOutput {
     /** What the agent said itself, about any thing in this topic, listed or not. */
     told: PageMemory[];
   }[];
+  /** The other topics this memory could have. Their pages are empty, and somebody can still be on one, or come back to it. */
+  emptyTopics: { id: string; name: string }[];
   /**
    * What was forgotten in the last 30 days, newest first. Empty when the caller
    * can't change this memory. `thing`: all of it. `text`: a sentence. `memory`:

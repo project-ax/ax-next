@@ -20,9 +20,9 @@ export function MemoryTopicPage({ agent, read, topic: id, onBack }: Props): Reac
   const { pages } = read;
   const topic = pages?.topics.find((one) => one.id === id);
   const title = useRef<HTMLHeadingElement>(null);
-  /** It keeps its name when the last of it has gone. */
+  /** It keeps its name when the last of it has gone, also when nobody answers any more. */
   const name = useRef<string>(undefined);
-  if (topic !== undefined) name.current = topic.name;
+  name.current = (topic ?? pages?.emptyTopics.find((one) => one.id === id))?.name ?? name.current;
   // Nobody answers any more, and nothing is left on screen: that isn't the same as nothing being there.
   const isUnknown = pages === null || (read.failed && pages.topics.length === 0);
   return (

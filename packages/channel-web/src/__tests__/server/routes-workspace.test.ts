@@ -5142,6 +5142,7 @@ describe('channel-web agent-workspace BFF', () => {
           told: [],
         },
       ],
+      emptyTopics: [{ id: 'market', name: 'Market' }],
       forgotten: [],
     };
 

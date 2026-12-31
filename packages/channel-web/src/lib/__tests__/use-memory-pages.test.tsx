@@ -37,6 +37,7 @@ function pagesOf(things: Thing[], over: Partial<MemoryPages> = {}): MemoryPages 
     total: 9,
     unsorted: 0,
     topics: things.length === 0 ? [] : [{ id: 'customers', name: 'Customers and partners', things, told: [m4] }],
+    emptyTopics: [],
     forgotten: [],
     ...over,
   };

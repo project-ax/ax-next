@@ -203,6 +203,7 @@ const goodPages: MemoryPages = {
       told: [{ ...renewal, id: 'm4', savedBy: 'agent' }],
     },
   ],
+  emptyTopics: [{ id: 'market', name: 'Market' }],
   forgotten: [
     { at: '2026-12-02T09:00:00.000Z', ids: ['m5', 'm6'], thing: 'Harrow' },
     { at: '2026-12-02T08:00:00.000Z', ids: ['m7'], text: 'Priya runs the account.' },
@@ -275,7 +276,7 @@ describe('workspaceApi memory pages boundary', () => {
   });
 
   it('takes empty pages, and a field it does not know', async () => {
-    const empty = { shared: true, canChange: false, sorting: 'idle', total: 0, unsorted: 0, topics: [], forgotten: [] };
+    const empty = { shared: true, canChange: false, sorting: 'idle', total: 0, unsorted: 0, topics: [], emptyTopics: [], forgotten: [] };
     respondWith(empty);
     await expect(workspaceApi.readMemoryPages('a1')).resolves.toEqual(empty);
     respondWith(pagesWith(['topics', 0, 'things', 0, 'later'], 'something new'));

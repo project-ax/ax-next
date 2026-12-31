@@ -85,14 +85,22 @@ describe('a topic', () => {
 });
 
 describe('a topic that isn’t there', () => {
-  it('says that nothing is, with the way back', async () => {
-    answers(COMPANY);
+  it('says that nothing is, under its own name, with the way back', async () => {
+    answers({ ...COMPANY, emptyTopics: [{ id: 'people', name: 'People' }, { id: 'market', name: 'Market' }] });
     await show({ at: 'market' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Market' })).toBeInTheDocument();
     expect(times(NOTHING_HERE)).toBe(1);
     await press('Back to Memory');
     expect(list('Topics')).toBeInTheDocument();
     // Its row isn't there either.
     expect(screen.getByRole('searchbox')).toHaveFocus();
+  });
+
+  it('an address that is no topic has no name', async () => {
+    answers({ ...COMPANY, emptyTopics: [{ id: 'market', name: 'Market' }] });
+    await show({ at: 'marketing' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Memory' })).toBeInTheDocument();
+    expect(times(NOTHING_HERE)).toBe(1);
   });
 
   it('while it reads there are rows, and no claim', async () => {

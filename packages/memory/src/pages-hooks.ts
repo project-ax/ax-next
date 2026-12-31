@@ -196,6 +196,7 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
         })),
         told: told.map(memoryOf),
       })),
+      emptyTopics: topicsFor(doc.audience).flatMap(({ id, name }) => (topics.some((topic) => topic.id === id) ? [] : [{ id, name }])),
       forgotten: forgotten.map(({ memory, ...one }) => ({ ...one, ...(memory === undefined ? {} : { memory: memoryOf(memory) }) })),
     };
   });

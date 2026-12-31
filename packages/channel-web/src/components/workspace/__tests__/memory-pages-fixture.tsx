@@ -31,6 +31,7 @@ export const pagesOf = (topics: Topic[], over: Partial<MemoryPages> = {}): Memor
   total: 12,
   unsorted: 0,
   topics,
+  emptyTopics: [],
   forgotten: [],
   ...over,
 });

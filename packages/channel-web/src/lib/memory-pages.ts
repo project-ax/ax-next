@@ -89,6 +89,7 @@ export function isMemoryPages(b: unknown): b is MemoryPages {
     isListOf(v.more, isPageMemory);
   const isTopic = (v: unknown): boolean =>
     isRecord(v) && isString(v.id) && isString(v.name) && isListOf(v.things, isThing) && isListOf(v.told, isPageMemory);
+  const isEmptyTopic = (v: unknown): boolean => isRecord(v) && isListOf([v.id, v.name], isString);
   const isForgotten = (v: unknown): boolean =>
     isRecord(v) &&
     isString(v.at) &&
@@ -105,6 +106,7 @@ export function isMemoryPages(b: unknown): b is MemoryPages {
     isCount(b.total) &&
     isCount(b.unsorted) &&
     isListOf(b.topics, isTopic) &&
+    isListOf(b.emptyTopics, isEmptyTopic) &&
     isListOf(b.forgotten, isForgotten)
   );
 }

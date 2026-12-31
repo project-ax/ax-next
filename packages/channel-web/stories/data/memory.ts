@@ -47,6 +47,7 @@ const pagesOf = (topics: Topic[], over: Partial<MemoryPages> = {}): MemoryPages 
   total: countOf(topics),
   unsorted: 0,
   topics,
+  emptyTopics: [],
   forgotten: [],
   ...over,
 });
@@ -174,7 +175,7 @@ const answersFor = (agent: string, pages: MemoryPages): Answers => ({
 });
 
 export const juniper: Answers = {
-  ...answersFor(JUNIPER, pagesOf(topics, { forgotten })),
+  ...answersFor(JUNIPER, pagesOf(topics, { emptyTopics: [{ id: 'market', name: 'Market' }, { id: 'products', name: 'Products' }], forgotten })),
   [`POST /api/workspace/agents/${JUNIPER}/memory/recall`]: found satisfies FactMemoryPage,
   [`POST /api/workspace/agents/${JUNIPER}/memory/forget`]: { forgotten: true },
 };

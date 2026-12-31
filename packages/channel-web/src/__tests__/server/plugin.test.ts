@@ -35,7 +35,7 @@ import { registerIdentityStoreFake, type IdentityStoreFake } from './identity-st
 // ---------------------------------------------------------------------------
 
 const COOKIE_KEY = randomBytes(32);
-const NO_PAGES: MemoryPages = { shared: false, canChange: true, sorting: 'idle', total: 0, unsorted: 0, topics: [], forgotten: [] };
+const NO_PAGES: MemoryPages = { shared: false, canChange: true, sorting: 'idle', total: 0, unsorted: 0, topics: [], emptyTopics: [], forgotten: [] };
 
 function authMockPlugin(args: {
   user: { id: string; isAdmin: boolean } | null;

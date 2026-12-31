@@ -17,6 +17,8 @@ const topic = (id: string, heading: string, play?: () => Promise<void>) =>
 export const TheMemoryPage = memory(juniper);
 export const Customers = topic('customers', 'Customers and partners');
 export const AboutYou = topic('you', 'About you');
+/** Somebody kept its address, and the last of it has gone. */
+export const EmptyTopic = topic('market', 'Market');
 export const IsThisRight = topic('customers', 'Customers and partners', press([FELLSIDE_LINE], 'Is this right?'));
 /** The line says so where it was, with its Undo. */
 export const Forgotten = topic('customers', 'Customers and partners', press([FELLSIDE_LINE, 'Forget this'], 'Forgotten.'));
