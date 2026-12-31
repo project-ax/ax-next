@@ -19,20 +19,29 @@ const unquote = (value: string): string => value.replace(/^"(.*)"$/, '$1');
 const inline = (value: string): Record<string, string> =>
   Object.fromEntries([...value.matchAll(/(\w+): (?:"([^"]*)"|([^,}\s]+))/g)].map((m) => [m[1]!, m[2] ?? m[3]!]));
 
-// The colours the file has to list, each as `light-…` and `dark-…`. It may list more; all of them are checked.
-const NEEDED = [
-  'bg-canvas', 'bg-surface', 'bg-overlay', 'bg-muted', 'bg-hover', 'bg-selected',
-  'fg-default', 'fg-muted', 'fg-link', 'fg-inverse', 'action', 'action-hover',
-  'line-input', 'line-message', 'line-border', 'line-overlay', 'line-ring',
-  'brand', 'status-success', 'status-warning', 'status-danger',
+// The colour tokens the file may skip, and why. Every other one has to be listed, a new one included.
+const LEFT_OUT: [reason: string, names: RegExp][] = [
+  ['the same value as surface', /^bg-surface-raised$/],
+  ['only the track of a switch that is off, and other decoration', /^fg-subtle$/],
+  ["the same greens as link, selected and action-hover, under the names agents' charts read", /^accent(-|$)/],
+  ["only the quote mark and rule in an agent's Markdown", /^line-soft$/],
+  ['soft fills, and the words and hover of a solid danger button', /^status-\w+-(soft|fg|hover)$/],
+  ['the same as fg-muted: neutral and info have no colour of their own', /^status-(neutral|info)$/],
 ];
+// Shadows, and the strength of the fill: not colours.
+const NOT_COLOURS = ['elevation', 'fill'];
 
 describe("DESIGN.md's front matter", () => {
   const colours = section('colors');
 
   it('lists the colours a reader needs, in both themes', () => {
-    const names = colours.map(([name]) => name);
-    expect(names).toEqual(expect.arrayContaining(['light', 'dark'].flatMap((t) => NEEDED.map((n) => `${t}-${n}`))));
+    const names = new Set(colours.map(([name]) => name));
+    const needed = themeVariables()
+      .filter((v) => v.dark !== undefined && !NOT_COLOURS.includes(v.group))
+      .filter((v) => !LEFT_OUT.some(([, left]) => left.test(v.name)))
+      .flatMap((v) => [`light-${v.name}`, `dark-${v.name}`]);
+    expect(needed.length).toBeGreaterThan(0);
+    expect(needed.filter((name) => !names.has(name))).toEqual([]);
   });
 
   it('gives every colour the value the tokens have', () => {
