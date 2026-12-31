@@ -1,5 +1,5 @@
 import {
-  accent, action, bg, breakpoint, brand, ease, elevation, fieldTextTouch, fill, font, fg, line, motion, radius, space, status,
+  accent, action, bg, breakpoint, brand, ease, elevation, fieldTextTouch, fill, font, fg, line, motion, radius, scrim, space, status,
   text, textPhone, width,
 } from './tokens.js';
 
@@ -38,6 +38,7 @@ function colors(t: Theme): Entry[] {
   for (const [k, v] of Object.entries(action[t])) out.push(entry('action', k, k === 'base' ? 'action' : `action-${k}`, v));
   for (const [k, v] of Object.entries(line[t])) out.push(entry('line', k, `line-${k}`, v));
   out.push(entry('brand', 'base', 'brand', brand[t].base));
+  out.push(entry('scrim', 'base', 'scrim', scrim[t].base));
   for (const [tone, themes] of Object.entries(status)) {
     for (const [k, v] of Object.entries(themes[t])) {
       out.push(entry('status', tone, k === 'base' ? `status-${tone}` : `status-${tone}-${k}`, v, k));

@@ -2,7 +2,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Section } from '../index.js';
+import { Fieldset, Grid, Section, Stack, StatusMark } from '../index.js';
 
 afterEach(cleanup);
 
@@ -104,6 +104,77 @@ describe('Section', () => {
     const row = screen.getByRole('button', { name: 'Refresh' }).parentElement!;
     expect(row.contains(screen.getByRole('heading', { name: 'Runs' }))).toBe(true);
     expect(row.className.split(' ')).toContain('ax-justify-end');
+  });
+
+  // The gap of the column plus what the section adds is 24px or more, and nothing is added where the gap is enough.
+  it.each([
+    ['none', 'not-first:ax-mt-xl'],
+    ['xs', 'not-first:ax-mt-xl'],
+    ['sm', 'not-first:ax-mt-lg'],
+    ['md', 'not-first:ax-mt-md'],
+    ['lg', 'not-first:ax-mt-sm'],
+    ['xl', null],
+    ['section', null],
+  ] as const)('in a Stack with the %s gap it adds the room its title is short of', (gap, room) => {
+    render(
+      <Stack gap={gap}>
+        <p>before</p>
+        <Section title="Under it">x</Section>
+      </Stack>,
+    );
+    expect(screen.getByRole('region', { name: 'Under it' }).getAttribute('class')).toBe(room);
+  });
+
+  it('adds room by the column it is in, not one further out', () => {
+    render(
+      <Stack gap="sm">
+        <Fieldset legend="Group">
+          <p>before</p>
+          <Section title="In a group">x</Section>
+        </Fieldset>
+        <Grid columns={2}>
+          <Section title="Left">x</Section>
+          <Section title="Right">x</Section>
+        </Grid>
+        <Section title="Outer">
+          <Section title="Inner">x</Section>
+        </Section>
+      </Stack>,
+    );
+    const room = (name: string) => screen.getByRole('region', { name }).getAttribute('class');
+    expect(room('In a group')).toBe('not-first:ax-mt-lg');
+    // Side by side: room above only one of them would set their titles at different heights.
+    expect([room('Left'), room('Right')]).toEqual([null, null]);
+    expect(room('Inner')).toBe('not-first:ax-mt-md');
+  });
+
+  it('a hidden title needs no room', () => {
+    render(
+      <Stack gap="sm">
+        <p>before</p>
+        <Section title="Runs" titleHidden>
+          x
+        </Section>
+      </Stack>,
+    );
+    expect(screen.getByRole('region', { name: 'Runs' }).getAttribute('class')).toBeNull();
+  });
+
+  it('a mark before the words shares their line, with room between them', () => {
+    render(
+      <Section
+        title={
+          <>
+            <StatusMark tone="warning" />
+            Needs you
+          </>
+        }
+      >
+        x
+      </Section>,
+    );
+    const heading = screen.getByRole('heading', { name: 'Needs you' });
+    expect(heading.className.split(' ')).toEqual(expect.arrayContaining(['own-icons:ax-inline-block', 'own-icons:ax-mr-sm']));
   });
 
   it('hands the caller a focusable title', () => {

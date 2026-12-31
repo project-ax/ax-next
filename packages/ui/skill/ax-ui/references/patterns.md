@@ -535,7 +535,7 @@ stay open quietly because a field already shows the error. While it is pending t
 overlay and Cancel do nothing. Enter in a single-line field submits. Focus starts on the first control that isn't a link, and on close
 returns to the opener before `onClosed` runs. Put the fields straight in the body: it is already the form.
 
-Source: `src/components/FormDialog.tsx`. Stories (`Components/FormDialog`): Form, BusyAndError, ViewOnly, LongBody, Trigger.
+Source: `src/components/FormDialog.tsx`. Stories (`Components/FormDialog`): Form, BusyAndError, ViewOnly, WithDivider, LongBody, Trigger.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
@@ -679,7 +679,7 @@ Source: `src/components/Card.tsx`. Stories (`Components/Card`): Default, Flush, 
 
 A titled region. Its heading sits at the level the context gives; everything inside sees the next level down.
 
-Source: `src/components/Section.tsx`. Stories (`Components/Section`): Plain, WithDescriptionAndAction, HiddenTitle, Nested, Scoped.
+Source: `src/components/Section.tsx`. Stories (`Components/Section`): Plain, WithDescriptionAndAction, HiddenTitle, Nested, Scoped, WithMark, RoomAbove.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
@@ -944,6 +944,7 @@ Source: `src/components/Sidebar.tsx`. Stories (`Components/Sidebar`): Default, C
 |---|---|---|---|
 | `label` | required | `string` |  |
 | `header` | optional | `ReactNode` |  |
+| `back` | optional | `PageBack` |  |
 | `footer` | optional | `ReactNode` |  |
 | `collapsed` | optional | `boolean` |  |
 | `onCollapsedChange` | optional | `((collapsed: boolean) => void)` |  |

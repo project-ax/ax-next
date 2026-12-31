@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 interface IndexEntry {
   id: string;
@@ -103,6 +103,35 @@ test('tables fit at the widths between the screenshots', async ({ page }) => {
         )
         .toEqual([]);
     }
+  }
+});
+
+// With no boxes around things, the eye runs down their edges: a few pixels show.
+test('things on the task page line up', async ({ page }) => {
+  const middle = async (el: Locator) => {
+    const box = (await el.boundingBox())!;
+    return box.y + box.height / 2;
+  };
+  for (const [width, height] of [[390, 844], [1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/iframe.html?id=workspace-tasks--one-task&viewMode=story');
+    await settled(page);
+    const steps = page.getByRole('region', { name: 'Steps · 3 of 5 done' });
+    // The icon and the count are one line of words.
+    const title = steps.getByRole('heading');
+    expect.soft((await title.boundingBox())!.height, `the steps' title at ${width}`).toBeLessThan(30);
+    for (const step of await steps.getByRole('listitem').all()) {
+      const [box, menu] = [await middle(step.getByRole('checkbox')), await middle(step.getByRole('button'))];
+      expect.soft(Math.abs(box - menu), `a step's box and its menu at ${width}`).toBeLessThanOrEqual(3);
+    }
+    if (width < 768) continue;
+    const quote = (await page.getByText('The email is written and the list is checked.').boundingBox())!;
+    expect.soft((await title.boundingBox())!.x - (quote.x + quote.width), 'room between the columns').toBeGreaterThanOrEqual(32);
+    // The sidebar's own column: the person at the bottom starts where the icons above do.
+    const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
+    const icon = (await sidebar.getByRole('button', { name: 'Skills' }).locator('svg').boundingBox())!;
+    const person = (await sidebar.getByRole('button', { name: /Sam Rivera/ }).locator('> *').first().boundingBox())!;
+    expect.soft(Math.abs(icon.x - person.x), 'the person and the icons above').toBeLessThanOrEqual(1);
   }
 });
 

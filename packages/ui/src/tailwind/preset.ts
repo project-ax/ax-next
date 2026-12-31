@@ -135,6 +135,13 @@ const filledVariant: { handler: PluginHandler } = {
   },
 };
 
+// `not-first`: the element follows another one. Section keeps room above its title with it.
+const notFirstVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('not-first', '&:not(:first-child)');
+  },
+};
+
 // `focus-control`: the element's own input or textarea has keyboard-visible focus. TextField's box draws the field's
 // ring from it; focus-within would also light the box around its action button, which draws its own ring.
 const focusControlVariant: { handler: PluginHandler } = {
@@ -230,6 +237,14 @@ const searchUtilities: { handler: PluginHandler } = {
   },
 };
 
+// What floats over the page is lighter than the page in the dark theme, nearly the colour of the page's own hairlines. A
+// panel with this draws every hairline inside it (a Divider, a framed picture) in the shade made for it.
+const overlayLineUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({ '.overlay-lines': { '--ax-line-border': 'var(--ax-line-overlay)' } });
+  },
+};
+
 // A textarea that grows with its text (Composer). `field-sizing: content` sizes it to its content, capped by a max-height
 // utility, with no measured height in a style attribute (the CSP forbids inline styles). Where it isn't supported the
 // textarea keeps its `rows`, and Composer sets rows from the line count, so explicit lines still grow it.
@@ -267,7 +282,7 @@ export const axPreset: Config = {
           ],
         ]),
       ),
-      // A text field's text (Composer's textarea): 16px below md, so iOS Safari doesn't zoom the page on focus, and the
+      // The text of a field (TextField, TextArea, Select, Combobox, Composer): 16px below md, so iOS Safari doesn't zoom the page on focus, and the
       // body size from md. One class: theme.css changes the variable at md, so ui.css has no @media font-size rule.
       'body-touch': [v('text-body-touch-size'), { lineHeight: v('text-body-line'), fontWeight: v('text-body-weight') }],
       // Avatar initials, about 38% of the tile (the old AgentTile ratio, floored at 9px).
@@ -308,10 +323,12 @@ export const axPreset: Config = {
     // sheet aside (WorkspacePage, an artifact being read on a phone) is the viewport less xl, so a strip of the page still
     // shows beside it.
     extend: {
-      // The text colour at the theme's fill opacity. A background only: there is no such text or border colour.
+      // The text colour at the theme's fill opacity, and the scrim, which carries its own. Backgrounds only: there is no
+      // such text or border colour.
       backgroundColor: {
         fill: `hsl(${v('fg-default')} / ${v('fill')})`,
         'fill-hover': `hsl(${v('fg-default')} / ${v('fill-hover')})`,
+        scrim: `hsl(${v('scrim')})`,
       },
       height: { ...CONTROL, ...ROW_HEIGHT, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
       width: {
@@ -385,6 +402,7 @@ export const axPreset: Config = {
     openWithinVariant,
     tableVariants,
     filledVariant,
+    notFirstVariant,
     focusControlVariant,
     highlightVariant,
     wrapUtilities,
@@ -392,6 +410,7 @@ export const axPreset: Config = {
     workingUtilities,
     searchUtilities,
     filterUtilities,
+    overlayLineUtilities,
     fieldSizingUtilities,
     pressUtilities,
   ],

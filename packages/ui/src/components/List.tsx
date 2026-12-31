@@ -131,9 +131,10 @@ const TITLE_TEXT: Record<ListDensity, string> = {
 
 const UNDER: Record<ListDensity, string> = { comfortable: 'filled:ax-pb-md', compact: 'filled:ax-pb-sm' };
 
+// The row above is highlighted while pointed at, and outlined with focus: 8px keeps the content's first line off its edge.
 const CONTENT: Record<ListDensity, string> = {
-  comfortable: 'ax-px-md ax-pb-md',
-  compact: 'ax-px-md ax-pb-sm',
+  comfortable: 'ax-px-md ax-pt-sm ax-pb-md',
+  compact: 'ax-px-md ax-pt-sm ax-pb-sm',
 };
 
 // Shared by the button, the link and the expand-only toggle: the click layer (internal/click-layer.ts) covers the whole

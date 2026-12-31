@@ -23,6 +23,10 @@ export const HEADING_ROLE: Record<HeadingRole, string> = {
   subheading: 'ax-text-subheading ax-font-sans',
 };
 
+// A mark or icon before the words (a StatusMark in a section's title) shares their line, 8px before them, whatever a
+// page's own styles make of an SVG.
+const MARK = 'own-icons:ax-inline-block own-icons:ax-mr-sm';
+
 const TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
 export function Heading({ role, id, visuallyHidden, ref, tabIndex, children }: HeadingProps) {
@@ -30,7 +34,7 @@ export function Heading({ role, id, visuallyHidden, ref, tabIndex, children }: H
   const Tag = TAGS[level - 1]!;
   const resolved: HeadingRole = role ?? (level === 1 ? 'title' : level === 2 ? 'heading' : 'subheading');
   return (
-    <Tag id={id} ref={ref} tabIndex={tabIndex} className={visuallyHidden ? 'ax-sr-only' : cx('ax-m-none ax-text-fg', HEADING_ROLE[resolved])}>
+    <Tag id={id} ref={ref} tabIndex={tabIndex} className={visuallyHidden ? 'ax-sr-only' : cx('ax-m-none ax-text-fg', MARK, HEADING_ROLE[resolved])}>
       {children}
     </Tag>
   );

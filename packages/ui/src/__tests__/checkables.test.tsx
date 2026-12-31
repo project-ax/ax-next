@@ -129,6 +129,20 @@ describe('Checkbox and Switch', () => {
     expect(box('Active hours').hasAttribute('aria-disabled')).toBe(false);
   });
 
+  // A browser draws a disabled checkbox or radio dim already. Halved again, which radio was picked couldn't be told.
+  it('only the switch dims itself when disabled: the browser dims a native box', () => {
+    render(
+      <>
+        <Checkbox label="Remember me" checked onChange={() => {}} disabled />
+        <RadioGroup label="Kind" value="once" onChange={() => {}} options={KINDS} disabled />
+        <Switch label="Active hours" checked onChange={() => {}} disabled />
+      </>,
+    );
+    const dims = (el: Element) => el.className.split(' ').filter((c) => c.includes('ax-opacity'));
+    for (const el of [box('Remember me'), ...screen.getAllByRole('radio')]) expect(dims(el)).toEqual([]);
+    expect(dims(box('Active hours'))).toEqual(['disabled:ax-opacity-50']);
+  });
+
   it('a disabled checkbox or switch ignores a change (jsdom still toggles a disabled checkbox on click)', () => {
     const onBox = vi.fn();
     const onSwitch = vi.fn();

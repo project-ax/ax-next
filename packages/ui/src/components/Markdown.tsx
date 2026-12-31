@@ -65,9 +65,12 @@ const SCROLLS = `ax-overflow-x-auto ${FOCUS_RING}`;
 // The border is transparent: high contrast, which drops the fill, shows it.
 const PRE = `${SCROLLS} ax-box-border ax-rounded-md ax-border ax-border-solid ax-border-transparent ax-bg-muted ax-p-md ${CODE_TYPE}`;
 const TABLE = 'ax-border-collapse';
+// The outer cells pad nothing, so the table lines up with the words around it. Its scroller clips what sticks out, so it
+// reaches 4px further and pads as much, for the focus ring of a link in one of them.
+const TABLE_BOX = `${SCROLLS} -ax-mx-xs ax-mb-md ax-px-xs last:ax-mb-none`;
 // A cell keeps its words whole (break-words, overriding the root's break-anywhere), so a wide table scrolls instead of
 // breaking every word to squeeze into the column.
-const CELL = 'ax-px-sm ax-py-xs ax-align-top ax-break-words';
+const CELL = 'ax-px-sm first:ax-ps-none last:ax-pe-none ax-py-xs ax-align-top ax-break-words';
 const ALIGN = new Map([
   ['left', 'ax-text-left'],
   ['center', 'ax-text-center'],
@@ -161,7 +164,7 @@ function CodeBlock({ children }: ChildrenOnly) {
 function ScrollingTable({ children }: ChildrenOnly) {
   const [ref, tabIndex] = useTabStopWhileScrolling<HTMLDivElement>();
   return (
-    <div ref={ref} tabIndex={tabIndex} className={cx(GAP, SCROLLS)}>
+    <div ref={ref} tabIndex={tabIndex} className={TABLE_BOX}>
       <table className={TABLE}>{children}</table>
     </div>
   );

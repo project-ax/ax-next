@@ -57,7 +57,7 @@ const ICON = 'ax-h-lg ax-w-lg ax-shrink-0 ax-text-fg-muted';
 // search-no-cancel: a search field's clear glyph would sit beside the action (two X's). Harmless on other types.
 const INPUT =
   'ax-box-border ax-m-none ax-min-w-none ax-flex-1 ax-self-stretch ax-border-0 ax-bg-transparent ax-p-none ' +
-  'ax-text-body ax-text-fg placeholder:ax-text-fg-muted focus:ax-outline-none ax-search-no-cancel ' +
+  'ax-text-body-touch ax-text-fg placeholder:ax-text-fg-muted focus:ax-outline-none ax-search-no-cancel ' +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 
 /** A single-line text input with its label, description and error. */

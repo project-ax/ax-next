@@ -81,6 +81,14 @@
     margin-left: calc(var(--ax-space-md) * -1);
     margin-right: calc(var(--ax-space-md) * -1)
 }
+.-ax-mx-sm {
+    margin-left: calc(var(--ax-space-sm) * -1);
+    margin-right: calc(var(--ax-space-sm) * -1)
+}
+.-ax-mx-xs {
+    margin-left: calc(var(--ax-space-xs) * -1);
+    margin-right: calc(var(--ax-space-xs) * -1)
+}
 .ax-mx-auto {
     margin-left: auto;
     margin-right: auto
@@ -96,6 +104,12 @@
 .ax-my-xs {
     margin-top: var(--ax-space-xs);
     margin-bottom: var(--ax-space-xs)
+}
+.-ax-ml-md {
+    margin-left: calc(var(--ax-space-md) * -1)
+}
+.-ax-ml-sm {
+    margin-left: calc(var(--ax-space-sm) * -1)
 }
 .-ax-ms-composer-action {
     margin-inline-start: calc(calc(var(--ax-composer-button) + var(--ax-space-xs)) * -1)
@@ -132,6 +146,9 @@
 }
 .ax-box-border {
     box-sizing: border-box
+}
+.ax-box-content {
+    box-sizing: content-box
 }
 .ax-line-clamp-2 {
     overflow: hidden;
@@ -638,9 +655,6 @@
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-bg-canvas) / var(--tw-bg-opacity, 1))
 }
-.ax-bg-canvas\/80 {
-    background-color: hsl(var(--ax-bg-canvas) / 0.8)
-}
 .ax-bg-fg-subtle {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-fg-subtle) / var(--tw-bg-opacity, 1))
@@ -655,6 +669,9 @@
 .ax-bg-overlay {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-bg-overlay) / var(--tw-bg-opacity, 1))
+}
+.ax-bg-scrim {
+    background-color: hsl(var(--ax-scrim))
 }
 .ax-bg-selected {
     --tw-bg-opacity: 1;
@@ -785,11 +802,17 @@
 .ax-pe-xs {
     padding-inline-end: var(--ax-space-xs)
 }
+.ax-pl-lg {
+    padding-left: var(--ax-space-lg)
+}
 .ax-pl-md {
     padding-left: var(--ax-space-md)
 }
 .ax-pl-sm {
     padding-left: var(--ax-space-sm)
+}
+.ax-pl-xs {
+    padding-left: var(--ax-space-xs)
 }
 .ax-pr-md {
     padding-right: var(--ax-space-md)
@@ -817,9 +840,6 @@
 }
 .ax-pt-sm {
     padding-top: var(--ax-space-sm)
-}
-.ax-pt-xl {
-    padding-top: var(--ax-space-xl)
 }
 .ax-pt-xs {
     padding-top: var(--ax-space-xs)
@@ -1079,6 +1099,9 @@
     --tw-ax-hue-rotate: hue-rotate(180deg);
     filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
 }
+.ax-overlay-lines {
+    --ax-line-border: var(--ax-line-overlay)
+}
 .ax-field-sizing-content {
     field-sizing: content
 }
@@ -1176,8 +1199,14 @@
 .first\:ax-mt-none:first-child {
     margin-top: var(--ax-space-none)
 }
+.first\:ax-ps-none:first-child {
+    padding-inline-start: var(--ax-space-none)
+}
 .last\:ax-mb-none:last-child {
     margin-bottom: var(--ax-space-none)
+}
+.last\:ax-pe-none:last-child {
+    padding-inline-end: var(--ax-space-none)
 }
 .checked\:ax-bg-action:checked {
     --tw-bg-opacity: 1;
@@ -1400,6 +1429,12 @@
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-accent) / var(--tw-bg-opacity, 1))
 }
+.own-icons\:ax-mr-sm > svg {
+    margin-right: var(--ax-space-sm)
+}
+.own-icons\:ax-inline-block > svg {
+    display: inline-block
+}
 .own-icons\:ax-shrink-0 > svg {
     flex-shrink: 0
 }
@@ -1432,6 +1467,10 @@
     }
     .stacked\:ax-gap-xl {
         gap: var(--ax-space-xl)
+    }
+    .stacked\:ax-px-none {
+        padding-left: var(--ax-space-none);
+        padding-right: var(--ax-space-none)
     }
     .stacked\:ax-py-xs {
         padding-top: var(--ax-space-xs);
@@ -1468,6 +1507,10 @@
     .stacked\:ax-gap-xl {
         gap: var(--ax-space-xl)
     }
+    .stacked\:ax-px-none {
+        padding-left: var(--ax-space-none);
+        padding-right: var(--ax-space-none)
+    }
     .stacked\:ax-py-xs {
         padding-top: var(--ax-space-xs);
         padding-bottom: var(--ax-space-xs)
@@ -1483,6 +1526,18 @@
     .tabular\:ax-py-sm {
         padding-top: var(--ax-space-sm);
         padding-bottom: var(--ax-space-sm)
+    }
+    .tabular\:ax-pl-none {
+        padding-left: var(--ax-space-none)
+    }
+    .tabular\:ax-pl-sm {
+        padding-left: var(--ax-space-sm)
+    }
+    .tabular\:ax-pr-none {
+        padding-right: var(--ax-space-none)
+    }
+    .tabular\:ax-pr-sm {
+        padding-right: var(--ax-space-sm)
     }
     .tabular\:ax-text-right {
         text-align: right
@@ -1505,6 +1560,18 @@
         padding-top: var(--ax-space-sm);
         padding-bottom: var(--ax-space-sm)
     }
+    .tabular\:ax-pl-none {
+        padding-left: var(--ax-space-none)
+    }
+    .tabular\:ax-pl-sm {
+        padding-left: var(--ax-space-sm)
+    }
+    .tabular\:ax-pr-none {
+        padding-right: var(--ax-space-none)
+    }
+    .tabular\:ax-pr-sm {
+        padding-right: var(--ax-space-sm)
+    }
     .tabular\:ax-text-right {
         text-align: right
     }
@@ -1520,6 +1587,18 @@
 }
 .filled\:ax-pb-sm:has(> :not(:empty, .ax-sr-only)) {
     padding-bottom: var(--ax-space-sm)
+}
+.not-first\:ax-mt-lg:not(:first-child) {
+    margin-top: var(--ax-space-lg)
+}
+.not-first\:ax-mt-md:not(:first-child) {
+    margin-top: var(--ax-space-md)
+}
+.not-first\:ax-mt-sm:not(:first-child) {
+    margin-top: var(--ax-space-sm)
+}
+.not-first\:ax-mt-xl:not(:first-child) {
+    margin-top: var(--ax-space-xl)
 }
 .focus-control\:ax-outline:has(> :is(input, textarea):focus-visible) {
     outline-style: solid

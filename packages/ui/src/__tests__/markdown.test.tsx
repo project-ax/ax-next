@@ -219,6 +219,16 @@ describe('Markdown: rendering', () => {
     expect(container.querySelector('hr')!.className).toContain('ax-border-t');
   });
 
+  // The words of the first column start where the paragraph above does, whichever way the reply reads.
+  it('the outer cells of a table pad nothing on their outer side', () => {
+    const { container } = render(<Markdown text={'| a | b |\n| - | - |\n| 1 | 2 |'} />);
+    const cells = [...container.querySelectorAll('th, td')];
+    expect(cells).toHaveLength(4);
+    for (const cell of cells) {
+      expect(cell.className.split(' ')).toEqual(expect.arrayContaining(['ax-px-sm', 'first:ax-ps-none', 'last:ax-pe-none']));
+    }
+  });
+
   it('puts no style attribute on aligned table cells', () => {
     const { container } = render(<Markdown text={'| a |\n|:-:|\n| b |'} />);
     expect(container.querySelector('[style]')).toBeNull();

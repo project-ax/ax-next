@@ -10,6 +10,7 @@ import {
   font,
   line,
   radius,
+  scrim,
   status,
   text,
   textPhone,
@@ -124,6 +125,8 @@ describe('tokens', () => {
     // Info has no colour of its own.
     expect(status.info).toEqual(status.neutral);
     expect(fill).toEqual({ light: { base: '0.06', hover: '0.11' }, dark: { base: '0.09', hover: '0.15' } });
+    // What darkens the page behind a dialog, dark in both themes: its opacity is part of it.
+    expect(scrim).toEqual({ light: { base: '165 22% 10% / 0.32' }, dark: { base: '165 30% 3% / 0.6' } });
     expect(elevation.light.raised).toBe('none');
     expect(elevation.dark.raised).toBe('none');
     expect(elevation.light.overlay).toBe('0 4px 20px hsl(165 22% 6% / 0.18)');

@@ -90,6 +90,16 @@ No type in tokens.ts names these keys.
 | `base` | `0.06` | `0.09` | `--ax-fill` | `ax-bg-fill` |
 | `hover` | `0.11` | `0.15` | `--ax-fill-hover` | `ax-bg-fill-hover` |
 
+## scrim
+
+What the page behind a dialog, a drawer or a sheet is darkened with. The opacity is part of the value: there is one use.
+
+No type in tokens.ts names these keys.
+
+| Key | Light | Dark | CSS custom property | Composite classes |
+|---|---|---|---|---|
+| `base` | `165 22% 10% / 0.32` | `165 30% 3% / 0.6` | `--ax-scrim` | — |
+
 ## status
 
 Prop type: `StatusTone`.
@@ -193,7 +203,7 @@ No type in tokens.ts names these keys.
 
 ## fieldTextTouch
 
-A text field's text below md (Composer's textarea): iOS Safari zooms the page into a focused field whose text is
+The text of anything you type or pick in, below md: iOS Safari zooms the page into a focused field whose text is
 under 16px, and the app keeps maximum-scale off so people can still zoom. From md it is the body size. theme.css
 sets --ax-text-body-touch-size to this, then to the body size inside an md media query.
 

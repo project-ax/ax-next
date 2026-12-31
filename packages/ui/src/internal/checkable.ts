@@ -5,10 +5,11 @@ const RING =
   FOCUS_RING;
 
 // A native checkbox or radio, 16px, in the action color (theme.css's color-scheme draws it for dark mode). Busy keeps
-// it focusable and says so with the cursor; disabled dims it.
+// it focusable and says so with the cursor. The browser dims a disabled one itself: dimmed again, a picked radio looked
+// like the others.
 const NATIVE =
   `ax-m-none ax-h-lg ax-w-lg ax-shrink-0 ax-cursor-pointer ax-accent-action ${RING} ` +
-  'disabled:ax-cursor-not-allowed disabled:ax-opacity-50 aria-disabled:ax-cursor-wait';
+  'disabled:ax-cursor-not-allowed aria-disabled:ax-cursor-wait';
 export const CHECKBOX = NATIVE;
 export const RADIO = NATIVE;
 

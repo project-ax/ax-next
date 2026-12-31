@@ -23,6 +23,7 @@ colors:
   light-status-success: "hsl(152 55% 28%)"
   light-status-warning: "hsl(15 85% 36%)"
   light-status-danger: "hsl(8 68% 42%)"
+  light-scrim: "hsl(165 22% 10% / 0.32)"
   dark-bg-canvas: "hsl(165 14% 6.3%)"
   dark-bg-surface: "hsl(165 12% 8%)"
   dark-bg-overlay: "hsl(160 9% 16%)"
@@ -44,6 +45,7 @@ colors:
   dark-status-success: "hsl(152 50% 62%)"
   dark-status-warning: "hsl(15 100% 70%)"
   dark-status-danger: "hsl(10 78% 70%)"
+  dark-scrim: "hsl(165 30% 3% / 0.6)"
 typography:
   display: { fontFamily: "Libre Franklin, sans-serif", fontSize: "24px", fontWeight: 650, lineHeight: "32px" }
   title: { fontFamily: "Libre Franklin, sans-serif", fontSize: "18px", fontWeight: 650, lineHeight: "24px" }
@@ -103,6 +105,7 @@ Light and dark have the same roles. The system setting picks one, unless someone
 - **Red-brown** words mean something is wrong. **Orange** means something is waiting on you, or needs care. Info has no colour of its own.
 - **The product name** is the normal text colour, so it goes with a logo of any colour.
 - **`fill`** is the text colour laid lightly over whatever is behind it (6%, 11% pointed at; 9% and 15% in dark). Secondary buttons and your message bubble use it. Words on a fill are never muted: that is too faint there.
+- **`scrim`** darkens the page behind a dialog, the phone drawer or a side sheet, in both themes.
 
 Text reaches 4.5 to 1 on every background it can sit on, and a text field's outline reaches 3 to 1. The message box keeps a fainter outline. `contrast.test.ts` checks the pairs.
 
@@ -110,13 +113,13 @@ Text reaches 4.5 to 1 on every background it can sit on, and a text field's outl
 
 Libre Franklin, one variable font we serve ourselves, in Latin, extended Latin, Vietnamese and Cyrillic. Anything it lacks falls back to the system font. Code asks for IBM Plex Mono, which we don't ship, so most people see their system's mono.
 
-Sizes come from roles, listed above. Phones (below 768px) read most of them a size up. The message box's text is 16px on phones, or iPhones zoom in; other fields are still at body size (a follow-up).
+Sizes come from roles, listed above. Phones (below 768px) read most of them a size up. What you type or pick in a field is 16px on phones, the message box included, or iPhones zoom in.
 
 Use `Text` and `Heading` so a change lands everywhere.
 
 ## Layout
 
-The sidebar (258px, or a 56px icon rail) and the page sit flat and touching. Pages beside the sidebar share one centred 900px column, with side padding outside it. Parts space things from the `spacing` scale above.
+The sidebar (258px, or a 56px icon rail) and the page sit flat and touching. Pages beside the sidebar share one centred 900px column, with side padding outside it. Parts space things from the `spacing` scale above. With no boxes, the eye runs down the left edge, so words and icons start where the title does: a highlight reaches out past them, and never pushes them in.
 
 Below 768px the page fills the screen and navigation moves into a drawer. On phones, buttons, rows of options and fields are at least 44px to touch. A checkbox or switch beside its label is smaller. Below 1024px the agent's side panel is a sheet instead of a column, so the conversation keeps its room.
 
@@ -136,7 +139,7 @@ Pages and panels are flat. Only what floats over them has a shadow: menus, popov
 - under the chosen tab
 - down the side of a turn's activity steps
 - in red, around a file tile that failed
-- where a page asks for one with `Divider`, or a diff marks a changed line
+- where a page asks for one with `Divider` (inside a dialog it takes `line-overlay`, which shows there), or a diff marks a changed line
 - around an embedded page (`Frame`) or a picture asked to be `framed`
 
 ## Components
@@ -145,9 +148,9 @@ Pages and panels are flat. Only what floats over them has a shadow: menus, popov
 
 **Toggles.** `ToggleGroup` and segmented `RadioGroup` options are plain when off. On, they take a stronger fill and medium words. A switch is 36px wide.
 
-**Lists and tables.** A list's titles line up with the heading above, and a row's highlight reaches 12px past them on both sides. Whatever clips or scrolls a list needs that room inside it. Rows are at least 34px (48px on phones). Only a row that opens something lights up. `DataTable` separates with space, not a grid.
+**Lists and tables.** A list's titles line up with the heading above, and a row's highlight reaches 12px past them on both sides. Whatever clips or scrolls a list needs that room inside it. Rows are at least 34px (48px on phones). Only a row that opens something lights up. `DataTable` separates with space, not a grid. Its first column starts, and its last one ends, where the heading above does.
 
-**Navigation.** `NavItem` and `NavSection`. The current row has the `selected` fill and medium words, the same in the sidebar, rail and drawer. A count of things waiting is an orange badge; the icon rail shows an orange diamond instead.
+**Navigation.** `NavItem` and `NavSection`. The current row has the `selected` fill and medium words, the same in the sidebar, rail and drawer. `Sidebar` takes `header`, or `back` for a menu you can leave: its arrow starts where the items' words do. A count of things waiting is an orange badge; the icon rail shows an orange diamond instead.
 
 **Cards, quotes and badges.** `Card` groups by space alone and draws no box. Quoted or preview content is an `InsetBlock`: one tinted level. Only warning and danger badges have a background; neutral, info and success are muted words. A badge shows a mark when it asks for one (`dot`). A `Notice` is tinted, because it asks to be read.
 
@@ -157,7 +160,7 @@ Pages and panels are flat. Only what floats over them has a shadow: menus, popov
 
 **Pages.** A page's frame comes from its page type in `@project-ax/ui`: `ListPage` (lists), `SettingsPage` (settings forms), `DetailPage` (one thing; `back` is required) and `WorkspacePage` (a workspace with a pinned edge). Every page in the app frame has one 900px column (the `wide` token), and so does `Thread`; side padding sits outside it, so titles, bodies and footers keep the same edges from page to page. The type renders the one `h1`, plus back, actions, the primary action, the description, a `status` beside the title and the scope marker. `back` is either `{label, onBack}` or a real link `{label, href, onNavigate}`, so open-in-new-tab keeps working. The type also owns width, padding, scrolling, the spacing between the page's blocks, and the phone nav button. `DetailPage` scrolls as one page under a header that sticks on desktop. `WorkspacePage` never scrolls its header, `top` or `footer`; its `body` is `scroll`, or `fill` when a child such as `Thread` does the scrolling. `SettingsPage` takes an optional `nav`: a column the sidebar's width (258px, not sticky) beside the body under the header, inside the same column. `WorkspacePage` takes an optional `aside` (`{label, size, title, meta, content}`): `default` is 360px, `wide` is half the page with a 480px floor. With `presentation: 'sheet'`, plus `onClose` (and `ownClose` when the content has its own close), the same aside is a modal side sheet at the right edge instead of a column, at its own size's width (`default` the narrow 360px, `wide` the `sheet-wide` width, the viewport less 24px), and never wider than `sheet-wide`, so a strip of the page always shows beside it; the caller chooses by its own breakpoint, and closing it returns focus to the control that opened it. The aside pads and scrolls its content in both presentations. With a `title` it draws a heading row (the title at level 2, `meta` beside it, clear of the sheet's Close) and its content opens at level 3; untitled, it draws the padded content only, opening at level 2. Popovers are the package `Popover`; its anchored form takes a `trigger`, `open`, `onOpenChange` (with a close reason, `'escape'` or `'outside'`) and a `label` that is our words only. `density="compact"` makes the header one row: the h1 truncates and carries a `title`, with no description or back. The Settings pages, Tasks, Task, the check-in, Today, the agent view (compact header, the panel in its aside, which becomes a sheet below `lg`) and Agent settings (one `SettingsPage`, `nav` from `lg`, stacked below it) no longer hand-build any of these. The full-screen pages have two more types, for pages with no shell: `FocusPage` (480px, centred) takes a brand slot, a "Step n of N" line, and a title that may carry inline markup; `BasePage` (900px) shows a title, description and primary action, and its body fills the screen. Both scroll the document and render their own `main`. Every page is on a page type, and lint bans raw `h1` and `header` in channel-web.
 
-**Sections.** `Section` is the one way to title a block. Its heading level comes from how deeply it is nested. `scope="workspace"` adds the marker "Workspace setting — applies to everyone". `titleHidden` keeps the heading for screen readers only (with no action, description or scope marker it takes no space: the body starts at the top of the section), and `titleRef` lets a caller move focus to the title. `Text` takes `wrap`: `words` breaks long words, `lines` also keeps line breaks. A short bulleted list built from data (a few names, each maybe with a link or a button) is `BulletList`: it looks like Markdown's list, and its `label` names it for screen readers.
+**Sections.** `Section` is the one way to title a block. Its heading level comes from how deeply it is nested. A title has 24px or more above it, whatever gap the page chose, so it reads with what it names; a mark before its words sits 8px from them. `scope="workspace"` adds the marker "Workspace setting — applies to everyone". `titleHidden` keeps the heading for screen readers only (with no action, description or scope marker it takes no space: the body starts at the top of the section), and `titleRef` lets a caller move focus to the title. `Text` takes `wrap`: `words` breaks long words, `lines` also keeps line breaks. A short bulleted list built from data (a few names, each maybe with a link or a button) is `BulletList`: it looks like Markdown's list, and its `label` names it for screen readers.
 
 **Message box.** `Composer` is one line: plus, any tools, the text, Send (or Stop). When the text would get less than 144px, it takes the next line. It grows as you type, the buttons stay at the bottom, Enter sends and Shift+Enter adds a line.
 

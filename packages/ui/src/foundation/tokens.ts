@@ -94,6 +94,12 @@ export const fill = {
   dark: { base: '0.09', hover: '0.15' },
 } as const;
 
+// What the page behind a dialog, a drawer or a sheet is darkened with. The opacity is part of the value: there is one use.
+export const scrim = {
+  light: { base: '165 22% 10% / 0.32' },
+  dark: { base: '165 30% 3% / 0.6' },
+} as const;
+
 const neutralTone = {
   light: { base: fg.light.muted, soft: bg.light.muted, fg: fg.light.inverse },
   dark: { base: fg.dark.muted, soft: bg.dark.muted, fg: fg.dark.inverse },
@@ -167,7 +173,7 @@ export const width = {
 // Where layouts change: compact below md. The preset's screens are these.
 export const breakpoint = { md: '768px', lg: '1024px' } as const;
 
-// A text field's text below md (Composer's textarea): iOS Safari zooms the page into a focused field whose text is
+// The text of anything you type or pick in, below md: iOS Safari zooms the page into a focused field whose text is
 // under 16px, and the app keeps maximum-scale off so people can still zoom. From md it is the body size. theme.css
 // sets --ax-text-body-touch-size to this, then to the body size inside an md media query.
 export const fieldTextTouch = '16px';

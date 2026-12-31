@@ -53,6 +53,26 @@ describe('DataTable', () => {
     }
   });
 
+  // The words start, and the last column ends, where the heading above the table does.
+  it('pads between columns, never outside the first and last', () => {
+    table();
+    const sides = (el: Element) =>
+      (el.getAttribute('class') ?? '').split(/\s+/).filter((c) => /(^|:)ax-(p|px|pl|pr)-/.test(c) && !c.startsWith('stacked:'));
+    for (const role of ['columnheader', 'cell']) {
+      const [first, middle, last] = screen.getAllByRole(role);
+      expect(sides(first!)).toEqual(['tabular:ax-pl-none', 'tabular:ax-pr-sm']);
+      expect(sides(middle!)).toEqual(['tabular:ax-pl-sm', 'tabular:ax-pr-sm']);
+      expect(sides(last!)).toEqual(['tabular:ax-pl-sm', 'tabular:ax-pr-none']);
+    }
+    for (const cell of screen.getAllByRole('cell')) expect(cell.className.split(/\s+/)).toContain('stacked:ax-px-none');
+  });
+
+  it('its scroller leaves room for the focus ring of a button at the end of a row', () => {
+    table();
+    const scroller = screen.getByRole('table').parentElement!.className.split(/\s+/);
+    expect(scroller).toEqual(expect.arrayContaining(['ax-box-content', '-ax-mx-xs', 'ax-px-xs']));
+  });
+
   it('stacked rows are 24px apart', () => {
     table();
     const body = document.querySelector('tbody')!.className.split(/\s+/);

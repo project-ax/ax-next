@@ -1,4 +1,5 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
+import { Divider } from '../layout/Divider.js';
 import { Stack } from '../layout/Stack.js';
 import { FormDialog, FormDialogView } from './FormDialog.js';
 import { Text } from './Text.js';
@@ -77,6 +78,18 @@ const SECTIONS = ['What it can read', 'What it can change', 'Who it can message'
 
 // Phone width: a title that is one long name breaks inside the dialog, the body is taller than the screen and scrolls
 // between the pinned title and the pinned buttons.
+// A line between groups: it shows on the dialog's own background, in the dark theme too.
+export const WithDivider: Story = {
+  tags: ['opens'],
+  render: () => (
+    <FormDialog title="Everything Juniper can do" size="sm" closeLabel="Done" open onOpenChange={() => {}}>
+      <Text>Read your calendar</Text>
+      <Divider />
+      <Text>Send mail, after asking</Text>
+    </FormDialog>
+  ),
+};
+
 export const LongBody: Story = {
   tags: ['opens', 'phone'],
   render: () => (

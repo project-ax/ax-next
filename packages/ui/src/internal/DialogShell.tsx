@@ -6,12 +6,13 @@ import { Heading } from '../components/Heading.js';
 import { IconButton } from '../components/IconButton.js';
 import { Notice } from '../components/Notice.js';
 import { Text } from '../components/Text.js';
+import { ColumnGapContext } from './column-gap.js';
 import { cx } from './cx.js';
 import { FIELDSET } from './FieldsetFrame.js';
 import { FOCUSABLE } from './focusable.js';
 import { captureOpener, restoreOpener } from './opener.js';
 import { useTabStopWhileScrolling } from './scroll-stop.js';
-import { OVERLAY_PANEL } from './overlay.js';
+import { OVERLAY, OVERLAY_PANEL } from './overlay.js';
 import { TightRowContext } from './tight-row.js';
 
 /** What a failed request shows: a string is a danger Notice (role alert); `{ tone: 'info' }` is a quiet one (role status). */
@@ -205,9 +206,8 @@ export function useDialogRequest({ controlled, errorMessage, failureFocus }: Dia
   return { open, onOpenChange, pending, failure, run, parts };
 }
 
-// Overlay (scrim) doubles as the centering container; Content sits inside it (Radix's scrollable-overlay layout).
-// There is no scrim token: the canvas color at 80% darkens in dark mode and washes out in light mode.
-const OVERLAY = 'ax-fixed ax-inset-none ax-z-50 ax-flex ax-items-center ax-justify-center ax-overflow-y-auto ax-bg-canvas/80 ax-p-md';
+// The overlay (scrim) doubles as the centering container; Content sits inside it (Radix's scrollable-overlay layout).
+const CENTERING = cx(OVERLAY, 'ax-flex ax-items-center ax-justify-center ax-overflow-y-auto ax-p-md');
 // At most the viewport's height, less the overlay's padding: the title and the footer stay put and the body scrolls.
 // border-box, so the width and height caps include the padding and border: on a phone it fits inside the overlay.
 // The box pads no sides: every part pads its own. The scrolling region clips what sticks out of it, so it needs its room
@@ -355,7 +355,9 @@ export function DialogShell({
           ) : null}
           {children ? (
             <fieldset ref={parts.body} disabled={pending} className={FIELDSET}>
-              <div className={BODY}>{children}</div>
+              <div className={BODY}>
+                <ColumnGapContext.Provider value="md">{children}</ColumnGapContext.Provider>
+              </div>
             </fieldset>
           ) : null}
         </ScrollRegion>
@@ -375,7 +377,7 @@ export function DialogShell({
         </Dialog.Trigger>
       ) : null}
       <Dialog.Portal>
-        <Dialog.Overlay className={OVERLAY}>
+        <Dialog.Overlay className={CENTERING}>
           <Dialog.Content
             ref={(el) => {
               // Kept after unmount: the close handler runs a tick later and still asks whether focus was inside it.

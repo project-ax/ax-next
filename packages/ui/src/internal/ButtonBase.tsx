@@ -77,10 +77,9 @@ const ICON_ONLY_SIZE: Record<ButtonBaseSize, string> = {
 
 const GLYPH = 'ax-h-lg ax-w-lg ax-shrink-0';
 
-// Internal: the idle look of a button, for a link or other element that must look like one (PageHeader's link back).
-// The glyph class goes on its icon.
-export function buttonLookClass(intent: ButtonBaseIntent, size: ButtonBaseSize): string {
-  return cx(BASE, WHOLE, PRESS, INTENT[intent], SIZE[size], SPACING_IDLE);
+// Internal: the idle look of a quiet button, for BackLink, which pads itself. The glyph class goes on its icon.
+export function quietLookClass(size: ButtonBaseSize): string {
+  return cx(BASE, WHOLE, PRESS, INTENT.quiet, SIZE[size]);
 }
 export const BUTTON_GLYPH = GLYPH;
 

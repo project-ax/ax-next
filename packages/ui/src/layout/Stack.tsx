@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { SpaceToken } from '../foundation/tokens.js';
+import { ColumnGapContext } from '../internal/column-gap.js';
 import { cx } from '../internal/cx.js';
 import { GAP } from '../internal/maps.js';
 
@@ -22,7 +23,7 @@ const ALIGN: Record<Align, string> = {
 export function Stack({ gap = 'md', align = 'stretch', id, children }: StackProps) {
   return (
     <div id={id} className={cx('ax-flex ax-flex-col', GAP[gap], ALIGN[align])}>
-      {children}
+      <ColumnGapContext.Provider value={gap}>{children}</ColumnGapContext.Provider>
     </div>
   );
 }

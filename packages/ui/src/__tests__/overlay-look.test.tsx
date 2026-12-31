@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { Button, Combobox, FormDialog, List, ListRow, Menu, MenuItem, Popover, toast, ToastRegion, Tooltip } from '../index.js';
+import { AppShell, Button, Combobox, FormDialog, List, ListRow, Menu, MenuItem, Popover, Sidebar, toast, ToastRegion, Tooltip, WorkspacePage } from '../index.js';
 
 afterEach(() => {
   act(() => toast.dismissAll());
@@ -78,7 +78,7 @@ describe('what floats over the page', () => {
     ['a toast', showToast],
   ])('%s has lg corners, the overlay background and the shadow, and an outline only in high contrast', async (_name, open) => {
     const cls = classes(await open());
-    expect(cls).toEqual(expect.arrayContaining(['ax-rounded-lg', 'ax-bg-overlay', 'ax-shadow-overlay']));
+    expect(cls).toEqual(expect.arrayContaining(['ax-rounded-lg', 'ax-bg-overlay', 'ax-overlay-lines', 'ax-shadow-overlay']));
     expect(cls).toEqual(expect.arrayContaining(['ax-border', 'ax-border-solid', 'ax-border-transparent']));
     expect(cls.filter((c) => c.startsWith('ax-border-line') || c === 'ax-rounded-md')).toEqual([]);
   });
@@ -96,6 +96,36 @@ describe('what floats over the page', () => {
     const box = await showToast();
     for (const el of box.querySelectorAll('*')) expect(classes(el).filter((c) => /^ax-bg-status/.test(c))).toEqual([]);
     expect(classes(box.firstElementChild!)).toContain('ax-text-status-danger');
+  });
+});
+
+// The page is white and so is a dialog. Washed with the rail's near-white tint, the page behind one hardly changed.
+describe('what is behind a dialog, a drawer or a sheet', () => {
+  const openDrawer = async () => {
+    render(
+      <AppShell compact navOpen navLabel="Navigation" sidebar={<Sidebar label="Pages">x</Sidebar>}>
+        x
+      </AppShell>,
+    );
+    return screen.findByRole('dialog', { name: 'Navigation' });
+  };
+  const openSheet = async () => {
+    render(
+      <WorkspacePage title="Quill" aside={{ label: 'Files', presentation: 'sheet', onClose: () => {}, content: <p>None</p> }}>
+        x
+      </WorkspacePage>,
+    );
+    return screen.findByRole('dialog', { name: 'Files panel' });
+  };
+
+  it.each([
+    ['a dialog', async () => (await openDialog()).parentElement!],
+    ['the drawer', async () => (await openDrawer()).previousElementSibling!],
+    ['a sheet', async () => (await openSheet()).previousElementSibling!],
+  ])('%s: the scrim covers the page', async (_name, scrimOf) => {
+    const cls = classes(await scrimOf());
+    expect(cls).toEqual(expect.arrayContaining(['ax-fixed', 'ax-inset-none', 'ax-bg-scrim']));
+    expect(cls.filter((c) => /^ax-bg-/.test(c))).toEqual(['ax-bg-scrim']);
   });
 });
 

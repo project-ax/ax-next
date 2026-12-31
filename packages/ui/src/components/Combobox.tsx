@@ -57,7 +57,7 @@ export interface ComboboxProps extends FieldBaseProps {
 const TRIGGER =
   'ax-box-border ax-m-none ax-flex ax-w-full ax-min-w-none ax-cursor-pointer ax-items-center ax-justify-between ax-gap-sm ' +
   'ax-rounded-md ax-border ax-border-solid ax-bg-surface-raised ax-px-md ax-py-xs ax-min-h-touch md:ax-min-h-control-md ' +
-  'ax-text-left ax-text-body ax-font-sans ' +
+  'ax-text-left ax-text-body-touch ax-font-sans ' +
   `${FOCUS_RING} ` +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 const CHEVRON = 'ax-h-lg ax-w-lg ax-shrink-0 ax-text-fg-muted';
@@ -76,7 +76,7 @@ const SEARCH_ROW =
 const SEARCH_ICON = 'ax-h-lg ax-w-lg ax-shrink-0 ax-text-fg-muted';
 const INPUT =
   'ax-box-border ax-m-none ax-min-w-none ax-flex-1 ax-self-stretch ax-border-0 ax-bg-transparent ax-p-none ' +
-  'ax-text-body ax-text-fg ax-font-sans placeholder:ax-text-fg-muted focus:ax-outline-none ' +
+  'ax-text-body-touch ax-text-fg ax-font-sans placeholder:ax-text-fg-muted focus:ax-outline-none ' +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 const LIST = 'ax-min-h-none ax-flex-1 ax-overflow-y-auto ax-overflow-x-hidden ax-p-xs ax-outline-none';
 // cmdk marks the highlighted option aria-selected="true"; the chosen one is aria-checked and carries the check. Focus

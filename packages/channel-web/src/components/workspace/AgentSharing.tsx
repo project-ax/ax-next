@@ -11,7 +11,7 @@
  * one (the server refuses their writes either way).
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Notice, Section, Stack, Text } from '@project-ax/ui';
+import { Button, Notice, Section, Text } from '@project-ax/ui';
 import type { SharingView } from '@ax/agents';
 import { getAdminAgent } from '@/lib/admin';
 import { HttpError, logRequestFailure } from '@/lib/http';
@@ -102,7 +102,7 @@ export function AgentSharing({ agent, onSection }: AgentSharingProps) {
   const onSaved = (next: SharingView) => setLoad({ status: 'ready', sharing: next });
 
   return (
-    <Stack gap="xl">
+    <>
       <Section
         title={SHARING_COPY.heading(agent.name)}
         description={audienceSummary(load.sharing)}
@@ -129,6 +129,6 @@ export function AgentSharing({ agent, onSection }: AgentSharingProps) {
         onOpenConnections={() => onSection('connectors')}
         onClose={() => setEditing(false)}
       />
-    </Stack>
+    </>
   );
 }

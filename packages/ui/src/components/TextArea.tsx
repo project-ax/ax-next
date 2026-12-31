@@ -29,7 +29,7 @@ export interface TextAreaProps extends FieldBaseProps {
 // pushes the page sideways.
 const AREA =
   'ax-box-border ax-m-none ax-block ax-w-full ax-min-w-none ax-resize-y ax-rounded-md ax-border ax-border-solid ' +
-  'ax-bg-surface-raised ax-px-md ax-py-sm ax-text-body ax-text-fg placeholder:ax-text-fg-muted ' +
+  'ax-bg-surface-raised ax-px-md ax-py-sm ax-text-body-touch ax-text-fg placeholder:ax-text-fg-muted ' +
   `${FOCUS_RING} ` +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 

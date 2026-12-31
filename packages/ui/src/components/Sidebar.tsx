@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { PanelLeft, X } from 'lucide-react';
+import { ArrowLeft, PanelLeft, X } from 'lucide-react';
 import { useContext, type ReactNode } from 'react';
+import { BackLink, type PageBack } from '../internal/BackLink.js';
 import { cx } from '../internal/cx.js';
 import { ShellContext } from '../internal/shell.js';
 import { SidebarContext, type SidebarState } from '../internal/sidebar.js';
@@ -9,8 +10,11 @@ import { IconButton } from './IconButton.js';
 export interface SidebarProps {
   // Names the nav landmark: "Workspace", "Settings". The aside around it is always "Sidebar".
   label: string;
-  // Above the nav, outside it: a brand mark, a back button. Not rendered while collapsed.
+  // Above the nav, outside it: a brand mark. Not rendered while collapsed.
   header?: ReactNode;
+  // Where this menu leads back to ("Workspace", from Settings): a back control in place of `header`, its arrow lined up
+  // with the words of the items below.
+  back?: PageBack | undefined;
   // Below the nav, outside it: the account menu. Still rendered while collapsed, so pass its compact form then.
   footer?: ReactNode;
   // The icon rail: 56px wide, header hidden, nav content centred. Ignored in AppShell's drawer.
@@ -33,14 +37,16 @@ const WIDTH = {
   collapsed: 'ax-w-sidebar-collapsed',
 } as const;
 
+// What the header holds starts where the items' icons do, 16px in.
 const HEADER_ROW = {
-  expanded: 'ax-flex ax-shrink-0 ax-items-center ax-gap-sm ax-p-md',
+  expanded: 'ax-flex ax-shrink-0 ax-items-center ax-gap-sm ax-py-md ax-pl-lg ax-pr-md',
   collapsed: 'ax-flex ax-shrink-0 ax-items-center ax-justify-center ax-py-md',
 } as const;
 
-// The sidebar owns the slots' padding, so a caller passes bare content. In the rail the footer's content is centred.
+// The sidebar owns the slots' padding, so a caller passes bare content. The footer holds a control padded like the nav's
+// items, so its side padding is the nav's. In the rail the footer's content is centred.
 const FOOTER = {
-  expanded: 'ax-shrink-0 ax-p-md',
+  expanded: 'ax-shrink-0 ax-px-sm ax-py-md',
   collapsed: 'ax-flex ax-shrink-0 ax-justify-center ax-py-md',
 } as const;
 
@@ -71,7 +77,8 @@ const STATE: Record<'expanded' | 'collapsed', SidebarState> = {
  * - Inside AppShell's drawer (below md) the dialog holds it: no aside (an aside may not sit inside a dialog), no panel
  *   look, always expanded, and the header row's control is Close instead of the toggle.
  */
-export function Sidebar({ label, header, footer, collapsed = false, onCollapsedChange, children }: SidebarProps) {
+export function Sidebar({ label, header: slot, back, footer, collapsed = false, onCollapsedChange, children }: SidebarProps) {
+  const header = back ? <BackLink back={back} icon={ArrowLeft} size="md" /> : slot;
   const inDrawer = useContext(ShellContext)?.inDrawer ?? false;
   if (inDrawer) {
     return (

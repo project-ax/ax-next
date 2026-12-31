@@ -64,10 +64,10 @@ export const Collapsed: Story = {
   render: () => <Toggling initiallyCollapsed />,
 };
 
-// Settings' sidebar: a header and no collapse toggle. Settings rows show no icons.
+// Settings' sidebar: a way back and no collapse toggle. Settings rows show no icons.
 export const NoToggle: Story = {
   render: () => (
-    <Sidebar label="Settings" header={header} footer={<Text role="meta">Uma · Admin</Text>}>
+    <Sidebar label="Settings" back={{ label: 'Workspace', onBack: () => {} }} footer={<Text role="meta">Uma · Admin</Text>}>
       <NavSection label="Your settings" hideLabel>
         <NavItem label="Skills" current onSelect={() => {}} />
         <NavItem label="Sites" onSelect={() => {}} />

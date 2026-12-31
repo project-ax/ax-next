@@ -89,6 +89,23 @@ describe('Sidebar', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Hide sidebar' }));
   });
 
+  it('`back` is the way out of this menu, outside the nav, and goes with the header when collapsed', () => {
+    const onBack = vi.fn();
+    const sidebar = (collapsed: boolean) => (
+      <Sidebar label="Settings" back={{ label: 'Workspace', onBack }} collapsed={collapsed} onCollapsedChange={() => {}}>
+        x
+      </Sidebar>
+    );
+    const { rerender } = render(sidebar(false));
+    const back = screen.getByRole('button', { name: 'Back to Workspace' });
+    expect(back.textContent).toBe('Workspace');
+    expect(screen.getByRole('navigation', { name: 'Settings' }).contains(back)).toBe(false);
+    fireEvent.click(back);
+    expect(onBack).toHaveBeenCalledOnce();
+    rerender(sidebar(true));
+    expect(screen.queryByRole('button', { name: 'Back to Workspace' })).toBeNull();
+  });
+
   it('has no toggle without onCollapsedChange', () => {
     render(
       <Sidebar label="Settings" header={<span>Back</span>}>
@@ -110,6 +127,18 @@ describe('Sidebar', () => {
     expect(screen.getByText('U')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Show sidebar' })).toBeTruthy();
     expect(screen.getByRole('navigation', { name: 'Workspace' }).contains(screen.getByRole('button', { name: 'Today' }))).toBe(true);
+  });
+
+  // The footer's control is padded like an item of the nav, so its start is where the items' icons are.
+  it('the footer has the side padding the nav has', () => {
+    render(
+      <Sidebar label="Workspace" footer={<button type="button">Uma</button>}>
+        x
+      </Sidebar>,
+    );
+    const sides = (el: Element) => classes(el).filter((c) => /^ax-(p|px|pl|pr)-/.test(c));
+    expect(sides(screen.getByRole('button', { name: 'Uma' }).parentElement!)).toEqual(['ax-px-sm']);
+    expect(sides(screen.getByRole('navigation', { name: 'Workspace' }))).toEqual(['ax-px-sm']);
   });
 
   it('collapsed switches to the rail width', () => {

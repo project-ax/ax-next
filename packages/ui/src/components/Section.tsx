@@ -1,4 +1,7 @@
 import { useContext, useId, type ReactNode, type Ref } from 'react';
+import type { SpaceToken } from '../foundation/tokens.js';
+import { ColumnGapContext } from '../internal/column-gap.js';
+import { cx } from '../internal/cx.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
 import { ScopeMarker } from '../internal/ScopeMarker.js';
 import { Inline } from '../layout/Inline.js';
@@ -19,10 +22,23 @@ export interface SectionProps {
   children: ReactNode;
 }
 
+// What a section adds above itself so its title has 24px or more over it, by the gap its column already leaves. A title
+// sits nearer to its own lines than to the block before it. The first thing in its column adds nothing.
+const ROOM: Record<SpaceToken, string | false> = {
+  none: 'not-first:ax-mt-xl',
+  xs: 'not-first:ax-mt-xl',
+  sm: 'not-first:ax-mt-lg',
+  md: 'not-first:ax-mt-md',
+  lg: 'not-first:ax-mt-sm',
+  xl: false,
+  section: false,
+};
+
 // A titled region. Its heading sits at the level the context gives; everything inside sees the next level down.
 export function Section({ title, description, action, scope, titleHidden, titleRef, children }: SectionProps) {
   const headingId = useId();
   const level = useContext(HeadingLevelContext);
+  const gap = useContext(ColumnGapContext);
   const heading = (
     <Heading
       id={headingId}
@@ -44,7 +60,7 @@ export function Section({ title, description, action, scope, titleHidden, titleR
     );
   }
   return (
-    <section aria-labelledby={headingId}>
+    <section aria-labelledby={headingId} className={cx(!titleHidden && ROOM[gap]) || undefined}>
       <Stack gap="md">
         <Stack gap="xs">
           {titleHidden && !action ? (
