@@ -450,7 +450,7 @@ describe('what it came from', () => {
   });
   it('one that a person wrote', () => {
     show({ ...one, memories: [{ ...boston, savedBy: 'person' }] });
-    expect(dialog()).toHaveTextContent('Saved by hand · Sep 1 (');
+    expect(dialog()).toHaveTextContent('Saved by a person · Sep 1 (');
   });
   it('one that the agent noted came from a chat', () => {
     show({ ...one, memories: [{ ...boston, savedBy: 'agent' }] });

@@ -193,7 +193,7 @@ describe('MemoriesUsed', () => {
     const items = await screen.findAllByRole('listitem');
     expect(items).toHaveLength(2);
     expect(within(items[0]!).getByText(memoryText(boston))).toBeInTheDocument();
-    expect(within(items[0]!).getByText(`Saved by hand · ${day(boston.when)}`)).toBeInTheDocument();
+    expect(within(items[0]!).getByText(`Saved by a person · ${day(boston.when)}`)).toBeInTheDocument();
     expect(within(items[1]!).getByText(memoryText(tea))).toBeInTheDocument();
     expect(within(items[1]!).getByText(`From a chat · ${day(tea.when)}`)).toBeInTheDocument();
   });
@@ -220,7 +220,7 @@ describe('MemoriesUsed', () => {
     fireEvent.click(await screen.findByRole('button', { name: BOSTON }));
     const dialog = await fixDialog();
     expect(within(dialog).getByRole('textbox', { name: 'What Quill should remember' })).toHaveValue(BOSTON);
-    expect(dialog).toHaveTextContent('Saved by hand · Sep 1');
+    expect(dialog).toHaveTextContent('Saved by a person · Sep 1');
     retype(dialog);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 

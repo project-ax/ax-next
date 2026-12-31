@@ -69,11 +69,11 @@ export const MEMORY_FORGET_THIS_CHANGED =
 export const MEMORY_FORGET_THIS_NOT_YOURS =
   'We couldn’t forget this. You may not be able to change this memory any more. Reload the page to see what’s there now.';
 
-/** How a memory got here, before its date. */
+/** How a memory got here, before its date. A person may have typed it, or asked for it in a chat. */
 export function memoryOrigin({ savedBy }: Pick<FactMemoryStatement, 'savedBy'>): string {
-  return savedBy === 'person' ? 'Saved by hand' : 'From a chat';
+  return savedBy === 'person' ? 'Saved by a person' : 'From a chat';
 }
-/** Over the memories behind what a page says. Some were typed by hand, and on a shared agent some come from somebody else's chat. */
+/** Over the memories behind what a page says. Some were saved by a person, and on a shared agent some come from somebody else's chat. */
 export const MEMORY_BASED_ON = 'What this is based on';
 
 // ── The receipt ──────────────────────────────────────────────────────────────
@@ -160,12 +160,12 @@ export const MEMORIES_USED = 'Memories used';
 
 /** Where a used memory came from. Extracted rows carry no `savedBy`. */
 export function memoryUsedSource(row: FactMemoryStatement): string {
-  if (row.savedBy === 'person') return 'Saved by hand';
+  if (row.savedBy === 'person') return 'Saved by a person';
   if (row.savedBy === 'agent') return 'Noted by the agent';
   return 'From a chat';
 }
 
-/** "Saved by hand · Sep 1, 2026"; just the source when there is no date. */
+/** "Saved by a person · Sep 1, 2026"; just the source when there is no date. */
 export function memoryUsedDetail(row: FactMemoryStatement, date: string): string {
   const source = memoryUsedSource(row);
   return date === '' ? source : `${source} · ${date}`;

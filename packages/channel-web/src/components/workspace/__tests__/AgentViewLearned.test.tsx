@@ -499,7 +499,7 @@ describe('AgentView — the memories under an answer and the rail share one set 
     await saveFix('Moved away from: Boston');
     fireEvent.click(await within(railEl).findByRole('button', { name: memoryFixLabel('Moved away from: Boston') }));
     expect(within(await dialog()).getByRole('textbox')).toHaveValue('Moved away from: Boston');
-    expect(await dialog()).toHaveTextContent('Saved by hand');
+    expect(await dialog()).toHaveTextContent('Saved by a person');
   });
 
   it('a memory forgotten under an answer leaves the rail at once, and its Undo brings it back there', async () => {

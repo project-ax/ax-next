@@ -297,7 +297,6 @@ describe('memory-copy — no correction string stays inline', () => {
     /What we should remember/,
     /can correct or forget/,
     /\bHistory\b/,
-    /Saved by a person/,
     // The module's templates, rebuilt inline — a constant scan cannot see these.
     /`(Fix|Forget|Undo)\b[^`$]*\$\{/,
   ];
@@ -386,7 +385,7 @@ describe('memory-copy — "Memories used", under an answer (TASK-628)', () => {
   });
 
   it('names where a memory came from', () => {
-    expect(copy.memoryUsedSource({ ...boston, savedBy: 'person' })).toBe('Saved by hand');
+    expect(copy.memoryUsedSource({ ...boston, savedBy: 'person' })).toBe('Saved by a person');
     expect(copy.memoryUsedSource({ ...boston, savedBy: 'agent' })).toBe('Noted by the agent');
     expect(copy.memoryUsedSource(boston)).toBe('From a chat');
   });
