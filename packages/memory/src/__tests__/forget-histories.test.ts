@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { eraseForgotten, KEEP_FORGOTTEN_DAYS } from '../erase.js';
 import type { ExportFact } from '../export-render.js';
 import { scanFacts } from '../facts-scan.js';
+import { isForgotten } from '../profile.js';
 import type { MemoryForgetThingOutput, MemoryPagesOutput, MemoryUncorrectInput } from '../types.js';
 import { randomBelow } from './forgotten-pairs.js';
 import { ALICE, BOB, capturingLogger, engineRecord, makeMemoryHarness, undoOf, type MemoryHarness } from './harness.js';
@@ -36,14 +37,18 @@ interface Word {
   relation: string;
   value: string;
   theirs: boolean;
+  saved: number;
   /** Why it doesn't count: the Forget that took it, or a correction that replaced or lost it. */
   gone?: Press | 'replaced' | 'taken back' | 'erased';
+  /** What had replaced it and still does since a Forget took it. When that goes too, it goes with that. */
+  over?: Word;
 }
 /** One press on Forget, which is one line in Recently forgotten. */
 interface Press {
   at: number;
   ids: readonly string[];
   line: string;
+  inParts?: true;
 }
 
 let harness: MemoryHarness | undefined;
@@ -55,6 +60,8 @@ afterEach(async () => {
   harness = undefined;
   vi.useRealTimers();
 });
+
+type Line = MemoryPagesOutput['forgotten'][number];
 
 const count = { steps: 0, corrected: 0, tookOldAlong: 0, broughtBack: 0, all: 0, undoneAtOnce: 0, undoneLater: 0, erased: 0, during: 0, shared: 0 };
 
@@ -104,6 +111,8 @@ async function live(seed: number): Promise<void> {
   const presses: Press[] = [];
   const log: string[] = [];
   const counts = (word: Word): boolean => word.gone === undefined;
+  /** Gone, but what had replaced it still does. */
+  const isReplaced = ({ gone, over }: Word): boolean => typeof gone === 'object' && over !== undefined && counts(over);
   /**
    * What is in use there now: their own last word, and what a chat learned after
    * it. Not when that is a value which something had replaced: it is the old one
@@ -116,7 +125,10 @@ async function live(seed: number): Promise<void> {
     const heard = all.filter((word) => !word.theirs).at(-1);
     if (theirs === undefined || heard === undefined) return [theirs ?? heard ?? []].flat();
     const isOver = all.indexOf(heard) < all.indexOf(theirs);
-    const isOld = all.some((word) => word !== theirs && word !== heard && keyOf(word.value) === keyOf(heard.value));
+    const isOld = words.some(
+      (word) =>
+        word.relation === relation && word !== theirs && word !== heard && (counts(word) || isReplaced(word)) && keyOf(word.value) === keyOf(heard.value),
+    );
     return isOver || isOld ? [theirs] : [theirs, heard];
   };
   const inUse = (): Word[] => Object.keys(VALUES).flatMap(current);
@@ -125,7 +137,7 @@ async function live(seed: number): Promise<void> {
     const { records } = await engineRecord(h.bus, h.ctx(), [
       { about: `user:${ALICE}`, relation, value, when: new Date(now).toISOString(), ownerUserId: ALICE, ...(hasOne(relation) ? { slot: relation } : {}) },
     ]);
-    words.push({ id: records[0]!.id, relation, value, theirs: false });
+    words.push({ id: records[0]!.id, relation, value, theirs: false, saved: now });
   };
   await engineRecord(h.bus, h.ctx(), [
     { about: 'fellside', relation: 'contact', value: 'Maria', when: new Date(now).toISOString(), ownerUserId: ALICE },
@@ -157,16 +169,33 @@ async function live(seed: number): Promise<void> {
     }
   };
 
+  /** What goes with this Forget. And what an earlier one had taken, if one of these had still replaced it. */
+  const take = (press: Press, there: readonly Word[], goes: (one: Word) => boolean): void => {
+    const now = there.filter(goes);
+    const hidden = words.filter(({ gone, over }) => typeof gone === 'object' && over !== undefined && now.includes(over));
+    for (const one of [...now, ...hidden]) {
+      one.gone = press;
+      const later = words.slice(words.indexOf(one) + 1).filter(({ relation }) => relation === one.relation && hasOne(relation));
+      one.over = later.find((word) => (word.theirs || !one.theirs) && counts(word) && !now.includes(word));
+    }
+  };
+
   const forget = async (word: Word, correctedToo: boolean, who: string): Promise<Press> => {
     const press: Press = { at: now, ids: [word.id], line: word.value };
     const there = words.filter((one) => one.relation === word.relation && counts(one));
     const same = there.filter((one) => keyOf(one.value) === keyOf(word.value));
     const theirs = current(word.relation).filter((one) => one.theirs && same.includes(one));
     const older = correctedToo ? theirs.flatMap((one) => olderThan(one, there)) : [];
-    const keys = new Set([word, ...older].map(({ value }) => keyOf(value)));
+    // What a chat has said again since, nobody has seen: their word hid it. That goes for a value too that they had forgotten before.
+    const before = correctedToo ? theirs.flatMap((one) => olderThan(one, words.filter(({ relation }) => relation === one.relation))) : [];
+    const keys = new Set([word, ...older, ...before.filter(isReplaced)].map(({ value }) => keyOf(value)));
     await h.forget({ ids: [word.id], ...(correctedToo ? { correctedToo: true } : {}) }, h.ctx({ userId: who }));
     if (older.some((one) => !same.includes(one))) count.tookOldAlong += 1;
-    for (const one of there) if (keys.has(keyOf(one.value)) || older.includes(one)) one.gone = press;
+    // Without the field too, what a chat has learned something over meanwhile: the rows don't say which Forget it was.
+    const isUnder = (one: Word): boolean =>
+      theirs.some((word) => olderThan(word, there).includes(one) && there.slice(there.indexOf(word) + 1).some((later) => !keys.has(keyOf(later.value))));
+    const goes = (one: Word): boolean => keys.has(keyOf(one.value)) || older.includes(one) || (!one.theirs && isUnder(one));
+    take(press, there, goes);
     presses.push(press);
     if (current(word.relation).length > 0 && hasOne(word.relation)) count.broughtBack += 1;
     return press;
@@ -174,7 +203,16 @@ async function live(seed: number): Promise<void> {
   const undo = async (press: Press, ids: readonly string[], who: string): Promise<void> => {
     await h.unforget({ ids: [...ids] }, h.ctx({ userId: who }));
     presses.splice(presses.indexOf(press), 1);
-    for (const word of words) if (word.gone === press) delete word.gone;
+    const back = words.filter(({ gone }) => gone === press);
+    for (const word of back) delete word.gone;
+    // And what says the same, was there by then and went later. When that went with all of a thing, the rest of it is listed one by one from now on.
+    for (const word of words) {
+      const { gone, relation, value } = word;
+      if (typeof gone !== 'object' || gone.at < press.at || word.saved > press.at) continue;
+      if (!back.some((one) => one.relation === relation && keyOf(one.value) === keyOf(value))) continue;
+      delete word.gone;
+      gone.inParts = true;
+    }
   };
 
   let isShared = false;
@@ -195,7 +233,7 @@ async function live(seed: number): Promise<void> {
     } else if (what === 'save' && !isThere) {
       log.push(`they say ${relation} ${value}`);
       const { id } = await h.remember({ about: 'user', relation, value });
-      words.push({ id, relation, value, theirs: true });
+      words.push({ id, relation, value, theirs: true, saved: now });
     } else if (what === 'correct' && shown.length > 0) {
       const one = pick(shown);
       const named = shown.filter((word) => word === one || below(4) === 0);
@@ -207,7 +245,7 @@ async function live(seed: number): Promise<void> {
       for (const word of replaced) word.gone = 'replaced';
       const saved = out.saved.map((row): Word => {
         const relations = row.replaced.map((id) => words.find((word) => word.id === id)!.relation);
-        return { id: row.id, relation: relations.find(hasOne) ?? relations[0]!, value: to, theirs: true };
+        return { id: row.id, relation: relations.find(hasOne) ?? relations[0]!, value: to, theirs: true, saved: now };
       });
       words.push(...saved);
       lastFix = { undo: undoOf(out), saved, replaced };
@@ -220,13 +258,21 @@ async function live(seed: number): Promise<void> {
     } else if ((what === 'forget' || what === 'undo in the chat') && shown.length > 0) {
       const word = pick(shown);
       const before = await stored();
+      // Something forgotten before that this opens again is closed again at once, with a new date. It isn't in use either way.
+      const said = (row: ExportFact): string => `${row.relation} ${keyOf(row.value)}`;
+      const forgotten = new Set(before.filter(isForgotten).map(said));
+      // Of the others that are over, only how: of two that say the same, either can be the one that replaced it.
+      const apart = (rows: ExportFact[]): unknown[] =>
+        rows
+          .filter((row) => row.until === undefined || !forgotten.has(said(row)))
+          .map((row) => (row.until === undefined ? row : { id: row.id, isReplaced: row.closedBy !== undefined }));
       log.push(`they forget ${word.value}${what === 'forget' ? '' : ', without the field'}`);
       const press = await forget(word, what === 'forget', who);
       if (below(3) === 0) {
         wait(pick([1, 5_000]));
         log.push('Undo');
         await undo(press, press.ids, who);
-        expect(await stored(), log.join('\n')).toEqual(before);
+        expect(apart(await stored()), log.join('\n')).toEqual(apart(before));
         count.undoneAtOnce += 1;
       }
     } else if (what === 'all') {
@@ -235,7 +281,7 @@ async function live(seed: number): Promise<void> {
       log.push('they forget all of Alice');
       const { ids } = await h.bus.call<unknown, MemoryForgetThingOutput>('memory:forget-thing', h.ctx({ userId: who }), { thing: alice.id });
       const press: Press = { at: now, ids, line: 'Alice' };
-      for (const word of words) if (counts(word)) word.gone = press;
+      take(press, words.filter(counts), () => true);
       presses.push(press);
       count.all += 1;
     } else if (what === 'later') {
@@ -244,6 +290,8 @@ async function live(seed: number): Promise<void> {
       const line = pick(forgotten);
       const press = pressOf(line);
       expect(press, `${JSON.stringify(line)} after\n${log.join('\n')}`).toBeDefined();
+      // One part of what went as one thing. This list doesn't say which words are in it.
+      if (press!.inParts === true) return false;
       log.push(`from the list, they undo what they forgot on ${line.at}`);
       await undo(press!, line.ids, who);
       count.undoneLater += 1;
@@ -270,10 +318,20 @@ async function live(seed: number): Promise<void> {
       things.flatMap(({ sentences, more }) => [...sentences.flatMap((sentence) => sentence.memories), ...more]),
     );
     expect(about(memories.map(({ value }) => value)), `on the page, ${why}`).toEqual(wanted);
-    const recent = presses.filter(({ at }) => at > now - KEEP_FORGOTTEN_DAYS * DAY);
-    const listed = read.forgotten.map(pressOf);
+    // An Undo can have brought back all of a later one as well.
+    const recent = presses.filter((press) => press.at > now - KEEP_FORGOTTEN_DAYS * DAY && words.some(({ gone }) => gone === press));
+    // A chat that says again what is there leaves two memories, and this writer gives each its sentence. Both went, so both are listed.
+    const says = ({ text, thing }: Line, press: Press | undefined): string | undefined => {
+      if (press?.line === 'Alice' && press.inParts === true && thing === undefined) return `${presses.indexOf(press)}`;
+      return press && text && `${presses.indexOf(press)} ${keyOf(text).replace('about ', '')}`;
+    };
+    const lines = read.forgotten.filter((line, at, all) => {
+      const words = says(line, pressOf(line));
+      return words === undefined || all.findIndex((one) => says(one, pressOf(one)) === words) === at;
+    });
+    const listed = lines.map(pressOf);
     // One line each. Only the same thing forgotten twice is there once.
-    expect(new Set(listed).size, `a line too many, ${JSON.stringify(read.forgotten)}, ${why}`).toBe(read.forgotten.length);
+    expect(new Set(listed).size, `a line too many, ${JSON.stringify(read.forgotten)}, ${why}`).toBe(lines.length);
     expect(listed, `a line that nobody forgot, ${why}`).not.toContain(undefined);
     const taken = (press: Press | undefined): string[] => words.filter(({ gone }) => gone === press).map(({ value }) => keyOf(value));
     const there = new Set(listed.flatMap(taken));
@@ -287,6 +345,8 @@ async function live(seed: number): Promise<void> {
     log.push(new Date(now).toISOString());
     if (below(9) === 0) {
       log.push('sweep');
+      // By then the ten seconds are over in which a correction can be taken back.
+      lastFix = undefined;
       if (below(2) === 0) wait(31 * DAY);
       await sweep();
       for (const press of presses.filter(({ at }) => at <= now - KEEP_FORGOTTEN_DAYS * DAY)) {

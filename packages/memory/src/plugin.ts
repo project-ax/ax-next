@@ -51,7 +51,7 @@ import {
   type RetractedValueFn,
   type SavableFn,
 } from './observer.js';
-import { goesWith, isCopyOf, replacedCopiesOfForgotten, type Forgotten, type PriorRow } from './twins.js';
+import { goesWith, isCopyOf, replacedCopiesOfForgotten, stillUnder, type Forgotten, type PriorRow } from './twins.js';
 import {
   canExtractIncrementally,
   CHAT_TURN_END_HOOK,
@@ -1201,8 +1201,9 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         // go, so every active row saying the same thing (`isCopyOf`) goes
         // with the ones they named. Closing a slot's current row also
         // re-opens the one it had closed (TASK-448). That is right for a
-        // different value, and wrong for the same one or for one they
-        // forgot before, so those go too, until what comes back is neither.
+        // different value, and wrong for the same one, for one they forgot
+        // before, or for what they had corrected to that one, so those go
+        // too, until what comes back is neither.
         //
         // Rows are compared with the ones NAMED, never with a copy of them:
         // "Portland, Maine" takes "Portland" with it, and that must not go
@@ -1216,7 +1217,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         const named = rows.filter((row) => ids.includes(row.id));
         const copies = rows.filter((row) => named.some((n) => isCopyOf(row, n)));
         const mustGo = new Set([
-          ...[...copies, ...replacedCopiesOfForgotten(rows)].map((row) => row.id),
+          ...[...copies, ...copies.flatMap((row) => stillUnder(row, rows)), ...replacedCopiesOfForgotten(rows)].map((row) => row.id),
           ...along,
         ]);
         const gone: string[] = [];

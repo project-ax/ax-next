@@ -994,6 +994,28 @@ describe('recently forgotten', () => {
       expect(text([page, await w.doc()])).not.toContain('Boston');
     });
 
+    it('nor when the old value went with something that a chat had learned beside it', async () => {
+      today(0);
+      const w = await agent([HOME, JOB]);
+      w.know('Denver', { page: PERSON, thing: 'Alice' });
+      await w.sorted();
+      hold();
+      today(1);
+      const [denver] = (await w.correct('Boston', 'Denver')).saved;
+      today(2);
+      await w.learn([`user:${ALICE} | lives_in | Miami`, PERSON, 'Alice', { slot: 'lives_in' }]);
+      today(3);
+      await w.h.forget({ ids: [denver!.id], correctedToo: true });
+      today(4);
+      const [miami] = await w.forget('Miami');
+
+      const { forgotten } = await w.pages();
+      expect(forgotten.map(({ ids }) => ids)).toEqual([[miami], [denver!.id]]);
+      await w.h.unforget({ ids: [miami!] });
+      expect(await open(w)).toEqual(['Miami', 'a nurse']);
+      expect((await w.pages()).forgotten.map(({ ids }) => ids)).toEqual([[denver!.id]]);
+    });
+
     it('corrected there and back again: the line is what was in use', async () => {
       const w = await agent([HOME, JOB]);
       hold();

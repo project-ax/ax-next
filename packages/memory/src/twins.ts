@@ -643,13 +643,34 @@ function overIn<T extends PriorRow & { recordedAt: string }>(whole: readonly T[]
  * value can be what was wrong, and then the older one is right.
  */
 export function goesWith<T extends PriorRow & { recordedAt: string }>(theirs: T, rows: readonly T[]): T[] {
-  if (theirs.provenance !== 'human' || slotOf(theirs) === undefined) return [];
-  const itself = inSlot(theirs);
-  const chain = rows.filter((row) => row.about === theirs.about && row.slot === theirs.slot);
-  const older = new Set(chain.filter((row) => ends(itself, inSlot(row))));
+  return theirs.provenance === 'human' ? replacedBy([theirs], slotMates(theirs, rows)) : [];
+}
+
+/**
+ * What is hidden under `row` since the person forgot the word of theirs that had
+ * replaced it. A chat had learned `row` beside that word, so the older one was
+ * never in use again, and has no end of its own. It would be in use once `row`
+ * is forgotten too. Not another word of theirs: what a chat learned hides none.
+ */
+export function stillUnder<T extends PriorRow & { recordedAt: string }>(row: T, rows: readonly T[]): T[] {
+  const mates = slotMates(row, rows);
+  const itself = inSlot(row);
+  const { saved } = itself;
+  const wasThere = (one: T): boolean => Date.parse(one.recordedAt) < saved && saved < Date.parse(one.until!);
+  const words = mates.filter((one) => one.provenance === 'human' && isForgotten(one) && wasThere(one));
+  return words.length === 0 ? [] : replacedBy(words, mates).filter((one) => ends(itself, inSlot(one)));
+}
+
+function slotMates<T extends PriorRow>(row: T, rows: readonly T[]): T[] {
+  return slotOf(row) === undefined ? [] : rows.filter((one) => one.about === row.about && one.slot === row.slot);
+}
+
+/** What these words of a person ended in their slot, and what says one of those again, which only their word hides. */
+function replacedBy<T extends PriorRow & { recordedAt: string }>(words: readonly T[], mates: readonly T[]): T[] {
+  const older = new Set(words.map(inSlot).flatMap((word) => mates.filter((row) => ends(word, inSlot(row)))));
   // No word of a person: that one isn't hidden. Closed ones too, because one of these can have closed another.
   const isAgain = (row: T): boolean => row.provenance !== 'human' && [...older].some((one) => isCopyOf(row, one));
-  return chain.filter((row) => older.has(row) || isAgain(row));
+  return mates.filter((row) => older.has(row) || isAgain(row));
 }
 
 /**
@@ -661,15 +682,15 @@ export function goesWith<T extends PriorRow & { recordedAt: string }>(theirs: T,
 export const ONE_FORGET_MS = 1_000;
 
 /**
- * What went along with `theirs` ({@link goesWith}). The rows don't say so, but
- * nothing else looks like it: their word had replaced it, and it ended with
- * that or right after. By itself it can only go once somebody has seen that it
- * is in use again.
+ * What went along with `gone` ({@link goesWith}, {@link stillUnder}). The rows
+ * don't say so, but nothing else looks like it: a word of theirs had replaced
+ * it, and it ended with `gone` or right after. By itself it can only go once
+ * somebody has seen that it is in use again.
  */
-export function goneWith<T extends PriorRow & { recordedAt: string }>(theirs: T, rows: readonly T[]): T[] {
-  if (!isForgotten(theirs)) return [];
-  return goesWith(theirs, rows).filter((row) => {
-    const after = isForgotten(row) ? Date.parse(row.until!) - Date.parse(theirs.until!) : -1;
+export function goneWith<T extends PriorRow & { recordedAt: string }>(gone: T, rows: readonly T[]): T[] {
+  if (!isForgotten(gone)) return [];
+  return [...goesWith(gone, rows), ...stillUnder(gone, rows)].filter((row) => {
+    const after = isForgotten(row) ? Date.parse(row.until!) - Date.parse(gone.until!) : -1;
     return after >= 0 && after < ONE_FORGET_MS;
   });
 }

@@ -729,6 +729,15 @@ describe('Forget of what a person had said instead takes the old value along', (
     return saved.map(({ id }) => id);
   };
 
+  /** As a chat does now, after what is there. */
+  const learnNow = async (h: MemoryHarness, value: string): Promise<string> => {
+    const { records } = await engineRecord(h.bus, h.ctx(), [
+      { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', value, when: new Date().toISOString(), ownerUserId: ALICE },
+    ]);
+    await aMoment();
+    return records[0]!.id;
+  };
+
   it('one correction, and Undo gives back exactly what was there', async () => {
     const h = (harness = await makeMemoryHarness());
     const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
@@ -846,6 +855,52 @@ describe('Forget of what a person had said instead takes the old value along', (
     expect(await active(h)).toEqual([]);
     await h.unforget({ ids: [early] });
     expect(await active(h)).toEqual(['Denver, Colorado']);
+  });
+
+  it.each([
+    ['"Forget this"', { correctedToo: true as const }],
+    ['the agent, or an Undo in the chat', {}],
+  ])('a chat had learned something beside it, and that is forgotten later: the old value stays gone, %s', async (_name, more) => {
+    const h = (harness = await makeMemoryHarness());
+    const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
+    // Once more the old one, which nobody sees, and then something new.
+    await learnNow(h, 'Boston');
+    const miami = await learnNow(h, 'Miami');
+    await h.forget({ ids: denver, correctedToo: true });
+    expect(await active(h)).toEqual(['Miami']);
+    await aMoment();
+    const before = await homes(h);
+
+    await h.forget({ ids: [miami], ...more });
+    expect(await active(h)).toEqual([]);
+    await h.unforget({ ids: [miami] });
+    expect(await homes(h)).toEqual(before);
+  });
+
+  it('all of it at once, and only what the chat had learned is brought back: not what they had said before', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const boston = await h.remember({ about: 'user', relation: 'lives_in', value: 'Boston' });
+    const denver = await correct(h, [boston.id], 'Denver');
+    const miami = await learnNow(h, 'Miami');
+    await h.forget({ ids: [...denver, miami], correctedToo: true });
+    expect(await active(h)).toEqual([]);
+
+    await h.unforget({ ids: [miami] });
+    expect(await active(h)).toEqual(['Miami']);
+    await h.unforget({ ids: denver });
+    expect((await active(h)).sort()).toEqual(['Denver', 'Miami']);
+  });
+
+  it('what was in use again before a chat learned something over it comes back with that', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
+    // Without the field: Boston is in use, and a chat learns Miami over it.
+    await h.forget({ ids: denver });
+    await aMoment();
+    const miami = await learnNow(h, 'Miami');
+
+    await h.forget({ ids: [miami], correctedToo: true });
+    expect(await active(h)).toEqual(['Boston']);
   });
 
   it('what a chat had learned over an older value still brings that back', async () => {
