@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Menu } from 'lucide-react';
 import { useContext, useMemo, useRef, type ReactNode } from 'react';
 import { ButtonBase } from '../internal/ButtonBase.js';
+import { cx } from '../internal/cx.js';
 import { OVERLAY } from '../internal/overlay.js';
 import { ShellContext, type ShellState } from '../internal/shell.js';
 
@@ -26,21 +27,22 @@ export interface NavTriggerProps {
 
 type Mode = 'desktop' | 'compact';
 
-// The viewport-high frame on the canvas fill. Desktop pads it and gaps the sidebar from the page; compact is full-bleed.
+// The viewport-high frame. The sidebar and the page sit flat and touching. Desktop puts the rail's tint behind them;
+// compact shows the page edge to edge, so its root is the page colour.
 const FRAME = {
-  desktop: 'ax-box-border ax-flex ax-h-dvh ax-gap-lg ax-p-lg ax-bg-canvas ax-font-sans ax-text-fg',
-  compact: 'ax-box-border ax-flex ax-h-dvh ax-bg-canvas ax-font-sans ax-text-fg',
+  desktop: 'ax-box-border ax-flex ax-h-dvh ax-bg-canvas ax-font-sans ax-text-fg',
+  compact: 'ax-box-border ax-flex ax-h-dvh ax-bg-surface ax-font-sans ax-text-fg',
 } as const;
 
-// The page panel. Pages own their scrolling, so main only clips (min-w-none lets the flex child shrink below its content).
-const MAIN = {
-  desktop: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-overflow-hidden ax-bg-surface ax-rounded-lg ax-shadow-raised',
-  compact: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-overflow-hidden ax-bg-surface',
-} as const;
+// The page. Pages own their scrolling, so main only clips (min-w-none lets the flex child shrink below its content).
+const MAIN = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-overflow-hidden ax-bg-surface';
 
-// The drawer: the left edge, full height, the sidebar's width (never wider than the viewport).
-const DRAWER =
-  'ax-fixed ax-inset-y-none ax-left-none ax-z-50 ax-w-sidebar ax-max-w-full ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
+// The drawer: the left edge, full height, the sidebar's width (never wider than the viewport). High contrast drops the
+// shadow and the fills, which is all that marks its edge, so it gets a line there only, as a side panel does.
+const DRAWER = cx(
+  'ax-fixed ax-inset-y-none ax-left-none ax-z-50 ax-box-border ax-w-sidebar ax-max-w-full ax-bg-surface ax-shadow-overlay focus:ax-outline-none',
+  'ax-border-0 ax-border-solid forced-colors:ax-border-r',
+);
 
 // Shown, as far as the box tree knows: neither it nor an ancestor is display:none (a `hidden` page). checkVisibility where
 // the browser has it; otherwise (jsdom) the same walk by hand.
@@ -53,9 +55,9 @@ function isShown(el: HTMLElement): boolean {
 }
 
 /**
- * The app frame: the canvas, the sidebar column and the one `<main>` around the page.
+ * The app frame: the sidebar column and the one `<main>` around the page.
  *
- * - Desktop: `sidebar` beside a `main` panel.
+ * - Desktop: `sidebar` beside `main`, both edge to edge.
  * - `compact` (below md): `main` is full-bleed and the sidebar leaves the page for a modal drawer at the left edge,
  *   named by `navLabel`, that a `NavTrigger` in the page opens. A Sidebar in the drawer has no aside and no collapse
  *   toggle; its header row holds Close instead.
@@ -121,7 +123,7 @@ export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, n
               </Dialog.Content>
             </Dialog.Portal>
           )}
-          <main className={MAIN[mode]}>{children}</main>
+          <main className={MAIN}>{children}</main>
         </div>
       </ShellContext.Provider>
     </Dialog.Root>

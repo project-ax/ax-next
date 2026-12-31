@@ -488,7 +488,7 @@ export function TaskSteps({
       title={
         // Seen as "1/2"; heard as the whole count.
         <>
-          <ListChecks aria-hidden="true" width={14} height={14} />{' '}
+          <ListChecks aria-hidden="true" width={14} height={14} />
           <Text
             inline
             role="body-strong"

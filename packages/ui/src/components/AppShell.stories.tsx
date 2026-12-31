@@ -1,11 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { CalendarCheck, ListTodo, MessageSquarePlus } from 'lucide-react';
+import { CalendarCheck, CircleUser, ListTodo, MessageSquarePlus } from 'lucide-react';
 import { useState } from 'react';
 import { Inline } from '../layout/Inline.js';
 import { Stack } from '../layout/Stack.js';
 import { AppShell, NavTrigger } from './AppShell.js';
 import { Card } from './Card.js';
 import { Heading } from './Heading.js';
+import { IconButton } from './IconButton.js';
+import { Menu, MenuItem } from './Menu.js';
 import { NavItem, NavSection } from './Nav.js';
 import { Sidebar } from './Sidebar.js';
 import { Text } from './Text.js';
@@ -41,7 +43,11 @@ function WorkspaceSidebar({ initiallyCollapsed = false }: { initiallyCollapsed?:
     <Sidebar
       label="Workspace"
       header={<Text role="body-strong">Acme</Text>}
-      footer={<Text role="meta">{collapsed ? 'U' : 'Uma · Admin'}</Text>}
+      footer={
+        <Menu trigger={<IconButton icon={CircleUser} label="Uma, account menu" intent="quiet" />}>
+          <MenuItem onSelect={() => {}}>Sign out</MenuItem>
+        </Menu>
+      }
       collapsed={collapsed}
       onCollapsedChange={setCollapsed}
     >

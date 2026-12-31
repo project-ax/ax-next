@@ -43,19 +43,20 @@ export const DECISION_TASK_TRUNCATED = 'This is only the beginning. The full tex
 /**
  * How many lines the prose box shows before it scrolls, at most: it grows to
  * 320px (`ax-max-h-composer`: less on a short screen, where it's 40% of the
- * viewport) and a line of body text (`ax-text-body`) is 22px, so fourteen fit
- * and the fifteenth doesn't.
+ * viewport) and a line of body text (`ax-text-body`) is 20px, so sixteen fit
+ * and the seventeenth doesn't.
  */
-export const DECISION_TASK_VISIBLE_LINES = 14;
+export const DECISION_TASK_VISIBLE_LINES = 16;
 /**
  * Where a line is taken to wrap, in columns, when the text alone has to say
  * whether a field fits its box. The note shows when the box measurably
  * overflows (`useOverflows`) OR the estimate says it would, so a wide screen
  * can show the note over a box that doesn't scroll (the harmless direction);
- * where nothing is laid out the estimate alone decides. Prose in 15px Inter averages about 7.5px
- * a character, so a line of 28 columns is about 210px of text.
+ * where nothing is laid out the estimate alone decides. Prose in 13px Libre Franklin averaged
+ * 6.03px a character (measured in Chromium on the longest brief in our fixtures), so a line of
+ * 34 columns is about 210px of text.
  */
-export const DECISION_TASK_LINE_COLUMNS = 28;
+export const DECISION_TASK_LINE_COLUMNS = 34;
 export const DECISION_TASK_SCROLL_NOTE = 'Scroll to read all of it.';
 
 /**

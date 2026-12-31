@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Stack } from '../layout/Stack.js';
 import { Card } from './Card.js';
 import { InsetBlock } from './InsetBlock.js';
+import { List, ListRow } from './List.js';
 import { Text } from './Text.js';
 
 const meta = {
@@ -24,17 +25,15 @@ export const Default: Story = {
   ),
 };
 
-// Stands in for a List: rows that run edge to edge with their own dividers.
+// A List brings its own space, and its highlight sticks out on both sides: a flush card adds none and cuts nothing off.
 export const Flush: Story = {
   render: () => (
     <Card flush label="Agents">
-      <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-        {['Quill', 'Juniper', 'Fern'].map((n, i) => (
-          <li key={n} style={{ padding: 12, borderTop: i ? '1px solid hsl(var(--ax-line-soft))' : 'none' }}>
-            <Text role="body">{n}</Text>
-          </li>
+      <List label="Agents">
+        {['Quill', 'Juniper', 'Fern'].map((n) => (
+          <ListRow key={n} title={n} onOpen={() => {}} />
         ))}
-      </ul>
+      </List>
     </Card>
   ),
 };

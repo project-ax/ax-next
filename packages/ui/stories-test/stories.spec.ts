@@ -78,7 +78,7 @@ test('components-list--long-title stays inside its 390px box', async ({ page }) 
   const title = page.getByRole('button', { name: /^Quarterly finance export/ });
   expect(await title.evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
   const remove = (await page.getByRole('button', { name: /^Remove Quarterly/ }).boundingBox())!;
-  expect(remove.width).toBeGreaterThanOrEqual(36);
+  expect(remove.width).toBeGreaterThanOrEqual(30);
 });
 
 // The switch follows the row's own width: the window stays at 1200px and only the box around the list changes.
@@ -103,7 +103,7 @@ test('components-list: controls that leave the name no room go under it, small o
           return {
             place: t.top >= words.bottom ? 'below' : t.left >= words.right ? 'beside' : 'overlapping',
             // How far the last control ends from the row's own end padding (or its chevron), and how much width the words have.
-            fromEnd: Math.round((chevron ? chevron.getBoundingClientRect().left - 12 : li.getBoundingClientRect().right - 8) - button.right),
+            fromEnd: Math.round((chevron ? chevron.getBoundingClientRect().left - 12 : li.getBoundingClientRect().right - 12) - button.right),
             words: Math.round(words.width),
             // The leading part is level with the words, not with the words and the controls under them.
             drift: leading ? Math.abs(Math.round(leading.top + leading.height / 2 - (words.top + words.height / 2))) : null,
@@ -112,7 +112,7 @@ test('components-list: controls that leave the name no room go under it, small o
       };
     }, width);
   };
-  // At 400px the name would get about 136px: not enough for a long one, as in the Apps list on a 440px phone.
+  // At 400px the name would get about 128px: not enough for a long one.
   for (const width of [280, 320, 390, 400]) {
     const { sideways, rows } = await look('long-title-wide-trailing', 'Wide controls', width);
     expect.soft(sideways, `wide controls at ${width}`).toBeLessThanOrEqual(0);
@@ -125,16 +125,16 @@ test('components-list: controls that leave the name no room go under it, small o
     expect.soft(sideways, `wide controls at ${width}`).toBeLessThanOrEqual(0);
     expect.soft(rows.map((r) => r.place), `wide controls at ${width}`).toEqual(['beside', 'beside', 'beside', 'beside']);
   }
-  for (const width of [360, 390, 640, 1100]) {
+  for (const width of [375, 390, 640, 1100]) {
     const { sideways, rows } = await look('long-title-small-trailing', 'Small controls', width);
     expect.soft(sideways, `small controls at ${width}`).toBeLessThanOrEqual(0);
     expect.soft(rows.map((r) => r.place), `small controls at ${width}`).toEqual(['beside', 'beside', 'beside']);
-    for (const r of rows) expect.soft(r.words, `small controls at ${width}`).toBeGreaterThanOrEqual(144);
+    for (const r of rows) expect.soft(r.words, `small controls at ${width}`).toBeGreaterThanOrEqual(173);
   }
-  // A card on a 390px phone: an avatar and a badge together no longer leave the name its room.
-  const card = await look('long-title-small-trailing', 'Small controls', 326);
-  expect.soft(card.sideways).toBeLessThanOrEqual(0);
-  expect.soft(card.rows.map((r) => r.place)).toEqual(['beside', 'below', 'beside']);
+  // In a narrower place, an avatar and a badge together no longer leave the name its room.
+  const narrow = await look('long-title-small-trailing', 'Small controls', 326);
+  expect.soft(narrow.sideways).toBeLessThanOrEqual(0);
+  expect.soft(narrow.rows.map((r) => r.place)).toEqual(['beside', 'below', 'beside']);
 });
 
 // A box sized by its content ignores a flex-basis, so it could give a short name no room and send its controls below.
@@ -168,8 +168,8 @@ test('components-list--with-below-notice lines `below` up with the title', async
   expect(empty).toBe(0);
 });
 
-// List owns the dividers: a top border on rows 2..n only, nothing on the first row's top or the last row's bottom.
-test('components-list--basic draws dividers between rows only', async ({ page }) => {
+// Rows are told apart by space, not lines.
+test('components-list--basic draws no line on any row', async ({ page }) => {
   await page.goto('/iframe.html?id=components-list--basic&viewMode=story');
   await page.getByRole('list', { name: 'Connectors' }).waitFor();
   const widths = await page.locator('#storybook-root li').evaluateAll((lis) =>
@@ -178,8 +178,41 @@ test('components-list--basic draws dividers between rows only', async ({ page })
       return [s.borderTopWidth, s.borderBottomWidth, s.borderLeftWidth, s.borderRightWidth].join(' ');
     }),
   );
-  expect(widths).toEqual(['0px 0px 0px 0px', '1px 0px 0px 0px', '1px 0px 0px 0px']);
+  expect(widths).toEqual(['0px 0px 0px 0px', '0px 0px 0px 0px', '0px 0px 0px 0px']);
 });
+
+// In the dark theme a browser draws a disabled box or radio almost like one that can be picked, so ours is dimmed. One that
+// is picked isn't: dimmed as well, it looked like the ones that aren't.
+test('a disabled checkbox or radio is dimmed, but not a picked one', async ({ page }) => {
+  const opacity = async (story: string, role: 'checkbox' | 'radio', names: string[]) => {
+    await page.goto(`/iframe.html?id=components-${story}&globals=theme:dark&viewMode=story`);
+    return Promise.all(names.map((name) => page.getByRole(role, { name }).evaluate((el) => getComputedStyle(el).opacity)));
+  };
+  expect.soft(await opacity('checkbox--disabled', 'checkbox', ['Disabled, off', 'Disabled, on'])).toEqual(['0.5', '1']);
+  // Juniper is picked, and only Scout is disabled.
+  expect.soft(await opacity('radiogroup--list', 'radio', ['Juniper', 'Fern', 'Scout'])).toEqual(['1', '1', '0.5']);
+  expect.soft(await opacity('radiogroup--disabled', 'radio', ['Juniper', 'Fern', 'Scout'])).toEqual(['1', '0.5', '0.5']);
+});
+
+// The thumb is a pseudo-element, so jsdom can't place it. Its offset counts from inside the track's border.
+for (const [story, side] of [['default', 'start'], ['checked', 'end']] as const) {
+  test(`components-switch--${story}: the thumb is inside the track, 4px from its ${side}`, async ({ page }) => {
+    await page.goto(`/iframe.html?id=components-switch--${story}&viewMode=story`);
+    const sw = page.getByRole('switch');
+    await sw.waitFor();
+    const at = await sw.evaluate((el) => {
+      const thumb = getComputedStyle(el, '::before');
+      const px = (v: string) => Number.parseFloat(v);
+      const border = px(getComputedStyle(el).borderLeftWidth);
+      const start = border + px(thumb.left) + px(thumb.borderLeftWidth);
+      return { start, end: el.getBoundingClientRect().width - start - px(thumb.width) };
+    });
+    // The fill is 16px between two transparent borders, and what shows is 4px in from the track's edge.
+    expect(at[side]).toBe(4);
+    expect(at.start).toBeGreaterThanOrEqual(4);
+    expect(at.end).toBeGreaterThanOrEqual(4);
+  });
+}
 
 // Review Focus 3: the row opens from anywhere on it, but never from its own trailing controls.
 test('components-list--openable-with-trailing-switch: row body opens, trailing controls do not', async ({ page }) => {
@@ -400,8 +433,15 @@ test('components-nav--long-label stays inside the sidebar', async ({ page }) => 
     expect(await el.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
   }
   expect(await aside.getByTitle(LONG_NAV).evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
+  // The browser shows a title for what is under the pointer, so nothing may lie over the words that carry it.
+  const words = (await aside.getByTitle(LONG_NAV).boundingBox())!;
+  const pointed = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x!, y!)?.closest('[title]')?.getAttribute('title'),
+    [words.x + words.width / 2, words.y + words.height / 2],
+  );
+  expect(pointed, 'the full name, on pointing at the cut one').toBe(LONG_NAV);
   const menu = (await aside.getByRole('button', { name: `Options for ${LONG_NAV}` }).boundingBox())!;
-  expect(menu.width).toBeGreaterThanOrEqual(36);
+  expect(menu.width).toBeGreaterThanOrEqual(28);
 });
 
 // A click on a row's trailing menu never selects the row; a click on the row itself does.
@@ -417,7 +457,7 @@ test('components-nav--in-sidebar: a trailing click never selects', async ({ page
 });
 
 // At md+ a row's menu is transparent until its row is hovered, focus is inside the row, or the menu is open (Radix
-// marks an open trigger data-state="open"). Rows are 40px, compact rows 36px.
+// marks an open trigger data-state="open"). Rows are 34px, compact rows 28px.
 test('components-nav--in-sidebar: the row menu shows on hover, focus within or an open menu', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await page.goto('/iframe.html?id=components-nav--in-sidebar&viewMode=story');
@@ -442,8 +482,8 @@ test('components-nav--in-sidebar: the row menu shows on hover, focus within or a
   await release.evaluate((n) => n.setAttribute('data-state', 'open'));
   expect(await opacity(release)).toBe('1');
 
-  expect((await page.getByRole('button', { name: 'Tasks', exact: true }).boundingBox())!.height).toBe(40);
-  expect((await page.getByRole('button', { name: 'Quarterly planning', exact: true }).boundingBox())!.height).toBe(36);
+  expect((await page.getByRole('button', { name: 'Tasks', exact: true }).boundingBox())!.height).toBe(34);
+  expect((await page.getByRole('button', { name: 'Quarterly planning', exact: true }).boundingBox())!.height).toBe(28);
 });
 
 // Below md the rows are 44px touch targets (here in AppShell's drawer at phone width).
@@ -744,6 +784,33 @@ test.describe('forced colors', () => {
     expect(s.backgroundImage).toBe('none');
   });
 
+  // The current row has an outline in the text colour here. Focus on it puts one ring in the highlight colour in that
+  // outline's place, round the whole row, and none round the words.
+  test('focus on the current NavItem is one ring, in place of the mark for current', async ({ page }) => {
+    await page.goto('/iframe.html?id=components-nav--in-sidebar&viewMode=story');
+    const today = page.getByRole('button', { name: 'Today 2 waiting on you' });
+    const rings = () => today.evaluate((button) => {
+      const ring = (el: Element, pseudo?: string) => {
+        const s = getComputedStyle(el, pseudo);
+        return s.outlineStyle === 'none' || s.outlineWidth === '0px' ? 'none' : `${s.outlineWidth} ${s.outlineColor} ${s.outlineOffset}`;
+      };
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.cssText = 'forced-color-adjust: none; color: Highlight';
+      const highlight = getComputedStyle(probe).color;
+      probe.style.color = 'CanvasText';
+      const text = getComputedStyle(probe).color;
+      probe.remove();
+      return { highlight, text, row: ring(button.closest('li')!), layer: ring(button, '::after'), words: ring(button) };
+    });
+    await page.getByRole('button', { name: 'Tasks', exact: true }).focus();
+    const { highlight, text, ...current } = await rings();
+    expect(highlight).not.toBe(text);
+    expect(current).toEqual({ row: 'none', layer: `2px ${text} -2px`, words: 'none' });
+    await page.keyboard.press('Shift+Tab');
+    await expect(today).toBeFocused();
+    expect(await rings()).toMatchObject({ row: 'none', layer: `2px ${highlight} -2px`, words: 'none' });
+  });
+
   test('a Switch keeps an outlined track and a visible thumb, and on and off differ', async ({ page }) => {
     const read = async (story: string) => {
       await page.goto(`/iframe.html?id=components-switch--${story}&viewMode=story`);
@@ -838,9 +905,8 @@ for (const [story, viewport] of [
   });
 }
 
-// The highlighted item in an overlay is the keyboard's place. Its fill differs from the overlay by hue alone in dark
-// (accent-soft on the overlay, ratio ~1.01) and is repainted away under forced colours, so it also carries an inset ring;
-// no other item does.
+// The highlighted item in an overlay is the keyboard's place. Its fill is close to the overlay's own colour and is
+// repainted away under forced colours, so it also carries an inset ring; no other item does.
 for (const forcedColors of ['none', 'active'] as const) {
   test(`the highlighted Menu item and Combobox option carry a ring (forced colours ${forcedColors})`, async ({ page }) => {
     await page.emulateMedia({ forcedColors, colorScheme: 'dark' });
@@ -898,7 +964,110 @@ test('components-composer--default grows with its lines, caps, scrolls, and shri
   expect(await height()).toBeGreaterThan(one);
 });
 
-// At phone width the composer, its action row and a long unbroken line all stay inside the 390px viewport, and the
+// The message box in a real browser. What sits before the text shares its line while the text keeps 173px; with less, the
+// text takes the next line. Send is beside the text on either, and nothing is wider than the box. (In a box under about
+// 231px, narrower than on any phone, Send does drop to a line of its own.)
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+const messageBox = async (page: Page, name: string): Promise<{ group: Box; text: Box; send: Box; tools: Box[] }> => {
+  const group = page.getByRole('group', { name });
+  const buttons = await group.getByRole('button').all();
+  const tools = await Promise.all(buttons.slice(0, -1).map(async (b) => (await b.boundingBox())!));
+  return {
+    group: (await group.boundingBox())!,
+    text: (await group.getByRole('textbox').boundingBox())!,
+    send: (await group.getByRole('button', { name: 'Send' }).boundingBox())!,
+    tools,
+  };
+};
+const end = (b: Box): number => b.x + b.width;
+const foot = (b: Box): number => b.y + b.height;
+
+test('components-composer--long-agent-name at 320px: the text keeps its room and nothing sticks out', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.goto('/iframe.html?id=components-composer--long-agent-name&viewMode=story');
+  await page.getByRole('group', { name: 'Message an agent' }).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const { group, text, send, tools } = await messageBox(page, 'Message an agent');
+  expect(text.width).toBeGreaterThanOrEqual(173);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  for (const b of [text, send, ...tools]) {
+    expect(b.x).toBeGreaterThanOrEqual(group.x);
+    expect(end(b)).toBeLessThanOrEqual(end(group));
+  }
+  // The picker and the plus share the first line, the plus whole; the text and Send share the second.
+  const [plus, picker] = tools as [Box, Box];
+  expect(plus.width).toBe(44);
+  expect(picker.y).toBe(plus.y);
+  expect(text.y).toBeGreaterThanOrEqual(foot(picker));
+  expect(foot(send)).toBe(foot(text));
+  expect(send.x).toBeGreaterThanOrEqual(end(text));
+  // The name is cut, the arrow after it isn't, and a screen reader still gets the whole name.
+  const button = page.getByRole('button', { name: 'Customer onboarding and renewals assistant' });
+  const words = button.getByText('Customer onboarding and renewals assistant');
+  expect(await words.evaluate((n) => n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow)).toBe('ellipsis');
+  const arrow = (await button.locator('svg').boundingBox())!;
+  expect(arrow.width).toBe(11);
+  expect(end(arrow)).toBeLessThanOrEqual(end(picker));
+  // An empty box is one line, however long its hint is.
+  expect(text.height).toBe(44);
+});
+
+test('components-composer--with-attach-and-tools: Send is beside the text at every width', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-composer--with-attach-and-tools&viewMode=story');
+  await page.getByRole('group', { name: 'Message an agent' }).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  let oneLine = 0;
+  let twoLines = 0;
+  // From the narrowest phone there is. Under 264px the text's room and Send no longer fit on one line.
+  for (let width = 280; width <= 480; width += 4) {
+    await page.setViewportSize({ width, height: 600 });
+    const { group, text, send, tools } = await messageBox(page, 'Message an agent');
+    expect(text.width, `${width}px`).toBeGreaterThanOrEqual(173);
+    expect(foot(send), `${width}px`).toBe(foot(text));
+    expect(send.x - end(text), `${width}px`).toBeCloseTo(4, 1);
+    // Send ends at the box's own padding and outline, so the text has all the room there is.
+    expect(end(group) - end(send), `${width}px`).toBeCloseTo(5, 1);
+    if (foot(tools[0]!) === foot(text)) oneLine += 1;
+    else twoLines += 1;
+  }
+  // The sweep passed over the width where the text moves down.
+  expect(oneLine).toBeGreaterThan(5);
+  expect(twoLines).toBeGreaterThan(5);
+});
+
+// At 390px the buttons before the text have a line of their own, 4px over it: they stay there, and Send stays with the text.
+for (const { width, control, over } of [
+  { width: 800, control: 30, over: 0 },
+  { width: 390, control: 44, over: 48 },
+]) {
+  test(`components-composer--with-attach-and-tools at ${width}px: one line of text is as tall as the buttons, which keep their place as it grows`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto('/iframe.html?id=components-composer--with-attach-and-tools&viewMode=story');
+    await page.getByRole('group', { name: 'Message an agent' }).waitFor();
+    const { group, text, send } = await messageBox(page, 'Message an agent');
+    expect(text.height).toBe(control);
+    expect(send.height).toBe(control);
+    // The box is that line, the one over it if there is one, and its own padding and outline.
+    expect(group.height).toBe(over + control + 10);
+    await page.getByRole('textbox', { name: 'Message an agent' }).click();
+    for (const line of ['one', 'two', 'three']) {
+      await page.keyboard.type(line);
+      await page.keyboard.press('Shift+Enter');
+    }
+    const grown = await messageBox(page, 'Message an agent');
+    expect(grown.text.height).toBe(control + 60);
+    expect(Math.abs(foot(grown.send) - foot(grown.text))).toBeLessThanOrEqual(1);
+    const place = over === 0 ? foot(grown.text) : grown.text.y - 4;
+    for (const b of grown.tools) expect(Math.abs(foot(b) - place)).toBeLessThanOrEqual(1);
+  });
+}
+
+// At phone width the composer, its buttons and a long unbroken line all stay inside the 390px viewport, and the
 // textarea caps lower (200px or a quarter of the viewport, here 175px) so the keyboard and the thread keep their room.
 test('components-composer--phone stays inside a 390px viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });
@@ -961,6 +1130,19 @@ test('components-thread--long-thread opens at its newest line, and keeps it once
   const picture = (await chart.boundingBox())!;
   expect(picture.height).toBeGreaterThan(100);
   expect(picture.y + picture.height).toBeLessThanOrEqual(region.y + region.height + 1);
+});
+
+// Each turn says who is speaking in hidden words. They are positioned, so without a positioned turn around them they would
+// escape the thread's scroller, and the page would scroll as far as the conversation is long.
+test('components-thread--long-thread: only the thread scrolls, never the page', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-thread--long-thread&viewMode=story');
+  const thread = conversation(page);
+  await thread.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(thread.getByText('You said:').first()).toBeAttached();
+  const s = await scrollOf(thread);
+  expect(s.height).toBeGreaterThan(s.client);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
 });
 
 test('components-thread--streaming follows a streaming reply, stays put while the reader reads back, and follows again from the end', async ({ page }) => {
@@ -1741,3 +1923,205 @@ for (const width of [1440, 1024, 768, 390]) {
     }
   });
 }
+
+// ---- Lining up. With no boxes around things, the eye runs down their left edges. ----
+
+/** Where an icon's drawing starts: its box is wider than what is drawn in it. */
+const inkLeft = (el: Locator): Promise<number> =>
+  el.locator('svg').evaluate((svg) => Math.min(...[...svg.children].map((shape) => shape.getBoundingClientRect().left)));
+/** Where an element's own words start and end. */
+const words = (el: Locator): Promise<{ left: number; right: number; top: number; bottom: number }> =>
+  el.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const { left, right, top, bottom } = range.getBoundingClientRect();
+    return { left, right, top, bottom };
+  });
+
+for (const [story, width] of [
+  ['link-back-status-and-actions', 1440],
+  ['long-title-and-status-phone', 390],
+] as const) {
+  test(`components-detailpage--${story}: the back link's arrow starts where the page's words do`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/iframe.html?id=components-detailpage--${story}&viewMode=story`);
+    const back = page.getByRole('main').getByLabel('Back to Tasks');
+    const column = (await page.locator('main header').boundingBox())!.x;
+    expect(Math.abs((await inkLeft(back)) - column)).toBeLessThanOrEqual(4);
+    // Pointed at, it is highlighted: that reaches out past the words, as a row's does.
+    expect((await back.boundingBox())!.x).toBe(column - 8);
+    const menu = page.getByRole('button', { name: 'Open navigation' });
+    expect(await menu.count()).toBe(width < 768 ? 1 : 0);
+    if (width < 768) {
+      expect(Math.abs((await inkLeft(menu)) - column)).toBeLessThanOrEqual(5);
+      expect((await menu.boundingBox())!.x).toBeGreaterThanOrEqual(0);
+    } else {
+      expect((await words(page.getByRole('heading', { level: 1 }))).left).toBeCloseTo(column, 0);
+    }
+  });
+}
+
+test("components-sidebar--no-toggle: the back link's arrow starts where the items' words do", async ({ page }) => {
+  await page.goto('/iframe.html?id=components-sidebar--no-toggle&viewMode=story');
+  const back = page.getByRole('button', { name: 'Back to Workspace' });
+  const item = page.getByRole('button', { name: 'Skills' });
+  expect(Math.abs((await inkLeft(back)) - (await words(item)).left)).toBeLessThanOrEqual(2);
+  // And so do their highlights.
+  expect((await back.boundingBox())!.x).toBe((await item.boundingBox())!.x);
+});
+
+for (const [story, width] of [
+  ['ready', 800],
+  ['ready', 390],
+] as const) {
+  test(`components-datatable--${story} at ${width}px starts and ends where its caption does`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto(`/iframe.html?id=components-datatable--${story}&viewMode=story`);
+    const caption = (await page.locator('caption').boundingBox())!;
+    for (const row of await page.getByRole('row').all()) {
+      const cells = row.getByRole('cell');
+      if ((await cells.count()) === 0) continue;
+      expect((await words(cells.first())).left).toBeCloseTo(caption.x, 0);
+      const button = (await row.getByRole('button').boundingBox())!;
+      // Stacked, the button is a line of its own, at the start.
+      if (width === 800) expect(button.x + button.width).toBeCloseTo(caption.x + caption.width, 0);
+      else expect(button.x).toBeCloseTo(caption.x, 0);
+    }
+    if (width === 800) expect((await words(page.getByRole('columnheader', { name: 'Subject' }))).left).toBeCloseTo(caption.x, 0);
+    // The focus ring reaches 4px out of the button at the end, and the table's scroller doesn't cut it off.
+    const clip = await page.getByRole('table').evaluate((t) => {
+      const box = t.parentElement!.getBoundingClientRect();
+      return { left: box.left, right: box.right, over: t.parentElement!.scrollWidth - t.parentElement!.clientWidth };
+    });
+    expect(clip.left).toBeCloseTo(caption.x - 4, 0);
+    expect(clip.right).toBeCloseTo(caption.x + caption.width + 4, 0);
+    expect(clip.over).toBeLessThanOrEqual(0);
+  });
+}
+
+test('components-markdown--table starts where the paragraph above it does', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-markdown--table&viewMode=story');
+  const paragraph = await words(page.locator('#storybook-root p').first());
+  const cells = page.getByRole('row').first().getByRole('columnheader');
+  expect((await words(cells.first())).left).toBeCloseTo(paragraph.left, 0);
+});
+
+test('components-section--with-mark: a mark and the words after it share a line, 8px apart', async ({ page }) => {
+  // The app's own styles draw an SVG as a block of its own; the title has to win over that.
+  await page.goto('/iframe.html?id=components-section--with-mark&viewMode=story');
+  await page.addStyleTag({ content: 'svg { display: block; }' });
+  for (const name of ['Needs you 2', 'Steps']) {
+    const heading = page.getByRole('heading', { name });
+    const mark = (await heading.locator('svg').boundingBox())!;
+    const text = await heading.evaluate((h) => {
+      const range = document.createRange();
+      range.selectNode([...h.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== '')!);
+      const { left, top, bottom } = range.getBoundingClientRect();
+      return { left, top, bottom };
+    });
+    expect(text.left - (mark.x + mark.width), name).toBeCloseTo(8, 0);
+    const middle = mark.y + mark.height / 2;
+    expect(middle, name).toBeGreaterThan(text.top);
+    expect(middle, name).toBeLessThan(text.bottom);
+  }
+});
+
+// ---- Room above a title. ----
+
+test('components-section--room-above: a title has 24px or more above it, whatever column it is in, and less below', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-section--room-above&viewMode=story');
+  const headings = page.getByRole('heading');
+  await expect(headings).toHaveCount(7);
+  for (const heading of await headings.all()) {
+    const { above, below, name } = await heading.evaluate((h) => {
+      const section = h.closest('section')!;
+      const before = section.previousElementSibling!.getBoundingClientRect();
+      const box = h.getBoundingClientRect();
+      const after = [...section.querySelectorAll('p')][0]!.getBoundingClientRect();
+      return { above: box.top - before.bottom, below: after.top - box.bottom, name: h.textContent! };
+    });
+    expect(above, name).toBeGreaterThanOrEqual(24);
+    expect(above, name).toBeGreaterThanOrEqual(2 * below);
+  }
+});
+
+test("components-settingspage--two-sections: the first title has 24px or more under the page's own lines", async ({ page }) => {
+  await page.goto('/iframe.html?id=components-settingspage--two-sections&viewMode=story');
+  const gap = await page.locator('main header').evaluate((header) => {
+    const last = [...header.querySelectorAll('h1, p')].at(-1)!.getBoundingClientRect().bottom;
+    return document.querySelector('main h2')!.getBoundingClientRect().top - last;
+  });
+  expect(gap).toBeGreaterThanOrEqual(24);
+});
+
+// ---- iPhones zoom the page into a focused field whose text is under 16px. ----
+
+for (const story of [
+  'textfield--default',
+  'textfield--code',
+  'textarea--default',
+  'textarea--code',
+  'select--default',
+  'combobox--closed',
+  'combobox--remote-search-with-notice',
+  'composer--default',
+]) {
+  test(`components-${story}: the text of a field is 16px on a phone, and body size on a wide window`, async ({ page }) => {
+    for (const [width, size] of [
+      [390, '16px'],
+      [800, '13px'],
+    ] as const) {
+      await page.setViewportSize({ width, height: 700 });
+      await page.goto(`/iframe.html?id=components-${story}&viewMode=story`);
+      await page.locator('#storybook-root > *').first().waitFor();
+      const fields = page.locator('input, textarea, select, [role="combobox"]');
+      await fields.first().waitFor();
+      const sizes = await fields.evaluateAll((all) => all.map((el) => getComputedStyle(el).fontSize));
+      expect([...new Set(sizes)], `${width}px`).toEqual([size]);
+    }
+  });
+}
+
+// ---- A line has to show on what it is drawn on: dialogs are lighter than the page in the dark theme. ----
+
+test('a line in a dialog can be seen, in both themes', async ({ page }) => {
+  // How far a line's lightness is from the dialog's own: 0 is the same colour, 1 is black on white.
+  const contrast = (line: Locator, side: 'borderTopColor' | 'borderLeftColor') =>
+    line.evaluate((el, at) => {
+      const lightness = (colour: string) => {
+        const [r, g, b] = colour.match(/[\d.]+/g)!.map(Number);
+        return (Math.max(r!, g!, b!) + Math.min(r!, g!, b!)) / 510;
+      };
+      return Math.abs(lightness(getComputedStyle(el)[at]) - lightness(getComputedStyle(el.closest('[role="dialog"]')!).backgroundColor));
+    }, side);
+  for (const theme of ['light', 'dark']) {
+    const open = (story: string) => page.goto(`/iframe.html?id=components-formdialog--${story}&viewMode=story&globals=theme:${theme}`);
+    const dialog = page.getByRole('dialog');
+    // The page's own line is 9 points off the page in the dark theme, and 10 in the light one.
+    await open('with-divider');
+    expect.soft(await contrast(dialog.getByRole('separator'), 'borderTopColor'), `a divider, ${theme}`).toBeGreaterThan(0.05);
+    await open('with-markdown');
+    expect.soft(await contrast(dialog.getByRole('separator'), 'borderTopColor'), `a rule, ${theme}`).toBeGreaterThan(0.05);
+    expect.soft(await contrast(dialog.locator('blockquote'), 'borderLeftColor'), `a quote's mark, ${theme}`).toBeGreaterThan(0.05);
+  }
+});
+
+// ---- More of lining up: a menu inside a page, and what is under a side panel's title. ----
+
+test("components-settingspage--with-section-nav: the menu's icons start where the page's title does", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/iframe.html?id=components-settingspage--with-section-nav&viewMode=story');
+  const title = await words(page.getByRole('heading', { level: 1 }));
+  const item = page.getByRole('navigation', { name: 'Agent settings sections' }).getByRole('button').first();
+  expect((await item.locator('svg').boundingBox())!.x).toBeCloseTo(title.left, 0);
+  // Its highlight reaches out past them, as a row's does.
+  expect((await item.boundingBox())!.x).toBeCloseTo(title.left - 8, 0);
+});
+
+test("components-workspacepage--aside-sheet: a side panel's title starts where its content does", async ({ page }) => {
+  await page.goto('/iframe.html?id=components-workspacepage--aside-sheet&viewMode=story');
+  const panel = page.getByRole('dialog', { name: 'Memory panel' });
+  // The first heading is the dialog's own name, hidden.
+  const title = await words(panel.getByRole('heading', { name: 'Memory' }).last());
+  expect(title.left).toBeCloseTo((await words(panel.getByText('Revenue is reported'))).left, 0);
+});

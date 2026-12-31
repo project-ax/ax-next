@@ -627,7 +627,7 @@ export function TodayView({
                 {filter === 'needs' ? (
                   <>
                     {/*
-                      One list for the whole queue, so the list owns the dividers between its rows whatever kind they are.
+                      One list for the whole queue, so its rows line up and are spaced alike, whatever kind they are.
 
                       Grants sit above the decisions. A held action is waiting; an
                       agent that hit the wall is STOPPED until this is answered, so it

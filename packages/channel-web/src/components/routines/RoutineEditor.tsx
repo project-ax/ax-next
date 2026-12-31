@@ -202,7 +202,7 @@ function RoutineForm({
     value: string | number,
     field: string,
     onChange: (value: string) => void,
-    options: { type?: 'number'; maxLength?: number; disabled?: boolean } = {},
+    options: { type?: 'number'; code?: boolean; maxLength?: number; disabled?: boolean } = {},
   ) {
     const issue = firstIssue?.path.join('.') === field || firstIssue?.path.join('.').startsWith(`${field}.`) === true;
     const invalid = invalidField === field || invalidField?.startsWith(`${field}.`) === true || issue;
@@ -215,6 +215,7 @@ function RoutineForm({
         invalid={invalid}
         aria-describedby={issue && issueShown ? `${id}-issue` : undefined}
         {...(options.type ? { type: options.type } : {})}
+        {...(options.code ? { code: true } : {})}
         {...(options.maxLength !== undefined ? { maxLength: options.maxLength } : {})}
         disabled={disabled || options.disabled === true}
       />
@@ -244,7 +245,7 @@ function RoutineForm({
             {form.schedule.kind === 'cron' && (
               <>
                 <Grid columns={{ base: 1, md: 2 }} gap="md">
-                  {textField('Cron expression', form.schedule.expr, 'schedule.expr', value => { if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, expr: value }); })}
+                  {textField('Cron expression', form.schedule.expr, 'schedule.expr', value => { if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, expr: value }); }, { code: true })}
                   {textField('Time zone', form.schedule.tz, 'schedule.tz', value => { if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, tz: value }); })}
                 </Grid>
                 <Text role="caption">{describeCron(form.schedule.expr).kind === 'described' ? (describeCron(form.schedule.expr) as { text: string }).text : 'Custom schedule'} · {form.schedule.tz}</Text>

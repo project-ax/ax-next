@@ -2,12 +2,13 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Plus } from 'lucide-react';
 import postcss from 'postcss';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Composer } from '../index.js';
+import { Button, Composer, IconButton } from '../index.js';
 
 afterEach(() => {
   cleanup();
@@ -73,13 +74,20 @@ describe('Composer', () => {
     expect(group().contains(label)).toBe(false);
   });
 
-  it('the group holds the textarea, Attach and the action, in that order', () => {
+  it('one line, in the order Tab follows: +, the tools, the text, Send', () => {
+    renderComposer({ value: '', attach: { accept: 'image/*', onFiles: none }, tools: <button type="button">Fern</button> });
+    const inOrder = Array.from(group().querySelectorAll('button, textarea'));
+    expect(inOrder.map((el) => el.getAttribute('aria-label') ?? el.textContent)).toEqual(['Attach a file', 'Fern', '', 'Send']);
+    // What you see is the document's own order, so Tab follows it too: nothing is moved by a class or a tabindex.
+    for (const el of [group(), ...group().querySelectorAll('*')]) {
+      expect(el.className.toString()).not.toMatch(/ax-(-?order-|flex-row-reverse|flex-wrap-reverse|absolute)/);
+    }
+    for (const el of inOrder) expect(el.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it('Attach is a plus', () => {
     renderComposer({ attach: { accept: 'image/*', onFiles: none } });
-    const attach = screen.getByRole('button', { name: 'Attach a file' });
-    expect(group().contains(attach)).toBe(true);
-    expect(group().contains(send())).toBe(true);
-    expect(before(textbox(), attach)).toBe(true);
-    expect(before(attach, send())).toBe(true);
+    expect(screen.getByRole('button', { name: 'Attach a file' }).querySelector('svg.lucide-plus')).not.toBeNull();
   });
 
   it('onChange gets the value; the placeholder shows', () => {
@@ -365,11 +373,11 @@ describe('Composer', () => {
     expect(send().disabled).toBe(false);
   });
 
-  it('attach opens a FilePicker named "Attach a file", after the textarea in DOM order', () => {
+  it('attach opens a FilePicker named "Attach a file", before the textarea in DOM order', () => {
     const onFiles = vi.fn();
     renderComposer({ attach: { accept: 'image/png,.pdf', multiple: true, onFiles } });
     const attach = screen.getByRole('button', { name: 'Attach a file' });
-    expect(before(textbox(), attach)).toBe(true);
+    expect(before(attach, textbox())).toBe(true);
     const input = fileInput(attach);
     expect(input.getAttribute('accept')).toBe('image/png,.pdf');
     expect(input.multiple).toBe(true);
@@ -394,49 +402,73 @@ describe('Composer', () => {
     expect(document.querySelector('input[type=file]')).toBeNull();
   });
 
-  it('tools sit after Attach and before the action; leading sits before the textarea and is hidden', () => {
-    renderComposer({
-      attach: { accept: 'image/*', onFiles: none },
-      tools: <button type="button">Auto</button>,
-      leading: <span data-testid="mark">*</span>,
-    });
-    const attach = screen.getByRole('button', { name: 'Attach a file' });
-    const tools = screen.getByRole('button', { name: 'Auto' });
-    expect(before(attach, tools)).toBe(true);
-    expect(before(tools, send())).toBe(true);
-    const mark = screen.getByTestId('mark');
-    expect(group().contains(mark)).toBe(true);
-    expect(before(mark, textbox())).toBe(true);
-    expect(mark.closest('[aria-hidden="true"]')).not.toBeNull();
-  });
-
-  it('puts the only action inline when there is no attach, tools or leading', () => {
+  it('with no attach and no tools, the text and the action are all there is in the box', () => {
     renderComposer();
-    // The action shares the textarea's row: the textarea and the action's own slot are the group's two children.
     expect(textbox().parentElement).toBe(group());
     const slot = send().parentElement!;
     expect(slot.parentElement).toBe(group());
     expect(Array.from(group().children)).toEqual([textbox(), slot]);
   });
 
-  it('with attach, tools or leading, the actions get their own row below the textarea', () => {
+  it('with attach or tools, they come first, together, in the same row as the text and the action', () => {
     for (const over of [
       { attach: { accept: 'image/*', onFiles: none } },
       { tools: <span>tool</span> },
-      { leading: <span>mark</span> },
+      { attach: { accept: 'image/*', onFiles: none }, tools: <span>tool</span> },
     ] satisfies Partial<Props>[]) {
       renderComposer(over);
-      // The textarea still sits directly in the group (its focus ring reads it there); the action's row is
-      // another child of the group, after the textarea.
+      // The textarea still sits directly in the group: its focus ring reads it there.
       expect(textbox().parentElement).toBe(group());
-      const actionRow = Array.from(group().children).find((c) => c.contains(send()))!;
-      expect(actionRow).not.toBe(textbox());
-      expect(actionRow.contains(textbox())).toBe(false);
-      expect(before(textbox(), actionRow)).toBe(true);
-      // The action's slot sits in that row, not beside the textarea.
-      expect(send().parentElement!.parentElement).toBe(actionRow);
+      const slot = send().parentElement!;
+      expect(Array.from(group().children)).toEqual([group().firstElementChild, textbox(), slot]);
       cleanup();
     }
+  });
+
+  it('is one row that wraps, with the buttons at the bottom as the text grows', () => {
+    renderComposer({ attach: { accept: 'image/*', onFiles: none }, tools: <span>tool</span> });
+    expect(Array.from(group().classList)).toEqual(expect.arrayContaining(['ax-flex', 'ax-flex-wrap', 'ax-items-end']));
+    // The text fills what is left of its line, and never gets less than the room a row's words keep: with less it takes
+    // the next line. stories.spec.ts measures it at 320px.
+    expect(Array.from(textbox().classList)).toEqual(expect.arrayContaining(['ax-flex-1', 'ax-min-w-row-words']));
+  });
+
+  it('the tools are never wider than the box', () => {
+    renderComposer({ tools: <span data-testid="tool">tool</span> });
+    const slot = screen.getByTestId('tool').parentElement!;
+    expect(slot.parentElement).toBe(group());
+    expect(Array.from(slot.classList)).toEqual(expect.arrayContaining(['ax-min-w-none', 'ax-max-w-full']));
+  });
+
+  it('a long button among the tools is cut off with an ellipsis, and keeps its whole name', () => {
+    const name = 'Customer onboarding and renewals assistant';
+    renderComposer({
+      tools: (
+        <>
+          <IconButton label="Add" icon={Plus} />
+          <Button>
+            <svg data-testid="face" />
+            {name}
+            <svg data-testid="arrow" />
+          </Button>
+        </>
+      ),
+    });
+    const button = screen.getByRole('button', { name });
+    expect(Array.from(button.classList)).not.toContain('ax-shrink-0');
+    const words = within(button).getByText(name);
+    expect(Array.from(words.classList)).toEqual(expect.arrayContaining(['ax-min-w-none', 'ax-truncate']));
+    // Only the words give way: what is beside them is still there, in order, and so is an icon button's square.
+    expect(Array.from(button.children)).toEqual([screen.getByTestId('face'), words, screen.getByTestId('arrow')]);
+    expect(Array.from(button.classList)).toContain('own-icons:ax-shrink-0');
+    expect(Array.from(screen.getByRole('button', { name: 'Add' }).classList)).toContain('ax-shrink-0');
+  });
+
+  it('words and a name in one label are cut as one', () => {
+    renderComposer({ tools: <Button>Ask {'Fern'}</Button> });
+    const button = screen.getByRole('button', { name: 'Ask Fern' });
+    expect(button.children).toHaveLength(1);
+    expect(button.firstElementChild!.textContent).toBe('Ask Fern');
   });
 
   it('error is announced and invalid is separate', () => {
@@ -460,12 +492,14 @@ describe('Composer', () => {
     expect(textbox().hasAttribute('aria-invalid')).toBe(false);
   });
 
-  it('an invalid composer has a danger border', () => {
-    renderComposer({ error: 'Too long.' });
-    expect(group().classList.contains('ax-border-status-danger')).toBe(true);
-    cleanup();
+  it('has round corners and a faint outline of its own; an invalid one has a danger outline', () => {
+    const outline = () => Array.from(group().classList).filter((c) => c.startsWith('ax-border-') && c !== 'ax-border-solid');
     renderComposer();
-    expect(group().classList.contains('ax-border-line-input')).toBe(true);
+    expect(outline()).toEqual(['ax-border-line-message']);
+    expect(Array.from(group().classList)).toEqual(expect.arrayContaining(['ax-border', 'ax-border-solid', 'ax-rounded-lg']));
+    cleanup();
+    renderComposer({ error: 'Too long.' });
+    expect(outline()).toEqual(['ax-border-status-danger']);
   });
 
   it('merges a caller aria-describedby after its own', () => {
@@ -549,12 +583,20 @@ describe('Composer', () => {
     expect(textbox().getAttribute('enterkeyhint')).toBe('send');
   });
 
-  it('spacious is taller; the default is not', () => {
-    renderComposer({ spacious: true });
-    expect(group().classList.contains('ax-min-h-composer-roomy')).toBe(true);
-    cleanup();
-    renderComposer();
-    expect(group().classList.contains('ax-min-h-composer-roomy')).toBe(false);
+  it('is one box everywhere: only its text makes it taller', () => {
+    renderComposer({ attach: { accept: 'image/*', onFiles: none }, tools: <span>tool</span> });
+    for (const el of [group(), ...Array.from(group().children)]) {
+      expect(Array.from(el.classList).filter((c) => /(^|:)ax-(min-)?h-/.test(c)), el.tagName).toEqual([]);
+    }
+    expect(cssRule('.ax-min-h-composer-roomy')).toBeUndefined();
+  });
+
+  // The field is as tall as what is in it, and a hint counts: on a phone a long one would make an empty box three lines.
+  it('a long hint is cut off with an ellipsis, not wrapped', () => {
+    renderComposer({ value: '', placeholder: 'Ask for something — or just say hi to get started' });
+    expect(Array.from(textbox().classList)).toContain('placeholder:ax-truncate');
+    // Chromium reads the ellipsis from the field, Safari from the hint.
+    expect(Array.from(textbox().classList)).toContain('ax-text-ellipsis');
   });
 
   it('rings the box only while the textarea has focus, never around a focused button', () => {

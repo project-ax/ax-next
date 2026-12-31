@@ -22,8 +22,8 @@ export interface SaveBarProps {
   fallbackFocus?: RefObject<HTMLElement | null> | undefined;
 }
 
-// Stuck to the bottom of the page frame's scroller, over the body, with a top rule (the compact header's border, on the
-// other edge). On a screen too narrow for one line it wraps: the words above, the buttons below.
+// Stuck to the bottom of the page frame's scroller, over the body, with a top rule: it floats over content, and nothing
+// else would mark its edge. On a screen too narrow for one line it wraps: the words above, the buttons below.
 const BAR =
   'ax-sticky ax-bottom-none ax-z-10 ax-flex ax-flex-wrap ax-items-center ax-justify-between ax-gap-sm ax-py-sm ax-bg-surface ' +
   'ax-border-0 ax-border-t ax-border-solid ax-border-line-border';

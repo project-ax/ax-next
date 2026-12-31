@@ -88,6 +88,19 @@ export const conversationAnswers: Answers = {
   [`POST /api/workspace/agents/${JUNIPER}/memory/recall`]: { statements: [], degraded: [] } satisfies FactMemoryPage,
 };
 
+/** The same chat, after memory has picked up a few things from it. */
+export const learnedAnswers: Answers = {
+  ...conversationAnswers,
+  [`POST /api/workspace/agents/${JUNIPER}/memory/recall`]: {
+    statements: [
+      { id: 'memory-price', about: 'Scheduling page', relation: 'price', value: 'not final yet', when: ago(18), sourceTurnId: 'turn-3' },
+      { id: 'memory-notes', about: 'Launch email', relation: 'follows', value: 'the notes from the Tuesday review, with everyone’s comments', when: ago(20), sourceTurnId: 'turn-1' },
+      { id: 'memory-first', about: 'Launch email', relation: 'goes_first_to', value: 'people who asked for updates', when: ago(18), sourceTurnId: 'turn-3' },
+    ],
+    degraded: [],
+  } satisfies FactMemoryPage,
+};
+
 export const emptyChatAnswers: Answers = {
   [`GET /api/workspace/agents/${JUNIPER}`]: { ...quietAgent(JUNIPER), past: [], latest: null } satisfies AgentDetail,
 };
@@ -109,6 +122,19 @@ export const filesAnswers: Answers = {
     ['Everything we agreed at the offsite, with owners and dates for each item.md', 'file'],
     ['weekly-numbers.xlsx', 'file'],
   ]),
+  [`GET /api/workspace/agents/${JUNIPER}/user-files/email-draft.md`]: {
+    kind: 'file',
+    path: 'email-draft.md',
+    name: 'email-draft.md',
+    body: `Hi all,
+
+The scheduling page opens on Thursday. Three things to know:
+
+- It shows free times in your own time zone.
+- You can move a booking up to an hour before it starts.
+- The old form stays up until the end of the month.`,
+    clipped: null,
+  } satisfies UserFilesAnswer,
 };
 
 export const noFilesAnswers: Answers = {

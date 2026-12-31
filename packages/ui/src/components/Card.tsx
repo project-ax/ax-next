@@ -12,14 +12,11 @@ export interface CardProps {
 
 const NESTED = 'Card: cards do not nest — use InsetBlock for quoted or preview content (§6.3 rule 10).';
 
-// One look: raised surface, panel radius, panel elevation. flush drops the padding so a List can run edge to edge
-// (overflow-hidden then clips the rows to the rounded corners).
+// A group of things, told apart from its neighbours by space alone: it draws no box. flush drops the space above and
+// below too. It never clips, so a list's highlight may stick out of it on both sides.
 export function Card({ children, flush, label, ref }: CardProps) {
   useNestingGuard(CardContext, NESTED);
-  const className = cx(
-    'ax-box-border ax-bg-surface-raised ax-rounded-lg ax-shadow-raised ax-text-fg ax-font-sans',
-    flush ? 'ax-overflow-hidden' : 'ax-p-lg',
-  );
+  const className = cx('ax-box-border ax-text-fg ax-font-sans', !flush && 'ax-py-sm');
   const body = <CardContext.Provider value={true}>{children}</CardContext.Provider>;
   return label ? (
     <section ref={ref} aria-label={label} className={className}>

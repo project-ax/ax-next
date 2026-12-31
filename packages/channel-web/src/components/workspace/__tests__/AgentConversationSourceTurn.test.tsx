@@ -7,7 +7,7 @@
  */
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, within } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
 import { jumpToSource, HIGHLIGHT_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
@@ -86,9 +86,19 @@ describe('AgentConversation — turn ids the rail can jump to', () => {
     ]);
     for (const id of ['t1', 't2']) {
       const classes = byTurn(container, id)?.className.split(/\s+/) ?? [];
-      for (const c of ['highlight:ax-bg-status-warning-soft', 'highlight:ax-ring-1', 'highlight:ax-ring-status-warning']) {
-        expect(classes, `${id}: ${c}`).toContain(c);
-      }
+      expect(classes, id).toContain('highlight:ax-bg-selected');
     }
+  });
+
+  // The bubble was once the very colour of the highlight, so its edge was gone while a memory pointed at it.
+  it('the person’s bubble keeps its edge on the highlight: it is see-through, laid over it', () => {
+    const { container } = renderThread([{ kind: 'user', id: 't1', text: 'Our go-live moved to Oct 14' }]);
+    const turn = byTurn(container, 't1') as HTMLElement;
+    const fills = (el: HTMLElement, variant = '') =>
+      el.className.split(/\s+/).flatMap((c) => (c.startsWith(`${variant}ax-bg-`) ? [c.slice(variant.length)] : []));
+    const bubble = within(turn).getByText('Our go-live moved to Oct 14');
+    expect(fills(turn, 'highlight:')).toHaveLength(1);
+    expect(fills(bubble)).toEqual(['ax-bg-fill']);
+    expect(fills(bubble)).not.toEqual(fills(turn, 'highlight:'));
   });
 });

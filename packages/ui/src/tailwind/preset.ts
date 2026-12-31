@@ -38,13 +38,22 @@ const SYSTEM = {
   'system-highlight-text': 'HighlightText',
 };
 
-// Control sizes: not part of the spacing scale, so they get their own keys (md control 40px, sm 36px, touch target 44px).
-const CONTROL = { 'control-sm': '36px', 'control-md': '40px', touch: '44px' };
+// Control sizes: not part of the spacing scale, so they get their own keys (md control 30px, sm 28px, touch target 44px).
+const CONTROL = { 'control-sm': '28px', 'control-md': '30px', touch: '44px' };
+
+// Composer's box holds the height of its buttons (composerButton, below), and its text is measured by it. The room the
+// action takes beside the text is the button and the gap before it. The room above and below one line of text makes that
+// line as tall as the buttons.
+const COMPOSER_ACTION = { 'composer-action': `calc(${v('composer-button')} + ${v('space-xs')})` };
+const COMPOSER_LINE = { 'composer-line': `calc((${v('composer-button')} - ${v('text-body-line')}) / 2)` };
+
+// A list row's height, with a pointer and with a finger.
+const ROW_HEIGHT = { row: '34px', 'row-touch': '48px' };
 
 // Avatar sizes (xs 16, sm 20, md 26, lg 36 px): square boxes, named tokens rather than arbitrary values.
 const AVATAR = { 'avatar-xs': '16px', 'avatar-sm': '20px', 'avatar-md': '26px', 'avatar-lg': '36px' };
 
-// The large Image (the welcome orb, a chosen picture's preview): a square 128px box.
+// The large Image (a chosen picture's preview): a square 128px box.
 const IMAGE = { 'image-lg': '128px' };
 
 const keyed = <T extends Record<string, unknown>>(group: T, f: (k: string) => string): Record<string, string> =>
@@ -57,6 +66,26 @@ const progressVariants: { handler: PluginHandler } = {
   handler: ({ addVariant }) => {
     addVariant('progress-track', '&::-webkit-progress-bar');
     addVariant('progress-fill', ['&::-webkit-progress-value', '&::-moz-progress-bar']);
+  },
+};
+
+// own-icons: the icons drawn straight in an element. A button whose words are cut off (ButtonBase, in a tight row) keeps
+// them whole: an SVG clips what it draws, so a row gives it no smallest width and squashes it along with the words.
+const ownIconsVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('own-icons', '& > svg');
+  },
+};
+
+// The height of Composer's buttons as one value: the touch target, then the md control from md. The text's margin and
+// padding are worked out from it instead of having an md form of their own, because an app compiles its own few classes
+// after ui.css, and a plain margin or padding among them would beat the md one here.
+const composerButton: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({
+      '.composer-button': { '--ax-composer-button': CONTROL.touch },
+      [`@media (min-width: ${breakpoint.md})`]: { '.composer-button': { '--ax-composer-button': CONTROL['control-md'] } },
+    });
   },
 };
 
@@ -106,11 +135,26 @@ const filledVariant: { handler: PluginHandler } = {
   },
 };
 
+// `not-first`: the element follows another one. Section keeps room above its title with it.
+const notFirstVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('not-first', '&:not(:first-child)');
+  },
+};
+
 // `focus-control`: the element's own input or textarea has keyboard-visible focus. TextField's box draws the field's
 // ring from it; focus-within would also light the box around its action button, which draws its own ring.
 const focusControlVariant: { handler: PluginHandler } = {
   handler: ({ addVariant }) => {
     addVariant('focus-control', '&:has(> :is(input, textarea):focus-visible)');
+  },
+};
+
+// `disabled-unchecked`: a checkbox or radio that can't be picked and isn't. Checkbox and RadioGroup dim it with this. A
+// named variant, because Tailwind has none for "not checked".
+const disabledUncheckedVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('disabled-unchecked', '&:disabled:not(:checked)');
   },
 };
 
@@ -169,6 +213,14 @@ const workingUtilities: { handler: PluginHandler } = {
   },
 };
 
+// A pressed button shrinks a little (the `press` scale, under `active:`). Written here for the same reason as the filters below:
+// Tailwind's own scale needs the base layer's variables, and this package has none.
+const pressUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities, theme }) => {
+    addUtilities({ '.scale-press': { transform: `scale(${theme('scale.press')})` } });
+  },
+};
+
 // Tailwind's own invert and hue-rotate write `filter: var(--tw-blur) … var(--tw-invert) …` and expect the base layer to
 // have set every one of those variables. This package emits utilities only, so the base layer never runs, one unset
 // variable makes the whole `filter` invalid, and the picture is left as it was. These two compose through var()
@@ -193,6 +245,17 @@ const searchUtilities: { handler: PluginHandler } = {
   },
 };
 
+// What floats over the page is lighter than the page in the dark theme, nearly the colour of the page's own hairlines. A
+// panel with this draws every hairline inside it (a Divider, a framed picture, the quote mark and the rule in Markdown)
+// in the shade made for it.
+const overlayLineUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({
+      '.overlay-lines': { '--ax-line-border': 'var(--ax-line-overlay)', '--ax-line-soft': 'var(--ax-line-overlay)' },
+    });
+  },
+};
+
 // A textarea that grows with its text (Composer). `field-sizing: content` sizes it to its content, capped by a max-height
 // utility, with no measured height in a style attribute (the CSP forbids inline styles). Where it isn't supported the
 // textarea keeps its `rows`, and Composer sets rows from the line count, so explicit lines still grow it.
@@ -203,14 +266,19 @@ const fieldSizingUtilities: { handler: PluginHandler } = {
 };
 
 // The room a ListRow's words keep beside its trailing controls; with less, the controls go under them. `row-led` is the
-// same for words that follow a leading part: 48px more, an lg Avatar and the gap after it.
-const ROW_ROOM = { 'row-words': '144px', 'row-led': '192px' };
+// same for words that follow a leading part: 48px more, an lg Avatar and the gap after it. A Composer's text keeps
+// `row-words` too, and takes the next line with less.
+// The number is measured, and sits between two of the app's screens. In "Memories used" under a reply, a memory has at most
+// about 172px beside its note (on a Mac; less in Linux): too little for its second line, so the note has to go under. In
+// Routines on a 390px phone, a routine that is off has about 174px beside its switch and buttons, which have to stay. The
+// app's screens.spec.ts checks both.
+const ROW_ROOM = { 'row-words': '173px', 'row-led': '221px' };
 
 export const axPreset: Config = {
   content: [],
   prefix: 'ax-',
-  // invert and hueRotate are replaced by filterUtilities, whose filter works without the base layer.
-  corePlugins: { preflight: false, invert: false, hueRotate: false },
+  // invert and hueRotate are replaced by filterUtilities, and scale by pressUtilities: both work without the base layer.
+  corePlugins: { preflight: false, invert: false, hueRotate: false, scale: false },
   theme: {
     screens: { ...breakpoint },
     spacing: keyed(space, (k) => v(`space-${k}`)),
@@ -219,10 +287,18 @@ export const axPreset: Config = {
       ...Object.fromEntries(
         Object.keys(text).map((role) => [
           role,
-          [v(`text-${role}-size`), { lineHeight: v(`text-${role}-line`), fontWeight: v(`text-${role}-weight`) }],
+          [
+            v(`text-${role}-size`),
+            {
+              lineHeight: v(`text-${role}-line`),
+              fontWeight: v(`text-${role}-weight`),
+              // The two large roles are set a little tighter.
+              ...(role === 'display' || role === 'title' ? { letterSpacing: '-0.012em' } : {}),
+            },
+          ],
         ]),
       ),
-      // A text field's text (Composer's textarea): 16px below md, so iOS Safari doesn't zoom the page on focus, and the
+      // The text of a field (TextField, TextArea, Select, Combobox, Composer): 16px below md, so iOS Safari doesn't zoom the page on focus, and the
       // body size from md. One class: theme.css changes the variable at md, so ui.css has no @media font-size rule.
       'body-touch': [v('text-body-touch-size'), { lineHeight: v('text-body-line'), fontWeight: v('text-body-weight') }],
       // Avatar initials, about 38% of the tile (the old AgentTile ratio, floored at 9px).
@@ -233,9 +309,10 @@ export const axPreset: Config = {
     },
     fontFamily: { sans: v('font-sans'), mono: v('font-mono') },
     borderRadius: keyed(radius, (k) => v(`radius-${k}`)),
-    boxShadow: { flat: v('elevation-flat'), raised: v('elevation-raised'), overlay: v('elevation-overlay') },
+    boxShadow: { flat: v('elevation-flat'), overlay: v('elevation-overlay') },
     maxWidth: keyed(width, (k) => v(`width-${k}`)),
     transitionDuration: keyed(motion, (k) => v(`motion-${k}`)),
+    scale: { press: '0.95' },
     // `working` moves Text working's band across the words, right to left over its double-width gradient (see
     // workingUtilities). The keyframe name gets the prefix: ax-working.
     animation: {
@@ -250,29 +327,38 @@ export const axPreset: Config = {
       working: { from: { backgroundPosition: '100% 0' }, to: { backgroundPosition: '-100% 0' } },
     },
     // Added on top of the token scales: control heights (Button, IconButton), the 44px touch target below md, the
-    // skeleton block height / 90% line width, FileTile's 200px image preview, and the sidebar column (258px expanded,
+    // skeleton block height / 90% line width, the Switch's track (36px: its thumb travels 12px of it, so it doesn't follow a
+    // control's size), FileTile's 200px image preview, and the sidebar column (258px expanded,
     // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer). Menu and Combobox cap their
     // height at half the viewport or the room Radix measured, whichever is smaller; Menu width="trigger" and Combobox are
     // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys. A url Frame (an
     // artifact preview) is never shorter than 480px. The large Image is 128px square. A Composer grows to 40% of the viewport
-    // or 320px, whichever is smaller (below md, where the keyboard takes half the screen, 25% or 200px), then scrolls;
-    // the spacious (welcome) one is at least 164px tall. A bounded CodeBlock (a request's input, a diff) grows to 20rem,
-    // then scrolls. A dialog (ConfirmAction, FormDialog) is at most the viewport's height less the overlay's md padding
-    // above and below; its body scrolls inside it. A wide sheet aside (WorkspacePage, an artifact being read on a phone)
-    // is the viewport less xl, so a strip of the page still shows beside it.
+    // or 320px, whichever is smaller (below md, where the keyboard takes half the screen, 25% or 200px), then scrolls.
+    // A bounded CodeBlock (a request's input, a diff) grows to 20rem, then scrolls. A dialog (ConfirmAction, FormDialog) is
+    // at most the viewport's height less the overlay's md padding above and below; its body scrolls inside it. A wide
+    // sheet aside (WorkspacePage, an artifact being read on a phone) is the viewport less xl, so a strip of the page still
+    // shows beside it.
     extend: {
-      height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
+      // The text colour at the theme's fill opacity, and the scrim, which carries its own. Backgrounds only: there is no
+      // such text or border colour.
+      backgroundColor: {
+        fill: `hsl(${v('fg-default')} / ${v('fill')})`,
+        'fill-hover': `hsl(${v('fg-default')} / ${v('fill-hover')})`,
+        scrim: `hsl(${v('scrim')})`,
+      },
+      height: { ...CONTROL, ...ROW_HEIGHT, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
       width: {
         ...CONTROL,
         ...AVATAR,
         ...IMAGE,
         '9/10': '90%',
+        switch: '36px',
         narrow: v('width-narrow'),
         sidebar: '258px',
         'sidebar-collapsed': '56px',
         'sheet-wide': `calc(100vw - ${v('space-xl')})`,
       },
-      minHeight: { ...CONTROL, frame: '480px', 'composer-roomy': '164px' },
+      minHeight: { ...CONTROL, ...ROW_HEIGHT, frame: '480px' },
       minWidth: {
         ...CONTROL,
         ...ROW_ROOM,
@@ -281,6 +367,7 @@ export const axPreset: Config = {
         'popover-trigger': 'var(--radix-popover-trigger-width)',
       },
       flexBasis: { ...ROW_ROOM },
+      margin: { ...COMPOSER_ACTION },
       maxHeight: {
         menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))',
         popover: 'min(50vh, var(--radix-popover-content-available-height))',
@@ -308,7 +395,7 @@ export const axPreset: Config = {
       },
       // ListRow's stretched primary action needs an empty ::after: Tailwind's after: variant reads --tw-content, which
       // only the base layer sets, and this package emits utilities only. Its focus ring is drawn inside that layer
-      // (negative offset) so a flush Card's overflow-hidden can't clip it.
+      // (negative offset) so a scroller around the row can't clip it.
       content: { empty: "''" },
       outlineOffset: { inset: '-2px' },
       // A CodeBlock diff row hangs its wrapped lines under its text. Its start padding holds the xs gutter plus the
@@ -316,7 +403,7 @@ export const axPreset: Config = {
       // so the marker sits in the gutter and every later line starts at the text. A changed row's 2px rail
       // (ax-border-s-2) takes room an unchanged row doesn't have, so an unchanged row pads 2px more and every row's text
       // starts in one column.
-      padding: { 'diff-row': `calc(${v('space-xs')} + 2ch)`, 'diff-row-same': `calc(${v('space-xs')} + 2ch + 2px)` },
+      padding: { ...COMPOSER_LINE, 'diff-row': `calc(${v('space-xs')} + 2ch)`, 'diff-row-same': `calc(${v('space-xs')} + 2ch + 2px)` },
       textIndent: { 'diff-row': '-2ch' },
     },
   },
@@ -326,17 +413,23 @@ export const axPreset: Config = {
     // A plain { handler } object, not `tailwindcss/plugin`: the preset is a published export and must not import
     // tailwindcss at runtime.
     progressVariants,
+    ownIconsVariant,
+    composerButton,
     openWithinVariant,
     tableVariants,
     filledVariant,
+    notFirstVariant,
     focusControlVariant,
+    disabledUncheckedVariant,
     highlightVariant,
     wrapUtilities,
     cellLabelUtilities,
     workingUtilities,
     searchUtilities,
     filterUtilities,
+    overlayLineUtilities,
     fieldSizingUtilities,
+    pressUtilities,
   ],
 };
 

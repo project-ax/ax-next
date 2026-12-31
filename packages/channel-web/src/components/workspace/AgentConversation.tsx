@@ -34,7 +34,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
-import { Announcer, AsyncState, Button, Card, Composer, CustomSection, Divider, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
+import { Announcer, AsyncState, Button, Card, Composer, CustomSection, Divider, EmptyState, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
@@ -71,8 +71,6 @@ import {
 import { ArtifactCard } from './ArtifactCard';
 import { isFileDownloadLink } from '@/lib/file-download-links';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
-import { AxDesignMark } from '@/components/AxDesignMark';
-import pearlOrb from '@/assets/design/pearl-orb.svg';
 import { AttachmentChip } from '@/components/AttachmentChip';
 import { GeneratedFileChip } from './GeneratedFileChip';
 import { agentConversationId } from '@/lib/new-agent-return-focus';
@@ -766,7 +764,6 @@ export function AgentConversation({
           */}
           <Announcer {...announced} />
           <Composer
-            spacious={welcome}
             label={`Message ${agent.name}`}
             hideLabel
             fieldRef={fieldRef}
@@ -780,7 +777,6 @@ export function AgentConversation({
             disabled={held}
             aria-describedby={composerNote !== undefined ? composerNoteId : undefined}
             tools={<AddToMessage place={place} fieldRef={fieldRef} disabled={busy || held} onFiles={add} />}
-            leading={<AxDesignMark small />}
             onSend={send}
             sendDisabled={held || sendHeld || attachBlock !== null}
             sendDisabledReason={otherChat ?? undefined}
@@ -952,13 +948,10 @@ export function AgentConversation({
         for, and stops there.
       */}
       {welcome && (
-        <Stack gap="md" align="center">
-          <Image src={pearlOrb} alt="" size="lg" />
-          <EmptyState
-            title="Nothing here yet"
-            description={`This is where you and ${agent.name} talk. Send something below — ${agent.name} picks it up from there.`}
-          />
-        </Stack>
+        <EmptyState
+          title="Nothing here yet"
+          description={`This is where you and ${agent.name} talk. Send something below — ${agent.name} picks it up from there.`}
+        />
       )}
 
       {/*
@@ -1040,9 +1033,9 @@ function withOffers(items: ThreadItem[], offers: readonly Offer[]): Array<{ item
  * leaves (TASK-536).
  *
  * The row is an agent turn (`Message`): the agent is the one asking. Its root,
- * which holds the avatar and the card, is what `Message`'s `ref` reaches, and
- * its column lets the card narrow to the thread, so a long tool name in the
- * card wraps instead of widening the transcript.
+ * which holds the card, is what `Message`'s `ref` reaches, and it is a column,
+ * so the card narrows to the thread: a long tool name in it wraps instead of
+ * widening the transcript.
  *
  * A receipt does retire: once its row is no longer just-resolved, the next
  * thread read stops carrying it (`keepAnsweredApprovals`), and a keyboard user
@@ -1274,8 +1267,8 @@ function ThreadRow({
   if (m.kind === 'status') {
     return (
       // The words sit in the agent's turn, where the activity title lands once
-      // a step does; Message spaces them.
-      <Message from="agent" author={agent.name}>
+      // a step does; Message spaces them. They're ours, so no author.
+      <Message from="agent" author={null}>
         <Text role="meta" working>
           {m.text}
         </Text>
@@ -1315,6 +1308,9 @@ function ThreadRow({
       markup. The live failure (`AgentView`) draws the same sentence the same
       way.
 
+      NO AUTHOR: the sentence is ours. A screen reader would otherwise hear the
+      agent say it.
+
       IT KEEPS ITS CLOCK, like the agent turn it stands in for (it is one: the
       package `Message`, `from="agent"`) — and for the same reason the row is
       not hoisted: WHEN a turn failed is most of what makes it legible as
@@ -1323,7 +1319,7 @@ function ThreadRow({
       time to show".
     */
     return (
-      <Message from="agent" author={agent.name} time={m.at}>
+      <Message from="agent" author={null} time={m.at}>
         <Notice tone="danger">
           <Text role="meta" wrap="lines">
             {canManageAgent(agent)
@@ -1472,10 +1468,11 @@ function AgentReply({
       id here the rail's link to it found nothing and did nothing. Same
       anchor and highlight as the person's bubble above.
 
-      The turn is the package `Message` (`from="agent"`): the agent's avatar,
-      then what is below, each part on the turn's own rhythm. It isn't given the
-      turn's `time`, which `Message` would draw on a line of its own: the time
-      ends the row of icons under the reply (`ReplyActions`).
+      The turn is the package `Message` (`from="agent"`): what is below, each
+      part on the turn's own rhythm, after the agent's name in words only a
+      screen reader hears. It isn't given the turn's `time`, which `Message`
+      would draw on a line of its own: the time ends the row of icons under the
+      reply (`ReplyActions`).
     */
     <CustomSection reason="No pattern marks a conversation turn as a jump target that flashes when a memory points at it.">
       <TurnAnchor turnId={r.id} turnIds={r.turnIds.join(' ')}>

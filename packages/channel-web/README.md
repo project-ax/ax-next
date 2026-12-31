@@ -58,6 +58,14 @@ pnpm --filter @ax/channel-web stories:update
 
 That needs Docker, because fonts render differently on each system and we'd rather not argue with pixels. Problems we already know about are listed in `stories-test/known-problems.json`. The list is only meant to get shorter.
 
+CI also clicks through rows, menus and the message box in two browsers, Chromium and WebKit (Safari's engine), because a row that works in one can be dead in the other. No pictures and no Docker:
+
+```bash
+pnpm --filter @ax/channel-web exec playwright install chromium webkit   # the first time
+pnpm --filter @ax/channel-web build-storybook
+pnpm --filter @ax/channel-web exec playwright test rows-and-menus
+```
+
 ## Building for production
 
 ```bash

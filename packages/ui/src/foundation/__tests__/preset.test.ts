@@ -83,6 +83,55 @@ describe('axPreset', () => {
   });
 });
 
+describe('the new look\'s utilities', () => {
+  const compile = async (raw: string): Promise<string> =>
+    (
+      await postcss([tailwindcss({ presets: [axPreset], content: [{ raw }] })]).process('@tailwind utilities;', {
+        from: undefined,
+      })
+    ).css.replace(/\s+/g, '');
+
+  it('fill is the text colour at the theme\'s opacity, as a background only', async () => {
+    const css = await compile('ax-bg-fill ax-bg-fill-hover ax-text-fill');
+    expect(css).toContain('.ax-bg-fill{background-color:hsl(var(--ax-fg-default)/var(--ax-fill))}');
+    expect(css).toContain('.ax-bg-fill-hover{background-color:hsl(var(--ax-fg-default)/var(--ax-fill-hover))}');
+    expect(css).not.toContain('.ax-text-fill');
+  });
+
+  it('hover, selected, the message outline and row heights exist', async () => {
+    const css = await compile(
+      'ax-bg-hover ax-bg-selected ax-border-line-message ax-h-row ax-min-h-row ax-h-row-touch ax-min-h-row-touch ax-h-control-sm ax-h-control-md',
+    );
+    expect(css).toContain('hsl(var(--ax-bg-hover)/');
+    expect(css).toContain('hsl(var(--ax-bg-selected)/');
+    expect(css).toContain('hsl(var(--ax-line-message)/');
+    expect(css).toContain('.ax-h-row{height:34px}');
+    expect(css).toContain('.ax-min-h-row{min-height:34px}');
+    expect(css).toContain('.ax-h-row-touch{height:48px}');
+    expect(css).toContain('.ax-min-h-row-touch{min-height:48px}');
+    expect(css).toContain('.ax-h-control-sm{height:28px}');
+    expect(css).toContain('.ax-h-control-md{height:30px}');
+  });
+
+  // A switch keeps its own width: its thumb's travel is fixed, and a small control's size may change.
+  it('a switch is 36px wide, whatever a small control is', async () => {
+    expect(await compile('ax-w-switch')).toContain('.ax-w-switch{width:36px}');
+  });
+
+  it('display and title are tightened a little', async () => {
+    const css = await compile('ax-text-display ax-text-title ax-text-body');
+    expect(css).toMatch(/\.ax-text-display\{[^}]*letter-spacing:-0\.012em/);
+    expect(css).toMatch(/\.ax-text-title\{[^}]*letter-spacing:-0\.012em/);
+    expect(css).not.toMatch(/\.ax-text-body\{[^}]*letter-spacing/);
+  });
+
+  // ui.css has no base layer, so Tailwind's own scale utility (which reads --tw-* variables) would do nothing.
+  it('active:ax-scale-press shrinks without needing the base layer', async () => {
+    const css = await compile('active:ax-scale-press');
+    expect(css).toBe('.active\\:ax-scale-press:active{transform:scale(0.95)}');
+  });
+});
+
 // Forced colours repaint author fills and borders; a system colour an author names survives. The system keys exist for
 // forced-colors: variants (Switch, segmented RadioGroup), and the variant is Tailwind's own media query.
 describe('system colours under forced-colors', () => {
@@ -116,8 +165,9 @@ describe('renderUiCss', () => {
       selectors.push(r.selector);
     });
     expect(selectors.length).toBeGreaterThan(0);
-    // Variants may stack (ListRow's `focus-visible:after:` focus ring), but every selector still starts with an ax- class.
-    for (const sel of selectors) expect(sel, sel).toMatch(/^\.(?:[a-z-]+\\:)*ax-/);
+    // Variants may stack (ListRow's `focus-visible:after:` focus ring), but every selector still starts with an ax- class,
+    // or a negative one (List's margin).
+    for (const sel of selectors) expect(sel, sel).toMatch(/^\.(?:[a-z-]+\\:)*-?ax-/);
     expect(selectors).toContain('.ax-m-none');
   });
 });

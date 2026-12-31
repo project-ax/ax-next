@@ -1,6 +1,8 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
+import { Divider } from '../layout/Divider.js';
 import { Stack } from '../layout/Stack.js';
 import { FormDialog, FormDialogView } from './FormDialog.js';
+import { Markdown } from './Markdown.js';
 import { Text } from './Text.js';
 import { TextArea } from './TextArea.js';
 import { TextField } from './TextField.js';
@@ -74,6 +76,28 @@ export const ViewOnly: Story = {
 };
 
 const SECTIONS = ['What it can read', 'What it can change', 'Who it can message', 'When it runs', 'Where it keeps notes', 'How to undo it'];
+
+// A line between groups: it shows on the dialog's own background, in the dark theme too.
+export const WithDivider: Story = {
+  tags: ['opens'],
+  render: () => (
+    <FormDialog title="Everything Juniper can do" size="sm" closeLabel="Done" open onOpenChange={() => {}}>
+      <Text>Read your calendar</Text>
+      <Divider />
+      <Text>Send mail, after asking</Text>
+    </FormDialog>
+  ),
+};
+
+// What an agent wrote, in a dialog: the quote's mark and the rule show there too.
+export const WithMarkdown: Story = {
+  tags: ['opens'],
+  render: () => (
+    <FormDialog title="What Juniper wrote" size="sm" closeLabel="Done" open onOpenChange={() => {}}>
+      <Markdown text={'> The page opens on Thursday.\n\n---\n\nSent to Ines for a look.'} />
+    </FormDialog>
+  ),
+};
 
 // Phone width: a title that is one long name breaks inside the dialog, the body is taller than the screen and scrolls
 // between the pinned title and the pinned buttons.

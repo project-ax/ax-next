@@ -1072,7 +1072,7 @@ function PageAlerts({
 /** A Repeat job's two equal columns from `lg`, one below it: the runs, then About, in DOM order. */
 function Columns({ main, side }: { main: ReactNode; side: ReactNode }) {
   return (
-    <Grid columns={{ base: 1, lg: 2 }} gap="lg">
+    <Grid columns={{ base: 1, lg: 2 }} gap="section">
       <Stack gap="lg">{main}</Stack>
       <Stack gap="lg">{side}</Stack>
     </Grid>
@@ -1280,7 +1280,7 @@ function TaskBody({
         From `lg`, two equal columns filled row by row: the latest beside the
         steps, then the check-ins beside About.
       */}
-      <Grid columns={{ base: 1, lg: 2 }}>
+      <Grid columns={{ base: 1, lg: 2 }} gap="section">
         {/*
           One card, up to three regions in it, each an h2: the latest update, the reading and, on a
           Done task, every check-in. So the latest update's Section sits inside the card, not around it.

@@ -24,14 +24,96 @@ const classes = (el: Element | null): string[] => (el?.getAttribute('class') ?? 
 const LONG = 'report-q3-final-really-final-for-the-leadership-offsite-with-every-appendix-v3.csv';
 
 describe('FileTile', () => {
-  it('card: a bordered tile with an icon, the name, and "size · detail"', () => {
+  it('card: a filled tile with an icon, the name, and "size · detail"', () => {
     const { container } = render(<FileTile variant="card" name="Q3 report.pdf" kind="pdf" size={1229} detail="Document · PDF" onOpen={() => {}} />);
     const root = container.firstElementChild!;
     expect(root.tagName).toBe('DIV');
-    expect(classes(root)).toEqual(expect.arrayContaining(['ax-border', 'ax-border-solid', 'ax-w-full']));
+    expect(classes(root)).toEqual(expect.arrayContaining(['ax-bg-muted', 'ax-w-full']));
     expect(root.querySelector('[data-part="icon"] svg')).not.toBeNull();
     expect(screen.getByTitle('Q3 report.pdf').textContent).toBe('Q3 report.pdf');
     expect(screen.getByText('1.2 KB · Document · PDF')).toBeTruthy();
+  });
+
+  // An outline means you can type there. A tile has one only when it failed, or in high contrast, which drops the fill.
+  it.each([
+    ['card', {}],
+    ['chip', {}],
+    ['card with a preview', { previewUrl: 'data:image/png;base64,AA==' }],
+  ] as const)('%s: the fill marks it, and an outline only a failure', (name, extra) => {
+    const variant = name === 'chip' ? 'chip' : 'card';
+    const { container, rerender } = render(<FileTile variant={variant} name="a.png" {...extra} />);
+    const cls = () => classes(container.firstElementChild);
+    expect(cls()).toEqual(expect.arrayContaining(['ax-bg-muted', 'ax-border', 'ax-border-solid', 'ax-border-transparent']));
+    rerender(<FileTile variant={variant} name="a.png" status="failed" detail="Too big" {...extra} />);
+    expect(cls()).toContain('ax-border-status-danger');
+    expect(cls()).not.toContain('ax-border-transparent');
+  });
+
+  // Muted words are under 4.5:1 on a fill, so the second line takes the text colour while the tile is pointed at.
+  it('a tile that opens is highlighted when pointed at, and its second line is then not muted', () => {
+    const { container, rerender } = render(<FileTile variant="card" name="a.pdf" detail="Document" onOpen={() => {}} />);
+    const root = () => classes(container.firstElementChild);
+    expect(root()).toEqual(expect.arrayContaining(['ax-group', 'hover:ax-bg-fill-hover', 'ax-transition-colors', 'ax-duration-fast']));
+    expect(classes(screen.getByText('Document'))).toEqual(expect.arrayContaining(['ax-text-fg-muted', 'group-hover:ax-text-fg']));
+    rerender(<FileTile variant="card" name="a.pdf" detail="Document" />);
+    expect(root().filter((c) => c.includes('hover:'))).toEqual([]);
+    expect(classes(screen.getByText('Document')).filter((c) => c.includes('hover:'))).toEqual([]);
+  });
+
+  // Danger words are under 4.5:1 on a fill over a dark dialog. On the danger tint they never are (contrast.test).
+  it.each(['card', 'chip'] as const)('a failed %s that opens is highlighted with the danger tint', (variant) => {
+    const { container } = render(<FileTile variant={variant} name="a.pdf" status="failed" detail="Too big" onOpen={() => {}} />);
+    const root = classes(container.firstElementChild);
+    expect(root).toContain('hover:ax-bg-status-danger-soft');
+    expect(root).not.toContain('hover:ax-bg-fill-hover');
+  });
+
+  it('a row highlights as the other rows of its list do', () => {
+    render(
+      <List label="Artifacts">
+        <FileTile variant="row" name="a.pdf" detail="Document" onOpen={() => {}} />
+      </List>,
+    );
+    const box = classes(screen.getByRole('listitem').firstElementChild);
+    expect(box).toEqual(expect.arrayContaining(['hover:ax-bg-hover', 'ax-px-md', 'ax-rounded-md']));
+    expect(box).not.toContain('ax-bg-muted');
+  });
+
+  // The bar shows how much is left only while its track differs from what it sits on.
+  it.each(['card', 'chip'] as const)('%s: the progress track is not the tile\'s own fill', (variant) => {
+    const { container } = render(<FileTile variant={variant} name="a.pdf" status="working" progress={40} />);
+    const fills = (el: Element | null) => classes(el).filter((c) => c.startsWith('ax-bg-'));
+    expect(fills(container.firstElementChild)).toEqual(['ax-bg-muted']);
+    expect(fills(container.querySelector('progress'))).toEqual(['ax-bg-fill']);
+  });
+
+  // High contrast drops the row's highlight, so a pointed-at name is underlined there, as in ListRow.
+  it('row: a pointed-at name is underlined in high contrast only', () => {
+    const name = () => classes(screen.getByRole('button', { name: 'Open a.pdf' }));
+    const { rerender } = render(<List label="Artifacts"><FileTile variant="row" name="a.pdf" onOpen={() => {}} /></List>);
+    expect(name()).toContain('forced-colors:hover:ax-underline');
+    expect(name()).not.toContain('hover:ax-underline');
+    // A card and a chip show their border there.
+    for (const variant of ['card', 'chip'] as const) {
+      rerender(<FileTile variant={variant} name="a.pdf" onOpen={() => {}} />);
+      expect(name().filter((c) => c.includes('underline'))).toEqual([]);
+    }
+  });
+
+  // On a filled tile a box of the same fill would be invisible, and only push the icon in from the tile's padding.
+  it('only a row draws a box around its icon', () => {
+    const slot = (el: Element, part = 'icon') => classes(el.querySelector(`[data-part="${part}"]`));
+    const tile = (variant: 'card' | 'chip' | 'row', extra = {}) => render(<FileTile variant={variant} name="a.png" {...extra} />).container;
+    expect(slot(tile('row'))).toEqual(expect.arrayContaining(['ax-bg-muted', 'ax-w-control-md']));
+    for (const variant of ['card', 'chip'] as const) {
+      const icon = slot(tile(variant));
+      expect(icon.filter((c) => /^ax-(bg|w)-/.test(c)), variant).toEqual([]);
+    }
+    // A picture still gets its square, and a preview its room.
+    expect(slot(tile('chip', { previewUrl: '/a.png' }))).toContain('ax-w-control-sm');
+    const preview = slot(tile('card', { previewUrl: '/a.png' }), 'preview');
+    expect(preview).toContain('ax-h-file-preview');
+    expect(preview.filter((c) => c.startsWith('ax-bg-'))).toEqual([]);
   });
 
   it('row: a borderless list item, for use inside a List', () => {

@@ -176,11 +176,12 @@ Source: `src/components/FilePicker.tsx`. Stories (`Components/FilePicker`): Defa
 
 ### Composer
 
-A message composer: a textarea that grows with its text, an optional Attach and tools, and one action button that is
-Send, or Stop while `onStop` is given. Send and Stop are the same element, so focus stays on it when one turns into
-the other. `label` names the group and the textarea; the description and the error sit below the box.
+A message box: one line with an optional Attach and tools, the text, and one action button. The text grows as you type,
+and the buttons stay at the bottom. The action is Send, or Stop while `onStop` is given. They are the same element, so
+focus stays on it when one turns into the other. `label` names the group and the textarea; the description and the error
+sit below the box.
 
-Source: `src/components/Composer.tsx`. Stories (`Components/Composer`): Default, WithAttachAndTools, Spacious, Busy, Stop, Stopping, SendDisabledWithReason, WithError, Phone.
+Source: `src/components/Composer.tsx`. Stories (`Components/Composer`): Default, WithAttachAndTools, SeveralLines, Busy, Stop, Stopping, SendDisabledWithReason, WithError, Phone, LongAgentName.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
@@ -194,10 +195,8 @@ Source: `src/components/Composer.tsx`. Stories (`Components/Composer`): Default,
 | `disabled` | optional | `boolean` | Disables the textarea and Attach. Send follows `sendDisabled`; Stop is never disabled. |
 | `onStop` | optional | `(() => void)` | Given: the action is Stop instead of Send, on the same button, so focus stays on it. |
 | `stopping` | optional | `boolean` | A stop is on its way: Stop is `aria-busy`, keeps its name and its focus, and ignores another press. |
-| `attach` | optional | `ComposerAttach` | An Attach button ("Attach a file") after the textarea. |
-| `tools` | optional | `ReactNode` | More controls after Attach in the action row (an agent picker). |
-| `leading` | optional | `ReactNode` | A decorative mark before the textarea. Hidden from assistive technology: nothing interactive. |
-| `spacious` | optional | `boolean` | The welcome composer: taller. |
+| `attach` | optional | `ComposerAttach` | An Attach button, a plus named "Attach a file". It comes first, before the text. |
+| `tools` | optional | `ReactNode` | More controls before the text, after Attach (an add menu, an agent picker). When they leave the text too little room it takes the next line. A button wider than the box is cut off, with an ellipsis only when its name is plain text. |
 | `fieldRef` | optional | `Ref<HTMLTextAreaElement>` |  |
 | `actionRef` | optional | `Ref<HTMLButtonElement>` |  |
 | `label` | required | `string` | Names the control. Always required: `hideLabel` keeps it for screen readers only. |
@@ -240,8 +239,11 @@ One turn of a conversation, inside a `Thread`.
 - `from="person"`: the files they sent, then their words in a bubble at the end of the thread. The words are a text node
   in a `dir="auto"` box (a right-to-left message reads right to left), with their line breaks kept. They are never
   markup: `**b**` and `<img>` show as typed.
-- `from="agent"`: the agent's avatar (decorative: its name is the page's), then `children` (the content is a slot; the
-  caller renders the agent's words through `Markdown`), then the turn's clock.
+- `from="agent"`: `children` from the start of the thread, with no picture and no box (the content is a slot; the caller
+  renders the agent's words through `Markdown`), then the turn's clock.
+
+The side is all there is to see, so each turn begins with hidden words: "You said:", or the agent's name and "said:"
+(not with `author={null}`, where the words are the app's own).
 
 No role and no name: a turn is flow content in the thread region. Ids a caller needs on a turn (a jump target) go on a
 wrapper the caller owns. An agent turn's `ref` reaches its root.
@@ -253,10 +255,10 @@ Source: `src/components/Message.tsx`. Stories (`Components/Message`): Person, Pe
 | `from` | required | `"person" \| "agent"` |  |
 | `text` | required (some forms) | `string` | What the person wrote, drawn as one text node: never parsed, never markup. Their own line breaks show. Empty for a turn that only carried files: then no bubble is drawn. |
 | `attachments` | optional (some forms) | `ReactNode` | The files they sent with it (chips), above the words, aligned to the end. Only a nullish value or a flat list (an empty array, or one holding only nulls and booleans) counts as empty and draws no strip. A fragment, or a component that renders nothing, is one child: the strip is drawn, empty. Flatten before passing. |
-| `author` | required (some forms) | `string` | The agent's name. Visual only: it feeds the decorative avatar's initials and is not announced (the page's heading and the thread's label name the agent). |
+| `author` | required (some forms) | `string \| null` | The agent's name. It isn't drawn: a screen reader hears "Fern said:" before the turn, since the only thing to see is which side it is on. `null` when the words are the app's own ("Thinking…", a turn that failed): then nobody is said to be speaking. |
 | `time` | optional (some forms) | `string` | When the turn was committed (an ISO instant). Drawn as a clock under the content. A missing, empty (a reply still streaming) or unparseable value draws no clock row at all. |
 | `children` | required (some forms) | `ReactNode` | The turn's content, as the caller renders it (`Markdown` for the agent's words, cards, files, a notice). |
-| `ref` | optional (some forms) | `Ref<HTMLDivElement>` | Reaches the turn's root, which holds the avatar and the content. For a caller that has to know whether focus is inside the turn: an approval in the thread, which hands focus back when it goes. |
+| `ref` | optional (some forms) | `Ref<HTMLDivElement>` | Reaches the turn's root, which holds the content and the clock. For a caller that has to know whether focus is inside the turn: an approval in the thread, which hands focus back when it goes. |
 
 ### Progress
 
@@ -534,7 +536,7 @@ stay open quietly because a field already shows the error. While it is pending t
 overlay and Cancel do nothing. Enter in a single-line field submits. Focus starts on the first control that isn't a link, and on close
 returns to the opener before `onClosed` runs. Put the fields straight in the body: it is already the form.
 
-Source: `src/components/FormDialog.tsx`. Stories (`Components/FormDialog`): Form, BusyAndError, ViewOnly, LongBody, Trigger.
+Source: `src/components/FormDialog.tsx`. Stories (`Components/FormDialog`): Form, BusyAndError, ViewOnly, WithDivider, WithMarkdown, LongBody, Trigger.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
@@ -639,20 +641,18 @@ Source: `src/components/Timestamp.tsx`. Stories (`Components/Timestamp`): Defaul
 
 Decorative by default (the name is almost always printed next to it); label makes it an image named by `name`.
 
-Source: `src/components/Avatar.tsx`. Stories (`Components/Avatar`): Default, Sizes, ShapesAndTones, LongName.
+Source: `src/components/Avatar.tsx`. Stories (`Components/Avatar`): Default, Sizes, Shapes, LongName.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
 | `name` | required | `string` |  |
 | `size` | optional | `"xs" \| "sm" \| "md" \| "lg"` |  |
 | `shape` | optional | `"square" \| "round"` |  |
-| `tone` | optional | `"neutral" \| "brand"` |  |
 | `label` | optional | `boolean` |  |
 
 ### KeyValueList
 
 The dt keeps its min-content (longest word) but wraps between words and shrinks; the dd may break anywhere.
-ax-border-0 first: preflight is off, so a style without a reset width would draw a 3px box on every side.
 A <dl> of label/value pairs. Each pair is wrapped in a div (valid inside dl). Long values wrap instead of overflowing.
 
 Source: `src/components/KeyValueList.tsx`. Stories (`Components/KeyValueList`): Rows, Stacked, LongValue.
@@ -664,8 +664,8 @@ Source: `src/components/KeyValueList.tsx`. Stories (`Components/KeyValueList`): 
 
 ### Card
 
-One look: raised surface, panel radius, panel elevation. flush drops the padding so a List can run edge to edge
-(overflow-hidden then clips the rows to the rounded corners).
+A group of things, told apart from its neighbours by space alone: it draws no box. flush drops the space above and
+below too. It never clips, so a list's highlight may stick out of it on both sides.
 
 Source: `src/components/Card.tsx`. Stories (`Components/Card`): Default, Flush, WithInsetBlock.
 
@@ -680,7 +680,7 @@ Source: `src/components/Card.tsx`. Stories (`Components/Card`): Default, Flush, 
 
 A titled region. Its heading sits at the level the context gives; everything inside sees the next level down.
 
-Source: `src/components/Section.tsx`. Stories (`Components/Section`): Plain, WithDescriptionAndAction, HiddenTitle, Nested, Scoped.
+Source: `src/components/Section.tsx`. Stories (`Components/Section`): Plain, WithDescriptionAndAction, WithBack, HiddenTitle, Nested, Scoped, WithMark, RoomAbove.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
@@ -688,6 +688,8 @@ Source: `src/components/Section.tsx`. Stories (`Components/Section`): Plain, Wit
 | `description` | optional | `ReactNode` |  |
 | `action` | optional | `ReactNode` | Secondary or quiet controls, to the right of the title. |
 | `scope` | optional | `"workspace"` |  |
+| `back` | optional | `PageBack` | For a section that takes the place of another on the same page, like one connector opened from the list: the way back, above the title. A page's own `back` is named "Back to {label}"; this one is named by its words alone. |
+| `backRef` | optional | `Ref<HTMLElement>` | A caller that moves focus to `back`. Section never focuses itself. |
 | `titleHidden` | optional | `boolean` | Keep the heading for screen readers only. |
 | `titleRef` | optional | `Ref<HTMLHeadingElement>` | A caller that moves focus to the title (a removal fallback). The heading takes `tabIndex={-1}` only when this is given; Section never focuses itself. |
 | `children` | required | `ReactNode` |  |
@@ -705,8 +707,10 @@ Source: `src/components/InsetBlock.tsx`. Stories (`Components/InsetBlock`): Quot
 
 ### List
 
-List owns the dividers: divide-y is a sibling selector (`> * ~ *`), so rows 2..n get a top border and the last row
-never has one after it. role="list" because Safari/VoiceOver drops list semantics from a ul with list-style none.
+No lines between rows. The list reaches 12px past its column on both sides and each row pads as much, so a row's words
+line up with the heading above and its highlight starts before them and ends after them. Whatever clips or scrolls a
+list needs those 12px inside it. role="list" because Safari/VoiceOver drops list semantics from a ul with list-style
+none.
 
 Source: `src/components/List.tsx`. Stories (`Components/List`): Basic, WithLeadingAvatar, WithStatusMark, Openable, OpenableWithTrailingSwitch, Expandable, Compact, LongTitle, LongTitleWideTrailing, LongTitleSmallTrailing, ContentSized, WithBelowNotice.
 
@@ -941,18 +945,19 @@ Source: `src/components/Sidebar.tsx`. Stories (`Components/Sidebar`): Default, C
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
-| `label` | required | `string` |  |
-| `header` | optional | `ReactNode` |  |
-| `footer` | optional | `ReactNode` |  |
-| `collapsed` | optional | `boolean` |  |
-| `onCollapsedChange` | optional | `((collapsed: boolean) => void)` |  |
-| `children` | required | `ReactNode` |  |
+| `label` | required | `string` | Names the nav landmark: "Workspace", "Settings". The aside around it is always "Sidebar". |
+| `footer` | optional | `ReactNode` | Below the nav, outside it: the account menu. Still rendered while collapsed, so pass its compact form then. |
+| `collapsed` | optional | `boolean` | The icon rail: 56px wide, header hidden, nav content centred. Ignored in AppShell's drawer. |
+| `onCollapsedChange` | optional | `((collapsed: boolean) => void)` | Renders the Hide/Show sidebar toggle in the header row; called with the next state. Not rendered in the drawer. |
+| `children` | required | `ReactNode` | The nav content. |
+| `header` | optional (some forms) | `ReactNode` | Above the nav, outside it: a brand mark. Not rendered while collapsed. |
+| `back` | required (some forms) | `PageBack` | Where this menu leads back to ("Workspace", from Settings). It takes the header's place, so pass one or the other; its arrow lines up with the words of the items below. |
 
 ### AppShell
 
-The app frame: the canvas, the sidebar column and the one `<main>` around the page.
+The app frame: the sidebar column and the one `<main>` around the page.
 
-- Desktop: `sidebar` beside a `main` panel.
+- Desktop: `sidebar` beside `main`, both edge to edge.
 - `compact` (below md): `main` is full-bleed and the sidebar leaves the page for a modal drawer at the left edge,
   named by `navLabel`, that a `NavTrigger` in the page opens. A Sidebar in the drawer has no aside and no collapse
   toggle; its header row holds Close instead.
@@ -1013,7 +1018,8 @@ Source: `src/components/Nav.tsx`. Stories (`Components/Nav`): InSidebar, Collaps
 A nav destination or action row: one `<li>` holding a `<button type="button">`, then `trailing` outside the button.
 Tab goes the row, its trailing control, then the next row.
 
-- `current` is the one active style (`aria-current="page"`), the same in the column, the rail and the drawer.
+- `current` is the one active style (`aria-current="page"`), the same in the column, the rail and the drawer. It marks
+  the whole row, `trailing` included, and a click anywhere on the row but on `trailing` selects it.
 - The label is one line, truncated, with its full text in `title`.
 - `attention` (count > 0): a warning badge with the count after the label, and the name "Today 2 waiting on you".
 - In a collapsed Sidebar: an icon-only square with the label in a tooltip on the right, named as above; attention is

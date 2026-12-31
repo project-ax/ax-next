@@ -36,7 +36,6 @@ import { lookAgain, nothingLeft } from '@/lib/skill-picks';
 import { changeDraft, clearSent, maybeArrived, readDraft, START_PAGE, useDraft, type Written } from '@/lib/workspace-draft-store';
 import { AddToMessage, PickedSkills } from './AddToMessage';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
-import { AxDesignMark } from '@/components/AxDesignMark';
 
 interface Proposal {
   agentId: string;
@@ -297,7 +296,6 @@ export function HomeComposer({
         // failed send leaves the keyboard in the field with the words still in it.
         busy={routing || sending}
         fieldRef={fieldRef}
-        leading={<AxDesignMark small />}
         onSend={() => void submit()}
         sendDisabled={blocked !== null}
         tools={

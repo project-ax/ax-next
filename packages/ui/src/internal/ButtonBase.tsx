@@ -1,8 +1,10 @@
+import { Children, useContext } from 'react';
 import type { ComponentProps, MouseEvent, ReactNode, Ref } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { cx } from './cx.js';
 import { Spinner } from './Spinner.js';
 import { FOCUS_RING } from './focus.js';
+import { TightRowContext } from './tight-row.js';
 
 export type ButtonBaseIntent = 'primary' | 'secondary' | 'quiet';
 export type ButtonBaseSize = 'sm' | 'md';
@@ -33,20 +35,29 @@ export interface ButtonBaseProps
 }
 
 const BASE =
-  'ax-relative ax-inline-flex ax-items-center ax-justify-center ax-shrink-0 ax-whitespace-nowrap ax-rounded-md ax-border ax-border-solid ax-text-subheading ax-font-sans ' +
-  'ax-min-h-touch ax-min-w-touch md:ax-min-h-none md:ax-min-w-none ax-transition-colors ax-duration-fast ' +
+  'ax-relative ax-inline-flex ax-items-center ax-justify-center ax-whitespace-nowrap ax-rounded-md ax-border ax-border-solid ax-text-subheading ax-font-sans ' +
+  'ax-min-h-touch ax-min-w-touch md:ax-min-h-none md:ax-min-w-none ax-transition ax-duration-fast ' +
   `${FOCUS_RING} ` +
   'disabled:ax-pointer-events-none';
+// Its label is one line, so beside something that shrinks a button keeps its width. In a tight row its words give way,
+// and its icons don't.
+const WHOLE = 'ax-shrink-0';
+const GIVES_WAY = 'own-icons:ax-shrink-0';
+const WORDS = 'ax-min-w-none ax-truncate';
+// Gives a little under the finger. Only a button a press would do something to, and never when less motion is asked for.
+const PRESS = 'motion-safe:active:ax-scale-press';
 
+// Every border is there and transparent: high contrast, which drops the fills, shows it. Words are muted only while there
+// is no fill behind them, where they would be too faint.
 const INTENT: Record<ButtonBaseIntent, string> = {
   primary: 'ax-border-transparent ax-bg-action ax-text-fg-inverse hover:ax-bg-action-hover',
-  secondary: 'ax-border-line-border ax-bg-surface-raised ax-text-fg hover:ax-bg-muted',
-  quiet: 'ax-border-transparent ax-bg-transparent ax-text-fg hover:ax-bg-muted',
+  secondary: 'ax-border-transparent ax-bg-fill ax-text-fg hover:ax-bg-fill-hover',
+  quiet: 'ax-border-transparent ax-bg-transparent ax-text-fg-muted hover:ax-bg-fill hover:ax-text-fg',
 };
 
 const DANGER: Record<ButtonBaseIntent, string> = {
   primary: 'ax-border-transparent ax-bg-status-danger ax-text-status-danger-fg hover:ax-bg-status-danger-hover',
-  secondary: 'ax-border-line-border ax-bg-surface-raised ax-text-status-danger hover:ax-bg-status-danger-soft',
+  secondary: 'ax-border-transparent ax-bg-fill ax-text-status-danger hover:ax-bg-status-danger-soft',
   quiet: 'ax-border-transparent ax-bg-transparent ax-text-status-danger hover:ax-bg-status-danger-soft',
 };
 
@@ -66,10 +77,9 @@ const ICON_ONLY_SIZE: Record<ButtonBaseSize, string> = {
 
 const GLYPH = 'ax-h-lg ax-w-lg ax-shrink-0';
 
-// Internal: the idle look of a button, for a link or other element that must look like one (PageHeader's link back).
-// The glyph class goes on its icon.
-export function buttonLookClass(intent: ButtonBaseIntent, size: ButtonBaseSize): string {
-  return cx(BASE, INTENT[intent], SIZE[size], SPACING_IDLE);
+// Internal: the idle look of a quiet button, for BackLink, which pads itself. The glyph class goes on its icon.
+export function quietLookClass(size: ButtonBaseSize): string {
+  return cx(BASE, WHOLE, PRESS, INTENT.quiet, SIZE[size]);
 }
 export const BUTTON_GLYPH = GLYPH;
 
@@ -77,6 +87,32 @@ export const BUTTON_GLYPH = GLYPH;
 // here. On a link it stops the navigation (and the download).
 function suppress(e: MouseEvent<HTMLElement>) {
   e.preventDefault();
+}
+
+// The words of a label, able to shrink, with whatever is beside them (an avatar, an arrow) whole. Text next to text is one
+// label ("Ask " and a name), so it is cut as one.
+function cutWords(children: ReactNode): ReactNode {
+  const parts: ReactNode[] = [];
+  let words = '';
+  const endWords = () => {
+    if (words === '') return;
+    parts.push(
+      <span key={`words-${parts.length}`} className={WORDS}>
+        {words}
+      </span>,
+    );
+    words = '';
+  };
+  for (const child of Children.toArray(children)) {
+    if (typeof child === 'object') {
+      endWords();
+      parts.push(child);
+    } else {
+      words += String(child);
+    }
+  }
+  endWords();
+  return parts;
 }
 
 // A link has no native disabled state, and the underline would break the button look.
@@ -101,12 +137,16 @@ export function ButtonBase({
   ...rest
 }: ButtonBaseProps) {
   const spinnerInIconSlot = Boolean(Icon) || Boolean(iconOnly);
+  const givesWay = useContext(TightRowContext) && !iconOnly;
+  const label = givesWay ? cutWords(children) : children;
   const className = cx(
     BASE,
+    givesWay ? GIVES_WAY : WHOLE,
     tone === 'danger' ? DANGER[intent] : INTENT[intent],
     iconOnly ? ICON_ONLY_SIZE[size] : SIZE[size],
     iconOnly ? 'ax-gap-sm' : busy && !spinnerInIconSlot ? SPACING_BUSY_NO_ICON : SPACING_IDLE,
     (disabled || softDisabled) && 'ax-opacity-50',
+    !(busy || disabled || softDisabled) && PRESS,
     href !== undefined && LINK,
   );
   // With an icon the spinner takes the icon's slot; without one it sits in flow with tighter padding (SPACING_BUSY_NO_ICON).
@@ -136,7 +176,7 @@ export function ButtonBase({
         className={className}
       >
         {lead}
-        {children}
+        {label}
       </a>
     );
   }
@@ -152,7 +192,7 @@ export function ButtonBase({
       className={className}
     >
       {lead}
-      {children}
+      {label}
     </button>
   );
 }

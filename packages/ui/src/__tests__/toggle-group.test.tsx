@@ -268,6 +268,21 @@ describe('ToggleGroup states', () => {
     expect(onChange).toHaveBeenCalledWith([]);
   });
 
+  // Off and on differ by the fill, the weight and, in high contrast, which drops the fill, the outline.
+  it('on is a stronger fill and medium weight, off is plain words; neither changes colour', () => {
+    render(<ToggleGroup type="multiple" label="Active days" items={DAYS} value={['mon']} onChange={() => {}} />);
+    const cls = screen.getAllByRole('button')[0]!.getAttribute('class')!.split(' ');
+    expect(cls).toEqual(
+      expect.arrayContaining(['ax-bg-transparent', 'ax-text-fg', 'ax-border', 'ax-border-solid', 'ax-border-transparent']),
+    );
+    for (const on of ['aria-pressed:', 'aria-checked:']) {
+      expect(cls).toEqual(expect.arrayContaining([`${on}ax-bg-fill-hover`, `${on}ax-text-body-strong`]));
+      expect(cls).toContain(`forced-colors:${on}ax-border-system-text`);
+    }
+    expect(cls).toContain('forced-colors:ax-border-system-canvas');
+    expect(cls.filter((c) => /accent|ax-text-fg-muted|ax-border-line/.test(c))).toEqual([]);
+  });
+
   it('a blocked or busy item gets no hover fill and a not-allowed or wait cursor', () => {
     const items: ToggleGroupItem<Day>[] = [
       { value: 'mon', label: 'Mon' },
@@ -275,12 +290,12 @@ describe('ToggleGroup states', () => {
     ];
     const { rerender } = render(<ToggleGroup type="multiple" label="Days" items={items} value={[]} onChange={() => {}} />);
     const cls = (name: string) => screen.getByRole('button', { name }).getAttribute('class')!.split(' ');
-    expect(cls('Mon')).toContain('hover:ax-bg-muted');
-    expect(cls('Tue')).not.toContain('hover:ax-bg-muted');
+    expect(cls('Mon')).toContain('hover:ax-bg-fill');
+    expect(cls('Tue')).not.toContain('hover:ax-bg-fill');
     expect(cls('Tue')).toContain('aria-disabled:ax-cursor-not-allowed');
     rerender(<ToggleGroup type="multiple" busy label="Days" items={items} value={[]} onChange={() => {}} />);
     for (const name of ['Mon', 'Tue']) {
-      expect(cls(name)).not.toContain('hover:ax-bg-muted');
+      expect(cls(name)).not.toContain('hover:ax-bg-fill');
       expect(cls(name)).toContain('ax-cursor-wait');
     }
   });

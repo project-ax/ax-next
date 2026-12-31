@@ -66,18 +66,25 @@ export type ToggleGroupProps<V extends string> = (ToggleGroupSingleProps<V> | To
 // parks focus on the root for a moment on the way to an item; the class hides that, as in Tabs.
 const ROOT = 'ax-flex ax-max-w-full ax-min-w-none ax-flex-wrap ax-items-center ax-gap-xs focus:ax-outline-none';
 // The pressed look keys off aria-pressed (multiple) and aria-checked (single, where Radix uses role="radio"), so it
-// never drifts from the state: the accent-soft fill and accent text of the selected Nav row. Not data-state: the item
-// tooltip's trigger writes its own data-state over the toggle's.
+// never drifts from the state. Not data-state: the item tooltip's trigger writes its own data-state over the toggle's.
+// Off is plain words, on a fill and medium weight, both in the text colour. Not a row's `selected` fill: in dark that is
+// all but the colour of the dialogs these sit in.
+// High contrast drops fills, so there the item that is on gets an outline, in the system's text colour as Nav's current
+// row does. It is the border, not an outline like Nav's: that would take the place of the focus ring, and the keyboard
+// would look like nothing on the item that is on. An item that is off hides its border, so only one looks picked.
 const ITEM =
   'ax-relative ax-box-border ax-inline-flex ax-items-center ax-justify-center ax-shrink-0 ax-min-w-none ax-rounded-md ' +
-  'ax-border ax-border-solid ax-border-line-border ax-bg-surface-raised ax-text-fg ax-font-sans ax-text-body ' +
+  'ax-border ax-border-solid ax-border-transparent ax-bg-transparent ax-text-fg ax-font-sans ax-text-body ' +
   'ax-cursor-pointer ax-transition-colors ax-duration-fast ax-min-h-touch md:ax-min-h-none aria-disabled:ax-cursor-not-allowed ' +
-  'aria-pressed:ax-bg-accent-soft aria-pressed:ax-text-accent aria-checked:ax-bg-accent-soft aria-checked:ax-text-accent ' +
+  'aria-pressed:ax-bg-fill-hover aria-pressed:ax-text-body-strong aria-checked:ax-bg-fill-hover aria-checked:ax-text-body-strong ' +
+  'forced-colors:ax-border-system-canvas ' +
+  'forced-colors:aria-pressed:ax-border-2 forced-colors:aria-pressed:ax-border-system-text ' +
+  'forced-colors:aria-checked:ax-border-2 forced-colors:aria-checked:ax-border-system-text ' +
   'disabled:ax-pointer-events-none disabled:ax-opacity-50 aria-disabled:ax-opacity-50 ' +
   FOCUS_RING;
 // Only an item a press would change gets the hover fill. A blocked item (disabledReason) shows not-allowed; every item
 // of a busy group shows the wait cursor (a blocked item keeps not-allowed: its aria-disabled rule is more specific).
-const PRESSABLE = 'hover:ax-bg-muted';
+const PRESSABLE = 'hover:ax-bg-fill';
 const BUSY = 'ax-cursor-wait';
 const TEXT_SIZE = { sm: 'ax-h-control-sm ax-px-sm', md: 'ax-h-control-md ax-px-md' } as const;
 const ICON_SIZE = {

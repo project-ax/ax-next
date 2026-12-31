@@ -297,13 +297,16 @@ describe('shell props', () => {
     const sb3: P<typeof Sidebar> = { children: 'x' };
     // @ts-expect-error as is not a prop
     const sb4: P<typeof Sidebar> = { label: 'Workspace', children: 'x', as: 'div' };
+    // @ts-expect-error `back` takes the header's place: never both
+    const sb5: P<typeof Sidebar> = { label: 'Settings', header: 'h', back: { label: 'Workspace', onBack: () => {} }, children: 'x' };
     const sbOk: P<typeof Sidebar>[] = [
       { label: 'Workspace', children: 'x' },
       { label: 'Workspace', header: 'h', footer: 'f', collapsed: true, onCollapsedChange: (c: boolean) => void c, children: 'x' },
       // A caller may compute the handler: undefined means no toggle.
       { label: 'Settings', onCollapsedChange: undefined, children: 'x' },
+      { label: 'Settings', back: { label: 'Workspace', onBack: () => {} }, children: 'x' },
     ];
-    void [sb1, sb2, sb3, sb4, sbOk];
+    void [sb1, sb2, sb3, sb4, sb5, sbOk];
   });
 
   it('AppShell and NavTrigger take no className or style; navLabel and label are required', () => {
@@ -1105,6 +1108,10 @@ describe('field props', () => {
     const c9: P = { ...base, attach: { accept: 'image/*' } };
     // @ts-expect-error the field ref is a textarea's
     const c10: P = { ...base, fieldRef: createRef<HTMLInputElement>() };
+    // @ts-expect-error one message box: there is no taller one
+    const c11: P = { ...base, spacious: true };
+    // @ts-expect-error nothing goes before the buttons: no mark in the box
+    const c12: P = { ...base, leading: createElement('span', null, '*') };
     const cOk: P[] = [
       base,
       {
@@ -1129,11 +1136,9 @@ describe('field props', () => {
         stopping: true,
         attach: { accept: 'image/*', multiple: true, disabled: true, onFiles: (files: File[]) => void files },
         tools: createElement('span', null, 'Auto'),
-        leading: createElement('span', null, '*'),
-        spacious: true,
       },
     ];
-    void [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, cOk];
+    void [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, cOk];
   });
   it('Thread has no styling knobs or ref, needs a label, both keys and its children, and takes an id and a footer', () => {
     type P = Parameters<typeof Thread>[0];

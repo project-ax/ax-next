@@ -33,15 +33,14 @@
  * are rendered either as markdown through the package's shared renderer — with
  * images off and no artifact widening — or as plain preformatted text.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import {
-  ChevronLeft,
   ChevronRight,
   Download,
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button, Card, CodeBlock, CustomSection, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Button, Card, CodeBlock, CustomSection, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Section, Stack, Text, StatusBadge } from '@project-ax/ui';
 import { FolderCrumb } from '@/composites/FolderCrumb';
 import { DOWNLOAD_STARTED_NOTE, useFileDownload } from '@/lib/file-download';
 import { useIsCompact } from '@/lib/use-compact';
@@ -369,78 +368,59 @@ export function AgentFiles({
         </Stack>
       )}
 
-      {showViewer && (
-        <Stack gap="md">
-          {/*
-            THE ONLY WAY OUT, so it is not inside `FileViewer`'s branches.
+      {/*
+        THE KEY IS ON THE COMPONENT, and it has to be. `FileViewer` owns the
+        download's state — the in-flight ref and the failure sentence — and
+        both belong to ONE file. Without a key React reuses the same instance
+        across a file switch (it renders at the same position), and that
+        state comes with it: the sentence "we could not
+        download that" ends up over a file whose download was never
+        attempted, which is the same lie this tab spends its whole existence
+        avoiding, just pointed at a smaller thing. Worse, the in-flight ref
+        survives too, so the next file's first Download click is swallowed
+        while its button says "Getting it…".
 
-            On a phone the list is unmounted while this pane is up, which makes
-            this control the entire exit. Put it below with the body and a
-            failed open — or one stuck on "Opening…" — would be a screen with an
-            error on it and nothing to press. It sits ABOVE the filename, on a
-            row of its own: the filename wraps on its own line now and Download
-            sits under it, so nothing up here needs this button's width, and the
-            way out is the first thing on the pane.
-
-            "Back", not "All files". Back can legitimately land you inside
-            `reports/` — you can open a file from any folder, and the list
-            returns to the folder you left it on — so a label naming the root
-            would be wrong exactly when the reader is deepest and least sure
-            where they are. "Back" is true at every depth, and it does not
-            collide with the other things on this surface already called Files
-            (the tab, the panel, the breadcrumb root).
-          */}
-          {compact && (
-            <Inline>
-              <Button ref={backRef} intent="quiet" size="sm" icon={ChevronLeft} onClick={backToList}>
-                Back
-              </Button>
-            </Inline>
-          )}
-          {/*
-            THE KEY IS ON THE COMPONENT, and it has to be. `FileViewer` owns the
-            download's state — the in-flight ref and the failure sentence — and
-            both belong to ONE file. Without a key React reuses the same instance
-            across a file switch (it renders at the same position), and that
-            state comes with it: the sentence "we could not
-            download that" ends up over a file whose download was never
-            attempted, which is the same lie this tab spends its whole existence
-            avoiding, just pointed at a smaller thing. Worse, the in-flight ref
-            survives too, so the next file's first Download click is swallowed
-            while its button says "Getting it…".
-
-            `agentId` is part of it for completeness rather than for a bug you
-            can reproduce today: the file hook drops its selection when the
-            agent changes, so this pane unmounts before an identical path under a
-            different agent could ever reach it. That reset lives in another
-            file, this key does not depend on it, and no test can tell the
-            difference — which is exactly why it is written down instead of
-            claimed.
-          */}
-          {durableSelected !== null ? (
-            <FileViewer
-              key={`${agentId}:${durableSelected}`}
-              rawPath={durableSelected}
-              label={durable.file?.name ?? basename(durableSelected)}
-              agentId={agentId}
-              agentName={agentName}
-              loading={durable.fileLoading}
-              failed={durable.fileError !== null}
-              file={durable.file}
-              onRetry={durable.reloadFile}
-            />
-          ) : (
+        `agentId` is part of it for completeness rather than for a bug you
+        can reproduce today: the file hook drops its selection when the
+        agent changes, so this pane unmounts before an identical path under a
+        different agent could ever reach it. That reset lives in another
+        file, this key does not depend on it, and no test can tell the
+        difference — which is exactly why it is written down instead of
+        claimed.
+      */}
+      {showViewer &&
+        (durableSelected !== null ? (
+          <FileViewer
+            key={`${agentId}:${durableSelected}`}
             /*
-              Desktop only, in practice. Below `md` this pane is not mounted
-              until something IS selected, so nothing-selected shows the list —
-              which is the answer this sentence was asking the reader to go find.
+              "Back", not "All files". Back can legitimately land you inside
+              `reports/` — you can open a file from any folder, and the list
+              returns to the folder you left it on — so a label naming the root
+              would be wrong exactly when the reader is deepest and least sure
+              where they are. "Back" is true at every depth, and it does not
+              collide with the other things on this surface already called Files
+              (the tab, the panel, the breadcrumb root).
             */
-            <Text role="meta">
-              Pick a file to read it.
-            </Text>
-          )}
-        </Stack>
-      )}
+            {...(compact ? { back: { label: 'Back', onBack: backToList }, backRef } : {})}
+            rawPath={durableSelected}
+            label={durable.file?.name ?? basename(durableSelected)}
+            agentId={agentId}
+            agentName={agentName}
+            loading={durable.fileLoading}
+            failed={durable.fileError !== null}
+            file={durable.file}
+            onRetry={durable.reloadFile}
+          />
+        ) : (
+          /*
+            Desktop only, in practice. Below `md` this pane is not mounted
+            until something IS selected, so nothing-selected shows the list —
+            which is the answer this sentence was asking the reader to go find.
+          */
+          <Text role="meta">
+            Pick a file to read it.
+          </Text>
+        ))}
     </Stack>
   );
 }
@@ -460,6 +440,8 @@ export function AgentFiles({
  * the preview succeeding.
  */
 function FileViewer({
+  back,
+  backRef,
   rawPath,
   label,
   agentId,
@@ -469,6 +451,15 @@ function FileViewer({
   file,
   onRetry,
 }: {
+  /**
+   * When the panel shows one pane at a time, the way back to the list. It is
+   * THE ONLY WAY OUT: the list is unmounted while this pane is up. So it is
+   * part of the heading, which every state below keeps — a failed open, or one
+   * stuck on "Opening…", would otherwise be a screen with an error on it and
+   * nothing to press.
+   */
+  back?: ComponentProps<typeof Section>['back'];
+  backRef?: ComponentProps<typeof Section>['backRef'];
   rawPath: string;
   label: string;
   agentId: string;
@@ -488,13 +479,16 @@ function FileViewer({
       download in it. The key that matters is on `<FileViewer>` at its call
       site — one mechanism, at the level that actually resets.
 
-      No `title` attribute anywhere on this pane: nothing here is truncated, so
-      there is nothing for one to reveal, and the filename and path are
+      No `title` attribute around the filename or the path: neither is
+      truncated, so there is nothing for one to reveal, and both are
       agent-written — they stay text nodes, never attribute values.
     */
-    <Stack gap="md">
-      {/* Block code wraps anywhere: a long filename is often one unbroken run. */}
-      <Text role="code">{basename(label)}</Text>
+    <Section
+      // Block code wraps anywhere: a long filename is often one unbroken run.
+      title={<Text role="code">{basename(label)}</Text>}
+      back={back}
+      backRef={backRef}
+    >
       <Inline justify="between" gap="sm" wrap>
         <StatusBadge tone="neutral">
           written by {agentName}
@@ -549,6 +543,6 @@ function FileViewer({
           <FileBodyView file={file} />
         </Card>
       )}
-    </Stack>
+    </Section>
   );
 }

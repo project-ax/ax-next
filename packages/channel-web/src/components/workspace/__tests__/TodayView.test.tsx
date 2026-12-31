@@ -517,7 +517,7 @@ describe('a grant when the decisions queue cannot be read', () => {
   the element in `title`, and an agent with NOTHING to report gets no `title`
   at all rather than an empty tooltip.
 */
-describe('the queue is one list (one divider method)', () => {
+describe('the queue is one list', () => {
   it('holds a grant, a task block and a loose approval as the rows of one named list', () => {
     renderToday({
       grants: [hostGrant],

@@ -16,8 +16,8 @@ export interface ImageProps {
   framed?: boolean;
 }
 
-// Heights come from the token scale (Avatar's 20 and 26, and a 128px one for the welcome orb and the Slack picture). A
-// square box is as wide as it is tall; a wide one takes its natural width.
+// Heights come from the token scale (Avatar's 20 and 26, and a 128px one for the Slack picture). A square
+// box is as wide as it is tall; a wide one takes its natural width.
 const HEIGHT: Record<Exclude<ImageProps['size'], 'fit'>, string> = {
   sm: 'ax-h-avatar-sm',
   md: 'ax-h-avatar-md',

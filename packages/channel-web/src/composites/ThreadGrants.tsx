@@ -7,6 +7,9 @@
  * for a key are tall enough to push the composer off screen, and a composer you can't reach is a worse bug than a list
  * you have to scroll. The box sets no tabindex of its own, since a control that takes focus scrolls itself into view.
  *
+ * A list reaches 12px past its column on both sides, and a box that scrolls cuts off what sticks out of it, so this one
+ * is as much wider and pads as much: the rows stay whole and their words stay where they were.
+ *
  * The cap is the composer's own height cap (Tailwind scans this comment too, so the class is described here, not named).
  * The preset has no half-screen height, and this build already emits this one for `TaskProseBox`, so the cascade guard
  * (`composites-css.test.ts`) has passed it before.
@@ -28,7 +31,7 @@ export const ThreadGrants = defineComposite({
     "The thread's grants list in a flush card that scrolls past a composer's height, so the composer stays on screen; tests find it by its test id.",
   render: ({ children }: ThreadGrantsProps) => (
     <Card flush>
-      <div data-testid="thread-grants" className="ax-max-h-composer ax-overflow-y-auto">
+      <div data-testid="thread-grants" className="-ax-mx-md ax-max-h-composer ax-overflow-y-auto ax-px-md">
         {children}
       </div>
     </Card>

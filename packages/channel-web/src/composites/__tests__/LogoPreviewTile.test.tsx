@@ -8,7 +8,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const LOGO = '/api/branding/logo/light?v=V1';
 
-// The tile's surface: the element the mark sits in, inside the Card.
+// The tile's surface: the element the mark sits in.
 function surfaceOf(el: HTMLElement): HTMLElement {
   return el.closest('div') as HTMLElement;
 }
@@ -25,6 +25,9 @@ describe('LogoPreviewTile', () => {
     const tile = surfaceOf(screen.getByText('Canopy'));
     if (filled) expect(tile).toHaveClass('ax-bg-fg', 'ax-text-surface');
     else expect(tile).not.toHaveClass('ax-bg-fg');
+    // A card draws no box any more, so both tiles draw their own.
+    expect(tile).toHaveClass('ax-rounded-lg');
+    expect(tile.className).toMatch(/(^| )ax-bg-/);
   });
 
   it('with no logo: a decorative dot and the name as text', () => {

@@ -89,6 +89,24 @@ describe('a replayed turn failure', () => {
     );
   });
 
+  // A screen reader hears who speaks before each turn. This sentence is ours: "Quill said: Something went wrong" is untrue.
+  it('is not said to be the agent speaking, and neither is a reply still on its way', () => {
+    const { unmount } = renderThread([ask, errorRow()]);
+    expect(screen.getByText('You said:')).toBeInTheDocument();
+    const thread = () => screen.getByRole('region', { name: 'Conversation with Quill' });
+    expect(within(thread()).getByRole('alert')).toBeInTheDocument();
+    expect(thread().textContent).not.toContain('Quill said:');
+    unmount();
+    const waiting = renderThread([ask, { kind: 'status', id: 's1', text: 'Thinking…' }]);
+    expect(within(thread()).getByText('Thinking…')).toBeInTheDocument();
+    expect(thread().textContent).not.toContain('Quill said:');
+    waiting.unmount();
+    // A reply that is the agent's own says so, once, with a failure after it.
+    renderThread([ask, { kind: 'agent', id: 't2', text: 'Nothing urgent today.', at: '2026-09-20T16:10:00.000Z' }, errorRow()]);
+    expect(within(thread()).getByText('Nothing urgent today.')).toBeInTheDocument();
+    expect(thread().textContent!.split('Quill said:')).toHaveLength(2);
+  });
+
   it('says the sentence, never the reason code', () => {
     // `chat-run-timeout` is host vocabulary. A reader meeting it on screen is
     // the defect TASK-296 spent a card removing from this surface.

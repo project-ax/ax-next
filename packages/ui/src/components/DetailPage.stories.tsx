@@ -91,7 +91,8 @@ export const LinkBackStatusAndActions: Story = {
   ),
 };
 
-const LONG_TITLE = 'Reconcile every March vendor invoice against its purchase order and flag the ones that don’t match';
+const LONG_TITLE =
+  'Reconcile every March vendor invoice against its purchase order, flag the ones that don’t match, and send the finance team a list of what is still open';
 // A task named after a link: one 123-character token with no spaces, which can't wrap at a word.
 const UNBROKEN_TITLE =
   'https://reports.example.com/finance/2026/q1/vendor-invoices/march/reconciliation-export?format=csv&include=unmatched&page=1';

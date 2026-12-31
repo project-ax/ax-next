@@ -35,15 +35,13 @@
  * `@project-ax/ui` parts only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import {
   Announcer,
   AsyncState,
   Button,
   Card,
   EmptyState,
-  Heading,
-  Inline,
   List,
   ListRow,
   Notice,
@@ -252,14 +250,10 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
   const empty = load === 'ok' && shown.length === 0;
 
   return (
-    <Stack gap="sm">
-      <Inline>
-        <Button type="button" intent="quiet" size="sm" icon={ChevronLeft} onClick={onBack}>
-          Connectors
-        </Button>
-      </Inline>
+    <>
       <Section
         title="Add a connector"
+        back={{ label: 'Connectors', onBack }}
         description={`Pick one your workspace offers. If it needs a sign-in or a key, we add it to ${name} once that’s done.`}
       >
         <TextField
@@ -271,69 +265,74 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
           value={query}
           onChange={setQuery}
         />
-        <Heading>
-          Available
-          {load === 'ok' && (
+        <Section
+          title={
             <>
-              {' '}
-              <Text role="meta" inline>
-                {String(shown.length)}
-              </Text>
+              Available
+              {load === 'ok' && (
+                <>
+                  {' '}
+                  <Text role="meta" inline>
+                    {String(shown.length)}
+                  </Text>
+                </>
+              )}
             </>
+          }
+        >
+          {load === 'loading' && (
+            <AsyncState status="loading" skeleton="rows" loadingLabel="Loading connectors to add" />
           )}
-        </Heading>
-        {load === 'loading' && (
-          <AsyncState status="loading" skeleton="rows" loadingLabel="Loading connectors to add" />
-        )}
-        {load === 'failed' && (
-          <AsyncState
-            status="error"
-            skeleton="rows"
-            loadingLabel="Loading connectors to add"
-            error={{
-              message: 'We couldn’t load what your workspace offers just now.',
-              onRetry: () => setAttempt((n) => n + 1),
-            }}
-          />
-        )}
-        {/* One live region that stays mounted, so an empty result is announced as the search narrows. */}
-        <Announcer>{empty ? emptyTitle : ''}</Announcer>
-        {/* Every available row stays MOUNTED and a search only hides it: a row
-            owns its in-flight sign-in, and unmounting it would quietly cancel
-            one the person is still finishing in the popup. */}
-        {load === 'ok' && (
-          <Card flush>
-            {available.length > 0 && (
-              <List label={`Connectors ${name} can add`}>
-                {available.map((c) => (
-                  <AvailableRow
-                    key={c.id}
-                    hidden={!matchesQuery(c, query)}
-                    connector={c}
-                    agentId={agentId}
-                    agentName={name}
-                    action={actions[c.id] ?? 'checking'}
-                    attaching={attaching.has(c.id)}
-                    problem={problems[c.id] ?? null}
-                    teamAgent={teamAgent}
-                    canSetCredential={!teamAgent || sharedCredentials}
-                    // The callback already added it: re-read, never attach here.
-                    onSignedIn={onAttached}
-                    onSignInSettled={() => void recheckAdded(c.id)}
-                    onAddKey={() => {
-                      const full = details[c.id];
-                      if (full === undefined) return;
-                      setProblem(c.id, null);
-                      setKeying(full);
-                    }}
-                    onAdd={() => void attach(c)}
-                  />
-                ))}
-              </List>
-            )}
-            {shown.length === 0 && <EmptyState title={emptyTitle} />}
-          </Card>
-        )}
+          {load === 'failed' && (
+            <AsyncState
+              status="error"
+              skeleton="rows"
+              loadingLabel="Loading connectors to add"
+              error={{
+                message: 'We couldn’t load what your workspace offers just now.',
+                onRetry: () => setAttempt((n) => n + 1),
+              }}
+            />
+          )}
+          {/* One live region that stays mounted, so an empty result is announced as the search narrows. */}
+          <Announcer>{empty ? emptyTitle : ''}</Announcer>
+          {/* Every available row stays MOUNTED and a search only hides it: a row
+              owns its in-flight sign-in, and unmounting it would quietly cancel
+              one the person is still finishing in the popup. */}
+          {load === 'ok' && (
+            <Card flush>
+              {available.length > 0 && (
+                <List label={`Connectors ${name} can add`}>
+                  {available.map((c) => (
+                    <AvailableRow
+                      key={c.id}
+                      hidden={!matchesQuery(c, query)}
+                      connector={c}
+                      agentId={agentId}
+                      agentName={name}
+                      action={actions[c.id] ?? 'checking'}
+                      attaching={attaching.has(c.id)}
+                      problem={problems[c.id] ?? null}
+                      teamAgent={teamAgent}
+                      canSetCredential={!teamAgent || sharedCredentials}
+                      // The callback already added it: re-read, never attach here.
+                      onSignedIn={onAttached}
+                      onSignInSettled={() => void recheckAdded(c.id)}
+                      onAddKey={() => {
+                        const full = details[c.id];
+                        if (full === undefined) return;
+                        setProblem(c.id, null);
+                        setKeying(full);
+                      }}
+                      onAdd={() => void attach(c)}
+                    />
+                  ))}
+                </List>
+              )}
+              {shown.length === 0 && <EmptyState title={emptyTitle} />}
+            </Card>
+          )}
+        </Section>
         <ConnectorAccessNotice kind="attach" />
         <Text role="caption">Don’t see the one you need? Ask a workspace admin to set it up.</Text>
       </Section>
@@ -349,7 +348,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
           onSave={(keys) => attachWithKeys(keying, keys)}
         />
       )}
-    </Stack>
+    </>
   );
 }
 

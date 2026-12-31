@@ -22,6 +22,14 @@ Every screen in ax-next is built from `@project-ax/ui` (`packages/ui`). The pack
 3. **Compose parts** (patterns.md): `Stack`, `Inline`, `Grid` for layout; `Text` by role for words; `List` + `ListRow` for rows; `Notice` for a message; `AsyncState` for loading, empty and error; `Form` and the field parts for input; `ConfirmAction` for a confirm; `FormDialog` for any other small dialog; `Menu` for row actions; `Icon` for an icon in words.
 4. **Tokens come only through props** (tokens.md).
 
+## The look
+Quiet, few lines, room to breathe. What a page or composite still decides:
+
+- **Space before lines.** A page draws one only with `Divider`, or with `framed` around a picture.
+- **In a composite, never put muted words on a fill.**
+
+The rest is in `packages/ui/DESIGN.md`.
+
 ## The rules (spec §6.3)
 1. One title per page, from the page type; heading levels from `Section` nesting.
 2. One primary action, in the page header. Section actions are secondary or quiet; row actions go in the row's menu.

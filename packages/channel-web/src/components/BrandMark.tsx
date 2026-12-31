@@ -43,7 +43,7 @@ export function BrandMark({ size = 'md' }: BrandMarkProps) {
       <Inline gap="sm">
         {name === 'ax' ? <AxDesignMark /> : null}
         <CustomSection reason="No package part draws a product's name as its mark: Text stops at body size, and a Heading would put the name in the page outline.">
-          <BrandWordmark name={name} tone="brand" dot={name !== 'ax'} />
+          <BrandWordmark name={name} dot={name !== 'ax'} />
         </CustomSection>
       </Inline>
     );
@@ -62,7 +62,7 @@ export function BrandMark({ size = 'md' }: BrandMarkProps) {
         <Image src={src} alt="" size={logo} invert={invert} />
         {size === 'xl' ? (
           <CustomSection reason="No package part draws a product's name as its mark: Text stops at body size, and a Heading would put the name in the page outline.">
-            <BrandWordmark name={name} tone="plain" />
+            <BrandWordmark name={name} />
           </CustomSection>
         ) : (
           <Text role="body-strong">{name}</Text>

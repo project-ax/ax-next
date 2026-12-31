@@ -34,7 +34,7 @@
  * are in the PR body.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
 import type { UserFilesAnswer } from '@/lib/workspace-types';
 import { AgentFiles } from '../AgentFiles';
@@ -340,6 +340,8 @@ describe('the Files tab below md', () => {
 
     const back = await screen.findByRole('button', { name: 'Back' });
     await waitFor(() => expect(document.activeElement).toBe(back));
+    // It heads the file it leads back from.
+    expect(within(screen.getByRole('region', { name: 'notes.md' })).getByRole('button', { name: 'Back' })).toBe(back);
 
     fireEvent.click(back);
 

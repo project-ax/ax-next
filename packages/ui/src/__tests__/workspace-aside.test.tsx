@@ -91,3 +91,25 @@ describe('WorkspacePage titled sheet', () => {
     expect(h.parentElement!.parentElement!.children.length).toBe(2);
   });
 });
+
+describe('WorkspacePage aside: tint and shadow instead of lines', () => {
+  const tokens = (el: Element) => (el.getAttribute('class') ?? '').split(/\s+/);
+  // High contrast drops backgrounds and shadows, so the edge is drawn there and only there.
+  const HIGH_CONTRAST_EDGE = 'forced-colors:ax-border-l';
+
+  it('a column sits on the rail tint, with no line', () => {
+    render(column({ label: 'Files', content: <p>r</p> }));
+    const aside = screen.getByRole('complementary', { name: 'Files' });
+    expect(tokens(aside)).toContain('ax-bg-canvas');
+    expect(tokens(aside).filter((c) => /^ax-border-[tblr]$/.test(c))).toEqual([]);
+    expect(tokens(aside)).toContain(HIGH_CONTRAST_EDGE);
+  });
+
+  it('a sheet over the page has the shadow only, no line', () => {
+    render(column({ label: 'Files', presentation: 'sheet', onClose: vi.fn(), content: <p>r</p> }));
+    const dialog = screen.getByRole('dialog', { name: 'Files panel' });
+    expect(tokens(dialog)).toEqual(expect.arrayContaining(['ax-bg-surface', 'ax-shadow-overlay']));
+    expect(tokens(dialog).filter((c) => /^ax-border-[tblr]$/.test(c))).toEqual([]);
+    expect(tokens(dialog)).toContain(HIGH_CONTRAST_EDGE);
+  });
+});

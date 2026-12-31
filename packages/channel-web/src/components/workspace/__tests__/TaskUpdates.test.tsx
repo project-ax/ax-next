@@ -325,7 +325,9 @@ describe('TaskUpdates (TASK-910)', () => {
     it('someone else’s reply says so', () => {
       renderThread([], [reply({ byYou: false })]);
       // A label, not a status: the plain badge, same as "You".
-      expect(screen.getByText('Someone else').parentElement).toHaveClass('ax-bg-surface-raised');
+      const badge = screen.getByText('Someone else').parentElement!;
+      expect(badge).toHaveClass('ax-text-fg-muted');
+      expect(badge.className).not.toMatch(/ax-bg-/);
       expect(screen.queryByText('You')).toBeNull();
     });
 

@@ -50,14 +50,14 @@ export interface TextFieldProps extends FieldBaseProps {
 // The box is the field's look; the input inside it is bare. It rings only while the input has focus (focus-control),
 // so the action's own ring never sits inside a second one. 44px tall below md, a touch target like the buttons.
 const BOX =
-  'ax-box-border ax-flex ax-w-full ax-min-w-none ax-items-center ax-gap-sm ax-rounded-sm ax-border ax-border-solid ' +
+  'ax-box-border ax-flex ax-w-full ax-min-w-none ax-items-center ax-gap-sm ax-rounded-md ax-border ax-border-solid ' +
   'ax-bg-surface-raised ax-pl-md ax-min-h-touch md:ax-min-h-control-md ' +
   'focus-control:ax-outline focus-control:ax-outline-2 focus-control:ax-outline-offset-2 focus-control:ax-outline-line-ring';
 const ICON = 'ax-h-lg ax-w-lg ax-shrink-0 ax-text-fg-muted';
 // search-no-cancel: a search field's clear glyph would sit beside the action (two X's). Harmless on other types.
 const INPUT =
   'ax-box-border ax-m-none ax-min-w-none ax-flex-1 ax-self-stretch ax-border-0 ax-bg-transparent ax-p-none ' +
-  'ax-text-body ax-text-fg placeholder:ax-text-fg-muted focus:ax-outline-none ax-search-no-cancel ' +
+  'ax-text-body-touch ax-text-fg placeholder:ax-text-fg-muted focus:ax-outline-none ax-search-no-cancel ' +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 
 /** A single-line text input with its label, description and error. */

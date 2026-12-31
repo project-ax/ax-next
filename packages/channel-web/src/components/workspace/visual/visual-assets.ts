@@ -10,24 +10,14 @@
 // Pins (exact, in package.json devDependencies): chart.js 4.5.1,
 // html-to-image 1.11.13. `ax-vendor/*` is resolved by `vendor-aliases.ts`.
 //
-// The Inter subsets are cut from the app's own TTFs in public/fonts with
-// fonttools 4.61.1 (Latin + punctuation, arrows, math, geometric shapes):
-//
-//   for w in regular:400 medium:500 semibold:600; do
-//     pyftsubset "packages/channel-web/public/fonts/inter-${w%%:*}.ttf" \
-//       --unicodes='U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+2070-209F,U+20AC,U+2122,U+2190-2199,U+2212,U+2215,U+2248,U+2260,U+2264-2265,U+25A0-25FF' \
-//       --layout-features='*' --flavor=woff \
-//       --output-file="packages/channel-web/src/components/workspace/visual/fonts/inter-${w##*:}-latin.woff"
-//   done
+// The font is the app's own Latin file (public/fonts, Libre Franklin from
+// @fontsource-variable/libre-franklin 6.0.2, OFL-1.1), one variable face for
+// every weight. It's copied here, byte for byte, so the build can inline it.
 import chartSource from 'ax-vendor/chart.umd.min.js?raw';
 import htmlToImageSource from 'ax-vendor/html-to-image.js?raw';
-import inter400 from './fonts/inter-400-latin.woff?inline';
-import inter500 from './fonts/inter-500-latin.woff?inline';
-import inter600 from './fonts/inter-600-latin.woff?inline';
+import libreFranklin from './fonts/libre-franklin-latin.woff2?inline';
 import { FRAME_RUNTIME_SOURCE } from './frame-runtime-source';
 import type { VisualAssets } from './visual-doc';
-
-type FontWeight = 400 | 500 | 600;
 
 /** Library sources in load order: chart.js UMD, then html-to-image UMD. */
 export const VISUAL_LIBRARY_SOURCES: readonly string[] = Object.freeze([
@@ -35,22 +25,13 @@ export const VISUAL_LIBRARY_SOURCES: readonly string[] = Object.freeze([
   htmlToImageSource,
 ]);
 
-export const INTER_FONT_URLS: Readonly<Record<FontWeight, string>> = Object.freeze({
-  400: inter400,
-  500: inter500,
-  600: inter600,
-});
+export const LIBRE_FRANKLIN_FONT_URL: string = libreFranklin;
 
-export function fontFaceCss(urls: Readonly<Record<FontWeight, string>>): string {
-  return ([400, 500, 600] as const)
-    .map(
-      (w) =>
-        `@font-face{font-family:'Inter';font-style:normal;font-weight:${w};font-display:block;src:url(${urls[w]}) format('woff')}`,
-    )
-    .join('');
+export function fontFaceCss(url: string): string {
+  return `@font-face{font-family:'Libre Franklin';font-style:normal;font-weight:100 900;font-display:block;src:url(${url}) format('woff2')}`;
 }
 
-export const VISUAL_FONT_FACE_CSS: string = fontFaceCss(INTER_FONT_URLS);
+export const VISUAL_FONT_FACE_CSS: string = fontFaceCss(LIBRE_FRANKLIN_FONT_URL);
 
 export const DEFAULT_VISUAL_ASSETS: VisualAssets = Object.freeze({
   fontFaceCss: VISUAL_FONT_FACE_CSS,

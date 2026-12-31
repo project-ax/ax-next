@@ -76,7 +76,7 @@ export const TaskReadingBlock = defineComposite({
           <Inline wrap gap="md">
             {/* Not Inline: this group must shrink (min-width 0) so a long unbroken label wraps instead of widening the page. */}
             <p className="ax-flex ax-min-w-none ax-items-baseline ax-gap-sm">
-              <span className="ax-text-title ax-text-fg ax-tabular-nums">{formatReading(reading.value)}</span>
+              <span className="ax-text-title ax-text-fg">{formatReading(reading.value)}</span>
               <span className="ax-min-w-none ax-break-words">
                 <Text role="meta" inline>
                   {reading.label}

@@ -6,12 +6,14 @@ import { Heading } from '../components/Heading.js';
 import { IconButton } from '../components/IconButton.js';
 import { Notice } from '../components/Notice.js';
 import { Text } from '../components/Text.js';
+import { ColumnGapContext } from './column-gap.js';
 import { cx } from './cx.js';
 import { FIELDSET } from './FieldsetFrame.js';
 import { FOCUSABLE } from './focusable.js';
 import { captureOpener, restoreOpener } from './opener.js';
 import { useTabStopWhileScrolling } from './scroll-stop.js';
-import { FOCUS_RING } from './focus.js';
+import { OVERLAY, OVERLAY_PANEL } from './overlay.js';
+import { TightRowContext } from './tight-row.js';
 
 /** What a failed request shows: a string is a danger Notice (role alert); `{ tone: 'info' }` is a quiet one (role status). */
 export type DialogFailure = string | { message: string; tone: 'info' };
@@ -204,29 +206,30 @@ export function useDialogRequest({ controlled, errorMessage, failureFocus }: Dia
   return { open, onOpenChange, pending, failure, run, parts };
 }
 
-// Overlay (scrim) doubles as the centering container; Content sits inside it (Radix's scrollable-overlay layout).
-// There is no scrim token: the canvas color at 80% darkens in dark mode and washes out in light mode.
-const OVERLAY = 'ax-fixed ax-inset-none ax-z-50 ax-flex ax-items-center ax-justify-center ax-overflow-y-auto ax-bg-canvas/80 ax-p-md';
+// The overlay (scrim) doubles as the centering container; Content sits inside it (Radix's scrollable-overlay layout).
+const CENTERING = cx(OVERLAY, 'ax-flex ax-items-center ax-justify-center ax-overflow-y-auto ax-p-md');
 // At most the viewport's height, less the overlay's padding: the title and the footer stay put and the body scrolls.
 // border-box, so the width and height caps include the padding and border: on a phone it fits inside the overlay.
-// The sides pad at md, and every part pads xs more: the scrolling region needs that room inside it so a field's focus
-// ring (2px out, 2px wide) isn't clipped, and the title, the failure and the footer line up with it.
-const CONTENT =
-  'ax-box-border ax-flex ax-max-h-dialog ax-w-full ax-flex-col ax-gap-md ax-rounded-lg ax-border ax-border-solid ax-border-line-border ' +
-  'ax-bg-overlay ax-px-md ax-py-lg ax-shadow-overlay focus:ax-outline-none';
+// The box pads no sides: every part pads its own. The scrolling region clips what sticks out of it, so it needs its room
+// inside: a list reaches 12px past its column on both sides, and a field's focus ring 4px.
+const CONTENT = cx(
+  OVERLAY_PANEL,
+  'ax-box-border ax-flex ax-max-h-dialog ax-w-full ax-flex-col ax-gap-md ax-py-lg focus:ax-outline-none',
+);
 const WIDTH: Record<DialogSize, string> = {
   narrow: 'ax-max-w-narrow',
   form: 'ax-max-w-form',
   content: 'ax-max-w-content',
 };
 // A person's name, a host or a skill id can be one long token: it breaks rather than widening the dialog.
-const PART = 'ax-min-w-none ax-break-words ax-px-xs';
+const PART = 'ax-min-w-none ax-break-words ax-px-lg';
 // The form spans the body, the failure and the footer, and shrinks with the content so the region inside can scroll.
 const FORM = 'ax-m-none ax-flex ax-min-h-none ax-flex-col ax-gap-md';
-// min-h-none lets the region shrink below its content in the column, so it scrolls instead of pushing the footer off.
+// min-h-none lets the region shrink below its content in the column, so it scrolls instead of pushing the footer off. It
+// is as wide as the box, so its own focus ring is drawn inside it.
 const REGION =
-  'ax-flex ax-min-h-none ax-min-w-none ax-flex-col ax-gap-md ax-overflow-y-auto ax-break-words ax-p-xs ' +
-  FOCUS_RING;
+  'ax-flex ax-min-h-none ax-min-w-none ax-flex-col ax-gap-md ax-overflow-y-auto ax-break-words ax-px-lg ax-py-xs ' +
+  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-inset focus-visible:ax-outline-line-ring';
 const BODY = 'ax-flex ax-min-w-none ax-flex-col ax-gap-md';
 
 // While it overflows it is a Tab stop (useTabStopWhileScrolling), so a keyboard can scroll it. Its own component, so
@@ -340,7 +343,7 @@ export function DialogShell({
       </div>
     );
   const lower = (
-    <>
+    <TightRowContext.Provider value={false}>
       {description || children ? (
         <ScrollRegion>
           {description ? (
@@ -352,16 +355,18 @@ export function DialogShell({
           ) : null}
           {children ? (
             <fieldset ref={parts.body} disabled={pending} className={FIELDSET}>
-              <div className={BODY}>{children}</div>
+              <div className={BODY}>
+                <ColumnGapContext.Provider value="md">{children}</ColumnGapContext.Provider>
+              </div>
             </fieldset>
           ) : null}
         </ScrollRegion>
       ) : null}
       {failureNotice}
-      <div ref={parts.footer} className="ax-px-xs">
+      <div ref={parts.footer} className="ax-px-lg">
         {footer}
       </div>
-    </>
+    </TightRowContext.Provider>
   );
 
   return (
@@ -372,7 +377,7 @@ export function DialogShell({
         </Dialog.Trigger>
       ) : null}
       <Dialog.Portal>
-        <Dialog.Overlay className={OVERLAY}>
+        <Dialog.Overlay className={CENTERING}>
           <Dialog.Content
             ref={(el) => {
               // Kept after unmount: the close handler runs a tick later and still asks whether focus was inside it.

@@ -62,11 +62,15 @@ const INLINE_CODE = `${CODE_TYPE} ax-rounded-sm ax-bg-muted ax-px-xs`;
 // focusable on its own, and axe (scrollable-region-focusable, serious) flags one that isn't. While it fits it isn't, so a
 // long transcript doesn't gain a Tab stop per code block.
 const SCROLLS = `ax-overflow-x-auto ${FOCUS_RING}`;
-const PRE = `${SCROLLS} ax-box-border ax-rounded-md ax-border ax-border-solid ax-border-line-border ax-bg-muted ax-p-md ${CODE_TYPE}`;
+// The border is transparent: high contrast, which drops the fill, shows it.
+const PRE = `${SCROLLS} ax-box-border ax-rounded-md ax-border ax-border-solid ax-border-transparent ax-bg-muted ax-p-md ${CODE_TYPE}`;
 const TABLE = 'ax-border-collapse';
+// The outer cells pad nothing, so the table lines up with the words around it. Its scroller clips what sticks out, so it
+// reaches 4px further and pads as much, for the focus ring of a link in one of them.
+const TABLE_BOX = `${SCROLLS} -ax-mx-xs ax-mb-md ax-px-xs last:ax-mb-none`;
 // A cell keeps its words whole (break-words, overriding the root's break-anywhere), so a wide table scrolls instead of
 // breaking every word to squeeze into the column.
-const CELL = 'ax-border ax-border-solid ax-border-line-soft ax-px-sm ax-py-xs ax-align-top ax-break-words';
+const CELL = 'ax-px-sm first:ax-ps-none last:ax-pe-none ax-py-xs ax-align-top ax-break-words';
 const ALIGN = new Map([
   ['left', 'ax-text-left'],
   ['center', 'ax-text-center'],
@@ -160,7 +164,7 @@ function CodeBlock({ children }: ChildrenOnly) {
 function ScrollingTable({ children }: ChildrenOnly) {
   const [ref, tabIndex] = useTabStopWhileScrolling<HTMLDivElement>();
   return (
-    <div ref={ref} tabIndex={tabIndex} className={cx(GAP, SCROLLS)}>
+    <div ref={ref} tabIndex={tabIndex} className={TABLE_BOX}>
       <table className={TABLE}>{children}</table>
     </div>
   );
@@ -184,7 +188,7 @@ function components(): Components {
       // GFM alignment arrives as style.textAlign (hast-util-to-jsx-runtime); this package never ships a style attribute.
       const align = typeof style?.textAlign === 'string' ? ALIGN.get(style.textAlign) : undefined;
       return (
-        <Tag dir="auto" className={cx(CELL, align ?? 'ax-text-start', Tag === 'th' && 'ax-font-semibold')}>
+        <Tag dir="auto" className={cx(CELL, align ?? 'ax-text-start', Tag === 'th' && 'ax-text-body-strong')}>
           {children}
         </Tag>
       );

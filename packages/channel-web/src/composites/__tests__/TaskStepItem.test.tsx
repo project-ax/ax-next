@@ -44,6 +44,12 @@ describe('TaskStepItem', () => {
     expect(li).not.toHaveAttribute('aria-busy');
   });
 
+  // A List reaches 12px past its column on both sides, so what sits straight in one pads as much.
+  it('pads its sides as a ListRow does', () => {
+    renderItem({});
+    expect(screen.getByRole('listitem')).toHaveClass('ax-px-md');
+  });
+
   it('draws hostile words as text: no markup, and no attribute built from them', () => {
     const { container } = renderItem({ text: HOSTILE, addedBy: 'Quill', textId: 'w1' });
     const shown = screen.getByText(HOSTILE);

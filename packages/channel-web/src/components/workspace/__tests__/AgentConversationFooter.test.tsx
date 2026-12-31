@@ -104,6 +104,8 @@ describe('AgentConversation — the footer under the transcript', () => {
     renderConversation({ grants: [hostGrant] });
     const box = screen.getByTestId('thread-grants');
     expect(box).toHaveClass('ax-overflow-y-auto', 'ax-max-h-composer');
+    // A list reaches 12px past its column on both sides, and a box that scrolls cuts off what sticks out of it.
+    expect(box).toHaveClass('-ax-mx-md', 'ax-px-md');
     expect(within(box).getByRole('list', { name: 'Waiting on you in this chat' })).toBeInTheDocument();
   });
 

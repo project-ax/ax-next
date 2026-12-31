@@ -43,6 +43,14 @@ describe('Avatar', () => {
     expect(new Set(sizes).size).toBe(4);
     expect(sizes.every(Boolean)).toBe(true);
   });
+
+  // Muted words on this fill are under 4.5:1 on a dark menu, so the initials take the text colour.
+  it('has one look: the fill, the text colour, no outline', () => {
+    const { container } = render(<Avatar name="Quill Bot" />);
+    const cls = container.firstElementChild!.className.split(' ');
+    expect(cls).toEqual(expect.arrayContaining(['ax-bg-fill', 'ax-text-fg']));
+    expect(cls.filter((c) => c.startsWith('ax-border'))).toEqual([]);
+  });
 });
 
 describe('KeyValueList', () => {
@@ -61,23 +69,18 @@ describe('KeyValueList', () => {
     expect(kids).toEqual(['DT:Owner', 'DD:Vinay', 'DT:Created', 'DD:Today']);
   });
 
-  it('draws visible dividers between rows only (border-t + border-solid after the first)', () => {
+  it('draws no line between rows', () => {
     const { container } = render(
       <KeyValueList
         items={[
           { label: 'a', value: '1' },
           { label: 'b', value: '2' },
-          { label: 'c', value: '3' },
         ]}
       />,
     );
     const rows = Array.from(container.querySelectorAll('dl > div'));
-    expect(rows[0]?.className).not.toContain('ax-border-t');
-    for (const row of rows.slice(1)) {
-      expect(row.className).toContain('ax-border-t');
-      expect(row.className).toContain('ax-border-solid');
-      expect(row.className).toContain('ax-border-0');
-    }
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.className).not.toContain('ax-border');
   });
 
   it('lets a long label wrap too', () => {
@@ -184,12 +187,26 @@ describe('Card and InsetBlock', () => {
     expect(named.current).toBe(screen.getByRole('region', { name: 'Details' }));
   });
 
-  it('flush drops padding; padded Card has it', () => {
+  it('a card has no box: no fill, corners, outline, shadow or side padding', () => {
+    for (const flush of [false, true]) {
+      const { container, unmount } = render(<Card flush={flush}>x</Card>);
+      const cls = container.firstElementChild!.className.split(' ');
+      expect(cls.filter((c) => /ax-(bg|rounded|border|shadow|px|pl|pr|p)(-|$)/.test(c))).toEqual([]);
+      unmount();
+    }
+  });
+
+  it('a padded card keeps 8px above and below; flush has none', () => {
     const a = render(<Card flush>x</Card>);
-    expect(a.container.firstElementChild?.className).not.toContain('ax-p-lg');
+    expect(a.container.firstElementChild!.className).not.toMatch(/ax-p[tby]?-/);
     a.unmount();
     const b = render(<Card>x</Card>);
-    expect(b.container.firstElementChild?.className).toContain('ax-p-lg');
+    expect(b.container.firstElementChild!.className.split(' ')).toContain('ax-py-sm');
+  });
+
+  it('a flush card cuts nothing off', () => {
+    const { container } = render(<Card flush>rows</Card>);
+    expect(container.firstElementChild!.className).not.toContain('ax-overflow-hidden');
   });
 });
 

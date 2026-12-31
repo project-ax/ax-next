@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { SpaceToken } from '../foundation/tokens.js';
+import { ColumnGapContext } from '../internal/column-gap.js';
 import { cx } from '../internal/cx.js';
 import { GAP } from '../internal/maps.js';
 
@@ -31,7 +32,7 @@ const JUSTIFY: Record<Justify, string> = {
 export function Inline({ gap = 'sm', align = 'center', justify = 'start', wrap, id, children }: InlineProps) {
   return (
     <div id={id} className={cx('ax-flex ax-flex-row', GAP[gap], ALIGN[align], JUSTIFY[justify], wrap && 'ax-flex-wrap')}>
-      {children}
+      <ColumnGapContext.Provider value="section">{children}</ColumnGapContext.Provider>
     </div>
   );
 }

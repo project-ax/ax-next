@@ -46,10 +46,13 @@ export interface TaskStepItemProps {
 
 // Dimmed while `aria-busy`: the dim follows the state. The bare half-opacity class would be re-emitted after ui.css and
 // beat the package's responsive opacity classes (composites-css.test.ts), so it rides on the aria-busy variant.
-const ROW = 'ax-flex ax-min-w-none ax-items-start ax-gap-sm aria-busy:ax-opacity-50';
-// As tall as the first line of words (24px plus the words' 4px above), so the box sits on it. A picture in it takes the
-// muted colour; a checkbox draws in its own.
-const BOX = 'ax-flex ax-h-xl ax-shrink-0 ax-items-center ax-box-content ax-py-xs ax-text-fg-muted';
+// It sits straight in a package `List`, which reaches past its column by what a row pads.
+const ROW = 'ax-flex ax-min-w-none ax-items-start ax-gap-sm ax-px-md aria-busy:ax-opacity-50';
+// As tall as the first line of words with the room above it, so the box sits on it. A picture in it takes the muted
+// colour; a checkbox draws in its own. On a phone the options button is 44px tall, so there is more room above: the box,
+// the first line and the button share a middle.
+const BOX = 'ax-flex ax-h-xl ax-shrink-0 ax-items-center ax-box-content max-md:ax-py-sm md:ax-py-xs ax-text-fg-muted';
+const COLUMN = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col max-md:ax-py-sm md:ax-py-xs';
 // The ring and rounding are Text's landing ones (a Tab stop here, not a landing).
 const WORDS =
   'ax-rounded-sm focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
@@ -93,7 +96,7 @@ export const TaskStepItem = defineComposite({
     return (
       <li aria-busy={busy || undefined} className={ROW}>
         <div className={BOX}>{box}</div>
-        <div className="ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-py-xs">
+        <div className={COLUMN}>
           {tip ? (
             <Tooltip label={`added by ${addedBy}`} side="bottom" repeatsName>
               {words}

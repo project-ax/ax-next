@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ColumnGapContext } from '../internal/column-gap.js';
 import { FullScreenFrame } from '../internal/full-screen.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
 import { PageHeader, type PageHeaderProps } from '../internal/PageHeader.js';
@@ -22,7 +23,9 @@ export function BasePage({ title, description, primaryAction, children }: BasePa
       <div className={COLUMN}>
         <PageHeader title={title} description={description} primaryAction={primaryAction} sticky={false} />
         <HeadingLevelContext.Provider value={2}>
-          <div className={BODY}>{children}</div>
+          <div className={BODY}>
+            <ColumnGapContext.Provider value="lg">{children}</ColumnGapContext.Provider>
+          </div>
         </HeadingLevelContext.Provider>
       </div>
     </FullScreenFrame>

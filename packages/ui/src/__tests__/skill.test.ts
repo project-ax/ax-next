@@ -21,6 +21,12 @@ describe('the ax-ui skill', { timeout: 60_000 }, () => {
     }
   });
 
+  it('tokens.md says the phone size of each type role', () => {
+    const tokens = read('references/tokens.md');
+    expect(tokens).toMatch(/^\| `body` \| `size` \| `13px` \| `14px` \|/m);
+    expect(tokens).toMatch(/^\| `title` \| `size` \| `18px` \| `18px` \|/m);
+  });
+
   it('every public component is in exactly one reference', () => {
     const headings = ['archetypes.md', 'patterns.md'].flatMap((file) =>
       [...read(`references/${file}`).matchAll(/^### (\S+)$/gm)].map((m) => m[1]),

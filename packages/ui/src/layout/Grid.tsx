@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { SpaceToken } from '../foundation/tokens.js';
+import { ColumnGapContext } from '../internal/column-gap.js';
 import { cx } from '../internal/cx.js';
 import { GAP } from '../internal/maps.js';
 
@@ -46,7 +47,7 @@ export function Grid({ columns, gap = 'md', id, children }: GridProps) {
   const lg = 'lg' in c ? c.lg : undefined;
   return (
     <div id={id} className={cx('ax-grid', GAP[gap], BASE[c.base], md && MD[md], lg && LG[lg])}>
-      {children}
+      <ColumnGapContext.Provider value="section">{children}</ColumnGapContext.Provider>
     </div>
   );
 }

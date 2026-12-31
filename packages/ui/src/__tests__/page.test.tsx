@@ -672,6 +672,17 @@ describe('WorkspacePage aside and compact header', () => {
     expect(h1.className).toMatch(/ax-truncate/);
   });
 
+  it('a compact header has no line under it; it keeps the page colour', () => {
+    const { container } = render(
+      <WorkspacePage title="Quill" body="fill" density="compact">
+        x
+      </WorkspacePage>,
+    );
+    const header = container.querySelector('header')!;
+    expect(header.className).not.toMatch(/ax-border/);
+    expect(header.classList.contains('ax-bg-surface')).toBe(true);
+  });
+
   it('a compact header shows no description', () => {
     render(
       <WorkspacePage title="Q" density="compact" description="hidden">

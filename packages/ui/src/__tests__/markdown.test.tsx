@@ -197,6 +197,38 @@ describe('Markdown: rendering', () => {
     ]);
   });
 
+  it('a table has no grid; its header is medium weight', () => {
+    const { container } = render(<Markdown text={'| a | b |\n|---|---|\n| 1 | 2 |'} />);
+    const cls = (el: Element) => el.className.split(' ');
+    for (const el of container.querySelectorAll('table, th, td')) {
+      expect(cls(el).filter((c) => /^ax-border(-|$)/.test(c) && c !== 'ax-border-collapse')).toEqual([]);
+    }
+    for (const th of container.querySelectorAll('th')) expect(cls(th)).toContain('ax-text-body-strong');
+    for (const td of container.querySelectorAll('td')) expect(cls(td)).not.toContain('ax-text-body-strong');
+  });
+
+  it('a code block has an outline only in high contrast, which drops its fill', () => {
+    const { container } = render(<Markdown text={'```\nx\n```'} />);
+    const cls = container.querySelector('pre')!.className.split(' ');
+    expect(cls).toEqual(expect.arrayContaining(['ax-bg-muted', 'ax-border', 'ax-border-solid', 'ax-border-transparent']));
+  });
+
+  it('a quote keeps its mark and a rule its line', () => {
+    const { container } = render(<Markdown text={'> said\n\n---\n\nafter'} />);
+    expect(container.querySelector('blockquote')!.className).toContain('ax-border-s-2');
+    expect(container.querySelector('hr')!.className).toContain('ax-border-t');
+  });
+
+  // The words of the first column start where the paragraph above does, whichever way the reply reads.
+  it('the outer cells of a table pad nothing on their outer side', () => {
+    const { container } = render(<Markdown text={'| a | b |\n| - | - |\n| 1 | 2 |'} />);
+    const cells = [...container.querySelectorAll('th, td')];
+    expect(cells).toHaveLength(4);
+    for (const cell of cells) {
+      expect(cell.className.split(' ')).toEqual(expect.arrayContaining(['ax-px-sm', 'first:ax-ps-none', 'last:ax-pe-none']));
+    }
+  });
+
   it('puts no style attribute on aligned table cells', () => {
     const { container } = render(<Markdown text={'| a |\n|:-:|\n| b |'} />);
     expect(container.querySelector('[style]')).toBeNull();
