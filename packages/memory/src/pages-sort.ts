@@ -90,7 +90,8 @@ const PLANT_PAGE = { id: '', name: 'Office plant', sentences: [{ text: 'The offi
  * calls allow, or because nobody got to them. That ends: a pass that gets to its
  * end has given at least one of them a place, or checked one a person typed. Or
  * something went from a thing while it was written, and it is to be written again.
- * That takes a new change each time.
+ * That takes a new change each time. Or the check cost a thing its name. The next
+ * pass parts it before anything else, and then it has none to lose.
  *
  * The counts are for the log: memories with a new place, and things written.
  */
@@ -121,7 +122,11 @@ async function sortAll(pass: Pass): Promise<void> {
   await file(pass, await homesFor(pass, onPage));
   await putAside(pass, offPage);
 
-  const toWrite = new Set(workIn(pass.doc, pass.rows).toWrite);
+  const left = workIn(pass.doc, pass.rows);
+  // What was private took a word of its thing's name along. Until the next pass that is on no page, and somebody has just
+  // corrected a line of it.
+  if (left.toPart.length > 0) pass.more = true;
+  const toWrite = new Set(left.toWrite);
   const others = pass.doc.things.filter((thing) => !toWrite.has(thing.id) && ownIn(thing).some((id) => passed.has(id)));
   // A few at a time. What a pass has written when it stops, no other looks at.
   for (const things of chunksOf([...others.map(({ id }) => id), ...toWrite], THINGS_TO_LOOK_AT)) {

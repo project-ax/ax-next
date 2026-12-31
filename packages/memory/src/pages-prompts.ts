@@ -1,7 +1,7 @@
 import { firstHiddenCharacter, hiddenCharacters } from '@ax/core/surface-text';
 
 import type { ExportFact } from './export-render.js';
-import { memberKeyId, subjectText } from './member-names.js';
+import { subjectText } from './member-names.js';
 import { isTold, type Written } from './pages-doc.js';
 import { SMALL_WORDS, withPlainNumbers } from './pages-names.js';
 import { topicsFor, type PagesAudience, type TopicId } from './pages-topics.js';
@@ -29,6 +29,8 @@ export interface Reader {
   audience: PagesAudience;
   /** Their name, on an agent of their own. Not used on a shared one. */
   person?: string;
+  /** What a memory about them is about, on an agent of their own. Any other person's key is somebody else's. */
+  self?: string;
   today: Date;
   /** How each other person's key reads, from `memberLabels`. */
   labels: ReadonlyMap<string, string>;
@@ -185,12 +187,14 @@ function topicName(topic: TopicId): string {
   return topicsFor('own').find(({ id }) => id === topic)!.name;
 }
 
-/** Empty for the agent itself and for the person whose agent it is. Anyone else is their label, never an id. */
+/**
+ * Empty for the agent itself and for the person whose agent it is. Anyone else
+ * is their label, never an id: an agent that was shared once can still have
+ * memories about others, and without a subject they would read as "You".
+ */
 function aboutOf(note: ExportFact, who: Reader): string {
-  if (isTold(note)) return '';
-  const label = who.labels.get(note.about);
-  if (label !== undefined) return label;
-  return who.audience === 'own' && memberKeyId(note.about) !== undefined ? '' : subjectText(note.about, undefined);
+  if (isTold(note) || note.about === who.self) return '';
+  return who.labels.get(note.about) ?? subjectText(note.about, undefined);
 }
 
 /** What a note says, as the model reads it. */

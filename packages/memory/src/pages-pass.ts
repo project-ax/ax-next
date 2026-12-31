@@ -10,6 +10,7 @@ import {
   pageRows,
   placesIn,
   readPagesDoc,
+  unforgot,
   without,
   type PageRows,
   type PagesDoc,
@@ -17,6 +18,7 @@ import {
 import { askEach, MOST_CALLS, type Prompt, type Reader } from './pages-prompts.js';
 import { pagesAudience } from './pages-topics.js';
 import { isRecord } from './snapshots.js';
+import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 
 /**
  * What every step of a pass (`pages-sort.ts`) works with: the memories from its
@@ -103,11 +105,14 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
   const rowsNow = async (): Promise<PageRows> => pageRows(await readAllRows(bus, ctx, access));
   const rows = await rowsNow();
   const erased = new Set(before === undefined ? [] : idsIn(before).filter((id) => !rows.all.has(id)));
+  // Taken back once, and in use again without a word to the document: its save failed, or an older version did it. It
+  // would be new in every pass, and never get a place.
+  const back = before?.undone.filter((id) => rows.live.has(id)) ?? [];
   // Also when nothing was erased: a name that doesn't stand goes. And before any call: what is
   // forgotten after these rows were read would leave its thing, and lose its words with it.
   const doc = await save((now) => {
     const isGone = before !== undefined && now?.audience !== audience;
-    return isGone ? undefined : without(pagesFor(audience, now), erased, rows);
+    return isGone ? undefined : without(unforgot(pagesFor(audience, now), back), erased, rows);
   });
   if (doc === undefined) return undefined;
 
@@ -117,7 +122,13 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
   const pass: Pass = {
     rows,
     rowsNow,
-    who: { audience, today: deps.now(), labels, ...(person === undefined ? {} : { person }) },
+    who: {
+      audience,
+      today: deps.now(),
+      labels,
+      ...(person === undefined ? {} : { person }),
+      ...(audience === 'own' ? { self: rewriteSpeaker(SPEAKER_SUBJECT, access.userId) } : {}),
+    },
     doc,
     more: false,
     filed: 0,

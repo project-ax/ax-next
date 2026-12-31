@@ -1598,6 +1598,27 @@ describe('what someone changes while a pass is out wins', () => {
   });
 });
 
+it('a memory that was taken back and is in use again gets its place, though nobody could write that down', async () => {
+  const w = await world(FELLSIDE);
+  await w.sort();
+  w.know('in May', { page: CUSTOMER, thing: 'Fellside' });
+  const out = await w.correct(['March'], 'in May');
+  await w.undo(out);
+  const [id] = out.saved.map((one) => one.id);
+  expect((await w.doc())!.undone).toEqual([id]);
+  // The store has it back, and the document wasn't told.
+  await w.h.bus.call('memory:facts:reinstate', w.ctx, { ids: [id] });
+  expect(await w.sort()).toMatchObject({ more: false, filed: 1 });
+  expect((await w.doc())!.undone).toEqual([]);
+  expect((await w.page()).Fellside).toContain('About in May.');
+  // One that is still taken back stays there, or it would be in Recently forgotten.
+  await w.h.uncorrect(undoOf(await w.correct(['Maria'], 'in May')));
+  const { undone } = (await w.doc())!;
+  expect(undone).toHaveLength(1);
+  await w.sort();
+  expect((await w.doc())!.undone).toEqual(undone);
+});
+
 describe('what a person typed', () => {
   const typed = async (page: string, text = 'It renews in May.') => {
     const w = await world(FELLSIDE);
@@ -1606,6 +1627,30 @@ describe('what a person typed', () => {
     await w.correct(['March'], text);
     return { w, calls: w.calls() };
   };
+
+  it('gives its thing a new name in the next pass, at once, when it was private and had the name from there', async () => {
+    const w = await world([
+      ['harrow | plan | a takeover', CUSTOMER, 'Harrow takeover'],
+      ['harrow | contact | Maria', CUSTOMER, 'Harrow takeover'],
+      ['harrow | seats | twelve', CUSTOMER, 'Harrow takeover'],
+    ]);
+    await w.sort();
+    // Since then its name has to be in what the page shows.
+    await w.h.forget({ ids: [await w.idOf('twelve')] });
+    const text = 'The takeover makes Priya ill.';
+    w.know(text, { page: 'private', thing: 'Harrow takeover' });
+    await w.correct(['a takeover'], text);
+    expect(await w.page()).toEqual({ 'Harrow takeover': [text, 'About Maria.'] });
+    w.know('Maria', { page: CUSTOMER, thing: 'Harrow' });
+    expect(await w.sort()).toMatchObject({ more: true });
+    expect(await w.page()).toEqual({});
+    // The private one has its place again too, on no page.
+    expect(await w.sort()).toMatchObject({ more: false, filed: 2 });
+    expect(await w.page()).toEqual({ Harrow: ['About Maria.'] });
+    const calls = w.calls();
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(w.calls()).toBe(calls);
+  });
 
   it('is off the page when it is private', async () => {
     const { w } = await typed('private');

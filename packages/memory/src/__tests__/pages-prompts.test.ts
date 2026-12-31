@@ -23,7 +23,7 @@ import {
 import { row } from './pages-harness.js';
 
 const TODAY = new Date('2026-12-21T23:30:00.000Z');
-const OWN: Reader = { audience: 'own', person: 'Sam Rivera', today: TODAY, labels: new Map() };
+const OWN: Reader = { audience: 'own', person: 'Sam Rivera', self: 'user:user-sam', today: TODAY, labels: new Map() };
 const SHARED: Reader = { audience: 'shared', today: TODAY, labels: new Map([['user:user-bob', 'Bob']]) };
 
 const HARROW = { name: 'Harrow', topic: 'customers' } as const;
@@ -254,7 +254,9 @@ describe('text that isn’t ours', () => {
     for (const user of prompts({ ...SHARED, labels: new Map() })) {
       expect(user).toContain('[1] 2026-12-01 a teammate: covers: support');
     }
-    for (const user of prompts(OWN)) expect(user).toContain('[1] 2026-12-01 covers: support');
+    // From the time when their agent was shared. Without a subject it would be theirs: "You cover support."
+    for (const user of prompts(OWN)) expect(user).toContain('[1] 2026-12-01 a teammate: covers: support');
+    for (const user of prompts({ ...OWN, self: 'user:user-bob' })) expect(user).toContain('[1] 2026-12-01 covers: support');
     for (const user of [...prompts(SHARED), ...prompts(OWN)]) expect(user).not.toMatch(/user-bob|id-a/);
   });
 });
