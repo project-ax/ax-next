@@ -8,7 +8,7 @@ Until now the agent could save it again by itself, right after you had it forgot
 
 It doesn't matter much what the agent calls it: "allergy: shellfish" is known again after "allergic to: shellfish". So is "lives in: Seattle" after "location: Seattle, Washington", and "lives in: Seattle, WA" too. Some things still get through:
 
-- the same thing in other words ("prawns" after "shrimp"), or only a part of it that isn't how it starts, under another name ("cat: Miso" after "pet: a cat named Miso")
+- the same thing in other words ("prawns" after "shrimp"), or only a part of it that isn't how it starts, under another name ("cat: Miso" after "pet: a cat named Miso"), or its start inside a longer sentence ("Lives in Seattle. Bins go out on Tuesdays." after "Seattle, Washington")
 - the same thing noted about somebody else ("Rosa is the user's wife" after "partner: Rosa")
 - the same thing under another name, when it's learned after a chat and not noted by the agent: "wife: Rosa" after "partner: Rosa". Nobody can be asked at that point.
 - a "no" the agent takes for a "yes". We see that you wrote back, not what you answered. In the web chat, what the agent saved shows under its reply, with Undo.
