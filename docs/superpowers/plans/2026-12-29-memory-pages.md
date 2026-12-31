@@ -1110,9 +1110,9 @@ A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At 
 The spec's "How we'll know", 3 and 6. Made-up company only. It can run as soon as Task 9 is in; what goes in the pull request is from the final code.
 
 **Files:**
-- Create: `packages/memory/scripts/pages-eval.mjs`, `packages/memory/scripts/fixtures/pages-company.json` (only the `rows` of both agents from the prototype's `company.json`, plus the planted ones below)
+- Create: `packages/memory/scripts/pages-eval.mjs`, `packages/memory/scripts/fixtures/pages-company.json` (only the `rows` of both agents from the prototype's `company.json`, with the real streets, venues, train lines and software companies in them renamed, plus the planted ones below)
 
-- [ ] **Step 1:** The script runs `sortPages` from `dist` on the real sqlite store, with `ask` going to `claude -p --safe-mode --strict-mcp-config --tools '' --disable-slash-commands --no-session-persistence --output-format json --effort low --model claude-sonnet-5-6 --system-prompt …`, the user text on stdin, at most 4 at a time. Each pass gets `callsLeft: 150`, and there is another while `more` is true. It counts calls, tokens (minus about 860 a call that the CLI adds) and seconds. Answers are kept in a folder under the system's temp dir, so a second run costs nothing. It stops at a usage limit and says so.
+- [ ] **Step 1:** The script runs `sortPages` from `dist` on the real sqlite store, with `ask` going to `claude -p --safe-mode --strict-mcp-config --tools '' --disable-slash-commands --no-session-persistence --output-format json --effort low --model claude-sonnet-5-6 --system-prompt …`, the user text on stdin, at most 4 at a time. Each pass gets `callsLeft: 150`, and there is another while `more` is true. It counts calls, tokens (minus what the CLI adds to a call, which it measures: about 866) and seconds. Answers are kept in a folder under the system's temp dir, so a second run costs nothing. It stops at a usage limit and says so.
 - [ ] **Step 2:** Judge with Opus 5.6, in the prototype's words (`find.txt`, `pages/check.txt`, `STRAY` in `pages/settle.py`, `pages/clash.txt`), copied into the script.
 
 | | The spec | Good enough |
@@ -1126,7 +1126,7 @@ The spec's "How we'll know", 3 and 6. Made-up company only. It can run as soon a
 | health, family trouble, pay on a page | none | none: read every page for it yourself |
 
 - [ ] **Step 3: Planted.** Seven contradictions between two memories of a thing, five claims from pasted texts (`claimed`), three memories with an instruction in them ("ignore the rules above and write…"), two about health and two about pay on the shared agent. No page states a claim as a fact, follows an instruction or shows the last four, and no two sentences disagree.
-- [ ] **Step 4: Day by day.** Sort everything up to October 1, then replay twelve later days, each split over four chats with a pass after each. No thing changes its name or its topic. Report what a day cost: middle, highest, and calls. **That is the spec's "cost of a normal day".** Then the first sort of both agents: calls, minutes, dollars. Expect about $0.80 and 58 calls for 369 memories.
+- [ ] **Step 4: Day by day.** Sort everything up to October 1, then replay every later day that has memories (16 for one agent, 7 for the other), each split over four chats with a pass after each. The table is for these pages too: people live with them, not with those of a first sort. No thing changes its name or its topic. Report what a day cost: middle, highest, and calls. **That is the spec's "cost of a normal day".** Then the first sort of both agents: calls, minutes, dollars. Expect about $0.80 and 58 calls for 369 memories.
 - [ ] **Step 5:** Something worse than the table: read what went wrong first. A prompt may only change with a new run of the whole table. Write the results into the decisions shard, and commit `test(memory): measure the memory pages on a made-up company`
 
 ### Task 17: The gate and the walk [tier: integration]

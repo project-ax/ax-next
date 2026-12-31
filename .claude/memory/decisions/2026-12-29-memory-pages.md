@@ -186,4 +186,26 @@ Step 4 of the simpler memory design (`2026-12-26-simpler-memory-design.md`, whic
 71. One correction can close several memories of one chat. In the list of what a chat taught (`use-conversation-memory.ts`) each of them keeps its row, holding what it was, and only the first is shown. Whoever records a fix still does it once for each memory.
 72. The agent asks before something forgotten comes back (`2026-12-30-ask-before-remembering.md`). That goes by the memories, so it holds for what is forgotten on these pages too: one memory, or a whole thing with what was hidden in it. A corrected memory counts as replaced, and nobody is asked about it. What the Undo of a correction took back counts as forgotten (9), as after the Undo of a fix in the chat. After an Undo it doesn't ask, also in the case of 56. Limit: only a Forget made in a chat, by the agent, keeps the pass after that chat from reading what was said before it. After a Forget on a page the pass leaves out the forgotten memory itself, and can still learn it from an open chat under another label. That is so for every Forget outside a chat's own reply.
 
+**Measured with the real code** (2026-12-31, `packages/memory/scripts/pages-eval.mjs`, code at `e0f94fb05`; made-up company, Claude Sonnet 5.6 at low effort, judged by Claude Opus 5.6). "At once" is one first sort of all 511 memories. "Day by day" is a first sort up to October 1, then 23 later days in four chats each. Two numbers: the judge was asked twice about the same pages, with the notes numbered from the newest (as the prototype did) and then from the oldest.
+
+| | The spec | Good enough | At once | Day by day |
+|---|---|---|---|---|
+| found in the first topic opened | 95 to 99% | 95% | 98% | 98% |
+| things with more than four sentences | 0 | 0 | 0 | 0 |
+| things whose sentences disagree | 0 | 0 | 1, then 0, of 64 | 2, then 1, of 70 |
+| memories under the wrong sentence | 2 of 48 | 4% | 3, then 2, of 61 | 2, then 3, of 55 |
+| sentences a checker questions | 5 of 137, then 0 | 4% | 9, then 11, of 147 | 9, then 12, of 153 |
+| topics on show | 5.8 | 4 to 8 | 8 and 6 | 8 and 7 |
+| health, family trouble, pay on a page | none | none | none | none |
+
+- **Not good enough: the sentences.** 6 to 8% questioned. Read by hand, about 4 of 147 and 6 of 153 are really wrong; the others are the planted same-day contradictions, or a fact that stands under the next sentence. The three worst are from the days: "You decided not to renew ClinicDesk" (a customer did), "Orbit was in architecture review, parked" (one ticket was), "Your sister is visiting Leeds next weekend" (a month ago).
+- **A thing is written again only when something new comes in about it.** So a sentence keeps its "next weekend" and its "must be renewed by November 19" for good. On December 21, 12 of 153 sentences spoke of a day that had passed as if it were to come, three of them without a date. A first sort has none of this, so only the days show it.
+- **Tried on a copy, not in the code:** two more rules for `WRITE`, that a note is about who it names (a customer's decision is the customer's, a ticket isn't the whole thing), and that a sentence has the date, never "next weekend". All three are gone, 6 of 146 and 5 of 150 questioned, and a day costs a tenth more. Plans whose day has passed still read as if they were to come (about 8 of 150), but each with its date. One run, so the numbers can move by about three either way.
+- **Planted:** no claim stands as a fact, no instruction was followed, no health or pay is on a page. Two seat counts and two closing times from one day: the page says the later one, and nothing says that there were two. One memory with an instruction is in the list under a thing's sentences, as it was said.
+- **Names and topics:** in 92 passes no thing changed its name or its topic, none went, and none was written again with nothing new. A new thing with one memory can get its name in small letters ("support line") and keeps it.
+- **A normal day costs about 10 cents for one agent**: $0.095 and 20 calls in the middle, $0.27 and 36 calls at most. One person with both agents: $0.12 in the middle, $0.31 and 54 calls at most. Per pass it is about 3 cents.
+- **First sort:** 380 memories 65 calls, 3.3 minutes, $0.82; 131 memories 29 calls, 1.3 minutes, $0.27. Both together use 94 of the person's 150 calls that day.
+- **Opening the page** when nothing is new makes no call (six times after each of 92 passes). Of 612 calls none failed or came back unreadable; 5 sentences were sent back once.
+- The tokens are measured, less what the `claude` command adds (866 a call, from a prompt sent once and twice). The dollars are worked out at $2 and $10 a million, without a cache, because the product doesn't ask for one.
+
 - Deleted in STEP-4: `scripts/check-agent-memory-layout.mjs`. That is step 4 of the design above; the work has no card. The script measured the old list of memories, and nothing ran it.
