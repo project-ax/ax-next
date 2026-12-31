@@ -309,16 +309,18 @@ export type MemoryForgetOutput = Record<string, never>;
  * agent-saved memory comes back agent-saved, not re-saved as the person who
  * pressed Undo. Scoped exactly like `memory:forget`: whoever could forget a
  * memory can bring it back, and nobody else. The copies that Forget closed
- * come back with it.
+ * come back with it, also when the named memory had been replaced and only a
+ * copy of it was in use.
  */
 export interface MemoryUnforgetInput {
   ids: string[];
 }
 
 /**
- * `restored` lists the ids that are no longer forgotten, in the caller's
- * order. An id that was not forgotten (still in effect, replaced by a newer
- * value, missing) or that the caller may not touch is simply absent.
+ * `restored` lists the ids whose Forget is undone, in the caller's order: that
+ * memory is no longer forgotten, or it had been replaced and the copy that went
+ * in its place is no longer forgotten. An id for which nothing was forgotten
+ * (still in effect, missing) or that the caller may not touch is simply absent.
  *
  * This names ids, because one of them can be back in use already and the rest
  * still come back. That is no existence oracle: an id outside the caller's scope is

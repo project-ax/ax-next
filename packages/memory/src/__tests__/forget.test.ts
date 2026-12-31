@@ -491,6 +491,187 @@ describe('Undo puts everything back the way it was', () => {
     expect(statements.find((s) => s.id === older)!.closure).toBe('retracted');
   });
 
+  // The page still shows a memory that something newer has replaced since. Its
+  // Forget takes the one that says it again, so its Undo has to bring that back.
+  describe('also when the memory it was pressed on had been replaced', () => {
+    /** Boston, then Denver, then Boston again: the first one is on the page. */
+    async function saidAgain(h: MemoryHarness): Promise<{ first: string; again: string }> {
+      const first = await lives(h, 'Boston', 1);
+      await lives(h, 'Denver', 5);
+      await aMoment();
+      return { first, again: await lives(h, 'Boston', 9) };
+    }
+    const closureOf = async (h: MemoryHarness, id: string): Promise<unknown> =>
+      (await h.recall({ activeOnly: false, limit: 50 })).statements.find((s) => s.id === id)!.closure;
+
+    it('by another value, and said again twice', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const { first } = await saidAgain(h);
+      await lives(h, 'Boston, Massachusetts', 12);
+      const before = await history(h);
+
+      await h.forget({ ids: [first] });
+      expect(await active(h)).toEqual(['Denver']);
+      expect(await h.unforget({ ids: [first] })).toEqual({ restored: [first] });
+      expect(await history(h)).toEqual(before);
+      expect(await active(h)).toEqual(['Boston, Massachusetts']);
+    });
+
+    it('by a correction, in no slot', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const tea = { relation: 'likes', value: 'tea' };
+      const first = await put(h, { ...tea, day: 1 });
+      await h.correct({ ids: [first], value: 'cider' });
+      await put(h, { ...tea, day: 5 });
+      await put(h, { ...tea, day: 6 });
+      const before = await history(h);
+
+      await h.forget({ ids: [first] });
+      expect(await active(h)).toEqual(['cider']);
+      expect(await h.unforget({ ids: [first] })).toEqual({ restored: [first] });
+      expect(await history(h)).toEqual(before);
+    });
+
+    // Here the Forget closes the pressed one as well, a moment after the other.
+    it('by one that says the same', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const first = await lives(h, 'Boston', 1);
+      await lives(h, 'Boston', 5);
+      const before = await history(h);
+      const real = h.bus.call.bind(h.bus);
+      const spy = vi.spyOn(h.bus, 'call').mockImplementation((async (hook: string, ...rest: unknown[]) => {
+        if (hook === FACTS_SUPERSEDE_HOOK) await aMoment();
+        return (real as (...a: unknown[]) => unknown)(hook, ...rest);
+      }) as never);
+      await h.forget({ ids: [first] });
+      spy.mockRestore();
+      expect(await active(h)).toEqual([]);
+
+      expect(await h.unforget({ ids: [first] })).toEqual({ restored: [first] });
+      expect(await history(h)).toEqual(before);
+    });
+
+    it('but not a copy forgotten earlier, on its own, and a second press brings nothing more', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const { first, again } = await saidAgain(h);
+      await aMoment();
+      await h.forget({ ids: [again] });
+      await aMoment();
+      await lives(h, 'Boston', 12);
+      const before = await history(h);
+      expect(await closureOf(h, again)).toBe('forgotten');
+
+      await aMoment();
+      await h.forget({ ids: [first] });
+      expect(await h.unforget({ ids: [first] })).toEqual({ restored: [first] });
+      expect(await history(h)).toEqual(before);
+
+      expect(await h.unforget({ ids: [first] })).toEqual({ restored: [] });
+      expect(await history(h)).toEqual(before);
+    });
+
+    // The other one was saved later and forgotten before, and this one was opened again after that. Only the time between tells.
+    it.each(['itself', 'one that was replaced'])('nor when the last one was older, and in use again since (pressed on %s)', async (pressed) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        const h = (harness = await makeMemoryHarness());
+        const minute = (): void => void vi.advanceTimersByTime(60_000);
+        const tea = { relation: 'likes', value: 'tea' };
+        const first = await put(h, { ...tea, day: 1 });
+        minute();
+        await h.correct({ ids: [first], value: 'cider' });
+        const again = await put(h, { ...tea, day: 5 });
+        minute();
+        const cocoa = await h.correct({ ids: [again], value: 'cocoa' });
+        const later = await put(h, { ...tea, day: 9 });
+        minute();
+        await h.forget({ ids: [later] });
+        minute();
+        await h.uncorrect(undoOf(cocoa));
+        minute();
+        const before = await history(h);
+        expect((await active(h)).sort()).toEqual(['cider', 'tea']);
+
+        const ids = [pressed === 'itself' ? again : first];
+        await h.forget({ ids });
+        minute();
+        expect(await h.unforget({ ids })).toEqual({ restored: ids });
+        expect(await history(h)).toEqual(before);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('nor anything when it has been said once more since', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const { first } = await saidAgain(h);
+      await h.forget({ ids: [first] });
+      await aMoment();
+      await lives(h, 'Boston', 12);
+      const before = await history(h);
+
+      expect(await h.unforget({ ids: [first] })).toEqual({ restored: [] });
+      expect(await history(h)).toEqual(before);
+    });
+
+    it.each(['changed', 'never-right'] as const)('nor when that one was then fixed (%s)', async (reason) => {
+      const h = (harness = await makeMemoryHarness());
+      const { first } = await saidAgain(h);
+      await h.forget({ ids: [first] });
+      await aMoment();
+      const id = await lives(h, 'Boston', 12);
+      await aMoment();
+      await fixWithReason(h, { id, relation: 'lives_in', value: 'Porto', reason });
+      const before = await history(h);
+
+      expect(await h.unforget({ ids: [first] })).toEqual({ restored: [] });
+      expect(await history(h)).toEqual(before);
+      expect(await active(h)).toEqual(['Porto']);
+    });
+
+    it('nor anything for one that is in use', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const tea = { relation: 'likes', value: 'tea' };
+      const first = await put(h, { ...tea, day: 1 });
+      const cider = await h.correct({ ids: [first], value: 'cider' });
+      await h.forget({ ids: [await put(h, { ...tea, day: 5 })] });
+      await h.uncorrect(undoOf(cider));
+      const before = await history(h);
+      expect(await active(h)).toEqual(['tea']);
+
+      expect(await h.unforget({ ids: [first] })).toEqual({ restored: [] });
+      expect(await history(h)).toEqual(before);
+    });
+
+    it('and a newer value saved since stays the one in use', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const { first, again } = await saidAgain(h);
+      await h.forget({ ids: [first] });
+      await lives(h, 'Seattle', 20);
+
+      await h.unforget({ ids: [first] });
+      expect(await active(h)).toEqual(['Seattle']);
+      expect(await closureOf(h, again)).toBe('replaced');
+    });
+
+    it('several at once, each with its own', async () => {
+      const h = (harness = await makeMemoryHarness());
+      const { first } = await saidAgain(h);
+      const cat = await put(h, { value: 'has a cat', day: 1 });
+      const tea = { relation: 'likes', value: 'tea' };
+      const oldTea = await put(h, { ...tea, day: 1 });
+      await h.correct({ ids: [oldTea], value: 'cider' });
+      await put(h, { ...tea, day: 5 });
+      const before = await history(h);
+
+      const ids = [oldTea, cat, first];
+      await h.forget({ ids });
+      expect((await active(h)).sort()).toEqual(['Denver', 'cider']);
+      expect(await h.unforget({ ids: ['no-such-memory', ...ids, first] })).toEqual({ restored: ids });
+      expect(await history(h)).toEqual(before);
+    });
+  });
+
   it('Fix, Forget, Undo the Forget, Undo the Fix', async () => {
     harness = await makeMemoryHarness();
     const old = await lives(harness, 'seattle', 1);

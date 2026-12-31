@@ -94,13 +94,37 @@ export function createPagesChanges(bus: HookBus, worker: PagesWorker): PagesChan
 }
 
 /**
- * Whether the Undo of `named` brings `row` back with it: one that says the same,
- * went with it or later, and was there by then. One forgotten before, or saved
- * after it, was its own Forget.
+ * Whether `row` went with the Forget of `named`: one that says the same, went
+ * with it or later, and was there by then. One forgotten before, or saved after
+ * it, was its own Forget.
  */
-export function comesBackWith(row: ExportFact, named: ExportFact): boolean {
+function wentWith(row: ExportFact, named: ExportFact): boolean {
   const at = Date.parse(named.until!);
   return Date.parse(row.until!) >= at && Date.parse(row.recordedAt) <= at && isCopyOf(row, named);
+}
+
+/** One Forget closes what it opens again in calls right after each other. Two Forgets of a person are further apart. */
+const ONE_FORGET_MS = 5_000;
+
+/**
+ * What the Undo of `named` brings back: all that the Forget pressed on it took.
+ * If `named` had been replaced, that was not itself but what says the same, and
+ * its own end says nothing about when. So this goes by the others: a Forget
+ * leaves none in use, so what was forgotten before the newest of them was saved
+ * had its own Forget. So had what was forgotten a while before the rest.
+ *
+ * Of several Forgets like that it is the last one: nothing tells which was meant.
+ */
+export function takenWith(named: ExportFact, rows: readonly ExportFact[]): ExportFact[] {
+  const isGone = isForgotten(named);
+  if (!isGone && named.closedBy === undefined) return [];
+  const end = (row: ExportFact): number => Date.parse(row.until!);
+  const by = isGone ? end(named) : Infinity;
+  const same = rows.filter((row) => isCopyOf(row, named) && Date.parse(row.recordedAt) <= by);
+  const newest = Math.max(...same.map((row) => Date.parse(row.recordedAt)));
+  const gone = same.filter((row) => isForgotten(row) && end(row) >= newest);
+  const at = isGone ? by : Math.max(...gone.map(end));
+  return gone.filter((row) => end(row) > at - ONE_FORGET_MS);
 }
 
 /** Closes these memories and those that say the same, and each of `alsoIfReopened` that this opens again. Answers all it closed. */
@@ -323,7 +347,7 @@ function recentlyForgotten(doc: PagesDoc, rows: PageRows, now: number): Forgotte
   // One by one. What the Undo of one brings back with it is no entry of its own.
   const groups: ExportFact[][] = [];
   for (const row of [...left.values()].sort((a, b) => at(a) - at(b))) {
-    const group = groups.find(([first]) => comesBackWith(row, first!));
+    const group = groups.find(([first]) => wentWith(row, first!));
     if (group === undefined) groups.push([row]);
     else group.push(row);
   }

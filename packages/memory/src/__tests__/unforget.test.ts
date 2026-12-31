@@ -1,3 +1,4 @@
+import type { AgentContext } from '@ax/core';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
 import { FACTS_RECORD_HOOK, FACTS_REINSTATE_HOOK, MEMORY_UNFORGET_HOOK } from '../plugin.js';
@@ -172,6 +173,39 @@ describe('@ax/memory — memory:unforget', () => {
     expect(await harness.unforget({ ids: [theirs!.id] })).toEqual({ restored: [] });
     const all = await engineRecall(harness.bus, harness.ctx(), { limit: 10, activeOnly: false });
     expect(all.statements.find((s) => s.id === theirs!.id)?.until).toBeDefined();
+  });
+
+  it("cannot bring back what somebody else's replaced memory took with it, nor another agent's", async () => {
+    harness = await makeMemoryHarness();
+    const h = harness;
+    /** Paris, then Lyon, then Paris again and forgotten. Answers the first one. */
+    const seed = async (owner: string, ctx: AgentContext): Promise<string> => {
+      const ids: string[] = [];
+      for (const [value, month] of [['Paris', '01'], ['Lyon', '02'], ['Paris', '03']] as const) {
+        const { records } = await engineRecord(h.bus, ctx, [
+          { ...row(value, `2026-${month}-01T00:00:00.000Z`, 'agent'), about: `user:${owner}`, ownerUserId: owner },
+        ]);
+        ids.push(records[0]!.id);
+      }
+      await h.bus.call('memory:facts:supersede', ctx, { ids: [ids[2]!] });
+      return ids[0]!;
+    };
+    const elsewhere = h.ctx({ agentId: 'agent-other' });
+    const theirs = await seed(BOB, h.ctx());
+    const otherAgents = await seed(ALICE, elsewhere);
+    const all = async (): Promise<unknown> => [
+      await engineRecall(h.bus, h.ctx(), { limit: 50, activeOnly: false }),
+      await engineRecall(h.bus, elsewhere, { limit: 50, activeOnly: false }),
+    ];
+    const before = await all();
+
+    for (const id of [theirs, otherAgents, 'no-such-id']) {
+      expect(await h.unforget({ ids: [id] })).toEqual({ restored: [] });
+    }
+    expect(await all()).toEqual(before);
+
+    // Whoever may, can: the same call by the other agent's own owner.
+    expect(await h.unforget({ ids: [otherAgents] }, elsewhere)).toEqual({ restored: [otherAgents] });
   });
 
   it.each([

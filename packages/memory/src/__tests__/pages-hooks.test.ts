@@ -1193,6 +1193,24 @@ describe('what the agent does after a change on the page', () => {
     });
   });
 
+  it('nor after the Undo of a memory that was replaced, whose Forget took the one that says it again', async () => {
+    const w = await agent(FELLSIDE);
+    await w.sorted();
+    const maria = await w.idOf('Maria');
+    await w.h.correct({ ids: [maria], value: 'Sam' });
+    await aMoment();
+    await w.learn(['fellside | contact | Maria', CUSTOMER, 'Fellside']);
+    const before = await open(w);
+    await aMoment();
+
+    await w.h.forget({ ids: [maria] });
+    expect(await open(w)).toEqual(['March', 'Sam']);
+    expect(await note(w, 'fellside | contact | Maria')).toMatchObject(ASKS);
+    expect(await w.h.unforget({ ids: [maria] })).toEqual({ restored: [maria] });
+    expect(await open(w)).toEqual(before);
+    expect(await note(w, 'fellside | contact | Maria')).toEqual({ ok: true });
+  });
+
   it('a value that only another one hid asks too, after Forget all of', async () => {
     const w = await agent([LIVES]);
     await w.learn([`user:${ALICE} | lives_in | Boston`, PERSON, 'Alice', { slot: 'lives_in', provenance: 'human' }]);

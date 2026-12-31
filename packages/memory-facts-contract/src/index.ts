@@ -6298,6 +6298,37 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         expect(active.statements.map((s) => s.value)).toEqual(['Seattle']);
       });
 
+      it('retractions tell by their times which came first, and all of one call have the same', async () => {
+        const boston = { about: 'user', relation: 'lives_in', value: 'Boston' };
+        const moment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+        const stored = async (id: string): Promise<ScannedFactRecord> =>
+          (await scan({ limit: 50 })).statements.find((s) => s.id === id)!;
+        const alone = await recordOne({ ...boston, slot: 'lives_in', when: JAN });
+        await moment();
+        await supersede([alone.id]);
+        await moment();
+        // Neither ends the other: one is in no slot.
+        const again = await recordOne({ ...boston, slot: 'lives_in', when: JUN });
+        const slotless = await recordOne({ ...boston, when: JUN });
+        await moment();
+        await supersede([again.id, slotless.id]);
+
+        const first = await stored(alone.id);
+        const both = [await stored(again.id), await stored(slotless.id)];
+        const [at] = both.map((row) => row.until!);
+        expect(both.map((row) => row.until)).toEqual([at, at]);
+        for (const { recordedAt } of both) {
+          expect(Date.parse(first.until!)).toBeLessThan(Date.parse(recordedAt));
+          expect(Date.parse(recordedAt)).toBeLessThan(Date.parse(at!));
+        }
+
+        // Undone together, and the one before them stays retracted.
+        expect((await reinstate([again.id, slotless.id])).reinstated).toEqual([again.id, slotless.id]);
+        expect((await stored(alone.id)).until).toBe(first.until);
+        const active = await recall({ about: 'user', limit: 10 });
+        expect(active.statements.map((s) => s.id).sort()).toEqual([again.id, slotless.id].sort());
+      });
+
       it('a newer row that arrived meanwhile closes the reinstated one', async () => {
         const boston = await recordOne({
           about: 'user',

@@ -409,6 +409,8 @@ interface Seeded {
   /** Corrected: `fixed` was replaced by `fix`. */
   fixed: string;
   fix: string;
+  /** Replaced, and the one that said it again is forgotten. */
+  replaced: string;
 }
 
 async function seedMemories(h: MemoryHarness): Promise<Seeded> {
@@ -418,7 +420,11 @@ async function seedMemories(h: MemoryHarness): Promise<Seeded> {
   await h.forget({ ids: [forgotten] }, alice);
   const { id: fixed } = await h.remember({ about: 'miso', relation: 'sleeps_in', value: 'the attic', when: JAN }, alice);
   const { saved } = await h.correct({ ids: [fixed], value: 'the cellar' }, alice);
-  return { open, forgotten, fixed, fix: saved[0]!.id };
+  const { id: replaced } = await h.remember({ about: 'juno', relation: 'plays', value: 'chess', when: JAN }, alice);
+  await h.correct({ ids: [replaced], value: 'go' }, alice);
+  await h.remember({ about: 'juno', relation: 'plays', value: 'chess', when: JAN }, alice);
+  await h.forget({ ids: [replaced] }, alice);
+  return { open, forgotten, fixed, fix: saved[0]!.id, replaced };
 }
 
 /** Every hook that changes memory for a person, with a call that does change something. */
@@ -427,6 +433,7 @@ const CHANGES: ReadonlyArray<readonly [hook: string, input: (seeded: Seeded) => 
   ['memory:correct', ({ open }) => ({ ids: [open], value: 'Beta' })],
   ['memory:forget', ({ open }) => ({ ids: [open] })],
   ['memory:unforget', ({ forgotten }) => ({ ids: [forgotten] })],
+  ['memory:unforget', ({ replaced }) => ({ ids: [replaced] })],
   ['memory:uncorrect', ({ fixed, fix }) => ({ saved: [{ id: fix, replaced: [fixed] }] })],
 ];
 

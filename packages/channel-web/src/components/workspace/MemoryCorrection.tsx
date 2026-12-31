@@ -391,8 +391,8 @@ export function useMemoryReceipt(
       try {
         // An empty `restored` means the row wasn't forgotten any more: a retry
         // after a lost response, a second tab. It is in effect then, as the
-        // receipt says. (Not so if it was replaced, and the Forget took only a
-        // newer memory that said the same. The answer doesn't tell.)
+        // receipt says. (Not so if somebody saved it once more since, and then
+        // fixed that one. The answer doesn't tell.)
         await workspaceApi.unforgetMemory(agentId, [row.id]);
         landAfterUndo(held, row.id, true);
         start((since) => ({ kind: 'restored', rowId: row.id, since }));

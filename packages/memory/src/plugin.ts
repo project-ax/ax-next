@@ -97,11 +97,11 @@ import {
 } from './correction.js';
 import { FACTS_RECORD_HOOK, recordOne } from './record.js';
 import {
-  comesBackWith,
   createPagesChanges,
   MEMORY_FORGET_THING_HOOK,
   MEMORY_PAGES_HOOK,
   registerMemoryPages,
+  takenWith,
 } from './pages-hooks.js';
 import { createPagesWorker, pagesSettings, type PagesConfig, type PagesWorker } from './pages-worker.js';
 import {
@@ -1305,12 +1305,15 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             requireNonEmptyString(id, `ids[${i}]`, MEMORY_UNFORGET_HOOK);
           });
 
-          // The copies that Forget closed come back with it. Left forgotten,
-          // they would show as such in History and keep the value from being
-          // learned again.
-          const rows = (await readAllRows(bus, ctx, access)).filter(isForgotten);
-          const named = rows.filter((row) => input.ids.includes(row.id));
-          const copies = rows.filter((row) => named.some((n) => comesBackWith(row, n)));
+          // All that the Forget took comes back, whichever of them it was
+          // pressed on. Left forgotten, the copies would show as such in
+          // History and keep the value from being learned again.
+          const rows = await readAllRows(bus, ctx, access);
+          const taken = new Map(
+            rows
+              .filter((row) => input.ids.includes(row.id))
+              .map((row) => [row.id, takenWith(row, rows).map((one) => one.id)]),
+          );
 
           // The SAME scope `memory:forget` sends, for the same reasons: owner
           // scope on a personal agent, tenant-only on a team agent. Whoever
@@ -1320,7 +1323,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             FACTS_REINSTATE_HOOK,
             ctx,
             {
-              ids: [...new Set([...input.ids, ...copies.map((row) => row.id)])],
+              ids: [...new Set([...input.ids, ...[...taken.values()].flat()])],
               ...memoryReadScope(access),
             },
           );
@@ -1342,8 +1345,14 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             onFactsChanged(ctx);
             await pages.unforgot(ctx, reinstated);
           }
-          // Only what was asked about: the copies are bookkeeping.
-          return { restored: reinstated.filter((id) => input.ids.includes(id)) };
+          // Only what was asked about: the copies are bookkeeping. One that was
+          // replaced is back when what says it again is.
+          const back = new Set(reinstated);
+          return {
+            restored: [...new Set(input.ids)].filter(
+              (id) => back.has(id) || taken.get(id)?.some((copy) => back.has(copy)) === true,
+            ),
+          };
         },
       );
 
