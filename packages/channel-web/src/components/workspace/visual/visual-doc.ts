@@ -183,7 +183,7 @@ function stripSourceMap(source: string): string {
 
 const BASE_CSS =
   'html{overflow:hidden}' +
-  "body{margin:0;padding:12px 16px 16px;background:transparent;color:hsl(var(--card-foreground));font:14px/1.5 Inter,-apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-feature-settings:'cv11';letter-spacing:-0.005em;-webkit-font-smoothing:antialiased}" +
+  "body{margin:0;padding:12px 16px 16px;background:transparent;color:hsl(var(--card-foreground));font:14px/1.5 'Libre Franklin',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;-webkit-font-smoothing:antialiased}" +
   'h1,h2,h3{margin:0 0 8px;font-weight:600;line-height:1.3}h1{font-size:20px}h2{font-size:16px}h3{font-size:14px}' +
   'p{margin:0 0 8px}small,.muted{color:hsl(var(--muted-foreground))}' +
   'table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;text-align:left;border-bottom:1px solid hsl(var(--border))}th{font-weight:500;color:hsl(var(--muted-foreground))}' +

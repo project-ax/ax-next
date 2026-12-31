@@ -43,7 +43,7 @@ export const SHOW_VISUAL_DESCRIPTOR: ToolDescriptor = {
     '  --background, --foreground, --card, --card-foreground, --muted,',
     '  --muted-foreground, --border, --primary, --accent, --destructive, --warning,',
     '  and --chart-1 to --chart-5 for data series. No other colors.',
-    "- Fonts are already set (Inter; code uses the system monospace). Don't set font-family.",
+    "- Fonts are already set (Libre Franklin; code uses the system monospace). Don't set font-family.",
     '- The visual already sits in a card under its title. Don\'t repeat the title or',
     '  add an outer border, background or shadow.',
     '- Light and dark mode switch live; the CSS variables follow automatically.',

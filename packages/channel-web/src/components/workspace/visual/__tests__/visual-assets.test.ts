@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  INTER_FONT_URLS,
+  LIBRE_FRANKLIN_FONT_URL,
   VISUAL_FONT_FACE_CSS,
   VISUAL_LIBRARY_SOURCES,
   fontFaceCss,
@@ -14,30 +14,27 @@ const FONTS_DIR = join(HERE, '..', 'fonts');
 const PKG_DIR = join(HERE, '..', '..', '..', '..', '..');
 
 describe('visual assets', () => {
-  it('inlines the three subsets as WOFF data URLs', () => {
-    for (const url of Object.values(INTER_FONT_URLS)) {
-      expect(url).toMatch(/^data:font\/woff;base64,[A-Za-z0-9+/]+=*$/);
-    }
+  it('inlines the Latin file as a WOFF2 data URL', () => {
+    expect(LIBRE_FRANKLIN_FONT_URL).toMatch(/^data:font\/woff2;base64,[A-Za-z0-9+/]+=*$/);
   });
 
-  it('keeps each subset a small, real WOFF', () => {
-    for (const w of [400, 500, 600]) {
-      const b = readFileSync(join(FONTS_DIR, `inter-${w}-latin.woff`));
-      expect(b.subarray(0, 4).toString('latin1')).toBe('wOFF');
-      expect(b.byteLength).toBeLessThan(40_000);
-    }
+  it("keeps it a small, real WOFF2, the same bytes as the app's own", () => {
+    const b = readFileSync(join(FONTS_DIR, 'libre-franklin-latin.woff2'));
+    expect(b.subarray(0, 4).toString('latin1')).toBe('wOF2');
+    expect(b.byteLength).toBeLessThan(40_000);
+    expect(b.equals(readFileSync(join(PKG_DIR, 'public', 'fonts', 'libre-franklin-latin.woff2')))).toBe(true);
   });
 
-  it('declares one face per weight from data URLs only', () => {
-    const css = fontFaceCss({ 400: 'data:a', 500: 'data:b', 600: 'data:c' });
-    expect(css.match(/@font-face/g)).toHaveLength(3);
-    expect(css).toContain("font-family:'Inter'");
+  it('declares one variable face from a data URL only', () => {
+    const css = fontFaceCss('data:a');
+    expect(css.match(/@font-face/g)).toHaveLength(1);
+    expect(css).toContain("font-family:'Libre Franklin'");
+    expect(css).toContain('font-weight:100 900');
     expect(css).not.toMatch(/url\((?!data:)/);
   });
 
-  it('builds the shipped face CSS from the inlined subsets', () => {
-    expect(VISUAL_FONT_FACE_CSS).toBe(fontFaceCss(INTER_FONT_URLS));
-    expect(VISUAL_FONT_FACE_CSS).toContain('font-weight:600');
+  it('builds the shipped face CSS from the inlined file', () => {
+    expect(VISUAL_FONT_FACE_CSS).toBe(fontFaceCss(LIBRE_FRANKLIN_FONT_URL));
   });
 
   it('vendors the pinned libraries', () => {

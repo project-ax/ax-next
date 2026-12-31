@@ -76,18 +76,19 @@ describe('no tracked non-binary file contains a raw NUL byte', () => {
     expect(files.length).toBeGreaterThan(100);
   });
 
-  it('recognizes the self-hosted Inter assets as binary TrueType fonts', () => {
-    for (const weight of ['regular', 'medium', 'semibold']) {
-      const font = readFileSync(join(REPO_ROOT, 'packages/channel-web/public/fonts', `inter-${weight}.ttf`));
-      expect(font.subarray(0, 4).toString('hex')).toBe('00010000');
+  it('recognizes the self-hosted font assets as binary WOFF2 fonts', () => {
+    for (const subset of ['latin', 'latin-ext', 'vietnamese', 'cyrillic']) {
+      const name = `libre-franklin-${subset}.woff2`;
+      const font = readFileSync(join(REPO_ROOT, 'packages/channel-web/public/fonts', name));
+      expect(font.subarray(0, 4).toString('latin1')).toBe('wOF2');
       expect(hasRawNulByte(font)).toBe(true);
-      expect(containsForbiddenNul(`inter-${weight}.ttf`, font)).toBe(false);
+      expect(containsForbiddenNul(name, font)).toBe(false);
     }
   });
 
   it('still rejects raw NUL in text and source files', () => {
     const source = Buffer.from('export const value = "\0";', 'utf8');
-    for (const path of ['source.ts', 'notes.md', 'font-LICENSE.txt', 'inter.ttf.ts']) {
+    for (const path of ['source.ts', 'notes.md', 'font-LICENSE.txt', 'font.woff2.ts']) {
       expect(containsForbiddenNul(path, source)).toBe(true);
     }
   });
