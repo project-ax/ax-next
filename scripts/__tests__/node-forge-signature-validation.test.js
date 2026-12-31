@@ -123,7 +123,8 @@ it('uses the pinned upstream node-forge fix without a local patch or audit excep
   // braces-dev-only-audit-exception.test.js. The zod one (GHSA-mrhx-c7xc-m3w5) is
   // covered by a local patch, patches/zod@3.25.76.patch (TASK-938), guarded by
   // zod-issue-bound.test.js and zod-audit-exception.test.js. The minimatch
-  // (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4, GHSA-p9q2-3w37-w9wr) and glob
+  // (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4, GHSA-p9q2-3w37-w9wr,
+  // GHSA-69rp-mmxg-f33g, GHSA-x3pc-7mcg-p4r2) and glob
   // (GHSA-3g3m-2fjr-6pw4, GHSA-c6wh-w8c3-cv3g, GHSA-ph72-6qx5-m2gq) exceptions are
   // guarded by minimatch-glob-dev-only-audit-exception.test.js,
   // and the picomatch one (GHSA-fc5q-39xc-vjpf) by
@@ -133,6 +134,7 @@ it('uses the pinned upstream node-forge fix without a local patch or audit excep
   expect(manifest.pnpm.auditConfig).toEqual({
     ignoreGhsas: ['GHSA-vfj7-8cjw-p6xm', 'GHSA-mrhx-c7xc-m3w5', 'GHSA-g3hv-75wg-m249', 'GHSA-3g3m-2fjr-6pw4', 'GHSA-fc5q-39xc-vjpf',
       'GHSA-c859-jr93-m5j4', 'GHSA-c6wh-w8c3-cv3g', 'GHSA-wp8c-jm64-5g84',
-      'GHSA-q747-mqgr-4gh7', 'GHSA-ph72-6qx5-m2gq', 'GHSA-p9q2-3w37-w9wr'],
+      'GHSA-q747-mqgr-4gh7', 'GHSA-ph72-6qx5-m2gq', 'GHSA-p9q2-3w37-w9wr',
+      'GHSA-69rp-mmxg-f33g', 'GHSA-x3pc-7mcg-p4r2'],
   });
 });
