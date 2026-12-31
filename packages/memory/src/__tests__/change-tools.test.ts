@@ -1586,6 +1586,37 @@ describe('a fix to what the person took out of memory', () => {
     expect(await fix('Porto', 'Lisbon with Rosa')).toEqual(ASK_AGAIN);
   });
 
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])('what stands before a detail asks under another label (never right: %s, erased: %s)', async (neverTrue, erased) => {
+    const env = await setup({}, {}, { notes: true });
+    const gone = await row(env, 'Quorrabury, Norfolk', 'human', { relation: 'location' });
+    await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [gone], neverTrue, ownerUserId: ALICE });
+    await aMoment();
+    if (erased) await eraseForGood(env.h.bus, env.ctx(), await takenBack(env.h.bus, env.ctx()));
+    await row(env, 'Denver', 'agent');
+
+    const result = await swap(env, 'Quorrabury', 'changed');
+    expect(result).toEqual(neverTrue ? ASK_IF_RIGHT : ASK_AGAIN);
+    expectNoText(env, result);
+    expect(await shown(env)).toEqual(['Denver']);
+
+    await nextMessage(env.h.bus, env.ctx());
+    expect(await swap(env, 'Quorrabury', 'changed')).toEqual(CORRECTED);
+    expect(await shown(env)).toEqual(['Quorrabury']);
+  });
+
+  it.each(['changed', 'never-right'] as const)('taking the detail off a memory needs no question: %s', async (reason) => {
+    const env = await setup();
+    await row(env, 'Quorrabury, Norfolk', 'agent', { relation: 'location' });
+    expect(await swap(env, 'Quorrabury', reason)).toEqual(CORRECTED);
+    const input = { about: 'user', relation: 'lives_in', value: 'Quorrabury' };
+    expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input })).toEqual({ ok: true });
+  });
+
   it('a yes to one thing is none to another with the same value', async () => {
     const env = await setup();
     const wrong = await row(env, 'peanuts', 'human', { relation: 'allergic to' });

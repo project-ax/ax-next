@@ -928,16 +928,27 @@ function hasAllWordsOf(one: ForgottenNote, label: readonly string[], other: Forg
 }
 
 /**
+ * Whether the whole value of `said` is what `gone` says before a detail:
+ * "Quorrabury" of "Quorrabury, Norfolk". A comma counts in any slot here, also
+ * where it can part a list: the first of a list is one of the things in it.
+ */
+function isStartOf(said: Folded, gone: Folded): boolean {
+  return said.about === gone.about && isFrontOf(said, gone, true);
+}
+
+/**
  * For the tools, which can ask the person: whether `note` says again something
  * they forgot, or marked never right, and nothing that is in use answers for it.
  *
  * Whatever the two labels, when it has every word of what is gone. A model
  * picks another label easily: "allergy" after "allergic to". Its own label's
  * words count with its value: "anniversary with Rosa: tenth" says "partner:
- * Rosa" again, unless something in use has that label already. A note that is
- * only a part of what is gone goes by the label too, or "day off: Thursdays"
- * would be "tennis on Thursdays". The observer goes by the label both ways: it
- * can't ask, so there a wrong match loses something for good.
+ * Rosa" again, unless something in use has that label already. So does a note
+ * that is all of what is gone but a detail ({@link isStartOf}): a home is often
+ * stored with its region, and said without it. A note that is any other part
+ * goes by the label too, or "day off: Thursdays" would be "tennis on
+ * Thursdays". The observer goes by the label both ways: it can't ask, so there
+ * a wrong match loses something for good.
  *
  * Each gone thing goes by itself, so with "Seattle" in use "Seattle, 98 Pine
  * Street" doesn't come back along with it. One that memory shows again, under
@@ -951,6 +962,11 @@ function hasAllWordsOf(one: ForgottenNote, label: readonly string[], other: Forg
  * with the gone thing's own label: a yes to "likes: peanuts" is none to
  * "allergic to: peanuts".
  *
+ * A note that only leaves the detail out needs less. Nothing comes back with it
+ * when memory shows as much under its own label, or under the gone thing's:
+ * with "lives in: Seattle" shown, only the street of "Seattle, 98 Pine Street"
+ * is gone, and "home_city: Seattle" is no news.
+ *
  * By its value alone, or outside a slot, it counts only when the note says all
  * of that too. Words around a value can turn it round: "tree nuts, not peanuts"
  * is no reason to let "peanuts" back.
@@ -963,13 +979,15 @@ export function saysGoneAgain(
   { shown, answered }: InUse,
 ): boolean {
   const gone = rows.filter(why === 'forgotten' ? isForgotten : isRetracted);
-  const isAgain = (said: Said, one: ForgottenNote, label = said.ownLabel): boolean => {
+  const isAll = (said: Said, one: ForgottenNote, label = said.ownLabel): boolean =>
+    saysAgain(said, one) || hasAllWordsOf(said, label, one);
+  const isAgain = (said: Said, one: ForgottenNote): boolean => {
     if ((one.neverRight === true) !== (why === 'neverRight')) return false;
     // In its own slot never right is only the very value: `wasNeverRight`.
     if (one.neverRight === true && one.slot !== undefined && one.slot === said.slot) return false;
-    return saysAgain(said, one) || hasAllWordsOf(said, label, one);
+    return isAll(said, one) || isStartOf(said, one);
   };
-  if (!matchesAny(note, gone, erased, (said, one) => isAgain(said, one))) return false;
+  if (!matchesAny(note, gone, erased, isAgain)) return false;
 
   // Only now, since most notes never get here, and labels first: an agent can
   // have thousands in use.
@@ -994,16 +1012,24 @@ export function saysGoneAgain(
   const underItsOwn = answering(near.filter(({ isSameQuestion }) => isSameQuestion));
   // Read once, not once for each gone thing: a long note can say many again.
   const shownAs = new Map<Hide, Folded[]>();
-  const isShown = (one: ForgottenNote, hide: Hide): boolean => {
+  const foldShown = (hide: Hide): Folded[] => {
     const all = shownAs.get(hide) ?? shown.map((row) => fold(row, hide));
     shownAs.set(hide, all);
-    return all.some((row) => isTheSame(row, one));
+    return all;
   };
+  const isStartShown = (said: Said, one: ForgottenNote, hide: Hide): boolean =>
+    foldShown(hide).some(
+      (row) =>
+        (sameQuestion(row, said) || sameQuestion(row, one)) && (row.value === said.value || isStartOf(said, row)),
+    );
   return matchesAny(note, gone, erased, (said, one, hide) => {
+    if (!isAgain(said, one)) return false;
+    const isOnlyStart = !isAll(said, one);
     const { by, isValueInUse } = sameQuestion(said, one) ? underItsOwn : underAny;
-    if (!isAgain(said, one) || (isValueInUse && isAgain(said, one, []))) return false;
+    if (isValueInUse && (isOnlyStart || isAll(said, one, []))) return false;
     if (isLabelInUse && holds(said.ownLabel, one.words)) return false;
-    return !answers(by, one, hide, said.commaAddsDetail) && !isShown(one, hide);
+    if (isOnlyStart && isStartShown(said, one, hide)) return false;
+    return !answers(by, one, hide, said.commaAddsDetail) && !foldShown(hide).some((row) => isTheSame(row, one));
   });
 }
 

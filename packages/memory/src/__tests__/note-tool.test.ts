@@ -1944,6 +1944,87 @@ describe('a note and what the person asked for', () => {
       expect(await say('partner', 'Rosa', { asked: true })).toEqual({ ok: true });
     });
 
+    describe('what stands before a detail', () => {
+      const TOWN = { relation: 'location', value: 'Quorrabury, Norfolk' };
+
+      it.each(
+        [
+          { gone: TOWN, label: 'lives_in', now: 'Quorrabury' },
+          { gone: { relation: 'workplace', value: 'Pellworth Labs (Denver)' }, label: 'works_at', now: 'Pellworth Labs' },
+        ].flatMap((one) =>
+          [false, true].flatMap((neverTrue) => [false, true].map((erased) => ({ ...one, neverTrue, erased }))),
+        ),
+      )('needs the question: "$now" after "$gone.value" (never right: $neverTrue, erased: $erased)', async (one) => {
+        const { gone, label, now, neverTrue, erased } = one;
+        const { h, ctx, say } = await isGone({ ...gone, neverTrue, erased });
+        const before = readRows(h.databasePath);
+        for (const extra of [{}, { asked: true }]) {
+          expect(await say(label, now, extra)).toEqual(refusal(neverTrue ? NEVER_RIGHT : FORGOTTEN));
+        }
+        expect(readRows(h.databasePath)).toEqual(before);
+        expect(JSON.stringify(h.logs)).not.toContain(now);
+
+        await nextMessage(h.bus, ctx);
+        expect(await say(label, now)).toEqual(refusal(ANSWERED));
+        expect(await say(label, now, { asked: true })).toEqual({ ok: true });
+        await aMoment();
+        // The same words again need no other question, with or without a yes.
+        await nextMessage(h.bus, ctx);
+        for (const extra of [{}, { asked: true }]) expect(await say(label, now, extra)).toEqual({ ok: true });
+        expect(await openValues(h)).toEqual([now]);
+      });
+
+      it('is no question for the detail alone, nor for what only has it in it', async () => {
+        const { say } = await isGone(TOWN);
+        expect(await say('county', 'Norfolk')).toEqual({ ok: true });
+        expect(await say('bin day', 'Tuesdays in Quorrabury')).toEqual({ ok: true });
+      });
+
+      it.each([false, true])("isn't in use because it is somebody else's (erased: %s)", async (erased) => {
+        const { h, say } = await isGone({ ...TOWN, erased });
+        await h.remember({ about: 'user', relation: "brother's town", value: 'Quorrabury' });
+        await aMoment();
+        expect(await say('lives_in', 'Quorrabury', { asked: true })).toEqual(refusal(FORGOTTEN));
+      });
+
+      it.each([false, true])('needs none while memory shows it, and only a detail is gone (erased: %s)', async (erased) => {
+        const { h, say } = await isGone({ relation: 'lives in', value: 'Seattle, 98 Pine Street', erased });
+        await h.remember({ about: 'user', relation: 'lives in', value: 'Seattle' });
+        await aMoment();
+        expect(await say('home_city', 'Seattle')).toEqual({ ok: true });
+        expect(await say('home_city', 'Seattle, 98 Pine Street')).toEqual(refusal(FORGOTTEN));
+      });
+
+      it.each([false, true])('needs none for what came back whole under another label (erased: %s)', async (erased) => {
+        const { h, ctx, say } = await isGone({ ...TOWN, erased });
+        const back = { about: 'user', relation: 'town', value: 'Quorrabury, Norfolk' };
+        expect(await noteAfterAsking(h, back, ctx)).toEqual({ ok: true });
+        await aMoment();
+        await nextMessage(h.bus, ctx);
+        expect(await say('town', 'Quorrabury')).toEqual({ ok: true });
+        // But only under that one, like a whole value.
+        expect(await say('hometown', 'Quorrabury')).toEqual(refusal(FORGOTTEN));
+      });
+
+      it.each([false, true])('a yes to the same value as something else is none to it (erased: %s)', async (erased) => {
+        const { h, ctx, say } = await isGone({ relation: 'allergic to', value: 'peanuts (severe)', erased });
+        expect(await say('likes', 'peanuts', { asked: true })).toEqual(refusal(FORGOTTEN));
+        await nextMessage(h.bus, ctx);
+        for (const value of ['peanuts (severe)', 'peanuts']) {
+          expect(await say('allergic to', value, { asked: true })).toEqual(refusal(FORGOTTEN));
+        }
+        expect(await say('likes', 'peanuts', { asked: true })).toEqual({ ok: true });
+        expect(await openValues(h)).toEqual(['peanuts']);
+      });
+
+      it('stays away where nobody can be asked', async () => {
+        const { h, say } = await isGone(TOWN);
+        const routine = h.ctx({ conversationId: CONV, source: 'routine' });
+        expect(await say('lives_in', 'Quorrabury', { asked: true }, routine)).toMatchObject({ ok: false, error: 'forbidden' });
+        expect(await openValues(h)).toEqual([]);
+      });
+    });
+
     it('in a slot as well: "home_city" after "lives in"', async () => {
       const { say } = await isGone({ relation: 'lives in', value: 'Seattle' });
       expect(await say('home_city', 'Seattle')).toEqual(refusal(FORGOTTEN));
