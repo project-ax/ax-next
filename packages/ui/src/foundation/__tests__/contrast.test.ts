@@ -87,7 +87,7 @@ describe.each(themes)('contrast (%s)', (t) => {
     check('danger.fg on danger.hover (Button danger hover)', status.danger[t].fg, status.danger[t].hover, 4.5);
   });
 
-  // NavItem's one active style: the text colour on the selected fill. A current row's count is an orange badge with its
+  // NavItem's one active style: the text colour on the selected fill. A current row's count is an amber badge with its
   // own fill, and a current rail square carries the waiting diamond (3:1 non-text).
   it('NavItem current: its words, and the warning mark, on bg.selected', () => {
     check('fg.default on bg.selected (NavItem current)', fg[t].default, bg[t].selected, 4.5);
@@ -120,6 +120,14 @@ describe.each(themes)('contrast (%s)', (t) => {
       checkOver(`accent.base on fill.base over bg.${s} (Progress bar on its track)`, accent[t].base, fill[t].base, bg[t][s], 3.0);
       checkOver(`accent.base on fill.hover over bg.${s} (ToggleGroup dot, item on)`, accent[t].base, fill[t].hover, bg[t][s], 3.0);
     }
+  });
+
+  // "Close to limit" and "At limit" sit side by side, so amber and red have to be told apart at a glance.
+  it.each(['base', 'soft'] as const)('warning and danger are at least 30 degrees apart on the colour wheel (%s)', (k) => {
+    const hue = (triplet: string) => parseFloat(triplet);
+    const around = Math.abs(hue(status.warning[t][k]) - hue(status.danger[t][k]));
+    const apart = Math.min(around, 360 - around);
+    expect(apart, `warning ${status.warning[t][k]} and danger ${status.danger[t][k]} are ${apart} apart`).toBeGreaterThanOrEqual(30);
   });
 
   // A toast has no tint: its words, in their tone's colour, sit on the overlay background.

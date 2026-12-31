@@ -114,12 +114,12 @@ Prop type: `StatusTone`.
 | `success` | `base` | `152 55% 28%` | `152 50% 62%` | `--ax-status-success` | `ax-{bg,text,border,outline}-status-success` |
 | `success` | `soft` | `152 45% 94%` | `152 35% 16%` | `--ax-status-success-soft` | `ax-{bg,text,border,outline}-status-success-soft` |
 | `success` | `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-status-success-fg` | `ax-{bg,text,border,outline}-status-success-fg` |
-| `warning` | `base` | `15 85% 36%` | `15 100% 70%` | `--ax-status-warning` | `ax-{bg,text,border,outline}-status-warning` |
-| `warning` | `soft` | `15 100% 94%` | `15 50% 18%` | `--ax-status-warning-soft` | `ax-{bg,text,border,outline}-status-warning-soft` |
+| `warning` | `base` | `36 95% 27%` | `42 90% 62%` | `--ax-status-warning` | `ax-{bg,text,border,outline}-status-warning` |
+| `warning` | `soft` | `43 95% 87%` | `40 55% 15%` | `--ax-status-warning-soft` | `ax-{bg,text,border,outline}-status-warning-soft` |
 | `warning` | `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-status-warning-fg` | `ax-{bg,text,border,outline}-status-warning-fg` |
-| `danger` | `base` | `8 68% 42%` | `10 78% 70%` | `--ax-status-danger` | `ax-{bg,text,border,outline}-status-danger` |
-| `danger` | `soft` | `10 60% 96%` | `10 40% 15%` | `--ax-status-danger-soft` | `ax-{bg,text,border,outline}-status-danger-soft` |
-| `danger` | `hover` | `8 70% 36%` | `10 82% 76%` | `--ax-status-danger-hover` | `ax-{bg,text,border,outline}-status-danger-hover` |
+| `danger` | `base` | `354 70% 43%` | `354 88% 74%` | `--ax-status-danger` | `ax-{bg,text,border,outline}-status-danger` |
+| `danger` | `soft` | `354 80% 96%` | `354 42% 18%` | `--ax-status-danger-soft` | `ax-{bg,text,border,outline}-status-danger-soft` |
+| `danger` | `hover` | `354 72% 37%` | `354 90% 80%` | `--ax-status-danger-hover` | `ax-{bg,text,border,outline}-status-danger-hover` |
 | `danger` | `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-status-danger-fg` | `ax-{bg,text,border,outline}-status-danger-fg` |
 
 ## space

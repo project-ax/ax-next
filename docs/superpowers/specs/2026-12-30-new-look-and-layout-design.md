@@ -58,7 +58,7 @@ Don't copy the stylesheets: they become token values and part changes in `packag
 | Main button, pointed at | `164 66% 16%` | `158 48% 76%` |
 | Text on the main button | `0 0% 100%` | `165 40% 8%` |
 | Link | `164 62% 23%` | `158 46% 70%` |
-| Something is wrong | `8 68% 42%` | `10 78% 70%` |
+| Something is wrong (changed 12-31, Vinay's pick) | `354 70% 43%` | `354 88% 74%` |
 | Row, pointed at | `155 14% 94.5%` | `160 9% 12%` |
 | Row, open | `155 18% 91.5%` | `160 12% 15.5%` |
 | Focus ring | `164 55% 34%` | `158 45% 58%` |

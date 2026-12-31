@@ -116,12 +116,12 @@ describe('tokens', () => {
       overlay: '160 8% 23%',
       ring: '158 45% 58%',
     });
-    expect(status.danger.light).toEqual({ base: '8 68% 42%', soft: '10 60% 96%', hover: '8 70% 36%', fg: '0 0% 100%' });
-    expect(status.danger.dark).toEqual({ base: '10 78% 70%', soft: '10 40% 15%', hover: '10 82% 76%', fg: '165 40% 8%' });
+    expect(status.danger.light).toEqual({ base: '354 70% 43%', soft: '354 80% 96%', hover: '354 72% 37%', fg: '0 0% 100%' });
+    expect(status.danger.dark).toEqual({ base: '354 88% 74%', soft: '354 42% 18%', hover: '354 90% 80%', fg: '165 40% 8%' });
     expect(status.success.light).toEqual({ base: '152 55% 28%', soft: '152 45% 94%', fg: '0 0% 100%' });
     expect(status.success.dark).toEqual({ base: '152 50% 62%', soft: '152 35% 16%', fg: '165 40% 8%' });
-    expect(status.warning.light).toEqual({ base: '15 85% 36%', soft: '15 100% 94%', fg: '0 0% 100%' });
-    expect(status.warning.dark).toEqual({ base: '15 100% 70%', soft: '15 50% 18%', fg: '165 40% 8%' });
+    expect(status.warning.light).toEqual({ base: '36 95% 27%', soft: '43 95% 87%', fg: '0 0% 100%' });
+    expect(status.warning.dark).toEqual({ base: '42 90% 62%', soft: '40 55% 15%', fg: '165 40% 8%' });
     // Info has no colour of its own.
     expect(status.info).toEqual(status.neutral);
     expect(fill).toEqual({ light: { base: '0.06', hover: '0.11' }, dark: { base: '0.09', hover: '0.15' } });

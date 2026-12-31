@@ -21,8 +21,8 @@ colors:
   light-line-ring: "hsl(164 55% 34%)"
   light-brand: "hsl(165 22% 10%)"
   light-status-success: "hsl(152 55% 28%)"
-  light-status-warning: "hsl(15 85% 36%)"
-  light-status-danger: "hsl(8 68% 42%)"
+  light-status-warning: "hsl(36 95% 27%)"
+  light-status-danger: "hsl(354 70% 43%)"
   light-scrim: "hsl(165 22% 10% / 0.32)"
   dark-bg-canvas: "hsl(165 14% 6.3%)"
   dark-bg-surface: "hsl(165 12% 8%)"
@@ -43,8 +43,8 @@ colors:
   dark-line-ring: "hsl(158 45% 58%)"
   dark-brand: "hsl(150 10% 90%)"
   dark-status-success: "hsl(152 50% 62%)"
-  dark-status-warning: "hsl(15 100% 70%)"
-  dark-status-danger: "hsl(10 78% 70%)"
+  dark-status-warning: "hsl(42 90% 62%)"
+  dark-status-danger: "hsl(354 88% 74%)"
   dark-scrim: "hsl(165 30% 3% / 0.6)"
 typography:
   display: { fontFamily: "Libre Franklin, sans-serif", fontSize: "24px", fontWeight: 650, lineHeight: "32px" }
@@ -102,7 +102,7 @@ Light and dark have the same roles. The system setting picks one, unless someone
 
 - **Backgrounds.** The page is `surface`. The sidebar and side panel columns are `canvas`, a faint tint that marks them off with no line. The phone drawer and a side sheet are `surface`. Menus and dialogs are `overlay`. Quoted text and code are `muted`. A row is `hover` under the pointer and `selected` when you're on it.
 - **Green** means press this: the main button, links, ticked boxes and switches that are on. It also fills progress bars and marks what's done.
-- **Red-brown** words mean something is wrong. **Orange** means something is waiting on you, or needs care. Info has no colour of its own.
+- **Red** words mean something is wrong. **Amber** means something is waiting on you, or needs care. Info has no colour of its own.
 - **The product name** is the normal text colour, so it goes with a logo of any colour.
 - **`fill`** is the text colour laid lightly over whatever is behind it (6%, 11% pointed at; 9% and 15% in dark). Secondary buttons and your message bubble use it. Words on a fill are never muted: that is too faint there.
 - **`scrim`** darkens the page behind a dialog, the phone drawer or a side sheet, in both themes.
@@ -150,7 +150,7 @@ Pages and panels are flat. Only what floats over them has a shadow: menus, popov
 
 **Lists and tables.** A list's titles line up with the heading above, and a row's highlight reaches 12px past them on both sides. Whatever clips or scrolls a list needs that room inside it. Rows are at least 34px (48px on phones). Only a row that opens something lights up. `DataTable` separates with space, not a grid. Its first column starts, and its last one ends, where the heading above does.
 
-**Navigation.** `NavItem` and `NavSection`. The current row has the `selected` fill and medium words, the same in the sidebar, rail and drawer. `Sidebar` takes `header`, or `back` for a menu you can leave: its arrow starts where the items' words do. A count of things waiting is an orange badge; the icon rail shows an orange diamond instead.
+**Navigation.** `NavItem` and `NavSection`. The current row has the `selected` fill and medium words, the same in the sidebar, rail and drawer. `Sidebar` takes `header`, or `back` for a menu you can leave: its arrow starts where the items' words do. A count of things waiting is an amber badge; the icon rail shows an amber diamond instead.
 
 **Cards, quotes and badges.** `Card` groups by space alone and draws no box. Quoted or preview content is an `InsetBlock`: one tinted level. Only warning and danger badges have a background; neutral, info and success are muted words. A badge shows a mark when it asks for one (`dot`). A `Notice` is tinted, because it asks to be read.
 
