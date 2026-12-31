@@ -2084,22 +2084,6 @@ export const workspaceApi = {
       ),
     ),
 
-  rememberMemory: (
-    agentId: string,
-    input: { about: string; relation: string; value: string; when?: string },
-  ) =>
-    req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/remember`, {
-      method: 'POST',
-      body: input,
-    }).then((body) =>
-      checkedRead<{ id: string }>(
-        `/agents/${encodeURIComponent(agentId)}/memory/remember`,
-        body,
-        (v): v is { id: string } =>
-          isRecord(v) && !Array.isArray(v) && typeof v.id === 'string' && v.id.trim() !== '',
-      ),
-    ),
-
   /**
    * Says what is right instead of the memories in `ids`. `saved` is the new
    * memory in place of them, or one for each thing they are about, and all

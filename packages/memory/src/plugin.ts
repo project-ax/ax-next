@@ -1325,8 +1325,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           });
 
           // All that the Forget took comes back, whichever of them it was
-          // pressed on. Left forgotten, the copies would show as such in
-          // History and keep the value from being learned again.
+          // pressed on. Left forgotten, the copies would stay under
+          // "Recently forgotten" and keep the value from being learned again.
           const rows = await readAllRows(bus, ctx, access);
           const taken = new Map(
             rows

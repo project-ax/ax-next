@@ -46,7 +46,6 @@ vi.mock('@/lib/workspace-api', async () => {
     ...actual,
     workspaceApi: {
       recallMemory: vi.fn(),
-      rememberMemory: vi.fn(),
       correctMemory: vi.fn(),
       forgetMemory: vi.fn(),
       uncorrectMemory: vi.fn(),

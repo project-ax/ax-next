@@ -72,20 +72,6 @@ describe('workspaceApi facts memory boundary', () => {
     expect(page.statements[1]?.savedBy).toBe('agent');
   });
 
-  it('rememberMemory resolves only a body carrying a nonblank id', async () => {
-    respondWith({ id: 'mem-new' });
-    await expect(
-      workspaceApi.rememberMemory('a1', { about: 'u', relation: 'r', value: 'v' }),
-    ).resolves.toEqual({ id: 'mem-new' });
-
-    for (const body of [{}, null, { id: '' }, { id: 7 }, []]) {
-      respondWith(body);
-      await expect(
-        workspaceApi.rememberMemory('a1', { about: 'u', relation: 'r', value: 'v' }),
-      ).rejects.toBeInstanceOf(WorkspaceShapeError);
-    }
-  });
-
   it('correctMemory posts { ids, value } and resolves only what was saved', async () => {
     const input = { ids: ['m1', 'm2'], value: 'Denver' };
     const saved = [
