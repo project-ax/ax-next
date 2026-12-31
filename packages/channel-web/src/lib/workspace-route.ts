@@ -68,7 +68,8 @@ export type WorkspaceRoute =
   | { kind: 'task-edit'; agentId: string; routineId: string }
   | { kind: 'task-checkin'; agentId: string; routineId: string; conversationId: string }
   | { kind: 'agent'; id: string; tab: AgentTab }
-  | { kind: 'agent-settings'; id: string; section: AgentSettingsSection };
+  // `topic`: one topic of the Memory pages, in the `memory` section only.
+  | { kind: 'agent-settings'; id: string; section: AgentSettingsSection; topic?: string };
 
 /**
  * The agent a route is ABOUT, on either of its two pages, or `null`.
@@ -88,6 +89,11 @@ const TODAY: WorkspaceRoute = { kind: 'today' };
 
 function isSettingsSection(segment: string): segment is AgentSettingsSection {
   return (AGENT_SETTINGS_SECTIONS as readonly string[]).includes(segment);
+}
+
+/** A topic's id is a word of `@ax/memory`'s own. Whether there is such a topic, the page says. */
+function isMemoryTopic(segment: string): boolean {
+  return /^[a-z]{1,32}$/.test(segment);
 }
 
 function isAgentTab(segment: string): segment is AgentTab {
@@ -186,6 +192,9 @@ export function parseWorkspaceRoute(pathname: string): WorkspaceRoute {
   if (fourth === 'settings') {
     const settingsSection =
       fifth !== undefined && isSettingsSection(fifth) ? fifth : DEFAULT_SETTINGS_SECTION;
+    if (fifth === 'memory' && sixth !== undefined && isMemoryTopic(sixth)) {
+      return { kind: 'agent-settings', id, section: 'memory', topic: sixth };
+    }
     return { kind: 'agent-settings', id, section: settingsSection };
   }
 
@@ -229,7 +238,9 @@ export function workspaceRoutePath(route: WorkspaceRoute): string {
       const base = `${WORKSPACE_ROOT_PATH}/agents/${encodeURIComponent(route.id)}`;
       return route.tab === DEFAULT_TAB ? base : `${base}/${route.tab}`;
     }
-    case 'agent-settings':
-      return `${WORKSPACE_ROOT_PATH}/agents/${encodeURIComponent(route.id)}/settings/${route.section}`;
+    case 'agent-settings': {
+      const base = `${WORKSPACE_ROOT_PATH}/agents/${encodeURIComponent(route.id)}/settings/${route.section}`;
+      return route.topic === undefined ? base : `${base}/${route.topic}`;
+    }
   }
 }

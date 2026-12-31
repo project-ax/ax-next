@@ -1094,7 +1094,8 @@ describe('@ax/preset-memory canary', () => {
     ]);
 
     // Everything about one thing: off the page, out of the search, and one entry in Recently forgotten.
-    expect(await memory('forget-thing', { thing: 'no-such-thing' })).toEqual({ status: 400, json: { error: 'invalid-memory-request' } });
+    const notOnThePage = { status: 409, json: { error: 'memory-changed' } };
+    expect(await memory('forget-thing', { thing: 'no-such-thing' })).toEqual(notOnThePage);
     const forgot = await memory('forget-thing', { thing: fellside!.id });
     expect(forgot.status).toBe(200);
     const ids = forgot.json.ids as string[];
@@ -1106,7 +1107,7 @@ describe('@ax/preset-memory canary', () => {
     expect([...after.forgotten[0]!.ids].sort()).toEqual([...ids].sort());
     expect(JSON.stringify((await memory('recall', { query: 'Fellside' })).json)).not.toMatch(/Fellside|March|Maria/i);
     // It isn't on the page any more.
-    expect((await memory('forget-thing', { thing: fellside!.id })).status).toBe(400);
+    expect(await memory('forget-thing', { thing: fellside!.id })).toEqual(notOnThePage);
 
     // One Undo with those ids, and the page is what it was.
     expect((await memory('unforget', { ids })).status).toBe(200);

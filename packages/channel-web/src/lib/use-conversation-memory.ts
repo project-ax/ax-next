@@ -86,8 +86,8 @@ export interface MemoryFixes {
   fixes: ReadonlyMap<string, FixEntry>;
   /** What was forgotten on screen, in settings too. The rail leaves it out, without restarting the feed. */
   forgotten?: ReadonlySet<string> | undefined;
-  recordForget?: ((row: FactMemoryStatement) => void) | undefined;
-  undoForget?: ((row: FactMemoryStatement) => void) | undefined;
+  recordForget?: ((row: Pick<FactMemoryStatement, 'id'>) => void) | undefined;
+  undoForget?: ((row: Pick<FactMemoryStatement, 'id'>) => void) | undefined;
   recordFix: (fix: SavedFix) => void;
   /** After a Fix's Undo worked: the closed row is back in effect. */
   undoFix: (fix: SavedFix) => void;
@@ -111,10 +111,10 @@ export function useFixLedger(resetKey: string): MemoryFixes {
     setFixes(new Map());
     setForgotten(new Set());
   }, [resetKey]);
-  const recordForget = useCallback((row: FactMemoryStatement) => {
+  const recordForget = useCallback((row: Pick<FactMemoryStatement, 'id'>) => {
     setForgotten((ids) => new Set(ids).add(row.id));
   }, []);
-  const undoForget = useCallback((row: FactMemoryStatement) => {
+  const undoForget = useCallback((row: Pick<FactMemoryStatement, 'id'>) => {
     setForgotten((ids) => {
       const next = new Set(ids);
       next.delete(row.id);
@@ -461,7 +461,7 @@ export function useConversationMemory({
   );
 
   const { recordForget: hide } = ledger;
-  const recordForget = useCallback((row: FactMemoryStatement) => {
+  const recordForget = useCallback((row: Pick<FactMemoryStatement, 'id'>) => {
     // Its receipt lives outside this list, in settings or under a reply. Keep
     // its learned row even when a recorded batch/reconnect stops returning the
     // forgotten memory, so Undo can reveal the same source/batch without

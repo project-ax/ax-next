@@ -2,7 +2,7 @@ import { faultLogFields, PluginError, type AgentContext, type HookBus } from '@a
 
 import { assertMayChangeMemory, mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
 import { isPersonSubject, recallAudienceScope } from './audience.js';
-import { invalid, rejectPrivilegeFields, requireNonEmptyString } from './checks.js';
+import { notInUse, rejectPrivilegeFields, requireNonEmptyString } from './checks.js';
 import { KEEP_FORGOTTEN_DAYS } from './erase.js';
 import type { ExportFact } from './export-render.js';
 import { readAllRows } from './facts-scan.js';
@@ -181,7 +181,7 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     const { rows, doc } = await read(ctx, access);
     const thing = doc.things.find((one) => one.id === id);
     if (thing === undefined || shown(thing, rows) === undefined) {
-      throw invalid('thing must be one that is on the page', MEMORY_FORGET_THING_HOOK);
+      throw notInUse(MEMORY_FORGET_THING_HOOK, 'thing must be one that is on the page');
     }
     const open = openIn(doc, thing, rows);
     const ids = await forgetRows(ctx, access, [...open], replacedBy(open, rows));

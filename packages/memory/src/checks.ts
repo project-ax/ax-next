@@ -62,15 +62,11 @@ export function invalid(message: string, hookName: string): PluginError {
 
 /**
  * Refuses a call that names a memory it can do nothing with. The same code and
- * words for a closed, a hidden, an unknown and another person's id.
+ * words for a closed, a hidden, an unknown and another person's id. The same
+ * code, too, for a thing that isn't on the pages any more.
  */
-export function notInUse(hookName: string): PluginError {
-  return new PluginError({
-    code: 'not-in-use',
-    plugin: PLUGIN_NAME,
-    hookName,
-    message: 'every id must be a memory that is in use',
-  });
+export function notInUse(hookName: string, message = 'every id must be a memory that is in use'): PluginError {
+  return new PluginError({ code: 'not-in-use', plugin: PLUGIN_NAME, hookName, message });
 }
 
 export function isUsableString(v: unknown): v is string {

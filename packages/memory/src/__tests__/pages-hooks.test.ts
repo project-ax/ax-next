@@ -733,13 +733,16 @@ describe('forgetting on the page', () => {
       const w = await agent(FELLSIDE);
       const [{ id }] = thingsIn(await w.sorted()) as [Thing];
       const ask = (thing: unknown): Promise<unknown> => w.h.bus.call('memory:forget-thing', w.alice, { thing });
-      for (const bad of ['no such thing', '', undefined, 7]) {
+      for (const bad of ['', ' ', undefined, 7]) {
         await expect(ask(bad)).rejects.toMatchObject({ code: 'invalid-payload', hookName: 'memory:forget-thing' });
       }
       await expect(w.h.bus.call('memory:forget-thing', w.alice, undefined)).rejects.toMatchObject({ code: 'invalid-payload' });
+      // Like a memory that isn't in use any more: the page it was read from is old.
+      const gone = { code: 'not-in-use', hookName: 'memory:forget-thing' };
+      await expect(ask('no such thing')).rejects.toMatchObject(gone);
       expect((await w.pages()).total).toBe(2);
       await ask(id);
-      await expect(ask(id)).rejects.toMatchObject({ code: 'invalid-payload' });
+      await expect(ask(id)).rejects.toMatchObject(gone);
     });
   });
 });

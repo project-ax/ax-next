@@ -5027,6 +5027,7 @@ describe('channel-web agent-workspace BFF', () => {
       uncorrectThrows?: Error;
       uncorrectReturns?: unknown;
       pagesThrows?: Error;
+      pagesReturn?: unknown;
       'forget-thingThrows'?: Error;
       forgetThingReturns?: unknown;
     }): void {
@@ -5100,7 +5101,7 @@ describe('channel-web agent-workspace BFF', () => {
           input,
         });
         if (state.pagesThrows !== undefined) throw state.pagesThrows;
-        return PAGES;
+        return state.pagesReturn !== undefined ? state.pagesReturn : PAGES;
       });
       bus.registerService('memory:forget-thing', 'memory', async (ctx, input) => {
         state.calls.push({
@@ -5751,6 +5752,23 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls.map((c) => c.hook)).not.toContain('pages');
     });
 
+    // The page draws only what `isMemoryPages` knows. So a hook that answers something else has to fail here, where the
+    // canary meets the real one, and not only in a browser.
+    it.each([
+      ['nothing', null],
+      ['a field by another name', { ...PAGES, sorting: undefined, state: 'idle' }],
+      ['a sentence that stands on nothing', { ...PAGES, topics: [{ ...PAGES.topics[0]!, things: [{ ...PAGES.topics[0]!.things[0]!, sentences: [{ text: 'Fellside renews.', memories: [] }] }] }] }],
+    ])('answers no 200 when the pages are %s, and says nothing of what was in them', async (_name, pagesReturn) => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      registerFacts({ calls: [], pagesReturn });
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      const failed = await h.memoryPages(mkReq({ agentId: 'a1' }), res).then(() => null, String);
+      expect(failed).toMatch(/memory:pages/);
+      expect(failed).not.toMatch(/fellside|march/i);
+      expect(captured.statusCode).toBe(0);
+    });
+
     it('a failed read of the pages is no empty page', async () => {
       registerAuth({ id: 'u1', isAdmin: false });
       registerFacts({ calls: [], pagesThrows: new Error('store down') });
@@ -5796,17 +5814,17 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([]);
     });
 
-    it('400s for a thing that is not on the page any more, never echoing the detail', async () => {
+    it.each([
+      ['409s for a thing that is not on the page any more', 'not-in-use', 409, 'memory-changed'],
+      ['400s for a thing that memory cannot read', 'invalid-payload', 400, 'invalid-memory-request'],
+    ])('%s, never echoing the detail', async (_name, code, status, error) => {
       registerAuth({ id: 'u1', isAdmin: false });
-      registerFacts({
-        calls: [],
-        'forget-thingThrows': new PluginError({ code: 'invalid-payload', plugin: '@ax/memory', message: 'no Fellside here' }),
-      });
+      registerFacts({ calls: [], 'forget-thingThrows': new PluginError({ code, plugin: '@ax/memory', message: 'no Fellside here' }) });
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
       await h.forgetThing(mkReq({ agentId: 'a1' }, { thing: 'thing-1' }), res);
-      expect(captured.statusCode).toBe(400);
-      expect(captured.body).toEqual({ error: 'invalid-memory-request' });
+      expect(captured.statusCode).toBe(status);
+      expect(captured.body).toEqual({ error });
     });
 
     // Without the ids there would be no Undo.

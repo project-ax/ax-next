@@ -406,7 +406,7 @@ export interface MemoryPagesOutput {
   forgotten: { at: string; ids: string[]; thing?: string; text?: string; memory?: PageMemory }[];
 }
 
-/** Everything about one thing on the page, by its id there. */
+/** Everything about one thing on the page, by its id there. `not-in-use` when it isn't there any more. */
 export interface MemoryForgetThingInput {
   thing: string;
 }

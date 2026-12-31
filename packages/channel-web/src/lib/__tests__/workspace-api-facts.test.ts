@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { workspaceApi, WorkspaceShapeError } from '../workspace-api';
+import { RequestTimeoutError } from '../http';
+import { MEMORY_PAGES_READ_TIMEOUT_MS, workspaceApi, WorkspaceShapeError } from '../workspace-api';
 import type { MemoryPages, PageMemory } from '../workspace-types';
 
 function respondWith(body: unknown, status = 200) {
@@ -59,19 +60,17 @@ describe('workspaceApi facts memory boundary', () => {
     expect(page.visibility).toBe('team');
   });
 
-  it('recallMemory accepts savedBy person/agent and the overridden closure', async () => {
+  it('recallMemory accepts savedBy person and agent', async () => {
     respondWith({
       statements: [
         { ...goodStatement, id: 'm1', savedBy: 'person' },
         { ...goodStatement, id: 'm2', savedBy: 'agent' },
-        { ...goodStatement, id: 'm3', closure: 'overridden' },
       ],
       degraded: [],
     });
     const page = await workspaceApi.recallMemory('a1', {});
     expect(page.statements[0]?.savedBy).toBe('person');
     expect(page.statements[1]?.savedBy).toBe('agent');
-    expect(page.statements[2]?.closure).toBe('overridden');
   });
 
   it('recallMemory keeps a shared audience', async () => {
@@ -92,15 +91,6 @@ describe('workspaceApi facts memory boundary', () => {
         workspaceApi.rememberMemory('a1', { about: 'u', relation: 'r', value: 'v' }),
       ).rejects.toBeInstanceOf(WorkspaceShapeError);
     }
-  });
-
-  it('recallMemory accepts the retracted closure', async () => {
-    respondWith({
-      statements: [{ ...goodStatement, closure: 'retracted', until: '2026-09-27T00:00:00.000Z' }],
-      degraded: [],
-    });
-    const page = await workspaceApi.recallMemory('a1', {});
-    expect(page.statements[0]?.closure).toBe('retracted');
   });
 
   it('correctMemory posts { ids, value } and resolves only what was saved', async () => {
@@ -265,6 +255,27 @@ describe('workspaceApi memory pages boundary', () => {
     expect(url as string).toMatch(/\/agents\/a%201\/memory\/pages$/);
     expect(init?.method ?? 'GET').toBe('GET');
     expect(init?.body).toBeUndefined();
+    // Asked again and again while it is being sorted, so never answered from the browser's cache.
+    expect(init?.cache).toBe('no-store');
+  });
+
+  it('a read of the pages that never answers ends as a failed one, and its request is dropped', async () => {
+    vi.useFakeTimers();
+    try {
+      let signal: AbortSignal | null | undefined;
+      vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => {
+        signal = init?.signal;
+        return new Promise(() => {});
+      });
+      const outcome = expect(workspaceApi.readMemoryPages('a1')).rejects.toBeInstanceOf(RequestTimeoutError);
+      await vi.advanceTimersByTimeAsync(MEMORY_PAGES_READ_TIMEOUT_MS - 1);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await outcome;
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('takes empty pages, and a field it does not know', async () => {

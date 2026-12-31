@@ -141,6 +141,7 @@ CounterRow,
   WorkspaceAgent,
   WorkspaceReadStatus,
 } from '@/lib/workspace-types';
+import { isMemoryPages } from '@/lib/memory-pages';
 import { areCorrectedMemories } from '@/lib/workspace-types';
 
 export type {
@@ -885,6 +886,9 @@ export const AGENT_READ_TIMEOUT_MS = 60_000;
  */
 export const HELD_SEND_READ_TIMEOUT_MS = 15_000;
 
+/** How long a read of the Memory pages may take. Longer than `REQUEST_TIMEOUT_MS`: it goes through all of the memory. */
+export const MEMORY_PAGES_READ_TIMEOUT_MS = 30_000;
+
 /**
  * `req` for a request to one task's own address (TASK-937): it gives up after
  * `REQUEST_TIMEOUT_MS`, so a host that stops answering ends as an ordinary
@@ -949,56 +953,6 @@ function isFactMemoryPage(b: unknown): b is FactMemoryPage {
     Array.isArray(b.degraded) &&
     b.degraded.every((d) => typeof d === 'string') &&
     (b.visibility === undefined || b.visibility === 'personal' || b.visibility === 'team')
-  );
-}
-
-function isListOf(v: unknown, isOne: (one: unknown) => boolean): v is unknown[] {
-  return Array.isArray(v) && v.every(isOne);
-}
-
-function isPageMemory(v: unknown): v is PageMemory {
-  return (
-    isRecord(v) &&
-    isListOf([v.id, v.aboutText, v.relation, v.value, v.when], isString) &&
-    (v.savedBy === undefined || v.savedBy === 'person' || v.savedBy === 'agent')
-  );
-}
-
-/**
- * Every field, before a page sees any of it: this is what a model wrote about
- * what people said. A sentence without a memory couldn't be corrected or
- * forgotten, and something forgotten without ids couldn't be brought back.
- */
-function isMemoryPages(b: unknown): b is MemoryPages {
-  const isTextOrNone = (v: unknown): boolean => v === undefined || isString(v);
-  const isSentence = (v: unknown): boolean =>
-    isRecord(v) && isTextOrNone(v.text) && isListOf(v.memories, isPageMemory) && v.memories.length > 0;
-  const isThing = (v: unknown): boolean =>
-    isRecord(v) &&
-    isString(v.id) &&
-    isString(v.name) &&
-    typeof v.over === 'boolean' &&
-    isListOf(v.sentences, isSentence) &&
-    isListOf(v.more, isPageMemory);
-  const isTopic = (v: unknown): boolean =>
-    isRecord(v) && isString(v.id) && isString(v.name) && isListOf(v.things, isThing) && isListOf(v.told, isPageMemory);
-  const isForgotten = (v: unknown): boolean =>
-    isRecord(v) &&
-    isString(v.at) &&
-    isListOf(v.ids, isString) &&
-    v.ids.length > 0 &&
-    isTextOrNone(v.thing) &&
-    isTextOrNone(v.text) &&
-    (v.memory === undefined || isPageMemory(v.memory));
-  return (
-    isRecord(b) &&
-    typeof b.shared === 'boolean' &&
-    typeof b.canChange === 'boolean' &&
-    (b.sorting === 'idle' || b.sorting === 'working' || b.sorting === 'stopped') &&
-    isCount(b.total) &&
-    isCount(b.unsorted) &&
-    isListOf(b.topics, isTopic) &&
-    isListOf(b.forgotten, isForgotten)
   );
 }
 
@@ -2191,18 +2145,20 @@ export const workspaceApi = {
    */
   readMemoryPages: (agentId: string) => {
     const path = `/agents/${encodeURIComponent(agentId)}/memory/pages`;
-    return req<unknown>(path).then((body) => checkedRead<MemoryPages>(path, body, isMemoryPages));
+    return req<unknown>(path, { timeoutMs: MEMORY_PAGES_READ_TIMEOUT_MS, cache: 'no-store' }).then((body) =>
+      checkedRead<MemoryPages>(path, body, isMemoryPages),
+    );
   },
 
   /**
    * Forgets everything about one thing on the pages, by its id there. `ids` is
-   * all it closed, for `unforgetMemory`. A 400 also means that the thing isn't
-   * on the page any more.
+   * all it closed, for `unforgetMemory`. A 409 means that the thing isn't on
+   * the page any more, and nothing was forgotten.
    */
   forgetMemoryThing: (agentId: string, thing: string) => {
     const path = `/agents/${encodeURIComponent(agentId)}/memory/forget-thing`;
     return req<unknown>(path, { method: 'POST', body: { thing } }).then((body) =>
-      checkedRead<{ ids: string[] }>(path, body, (v) => isRecord(v) && isListOf(v.ids, isString)),
+      checkedRead<{ ids: string[] }>(path, body, (v) => isRecord(v) && Array.isArray(v.ids) && v.ids.every(isString)),
     );
   },
 

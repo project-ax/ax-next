@@ -18,7 +18,7 @@ vi.mock('../../server/chunk-buffer', async (importActual) => {
     },
   };
 });
-import type { AgentMemoryRead } from '../../lib/workspace-types';
+import type { AgentMemoryRead, MemoryPages } from '../../lib/workspace-types';
 import { registerIdentityStoreFake, type IdentityStoreFake } from './identity-store-fake';
 
 // ---------------------------------------------------------------------------
@@ -35,6 +35,7 @@ import { registerIdentityStoreFake, type IdentityStoreFake } from './identity-st
 // ---------------------------------------------------------------------------
 
 const COOKIE_KEY = randomBytes(32);
+const NO_PAGES: MemoryPages = { shared: false, canChange: true, sorting: 'idle', total: 0, unsorted: 0, topics: [], forgotten: [] };
 
 function authMockPlugin(args: {
   user: { id: string; isAdmin: boolean } | null;
@@ -493,7 +494,7 @@ function memoryMockPlugin(state: {
             userId: ctx.userId ?? '',
             input,
           });
-          return { topics: [], forgotten: [] };
+          return NO_PAGES;
         });
         bus.registerService('memory:forget-thing', 'mock-memory', async (ctx, input) => {
           facts.calls.push({
@@ -1647,7 +1648,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
       // The Memory pages, and "Forget everything about" on them.
       const pages = await fetch(`${base}/pages`);
       expect(pages.status).toBe(200);
-      expect(await pages.json()).toEqual({ topics: [], forgotten: [] });
+      expect(await pages.json()).toEqual(NO_PAGES);
       expect(memory.facts.calls[6]).toEqual({ hook: 'pages', agentId: 'agt_test', userId: 'userA', input: {} });
       const forgetThing = (headers: Record<string, string>) =>
         fetch(`${base}/forget-thing`, {

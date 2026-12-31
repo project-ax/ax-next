@@ -274,7 +274,6 @@ import type {
   AgentToolVerdictSaved,
   AgentMemoryRead,
   FactMemoryPage,
-  MemoryPages,
   AgentRailData,
   AgentRunState,
   CapabilityEffect,
@@ -316,6 +315,7 @@ import type {
 } from '../lib/workspace-types.js';
 import type { ThreadArtifact } from '../lib/workspace-types.js';
 import { AGENT_ABILITIES, areCorrectedMemories, isOpenDecision, ROUTINE_DECISION_OPERATIONS } from '../lib/workspace-types.js';
+import { isMemoryPages } from '../lib/memory-pages.js';
 import { byVerdict } from '../lib/permission-frames.js';
 import { fenceBlock, fenceLine } from '../lib/fence-line.js';
 import { shownText } from '../lib/skill-line.js';
@@ -2472,9 +2472,9 @@ function connectorWriteRefused(res: RouteResponse, err: unknown): boolean {
  * Answer a refusal from `@ax/memory`, and say whether it was one. `forbidden`
  * (someone who may use the agent but not change its memory, or a co-owner of a
  * Just-me agent) is a 403, not a 404: the caller already passed
- * `agents:resolve`. `not-in-use` (a memory to correct or to forget that was
- * replaced since the page was read, or never was the caller's: it doesn't say
- * which) is a 409. The hook's own words stay on the server.
+ * `agents:resolve`. `not-in-use` (a memory to correct or to forget, or a thing
+ * to forget, that is gone since the page was read, or never was the caller's:
+ * it doesn't say which) is a 409. The hook's own words stay on the server.
  */
 function memoryCallRefused(res: RouteResponse, err: unknown): boolean {
   if (!(err instanceof PluginError)) return false;
@@ -10346,7 +10346,9 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       }
 
       try {
-        const pages = await bus.call<unknown, MemoryPages>('memory:pages', agentWorkspaceCtx(agentId, userId), {});
+        const pages = await bus.call<unknown, unknown>('memory:pages', agentWorkspaceCtx(agentId, userId), {});
+        // The page would refuse them too, but only there.
+        if (!isMemoryPages(pages)) throw new Error('memory:pages did not answer what the page can draw');
         res.status(200).json(pages);
       } catch (err) {
         if (memoryCallRefused(res, err)) return;
@@ -10511,8 +10513,8 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
     /**
      * POST /api/workspace/agents/:agentId/memory/forget-thing — "Forget
      * everything about" a thing on the pages, by its id there. The answer
-     * names all it closed: that is what `unforget` takes. A 400 also means
-     * that the thing isn't on the page any more.
+     * names all it closed: that is what `unforget` takes. A 409 means that the
+     * thing isn't on the page any more.
      */
     async forgetThing(req: RouteRequest, res: RouteResponse): Promise<void> {
       const read = (body: unknown) => {
