@@ -976,7 +976,7 @@ In the chat:
 
 **Files:**
 - Create: `packages/channel-web/src/lib/{use-memory-pages,memory-pages}.ts`, `packages/channel-web/src/components/workspace/{MemoryPage,MemoryTopicPage,MemoryLines}.tsx`, `memory-focus.ts`
-- Modify: `lib/{workspace-route,workspace-api}.ts`, `components/workspace/{AgentView,AgentSettings,WorkspaceShell}.tsx`, `memory-copy.ts`, `server/routes-workspace.ts` (`recallFacts`)
+- Modify: `lib/{workspace-route,workspace-api,use-conversation-memory}.ts`, `components/workspace/{AgentView,AgentSettings,WorkspaceShell}.tsx`, `memory-copy.ts`, `server/routes-workspace.ts` (`recallFacts`)
 - Delete: `FactsMemory.tsx` with its test, `composites/PinnedReceipt.tsx` with its test (only the old list used it), `MemoryFixDialog` and `MemoryForgetDialog`, the strings only they used, `scripts/check-agent-memory-layout.mjs` (nothing runs it)
 - Test: `__tests__/{MemoryPage,MemoryTopicPage,AgentSettings,AgentView,AgentViewSharing,WorkspaceShellRouting}.test.tsx`, `lib/__tests__/{use-memory-pages.test.tsx,workspace-route.test.ts,workspace-api-facts.test.ts}`, `routes-workspace.test.ts:5095-5277`, `src/__tests__/page-convention.test.ts:55` (add both pages)
 
@@ -988,7 +988,8 @@ In the chat:
 | { kind: 'agent-settings'; id: string; section: AgentSettingsSection; topic?: string }
 // use-memory-pages.ts
 export type MemoryRowChange = { canUndo: boolean; undoing: boolean; undoFailed: boolean } & (
-  | { kind: 'forgot' }
+  /** `thing`: its name, when it was everything about that. */
+  | { kind: 'forgot'; thing?: string }
   | { kind: 'saved'; text: string; memories: MemoryRow[] }
 );
 export interface MemoryPagesRead {
@@ -996,14 +997,18 @@ export interface MemoryPagesRead {
   /** The first read failed, or it has stopped reading again because nobody answers. */
   failed: boolean;
   retry: () => void;
-  /** What became of a row since the answer it is drawn from: the last change, with its Undo, or one before it. */
-  at: (key: string) => MemoryRowChange | 'gone' | undefined;
+  /** What became of a row since the answer it is drawn from, by its memories: the last change, with its Undo, or one before it. */
+  at: (row: readonly { id: string }[]) => MemoryRowChange | 'gone' | undefined;
+  /** Nothing new is drawn until what this answers is called: a dialog is open on a line. */
+  hold: () => () => void;
   save: (key: string, memories: readonly MemoryRow[], text: string) => Promise<void>;
   forget: (key: string, memories: readonly MemoryRow[]) => Promise<void>;
-  forgetThing: (key: string, thing: string) => Promise<void>;
+  forgetThing: (key: string, thing: { id: string; name: string }) => Promise<void>;
   undo: () => Promise<void>;
   /** The same for something under "Recently forgotten". */
   bringBack: (ids: readonly string[]) => Promise<void>;
+  /** A search has just answered with these, so they are there. */
+  found: (memories: readonly { id: string }[]) => void;
   /** The last change can't be seen any more. */
   leave: () => void;
 }
@@ -1021,10 +1026,13 @@ export function MemoryTopicPage(props: { agent: WorkspaceAgent; read: MemoryPage
 
 Reading:
 - Read when `page` stops being null. While `sorting` is `working`, and no change is on screen, read again every 5 seconds while the tab is visible. A later read that fails keeps what is there. A read has 30 seconds and is never answered from the browser's cache.
-- After a 409 the page reads again once the dialog is closed.
+- After a 409 the page reads again once the dialog is closed, and counts as old until a read has answered.
+- While a dialog is open on a line, nothing is read and nothing new is drawn, an answer that was already on its way included. Opening the page is what starts a sort, and its lines turn into sentences one thing after the other. Closed without a change, it goes on.
 - It stops reading again after a 401, 403 or 404 (`WorkspaceApiError.status`): signed out, or the agent is deleted or no longer shared with them. Also after three failed reads in a row, whatever the reason. One good read starts the count anew. What is there stays, without the `working` line: nobody knows any more whether it is being sorted. With no topic there the page would be empty, so then it says `We could not read these memories.` with Try again. Try again, a change, and opening the page again each start it anew.
 - A change is drawn over the answer it was made on: the row says `Forgotten.` or the new text, with `Undo` beside it. It stays until the next change or until the person leaves the page; then read again. So nothing jumps under someone's hand.
-- Tell the chat's lists too (`MemoryFixesContext`): `recordForget`, `recordFix` and their undo for each memory touched.
+- The next change first reads what is there now, for 8 seconds at most. That is drawn only when what was pressed stands in the same place in it, on the same memories: same page, topic, thing and fold. Else, or when nobody answers, the old answer stays until the page is left.
+- What was changed before is kept by memory, not by row: a line on which a forgotten memory stands is gone, and its thing's name with the last of them. An answer ends that for every memory in it, a search's too, and so does Undo in `Recently forgotten` for what it brings back.
+- Tell the chat's lists too (`MemoryFixesContext`): `recordForget`, `recordFix` and their undo for each memory touched. One correction for several of a chat's memories is one row there (`use-conversation-memory.ts`), and each of them again after Undo.
 
 Where:
 - Someone who can manage the agent: section Memory of its settings, as now. Its `description` goes, the page says it.

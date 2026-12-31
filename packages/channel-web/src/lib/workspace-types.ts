@@ -947,15 +947,11 @@ export interface FactMemoryStatement {
   slot?: string;
   closedBy?: string;
   /**
-   * `overridden` is a history-only mark (TASK-526): set on an ACTIVE row (no
-   * `until`) that the equivalent active read would hide because a
-   * higher-provenance row outranks it. It never appears on an active read.
-   *
    * `retracted` (TASK-624) is a closed row that was never right, as a person
    * told the agent: a mistake, not something that used to be true.
    * `forgotten` is a plain Forget; `replaced` is a row a newer one closed.
    */
-  closure?: 'replaced' | 'forgotten' | 'overridden' | 'retracted';
+  closure?: 'replaced' | 'forgotten' | 'retracted';
   whenText?: string;
   aboutText?: string;
   /**
@@ -965,14 +961,6 @@ export interface FactMemoryStatement {
    * `memory_note`. Absent for extracted rows and unknown provenance.
    */
   savedBy?: 'person' | 'agent';
-  /**
-   * `shared` = learned in a shared conversation, where people without access
-   * to this agent could see it (TASK-1091). It is where the row was learned,
-   * with no exceptions (TASK-1209): a team member's fact about themself said in
-   * a channel carries it too. Absent on private memories. Display only: it is
-   * never sent back to the server.
-   */
-  audience?: 'shared';
   /**
    * The id of the turn this row was extracted from (TASK-626) — the person's
    * message OR the agent's reply (TASK-642: the rail reads which from the

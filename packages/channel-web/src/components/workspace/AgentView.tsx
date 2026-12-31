@@ -536,9 +536,13 @@ export function AgentView({
     [learnedFixMap, recordFix, undoFix, forgotten, recordForget, undoForget],
   );
   // The Memory page and its topics read what they show together. Nothing is read while neither is on screen, which a
-  // settings address alone doesn't say: on a phone the list of sections can be there instead.
-  const [settingsListShown, setSettingsListShown] = useState(false);
-  const memoryOpen = settingsSection === 'memory' && !settingsListShown && detail?.memory.factsAvailable === true;
+  // settings address alone doesn't say: on a phone the list of sections can be there instead. The settings say which, and
+  // until they have (null) it isn't. Who can't manage the agent has no settings, only the page.
+  const [settingsListShown, setSettingsListShown] = useState<boolean | null>(null);
+  const memoryOpen =
+    settingsSection === 'memory' &&
+    detail?.memory.factsAvailable === true &&
+    (settingsListShown === false || !canManageAgent(detail.agent));
   const memoryPages = useMemoryPages(agentId, memoryOpen ? `memory/${memoryTopic ?? ''}` : null, learnedFixes);
   // Below `lg`, opening the Memory sheet is what counts as having seen it.
   useEffect(() => {

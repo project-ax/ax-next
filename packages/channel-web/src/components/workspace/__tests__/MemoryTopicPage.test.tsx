@@ -1,11 +1,11 @@
 /** One topic: a heading for each thing in it, and what is known about that. */
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
 import type { MemoryPages } from '@/lib/workspace-types';
 import { savedAs } from '@/test-utils/memory';
 import { freezeClock, thawClock } from '@/test-utils/time';
-import { button, click, COMPANY, customers, dialog, fellside, lines, list, listed, pagesOf, press, renewal, row, SENTENCE, show, thing, times, topic, type } from './memory-pages-fixture';
+import { advice, button, click, COMPANY, customers, dialog, fellside, lines, list, listed, outage, pagesOf, press, renewal, row, seats, SENTENCE, show, thing, times, topic, type } from './memory-pages-fixture';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -225,6 +225,141 @@ describe('forget all of a thing', () => {
     answers(pagesOf([topic('customers', 'Customers and partners', [harbor])]));
     await press('Cancel');
     expect(headings()).toEqual(['Harbor Dental']);
+  });
+});
+
+/** A pass writes one thing after the other, and until it has written one that shows its memories one by one. */
+describe('the sort goes on while somebody is at it', () => {
+  const of = (sentences: MemoryPages['topics'][number]['things'][number]['sentences'], over?: Partial<MemoryPages>) =>
+    pagesOf([topic('customers', 'Customers and partners', [thing('t-fell', 'Fellside', sentences)])], over);
+  const APART = of([{ memories: [seats] }, { memories: [outage] }, { memories: [renewal] }], { sorting: 'working' });
+  const TOGETHER = of([{ text: SENTENCE, memories: [seats, outage] }, { memories: [renewal] }]);
+  const SEATS = 'Fellside note: dropped 40 seats';
+  const OUTAGE = 'Fellside: HL7 messages stalled for six hours';
+  const RENEWAL = 'Fellside note: renews in March';
+  const said = () => listed('Fellside').map((one) => one.textContent);
+  const reads = () => api.readMemoryPages.mock.calls.length;
+  const seconds = (n: number) => act(() => vi.advanceTimersByTimeAsync(n * 1000));
+  beforeEach(() => {
+    thawClock();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  it.each([
+    ['forgotten', () => press('Forget this'), ['Forgotten.Undo', OUTAGE, RENEWAL]],
+    ['corrected', () => type('Fellside dropped 50 seats.'), ['Fellside dropped 50 seats.Undo', OUTAGE, RENEWAL]],
+  ])('a line stays what it was while its dialog is open, and is the one that says it was %s', async (_what, change, lines) => {
+    answers(APART);
+    await show({ at: 'customers' });
+    await press(SEATS);
+    answers(TOGETHER);
+    await seconds(20);
+    expect(reads()).toBe(1);
+    await change();
+    expect(said()).toEqual(lines);
+    expect(document.activeElement).toHaveTextContent(/^(Forgotten|Fellside dropped 50 seats)\.$/);
+    await seconds(60);
+    expect(said()).toEqual(lines);
+    await press(/^Undo/);
+    await seconds(5);
+    expect(said()).toEqual([SENTENCE, RENEWAL]);
+  });
+
+  it('an answer that was already on its way doesn’t move it either, and closed without a change it goes on', async () => {
+    answers(APART);
+    await show({ at: 'customers' });
+    let land!: () => void;
+    api.readMemoryPages.mockReturnValueOnce(new Promise((done) => (land = () => done(TOGETHER))));
+    await seconds(5);
+    expect(reads()).toBe(2);
+    await press(SEATS);
+    land();
+    await seconds(20);
+    expect(reads()).toBe(2);
+    await press('Cancel');
+    expect(said()).toEqual([SEATS, OUTAGE, RENEWAL]);
+    answers(TOGETHER);
+    await seconds(5);
+    expect(said()).toEqual([SENTENCE, RENEWAL]);
+    await seconds(20);
+    expect(reads()).toBe(3);
+  });
+
+  it('a sentence that stands apart again by the second change is one row that says so', async () => {
+    answers(TOGETHER);
+    await show({ at: 'customers' });
+    await press(RENEWAL);
+    await press('Forget this');
+    answers(of([{ memories: [seats] }, { memories: [outage] }]));
+    await press(SENTENCE);
+    await press('Forget this');
+    expect(api.forgetMemory).toHaveBeenLastCalledWith('a1', ['m1', 'm2']);
+    expect(said()).toEqual(['Forgotten.Undo']);
+    await press(`Undo forgetting: ${SENTENCE}`);
+    // And then what is there now is wanted all the same.
+    await seconds(5);
+    expect(said()).toEqual([SEATS, OUTAGE]);
+  });
+
+  it('a line that has become half of a sentence by the second change says it for itself, not for the sentence', async () => {
+    answers(APART);
+    await show({ at: 'customers' });
+    await press(RENEWAL);
+    await press('Forget this');
+    answers(of([{ text: SENTENCE, memories: [seats, outage] }]));
+    await press(SEATS);
+    await press('Forget this');
+    expect(api.forgetMemory).toHaveBeenLastCalledWith('a1', ['m1']);
+    expect(said()).toEqual(['Forgotten.Undo', OUTAGE]);
+    expect(button(`Undo forgetting: ${SEATS}`)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['another topic', pagesOf([topic('goals', 'Goals and plans', [thing('t-fell', 'Fellside', [{ memories: [seats] }])]), topic('customers', 'Customers and partners', [harbor])])],
+    ['another thing', pagesOf([topic('customers', 'Customers and partners', [thing('t-else', 'Fell', [{ memories: [seats] }])])])],
+    ['a fold', pagesOf([topic('customers', 'Customers and partners', [thing('t-fell', 'Fellside', [{ memories: [outage] }], { more: [seats] })])])],
+    ['Finished', pagesOf([topic('customers', 'Customers and partners', [thing('t-fell', 'Fellside', [{ memories: [seats] }], { over: true })])])],
+    ['what the agent told', pagesOf([topic('customers', 'Customers and partners', [harbor], [seats])])],
+  ])('a line that has gone to %s by the second change stays where it was pressed', async (_where, now) => {
+    answers(APART);
+    await show({ at: 'customers' });
+    await press(RENEWAL);
+    await press('Forget this');
+    answers(now);
+    await press(SEATS);
+    await press('Forget this');
+    expect(said()).toEqual(['Forgotten.Undo', OUTAGE]);
+  });
+
+  it.each([
+    ['is gone', pagesOf([topic('customers', 'Customers and partners', [fellside])])],
+    ['has gone to another topic', pagesOf([topic('customers', 'Customers and partners', [fellside]), topic('goals', 'Goals and plans', [], [advice])])],
+  ])('nor does what the agent told that %s by then', async (_where, now) => {
+    answers(pagesOf([customers]));
+    await show({ at: 'customers' });
+    await press(RENEWAL);
+    await press('Forget this');
+    answers(now);
+    await press('What Juniper told you');
+    await press('Offer Fellside a credit.');
+    await press('Forget this');
+    expect(listed('What Juniper told you').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
+  });
+
+  it.each([
+    ['another topic', pagesOf([topic('goals', 'Goals and plans', [fellside]), topic('customers', 'Customers and partners', [harbor])])],
+    ['Finished', pagesOf([topic('customers', 'Customers and partners', [{ ...fellside, over: true }])])],
+  ])('so does a thing that has gone to %s', async (_where, now) => {
+    answers(APART);
+    await show({ at: 'customers' });
+    await press(RENEWAL);
+    await press('Forget this');
+    answers(now);
+    await press(SEATS);
+    await press('Forget all of “Fellside”');
+    expect(headings()).toEqual(['Fellside']);
+    expect(said()).toEqual(['Forgotten.Undo']);
   });
 });
 

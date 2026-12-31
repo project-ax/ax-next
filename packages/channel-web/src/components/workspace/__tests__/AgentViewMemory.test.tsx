@@ -7,7 +7,8 @@ import type { AgentSettingsSection } from '@/lib/workspace-route';
 import type { MemoryPages } from '@/lib/workspace-types';
 import { AgentView } from '../AgentView';
 import { LEARNED_SEE_ALL, LEARNED_TITLE } from '../memory-copy';
-import { button, COMPANY, customers, found, JUNIPER, listed, pagesOf, press, renewal, settle, seats } from './memory-pages-fixture';
+import { savedAs } from '@/test-utils/memory';
+import { button, COMPANY, customers, found, JUNIPER, listed, outage, pagesOf, press, renewal, SENTENCE, settle, seats, type } from './memory-pages-fixture';
 import { rail as railFixture } from './rail-fixture';
 import { clearViewport, setViewport } from './viewport';
 
@@ -22,6 +23,8 @@ vi.mock('@/lib/workspace-api', async () => {
       abilities: vi.fn(async () => ({ abilities: {} })),
       recallMemory: vi.fn(),
       readMemoryPages: vi.fn(),
+      correctMemory: vi.fn(),
+      uncorrectMemory: vi.fn(),
       forgetMemory: vi.fn(),
       memoryEvents: vi.fn(() => new Promise(() => {})),
       artifacts: vi.fn(async () => []),
@@ -39,9 +42,11 @@ const DETAIL: AgentDetail = {
   memory: { rules: { status: 'unavailable', doc: null }, factsAvailable: true },
 };
 
+let setAddress: (section: AgentSettingsSection | null) => void;
 /** The address, as the shell holds it. */
 function Shell({ start = null, startOnList = false }: { start?: AgentSettingsSection | null; startOnList?: boolean }) {
   const [section, setSection] = useState(start);
+  setAddress = setSection;
   const [topic, setTopic] = useState<string | null>(null);
   const noop = () => {};
   return (
@@ -77,6 +82,10 @@ function Shell({ start = null, startOnList = false }: { start?: AgentSettingsSec
 
 const show = async (props: Parameters<typeof Shell>[0] = {}) => {
   render(<Shell {...props} />);
+  await settle();
+};
+const browserGoesTo = async (section: AgentSettingsSection | null) => {
+  act(() => setAddress(section));
   await settle();
 };
 const reads = () => api.readMemoryPages.mock.calls.length;
@@ -151,6 +160,25 @@ describe('reading can cost the person money', () => {
 describe('on a phone', () => {
   beforeEach(() => setViewport(true));
 
+  it('settings that come up on their list read nothing, and Memory does once it is opened there', async () => {
+    await show({ start: 'memory', startOnList: true });
+    expect(screen.getByRole('list', { name: 'Settings sections' })).toBeInTheDocument();
+    expect(reads()).toBe(0);
+    await press('Memory');
+    expect(reads()).toBe(1);
+  });
+
+  it('nor when the browser goes back and forth to them, with Memory open the last time', async () => {
+    await show({ start: 'memory', startOnList: true });
+    await press('Memory');
+    expect(reads()).toBe(1);
+    await browserGoesTo(null);
+    expect(screen.getByRole('heading', { level: 1, name: 'Juniper' })).toBeInTheDocument();
+    await browserGoesTo('memory');
+    expect(screen.getByRole('list', { name: 'Settings sections' })).toBeInTheDocument();
+    expect(reads()).toBe(1);
+  });
+
   it('coming back from a topic lands on Memory, also when the settings were opened on their list', async () => {
     await show({ start: 'instructions', startOnList: true });
     await press('Memory');
@@ -163,6 +191,40 @@ describe('on a phone', () => {
 });
 
 describe('the chat knows', () => {
+  describe('a sentence of two of its memories is corrected on the page', () => {
+    const learned = () =>
+      within(screen.getByRole('region', { name: LEARNED_TITLE }))
+        .getAllByRole('button', { name: /^Fix/ })
+        .map((one) => one.getAttribute('aria-label'));
+    const BEFORE = ['Fix: Fellside note: renews in March', 'Fix: Fellside note: dropped 40 seats', 'Fix: Fellside: HL7 messages stalled for six hours'];
+    const correct = async () => {
+      api.recallMemory.mockResolvedValue({ statements: [renewal, seats, outage].map(found), degraded: [] });
+      api.correctMemory.mockImplementation(savedAs('new'));
+      api.uncorrectMemory.mockResolvedValue({ undone: true });
+      api.readMemoryPages.mockResolvedValue(pagesOf([customers]));
+      await show();
+      fireEvent.click(screen.getByRole('radio', { name: /^Memory/ }));
+      await settle();
+      expect(learned()).toEqual(BEFORE);
+      await press(LEARNED_SEE_ALL);
+      await press(SENTENCE);
+      await type('Fellside dropped 50 seats.');
+    };
+
+    it('it lists the new one once', async () => {
+      await correct();
+      await press('Back to Juniper');
+      expect(learned()).toEqual([BEFORE[0], 'Fix: Fellside dropped 50 seats.']);
+    });
+
+    it('and both of them again after Undo', async () => {
+      await correct();
+      await press(/^Undo/);
+      await press('Back to Juniper');
+      expect(learned()).toEqual(BEFORE);
+    });
+  });
+
   it('a memory forgotten on the page isn’t one that it learned any more', async () => {
     vi.mocked(api.recallMemory).mockResolvedValue({ statements: [found(renewal), found(seats)], degraded: [] });
     api.readMemoryPages.mockResolvedValue(pagesOf([customers]));

@@ -29,7 +29,7 @@
  * remains a workspace-default empty state. Skills aren't here: every agent has
  * all of them, so they have a page of their own (`/workspace/skills`).
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AppWindow,
   Brain,
@@ -140,8 +140,8 @@ export interface AgentSettingsProps {
   memory: ReactNode;
   /** A page that a section leads to, instead of this one. This one stays, so that the way back is to the same place. */
   inPlace?: ReactNode;
-  /** Whether the list of sections is on screen, and no section. */
-  onList?: (isOnScreen: boolean) => void;
+  /** Whether the list of sections is on screen, and no section. Null once neither is. */
+  onList?: (isOnScreen: boolean | null) => void;
 }
 
 export function AgentSettings(props: AgentSettingsProps) {
@@ -156,7 +156,10 @@ export function AgentSettings(props: AgentSettingsProps) {
   const copy = SETTINGS_SECTIONS[section];
   const subtitle = `These only change ${agent.name}. Connectors your whole team shares live in Admin.`;
   const showList = stacked && !drilled;
-  useEffect(() => onList?.(showList), [onList, showList]);
+  useLayoutEffect(() => {
+    onList?.(showList);
+    return () => onList?.(null);
+  }, [onList, showList]);
 
   // Set only by the person's drill-in or drill-out, never on mount, so a deep link or a fresh open keeps focus where
   // it is. The effect runs after the commit that mounted the target, on a page that is on screen.

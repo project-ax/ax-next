@@ -39,11 +39,10 @@ describe('workspaceApi facts memory boundary', () => {
     ['a statement missing a field', { statements: [{ id: 'm1' }], degraded: [] }],
     ['a non-string degraded flag', { statements: [], degraded: [42] }],
     ['a bad closure value', { statements: [{ ...goodStatement, closure: 'hidden' }], degraded: [] }],
+    ['a closure that only a look back has', { statements: [{ ...goodStatement, closure: 'overridden' }], degraded: [] }],
     ['a non-string aboutText', { statements: [{ ...goodStatement, aboutText: 9 }], degraded: [] }],
     ['a bad savedBy value', { statements: [{ ...goodStatement, savedBy: 'system' }], degraded: [] }],
     ['a non-string savedBy', { statements: [{ ...goodStatement, savedBy: 1 }], degraded: [] }],
-    ['an audience of "private"', { statements: [{ ...goodStatement, audience: 'private' }], degraded: [] }],
-    ['an audience of "x"', { statements: [{ ...goodStatement, audience: 'x' }], degraded: [] }],
     ['a non-enum page visibility type', { statements: [], degraded: [], visibility: 3 }],
     ['a missing degraded', { statements: [] }],
     ['an invalid page visibility', { statements: [], degraded: [], visibility: 'world' }],
@@ -71,12 +70,6 @@ describe('workspaceApi facts memory boundary', () => {
     const page = await workspaceApi.recallMemory('a1', { query: 'x' });
     expect(page.statements[0]?.savedBy).toBe('person');
     expect(page.statements[1]?.savedBy).toBe('agent');
-  });
-
-  it('recallMemory keeps a shared audience', async () => {
-    respondWith({ statements: [{ ...goodStatement, audience: 'shared' }], degraded: [] });
-    const page = await workspaceApi.recallMemory('a1', { query: 'x' });
-    expect(page.statements[0]?.audience).toBe('shared');
   });
 
   it('rememberMemory resolves only a body carrying a nonblank id', async () => {
@@ -273,6 +266,18 @@ describe('workspaceApi memory pages boundary', () => {
       await vi.advanceTimersByTimeAsync(1);
       await outcome;
       expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits only as long as it is told, where somebody waits for it', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}));
+      const outcome = expect(workspaceApi.readMemoryPages('a1', 8_000)).rejects.toMatchObject({ name: 'RequestTimeoutError', timeoutMs: 8_000 });
+      await vi.advanceTimersByTimeAsync(8_000);
+      await outcome;
     } finally {
       vi.useRealTimers();
     }

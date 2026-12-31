@@ -189,6 +189,20 @@ describe('up to eight lines', () => {
     expect(within(dialog()).queryByRole('button', { name: /^Forget all of/ })).toBeNull();
   });
 
+  it('stay one list under somebody’s hand, also when there are nine by the second change', async () => {
+    answers(EIGHT);
+    await show();
+    await press('Fellside note: renews in March');
+    await press('Forget this');
+    answers(pagesOf([topic('goals', 'Goals and plans', lines(9)), customers]));
+    await press(SENTENCE);
+    await press('Forget this');
+    expect(listed('What Juniper remembers').at(-1)).toHaveTextContent(/^Forgotten\.Undo$/);
+    expect(listed('What Juniper remembers')).toHaveLength(7);
+    await press(/^Undo/);
+    expect(button(SENTENCE)).toHaveFocus();
+  });
+
   it('nine are by topic', async () => {
     answers(pagesOf([topic('goals', 'Goals and plans', lines(7)), customers]));
     await show();
@@ -232,6 +246,19 @@ describe('topics', () => {
     answers(pagesOf([topic('goals', 'Goals and plans', lines(8)), topic('customers', 'Customers and partners', things)]));
     await show();
     expect(listed('Topics')[1]).toHaveTextContent(/^Customers and partnersA, B, C, D$/);
+  });
+
+  it('no longer name a thing once all of it was forgotten, before anybody has answered since', async () => {
+    api.forgetMemoryThing.mockResolvedValue({ ids: ['m1', 'm2', 'm3', 'm4', 'm5'] });
+    answers(pagesOf([topic('goals', 'Goals and plans', lines(8)), { ...customers, things: [fellside, many('h', 'Harbor', 1)] }]));
+    await show();
+    expect(listed('Topics')[1]).toHaveTextContent(/^Customers and partnersFellside, Harbor$/);
+    await press('Customers and partners');
+    await press(SENTENCE);
+    await press('Forget all of “Fellside”');
+    api.readMemoryPages.mockReturnValue(new Promise(() => {}));
+    await press('Back to Memory');
+    expect(listed('Topics')[1]).toHaveTextContent(/^Customers and partnersHarbor$/);
   });
 
   it('open, and coming back lands on the one that was open', async () => {
@@ -330,10 +357,26 @@ describe('search', () => {
     expect(api.forgetMemoryThing.mock.calls).toEqual([['a1', 't-fell']]);
     expect(listed('Found').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
     expect(screen.getByText('Forgotten.')).toHaveFocus();
-    await press(/^Undo/);
+    // Not the one that was pressed: all of it comes back.
+    await press('Undo forgetting: Everything about “Fellside”');
     expect(api.unforgetMemory.mock.calls).toEqual([['a1', ['m1', 'm2', 'm3', 'm4', 'm5']]]);
     expect(listed('Found')).toHaveLength(2);
     expect(button('Fellside note: dropped 40 seats')).toHaveFocus();
+  });
+
+  it('one that was corrected there goes too, when all of its thing is forgotten on another row', async () => {
+    finds(seats, renewal);
+    api.forgetMemoryThing.mockResolvedValue({ ids: ['new', 'm2', 'm3', 'm4', 'm5'] });
+    await show();
+    await search('Fellside');
+    await press('Fellside note: dropped 40 seats');
+    await type('Fellside dropped 45 seats.');
+    answers(pagesOf([topic('goals', 'Goals and plans', lines(8)), { ...customers, things: [{ ...fellside, sentences: [{ memories: [renewal] }] }] }]));
+    await press('Fellside note: renews in March');
+    await press('Forget all of “Fellside”');
+    expect(listed('Found').map((one) => one.textContent)).toEqual(['Forgotten.Undo']);
+    await press(/^Undo/);
+    expect(button('Fellside dropped 45 seats.')).toBeInTheDocument();
   });
 
   it('a date that can’t be read leaves the topic alone under it', async () => {
@@ -535,17 +578,19 @@ describe('a line', () => {
     await press(SENTENCE);
     await type('Mine.');
     await press('Forget this');
-    await press('Cancel');
     expect(api.readMemoryPages).toHaveBeenCalledTimes(2);
+    await press('Cancel');
+    expect(api.readMemoryPages).toHaveBeenCalledTimes(3);
   });
 
-  it('but not when the next try works: that has its Undo', async () => {
+  it('but not when the next try works, which has read before it: that has its Undo', async () => {
     api.correctMemory.mockRejectedValue(refused(409));
     await show();
     await press(SENTENCE);
     await type('Mine.');
-    await press('Forget this');
     expect(api.readMemoryPages).toHaveBeenCalledTimes(1);
+    await press('Forget this');
+    expect(api.readMemoryPages).toHaveBeenCalledTimes(2);
     expect(button(/^Undo/)).toBeInTheDocument();
   });
 
@@ -628,6 +673,67 @@ describe('recently forgotten', () => {
     expect(within(listed('Recently forgotten')[1]!).getByText('We couldn’t bring it back. Try again.')).toBeInTheDocument();
     expect(times('We couldn’t bring it back. Try again.')).toBe(1);
     expect(button('Undo forgetting: Harbor renews in May.')).toHaveFocus();
+  });
+});
+
+describe('what is there again is found again', () => {
+  const NOT_FOUND = /doesn’t remember anything about/;
+  const back = row('x1', 'has a sore back', { aboutText: 'you', relation: 'health' });
+  const aside = row('aside', 'is in talks to be bought');
+  const none = async () => {
+    fireEvent.change(searchField(), { target: { value: '' } });
+    await settle();
+  };
+  /** Forgotten, and then taken back under "Recently forgotten". */
+  async function takeBack(forgotten: MemoryPages['forgotten'][number], leave: () => Promise<void>) {
+    answers({ ...COMPANY, forgotten: [forgotten] });
+    await leave();
+    await press('Recently forgotten');
+    answers(COMPANY);
+    await press(/^Undo/);
+    expect(api.unforgetMemory.mock.calls).toEqual([['a1', forgotten.ids]]);
+  }
+
+  it.each([
+    ['one that is on no page', back, 'Health: has a sore back'],
+    ['one of the two that a sentence stands on', seats, 'Fellside note: dropped 40 seats'],
+  ])('%s', async (_which, memory, words) => {
+    finds(memory);
+    await show();
+    await search('it');
+    await press(words);
+    await press('Forget this');
+    await takeBack({ at: daysAgo(0), ids: [memory.id], memory }, none);
+    await search('it');
+    expect(document.body).not.toHaveTextContent(NOT_FOUND);
+    expect(button(words)).toBeInTheDocument();
+  });
+
+  it('all of a thing, with one that no page listed', async () => {
+    const ids = ['m1', 'm2', 'm3', 'm4', 'm5', 'aside'];
+    api.forgetMemoryThing.mockResolvedValue({ ids });
+    await show();
+    await press('Customers and partners');
+    await press(SENTENCE);
+    await press('Forget all of “Fellside”');
+    await takeBack({ at: daysAgo(0), ids, thing: 'Fellside' }, () => press('Back to Memory'));
+    finds(seats, outage, aside);
+    await search('Fellside');
+    expect(listed('Found')).toHaveLength(3);
+  });
+
+  it('also when somebody took it back elsewhere', async () => {
+    finds(back);
+    await show();
+    await search('back');
+    await press('Health: has a sore back');
+    await press('Forget this');
+    finds();
+    await search('back');
+    expect(document.body).toHaveTextContent(NOT_FOUND);
+    finds(back);
+    await search('back');
+    expect(button('Health: has a sore back')).toBeInTheDocument();
   });
 });
 

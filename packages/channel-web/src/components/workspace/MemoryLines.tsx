@@ -4,7 +4,7 @@
  *
  * What a line says came out of a conversation, or is a model's words about one, so it is only ever drawn as text.
  */
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { AsyncState, Button, Disclosure, formatTimestamp, List, ListRow, Notice, Section, Stack, Timestamp } from '@project-ax/ui';
 import { takeResolutionFocus } from '@/lib/consent-focus';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
@@ -79,6 +79,9 @@ export function MemoryLines({ agentName, read, pages, landing, children }: {
   /** Something was refused, because what is on screen isn't what is there. */
   const isOutdated = useRef(false);
   const { canChange } = pages;
+  const { hold } = read;
+  const isOpen = opened !== null;
+  useEffect(() => (isOpen ? hold() : undefined), [isOpen, hold]);
   const lines = useMemo<Lines>(() => ({ read, canChange, open: (key, line) => setOpened({ key, line }), outcome }), [read, canChange]);
 
   const ask = (run: (key: string, line: Line) => Promise<void>) => async () => {
@@ -115,7 +118,7 @@ export function MemoryLines({ agentName, read, pages, landing, children }: {
         onClose={close}
         onSave={(text) => ask((key, { memories }) => read.save(key, memories, text))()}
         onForget={ask((key, { memories }) => read.forget(key, memories))}
-        {...(whole && { onForgetThing: ask(() => read.forgetThing(whole.key, whole.id)) })}
+        {...(whole && { onForgetThing: ask(() => read.forgetThing(whole.key, whole)) })}
         outcomeLine={outcome}
       />
     </LinesContext.Provider>
@@ -123,7 +126,7 @@ export function MemoryLines({ agentName, read, pages, landing, children }: {
 }
 
 /** A row that is still there, or says what became of it. */
-const isHere = (read: MemoryPagesRead, { memories }: Pick<Line, 'memories'>): boolean => read.at(lineKey(memories)) !== 'gone';
+const isHere = (read: MemoryPagesRead, { memories }: Pick<Line, 'memories'>): boolean => read.at(memories) !== 'gone';
 
 export function LineList({ label, lines }: { label: string; lines: readonly Line[] }): ReactElement | null {
   const { read } = useLines();
@@ -157,12 +160,15 @@ const SENTENCE = 200;
 function LineRow({ line }: { line: Line }) {
   const { read, canChange, open, outcome } = useLines();
   const key = lineKey(line.memories);
-  const at = read.at(key);
+  const at = read.at(line.memories);
   const change = at === 'gone' ? undefined : at;
   const words = useRef<HTMLElement>(null);
   const undo = useUndo(change, words);
   const shorten = (text: string) => (line.under === undefined ? clip(text, SENTENCE) : clip(text));
-  if (change?.kind === 'forgot') return <ForgottenRow what={shorten(line.text)} change={change} undo={undo} />;
+  if (change?.kind === 'forgot') {
+    const what = change.thing === undefined ? shorten(line.text) : memoryEverythingAbout(change.thing);
+    return <ForgottenRow what={what} change={change} undo={undo} />;
+  }
 
   // Corrected: the line is the new words now, and pressed again it corrects those.
   const shown: Line = change === undefined ? line : { ...line, text: change.text, memories: change.memories };
@@ -238,16 +244,15 @@ function ForgottenRow({ what, change, undo }: { what: string; change: MemoryRowC
 }
 
 /** Whether there is anything of it to show: a line, or the row that says it was forgotten. */
-export function thingIsHere(read: MemoryPagesRead, { id, sentences, more }: Thing): boolean {
-  const change = read.at(id);
-  if (change !== undefined) return change !== 'gone';
-  return sentences.some((sentence) => isHere(read, sentence)) || more.some((one) => isHere(read, { memories: [one] }));
+export function thingIsHere(read: MemoryPagesRead, thing: Thing): boolean {
+  if (read.at([thing]) !== undefined) return true;
+  return thing.sentences.some((sentence) => isHere(read, sentence)) || thing.more.some((one) => isHere(read, { memories: [one] }));
 }
 
 /** One thing: its name, what is known about it, and the rest in a fold. */
 export function ThingSection({ thing: { id, name, sentences, more } }: { thing: Thing }): ReactElement {
   const { read } = useLines();
-  const at = read.at(id);
+  const at = read.at([{ id }]);
   const change = at === 'gone' ? undefined : at;
   const title = useRef<HTMLHeadingElement>(null);
   const undo = useUndo(change, title);

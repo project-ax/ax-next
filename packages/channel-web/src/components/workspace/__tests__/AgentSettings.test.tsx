@@ -74,7 +74,7 @@ function Harness({
   memory?: React.ReactNode;
   onBack?: () => void;
   inPlace?: React.ReactNode;
-  onList?: (isOnScreen: boolean) => void;
+  onList?: (isOnScreen: boolean | null) => void;
 }) {
   const [section, setSection] = useState<AgentSettingsSection>(initial);
   return (

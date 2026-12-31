@@ -2,15 +2,16 @@
  * What an agent knows, for its Memory pages, and what a person changes there.
  *
  * READING starts a sort when there is something to sort, and the person who asks pays for it. So it reads when `page` is
- * on screen and never ahead of that, and again only while the sort is working.
+ * on screen and never ahead of that, and again only while the sort is working or what is on screen is known to be old.
  *
  * A CHANGE is drawn over the answer it was made on (`at`), and nothing is read while it can be seen: the lines stay where
- * they are under somebody's hand. It is over with the next change, or when its page is left. Then what is there now is
- * read.
+ * they are under somebody's hand, and while a dialog is open on one (`hold`). It is over with the next change, or when its
+ * page is left. Then what is there now is read. Until somebody answers, what is on screen is older than what was changed,
+ * so that is kept by memory: a sort can have put it on another line by then.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HttpError } from './http';
-import { placesIn, type MemoryRow } from './memory-pages';
+import { HttpError, REQUEST_TIMEOUT_MS } from './http';
+import { lineKey, placesIn, standsIn, type MemoryRow } from './memory-pages';
 import type { MemoryFixes } from './use-conversation-memory';
 import { workspaceApi, type FactMemoryStatement, type MemoryPages } from './workspace-api';
 
@@ -21,11 +22,13 @@ const NOBODY_ANSWERS = [401, 403, 404];
 /** As many as `POST …/memory/unforget` takes. */
 const UNFORGET_AT_ONCE = 1000;
 
-export type MemoryRowChange = { canUndo: boolean; undoing: boolean; undoFailed: boolean } & (
-  | { kind: 'forgot' }
+type Made =
+  /** `thing`: its name, when it was everything about that. */
+  | { kind: 'forgot'; thing?: string }
   /** The new words, and the memories they are now, to correct them again. */
-  | { kind: 'saved'; text: string; memories: MemoryRow[] }
-);
+  | { kind: 'saved'; text: string; memories: MemoryRow[] };
+
+export type MemoryRowChange = Made & { canUndo: boolean; undoing: boolean; undoFailed: boolean };
 
 export interface MemoryPagesRead {
   pages: MemoryPages | null;
@@ -33,30 +36,33 @@ export interface MemoryPagesRead {
   failed: boolean;
   retry: () => void;
   /**
-   * What became of a row since the answer it is drawn from: the last change, with its Undo, or one before it. `gone`: it
-   * was forgotten earlier, or together with another row that says so. Nothing: it stands.
+   * What became of a row since the answer it is drawn from, by the memories it stands on, or by its thing: the last
+   * change, with its Undo, or one before it. `gone`: something on it was forgotten earlier, or together with another row
+   * that says so. Nothing: it stands.
    */
-  at: (key: string) => MemoryRowChange | 'gone' | undefined;
+  at: (row: readonly Pick<MemoryRow, 'id'>[]) => MemoryRowChange | 'gone' | undefined;
+  /** Nothing new is drawn from here on, until what this answers is called: somebody has a line in their hand. */
+  hold: () => () => void;
   /** Each of these resolves when it is done, and rejects when nothing was changed. `key`: the row that says so. */
   save: (key: string, memories: readonly MemoryRow[], text: string) => Promise<void>;
   forget: (key: string, memories: readonly MemoryRow[]) => Promise<void>;
-  forgetThing: (key: string, thing: string) => Promise<void>;
+  forgetThing: (key: string, thing: { id: string; name: string }) => Promise<void>;
   /** Takes the last change back. It never rejects: the row says when it failed. */
   undo: () => Promise<void>;
   /** The same for something under "Recently forgotten". */
   bringBack: (ids: readonly string[]) => Promise<void>;
+  /** A search has just answered with these. So they are there, whatever was done to them before. */
+  found: (memories: readonly Pick<MemoryRow, 'id'>[]) => void;
   /** The last change can't be seen any more. */
   leave: () => void;
 }
 
-type Made = { kind: 'forgot' } | { kind: 'saved'; text: string; memories: MemoryRow[] };
-
 interface Change {
   made: Made;
-  /** The rows that say so: the one that was pressed, and what it is called in the answer drawn now. */
+  /** The row that says so: as it was called where it was pressed, and as it is called since an earlier correction. */
   keys: readonly string[];
-  /** What went with it and has a row of its own: a memory, or the thing. */
-  with: readonly string[];
+  /** The memories it was done to. */
+  ids: ReadonlySet<string>;
   /** Answers with what is there now, when it had to look. */
   takeBack?: (() => Promise<MemoryPages | null>) | undefined;
 }
@@ -66,29 +72,44 @@ interface Shown {
   failed: boolean;
   last: Change | null;
   undo: 'idle' | 'working' | 'failed';
-  /** By row: what changed before `last` and isn't in `pages`. */
-  earlier: ReadonlyMap<string, Made>;
-  /** `pages` is older than something that was changed. */
+  /** What was changed before `last`, the oldest first, as far as no answer has said otherwise since. */
+  earlier: readonly Change[];
+  /** `pages` is older than something that was changed, or that is known to be there. */
   isOld: boolean;
 }
 
-const NOTHING: Shown = { pages: null, failed: false, last: null, undo: 'idle', earlier: new Map(), isOld: false };
+const NOTHING: Shown = { pages: null, failed: false, last: null, undo: 'idle', earlier: [], isOld: false };
 
 /** The last change is over: what it did holds, and can't be taken back here. */
 function over(shown: Shown): Shown {
-  const { last } = shown;
+  const { last, earlier } = shown;
   if (last === null) return shown;
-  const earlier = new Map(shown.earlier);
-  for (const id of last.with) earlier.set(id, { kind: 'forgot' });
-  for (const key of last.keys) earlier.set(key, last.made);
-  return { ...shown, last: null, undo: 'idle', earlier, isOld: true };
+  return { ...shown, last: null, undo: 'idle', earlier: [...earlier, last], isOld: true };
+}
+
+/** These are there now, whatever was done to them before. */
+function there(shown: Shown, now: Iterable<string>): Shown {
+  const back = new Set(now);
+  const earlier = shown.earlier.map((change) => ({ ...change, ids: new Set([...change.ids].filter((id) => !back.has(id))) }));
+  return { ...shown, earlier };
 }
 
 /** An answer knows better than any change before it. What isn't in it may still be on a list that is older. */
-function answered(shown: Shown, pages: MemoryPages): Shown {
-  const there = new Set([...placesIn(pages).values()].map(({ key }) => key));
-  const earlier = new Map([...shown.earlier].filter(([key]) => !there.has(key)));
-  return { ...shown, pages, failed: false, earlier, isOld: false };
+const answered = (shown: Shown, pages: MemoryPages): Shown => ({
+  ...there(shown, placesIn(pages).keys()),
+  pages,
+  failed: false,
+  isOld: false,
+});
+
+/** What became of each memory. One that was corrected goes on as what it is now. */
+function whatBecame(changes: readonly Change[]): Map<string, Made> {
+  const by = new Map<string, Made>();
+  for (const { made, ids } of changes) {
+    for (const [id, was] of by) if (was.kind === 'saved' && was.memories.some((row) => ids.has(row.id))) by.set(id, made);
+    for (const id of ids) by.set(id, made);
+  }
+  return by;
 }
 
 /** Whether there is more to come, and nothing on screen that must not move. */
@@ -121,6 +142,7 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
   const asked = useRef(0);
   const isReading = useRef(false);
   const isChanging = useRef(false);
+  const isHeld = useRef(false);
   const misses = useRef(0);
   const turn = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -129,6 +151,12 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
     asked.current += 1;
     isReading.current = false;
   }, []);
+
+  /** Not while something is held: it is drawn later, and only known to be there. */
+  const draw = useCallback(
+    (on: Shown, pages: MemoryPages) => put(isHeld.current ? { ...on, isOld: true } : answered(over(on), pages)),
+    [put],
+  );
 
   const read = useCallback(async () => {
     dropRead();
@@ -142,14 +170,14 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
     isReading.current = false;
     if (pages !== null) {
       misses.current = 0;
-      put(answered(over(now.current), pages));
+      draw(now.current, pages);
       return;
     }
     misses.current += 1;
     const isOver =
       misses.current >= MISSES_IN_A_ROW || (error instanceof HttpError && NOBODY_ANSWERS.includes(error.status));
     put({ ...now.current, failed: isOver || now.current.pages === null });
-  }, [agentId, dropRead, put]);
+  }, [agentId, draw, dropRead, put]);
 
   const retry = useCallback(() => {
     misses.current = 0;
@@ -163,6 +191,18 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
     put(over(now.current));
     void read();
   }, [put, read]);
+
+  const hold = useCallback(() => {
+    isHeld.current = true;
+    return () => {
+      isHeld.current = false;
+    };
+  }, []);
+
+  const found = useCallback(
+    (memories: readonly Pick<MemoryRow, 'id'>[]) => put(there(now.current, memories.map(({ id }) => id))),
+    [put],
+  );
 
   const open = page !== null;
   useEffect(() => {
@@ -189,7 +229,7 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
   useEffect(() => {
     if (!polls) return;
     const timer = setInterval(() => {
-      if (isReading.current || isChanging.current || document.visibilityState !== 'visible') return;
+      if (isReading.current || isChanging.current || isHeld.current || document.visibilityState !== 'visible') return;
       if (wantsMore(now.current)) void read();
     }, POLL_MS);
     return () => clearInterval(timer);
@@ -210,37 +250,34 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
     return mine;
   }, [dropRead]);
 
+  /** `was` is what stands on the page now, and `is` the same in a newer answer: a line by its key, a thing by its id. */
   const change = useCallback(
-    (key: string, whereIn: (pages: MemoryPages) => string | undefined, make: () => Promise<Omit<Change, 'keys'>>) =>
+    ({ was, is }: { was: string; is: string }, make: () => Promise<Change>) =>
       inTurn(async () => {
         const from = left.current;
         // The one before this is over, so what is there now can be drawn. It is read first: a line that was forgotten
-        // isn't in it any more, and has to say so.
+        // isn't in it any more, and has to say so. Somebody waits for that, so not for long.
         const isDue = now.current.last !== null || now.current.isOld;
-        const fresh = isDue ? await workspaceApi.readMemoryPages(agentId).catch(() => null) : null;
-        const made = await make();
+        const fresh = isDue ? await workspaceApi.readMemoryPages(agentId, REQUEST_TIMEOUT_MS).catch(() => null) : null;
+        const last = await make().catch((error: unknown) => {
+          // Refused, because what is there isn't what is on screen.
+          if (error instanceof HttpError && error.status === 409) put({ ...now.current, isOld: true });
+          throw error;
+        });
         if (!isOpen.current) return;
         misses.current = 0;
-        const drawn = now.current.pages;
-        const at = fresh === null ? undefined : whereIn(fresh);
-        // One whose line the sort took off the page meanwhile stays where it was pressed.
-        const isLost = at === undefined && drawn !== null && whereIn(drawn) !== undefined;
         const next = over(now.current);
-        put({
-          ...(fresh === null || isLost ? next : answered(next, fresh)),
-          failed: false,
-          last: { ...made, keys: at === undefined ? [key] : [key, at] },
-        });
+        const { pages } = next;
+        // What was pressed stays where it is. When a sort has put it somewhere else, so does everything around it.
+        const canDraw = fresh !== null && pages !== null && standsIn(fresh, is) === standsIn(pages, was);
+        put({ ...(canDraw ? answered(next, fresh) : next), failed: false, last });
         if (from !== left.current) leave();
       }),
     [agentId, inTurn, leave, put],
   );
 
   const actions = useMemo(() => {
-    const lineOf = (memories: readonly MemoryRow[]) => (from: MemoryPages) => {
-      const places = placesIn(from);
-      return memories.map(({ id }) => places.get(id)?.key).find((key) => key !== undefined);
-    };
+    const idsOf = (memories: readonly MemoryRow[]) => memories.map(({ id }) => id);
     const forgot = (rows: readonly Pick<MemoryRow, 'id'>[]) => {
       rows.forEach((row) => chatRef.current.recordForget?.(row));
       return async () => {
@@ -252,8 +289,8 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
 
     return {
       save: (key: string, memories: readonly MemoryRow[], text: string) =>
-        change(key, lineOf(memories), async () => {
-          const { saved } = await workspaceApi.correctMemory(agentId, { ids: memories.map(({ id }) => id), value: text });
+        change({ was: key, is: lineKey(memories) }, async () => {
+          const { saved } = await workspaceApi.correctMemory(agentId, { ids: idsOf(memories), value: text });
           const fixes = saved.flatMap(({ id, value, replaced }) =>
             memories.filter((row) => replaced.includes(row.id)).map((row) => ({ row: asStatement(row), id, value, saved })),
           );
@@ -268,7 +305,8 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
                 return { ...old, id, value, when, savedBy: 'person' };
               }),
             },
-            with: [],
+            keys: [key, lineKey(memories)],
+            ids: new Set(idsOf(memories)),
             takeBack: async () => {
               const { undone } = await workspaceApi.uncorrectMemory(agentId, { saved });
               // Nothing was taken back. Either it had been already, and the answer got lost, or it didn't work. The page
@@ -284,23 +322,28 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
           };
         }),
       forget: (key: string, memories: readonly MemoryRow[]) =>
-        change(key, lineOf(memories), async () => {
-          await workspaceApi.forgetMemory(agentId, memories.map(({ id }) => id));
-          return { made: { kind: 'forgot' }, with: [], takeBack: forgot(memories) };
+        change({ was: key, is: lineKey(memories) }, async () => {
+          await workspaceApi.forgetMemory(agentId, idsOf(memories));
+          return {
+            made: { kind: 'forgot' },
+            keys: [key, lineKey(memories)],
+            ids: new Set(idsOf(memories)),
+            takeBack: forgot(memories),
+          };
         }),
-      forgetThing: (key: string, thing: string) =>
-        change(
-          key,
-          ({ topics }) => (topics.some(({ things }) => things.some(({ id }) => id === thing)) ? thing : undefined),
-          async () => {
-            const { ids } = await workspaceApi.forgetMemoryThing(agentId, thing);
-            return {
-              made: { kind: 'forgot' },
-              with: [thing, ...ids].filter((id) => id !== key),
-              takeBack: ids.length === 0 ? undefined : forgot(ids.map((id) => ({ id }))),
-            };
-          },
-        ),
+      forgetThing: (key: string, { id: thing, name }: { id: string; name: string }) =>
+        change({ was: thing, is: thing }, async () => {
+          const { ids } = await workspaceApi.forgetMemoryThing(agentId, thing);
+          const { pages } = now.current;
+          // What the page still has of it, though somebody else had forgotten that before, has gone as well.
+          const listed = pages === null ? [] : [...placesIn(pages)].filter(([, place]) => place.thing?.id === thing);
+          return {
+            made: { kind: 'forgot', thing: name },
+            keys: [key],
+            ids: new Set([...ids, ...listed.map(([id]) => id)]),
+            takeBack: ids.length === 0 ? undefined : forgot(ids.map((id) => ({ id }))),
+          };
+        }),
       undo: () =>
         inTurn(async () => {
           const { last } = now.current;
@@ -313,7 +356,9 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
           if (!isOpen.current) return;
           if (now.current.last !== last) {
             // Its page was left before the answer. What was read since doesn't have it.
-            if (worked) void read();
+            if (!worked) return;
+            put({ ...now.current, earlier: now.current.earlier.filter(({ made }) => made !== last.made), isOld: true });
+            void read();
             return;
           }
           if (!worked) {
@@ -321,32 +366,36 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
             return;
           }
           const back: Shown = { ...now.current, last: null, undo: 'idle' };
-          put(fresh === null ? back : answered(back, fresh));
+          if (fresh === null) put(back);
+          else draw(back, fresh);
         }),
       bringBack: (ids: readonly string[]) =>
         inTurn(async () => {
           await unforget(agentId, ids);
           ids.forEach((id) => chatRef.current.undoForget?.({ id }));
           if (!isOpen.current) return;
-          put({ ...over(now.current), isOld: true });
+          put({ ...there(over(now.current), ids), isOld: true });
           await read();
         }),
     };
-  }, [agentId, change, inTurn, put, read]);
+  }, [agentId, change, draw, inTurn, put, read]);
 
   const { pages, failed, last, undo: undoState, earlier } = shown;
+  const became = useMemo(() => whatBecame(last === null ? earlier : [...earlier, last]), [earlier, last]);
   const at = useCallback(
-    (key: string): MemoryRowChange | 'gone' | undefined => {
-      if (last !== null && last.keys.includes(key)) {
+    (row: readonly Pick<MemoryRow, 'id'>[]): MemoryRowChange | 'gone' | undefined => {
+      if (last !== null && last.keys.includes(lineKey(row))) {
         return { ...last.made, canUndo: last.takeBack !== undefined, undoing: undoState === 'working', undoFailed: undoState === 'failed' };
       }
-      if (last !== null && last.with.includes(key)) return 'gone';
-      const made = earlier.get(key);
-      if (made === undefined || made.kind === 'forgot') return made && 'gone';
-      return { ...made, canUndo: false, undoing: false, undoFailed: false };
+      const made = row.flatMap(({ id }) => became.get(id) ?? []);
+      if (made.some(({ kind }) => kind === 'forgot')) return 'gone';
+      return made[0] && { ...made[0], canUndo: false, undoing: false, undoFailed: false };
     },
-    [last, undoState, earlier],
+    [last, undoState, became],
   );
 
-  return { pages, failed, retry, at, ...actions, leave };
+  return useMemo(
+    () => ({ pages, failed, retry, at, hold, ...actions, found, leave }),
+    [pages, failed, retry, at, hold, actions, found, leave],
+  );
 }

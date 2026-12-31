@@ -35,6 +35,28 @@ export function placesIn({ topics }: MemoryPages): Map<string, MemoryPlace> {
   return places;
 }
 
+/** With more lines than this the overview has topics, and not the lines themselves. */
+const SHORT = 8;
+export const isShort = ({ topics }: MemoryPages): boolean =>
+  topics.flatMap(({ things }) => things.flatMap(({ sentences }) => sentences)).length <= SHORT;
+
+/**
+ * Where somebody sees a line, by its key, or all of a thing, by its id: which page has it, under which heading, in which
+ * fold. The same in two answers: it stays where it is when one is drawn over the other. Nothing for what is on no page.
+ */
+export function standsIn(pages: MemoryPages, key: string): string | undefined {
+  const page = isShort(pages) ? 'short' : 'topics';
+  for (const topic of pages.topics) {
+    for (const { id, over, sentences, more } of topic.things) {
+      const heading = `${page} ${topic.id} ${id} ${over}`;
+      if (id === key || sentences.some(({ memories }) => lineKey(memories) === key)) return heading;
+      if (more.some((one) => one.id === key)) return `${heading} more`;
+    }
+    if (topic.told.some((one) => one.id === key)) return `${page} ${topic.id} told`;
+  }
+  return undefined;
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isTextOrNone = (v: unknown): boolean => v === undefined || isString(v);

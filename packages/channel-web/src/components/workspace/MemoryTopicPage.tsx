@@ -52,7 +52,7 @@ function Things({ agentName, read, topic }: { agentName: string; read: MemoryPag
   const things = topic?.things.filter((thing) => thingIsHere(read, thing)) ?? [];
   const told = toldLines(topic?.told ?? []);
   const finished = things.filter((thing) => thing.over);
-  if (things.length === 0 && told.every(({ memories }) => read.at(memories[0]!.id) === 'gone')) {
+  if (things.length === 0 && told.every(({ memories }) => read.at(memories) === 'gone')) {
     return <Text role="meta">{memoryNothingHere(agentName)}</Text>;
   }
   return (

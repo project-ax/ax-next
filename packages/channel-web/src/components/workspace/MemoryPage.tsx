@@ -7,12 +7,12 @@ import { AsyncState, Button, Disclosure, EmptyState, Form, List, ListPage, ListR
 import { Search } from 'lucide-react';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { focusFirstWhenReady, keyboardIsClaimed } from '@/lib/focus-when-ready';
-import { lineKey, placesIn } from '@/lib/memory-pages';
+import { isShort, lineKey, placesIn } from '@/lib/memory-pages';
 import { personLabel } from '@/lib/sharing-copy';
 import type { MemoryPagesRead } from '@/lib/use-memory-pages';
 import { workspaceApi, type FactMemoryPage } from '@/lib/workspace-api';
 import type { AgentMemoryRead, MemoryPages, WorkspaceAgent } from '@/lib/workspace-types';
-import { LineFold, LineList, memoryLine, MemoryLines, MemoryNotHere, sentenceLine, toldLines } from './MemoryLines';
+import { LineFold, LineList, memoryLine, MemoryLines, MemoryNotHere, sentenceLine, thingIsHere, toldLines } from './MemoryLines';
 import {
   MEMORY_FOUND,
   MEMORY_LEFT_OUT,
@@ -66,20 +66,17 @@ export function MemoryPage({ onBack, ...view }: MemoryViewProps & { onBack: () =
   );
 }
 
-/** With more lines than this they are by topic. */
-const SHORT = 8;
-
 export function MemoryOverview({ agent, memory, read, onTopic }: MemoryViewProps): ReactElement {
   const { pages, failed } = read;
   const search = useRef<HTMLInputElement>(null);
   if (pages === null) return <MemoryNotHere agentName={agent.name} read={read} />;
 
   const { topics, total, canChange } = pages;
-  const isShort = topics.flatMap(({ things }) => things.flatMap(({ sentences }) => sentences)).length <= SHORT;
+  const isList = isShort(pages);
   // Nobody answers any more, and there is nothing on screen that was true a moment ago.
   const isUnknown = failed && topics.length === 0;
   const waiting = whatWaits(agent.name, pages);
-  const quiet = [!isShort && MEMORY_LEFT_OUT, canChange && memoryJustTell(agent.name)].filter(Boolean).join(' ');
+  const quiet = [!isList && MEMORY_LEFT_OUT, canChange && memoryJustTell(agent.name)].filter(Boolean).join(' ');
   const forgotten = <RecentlyForgotten agentName={agent.name} read={read} forgotten={pages.forgotten} search={search} />;
   return (
     <MemoryLines agentName={agent.name} read={read} pages={pages} landing={search}>
@@ -94,9 +91,9 @@ export function MemoryOverview({ agent, memory, read, onTopic }: MemoryViewProps
             {forgotten}
           </>
         ) : (
-          <MemorySearch agent={agent} read={read} pages={pages} canForgetThings={!isShort} field={search}>
+          <MemorySearch agent={agent} read={read} pages={pages} canForgetThings={!isList} field={search}>
             {isUnknown && <MemoryNotHere agentName={agent.name} read={read} />}
-            {topics.length > 0 && (isShort ? <ShortList agentName={agent.name} topics={topics} /> : <Topics topics={topics} onTopic={onTopic} />)}
+            {topics.length > 0 && (isList ? <ShortList agentName={agent.name} topics={topics} /> : <Topics read={read} topics={topics} onTopic={onTopic} />)}
             {waiting !== null && !isUnknown && <Text role="meta">{waiting}</Text>}
             {quiet !== '' && <Text role="meta">{quiet}</Text>}
             {forgotten}
@@ -126,14 +123,14 @@ function ShortList({ agentName, topics }: { agentName: string; topics: readonly 
   );
 }
 
-function Topics({ topics, onTopic }: { topics: readonly Topic[]; onTopic: (topic: string) => void }) {
+function Topics({ read, topics, onTopic }: { read: MemoryPagesRead; topics: readonly Topic[]; onTopic: (topic: string) => void }) {
   return (
     <List label={MEMORY_TOPICS}>
       {topics.map((topic) => (
         <ListRow
           key={topic.id}
           title={topic.name}
-          description={whatIsIn(topic)}
+          description={whatIsIn(topic.things.filter((thing) => thingIsHere(read, thing)))}
           onOpen={() => {
             onTopic(topic.id);
             focusFirstWhenReady([named('h1', topic.name)]);
@@ -147,8 +144,8 @@ function Topics({ topics, onTopic }: { topics: readonly Topic[]; onTopic: (topic
 const MOST_NAMES = 4;
 const LINE = 60;
 
-/** The names of the things in it that the most is known about, the finished ones last. As many as fit, and one at least. */
-function whatIsIn({ things }: Topic): string {
+/** The names of the things that the most is known about, the finished ones last. As many as fit, and one at least. */
+function whatIsIn(things: Topic['things']): string {
   const size = (thing: Topic['things'][number]) => thing.sentences.reduce((sum, { memories }) => sum + memories.length, 0);
   const [first = '', ...others] = [...things]
     .sort((a, b) => Number(a.over) - Number(b.over) || size(b) - size(a))
@@ -185,7 +182,9 @@ function MemorySearch({ agent, read, pages, canForgetThings, field, children }: 
     if (query === '') return setAsked(null);
     setAsked({ query, answer: 'waiting' });
     const show = (answer: FactMemoryPage | 'failed') => {
-      if (mine === latest.current) setAsked({ query, answer });
+      if (mine !== latest.current) return;
+      if (answer !== 'failed') read.found(answer.statements);
+      setAsked({ query, answer });
     };
     workspaceApi.recallMemory(agent.id, { query }).then(show, () => show('failed'));
   }
@@ -238,7 +237,7 @@ function Found({ agentName, query, answer, read, pages, canForgetThings }: {
     // Everything about a thing goes from here too, and then it is this row that says so.
     return memoryLine(memory, { topic, whole: canForgetThings && thing ? { ...thing, key: lineKey([memory]) } : undefined });
   });
-  const hasNone = lines.every(({ memories }) => read.at(lineKey(memories)) === 'gone');
+  const hasNone = lines.every(({ memories }) => read.at(memories) === 'gone');
   return (
     <>
       {answer.degraded.length > 0 && <Notice tone="info">{MEMORY_SEARCH_DEGRADED}</Notice>}

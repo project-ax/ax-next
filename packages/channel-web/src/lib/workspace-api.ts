@@ -929,7 +929,6 @@ function isFactMemoryStatement(v: unknown): v is FactMemoryStatement {
     v.closure !== undefined &&
     v.closure !== 'replaced' &&
     v.closure !== 'forgotten' &&
-    v.closure !== 'overridden' &&
     v.closure !== 'retracted'
   ) {
     return false;
@@ -937,7 +936,6 @@ function isFactMemoryStatement(v: unknown): v is FactMemoryStatement {
   if (v.savedBy !== undefined && v.savedBy !== 'person' && v.savedBy !== 'agent') {
     return false;
   }
-  if (v.audience !== undefined && v.audience !== 'shared') return false;
   return true;
 }
 
@@ -2140,9 +2138,9 @@ export const workspaceApi = {
    * open: reading can start a sort, which the person who asks pays for.
    * `sorting: 'working'` means more to come, so ask again.
    */
-  readMemoryPages: (agentId: string) => {
+  readMemoryPages: (agentId: string, timeoutMs = MEMORY_PAGES_READ_TIMEOUT_MS) => {
     const path = `/agents/${encodeURIComponent(agentId)}/memory/pages`;
-    return req<unknown>(path, { timeoutMs: MEMORY_PAGES_READ_TIMEOUT_MS, cache: 'no-store' }).then((body) =>
+    return req<unknown>(path, { timeoutMs, cache: 'no-store' }).then((body) =>
       checkedRead<MemoryPages>(path, body, isMemoryPages),
     );
   },

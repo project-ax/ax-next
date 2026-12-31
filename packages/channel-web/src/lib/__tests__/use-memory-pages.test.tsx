@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { lineKey, type MemoryRow } from '../memory-pages';
 import { useFixLedger } from '../use-conversation-memory';
 import { useMemoryPages } from '../use-memory-pages';
+import { RequestTimeoutError } from '../http';
 import { workspaceApi, WorkspaceApiError } from '../workspace-api';
 import type { MemoryPages, PageMemory } from '../workspace-types';
 
@@ -41,6 +42,7 @@ function pagesOf(things: Thing[], over: Partial<MemoryPages> = {}): MemoryPages 
   };
 }
 const fellside = thing('t1', 'Fellside', [{ text: 'Fellside renews in March.', memories: [m1, m2] }], [m3]);
+const FELLSIDE = { id: 't1', name: 'Fellside' };
 const PAGES = pagesOf([fellside]);
 const WORKING: MemoryPages = { ...PAGES, sorting: 'working' };
 const LINE = lineKey([m1, m2]);
@@ -61,7 +63,7 @@ type View = ReturnType<typeof open>;
 /** Lets everything that was answered already arrive. */
 const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
 const seconds = (n: number) => act(() => vi.advanceTimersByTimeAsync(n * 1000));
-const at = (view: View, key: string) => view.result.current.read.at(key);
+const at = (view: View, key: string) => view.result.current.read.at(key.split(' ').map((id) => ({ id })));
 const reads = () => api.readMemoryPages.mock.calls.length;
 
 async function opened(pages: MemoryPages = PAGES): Promise<View> {
@@ -302,7 +304,7 @@ describe('a change', () => {
     await seconds(60);
     expect(reads()).toBe(1);
 
-    const now = pagesOf([thing('t1', 'Fellside', [{ memories: [m3] }])], { sorting: 'working' });
+    const now = pagesOf([thing('t1', 'Fellside', [], [m3])], { sorting: 'working' });
     api.readMemoryPages.mockResolvedValue(now);
     await save(view, [m3], 'Fellside signed.');
     expect(reads()).toBe(2);
@@ -385,8 +387,10 @@ describe('a change', () => {
     await save(view, [m3], 'One.');
     const first = at(view, 'm3');
     if (first === undefined || first === 'gone' || first.kind !== 'saved') throw new Error('not saved');
-    api.readMemoryPages.mockResolvedValue(pagesOf([thing('t1', 'Fellside', [{ text: 'One.', memories: [row('n-m3')] }])]));
+    const now = pagesOf([thing('t1', 'Fellside', [], [row('n-m3')])]);
+    api.readMemoryPages.mockResolvedValue(now);
     await save(view, first.memories, 'Two.', 'm3');
+    expect(view.result.current.read.pages).toEqual(now);
     expect(api.correctMemory).toHaveBeenLastCalledWith('a1', { ids: ['n-m3'], value: 'Two.' });
     // By the name it has now, and by the one it was pressed under, for a list that is older.
     expect(at(view, 'n-m3')).toMatchObject({ text: 'Two.', canUndo: true });
@@ -396,12 +400,87 @@ describe('a change', () => {
     expect(at(view, 'm3')).toMatchObject({ text: 'One.', canUndo: false });
   });
 
-  it('is found on its line when the sort has put that memory into another one', async () => {
+  it('stays where it was pressed when the sort has put it on another line, and what is there now comes after it', async () => {
     const view = await opened();
     await forget(view, [m4]);
-    api.readMemoryPages.mockResolvedValue(pagesOf([thing('t1', 'Fellside', [{ text: 'All of it.', memories: [m1, m2, m3] }])]));
+    const now = pagesOf([thing('t1', 'Fellside', [{ text: 'All of it.', memories: [m1, m2, m3] }])]);
+    api.readMemoryPages.mockResolvedValue(now);
     await save(view, [m3], 'Fellside signed.');
-    expect(at(view, 'm1 m2 m3')).toMatchObject({ kind: 'saved', text: 'Fellside signed.' });
+    expect(view.result.current.read.pages).toEqual(PAGES);
+    expect(at(view, 'm3')).toMatchObject({ kind: 'saved', text: 'Fellside signed.', canUndo: true });
+    expect(at(view, LINE)).toBeUndefined();
+    await undo(view);
+    await seconds(5);
+    expect(view.result.current.read.pages).toEqual(now);
+  });
+
+  it('holds on every line that has one of its memories, until somebody answers', async () => {
+    const view = await opened();
+    api.readMemoryPages.mockRejectedValue(status(503));
+    // Found by a search, one by one.
+    await forget(view, [m2]);
+    expect(at(view, 'm2')).toMatchObject({ kind: 'forgot', canUndo: true });
+    expect(at(view, LINE)).toBe('gone');
+    await undo(view);
+    await save(view, [m1], 'In April.');
+    act(() => view.result.current.read.leave());
+    expect(at(view, LINE)).toMatchObject({ kind: 'saved', text: 'In April.', canUndo: false });
+    await forget(view, [m2]);
+    expect(at(view, LINE)).toBe('gone');
+  });
+
+  it('waits eight seconds for what is there now, and then goes on with what is on screen', async () => {
+    const view = await opened();
+    await forget(view, [m1, m2]);
+    api.readMemoryPages.mockImplementation(
+      (_agent, ms = 30_000) => new Promise((_, fail) => setTimeout(() => fail(new RequestTimeoutError('/x', ms)), ms)),
+    );
+    let done!: Promise<void>;
+    await act(async () => {
+      done = view.result.current.read.forget('m3', [m3]);
+    });
+    await seconds(7.9);
+    expect(api.forgetMemory).toHaveBeenCalledTimes(1);
+    await seconds(0.1);
+    await act(() => done);
+    expect(api.forgetMemory).toHaveBeenCalledTimes(2);
+    expect(view.result.current.read.pages).toEqual(PAGES);
+    expect(at(view, LINE)).toBe('gone');
+    expect(at(view, 'm3')).toMatchObject({ kind: 'forgot', canUndo: true });
+  });
+
+  it('that was refused because something else is there makes the page old, until somebody answers', async () => {
+    const view = await opened();
+    api.forgetMemory.mockRejectedValueOnce(status(409));
+    await act(() => view.result.current.read.forget(LINE, [m1, m2]).catch(() => {}));
+    api.readMemoryPages.mockRejectedValueOnce(status(503));
+    act(() => view.result.current.read.retry());
+    await settle();
+    expect(reads()).toBe(2);
+    await seconds(5);
+    expect(reads()).toBe(3);
+    await seconds(60);
+    expect(reads()).toBe(3);
+  });
+
+  it('and reading it again then ends the one before', async () => {
+    const view = await opened();
+    await forget(view, [m3]);
+    api.forgetMemory.mockRejectedValueOnce(status(409));
+    await act(() => view.result.current.read.forget(LINE, [m1, m2]).catch(() => {}));
+    expect(at(view, 'm3')).toMatchObject({ kind: 'forgot', canUndo: true });
+    api.readMemoryPages.mockResolvedValue(pagesOf([thing('t1', 'Fellside', [{ memories: [m1] }])]));
+    act(() => view.result.current.read.retry());
+    await settle();
+    expect(at(view, 'm3')).toBe('gone');
+  });
+
+  it('that failed for another reason doesn’t', async () => {
+    const view = await opened();
+    api.forgetMemory.mockRejectedValueOnce(status(503)).mockRejectedValueOnce(new Error('offline'));
+    for (let i = 0; i < 2; i += 1) await act(() => view.result.current.read.forget(LINE, [m1, m2]).catch(() => {}));
+    await seconds(60);
+    expect(reads()).toBe(1);
   });
 
   it('stays where it was pressed when its line isn’t there now', async () => {
@@ -454,6 +533,67 @@ describe('a change', () => {
     expect(reads()).toBe(before + 2);
     expect(view.result.current.read.failed).toBe(false);
   });
+});
+
+describe('while a line is held', () => {
+  const hold = (view: View) => {
+    const letGo = view.result.current.read.hold();
+    return () => act(async () => letGo());
+  };
+  const NOW = pagesOf([thing('t1', 'Fellside', [{ memories: [m1] }])]);
+
+  it('nothing is read, and afterwards it goes on', async () => {
+    const view = await opened(WORKING);
+    const letGo = hold(view);
+    await seconds(60);
+    expect(reads()).toBe(1);
+    await letGo();
+    await seconds(5);
+    expect(reads()).toBe(2);
+  });
+
+  it('an answer that comes isn’t drawn, and it asks again afterwards, though nothing is being sorted', async () => {
+    const view = await opened();
+    await forget(view, [m3]);
+    const slow = later<MemoryPages>();
+    api.readMemoryPages.mockReturnValueOnce(slow.promise);
+    act(() => view.result.current.read.leave());
+    const letGo = hold(view);
+    slow.give(NOW);
+    await seconds(60);
+    expect(view.result.current.read.pages).toEqual(PAGES);
+    expect(at(view, 'm3')).toBe('gone');
+    expect(reads()).toBe(2);
+    api.readMemoryPages.mockResolvedValue(NOW);
+    await letGo();
+    await seconds(5);
+    expect(view.result.current.read.pages).toEqual(NOW);
+    await seconds(60);
+    expect(reads()).toBe(3);
+  });
+
+  it('nor is what an Undo had to look up, while the Undo itself shows', async () => {
+    const view = await opened();
+    await save(view, [m1, m2], 'In April.');
+    api.uncorrectMemory.mockResolvedValue({ undone: false });
+    api.readMemoryPages.mockResolvedValue(NOW);
+    const letGo = hold(view);
+    await undo(view);
+    expect(view.result.current.read.pages).toEqual(PAGES);
+    expect(at(view, LINE)).toBeUndefined();
+    await letGo();
+    await seconds(5);
+    expect(view.result.current.read.pages).toEqual(NOW);
+  });
+});
+
+it('is the same object as long as nothing changes', async () => {
+  const view = await opened();
+  const { read } = view.result.current;
+  view.rerender({ page: 'memory' });
+  expect(view.result.current.read).toBe(read);
+  await forget(view, [m3]);
+  expect(view.result.current.read).not.toBe(read);
 });
 
 describe('leaving what it was made on', () => {
@@ -542,6 +682,46 @@ describe('leaving what it was made on', () => {
     expect(at(view, LINE)).toBeUndefined();
   });
 
+  it('while it is being taken back, and then nobody answers: the line is there, as it was before', async () => {
+    const view = await opened();
+    api.readMemoryPages.mockRejectedValue(status(503));
+    await save(view, [m3], 'One.');
+    const first = at(view, 'm3');
+    if (first === undefined || first === 'gone' || first.kind !== 'saved') throw new Error('not saved');
+    await forget(view, first.memories, 'm3');
+    const slow = later<{ restored: string[] }>();
+    api.unforgetMemory.mockReturnValue(slow.promise);
+    let done!: Promise<void>;
+    await act(async () => {
+      done = view.result.current.read.undo();
+    });
+    view.rerender({ page: 'memory/customers' });
+    expect(at(view, 'm3')).toBe('gone');
+    slow.give({ restored: ['n-m3'] });
+    await act(() => done);
+    expect(at(view, 'm3')).toMatchObject({ kind: 'saved', text: 'One.', canUndo: false });
+  });
+
+  it('while an Undo is out that then fails: it stays forgotten, and nothing more is read', async () => {
+    const view = await opened();
+    await forget(view, [m1, m2]);
+    const slow = later<{ restored: string[] }>();
+    api.unforgetMemory.mockReturnValue(slow.promise);
+    let done!: Promise<void>;
+    await act(async () => {
+      done = view.result.current.read.undo();
+    });
+    api.readMemoryPages.mockRejectedValue(status(403));
+    view.rerender({ page: 'memory/customers' });
+    await settle();
+    expect(reads()).toBe(2);
+    slow.fail(status(503));
+    await act(() => done);
+    await settle();
+    expect(at(view, LINE)).toBe('gone');
+    expect(reads()).toBe(2);
+  });
+
   it('closing it all: the chat still hears of it, and nothing is read', async () => {
     const view = await opened();
     const slow = later<{ forgotten: true }>();
@@ -574,7 +754,7 @@ describe('a whole thing', () => {
   it('is taken back with the ids the Forget answered, not those of the page', async () => {
     api.forgetMemoryThing.mockResolvedValue({ ids: ['m1', 'm2', 'm3', 'aside'] });
     const view = await opened();
-    await act(() => view.result.current.read.forgetThing('t1', 't1'));
+    await act(() => view.result.current.read.forgetThing('t1', FELLSIDE));
     expect(api.forgetMemoryThing).toHaveBeenCalledExactlyOnceWith('a1', 't1');
     expect(at(view, 't1')).toMatchObject({ kind: 'forgot', canUndo: true });
     // Its lines went with it: in a search they are rows of their own.
@@ -595,41 +775,45 @@ describe('a whole thing', () => {
     const now = pagesOf([thing('t1', 'Fellside', [{ memories: [m3] }])]);
     api.readMemoryPages.mockResolvedValue(now);
     // Pressed on a line that a search found.
-    await act(() => view.result.current.read.forgetThing('m3', 't1'));
+    await act(() => view.result.current.read.forgetThing('m3', FELLSIDE));
     expect(view.result.current.read.pages).toEqual(now);
-    expect(at(view, 'm3')).toMatchObject({ kind: 'forgot' });
-    expect(at(view, 't1')).toMatchObject({ kind: 'forgot' });
+    expect(at(view, 'm3')).toMatchObject({ kind: 'forgot', thing: 'Fellside' });
   });
 
   it('forgotten from a search: that row says so, and all the rest of it is gone, also once nobody answers', async () => {
     api.forgetMemoryThing.mockResolvedValue({ ids: ['m1', 'm2', 'm3', 'm4'] });
     const view = await opened();
-    await act(() => view.result.current.read.forgetThing('m3', 't1'));
+    await act(() => view.result.current.read.forgetThing('m3', FELLSIDE));
     expect(at(view, 'm3')).toMatchObject({ kind: 'forgot', canUndo: true });
-    for (const key of ['t1', 'm1', 'm4']) expect(at(view, key), key).toBe('gone');
+    for (const key of [LINE, 'm1', 'm4']) expect(at(view, key), key).toBe('gone');
     api.readMemoryPages.mockRejectedValue(status(503));
     await forget(view, [row('m9')]);
-    for (const key of ['t1', 'm1', 'm3', 'm4']) expect(at(view, key), key).toBe('gone');
+    for (const key of [LINE, 'm1', 'm3', 'm4']) expect(at(view, key), key).toBe('gone');
   });
 
   it('that somebody else had forgotten a moment before has nothing to take back', async () => {
     api.forgetMemoryThing.mockResolvedValue({ ids: [] });
     const view = await opened();
-    await act(() => view.result.current.read.forgetThing('t1', 't1'));
-    expect(at(view, 't1')).toEqual({ kind: 'forgot', canUndo: false, undoing: false, undoFailed: false });
+    await act(() => view.result.current.read.forgetThing('t1', FELLSIDE));
+    expect(at(view, 't1')).toEqual({ kind: 'forgot', thing: 'Fellside', canUndo: false, undoing: false, undoFailed: false });
     await undo(view);
     expect(api.unforgetMemory).not.toHaveBeenCalled();
     expect(at(view, 't1')).toMatchObject({ kind: 'forgot' });
+    // And its lines don't come back, though the answer named none of them.
+    api.readMemoryPages.mockRejectedValue(status(503));
+    act(() => view.result.current.read.leave());
+    for (const key of [LINE, 'm3']) expect(at(view, key), key).toBe('gone');
+    expect(at(view, 'm4')).toBeUndefined();
   });
 
   it('comes back in lots of 1000, and all of them again when one failed', async () => {
     api.forgetMemoryThing.mockResolvedValue({ ids: ids(2001) });
     const view = await opened();
-    await act(() => view.result.current.read.forgetThing('t1', 't1'));
+    await act(() => view.result.current.read.forgetThing('t1', FELLSIDE));
     api.unforgetMemory.mockResolvedValueOnce({ restored: [] }).mockRejectedValueOnce(status(503));
     await undo(view);
     expect(api.unforgetMemory).toHaveBeenCalledTimes(2);
-    expect(at(view, 't1')).toEqual({ kind: 'forgot', canUndo: true, undoing: false, undoFailed: true });
+    expect(at(view, 't1')).toEqual({ kind: 'forgot', thing: 'Fellside', canUndo: true, undoing: false, undoFailed: true });
     expect(view.result.current.ledger.forgotten!.size).toBe(2001);
 
     api.unforgetMemory.mockClear();
@@ -685,6 +869,39 @@ describe('Recently forgotten', () => {
     expect(view.result.current.read.pages).toEqual(PAGES);
     expect(at(view, LINE)).toBeUndefined();
     expect([...view.result.current.ledger.forgotten!]).toEqual([]);
+  });
+
+  it('is there at once, though nobody answers what is there now', async () => {
+    const view = await opened();
+    await forget(view, [m1, m2]);
+    api.readMemoryPages.mockRejectedValue(status(503));
+    await act(() => view.result.current.read.bringBack(['m1', 'm2']));
+    expect(at(view, LINE)).toBeUndefined();
+    // Not what else was forgotten.
+    await forget(view, [m1, m2]);
+    await forget(view, [m3]);
+    await act(() => view.result.current.read.bringBack(['m3']));
+    expect(at(view, LINE)).toBe('gone');
+    expect(at(view, 'm3')).toBeUndefined();
+  });
+
+  it('and it asks again until somebody does', async () => {
+    const view = await opened();
+    api.readMemoryPages.mockRejectedValueOnce(status(503));
+    await act(() => view.result.current.read.bringBack(['m1']));
+    expect(reads()).toBe(2);
+    await seconds(60);
+    expect(reads()).toBe(3);
+  });
+
+  it('what a search finds is there too, whoever brought it back', async () => {
+    const view = await opened();
+    api.readMemoryPages.mockRejectedValue(status(503));
+    await forget(view, [row('m9')]);
+    act(() => view.result.current.read.leave());
+    expect(at(view, 'm9')).toBe('gone');
+    act(() => view.result.current.read.found([row('m8'), row('m9')]));
+    expect(at(view, 'm9')).toBeUndefined();
   });
 
   it('is the next change: the one on screen is over', async () => {
