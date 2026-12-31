@@ -295,6 +295,16 @@ export interface MemoryCorrectOutput {
  */
 export interface MemoryForgetInput {
   ids: string[];
+  /**
+   * Also forget what a person had corrected to these. Without it an old value
+   * can be in use again: forget "Denver", and "Boston" is back, which the same
+   * person had said was wrong.
+   *
+   * Only what a person's own words had replaced. An older value that a chat had
+   * learned something over still comes back, because then it is the newer one
+   * that was wrong. `memory:unforget` of the same ids brings all of it back.
+   */
+  correctedToo?: true;
 }
 
 /**

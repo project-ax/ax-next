@@ -17,6 +17,7 @@ import { recordRecallReceipt } from '../recall-receipts.js';
 import type { MemoryForgetThingOutput, MemoryPagesOutput, MemoryStatement } from '../types.js';
 import {
   ALICE,
+  aMoment,
   capturingLogger,
   engineRecord,
   eventsNamed,
@@ -849,6 +850,52 @@ describe('eraseForgotten', () => {
     await pass(env, 'Quillfern');
     expect(env.h.llmCalls).toHaveLength(1);
     expect((await env.values()).filter((value) => value === 'Quillfern')).toHaveLength(2);
+  });
+
+  describe('of a memory that was forgotten with what the person had corrected to it', () => {
+    /** Quillfern, corrected to Marrowgate, and both gone with one Forget. */
+    async function both(): Promise<{ env: Env; id: string }> {
+      const env = await setup();
+      const old = await env.save('Quillfern', AGENT, 'lives_in');
+      await aMoment();
+      const id = (await env.h.correct({ ids: [old], value: 'Marrowgate' }, env.ctx())).saved[0]!.id;
+      await aMoment();
+      await env.h.forget({ ids: [id], correctedToo: true }, env.ctx());
+      return { env, id };
+    }
+    const asks = async (env: Env, value: string): Promise<boolean> => {
+      const out = await env.h.bus.call<unknown, { ok: boolean }>(MEMORY_NOTE_TOOL_HOOK, env.ctx(), {
+        input: { about: 'user', relation: 'lives in', value, asked: true },
+      });
+      return !out.ok;
+    };
+
+    it('both go, and the agent goes on asking about the one they forgot, not about the one that was replaced', async () => {
+      const { env } = await both();
+      expect(await env.sweep(29)).toMatchObject({ erased: 0 });
+      expect(await env.sweep(31)).toEqual({ agents: 1, erased: 2, failed: 0 });
+      expect(await env.values()).toEqual([]);
+      expect(env.notes()).toBe(1);
+      expect(eventsNamed(env.h.logs, 'memory_forgotten_erased').at(-1)?.bindings).toMatchObject({ erased: 2, notes: 1 });
+      expect(await env.everything()).not.toMatch(/quillfern|marrowgate/);
+      today(31);
+      expect(await asks(env, 'Marrowgate')).toBe(true);
+      expect(await asks(env, 'Quillfern')).toBe(false);
+    });
+
+    it('Undo during the sweep wins for both', async () => {
+      const { env, id } = await both();
+      let restored: string[] = [];
+      // While the first note is written.
+      duringCall(env.h, 'storage:set', async () => {
+        restored = await env.unforget([id]);
+      });
+      expect(await env.sweep(31)).toMatchObject({ erased: 0 });
+      expect(restored).toEqual([id]);
+      expect(await env.values()).toEqual(['Marrowgate', 'Quillfern']);
+      expect((await env.rows()).find((row) => row.value === 'Quillfern')).toMatchObject({ closedBy: id });
+      expect(env.notes()).toBe(0);
+    });
   });
 
   // The store refuses to erase an open row only. An Undo can also bring a row

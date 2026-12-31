@@ -182,6 +182,9 @@ const says = (page: MemoryPagesOutput): Record<string, string[]> =>
     ]),
   );
 const text = (what: unknown): string => JSON.stringify(what);
+/** The values in use. */
+const open = async (w: { rows: () => Promise<ExportFact[]> }): Promise<string[]> =>
+  (await w.rows()).flatMap(({ until, value }) => (until === undefined ? [value] : [])).sort();
 const ANY_TIME = expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) as string;
 
 describe('what the page says', () => {
@@ -941,6 +944,84 @@ describe('recently forgotten', () => {
     expect((await w.pages()).forgotten).toMatchObject([{ ids, at: new Date().toISOString(), memory: { value: 'March' } }]);
   });
 
+  describe('one Forget of a corrected memory is one line, the old value none', () => {
+    const HOME: Memory = [`user:${ALICE} | lives_in | Boston`, PERSON, 'Alice', { slot: 'lives_in' }];
+    const JOB: Memory = [`user:${ALICE} | job | a nurse`, PERSON, 'Alice'];
+    const DENVER = expect.objectContaining({ value: 'Denver' }) as unknown;
+
+    it.each([
+      ['as a sentence', { text: 'Denver' }, undefined],
+      ['as a memory', { memory: DENVER }, 'no'],
+    ])('%s, and Undo days later gives back what was there', async (_how, line, answer) => {
+      today(0);
+      const w = await agent([HOME, JOB]);
+      // No sentence: then the page shows the memories as they are.
+      w.say = ({ step }) => (step === 'write' ? answer : undefined);
+      w.know('Denver', { page: PERSON, thing: 'Alice' });
+      await w.sorted();
+      today(1);
+      const [denver] = (await w.correct('Boston', 'Denver')).saved;
+      today(2);
+      const first = await w.sorted();
+      expect(text(first)).not.toContain('Boston');
+      const rows = await w.rows();
+      hold();
+
+      today(3);
+      await w.h.forget({ ids: [denver!.id], correctedToo: true });
+      expect((await w.pages()).forgotten).toEqual([{ at: new Date().toISOString(), ids: [denver!.id], ...line }]);
+      expect(await w.pages()).toMatchObject({ total: 1 });
+      today(20);
+      const { forgotten } = await w.pages();
+      expect(forgotten).toHaveLength(1);
+      expect(await w.h.unforget({ ids: forgotten[0]!.ids })).toEqual({ restored: [denver!.id] });
+      expect(await w.pages()).toEqual(first);
+      expect(await w.rows()).toEqual(rows);
+    });
+
+    it('also when nothing was checked or written yet, and during a pass', async () => {
+      const w = await agent([HOME, JOB]);
+      const release = hold();
+      const [denver] = (await w.correct('Boston', 'Denver')).saved;
+      await aMoment();
+      await w.h.forget({ ids: [denver!.id], correctedToo: true });
+      expect((await w.pages()).forgotten).toEqual([{ at: ANY_TIME, ids: [denver!.id] }]);
+      release();
+      w.know('Denver', { page: PERSON, thing: 'Alice' });
+      const page = await w.sorted();
+      expect(says(page)).toEqual({ Alice: ['About a nurse.'] });
+      expect(page.forgotten).toEqual([{ at: ANY_TIME, ids: [denver!.id] }]);
+      expect(text([page, await w.doc()])).not.toContain('Boston');
+    });
+
+    it('corrected there and back again: the line is what was in use', async () => {
+      const w = await agent([HOME, JOB]);
+      hold();
+      await w.correct('Boston', 'Denver');
+      const [boston] = (await w.correct('Denver', 'Boston')).saved;
+      await aMoment();
+      await w.h.forget({ ids: [boston!.id], correctedToo: true });
+      expect(await open(w)).toEqual(['a nurse']);
+      const { forgotten } = await w.pages();
+      expect(forgotten).toEqual([{ at: ANY_TIME, ids: expect.arrayContaining([boston!.id]) as unknown }]);
+      await w.h.unforget({ ids: forgotten[0]!.ids });
+      expect(await open(w)).toEqual(['Boston', 'a nurse']);
+      expect((await w.pages()).forgotten).toEqual([]);
+    });
+
+    it('beside a value that was taken back a moment before', async () => {
+      today(0);
+      const w = await agent([HOME, JOB]);
+      w.know('Denver', { page: PERSON, thing: 'Alice' });
+      await w.sorted();
+      hold();
+      // The clock stands still: all of this is one moment.
+      await w.h.uncorrect(undoOf(await w.correct('Boston', 'Denver')));
+      const ids = await w.forget('Boston');
+      expect((await w.pages()).forgotten).toEqual([{ at: ANY_TIME, ids, text: 'About Boston.' }]);
+    });
+  });
+
   describe('its words stay when its thing loses its name', () => {
     it('with a pass', async () => {
       const w = await agent(HARROW);
@@ -1162,8 +1243,6 @@ describe('what the agent does after a change on the page', () => {
     const [about, relation, value] = says.split(' | ');
     return w.h.bus.call(MEMORY_NOTE_TOOL_HOOK, chat(w), { input: { about, relation, value, asked: true } });
   };
-  const open = async (w: W): Promise<string[]> =>
-    (await w.rows()).flatMap(({ until, value }) => (until === undefined ? [value] : [])).sort();
   /** A chat later on in which these come up, and the pass after it. */
   const comesUp = async (w: W): Promise<void> => {
     await w.h.bus.fire('chat:end', chat(w), {
@@ -1248,6 +1327,51 @@ describe('what the agent does after a change on the page', () => {
     await w.forgetThing('Alice');
     expect(await open(w)).toEqual([]);
     expect(await note(w, 'user | lives in | Boston')).toMatchObject(ASKS);
+  });
+
+  describe('Forget this, on what a person had corrected', () => {
+    const HOME: Memory = [`user:${ALICE} | lives_in | Boston`, PERSON, 'Alice', { slot: 'lives_in' }];
+    async function forgotten(options?: MemoryHarnessOptions): Promise<{ w: W; denver: string }> {
+      const w = await agent([HOME], options);
+      const [saved] = (await w.correct('Boston', 'Denver')).saved;
+      await aMoment();
+      await w.h.forget({ ids: [saved!.id], correctedToo: true });
+      expect(await open(w)).toEqual([]);
+      return { w, denver: saved!.id };
+    }
+
+    it('it asks about what they forgot, not about the old value: that one was replaced', async () => {
+      const { w } = await forgotten();
+      expect(await note(w, 'user | lives in | Denver')).toMatchObject(ASKS);
+      expect(await note(w, 'user | lives in | Boston')).toEqual({ ok: true });
+      expect(await open(w)).toEqual(['Boston']);
+    });
+
+    it('it still asks about an old value that they also forgot for itself', async () => {
+      const w = await agent([HOME]);
+      await w.forget('Boston');
+      await aMoment();
+      await w.learn([`user:${ALICE} | lives_in | Boston, Massachusetts`, PERSON, 'Alice', { slot: 'lives_in' }]);
+      const [saved] = (await w.correct('Boston, Massachusetts', 'Denver')).saved;
+      await aMoment();
+      await w.h.forget({ ids: [saved!.id], correctedToo: true });
+      expect(await note(w, 'user | lives in | Boston')).toMatchObject(ASKS);
+    });
+
+    it('the pass after a chat leaves both alone, one that was under way too', async () => {
+      const { w } = await forgotten({ llm: heard(['user', 'lives_in', 'Boston'], ['user', 'lives_in', 'Denver']) });
+      await comesUp(w);
+      expect(w.h.llmCalls.length).toBeGreaterThan(0);
+      expect(await open(w)).toEqual([]);
+    });
+
+    it('after Undo there is nothing to ask', async () => {
+      const { w, denver } = await forgotten();
+      await w.h.unforget({ ids: [denver] });
+      expect(await open(w)).toEqual(['Denver']);
+      expect(await note(w, 'user | lives in | Denver')).toEqual({ ok: true });
+      expect((await w.rows()).find((row) => row.value === 'Boston')).toMatchObject({ closedBy: denver });
+    });
   });
 
   describe('a correction of several memories at once', () => {

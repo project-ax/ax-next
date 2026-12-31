@@ -18,7 +18,7 @@ import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, isRetracted } from './profile.js';
 import { deleteReceipts, dropFromReceipts } from './recall-receipts.js';
 import { newSnapshotSweep, STORAGE_DELETE_HOOK, STORAGE_LIST_PREFIX_HOOK, type SnapshotSweep } from './snapshots.js';
-import { goneForGood, type Hide } from './twins.js';
+import { goneAlong, goneForGood, type Hide } from './twins.js';
 
 /**
  * The daily sweep that erases forgotten memories for good.
@@ -178,8 +178,11 @@ async function eraseAgent(
   const rows = whole ?? (await scanFacts(bus, ctx, {}));
   const gone = goneForGood(rows, new Date(times.cutoff).toISOString());
   const ids = new Set(gone.map((row) => row.id));
-  // Not the replaced copies: no check counted one while it was there.
-  const toNote = gone.filter((row) => isForgotten(row) || isRetracted(row));
+  // Not the replaced copies: no check counted one while it was there. Nor did
+  // the agent ask about one that went along with its correction.
+  const takenBack = gone.filter((row) => isForgotten(row) || isRetracted(row));
+  const along = goneAlong(rows);
+  const toNote = takenBack.filter((row) => !along.has(row));
 
   const log = (erased: number, notes: number, waiting: number): void => {
     ctx.logger.info(ERASED_EVENT, { agentId: ctx.agentId, erased, notes, waiting });
@@ -204,7 +207,7 @@ async function eraseAgent(
     const eraseUnlessUndone = async (): Promise<Set<string> | undefined> => {
       at('recheck');
       const still = new Map((await scanFacts(bus, ctx, { retracted: true })).map((row) => [row.id, row.until]));
-      if (toNote.some((row) => still.get(row.id) !== row.until)) return undefined;
+      if (takenBack.some((row) => still.get(row.id) !== row.until)) return undefined;
       at('erase');
       return eraseIds(bus, ctx, [...ids]);
     };

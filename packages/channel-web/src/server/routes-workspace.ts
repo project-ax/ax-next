@@ -2505,9 +2505,13 @@ function onlyFields(value: unknown, fields: readonly string[]): Record<string, u
   return Object.keys(value).every((key) => fields.includes(key)) ? (value as Record<string, unknown>) : undefined;
 }
 
-/** The body of Forget, and of its Undo: exactly `{ ids }`, 1 to `max` of them. */
-function readForgetIds(body: unknown, max = 100): string[] | undefined {
-  return memoryIds(onlyFields(body, ['ids'])?.ids, max);
+/** The body of Forget: 1 to 100 `ids`, and `correctedToo: true` or no such field. */
+function readForget(body: unknown): { ids: string[]; correctedToo?: true } | undefined {
+  const { ids: list, ...rest } = onlyFields(body, ['ids', 'correctedToo']) ?? {};
+  const ids = memoryIds(list, 100);
+  if (ids === undefined) return undefined;
+  if (!('correctedToo' in rest)) return { ids };
+  return rest.correctedToo === true ? { ids, correctedToo: true } : undefined;
 }
 
 /** "Forget everything about" closes many memories at once, and one Undo brings them back. */
@@ -10504,8 +10508,8 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
     },
 
     async forgetFacts(req: RouteRequest, res: RouteResponse): Promise<void> {
-      await changeFactsRoute(req, res, 'memory:forget', readForgetIds, async (ctx, ids) => {
-        await bus.call<unknown, unknown>('memory:forget', ctx, { ids });
+      await changeFactsRoute(req, res, 'memory:forget', readForget, async (ctx, input) => {
+        await bus.call<unknown, unknown>('memory:forget', ctx, input);
         return { forgotten: true };
       });
     },
@@ -10535,13 +10539,13 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
      * POST /api/workspace/agents/:agentId/memory/unforget — the Forget
      * receipt's Undo (TASK-630). Puts the forgotten rows back as they were,
      * with the provenance they had: `memory:unforget` re-opens the SAME row
-     * rather than re-saving it as the person who pressed Undo. The body shape
-     * and the scope are `forget`'s, so whoever could forget a memory here can
-     * bring it back and nobody else. It takes more ids: it is also the Undo of
-     * `forget-thing`.
+     * rather than re-saving it as the person who pressed Undo. The body is
+     * exactly `{ ids }`, and the scope is `forget`'s, so whoever could forget a
+     * memory here can bring it back and nobody else. It takes more ids: it is
+     * also the Undo of `forget-thing`.
      */
     async unforgetFacts(req: RouteRequest, res: RouteResponse): Promise<void> {
-      const read = (body: unknown) => readForgetIds(body, MAX_UNFORGOTTEN_MEMORIES);
+      const read = (body: unknown) => memoryIds(onlyFields(body, ['ids'])?.ids, MAX_UNFORGOTTEN_MEMORIES);
       await changeFactsRoute(req, res, 'memory:unforget', read, async (ctx, ids) => {
         const out = await bus.call<unknown, { restored?: unknown } | null>(
           'memory:unforget',

@@ -236,7 +236,7 @@ describe('a change', () => {
   it('a Forget is said on its line, tells the chat, and is taken back with the ids that were pressed', async () => {
     const view = await opened();
     await forget(view, [m1, m2]);
-    expect(api.forgetMemory).toHaveBeenCalledExactlyOnceWith('a1', ['m1', 'm2']);
+    expect(api.forgetMemory).toHaveBeenCalledExactlyOnceWith('a1', ['m1', 'm2'], { correctedToo: true });
     expect(at(view, LINE)).toEqual({ kind: 'forgot', canUndo: true, undoing: false, undoFailed: false });
     expect(at(view, 'm3')).toBeUndefined();
     expect([...view.result.current.ledger.forgotten!]).toEqual(['m1', 'm2']);

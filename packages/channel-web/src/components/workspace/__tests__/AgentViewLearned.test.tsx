@@ -510,7 +510,7 @@ describe('AgentView — the memories under an answer and the rail share one set 
     const answer = await usedIn();
     fireEvent.click(pressable(answer)!);
     await forgetIt();
-    expect(forget.mock.calls).toEqual([['a-quill', ['m1']]]);
+    expect(forget.mock.calls).toEqual([['a-quill', ['m1'], { correctedToo: true }]]);
     expect(within(answer).getByText(MEMORY_FORGOTTEN)).toBeTruthy();
     expect(within(railEl).queryByText(bostonText)).toBeNull();
     // Its receipt is under the answer, and only there.
@@ -835,7 +835,7 @@ describe('AgentView — after Undo, a reply says what the chat says', () => {
     const rail = await screen.findByRole('region', { name: LEARNED_TITLE });
     fireEvent.click(await within(rail).findByRole('button', { name: memoryFixLabel(memoryText(denver)) }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: MEMORY_DIALOG_TITLE })).getByRole('button', { name: MEMORY_FORGET_THIS }));
-    await waitFor(() => expect(forget).toHaveBeenCalledWith('a-quill', ['m2']));
+    await waitFor(() => expect(forget).toHaveBeenCalledWith('a-quill', ['m2'], { correctedToo: true }));
 
     await open('Memory updated');
     uncorrect.mockResolvedValue({ undone: false });

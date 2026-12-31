@@ -324,7 +324,7 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
         }),
       forget: (key: string, memories: readonly MemoryRow[]) =>
         change({ was: key, is: lineKey(memories) }, async () => {
-          await workspaceApi.forgetMemory(agentId, idsOf(memories));
+          await workspaceApi.forgetMemory(agentId, idsOf(memories), { correctedToo: true });
           return {
             made: { kind: 'forgot' },
             keys: [key, lineKey(memories)],

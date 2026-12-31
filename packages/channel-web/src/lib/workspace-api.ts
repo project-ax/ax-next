@@ -2119,11 +2119,16 @@ export const workspaceApi = {
       ),
     ),
 
-  /** A 409 means that nothing was forgotten: one of them was replaced since it was read. */
-  forgetMemory: (agentId: string, ids: string[]) =>
+  /**
+   * `correctedToo` is for "Forget this": what somebody had corrected to these
+   * goes too, instead of being in use again. Not for an Undo, which wants it
+   * back. A 409 means that nothing was forgotten: one of them was replaced
+   * since it was read.
+   */
+  forgetMemory: (agentId: string, ids: string[], more: { correctedToo?: true } = {}) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/forget`, {
       method: 'POST',
-      body: { ids },
+      body: { ids, ...more },
     }).then((body) =>
       checkedRead<{ forgotten: true }>(
         `/agents/${encodeURIComponent(agentId)}/memory/forget`,

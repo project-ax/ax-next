@@ -209,7 +209,7 @@ export function MemoriesUsed({
           receipt.updated(fix);
         }}
         onForget={async () => {
-          await workspaceApi.forgetMemory(agentId, [target!.id]);
+          await workspaceApi.forgetMemory(agentId, [target!.id], { correctedToo: true });
           recordForget?.(target!);
           receipt.forgotten(target!);
         }}

@@ -1,7 +1,7 @@
 import type { AgentContext } from '@ax/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { ExportFact } from '../export-render.js';
+import { buildFactsExport, type ExportFact } from '../export-render.js';
 import { scanFacts } from '../facts-scan.js';
 import { FACTS_SUPERSEDE_HOOK, MEMORY_FORGET_HOOK } from '../plugin.js';
 import {
@@ -708,5 +708,212 @@ describe('Undo puts everything back the way it was', () => {
     await harness.unforget({ ids });
     await harness.uncorrect(undoOf(fixed));
     expect(await active(harness)).toEqual(['seattle']);
+  });
+});
+
+/**
+ * "Forget this" in the dialog. Someone corrected "Boston" to "Denver" and later
+ * forgets that too. They want nothing there, and not the value they had already
+ * said was wrong. What a chat had learned over an older value is another case:
+ * there the older one was right, and comes back.
+ */
+describe('Forget of what a person had said instead takes the old value along', () => {
+  const homes = async (h: MemoryHarness): Promise<unknown[]> =>
+    (await h.recall({ activeOnly: false, limit: 50 })).statements
+      .map((s) => [s.value, s.closure, s.closedBy, s.until])
+      .sort();
+  const correct = async (h: MemoryHarness, ids: string[], value: string): Promise<string[]> => {
+    await aMoment();
+    const { saved } = await h.correct({ ids, value });
+    await aMoment();
+    return saved.map(({ id }) => id);
+  };
+
+  it('one correction, and Undo gives back exactly what was there', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
+    const before = await homes(h);
+
+    await h.forget({ ids: denver, correctedToo: true });
+    expect(await active(h)).toEqual([]);
+    expect(await h.unforget({ ids: denver })).toEqual({ restored: denver });
+    expect(await homes(h)).toEqual(before);
+    expect(await active(h)).toEqual(['Denver']);
+  });
+
+  it('corrected twice, by someone who says so each time', async () => {
+    const h = (harness = await makeMemoryHarness());
+    // The first was over something a chat had learned over something else.
+    await lives(h, 'Austin', 1);
+    await aMoment();
+    const denver = await correct(h, [await lives(h, 'Boston', 2, 'agent')], 'Denver');
+    const miami = await correct(h, denver, 'Miami');
+    const before = await homes(h);
+
+    await h.forget({ ids: miami, correctedToo: true });
+    expect(await active(h)).toEqual([]);
+    await h.unforget({ ids: miami });
+    expect(await homes(h)).toEqual(before);
+  });
+
+  it('once the second correction is taken back, the first one takes along what it had replaced', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
+    await aMoment();
+    await h.uncorrect(undoOf(await h.correct({ ids: denver, value: 'Miami' })));
+    expect(await active(h)).toEqual(['Denver']);
+    await aMoment();
+    const before = await homes(h);
+
+    await h.forget({ ids: denver, correctedToo: true });
+    expect(await active(h)).toEqual([]);
+    await h.unforget({ ids: denver });
+    expect(await homes(h)).toEqual(before);
+  });
+
+  it('after the Undo of the only correction there is nothing to take along', async () => {
+    const h = (harness = await makeMemoryHarness());
+    await lives(h, 'Austin', 1);
+    await aMoment();
+    const boston = await lives(h, 'Boston', 2);
+    await aMoment();
+    await h.uncorrect(undoOf(await h.correct({ ids: [boston], value: 'Denver' })));
+    await aMoment();
+
+    // A chat had learned Boston over Austin.
+    await h.forget({ ids: [boston], correctedToo: true });
+    expect(await active(h)).toEqual(['Austin']);
+  });
+
+  it('two at once, each in its own slot, and one in none', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const ids = [
+      await lives(h, 'Boston', 1),
+      await put(h, { slot: 'works_at', value: 'Acme', day: 1 }),
+      await put(h, { relation: 'commutes', value: 'by train', day: 1 }),
+    ];
+    const saved = await correct(h, ids, 'Globex, in Denver');
+    const before = await homes(h);
+
+    await h.forget({ ids: saved, correctedToo: true });
+    expect(await active(h)).toEqual([]);
+    await h.unforget({ ids: saved });
+    expect(await homes(h)).toEqual(before);
+  });
+
+  it.each([
+    ['once', ['boston.']],
+    ['twice, so that the second one had closed the first', ['Boston', 'boston.']],
+  ])('also what a chat said again meanwhile, %s, which their own word hid', async (_times, again) => {
+    const h = (harness = await makeMemoryHarness());
+    const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
+    for (const value of again) {
+      await engineRecord(h.bus, h.ctx(), [
+        { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', value, when: new Date().toISOString(), ownerUserId: ALICE },
+      ]);
+      await aMoment();
+    }
+    expect(await active(h)).toEqual(['Denver']);
+    const before = await homes(h);
+
+    await h.forget({ ids: denver, correctedToo: true });
+    expect(await active(h)).toEqual([]);
+    await h.unforget({ ids: denver });
+    expect(await homes(h)).toEqual(before);
+  });
+
+  it('but not something else a chat learned meanwhile', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
+    await engineRecord(h.bus, h.ctx(), [
+      { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', value: 'Austin', when: new Date().toISOString(), ownerUserId: ALICE },
+    ]);
+
+    await h.forget({ ids: denver, correctedToo: true });
+    expect(await active(h)).toEqual(['Austin']);
+  });
+
+  it('pressed on what says the same, it goes by the word of the person that goes with it', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const early = await lives(h, 'Denver', 1);
+    await aMoment();
+    await lives(h, 'Boston', 2);
+    await aMoment();
+    await h.remember({ about: 'user', relation: 'lives_in', value: 'Denver, Colorado' });
+    await aMoment();
+
+    await h.forget({ ids: [early], correctedToo: true });
+    expect(await active(h)).toEqual([]);
+    await h.unforget({ ids: [early] });
+    expect(await active(h)).toEqual(['Denver, Colorado']);
+  });
+
+  it('what a chat had learned over an older value still brings that back', async () => {
+    const h = (harness = await makeMemoryHarness());
+    await lives(h, 'Boston', 1);
+    await aMoment();
+    const wrong = await lives(h, 'Denver', 2, 'agent');
+
+    await h.forget({ ids: [wrong], correctedToo: true });
+    expect(await active(h)).toEqual(['Boston']);
+  });
+
+  it('without the field nothing is different: the older one is in use again', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
+
+    await h.forget({ ids: denver });
+    expect(await active(h)).toEqual(['Boston']);
+    // And it isn't taken for part of that Forget when it goes by itself, later.
+    const boston = (await scanFacts(h.bus, h.ctx(), {})).find((row) => row.value === 'Boston')!;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.now() + 60_000);
+      await h.forget({ ids: [boston.id], correctedToo: true });
+    } finally {
+      vi.useRealTimers();
+    }
+    await h.unforget({ ids: denver });
+    const now = await scanFacts(h.bus, h.ctx(), {});
+    expect(now.find((row) => row.id === boston.id)).toMatchObject({ value: 'Boston', until: expect.any(String) });
+    expect(now.find((row) => row.id === boston.id)!.closedBy).toBeUndefined();
+  });
+
+  it('pressing it again finishes one that failed halfway', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
+    const call = h.bus.call.bind(h.bus);
+    let calls = 0;
+    const spy = vi.spyOn(h.bus, 'call').mockImplementation((async (hook: string, ctx: AgentContext, input: unknown) => {
+      if (hook === FACTS_SUPERSEDE_HOOK && (calls += 1) === 2) throw new Error('the store is down');
+      return call(hook, ctx, input);
+    }) as typeof h.bus.call);
+    await expect(h.forget({ ids: denver, correctedToo: true })).rejects.toThrow('the store is down');
+    spy.mockRestore();
+    expect(await active(h)).toEqual(['Boston']);
+
+    await h.forget({ ids: denver, correctedToo: true });
+    expect(await active(h)).toEqual([]);
+  });
+
+  it('the files an agent reads have neither, and after Undo both, the old one as over', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const denver = await correct(h, [await lives(h, 'Boston', 1)], 'Denver');
+    const files = async (): Promise<string> =>
+      [...buildFactsExport(await scanFacts(h.bus, h.ctx(), {}), { userId: ALICE, visibility: 'personal' }).values()].join('\n');
+    const before = await files();
+    expect(before).toMatch(/Boston.*\(until /);
+
+    await h.forget({ ids: denver, correctedToo: true });
+    expect(await files()).not.toMatch(/Boston|Denver/);
+    await h.unforget({ ids: denver });
+    expect(await files()).toBe(before);
+  });
+
+  it.each([false, 'true', 1, null, {}])('refuses %j instead of true, and forgets nothing', async (correctedToo) => {
+    const h = (harness = await makeMemoryHarness());
+    const boston = await lives(h, 'Boston', 1);
+    await expect(h.forget({ ids: [boston], correctedToo } as never)).rejects.toMatchObject({ code: 'invalid-payload' });
+    expect(await active(h)).toEqual(['Boston']);
   });
 });

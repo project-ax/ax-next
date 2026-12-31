@@ -51,7 +51,7 @@ import {
   type RetractedValueFn,
   type SavableFn,
 } from './observer.js';
-import { isCopyOf, replacedCopiesOfForgotten, type Forgotten, type PriorRow } from './twins.js';
+import { goesWith, isCopyOf, replacedCopiesOfForgotten, type Forgotten, type PriorRow } from './twins.js';
 import {
   canExtractIncrementally,
   CHAT_TURN_END_HOOK,
@@ -1175,7 +1175,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         ctx: AgentContext,
         access: MemoryAccess,
         ids: readonly string[],
-        alsoIfReopened: ReadonlySet<string> = new Set(),
+        along: ReadonlySet<string> = new Set(),
         read?: readonly ExportFact[],
       ): Promise<string[]> => {
         // Both scopes go down with the call, and BOTH are refusals rather
@@ -1217,11 +1217,12 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         const copies = rows.filter((row) => named.some((n) => isCopyOf(row, n)));
         const mustGo = new Set([
           ...[...copies, ...replacedCopiesOfForgotten(rows)].map((row) => row.id),
-          ...alsoIfReopened,
+          ...along,
         ]);
         const gone: string[] = [];
         try {
-          const current = copies.filter((row) => row.until === undefined).map((row) => row.id);
+          const others = [...copies, ...rows.filter((row) => along.has(row.id))];
+          const current = others.filter((row) => row.until === undefined).map((row) => row.id);
           let next = [...new Set([...ids, ...current])];
           while (next.length > 0) {
             const { closed, resettled } = await close(next);
@@ -1237,6 +1238,19 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           onFactsChanged(ctx);
         }
         return gone;
+      };
+
+      /**
+       * What a person had corrected to these: what goes along with what they
+       * say, or with one of them that is forgotten already. That press may have
+       * failed before it got to the old value.
+       */
+      const correctedTo = (ids: readonly string[], rows: readonly ExportFact[]): ExportFact[] => {
+        const named = rows.filter((row) => ids.includes(row.id));
+        const going = rows.filter((row) =>
+          row.until === undefined ? named.some((n) => isCopyOf(row, n)) : named.includes(row) && isForgotten(row),
+        );
+        return going.flatMap((row) => goesWith(row, rows));
       };
 
       // ---------------------------------------------------------------
@@ -1259,6 +1273,9 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           input.ids.forEach((id, i) => {
             requireNonEmptyString(id, `ids[${i}]`, MEMORY_FORGET_HOOK);
           });
+          if (input.correctedToo !== undefined && input.correctedToo !== true) {
+            throw invalid('correctedToo must be true or left out', MEMORY_FORGET_HOOK);
+          }
           const rows = await readAllRows(bus, ctx, access);
           // One replaced since the page was read says nothing that is in use,
           // unless an open row says it again: that one goes. Forgotten already
@@ -1273,7 +1290,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
             );
           };
           if (!input.ids.every(canGo)) throw notInUse(MEMORY_FORGET_HOOK);
-          await forgetRows(ctx, access, input.ids, undefined, rows);
+          const along = input.correctedToo === true ? correctedTo(input.ids, rows) : [];
+          await forgetRows(ctx, access, input.ids, new Set(along.map((row) => row.id)), rows);
           return {};
         },
       );

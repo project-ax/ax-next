@@ -33,7 +33,7 @@ import type { PagesWorker } from './pages-worker.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, isRetracted } from './profile.js';
 import { isAgentSubject } from './self-report.js';
-import { isCopyOf } from './twins.js';
+import { goneAlong, goneWith, isCopyOf, ONE_FORGET_MS } from './twins.js';
 import type {
   MemoryForgetThingInput,
   MemoryForgetThingOutput,
@@ -104,14 +104,6 @@ function wentWith(row: ExportFact, named: ExportFact): boolean {
 }
 
 /**
- * How far apart the ends of what one Forget took can be. A second is enough:
- * its calls follow each other directly. What a person does takes longer, also
- * after the Undo of a correction, which ends the new value like a forgotten
- * one: its answer has to arrive before anyone can press Forget.
- */
-const ONE_FORGET_MS = 1_000;
-
-/**
  * What the Undo of `named` brings back: all that the Forget pressed on it took.
  * If `named` had been replaced, that was not itself but what says the same, and
  * its own end says nothing about when. So this goes by the others. A Forget
@@ -120,6 +112,9 @@ const ONE_FORGET_MS = 1_000;
  * was forgotten a while before the rest.
  *
  * Of several Forgets like that it is the last one: nothing tells which was meant.
+ *
+ * With a person's own word comes what had gone along with it. That is replaced
+ * again then, as it was before.
  */
 export function takenWith(named: ExportFact, rows: readonly ExportFact[]): ExportFact[] {
   const isGone = isForgotten(named);
@@ -131,15 +126,16 @@ export function takenWith(named: ExportFact, rows: readonly ExportFact[]): Expor
   const newest = Math.max(...same.map((row) => Date.parse(row.recordedAt)));
   const gone = same.filter((row) => isForgotten(row) && end(row) >= newest);
   const at = isGone ? by : Math.max(...gone.map(end));
-  return gone.filter((row) => end(row) > at - ONE_FORGET_MS);
+  const taken = gone.filter((row) => end(row) > at - ONE_FORGET_MS);
+  return [...new Set([...taken, ...taken.flatMap((row) => goneWith(row, rows))])];
 }
 
-/** Closes these memories and those that say the same, and each of `alsoIfReopened` that this opens again. Answers all it closed. */
+/** Closes these memories and those that say the same, and each `along` that is open or that this opens again. Answers all it closed. */
 export type ForgetRows = (
   ctx: AgentContext,
   access: MemoryAccess,
   ids: readonly string[],
-  alsoIfReopened?: ReadonlySet<string>,
+  along?: ReadonlySet<string>,
 ) => Promise<string[]>;
 
 export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: PagesChanges, forgetRows: ForgetRows): void {
@@ -318,15 +314,19 @@ type Forgotten = Omit<MemoryPagesOutput['forgotten'][number], 'memory'> & { memo
  *
  * One forgotten longer ago counts as erased, though it may still be there. And
  * there are words only for what was on a page: nobody has checked the rest.
+ *
+ * What went along with a correction isn't there: one Forget is one line, and
+ * the Undo of that line brings it back too (`takenWith`).
  */
 function recentlyForgotten(doc: PagesDoc, rows: PageRows, now: number): Forgotten[] {
   const typed = new Set(doc.typed);
   const undone = new Set(doc.undone);
+  const along = goneAlong([...rows.all.values()].filter(({ id }) => !undone.has(id)));
   const at = (row: ExportFact): number => Date.parse(row.until!);
   const isRecent = (row: ExportFact): boolean => at(row) > now - KEEP_FORGOTTEN_DAYS * DAY_MS;
-  const left = new Map(
-    [...rows.all.values()].filter((row) => isForgotten(row) && isRecent(row) && !undone.has(row.id)).map((row) => [row.id, row]),
-  );
+  const isListed = (row: ExportFact): boolean =>
+    isForgotten(row) && isRecent(row) && !undone.has(row.id) && !along.has(row);
+  const left = new Map([...rows.all.values()].filter(isListed).map((row) => [row.id, row]));
 
   const list: Forgotten[] = [];
   const listed: ExportFact[] = [];

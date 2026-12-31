@@ -634,6 +634,52 @@ function overIn<T extends PriorRow & { recordedAt: string }>(whole: readonly T[]
 }
 
 /**
+ * What goes along when the person forgets `theirs`, their own word, and what it
+ * had replaced with it: all it had ended in its slot, by the stores' rules, which
+ * would be in use again, and what says one of those again, which only their word
+ * hides. In no slot nothing ends by itself.
+ *
+ * None when `theirs` isn't a person's. What a chat had learned over an older
+ * value can be what was wrong, and then the older one is right.
+ */
+export function goesWith<T extends PriorRow & { recordedAt: string }>(theirs: T, rows: readonly T[]): T[] {
+  if (theirs.provenance !== 'human' || slotOf(theirs) === undefined) return [];
+  const itself = inSlot(theirs);
+  const chain = rows.filter((row) => row.about === theirs.about && row.slot === theirs.slot);
+  const older = new Set(chain.filter((row) => ends(itself, inSlot(row))));
+  // No word of a person: that one isn't hidden. Closed ones too, because one of these can have closed another.
+  const isAgain = (row: T): boolean => row.provenance !== 'human' && [...older].some((one) => isCopyOf(row, one));
+  return chain.filter((row) => older.has(row) || isAgain(row));
+}
+
+/**
+ * How far apart the ends of what one Forget took can be. A second is enough:
+ * its calls follow each other directly. What a person does takes longer, also
+ * after the Undo of a correction, which ends the new value like a forgotten
+ * one: its answer has to arrive before anyone can press Forget.
+ */
+export const ONE_FORGET_MS = 1_000;
+
+/**
+ * What went along with `theirs` ({@link goesWith}). The rows don't say so, but
+ * nothing else looks like it: their word had replaced it, and it ended with
+ * that or right after. By itself it can only go once somebody has seen that it
+ * is in use again.
+ */
+export function goneWith<T extends PriorRow & { recordedAt: string }>(theirs: T, rows: readonly T[]): T[] {
+  if (!isForgotten(theirs)) return [];
+  return goesWith(theirs, rows).filter((row) => {
+    const after = isForgotten(row) ? Date.parse(row.until!) - Date.parse(theirs.until!) : -1;
+    return after >= 0 && after < ONE_FORGET_MS;
+  });
+}
+
+/** All that is {@link goneWith} another one. It was replaced, and nobody forgot it for itself. */
+export function goneAlong<T extends PriorRow & { recordedAt: string }>(rows: readonly T[]): Set<T> {
+  return new Set(rows.flatMap((row) => goneWith(row, rows)));
+}
+
+/**
  * For each of these `forgotten` rows, the `closed` ones that hold what it does
  * and were there, and already over, when it was forgotten. One saved after that
  * was saved on purpose. One that was still in use is another memory, and nobody
@@ -975,7 +1021,9 @@ function haveSameStart(said: Said, gone: ForgottenNote): boolean {
  * Each gone thing goes by itself, so with "Seattle" in use "Seattle, 98 Pine
  * Street" doesn't come back along with it. One that memory shows again, under
  * its own label and with its own value, isn't gone any more: with "partner:
- * Rosa" back, "gift idea: earrings for Rosa" needs no question.
+ * Rosa" back, "gift idea: earrings for Rosa" needs no question. Nor does one
+ * that only went along with the correction of it ({@link goneAlong}): it counts
+ * as replaced, and nobody is asked about those.
  *
  * Something else in use answers for a thing when it says all of it, and for
  * everything in the note's value when it says all of that. What memory shows
@@ -996,11 +1044,12 @@ function haveSameStart(said: Said, gone: ForgottenNote): boolean {
 export function saysGoneAgain(
   why: 'forgotten' | 'neverRight',
   note: TwinCandidate,
-  rows: readonly PriorRow[],
+  rows: readonly (PriorRow & { recordedAt: string })[],
   erased: Forgotten | undefined,
   { shown, answered }: InUse,
 ): boolean {
-  const gone = rows.filter(why === 'forgotten' ? isForgotten : isRetracted);
+  const along = why === 'forgotten' ? goneAlong(rows) : new Set();
+  const gone = rows.filter(why === 'forgotten' ? (row) => isForgotten(row) && !along.has(row) : isRetracted);
   const isAll = (said: Said, one: ForgottenNote, label = said.ownLabel): boolean =>
     saysAgain(said, one) || hasAllWordsOf(said, label, one);
   const isAgain = (said: Said, one: ForgottenNote): boolean => {

@@ -118,11 +118,16 @@ describe('workspaceApi facts memory boundary', () => {
     }
   });
 
-  it('forgetMemory resolves only { forgotten: true }', async () => {
-    respondWith({ forgotten: true });
+  it('forgetMemory posts the ids, asks for what was corrected too only when told, and resolves only { forgotten: true }', async () => {
+    const fetchMock = respondWith({ forgotten: true });
     await expect(workspaceApi.forgetMemory('a1', ['m1'])).resolves.toEqual({
       forgotten: true,
     });
+    await workspaceApi.forgetMemory('a1', ['m1'], { correctedToo: true });
+    expect(fetchMock.mock.calls.map(([, init]) => init?.body)).toEqual([
+      JSON.stringify({ ids: ['m1'] }),
+      JSON.stringify({ ids: ['m1'], correctedToo: true }),
+    ]);
 
     for (const body of [{}, null, { forgotten: false }, 'ok', []]) {
       respondWith(body);

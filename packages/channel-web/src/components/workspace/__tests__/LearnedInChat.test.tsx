@@ -620,7 +620,7 @@ describe('LearnedInChat — Fix, Forget, Undo', () => {
     fireEvent.click(confirm);
 
     const undo = await screen.findByRole('button', { name: memoryUndoLabel(st('a').value) });
-    expect(forget).toHaveBeenCalledWith('a1', ['a']);
+    expect(forget).toHaveBeenCalledWith('a1', ['a'], { correctedToo: true });
     const outcome = screen.getByText(MEMORY_FORGOTTEN);
     expect(undo.textContent).toBe('Undo');
     expect(undo.nextElementSibling!.textContent).toMatch(/^\d+s\d+ seconds left$/);
@@ -687,7 +687,7 @@ describe('LearnedInChat — a memory forgotten here', () => {
     press(await screen.findByRole('button', { name: memoryFixLabel(memoryText(st('b'))) }));
     press(within(await screen.findByRole('dialog')).getByRole('button', { name: MEMORY_FORGET_THIS }));
     const receipt = await screen.findByText(MEMORY_FORGOTTEN);
-    expect(forget.mock.calls).toEqual([['a1', ['b']]]);
+    expect(forget.mock.calls).toEqual([['a1', ['b'], { correctedToo: true }]]);
     expectDocumentOrder([screen.getByText(memoryText(st('a'))), receipt, screen.getByText(memoryText(st('c')))]);
     expect(screen.queryByText(memoryText(st('b')))).toBeNull();
   });

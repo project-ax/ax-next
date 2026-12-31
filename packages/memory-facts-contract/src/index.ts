@@ -6298,6 +6298,25 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         expect(active.statements.map((s) => s.value)).toEqual(['Seattle']);
       });
 
+      it('two retracted one after the other, newest first, settle again as they were', async () => {
+        const home = { about: 'user', relation: 'lives_in', slot: 'lives_in' };
+        const austin = await recordOne({ ...home, value: 'Austin', when: JAN });
+        const boston = await recordOne({ ...home, value: 'Boston', when: JUN });
+        const denver = await recordOne({ ...home, value: 'Denver', when: SEP, provenance: 'human' });
+        const all = [austin.id, boston.id, denver.id];
+        const before = await Promise.all(all.map((id) => historyRow(id)));
+
+        // Each opens the one before it, and that one is retracted then.
+        expect((await supersede([denver.id])).resettled).toEqual([boston.id]);
+        expect((await supersede([boston.id])).resettled).toEqual([austin.id]);
+        expect((await supersede([austin.id])).resettled).toEqual([]);
+        expect((await recall({ about: 'user', limit: 10 })).statements).toEqual([]);
+
+        expect([...(await reinstate([austin.id, denver.id, boston.id])).reinstated].sort()).toEqual([...all].sort());
+        expect(await Promise.all(all.map((id) => historyRow(id)))).toEqual(before);
+        expect((await recall({ about: 'user', limit: 10 })).statements.map((s) => s.value)).toEqual(['Denver']);
+      });
+
       it('retractions tell by their times which came first, and all of one call have the same', async () => {
         const boston = { about: 'user', relation: 'lives_in', value: 'Boston' };
         const moment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));

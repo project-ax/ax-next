@@ -294,7 +294,7 @@ describe('the sort goes on while somebody is at it', () => {
     answers(of([{ memories: [seats] }, { memories: [outage] }]));
     await press(SENTENCE);
     await press('Forget this');
-    expect(api.forgetMemory).toHaveBeenLastCalledWith('a1', ['m1', 'm2']);
+    expect(api.forgetMemory).toHaveBeenLastCalledWith('a1', ['m1', 'm2'], { correctedToo: true });
     expect(said()).toEqual(['Forgotten.Undo']);
     await press(`Undo forgetting: ${SENTENCE}`);
     // And then what is there now is wanted all the same.
@@ -310,7 +310,7 @@ describe('the sort goes on while somebody is at it', () => {
     answers(of([{ text: SENTENCE, memories: [seats, outage] }]));
     await press(SEATS);
     await press('Forget this');
-    expect(api.forgetMemory).toHaveBeenLastCalledWith('a1', ['m1']);
+    expect(api.forgetMemory).toHaveBeenLastCalledWith('a1', ['m1'], { correctedToo: true });
     expect(said()).toEqual(['Forgotten.Undo', OUTAGE]);
     expect(button(`Undo forgetting: ${SEATS}`)).toBeInTheDocument();
   });
@@ -413,6 +413,6 @@ describe('a line in a fold', () => {
     await press('Fellside note: renews in March');
     expect(within(dialog()).getByText(/^From a chat/)).toBeInTheDocument();
     await press('Forget this');
-    expect(api.forgetMemory.mock.calls).toEqual([['a1', ['m3']]]);
+    expect(api.forgetMemory.mock.calls).toEqual([['a1', ['m3'], { correctedToo: true }]]);
   });
 });

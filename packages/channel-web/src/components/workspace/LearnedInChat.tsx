@@ -333,7 +333,7 @@ export function LearnedInChat({
           receipt.updated(fix);
         }}
         onForget={async () => {
-          await workspaceApi.forgetMemory(agentId, [target!.id]);
+          await workspaceApi.forgetMemory(agentId, [target!.id], { correctedToo: true });
           forgetRow(target!);
           setReceiptRowId(target!.id);
           receipt.forgotten(target!);

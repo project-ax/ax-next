@@ -447,7 +447,7 @@ describe('a line', () => {
     await show();
     await press(SENTENCE);
     await press('Forget this');
-    expect(api.forgetMemory.mock.calls).toEqual([['a1', ['m1', 'm2']]]);
+    expect(api.forgetMemory.mock.calls).toEqual([['a1', ['m1', 'm2'], { correctedToo: true }]]);
     expect(listed('What Juniper remembers')[0]).toHaveTextContent('Forgotten.Undo');
     expect(screen.getByText('Forgotten.')).toHaveFocus();
     await press(`Undo forgetting: ${SENTENCE}`);

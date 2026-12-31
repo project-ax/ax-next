@@ -694,7 +694,7 @@ describe('MemoriesUsed — a memory forgotten here', () => {
     open();
     const list = popover();
     const outcome = await forgetBoston();
-    expect(forgetMock.mock.calls).toEqual([['a1', ['m1']]]);
+    expect(forgetMock.mock.calls).toEqual([['a1', ['m1'], { correctedToo: true }]]);
     expect(correctMock).not.toHaveBeenCalled();
     expect(popover()).toBe(list);
     const row = within(list).getAllByRole('listitem')[1]!;

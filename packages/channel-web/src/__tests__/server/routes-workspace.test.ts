@@ -5485,6 +5485,9 @@ describe('channel-web agent-workspace BFF', () => {
       ['a blank id', { ids: [''] }],
       ['101 ids', { ids: Array.from({ length: 101 }, (_, i) => `m${i}`) }],
       ['an extra field', { ids: ['m1'], ownerUserId: 'user-x' }],
+      ['correctedToo as a word', { ids: ['m1'], correctedToo: 'true' }],
+      ['correctedToo as false', { ids: ['m1'], correctedToo: false }],
+      ['correctedToo as null', { ids: ['m1'], correctedToo: null }],
     ])('400s a forget body with %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = { calls: [] as Array<unknown> };
@@ -5496,7 +5499,11 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([]);
     });
 
-    it('forgets on the agent ctx and says so only after the hook returns', async () => {
+    it.each([
+      // As a tab sends it that was open before the field was there.
+      ['without the field', { ids: ['m1', 'm2'] }],
+      ['with what was corrected to it', { ids: ['m1', 'm2'], correctedToo: true }],
+    ])('forgets on the agent ctx and says so only after the hook returns, %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = {
         calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
@@ -5504,12 +5511,10 @@ describe('channel-web agent-workspace BFF', () => {
       registerFacts(state);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
-      await h.forgetFacts(mkReq({ agentId: 'a1' }, { ids: ['m1', 'm2'] }), res);
+      await h.forgetFacts(mkReq({ agentId: 'a1' }, body), res);
       expect(captured.statusCode).toBe(200);
       expect(captured.body).toEqual({ forgotten: true });
-      expect(state.calls).toEqual([
-        { hook: 'forget', agentId: 'a1', userId: 'u1', input: { ids: ['m1', 'm2'] } },
-      ]);
+      expect(state.calls).toEqual([{ hook: 'forget', agentId: 'a1', userId: 'u1', input: body }]);
     });
 
     it.each([
