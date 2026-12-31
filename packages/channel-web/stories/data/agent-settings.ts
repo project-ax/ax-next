@@ -7,8 +7,7 @@ import type {
   AgentAbilitiesRead,
   AgentConnectorsRead,
   AgentRailData,
-  FactMemoryPage,
-  FactMemoryStatement,
+  MemoryPages,
 } from '@/lib/workspace-types';
 import type { Answers } from '../lib/answers';
 import { ago, DAY, HOUR } from '../lib/clock';
@@ -184,35 +183,49 @@ export const appsAnswers: Answers = {
   [`GET /api/workspace/agents/${JUNIPER}/connectors`]: connectorsAnswers[`GET /api/workspace/agents/${JUNIPER}/connectors`]!,
 };
 
-const fact = (id: string, about: string, relation: string, value: string, days: number): FactMemoryStatement => ({
-  id,
-  about,
-  aboutText: about,
-  relation,
-  value,
-  when: ago(days * DAY),
-  kind: 'world',
-  savedBy: 'agent',
+const known = (id: string, name: string, days: number, value: string, text?: string): MemoryPages['topics'][number]['things'][number] => ({
+  id: `thing-${id}`,
+  name,
+  over: false,
+  sentences: [{ ...(text !== undefined ? { text } : {}), memories: [{ id: `memory-${id}`, aboutText: name, relation: 'note', value, when: ago(days * DAY), savedBy: 'agent' }] }],
+  more: [],
 });
 
 export const memoryAnswers: Answers = {
-  [`POST /api/workspace/agents/${JUNIPER}/memory/recall`]: {
-    statements: [
-      { ...fact('fact-tone', 'Sam', 'prefers', 'short emails with no exclamation marks', 2), kind: 'opinion', savedBy: 'person' },
-      fact('fact-launch', 'Scheduling page', 'launch_date', 'December 18', 3),
-      { ...fact('fact-price', 'Scheduling page', 'price', 'not final until Ines signs it off', 5), audience: 'shared' },
-      fact(
-        'fact-offsite',
-        'Offsite',
-        'needs',
-        'a room for forty people, step-free access, a kitchen we can use ourselves, and a train station within a twenty-minute walk',
-        9,
-      ),
-      fact('fact-support', 'Support inbox', 'answered_by', 'Theo in the morning and Noor in the afternoon', 21),
+  [`GET /api/workspace/agents/${JUNIPER}/memory/pages`]: {
+    shared: true,
+    canChange: true,
+    sorting: 'idle',
+    total: 5,
+    unsorted: 0,
+    topics: [
+      {
+        id: 'projects',
+        name: 'Projects',
+        things: [
+          known('launch', 'Scheduling page', 3, 'launches on December 18', 'The scheduling page goes live on December 18.'),
+          known('price', 'Price of the scheduling page', 5, 'not final until Ines signs it off', 'The price isn’t final until Ines signs it off.'),
+          known(
+            'offsite',
+            'Offsite',
+            9,
+            'needs a room for forty people, step-free access, a kitchen we can use ourselves, and a train station within a twenty-minute walk',
+          ),
+        ],
+        told: [],
+      },
+      {
+        id: 'people',
+        name: 'People',
+        things: [
+          known('support', 'Support inbox', 21, 'Theo in the morning and Noor in the afternoon', 'Theo answers support in the morning, and Noor in the afternoon.'),
+          known('tone', 'Emails', 2, 'short, with no exclamation marks', 'Sam likes short emails with no exclamation marks.'),
+        ],
+        told: [],
+      },
     ],
-    degraded: [],
-    visibility: 'personal',
-  } satisfies FactMemoryPage,
+    forgotten: [],
+  } satisfies MemoryPages,
 };
 
 const provided = (defaultRoutineId: string, name: string, state: Partial<AgentDefaultState> = {}): AgentDefaultState => ({

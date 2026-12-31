@@ -49,14 +49,14 @@ describe('workspaceApi facts memory boundary', () => {
     ['an invalid page visibility', { statements: [], degraded: [], visibility: 'world' }],
   ])('recallMemory rejects %s instead of coercing it empty', async (_n, body) => {
     respondWith(body);
-    await expect(workspaceApi.recallMemory('a1', {})).rejects.toBeInstanceOf(
+    await expect(workspaceApi.recallMemory('a1', { query: 'x' })).rejects.toBeInstanceOf(
       WorkspaceShapeError,
     );
   });
 
   it('recallMemory passes through a validated page visibility', async () => {
     respondWith({ statements: [goodStatement], degraded: [], visibility: 'team' });
-    const page = await workspaceApi.recallMemory('a1', {});
+    const page = await workspaceApi.recallMemory('a1', { query: 'x' });
     expect(page.visibility).toBe('team');
   });
 
@@ -68,14 +68,14 @@ describe('workspaceApi facts memory boundary', () => {
       ],
       degraded: [],
     });
-    const page = await workspaceApi.recallMemory('a1', {});
+    const page = await workspaceApi.recallMemory('a1', { query: 'x' });
     expect(page.statements[0]?.savedBy).toBe('person');
     expect(page.statements[1]?.savedBy).toBe('agent');
   });
 
   it('recallMemory keeps a shared audience', async () => {
     respondWith({ statements: [{ ...goodStatement, audience: 'shared' }], degraded: [] });
-    const page = await workspaceApi.recallMemory('a1', {});
+    const page = await workspaceApi.recallMemory('a1', { query: 'x' });
     expect(page.statements[0]?.audience).toBe('shared');
   });
 

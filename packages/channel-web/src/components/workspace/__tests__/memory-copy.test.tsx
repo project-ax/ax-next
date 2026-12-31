@@ -1,44 +1,29 @@
 /**
- * ONE SET OF WORDS FOR FIXING MEMORY — pinned (TASK-623).
+ * ONE SET OF WORDS FOR MEMORY — pinned (TASK-623).
  *
- * `memory-copy.ts` owns every string a person reads while correcting a memory.
- * These tests render the Memory tab and compare what it SAYS with the module's
- * constants, so a later surface that imports the module (the rail's "What I
- * learned in this chat", "Memories used") cannot drift from it. The last
- * block scans the components' source so a correction string cannot move back
- * inline without this file noticing.
+ * `memory-copy.ts` owns every string a person reads where memory is shown or corrected. These tests render the receipt
+ * that the chat's surfaces share and compare what it SAYS with the module's constants. The block about the source scans
+ * the components, so a string cannot move back inline without this file noticing.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import {
-  workspaceApi,
-  type AgentMemoryRead,
-  type FactMemoryStatement,
-} from '@/lib/workspace-api';
+import { workspaceApi, type FactMemoryStatement } from '@/lib/workspace-api';
+import type { SavedFix } from '@/lib/use-conversation-memory';
 import { UNDO_WINDOW_MS, type MemoryChanged } from '@/lib/workspace-types';
-import { savedAs } from '@/test-utils/memory';
-import { MemorySurface } from '../FactsMemory';
+import { MemoryReceipt, useMemoryReceipt } from '../MemoryCorrection';
 import * as copy from '../memory-copy';
 import {
-  MEMORY_FIX,
-  MEMORY_FIX_FIELD_LABEL,
-  MEMORY_FIX_HELPER,
-  MEMORY_FIX_HELPER_TEAM,
-  MEMORY_FIX_TITLE,
   MEMORY_FIX_UNDO_FAILED,
   MEMORY_FIX_UNDONE,
-  MEMORY_FORGET,
   MEMORY_FORGOTTEN,
   MEMORY_RESTORED,
   MEMORY_UNDO,
   MEMORY_UNDO_FAILED,
   MEMORY_UNDO_RETRY,
   MEMORY_UPDATED,
-  memoryFixLabel,
-  memoryForgetLabel,
   memoryUndoFixLabel,
   memoryUndoLabel,
   memoryUndoSecondsLeft,
@@ -55,22 +40,13 @@ vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
   return {
     ...actual,
-    workspaceApi: {
-      recallMemory: vi.fn(),
-      rememberMemory: vi.fn(),
-      correctMemory: vi.fn(),
-      forgetMemory: vi.fn(),
-      unforgetMemory: vi.fn(),
-      uncorrectMemory: vi.fn(),
-    },
+    workspaceApi: { unforgetMemory: vi.fn(), uncorrectMemory: vi.fn() },
   };
 });
 
-const recallMock = vi.mocked(workspaceApi.recallMemory);
-const rememberMock = vi.mocked(workspaceApi.rememberMemory);
-const forgetMock = vi.mocked(workspaceApi.forgetMemory);
 const unforgetMock = vi.mocked(workspaceApi.unforgetMemory);
 const uncorrectMock = vi.mocked(workspaceApi.uncorrectMemory);
+const onChanged = vi.fn();
 
 const boston: FactMemoryStatement = {
   id: 'm1',
@@ -80,87 +56,37 @@ const boston: FactMemoryStatement = {
   value: 'Boston',
   when: '2026-09-01T00:00:00.000Z',
 };
+/** What a correction saved. */
+const SAVED = [{ id: 'mem-new', value: 'Cambridge', replaced: ['m1'] }];
+const FIX: SavedFix = { row: boston, id: 'mem-new', value: 'Cambridge', saved: SAVED };
 
-const read = (factsVisibility?: 'personal' | 'team'): AgentMemoryRead => ({
-  rules: { status: 'ok', doc: { name: 'Your rules', scope: 'rules', body: '' } },
-  factsAvailable: true,
-  ...(factsVisibility !== undefined ? { factsVisibility } : {}),
-});
+/** A surface of the chat: two things that just happened, and the receipt for them. */
+function Surface() {
+  const { receipt, now, forgotten, updated, undo, undoFix, announcer, landings } = useMemoryReceipt('a1', onChanged);
+  return (
+    <>
+      {announcer}
+      <button onClick={() => forgotten(boston)}>It was forgotten</button>
+      <button onClick={() => updated(FIX)}>It was corrected</button>
+      {receipt !== null && (
+        <MemoryReceipt receipt={receipt} now={now} landings={landings} onUndo={(row) => void undo(row)} onUndoFix={(fix) => void undoFix(fix)} />
+      )}
+    </>
+  );
+}
+function after(what: 'It was forgotten' | 'It was corrected'): void {
+  render(<Surface />);
+  fireEvent.click(screen.getByRole('button', { name: what }));
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
-  recallMock.mockResolvedValue({ statements: [boston], degraded: [] });
-  rememberMock.mockResolvedValue({ id: 'mem-new' });
-  vi.mocked(workspaceApi.correctMemory).mockImplementation(savedAs('mem-new'));
-  forgetMock.mockResolvedValue({ forgotten: true });
   unforgetMock.mockResolvedValue({ restored: ['m1'] });
   uncorrectMock.mockResolvedValue({ undone: true });
 });
 
 afterEach(() => {
   vi.useRealTimers();
-});
-
-/** The settings row's menu keeps the correction vocabulary unchanged. */
-async function rowActions(): Promise<HTMLElement[]> {
-  const trigger = await screen.findByRole('button', { name: 'Memory actions: Boston' });
-  trigger.focus();
-  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-  const menu = await screen.findByRole('menu');
-  return within(menu).getAllByRole('menuitem');
-}
-
-async function rowAction(label: string): Promise<HTMLElement> {
-  await rowActions();
-  // The group is named by the memory; each item by its verb.
-  const verb = label.slice(0, label.indexOf(': '));
-  return within(screen.getByRole('group', { name: 'Boston' })).getByRole('menuitem', { name: verb });
-}
-
-async function forgetBoston(): Promise<void> {
-  fireEvent.click(await rowAction(memoryForgetLabel('Boston')));
-  const dialog = await screen.findByRole('dialog');
-  fireEvent.click(within(dialog).getByRole('button', { name: MEMORY_FORGET }));
-  await waitFor(() => expect(forgetMock).toHaveBeenCalledWith('a1', ['m1']));
-}
-
-describe('memory-copy — the Memory manager says what the module says', () => {
-  it('row actions are exactly Fix and Forget, labelled by the memory they act on', async () => {
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    const buttons = await rowActions();
-    expect(buttons.map((b) => b.textContent)).toEqual([MEMORY_FIX, MEMORY_FORGET]);
-    // Both act on the memory the menu's group is named for.
-    expect(screen.getByRole('group', { name: 'Boston' })).toContainElement(buttons[0]!);
-    expect(screen.getByRole('group', { name: 'Boston' })).toContainElement(buttons[1]!);
-    // Undo is a receipt, never a row verb; Edit is retired.
-    expect(screen.queryByRole('button', { name: /^(Undo|Edit)\b/ })).toBeNull();
-  });
-
-  it('the Fix dialog draws its title, label and helper from the module', async () => {
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    fireEvent.click(await rowAction(memoryFixLabel('Boston')));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading').textContent).toBe(MEMORY_FIX_TITLE);
-    expect(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL)).toBeInTheDocument();
-    expect(within(dialog).getByText(MEMORY_FIX_HELPER)).toBeInTheDocument();
-  });
-
-  it('a shared agent gets the team helper on Fix', async () => {
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read('team')} />);
-    fireEvent.click(await rowAction(memoryFixLabel('Boston')));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(MEMORY_FIX_HELPER_TEAM)).toBeInTheDocument();
-  });
-
-  it('says Updated. once a fix is saved', async () => {
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    fireEvent.click(await rowAction(memoryFixLabel('Boston')));
-    fireEvent.change(await screen.findByLabelText(MEMORY_FIX_FIELD_LABEL), {
-      target: { value: 'Cambridge' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText(MEMORY_UPDATED)).toBeInTheDocument();
-  });
 });
 
 /**
@@ -178,12 +104,11 @@ function expectUndo(undo: HTMLElement, seconds: number): void {
 }
 
 describe('memory-copy — the Forgotten receipt', () => {
-  it('counts Undo down over the shared window, then takes the offer away', async () => {
+  it('counts Undo down over the shared window, then takes the offer away', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    await forgetBoston();
+    after('It was forgotten');
 
-    expect(await screen.findByText(MEMORY_FORGOTTEN)).toBeInTheDocument();
+    expect(screen.getByText(MEMORY_FORGOTTEN)).toBeInTheDocument();
     const undo = screen.getByRole('button', { name: memoryUndoLabel('Boston') });
     expectUndo(undo, UNDO_WINDOW_MS / 1000);
 
@@ -197,15 +122,13 @@ describe('memory-copy — the Forgotten receipt', () => {
     });
     expect(screen.queryByRole('button', { name: memoryUndoLabel('Boston') })).toBeNull();
     expect(screen.queryByText(MEMORY_FORGOTTEN)).toBeNull();
-    expect(rememberMock).not.toHaveBeenCalled();
   });
 
-  it('shows no seconds when there are none left, while an undo is still on its way', async () => {
+  it('shows no seconds when there are none left, while an undo is still on its way', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     unforgetMock.mockReturnValueOnce(new Promise(() => {}));
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    await forgetBoston();
-    const undo = await screen.findByRole('button', { name: memoryUndoLabel('Boston') });
+    after('It was forgotten');
+    const undo = screen.getByRole('button', { name: memoryUndoLabel('Boston') });
     fireEvent.click(undo);
     act(() => {
       vi.advanceTimersByTime(UNDO_WINDOW_MS + 1000);
@@ -215,35 +138,29 @@ describe('memory-copy — the Forgotten receipt', () => {
     expect(undo.nextElementSibling).toBeNull();
   });
 
-  it('says Forgotten once — by the focus that lands on it — with the ticking Undo outside every live region', async () => {
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    await forgetBoston();
-    const outcome = await screen.findByText(MEMORY_FORGOTTEN);
-    await waitFor(() => expect(document.activeElement).toBe(outcome));
+  it('is no live region, and neither is the ticking Undo: the focus that lands on it reads it', () => {
+    after('It was forgotten');
     // TASK-651: the line focus reads is not also a live region (it was read twice).
-    expect(outcome.closest('[role="alert"], [role="status"], [aria-live]')).toBeNull();
+    expect(screen.getByText(MEMORY_FORGOTTEN).closest('[role="alert"], [role="status"], [aria-live]')).toBeNull();
     expect(screen.getByRole('status').textContent).toBe('');
     const undo = screen.getByRole('button', { name: memoryUndoLabel('Boston') });
     expect(undo.closest('[role="alert"], [role="status"], [aria-live]')).toBeNull();
   });
 
-  it('Undo un-forgets the SAME row — it never re-saves it as the person', async () => {
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    await forgetBoston();
-    const recallsBefore = recallMock.mock.calls.length;
-    fireEvent.click(await screen.findByRole('button', { name: memoryUndoLabel('Boston') }));
+  it('Undo un-forgets the SAME row, and says so', async () => {
+    after('It was forgotten');
+    fireEvent.click(screen.getByRole('button', { name: memoryUndoLabel('Boston') }));
     await waitFor(() => expect(unforgetMock).toHaveBeenCalledWith('a1', ['m1']));
-    // TASK-630: a re-save would make an agent-saved memory person-saved.
-    expect(rememberMock).not.toHaveBeenCalled();
     expect(await screen.findByText(MEMORY_RESTORED, VISIBLE)).toBeInTheDocument();
-    await waitFor(() => expect(recallMock.mock.calls.length).toBeGreaterThan(recallsBefore));
+    expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
   it('a failed Undo says the memory is still forgotten and offers to try again', async () => {
     unforgetMock.mockRejectedValueOnce(new Error('down'));
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    await forgetBoston();
-    fireEvent.click(await screen.findByRole('button', { name: memoryUndoLabel('Boston') }));
+    after('It was forgotten');
+    const undo = screen.getByRole('button', { name: memoryUndoLabel('Boston') });
+    undo.focus();
+    fireEvent.click(undo);
     expect(await screen.findByText(MEMORY_UNDO_FAILED)).toBeInTheDocument();
     expect(screen.getByRole('alert').textContent).toContain(MEMORY_UNDO_FAILED);
     expect(screen.queryByText(MEMORY_RESTORED, VISIBLE)).toBeNull();
@@ -255,29 +172,15 @@ describe('memory-copy — the Forgotten receipt', () => {
     fireEvent.click(screen.getByRole('button', { name: MEMORY_UNDO_RETRY }));
     expect(await screen.findByText(MEMORY_RESTORED, VISIBLE)).toBeInTheDocument();
     expect(unforgetMock).toHaveBeenCalledTimes(2);
-    expect(rememberMock).not.toHaveBeenCalled();
   });
 });
 
-/** What that saved. */
-const SAVED = [{ id: 'mem-new', value: 'Cambridge', replaced: ['m1'] }];
-
-async function fixBostonToCambridge(): Promise<void> {
-  fireEvent.click(await rowAction(memoryFixLabel('Boston')));
-  fireEvent.change(await screen.findByLabelText(MEMORY_FIX_FIELD_LABEL), {
-    target: { value: 'Cambridge' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-}
-
 describe('memory-copy — the Updated receipt (TASK-634)', () => {
-  it('offers Undo over the shared window, named by the fix, then takes the offer away', async () => {
+  it('offers Undo over the shared window, named by the fix, then takes the offer away', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    await fixBostonToCambridge();
+    after('It was corrected');
 
-    expect(await screen.findByText(MEMORY_UPDATED)).toBeInTheDocument();
+    expect(screen.getByText(MEMORY_UPDATED)).toBeInTheDocument();
     const undo = screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') });
     expectUndo(undo, UNDO_WINDOW_MS / 1000);
     // Said by focus alone (TASK-651), and the ticking button sits outside every live region.
@@ -300,36 +203,30 @@ describe('memory-copy — the Updated receipt (TASK-634)', () => {
     expect(uncorrectMock).not.toHaveBeenCalled();
   });
 
-  it('Undo takes the fix back — the new row out, the fixed row restored — and re-reads', async () => {
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    await fixBostonToCambridge();
-    const recallsBefore = recallMock.mock.calls.length;
-    fireEvent.click(await screen.findByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
+  it('Undo takes the fix back — the new row out, the fixed row restored', async () => {
+    after('It was corrected');
+    fireEvent.click(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
     await waitFor(() =>
       expect(uncorrectMock).toHaveBeenCalledWith('a1', { saved: SAVED }),
     );
     expect(await screen.findByText(MEMORY_FIX_UNDONE, VISIBLE)).toBeInTheDocument();
-    await waitFor(() => expect(recallMock.mock.calls.length).toBeGreaterThan(recallsBefore));
-    // While the list reads again, "Loading memories" is a status too.
-    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(MEMORY_FIX_UNDONE));
-    // Neither Forget's Undo nor a re-save stands in for it.
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status').textContent).toBe(MEMORY_FIX_UNDONE);
+    // Forget's Undo doesn't stand in for it.
     expect(unforgetMock).not.toHaveBeenCalled();
-    expect(rememberMock).not.toHaveBeenCalled();
   });
 
   it('an Undo that finds nothing left to undo still says the fix is undone', async () => {
     uncorrectMock.mockResolvedValueOnce({ undone: false });
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    await fixBostonToCambridge();
-    fireEvent.click(await screen.findByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
+    after('It was corrected');
+    fireEvent.click(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
     expect(await screen.findByText(MEMORY_FIX_UNDONE, VISIBLE)).toBeInTheDocument();
   });
 
   it('a failed Undo says the new version is still in place and offers to try again', async () => {
     uncorrectMock.mockRejectedValueOnce(new Error('down'));
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
-    await fixBostonToCambridge();
-    fireEvent.click(await screen.findByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
+    after('It was corrected');
+    fireEvent.click(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
     expect(await screen.findByText(MEMORY_FIX_UNDO_FAILED)).toBeInTheDocument();
     expect(screen.getByRole('alert').textContent).toContain(MEMORY_FIX_UNDO_FAILED);
     // Not Forget's words: nothing was forgotten.
@@ -344,9 +241,6 @@ describe('memory-copy — the Updated receipt (TASK-634)', () => {
 });
 
 describe('memory-copy — the module itself', () => {
-  it.each([0, 1, 5])('owns the list footer and pluralization for %s memories', (count) => {
-    expect(copy.memoryListFooter(count)).toBe(`${count} ${count === 1 ? 'memory' : 'memories'} · Fix and Forget live in each row's menu.`);
-  });
   it('counts whole seconds and never goes negative', () => {
     expect(memoryUndoSecondsLeft(1000, 1000)).toBe(UNDO_WINDOW_MS / 1000);
     expect(memoryUndoSecondsLeft(1000, 1001)).toBe(UNDO_WINDOW_MS / 1000);
@@ -402,6 +296,8 @@ describe('memory-copy — no correction string stays inline', () => {
     /Edit remembered detail/,
     /What we should remember/,
     /can correct or forget/,
+    /\bHistory\b/,
+    /Saved by a person/,
     // The module's templates, rebuilt inline — a constant scan cannot see these.
     /`(Fix|Forget|Undo)\b[^`$]*\$\{/,
   ];
@@ -417,7 +313,9 @@ describe('memory-copy — no correction string stays inline', () => {
   }
 
   for (const file of [
-    'FactsMemory.tsx',
+    'MemoryLines.tsx',
+    'MemoryPage.tsx',
+    'MemoryTopicPage.tsx',
     'AgentInstructions.tsx',
     'MemoryCorrection.tsx',
     'MemoryDialog.tsx',
@@ -488,7 +386,7 @@ describe('memory-copy — "Memories used", under an answer (TASK-628)', () => {
   });
 
   it('names where a memory came from', () => {
-    expect(copy.memoryUsedSource({ ...boston, savedBy: 'person' })).toBe('Saved by a person');
+    expect(copy.memoryUsedSource({ ...boston, savedBy: 'person' })).toBe('Saved by hand');
     expect(copy.memoryUsedSource({ ...boston, savedBy: 'agent' })).toBe('Noted by the agent');
     expect(copy.memoryUsedSource(boston)).toBe('From a chat');
   });

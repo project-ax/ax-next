@@ -194,7 +194,7 @@ describe('MemoriesUsed', () => {
     const items = await screen.findAllByRole('listitem');
     expect(items).toHaveLength(2);
     expect(within(items[0]!).getByText(memoryText(boston))).toBeInTheDocument();
-    expect(within(items[0]!).getByText(`Saved by a person · ${day(boston.when)}`)).toBeInTheDocument();
+    expect(within(items[0]!).getByText(`Saved by hand · ${day(boston.when)}`)).toBeInTheDocument();
     expect(within(items[1]!).getByText(memoryText(tea))).toBeInTheDocument();
     expect(within(items[1]!).getByText(`From a chat · ${day(tea.when)}`)).toBeInTheDocument();
   });

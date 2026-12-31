@@ -111,7 +111,7 @@ export const SETTINGS_SECTIONS: Record<AgentSettingsSection, SectionCopy> = {
   memory: {
     label: 'Memory',
     Icon: Brain,
-    description: (name) => `What ${name} remembers across all your conversations. If something's wrong or out of date, fix it or forget it.`,
+    description: () => null,
     summary: (name) => `What ${name} remembers`,
   },
   routines: {
@@ -136,12 +136,16 @@ export interface AgentSettingsProps {
   busy: boolean;
   /** The rules editor, built by `AgentView`, which owns the save path. */
   instructions: ReactNode;
-  /** The memories list, or `null` when this deployment keeps none. */
+  /** The Memory page, or `null` when this deployment keeps none. */
   memory: ReactNode;
+  /** A page that a section leads to, instead of this one. This one stays, so that the way back is to the same place. */
+  inPlace?: ReactNode;
+  /** Whether the list of sections is on screen, and no section. */
+  onList?: (isOnScreen: boolean) => void;
 }
 
 export function AgentSettings(props: AgentSettingsProps) {
-  const { agent, section, onSection, onBack, stacked } = props;
+  const { agent, section, onSection, onBack, stacked, onList } = props;
   // A URL names a section on reload/auth return. Only a generic Settings
   // entry asks for the stacked index first; its local back button returns there.
   const [drilled, setDrilled] = useState(!props.startOnList);
@@ -152,6 +156,7 @@ export function AgentSettings(props: AgentSettingsProps) {
   const copy = SETTINGS_SECTIONS[section];
   const subtitle = `These only change ${agent.name}. Connectors your whole team shares live in Admin.`;
   const showList = stacked && !drilled;
+  useEffect(() => onList?.(showList), [onList, showList]);
 
   // Set only by the person's drill-in or drill-out, never on mount, so a deep link or a fresh open keeps focus where
   // it is. The effect runs after the commit that mounted the target, on a page that is on screen.
@@ -167,6 +172,7 @@ export function AgentSettings(props: AgentSettingsProps) {
     else (leftRowRef.current ?? pageTitleRef.current)?.focus();
   });
 
+  if (props.inPlace) return <>{props.inPlace}</>;
   // One tree in every mode: only `nav`, `back` and the body's one child change.
   return (
     <SettingsPage

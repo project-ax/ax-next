@@ -10401,8 +10401,8 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
           res.status(400).json({ error: 'invalid-memory-request' });
           return;
         }
-      }
-      if (body.query !== undefined && (typeof body.query !== 'string' || body.query.trim() === '')) {
+      } else if (typeof body.query !== 'string' || body.query.trim() === '') {
+        // Not everything at once: nothing has checked what may be shown of it. The pages have.
         res.status(400).json({ error: 'invalid-memory-request' });
         return;
       }
@@ -10413,7 +10413,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
           agentWorkspaceCtx(agentId, userId),
           typeof body.conversationId === 'string'
             ? { conversationId: body.conversationId, activeOnly: true, limit: 100 }
-            : { ...(body.query !== undefined ? { query: body.query } : {}), activeOnly: true, limit: 40 },
+            : { query: body.query, activeOnly: true, limit: 40 },
         );
         res.status(200).json(out);
       } catch (err) {

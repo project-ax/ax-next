@@ -5149,7 +5149,7 @@ describe('channel-web agent-workspace BFF', () => {
       registerAuth(null);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       for (const [handler, body] of [
-        [h.recallFacts, {}],
+        [h.recallFacts, { query: 'x' }],
         [h.rememberFact, { about: 'u', relation: 'r', value: 'v' }],
         [h.forgetFacts, { ids: ['m1'] }],
         [h.unforgetFacts, { ids: ['m1'] }],
@@ -5170,7 +5170,7 @@ describe('channel-web agent-workspace BFF', () => {
       registerFacts(state as never);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       for (const [handler, body] of [
-        [h.recallFacts, {}],
+        [h.recallFacts, { query: 'x' }],
         [h.rememberFact, { about: 'u', relation: 'r', value: 'v' }],
         [h.forgetFacts, { ids: ['m1'] }],
         [h.unforgetFacts, { ids: ['m1'] }],
@@ -5192,7 +5192,7 @@ describe('channel-web agent-workspace BFF', () => {
       const cases: Array<
         [(req: RouteRequest, res: RouteResponse) => Promise<void>, unknown]
       > = [
-        [h.recallFacts, {}],
+        [h.recallFacts, { query: 'x' }],
         [h.rememberFact, { about: 'u', relation: 'r', value: 'v' }],
         [h.forgetFacts, { ids: ['m1'] }],
         [h.unforgetFacts, { ids: ['m1'] }],
@@ -5223,6 +5223,7 @@ describe('channel-web agent-workspace BFF', () => {
       ['for closed memories in a search', { query: 'tea', history: true }],
       ['for the old list as it was', { history: false }],
       ['for the profile', { profile: true }],
+      ['for everything', {}],
     ])('400s a recall body that is %s', async (_name, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = { calls: [] as Array<unknown> };
@@ -5234,10 +5235,7 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([]);
     });
 
-    it.each([
-      ['a search', { query: 'tea' }],
-      ['the old list, which asks for everything', {}],
-    ])('recalls only what is in use, on the agent ctx: %s', async (_name, body) => {
+    it('a search recalls only what is in use, on the agent ctx', async () => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = {
         calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
@@ -5245,10 +5243,10 @@ describe('channel-web agent-workspace BFF', () => {
       registerFacts(state);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
-      await h.recallFacts(mkReq({ agentId: 'a1' }, body), res);
+      await h.recallFacts(mkReq({ agentId: 'a1' }, { query: 'tea' }), res);
       expect(captured.statusCode).toBe(200);
       expect(state.calls).toEqual([
-        { hook: 'recall', agentId: 'a1', userId: 'u1', input: { ...body, activeOnly: true, limit: 40 } },
+        { hook: 'recall', agentId: 'a1', userId: 'u1', input: { query: 'tea', activeOnly: true, limit: 40 } },
       ]);
     });
 
@@ -5321,7 +5319,7 @@ describe('channel-web agent-workspace BFF', () => {
       registerFacts(state as never);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
-      await h.recallFacts(mkReq({ agentId: 'a1' }, {}), res);
+      await h.recallFacts(mkReq({ agentId: 'a1' }, { query: 'x' }), res);
       expect(captured.statusCode).toBe(400);
       expect(captured.body).toEqual({ error: 'invalid-memory-request' });
     });
@@ -5681,7 +5679,7 @@ describe('channel-web agent-workspace BFF', () => {
     // The hook refuses someone who may use the agent but not change its memory,
     // and a co-owner of a Just-me agent, whose memory is its creator's alone.
     it.each([
-      ['recall', 'recallFacts', {}],
+      ['recall', 'recallFacts', { query: 'x' }],
       ['remember', 'rememberFact', { about: 'u', relation: 'r', value: 'v' }],
       ['correct', 'correctFact', { ids: ['m1'], value: 'v' }],
       ['forget', 'forgetFacts', { ids: ['m1'] }],
@@ -5742,7 +5740,7 @@ describe('channel-web agent-workspace BFF', () => {
       for (const [handler, body] of [
         [h.agentDetail, undefined],
         [h.rail, undefined],
-        [h.recallFacts, {}],
+        [h.recallFacts, { query: 'x' }],
         [h.forgetThing, { thing: 'thing-1' }],
       ] as const) {
         const { res, captured } = mkRes();

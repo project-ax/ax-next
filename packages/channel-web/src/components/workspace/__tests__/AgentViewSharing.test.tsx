@@ -1,16 +1,17 @@
 /**
  * TASK-1247 — the non-owner view of an agent. Someone an agent is only shared
- * with (`access: 'audience'`) just chats: no settings page, even from a typed
- * or old settings address, and no link that leads to one. Owners are
- * unchanged.
+ * with (`access: 'audience'`) chats, and can read what it remembers. No other
+ * settings page, even from a typed or old settings address, and no link that
+ * leads to one. Owners are unchanged.
  */
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { workspaceApi, type AgentDetail, type WorkspaceAgent } from '@/lib/workspace-api';
-import type { AgentAccess } from '@/lib/workspace-types';
+import type { AgentAccess, MemoryPages } from '@/lib/workspace-types';
 import { ERROR_LABELS, askOwnerInstead } from '@/lib/turn-error-labels';
 import { AgentView } from '../AgentView';
+import { COMPANY } from './memory-pages-fixture';
 import { rail as railFixture } from './rail-fixture';
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -37,6 +38,9 @@ vi.mock('@/lib/workspace-api', async () => {
       })),
       sendMessage: vi.fn(),
       streamReply: vi.fn(),
+      readMemoryPages: vi.fn(),
+      recallMemory: vi.fn(async () => ({ statements: [], degraded: [] })),
+      memoryEvents: vi.fn(() => new Promise(() => {})),
     },
   };
 });
@@ -118,6 +122,59 @@ describe('AgentView — the settings address', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Quill settings' })).toBeTruthy();
     expect(settingsNav()).not.toBeNull();
     expect(onTab).not.toHaveBeenCalled();
+  });
+});
+
+describe('AgentView — what an agent you only use remembers', () => {
+  const pagesMock = vi.mocked(workspaceApi.readMemoryPages);
+  const withFacts = (access: AgentAccess): AgentDetail => ({
+    ...detail(access),
+    memory: { rules: { status: 'unavailable', doc: null }, factsAvailable: true },
+  });
+  const SHARED: MemoryPages = { ...COMPANY, shared: true, canChange: false };
+  beforeEach(() => pagesMock.mockReset().mockResolvedValue(SHARED));
+
+  it('has a page of its own, with the way back to the chat', async () => {
+    agentMock.mockResolvedValue(withFacts('audience'));
+    const onTab = vi.fn();
+    const onMemoryTopic = vi.fn();
+    renderView({ settingsSection: 'memory', onSettingsSection: vi.fn(), onTab, onMemoryTopic });
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Memory' })).toBeInTheDocument();
+    expect(settingsNav()).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Customers and partners' }));
+    expect(onMemoryTopic).toHaveBeenCalledWith('customers');
+    expect(onTab).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Quill' }));
+    expect(onTab).toHaveBeenCalledWith('chat');
+  });
+
+  it('and one for a topic', async () => {
+    agentMock.mockResolvedValue(withFacts('audience'));
+    const onTab = vi.fn();
+    const onMemoryTopic = vi.fn();
+    renderView({ settingsSection: 'memory', memoryTopic: 'customers', onSettingsSection: vi.fn(), onTab, onMemoryTopic });
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Customers and partners' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Memory' }));
+    expect(onMemoryTopic).toHaveBeenCalledWith(null);
+    expect(onTab).not.toHaveBeenCalled();
+  });
+
+  it('sends them to the chat when there is no memory to read', async () => {
+    agentMock.mockResolvedValue(detail('audience'));
+    const onTab = vi.fn();
+    renderView({ settingsSection: 'memory', onSettingsSection: vi.fn(), onTab });
+    await waitFor(() => expect(onTab).toHaveBeenCalledWith('chat', { replace: true }));
+    expect(pagesMock).not.toHaveBeenCalled();
+  });
+
+  it('sends them from Sharing to the chat', async () => {
+    agentMock.mockResolvedValue(withFacts('audience'));
+    const onTab = vi.fn();
+    renderView({ settingsSection: 'sharing', onSettingsSection: vi.fn(), onTab });
+    await waitFor(() => expect(onTab).toHaveBeenCalledWith('chat', { replace: true }));
+    expect(pagesMock).not.toHaveBeenCalled();
   });
 });
 

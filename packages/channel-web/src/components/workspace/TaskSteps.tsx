@@ -705,7 +705,7 @@ function StepRow({
  * A step's options menu: Edit and Delete, on every step. Not modal, because
  * Delete takes its own row away (`AgentConnectors`' rule: a modal menu would
  * leave `<body>` unclickable). The choice runs once the menu has closed and
- * handed focus back to its button (`FactsMemory`'s `MemoryActions`), so
+ * handed focus back to its button (the package's `Menu` does that), so
  * Edit's input and Delete's answer each take focus from a button still there.
  */
 function StepOptions({

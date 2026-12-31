@@ -900,15 +900,12 @@ function taskReq<T>(path: string, init?: { method?: string; body?: unknown }): P
 }
 
 
-export interface FactRecallQuery {
-  query?: string;
-  /**
-   * Only the rows extracted from this conversation (TASK-626) — the feed
-   * behind the rail's "What I learned in this chat". Stands alone: the
-   * server refuses it combined with `query`.
-   */
-  conversationId?: string;
-}
+/**
+ * What to look for, or which conversation (TASK-626): only the rows extracted
+ * from that one, the feed behind the rail's "What I learned in this chat". One
+ * of them, and never neither: the server refuses that.
+ */
+export type FactRecallQuery = { query: string } | { conversationId: string };
 
 const OPTIONAL_STATEMENT_STRINGS = [
   'until',

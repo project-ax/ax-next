@@ -1,11 +1,9 @@
 /**
- * The pieces every memory-correction surface shares: the Fix dialog, the
- * Forget dialog, and the receipt that follows either one.
+ * What follows a correction or a Forget in the chat: the receipt with its Undo, and where the keyboard goes.
  *
- * They live outside `FactsMemory` so the rail's "What I learned in this chat"
- * block and "Memories used" under a reply can offer the same Fix and Forget with the
- * same words and the same receipt, instead of growing their own. The words
- * themselves are in `memory-copy.ts`; nothing in this file spells one out.
+ * "What I learned in this chat" and "Memories used" under a reply share it, so that both say the same. The words
+ * themselves are in `memory-copy.ts`; nothing in this file spells one out. The dialog before it is `MemoryDialog`, and the
+ * Memory pages say what became of a line on the line itself (`MemoryLines`).
  *
  * WHY UNDO UN-FORGETS. Undo calls `memory:unforget` (TASK-630), which puts
  * the SAME row back with the provenance it had. It used to re-save the
@@ -25,41 +23,29 @@ import {
   type RefCallback,
   type RefObject,
 } from 'react';
-import { Announcer, Button, ConfirmAction, FormDialog, Inline, Notice, Text, TextField, toast } from '@project-ax/ui';
-import { afterDialogCloses } from '@/lib/focus-after-removal';
+import { Announcer, Button, Inline, Notice, Text, toast } from '@project-ax/ui';
 import { takeResolutionFocus } from '@/lib/consent-focus';
-import { saveFix, type SavedFix } from '@/lib/use-conversation-memory';
+import type { SavedFix } from '@/lib/use-conversation-memory';
 import { workspaceApi, type FactMemoryStatement } from '@/lib/workspace-api';
 import { UNDO_WINDOW_MS } from '@/lib/workspace-types';
 import {
-  MEMORY_FIX_FIELD_LABEL,
-  MEMORY_FIX_SAVE,
-  MEMORY_FIX_SAVE_FAILED,
-  MEMORY_FIX_TITLE,
   MEMORY_FIX_UNDO_FAILED,
   MEMORY_FIX_UNDONE,
-  MEMORY_FORGET,
-  MEMORY_FORGET_FAILED,
-  MEMORY_FORGET_TITLE,
   MEMORY_FORGOTTEN,
   MEMORY_RESTORED,
   MEMORY_UNDO,
   MEMORY_UNDO_FAILED,
   MEMORY_UNDO_RETRY,
   MEMORY_UPDATED,
-  memoryFixHelper,
-  memoryForgetHelper,
   memoryUndoFixLabel,
   memoryUndoLabel,
   memoryUndoSecondsLeft,
   memoryUndoTime,
-  type MemoryVisibility,
 } from './memory-copy';
-import { memoryText } from './memory-text';
 
 /**
  * The receipt's two landing places, owned by `useMemoryReceipt` and handed to
- * the `MemoryReceipt` it draws (and to the dialogs, for `outcomeLine`).
+ * the `MemoryReceipt` it draws (and to the dialog, for `outcomeLine`).
  */
 export interface MemoryLandings {
   /** The receipt's Notice: whether the receipt holds focus, and where the retry button is. */
@@ -69,16 +55,16 @@ export interface MemoryLandings {
 }
 
 /**
- * Where keyboard focus goes when a Fix or Forget dialog closes (TASK-644).
+ * Where keyboard focus goes when the memory dialog closes (TASK-644).
  *
- * THE BUG. The dialogs are opened from state, so the dialog shell
+ * THE BUG. The dialog is opened from state, so the dialog shell
  * hands focus back to the button that opened them —
  * which is right for Cancel and Escape, where that button is still there. A
- * SAVE takes it away: "Memories used" swaps the row's Fix for a badge, the rail
+ * SAVE takes it away: "Memories used" swaps the row's Fix for a badge, and the rail
  * re-keys the row to the fixed memory's new id (or, on Forget, draws the
- * receipt in its place), and the Memory tab re-reads its list. The opener is
- * detached by the time the dialog closes, and focus fell to `<body>` — with a
- * ten-second Undo that is then a blind crawl away.
+ * receipt in its place). The opener is detached by the time the dialog closes,
+ * and focus fell to `<body>` — with a ten-second Undo that is then a blind
+ * crawl away.
  *
  * WHERE IT LANDS: on the receipt's outcome line, not on Undo — the same call
  * the approval cards made (`consent-focus.ts`, TASK-427). Focus on Undo would
@@ -86,8 +72,7 @@ export interface MemoryLandings {
  * it back. The outcome line is inert (`tabIndex={-1}`), a screen reader reads
  * what happened, and Undo is the very next Tab stop.
  *
- * Only a close that FOLLOWS a save lands there — `arm()` is called just
- * before `onSaved` / `onForgotten`. Any other close (Cancel, Escape, a click
+ * Only a close that FOLLOWS a save lands there: it calls `arm()`. Any other close (Cancel, Escape, a click
  * outside) is left to the opener restore. And if the surface drew no outcome
  * line (the ref is empty), this steps aside rather than guess.
  *
@@ -103,7 +88,7 @@ export function useLandOnOutcome(outcomeLine: RefObject<HTMLElement | null> | un
     armed.current = false;
   }, []);
   // Run once the dialog has closed and focus has gone back to the opener: a save took the opener away, so the landing
-  // goes to the receipt's outcome line instead (FormDialog's `onClosed`, or `afterDialogCloses` for ConfirmAction).
+  // goes to the receipt's outcome line instead (FormDialog's `onClosed`).
   const landNow = useCallback(() => {
     if (!armed.current) return;
     armed.current = false;
@@ -111,121 +96,6 @@ export function useLandOnOutcome(outcomeLine: RefObject<HTMLElement | null> | un
     if (line != null && line.isConnected) takeResolutionFocus(line);
   }, [outcomeLine]);
   return { arm, disarm, landNow };
-}
-
-export function MemoryFixDialog({
-  target,
-  agentId,
-  visibility,
-  onClose,
-  onSaved,
-  outcomeLine,
-}: {
-  target: FactMemoryStatement | null;
-  agentId: string;
-  visibility: MemoryVisibility;
-  onClose: () => void;
-  /**
-   * The receipt's outcome line, `useMemoryReceipt().landings.outcomeLine`:
-   * focus lands there once a save closes the dialog (TASK-644).
-   */
-  outcomeLine?: RefObject<HTMLElement | null>;
-  /**
-   * Called once the fix is saved. It wrote a NEW row and closed the old one,
-   * so a surface that keeps the row on screen (the rail block, TASK-627) needs
-   * the new one to redraw it; the Memory tab just re-reads.
-   */
-  onSaved: (fix: SavedFix) => void;
-}) {
-  const [value, setValue] = useState('');
-  const land = useLandOnOutcome(outcomeLine);
-  const { disarm } = land;
-
-  useEffect(() => {
-    if (target !== null) {
-      setValue(target.value);
-      disarm();
-    }
-  }, [target, disarm]);
-
-  async function save() {
-    if (target === null) return;
-    const fix = await saveFix(agentId, target, value);
-    // Armed before the close: the landing runs from `onClosed`, once focus has gone back to the (by then detached) opener.
-    land.arm();
-    onSaved(fix);
-  }
-
-  return (
-    <FormDialog
-      open={target !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      size="md"
-      title={MEMORY_FIX_TITLE}
-      description={memoryFixHelper(visibility)}
-      submitLabel={MEMORY_FIX_SAVE}
-      submitDisabled={value.trim() === ''}
-      onSubmit={save}
-      errorMessage={() => MEMORY_FIX_SAVE_FAILED}
-      onClosed={land.landNow}
-    >
-      <TextField label={MEMORY_FIX_FIELD_LABEL} value={value} onChange={setValue} />
-    </FormDialog>
-  );
-}
-
-export function MemoryForgetDialog({
-  target,
-  agentId,
-  visibility,
-  onClose,
-  onForgotten,
-  outcomeLine,
-}: {
-  target: FactMemoryStatement | null;
-  agentId: string;
-  visibility: MemoryVisibility;
-  onClose: () => void;
-  /** Called with the row that is now forgotten, so the caller can offer Undo. */
-  onForgotten: (row: FactMemoryStatement) => void;
-  /**
-   * The receipt's outcome line, `useMemoryReceipt().landings.outcomeLine`:
-   * focus lands there once a save closes the dialog (TASK-644).
-   */
-  outcomeLine?: RefObject<HTMLElement | null>;
-}) {
-  const land = useLandOnOutcome(outcomeLine);
-  const { disarm, landNow } = land;
-
-  useEffect(() => {
-    if (target !== null) disarm();
-  }, [target, disarm]);
-
-  async function forget() {
-    if (target === null) return;
-    await workspaceApi.forgetMemory(agentId, [target.id]);
-    land.arm();
-    onForgotten(target);
-    // The row, and the button that opened this, leave with the forget; focus lands on the receipt's outcome
-    // line (TASK-644) once the confirmation has closed.
-    afterDialogCloses(landNow);
-  }
-
-  return (
-    <ConfirmAction
-      open={target !== null}
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      title={MEMORY_FORGET_TITLE}
-      description={`${target === null ? '' : `“${memoryText(target)}” — `}${memoryForgetHelper(visibility)}`}
-      confirmLabel={MEMORY_FORGET}
-      errorMessage={() => MEMORY_FORGET_FAILED}
-      onConfirm={forget}
-    />
-  );
 }
 
 /**
@@ -253,8 +123,8 @@ interface Landing {
 }
 
 /**
- * How long a landing waits for its row to be drawn (the Memory tab re-reads
- * its list after an Undo). Past this, focus stays on the heading.
+ * How long a landing waits for its row to be drawn, where a surface re-reads
+ * its list after an Undo. Past this, focus stays on the heading.
  */
 const LAND_WAIT_MS = 5_000;
 
@@ -279,7 +149,7 @@ function rowsAfterExpiry(r: MemoryReceiptState, keepsForgotten: boolean): string
     case 'forgotten':
     case 'undo-failed':
       return keepsForgotten ? [r.row.id] : [];
-    // The fixed row, under its new id (rail, Memory tab) or its old one ("Memories used").
+    // The fixed row, under its new id (rail) or its old one ("Memories used").
     case 'updated':
     case 'fix-undo-failed':
       return [r.fix.id, r.fix.row.id];
@@ -324,11 +194,8 @@ export function useSayUndoFailed(isInSight: boolean): (said: string) => void {
  * Undo), so the surface can re-read. `onFixUndone` runs once a Fix's Undo has
  * worked, for a surface that keeps rows on screen itself (the rail block, the
  * list under a reply) and has to put the old row back by hand, and
- * `onForgetUndone` once a Forget's has. `element` is the receipt
- * drawn for the Memory tab (pinned to the bottom of the scroll area); a
- * surface with other room — the rail, a popover — renders
- * `MemoryReceipt` itself from `receipt`, `now`, `undo`, `undoFix` and
- * `landings`. Every surface registers each row's words with `rowRef(id)`.
+ * `onForgetUndone` once a Forget's has. A surface renders `MemoryReceipt`
+ * itself from `receipt`, `now`, `undo`, `undoFix` and `landings`. Every surface registers each row's words with `rowRef(id)`.
  *
  * WHY A FIX'S UNDO UN-CORRECTS (TASK-634). A Fix wrote a new row and closed
  * the old one. Undo calls `memory:uncorrect`, which retracts the new row and
@@ -565,17 +432,6 @@ export function useMemoryReceipt(
     [agentId, onChanged, onFixUndone, onUndoFailed, start, holdsFocus, landAfterUndo],
   );
 
-  const element =
-    receipt === null ? null : (
-      <MemoryReceipt
-        receipt={receipt}
-        now={now}
-        landings={landings}
-        onUndo={(row) => void undo(row)}
-        onUndoFix={(fix) => void undoFix(fix)}
-      />
-    );
-
   /*
     WHAT IS SAID OUT LOUD, AND BY WHOM — each outcome once (TASK-651).
     "Updated." and "Forgotten" are said by FOCUS: the dialog lands on that
@@ -600,7 +456,7 @@ export function useMemoryReceipt(
     </Announcer>
   );
 
-  return { receipt, now, forgotten, updated, undo, undoFix, element, announcer, landings, rowRef };
+  return { receipt, now, forgotten, updated, undo, undoFix, announcer, landings, rowRef };
 }
 
 /**

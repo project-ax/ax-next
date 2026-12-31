@@ -77,9 +77,8 @@ interface Props {
    * because there would be nothing to jump to.
    */
   sourceOf: (turnId: string) => TurnSource | undefined;
-  /** Open the settings Memory section. Left out for someone the agent is only
-   *  shared with (TASK-1247): they have no settings to open. */
-  onSeeAll?: (() => void) | undefined;
+  /** Open the Memory page. */
+  onSeeAll: () => void;
   /**
    * Drawn as the side panel's whole Memory view (opened from the chat's
    * brain icon) rather than as one block among others: it starts open, and
@@ -211,13 +210,11 @@ export function LearnedInChat({
       return (
         <Section title={LEARNED_TITLE}>
           <Text role="meta">{LEARNED_NOTHING_NEW}</Text>
-          {onSeeAll && (
-            <Inline gap="none" justify="end">
-              <Button type="button" intent="quiet" size="sm" onClick={onSeeAll}>
-                {LEARNED_SEE_ALL}
-              </Button>
-            </Inline>
-          )}
+          <Inline gap="none" justify="end">
+            <Button type="button" intent="quiet" size="sm" onClick={onSeeAll}>
+              {LEARNED_SEE_ALL}
+            </Button>
+          </Inline>
         </Section>
       );
     }
@@ -309,13 +306,11 @@ export function LearnedInChat({
                 };
               }}
             />
-            {onSeeAll && (
-              <Inline gap="none" justify="end">
-                <Button type="button" intent="quiet" size="sm" onClick={onSeeAll}>
-                  {LEARNED_SEE_ALL}
-                </Button>
-              </Inline>
-            )}
+            <Inline gap="none" justify="end">
+              <Button type="button" intent="quiet" size="sm" onClick={onSeeAll}>
+                {LEARNED_SEE_ALL}
+              </Button>
+            </Inline>
           </Stack>
         </Disclosure>
       </Section>

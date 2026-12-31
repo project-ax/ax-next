@@ -148,7 +148,7 @@ function Shut() {
   return (
     <>
       <button onClick={() => setIsShown(!isShown)}>Panel</button>
-      {isShown && <LearnedInChat memory={memory} agentId="a1" access="creator" onJumpToSource={vi.fn()} sourceOf={() => undefined} panel />}
+      {isShown && <LearnedInChat memory={memory} agentId="a1" access="creator" onJumpToSource={vi.fn()} sourceOf={() => undefined} onSeeAll={vi.fn()} panel />}
     </>
   );
 }
@@ -480,7 +480,7 @@ describe('LearnedInChat — rows', () => {
     expect(screen.getByText('What this agent picked up in this chat. Something off? Fix it.')).toBeTruthy();
   });
 
-  it('See all memory opens the Memory tab', async () => {
+  it('See all memory opens the Memory page', async () => {
     const onSeeAll = vi.fn();
     recall.mockResolvedValueOnce({ statements: [st('a')], degraded: [] });
     renderExpanded(<Harness onSeeAll={onSeeAll} />);

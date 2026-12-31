@@ -25,6 +25,7 @@ import {
   useConversationMemory,
   type MemoryFixes,
 } from '@/lib/use-conversation-memory';
+import { useMemoryPages } from '@/lib/use-memory-pages';
 import { jumpToSource, turnSources } from '@/lib/thread-jump';
 import { canManageAgent } from '@/lib/agent-sharing';
 import { askOwnerInstead } from '@/lib/turn-error-labels';
@@ -84,7 +85,8 @@ import { AgentFiles } from './AgentFiles';
 import { AgentArtifacts } from './AgentArtifacts';
 import { ArtifactViewer } from './ArtifactViewer';
 import { SkippedConnectorsNotice, useSkippedConnectors } from './SkippedConnectorsNotice';
-import { MemorySurface } from './FactsMemory';
+import { MemoryOverview, MemoryPage } from './MemoryPage';
+import { MemoryTopicPage } from './MemoryTopicPage';
 import { AgentInstructions } from './AgentInstructions';
 import { AgentSettings } from './AgentSettings';
 import { AgentLoadingPane } from '@/composites/AgentLoadingPane';
@@ -143,6 +145,9 @@ interface Props {
   settingsSection?: AgentSettingsSection | null;
   /** Open a settings section. Absent, no entry point to the page is drawn. */
   onSettingsSection?: (section: AgentSettingsSection) => void;
+  /** The topic of the Memory page on screen, in place of the settings. `null`: none, or the page itself. */
+  memoryTopic?: string | null;
+  onMemoryTopic?: (topic: string | null) => void;
   decisions: Decision[];
   /**
    * Open capability grants presence routed to THIS thread (TASK-351).
@@ -424,6 +429,8 @@ export function AgentView({
   onTab,
   settingsSection = null,
   onSettingsSection,
+  memoryTopic = null,
+  onMemoryTopic,
   decisions,
   threadGrants,
   onGrantResolved,
@@ -528,6 +535,11 @@ export function AgentView({
     () => ({ fixes: learnedFixMap, recordFix, undoFix, forgotten, recordForget, undoForget }),
     [learnedFixMap, recordFix, undoFix, forgotten, recordForget, undoForget],
   );
+  // The Memory page and its topics read what they show together. Nothing is read while neither is on screen, which a
+  // settings address alone doesn't say: on a phone the list of sections can be there instead.
+  const [settingsListShown, setSettingsListShown] = useState(false);
+  const memoryOpen = settingsSection === 'memory' && !settingsListShown && detail?.memory.factsAvailable === true;
+  const memoryPages = useMemoryPages(agentId, memoryOpen ? `memory/${memoryTopic ?? ''}` : null, learnedFixes);
   // Below `lg`, opening the Memory sheet is what counts as having seen it.
   useEffect(() => {
     if (compactRail && openPanel === 'memory' && learnedUnseen > 0) markLearnedSeen();
@@ -2160,11 +2172,11 @@ export function AgentView({
   }, [aimedElsewhere, aimedChat, readAimed]);
 
   /*
-    TASK-1247 — someone an agent is only shared with just chats. Until the agent
-    read lands there is nothing to decide, so it reads as "may manage" (and the
-    pane is the loading one anyway). A settings address for an agent they can't
-    manage — typed, bookmarked, or from before it was shared — lands in the
-    chat instead.
+    TASK-1247 — someone an agent is only shared with chats, and reads what it
+    remembers. Until the agent read lands there is nothing to decide, so it
+    reads as "may manage" (and the pane is the loading one anyway). Any other
+    settings address for an agent they can't manage — typed, bookmarked, or from
+    before it was shared — lands in the chat instead.
   */
   const canManage = detail === null || canManageAgent(detail.agent);
   /*
@@ -2213,8 +2225,8 @@ export function AgentView({
   }, [arrival]);
   useEffect(() => {
     // REPLACE: a push would leave the settings address one Back away, and Back would bounce straight here again.
-    if (!canManage && settingsSection !== null) onTab('chat', { replace: true });
-  }, [canManage, settingsSection, onTab]);
+    if (!canManage && settingsSection !== null && !memoryOpen) onTab('chat', { replace: true });
+  }, [canManage, settingsSection, memoryOpen, onTab]);
 
   if (loadError !== null) {
     /*
@@ -2336,14 +2348,7 @@ export function AgentView({
         }
         jumpToSource(turnId);
       }}
-      onSeeAll={
-        canManage
-          ? () => {
-              setSheetPanel(null);
-              openSettings('memory');
-            }
-          : undefined
-      }
+      onSeeAll={() => openSettings('memory')}
     />
   );
 
@@ -2508,8 +2513,8 @@ export function AgentView({
   const approvalRead: ApprovalRead = approvalReadFrom(detail.decisions.status, decisionsError);
 
   function openSettings(section?: AgentSettingsSection) {
-    // Someone the agent is only shared with just chats (TASK-1247).
-    if (!canManage) return;
+    // Someone the agent is only shared with has no settings (TASK-1247), but its Memory page.
+    if (!canManage && section !== 'memory') return;
     // Generic Settings opens the phone index; named links drill in directly.
     setSettingsListRequested(section === undefined);
     setSheetPanel(null);
@@ -2570,15 +2575,24 @@ export function AgentView({
     />
   );
 
-  const settingsPage = canManage && settingsSection !== null && onSettingsSection ? (
+  const backToChat = () => {
+    focusChatTitle.current = true;
+    onTab('chat');
+  };
+  const memoryView = { agent, memory: detail.memory, read: memoryPages, onTopic: (topic: string) => onMemoryTopic?.(topic) };
+  const topicPage = memoryOpen && memoryTopic !== null ? (
+    <MemoryTopicPage key={memoryTopic} agent={agent} read={memoryPages} topic={memoryTopic} onBack={() => onMemoryTopic?.(null)} />
+  ) : null;
+  const settingsPage = !canManage ? (
+        topicPage ?? (memoryOpen ? <MemoryPage {...memoryView} onBack={backToChat} /> : null)
+  ) : settingsSection !== null && onSettingsSection ? (
         <AgentSettings
           agent={agent}
           section={settingsSection}
           onSection={onSettingsSection}
-          onBack={() => {
-            focusChatTitle.current = true;
-            onTab('chat');
-          }}
+          onBack={backToChat}
+          inPlace={topicPage}
+          onList={setSettingsListShown}
           stacked={compactRail}
           startOnList={settingsListRequested || settingsStartOnList}
           busy={streaming || rereading}
@@ -2594,15 +2608,7 @@ export function AgentView({
               }}
             />
           }
-          memory={
-            detail.memory.factsAvailable === true ? (
-              <MemorySurface
-                agentId={agent.id}
-                memory={detail.memory}
-                agentName={agent.name}
-              />
-            ) : null
-          }
+          memory={detail.memory.factsAvailable === true ? <MemoryOverview {...memoryView} /> : null}
         />
   ) : null;
   /*

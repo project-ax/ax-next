@@ -270,14 +270,13 @@ describe('AgentView — "What I learned in this chat"', () => {
     expect(onSettingsSection).toHaveBeenCalledWith('memory');
   });
 
-  it('leaves "See all memory" out for someone the agent is only shared with (TASK-1247)', async () => {
+  it('has "See all memory" for someone the agent is only shared with too', async () => {
     agentMock.mockResolvedValue(detail({ agent: { ...quill, access: 'audience' } }));
     recall.mockResolvedValue({ statements: [st('a')], degraded: [] });
-    renderView();
+    const { onSettingsSection } = renderView();
     await expandLearned();
-    // The facts are there (a settings page they can't open is the only thing missing).
-    expect(await screen.findByText('v-a', { exact: false })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: LEARNED_SEE_ALL })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: LEARNED_SEE_ALL }));
+    expect(onSettingsSection).toHaveBeenCalledWith('memory');
   });
 
   it('offers "Fix this" on paused memory with learned facts to an admin only', async () => {
@@ -464,7 +463,7 @@ describe('AgentView — the memories under an answer and the rail share one set 
     expect(await within(railEl).findByText(fixedText)).toBeTruthy();
     expect(within(railEl).queryByText(bostonText)).toBeNull();
     // No re-read did it: the rail changed from the shared ledger alone.
-    expect(recall.mock.calls.filter(([, options]) => options?.conversationId === 'c-now')).toHaveLength(1);
+    expect(recall.mock.calls.filter(([, asked]) => 'conversationId' in asked && asked.conversationId === 'c-now')).toHaveLength(1);
     expect(pressable(answer)).toBeNull();
 
     fireEvent.click(within(answer).getByRole('button', { name: memoryUndoFixLabel('Denver') }));
@@ -520,7 +519,7 @@ describe('AgentView — the memories under an answer and the rail share one set 
     fireEvent.click(within(answer).getByRole('button', { name: memoryUndoLabel('Boston') }));
     expect(await within(railEl).findByText(bostonText)).toBeTruthy();
     expect(pressable(answer)).toBeTruthy();
-    expect(recall.mock.calls.filter(([, options]) => options?.conversationId === 'c-now')).toHaveLength(1);
+    expect(recall.mock.calls.filter(([, asked]) => 'conversationId' in asked && asked.conversationId === 'c-now')).toHaveLength(1);
   });
 
   it('a memory forgotten in the rail says so under the answer at once, and its Undo there too', async () => {

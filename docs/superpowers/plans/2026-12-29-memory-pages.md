@@ -975,9 +975,9 @@ In the chat:
 ### Task 14: The Memory page [tier: integration]
 
 **Files:**
-- Create: `packages/channel-web/src/lib/use-memory-pages.ts`, `packages/channel-web/src/components/workspace/{MemoryPage,MemoryTopicPage}.tsx`
+- Create: `packages/channel-web/src/lib/{use-memory-pages,memory-pages}.ts`, `packages/channel-web/src/components/workspace/{MemoryPage,MemoryTopicPage,MemoryLines}.tsx`, `memory-focus.ts`
 - Modify: `lib/{workspace-route,workspace-api}.ts`, `components/workspace/{AgentView,AgentSettings,WorkspaceShell}.tsx`, `memory-copy.ts`, `server/routes-workspace.ts` (`recallFacts`)
-- Delete: `FactsMemory.tsx` with its test, `MemoryFixDialog` and `MemoryForgetDialog`, the strings only they used, `scripts/check-agent-memory-layout.mjs` (nothing runs it)
+- Delete: `FactsMemory.tsx` with its test, `composites/PinnedReceipt.tsx` with its test (only the old list used it), `MemoryFixDialog` and `MemoryForgetDialog`, the strings only they used, `scripts/check-agent-memory-layout.mjs` (nothing runs it)
 - Test: `__tests__/{MemoryPage,MemoryTopicPage,AgentSettings,AgentView,AgentViewSharing,WorkspaceShellRouting}.test.tsx`, `lib/__tests__/{use-memory-pages.test.tsx,workspace-route.test.ts,workspace-api-facts.test.ts}`, `routes-workspace.test.ts:5095-5277`, `src/__tests__/page-convention.test.ts:55` (add both pages)
 
 **Interfaces**
@@ -987,19 +987,28 @@ In the chat:
 // workspace-route.ts: a topic is a sixth segment, only after `settings/memory`, and only [a-z]{1,32}
 | { kind: 'agent-settings'; id: string; section: AgentSettingsSection; topic?: string }
 // use-memory-pages.ts
+export type MemoryRowChange = { canUndo: boolean; undoing: boolean; undoFailed: boolean } & (
+  | { kind: 'forgot' }
+  | { kind: 'saved'; text: string; memories: MemoryRow[] }
+);
 export interface MemoryPagesRead {
   pages: MemoryPages | null;
   /** The first read failed, or it has stopped reading again because nobody answers. */
   failed: boolean;
   retry: () => void;
-  /** The last change on this page, shown where it happened until the next one. `key`: the row it stands in for. */
-  change: { key: string; kind: 'saved' | 'forgot'; text?: string; undoing: boolean; undoFailed: boolean } | null;
-  save: (key: string, ids: string[], text: string) => Promise<void>;
-  forget: (key: string, ids: string[]) => Promise<void>;
+  /** What became of a row since the answer it is drawn from: the last change, with its Undo, or one before it. */
+  at: (key: string) => MemoryRowChange | 'gone' | undefined;
+  save: (key: string, memories: readonly MemoryRow[], text: string) => Promise<void>;
+  forget: (key: string, memories: readonly MemoryRow[]) => Promise<void>;
   forgetThing: (key: string, thing: string) => Promise<void>;
   undo: () => Promise<void>;
+  /** The same for something under "Recently forgotten". */
+  bringBack: (ids: readonly string[]) => Promise<void>;
+  /** The last change can't be seen any more. */
+  leave: () => void;
 }
-export function useMemoryPages(agentId: string, open: boolean): MemoryPagesRead;
+/** `page`: which of the pages is on screen, or null. `chat`: the open chat's own lists, which hear of every change. */
+export function useMemoryPages(agentId: string, page: string | null, chat: MemoryFixes): MemoryPagesRead;
 // MemoryPage.tsx
 interface MemoryViewProps { agent: WorkspaceAgent; memory: AgentMemoryRead; read: MemoryPagesRead; onTopic: (topic: string) => void }
 export function MemoryOverview(props: MemoryViewProps): ReactElement;                        // inside agent settings
@@ -1007,11 +1016,12 @@ export function MemoryPage(props: MemoryViewProps & { onBack: () => void }): Rea
 // MemoryTopicPage.tsx
 export function MemoryTopicPage(props: { agent: WorkspaceAgent; read: MemoryPagesRead; topic: string; onBack: () => void }): ReactElement;
 ```
-- `AgentView` holds `useMemoryPages` once for both pages, so a topic opens without a new read. `open` is true while the Memory section or a topic is on screen, and only then does it read: `AgentView` is there for every chat, and a read can start a sort.
+- `AgentView` holds `useMemoryPages` once for both pages, so a topic opens without a new read. `page` says which of them is on screen, and it reads only while one is, never ahead of that: `AgentView` is there for every chat, and a read can start a sort.
 - `AgentView` gains `memoryTopic: string | null` and `onMemoryTopic(topic: string | null)`, from the route.
 
 Reading:
-- Read when `open` turns true. While `sorting` is `working`, and no change is on screen, read again every 5 seconds while the tab is visible. A later read that fails keeps what is there.
+- Read when `page` stops being null. While `sorting` is `working`, and no change is on screen, read again every 5 seconds while the tab is visible. A later read that fails keeps what is there. A read has 30 seconds and is never answered from the browser's cache.
+- After a 409 the page reads again once the dialog is closed.
 - It stops reading again after a 401, 403 or 404 (`WorkspaceApiError.status`): signed out, or the agent is deleted or no longer shared with them. Also after three failed reads in a row, whatever the reason. One good read starts the count anew. What is there stays, without the `working` line: nobody knows any more whether it is being sorted. With no topic there the page would be empty, so then it says `We could not read these memories.` with Try again. Try again, a change, and opening the page again each start it anew.
 - A change is drawn over the answer it was made on: the row says `Forgotten.` or the new text, with `Undo` beside it. It stays until the next change or until the person leaves the page; then read again. So nothing jumps under someone's hand.
 - Tell the chat's lists too (`MemoryFixesContext`): `recordForget`, `recordFix` and their undo for each memory touched.
@@ -1026,7 +1036,7 @@ The page, top to bottom (all words as in the prototype unless the table says oth
 2. Memory is paused (`factsExtraction`): the notice.
 3. Search, a `TextField type="search"` in a `Form`: `Search everything ${name} remembers`. It runs on Enter or its button, as today: each search costs an embedding and a ranking. While there is a search, only its results are below it: list `Found`, at most 20, each `clip(memoryText(row))` with topic and date, pressable like the rest. Topic and thing come from the ids in the pages, so the dialog can offer `Forget all of` there too; one that is on no page has its date only. Today's notice for a search that is running at half strength stays.
 4. Up to 8 lines in all topics together: one list `What ${name} remembers`, in topic order, without headings. Then the folds `${n} more` and `What ${name} told you`. The dialog has no `Forget all of`.
-5. From 9: list `Topics`. A row is the topic's name, and under it the things in it: biggest first by how many memories stand behind its sentences plus the told ones, unfinished before finished, the first four, joined with `, `, as many as fit in 60 characters.
+5. From 9: list `Topics`. A row is the topic's name, and under it the things in it: biggest first by how many memories stand behind its sentences (not the told ones: the answer doesn't say which thing those belong to), unfinished before finished, the first four, joined with `, `, as many as fit in 60 characters.
 6. The quiet line at the end, and the fold `Recently forgotten` when it holds something, each row with `Undo` and the day it was forgotten. No row says when it will be deleted, or how many days are left: that can't be promised for each one.
 
 A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At the end the folds `Finished` (its things, as sections) and `What ${name} told you`. For who can change it every line is pressable, those in the folds too.
