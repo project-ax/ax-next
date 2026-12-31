@@ -585,6 +585,32 @@ describe('while a line is held', () => {
     await seconds(5);
     expect(view.result.current.read.pages).toEqual(NOW);
   });
+
+  // With the browser's Back a page can be left while a change is still under way.
+  it('nor what a change looked up whose page was left, and the line that is held now has its Undo', async () => {
+    const view = await opened();
+    await forget(view, [m3]);
+    api.readMemoryPages.mockResolvedValueOnce(NOW).mockReturnValueOnce(new Promise(() => {}));
+    const slow = later<{ forgotten: true }>();
+    api.forgetMemory.mockReturnValueOnce(slow.promise);
+    let done!: Promise<void>;
+    await act(async () => {
+      done = view.result.current.read.forget('m4', [m4]);
+    });
+    view.rerender({ page: 'memory/customers' });
+    const letGo = hold(view);
+    slow.give({ forgotten: true });
+    await act(() => done);
+    expect(view.result.current.read.pages).toEqual(PAGES);
+    expect(at(view, 'm4')).toBe('gone');
+
+    api.readMemoryPages.mockResolvedValue(NOW);
+    await forget(view, [m1, m2]);
+    // The line has to be on the page, to say so on it.
+    expect(view.result.current.read.pages).toEqual(PAGES);
+    expect(at(view, LINE)).toMatchObject({ kind: 'forgot', canUndo: true });
+    await letGo();
+  });
 });
 
 it('is the same object as long as nothing changes', async () => {

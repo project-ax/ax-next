@@ -269,7 +269,8 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
         const next = over(now.current);
         const { pages } = next;
         // What was pressed stays where it is. When a sort has put it somewhere else, so does everything around it.
-        const canDraw = fresh !== null && pages !== null && standsIn(fresh, is) === standsIn(pages, was);
+        // And not when its page was left: another line can be open by now, and must not move either.
+        const canDraw = from === left.current && fresh !== null && pages !== null && standsIn(fresh, is) === standsIn(pages, was);
         put({ ...(canDraw ? answered(next, fresh) : next), failed: false, last });
         if (from !== left.current) leave();
       }),
