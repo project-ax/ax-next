@@ -69,10 +69,14 @@ export const MEMORY_DIALOG_TITLE = 'Is this right?';
 export function memoryDialogField(agentName: string): string {
   return `What ${agentName} should remember`;
 }
+/** Trying again can help. After the three below it can't. */
 export const MEMORY_SAVE_FAILED = 'We couldn’t save this. Your words are still here.';
-/** It was refused, so trying again can't work. */
-export const MEMORY_SAVE_REFUSED =
+export const MEMORY_SAVE_CHANGED =
   'This memory has changed in the meantime, so we couldn’t save this. Reload the page to see what’s there now.';
+export const MEMORY_SAVE_NOT_YOURS =
+  'We couldn’t save this. You may not be able to change this memory any more. Reload the page to see what’s there now.';
+export const MEMORY_SAVE_UNSTORABLE =
+  'We couldn’t save this. It’s too long, or it has a character we can’t store. Your words are still here.';
 
 export const MEMORY_FORGET_THIS = 'Forget this';
 /** Everything about one thing. Its name is as long as somebody made it: the button shows some, a screen reader says it all. */
@@ -80,6 +84,8 @@ export function memoryForgetThing(name: string): string {
   return `Forget all of “${name}”`;
 }
 export const MEMORY_FORGET_THIS_FAILED = 'We couldn’t forget this. Try again.';
+export const MEMORY_FORGET_THIS_NOT_YOURS =
+  'We couldn’t forget this. You may not be able to change this memory any more. Reload the page to see what’s there now.';
 
 /** How a memory got here, before its date. */
 export function memoryOrigin({ savedBy }: Pick<FactMemoryStatement, 'savedBy'>): string {

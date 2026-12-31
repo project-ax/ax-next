@@ -121,19 +121,39 @@ describe('correcting a memory', () => {
     expect(within(dialog()).getByRole('alert')).toHaveTextContent(NOT_SAVED);
     expect(field()).toHaveValue('Lives in: Denver');
     expect(onClose).not.toHaveBeenCalled();
+    const again = later();
+    onSave.mockReturnValueOnce(again.promise);
     await press('Save');
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
+    await again.resolve();
     expect(queryDialog()).toBeNull();
     expect(onSave).toHaveBeenCalledTimes(2);
   });
 
-  // Trying again would never work.
-  it.each([403, 404, 409])('refused with %s, it says to look again, and keeps the words', async (status) => {
-    onSave.mockRejectedValueOnce(new HttpError('/x', status));
+  // Trying the same again would never work, so it says what would. By the status alone: a message is for whoever reads a log.
+  const NOT_YOURS = 'We couldn’t save this. You may not be able to change this memory any more. Reload the page to see what’s there now.';
+  it.each([
+    [409, 'This memory has changed in the meantime, so we couldn’t save this. Reload the page to see what’s there now.'],
+    [403, NOT_YOURS],
+    [404, NOT_YOURS],
+    [400, 'We couldn’t save this. It’s too long, or it has a character we can’t store. Your words are still here.'],
+    [401, NOT_SAVED],
+    [429, NOT_SAVED],
+    [503, NOT_SAVED],
+  ])('refused with %s, it says why, and keeps the words', async (status, said) => {
+    onSave.mockRejectedValueOnce(new HttpError('/x', status, 'memory-changed: 409 400 403'));
     show(one);
     type('Lives in: Denver');
     await press('Save');
-    expect(within(dialog()).getByRole('alert')).toHaveTextContent('This memory has changed in the meantime, so we couldn’t save this. Reload the page to see what’s there now.');
+    expect(within(dialog()).getByRole('alert').textContent).toBe(said);
     expect(field()).toHaveValue('Lives in: Denver');
+  });
+  it('no answer at all may work the next time', async () => {
+    onSave.mockRejectedValueOnce(Object.assign(new Error('down'), { status: 409 }));
+    show(one);
+    type('Lives in: Denver');
+    await press('Save');
+    expect(within(dialog()).getByRole('alert').textContent).toBe(NOT_SAVED);
   });
 
   it('while it saves, nothing else can be pressed', async () => {
@@ -252,6 +272,25 @@ describe('forgetting a memory', () => {
     expect(queryDialog()).toBeNull();
   });
 
+  const NOT_YOURS = 'We couldn’t forget this. You may not be able to change this memory any more. Reload the page to see what’s there now.';
+  it.each([
+    [403, NOT_YOURS],
+    [404, NOT_YOURS],
+    [400, NOT_FORGOTTEN],
+    [409, NOT_FORGOTTEN],
+    [500, NOT_FORGOTTEN],
+  ])('refused with %s, it says what can be done, and keeps the words', async (status, said) => {
+    onForgetThing.mockRejectedValueOnce(new HttpError('/x', status));
+    onForget.mockRejectedValueOnce(new HttpError('/x', status));
+    show({ ...one, thing: harbor }, { onForgetThing });
+    type('Lives in: Denver');
+    for (const name of ['Forget this', 'Forget all of “Harbor Dental”']) {
+      await press(name);
+      expect(within(dialog()).getByRole('alert').textContent).toBe(said);
+      expect(field()).toHaveValue('Lives in: Denver');
+    }
+  });
+
   it('it says so in sight, however much there is above it', async () => {
     const seen = vi.fn();
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) { seen(this.textContent); });
@@ -261,14 +300,32 @@ describe('forgetting a memory', () => {
     expect(seen.mock.calls).toEqual([[NOT_FORGOTTEN]]);
   });
 
-  it('a save after that no longer says that forgetting failed', async () => {
-    onForget.mockRejectedValueOnce(new Error('down'));
-    onSave.mockRejectedValueOnce(new Error('down'));
+  it('says only how the last one failed, whichever that was', async () => {
+    onForget.mockRejectedValue(new Error('down'));
+    onSave.mockRejectedValue(new Error('down'));
     show(one);
-    await press('Forget this');
+    type('Lives in: Denver');
+    const said = () => within(dialog()).getAllByRole('alert').map((el) => el.textContent);
+    for (const [name, failure] of [['Forget this', NOT_FORGOTTEN], ['Save', NOT_SAVED], ['Forget this', NOT_FORGOTTEN]] as const) {
+      button(name).focus();
+      await press(name);
+      expect(said()).toEqual([failure]);
+      // Where it can be tried again.
+      expect(button(name)).toHaveFocus();
+    }
+  });
+
+  it('a save that failed after its caller closed it is about nothing on screen either', async () => {
+    const save = later();
+    onSave.mockReturnValueOnce(save.promise);
+    const props = { agentName: 'Juniper', onClose, onSave, onForget };
+    const { rerender } = render(<MemoryDialog {...props} target={one} />);
     type('Lives in: Denver');
     await press('Save');
-    expect(within(dialog()).getAllByRole('alert').map((el) => el.textContent)).toEqual([NOT_SAVED]);
+    rerender(<MemoryDialog {...props} target={null} />);
+    rerender(<MemoryDialog {...props} target={two} />);
+    await save.reject();
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
   });
 
   it('opened again, it has forgotten that it failed', async () => {

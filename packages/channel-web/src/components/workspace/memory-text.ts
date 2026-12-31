@@ -19,8 +19,6 @@ const USER = /^(?:User|[Tt]he user)(?=['’\s])/;
 const YOU = /^Your?\b/;
 /** The agent's own rows, as the server's `isAgentSubject` knows them. */
 const AGENT = /^(?:the )?(?:ai )?(?:assistant|agent)$/i;
-/** `user:<id>`: a person, whose id is nobody's to read. */
-const PERSON = /^user(?::|$)/;
 /** Long enough to read on its own, with no label of its own in the way. */
 const SENTENCE = /^\p{Lu}[^:]{20}/u;
 
@@ -48,10 +46,8 @@ function startsWith(value: string, subject: string): boolean {
  * What stands before a colon is only ever the memory's own subject and relation. Somebody who corrects it may leave that
  * where it is, and the server takes exactly those words off again (`withoutLabel` in `@ax/memory`).
  */
-export function memoryText(row: { aboutText?: string; about?: string; relation: string; value: string }): string {
-  const { aboutText, about = '', value } = row;
-  const isPerson = PERSON.test(about);
-  const subject = aboutText ?? (isPerson ? '' : words(about));
+export function memoryText(row: { aboutText?: string; relation: string; value: string }): string {
+  const { aboutText: subject = '', value } = row;
   const relation = words(row.relation);
   if (AGENT.test(subject)) return upper(value);
   if (subject === '') return `${upper(relation)}: ${value}`;
@@ -59,9 +55,9 @@ export function memoryText(row: { aboutText?: string; about?: string; relation: 
     const text = toYou(value);
     return text !== value || YOU.test(text) || SENTENCE.test(text) ? upper(text) : `${upper(relation)}: ${text}`;
   }
-  // "You" in what another person said is that person.
-  if (startsWith(value, subject) || (YOU.test(value) && !isPerson)) return upper(value);
-  const isShort = value.trim().split(/\s+/, 5).length < 5;
+  if (startsWith(value, subject)) return upper(value);
+  // In "You live in Denver." about Bob, "you" is Bob, so that name stays before it. It is a sentence, however short.
+  const isShort = !YOU.test(value) && value.trim().split(/\s+/, 5).length < 5;
   return `${upper(subject)}${isShort ? ` ${relation}` : ''}: ${value}`;
 }
 

@@ -240,9 +240,14 @@ export function registerMemoryCorrection(
     const hidden = rementionedSlotRows(open, rows);
     const olds = ids.flatMap((id) => open.find((row) => row.id === id && !hidden.has(row)) ?? []);
     if (olds.length < ids.length) {
-      // The same words for a closed, a hidden, an unknown and another
-      // person's id.
-      throw invalid('every id must be a memory that is in use', MEMORY_CORRECT_HOOK);
+      // The same code and words for a closed, a hidden, an unknown and
+      // another person's id.
+      throw new PluginError({
+        code: 'not-in-use',
+        plugin: PLUGIN_NAME,
+        hookName: MEMORY_CORRECT_HOOK,
+        message: 'every id must be a memory that is in use',
+      });
     }
 
     const inSlot = new Map<string, ExportFact[]>();

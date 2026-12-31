@@ -243,9 +243,10 @@ export interface MemoryRememberOutput {
  *
  * Every id has to be a live memory the caller may change: open, and not one
  * that recall hides because its value was replaced or never right. If one isn't,
- * the call is refused `invalid-payload` and nothing is written. The refusal is
+ * the call is refused `not-in-use` and nothing is written. The refusal is
  * the same for a closed, a hidden, an unknown and another person's id, so it
- * tells nothing about who has what.
+ * tells nothing about who has what. A payload that is wrong itself is refused
+ * `invalid-payload`.
  *
  * - **With slots:** one new memory in each `(about, slot)`, and it takes the
  *   place of all that is live there. Those without a slot are closed by the

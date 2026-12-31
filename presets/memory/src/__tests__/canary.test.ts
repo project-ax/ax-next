@@ -1027,6 +1027,13 @@ describe('@ax/preset-memory canary', () => {
     expect(byId.get(acme.json.id as string)).toMatchObject({ until: expect.any(String), closedBy: globex.json.id });
     expect(byId.get(initechId)?.value).toBe('Initech');
     expect(byId.get(initechId)?.until).toBeUndefined();
+
+    // From a page read before that: it is told to look again. Text we can't store is another refusal.
+    const correct = (id: unknown, value: string) =>
+      apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/correct`, ALICE, { ids: [id], value });
+    expect(await correct(globex.json.id, 'Hooli')).toEqual({ status: 409, json: { error: 'memory-changed' } });
+    expect(await correct('no-such-memory', 'Hooli')).toEqual({ status: 409, json: { error: 'memory-changed' } });
+    expect(await correct(initechId, 'x'.repeat(8193))).toEqual({ status: 400, json: { error: 'invalid-memory-request' } });
   });
 
   it('the Memory pages over the real routes: sorted for whoever looks, and everything about one thing forgotten and brought back', async () => {

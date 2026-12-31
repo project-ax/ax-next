@@ -5447,6 +5447,20 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([]);
     });
 
+    it('says when a memory to correct is not in use any more, and nothing of the detail', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const state = {
+        calls: [] as Array<unknown>,
+        correctThrows: new PluginError({ code: 'not-in-use', plugin: '@ax/memory', message: 'memory m1 is closed' }),
+      };
+      registerFacts(state as never);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const { res, captured } = mkRes();
+      await h.correctFact(mkReq({ agentId: 'a1' }, goodCorrect), res);
+      expect(captured.statusCode).toBe(409);
+      expect(captured.body).toEqual({ error: 'memory-changed' });
+    });
+
     it('turns a correct invalid-payload into a 400, never echoing the detail', async () => {
       registerAuth({ id: 'u1', isAdmin: false });
       const state = {

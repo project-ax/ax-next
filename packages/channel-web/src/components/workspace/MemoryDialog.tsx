@@ -15,8 +15,11 @@ import {
   MEMORY_FIX_SAVE,
   MEMORY_FORGET_THIS,
   MEMORY_FORGET_THIS_FAILED,
+  MEMORY_FORGET_THIS_NOT_YOURS,
+  MEMORY_SAVE_CHANGED,
   MEMORY_SAVE_FAILED,
-  MEMORY_SAVE_REFUSED,
+  MEMORY_SAVE_NOT_YOURS,
+  MEMORY_SAVE_UNSTORABLE,
   memoryDialogField,
   memoryForgetThing,
   memoryOrigin,
@@ -28,7 +31,7 @@ export interface MemoryTarget {
   /** What is there now: the field starts with it. */
   text: string;
   /** What it came from. */
-  memories: { id: string; aboutText?: string; about?: string; relation: string; value: string; when: string; savedBy?: 'person' | 'agent' }[];
+  memories: { id: string; aboutText?: string; relation: string; value: string; when: string; savedBy?: 'person' | 'agent' }[];
   /** What it is about, when all of that can be forgotten at once. */
   thing?: { id: string; name: string };
 }
@@ -36,8 +39,16 @@ export interface MemoryTarget {
 /** A button doesn't wrap, and this one has 302 px on a phone. 30 characters took 340. */
 const NAME_ON_BUTTON = 20;
 
-/** Not in use any more, or not this person's to change any more. */
-const isRefusal = (err: unknown): boolean => err instanceof HttpError && [403, 404, 409].includes(err.status);
+const statusOf = (err: unknown): number | undefined => (err instanceof HttpError ? err.status : undefined);
+
+/** The agent isn't theirs any more, or not theirs to change. */
+const isNotTheirs = (err: unknown): boolean => [403, 404].includes(statusOf(err) ?? 0);
+
+function whyNotSaved(err: unknown): string {
+  if (isNotTheirs(err)) return MEMORY_SAVE_NOT_YOURS;
+  if (statusOf(err) === 409) return MEMORY_SAVE_CHANGED;
+  return statusOf(err) === 400 ? MEMORY_SAVE_UNSTORABLE : MEMORY_SAVE_FAILED;
+}
 
 export function MemoryDialog({
   agentName,
@@ -65,13 +76,14 @@ export function MemoryDialog({
   const [wasOpen, setWasOpen] = useState(false);
   const [words, setWords] = useState('');
   const [forgetting, setForgetting] = useState<'this' | 'thing' | null>(null);
-  const [forgetFailed, setForgetFailed] = useState(false);
+  /** Why the last thing that was asked for didn't work, a save or a Forget. */
+  const [failure, setFailure] = useState<string | null>(null);
   // By opening, not by `target`: a caller may build that anew at each draw, and somebody is typing.
   if (isOpen !== wasOpen) {
     setWasOpen(isOpen);
     setWords(target?.text ?? '');
     setForgetting(null);
-    setForgetFailed(false);
+    setFailure(null);
   }
 
   const { arm, disarm, landNow } = useLandOnOutcome(outcomeLine);
@@ -88,31 +100,39 @@ export function MemoryDialog({
   const notice = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // The buttons it is under may be the last thing in sight.
-    if (forgetFailed) notice.current?.scrollIntoView({ block: 'nearest' });
-  }, [forgetFailed]);
+    if (failure !== null) notice.current?.scrollIntoView({ block: 'nearest' });
+  }, [failure]);
 
   async function save() {
-    setForgetFailed(false);
-    await onSave(words.trim());
+    const at = closed.current;
+    setFailure(null);
+    try {
+      await onSave(words.trim());
+    } catch (err) {
+      // Said here, not by `FormDialog`: it would leave it there beside the next one, that of a Forget.
+      if (at === closed.current) setFailure(whyNotSaved(err));
+      return 'keep-open' as const;
+    }
     arm();
+    return undefined;
   }
 
   async function forget(what: 'this' | 'thing', run: () => Promise<void>) {
     const at = closed.current;
     setForgetting(what);
-    setForgetFailed(false);
-    const isDone = await run().then(
-      () => true,
-      () => false,
+    setFailure(null);
+    const why = await run().then(
+      () => null,
+      (err: unknown) => (isNotTheirs(err) ? MEMORY_FORGET_THIS_NOT_YOURS : MEMORY_FORGET_THIS_FAILED),
     );
     if (at !== closed.current) return;
-    if (isDone) {
+    if (why === null) {
       arm();
       onClose();
       return;
     }
     setForgetting(null);
-    setForgetFailed(true);
+    setFailure(why);
   }
 
   const typed = words.trim();
@@ -128,7 +148,6 @@ export function MemoryDialog({
       submitLabel={MEMORY_FIX_SAVE}
       submitDisabled={forgetting !== null || typed === '' || typed === target?.text.trim()}
       onSubmit={save}
-      errorMessage={(err) => (isRefusal(err) ? MEMORY_SAVE_REFUSED : MEMORY_SAVE_FAILED)}
       onClosed={landNow}
     >
       <Stack gap="md">
@@ -151,9 +170,9 @@ export function MemoryDialog({
             </Button>
           )}
         </Inline>
-        {forgetFailed && (
+        {failure !== null && (
           <Notice ref={notice} tone="danger">
-            {MEMORY_FORGET_THIS_FAILED}
+            {failure}
           </Notice>
         )}
       </Stack>

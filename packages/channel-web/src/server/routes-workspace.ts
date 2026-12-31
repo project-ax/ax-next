@@ -2472,7 +2472,9 @@ function connectorWriteRefused(res: RouteResponse, err: unknown): boolean {
  * Answer a refusal from `@ax/memory`, and say whether it was one. `forbidden`
  * (someone who may use the agent but not change its memory, or a co-owner of a
  * Just-me agent) is a 403, not a 404: the caller already passed
- * `agents:resolve`. The hook's own words stay on the server.
+ * `agents:resolve`. `not-in-use` (a memory to correct that was replaced or
+ * forgotten since the page was read, or never was the caller's: it doesn't say
+ * which) is a 409. The hook's own words stay on the server.
  */
 function memoryCallRefused(res: RouteResponse, err: unknown): boolean {
   if (!(err instanceof PluginError)) return false;
@@ -2482,6 +2484,10 @@ function memoryCallRefused(res: RouteResponse, err: unknown): boolean {
   }
   if (err.code === 'invalid-payload') {
     res.status(400).json({ error: 'invalid-memory-request' });
+    return true;
+  }
+  if (err.code === 'not-in-use') {
+    res.status(409).json({ error: 'memory-changed' });
     return true;
   }
   return false;

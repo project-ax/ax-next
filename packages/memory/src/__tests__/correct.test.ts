@@ -330,6 +330,17 @@ describe('memory:correct', () => {
       expect(ids(out).map((id) => saved.get(id)!.value)).toEqual(ids(out).map(() => left));
     });
 
+    // What reads "You …" about something else is shown with its label, each time it is corrected.
+    it('of a sentence that starts with "You", again and again', async () => {
+      const h = (harness = await makeMemoryHarness());
+      let at = await store(h, row('meetings', 'on Mondays', { about: 'harrow' }));
+      for (const day of ['Mondays', 'Tuesdays', 'Fridays']) {
+        const out = await h.correct({ ids: at, value: `Harrow: You meet them on ${day}.` });
+        expect(out.saved.map((one) => one.value)).toEqual([`You meet them on ${day}.`]);
+        at = ids(out);
+      }
+    });
+
     it("another member's name, on a shared agent", async () => {
       const h = (harness = await makeMemoryHarness(
         {},
@@ -374,17 +385,19 @@ describe('memory:correct', () => {
       expect((await h.recall({ activeOnly: true })).statements.map((one) => one.id).sort()).toEqual([good!, now!].sort());
       const before = await all(h);
 
-      const messages: string[] = [];
-      for (const bad of [forgotten!, replaced!, saidAgain!, neverRight!, foreign!, 'no-such-memory']) {
-        const refused: { code: string; message: string } = await h
-          .correct({ ids: [good!, bad], value: 'coffee' })
-          .then(() => expect.unreachable(), (err) => err);
-        expect(refused.code).toBe('invalid-payload');
-        messages.push(refused.message);
-        await expect(h.correct({ ids: [bad], value: 'coffee' })).rejects.toThrow(refused.message);
+      // All of it: what differs in one of them tells whose it is, or whether it was ever there.
+      const refusal = async (ids: string[]): Promise<string> => {
+        const err: unknown = await h.correct({ ids, value: 'coffee' }).then(() => expect.unreachable(), (e) => e);
+        expect(err).toMatchObject({ code: 'not-in-use', plugin: '@ax/memory', hookName: MEMORY_CORRECT_HOOK });
+        const { stack: _stack, ...rest } = Object.getOwnPropertyDescriptors(err as Error);
+        return JSON.stringify([String(err), rest]);
+      };
+      const unknown = await refusal(['no-such-memory']);
+      for (const [what, bad] of Object.entries({ forgotten, replaced, saidAgain, neverRight, foreign })) {
+        expect(unknown, what).not.toContain(bad!);
+        expect(await refusal([bad!]), what).toBe(unknown);
+        expect(await refusal([good!, bad!]), what).toBe(unknown);
       }
-      // Whose it is, or whether it was ever there, is not said.
-      expect(new Set(messages).size).toBe(1);
       expect(await all(h)).toEqual(before);
     });
 
@@ -450,7 +463,7 @@ describe('memory:correct', () => {
       h.correct({ ids: [old!], value: 'cocoa' }),
     ]);
     expect(first.status).toBe('fulfilled');
-    expect(second).toMatchObject({ status: 'rejected', reason: { code: 'invalid-payload' } });
+    expect(second).toMatchObject({ status: 'rejected', reason: { code: 'not-in-use' } });
     expect([...(await all(h)).values()].filter((one) => one.until === undefined).map((one) => one.value)).toEqual([
       'coffee',
     ]);

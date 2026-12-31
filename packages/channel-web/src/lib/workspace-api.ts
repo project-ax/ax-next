@@ -2155,7 +2155,8 @@ export const workspaceApi = {
    * Says what is right instead of the memories in `ids`. `saved` is the new
    * memory in place of them, or one for each thing they are about, and all
    * that `uncorrectMemory` needs. A label typed before the value is left out,
-   * so its `value` is what to show.
+   * so its `value` is what to show. A 409 means that one of them isn't in use
+   * any more.
    */
   correctMemory: (agentId: string, input: { ids: string[]; value: string }) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/correct`, {

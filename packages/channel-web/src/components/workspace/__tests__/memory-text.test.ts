@@ -57,11 +57,18 @@ describe('memoryText', () => {
     expect(read(aboutText, 'noted', value)).toBe(reads);
   });
 
-  it('what another person was told as "you" keeps their name', () => {
-    const row = { relation: 'lives_in', value: 'You live in Denver now.' };
-    expect(memoryText({ ...row, about: 'user:u2', aboutText: 'Bob Smith' })).toBe('Bob Smith: You live in Denver now.');
-    expect(memoryText({ ...row, about: 'user:u1', aboutText: 'you' })).toBe('You live in Denver now.');
-    expect(memoryText({ ...row, about: 'harrow', aboutText: 'Harrow' })).toBe('You live in Denver now.');
+  // Alice reads an agent that Bob uses too. Only what is about the reader may call them "you".
+  it.each([
+    ['Bob Smith', 'lives_in', 'You live in Denver.', 'Bob Smith: You live in Denver.'],
+    ['Bob Smith', 'has_pet', 'Your dog is called Miso', 'Bob Smith: Your dog is called Miso'],
+    ['Bob Smith', 'prefers', 'The user prefers short answers.', 'Bob Smith: The user prefers short answers.'],
+    ['Harrow', 'meetings', 'You meet them on Mondays.', 'Harrow: You meet them on Mondays.'],
+    ['Harrow', 'plan', 'you decide', 'Harrow plan: you decide'],
+    ['assistant', 'told_user', 'You asked for three hotels', 'You asked for three hotels'],
+    ['you', 'lives_in', 'You live in Denver.', 'You live in Denver.'],
+    ['you', 'has_pet', 'Your dog is called Miso', 'Your dog is called Miso'],
+  ])('"you" is only the reader in a memory about them: %s | %s | %s', (aboutText, relation, value, reads) => {
+    expect(read(aboutText, relation, value)).toBe(reads);
   });
 
   it('a value that starts with its subject is a sentence, whatever its capitals', () => {
@@ -92,11 +99,10 @@ describe('memoryText', () => {
     expect(read(aboutText, 'sells', 'flats')).toMatch(/sells: flats$/);
   });
 
-  it('without a name for the subject it uses the stored one, and never an id', () => {
-    expect(memoryText({ about: 'harbor_dental', relation: 'main_contact', value: 'Theo' })).toBe('Harbor dental main contact: Theo');
-    expect(memoryText({ about: 'user:u2', relation: 'lives_in', value: 'Boston' })).toBe('Lives in: Boston');
-    expect(memoryText({ about: 'user', relation: 'lives_in', value: 'Boston' })).toBe('Lives in: Boston');
-    expect(memoryText({ relation: 'lives_in', value: 'Boston' })).toBe('Lives in: Boston');
+  it('without a name for the subject there is none, and never its id', () => {
+    const row = { about: 'user:u2', relation: 'lives_in', value: 'Boston' };
+    expect(memoryText(row)).toBe('Lives in: Boston');
+    expect(memoryText({ ...row, value: 'You live in Boston.' })).toBe('Lives in: You live in Boston.');
   });
 
   it('markup is text like any other', () => {
