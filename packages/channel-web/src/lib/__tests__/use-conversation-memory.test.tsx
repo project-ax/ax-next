@@ -285,6 +285,20 @@ describe('useConversationMemory — the fix ledger', () => {
     await waitFor(() => expect(result.current.rows.map((r) => r.row.id)).toEqual(['b']));
   });
 
+  it('a read that still has the correction after its Undo doesn’t list it again', async () => {
+    const stream = controllableStream();
+    recall.mockResolvedValueOnce(page(st('a'), st('b')));
+    const { result } = mount();
+    await waitFor(() => expect(result.current.rows).toHaveLength(2));
+    const fix = fixOf(st('a'), 'e1', 'x');
+    act(() => result.current.recordFix(fix));
+    act(() => result.current.undoFix(fix));
+    recall.mockResolvedValueOnce(page(st('e1'), st('b'), st('c')));
+    stream.push({ kind: 'activity', state: 'recorded', statementIds: ['c'] });
+    await waitFor(() => expect(result.current.rows).toHaveLength(3));
+    expect(result.current.rows.map((r) => r.row.id)).toEqual(['c', 'a', 'b']);
+  });
+
   it('undoFix drops the entry and puts back the row the rail listed, not the caller’s copy', async () => {
     controllableStream();
     const listed = st('a', { value: 'Boston', sourceTurnId: 't1' });

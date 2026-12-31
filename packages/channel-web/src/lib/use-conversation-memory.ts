@@ -459,6 +459,7 @@ export function useConversationMemory({
       // Kept until a read has it, and then as it is there.
       pinned.current.add(fix.row.id);
       removed.current.delete(fix.row.id);
+      removed.current.add(fix.id);
       setRows(
         rowsRef.current.map((r) => {
           if (r.row.id !== fix.id) return r;
