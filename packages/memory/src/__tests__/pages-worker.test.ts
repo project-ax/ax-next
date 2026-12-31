@@ -145,6 +145,12 @@ async function ask(pass: StandIn, count: number): Promise<void> {
   for (let n = 0; n < count; n += 1) await pass.deps.ask(PROMPT);
 }
 
+/** It has made a call, and there is more to do. */
+async function goesOn(pass: StandIn): Promise<void> {
+  await ask(pass, 1);
+  pass.end(true);
+}
+
 type Memory = [says: string, page: string, thing?: string];
 const CUSTOMER = 'Customers and partners';
 const FELLSIDE: Memory[] = [
@@ -195,8 +201,7 @@ describe('its settings', () => {
   const make = (config: PagesConfig) => () => createPagesWorker(new HookBus(), config);
 
   it('names the hook of its model', () => {
-    expect(make({})().modelHook).toBe('llm:call:anthropic');
-    expect(make({ model: 'openrouter/some/model' })().modelHook).toBe('llm:call:openrouter');
+    expect(pagesSettings({ model: 'openrouter/some/model' }).modelHook).toBe('llm:call:openrouter');
     expect(DEFAULT_PAGES_MODEL).toBe('anthropic/claude-sonnet-5-6');
     // Without a bus, for the manifest.
     expect(pagesSettings({}).modelHook).toBe('llm:call:anthropic');
@@ -271,8 +276,9 @@ describe('when it runs', () => {
   it('counts the quiet time from the last change', async () => {
     vi.useFakeTimers();
     const o = office({ quietMs: 1000 });
-    for (let n = 0; n < 5; n += 1) {
-      o.worker.soon(o.from(ALICE));
+    for (const user of [ALICE, BOB, ALICE, BOB, CAROL]) {
+      o.worker.soon(o.from(user));
+      expect(vi.getTimerCount()).toBe(1);
       await vi.advanceTimersByTimeAsync(999);
     }
     expect(o.passes).toHaveLength(0);
@@ -333,13 +339,13 @@ describe('when it runs', () => {
     const o = office();
     o.worker.soon(o.from(ALICE));
     o.worker.now(o.from(ALICE));
-    (await o.pass(1)).end(true);
+    await goesOn(await o.pass(1));
     const second = await o.pass(2);
     expect(second.user).toBe(ALICE);
     expect(o.worker.state('a')).toBe('working');
     // Somebody else has changed something: it goes on, and they pay.
     o.worker.soon(o.from(BOB));
-    second.end(true);
+    await goesOn(second);
     const third = await o.pass(3);
     expect(third.user).toBe(BOB);
     third.end();
@@ -352,7 +358,7 @@ describe('when it runs', () => {
     o.worker.now(o.from(ALICE, 'a'));
     const first = await o.pass(1);
     o.worker.now(o.from(ALICE, 'b'));
-    first.end(true);
+    await goesOn(first);
     const second = await o.pass(2);
     expect(second.agent).toBe('b');
     second.end();
@@ -548,11 +554,12 @@ describe('a visit', () => {
 
   it.each<[string, Sorting, number, (pass: StandIn, at: number) => unknown]>([
     ['all is done', 'idle', 1, (pass) => pass.end()],
-    ['there was more', 'idle', 3, (pass, at) => pass.end(at < 2)],
+    ['there was more', 'idle', 3, (pass, at) => (at < 2 ? goesOn(pass) : pass.end())],
     ['the model is down', 'stopped', 1, (pass) => pass.fail(DOWN)],
     ['it answers, and then it is down', 'stopped', 1, (pass) => ask(pass, 3).then(() => pass.fail(DOWN))],
     ['it talks nonsense', 'stopped', 1, (pass) => ask(pass, 3).then(() => pass.fail(new Unusable('nothing')))],
     ['the day is used up', 'idle', 1, (pass) => ask(pass, 101).catch(pass.fail)],
+    ['there is more, and it made no call', 'idle', 1, (pass) => pass.end(true)],
     ['there is always more', 'idle', 3, (pass) => ask(pass, 40).then(() => pass.end(true)).catch(pass.fail)],
   ])('a page that reads again while it is sorted comes to an end: %s', async (_, state, passes, end) => {
     const o = office({ callsPerDay: 100 });
@@ -815,6 +822,39 @@ describe('someone who may not use the agent any more', () => {
     timers.mockRestore();
   });
 
+  it.each(['soon', 'now', 'visit'] as const)("their %s costs nobody else the pass that is planned, and doesn't bring it forward", async (start) => {
+    vi.useFakeTimers();
+    const o = office();
+    o.members.delete(BOB);
+    o.worker.soon(o.from(ALICE));
+    await vi.advanceTimersByTimeAsync(0);
+    o.worker[start](o.from(BOB));
+    await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+    expect(o.worker.state('a')).toBe('idle');
+    expect(o.passes).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(o.passes.map(({ user }) => user)).toEqual([ALICE]);
+  });
+
+  it.each(['soon', 'now', 'visit'] as const)('nor does their %s cost one that waits in line, and it is still working', async (start) => {
+    vi.useFakeTimers();
+    const o = office();
+    o.members.delete(BOB);
+    o.worker.now(o.from(ALICE, 'other'));
+    o.worker.now(o.from(ALICE));
+    await vi.advanceTimersByTimeAsync(0);
+    o.worker[start](o.from(BOB));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.resolveCalls).toEqual([ALICE, BOB]);
+    expect(o.worker.state('a')).toBe('working');
+    o.passes[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.passes.map(({ agent, user }) => [agent, user])).toEqual([
+      ['other', ALICE],
+      ['a', ALICE],
+    ]);
+  });
+
   it("someone else's change still gets its pass, and when it was due", async () => {
     vi.useFakeTimers();
     const o = office();
@@ -923,6 +963,22 @@ describe('someone who may not use the agent any more', () => {
     expect(o.worker.state('a')).toBe('idle');
   });
 
+  it('and what is planned for later holds no place in line because of them', async () => {
+    vi.useFakeTimers();
+    const o = office();
+    o.members.delete(BOB);
+    o.worker.now(o.from(ALICE, 'first'));
+    o.worker.soon(o.from(ALICE));
+    await vi.advanceTimersByTimeAsync(0);
+    o.worker.visit(o.from(BOB));
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    o.worker.now(o.from(ALICE, 'second'));
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    o.passes[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.passes.map(({ agent }) => agent)).toEqual(['first', 'second']);
+  });
+
   it('what is asked for while they are being refused is not lost', async () => {
     const o = office();
     o.members.delete(BOB);
@@ -1018,7 +1074,7 @@ describe('several who ask for the same agent', () => {
     const first = await o.pass(1);
     o.worker.soon(o.from(BOB));
     o.worker.soon(o.from(ALICE));
-    first.end(true);
+    await goesOn(first);
     expect((await o.pass(2)).user).toBe(ALICE);
   });
 });
@@ -1113,6 +1169,143 @@ describe('when the model does not work', () => {
       await until(() => o.worker.state(agent) !== 'working');
       expect(o.worker.state(agent)).toBe(at % 2 === 0 ? 'idle' : 'stopped');
     }
+  });
+});
+
+describe("a pass that doesn't get to its end", () => {
+  /** Alice's change waits, and Bob, who is about to use up his day, takes it over. His other agent has made so many calls. */
+  const takenOver = async (made: number, start: 'soon' | 'now' | 'visit') => {
+    vi.useFakeTimers();
+    const o = office({ callsPerDay: 100 });
+    o.worker.now(o.from(BOB, 'his'));
+    await vi.advanceTimersByTimeAsync(0);
+    o.worker.soon(o.from(ALICE));
+    o.worker[start](o.from(BOB));
+    await ask(o.passes[0]!, made);
+    return o;
+  };
+  const users = (o: { passes: StandIn[] }): string[] => o.passes.map(({ user }) => user);
+
+  it.each(['soon', 'now', 'visit'] as const)('never begins without calls: after a %s, it is for whoever asked before, when that was due', async (start) => {
+    const o = await takenOver(100, start);
+    o.passes[0]!.end();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+    expect(o.worker.state('a')).toBe('idle');
+    expect(users(o)).toEqual([BOB]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(users(o)).toEqual([BOB, ALICE]);
+  });
+
+  it.each(['soon', 'now', 'visit'] as const)("ends at the day's limit: after a %s, whoever asked before gets one of their own", async (start) => {
+    const o = await takenOver(99, start);
+    o.passes[0]!.end();
+    // One call is enough to begin with.
+    await vi.advanceTimersByTimeAsync(start === 'soon' ? 5 * MINUTE : 0);
+    expect(users(o)).toEqual([BOB, BOB]);
+    await ask(o.passes[1]!, 2).catch(o.passes[1]!.fail);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.worker.state('a')).toBe('idle');
+    // With the rest, like any change.
+    await vi.advanceTimersByTimeAsync(30 * MINUTE - 1);
+    expect(users(o)).toEqual([BOB, BOB]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(users(o)).toEqual([BOB, BOB, ALICE]);
+    o.passes[2]!.end();
+    await vi.advanceTimersByTimeAsync(24 * HOUR);
+    expect(users(o)).toHaveLength(3);
+  });
+
+  it('nor do they lose it when it went on once or twice before the limit', async () => {
+    const o = await takenOver(50, 'now');
+    o.passes[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    for (const calls of [20, 30]) {
+      await ask(o.passes.at(-1)!, calls);
+      o.passes.at(-1)!.end(true);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(users(o)).toEqual([BOB, BOB, BOB]);
+    expect(o.worker.state('a')).toBe('idle');
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    expect(users(o)).toEqual([BOB, BOB, BOB, ALICE]);
+  });
+
+  it('who was waiting for it still is, and theirs begins at once', async () => {
+    vi.useFakeTimers();
+    const o = office({ callsPerDay: 100 });
+    o.worker.now(o.from(ALICE, 'hers'));
+    o.worker.now(o.from(ALICE));
+    o.worker.visit(o.from(BOB));
+    await vi.advanceTimersByTimeAsync(0);
+    o.passes[0]!.end();
+    await ask(o.passes[1]!, 101).catch(o.passes[1]!.fail);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.passes.map(({ agent, user }) => [agent, user])).toEqual([
+      ['hers', ALICE],
+      ['a', BOB],
+      ['a', ALICE],
+    ]);
+  });
+
+  it("stops at somebody's own spend limit, which says nothing about the others", async () => {
+    vi.useFakeTimers();
+    const o = office();
+    o.worker.soon(o.from(ALICE));
+    o.worker.visit(o.from(BOB));
+    await vi.advanceTimersByTimeAsync(0);
+    o.answer = () => Promise.reject(new PluginError({ code: 'user-monthly-limit', plugin: 'llm', message: 'paused' }));
+    await ask(o.passes[0]!, 1).catch(o.passes[0]!.fail);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.worker.state('a')).toBe('stopped');
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    expect(users(o)).toEqual([BOB, ALICE]);
+    // Each failure uses up one person's request, so it is over when they all had theirs.
+    o.passes[1]!.fail(DOWN);
+    await vi.advanceTimersByTimeAsync(24 * HOUR);
+    expect(users(o)).toHaveLength(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('but gets to it for everyone who asked before it began', async () => {
+    vi.useFakeTimers();
+    const o = office();
+    o.worker.soon(o.from(ALICE));
+    o.worker.now(o.from(BOB));
+    await vi.advanceTimersByTimeAsync(0);
+    await goesOn(o.passes[0]!);
+    await vi.advanceTimersByTimeAsync(0);
+    o.passes.at(-1)!.end();
+    await vi.advanceTimersByTimeAsync(24 * HOUR);
+    expect(users(o)).toEqual([BOB, BOB]);
+  });
+
+  it('has more to do and made no call: the next one waits like a change', async () => {
+    vi.useFakeTimers();
+    const o = office();
+    o.worker.visit(o.from(ALICE));
+    await vi.advanceTimersByTimeAsync(0);
+    o.passes[0]!.end(true);
+    await vi.advanceTimersByTimeAsync(30 * MINUTE - 1);
+    expect(o.worker.state('a')).toBe('idle');
+    expect(o.passes).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(o.passes).toHaveLength(2);
+    // With a call it goes on at once.
+    await goesOn(o.passes[1]!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.passes).toHaveLength(3);
+  });
+
+  it('nor does anyone lose their request when it made no call', async () => {
+    vi.useFakeTimers();
+    const o = office();
+    o.worker.soon(o.from(ALICE));
+    o.worker.visit(o.from(BOB));
+    await vi.advanceTimersByTimeAsync(0);
+    o.passes[0]!.end(true);
+    o.members.delete(BOB);
+    await vi.advanceTimersByTimeAsync(30 * MINUTE);
+    expect(users(o)).toEqual([BOB, ALICE]);
   });
 });
 
@@ -1255,7 +1448,7 @@ describe('what a day allows', () => {
     expect(first.user).toBe(ALICE);
     // During a pass as well, and when there is more.
     o.worker.soon(o.from(BOB));
-    first.end(true);
+    await goesOn(first);
     const second = await o.pass(3);
     expect(second.user).toBe(ALICE);
     second.end();
@@ -1340,8 +1533,29 @@ describe('what a day allows', () => {
     o.passes[0]!.end();
     await vi.advanceTimersByTimeAsync(0);
     o.worker.soon(o.from(ALICE));
+    // Today that starts none, and takes nothing back.
+    o.worker.now(o.from(ALICE));
+    o.worker.visit(o.from(ALICE));
     await vi.advanceTimersByTimeAsync(5 * MINUTE);
     expect(o.passes).toHaveLength(2);
+  });
+
+  it('who was waiting when their calls ran out is not waiting the next day, and nothing starts by itself', async () => {
+    vi.useFakeTimers();
+    const o = office({ callsPerDay: 100 });
+    o.worker.now(o.from(ALICE, 'hers'));
+    o.worker.now(o.from(BOB, 'his'));
+    // One in line, one asked for during a pass.
+    o.worker.now(o.from(ALICE, 'in line'));
+    await vi.advanceTimersByTimeAsync(0);
+    o.worker.now(o.from(ALICE, 'his'));
+    await ask(o.passes[0]!, 100);
+    for (const pass of [...o.passes]) pass.end();
+    await vi.advanceTimersByTimeAsync(24 * HOUR);
+    o.worker.now(o.from(CAROL, 'another'));
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(o.passes.map(({ agent }) => agent)).toEqual(['hers', 'his', 'another']);
+    for (const agent of ['hers', 'his', 'in line']) expect(o.worker.state(agent)).toBe('idle');
   });
 });
 

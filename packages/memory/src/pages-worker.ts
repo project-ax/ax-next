@@ -54,8 +54,6 @@ export interface PagesConfig {
 export type Sorting = 'idle' | 'working' | 'stopped';
 
 export interface PagesWorker {
-  /** The `llm:call:*` hook it uses, for the manifest. */
-  readonly modelHook: string;
   /** Memory changed: sort when it has been quiet for a while. */
   soon(ctx: AgentContext): void;
   /** Someone has just saved something by hand: sort now. */
@@ -107,26 +105,36 @@ function badSetting(message: string): PluginError {
 /** Who asked. Not their whole context: a chat in a shared channel may read less than a pass has to. */
 type Person = Pick<AgentContext, 'userId' | 'logger'>;
 
+interface Ask {
+  by: Person;
+  /** When it has been quiet long enough after their change. Undefined: they are waiting for the pass. */
+  quietAt: number | undefined;
+}
+
 interface Pass {
   by: Person;
+  /** What the others had asked for when it began. It is for them too, if it gets to its end. */
+  others: Ask[];
   abort: AbortController;
   /** Never rejects. */
   over: Promise<void>;
 }
 
-/** `limit`: the person's calls for the day are used up. `refused`: they may not use the agent, so there was no pass. */
-type Ending = 'done' | 'more' | 'limit' | 'stopped' | 'refused';
+/**
+ * `stuck`: there is more to do, and it made no call. `limit`: the person's
+ * calls for the day are used up. `refused`: they may not use the agent, so
+ * there was no pass.
+ */
+type Ending = 'done' | 'more' | 'stuck' | 'limit' | 'stopped' | 'refused';
 
 interface Agent {
   readonly id: string;
   /**
-   * Who asked for a pass that hasn't begun, the last one at the end. `isNow`:
-   * they are waiting for it. One for each person, so that a refusal takes
-   * nothing from the others.
+   * Who asked for a pass that hasn't begun, the last one at the end. One for
+   * each person: a pass that comes to nothing uses up only the request of who
+   * paid for it.
    */
-  readonly asks: Map<string, { by: Person; isNow: boolean }>;
-  /** When it has been quiet long enough for the changes among them. */
-  quietAt: number;
+  readonly asks: Map<string, Ask>;
   timer: ReturnType<typeof setTimeout> | undefined;
   pass: Pass | undefined;
   /** Since the last pass began. What came during it, it may not have seen. */
@@ -172,7 +180,6 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
     const agent = agents.get(id) ?? {
       id,
       asks: new Map(),
-      quietAt: Number.POSITIVE_INFINITY,
       timer: undefined,
       pass: undefined,
       isChanged: false,
@@ -185,10 +192,11 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
     return agent;
   }
 
-  function want(agent: Agent, { userId, logger }: Person, isNow: boolean): void {
+  function want(agent: Agent, { userId, logger }: Person, quietAt?: number): void {
     const before = agent.asks.get(userId);
+    const isWaiting = before !== undefined && before.quietAt === undefined;
     agent.asks.delete(userId);
-    agent.asks.set(userId, { by: { userId, logger }, isNow: isNow || before?.isNow === true });
+    agent.asks.set(userId, { by: { userId, logger }, quietAt: isWaiting ? undefined : quietAt });
   }
 
   /**
@@ -197,27 +205,33 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
    */
   const payerOf = (agent: Agent): Person | undefined => [...agent.asks.values()].findLast(({ by }) => callsLeft(by) > 0)?.by;
 
-  const isAwaited = (agent: Agent): boolean => [...agent.asks.values()].some(({ isNow }) => isNow);
+  /** Does somebody wait who can pay? Another person's change must not start early for one who can't. */
+  const isAwaited = (agent: Agent): boolean => [...agent.asks.values()].some(({ by, quietAt }) => quietAt === undefined && callsLeft(by) > 0);
 
-  /** When its changes can start a pass. */
-  const dueAt = (agent: Agent): number => Math.max(agent.quietAt, agent.restedAt, agent.retryAt);
+  /** When its changes can start a pass. Never, if there are none. */
+  function dueAt(agent: Agent): number {
+    const quiet = [...agent.asks.values()].flatMap(({ quietAt }) => quietAt ?? []);
+    return quiet.length === 0 ? Number.POSITIVE_INFINITY : Math.max(agent.restedAt, agent.retryAt, ...quiet);
+  }
+
+  const startsAt = (agent: Agent): number => (isAwaited(agent) ? agent.retryAt : dueAt(agent));
 
   function askForNothing(agent: Agent): void {
     agent.asks.clear();
-    agent.quietAt = Number.POSITIVE_INFINITY;
     line.delete(agent);
   }
 
   /** In line, or a timer until it can be. During a pass neither: its end does this again. */
   function plan(agent: Agent): void {
-    if (agent.pass !== undefined || agent.asks.size === 0) return;
+    if (agent.pass !== undefined) return;
     clearTimeout(agent.timer);
     const join = (): void => {
       line.add(agent);
       startNext();
     };
-    const wait = (isAwaited(agent) ? agent.retryAt : dueAt(agent)) - time();
+    const wait = startsAt(agent) - time();
     if (wait <= 0) join();
+    else if (wait === Number.POSITIVE_INFINITY) askForNothing(agent);
     else {
       line.delete(agent);
       agent.timer = setTimeout(join, wait);
@@ -231,43 +245,49 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       const by = payerOf(agent);
       // Nothing is lost: the memories are still unsorted for the next change or visit.
       if (by === undefined) askForNothing(agent);
+      // Who was waiting for it has used up their day.
+      else if (startsAt(agent) > time()) plan(agent);
       else if (passes.size < MOST_PASSES && ![...passes].some((pass) => pass.by.userId === by.userId)) start(agent, by);
     }
   }
 
   function start(agent: Agent, by: Person): void {
     const abort = new AbortController();
-    const pass: Pass = { by, abort, over: Promise.resolve() };
+    const pass: Pass = { by, others: [], abort, over: Promise.resolve() };
     passes.add(pass);
     agent.pass = pass;
-    pass.over = run(agent, by, abort.signal).then((ending) => {
+    pass.over = run(agent, pass).then((ending) => {
       passes.delete(pass);
       agent.pass = undefined;
-      if (!abort.signal.aborted) finish(agent, by, ending);
+      if (!abort.signal.aborted) finish(agent, pass, ending);
       startNext();
     });
   }
 
-  function finish(agent: Agent, by: Person, ending: Ending): void {
+  function finish(agent: Agent, { by, others }: Pass, ending: Ending): void {
+    const now = time();
     if (ending !== 'refused') {
-      const now = time();
       agent.restedAt = now + restMs;
       agent.isDone = ending === 'done';
       agent.isStopped = ending === 'stopped';
       if (agent.isStopped) agent.retryAt = now + RETRY_MS;
     }
-    if (ending === 'more') {
-      // As if they had asked before everyone who did during the pass.
+    if (ending !== 'done') {
+      // As if they had asked again before everyone who did during the pass.
       const during = [...agent.asks.values()];
-      agent.asks.clear();
-      want(agent, by, true);
-      for (const { by: other, isNow } of during) want(agent, other, isNow);
+      for (const other of others) want(agent, other.by, other.quietAt);
+      if (ending === 'more') want(agent, by);
+      // The day's limit wouldn't end a chain of these.
+      if (ending === 'stuck') want(agent, by, now);
+      for (const other of during) want(agent, other.by, other.quietAt);
     }
     plan(agent);
   }
 
   /** One pass. Never rejects. */
-  async function run(agent: Agent, by: Person, signal: AbortSignal): Promise<Ending> {
+  async function run(agent: Agent, pass: Pass): Promise<Ending> {
+    const { by } = pass;
+    const { signal } = pass.abort;
     const ctx = makeAgentContext({ sessionId: 'memory-pages', agentId: agent.id, userId: by.userId, logger: by.logger });
     const began = time();
     let calls = 0;
@@ -318,11 +338,13 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
         if (error instanceof PluginError && (error.code === 'forbidden' || error.code === 'not-found')) return 'refused';
         throw error;
       }
+      pass.others = [...agent.asks.values()].filter((other) => other.by.userId !== by.userId);
       askForNothing(agent);
       agent.isChanged = false;
       const { more, filed, written } = await sortPages(bus, ctx, access, { ask, callsLeft: callsLeft(by), now: clock, signal });
       log('info', 'memory_pages_pass', { calls, filed, written, ms: time() - began });
-      return more ? 'more' : 'done';
+      if (!more) return 'done';
+      return calls > 0 ? 'more' : 'stuck';
     } catch (error) {
       if (signal.aborted) return 'stopped';
       if (error instanceof PluginError && error.code === DAY_LIMIT) {
@@ -337,16 +359,13 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
   }
 
   return {
-    modelHook,
-
     soon(ctx) {
       const agent = agentOf(ctx);
       if (agent === undefined) return;
       agent.isChanged = true;
       const now = time();
       // In line for its changes, it keeps its place.
-      if (!line.has(agent) || dueAt(agent) > now) agent.quietAt = now + quietMs;
-      want(agent, ctx, false);
+      want(agent, ctx, line.has(agent) && dueAt(agent) <= now ? now : now + quietMs);
       plan(agent);
     },
 
@@ -355,7 +374,7 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       if (agent === undefined) return;
       agent.isChanged = true;
       if (callsLeft(ctx) < 1) return;
-      want(agent, ctx, true);
+      want(agent, ctx);
       plan(agent);
     },
 
@@ -364,7 +383,7 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       if (agent === undefined || agent.pass !== undefined || callsLeft(ctx) < 1) return;
       const wouldDoNothing = agent.isDone && !agent.isChanged && time() < agent.restedAt;
       if (wouldDoNothing) return;
-      want(agent, ctx, true);
+      want(agent, ctx);
       plan(agent);
     },
 
