@@ -88,6 +88,19 @@ export const conversationAnswers: Answers = {
   [`POST /api/workspace/agents/${JUNIPER}/memory/recall`]: { statements: [], degraded: [] } satisfies FactMemoryPage,
 };
 
+/** The same chat, after memory has picked up a few things from it. */
+export const learnedAnswers: Answers = {
+  ...conversationAnswers,
+  [`POST /api/workspace/agents/${JUNIPER}/memory/recall`]: {
+    statements: [
+      { id: 'memory-price', about: 'Scheduling page', relation: 'price', value: 'not final yet', when: ago(18), sourceTurnId: 'turn-3' },
+      { id: 'memory-notes', about: 'Launch email', relation: 'follows', value: 'the notes from the Tuesday review, with everyone’s comments', when: ago(20), sourceTurnId: 'turn-1' },
+      { id: 'memory-first', about: 'Launch email', relation: 'goes_first_to', value: 'people who asked for updates', when: ago(18), sourceTurnId: 'turn-3' },
+    ],
+    degraded: [],
+  } satisfies FactMemoryPage,
+};
+
 export const emptyChatAnswers: Answers = {
   [`GET /api/workspace/agents/${JUNIPER}`]: { ...quietAgent(JUNIPER), past: [], latest: null } satisfies AgentDetail,
 };
