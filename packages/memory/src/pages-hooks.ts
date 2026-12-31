@@ -103,15 +103,21 @@ function wentWith(row: ExportFact, named: ExportFact): boolean {
   return Date.parse(row.until!) >= at && Date.parse(row.recordedAt) <= at && isCopyOf(row, named);
 }
 
-/** One Forget closes what it opens again in calls right after each other. Two Forgets of a person are further apart. */
-const ONE_FORGET_MS = 5_000;
+/**
+ * How far apart the ends of what one Forget took can be. A second is enough:
+ * its calls follow each other directly. What a person does takes longer, also
+ * after the Undo of a correction, which ends the new value like a forgotten
+ * one: its answer has to arrive before anyone can press Forget.
+ */
+const ONE_FORGET_MS = 1_000;
 
 /**
  * What the Undo of `named` brings back: all that the Forget pressed on it took.
  * If `named` had been replaced, that was not itself but what says the same, and
- * its own end says nothing about when. So this goes by the others: a Forget
- * leaves none in use, so what was forgotten before the newest of them was saved
- * had its own Forget. So had what was forgotten a while before the rest.
+ * its own end says nothing about when. So this goes by the others. A Forget
+ * leaves none in use, so if one is, there is nothing to bring back, and what was
+ * forgotten before the newest of them was saved had its own Forget. So had what
+ * was forgotten a while before the rest.
  *
  * Of several Forgets like that it is the last one: nothing tells which was meant.
  */
@@ -121,6 +127,7 @@ export function takenWith(named: ExportFact, rows: readonly ExportFact[]): Expor
   const end = (row: ExportFact): number => Date.parse(row.until!);
   const by = isGone ? end(named) : Infinity;
   const same = rows.filter((row) => isCopyOf(row, named) && Date.parse(row.recordedAt) <= by);
+  if (!isGone && same.some((row) => row.until === undefined)) return [];
   const newest = Math.max(...same.map((row) => Date.parse(row.recordedAt)));
   const gone = same.filter((row) => isForgotten(row) && end(row) >= newest);
   const at = isGone ? by : Math.max(...gone.map(end));

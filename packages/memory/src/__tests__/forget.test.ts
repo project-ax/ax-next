@@ -491,6 +491,29 @@ describe('Undo puts everything back the way it was', () => {
     expect(statements.find((s) => s.id === older)!.closure).toBe('retracted');
   });
 
+  // What the Undo of a correction takes back is stored like a forgotten memory, and here it says the same.
+  it.each([2, 4, 6])('a correction taken back %i seconds before the Forget stays taken back', async (seconds) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const h = (harness = await makeMemoryHarness());
+      const old = await lives(h, 'Boston', 1);
+      vi.advanceTimersByTime(60_000);
+      const fixed = await h.correct({ ids: [old], value: 'Boston, Lincolnshire' });
+      vi.advanceTimersByTime(3_000);
+      await h.uncorrect(undoOf(fixed));
+      const before = await history(h);
+      vi.advanceTimersByTime(seconds * 1_000);
+
+      await h.forget({ ids: [old] });
+      vi.advanceTimersByTime(3_000);
+      expect(await h.unforget({ ids: [old] })).toEqual({ restored: [old] });
+      expect(await active(h)).toEqual(['Boston']);
+      expect(await history(h)).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // The page still shows a memory that something newer has replaced since. Its
   // Forget takes the one that says it again, so its Undo has to bring that back.
   describe('also when the memory it was pressed on had been replaced', () => {
@@ -596,6 +619,10 @@ describe('Undo puts everything back the way it was', () => {
         await h.forget({ ids });
         minute();
         expect(await h.unforget({ ids })).toEqual({ restored: ids });
+        expect(await history(h)).toEqual(before);
+
+        // Now the last one forgotten is the other one.
+        expect(await h.unforget({ ids })).toEqual({ restored: [] });
         expect(await history(h)).toEqual(before);
       } finally {
         vi.useRealTimers();
