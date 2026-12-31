@@ -6,10 +6,12 @@ import {
   checkedTyped,
   fileNew,
   foldName,
+  movedOut,
   newestFirst,
   placesIn,
   shown,
   toWriteFrom,
+  usedIn,
   workIn,
   written,
   type Home,
@@ -17,8 +19,8 @@ import {
   type PageThing,
   type Written,
 } from './pages-doc.js';
-import { allIn, nameStands, ownIn, wasTakenFrom } from './pages-names.js';
-import { PAGES_GONE, startPass, withNames, type Pass, type PassDeps } from './pages-pass.js';
+import { allIn, isOutdated, nameStands, ownIn, wasTakenFrom } from './pages-names.js';
+import { movable, PAGES_GONE, startPass, withNames, type Pass, type PassDeps } from './pages-pass.js';
 import {
   askEach,
   asidePrompt,
@@ -91,7 +93,9 @@ const PLANT_PAGE = { id: '', name: 'Office plant', sentences: [{ text: 'The offi
  * end has given at least one of them a place, or checked one a person typed. Or
  * something went from a thing while it was written, and it is to be written again.
  * That takes a new change each time. Or the check cost a thing its name. The next
- * pass parts it before anything else, and then it has none to lose.
+ * pass parts it before anything else, and then it has none to lose. Or a thing
+ * whose name is out of date became ready to be moved during the pass. That takes
+ * a change too, or a memory has left it, which doesn't come back.
  *
  * The counts are for the log: memories with a new place, and things written.
  */
@@ -119,14 +123,13 @@ async function sortAll(pass: Pass): Promise<void> {
   if (named.length > MOST_NEW) pass.more = true;
 
   const { onPage, offPage, passed } = await check(pass, named.slice(0, MOST_NEW), typed);
-  await file(pass, await homesFor(pass, onPage));
-  await putAside(pass, offPage);
+  await putAside(pass, [...offPage, ...(await fileOnPages(pass, onPage))]);
 
-  const left = workIn(pass.doc, pass.rows);
+  const left = { ...workIn(pass.doc, pass.rows), toMove: toBeMoved(pass).map(({ id }) => id) };
   // What was private took a word of its thing's name along. Until the next pass that is on no page, and somebody has just
   // corrected a line of it.
-  if (left.toPart.length > 0) pass.more = true;
-  const toWrite = new Set(left.toWrite);
+  if (left.toPart.length > 0 || left.toMove.length > 0) pass.more = true;
+  const toWrite = new Set(left.toWrite.filter((id) => !left.toMove.includes(id)));
   const others = pass.doc.things.filter((thing) => !toWrite.has(thing.id) && ownIn(thing).some((id) => passed.has(id)));
   // A few at a time. What a pass has written when it stops, no other looks at.
   for (const things of chunksOf([...others.map(({ id }) => id), ...toWrite], THINGS_TO_LOOK_AT)) {
@@ -149,15 +152,40 @@ function chunksOf<T>(list: readonly T[], most: number, sizeOf: (one: T) => numbe
   return chunks;
 }
 
+/**
+ * These get a place, and with them all that is in the things whose name is out of
+ * date. After the check: what a person typed can say the name too, unless it is
+ * private. Those of search only that lose their thing with it are the answer.
+ */
+async function fileOnPages(pass: Pass, onPage: readonly ExportFact[]): Promise<ExportFact[]> {
+  const { rows } = pass;
+  const named = (ids: readonly string[]): string[] => withNames(ids, rows, pass.who.labels);
+  const things = toBeMoved(pass);
+  const toMove = things.map(({ id }) => id);
+  // They aren't asked about again whether they may show.
+  const homeless = new Set([...onPage.map(({ id }) => id), ...named(things.flatMap((thing) => usedIn(thing, rows)))]);
+  // Only this pass sees it like that. In the document they leave their thing when they have a new home.
+  pass.doc = movedOut(pass.doc, toMove, () => true, rows);
+  await file(pass, await homesFor(pass, notesOf(pass, newestFirst([...homeless], rows))), toMove);
+  const placed = new Set(placesIn(pass.doc));
+  return notesOf(pass, named(things.flatMap(({ aside }) => aside)).filter((id) => rows.live.has(id) && !placed.has(id)));
+}
+
+/** The things whose name is out of date, and that this pass can do something about. */
+function toBeMoved(pass: Pass): PageThing[] {
+  return movable(pass.doc, workIn(pass.doc, pass.rows).toMove, pass.rows, pass.who.labels);
+}
+
 function notesOf(pass: Pass, ids: readonly string[]): ExportFact[] {
   return ids.map((id) => pass.rows.all.get(id)!);
 }
 
-async function file(pass: Pass, homes: ReadonlyMap<string, Home>): Promise<void> {
-  if (homes.size === 0) return;
+async function file(pass: Pass, homes: ReadonlyMap<string, Home>, toMove: readonly string[] = []): Promise<void> {
+  if (homes.size === 0 && toMove.length === 0) return;
   await pass.save((doc) => {
-    const next = fileNew(doc, homes, pass.rows);
-    pass.filed += placesIn(next).length - placesIn(doc).length;
+    const before = movedOut(doc, toMove, (id) => homes.has(id), pass.rows);
+    const next = fileNew(before, homes, pass.rows);
+    pass.filed += placesIn(next).length - placesIn(before).length;
     return next;
   });
 }
@@ -292,15 +320,19 @@ function withReplaced(
 }
 
 /**
- * The things a note can go to: all that show. One with nothing of its own live is
+ * The things a note can go to: all that show, under a name that isn't out of date. One with nothing of its own live is
  * on no page and only waits. When something was taken away from it, its name can
  * hold a forgotten word, and a model must not read that. What went there would
  * also be sorted twice, because then its name no longer stands.
  */
 function thingsOnOffer(pass: Pass): PageThing[] {
   const { rows } = pass;
+  const undone = new Set(pass.doc.undone);
   return pass.doc.things.filter(
-    (thing) => shown(thing, rows) !== undefined && (ownIn(thing).some((id) => rows.live.has(id)) || !wasTakenFrom(thing, rows)),
+    (thing) =>
+      shown(thing, rows) !== undefined &&
+      (ownIn(thing).some((id) => rows.live.has(id)) || !wasTakenFrom(thing, rows)) &&
+      !isOutdated(thing, rows, undone),
   );
 }
 

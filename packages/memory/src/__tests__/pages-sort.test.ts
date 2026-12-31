@@ -162,6 +162,18 @@ function asker(h: MemoryHarness, ctx: AgentContext): PassDeps['ask'] {
   };
 }
 
+/** Runs this once, while the first call of the step is out. */
+const during = (step: Step, run: () => Promise<void>): Say => {
+  let ran = false;
+  return async (asked) => {
+    if (asked.step === step && !ran) {
+      ran = true;
+      await run();
+    }
+    return undefined;
+  };
+};
+
 /** Refuses each prompt of this step with one of these values in it. */
 const refusing =
   (step: Step, bad: Iterable<string>): Say =>
@@ -436,6 +448,300 @@ describe('a name that may tell', () => {
     expect(w.asked(calls).map(({ step }) => step)).toEqual(['check', 'home', 'group', 'topic', 'write']);
     for (const { user } of w.asked(calls)) expect(user).not.toContain('takeover');
     expect(await w.places()).toMatchObject({ Priya: 'Harrow', 'a takeover': '' });
+  });
+});
+
+describe('a name from what a person corrected', () => {
+  const JOB = 'Pellworth Labs';
+  const NEW_JOB = 'You work at Brindle and Moss.';
+  const YOU = 'About you';
+  const me = `user:${ALICE}`;
+  /** Their job gave the thing its name, and something else is in there too. */
+  const atWork = async (...more: Memory[]) => {
+    const w = await world([
+      ...FELLSIDE,
+      [`${me} | works_at | ${JOB}`, YOU, JOB, { slot: 'works_at' }],
+      [`${me} | commute | by bike`, YOU, JOB],
+      ...more,
+    ]);
+    await w.sort();
+    w.know(NEW_JOB, { page: YOU, thing: 'Brindle and Moss' });
+    w.know('by bike', { page: YOU, thing: 'Getting around' });
+    return w;
+  };
+  const names = async (w: Awaited<ReturnType<typeof world>>): Promise<string[]> => (await w.doc())!.things.map(({ name }) => name);
+  const isQuiet = async (w: Awaited<ReturnType<typeof world>>): Promise<void> => {
+    const calls = w.calls();
+    expect(await w.sort()).toEqual({ more: false, filed: 0, written: 0 });
+    expect(w.calls()).toBe(calls);
+  };
+
+  it('goes with the next pass, and until its memories have a new place the page stays as it is', async () => {
+    const w = await atWork();
+    await w.correct([JOB], NEW_JOB);
+    const before = await w.page();
+    expect(before[JOB]).toEqual([NEW_JOB, 'About by bike.']);
+    const seen: Record<string, string[]>[] = [];
+    w.say = async ({ step }) => {
+      if (step !== 'write') seen.push(await w.page());
+      return undefined;
+    };
+    const calls = w.calls();
+    expect(await w.sort()).toMatchObject({ more: false });
+    // Only what was typed is checked: the others were.
+    expect(w.asked(calls)[0]).toMatchObject({ step: 'check', values: [NEW_JOB] });
+    expect(w.steps(calls).filter((step) => step === 'check')).toHaveLength(1);
+    expect(seen).toEqual(['check', 'home', 'group', 'topic'].map(() => before));
+    expect(await w.page()).toEqual({ Fellside: ['About March.', 'About Maria.'], 'Brindle and Moss': [`About ${NEW_JOB}.`], 'Getting around': ['About by bike.'] });
+    expect(JSON.stringify(await w.doc())).not.toContain('Pellworth');
+    for (const { step, user } of w.asked(calls)) if (step !== 'check') expect(user, step).not.toContain('Pellworth');
+    await isQuiet(w);
+  });
+
+  it('also when all else was done before', async () => {
+    const w = await atWork();
+    const out = await w.correct([JOB], NEW_JOB);
+    // Checked and written by a pass that didn't look at the name.
+    await w.edit((now) => ({ ...now, typed: now.typed.filter((id) => id !== out.saved[0]!.id) }));
+    expect(workIn((await w.doc())!, await w.rows())).toMatchObject({ fresh: [], typed: [], toPart: [], toWrite: [] });
+    expect(await w.sort()).toMatchObject({ more: false, written: 2 });
+    expect(await names(w)).toEqual(['Fellside', 'Brindle and Moss', 'Getting around']);
+    await isQuiet(w);
+  });
+
+  it.each<[why: string, more: Memory[], text: string]>([
+    ['the new words have it', [], 'You work at Pellworth Labs in Leeds.'],
+    ['another memory there says it', [[`${me} | laptop | from Pellworth Labs`, YOU, JOB]], NEW_JOB],
+    ['the agent told it there', [['assistant | told_user | Pellworth Labs is closed on Friday', YOU, JOB]], NEW_JOB],
+  ])('stays when %s', async (_why, more, text) => {
+    const w = await atWork(...more);
+    w.know(text, { page: YOU, thing: JOB });
+    await w.correct([JOB], text);
+    const { id } = (await w.doc())!.things.find(({ name }) => name === JOB)!;
+    await w.sort();
+    expect((await w.doc())!.things.find(({ name }) => name === JOB)?.id).toBe(id);
+    await isQuiet(w);
+  });
+
+  it('that says who it is about stays when a sentence about them is corrected', async () => {
+    const w = await world([
+      ['theo brandt | role | on your team', PERSON, 'Theo Brandt'],
+      ['theo brandt | prefers | written questions', PERSON, 'Theo Brandt'],
+    ]);
+    await w.sort();
+    w.know('He likes a call better.', { page: PERSON, thing: 'Theo Brandt' });
+    await w.correct(['written questions'], 'He likes a call better.');
+    await w.sort();
+    expect(await w.page()).toEqual({ 'Theo Brandt': ['About on your team.', 'He likes a call better.'] });
+  });
+
+  it('goes though one for search only says it, which stays for search only and is not asked about again', async () => {
+    const w = await atWork([`${me} | sick_leave | ill, and Pellworth Labs knows`, 'private', JOB]);
+    expect((await w.places())['ill, and Pellworth Labs knows']).toBe(`${JOB}: aside`);
+    await w.correct([JOB], NEW_JOB);
+    const calls = w.calls();
+    await w.sort();
+    expect(await names(w)).toEqual(['Fellside', 'Brindle and Moss', 'Getting around']);
+    expect((await w.places())['ill, and Pellworth Labs knows']).toMatch(/^loose$|: aside$/);
+    expect(w.asked(calls).filter(({ step, values }) => step === 'check' && values.length > 1)).toEqual([]);
+    await isQuiet(w);
+  });
+
+  it('goes when what was typed is private, and that is on no page', async () => {
+    const w = await atWork();
+    w.know(NEW_JOB, { page: 'private' });
+    await w.correct([JOB], NEW_JOB);
+    while ((await w.sort()).more);
+    expect(await w.page()).toEqual({ Fellside: ['About March.', 'About Maria.'], 'Getting around': ['About by bike.'] });
+    expect(JSON.stringify(await w.doc())).not.toContain('Pellworth');
+    await isQuiet(w);
+  });
+
+  it('with a model that is down the page stays as it is', async () => {
+    const w = await atWork();
+    await w.correct([JOB], NEW_JOB);
+    const before = await w.page();
+    for (const down of ['check', 'home', 'group', 'topic'] as const) {
+      w.say = ({ step }) => {
+        if (step === down) throw TIMES;
+        return undefined;
+      };
+      await expect(w.sort()).rejects.toThrow(TIMES);
+      expect(await w.page(), down).toEqual(before);
+    }
+    w.say = undefined;
+    await w.sort();
+    expect(await names(w)).toEqual(['Fellside', 'Brindle and Moss', 'Getting around']);
+  });
+
+  it.each(['the agent’s fix', 'a fix that a person made in the chat'])('goes after %s', async (who) => {
+    const w = await atWork();
+    const statement = { about: me, relation: 'works_at', value: NEW_JOB, when: new Date(Date.now()).toISOString(), slot: 'works_at', ownerUserId: ALICE };
+    if (who === 'the agent’s fix') await engineRecord(w.h.bus, w.ctx, [{ ...statement, provenance: 'agent' }]);
+    else await engineRecord(w.h.bus, w.ctx, [{ ...statement, provenance: 'human' }]);
+    expect(Object.keys(await w.page())).toContain(JOB);
+    expect(await w.sort()).toMatchObject({ more: false });
+    expect(await w.page()).toMatchObject({ 'Brindle and Moss': [`About ${NEW_JOB}.`], 'Getting around': ['About by bike.'] });
+    expect(JSON.stringify(await w.doc())).not.toContain('Pellworth');
+    await isQuiet(w);
+  });
+
+  it('stays when that fix says the word too, though the new memory has no place yet', async () => {
+    const w = await atWork();
+    const value = 'Pellworth Labs, in the Leeds office';
+    await w.add([`${me} | desk | upstairs`, YOU, JOB]);
+    await w.sort();
+    w.know(value, { page: YOU, thing: JOB });
+    await engineRecord(w.h.bus, w.ctx, [
+      { about: me, relation: 'works_at', value, when: new Date(Date.now()).toISOString(), slot: 'works_at', ownerUserId: ALICE, provenance: 'agent' },
+    ]);
+    const { id } = (await w.doc())!.things.find(({ name }) => name === JOB)!;
+    await w.sort();
+    expect((await w.doc())!.things.find(({ name }) => name === JOB)?.id).toBe(id);
+    expect((await w.places())[value]).toBe(JOB);
+  });
+
+  it('takes what the agent told there along', async () => {
+    const w = await atWork(['assistant | told_user | the bus is late', YOU, JOB]);
+    await w.correct([JOB], NEW_JOB);
+    expect((await w.places())['the bus is late']).toBe(`${JOB}: told`);
+    w.know('the bus is late', { page: YOU, thing: 'Getting around' });
+    await w.sort();
+    expect((await w.places())['the bus is late']).toBe('Getting around: told');
+    await isQuiet(w);
+  });
+
+  it('is offered for nothing new when nothing in it shows', async () => {
+    const w = await world([...FELLSIDE, [`${me} | works_at | ${JOB}`, YOU, JOB, { slot: 'works_at' }]]);
+    await w.sort();
+    w.know(NEW_JOB, { page: 'private' });
+    await w.correct([JOB], NEW_JOB);
+    await w.sort();
+    const calls = w.calls();
+    await w.add([`${me} | commute | by bike`, YOU, 'Getting around']);
+    await w.sort();
+    expect(w.steps(calls)).toContain('home');
+    for (const { user } of w.asked(calls)) expect(user).not.toContain('Pellworth');
+  });
+
+  it('stays over what the pass has no calls for, and the next one goes on with it', async () => {
+    const many = Array.from({ length: 90 }, (_, n): Memory => [`${me} | habit_${n} | habit ${n}`, YOU, JOB]);
+    const w = await atWork(...many);
+    for (const n of many.keys()) w.know(`habit ${n}`, { page: YOU, thing: 'Habits' });
+    await w.correct([JOB], NEW_JOB);
+    const inIt = async (): Promise<number> => Object.values(await w.places()).filter((place) => place === JOB).length;
+    let passes = 0;
+    for (let more = true; more; passes += 1) {
+      const had = await inIt();
+      ({ more } = await w.sort({ callsLeft: 40 }));
+      expect(await inIt()).toBeLessThan(had);
+      expect(workIn((await w.doc())!, await w.rows()).fresh).toEqual([]);
+    }
+    expect(passes).toBeGreaterThan(1);
+    expect(await names(w)).toEqual(['Fellside', 'Brindle and Moss', 'Habits', 'Getting around']);
+    await isQuiet(w);
+  });
+
+  it('that could go only when the pass was half through goes with the next, and nothing is written for it', async () => {
+    const w = await atWork();
+    // One sentence on both, so the other one waits to be written again.
+    const ids = [await w.idOf(JOB), await w.idOf('by bike')];
+    await w.edit((now) => ({ ...now, things: now.things.map((one) => (one.name === JOB ? { ...one, sentences: [{ text: 'You cycle to work.', ids }] } : one)) }));
+    await w.correct([JOB], NEW_JOB);
+    await w.add(['quill | launch | in May', PROJECT, 'Quill']);
+    let other: MemoryCorrectOutput | undefined;
+    w.say = async ({ step }) => {
+      if (step === 'check' && other === undefined) other = await w.correct(['by bike'], 'You take the tram.');
+      if (step === 'topic') await w.undo(other!);
+      return undefined;
+    };
+    const calls = w.calls();
+    expect(await w.sort()).toMatchObject({ more: true });
+    expect(await names(w)).toContain(JOB);
+    expect(w.asked(calls).filter(({ step }) => step === 'write').flatMap(({ things }) => things)).toEqual(['Quill']);
+    w.say = undefined;
+    expect(await w.sort()).toMatchObject({ more: false });
+    expect(await names(w)).toEqual(['Fellside', 'Quill', 'Brindle and Moss', 'Getting around']);
+    await isQuiet(w);
+  });
+
+  it('stays after a chat has learned something newer: nobody said that it was wrong', async () => {
+    const w = await atWork();
+    await w.add([`${me} | works_at | Corvane Systems`, YOU, JOB, { slot: 'works_at' }]);
+    await w.sort();
+    expect(await w.page()).toMatchObject({ [JOB]: ['About by bike.', 'About Corvane Systems.'] });
+  });
+
+  describe('and Undo', () => {
+    it('before the pass, everything is as it was', async () => {
+      const w = await atWork();
+      const before = await w.page();
+      await w.undo(await w.correct([JOB], NEW_JOB));
+      expect(await w.page()).toEqual(before);
+      await isQuiet(w);
+    });
+
+    it('during any step of it, the old one is back, and the new name nowhere', async () => {
+      for (const when of ['check', 'home', 'group', 'topic', 'write'] as const) {
+        const w = await atWork();
+        const out = await w.correct([JOB], NEW_JOB);
+        w.say = during(when, () => w.undo(out));
+        await w.sort();
+        if (when !== 'write') expect((await w.page())[JOB], when).toEqual([`About ${JOB}.`, 'About by bike.']);
+        w.say = undefined;
+        while ((await w.sort()).more);
+        expect(JSON.stringify(await w.page()), when).toContain(`About ${JOB}.`);
+        expect(JSON.stringify(await w.doc()), when).not.toContain('Brindle');
+        await isQuiet(w);
+      }
+    });
+
+    it('after it, the old one has its name again with the next pass, and corrected once more the new one has', async () => {
+      const w = await atWork();
+      for (let round = 0; round < 2; round += 1) {
+        const out = await w.correct([JOB], NEW_JOB);
+        await w.sort();
+        expect(await names(w)).toEqual(expect.arrayContaining(['Brindle and Moss']));
+        expect(JSON.stringify(await w.doc())).not.toContain('Pellworth');
+        await w.undo(out);
+        // At once: the name that somebody has just taken back is on no page.
+        expect(JSON.stringify(await w.page())).not.toContain('Brindle');
+        await w.sort();
+        expect((await w.page())[JOB]).toEqual([`About ${JOB}.`]);
+        expect(JSON.stringify(await w.doc())).not.toContain('Brindle');
+        await isQuiet(w);
+      }
+    });
+  });
+
+  it('corrected again during any step of the pass: the newest words are on the page all the time', async () => {
+    for (const when of ['check', 'home', 'group', 'topic', 'write'] as const) {
+      const w = await atWork();
+      const last = 'You work at Corvane Systems.';
+      w.know(last, { page: YOU, thing: 'Corvane Systems' });
+      await w.correct([JOB], NEW_JOB);
+      w.say = during(when, async () => void (await w.correct([NEW_JOB], last)));
+      await w.sort();
+      expect(JSON.stringify(await w.page()), when).toContain(last);
+      w.say = undefined;
+      while ((await w.sort()).more);
+      expect(await w.page(), when).toMatchObject({ 'Corvane Systems': [`About ${last}.`] });
+      expect(JSON.stringify(await w.doc()), when).not.toMatch(/Pellworth|Brindle/);
+      await isQuiet(w);
+    }
+  });
+
+  it('something else there is forgotten during any step: that is on no page, and the pass ends', async () => {
+    for (const when of ['check', 'home', 'group', 'topic', 'write'] as const) {
+      const w = await atWork();
+      await w.correct([JOB], NEW_JOB);
+      w.say = during(when, () => w.forget('by bike'));
+      await w.sort();
+      w.say = undefined;
+      while ((await w.sort()).more);
+      expect(await w.page(), when).toEqual({ Fellside: ['About March.', 'About Maria.'], 'Brindle and Moss': [`About ${NEW_JOB}.`] });
+      await isQuiet(w);
+    }
   });
 });
 
@@ -1253,17 +1559,6 @@ describe('the sentences', () => {
 });
 
 describe('what someone changes while a pass is out wins', () => {
-  const during = (step: Step, run: () => Promise<void>): Say => {
-    let ran = false;
-    return async (asked) => {
-      if (asked.step === step && !ran) {
-        ran = true;
-        await run();
-      }
-      return undefined;
-    };
-  };
-
   it('a Forget', async () => {
     const w = await world(FELLSIDE);
     w.say = during('write', () => w.forget('March'));

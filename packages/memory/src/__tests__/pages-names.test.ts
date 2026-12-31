@@ -8,6 +8,7 @@ import {
   fileNew,
   foldName,
   forgotThing,
+  movedOut,
   partThings,
   shown,
   takenBack,
@@ -64,6 +65,90 @@ describe('a new name gets a capital', () => {
     }
     const told = thingOf({ name: withCapital('takeover plan'), left: ['a', 'b'] });
     expect(nameStands(told, rowsOf(SUPPORT, { forgotten: ['a'] }))).toBe(false);
+  });
+});
+
+describe('a name that says what a person has corrected', () => {
+  const JOB = [row('a', 1, 'you | works_at | Pellworth Labs'), row('b', 2, 'you | commute | by bike')];
+  const NEW = row('n', 3, 'you | works_at | You work at Brindle and Moss.', { provenance: 'human' });
+  const now: Now = { replaced: { a: 'n' } };
+  const atWork = (part: Partial<PageThing> = {}, name = 'Pellworth Labs'): PagesDoc =>
+    docOf(thingOf({ id: 'p', name, left: ['a', 'b', 'n'], ...part }));
+  const toMove = (of: PagesDoc, more: readonly ExportFact[] = [NEW], then = now): string[] => workIn(of, rowsOf([...JOB, ...more], then)).toMove;
+
+  it('is to go, and shows until then', () => {
+    const rows = rowsOf([...JOB, NEW], now);
+    expect(workIn(atWork(), rows)).toEqual({ ...NOTHING, toMove: ['p'] });
+    expect(show(atWork(), rows)).toEqual({ sentences: [{ ids: ['n'] }, { ids: ['b'] }], more: [], told: [] });
+    expect(movedOut(atWork(), ['p'], () => true, rows)).toEqual(emptyPages('own'));
+    // Only those that a pass asked about.
+    expect(movedOut(atWork(), [], () => true, rows)).toEqual(atWork());
+  });
+
+  it('stays over what has no new home yet, and is still to go', () => {
+    const rows = rowsOf([...JOB, NEW], now);
+    const of = atWork({ sentences: [{ text: 'You cycle to work at Brindle and Moss.', ids: ['b', 'n'] }], left: ['a'] });
+    const next = movedOut(of, ['p'], (id) => id === 'n', rows);
+    expect(next).toEqual(atWork({ left: ['a'], unseen: ['b'] }));
+    expect(workIn(next, rows).toMove).toEqual(['p']);
+    expect(movedOut(next, ['p'], (id) => id === 'b', rows)).toEqual(emptyPages('own'));
+  });
+
+  it.each([
+    ['one word of it is enough', 'Work at Pellworth', true],
+    ['with another ending it is another word', 'Pellworths', true],
+    ['a word that no memory ever had is the model’s own', 'Employment', false],
+    ['the new one says it too', 'Your work', false],
+    ['another one there says it', 'Your commute', false],
+  ])('%s: "%s"', (_why, name, goes) => {
+    expect(toMove(atWork({}, name))).toEqual(goes ? ['p'] : []);
+  });
+
+  it.each([
+    ['another one says the word', {}, [NEW, row('c', 4, 'you | badge | from Pellworth Labs')], ['c'], false],
+    ['one that was replaced said it', {}, [NEW, row('c', 4, 'you | badge | from Pellworth Labs', { until: day(5), closedBy: 'b' })], ['c'], true],
+    ['one for search only says it', { aside: ['c'] }, [NEW, row('c', 4, 'you | health | ill, and Pellworth Labs knows')], [], true],
+    ['the agent told it', { told: ['c'] }, [NEW, row('c', 4, 'assistant | told_user | Pellworth Labs is closed')], [], false],
+    ['the new one is for search only', { left: ['a', 'b'], aside: ['n'] }, [{ ...NEW, value: 'Pellworth Labs, on sick leave' }], [], true],
+    ['the new one says it, and has no place yet', { left: ['a', 'b'] }, [{ ...NEW, value: 'Pellworth Labs in Leeds' }], [], false],
+    ['the old one was for search only', { left: ['b', 'n'], aside: ['a'] }, [NEW], [], true],
+  ] as [string, Partial<PageThing>, ExportFact[], string[], boolean][])('%s', (_why, part, more, left, goes) => {
+    const of = atWork(part);
+    expect(toMove(docOf({ ...of.things[0]!, left: [...of.things[0]!.left, ...left] }), more)).toEqual(goes ? ['p'] : []);
+  });
+
+  it('not when a chat has only learned something newer', () => {
+    expect(toMove(atWork(), [{ ...NEW, provenance: 'extracted' }])).toEqual([]);
+    expect(toMove(atWork(), [{ ...NEW, provenance: 'agent' }])).toEqual(['p']);
+  });
+
+  it.each([
+    ['learned, and then corrected', 'extracted', 'human', true],
+    ['corrected, and then learned', 'human', 'extracted', true],
+    ['learned twice', 'extracted', 'extracted', false],
+  ] as const)('replaced twice: %s', (_why, first, then, goes) => {
+    const more = [{ ...NEW, provenance: first }, row('m', 4, 'you | works_at | Corvane Systems', { provenance: then })];
+    expect(toMove(atWork({ left: ['a', 'b', 'n', 'm'] }), more, { replaced: { a: 'n', n: 'm' } })).toEqual(goes ? ['p'] : []);
+  });
+
+  it('nor while there is something in it that this pass can’t move', () => {
+    // It waits for its check.
+    expect(toMove({ ...atWork(), typed: ['n'] })).toEqual([]);
+    // It was corrected once more after the rows were read, or the correction was taken back.
+    expect(toMove(atWork({ left: ['a', 'b', 'n', 'later'] }))).toEqual([]);
+    expect(toMove({ ...atWork({ left: ['a', 'b'] }), undone: ['n'] })).toEqual([]);
+    // Nothing of its own is in use, so it is on no page.
+    expect(toMove(atWork({ left: ['a'], told: ['t'] }), [NEW, row('t', 4, 'assistant | told_user | the bus is late')])).toEqual([]);
+  });
+
+  it('goes at once when something in it was forgotten too, as any name that says more than the page', () => {
+    const rows = rowsOf([...JOB, NEW], { ...now, forgotten: ['b'] });
+    expect(workIn(atWork(), rows)).toMatchObject({ toPart: ['p'], toMove: [] });
+    expect(show(atWork(), rows)).toBeUndefined();
+  });
+
+  it('in a circle, which no store makes, it ends', () => {
+    expect(toMove(atWork(), [NEW], { replaced: { a: 'n', n: 'a' } })).toEqual(['p']);
   });
 });
 

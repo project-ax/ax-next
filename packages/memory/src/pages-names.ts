@@ -108,6 +108,47 @@ function isTakenAway(id: string, rows: PageRows): boolean {
   return false;
 }
 
+/**
+ * What stands for a memory now that a person has corrected, or the agent when it
+ * was told to. The rows don't tell a fix of the agent's from a note of its own.
+ * Undefined when a chat only learned something newer: nobody said that the old
+ * one was wrong. `undone`: corrections that were taken back since the rows were read.
+ */
+function correctedTo(id: string, rows: PageRows, undone: ReadonlySet<string>): ExportFact | undefined {
+  const passed = new Set<string>();
+  let isCorrected = false;
+  let row = rows.all.get(id);
+  while (row?.closedBy !== undefined && !undone.has(row.closedBy) && !passed.has(row.id)) {
+    passed.add(row.id);
+    row = rows.all.get(row.closedBy);
+    if (row !== undefined && row.provenance !== 'extracted') isCorrected = true;
+  }
+  return isCorrected ? row : undefined;
+}
+
+/**
+ * Whether a thing's name still says what was corrected away: "Pellworth Labs"
+ * over "You work at Brindle and Moss." One word of it is enough that a corrected
+ * memory had, and that nothing the page shows says any more. What stands there
+ * instead counts too, also before it has a place.
+ *
+ * Nothing secret is in such a name, as in one that {@link nameStands} refuses.
+ * So the thing stays on its page until a pass has a new place for what is in it:
+ * somebody has just corrected a line there.
+ */
+export function isOutdated(thing: PageThing, rows: PageRows, undone: ReadonlySet<string>): boolean {
+  const fixes = allIn(thing).flatMap((id) => {
+    const now = correctedTo(id, rows, undone);
+    return now === undefined ? [] : [{ old: rows.all.get(id)!, now }];
+  });
+  if (fixes.length === 0) return false;
+  const shown = [...ownIn(thing), ...thing.told].map((id) => rows.all.get(id));
+  const news = fixes.map(({ now }) => now).filter(({ id }) => !thing.aside.includes(id));
+  const said = new Set([...shown, ...news].flatMap((row) => (row !== undefined && rows.live.has(row.id) ? wordsOf(row) : [])));
+  const past = new Set(fixes.flatMap(({ old }) => wordsOf(old)));
+  return [...tellingWords(thing.name)].some((word) => past.has(word) && !said.has(word));
+}
+
 /** The thing is `lost`, or one of its memories was taken away. Then its name can tell what nobody may read any more. */
 export function wasTakenFrom(thing: PageThing, rows: PageRows): boolean {
   return thing.lost || allIn(thing).some((id) => isTakenAway(id, rows));

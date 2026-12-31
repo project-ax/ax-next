@@ -11,9 +11,11 @@ import {
   placesIn,
   readPagesDoc,
   unforgot,
+  usedIn,
   without,
   type PageRows,
   type PagesDoc,
+  type PageThing,
 } from './pages-doc.js';
 import { askEach, MOST_CALLS, type Prompt, type Reader } from './pages-prompts.js';
 import { pagesAudience } from './pages-topics.js';
@@ -198,6 +200,19 @@ export function liveLabels(
 /** The new ones that a pass takes. Without their names two colleagues are one "a teammate", and would share a thing for good. */
 export function withNames(fresh: readonly string[], rows: PageRows, labels: ReadonlyMap<string, string>): string[] {
   return fresh.filter((id) => labels.get(rows.all.get(id)!.about) !== TEAMMATE_TEXT);
+}
+
+/**
+ * Of the things in `toMove` (`workIn`), those with something that a pass can
+ * move. The others are no work: their memories have no other place to go to.
+ */
+export function movable(
+  doc: PagesDoc,
+  toMove: readonly string[],
+  rows: PageRows,
+  labels: ReadonlyMap<string, string>,
+): PageThing[] {
+  return doc.things.filter((thing) => toMove.includes(thing.id) && withNames(usedIn(thing, rows), rows, labels).length > 0);
 }
 
 function idsIn(doc: PagesDoc): string[] {

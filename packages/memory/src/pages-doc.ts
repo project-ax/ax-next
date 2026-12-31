@@ -5,7 +5,7 @@ import type { AgentContext, HookBus } from '@ax/core';
 import type { ExportFact } from './export-render.js';
 import { scanFacts } from './facts-scan.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
-import { allIn, nameStands, ownIn, tellingWords, withCapital, wordsOf } from './pages-names.js';
+import { allIn, isOutdated, nameStands, ownIn, tellingWords, withCapital, wordsOf } from './pages-names.js';
 import { topicsFor, type PagesAudience, type TopicId } from './pages-topics.js';
 import { isForgotten, rementionedSlotRows } from './profile.js';
 import { isString } from './recall-receipts.js';
@@ -269,6 +269,11 @@ export function newestFirst(ids: readonly string[], rows: PageRows): string[] {
     .map((row) => row.id);
 }
 
+/** What a thing can show, all of it in use: not what is for search only. */
+export function usedIn(thing: PageThing, rows: PageRows): string[] {
+  return [...ownIn(thing), ...thing.told].filter((id) => rows.live.has(id));
+}
+
 /** Every id that has a place. */
 export function placesIn(doc: PagesDoc): string[] {
   return [...doc.things.flatMap(allIn), ...doc.loose];
@@ -324,15 +329,23 @@ export function toWriteFrom(doc: PagesDoc, thing: PageThing, rows: PageRows): st
   return newestFirst(ownIn(thing).filter((id) => isLive(id) && !waiting.has(id)), rows);
 }
 
-/** `fresh`: newest first. `toPart` and `toWrite`: ids of things. */
+/**
+ * `fresh`: newest first. The others with `to` are ids of things. `toPart`: their
+ * name gives something away, so they are on no page. `toMove`: only out of date
+ * (`isOutdated`), so they are. Not while something in there waits for its check,
+ * or was saved after `rows` were read.
+ */
 export function workIn(
   doc: PagesDoc,
   rows: PageRows,
-): { fresh: string[]; typed: string[]; toPart: string[]; toWrite: string[] } {
+): { fresh: string[]; typed: string[]; toPart: string[]; toMove: string[]; toWrite: string[] } {
   const isLive = (id: string): boolean => rows.live.has(id);
   const toPart = doc.things.filter((thing) => !nameStands(thing, rows));
   const others = doc.things.filter((thing) => !toPart.includes(thing));
   const placed = new Set(placesIn({ ...doc, things: others }));
+  const [undone, waiting] = [new Set(doc.undone), new Set(doc.typed.filter(isLive))];
+  const canMove = (thing: PageThing): boolean =>
+    ownIn(thing).some(isLive) && allIn(thing).every((id) => rows.all.has(id) && !waiting.has(id));
   /** New ones, and those of a sentence that was written before one of its memories came back, or went. */
   const unwritten = (thing: PageThing): string[] => [
     ...thing.unseen,
@@ -342,6 +355,7 @@ export function workIn(
     fresh: newestFirst([...rows.live].filter((id) => !placed.has(id)), rows),
     typed: doc.typed.filter(isLive),
     toPart: toPart.map((thing) => thing.id),
+    toMove: others.filter((thing) => canMove(thing) && isOutdated(thing, rows, undone)).map((thing) => thing.id),
     toWrite: others
       .filter((thing) => {
         const can = new Set(toWriteFrom(doc, thing, rows));
@@ -412,6 +426,25 @@ export function partThings(doc: PagesDoc, things: readonly string[], rows: PageR
     things: parted.filter((thing) => thing.name !== '' || allIn(thing).length > 0),
     forgotten: doc.forgotten.filter((entry) => !names.has(entry.thing)),
   });
+}
+
+/**
+ * What has a new home leaves these things, if they are still to be moved
+ * (`workIn`). It gets its place in the same change (`fileNew`), so the page
+ * never lacks a line that somebody has just corrected. A thing that is left with
+ * nothing in use is parted. Else the rest stays, under the old name, for the next
+ * pass.
+ */
+export function movedOut(doc: PagesDoc, things: readonly string[], hasHome: (id: string) => boolean, rows: PageRows): PagesDoc {
+  const { toMove } = workIn(doc, rows);
+  const empty: string[] = [];
+  const next = doc.things.map((thing) => {
+    if (!things.includes(thing.id) || !toMove.includes(thing.id)) return thing;
+    const inUse = usedIn(thing, rows);
+    if (inUse.every(hasHome)) empty.push(thing.id);
+    return leaving(thing, new Set(inUse.filter(hasHome)));
+  });
+  return partThings({ ...doc, things: next }, empty, rows);
 }
 
 /** What makes two names one: in any case, and without quotes. Empty when nothing is left. */

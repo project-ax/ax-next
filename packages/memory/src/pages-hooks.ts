@@ -27,7 +27,7 @@ import {
   type ShownThing,
 } from './pages-doc.js';
 import { allIn, isCalledBy, ownIn } from './pages-names.js';
-import { liveLabels, withNames } from './pages-pass.js';
+import { liveLabels, movable, withNames } from './pages-pass.js';
 import { pagesAudience, topicsFor } from './pages-topics.js';
 import type { PagesWorker } from './pages-worker.js';
 import { PLUGIN_NAME } from './plugin-name.js';
@@ -156,10 +156,11 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     const { rows, doc, isNew } = await read(ctx, access);
     const canChange = mayChangeMemory(ctx, access);
 
-    const { fresh, typed, toPart, toWrite } = workIn(doc, rows);
+    const { fresh, typed, toPart, toMove, toWrite } = workIn(doc, rows);
     // One that a pass leaves out isn't still to be sorted, or the page would say so for good, and start one pass after the other.
-    const unsorted = fresh.length === 0 ? [] : withNames(fresh, rows, await liveLabels(bus, ctx, access, rows));
-    const hasWork = [unsorted, typed, toPart, toWrite].some((work) => work.length > 0);
+    const labels = fresh.length + toMove.length === 0 ? new Map<string, string>() : await liveLabels(bus, ctx, access, rows);
+    const unsorted = withNames(fresh, rows, labels);
+    const hasWork = [unsorted, typed, toPart, movable(doc, toMove, rows, labels), toWrite].some((work) => work.length > 0);
     if (hasWork) {
       // Without a document the last pass was for other readers, so its rest doesn't count.
       if (isNew && !wasSorting && !isSorting()) worker.now(ctx);

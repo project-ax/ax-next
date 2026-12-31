@@ -745,10 +745,10 @@ describe('forgetting on the page', () => {
     });
 
     it('one whose name only an erased memory said: its memories are listed one by one', async () => {
-      const w = await agent(HARROW);
+      const w = await agent([['harrow | plan | a takeover', CUSTOMER, 'Harrow takeover', { slot: 'plan' }], HARROW[1]!]);
       await w.sorted();
-      w.know('It is a merger.', { page: CUSTOMER, thing: 'Harrow takeover' });
-      const { saved } = await w.correct('a takeover', 'It is a merger.');
+      // Only learned: a name that somebody corrected away goes with the next pass.
+      const [merger] = await w.learn(['harrow | plan | a merger', CUSTOMER, 'Harrow takeover', { slot: 'plan' }]);
       await w.sorted();
       const [replaced, priya] = [await w.idOf('a takeover'), await w.idOf('Priya')];
       await w.forgetThing('Harrow takeover');
@@ -759,7 +759,7 @@ describe('forgetting on the page', () => {
       expect(page.forgotten).toHaveLength(2);
       expect(page.forgotten).toEqual(
         expect.arrayContaining([
-          { at: ANY_TIME, ids: [saved[0]!.id], text: 'It is a merger.' },
+          { at: ANY_TIME, ids: [merger], text: 'About a merger.' },
           { at: ANY_TIME, ids: [priya], text: 'About Priya.' },
         ]),
       );
@@ -1124,6 +1124,91 @@ describe('correcting on the page', () => {
     expect(await w.pages()).toEqual(first);
     await w.h.uncorrect(undoOf(out));
     expect(await w.pages()).toEqual(first);
+  });
+
+  describe('a heading that says what was corrected away', () => {
+    const JOB: Memory[] = [
+      [`user:${ALICE} | works_at | Pellworth Labs`, 'About you', 'Pellworth Labs', { slot: 'works_at' }],
+      [`user:${ALICE} | commute | by bike`, 'About you', 'Pellworth Labs'],
+    ];
+    const NEW_JOB = 'You work at Brindle and Moss.';
+    const names = (page: MemoryPagesOutput): string[] => thingsIn(page).map(({ name }) => name);
+    const atWork = async (): Promise<Awaited<ReturnType<typeof agent>>> => {
+      const w = await agent(JOB);
+      await w.sorted();
+      w.know(NEW_JOB, { page: 'About you', thing: 'Brindle and Moss' });
+      w.know('by bike', { page: 'About you', thing: 'Getting around' });
+      return w;
+    };
+
+    it('is there until the pass after it ends, with the line in its place, and then a new one is', async () => {
+      const w = await atWork();
+      const release = hold();
+      const out = await w.correct('Pellworth Labs', NEW_JOB);
+      const meanwhile = await w.pages();
+      expect(meanwhile).toMatchObject({ sorting: 'working', unsorted: 0 });
+      expect(says(meanwhile)).toEqual({ 'Pellworth Labs': [NEW_JOB, 'About by bike.'] });
+      release();
+      const after = await w.sorted();
+      expect(names(after)).toEqual(['Brindle and Moss', 'Getting around']);
+      expect(text(after)).not.toContain('Pellworth');
+      // And with Undo the old one is back, under its own name.
+      await w.h.uncorrect(undoOf(out));
+      expect(text(await w.pages())).not.toContain('Brindle');
+      expect(names(await w.sorted())).toEqual(['Getting around', 'Pellworth Labs']);
+    });
+
+    it('goes when somebody looks, also one from before the update, and a look after that starts nothing', async () => {
+      const w = await atWork();
+      await w.correct('Pellworth Labs', NEW_JOB);
+      await w.sorted();
+      const ids = (await w.rows()).map(({ id }) => id);
+      await changePagesDoc(w.h.bus, w.alice, DEFAULT_AGENT, (now) => now && { ...now, things: [{ ...now.things[0]!, name: 'Pellworth Labs', sentences: [], left: ids }] });
+      const passes = w.passes();
+      expect(await w.pages()).toMatchObject({ sorting: 'working', unsorted: 0, topics: [{ things: [{ name: 'Pellworth Labs' }] }] });
+      expect(names(await w.sorted())).toEqual(['Brindle and Moss', 'Getting around']);
+      expect(w.passes()).toBe(passes + 1);
+      await aMoment();
+      expect((await w.pages()).sorting).toBe('idle');
+      expect(w.passes()).toBe(passes + 1);
+    });
+
+    it('stays while nobody can name whom it is about, and starts no pass', async () => {
+      let isDown = false;
+      const w = await agent([[`user:${BOB} | works_at | Pellworth Labs`, PERSON, 'Pellworth Labs', { slot: 'works_at' }]], {
+        ...SHARED,
+        authUser: (id) => {
+          if (isDown) throw new Error('down');
+          return { id, displayName: NAMES[id] };
+        },
+      });
+      await w.sorted();
+      const said = 'Brindle and Moss';
+      w.know(said, { page: PERSON, thing: 'Bob' });
+      isDown = true;
+      await w.correct('Pellworth Labs', said);
+      expect(says(await w.sorted())).toEqual({ 'Pellworth Labs': [said] });
+      const passes = w.passes();
+      await aMoment();
+      expect(await w.pages()).toMatchObject({ sorting: 'idle' });
+      expect(w.passes()).toBe(passes);
+      isDown = false;
+      expect(says(await w.sorted())).toEqual({ Bob: [`About ${said}.`] });
+    });
+
+    it('is what the others see too, until then', async () => {
+      const w = await agent(HARROW, SHARED);
+      await w.sorted();
+      w.know('It is a merger.', { page: CUSTOMER, thing: 'Harrow merger' });
+      w.know('Priya', { page: CUSTOMER, thing: 'Harrow merger' });
+      const release = hold();
+      await w.correct('a takeover', 'It is a merger.');
+      // Without the line that waits for its check.
+      expect(says(await w.pages(w.bob))).toEqual({ 'Harrow takeover': ['About Priya.'] });
+      release();
+      expect(says(await w.sorted(w.bob))).toEqual({ 'Harrow merger': ['About Priya.', 'About It is a merger..'] });
+      expect(text(await w.pages(w.bob))).not.toContain('takeover');
+    });
   });
 
   it('and when the agent has just been shared', async () => {

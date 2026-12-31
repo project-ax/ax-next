@@ -63,4 +63,4 @@ export const thing = thingOf({
 export const doc = docOf(thing);
 export const open = (now?: Now, more: readonly ExportFact[] = []): PageRows => rowsOf([...FELLSIDE, ...more], now);
 export const show = (of: PagesDoc, rows: PageRows, at = 0) => shown(of.things[at]!, rows);
-export const NOTHING = { fresh: [], typed: [], toPart: [], toWrite: [] };
+export const NOTHING = { fresh: [], typed: [], toPart: [], toMove: [], toWrite: [] };
