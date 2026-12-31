@@ -86,6 +86,9 @@ describe('@ax/preset-memory boots through the kernel graph checks', () => {
     expect(registers('sandbox:memory-mounts')).toEqual(['@ax/memory']);
     expect(uses('@ax/memory')).toContain('llm:call:openrouter');
     expect(registers('llm:call:openrouter')).toEqual(['@ax/llm-openrouter']);
+    // What sorts the Memory page.
+    expect(uses('@ax/memory')).toContain('llm:call:anthropic');
+    expect(registers('llm:call:anthropic')).toEqual(['@ax/llm-anthropic']);
     expect(uses('@ax/llm-openrouter')).toContain('usage:check');
     expect(registers('usage:check')).toEqual(['@ax/usage-limits']);
     expect(registers('agent:interrupt')).toEqual(['@ax/chat-orchestrator']);

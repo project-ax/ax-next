@@ -1,0 +1,318 @@
+import { faultLogFields, PluginError, type AgentContext, type HookBus } from '@ax/core';
+
+import { assertMayChangeMemory, mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
+import { recallAudienceScope } from './audience.js';
+import { invalid, rejectPrivilegeFields, requireNonEmptyString } from './checks.js';
+import { KEEP_FORGOTTEN_DAYS } from './erase.js';
+import type { ExportFact } from './export-render.js';
+import { readAllRows } from './facts-scan.js';
+import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
+import { subjectTexts } from './member-names.js';
+import {
+  changePagesDoc,
+  corrected,
+  emptyPages,
+  forgotThing,
+  newestFirst,
+  pageRows,
+  readPagesDoc,
+  shown,
+  takenBack,
+  unforgot,
+  workIn,
+  type PageRows,
+  type PagesDoc,
+  type PageThing,
+  type ShownThing,
+} from './pages-doc.js';
+import { allIn, ownIn } from './pages-names.js';
+import { liveLabels, withNames } from './pages-pass.js';
+import { pagesAudience, topicsFor } from './pages-topics.js';
+import type { PagesWorker } from './pages-worker.js';
+import { PLUGIN_NAME } from './plugin-name.js';
+import { isForgotten, isRetracted } from './profile.js';
+import { isCopyOf } from './twins.js';
+import type {
+  MemoryForgetThingInput,
+  MemoryForgetThingOutput,
+  MemoryPagesOutput,
+  PageMemory,
+} from './types.js';
+
+/**
+ * An agent's Memory pages, for the person who looks at them: `memory:pages`
+ * reads them, and `memory:forget-thing` forgets all of one thing on them.
+ *
+ * Nothing here is for the agent. A name and a sentence are a model's words
+ * about many memories at once, so nobody gets them who may not read all of the
+ * memory.
+ */
+export const MEMORY_PAGES_HOOK = 'memory:pages';
+export const MEMORY_FORGET_THING_HOOK = 'memory:forget-thing';
+
+const MOST_FORGOTTEN = 100;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What the document has to know of a change to memory. None of these fails: the
+ * change itself has worked, and what the document lacks the next pass files.
+ */
+export interface PagesChanges {
+  /** A person said `text` instead of the memories in `old`. Somebody waits for its check. */
+  corrected(ctx: AgentContext, old: readonly string[], saved: readonly string[], text: string): Promise<void>;
+  /** Only what the store really took back. Any other is still live, and would be new work in every pass. */
+  takenBack(ctx: AgentContext, access: MemoryAccess, saved: readonly string[]): Promise<void>;
+  /** All that the store opened again, or a live one could be refused in every pass. */
+  unforgot(ctx: AgentContext, ids: readonly string[]): Promise<void>;
+  forgotThing(ctx: AgentContext, thing: string, ids: readonly string[]): Promise<void>;
+}
+
+export function createPagesChanges(bus: HookBus, worker: PagesWorker): PagesChanges {
+  const change = async (ctx: AgentContext, to: (doc: PagesDoc | undefined) => PagesDoc | undefined): Promise<void> => {
+    if (![STORAGE_GET_HOOK, STORAGE_SET_HOOK].every((hook) => bus.hasService(hook))) return;
+    try {
+      await changePagesDoc(bus, ctx, ctx.agentId, to);
+    } catch (error) {
+      // Codes only: a message can quote what was to be written.
+      ctx.logger.warn('memory_pages_write_failed', { agentId: ctx.agentId, ...faultLogFields(error) });
+    }
+  };
+  return {
+    async corrected(ctx, old, saved, text) {
+      await change(ctx, (doc) => doc && corrected(doc, old, saved, text));
+      worker.now(ctx);
+    },
+    // Also when there is no document for these readers yet, or Recently forgotten would list what nobody forgot.
+    takenBack: (ctx, access, saved) =>
+      change(ctx, (doc) => {
+        const audience = pagesAudience(access);
+        return takenBack(doc?.audience === audience ? doc : emptyPages(audience), saved);
+      }),
+    unforgot: (ctx, ids) => change(ctx, (doc) => doc && unforgot(doc, ids)),
+    forgotThing: (ctx, thing, ids) => change(ctx, (doc) => doc && forgotThing(doc, thing, ids, new Date().toISOString())),
+  };
+}
+
+/** The subject first: taking values apart costs far more, and here each one is compared with each. */
+function saysTheSame(row: ExportFact, named: ExportFact): boolean {
+  return row.about === named.about && isCopyOf(row, named);
+}
+
+/**
+ * Whether the Undo of `named` brings `row` back with it: one that says the same,
+ * went with it or later, and was there by then. One forgotten before, or saved
+ * after it, was its own Forget.
+ */
+export function comesBackWith(row: ExportFact, named: ExportFact): boolean {
+  const at = Date.parse(named.until!);
+  return Date.parse(row.until!) >= at && Date.parse(row.recordedAt) <= at && saysTheSame(row, named);
+}
+
+/** Closes these memories and those that say the same, and each of `alsoIfReopened` that this opens again. Answers all it closed. */
+export type ForgetRows = (
+  ctx: AgentContext,
+  access: MemoryAccess,
+  ids: readonly string[],
+  alsoIfReopened?: ReadonlySet<string>,
+) => Promise<string[]>;
+
+export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: PagesChanges, forgetRows: ForgetRows): void {
+  /** The memories first. The other way round, a correction saved between the two would be off the page, and its old one too. */
+  const read = async (ctx: AgentContext, access: MemoryAccess): Promise<{ rows: PageRows; doc: PagesDoc | undefined }> => {
+    const rows = pageRows(await readAllRows(bus, ctx, access));
+    const hasStore = bus.hasService(STORAGE_GET_HOOK);
+    return { rows, doc: hasStore ? await readPagesDoc(bus, ctx, ctx.agentId, pagesAudience(access)) : undefined };
+  };
+
+  bus.registerService<Record<string, never>, MemoryPagesOutput>(MEMORY_PAGES_HOOK, PLUGIN_NAME, async (ctx, input) => {
+    rejectPrivilegeFields(input, MEMORY_PAGES_HOOK);
+    const access = await resolveMemoryAccess(bus, ctx);
+    assertReadsAll(ctx, access, MEMORY_PAGES_HOOK);
+    const { rows, doc: stored } = await read(ctx, access);
+    const audience = pagesAudience(access);
+    const doc = stored ?? emptyPages(audience);
+    const canChange = mayChangeMemory(ctx, access);
+
+    const { fresh, typed, toPart, toWrite } = workIn(doc, rows);
+    // One that a pass leaves out isn't still to be sorted, or the page would say so for good, and start one pass after the other.
+    const unsorted = fresh.length === 0 ? [] : withNames(fresh, rows, await liveLabels(bus, ctx, access, rows));
+    if ([unsorted, typed, toPart, toWrite].some((work) => work.length > 0)) {
+      // Without a document the last pass was for other readers, so its rest doesn't count.
+      if (stored === undefined && worker.state(ctx.agentId) !== 'working') worker.now(ctx);
+      else worker.visit(ctx);
+    }
+
+    const topics = topicsOf(doc, canChange ? rows : withoutUnchecked(doc, rows));
+    const forgotten = canChange ? recentlyForgotten(doc, rows, Date.now()) : [];
+    const named = [...rows.live, ...forgotten.flatMap(({ memory }) => memory ?? [])];
+    const aboutText = await subjectTexts(bus, ctx, access, named.map((id) => rows.all.get(id)!.about));
+    const memoryOf = (id: string): PageMemory => {
+      const { about, relation, value, when, provenance } = rows.all.get(id)!;
+      const savedBy = provenance === 'human' ? 'person' : provenance === 'agent' ? 'agent' : undefined;
+      return { id, aboutText: aboutText(about), relation, value, when, ...(savedBy === undefined ? {} : { savedBy }) };
+    };
+    return {
+      shared: audience === 'shared',
+      canChange,
+      sorting: worker.state(ctx.agentId),
+      total: rows.live.size,
+      unsorted: unsorted.length,
+      topics: topics.map(({ id, name, things, told }) => ({
+        id,
+        name,
+        things: things.map(({ thing, sentences, more }) => ({
+          id: thing.id,
+          name: thing.name,
+          over: thing.over,
+          sentences: sentences.map(({ ids, ...text }) => ({ ...text, memories: ids.map(memoryOf) })),
+          more: more.map(memoryOf),
+        })),
+        told: told.map(memoryOf),
+      })),
+      forgotten: forgotten.map(({ memory, ...one }) => ({ ...one, ...(memory === undefined ? {} : { memory: memoryOf(memory) }) })),
+    };
+  });
+
+  bus.registerService<MemoryForgetThingInput, MemoryForgetThingOutput>(MEMORY_FORGET_THING_HOOK, PLUGIN_NAME, async (ctx, input) => {
+    rejectPrivilegeFields(input, MEMORY_FORGET_THING_HOOK);
+    const access = await resolveMemoryAccess(bus, ctx);
+    assertMayChangeMemory(ctx, access, MEMORY_FORGET_THING_HOOK);
+    assertReadsAll(ctx, access, MEMORY_FORGET_THING_HOOK);
+    const id = requireNonEmptyString(input?.thing, 'thing', MEMORY_FORGET_THING_HOOK);
+    const { rows, doc } = await read(ctx, access);
+    const thing = doc?.things.find((one) => one.id === id);
+    if (thing === undefined || shown(thing, rows) === undefined) {
+      throw invalid('thing must be one that is on the page', MEMORY_FORGET_THING_HOOK);
+    }
+    const open = openIn(thing, rows);
+    const ids = await forgetRows(ctx, access, [...open], replacedBy(open, rows));
+    if (ids.length > 0) await changes.forgotThing(ctx, id, ids);
+    return { ids };
+  });
+}
+
+/** Leaving out rows isn't enough: the name of a thing is made from all its memories. */
+function assertReadsAll(ctx: AgentContext, access: MemoryAccess, hookName: string): void {
+  if (recallAudienceScope(ctx, access).audience === undefined) return;
+  throw new PluginError({
+    code: 'forbidden',
+    plugin: PLUGIN_NAME,
+    hookName,
+    message: 'The pages are only for someone who may read all of this memory',
+  });
+}
+
+/** The memories as someone has them who can't change any: without what a person typed and nobody has checked. */
+function withoutUnchecked(doc: PagesDoc, rows: PageRows): PageRows {
+  const unchecked = new Set(doc.typed);
+  return { ...rows, live: new Set([...rows.live].filter((id) => !unchecked.has(id))) };
+}
+
+interface TopicOnPage {
+  id: string;
+  name: string;
+  things: ({ thing: PageThing } & ShownThing)[];
+  told: string[];
+}
+
+function topicsOf(doc: PagesDoc, rows: PageRows): TopicOnPage[] {
+  return topicsFor(doc.audience).flatMap(({ id, name }) => {
+    const here = doc.things.filter(({ topic }) => topic === id);
+    const things = here
+      .flatMap((thing) => {
+        const says = shown(thing, rows);
+        // A name never stands alone.
+        return says === undefined || says.sentences.length === 0 ? [] : [{ thing, ...says }];
+      })
+      .sort(({ thing: a }, { thing: b }) => Number(a.over) - Number(b.over) || a.name.localeCompare(b.name, 'en'));
+    if (things.length === 0) return [];
+    const told = here.flatMap((thing) => thing.told).filter((one) => rows.live.has(one));
+    return [{ id, name, things, told: newestFirst(told, rows) }];
+  });
+}
+
+const slotKey = ({ about, slot }: ExportFact): string => JSON.stringify([about, slot]);
+
+/** What is open in a thing. Also what another value in its slot only hides: with that one gone, it would show. */
+function openIn(thing: PageThing, rows: PageRows): Set<string> {
+  const open = [...rows.all.values()].filter((row) => row.until === undefined);
+  const all = new Set(allIn(thing));
+  const here = open.filter((row) => all.has(row.id));
+  const slots = new Set(here.map(slotKey));
+  const hidden = open.filter((row) => !rows.live.has(row.id) && slots.has(slotKey(row)));
+  return new Set([...here, ...hidden].map((row) => row.id));
+}
+
+/** What these replaced, and what that had replaced: closing them can open it again. */
+function replacedBy(ids: ReadonlySet<string>, rows: PageRows): Set<string> {
+  const leadsThere = ({ closedBy }: ExportFact): boolean => {
+    const passed = new Set<string>();
+    let by = closedBy;
+    while (by !== undefined && !passed.has(by)) {
+      if (ids.has(by)) return true;
+      passed.add(by);
+      by = rows.all.get(by)?.closedBy;
+    }
+    return false;
+  };
+  return new Set([...rows.all.values()].filter(leadsThere).map((row) => row.id));
+}
+
+/** As in `MemoryPagesOutput`, with the id of the `memory`. */
+type Forgotten = Omit<MemoryPagesOutput['forgotten'][number], 'memory'> & { memory?: string };
+
+/**
+ * What was forgotten in the last 30 days, newest first: things, then sentences,
+ * then single memories, each memory in the first of them that has it.
+ *
+ * One forgotten longer ago counts as erased, though it may still be there. And
+ * there are words only for what was on a page: nobody has checked the rest.
+ */
+function recentlyForgotten(doc: PagesDoc, rows: PageRows, now: number): Forgotten[] {
+  const typed = new Set(doc.typed);
+  const undone = new Set(doc.undone);
+  const at = (row: ExportFact): number => Date.parse(row.until!);
+  const isRecent = (row: ExportFact): boolean => at(row) > now - KEEP_FORGOTTEN_DAYS * DAY_MS;
+  const left = new Map(
+    [...rows.all.values()].filter((row) => isForgotten(row) && isRecent(row) && !undone.has(row.id)).map((row) => [row.id, row]),
+  );
+
+  const list: Forgotten[] = [];
+  const listed: ExportFact[] = [];
+  const add = (ids: readonly string[], what: Pick<Forgotten, 'thing' | 'text' | 'memory'>): void => {
+    const here = ids.flatMap((id) => left.get(id) ?? []);
+    if (here.length === 0) return;
+    for (const { id } of here) left.delete(id);
+    listed.push(...here);
+    const last = here.reduce((a, b) => (at(b) > at(a) ? b : a));
+    list.push({ at: last.until!, ids: here.map(({ id }) => id), ...what });
+  };
+
+  for (const { thing, ids } of doc.forgotten) add(ids, { thing });
+
+  /** Gone, and neither for good nor because it was never right. One that says what was forgotten elsewhere is erased with that. */
+  const mayBeQuoted = (id: string): boolean => {
+    const row = rows.all.get(id);
+    if (row?.until === undefined || typed.has(id)) return false;
+    return isForgotten(row) ? isRecent(row) : !isRetracted(row) && !rows.forgottenCopies.has(id);
+  };
+  for (const { text, ids } of doc.things.flatMap(({ sentences }) => sentences)) {
+    if (ids.every(mayBeQuoted)) add(ids, { text });
+  }
+
+  // One by one. What the Undo of one brings back with it is no entry of its own.
+  const groups: ExportFact[][] = [];
+  for (const row of [...left.values()].sort((a, b) => at(a) - at(b))) {
+    const group = groups.find(([first]) => comesBackWith(row, first!));
+    if (group === undefined) groups.push([row]);
+    else group.push(row);
+  }
+  const onPage = new Set(doc.things.flatMap((thing) => [...ownIn(thing), ...thing.told]).filter((id) => !typed.has(id)));
+  // The newest first: of the same thing forgotten twice, that is the one to list.
+  for (const group of groups.reverse()) {
+    if (group.some((row) => listed.some((other) => saysTheSame(row, other)))) continue;
+    const memory = group.find(({ id }) => onPage.has(id))?.id;
+    add(group.map(({ id }) => id), memory === undefined ? {} : { memory });
+  }
+  return list.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, MOST_FORGOTTEN);
+}

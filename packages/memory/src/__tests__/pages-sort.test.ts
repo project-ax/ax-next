@@ -54,7 +54,8 @@ async function world(memories: readonly Memory[], options: MemoryHarnessOptions 
   const table: Record<string, Placed> = {};
   const w = { say: undefined as Say | undefined };
   const h = await makeMemoryHarness(
-    {},
+    // The plugin sorts nothing itself: this host has no such model.
+    { pages: { model: 'nobody/none' } },
     { storage: true, anthropic: pagesModel(table, (asked, call) => w.say?.(asked, call)), ...options },
   );
   harnesses.push(h);
@@ -137,19 +138,13 @@ async function world(memories: readonly Memory[], options: MemoryHarnessOptions 
     steps: (from = 0): Step[] => h.anthropicCalls.slice(from).map((input) => askedIn(input).step),
     /** How many calls there were. */
     calls: (): number => h.anthropicCalls.length,
-    /** What the dialog does: Task 10 puts these two together. */
     correct: async (values: readonly string[], text: string): Promise<MemoryCorrectOutput> => {
       const ids = await Promise.all(values.map(idOf));
       // Not in the millisecond in which they were saved: the store can't tell then which came first.
       await aMoment();
-      const out = await h.correct({ ids, value: text });
-      await edit((now) => corrected(now, ids, out.saved.map(({ id }) => id), text));
-      return out;
+      return h.correct({ ids, value: text });
     },
-    undo: async (out: MemoryCorrectOutput): Promise<void> => {
-      await h.uncorrect(undoOf(out));
-      await edit((now) => takenBack(now, out.saved.map(({ id }) => id)));
-    },
+    undo: async (out: MemoryCorrectOutput): Promise<void> => void (await h.uncorrect(undoOf(out))),
     forget: async (value: string): Promise<void> => void (await h.forget({ ids: [await idOf(value)] })),
     unforget: async (value: string): Promise<void> => void (await h.unforget({ ids: [await idOf(value)] })),
   });
@@ -1262,9 +1257,13 @@ describe('what someone changes while a pass is out wins', () => {
     await undone.add(['harrow | seats | twelve', CUSTOMER, 'Harrow']);
     const before = undone.calls();
     // The memory first, and the document only after the pass.
-    undone.say = borrowsAfter(({ step }) => step === 'home', () => undone.h.uncorrect(undoOf(out)));
+    const [{ id, replaced }] = undoOf(out).saved as [{ id: string; replaced: string[] }];
+    undone.say = borrowsAfter(
+      ({ step }) => step === 'home',
+      () => undone.h.bus.call('memory:facts:revert', undone.ctx, { id, restore: replaced }),
+    );
     await undone.sort();
-    await undone.edit((now) => takenBack(now, out.saved.map(({ id }) => id)));
+    await undone.edit((now) => takenBack(now, [id]));
 
     for (const [w, from] of [[forgotten, 0], [corrected, 0], [undone, before]] as const) {
       expect(w.asked(from).filter(({ step }) => step === 'write').map(({ user }) => user.includes('rival'))).toEqual([false]);
@@ -1721,10 +1720,11 @@ describe('what a person typed', () => {
     const w = await onlyTyped();
     // Saved as a memory before the pass, and in the document while it checks.
     const old = await w.idOf('March');
-    const { saved } = await w.h.correct({ ids: [old], value: 'in May' });
+    const [saved] = await w.add(['fellside | renewal | in May', CUSTOMER, 'Fellside']);
+    await w.h.bus.call('memory:facts:supersede', w.ctx, { ids: [old], by: saved });
     let isIn = false;
     w.say = async ({ step }) => {
-      if (step === 'check' && !isIn) await w.edit((now) => corrected(now, [old], saved.map(({ id }) => id), 'in May'));
+      if (step === 'check' && !isIn) await w.edit((now) => corrected(now, [old], [saved!], 'in May'));
       isIn = true;
       return undefined;
     };

@@ -1,9 +1,15 @@
+import type { MemoryAccess } from './access.js';
+
 /** The topics of the Memory pages. They can't be renamed, and no other can be added. */
 
 export type TopicId = 'goals' | 'projects' | 'customers' | 'market' | 'products' | 'operations' | 'people' | 'you';
 
-/** `shared` is every agent whose memory more than one person can read (`access.visibility === 'team'`). */
+/** `shared` is every agent whose memory more than one person can read. */
 export type PagesAudience = 'own' | 'shared';
+
+export function pagesAudience({ visibility }: Pick<MemoryAccess, 'visibility'>): PagesAudience {
+  return visibility === 'team' ? 'shared' : 'own';
+}
 
 export interface Topic {
   id: TopicId;

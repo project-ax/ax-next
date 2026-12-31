@@ -2,7 +2,6 @@ import type { AgentContext, HookBus } from '@ax/core';
 
 import type { MemoryAccess } from './access.js';
 import type { ExportFact } from './export-render.js';
-import { TEAMMATE_TEXT } from './member-names.js';
 import {
   checkedTyped,
   fileNew,
@@ -19,7 +18,7 @@ import {
   type Written,
 } from './pages-doc.js';
 import { allIn, nameStands, ownIn, wasTakenFrom } from './pages-names.js';
-import { PAGES_GONE, startPass, type Pass, type PassDeps } from './pages-pass.js';
+import { PAGES_GONE, startPass, withNames, type Pass, type PassDeps } from './pages-pass.js';
 import {
   askEach,
   asidePrompt,
@@ -114,8 +113,7 @@ export async function sortPages(
 async function sortAll(pass: Pass): Promise<void> {
   // Once. After the check another name may no longer stand, and that thing is for the next pass.
   const { fresh, typed } = workIn(pass.doc, pass.rows);
-  // Without their names two colleagues are one "a teammate", and would share a thing for good.
-  const named = fresh.filter((id) => pass.who.labels.get(pass.rows.all.get(id)!.about) !== TEAMMATE_TEXT);
+  const named = withNames(fresh, pass.rows, pass.who.labels);
   if (named.length > MOST_NEW) pass.more = true;
 
   const { onPage, offPage, passed } = await check(pass, named.slice(0, MOST_NEW), typed);

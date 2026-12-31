@@ -356,6 +356,62 @@ export interface MemoryUncorrectOutput {
   undone: boolean;
 }
 
+/** No subject id: another person's key is never handed out. */
+export interface PageMemory {
+  id: string;
+  aboutText: string;
+  relation: string;
+  value: string;
+  when: string;
+  savedBy?: 'person' | 'agent';
+}
+
+/**
+ * An agent's memory as pages, for a person who looks at it. `memory:pages`
+ * takes `{}`. `forbidden` for a turn that may not read all of the memory.
+ */
+export interface MemoryPagesOutput {
+  /** More than one person can read this memory. */
+  shared: boolean;
+  canChange: boolean;
+  sorting: 'idle' | 'working' | 'stopped';
+  /** How many memories there are, and how many of them are still to be sorted: not those that a pass leaves out. */
+  total: number;
+  unsorted: number;
+  topics: {
+    id: string;
+    name: string;
+    things: {
+      id: string;
+      name: string;
+      /** Finished. These come last. */
+      over: boolean;
+      /** Without a `text`: a memory shown as it is. */
+      sentences: { text?: string; memories: PageMemory[] }[];
+      more: PageMemory[];
+    }[];
+    /** What the agent said itself, about any thing in this topic, listed or not. */
+    told: PageMemory[];
+  }[];
+  /**
+   * What was forgotten in the last 30 days, newest first. Empty when the caller
+   * can't change this memory. `thing`: all of it. `text`: a sentence. `memory`:
+   * one that was on a page. None of them: one that never was. Undo is
+   * `memory:unforget` with the ids.
+   */
+  forgotten: { at: string; ids: string[]; thing?: string; text?: string; memory?: PageMemory }[];
+}
+
+/** Everything about one thing on the page, by its id there. */
+export interface MemoryForgetThingInput {
+  thing: string;
+}
+
+/** All that was closed. Undo is `memory:unforget` with these. */
+export interface MemoryForgetThingOutput {
+  ids: string[];
+}
+
 /**
  * `memory:status` output — whether background extraction is working for the
  * CALLER. Answers only for `ctx.userId`; the input carries no user id, so no

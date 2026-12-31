@@ -6,6 +6,7 @@ import { invalid, rejectPrivilegeFields, requireEngineResult, requireNonEmptyStr
 import type { ExportFact } from './export-render.js';
 import { CHANGE_FAILED_EVENT } from './failure.js';
 import { subjectTexts } from './member-names.js';
+import type { PagesChanges } from './pages-hooks.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { rementionedSlotRows } from './profile.js';
 import { recordAll, recordOne } from './record.js';
@@ -172,6 +173,7 @@ export function registerMemoryCorrection(
   bus: HookBus,
   onFactsChanged: (ctx: AgentContext) => void,
   allRows: (ctx: AgentContext, access: MemoryAccess) => Promise<readonly ExportFact[]>,
+  pages: Pick<PagesChanges, 'corrected' | 'takenBack'>,
 ): void {
   // ---------------------------------------------------------------
   // Take a correction back: each new row is retracted, and what it
@@ -189,7 +191,7 @@ export function registerMemoryCorrection(
     saved: MemoryUncorrectInput['saved'],
     hookName: string,
   ): Promise<boolean> => {
-    let undone = false;
+    const reverted: string[] = [];
     try {
       for (const { id, replaced } of saved) {
         const raw = await bus.call<unknown, { reverted?: unknown; restored?: unknown } | null>(
@@ -211,13 +213,16 @@ export function registerMemoryCorrection(
             message: `${FACTS_REVERT_HOOK} returned no reverted/restored lists`,
           });
         }
-        if (result.reverted.length > 0) undone = true;
+        reverted.push(...(result.reverted as string[]));
       }
     } finally {
-      // Even when a later one failed: the files must not keep the others.
-      if (undone) onFactsChanged(ctx);
+      // Even when a later one failed: neither the files nor the pages may keep the others.
+      if (reverted.length > 0) {
+        onFactsChanged(ctx);
+        await pages.takenBack(ctx, access, reverted);
+      }
     }
-    return undone;
+    return reverted.length > 0;
   };
 
   // ---------------------------------------------------------------
@@ -326,7 +331,11 @@ export function registerMemoryCorrection(
       if (!isStorable(value)) {
         throw invalid('value is too long, or has a control character', MEMORY_CORRECT_HOOK);
       }
-      return inCorrectionOrder(bus, ctx.agentId, () => correctAll(ctx, access, ids, value));
+      return inCorrectionOrder(bus, ctx.agentId, async () => {
+        const out = await correctAll(ctx, access, ids, value);
+        await pages.corrected(ctx, ids, out.saved.map(({ id }) => id), value);
+        return out;
+      });
     },
   );
 

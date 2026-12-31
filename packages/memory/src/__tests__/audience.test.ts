@@ -669,6 +669,8 @@ describe('@ax/memory — a shared turn recalls shared statements only (TASK-1091
     ['memory:unforget', { ids: ['row-1'] }],
     ['memory:uncorrect', { saved: [{ id: 'row-2', replaced: ['row-1'] }] }],
     ['memory:recall-receipts', { conversationId: CHANNEL }],
+    ['memory:pages', {}],
+    ['memory:forget-thing', { thing: 'thing-1' }],
   ];
   it.each(
     GUARDED_HOOKS.flatMap(([hook, payload]) => [

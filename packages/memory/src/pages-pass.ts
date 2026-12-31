@@ -3,7 +3,7 @@ import type { AgentContext, HookBus } from '@ax/core';
 import type { MemoryAccess } from './access.js';
 import type { ExportFact } from './export-render.js';
 import { readAllRows } from './facts-scan.js';
-import { AUTH_GET_USER_HOOK, memberLabels, memberName } from './member-names.js';
+import { AUTH_GET_USER_HOOK, memberLabels, memberName, TEAMMATE_TEXT } from './member-names.js';
 import {
   changePagesDoc,
   emptyPages,
@@ -15,7 +15,7 @@ import {
   type PagesDoc,
 } from './pages-doc.js';
 import { askEach, MOST_CALLS, type Prompt, type Reader } from './pages-prompts.js';
-import type { PagesAudience } from './pages-topics.js';
+import { pagesAudience } from './pages-topics.js';
 import { isRecord } from './snapshots.js';
 
 /**
@@ -82,7 +82,7 @@ export interface Pass {
 
 /** Undefined when somebody has deleted the document meanwhile. */
 export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryAccess, deps: PassDeps): Promise<Pass | undefined> {
-  const audience: PagesAudience = access.visibility === 'team' ? 'shared' : 'own';
+  const audience = pagesAudience(access);
   let failure: { error: unknown } | undefined;
   /** Without the calls of chunks that are out. */
   let callsDone = 0;
@@ -112,8 +112,7 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
   if (doc === undefined) return undefined;
 
   const person = await personName(bus, ctx, access);
-  const subjects = [...rows.live].map((id) => rows.all.get(id)!.about);
-  const labels = await memberLabels(bus, ctx, access, subjects, undefined, { deadlineMs: NAMES_DEADLINE_MS });
+  const labels = await liveLabels(bus, ctx, access, rows, { deadlineMs: NAMES_DEADLINE_MS });
 
   const pass: Pass = {
     rows,
@@ -171,6 +170,23 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
     },
   };
   return pass;
+}
+
+/** What the prompts call each person that the live memories are about. */
+export function liveLabels(
+  bus: HookBus,
+  ctx: AgentContext,
+  access: MemoryAccess,
+  rows: PageRows,
+  opts?: { deadlineMs: number },
+): Promise<ReadonlyMap<string, string>> {
+  const subjects = [...rows.live].map((id) => rows.all.get(id)!.about);
+  return memberLabels(bus, ctx, access, subjects, undefined, opts);
+}
+
+/** The new ones that a pass takes. Without their names two colleagues are one "a teammate", and would share a thing for good. */
+export function withNames(fresh: readonly string[], rows: PageRows, labels: ReadonlyMap<string, string>): string[] {
+  return fresh.filter((id) => labels.get(rows.all.get(id)!.about) !== TEAMMATE_TEXT);
 }
 
 function idsIn(doc: PagesDoc): string[] {
