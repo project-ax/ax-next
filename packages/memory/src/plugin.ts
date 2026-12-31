@@ -86,7 +86,7 @@ import {
   registerMemoryFix,
   registerMemoryForget,
 } from './change-tools.js';
-import { invalid, isUsableString, rejectPrivilegeFields, requireEngineResult, requireNonEmptyString } from './checks.js';
+import { invalid, isUsableString, notInUse, rejectPrivilegeFields, requireEngineResult, requireNonEmptyString } from './checks.js';
 import {
   agentFix,
   FACTS_REVERT_HOOK,
@@ -102,7 +102,6 @@ import {
   MEMORY_FORGET_THING_HOOK,
   MEMORY_PAGES_HOOK,
   registerMemoryPages,
-  type ForgetRows,
 } from './pages-hooks.js';
 import { createPagesWorker, pagesSettings, type PagesConfig, type PagesWorker } from './pages-worker.js';
 import {
@@ -1172,15 +1171,19 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         },
       );
 
-      const forgetRows: ForgetRows = async (ctx, access, ids, alsoIfReopened = new Set()) => {
+      const forgetRows = async (
+        ctx: AgentContext,
+        access: MemoryAccess,
+        ids: readonly string[],
+        alsoIfReopened: ReadonlySet<string> = new Set(),
+        read?: readonly ExportFact[],
+      ): Promise<string[]> => {
         // Both scopes go down with the call, and BOTH are refusals rather
         // than filters: the engine closes an id only when it belongs to
         // this tenant AND this owner, so a foreign id has no effect. On a
         // team agent the owner scope is omitted ON PURPOSE — a member may
         // retract any row of the agent's shared memory — while the tenant
-        // check still refuses ids from another agent. `memory:forget` does not
-        // report which ids were refused — see `MemoryForgetOutput`; reporting
-        // it would hand a hostile caller an existence oracle.
+        // check still refuses ids from another agent.
         const close = async (some: string[]): Promise<{ closed: string[]; resettled: string[] }> => {
           const out = await bus.call<unknown, { closed?: unknown; resettled?: unknown } | null>(
             FACTS_SUPERSEDE_HOOK,
@@ -1209,7 +1212,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         // refuses the Forget whole. It holds the named rows whether they
         // are open or closed by now, so pressing Forget again after a
         // failure, or on a page a moment old, still finds what is left.
-        const rows = await readAllRows(bus, ctx, access);
+        const rows = read ?? (await readAllRows(bus, ctx, access));
         const named = rows.filter((row) => ids.includes(row.id));
         const copies = rows.filter((row) => named.some((n) => isCopyOf(row, n)));
         const mustGo = new Set([
@@ -1256,7 +1259,21 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           input.ids.forEach((id, i) => {
             requireNonEmptyString(id, `ids[${i}]`, MEMORY_FORGET_HOOK);
           });
-          await forgetRows(ctx, access, input.ids);
+          const rows = await readAllRows(bus, ctx, access);
+          // One replaced since the page was read says nothing that is in use,
+          // unless an open row says it again: that one goes. Forgotten already
+          // is done already, for a second press after a lost answer.
+          const canGo = (id: string): boolean => {
+            const row = rows.find((one) => one.id === id);
+            if (row === undefined) return false;
+            return (
+              row.until === undefined ||
+              isForgotten(row) ||
+              rows.some((one) => one.until === undefined && isCopyOf(one, row))
+            );
+          };
+          if (!input.ids.every(canGo)) throw notInUse(MEMORY_FORGET_HOOK);
+          await forgetRows(ctx, access, input.ids, undefined, rows);
           return {};
         },
       );

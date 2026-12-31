@@ -78,18 +78,69 @@ describe('memoryText', () => {
     expect(read('harrow', 'grade', 'A+')).toBe('Harrow grade: A+');
   });
 
-  it('a thing says what kind of value it is while that is under five words', () => {
-    // The space around a value is no word.
-    expect(read('priya', 'prefers', ' craft beer from Maine ')).toMatch(/^Priya prefers: /);
-    expect(read('Orbit', 'launch_date', 'the third of March')).toBe('Orbit launch date: the third of March');
-    expect(read('Orbit', 'launch_date', 'the third of March 2027')).toBe('Orbit: the third of March 2027');
+  // What the relation says is lost without it: "Neil: public-facing dashboards" was about what he vetoed.
+  describe('the relation is only left out before a sentence', () => {
+    it.each([
+      ['five words, three of them small', 'Moved the launch date again', true],
+      ['four words', 'Moved the launch date', false],
+      ['two of them small', 'Moved Orbit Beta to March again', false],
+      ['a name, however long', 'Northwestern Memorial Hospital of Greater Chicago', false],
+      ['a small letter first', 'the third of March 2027', false],
+      ['a small letter first, and a sentence', 'public-facing status dashboards while a trust is down', false],
+      ['a capital with an accent', 'Évaluer chaque offre avant de signer', true],
+      ['the space around it is no word', '  Moved the launch date  ', false],
+      ['nor is the space before it a first letter', ' Moved the launch date again', true],
+      ['a digit first', '10 people from the whole team', false],
+      ['a script without capitals', 'हर सोमवार को टीम की बैठक होती है', false],
+    ])('%s', (_what, value, isSentence) => {
+      expect(read('you', 'noted', value)).toBe(isSentence ? value : `Noted: ${value}`);
+      expect(read('neil', 'noted', value)).toBe(isSentence ? `Neil: ${value}` : `Neil noted: ${value}`);
+      expect(read('', 'noted', value)).toBe(`Noted: ${value}`);
+    });
   });
 
-  it('something you did reads on its own from 21 characters, and never with a label in it', () => {
-    expect(read('you', 'did', `M${'a'.repeat(20)}`)).toBe(`M${'a'.repeat(20)}`);
-    expect(read('you', 'did', `M${'a'.repeat(19)}`)).toBe(`Did: M${'a'.repeat(19)}`);
-    expect(read('you', 'visited', 'Évora with the whole team')).toBe('Évora with the whole team');
-    expect(read('you', 'packs', 'Monday: shoes, Tuesday: a coat')).toBe('Packs: Monday: shoes, Tuesday: a coat');
+  // It is what somebody typed over the label that stood there: "Works at: Acme" became "Worked at: Acme".
+  describe('no label before one that a person wrote', () => {
+    const saved = (aboutText: string | undefined, relation: string, value: string, savedBy?: 'person' | 'agent') =>
+      memoryText({ relation, value, ...(aboutText === undefined ? {} : { aboutText }), ...(savedBy === undefined ? {} : { savedBy }) });
+
+    it.each([
+      ['you', 'works_at', 'Worked at: Acme'],
+      ['you', 'prefers', 'Dislikes: tea'],
+      ['you', 'prefers', 'Prefers: reports in two parts: summary and details'],
+      ['harrow', 'contract_value', 'Renewal: March 3'],
+      ['harrow', 'contract_value', 'Harrow contract value: £52,000: paid monthly'],
+      [undefined, 'lives_in', 'Moved to: Denver'],
+      ['you', 'meets', 'At 10:30: standup'],
+    ])('%s | %s | %s', (aboutText, relation, value) => {
+      expect(saved(aboutText, relation, value, 'person')).toBe(value);
+    });
+
+    it('any other value that has one says what it is', () => {
+      expect(saved('you', 'prefers', 'Dislikes: tea')).toBe('Prefers: Dislikes: tea');
+      expect(saved('you', 'prefers', 'Dislikes: tea', 'agent')).toBe('Prefers: Dislikes: tea');
+      expect(saved('harrow', 'note', 'Renewal: March 3', 'agent')).toBe('Harrow note: Renewal: March 3');
+    });
+
+    it('up to 40 characters, a colon and a space', () => {
+      const label = 'a'.repeat(39);
+      expect(saved('you', 'noted', `A${label}: b`, 'person')).toBe(`A${label}: b`);
+      expect(saved('you', 'noted', `Aa${label}: b`, 'person')).toBe(`Noted: Aa${label}: b`);
+      for (const value of ['10:30', 'https://e.com/a b', 'Boston', ': tea', 'Two\nlines: here']) {
+        expect(saved('you', 'noted', value, 'person')).toBe(`Noted: ${value}`);
+      }
+    });
+  });
+
+  it('what the reader wrote about themselves is a sentence, however short', () => {
+    for (const value of ['I live in Denver', 'I’m in Leeds', "I'm in Leeds", 'I’ve moved', 'I’ll move', 'I’d rather not', 'My manager is Ines', 'My 3 cats']) {
+      expect(read('you', 'noted', value)).toBe(value);
+      expect(read('Bob Smith', 'noted', value)).toBe(`Bob Smith noted: ${value}`);
+    }
+    // A title, a road, a name.
+    for (const value of ['My Fair Lady', 'I Am Legend', 'I, Robot', 'I-95', 'I', 'My', 'Iris', 'Myanmar']) {
+      expect(read('you', 'likes', value)).toBe(`Likes: ${value}`);
+    }
   });
 
   it.each(['assistant', 'agent', 'the assistant', 'The agent', 'AI assistant', 'the AI agent'])('%s is the agent itself', (aboutText) => {
@@ -111,9 +162,9 @@ describe('memoryText', () => {
 
   // It runs for each row at each draw, and a value can be this long.
   it('the longest values take no time', () => {
-    const long = ['a'.repeat(8192), ' '.repeat(8192), 'User '.repeat(1638), 'The user'.repeat(1024), 'A '.repeat(4096), ':'.repeat(8192), `User's${' '.repeat(8186)}`];
+    const long = ['a'.repeat(8192), ' '.repeat(8192), 'User '.repeat(1638), 'The user'.repeat(1024), 'A '.repeat(4096), ':'.repeat(8192), `User's${' '.repeat(8186)}`, 'I '.repeat(4096), `I${' '.repeat(8191)}`];
     const start = performance.now();
-    for (let i = 0; i < 50; i++) for (const value of long) for (const about of ['you', 'Harrow', 'assistant']) read(about, 'noted', value);
+    for (let i = 0; i < 50; i++) for (const value of long) for (const aboutText of ['you', 'Harrow', 'assistant']) memoryText({ aboutText, relation: 'noted', value, savedBy: 'person' });
     expect(performance.now() - start).toBeLessThan(500);
   });
 });

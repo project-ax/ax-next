@@ -1912,6 +1912,22 @@ describe('refuses', () => {
     expect(await readMemoryChanges(env.h.bus, env.ctx(), CONV)).toEqual([]);
   });
 
+  it('forget: a memory that was replaced while it was being forgotten', async () => {
+    const env = await setup();
+    const id = await save(env, 'Porto');
+    const recallId = await search(env, 'Porto');
+    const real = env.h.bus.call.bind(env.h.bus);
+    vi.spyOn(env.h.bus, 'call').mockImplementation(async (hook, c, input) => {
+      if (hook === 'memory:forget') await save(env, 'Lisbon');
+      return real(hook, c, input);
+    });
+
+    expect(await env.forget({ recallId, ids: [id] })).toEqual(ALREADY_CLOSED);
+    expect(await shown(env)).toEqual(['Lisbon']);
+    // Nor is it on the list of what this chat changed.
+    expect(await readMemoryChanges(env.h.bus, env.ctx(), CONV)).toEqual([]);
+  });
+
   it.each(['forget', 'fix'] as const)('%s: no record, no change', async (tool) => {
     const env = await setup();
     const id = await save(env, 'Porto');

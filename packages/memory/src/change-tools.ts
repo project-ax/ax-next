@@ -353,7 +353,8 @@ export async function registerMemoryForget(bus: HookBus, allRows: AllRowsFn): Pr
 
     const rows = await allRows(ctx, access);
     let change: MemoryChange | undefined;
-    if (ids.every((id) => openRow(rows, id) !== undefined)) {
+    const isNew = ids.every((id) => openRow(rows, id) !== undefined);
+    if (isNew) {
       change = { id: randomUUID(), at: new Date().toISOString(), kind: 'forgot', before };
       await recordMemoryChange(bus, ctx, change);
     } else {
@@ -382,6 +383,11 @@ export async function registerMemoryForget(bus: HookBus, allRows: AllRowsFn): Pr
     try {
       await bus.call<MemoryForgetInput, MemoryForgetOutput>(FORGET_HOOK, ctx, { ids });
     } catch (err) {
+      // Replaced since the read above: nothing was forgotten.
+      if (err instanceof PluginError && err.code === 'not-in-use') {
+        if (isNew) await quietly(ctx, removeMemoryChange(bus, ctx, change.id));
+        throw new MemoryToolRefusal(FORGET, ALREADY_CLOSED_MESSAGE);
+      }
       const failed = toolFailure(ctx, err, 'forget', CHANGE_FAILED_EVENT, NOT_CHANGED);
       const now = await allRows(ctx, access).catch(() => undefined);
       // The memories named go first, so while they are open nothing changed.

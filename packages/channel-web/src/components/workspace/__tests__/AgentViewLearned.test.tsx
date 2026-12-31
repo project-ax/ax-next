@@ -18,7 +18,7 @@ import {
 } from '@/lib/workspace-api';
 import { UserProvider } from '@/lib/user-context';
 import type { AgentSettingsSection, AgentTab } from '@/lib/workspace-route';
-import type { MemoryChanged } from '@/lib/workspace-types';
+import type { MemoryChanged, MemoryUsedStatement } from '@/lib/workspace-types';
 import { HIGHLIGHT_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
 import { savedAs } from '@/test-utils/memory';
 import { AgentView } from '../AgentView';
@@ -63,6 +63,9 @@ vi.mock('@/lib/workspace-api', async () => {
       uncorrectMemory: vi.fn(),
       unforgetMemory: vi.fn(),
       forgetMemory: vi.fn(),
+      artifact: vi.fn(),
+      artifacts: vi.fn(async () => []),
+      artifactToken: vi.fn(async () => ({ url: 'http://127.0.0.1:9091/v/t', expiresAt: '2027-01-01T00:00:00Z' })),
     },
   };
 });
@@ -487,6 +490,17 @@ describe('AgentView — the memories under an answer and the rail share one set 
     expect(pressable(answer)).toBeNull();
   });
 
+  it('what somebody wrote over the label is what the rail shows, and the dialog there', async () => {
+    withAnswers();
+    renderView();
+    const railEl = await rail();
+    fireEvent.click(await within(railEl).findByRole('button', { name: memoryFixLabel(bostonText) }));
+    await saveFix('Moved away from: Boston');
+    fireEvent.click(await within(railEl).findByRole('button', { name: memoryFixLabel('Moved away from: Boston') }));
+    expect(within(await dialog()).getByRole('textbox')).toHaveValue('Moved away from: Boston');
+    expect(await dialog()).toHaveTextContent('Saved by hand');
+  });
+
   it('a memory forgotten under an answer leaves the rail at once, and its Undo brings it back there', async () => {
     withAnswers();
     renderView();
@@ -575,6 +589,139 @@ describe('AgentView — the memories under an answer and the rail share one set 
     expect(screen.queryByRole('dialog', { name: MEMORIES_USED })).toBeNull();
     again({});
     expect((await screen.findByRole('button', { name: MEMORIES_USED })).getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+/*
+  The words somebody types live nowhere but in the dialog, and what it is about can go while they type: the chat is read
+  again after each reply, and the panel's list with it.
+*/
+describe('AgentView — the dialog stays, with its words, whatever goes behind it', () => {
+  const ask: ThreadMessage = { kind: 'user', id: 't1', text: 'I just moved to Denver' };
+  const answer = (over: Partial<Extract<ThreadMessage, { kind: 'agent' }>> = {}): ThreadMessage => ({
+    kind: 'agent', id: 'r1', text: 'Done.', at: '2026-11-01T00:00:00.000Z', ...over,
+  });
+  const boston = st('m1', { aboutText: 'you', value: 'Boston', sourceTurnId: 't1' });
+  const WORDS = 'Lives in: Denver, since the first of March';
+
+  const field = () => screen.queryByRole('textbox', { name: 'What Quill should remember' });
+  const inDialog = (name: string) => within(screen.getByRole('dialog', { name: MEMORY_DIALOG_TITLE })).getByRole('button', { name });
+  const press = (el: HTMLElement) => act(async () => void fireEvent.click(el));
+  /** Whatever that did has been done. */
+  const settled = (ms = 50) => act(async () => void (await new Promise((done) => setTimeout(done, ms))));
+  const checked = async (panel: string) =>
+    within(await screen.findByRole('group', { name: 'Side panel' })).getByRole('radio', { name: panel }).getAttribute('aria-checked');
+
+  async function typeInPanel() {
+    recall.mockResolvedValue({ statements: [boston], degraded: [] });
+    const view = renderView();
+    await expandLearned();
+    await press(await screen.findByRole('button', { name: memoryFixLabel(memoryText(boston)) }));
+    fireEvent.change(field()!, { target: { value: WORDS } });
+    return view;
+  }
+
+  beforeEach(() => {
+    setViewport(false);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    correct.mockImplementation(savedAs('m1-fixed'));
+    agentMock.mockResolvedValue(detail({ thread: [ask] }));
+  });
+
+  it('a reply comes in', async () => {
+    const { again } = await typeInPanel();
+    agentMock.mockResolvedValue(detail({ thread: [ask, answer()] }));
+    again({ version: 1 });
+    expect(await screen.findByText('Done.')).toBeTruthy();
+    await settled();
+    expect(field()).toHaveValue(WORDS);
+  });
+
+  it('that reply made an artifact: it opens in the panel once the dialog is closed', async () => {
+    const plan = { artifactId: 'art-1', version: 1, title: 'Plan', kind: 'web', extension: 'HTML' } as const;
+    vi.mocked(workspaceApi.artifact).mockReturnValue(new Promise(() => {}));
+    const { again } = await typeInPanel();
+    agentMock.mockResolvedValue(detail({ thread: [ask, answer({ artifacts: [plan] })] }));
+    again({ version: 1 });
+    expect(await screen.findByText('Done.')).toBeTruthy();
+    await settled();
+    expect(field()).toHaveValue(WORDS);
+
+    await press(inDialog('Cancel'));
+    await settled();
+    expect(await checked('Artifacts')).toBe('true');
+    expect(workspaceApi.artifact).toHaveBeenCalledWith('art-1');
+  });
+
+  it('it was the only memory in the panel, and the next read is without it', async () => {
+    await typeInPanel();
+    await streamOpen();
+    await batch([]);
+    await settled();
+    expect(screen.getByText(LEARNED_NOTHING_NEW)).toBeTruthy();
+    expect(field()).toHaveValue(WORDS);
+
+    await press(inDialog(MEMORY_FIX_SAVE));
+    expect(correct).toHaveBeenCalledWith('a-quill', { ids: ['m1'], value: WORDS });
+    expect(field()).toBeNull();
+  });
+
+  it('the host restarts, and something before it says for a moment that there is no memory', async () => {
+    let end: (how: 'ended') => void = () => {};
+    events.mockImplementationOnce((_c, onFrame) => {
+      push = onFrame;
+      return new Promise((done) => { end = done; });
+    });
+    events.mockResolvedValueOnce('unavailable');
+    await typeInPanel();
+    await streamOpen();
+    await act(async () => end('ended'));
+    // It asks again after two seconds.
+    await waitFor(() => expect(events).toHaveBeenCalledTimes(2), { timeout: 4_000 });
+    await waitFor(() => expect(screen.queryByRole('region', { name: LEARNED_TITLE, hidden: true })).toBeNull());
+    expect(field()).toHaveValue(WORDS);
+  });
+
+  describe('under a reply, when the chat comes without what the reply used', () => {
+    const read = (...statements: MemoryUsedStatement[]) =>
+      agentMock.mockResolvedValue(detail({ thread: [ask, answer(statements.length > 0 ? { memoryUsed: { statements } } : {})] }));
+    const used = () => screen.queryByRole('dialog', { name: MEMORIES_USED, hidden: true });
+
+    async function typeUnderReply() {
+      read(boston);
+      const { again } = renderView();
+      await press(await screen.findByRole('button', { name: MEMORIES_USED }));
+      await press(await screen.findByRole('button', { name: memoryText(boston) }));
+      fireEvent.change(field()!, { target: { value: WORDS } });
+      read();
+      again({ version: 1 });
+      await settled();
+      expect(field()).toHaveValue(WORDS);
+      return again;
+    }
+
+    it('what is saved then can still be undone, until the list is closed', async () => {
+      await typeUnderReply();
+      await press(inDialog(MEMORY_FIX_SAVE));
+      await waitFor(() => expect(field()).toBeNull());
+      const undo = within(used()!).getByRole('button', { name: memoryUndoFixLabel(WORDS) });
+      await waitFor(() => expect(used()!.contains(document.activeElement)).toBe(true));
+      fireEvent.keyDown(undo, { key: 'Escape' });
+      await waitFor(() => expect(used()).toBeNull());
+      expect(screen.queryByRole('button', { name: MEMORIES_USED })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Conversation with Quill' }));
+    });
+
+    it('and Cancel goes back to the list, which is what the chat says once it has that again', async () => {
+      const again = await typeUnderReply();
+      await press(inDialog('Cancel'));
+      expect(field()).toBeNull();
+      expect(within(used()!).getByRole('button', { name: memoryText(boston) })).toBeTruthy();
+
+      read({ ...boston, closedSince: 'replaced' });
+      again({ version: 2 });
+      expect(await within(used()!).findByText(MEMORY_USED_SINCE.replaced)).toBeTruthy();
+    });
   });
 });
 

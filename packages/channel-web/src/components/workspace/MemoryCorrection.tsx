@@ -25,7 +25,7 @@ import {
   type RefCallback,
   type RefObject,
 } from 'react';
-import { Announcer, Button, ConfirmAction, FormDialog, Inline, Notice, Text, TextField } from '@project-ax/ui';
+import { Announcer, Button, ConfirmAction, FormDialog, Inline, Notice, Text, TextField, toast } from '@project-ax/ui';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { takeResolutionFocus } from '@/lib/consent-focus';
 import { saveFix, type SavedFix } from '@/lib/use-conversation-memory';
@@ -297,6 +297,27 @@ function isUndoFailed(
 }
 
 /**
+ * Says on the page that an Undo didn't work, unless the list is in sight: that
+ * says it too, with a way to try again. Whoever closed it believes that it was
+ * undone. Opened again, the list takes over.
+ */
+export function useSayUndoFailed(isInSight: boolean): (said: string) => void {
+  const inSight = useRef(false);
+  /** The failures said on the page. */
+  const failures = useRef<string[]>([]);
+  useEffect(() => {
+    inSight.current = isInSight;
+    if (isInSight) failures.current.splice(0).forEach((id) => toast.dismiss(id));
+    return () => {
+      inSight.current = false;
+    };
+  }, [isInSight]);
+  return useCallback((title: string) => {
+    if (!inSight.current) failures.current.push(toast.show({ title, tone: 'danger' }));
+  }, []);
+}
+
+/**
  * The receipt and its clock, for a surface that offers Fix and Forget.
  *
  * `onChanged` runs after any write that changed what is in memory (either
@@ -501,9 +522,10 @@ export function useMemoryReceipt(
           : r,
       );
       try {
-        // An empty `restored` means the row was no longer forgotten (a retry
-        // after a lost response, a second tab) — it IS in effect, so the
-        // receipt tells the truth, and the re-read below shows the rest.
+        // An empty `restored` means the row wasn't forgotten any more: a retry
+        // after a lost response, a second tab. It is in effect then, as the
+        // receipt says. (Not so if it was replaced, and the Forget took only a
+        // newer memory that said the same. The answer doesn't tell.)
         await workspaceApi.unforgetMemory(agentId, [row.id]);
         landAfterUndo(held, row.id, true);
         start((since) => ({ kind: 'restored', rowId: row.id, since }));

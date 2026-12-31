@@ -1156,7 +1156,8 @@ export function AgentView({
     read of a conversation only seeds what is already there, so reopening an old
     chat never throws its artifacts at the reader. Not on a phone or tablet,
     where the panel is a sheet that would cover the answer they are reading;
-    the card is still one tap.
+    the card is still one tap. And not while somebody types in a dialog that
+    the panel's view has open: it would go with the view, and the words with it.
   */
   const seenArtifacts = useRef<{ conversationId: string; keys: Set<string> } | null>(null);
   const detailThread = detail?.thread;
@@ -1179,9 +1180,11 @@ export function AgentView({
     if (compactRail) return;
     const latest = fresh[fresh.length - 1];
     if (latest === undefined) return;
-    setOpenArtifactId(latest.artifactId);
-    setArtifactOpens((n) => n + 1);
-    setDesktopPanel('artifacts');
+    void untilChatMayGo().then(() => {
+      setOpenArtifactId(latest.artifactId);
+      setArtifactOpens((n) => n + 1);
+      setDesktopPanel('artifacts');
+    });
   }, [detailThread, detailConversationId, compactRail, setDesktopPanel]);
 
   /*

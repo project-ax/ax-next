@@ -27,6 +27,18 @@ function ctx(): AgentContext {
   });
 }
 
+/** A memory as the engine answers a scan. */
+const saved = (id: string) => ({
+  id,
+  about: 'a',
+  relation: 'r',
+  value: 'v',
+  when: '2026-01-01T00:00:00.000Z',
+  recordedAt: '2026-01-01T00:00:00.000Z',
+  provenance: 'human',
+  kind: 'state',
+});
+
 async function busWithEngine(responses: {
   recall?: unknown;
   record?: unknown;
@@ -81,7 +93,7 @@ describe('@ax/memory — a null engine response is an error, not an empty memory
     // refusal is enforcement, not a signal — so an engine that returns
     // nothing must not break forget.
     const { bus } = await busWithEngine({
-      scan: { statements: [] },
+      scan: { statements: [saved('x')] },
       supersede: undefined,
     });
     await expect(bus.call('memory:forget', ctx(), { ids: ['x'] })).resolves.toEqual({});
@@ -101,7 +113,7 @@ describe('@ax/memory — what actually goes down the wire', () => {
     const { bus, seen } = await busWithEngine({
       recall: { statements: [], degraded: [] },
       record: { records: [{ id: 'x' }] },
-      scan: { statements: [] },
+      scan: { statements: [saved('x')] },
       supersede: {},
     });
     await bus.call('memory:recall', ctx(), {});

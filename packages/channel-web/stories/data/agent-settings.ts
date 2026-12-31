@@ -187,6 +187,7 @@ export const appsAnswers: Answers = {
 const fact = (id: string, about: string, relation: string, value: string, days: number): FactMemoryStatement => ({
   id,
   about,
+  aboutText: about,
   relation,
   value,
   when: ago(days * DAY),

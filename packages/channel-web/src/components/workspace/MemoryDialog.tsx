@@ -14,6 +14,7 @@ import {
   MEMORY_DIALOG_TITLE,
   MEMORY_FIX_SAVE,
   MEMORY_FORGET_THIS,
+  MEMORY_FORGET_THIS_CHANGED,
   MEMORY_FORGET_THIS_FAILED,
   MEMORY_FORGET_THIS_NOT_YOURS,
   MEMORY_SAVE_CHANGED,
@@ -63,16 +64,12 @@ function whyNotSaved(err: unknown): string {
   return statusOf(err) === 400 ? MEMORY_SAVE_UNSTORABLE : MEMORY_SAVE_FAILED;
 }
 
-export function MemoryDialog({
-  agentName,
-  shared = false,
-  target,
-  onClose,
-  onSave,
-  onForget,
-  onForgetThing,
-  outcomeLine,
-}: {
+function whyNotForgotten(err: unknown): string {
+  if (isNotTheirs(err)) return MEMORY_FORGET_THIS_NOT_YOURS;
+  return statusOf(err) === 409 ? MEMORY_FORGET_THIS_CHANGED : MEMORY_FORGET_THIS_FAILED;
+}
+
+interface Props {
   agentName: string;
   /** More than one person can read this memory, so what it came from may be someone else's chat. */
   shared?: boolean;
@@ -84,14 +81,25 @@ export function MemoryDialog({
   onForgetThing?: () => Promise<void>;
   /** Where the caller says what came of it. The keyboard goes there: what opened this has gone by then. */
   outcomeLine?: RefObject<HTMLElement | null>;
-}): ReactElement {
+}
+
+/** Given another memory, it starts afresh: the words in the field, and the answer it waits for, were about the one before. */
+export function MemoryDialog(props: Props): ReactElement {
+  const ids = props.target && JSON.stringify(props.target.memories.map((row) => row.id));
+  const [about, setAbout] = useState(ids);
+  // Not when it closes: it still has to give the keyboard back.
+  if (ids !== null && ids !== about) setAbout(ids);
+  return <OneMemory key={about} {...props} />;
+}
+
+function OneMemory({ agentName, shared = false, target, onClose, onSave, onForget, onForgetThing, outcomeLine }: Props) {
   const isOpen = target !== null;
   const [wasOpen, setWasOpen] = useState(false);
   const [words, setWords] = useState('');
   const [forgetting, setForgetting] = useState<'this' | 'thing' | null>(null);
   /** Why the last thing that was asked for didn't work, a save or a Forget. */
   const [failure, setFailure] = useState<string | null>(null);
-  // By opening, not by `target`: a caller may build that anew at each draw, and somebody is typing.
+  // By opening, not by `target`: a caller may build that anew at each draw, with other text too, and somebody is typing.
   if (isOpen !== wasOpen) {
     setWasOpen(isOpen);
     setWords(target?.text ?? '');
@@ -136,7 +144,7 @@ export function MemoryDialog({
     setFailure(null);
     const why = await run().then(
       () => null,
-      (err: unknown) => (isNotTheirs(err) ? MEMORY_FORGET_THIS_NOT_YOURS : MEMORY_FORGET_THIS_FAILED),
+      whyNotForgotten,
     );
     if (at !== closed.current) return;
     if (why === null) {

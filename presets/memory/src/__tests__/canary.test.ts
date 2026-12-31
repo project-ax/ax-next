@@ -1033,6 +1033,11 @@ describe('@ax/preset-memory canary', () => {
       apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/correct`, ALICE, { ids: [id], value });
     expect(await correct(globex.json.id, 'Hooli')).toEqual({ status: 409, json: { error: 'memory-changed' } });
     expect(await correct('no-such-memory', 'Hooli')).toEqual({ status: 409, json: { error: 'memory-changed' } });
+    // A Forget too: nothing was forgotten, so it doesn't say so.
+    expect(await apiJson('POST', `/api/workspace/agents/${aliceAgentId}/memory/forget`, ALICE, { ids: [globex.json.id] })).toEqual({
+      status: 409,
+      json: { error: 'memory-changed' },
+    });
     expect(await correct(initechId, 'x'.repeat(8193))).toEqual({ status: 400, json: { error: 'invalid-memory-request' } });
   });
 

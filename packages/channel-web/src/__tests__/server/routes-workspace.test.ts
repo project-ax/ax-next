@@ -5447,16 +5447,17 @@ describe('channel-web agent-workspace BFF', () => {
       expect(state.calls).toEqual([]);
     });
 
-    it('says when a memory to correct is not in use any more, and nothing of the detail', async () => {
+    it.each([
+      ['correct', 'correctFact', goodCorrect],
+      ['forget', 'forgetFacts', { ids: ['m1'] }],
+    ] as const)('says when a memory to %s is not in use any more, and nothing of the detail', async (hook, handler, body) => {
       registerAuth({ id: 'u1', isAdmin: false });
-      const state = {
-        calls: [] as Array<unknown>,
-        correctThrows: new PluginError({ code: 'not-in-use', plugin: '@ax/memory', message: 'memory m1 is closed' }),
-      };
+      const refused = new PluginError({ code: 'not-in-use', plugin: '@ax/memory', message: 'memory m1 is closed' });
+      const state = { calls: [] as Array<unknown>, [`${hook}Throws`]: refused };
       registerFacts(state as never);
       const h = makeWorkspaceHandlers({ bus, initCtx });
       const { res, captured } = mkRes();
-      await h.correctFact(mkReq({ agentId: 'a1' }, goodCorrect), res);
+      await h[handler](mkReq({ agentId: 'a1' }, body), res);
       expect(captured.statusCode).toBe(409);
       expect(captured.body).toEqual({ error: 'memory-changed' });
     });

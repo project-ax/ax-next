@@ -1,6 +1,9 @@
 import type { AgentContext } from '@ax/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { ExportFact } from '../export-render.js';
+import { scanFacts } from '../facts-scan.js';
+import { FACTS_SUPERSEDE_HOOK, MEMORY_FORGET_HOOK } from '../plugin.js';
 import {
   ALICE,
   BOB,
@@ -302,6 +305,14 @@ describe('Forget finds the copies nothing had closed', () => {
     expect(await active(h)).toEqual([]);
   });
 
+  it('a memory with no words for what kind it is can still go', async () => {
+    harness = await makeMemoryHarness();
+    const id = await put(harness, { relation: '_', value: 'Seattle', day: 1 });
+
+    await harness.forget({ ids: [id] });
+    expect(await active(harness)).toEqual([]);
+  });
+
   it('pressing Forget again finishes one that failed halfway', async () => {
     harness = await makeMemoryHarness();
     const h = harness;
@@ -319,6 +330,70 @@ describe('Forget finds the copies nothing had closed', () => {
 
     await h.forget({ ids: [newest] });
     expect(await active(h)).toEqual([]);
+  });
+});
+
+describe('Forget says so when there is nothing left to forget', () => {
+  const all = async (h: MemoryHarness): Promise<Map<string, ExportFact>> =>
+    new Map((await scanFacts(h.bus, h.ctx(), {})).map((one) => [one.id, one]));
+
+  /** All that a refusal says: what differs in one of them tells whose the memory is, or whether it was ever there. */
+  const refusal = async (h: MemoryHarness, ids: string[]): Promise<string> => {
+    const err: unknown = await h.forget({ ids }).then(() => expect.unreachable(), (e: unknown) => e);
+    expect(err).toMatchObject({ code: 'not-in-use', plugin: '@ax/memory', hookName: MEMORY_FORGET_HOOK });
+    const { stack: _stack, ...rest } = Object.getOwnPropertyDescriptors(err as Error);
+    return JSON.stringify([String(err), rest]);
+  };
+
+  it('a chat had replaced it since the page was read', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const boston = await lives(h, 'Boston', 1);
+    const denver = await lives(h, 'Denver', 5);
+    const before = await all(h);
+    expect(before.get(boston)!.closedBy).toBe(denver);
+
+    await refusal(h, [boston]);
+    expect(await all(h)).toEqual(before);
+    expect(await active(h)).toEqual(['Denver']);
+  });
+
+  it('in the same words for one replaced, never right, unknown or of someone else, and nothing is forgotten', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const good = await put(h, { value: 'tea', day: 1 });
+    const replaced = await lives(h, 'Boston', 1);
+    await lives(h, 'Denver', 5);
+    const wrong = await put(h, { slot: 'works_at', value: 'Acme', day: 1 });
+    await h.bus.call(FACTS_SUPERSEDE_HOOK, h.ctx(), { ids: [wrong], neverTrue: true });
+    const foreign = await put(h, { value: 'cocoa', day: 1, about: `user:${BOB}`, owner: BOB });
+    const before = await all(h);
+
+    const unknown = await refusal(h, ['no-such-memory']);
+    for (const [what, bad] of Object.entries({ replaced, wrong, foreign })) {
+      expect(unknown, what).not.toContain(bad);
+      expect(await refusal(h, [bad]), what).toBe(unknown);
+      expect(await refusal(h, [good, bad]), what).toBe(unknown);
+    }
+    expect(await all(h)).toEqual(before);
+  });
+
+  it('one forgotten before is forgotten: the answer to the first press may have got lost', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const id = await lives(h, 'Boston', 1);
+    await h.forget({ ids: [id] });
+    const before = await all(h);
+
+    expect(await h.forget({ ids: [id] })).toEqual({});
+    expect(await all(h)).toEqual(before);
+  });
+
+  it('one replaced goes with the memory that says it again', async () => {
+    const h = (harness = await makeMemoryHarness());
+    const first = await lives(h, 'Boston', 1);
+    await lives(h, 'Denver', 5);
+    await lives(h, 'Boston', 9);
+
+    expect(await h.forget({ ids: [first] })).toEqual({});
+    expect(await active(h)).toEqual(['Denver']);
   });
 });
 

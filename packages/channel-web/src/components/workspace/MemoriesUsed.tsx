@@ -19,7 +19,7 @@
  * Every statement is untrusted (it came out of a conversation). It is drawn as text nodes only — no markdown, no HTML —
  * and long values wrap.
  */
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ReplyIcon } from '@/composites/ReplyIcon';
 import { canManageAgent } from '@/lib/agent-sharing';
 import { returnFocusToConsentRegion, takeResolutionFocus } from '@/lib/consent-focus';
@@ -29,11 +29,11 @@ import { MemoryFixesContext, saveFix, useFixLedger } from '@/lib/use-conversatio
 import { workspaceApi } from '@/lib/workspace-api';
 import type { MemoryChanged, MemoryUsed, MemoryUsedStatement, WorkspaceAgent } from '@/lib/workspace-types';
 import { MemoryChanges, useMemoryUndo } from './MemoryChanges';
-import { MemoryReceipt, useMemoryReceipt, type MemoryReceiptState } from './MemoryCorrection';
+import { MemoryReceipt, useMemoryReceipt, useSayUndoFailed, type MemoryReceiptState } from './MemoryCorrection';
 import { MemoryDialog } from './MemoryDialog';
 import { MEMORIES_USED, MEMORY_USED_SINCE, memoryUsedDetail, REPLY_MEMORY_LABEL, replyMemoryWord, type MemoryUsedSinceKind } from './memory-copy';
 import { memoryText } from './memory-text';
-import { formatTimestamp, List, ListRow, Popover, Stack, StatusBadge, Text, toast } from '@project-ax/ui';
+import { formatTimestamp, List, ListRow, Popover, Stack, StatusBadge, Text } from '@project-ax/ui';
 
 // Nothing under this list has to be read again after an undo: it is what the answer USED, which nothing done later
 // rewrites.
@@ -51,6 +51,7 @@ export function MemoriesUsed({
   agent,
   isOpen,
   onOpenChange,
+  onCorrect,
 }: {
   used: MemoryUsed | undefined;
   /** What the reply changed because it was asked to. */
@@ -59,6 +60,8 @@ export function MemoriesUsed({
   /** Kept by the reply, which draws the icon for as long as this is open. */
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
+  /** Somebody opened the dialog for one of these. They have to stay here now, until the list is closed. */
+  onCorrect?: (() => void) | undefined;
 }) {
   const agentId = agent.id;
   const word = replyMemoryWord(changes);
@@ -68,6 +71,10 @@ export function MemoriesUsed({
   /** The memory in the dialog. */
   const [target, setTarget] = useState<MemoryUsedStatement | null>(null);
   useKeepsChat(target !== null);
+  const correct = (row: MemoryUsedStatement) => {
+    setTarget(row);
+    onCorrect?.();
+  };
   /*
     Which rows have been fixed or forgotten since this answer is the CONVERSATION's to know, not this list's (TASK-643):
     what is done here has to show in the panel's "Learned in this chat" at once, and what is done there has to show here.
@@ -82,21 +89,7 @@ export function MemoriesUsed({
     only a backstop.
   */
   const titleRef = useRef<HTMLElement>(null);
-  const isInSight = useRef(false);
-  /** The failures said on the page. */
-  const failures = useRef<string[]>([]);
-  useEffect(() => {
-    isInSight.current = isOpen;
-    // The list says it too, with a way to try again.
-    if (isOpen) failures.current.splice(0).forEach((id) => toast.dismiss(id));
-    return () => {
-      isInSight.current = false;
-    };
-  }, [isOpen]);
-  const sayUndoFailed = useCallback((title: string) => {
-    // Whoever closed the list believes that it was undone.
-    if (!isInSight.current) failures.current.push(toast.show({ title, tone: 'danger' }));
-  }, []);
+  const sayUndoFailed = useSayUndoFailed(isOpen);
   const [undo, undoAnnouncer] = useMemoryUndo({ agentId, agentName: agent.name, onFailed: sayUndoFailed });
   const receipt = useMemoryReceipt(agentId, noop, {
     onFixUndone: undoFix,
@@ -195,7 +188,7 @@ export function MemoriesUsed({
                       // The receipt under a row says the same, and more.
                       trailing={since !== undefined && i !== about && <StatusBadge tone="neutral">{MEMORY_USED_SINCE[since]}</StatusBadge>}
                       below={i === about ? said : undefined}
-                      {...(since === undefined && canManageAgent(agent) ? { onOpen: () => setTarget(row) } : {})}
+                      {...(since === undefined && canManageAgent(agent) ? { onOpen: () => correct(row) } : {})}
                     />
                   );
                 })}

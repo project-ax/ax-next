@@ -2170,6 +2170,7 @@ export const workspaceApi = {
       ),
     ),
 
+  /** A 409 means that nothing was forgotten: one of them was replaced since it was read. */
   forgetMemory: (agentId: string, ids: string[]) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/forget`, {
       method: 'POST',

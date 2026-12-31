@@ -890,7 +890,7 @@ It replaces the Fix and the Forget dialog in the chat first.
 - Produces:
 ```ts
 // memory-text.ts
-export function memoryText(row: { aboutText?: string; about?: string; relation: string; value: string }): string;
+export function memoryText(row: { aboutText?: string; relation: string; value: string; savedBy?: 'person' | 'agent' }): string;
 export function clip(text: string, at?: number): string;   // 150: the last whole word, then "…"
 // MemoryDialog.tsx
 export interface MemoryTarget {
@@ -931,16 +931,29 @@ export function MemoryDialog(props: {
 | assistant | told_user | suggested three hotels in Porto | Suggested three hotels in Porto |
 
 - "User's" and "The user's" at the start become "Your". "User" and "The user", with that capital or with "the", become "You" only before one of these: `is`, `has`, `was`, `does`, `goes` and their negations (`are`, `have`, `were`, `do`, `go`); `prefers`, `wants`, `likes`, `works`, `lives`, `uses`, `knows`, `thinks` (without the `s`); `said`, `told`, `asked`, `had`, `went`, `got`, `made`, `decided`, `wanted`. Anything else stays, so "User stories live in Orbit" never turns into "You storie".
-- A value that already starts with its subject, or with `You` or `Your`, is a whole sentence and gets no label. That is what a correction leaves.
-- A thing's value under five words keeps its relation, which the prototype dropped, and as part of the label: the server takes a label off again when someone corrects it (Task 5). With "Priya: prefers craft beer", a correction would read "Priya: prefers prefers cider".
+- A value that already starts with its subject gets no label. Nor does one that starts with `You` or `Your`, or with `I`, `I’m` or `My` and a small letter, in a memory about the reader (`aboutText` is `you`). About anybody or anything else "You …" keeps the name: "Bob Smith: You live in Denver."
+- Any other value goes without its relation only when it is a sentence: a capital first, at least five words, and at least three that start with a small letter. So "No longer works at: Northwestern Memorial Hospital of Greater Chicago" and "Priya is allergic to: peanuts, tree nuts, shellfish and sesame" keep it. The relation is part of the label: the server takes a label off again when someone corrects it (Task 5). With "Priya: prefers craft beer", a correction would read "Priya: prefers prefers cider".
+- When `savedBy` is `person` and the value starts with up to 40 characters, a colon and a space, that is its own label, and none of ours goes before it: "Worked at: Acme", not "Works at: Worked at: Acme". A row on screen gets `savedBy: 'person'` as soon as its correction is saved.
 - The agent's own rows are those whose subject reads assistant or agent, with or without "the" or "AI".
 
 The dialog:
 - `FormDialog size="sm"`, title `Is this right?`, submit `Save`, off while the field is empty or unchanged.
 - `TextArea` `What ${name} should remember`, 3 rows.
 - One memory that reads the same as `text`: a quiet line, `From a chat · <Timestamp>`, or `Saved by hand · <Timestamp>` when `savedBy` is `person`. Otherwise a list `From your chats`: `clip(memoryText(row), 200)` with its date. With `shared` it is `From chats`.
-- Secondary buttons, full words, wrapping onto lines of their own: `Forget this`, and with `onForgetThing` `Forget all of “${thing.name}”`. The name is clipped at 30 characters on the button and whole in its accessible name. One press, no question: Undo is there.
-- Failures stay in the dialog: `We couldn’t save this. Your words are still here.` and `We couldn’t forget this. Try again.` While one request runs, the other buttons are off.
+- Secondary buttons, full words, wrapping onto lines of their own: `Forget this`, and with `onForgetThing` `Forget all of “${thing.name}”`. The name is clipped at 20 characters on the button, where a Han, Hiragana, Katakana or Hangul one counts as two, and whole in its accessible name. One press, no question: Undo is there.
+- Failures stay in the dialog, one at a time, and go by the status:
+
+| | Save | Forget this |
+|---|---|---|
+| 409 | This memory has changed in the meantime, so we couldn’t save this. Copy your words, then reload the page to see what’s there now. | This memory has changed in the meantime, so we couldn’t forget it. Reload the page to see what’s there now. |
+| 403, 404 | We couldn’t save this. You may not be able to change this memory any more. Copy your words, then reload the page to see what’s there now. | We couldn’t forget this. You may not be able to change this memory any more. Reload the page to see what’s there now. |
+| 400 | We couldn’t save this. It’s too long, or it has a character we can’t store. Your words are still here. | as for anything else |
+| anything else | We couldn’t save this. Your words are still here. | We couldn’t forget this. Try again. |
+
+- `memory:correct` and `memory:forget` answer 409 with the code `not-in-use`, and write nothing, when a memory isn't in use any more. For Forget, one that was forgotten already counts as done, and so does a replaced one that an open memory repeats: that one goes.
+- While one request runs, the other buttons are off.
+- Given another memory while it is open, the dialog starts afresh. Given the same one with another text, it keeps what is typed.
+- It outlives its list: a read that fails, or comes back without the memory, takes neither the dialog nor the words. The panel changes to a new artifact only once the dialog is closed.
 - Focus after a save or a forget: `outcomeLine`, as `useLandOnOutcome` does today.
 
 In the chat:

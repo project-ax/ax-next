@@ -23,6 +23,7 @@ import { isChatKept } from '@/lib/kept-chat';
 import type { AgentAccess } from '@/lib/workspace-types';
 import { expectDocumentOrder } from '@/test-utils/document-order';
 import { savedAs } from '@/test-utils/memory';
+import { toast, ToastRegion } from '@project-ax/ui';
 import { LearnedAnnouncer, LearnedInChat, LEARNED_ROW_CAP } from '../LearnedInChat';
 import {
   LEARNED_EARLIER,
@@ -40,6 +41,7 @@ import {
   LEARNED_TITLE,
   MEMORY_DIALOG_TITLE,
   MEMORY_FIX_SAVE,
+  MEMORY_FIX_UNDO_FAILED,
   MEMORY_FIX_UNDONE,
   MEMORY_FORGET_THIS,
   MEMORY_FORGOTTEN,
@@ -50,6 +52,7 @@ import {
   learnedNewBadge,
   learnedSourceLabel,
   memoryFixLabel,
+  MEMORY_UNDO_FAILED,
   memoryUndoFixLabel,
   memoryUndoLabel,
 } from '../memory-copy';
@@ -1000,6 +1003,58 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
     for (const n of visible) {
       expect(n.closest('[role="status"],[role="alert"],[aria-live]')).toBeNull();
     }
+  });
+});
+
+describe('LearnedInChat — an undo that fails', () => {
+  const boston = st('a', { value: 'Boston' });
+  const page = () => within(screen.getByRole('region', { name: 'Notifications' }));
+  const press = (name: string | RegExp) => act(async () => void fireEvent.click(screen.getByRole('button', { name })));
+  /** Presses Undo, and answers it, with a no, after `meanwhile`. */
+  async function undoFails(undo: typeof unforget | typeof uncorrect, name: string, meanwhile: () => Promise<void>) {
+    let fail = () => {};
+    undo.mockReturnValueOnce(new Promise<never>((_done, no) => { fail = () => no(new Error('down')); }));
+    await press(name);
+    await meanwhile();
+    await act(async () => fail());
+  }
+  beforeEach(() => {
+    recall.mockResolvedValue({ statements: [boston], degraded: [] });
+    forget.mockResolvedValue({ forgotten: true });
+    correct.mockImplementation(savedAs('a-fixed'));
+  });
+  afterEach(() => act(() => toast.dismissAll()));
+
+  it('is said on the page when the panel has gone by then', async () => {
+    render(<><ToastRegion /><Shut /></>);
+    await screen.findByText(memoryText(boston));
+    await press(memoryFixLabel(memoryText(boston)));
+    await press(MEMORY_FORGET_THIS);
+    await undoFails(unforget, memoryUndoLabel('Boston'), () => press('Panel'));
+    expect(page().getAllByText(MEMORY_UNDO_FAILED)).toHaveLength(1);
+  });
+
+  it('and when its list is closed, until that is opened again', async () => {
+    render(<><ToastRegion /><Harness panel /></>);
+    await screen.findByText(memoryText(boston));
+    await press(memoryFixLabel(memoryText(boston)));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Likes: Denver' } });
+    await press(MEMORY_FIX_SAVE);
+    await undoFails(uncorrect, memoryUndoFixLabel('Likes: Denver'), () => press(/^Learned in this chat/));
+    expect(page().getAllByText(MEMORY_FIX_UNDO_FAILED)).toHaveLength(1);
+    await press(/^Learned in this chat/);
+    expect(page().queryByText(MEMORY_FIX_UNDO_FAILED)).toBeNull();
+    expect(screen.getByText(MEMORY_FIX_UNDO_FAILED)).toBeVisible();
+  });
+
+  it('not on the page while the list says it', async () => {
+    render(<><ToastRegion /><Harness panel /></>);
+    await screen.findByText(memoryText(boston));
+    await press(memoryFixLabel(memoryText(boston)));
+    await press(MEMORY_FORGET_THIS);
+    await undoFails(unforget, memoryUndoLabel('Boston'), async () => {});
+    expect(screen.getByText(MEMORY_UNDO_FAILED)).toBeVisible();
+    expect(page().queryByText(MEMORY_UNDO_FAILED)).toBeNull();
   });
 });
 

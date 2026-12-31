@@ -250,14 +250,14 @@ describe('@ax/memory — memory:forget refuses a foreign id', () => {
 
     await expect(
       harness.forget({ ids: [id] }, harness.ctx({ agentId: 'agent-B', userId: ALICE })),
-    ).resolves.toEqual({});
+    ).rejects.toMatchObject({ code: 'not-in-use' });
 
     const still = await harness.recall({ about: 'acme_corp' }, harness.ctx({ agentId: 'agent-A', userId: ALICE }));
     expect(still.statements.map((s) => s.id)).toEqual([id]);
     expect(still.statements[0]!.until).toBeUndefined();
   });
 
-  it('a mixed batch retracts only the ids this owner owns (raw-engine defense in depth)', async () => {
+  it('a mixed batch retracts nothing (raw-engine defense in depth)', async () => {
     harness = await makeMemoryHarness();
     const mine = await harness.remember(
       { about: 'acme_corp', relation: 'stage', value: 'series B' },
@@ -274,9 +274,12 @@ describe('@ax/memory — memory:forget refuses a foreign id', () => {
     ]);
     const foreignId = foreign.records[0]!.id;
 
-    await harness.forget({ ids: [mine.id, foreignId] }, harness.ctx({ userId: ALICE }));
+    await expect(
+      harness.forget({ ids: [mine.id, foreignId] }, harness.ctx({ userId: ALICE })),
+    ).rejects.toMatchObject({ code: 'not-in-use' });
 
-    expect((await harness.recall({}, harness.ctx({ userId: ALICE }))).statements).toEqual([]);
+    const alices = await harness.recall({}, harness.ctx({ userId: ALICE }));
+    expect(alices.statements.map((s) => s.id)).toEqual([mine.id]);
     const bobsRows = await engineRecall(harness.bus, harness.ctx(), {
       limit: 10,
       ownerUserId: BOB,

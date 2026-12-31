@@ -2,7 +2,7 @@ import { PluginError, type AgentContext, type HookBus } from '@ax/core';
 
 import { assertMayChangeMemory, memoryReadScope, resolveMemoryAccess, type MemoryAccess } from './access.js';
 import { isStorable, MEMORY_FIX_TOOL_HOOK, withoutLabel, type CorrectFn } from './change-tools.js';
-import { invalid, rejectPrivilegeFields, requireEngineResult, requireNonEmptyString } from './checks.js';
+import { invalid, notInUse, rejectPrivilegeFields, requireEngineResult, requireNonEmptyString } from './checks.js';
 import type { ExportFact } from './export-render.js';
 import { CHANGE_FAILED_EVENT } from './failure.js';
 import { subjectTexts } from './member-names.js';
@@ -240,14 +240,7 @@ export function registerMemoryCorrection(
     const hidden = rementionedSlotRows(open, rows);
     const olds = ids.flatMap((id) => open.find((row) => row.id === id && !hidden.has(row)) ?? []);
     if (olds.length < ids.length) {
-      // The same code and words for a closed, a hidden, an unknown and
-      // another person's id.
-      throw new PluginError({
-        code: 'not-in-use',
-        plugin: PLUGIN_NAME,
-        hookName: MEMORY_CORRECT_HOOK,
-        message: 'every id must be a memory that is in use',
-      });
+      throw notInUse(MEMORY_CORRECT_HOOK);
     }
 
     const inSlot = new Map<string, ExportFact[]>();

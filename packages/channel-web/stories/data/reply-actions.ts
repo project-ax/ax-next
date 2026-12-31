@@ -11,6 +11,7 @@ let ids = 0;
 const memory = (about: string, relation: string, value: string, over: Partial<MemoryUsedStatement> = {}): MemoryUsedStatement => ({
   id: `memory-${++ids}`,
   about,
+  aboutText: about,
   relation,
   value,
   when: ago(6 * DAY),

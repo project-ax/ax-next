@@ -15,7 +15,7 @@
  * ones. The state behind this block is `useConversationMemory`, owned by
  * `AgentView` (see that hook for why).
  */
-import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactElement, type Ref } from 'react';
 import { Announcer, Button, Disclosure, Inline, List, ListRow, Section, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import { canManageAgent } from '@/lib/agent-sharing';
 import { useKeepsChat } from '@/lib/kept-chat';
@@ -23,7 +23,7 @@ import { workspaceApi, type FactMemoryStatement } from '@/lib/workspace-api';
 import type { AgentAccess } from '@/lib/workspace-types';
 import { saveFix, type ConversationMemory, type LearnedRow } from '@/lib/use-conversation-memory';
 import { previewSource, type TurnSource } from '@/lib/thread-jump';
-import { MemoryReceipt, useMemoryReceipt } from './MemoryCorrection';
+import { MemoryReceipt, useMemoryReceipt, useSayUndoFailed } from './MemoryCorrection';
 import { MemoryDialog } from './MemoryDialog';
 import {
   LEARNED_EARLIER,
@@ -118,12 +118,14 @@ export function LearnedInChat({
     the fixed row back for it (and tells the lists under the replies, TASK-643), and the receipt
     follows it.
   */
+  const sayUndoFailed = useSayUndoFailed(open);
   const receipt = useMemoryReceipt(agentId, () => {}, {
     onFixUndone: (fix) => {
       undoFix(fix);
       setReceiptRowId(fix.row.id);
     },
     ...(undoForget !== undefined ? { onForgetUndone: undoForget } : {}),
+    onUndoFailed: sayUndoFailed,
     // Undo, or a receipt running out with focus in it, lands on the row's
     // words — or on this block's heading once a forgotten row has left (TASK-651).
     // The heading is the toggle, a package Disclosure's summary.
@@ -202,110 +204,13 @@ export function LearnedInChat({
           : memory.pass === 'extracting'
             ? LEARNED_STATUS_READING
             : null;
-  // Keep an open empty disclosure as a focus landing after the final Forget.
-  if (memory.status === 'not-enabled' || (memory.rows.length === 0 && summary === null && !(open && receiptRowId !== null))) {
-    if (!panel || memory.status === 'not-enabled') return null;
-    return (
-      <Section title={LEARNED_TITLE}>
-        <Text role="meta">{LEARNED_NOTHING_NEW}</Text>
-        {onSeeAll && (
-          <Inline gap="none" justify="end">
-            <Button type="button" intent="quiet" size="sm" onClick={onSeeAll}>
-              {LEARNED_SEE_ALL}
-            </Button>
-          </Inline>
-        )}
-      </Section>
-    );
-  }
-
-  return (
-    <Section title={LEARNED_TITLE} titleHidden>
-      {receipt.announcer}
-      {/*
-        The section's hidden title names the region, not the whole toggle with its count. The status
-        line is the `note`: under the toggle, open or closed, and outside it, so it stays out of the toggle's name
-        and is its own live region.
-      */}
-      <Disclosure
-        open={open}
-        onOpenChange={setOpen}
-        summaryRef={titleRef}
-        summary={
-          <>
-            <Text inline>{LEARNED_TITLE}</Text>
-            {memory.status === 'ready' && <Text inline role="meta">{`· ${memory.rows.length}`}</Text>}
-            {unseen > 0 && <StatusBadge tone="neutral">{learnedNewBadge(unseen)}</StatusBadge>}
-          </>
-        }
-        note={<Text role="meta" live="polite">{summary ?? ''}</Text>}
-      >
-        <Stack gap="sm">
-          <Text role="meta">{learnedHelper(agentName, canChange)}</Text>
-          <Body
-            memory={memory}
-            expanded={expanded}
-            onExpand={() => setExpanded(true)}
-            onOpenModelKeys={onOpenModelKeys}
-            renderRow={(r) => {
-              const statement = r.row;
-              if (
-                current !== null &&
-                (current.kind === 'forgotten' || current.kind === 'undo-failed') &&
-                current.row.id === statement.id
-              ) {
-                // The row is gone: its receipt stands in its place, outside the list's rows.
-                return {
-                  receipt: (
-                    <MemoryReceipt
-                      receipt={current}
-                      now={receipt.now}
-                      landings={receipt.landings}
-                      onUndo={(row) => void receipt.undo(row)}
-                      onUndoFix={(fix) => void receipt.undoFix(fix)}
-                    />
-                  ),
-                };
-              }
-              const mine = current !== null && receiptRowId === statement.id;
-              const note =
-                mine && (current.kind === 'restored' || current.kind === 'fix-undone')
-                  ? current.kind === 'restored'
-                    ? MEMORY_RESTORED
-                    : MEMORY_FIX_UNDONE
-                  : null;
-              // A fix keeps its row (in its new form) and offers Undo under it.
-              const below =
-                mine && (current.kind === 'updated' || current.kind === 'fix-undo-failed') ? (
-                  <MemoryReceipt
-                    receipt={current}
-                    now={receipt.now}
-                    landings={receipt.landings}
-                    onUndo={(row) => void receipt.undo(row)}
-                    onUndoFix={(fix) => void receipt.undoFix(fix)}
-                  />
-                ) : null;
-              return {
-                row: (
-                  <LearnedLine
-                    key={statement.id}
-                    learned={r}
-                    titleRef={receipt.rowRef(statement.id)}
-                    now={now}
-                    note={note}
-                    below={below}
-                    source={
-                      statement.sourceTurnId === undefined
-                        ? undefined
-                        : sourceOf(statement.sourceTurnId)
-                    }
-                    onJump={onJumpToSource}
-                    onFix={canChange ? () => setTarget(statement) : undefined}
-                  />
-                ),
-              };
-            }}
-          />
+  const list = (): ReactElement | null => {
+    // Keep an open empty disclosure as a focus landing after the final Forget.
+    if (memory.status === 'not-enabled' || (memory.rows.length === 0 && summary === null && !(open && receiptRowId !== null))) {
+      if (!panel || memory.status === 'not-enabled') return null;
+      return (
+        <Section title={LEARNED_TITLE}>
+          <Text role="meta">{LEARNED_NOTHING_NEW}</Text>
           {onSeeAll && (
             <Inline gap="none" justify="end">
               <Button type="button" intent="quiet" size="sm" onClick={onSeeAll}>
@@ -313,8 +218,114 @@ export function LearnedInChat({
               </Button>
             </Inline>
           )}
-        </Stack>
-      </Disclosure>
+        </Section>
+      );
+    }
+
+    return (
+      <Section title={LEARNED_TITLE} titleHidden>
+        {receipt.announcer}
+        {/*
+          The section's hidden title names the region, not the whole toggle with its count. The status
+          line is the `note`: under the toggle, open or closed, and outside it, so it stays out of the toggle's name
+          and is its own live region.
+        */}
+        <Disclosure
+          open={open}
+          onOpenChange={setOpen}
+          summaryRef={titleRef}
+          summary={
+            <>
+              <Text inline>{LEARNED_TITLE}</Text>
+              {memory.status === 'ready' && <Text inline role="meta">{`· ${memory.rows.length}`}</Text>}
+              {unseen > 0 && <StatusBadge tone="neutral">{learnedNewBadge(unseen)}</StatusBadge>}
+            </>
+          }
+          note={<Text role="meta" live="polite">{summary ?? ''}</Text>}
+        >
+          <Stack gap="sm">
+            <Text role="meta">{learnedHelper(agentName, canChange)}</Text>
+            <Body
+              memory={memory}
+              expanded={expanded}
+              onExpand={() => setExpanded(true)}
+              onOpenModelKeys={onOpenModelKeys}
+              renderRow={(r) => {
+                const statement = r.row;
+                if (
+                  current !== null &&
+                  (current.kind === 'forgotten' || current.kind === 'undo-failed') &&
+                  current.row.id === statement.id
+                ) {
+                  // The row is gone: its receipt stands in its place, outside the list's rows.
+                  return {
+                    receipt: (
+                      <MemoryReceipt
+                        receipt={current}
+                        now={receipt.now}
+                        landings={receipt.landings}
+                        onUndo={(row) => void receipt.undo(row)}
+                        onUndoFix={(fix) => void receipt.undoFix(fix)}
+                      />
+                    ),
+                  };
+                }
+                const mine = current !== null && receiptRowId === statement.id;
+                const note =
+                  mine && (current.kind === 'restored' || current.kind === 'fix-undone')
+                    ? current.kind === 'restored'
+                      ? MEMORY_RESTORED
+                      : MEMORY_FIX_UNDONE
+                    : null;
+                // A fix keeps its row (in its new form) and offers Undo under it.
+                const below =
+                  mine && (current.kind === 'updated' || current.kind === 'fix-undo-failed') ? (
+                    <MemoryReceipt
+                      receipt={current}
+                      now={receipt.now}
+                      landings={receipt.landings}
+                      onUndo={(row) => void receipt.undo(row)}
+                      onUndoFix={(fix) => void receipt.undoFix(fix)}
+                    />
+                  ) : null;
+                return {
+                  row: (
+                    <LearnedLine
+                      key={statement.id}
+                      learned={r}
+                      titleRef={receipt.rowRef(statement.id)}
+                      now={now}
+                      note={note}
+                      below={below}
+                      source={
+                        statement.sourceTurnId === undefined
+                          ? undefined
+                          : sourceOf(statement.sourceTurnId)
+                      }
+                      onJump={onJumpToSource}
+                      onFix={canChange ? () => setTarget(statement) : undefined}
+                    />
+                  ),
+                };
+              }}
+            />
+            {onSeeAll && (
+              <Inline gap="none" justify="end">
+                <Button type="button" intent="quiet" size="sm" onClick={onSeeAll}>
+                  {LEARNED_SEE_ALL}
+                </Button>
+              </Inline>
+            )}
+          </Stack>
+        </Disclosure>
+      </Section>
+    );
+  };
+
+  return (
+    <>
+      {list()}
+      {/* Beside the list and not in it: that can go while somebody types, and the words would go with it. */}
       <MemoryDialog
         agentName={agentName}
         target={target === null ? null : { text: memoryText(target), memories: [target] }}
@@ -334,7 +345,7 @@ export function LearnedInChat({
         }}
         outcomeLine={receipt.landings.outcomeLine}
       />
-    </Section>
+    </>
   );
 }
 

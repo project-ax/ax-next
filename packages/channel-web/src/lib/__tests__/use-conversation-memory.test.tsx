@@ -254,6 +254,9 @@ describe('useConversationMemory — the fix ledger', () => {
     expect(result.current.rows.map((r) => r.row.id)).toEqual(['a2', 'b']);
     // The rail keeps its own fields (the source link) on the fixed row.
     expect(result.current.rows[0]?.row).toMatchObject({ id: 'a2', value: 'Denver', sourceTurnId: 't1' });
+    // As the server has it: the person's own word, from now.
+    expect(result.current.rows[0]?.row.savedBy).toBe('person');
+    expect(Date.now() - Date.parse(result.current.rows[0]!.row.when)).toBeLessThan(60_000);
   });
 
   it('records a fix to a row the rail does not list, without adding it to the list', async () => {

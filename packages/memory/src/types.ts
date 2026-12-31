@@ -285,18 +285,21 @@ export interface MemoryCorrectOutput {
  *
  * The rows stay in the store as `closure: 'forgotten'`, for Undo and History,
  * until the daily sweep erases them after 30 days (`erase.ts`).
+ *
+ * Every id has to say something that is in use: an open memory, or one that was
+ * replaced while an open one says the same, and that one goes. One forgotten
+ * before is fine too, or a second press after a lost answer would fail. If one
+ * is neither, the call is refused `not-in-use` and nothing is written. The
+ * refusal is the same for a replaced, an unknown and another person's id, so
+ * it tells nothing about who has what.
  */
 export interface MemoryForgetInput {
   ids: string[];
 }
 
 /**
- * Deliberately empty. `memory:forget` reports no per-id outcome: an id this
- * caller may not touch is REFUSED by not taking effect, and saying which ids
- * were refused would hand a caller an existence oracle. The honest caller
- * cannot hit the case — on a personal agent `memory:recall` is owner-scoped
- * so the only ids it has ever seen are its own, and where the memory is shared
- * someone who may change it at all may retract every id they have seen.
+ * Empty, because there is one good outcome: what was named isn't in use any
+ * more. Which other copies went with it is not said.
  */
 export type MemoryForgetOutput = Record<string, never>;
 
@@ -317,8 +320,8 @@ export interface MemoryUnforgetInput {
  * order. An id that was not forgotten (still in effect, replaced by a newer
  * value, missing) or that the caller may not touch is simply absent.
  *
- * Unlike `memory:forget`, this names ids, because Undo has to know whether it
- * worked. That is no existence oracle: an id outside the caller's scope is
+ * This names ids, because one of them can be back in use already and the rest
+ * still come back. That is no existence oracle: an id outside the caller's scope is
  * absent whether it exists or not, and every id inside it is one the caller
  * can already read back from its own History.
  */

@@ -19,8 +19,10 @@ const USER = /^(?:User|[Tt]he user)(?=['’\s])/;
 const YOU = /^Your?\b/;
 /** The agent's own rows, as the server's `isAgentSubject` knows them. */
 const AGENT = /^(?:the )?(?:ai )?(?:assistant|agent)$/i;
-/** Long enough to read on its own, with no label of its own in the way. */
-const SENTENCE = /^\p{Lu}[^:]{20}/u;
+/** "I live in Denver", "My manager is Ines". Not a title: "My Fair Lady". */
+const ME = /^(?:I(?:['’](?:m|ve|ll|d))?|My)\s+[^\s\p{Lu}]/u;
+/** "Worked at: Acme". */
+const OWN_LABEL = /^.{1,40}?:\s/u;
 
 const upper = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const words = (s: string): string => s.replace(/_/g, ' ');
@@ -36,6 +38,15 @@ function toYou(value: string): string {
   return yours === undefined ? value : `You ${yours}${rest.slice(1 + verb!.length)}`;
 }
 
+/**
+ * Whether a value says it all without its relation. Most don't: "public-facing dashboards" is what Neil vetoed, and
+ * "Northwestern Memorial Hospital of Greater Chicago" is where you no longer work.
+ */
+function isSentence(value: string): boolean {
+  const all = value.trim().split(/\s+/);
+  return all.length >= 5 && /^\p{Lu}/u.test(all[0]!) && all.filter((word) => /^\p{Ll}/u.test(word)).length >= 3;
+}
+
 function startsWith(value: string, subject: string): boolean {
   return value.slice(0, subject.length).toLowerCase() === subject.toLowerCase() && !/^[\p{L}\p{N}]/u.test(value.slice(subject.length, subject.length + 2));
 }
@@ -43,22 +54,24 @@ function startsWith(value: string, subject: string): boolean {
 /**
  * One memory in words: "Lives in: Boston", "You prefer short answers.", "Priya prefers: craft beer".
  *
- * What stands before a colon is only ever the memory's own subject and relation. Somebody who corrects it may leave that
- * where it is, and the server takes exactly those words off again (`withoutLabel` in `@ax/memory`).
+ * What we put before a colon is only ever the memory's own subject and relation. Somebody who corrects it may leave that
+ * where it is, and the server takes exactly those words off again (`withoutLabel` in `@ax/memory`). Whoever writes another
+ * label there means that one: it is saved with the value, and gets none of ours before it.
  */
-export function memoryText(row: { aboutText?: string; relation: string; value: string }): string {
+export function memoryText(row: { aboutText?: string; relation: string; value: string; savedBy?: 'person' | 'agent' }): string {
   const { aboutText: subject = '', value } = row;
   const relation = words(row.relation);
-  if (AGENT.test(subject)) return upper(value);
+  if (AGENT.test(subject) || (row.savedBy === 'person' && OWN_LABEL.test(value))) return upper(value);
   if (subject === '') return `${upper(relation)}: ${value}`;
   if (subject === 'you') {
     const text = toYou(value);
-    return text !== value || YOU.test(text) || SENTENCE.test(text) ? upper(text) : `${upper(relation)}: ${text}`;
+    const isWhole = text !== value || YOU.test(text) || ME.test(text) || isSentence(text);
+    return isWhole ? upper(text) : `${upper(relation)}: ${text}`;
   }
   if (startsWith(value, subject)) return upper(value);
   // In "You live in Denver." about Bob, "you" is Bob, so that name stays before it. It is a sentence, however short.
-  const isShort = !YOU.test(value) && value.trim().split(/\s+/, 5).length < 5;
-  return `${upper(subject)}${isShort ? ` ${relation}` : ''}: ${value}`;
+  const isWhole = YOU.test(value) || isSentence(value);
+  return `${upper(subject)}${isWhole ? '' : ` ${relation}`}: ${value}`;
 }
 
 /** As many whole words as fit, then "…". */

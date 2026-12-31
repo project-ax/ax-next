@@ -60,6 +60,19 @@ export function invalid(message: string, hookName: string): PluginError {
   return new PluginError({ code: 'invalid-payload', plugin: PLUGIN_NAME, hookName, message });
 }
 
+/**
+ * Refuses a call that names a memory it can do nothing with. The same code and
+ * words for a closed, a hidden, an unknown and another person's id.
+ */
+export function notInUse(hookName: string): PluginError {
+  return new PluginError({
+    code: 'not-in-use',
+    plugin: PLUGIN_NAME,
+    hookName,
+    message: 'every id must be a memory that is in use',
+  });
+}
+
 export function isUsableString(v: unknown): v is string {
   return typeof v === 'string' && v.trim() !== '';
 }

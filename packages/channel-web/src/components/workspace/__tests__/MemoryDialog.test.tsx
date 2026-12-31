@@ -131,9 +131,11 @@ describe('correcting a memory', () => {
   });
 
   // Trying the same again would never work, so it says what would. By the status alone: a message is for whoever reads a log.
-  const NOT_YOURS = 'We couldn’t save this. You may not be able to change this memory any more. Reload the page to see what’s there now.';
+  // The words live nowhere else, so it doesn't send anybody to reload the page without them.
+  const NOT_YOURS =
+    'We couldn’t save this. You may not be able to change this memory any more. Copy your words, then reload the page to see what’s there now.';
   it.each([
-    [409, 'This memory has changed in the meantime, so we couldn’t save this. Reload the page to see what’s there now.'],
+    [409, 'This memory has changed in the meantime, so we couldn’t save this. Copy your words, then reload the page to see what’s there now.'],
     [403, NOT_YOURS],
     [404, NOT_YOURS],
     [400, 'We couldn’t save this. It’s too long, or it has a character we can’t store. Your words are still here.'],
@@ -222,6 +224,44 @@ describe('correcting a memory', () => {
   });
 });
 
+describe('given another memory while it is open', () => {
+  const page = (target: MemoryTarget | null) => (
+    <MemoryDialog agentName="Juniper" onClose={onClose} onSave={onSave} onForget={onForget} target={target} />
+  );
+  const denver: MemoryTarget = { text: 'Lives in: Denver', memories: [{ ...boston, id: 'm3', value: 'Denver' }] };
+
+  it('starts afresh', async () => {
+    onForget.mockRejectedValueOnce(new Error('down'));
+    const { rerender } = render(page(one));
+    type('Lives in: Leeds');
+    await press('Forget this');
+    expect(within(dialog()).getByRole('alert')).toBeInTheDocument();
+
+    rerender(page(denver));
+    expect(field()).toHaveValue('Lives in: Denver');
+    expect(field()).toHaveFocus();
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
+    expect(button('Save')).toBeDisabled();
+  });
+
+  it.each(['Save', 'Forget this'])('what comes of the one before doesn’t touch it: %s', async (name) => {
+    for (const how of ['resolve', 'reject'] as const) {
+      const answer = later();
+      (name === 'Save' ? onSave : onForget).mockReturnValueOnce(answer.promise);
+      const { rerender, unmount } = render(page(one));
+      type('Lives in: Leeds');
+      await press(name);
+      rerender(page(denver));
+      type('Lives in: Denver, Colorado');
+      await answer[how]();
+      expect(field()).toHaveValue('Lives in: Denver, Colorado');
+      expect(within(dialog()).queryByRole('alert')).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+});
+
 describe('forgetting a memory', () => {
   it('is one press, without a question, and lands on what came of it', async () => {
     show(one);
@@ -277,7 +317,7 @@ describe('forgetting a memory', () => {
     [403, NOT_YOURS],
     [404, NOT_YOURS],
     [400, NOT_FORGOTTEN],
-    [409, NOT_FORGOTTEN],
+    [409, 'This memory has changed in the meantime, so we couldn’t forget it. Reload the page to see what’s there now.'],
     [500, NOT_FORGOTTEN],
   ])('refused with %s, it says what can be done, and keeps the words', async (status, said) => {
     onForgetThing.mockRejectedValueOnce(new HttpError('/x', status));

@@ -318,7 +318,9 @@ describe('@ax/memory — a personal agent shared with other people shares its me
       h.ctx({ agentId: 'agent-2', userId: ALICE }),
     );
 
-    await h.forget({ ids: [id, otherAgentRow.id] }, h.ctx({ userId: CAROL }));
+    const carol = h.ctx({ userId: CAROL });
+    await expect(h.forget({ ids: [otherAgentRow.id] }, carol)).rejects.toMatchObject({ code: 'not-in-use' });
+    await h.forget({ ids: [id] }, carol);
 
     expect((await h.recall({ limit: 10 }, alice)).statements).toEqual([]);
     expect((await h.recall({ limit: 10 }, h.ctx({ userId: BOB }))).statements).toEqual([]);

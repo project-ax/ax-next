@@ -443,7 +443,9 @@ export function useConversationMemory({
       const listed = rowsRef.current.find((r) => r.row.id === fix.row.id);
       if (listed === undefined) return;
       displaced.current.set(fix.id, listed.row);
-      replaceRow(fix.row.id, { ...listed.row, id: fix.id, value: fix.value });
+      // As the server saved it: what a person says is theirs, and true from now.
+      const saved = { id: fix.id, value: fix.value, savedBy: 'person', when: new Date().toISOString() } as const;
+      replaceRow(fix.row.id, { ...listed.row, ...saved });
     },
     [record, replaceRow],
   );

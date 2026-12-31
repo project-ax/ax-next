@@ -341,6 +341,40 @@ describe('memory:correct', () => {
       }
     });
 
+    // The page shows a person's own label without another one before it, so what is typed next has only that one.
+    it.each<[string, string, string, [typed: string, saved: string][]]>([
+      ['works_at', 'Acme', 'another word', [['Worked at: Acme', 'Worked at: Acme']]],
+      [
+        'prefers',
+        'tea',
+        'the opposite, and back',
+        [
+          ['Dislikes: tea', 'Dislikes: tea'],
+          ['Dislikes: coffee', 'Dislikes: coffee'],
+          ['Prefers: coffee', 'coffee'],
+        ],
+      ],
+      ['lives_in', 'Boston', 'a sentence', [['I live in Denver', 'I live in Denver']]],
+      [
+        'prefers',
+        'reports in two parts: summary and details',
+        'a colon in the value, three times',
+        ['one page', 'two pages', 'three pages'].map((end): [string, string] => {
+          const text = `Prefers: reports in two parts: summary and details, ${end}`;
+          return [text, text];
+        }),
+      ],
+    ])('%s "%s": %s, and it never grows a second label', async (relation, first, _what, steps) => {
+      const h = (harness = await makeMemoryHarness());
+      let at = await store(h, row(relation, first));
+      for (const [typed, saved] of steps) {
+        const out = await h.correct({ ids: at, value: typed });
+        expect(out.saved.map((one) => one.value)).toEqual([saved]);
+        at = ids(out);
+        expect((await all(h)).get(at[0]!)!.value).toBe(saved);
+      }
+    });
+
     it("another member's name, on a shared agent", async () => {
       const h = (harness = await makeMemoryHarness(
         {},

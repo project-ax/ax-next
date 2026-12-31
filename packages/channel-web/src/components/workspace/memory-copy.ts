@@ -72,9 +72,9 @@ export function memoryDialogField(agentName: string): string {
 /** Trying again can help. After the three below it can't. */
 export const MEMORY_SAVE_FAILED = 'We couldn’t save this. Your words are still here.';
 export const MEMORY_SAVE_CHANGED =
-  'This memory has changed in the meantime, so we couldn’t save this. Reload the page to see what’s there now.';
+  'This memory has changed in the meantime, so we couldn’t save this. Copy your words, then reload the page to see what’s there now.';
 export const MEMORY_SAVE_NOT_YOURS =
-  'We couldn’t save this. You may not be able to change this memory any more. Reload the page to see what’s there now.';
+  'We couldn’t save this. You may not be able to change this memory any more. Copy your words, then reload the page to see what’s there now.';
 export const MEMORY_SAVE_UNSTORABLE =
   'We couldn’t save this. It’s too long, or it has a character we can’t store. Your words are still here.';
 
@@ -84,6 +84,8 @@ export function memoryForgetThing(name: string): string {
   return `Forget all of “${name}”`;
 }
 export const MEMORY_FORGET_THIS_FAILED = 'We couldn’t forget this. Try again.';
+export const MEMORY_FORGET_THIS_CHANGED =
+  'This memory has changed in the meantime, so we couldn’t forget it. Reload the page to see what’s there now.';
 export const MEMORY_FORGET_THIS_NOT_YOURS =
   'We couldn’t forget this. You may not be able to change this memory any more. Reload the page to see what’s there now.';
 
