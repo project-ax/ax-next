@@ -1479,7 +1479,7 @@ describe('a fix to what the person took out of memory', () => {
     expect(others).toEqual([]);
     expect(change).toMatchObject({ kind: 'fixed', before: [{ value: 'Denver' }], after: { value: 'Seattle' } });
 
-    expect(await env.h.uncorrect({ id: change!.after!.id, restore: change!.before[0]!.id })).toEqual({ undone: true });
+    expect(await env.h.uncorrect({ saved: [{ id: change!.after!.id, replaced: [change!.before[0]!.id] }] })).toEqual({ undone: true });
     expect(await shown(env)).toEqual(['Denver']);
   });
 
