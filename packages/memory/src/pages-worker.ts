@@ -107,14 +107,14 @@ type Person = Pick<AgentContext, 'userId' | 'logger'>;
 
 interface Ask {
   by: Person;
-  /** When it has been quiet long enough after their change. Undefined: they are waiting for the pass. */
-  quietAt: number | undefined;
+  /** They want it now. Else they have only changed something. */
+  isWaiting: boolean;
 }
 
 interface Pass {
   by: Person;
-  /** What the others had asked for when it began. It is for them too, if it gets to its end. */
-  others: Ask[];
+  /** What it is for, if it gets to its end: all who had asked when it began. */
+  asks: Map<string, Ask>;
   abort: AbortController;
   /** Never rejects. */
   over: Promise<void>;
@@ -130,11 +130,11 @@ type Ending = 'done' | 'more' | 'stuck' | 'limit' | 'stopped' | 'refused';
 interface Agent {
   readonly id: string;
   /**
-   * Who asked for a pass that hasn't begun, the last one at the end. One for
+   * Who asked for a pass that hasn't begun, in the order they came. One for
    * each person: a pass that comes to nothing uses up only the request of who
    * paid for it.
    */
-  readonly asks: Map<string, Ask>;
+  asks: Map<string, Ask>;
   timer: ReturnType<typeof setTimeout> | undefined;
   pass: Pass | undefined;
   /** Since the last pass began. What came during it, it may not have seen. */
@@ -143,8 +143,10 @@ interface Agent {
   isDone: boolean;
   /** The last pass failed, and no call has had an answer since. */
   isStopped: boolean;
-  /** From when on a change can start one, and from when on anything can. */
+  /** From when on a change can start one: when it has been quiet, and the rest is over. */
+  quietAt: number;
   restedAt: number;
+  /** From when on anything can. */
   retryAt: number;
 }
 
@@ -185,6 +187,7 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       isChanged: false,
       isDone: false,
       isStopped: false,
+      quietAt: 0,
       restedAt: 0,
       retryAt: 0,
     };
@@ -192,70 +195,56 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
     return agent;
   }
 
-  function want(agent: Agent, { userId, logger }: Person, quietAt?: number): void {
-    const before = agent.asks.get(userId);
-    const isWaiting = before !== undefined && before.quietAt === undefined;
-    agent.asks.delete(userId);
-    agent.asks.set(userId, { by: { userId, logger }, quietAt: isWaiting ? undefined : quietAt });
+  /** Asking again keeps their place. */
+  function want(agent: Agent, { userId, logger }: Person, isWaiting: boolean): void {
+    const wasWaiting = agent.asks.get(userId)?.isWaiting === true;
+    agent.asks.set(userId, { by: { userId, logger }, isWaiting: isWaiting || wasWaiting });
   }
 
-  /**
-   * The last one to ask pays. But who has no calls left doesn't take over from
-   * someone else, or a colleague's changes would wait for as long as they chat.
-   */
-  const payerOf = (agent: Agent): Person | undefined => [...agent.asks.values()].findLast(({ by }) => callsLeft(by) > 0)?.by;
-
-  /** Does somebody wait who can pay? Another person's change must not start early for one who can't. */
-  const isAwaited = (agent: Agent): boolean => [...agent.asks.values()].some(({ by, quietAt }) => quietAt === undefined && callsLeft(by) > 0);
-
-  /** When its changes can start a pass. Never, if there are none. */
-  function dueAt(agent: Agent): number {
-    const quiet = [...agent.asks.values()].flatMap(({ quietAt }) => quietAt ?? []);
-    return quiet.length === 0 ? Number.POSITIVE_INFINITY : Math.max(agent.restedAt, agent.retryAt, ...quiet);
-  }
-
-  const startsAt = (agent: Agent): number => (isAwaited(agent) ? agent.retryAt : dueAt(agent));
-
-  function askForNothing(agent: Agent): void {
-    agent.asks.clear();
-    line.delete(agent);
-  }
+  /** When the time of this request has come. */
+  const dueAt = (agent: Agent, { isWaiting }: Ask): number => (isWaiting ? agent.retryAt : Math.max(agent.quietAt, agent.restedAt, agent.retryAt));
 
   /** In line, or a timer until it can be. During a pass neither: its end does this again. */
   function plan(agent: Agent): void {
     if (agent.pass !== undefined) return;
     clearTimeout(agent.timer);
-    const join = (): void => {
+    const wait = Math.min(...[...agent.asks.values()].map((ask) => dueAt(agent, ask))) - time();
+    if (wait <= 0) {
       line.add(agent);
       startNext();
-    };
-    const wait = startsAt(agent) - time();
-    if (wait <= 0) join();
-    else if (wait === Number.POSITIVE_INFINITY) askForNothing(agent);
-    else {
-      line.delete(agent);
-      agent.timer = setTimeout(join, wait);
-      agent.timer.unref?.();
+      return;
     }
+    line.delete(agent);
+    // Endless when nobody asks.
+    if (wait === Number.POSITIVE_INFINITY) return;
+    agent.timer = setTimeout(() => plan(agent), wait);
+    agent.timer.unref?.();
   }
 
+  /**
+   * Of those whose time has come and who have calls left, the first to ask
+   * pays. If it were the last, one whose passes always stop would hold up
+   * everybody else for as long as they look.
+   */
   function startNext(): void {
     for (const agent of line) {
       if (agent.pass !== undefined) continue;
-      const by = payerOf(agent);
-      // Nothing is lost: the memories are still unsorted for the next change or visit.
-      if (by === undefined) askForNothing(agent);
-      // Who was waiting for it has used up their day.
-      else if (startsAt(agent) > time()) plan(agent);
-      else if (passes.size < MOST_PASSES && ![...passes].some((pass) => pass.by.userId === by.userId)) start(agent, by);
+      const due = [...agent.asks.values()].filter((ask) => dueAt(agent, ask) <= time());
+      const by = due.find((ask) => callsLeft(ask.by) > 0)?.by;
+      if (by === undefined) {
+        // Nothing is lost: the memories are still unsorted for the next change or visit.
+        for (const ask of due) agent.asks.delete(ask.by.userId);
+        plan(agent);
+      } else if (passes.size < MOST_PASSES && ![...passes].some((pass) => pass.by.userId === by.userId)) start(agent, by);
     }
   }
 
   function start(agent: Agent, by: Person): void {
     const abort = new AbortController();
-    const pass: Pass = { by, others: [], abort, over: Promise.resolve() };
+    const pass: Pass = { by, asks: agent.asks, abort, over: Promise.resolve() };
     passes.add(pass);
     agent.pass = pass;
+    agent.asks = new Map();
     pass.over = run(agent, pass).then((ending) => {
       passes.delete(pass);
       agent.pass = undefined;
@@ -264,30 +253,29 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
     });
   }
 
-  function finish(agent: Agent, { by, others }: Pass, ending: Ending): void {
-    const now = time();
+  function finish(agent: Agent, { by, asks }: Pass, ending: Ending): void {
     if (ending !== 'refused') {
-      agent.restedAt = now + restMs;
       agent.isDone = ending === 'done';
       agent.isStopped = ending === 'stopped';
-      if (agent.isStopped) agent.retryAt = now + RETRY_MS;
     }
-    if (ending !== 'done') {
-      // As if they had asked again before everyone who did during the pass.
-      const during = [...agent.asks.values()];
-      for (const other of others) want(agent, other.by, other.quietAt);
-      if (ending === 'more') want(agent, by);
-      // The day's limit wouldn't end a chain of these.
-      if (ending === 'stuck') want(agent, by, now);
-      for (const other of during) want(agent, other.by, other.quietAt);
-    }
+    if (ending === 'stopped') agent.retryAt = time() + RETRY_MS;
+    // No other ending begins a rest: it would put off what somebody else waits for.
+    if (ending === 'done' || ending === 'stuck') agent.restedAt = time() + restMs;
+    else asks.delete(by.userId);
+    if (ending === 'done') asks.clear();
+
+    const during = agent.asks;
+    agent.asks = new Map();
+    // Before all others: they go on.
+    if (ending === 'more') want(agent, by, true);
+    // The day's limit wouldn't end a chain of passes without a call, so after one everybody has to wait for the rest.
+    for (const ask of asks.values()) want(agent, ask.by, ask.isWaiting && ending !== 'stuck');
+    for (const ask of during.values()) want(agent, ask.by, ask.isWaiting);
     plan(agent);
   }
 
   /** One pass. Never rejects. */
-  async function run(agent: Agent, pass: Pass): Promise<Ending> {
-    const { by } = pass;
-    const { signal } = pass.abort;
+  async function run(agent: Agent, { by, abort: { signal } }: Pass): Promise<Ending> {
     const ctx = makeAgentContext({ sessionId: 'memory-pages', agentId: agent.id, userId: by.userId, logger: by.logger });
     const began = time();
     let calls = 0;
@@ -333,13 +321,10 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       try {
         access = await resolveMemoryAccess(bus, ctx);
       } catch (error) {
-        // Nothing has begun. What the others asked for stays as it was.
-        agent.asks.delete(by.userId);
         if (error instanceof PluginError && (error.code === 'forbidden' || error.code === 'not-found')) return 'refused';
         throw error;
       }
-      pass.others = [...agent.asks.values()].filter((other) => other.by.userId !== by.userId);
-      askForNothing(agent);
+      line.delete(agent);
       agent.isChanged = false;
       const { more, filed, written } = await sortPages(bus, ctx, access, { ask, callsLeft: callsLeft(by), now: clock, signal });
       log('info', 'memory_pages_pass', { calls, filed, written, ms: time() - began });
@@ -363,9 +348,8 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       const agent = agentOf(ctx);
       if (agent === undefined) return;
       agent.isChanged = true;
-      const now = time();
-      // In line for its changes, it keeps its place.
-      want(agent, ctx, line.has(agent) && dueAt(agent) <= now ? now : now + quietMs);
+      agent.quietAt = time() + quietMs;
+      want(agent, ctx, false);
       plan(agent);
     },
 
@@ -374,7 +358,7 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       if (agent === undefined) return;
       agent.isChanged = true;
       if (callsLeft(ctx) < 1) return;
-      want(agent, ctx);
+      want(agent, ctx, true);
       plan(agent);
     },
 
@@ -383,7 +367,7 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       if (agent === undefined || agent.pass !== undefined || callsLeft(ctx) < 1) return;
       const wouldDoNothing = agent.isDone && !agent.isChanged && time() < agent.restedAt;
       if (wouldDoNothing) return;
-      want(agent, ctx);
+      want(agent, ctx, true);
       plan(agent);
     },
 
@@ -392,7 +376,7 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       const agent = agents.get(agentId);
       if (agent === undefined) return 'idle';
       if (agent.isStopped) return 'stopped';
-      return agent.pass !== undefined || isAwaited(agent) ? 'working' : 'idle';
+      return agent.pass !== undefined || [...agent.asks.values()].some(({ isWaiting }) => isWaiting) ? 'working' : 'idle';
     },
 
     drop(agentId) {
