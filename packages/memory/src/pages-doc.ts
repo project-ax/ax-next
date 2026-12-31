@@ -5,7 +5,7 @@ import type { AgentContext, HookBus } from '@ax/core';
 import type { ExportFact } from './export-render.js';
 import { scanFacts } from './facts-scan.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
-import { allIn, nameStands, ownIn, tellingWords, wordsOf } from './pages-names.js';
+import { allIn, nameStands, ownIn, tellingWords, withCapital, wordsOf } from './pages-names.js';
 import { topicsFor, type PagesAudience, type TopicId } from './pages-topics.js';
 import { isForgotten, rementionedSlotRows } from './profile.js';
 import { isString } from './recall-receipts.js';
@@ -446,7 +446,18 @@ export function fileNew(doc: PagesDoc, homes: ReadonlyMap<string, Home>, rows: P
     const known = things.find((thing) => foldName(thing.name) === foldName(name));
     if (known !== undefined) return known;
     const lost = refused.has(foldName(name));
-    const made = { id: randomUUID(), name, topic, over: false, lost, sentences: [], left: [], unseen: [], told: [], aside: [] };
+    const made = {
+      id: randomUUID(),
+      name: withCapital(name),
+      topic,
+      over: false,
+      lost,
+      sentences: [],
+      left: [],
+      unseen: [],
+      told: [],
+      aside: [],
+    };
     things.push(made);
     return made;
   };

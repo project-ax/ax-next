@@ -43,7 +43,8 @@ export interface ListedThing {
 
 // The texts. The numbers in the spec were measured with these words
 // (docs/superpowers/specs/2026-12-26-simpler-memory-design.md). HOME is new, and
-// so are the date and "over" in WRITE. To change one is to measure again.
+// so are the date, "over", and the rules on whose a note is and on dates in WRITE.
+// To change one is to measure again: `scripts/pages-eval.mjs`.
 
 const CHECK = `You keep the memory pages people at a company open to see what their work assistant knows. The pages belong to {whose}. You get the assistant's notes, each with a number and a date. Notes marked (told) are things the assistant told them.
 
@@ -110,6 +111,8 @@ Then write 1 to 4 sentences. Never more than 4, however many notes there are, an
 - No two sentences may disagree, and none may state as current what a later note overtook.
 - One sentence, one point, 16 words at most, everyday words. {voice}
 - Say only what the notes say. Keep done, doing, planned and only wondered about apart. If something was planned for a day that has passed, say it was planned, not that it happened.
+- A note begins with who or what it is about. Keep that apart: what a customer decided is the customer's decision, and a ticket or one part of the thing is not the whole thing.
+- The page stays as you write it for months. So write the date, never "next weekend", "Thursday" or "the 2 o'clock meeting".
 - For a goal: say the period it covers and the target. Never mix two periods.
 - No database, code or ticket detail unless it is the point. Never mention notes, and never write "no word on" something.
 - "notes": the numbers of the notes behind the sentence, older ones it settles or repeats included. Someone who forgets the sentence loses all of them, so never put a note there that is about something else.

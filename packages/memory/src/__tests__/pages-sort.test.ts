@@ -1898,7 +1898,7 @@ describe('who reads it', () => {
 
       isDown = false;
       expect(await w.sort()).toEqual({ more: false, filed: 2, written: 2 });
-      expect(await w.page()).toEqual({ fellside: ['About March.'], 'Alice Moss': ['About sales.'], 'Bob Reed': ['About support.'] });
+      expect(await w.page()).toEqual({ Fellside: ['About March.'], 'Alice Moss': ['About sales.'], 'Bob Reed': ['About support.'] });
     });
 
     it('is also each of two with the same name', async () => {

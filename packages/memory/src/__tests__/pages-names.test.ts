@@ -6,6 +6,7 @@ import {
   corrected,
   emptyPages,
   fileNew,
+  foldName,
   forgotThing,
   partThings,
   shown,
@@ -18,8 +19,53 @@ import {
   type PagesDoc,
   type PageThing,
 } from '../pages-doc.js';
-import { nameStands } from '../pages-names.js';
+import { isCalledBy, nameStands, tellingWords, withCapital } from '../pages-names.js';
 import { NOTHING, day, docOf, open, row, rowsOf, show, thing, thingOf, type Now } from './pages-harness.js';
+
+describe('a new name gets a capital', () => {
+  it.each([
+    ['support line', 'Support line'],
+    ['company away day', 'Company away day'],
+    ['theo’s sync script', 'Theo’s sync script'],
+    ['e-mail rollout', 'E-mail rollout'],
+    ['élan rollout', 'Élan rollout'],
+    ['e\u0301lan rollout', 'E\u0301lan rollout'],
+    ['zendesk', 'Zendesk'],
+  ])('%s', (name, withOne) => {
+    expect(withCapital(name)).toBe(withOne);
+  });
+
+  it.each(['iPhone rollout', 'eBay', 'k8s move', 'acme.com', '#tier3 channel', '“support” line', '4 day week', 'Support line', 'ßeta', '해로우 인수', ''])(
+    'but not <%s>, which stays as it is',
+    (name) => {
+      expect(withCapital(name)).toBe(name);
+    },
+  );
+
+  it('and nothing that compares names sees a difference', () => {
+    const letters = Array.from({ length: 0x1_00_00 }, (_, code) => String.fromCharCode(code)).filter((one) => /\p{Ll}/u.test(one));
+    expect(letters.length).toBeGreaterThan(1000);
+    // Small words count in capitals only: "US" isn't "us", and "Series A" isn't "a series".
+    const names = [...letters.map((one) => `${one}bc day`), ...letters, 'it support', 'us launch', 'a team', 'i want', 'it', 'as is'];
+    const changed = names.filter((name) => withCapital(name) !== name);
+    expect(changed.length).toBeGreaterThan(1000);
+    for (const name of changed) {
+      expect(foldName(withCapital(name))).toBe(foldName(name));
+      expect(tellingWords(withCapital(name))).toEqual(tellingWords(name));
+    }
+  });
+
+  it('so it still stands after a Forget, and is called by its subject', () => {
+    const SUPPORT = [row('a', 1, 'support_line | closes | at 17:00'), row('b', 2, 'support_line | owner | Priya')];
+    for (const name of ['support line', withCapital('support line')]) {
+      const named = thingOf({ name, left: ['a', 'b'] });
+      expect(nameStands(named, rowsOf(SUPPORT, { forgotten: ['a'] }))).toBe(true);
+      expect(isCalledBy(name, 'support_line')).toBe(true);
+    }
+    const told = thingOf({ name: withCapital('takeover plan'), left: ['a', 'b'] });
+    expect(nameStands(told, rowsOf(SUPPORT, { forgotten: ['a'] }))).toBe(false);
+  });
+});
 
 describe('the name of a thing', () => {
   const HARROW = [row('a', 1, 'harrow | plan | takeover by Quillbrook'), row('b', 2, 'harrow | renewal | March')];

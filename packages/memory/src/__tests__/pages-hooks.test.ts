@@ -449,6 +449,36 @@ describe('forgetting on the page', () => {
     expect(back.forgotten).toEqual([]);
   });
 
+  it('a thing that the model names in small letters has a capital, and is still found by its name', async () => {
+    const LINE: Memory[] = [
+      ['support_line | closes | at five', PROJECT, 'support line'],
+      ['support_line | owner | Priya', PROJECT, 'support line'],
+    ];
+    const w = await agent(LINE);
+    expect(says(await w.sorted())).toEqual({ 'Support line': ['About at five.', 'About Priya.'] });
+    // The model that says where it goes knows no "Support line", so this one gets there by its name.
+    await w.learn(['support_line | number | on the wall', PROJECT, 'support line']);
+    const all = { 'Support line': ['About at five.', 'About Priya.', 'About on the wall.'] };
+    expect(says(await w.sorted())).toEqual(all);
+
+    // A correction and a Forget leave it its name.
+    const fixed = await w.h.correct({ ids: [await w.idOf('at five')], value: 'at six' });
+    expect(says(await w.pages())).toHaveProperty('Support line');
+    await w.h.uncorrect(undoOf(fixed));
+    const one = await w.forget('on the wall');
+    expect(says(await w.pages())).toEqual({ 'Support line': all['Support line'].slice(0, 2) });
+    await w.h.unforget({ ids: one });
+    hold();
+
+    // What is new about it goes along, though nothing has sorted it.
+    const more = await w.learn(['support_line | moves_to | Leeds', PROJECT, 'support line']);
+    const ids = await w.forgetThing('Support line');
+    expect(ids).toEqual(expect.arrayContaining(more));
+    expect(await w.pages()).toMatchObject({ total: 0, topics: [], forgotten: [{ thing: 'Support line' }] });
+    await w.h.unforget({ ids });
+    expect(says(await w.pages())).toEqual(all);
+  });
+
   /** All that a thing can have. */
   const ALL_OF_FELLSIDE: Memory[] = [
     ['fellside | role | a prospect', CUSTOMER, 'Fellside', { slot: 'role' }],

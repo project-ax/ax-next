@@ -249,6 +249,16 @@ describe('filing', () => {
     }
   });
 
+  it('a new thing gets a capital, and one there is keeps its name', () => {
+    const homes = (id: string) => new Map<string, Home>([[id, { name: 'support line', topic: 'operations' }]]);
+    const made = fileNew(emptyPages('own'), homes('n1'), open({}, NEW));
+    expect(made.things).toMatchObject([{ name: 'Support line', unseen: ['n1'] }]);
+    // The next pass gets the same small letters from the model.
+    expect(fileNew(made, homes('n4'), open({}, NEW)).things).toEqual([{ ...made.things[0]!, unseen: ['n1', 'n4'] }]);
+    const older = docOf(thingOf({ name: 'support line', topic: 'operations' }));
+    expect(fileNew(older, homes('n1'), open({}, NEW)).things).toEqual([{ ...older.things[0]!, unseen: ['n1'] }]);
+  });
+
   it('a topic these pages do not have is search only', () => {
     const homes = new Map<string, Home>([
       ['n4', { name: 'Dentist', topic: 'you' }],

@@ -81,6 +81,14 @@ describe('the prompts', () => {
     expect(shared.user).not.toContain('Sam Rivera');
   });
 
+  it('the writer is told whose a note is, and to write the date', () => {
+    for (const who of [OWN, SHARED]) {
+      const { system } = writePrompt(HARROW, NOTES, who);
+      expect(system).toContain('- A note begins with who or what it is about. Keep that apart: what a customer decided is the customer\'s decision, ');
+      expect(system).toContain('- The page stays as you write it for months. So write the date, never "next weekend", ');
+    }
+  });
+
   it('both dates are in UTC', () => {
     // Anywhere else one of the two is another day.
     for (const time of ['00:30', '23:30']) {

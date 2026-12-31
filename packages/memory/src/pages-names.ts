@@ -64,6 +64,22 @@ export function wordsOf({ about, relation, value }: ExportFact): string[] {
 }
 
 /**
+ * For the name of a new thing. A model copies it from a memory's subject at
+ * times, in small letters. A first word with anything but small letters in it
+ * stays as it is: "iPhone", "k8s", "acme.com".
+ *
+ * Whatever compares names looks past this capital: `foldName`, and
+ * `tellingWords`, where only a small word all in capitals is another one.
+ */
+export function withCapital(name: string): string {
+  if (!/^\p{Ll}[\p{Ll}\p{M}'’-]*(?!\S)/u.test(name)) return name;
+  const first = String.fromCodePoint(name.codePointAt(0)!);
+  const capital = first.toUpperCase();
+  // Only one that reads as the same letter. "ß" has none: "SS" would make it another name.
+  return capital.normalize('NFKC').toLowerCase() === first ? capital + name.slice(first.length) : name;
+}
+
+/**
  * Whether a thing's name says this subject: "harrow" is in "Harrow deal", and
  * "maria" isn't in "Fellside", however much Fellside knows about Maria.
  */

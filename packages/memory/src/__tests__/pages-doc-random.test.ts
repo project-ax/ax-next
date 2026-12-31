@@ -219,7 +219,8 @@ function live(seed: number, changes: number): void {
 
   const nameOf = (what: readonly string[]): string => {
     const name = pick([(one: string) => one, (one: string) => `“${one}”`])(what.map((one) => pick(MEANINGS[one]!.named)).join(' '));
-    nameMeans.set(name, new Set(what));
+    // A new thing has it with a capital, which says nothing else.
+    for (const one of [name, name.charAt(0).toUpperCase() + name.slice(1)]) nameMeans.set(one, new Set(what));
     return name;
   };
 
