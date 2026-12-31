@@ -268,9 +268,10 @@ const fieldSizingUtilities: { handler: PluginHandler } = {
 // The room a ListRow's words keep beside its trailing controls; with less, the controls go under them. `row-led` is the
 // same for words that follow a leading part: 48px more, an lg Avatar and the gap after it. A Composer's text keeps
 // `row-words` too, and takes the next line with less.
-// The number is measured, and sits between two of the app's screens. In "Memories used" under a reply, a memory has 172px
-// beside its note: too little for its second line, so the note has to go under. In Routines on a 390px phone, a routine
-// that is off has 174px beside its switch and buttons, which have to stay. The app's screens.spec.ts checks both.
+// The number is measured, and sits between two of the app's screens. In "Memories used" under a reply, a memory has at most
+// about 172px beside its note (on a Mac; less in Linux): too little for its second line, so the note has to go under. In
+// Routines on a 390px phone, a routine that is off has about 174px beside its switch and buttons, which have to stay. The
+// app's screens.spec.ts checks both.
 const ROW_ROOM = { 'row-words': '173px', 'row-led': '221px' };
 
 export const axPreset: Config = {

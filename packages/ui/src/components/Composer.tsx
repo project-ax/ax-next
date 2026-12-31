@@ -60,9 +60,10 @@ const OUTLINE = 'ax-border-line-message';
 const OUTLINE_INVALID = 'ax-border-status-danger';
 // Attach and the tools, together: never wider than the box. Words in it break where they must, and a Button in it gives way.
 const TOOLS = 'ax-flex ax-min-w-none ax-max-w-full ax-items-center ax-gap-xs ax-break-anywhere';
-// The action is always beside the text, whichever line that is on. In a row that wraps it could end up on a line alone, so
-// the text holds its room (a margin at its end as wide as the button and the gap) and the action moves back into it. The
-// row then sees them as one.
+// The action is beside the text, whichever line that is on. In a row that wraps it could end up on a line alone, so the
+// text holds its room (a margin at its end as wide as the button and the gap) and the action moves back into it. The row
+// then sees them as one. Only in a box under about 231px, narrower than on any phone, is there no room for both: there the
+// action does drop to a line of its own.
 const ACTION = 'ax-flex ax-shrink-0 -ax-ms-composer-action';
 // Grows with its text: field-sizing sizes it to the content (no measured height, so no style attribute), up to its
 // cap, then it scrolls. The cap is lower on a phone (max-h-composer-phone), where the keyboard already takes half the

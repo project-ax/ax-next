@@ -133,8 +133,8 @@ test('a memory under a reply shows its whole second line', async ({ page }) => {
   }
 });
 
-// The room a row's words keep is one number for the whole app (`row-words`, in @project-ax/ui). 2px more than now, and the
-// routine that is off would drop its switch under its words, alone among the others.
+// The room a row's words keep is one number for the whole app (`row-words`, in @project-ax/ui). With a slightly larger one,
+// the routine that is off would drop its switch under its words, alone among the others.
 test('every routine on a phone keeps its switch beside its words', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/iframe.html?id=settings--routines&viewMode=story');

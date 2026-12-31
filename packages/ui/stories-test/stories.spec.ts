@@ -965,7 +965,8 @@ test('components-composer--default grows with its lines, caps, scrolls, and shri
 });
 
 // The message box in a real browser. What sits before the text shares its line while the text keeps 173px; with less, the
-// text takes the next line. Send is beside the text on either, never alone on a line, and nothing is wider than the box.
+// text takes the next line. Send is beside the text on either, and nothing is wider than the box. (In a box under about
+// 231px, narrower than on any phone, Send does drop to a line of its own.)
 interface Box {
   x: number;
   y: number;
