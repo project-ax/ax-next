@@ -28,6 +28,7 @@ import {
   MEMORY_FIX_SAVE,
   MEMORY_FORGET_THIS,
   MEMORY_FORGOTTEN,
+  MEMORY_UPDATED,
   MEMORY_USED_SINCE,
   memoryFixLabel,
   memoryUndoFixLabel,
@@ -65,6 +66,7 @@ vi.mock('@/lib/workspace-api', async () => {
       forgetMemory: vi.fn(),
       artifact: vi.fn(),
       artifacts: vi.fn(async () => []),
+      artifactsDownloadAllUrl: vi.fn(() => ''),
       artifactToken: vi.fn(async () => ({ url: 'http://127.0.0.1:9091/v/t', expiresAt: '2027-01-01T00:00:00Z' })),
     },
   };
@@ -637,20 +639,73 @@ describe('AgentView — the dialog stays, with its words, whatever goes behind i
     expect(field()).toHaveValue(WORDS);
   });
 
-  it('that reply made an artifact: it opens in the panel once the dialog is closed', async () => {
+  describe('that reply made an artifact', () => {
     const plan = { artifactId: 'art-1', version: 1, title: 'Plan', kind: 'web', extension: 'HTML' } as const;
-    vi.mocked(workspaceApi.artifact).mockReturnValue(new Promise(() => {}));
-    const { again } = await typeInPanel();
-    agentMock.mockResolvedValue(detail({ thread: [ask, answer({ artifacts: [plan] })] }));
-    again({ version: 1 });
-    expect(await screen.findByText('Done.')).toBeTruthy();
-    await settled();
-    expect(field()).toHaveValue(WORDS);
+    const arrives = async (again: ReturnType<typeof renderView>['again'], version = 1) => {
+      agentMock.mockResolvedValue(detail({ thread: [ask, answer({ artifacts: [{ ...plan, version }] })] }));
+      again({ version });
+      expect(await screen.findByText('Done.')).toBeTruthy();
+      await settled();
+    };
+    beforeEach(() => {
+      vi.mocked(workspaceApi.artifact).mockReturnValue(new Promise(() => {}));
+      forget.mockResolvedValue({ forgotten: true });
+    });
 
-    await press(inDialog('Cancel'));
-    await settled();
-    expect(await checked('Artifacts')).toBe('true');
-    expect(workspaceApi.artifact).toHaveBeenCalledWith('art-1');
+    it.each([
+      ['Save', MEMORY_FIX_SAVE, MEMORY_UPDATED, memoryUndoFixLabel(WORDS)],
+      ['Forget', MEMORY_FORGET_THIS, MEMORY_FORGOTTEN, memoryUndoLabel('Boston')],
+    ])('the panel stays as it is, and after %s the receipt is there, with its Undo and the keyboard', async (_what, button, said, undo) => {
+      const { again } = await typeInPanel();
+      await arrives(again);
+      expect(field()).toHaveValue(WORDS);
+
+      await press(inDialog(button));
+      await settled();
+      expect(field()).toBeNull();
+      // Nor does the next read of the chat open it.
+      again({ version: 2 });
+      await settled();
+      expect(await checked('Memory')).toBe('true');
+      expect(screen.getByRole('button', { name: undo })).toBeVisible();
+      expect(document.activeElement).toHaveTextContent(said);
+      expect(workspaceApi.artifact).not.toHaveBeenCalled();
+    });
+
+    it('after Cancel too, and the next one opens by itself again', async () => {
+      const { again } = await typeInPanel();
+      await arrives(again);
+      await press(inDialog('Cancel'));
+      await settled();
+      expect(await checked('Memory')).toBe('true');
+      expect(workspaceApi.artifact).not.toHaveBeenCalled();
+
+      await arrives(again, 2);
+      expect(await checked('Artifacts')).toBe('true');
+      expect(workspaceApi.artifact).toHaveBeenCalledWith('art-1');
+    });
+
+    it('on a phone it never does: Artifacts still starts with the list', async () => {
+      setViewport(true);
+      const { again } = renderView();
+      await screen.findByRole('group', { name: 'Side panel' });
+      await arrives(again);
+      expect(await checked('Artifacts')).toBe('false');
+      await press(screen.getByRole('radio', { name: 'Artifacts' }));
+      await settled();
+      expect(workspaceApi.artifacts).toHaveBeenCalled();
+      expect(workspaceApi.artifact).not.toHaveBeenCalled();
+    });
+
+    it('with no dialog open, it opens by itself', async () => {
+      recall.mockResolvedValue({ statements: [boston], degraded: [] });
+      const { again } = renderView();
+      await expandLearned();
+      expect(await checked('Memory')).toBe('true');
+      await arrives(again);
+      expect(await checked('Artifacts')).toBe('true');
+      expect(workspaceApi.artifact).toHaveBeenCalledWith('art-1');
+    });
   });
 
   it('it was the only memory in the panel, and the next read is without it', async () => {

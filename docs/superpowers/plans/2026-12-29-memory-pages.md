@@ -953,7 +953,7 @@ The dialog:
 - `memory:correct` and `memory:forget` answer 409 with the code `not-in-use`, and write nothing, when a memory isn't in use any more. For Forget, one that was forgotten already counts as done, and so does a replaced one that an open memory repeats: that one goes.
 - While one request runs, the other buttons are off.
 - Given another memory while it is open, the dialog starts afresh. Given the same one with another text, it keeps what is typed.
-- It outlives its list: a read that fails, or comes back without the memory, takes neither the dialog nor the words. The panel changes to a new artifact only once the dialog is closed.
+- It outlives its list: a read that fails, or comes back without the memory, takes neither the dialog nor the words. An artifact that arrives while the dialog is open doesn't open by itself, not after it either: the receipt with its Undo is in the panel then.
 - Focus after a save or a forget: `outcomeLine`, as `useLandOnOutcome` does today.
 
 In the chat:
