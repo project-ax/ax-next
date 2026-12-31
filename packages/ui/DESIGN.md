@@ -166,7 +166,7 @@ Pages and panels are flat. Only what floats over them has a shadow: menus, popov
 
 **Conversation.** `Thread` scrolls and follows the newest line until you scroll up. You are on the right, in a bubble. The agent is on the left, with no bubble, picture or name on screen; hidden words say who is speaking. An agent's tables have no grid.
 
-**Brand.** `BrandMark` shows an operator's logo. With none, it shows the name, with the AX mark or, for another name, a dot. A logo with no dark version is inverted in dark mode. An empty conversation centres the pearl orb, a short line and the message box. SVG sources are in channel-web's `src/assets/design`.
+**Brand.** `BrandMark` shows an operator's logo. With none, it shows the name, with the AX mark or, for another name, a dot. A logo with no dark version is inverted in dark mode. The AX mark is drawn in the accent, light and dark. An empty conversation centres a short line and the message box, with no picture. SVG sources are in channel-web's `src/assets/design`.
 
 **Motion.** Brief (120 to 180ms). The reduced-motion setting all but removes it.
 
@@ -180,4 +180,4 @@ Pages and panels are flat. Only what floats over them has a shadow: menus, popov
 - Don't draw a line, box or shadow to separate things that space already separates.
 - Don't use a state colour as decoration.
 - Don't hand-build a page header, an `h1` or a page `max-w`.
-- Don't load any more fonts from somewhere else, or redraw the mark and orb.
+- Don't load any more fonts from somewhere else, or redraw the mark.

@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Inline } from '../layout/Inline.js';
-import { Stack } from '../layout/Stack.js';
 import { Button } from './Button.js';
 import { Composer } from './Composer.js';
 import { EmptyState } from './EmptyState.js';
@@ -186,12 +185,6 @@ export const WithFooter: Story = {
   ),
 };
 
-// The welcome orb's stand-in: a soft disc.
-const ORB = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">' +
-    '<circle cx="64" cy="64" r="56" fill="#dfe8e3"/><circle cx="52" cy="50" r="18" fill="#f7f4ec"/></svg>',
-)}`;
-
 function Welcome() {
   const [draft, setDraft] = useState('');
   return (
@@ -212,13 +205,10 @@ function Welcome() {
         />
       }
     >
-      <Stack gap="md" align="center">
-        <Image src={ORB} alt="" size="lg" />
-        <EmptyState
-          title="Nothing here yet"
-          description="This is where you and Quill talk. Send something below — Quill picks it up from there."
-        />
-      </Stack>
+      <EmptyState
+        title="Nothing here yet"
+        description="This is where you and Quill talk. Send something below — Quill picks it up from there."
+      />
     </Thread>
   );
 }
@@ -239,7 +229,7 @@ export const Centered: Story = {
 export const CenteredPhone: Story = {
   tags: ['phone'],
   render: () => (
-    <Pane height={320}>
+    <Pane height={180}>
       <Welcome />
     </Pane>
   ),

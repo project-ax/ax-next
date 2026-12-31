@@ -53,7 +53,7 @@ const ROW_HEIGHT = { row: '34px', 'row-touch': '48px' };
 // Avatar sizes (xs 16, sm 20, md 26, lg 36 px): square boxes, named tokens rather than arbitrary values.
 const AVATAR = { 'avatar-xs': '16px', 'avatar-sm': '20px', 'avatar-md': '26px', 'avatar-lg': '36px' };
 
-// The large Image (the welcome orb, a chosen picture's preview): a square 128px box.
+// The large Image (a chosen picture's preview): a square 128px box.
 const IMAGE = { 'image-lg': '128px' };
 
 const keyed = <T extends Record<string, unknown>>(group: T, f: (k: string) => string): Record<string, string> =>

@@ -34,7 +34,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
-import { Announcer, AsyncState, Button, Card, Composer, CustomSection, Divider, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
+import { Announcer, AsyncState, Button, Card, Composer, CustomSection, Divider, EmptyState, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
@@ -71,7 +71,6 @@ import {
 import { ArtifactCard } from './ArtifactCard';
 import { isFileDownloadLink } from '@/lib/file-download-links';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
-import pearlOrb from '@/assets/design/pearl-orb.svg';
 import { AttachmentChip } from '@/components/AttachmentChip';
 import { GeneratedFileChip } from './GeneratedFileChip';
 import { agentConversationId } from '@/lib/new-agent-return-focus';
@@ -949,13 +948,10 @@ export function AgentConversation({
         for, and stops there.
       */}
       {welcome && (
-        <Stack gap="md" align="center">
-          <Image src={pearlOrb} alt="" size="lg" />
-          <EmptyState
-            title="Nothing here yet"
-            description={`This is where you and ${agent.name} talk. Send something below — ${agent.name} picks it up from there.`}
-          />
-        </Stack>
+        <EmptyState
+          title="Nothing here yet"
+          description={`This is where you and ${agent.name} talk. Send something below — ${agent.name} picks it up from there.`}
+        />
       )}
 
       {/*
