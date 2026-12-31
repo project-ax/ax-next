@@ -2,10 +2,13 @@ import { PluginError, type AgentContext } from '@ax/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildFactsExport, type ExportFact } from '../export-render.js';
+import { MEMORY_FIX_TOOL_HOOK } from '../change-tools.js';
 import { scanFacts } from '../facts-scan.js';
+import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import { changePagesDoc, pageRows, readPagesDoc, without, type PagesDoc } from '../pages-doc.js';
 import { sortPages } from '../pages-sort.js';
 import type { PagesConfig } from '../pages-worker.js';
+import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
 import type { MemoryCorrectOutput, MemoryForgetThingOutput, MemoryPagesOutput } from '../types.js';
 import {
   ALICE,
@@ -15,6 +18,7 @@ import {
   engineRecord,
   eventsNamed,
   makeMemoryHarness,
+  nextMessage,
   undoOf,
   type MemoryHarness,
   type MemoryHarnessOptions,
@@ -1114,6 +1118,166 @@ describe('correcting on the page', () => {
     await w.h.unforget({ ids: [copy!] });
     expect((await w.doc())!.undone).toEqual([]);
     expect(await w.sorted()).toMatchObject({ sorting: 'idle', unsorted: 0 });
+  });
+});
+
+// It asks after a Forget in the chat. The page is another way to the same memory.
+describe('what the agent does after a change on the page', () => {
+  type W = Awaited<ReturnType<typeof agent>>;
+  const LIVES: Memory = [`user:${ALICE} | lives_in | Denver`, PERSON, 'Alice', { slot: 'lives_in', provenance: 'human' }];
+  const ASKS = { ok: false, error: 'forbidden', message: expect.stringContaining('Ask them whether to remember it again') };
+  const chat = (w: W): AgentContext => w.h.ctx({ conversationId: 'conv-later' });
+  /** The agent saves this, and says that the person asked for it. */
+  const note = (w: W, says: string): Promise<unknown> => {
+    const [about, relation, value] = says.split(' | ');
+    return w.h.bus.call(MEMORY_NOTE_TOOL_HOOK, chat(w), { input: { about, relation, value, asked: true } });
+  };
+  const open = async (w: W): Promise<string[]> =>
+    (await w.rows()).flatMap(({ until, value }) => (until === undefined ? [value] : [])).sort();
+  /** A chat later on in which these come up, and the pass after it. */
+  const comesUp = async (w: W): Promise<void> => {
+    await w.h.bus.fire('chat:end', chat(w), {
+      outcome: { kind: 'complete', messages: [{ role: 'user', content: 'Maria at Fellside called. I am in Denver.' }] },
+    });
+    await w.h.settleObserver();
+  };
+  const heard = (...facts: [subject: string, predicate: string, object: string][]): NonNullable<MemoryHarnessOptions['llm']> => () => ({
+    text: text({
+      facts: facts.map(([subject, predicate, object]) => ({
+        network: 'world', subject, predicate, object, validStart: new Date().toISOString(), invalidatesPrevious: false,
+      })),
+    }),
+    stopReason: 'end_turn' as const,
+    usage: { inputTokens: 1, outputTokens: 1 },
+  });
+
+  describe.each<[string, (w: W) => Promise<string[]>]>([
+    ['Forget all of Fellside', (w) => w.forgetThing('Fellside')],
+    ['Forget this', (w) => w.forget('Maria', 'March')],
+  ])('%s', (_what, forget) => {
+    const known = { llm: heard(['fellside', 'contact', 'Maria'], ['quill', 'launch', 'in May']) };
+
+    it('it asks, and saves it after the answer', async () => {
+      const w = await agent(FELLSIDE);
+      await w.sorted();
+      await forget(w);
+      for (const says of ['fellside | contact | Maria', 'fellside | person to call | Maria']) {
+        expect(await note(w, says)).toMatchObject(ASKS);
+      }
+      expect(await open(w)).toEqual([]);
+
+      await nextMessage(w.h.bus, chat(w));
+      expect(await note(w, 'fellside | contact | Maria')).toEqual({ ok: true });
+      expect(await open(w)).toEqual(['Maria']);
+      // One yes is for one memory.
+      expect(await note(w, 'fellside | renewal | March')).toMatchObject(ASKS);
+    });
+
+    it('the pass after a chat leaves it alone', async () => {
+      const w = await agent(FELLSIDE, known);
+      w.know('in May', { page: PROJECT, thing: 'Quill' });
+      await w.sorted();
+      await forget(w);
+      await comesUp(w);
+      expect(await open(w)).toEqual(['in May']);
+    });
+
+    it('after Undo there is nothing to ask', async () => {
+      const w = await agent(FELLSIDE);
+      await w.sorted();
+      const ids = await forget(w);
+      expect((await w.h.unforget({ ids })).restored.sort()).toEqual([...ids].sort());
+      for (const says of ['fellside | contact | Maria', 'fellside | person to call | Maria']) {
+        expect(await note(w, says)).toEqual({ ok: true });
+      }
+    });
+  });
+
+  it('a value that only another one hid asks too, after Forget all of', async () => {
+    const w = await agent([LIVES]);
+    await w.learn([`user:${ALICE} | lives_in | Boston`, PERSON, 'Alice', { slot: 'lives_in', provenance: 'human' }]);
+    await w.sorted();
+    await w.forgetThing('Alice');
+    expect(await open(w)).toEqual([]);
+    expect(await note(w, 'user | lives in | Boston')).toMatchObject(ASKS);
+  });
+
+  describe('a correction of several memories at once', () => {
+    const OLD = ['fellside | contact | Maria', 'fellside | renewal | March', 'user | lives in | Denver'];
+    async function corrected(): Promise<{ w: W; out: MemoryCorrectOutput }> {
+      const w = await agent([...FELLSIDE, LIVES]);
+      w.know('all of it is in Leeds now', { page: CUSTOMER, thing: 'Fellside' });
+      await w.sorted();
+      const ids = await Promise.all(['Maria', 'March', 'Denver'].map(w.idOf));
+      await aMoment();
+      const out = await w.h.correct({ ids, value: 'all of it is in Leeds now' });
+      return { w, out };
+    }
+
+    it('what it replaced counts as replaced, not as forgotten: nothing to ask', async () => {
+      for (const says of OLD) {
+        const { w } = await corrected();
+        const closed = (await w.rows()).filter(({ until }) => until !== undefined);
+        expect(closed.map(({ value }) => value).sort()).toEqual(['Denver', 'March', 'Maria']);
+        expect(closed.every(({ closedBy, neverTrue }) => closedBy !== undefined && neverTrue !== true)).toBe(true);
+        expect(await note(w, says), says).not.toMatchObject(ASKS);
+      }
+    });
+
+    /** The same through `memory_fix`, in the chat. Answers the Undo of it. */
+    async function fixedInChat(w: W): Promise<() => Promise<unknown>> {
+      const found = String(await w.h.bus.call(MEMORY_RECALL_TOOL_HOOK, chat(w), { input: { query: 'Maria' } }));
+      const recallId = /recall[^:]*: *"?([\w-]+)/i.exec(found)![1]!;
+      const input = { recallId, id: await w.idOf('Maria'), value: 'Sam', reason: 'changed' };
+      expect(await w.h.bus.call(MEMORY_FIX_TOOL_HOOK, chat(w), { input })).toMatchObject({ ok: true });
+      const sam = await w.idOf('Sam');
+      return () => w.h.uncorrect({ saved: [{ id: sam, replaced: [input.id] }] });
+    }
+
+    it('a fix in the chat does the same, and so does its Undo', async () => {
+      const w = await agent(FELLSIDE);
+      const undo = await fixedInChat(w);
+      expect(await note(w, OLD[0]!)).not.toMatchObject(ASKS);
+      expect(await undo()).toEqual({ undone: true });
+      expect(await note(w, 'fellside | contact | Sam')).toMatchObject(ASKS);
+    });
+
+    it('after its Undo the old ones are as before, and what they took back asks', async () => {
+      const { w, out } = await corrected();
+      expect(await w.h.uncorrect(undoOf(out))).toEqual({ undone: true });
+      expect(await open(w)).toEqual(['Denver', 'March', 'Maria']);
+      for (const says of OLD) expect(await note(w, says), says).toEqual({ ok: true });
+      // It was one memory, in the place of the one that can have only one value.
+      expect(await note(w, 'user | lives in | all of it is in Leeds now')).toMatchObject(ASKS);
+    });
+
+    it('a later chat treats the old one alike, wherever it was corrected', async () => {
+      const llm = heard(['fellside', 'contact', 'Maria']);
+      const [here, there] = [await agent(FELLSIDE, { llm }), await agent(FELLSIDE, { llm })];
+      here.know('Sam', { page: CUSTOMER, thing: 'Fellside' });
+      await here.correct('Maria', 'Sam');
+      await fixedInChat(there);
+      for (const w of [here, there]) {
+        expect(await open(w)).toEqual(['March', 'Sam']);
+        await comesUp(w);
+        expect(w.h.llmCalls.length).toBeGreaterThan(0);
+      }
+      expect(await open(here)).toEqual(await open(there));
+    });
+  });
+
+  it('what it was refused is in no prompt of the sort and not in the document', async () => {
+    const w = await agent([...FELLSIDE, ['quill | launch | in May', PROJECT, 'Quill']]);
+    await w.sorted();
+    await w.forgetThing('Fellside');
+    expect(await note(w, 'fellside | person to call | Maria Fell')).toMatchObject(ASKS);
+    await w.learn(['birch | launch | in June', PROJECT, 'Birch']);
+    const before = w.h.anthropicCalls.length;
+    expect(says(await w.sorted())).toEqual({ Quill: ['About in May.'], Birch: ['About in June.'] });
+    expect(w.h.anthropicCalls.length).toBeGreaterThan(before);
+    // What it was sent. The instructions have a March of their own, in an example.
+    expect(text(w.h.anthropicCalls.slice(before).map(({ messages }) => messages))).not.toMatch(/Maria|March/);
+    expect(text(await w.doc())).not.toMatch(/person to call|Maria Fell/);
   });
 });
 

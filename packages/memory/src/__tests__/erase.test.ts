@@ -11,6 +11,7 @@ import { createMemoryExporter, MEMORY_EXPORT_FLUSH_HOOK } from '../exporter.js';
 import { volumeAgentKey } from '../export-volume.js';
 import { scanFacts } from '../facts-scan.js';
 import { readNotes } from '../forgotten-notes.js';
+import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import { readPagesDoc, type PagesDoc } from '../pages-doc.js';
 import { recordRecallReceipt } from '../recall-receipts.js';
 import type { MemoryForgetThingOutput, MemoryPagesOutput, MemoryStatement } from '../types.js';
@@ -21,6 +22,7 @@ import {
   eventsNamed,
   fixWithReason,
   makeMemoryHarness,
+  nextMessage,
   undoOf,
   type MemoryHarness,
   type MemoryHarnessOptions,
@@ -2304,6 +2306,86 @@ describe('the Memory pages', () => {
 
     expect(env.store.values.get(`memory:pages:${OTHER}`)).toBe(theirs);
     expect(env.store.values.has('memory:pages:agent-3')).toBe(false);
+  });
+
+  // Two things are left to do for one erased memory: a note, so that the agent still asks, and its words off the page.
+  describe('and the notes that make the agent ask', () => {
+    const ASKS = { ok: false, error: 'forbidden', message: expect.stringContaining('Ask them whether to remember it again') };
+    const note = (env: Env): Promise<unknown> =>
+      env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), {
+        input: { about: 'fellside', relation: 'plan', value: 'moving to Marrowgate', asked: true },
+      });
+
+    it('both are done, for a thing forgotten whole too, and the sort never sees the notes', async () => {
+      const env = await withPages([...FELLSIDE, ['quill | launch | in May', 'Quill']]);
+      await env.forgetThing('Fellside');
+      today(31);
+      expect(await env.sweep(31)).toEqual({ agents: 1, erased: 3, failed: 0 });
+      expect(env.notes()).toBe(3);
+      expect(await found(env, /marrowgate|priya|fellside/)).toEqual([]);
+
+      expect(await note(env)).toMatchObject(ASKS);
+      const before = env.h.anthropicCalls.length;
+      await env.learn(['birch | launch | in June', 'Birch']);
+      expect(says(await env.sorted())).toEqual({ Quill: ['About in May.'], Birch: ['About in June.'] });
+      const sent = JSON.stringify(env.h.anthropicCalls.slice(before).map(({ messages }) => messages));
+      expect(sent).toContain('in June');
+      expect(sent).not.toMatch(/Marrowgate|Priya|[Ff]ellside|memory:forgotten/);
+      expect(await found(env, /marrowgate|priya|fellside/)).toEqual([]);
+
+      await nextMessage(env.h.bus, env.ctx());
+      expect(await note(env)).toEqual({ ok: true });
+      expect(await env.values()).toContain('moving to Marrowgate');
+    });
+
+    it.each<[string, string, (input: unknown) => boolean]>([
+      ['the note', 'storage:set', keyStartsWith('memory:forgotten:')],
+      ['the page', 'storage:set', keyStartsWith(PAGES)],
+      ['the memory itself', 'memory:facts:erase', () => true],
+    ])('when %s fails, the memory stays and still asks, and the next sweep does all of it', async (_what, hook, when) => {
+      const env = await onTwo();
+      await env.forgetValue('moving to Marrowgate');
+      today(31);
+      const broke = breakCall(env.h, hook, { when });
+      expect(await env.sweep(31)).toEqual({ agents: 1, erased: 0, failed: 1 });
+      expect(broke.hit()).toBe(1);
+      vi.restoreAllMocks();
+      expect(await env.values()).toContain('moving to Marrowgate');
+      expect(await note(env)).toMatchObject(ASKS);
+
+      expect(await env.sweep(32)).toEqual({ agents: 1, erased: 1, failed: 0 });
+      expect(env.notes()).toBe(1);
+      expect(await found(env, /marrowgate|priya plans/)).toEqual([]);
+      expect(await note(env)).toMatchObject(ASKS);
+    });
+
+    it.each<[string, string | undefined, string]>([
+      ['nothing fails', undefined, ''],
+      ['the notes cannot be deleted', 'storage:list-prefix', 'memory:forgotten:'],
+      ['the page cannot be deleted', 'storage:delete', 'memory:pages:'],
+    ])('a deleted agent leaves neither, also after a failure of one of them: %s', async (_what, hook, prefix) => {
+      const env = await onTwo();
+      const id = await env.forgetValue('moving to Marrowgate');
+      await env.snapshot([id]);
+      today(31);
+      await env.sweep(31);
+      await env.forgetValue('Priya');
+      expect(env.notes()).toBe(1);
+      expect(env.store.values.has(PAGES)).toBe(true);
+      expect(env.store.values.has(`memory:forgotten-key:${AGENT}`)).toBe(true);
+      const broke = hook === undefined ? undefined : breakCall(env.h, hook, { when: keyStartsWith(prefix) });
+
+      env.agentIds.length = 0;
+      await env.h.bus.fire('agents:deleted', env.h.ctx({ agentId: 'whoever-asked' }), { agentId: AGENT });
+
+      expect(broke?.hit() ?? 1).toBe(1);
+      const left = [...env.store.values.keys()].filter((key) => key.includes(AGENT));
+      // The one that failed is all that may be left (the notes with their key), and the next sweep takes it.
+      expect(left.every((key) => hook !== undefined && key.startsWith(prefix.slice(0, -1))), left.join()).toBe(true);
+      vi.restoreAllMocks();
+      await env.sweep(32);
+      expect([...env.store.values.keys()].filter((key) => key.includes(AGENT))).toEqual([]);
+    });
   });
 
   describe('of a deleted agent', () => {
