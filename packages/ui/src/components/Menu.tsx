@@ -60,20 +60,21 @@ const CONTENT =
   'ax-z-50 ax-box-border ax-max-h-menu ax-max-w-narrow ax-overflow-y-auto ax-overflow-x-hidden ax-rounded-md ax-border ax-border-solid ax-border-line-border ' +
   'ax-bg-overlay ax-p-xs ax-shadow-overlay ax-font-sans ax-text-fg focus:ax-outline-none';
 // Radix moves focus to the highlighted item, so focus: is the highlight. aria-expanded: is an open submenu's trigger.
-// accent-soft, as shadcn's menus had: bg-muted is the overlay's own colour in dark (contrast.test checks). In dark that
-// fill differs from the overlay by hue alone, and forced colours repaint it away, so the highlighted item also carries an
+// `fill` is the text colour laid lightly over the menu, so it differs from the menu in both themes (contrast.test
+// checks). It is faint, and forced colours repaint it away, so the highlighted item also carries an
 // inset ring (no other item has an outline: outline-none's transparent outline is drawn under forced colours).
 const ITEM =
-  'ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-sm ax-px-sm ax-py-xs ' +
-  'ax-min-h-touch md:ax-min-h-control-sm ax-text-body focus:ax-bg-accent-soft aria-expanded:ax-bg-accent-soft ' +
+  'ax-group ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-sm ax-px-sm ax-py-xs ' +
+  'ax-min-h-touch md:ax-min-h-control-sm ax-text-body focus:ax-bg-fill aria-expanded:ax-bg-fill ' +
   'focus:ax-outline focus:ax-outline-2 focus:ax-outline-offset-inset focus:ax-outline-line-ring ' +
   'aria-disabled:ax-pointer-events-none aria-disabled:ax-opacity-50';
 const ITEM_TONE = { default: 'ax-text-fg', danger: 'ax-text-status-danger' } as const;
 // Every package-rendered string: isolated (bdi) and allowed to wrap.
 const TEXT = 'ax-block ax-min-w-none ax-break-words';
 const BODY = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col';
-// 12px lines use fg-muted, never fg-subtle (under 4.5:1, ruling R7).
-const DESCRIPTION = 'ax-block ax-min-w-none ax-break-words ax-text-caption ax-text-fg-muted';
+// 12px lines use fg-muted, never fg-subtle (under 4.5:1, ruling R7). On a highlighted item they take the default colour:
+// muted on `fill` is under 4.5:1 in dark.
+const DESCRIPTION = 'ax-block ax-min-w-none ax-break-words ax-text-caption ax-text-fg-muted group-focus:ax-text-fg';
 const QUIET_LINE = 'ax-px-sm ax-py-xs ax-text-caption ax-text-fg-muted';
 const GLYPH = 'ax-h-lg ax-w-lg ax-shrink-0';
 const LEAD = 'ax-flex ax-shrink-0 ax-items-center';

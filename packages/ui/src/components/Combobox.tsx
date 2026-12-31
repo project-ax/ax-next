@@ -78,19 +78,19 @@ const INPUT =
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 const LIST = 'ax-min-h-none ax-flex-1 ax-overflow-y-auto ax-overflow-x-hidden ax-p-xs ax-outline-none';
 // cmdk marks the highlighted option aria-selected="true"; the chosen one is aria-checked and carries the check. Focus
-// stays in the search box, so the highlight is the only sign of what Enter picks: accent-soft, as shadcn's command item
-// had (bg-muted is the overlay's own colour in dark), plus an inset ring, as Menu's (a hue-only fill in dark, and
-// repainted away under forced colours).
+// stays in the search box, so the highlight is the only sign of what Enter picks: `fill`, as Menu's, plus an inset ring
+// (the fill is faint, and repainted away under forced colours).
 const ITEM =
-  'ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-sm ax-px-sm ax-py-xs ' +
-  'ax-min-h-touch md:ax-min-h-control-sm ax-text-body ax-text-fg aria-selected:ax-bg-accent-soft ' +
+  'ax-group ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-sm ax-px-sm ax-py-xs ' +
+  'ax-min-h-touch md:ax-min-h-control-sm ax-text-body ax-text-fg aria-selected:ax-bg-fill ' +
   'aria-selected:ax-outline aria-selected:ax-outline-2 aria-selected:ax-outline-offset-inset aria-selected:ax-outline-line-ring';
 // Every package-rendered string: isolated (bdi) and allowed to wrap. Labels carry untrusted text (people's names,
 // model and connector names).
 const TEXT = 'ax-block ax-min-w-none ax-break-words';
 const BODY = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col';
-// 12px lines use fg-muted, never fg-subtle (under 4.5:1).
-const DESCRIPTION = 'ax-block ax-min-w-none ax-break-words ax-text-caption ax-text-fg-muted';
+// 12px lines use fg-muted, never fg-subtle (under 4.5:1). On the highlighted option they take the default colour: muted
+// on `fill` is under 4.5:1 in dark.
+const DESCRIPTION = 'ax-block ax-min-w-none ax-break-words ax-text-caption ax-text-fg-muted group-aria-selected:ax-text-fg';
 const HEADING = 'ax-block ax-min-w-none ax-break-words ax-px-sm ax-py-xs ax-text-caption ax-text-fg-muted';
 const NOTICE = 'ax-m-none ax-px-md ax-pt-sm ax-text-caption ax-text-fg-muted';
 const EMPTY = 'ax-m-none ax-px-md ax-py-md ax-text-center ax-text-body ax-text-fg-muted';

@@ -6,15 +6,19 @@ A prop takes a token's key: `gap="sm"`, `tone="warning"`, `role="meta"`. A page 
 
 ## bg
 
+`canvas` is the rail, lists and side panels. `hover` and `selected` are a row under the pointer and the row you're on.
+
 Prop type: `BgToken`.
 
 | Key | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|
-| `canvas` | `216.00 17.24% 94.31%` | `230.00 15.00% 7.84%` | `--ax-bg-canvas` | `ax-{bg,text,border,outline}-canvas` |
-| `surface` | `220.00 42.86% 98.63%` | `226.67 15.25% 11.57%` | `--ax-bg-surface` | `ax-{bg,text,border,outline}-surface` |
-| `surface-raised` | `0.00 0.00% 100.00%` | `226.15 14.94% 17.06%` | `--ax-bg-surface-raised` | `ax-{bg,text,border,outline}-surface-raised` |
-| `overlay` | `0.00 0.00% 100.00%` | `226.15 14.94% 17.06%` | `--ax-bg-overlay` | `ax-{bg,text,border,outline}-overlay` |
-| `muted` | `216.00 17.24% 94.31%` | `226.15 14.94% 17.06%` | `--ax-bg-muted` | `ax-{bg,text,border,outline}-muted` |
+| `canvas` | `150 16% 97.6%` | `165 14% 6.3%` | `--ax-bg-canvas` | `ax-{bg,text,border,outline}-canvas` |
+| `surface` | `0 0% 100%` | `165 12% 8%` | `--ax-bg-surface` | `ax-{bg,text,border,outline}-surface` |
+| `surface-raised` | `0 0% 100%` | `165 12% 8%` | `--ax-bg-surface-raised` | `ax-{bg,text,border,outline}-surface-raised` |
+| `overlay` | `0 0% 100%` | `160 9% 16%` | `--ax-bg-overlay` | `ax-{bg,text,border,outline}-overlay` |
+| `muted` | `155 16% 96.5%` | `160 10% 11.5%` | `--ax-bg-muted` | `ax-{bg,text,border,outline}-muted` |
+| `hover` | `155 14% 94.5%` | `160 9% 12%` | `--ax-bg-hover` | `ax-{bg,text,border,outline}-hover` |
+| `selected` | `155 18% 91.5%` | `160 12% 15.5%` | `--ax-bg-selected` | `ax-{bg,text,border,outline}-selected` |
 
 ## fg
 
@@ -22,11 +26,11 @@ Prop type: `FgToken`.
 
 | Key | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|
-| `default` | `201.82 8.27% 26.08%` | `220.00 13.04% 90.98%` | `--ax-fg-default` | `ax-{bg,text,border,outline}-fg` |
-| `muted` | `201.18 8% 41%` | `219.00 11.90% 67.06%` | `--ax-fg-muted` | `ax-{bg,text,border,outline}-fg-muted` |
-| `subtle` | `217.89 7.69% 51.57%` | `221.74 10.31% 56.27%` | `--ax-fg-subtle` | `ax-{bg,text,border,outline}-fg-subtle` |
-| `inverse` | `0.00 0.00% 100.00%` | `200.00 11.54% 10.20%` | `--ax-fg-inverse` | `ax-{bg,text,border,outline}-fg-inverse` |
-| `link` | `242.71 63.03% 58.63%` | `245.33 100.00% 82.35%` | `--ax-fg-link` | `ax-{bg,text,border,outline}-fg-link` |
+| `default` | `165 22% 10%` | `150 10% 90%` | `--ax-fg-default` | `ax-{bg,text,border,outline}-fg` |
+| `muted` | `165 7% 38%` | `155 6% 62%` | `--ax-fg-muted` | `ax-{bg,text,border,outline}-fg-muted` |
+| `subtle` | `165 6% 50%` | `155 5% 50%` | `--ax-fg-subtle` | `ax-{bg,text,border,outline}-fg-subtle` |
+| `inverse` | `0 0% 100%` | `165 40% 8%` | `--ax-fg-inverse` | `ax-{bg,text,border,outline}-fg-inverse` |
+| `link` | `164 62% 23%` | `158 46% 70%` | `--ax-fg-link` | `ax-{bg,text,border,outline}-fg-link` |
 
 ## accent
 
@@ -34,10 +38,10 @@ No type in tokens.ts names these keys.
 
 | Key | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|
-| `base` | `242.71 63.03% 58.63%` | `245.33 100.00% 82.35%` | `--ax-accent` | `ax-{bg,text,border,outline}-accent` |
-| `soft` | `243.75 100.00% 96.86%` | `246.92 25.49% 20.00%` | `--ax-accent-soft` | `ax-{bg,text,border,outline}-accent-soft` |
-| `hover` | `243.26 53.09% 52.35%` | `245.54 100.00% 87.25%` | `--ax-accent-hover` | `ax-{bg,text,border,outline}-accent-hover` |
-| `fg` | `0.00 0.00% 100.00%` | `200.00 11.54% 10.20%` | `--ax-accent-fg` | `ax-{bg,text,border,outline}-accent-fg` |
+| `base` | `164 62% 23%` | `158 46% 70%` | `--ax-accent` | `ax-{bg,text,border,outline}-accent` |
+| `soft` | `155 18% 91.5%` | `160 12% 15.5%` | `--ax-accent-soft` | `ax-{bg,text,border,outline}-accent-soft` |
+| `hover` | `164 66% 16%` | `158 48% 76%` | `--ax-accent-hover` | `ax-{bg,text,border,outline}-accent-hover` |
+| `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-accent-fg` | `ax-{bg,text,border,outline}-accent-fg` |
 
 ## action
 
@@ -45,19 +49,22 @@ No type in tokens.ts names these keys.
 
 | Key | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|
-| `base` | `200.00 11.54% 10.20%` | `228.00 17.24% 94.31%` | `--ax-action` | `ax-{bg,text,border,outline}-action` |
-| `hover` | `204.00 9.43% 20.78%` | `0.00 0.00% 100.00%` | `--ax-action-hover` | `ax-{bg,text,border,outline}-action-hover` |
+| `base` | `164 62% 21%` | `158 42% 68%` | `--ax-action` | `ax-{bg,text,border,outline}-action` |
+| `hover` | `164 66% 16%` | `158 48% 76%` | `--ax-action-hover` | `ax-{bg,text,border,outline}-action-hover` |
 
 ## line
+
+`input` outlines a text field, so it reaches 3:1; `message` is the message box's fainter outline.
 
 No type in tokens.ts names these keys.
 
 | Key | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|
-| `border` | `220.00 18.37% 90.39%` | `225.00 13.11% 23.92%` | `--ax-line-border` | `ax-{bg,text,border,outline}-line-border` |
-| `soft` | `222.86 18.92% 92.75%` | `227.14 13.73% 20.00%` | `--ax-line-soft` | `ax-{bg,text,border,outline}-line-soft` |
-| `input` | `245.14 100.00% 93.14%` | `250.00 18.99% 30.98%` | `--ax-line-input` | `ax-{bg,text,border,outline}-line-input` |
-| `ring` | `242.71 63.03% 58.63%` | `245.33 100.00% 82.35%` | `--ax-line-ring` | `ax-{bg,text,border,outline}-line-ring` |
+| `border` | `160 10% 90%` | `160 8% 17%` | `--ax-line-border` | `ax-{bg,text,border,outline}-line-border` |
+| `soft` | `160 10% 93%` | `160 8% 14%` | `--ax-line-soft` | `ax-{bg,text,border,outline}-line-soft` |
+| `input` | `160 8% 54%` | `160 8% 44%` | `--ax-line-input` | `ax-{bg,text,border,outline}-line-input` |
+| `message` | `160 8% 78%` | `160 7% 29%` | `--ax-line-message` | `ax-{bg,text,border,outline}-line-message` |
+| `ring` | `164 55% 34%` | `158 45% 58%` | `--ax-line-ring` | `ax-{bg,text,border,outline}-line-ring` |
 
 ## brand
 
@@ -65,7 +72,19 @@ No type in tokens.ts names these keys.
 
 | Key | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|
-| `base` | `244.09 57.14% 30.20%` | `248.11 100.00% 92.75%` | `--ax-brand` | `ax-{bg,text,border,outline}-brand` |
+| `base` | `164 62% 21%` | `158 42% 68%` | `--ax-brand` | `ax-{bg,text,border,outline}-brand` |
+
+## fill
+
+How strongly the text colour is laid over what's behind a filled button (the `fill` background), at rest and under the
+pointer. An opacity, not a colour, so one button works on any background.
+
+No type in tokens.ts names these keys.
+
+| Key | Light | Dark | CSS custom property | Composite classes |
+|---|---|---|---|---|
+| `base` | `0.06` | `0.09` | `--ax-fill` | `ax-bg-fill` |
+| `hover` | `0.11` | `0.15` | `--ax-fill-hover` | `ax-bg-fill-hover` |
 
 ## status
 
@@ -73,22 +92,22 @@ Prop type: `StatusTone`.
 
 | Key | Part | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|---|
-| `neutral` | `base` | `201.18 8% 41%` | `219.00 11.90% 67.06%` | `--ax-status-neutral` | `ax-{bg,text,border,outline}-status-neutral` |
-| `neutral` | `soft` | `216.00 17.24% 94.31%` | `226.15 14.94% 17.06%` | `--ax-status-neutral-soft` | `ax-{bg,text,border,outline}-status-neutral-soft` |
-| `neutral` | `fg` | `0.00 0.00% 100.00%` | `200.00 11.54% 10.20%` | `--ax-status-neutral-fg` | `ax-{bg,text,border,outline}-status-neutral-fg` |
-| `info` | `base` | `242.71 63.03% 58.63%` | `245.33 100.00% 82.35%` | `--ax-status-info` | `ax-{bg,text,border,outline}-status-info` |
-| `info` | `soft` | `243.75 100.00% 96.86%` | `246.92 25.49% 20.00%` | `--ax-status-info-soft` | `ax-{bg,text,border,outline}-status-info-soft` |
-| `info` | `fg` | `0.00 0.00% 100.00%` | `200.00 11.54% 10.20%` | `--ax-status-info-fg` | `ax-{bg,text,border,outline}-status-info-fg` |
+| `neutral` | `base` | `165 7% 38%` | `155 6% 62%` | `--ax-status-neutral` | `ax-{bg,text,border,outline}-status-neutral` |
+| `neutral` | `soft` | `155 16% 96.5%` | `160 10% 11.5%` | `--ax-status-neutral-soft` | `ax-{bg,text,border,outline}-status-neutral-soft` |
+| `neutral` | `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-status-neutral-fg` | `ax-{bg,text,border,outline}-status-neutral-fg` |
+| `info` | `base` | `165 7% 38%` | `155 6% 62%` | `--ax-status-info` | `ax-{bg,text,border,outline}-status-info` |
+| `info` | `soft` | `155 16% 96.5%` | `160 10% 11.5%` | `--ax-status-info-soft` | `ax-{bg,text,border,outline}-status-info-soft` |
+| `info` | `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-status-info-fg` | `ax-{bg,text,border,outline}-status-info-fg` |
 | `success` | `base` | `152 55% 28%` | `152 50% 62%` | `--ax-status-success` | `ax-{bg,text,border,outline}-status-success` |
 | `success` | `soft` | `152 45% 94%` | `152 35% 16%` | `--ax-status-success-soft` | `ax-{bg,text,border,outline}-status-success-soft` |
-| `success` | `fg` | `0 0% 100%` | `223 45% 12%` | `--ax-status-success-fg` | `ax-{bg,text,border,outline}-status-success-fg` |
+| `success` | `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-status-success-fg` | `ax-{bg,text,border,outline}-status-success-fg` |
 | `warning` | `base` | `15 85% 36%` | `15 100% 70%` | `--ax-status-warning` | `ax-{bg,text,border,outline}-status-warning` |
 | `warning` | `soft` | `15 100% 94%` | `15 50% 18%` | `--ax-status-warning-soft` | `ax-{bg,text,border,outline}-status-warning-soft` |
-| `warning` | `fg` | `0 0% 100%` | `223 45% 12%` | `--ax-status-warning-fg` | `ax-{bg,text,border,outline}-status-warning-fg` |
-| `danger` | `base` | `0 60% 49%` | `4 86% 66%` | `--ax-status-danger` | `ax-{bg,text,border,outline}-status-danger` |
-| `danger` | `soft` | `0 60% 96%` | `4 60% 16%` | `--ax-status-danger-soft` | `ax-{bg,text,border,outline}-status-danger-soft` |
-| `danger` | `hover` | `0 60% 45%` | `4 86% 68%` | `--ax-status-danger-hover` | `ax-{bg,text,border,outline}-status-danger-hover` |
-| `danger` | `fg` | `0 0% 100%` | `223 45% 12%` | `--ax-status-danger-fg` | `ax-{bg,text,border,outline}-status-danger-fg` |
+| `warning` | `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-status-warning-fg` | `ax-{bg,text,border,outline}-status-warning-fg` |
+| `danger` | `base` | `8 68% 42%` | `10 78% 70%` | `--ax-status-danger` | `ax-{bg,text,border,outline}-status-danger` |
+| `danger` | `soft` | `10 60% 96%` | `10 40% 15%` | `--ax-status-danger-soft` | `ax-{bg,text,border,outline}-status-danger-soft` |
+| `danger` | `hover` | `8 70% 36%` | `10 82% 76%` | `--ax-status-danger-hover` | `ax-{bg,text,border,outline}-status-danger-hover` |
+| `danger` | `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-status-danger-fg` | `ax-{bg,text,border,outline}-status-danger-fg` |
 
 ## space
 
@@ -111,20 +130,22 @@ Prop type: `RadiusToken`.
 | Key | Value | CSS custom property | Composite classes |
 |---|---|---|---|
 | `none` | `0` | `--ax-radius-none` | `ax-rounded-none` |
-| `sm` | `7px` | `--ax-radius-sm` | `ax-rounded-sm` |
-| `md` | `9px` | `--ax-radius-md` | `ax-rounded-md` |
-| `lg` | `16px` | `--ax-radius-lg` | `ax-rounded-lg` |
+| `sm` | `4px` | `--ax-radius-sm` | `ax-rounded-sm` |
+| `md` | `6px` | `--ax-radius-md` | `ax-rounded-md` |
+| `lg` | `10px` | `--ax-radius-lg` | `ax-rounded-lg` |
 | `full` | `9999px` | `--ax-radius-full` | `ax-rounded-full` |
 
 ## elevation
+
+Only menus and dialogs have a shadow (`overlay`); `raised` draws nothing.
 
 Prop type: `ElevationToken`.
 
 | Key | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|
 | `flat` | `none` | `none` | `--ax-elevation-flat` | `ax-shadow-flat` |
-| `raised` | `0 7px 18px hsl(222 18% 72% / 0.08)` | `0 7px 18px hsl(0 0% 0% / 0.22)` | `--ax-elevation-raised` | `ax-shadow-raised` |
-| `overlay` | `0 12px 40px -8px hsl(220 18% 40% / 0.18), 0 2px 6px hsl(220 18% 40% / 0.04)` | `0 12px 40px -8px hsl(0 0% 0% / 0.5), 0 2px 6px hsl(0 0% 0% / 0.22)` | `--ax-elevation-overlay` | `ax-shadow-overlay` |
+| `raised` | `none` | `none` | `--ax-elevation-raised` | `ax-shadow-raised` |
+| `overlay` | `0 4px 20px hsl(165 22% 6% / 0.18)` | `0 4px 20px hsl(0 0% 0% / 0.5)` | `--ax-elevation-overlay` | `ax-shadow-overlay` |
 
 ## motion
 
@@ -184,48 +205,48 @@ No type in tokens.ts names these keys.
 
 | Key | Value | CSS custom property | Composite classes |
 |---|---|---|---|
-| `sans` | `"Inter", ui-sans-serif, system-ui, -apple-system, sans-serif` | `--ax-font-sans` | `ax-font-sans` |
+| `sans` | `"Libre Franklin", ui-sans-serif, system-ui, -apple-system, sans-serif` | `--ax-font-sans` | `ax-font-sans` |
 | `mono` | `"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace` | `--ax-font-mono` | `ax-font-mono` |
 
 ## text
 
 Prop type: `TextRole`.
 
-| Key | Part | Value | CSS custom property | Composite classes |
-|---|---|---|---|---|
-| `display` | `size` | `30px` | `--ax-text-display-size` | `ax-text-display` |
-| `display` | `line` | `41px` | `--ax-text-display-line` | `ax-text-display` |
-| `display` | `weight` | `600` | `--ax-text-display-weight` | `ax-text-display` |
-| `display` | `font` | `var(--ax-font-sans)` | `--ax-text-display-font` | — |
-| `title` | `size` | `22px` | `--ax-text-title-size` | `ax-text-title` |
-| `title` | `line` | `28px` | `--ax-text-title-line` | `ax-text-title` |
-| `title` | `weight` | `600` | `--ax-text-title-weight` | `ax-text-title` |
-| `title` | `font` | `var(--ax-font-sans)` | `--ax-text-title-font` | — |
-| `heading` | `size` | `17px` | `--ax-text-heading-size` | `ax-text-heading` |
-| `heading` | `line` | `24px` | `--ax-text-heading-line` | `ax-text-heading` |
-| `heading` | `weight` | `600` | `--ax-text-heading-weight` | `ax-text-heading` |
-| `heading` | `font` | `var(--ax-font-sans)` | `--ax-text-heading-font` | — |
-| `subheading` | `size` | `14px` | `--ax-text-subheading-size` | `ax-text-subheading` |
-| `subheading` | `line` | `20px` | `--ax-text-subheading-line` | `ax-text-subheading` |
-| `subheading` | `weight` | `500` | `--ax-text-subheading-weight` | `ax-text-subheading` |
-| `subheading` | `font` | `var(--ax-font-sans)` | `--ax-text-subheading-font` | — |
-| `body` | `size` | `15px` | `--ax-text-body-size` | `ax-text-body` |
-| `body` | `line` | `22px` | `--ax-text-body-line` | `ax-text-body`, `ax-text-body-touch` |
-| `body` | `weight` | `400` | `--ax-text-body-weight` | `ax-text-body`, `ax-text-body-touch` |
-| `body` | `font` | `var(--ax-font-sans)` | `--ax-text-body-font` | — |
-| `body-strong` | `size` | `15px` | `--ax-text-body-strong-size` | `ax-text-body-strong` |
-| `body-strong` | `line` | `22px` | `--ax-text-body-strong-line` | `ax-text-body-strong` |
-| `body-strong` | `weight` | `500` | `--ax-text-body-strong-weight` | `ax-text-body-strong` |
-| `body-strong` | `font` | `var(--ax-font-sans)` | `--ax-text-body-strong-font` | — |
-| `meta` | `size` | `13px` | `--ax-text-meta-size` | `ax-text-meta` |
-| `meta` | `line` | `18px` | `--ax-text-meta-line` | `ax-text-meta` |
-| `meta` | `weight` | `400` | `--ax-text-meta-weight` | `ax-text-meta` |
-| `meta` | `font` | `var(--ax-font-sans)` | `--ax-text-meta-font` | — |
-| `caption` | `size` | `12px` | `--ax-text-caption-size` | `ax-text-caption` |
-| `caption` | `line` | `16px` | `--ax-text-caption-line` | `ax-text-caption` |
-| `caption` | `weight` | `400` | `--ax-text-caption-weight` | `ax-text-caption` |
-| `caption` | `font` | `var(--ax-font-sans)` | `--ax-text-caption-font` | — |
-| `code` | `size` | `13px` | `--ax-text-code-size` | `ax-text-code` |
-| `code` | `line` | `20px` | `--ax-text-code-line` | `ax-text-code` |
-| `code` | `weight` | `400` | `--ax-text-code-weight` | `ax-text-code` |
-| `code` | `font` | `var(--ax-font-mono)` | `--ax-text-code-font` | — |
+| Key | Part | Value | Phone (below md) | CSS custom property | Composite classes |
+|---|---|---|---|---|---|
+| `display` | `size` | `24px` | `24px` | `--ax-text-display-size` | `ax-text-display` |
+| `display` | `line` | `32px` | `32px` | `--ax-text-display-line` | `ax-text-display` |
+| `display` | `weight` | `650` |  | `--ax-text-display-weight` | `ax-text-display` |
+| `display` | `font` | `var(--ax-font-sans)` |  | `--ax-text-display-font` | — |
+| `title` | `size` | `18px` | `18px` | `--ax-text-title-size` | `ax-text-title` |
+| `title` | `line` | `24px` | `24px` | `--ax-text-title-line` | `ax-text-title` |
+| `title` | `weight` | `650` |  | `--ax-text-title-weight` | `ax-text-title` |
+| `title` | `font` | `var(--ax-font-sans)` |  | `--ax-text-title-font` | — |
+| `heading` | `size` | `15px` | `16px` | `--ax-text-heading-size` | `ax-text-heading` |
+| `heading` | `line` | `20px` | `22px` | `--ax-text-heading-line` | `ax-text-heading` |
+| `heading` | `weight` | `600` |  | `--ax-text-heading-weight` | `ax-text-heading` |
+| `heading` | `font` | `var(--ax-font-sans)` |  | `--ax-text-heading-font` | — |
+| `subheading` | `size` | `13px` | `14px` | `--ax-text-subheading-size` | `ax-text-subheading` |
+| `subheading` | `line` | `18px` | `20px` | `--ax-text-subheading-line` | `ax-text-subheading` |
+| `subheading` | `weight` | `500` |  | `--ax-text-subheading-weight` | `ax-text-subheading` |
+| `subheading` | `font` | `var(--ax-font-sans)` |  | `--ax-text-subheading-font` | — |
+| `body` | `size` | `13px` | `14px` | `--ax-text-body-size` | `ax-text-body` |
+| `body` | `line` | `20px` | `20px` | `--ax-text-body-line` | `ax-text-body`, `ax-text-body-touch` |
+| `body` | `weight` | `400` |  | `--ax-text-body-weight` | `ax-text-body`, `ax-text-body-touch` |
+| `body` | `font` | `var(--ax-font-sans)` |  | `--ax-text-body-font` | — |
+| `body-strong` | `size` | `13px` | `14px` | `--ax-text-body-strong-size` | `ax-text-body-strong` |
+| `body-strong` | `line` | `20px` | `20px` | `--ax-text-body-strong-line` | `ax-text-body-strong` |
+| `body-strong` | `weight` | `500` |  | `--ax-text-body-strong-weight` | `ax-text-body-strong` |
+| `body-strong` | `font` | `var(--ax-font-sans)` |  | `--ax-text-body-strong-font` | — |
+| `meta` | `size` | `12px` | `13px` | `--ax-text-meta-size` | `ax-text-meta` |
+| `meta` | `line` | `18px` | `18px` | `--ax-text-meta-line` | `ax-text-meta` |
+| `meta` | `weight` | `400` |  | `--ax-text-meta-weight` | `ax-text-meta` |
+| `meta` | `font` | `var(--ax-font-sans)` |  | `--ax-text-meta-font` | — |
+| `caption` | `size` | `12px` | `12px` | `--ax-text-caption-size` | `ax-text-caption` |
+| `caption` | `line` | `16px` | `16px` | `--ax-text-caption-line` | `ax-text-caption` |
+| `caption` | `weight` | `400` |  | `--ax-text-caption-weight` | `ax-text-caption` |
+| `caption` | `font` | `var(--ax-font-sans)` |  | `--ax-text-caption-font` | — |
+| `code` | `size` | `12px` | `13px` | `--ax-text-code-size` | `ax-text-code` |
+| `code` | `line` | `18px` | `20px` | `--ax-text-code-line` | `ax-text-code` |
+| `code` | `weight` | `400` |  | `--ax-text-code-weight` | `ax-text-code` |
+| `code` | `font` | `var(--ax-font-mono)` |  | `--ax-text-code-font` | — |

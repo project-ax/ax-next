@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio } from '../contrast.js';
-import { accent, action, bg, fg, line, status } from '../tokens.js';
+import { accent, action, bg, fg, fill, line, status } from '../tokens.js';
 
 describe('contrastRatio', () => {
   it('black on white is 21, identical is 1', () => {
@@ -10,14 +10,64 @@ describe('contrastRatio', () => {
   });
 });
 
+function rgb(triplet: string): [number, number, number] {
+  const [h, s, l] = triplet.split(' ').map((v) => parseFloat(v)) as [number, number, number];
+  const a = (s / 100) * Math.min(l / 100, 1 - l / 100);
+  const f = (n: number): number => {
+    const k = (n + h / 30) % 12;
+    return 255 * (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  };
+  return [f(0), f(8), f(4)];
+}
+// The inverse of rgb, so a blended colour can go back into contrastRatio.
+function triplet([r, g, b]: [number, number, number]): string {
+  const [x, y, z] = [r / 255, g / 255, b / 255];
+  const [max, min] = [Math.max(x, y, z), Math.min(x, y, z)];
+  const d = max - min;
+  const l = (max + min) / 2;
+  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  const sector = d === 0 ? 0 : max === x ? ((y - z) / d + 6) % 6 : max === y ? (z - x) / d + 2 : (x - y) / d + 4;
+  return `${(sector * 60).toFixed(4)} ${(sat * 100).toFixed(4)}% ${(l * 100).toFixed(4)}%`;
+}
+
+// `over` laid on `under` at this opacity, mixed in sRGB as a browser does.
+function blend(over: string, opacity: string, under: string): string {
+  const [a, b, k] = [rgb(over), rgb(under), Number(opacity)];
+  return triplet([0, 1, 2].map((i) => a[i]! * k + b[i]! * (1 - k)) as [number, number, number]);
+}
+
 const themes = ['light', 'dark'] as const;
-const surfaces = ['canvas', 'surface', 'surface-raised', 'overlay', 'muted'] as const;
+const surfaces = ['canvas', 'surface', 'surface-raised', 'overlay', 'muted', 'hover', 'selected'] as const;
+// Where a text field can sit: not on a hovered or selected row.
+const FIELD_BACKGROUNDS = ['canvas', 'surface', 'surface-raised', 'overlay', 'muted'] as const;
 
 describe.each(themes)('contrast (%s)', (t) => {
   const check = (name: string, a: string, b: string, min: number) => {
     const r = contrastRatio(a, b);
     expect(r, `${name}: ${a} on ${b} = ${r.toFixed(2)} (< ${min})`).toBeGreaterThanOrEqual(min);
   };
+
+  const checkOver = (name: string, a: string, opacity: string, background: string, min: number) => {
+    check(name, a, blend(fg[t].default, opacity, background), min);
+  };
+
+  it('a text field outline is 3:1 wherever a field sits', () => {
+    for (const s of FIELD_BACKGROUNDS) check(`line.input on bg.${s}`, line[t].input, bg[t][s], 3);
+  });
+
+  it('the focus ring is 3:1 on every background', () => {
+    for (const s of surfaces) check(`line.ring on bg.${s}`, line[t].ring, bg[t][s], 3);
+  });
+
+  // A filled button is the text colour laid over whatever is behind it, so it is measured over each background.
+  it('button words on a filled button, over every background', () => {
+    for (const s of surfaces) {
+      for (const k of ['base', 'hover'] as const) checkOver(`fg on fill.${k} over bg.${s}`, fg[t].default, fill[t][k], bg[t][s], 4.5);
+    }
+    for (const s of ['surface', 'overlay', 'muted'] as const) {
+      checkOver(`danger on fill over bg.${s}`, status.danger[t].base, fill[t].base, bg[t][s], 4.5);
+    }
+  });
 
   it('text on surfaces', () => {
     for (const s of surfaces) {
@@ -84,15 +134,6 @@ const HIGHLIGHT_SOURCES = ['Menu.tsx', 'Combobox.tsx'];
 const HIGHLIGHT_CLASS = /\b(?:focus|aria-selected|aria-expanded):ax-bg-([\w-]+)/g;
 const MIN_HIGHLIGHT_DISTANCE = 10;
 
-function rgb(triplet: string): [number, number, number] {
-  const [h, s, l] = triplet.split(' ').map((v) => parseFloat(v)) as [number, number, number];
-  const a = (s / 100) * Math.min(l / 100, 1 - l / 100);
-  const f = (n: number): number => {
-    const k = (n + h / 30) % 12;
-    return 255 * (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
-  };
-  return [f(0), f(8), f(4)];
-}
 const distance = (x: string, y: string): number => {
   const [a, b] = [rgb(x), rgb(y)];
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -102,7 +143,9 @@ const distance = (x: string, y: string): number => {
 const RING_CLASS = /\b(?:focus|aria-selected):ax-outline-((?:accent|line|fg|action|status)[\w-]*)/g;
 
 // A bg-* color key (the preset's naming) to its token, per theme.
-function fill(theme: 'light' | 'dark', key: string): string {
+function colorOf(theme: 'light' | 'dark', key: string): string {
+  // `fill` is see-through: what you see is the text colour mixed into the overlay behind it.
+  if (key === 'fill') return blend(fg[theme].default, fill[theme].base, bg[theme].overlay);
   if (key in bg[theme]) return bg[theme][key as keyof (typeof bg)['light']];
   const lineKey = /^line-(.+)$/.exec(key)?.[1];
   if (lineKey && lineKey in line[theme]) return line[theme][lineKey as keyof (typeof line)['light']];
@@ -131,26 +174,37 @@ describe('the highlighted item in an overlay (Menu, Combobox)', () => {
     expect(new Set(rings.map((f) => f.file))).toEqual(new Set(HIGHLIGHT_SOURCES));
   });
 
+  // An item's description is muted, and muted words on the dark theme's `fill` are under 4.5:1. So while its item is
+  // highlighted, the description takes the label's colour.
+  it.each([
+    ['Menu.tsx', 'group-focus:ax-text-fg'],
+    ['Combobox.tsx', 'group-aria-selected:ax-text-fg'],
+  ])('%s: a highlighted item\'s description is not muted', (file, variant) => {
+    const text = readFileSync(new URL(`../../components/${file}`, import.meta.url), 'utf8');
+    expect(/const DESCRIPTION =[^;]*;/.exec(text)?.[0]).toContain(variant);
+    // The variant needs the item to say it is the group.
+    expect(/const ITEM =[^;]*;/.exec(text)?.[0]).toMatch(/\bax-group\b/);
+  });
+
   describe.each(themes)('%s', (t) => {
     it.each(found.map((f) => [f.file, f.key] as const))('%s ax-bg-%s is a different colour from the overlay', (_file, key) => {
-      const d = distance(fill(t, key), bg[t].overlay);
+      const d = distance(colorOf(t, key), bg[t].overlay);
       expect(d, `ax-bg-${key} vs bg.overlay = ${d.toFixed(1)} (< ${MIN_HIGHLIGHT_DISTANCE})`).toBeGreaterThanOrEqual(MIN_HIGHLIGHT_DISTANCE);
     });
 
     // The ring is a non-text indicator: 3:1 against the overlay around the item and the highlight fill inside it.
     it.each(rings.map((f) => [f.file, f.key] as const))('%s ax-outline-%s meets 3:1 on the overlay and the highlight', (_file, key) => {
-      for (const [name, on] of [['bg.overlay', bg[t].overlay] as const, ...found.map((f) => [`ax-bg-${f.key}`, fill(t, f.key)] as const)]) {
-        const r = contrastRatio(fill(t, key), on);
+      for (const [name, on] of [['bg.overlay', bg[t].overlay] as const, ...found.map((f) => [`ax-bg-${f.key}`, colorOf(t, f.key)] as const)]) {
+        const r = contrastRatio(colorOf(t, key), on);
         expect(r, `ax-outline-${key} on ${name} = ${r.toFixed(2)}`).toBeGreaterThanOrEqual(3);
       }
     });
 
-    // On the highlight: labels (fg.default), descriptions and group/quiet lines (fg.muted), and a danger item's label.
+    // On the highlight: labels (fg.default) and a danger item's label. Muted words don't make it (see below).
     it.each([...new Set(found.map((f) => f.key))])('text on ax-bg-%s meets 4.5:1', (key) => {
-      const on = fill(t, key);
+      const on = colorOf(t, key);
       for (const [name, color] of [
         ['fg.default', fg[t].default],
-        ['fg.muted', fg[t].muted],
         ['status.danger.base', status.danger[t].base],
       ] as const) {
         const r = contrastRatio(color, on);

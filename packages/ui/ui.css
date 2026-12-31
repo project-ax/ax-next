@@ -156,10 +156,10 @@
     height: 16px
 }
 .ax-h-control-md {
-    height: 40px
+    height: 30px
 }
 .ax-h-control-sm {
-    height: 36px
+    height: 28px
 }
 .ax-h-dvh {
     height: 100dvh
@@ -252,10 +252,10 @@
     width: 16px
 }
 .ax-w-control-md {
-    width: 40px
+    width: 30px
 }
 .ax-w-control-sm {
-    width: 36px
+    width: 28px
 }
 .ax-w-full {
     width: 100%
@@ -885,6 +885,7 @@
 .ax-text-display {
     font-size: var(--ax-text-display-size);
     line-height: var(--ax-text-display-line);
+    letter-spacing: -0.012em;
     font-weight: var(--ax-text-display-weight)
 }
 .ax-text-heading {
@@ -905,6 +906,7 @@
 .ax-text-title {
     font-size: var(--ax-text-title-size);
     line-height: var(--ax-text-title-line);
+    letter-spacing: -0.012em;
     font-weight: var(--ax-text-title-weight)
 }
 .ax-font-normal {
@@ -1202,9 +1204,8 @@
 .hover\:ax-underline:hover {
     text-decoration-line: underline
 }
-.focus\:ax-bg-accent-soft:focus {
-    --tw-bg-opacity: 1;
-    background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
+.focus\:ax-bg-fill:focus {
+    background-color: hsl(var(--ax-fg-default) / var(--ax-fill))
 }
 .focus\:ax-outline-none:focus {
     outline: 2px solid transparent;
@@ -1266,6 +1267,10 @@
 .disabled\:ax-opacity-50:disabled {
     opacity: 0.5
 }
+.ax-group:focus .group-focus\:ax-text-fg {
+    --tw-text-opacity: 1;
+    color: hsl(var(--ax-fg-default) / var(--tw-text-opacity, 1))
+}
 .ax-peer:checked ~ .peer-checked\:ax-border-accent {
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-accent) / var(--tw-border-opacity, 1))
@@ -1316,9 +1321,8 @@
 .aria-disabled\:ax-opacity-50[aria-disabled="true"] {
     opacity: 0.5
 }
-.aria-expanded\:ax-bg-accent-soft[aria-expanded="true"] {
-    --tw-bg-opacity: 1;
-    background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
+.aria-expanded\:ax-bg-fill[aria-expanded="true"] {
+    background-color: hsl(var(--ax-fg-default) / var(--ax-fill))
 }
 .aria-pressed\:ax-bg-accent-soft[aria-pressed="true"] {
     --tw-bg-opacity: 1;
@@ -1332,9 +1336,8 @@
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-action) / var(--tw-border-opacity, 1))
 }
-.aria-selected\:ax-bg-accent-soft[aria-selected="true"] {
-    --tw-bg-opacity: 1;
-    background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
+.aria-selected\:ax-bg-fill[aria-selected="true"] {
+    background-color: hsl(var(--ax-fg-default) / var(--ax-fill))
 }
 .aria-selected\:ax-text-fg[aria-selected="true"] {
     --tw-text-opacity: 1;
@@ -1351,6 +1354,10 @@
 }
 .aria-selected\:ax-outline-line-ring[aria-selected="true"] {
     outline-color: hsl(var(--ax-line-ring) / 1)
+}
+.ax-group[aria-selected="true"] .group-aria-selected\:ax-text-fg {
+    --tw-text-opacity: 1;
+    color: hsl(var(--ax-fg-default) / var(--tw-text-opacity, 1))
 }
 .progress-track\:ax-bg-muted::-webkit-progress-bar {
     --tw-bg-opacity: 1;
@@ -1561,10 +1568,10 @@
         max-height: min(40vh, 320px)
     }
     .md\:ax-min-h-control-md {
-        min-height: 40px
+        min-height: 30px
     }
     .md\:ax-min-h-control-sm {
-        min-height: 36px
+        min-height: 28px
     }
     .md\:ax-min-h-none {
         min-height: var(--ax-space-none)

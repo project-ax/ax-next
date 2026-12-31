@@ -371,6 +371,13 @@ function presetUses(): Map<string, string[]> {
       }
     }
   }
+  // The fill opacities are read inside a colour (the text colour at that opacity), not as a whole value.
+  const FILL = /\/ var\(--ax-(fill(?:-[\w-]+)?)\)\)$/;
+  const backgrounds = ((theme['extend'] ?? {}) as { backgroundColor?: Record<string, string> }).backgroundColor ?? {};
+  for (const [key, value] of Object.entries(backgrounds)) {
+    const name = FILL.exec(value)?.[1];
+    if (name !== undefined) uses.set(name, [`ax-bg-${key}`]);
+  }
   return uses;
 }
 
@@ -385,6 +392,12 @@ function rawUses(key: string, value: string): string[] {
     }
   }
   return out;
+}
+
+// A size or line a phone reads differently; for the other roles, the same as everywhere. Weight and font never differ.
+function phoneValue(r: ThemeVariable): string {
+  if (r.part !== 'size' && r.part !== 'line') return '';
+  return code(tokens.textPhone[r.key as tokens.TextRole]?.[r.part] ?? r.light);
 }
 
 function renderTokens(program: ts.Program, checker: ts.TypeChecker): string {
@@ -416,6 +429,8 @@ function renderTokens(program: ts.Program, checker: ts.TypeChecker): string {
       const group = d.name.text;
       const symbol = checker.getSymbolAtLocation(d.name);
       const doc = symbol === undefined ? '' : docOf(symbol, checker);
+      // Phone sizes have no CSS name of their own: they are a column of the text table.
+      if (group === 'textPhone') continue;
       let rows: ThemeVariable[] = vars.filter((v) => v.group === group);
       if (rows.length === 0) {
         const value = values[group];
@@ -427,7 +442,9 @@ function renderTokens(program: ts.Program, checker: ts.TypeChecker): string {
       }
       const themed = rows.some((r) => r.dark !== undefined);
       const parts = rows.some((r) => r.part !== undefined);
-      const head = ['Key', ...(parts ? ['Part'] : []), ...(themed ? ['Light', 'Dark'] : ['Value']), 'CSS custom property', 'Composite classes'];
+      const phone = group === 'text';
+      const columns = themed ? ['Light', 'Dark'] : phone ? ['Value', 'Phone (below md)'] : ['Value'];
+      const head = ['Key', ...(parts ? ['Part'] : []), ...columns, 'CSS custom property', 'Composite classes'];
       const body = rows.map((r) => {
         const classes = r.name === '' ? rawUses(r.key, r.light) : (uses.get(r.name) ?? []);
         return [
@@ -435,6 +452,7 @@ function renderTokens(program: ts.Program, checker: ts.TypeChecker): string {
           ...(parts ? [r.part === undefined ? '' : code(r.part)] : []),
           code(r.light),
           ...(themed ? [r.dark === undefined ? '' : code(r.dark)] : []),
+          ...(phone ? [phoneValue(r)] : []),
           r.name === '' ? '—' : code(`--ax-${r.name}`),
           classes.length === 0 ? '—' : classes.map(code).join(', '),
         ];

@@ -38,8 +38,11 @@ const SYSTEM = {
   'system-highlight-text': 'HighlightText',
 };
 
-// Control sizes: not part of the spacing scale, so they get their own keys (md control 40px, sm 36px, touch target 44px).
-const CONTROL = { 'control-sm': '36px', 'control-md': '40px', touch: '44px' };
+// Control sizes: not part of the spacing scale, so they get their own keys (md control 30px, sm 28px, touch target 44px).
+const CONTROL = { 'control-sm': '28px', 'control-md': '30px', touch: '44px' };
+
+// A list row's height, with a pointer and with a finger.
+const ROW_HEIGHT = { row: '34px', 'row-touch': '48px' };
 
 // Avatar sizes (xs 16, sm 20, md 26, lg 36 px): square boxes, named tokens rather than arbitrary values.
 const AVATAR = { 'avatar-xs': '16px', 'avatar-sm': '20px', 'avatar-md': '26px', 'avatar-lg': '36px' };
@@ -169,6 +172,14 @@ const workingUtilities: { handler: PluginHandler } = {
   },
 };
 
+// A pressed button shrinks a little (the `press` scale, under `active:`). Written here for the same reason as the filters below:
+// Tailwind's own scale needs the base layer's variables, and this package has none.
+const pressUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities, theme }) => {
+    addUtilities({ '.scale-press': { transform: `scale(${theme('scale.press')})` } });
+  },
+};
+
 // Tailwind's own invert and hue-rotate write `filter: var(--tw-blur) … var(--tw-invert) …` and expect the base layer to
 // have set every one of those variables. This package emits utilities only, so the base layer never runs, one unset
 // variable makes the whole `filter` invalid, and the picture is left as it was. These two compose through var()
@@ -209,8 +220,8 @@ const ROW_ROOM = { 'row-words': '144px', 'row-led': '192px' };
 export const axPreset: Config = {
   content: [],
   prefix: 'ax-',
-  // invert and hueRotate are replaced by filterUtilities, whose filter works without the base layer.
-  corePlugins: { preflight: false, invert: false, hueRotate: false },
+  // invert and hueRotate are replaced by filterUtilities, and scale by pressUtilities: both work without the base layer.
+  corePlugins: { preflight: false, invert: false, hueRotate: false, scale: false },
   theme: {
     screens: { ...breakpoint },
     spacing: keyed(space, (k) => v(`space-${k}`)),
@@ -219,7 +230,15 @@ export const axPreset: Config = {
       ...Object.fromEntries(
         Object.keys(text).map((role) => [
           role,
-          [v(`text-${role}-size`), { lineHeight: v(`text-${role}-line`), fontWeight: v(`text-${role}-weight`) }],
+          [
+            v(`text-${role}-size`),
+            {
+              lineHeight: v(`text-${role}-line`),
+              fontWeight: v(`text-${role}-weight`),
+              // The two large roles are set a little tighter.
+              ...(role === 'display' || role === 'title' ? { letterSpacing: '-0.012em' } : {}),
+            },
+          ],
         ]),
       ),
       // A text field's text (Composer's textarea): 16px below md, so iOS Safari doesn't zoom the page on focus, and the
@@ -236,6 +255,7 @@ export const axPreset: Config = {
     boxShadow: { flat: v('elevation-flat'), raised: v('elevation-raised'), overlay: v('elevation-overlay') },
     maxWidth: keyed(width, (k) => v(`width-${k}`)),
     transitionDuration: keyed(motion, (k) => v(`motion-${k}`)),
+    scale: { press: '0.95' },
     // `working` moves Text working's band across the words, right to left over its double-width gradient (see
     // workingUtilities). The keyframe name gets the prefix: ax-working.
     animation: {
@@ -261,7 +281,12 @@ export const axPreset: Config = {
     // above and below; its body scrolls inside it. A wide sheet aside (WorkspacePage, an artifact being read on a phone)
     // is the viewport less xl, so a strip of the page still shows beside it.
     extend: {
-      height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
+      // The text colour at the theme's fill opacity. A background only: there is no such text or border colour.
+      backgroundColor: {
+        fill: `hsl(${v('fg-default')} / ${v('fill')})`,
+        'fill-hover': `hsl(${v('fg-default')} / ${v('fill-hover')})`,
+      },
+      height: { ...CONTROL, ...ROW_HEIGHT, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
       width: {
         ...CONTROL,
         ...AVATAR,
@@ -272,7 +297,7 @@ export const axPreset: Config = {
         'sidebar-collapsed': '56px',
         'sheet-wide': `calc(100vw - ${v('space-xl')})`,
       },
-      minHeight: { ...CONTROL, frame: '480px', 'composer-roomy': '164px' },
+      minHeight: { ...CONTROL, ...ROW_HEIGHT, frame: '480px', 'composer-roomy': '164px' },
       minWidth: {
         ...CONTROL,
         ...ROW_ROOM,
@@ -337,6 +362,7 @@ export const axPreset: Config = {
     searchUtilities,
     filterUtilities,
     fieldSizingUtilities,
+    pressUtilities,
   ],
 };
 
