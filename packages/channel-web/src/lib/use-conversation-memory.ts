@@ -47,6 +47,11 @@ export interface LearnedRow {
   arrivedAt: number | null;
 }
 
+/** A row as it is kept here: one that a Fix wrote knows the one it took the place of, which its Undo puts back. */
+interface ListedRow extends LearnedRow {
+  before?: ListedRow;
+}
+
 export type LearnedStatus =
   /** This workspace does not run facts memory (or the stream said 503). */
   | 'not-enabled'
@@ -156,8 +161,8 @@ export interface ConversationMemory extends MemoryFixes {
   pin: (id: string) => void;
   /**
    * Swap a row for its fixed version, in place, and keep it listed. The
-   * primitive under `recordFix` / `undoFix`; a surface records a Fix through
-   * those, so the other surfaces see it too.
+   * primitive under `recordFix`; a surface records a Fix through that, so the
+   * other surfaces see it too.
    */
   replaceRow: (oldId: string, next: FactMemoryStatement) => void;
   /**
@@ -202,7 +207,7 @@ export function useConversationMemory({
   announce: (count: number) => string;
 }): ConversationMemory {
   const [status, setStatus] = useState<LearnedStatus>(enabled ? 'loading' : 'not-enabled');
-  const [rows, setRowsState] = useState<LearnedRow[]>([]);
+  const [rows, setRowsState] = useState<ListedRow[]>([]);
   const [extraction, setExtraction] = useState<'ok' | 'paused'>('ok');
   const [pass, setPass] = useState<'idle' | 'extracting' | 'failed'>('idle');
   const [unseen, setUnseen] = useState(0);
@@ -213,11 +218,9 @@ export function useConversationMemory({
 
   // The list is reconciled against itself on every re-read, so it lives in a
   // ref as well; `setRows` keeps the two in step.
-  const rowsRef = useRef<LearnedRow[]>([]);
+  const rowsRef = useRef<ListedRow[]>([]);
   const pinned = useRef(new Set<string>());
   const removed = useRef(new Set<string>());
-  /** A listed row a Fix swapped out, by the fixed row's id — Undo puts it back. */
-  const displaced = useRef(new Map<string, FactMemoryStatement>());
   const batchSeq = useRef(0);
   /** Reads the list on screen again, as nothing new. */
   const rereadQuietly = useRef(() => {});
@@ -228,7 +231,7 @@ export function useConversationMemory({
   const announceRef = useRef(announce);
   announceRef.current = announce;
 
-  const setRows = useCallback((next: LearnedRow[]) => {
+  const setRows = useCallback((next: ListedRow[]) => {
     rowsRef.current = next;
     setRowsState(next);
   }, []);
@@ -241,7 +244,6 @@ export function useConversationMemory({
     setPass('idle');
     pinned.current = new Set();
     removed.current = new Set();
-    displaced.current = new Map();
     batchSeq.current = 0;
     if (!enabled) {
       setStatus('not-enabled');
@@ -415,7 +417,7 @@ export function useConversationMemory({
     (oldId: string, next: FactMemoryStatement) => {
       pinned.current.add(next.id);
       removed.current.add(oldId);
-      setRows(rowsRef.current.map((r) => (r.row.id === oldId ? { ...r, row: next } : r)));
+      setRows(rowsRef.current.map((r) => (r.row.id === oldId ? { ...r, row: next, before: r } : r)));
     },
     [setRows],
   );
@@ -432,7 +434,9 @@ export function useConversationMemory({
     The ledger, plus what the rail does about it: a fixed row that is listed
     is swapped for its fixed form, and an Undo swaps it back. The rail's own
     copy of a row is what goes back ("Memories used" hands in the copy the answer was
-    given, which is not the feed's), so it is kept by the fixed row's id.
+    given, which is not the feed's), so the fixed row keeps it. One correction on the
+    Memory page can take the place of several rows: each stays where it is, for its
+    Undo, and only the first is shown.
     The ledger lasts as long as the conversation on screen, a retry included:
     a retry re-reads the list, it does not take back a saved fix.
   */
@@ -442,7 +446,6 @@ export function useConversationMemory({
       record(fix);
       const listed = rowsRef.current.find((r) => r.row.id === fix.row.id);
       if (listed === undefined) return;
-      displaced.current.set(fix.id, listed.row);
       // As the server saved it: what a person says is theirs, and true from now.
       const saved = { id: fix.id, value: fix.value, savedBy: 'person', when: new Date().toISOString() } as const;
       replaceRow(fix.row.id, { ...listed.row, ...saved });
@@ -453,11 +456,18 @@ export function useConversationMemory({
     (fix: SavedFix) => {
       unrecord(fix);
       if (!rowsRef.current.some((r) => r.row.id === fix.id)) return;
-      const before = displaced.current.get(fix.id) ?? fix.row;
-      displaced.current.delete(fix.id);
-      replaceRow(fix.id, before);
+      // Kept until a read has it, and then as it is there.
+      pinned.current.add(fix.row.id);
+      removed.current.delete(fix.row.id);
+      setRows(
+        rowsRef.current.map((r) => {
+          if (r.row.id !== fix.id) return r;
+          const before = r.before ?? { ...r, row: fix.row };
+          return before.row.id === fix.row.id ? before : r;
+        }),
+      );
     },
-    [unrecord, replaceRow],
+    [unrecord, setRows],
   );
 
   const { recordForget: hide } = ledger;
@@ -493,7 +503,9 @@ export function useConversationMemory({
     recordFix,
     undoFix,
     status,
-    rows: rows.filter((r) => r.row.id === receiptFor || !ledger.forgotten?.has(r.row.id)),
+    rows: rows.filter(
+      ({ row: { id } }, i) => (id === receiptFor || !ledger.forgotten?.has(id)) && rows.findIndex((r) => r.row.id === id) === i,
+    ),
     extraction,
     pass,
     unseen,
