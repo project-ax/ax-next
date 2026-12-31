@@ -58,10 +58,14 @@ describe('@ax/memory — manifest', () => {
     // one that the tests below drive end to end.
     //
     // TASK-625 adds `chat:turn-end`, the incremental-extraction trigger,
-    // driven end to end in `incremental.test.ts`; `incremental: false`
-    // removes it again.
-    expect(manifest.subscribes).toEqual(['chat:end', 'chat:turn-end', 'agents:deleted']);
-    expect(createMemoryPlugin({ incremental: false }).manifest.subscribes).toEqual(['chat:end', 'agents:deleted']);
+    // driven end to end in `incremental.test.ts`.
+    //
+    // `chat:start` and `chat:turn-end` also say when the person answered a
+    // question about something they had forgotten (`ask-first.ts`, driven in
+    // `note-tool.test.ts`), so they are heard with that extraction off too.
+    const heard = ['chat:end', 'chat:start', 'chat:turn-end', 'agents:deleted'];
+    expect(manifest.subscribes).toEqual(heard);
+    expect(createMemoryPlugin({ incremental: false }).manifest.subscribes).toEqual(heard);
   });
 
   it('actually puts exactly those on the bus and no sixth', async () => {

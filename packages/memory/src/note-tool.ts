@@ -11,6 +11,7 @@ import {
 } from '@ax/core';
 
 import { mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
+import type { AskFirst } from './ask-first.js';
 import {
   recordFacts,
   SPEAKER_RULE_READS_AT_MOST,
@@ -29,6 +30,7 @@ import {
 import { conversationField, conversationOf } from './conversation.js';
 import type { ExportFact } from './export-render.js';
 import {
+  askFirstMessages,
   MemoryToolRefusal,
   NEVER_RIGHT_MESSAGE,
   NOTE_FAILED_EVENT,
@@ -49,10 +51,12 @@ import { deriveSlot } from './slots.js';
 import { rewriteSpeaker, SPEAKER_SUBJECT } from './subject.js';
 import {
   findActiveExtractedTwin,
-  hasForgottenTwin,
   isCopyOf,
+  saysGoneAgain,
+  saysTheSame,
   wasNeverRight,
   type Forgotten,
+  type InUse,
   type PriorRow,
   type TwinCandidate,
 } from './twins.js';
@@ -113,7 +117,7 @@ export const MEMORY_NOTE_DESCRIPTOR: ToolDescriptor = {
       asked: {
         type: 'boolean',
         description:
-          'true only when the person asked you, in this message, to remember this. ' +
+          'true only when the person asked you, in this message, to remember this, or just said yes when you asked. ' +
           'Leave it out for a note you decided to save.',
       },
     },
@@ -168,19 +172,16 @@ function unfiledMessage(scope: SpeakerScope): string {
 // out, a task check-in. So it names no cause, and never says memory is off.
 const NOT_SAVED_HERE_MESSAGE = "Notes aren't being saved in this conversation right now.";
 
-/** The note says something the person had forgotten, and they can ask for it back. */
-const FORGOTTEN_MESSAGE =
-  'The person had this forgotten. If they just asked you to remember it, call memory_note again with ' +
-  'asked: true. If they only mentioned it, ask whether to remember it again.';
+/** The note says something the person took out of memory, and they can have it back. */
+const ASK_FIRST = askFirstMessages('call this again in the same words, with asked: true.');
+/** The same once they were asked and wrote back, for a note that doesn't say what they want. */
+const ANSWERED_MESSAGE =
+  'The person had this taken out of memory, and you asked about it. If they said yes, call this again with asked: true.';
 /** The same where nobody here can: a scheduled task, an outsider, a member who isn't an owner. */
-const FORGOTTEN_FOR_GOOD_MESSAGE = 'This was forgotten. Only an owner of this agent can have it remembered again.';
-
-/** The same two for a value marked never right, which memory hides unless it is the person's word. */
-const SAID_NEVER_RIGHT_MESSAGE =
-  'The person said this was never right. If they just told you it is right after all, call memory_note again with ' +
-  'asked: true. If they only mentioned it, ask first.';
-const NEVER_RIGHT_FOR_GOOD_MESSAGE =
-  'This was marked as never right. Only an owner of this agent can have it remembered again.';
+const FOR_GOOD = {
+  forgotten: 'This says something that was forgotten. Only an owner of this agent can have it remembered again.',
+  neverRight: 'This says something that was marked as never right. Only an owner of this agent can have it remembered again.',
+};
 
 /**
  * The person's own row in the slot says something else. An agent's note can't
@@ -345,6 +346,7 @@ export async function registerMemoryNote(
   priorRows: NotePriorRowsFn,
   allRows: (ctx: AgentContext, access: MemoryAccess) => Promise<readonly ExportFact[]>,
   notes: (ctx: AgentContext, access: MemoryAccess) => Promise<Forgotten | undefined>,
+  askFirst: AskFirst,
 ): Promise<void> {
   bus.registerService<{ input?: unknown }, MemoryNoteResult>(
     MEMORY_NOTE_TOOL_HOOK,
@@ -431,48 +433,75 @@ export async function registerMemoryNote(
           value: input.value as string,
           ...(slot !== null ? { slot } : {}),
         };
-        // A forgotten memory comes back only because the person asks for it,
-        // and only where they may change this memory. A read that fails saves
-        // nothing: bringing one back is the worse mistake.
+        // What the person took out of memory comes back only once they were
+        // asked and wrote back, and only where they may change this memory. A
+        // read that fails saves nothing: bringing one back is the worse mistake.
         const mayChange = mayChangeMemory(ctx, access);
         const asked = input.asked === true && mayChange;
         const rows = await allRows(ctx, access);
-        // What is left of the forgotten ones that are erased. The same rule.
-        // Asked for, the note doesn't go by them, so a lost key doesn't stop it.
-        const erased = asked ? undefined : await notes(ctx, access);
         // What memory shows: a row it hides doesn't say anything already.
         const hidden = retractedRementionRows(rows, rows);
         const open = rows.filter((row) => row.until === undefined && !hidden.has(row));
         const saysIt = open.some((row) => isCopyOf(row, note) || isCopyOf(note, row));
-        if (!asked && hasForgottenTwin(note, rows, erased)) {
-          // An open row that says it too means they had it remembered again.
-          if (!saysIt) {
-            throw new NoteInputError(mayChange ? FORGOTTEN_MESSAGE : FORGOTTEN_FOR_GOOD_MESSAGE, 'forbidden');
+        // What they were asked about counts as in use, once the agent says
+        // they want it. What is in use doesn't come back: they have it already.
+        const answered = askFirst.answered(ctx);
+        const isAnswered = answered.some((one) => saysTheSame(one, note));
+        const isTheirWish = asked && (isAnswered || open.some((one) => saysTheSame(one, note)));
+        // What is left of the forgotten ones that are erased. The same rule.
+        // Their wish doesn't go by them, so a lost key costs them a question
+        // and not the note.
+        let erased: Forgotten | undefined;
+        if (!isTheirWish) {
+          try {
+            erased = await notes(ctx, access);
+          } catch (err) {
+            if (!asked) throw err;
+            askFirst.refused(ctx, note);
+            const failed = toolFailure(ctx, err, 'note', NOTE_FAILED_EVENT, NOT_SAVED);
+            return { ...failed, message: `${NOT_SAVED} ${ASK_FIRST.unknown}` };
           }
-          // In a slot the note takes that row's place. Outside one it would be
-          // a second line with the same value.
-          if (slot === null && open.some((row) => isCopyOf(note, row))) return { ok: true };
         }
+        // `wasAsked`: they were, and the agent only left out `asked`.
+        const refusal = (why: 'forgotten' | 'neverRight', wasAsked: boolean): NoteInputError => {
+          if (!mayChange) return new NoteInputError(FOR_GOOD[why], 'forbidden');
+          if (!wasAsked) askFirst.refused(ctx, note);
+          return new NoteInputError(wasAsked ? ANSWERED_MESSAGE : ASK_FIRST[why], 'forbidden');
+        };
+        const isAgain = (why: 'forgotten' | 'neverRight', shown: InUse['shown'], yes: InUse['answered']): boolean =>
+          saysGoneAgain(why, note, rows, erased, { shown, answered: yes });
+        if (isAgain('forgotten', open, asked ? answered : [])) {
+          throw refusal('forgotten', !isAgain('forgotten', open, answered));
+        }
+        // They had it remembered again. In a slot the note takes that row's
+        // place. Outside one it would be a second line with the same value.
+        const isBack = slot === null && open.some((row) => isCopyOf(note, row));
+        if (!asked && isBack && isAgain('forgotten', [], [])) return { ok: true };
         // Memory hides a value marked never right in its slot, unless it is the
         // person's own word. An agent's note of it would close the good memory
-        // there and then be hidden itself. It comes back when they ask, and as
+        // there and then be hidden itself. It comes back by their wish, and as
         // theirs, but only what they once saved themselves: the agent could have
         // written anything else, and marked it, itself.
         const neverRight = slot !== null && isRetractedValue(rows, about, slot, note.value);
         const canComeBack = neverRight && savedByPerson(rows, about, slot, note.value);
-        const comesBack = canComeBack && asked;
+        const comesBack = canComeBack && isTheirWish;
         if (neverRight && !comesBack) {
-          if (saysIt) return { ok: true };
-          throw new NoteInputError(
-            !mayChange ? NEVER_RIGHT_FOR_GOOD_MESSAGE : canComeBack ? SAID_NEVER_RIGHT_MESSAGE : NEVER_RIGHT_MESSAGE,
-            'forbidden',
-          );
+          // Memory may show it with more detail, as what it was corrected to.
+          // Then it isn't there as they ask for it, so that is no "saved".
+          if (saysIt && !(asked && canComeBack)) return { ok: true };
+          throw mayChange && !canComeBack
+            ? new NoteInputError(NEVER_RIGHT_MESSAGE, 'forbidden')
+            : refusal('neverRight', isAnswered);
         }
         // Once such a row is erased nothing hides the value, and nothing says
-        // whose word it was. Asked for, it is an ordinary note.
+        // whose word it was. By their wish it is an ordinary note.
         if (wasNeverRight(note, erased)) {
-          if (saysIt) return { ok: true };
-          throw new NoteInputError(mayChange ? SAID_NEVER_RIGHT_MESSAGE : NEVER_RIGHT_FOR_GOOD_MESSAGE, 'forbidden');
+          if (saysIt && !asked) return { ok: true };
+          throw refusal('neverRight', isAnswered);
+        }
+        // Outside a slot nothing ever hid it.
+        if (isAgain('neverRight', open, asked ? answered : [])) {
+          throw refusal('neverRight', !isAgain('neverRight', open, answered));
         }
         const inSlot = slot === null ? [] : open.filter((row) => row.about === about && row.slot === slot);
         const others = inSlot.filter((row) => !isCopyOf(row, note));

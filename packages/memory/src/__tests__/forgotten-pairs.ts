@@ -7,8 +7,10 @@ import {
   hasForgottenTwin,
   hasRetractedTwin,
   noteOf,
+  saysGoneAgain,
   type Forgotten,
   type Hide,
+  type InUse,
   type PriorRow,
   type TwinCandidate,
 } from '../twins.js';
@@ -47,13 +49,25 @@ const split = (rows: readonly PriorRow[]): [PriorRow[], Forgotten] => [
   erased(rows.filter(isGone), hide),
 ];
 
-/** The three checks, on rows and on what is left of them. */
+type Why = Parameters<typeof saysGoneAgain>[0];
+const NOTHING: InUse = { shown: [], answered: [] };
+
+/** The four checks, on rows and on what is left of them. */
 export const WAYS = [
-  { way: 'its row is there', hasForgottenTwin, claimsWhatIsGone, hasRetractedTwin },
+  {
+    way: 'its row is there',
+    hasForgottenTwin: (statement: TwinCandidate, rows: readonly PriorRow[]): boolean => hasForgottenTwin(statement, rows),
+    saysGoneAgain: (why: Why, note: TwinCandidate, rows: readonly PriorRow[], inUse: Partial<InUse> = {}): boolean =>
+      saysGoneAgain(why, note, rows, undefined, { ...NOTHING, ...inUse }),
+    claimsWhatIsGone,
+    hasRetractedTwin,
+  },
   {
     way: 'only a note is left',
     hasForgottenTwin: (statement: TwinCandidate, rows: readonly PriorRow[]): boolean =>
       hasForgottenTwin(statement, ...split(rows)),
+    saysGoneAgain: (why: Why, note: TwinCandidate, rows: readonly PriorRow[], inUse: Partial<InUse> = {}): boolean =>
+      saysGoneAgain(why, note, ...split(rows), { ...NOTHING, ...inUse }),
     claimsWhatIsGone: (rows: readonly PriorRow[]): ((claim: TwinCandidate) => boolean) =>
       claimsWhatIsGone(...split(rows)),
     hasRetractedTwin: (statement: TwinCandidate, rows: readonly PriorRow[]): boolean =>

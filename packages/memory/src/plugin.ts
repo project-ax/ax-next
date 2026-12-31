@@ -33,6 +33,7 @@ import {
   type ConversationActivityTracker,
   type ConversationPassTerminal,
 } from './activity.js';
+import { createAskFirst } from './ask-first.js';
 import {
   runObserver,
   runTurnObserver,
@@ -180,6 +181,9 @@ export const MEMORY_STATUS_HOOK = 'memory:status';
 
 /** The hook the observer observes. */
 export const CHAT_END_HOOK = 'chat:end';
+
+/** A new message, before the agent sees it. Heard only for `ask-first.ts`, and never refused. */
+const CHAT_START_HOOK = 'chat:start';
 
 /**
  * How long each `memory:pre-capture` subscriber may take to answer (TASK-908).
@@ -642,6 +646,9 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
   // `memory:conversation-activity` and `memory:status({ conversationId })`.
   // Per instance and single-replica, like `pausedUsers`; see `activity.ts`.
   const activity = createConversationActivityTracker();
+  // What the agent has to ask about before it comes back. Per instance and
+  // single-replica too.
+  const askFirst = createAskFirst();
 
   return {
     manifest: {
@@ -747,7 +754,8 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       ],
       subscribes: [
         CHAT_END_HOOK,
-        ...(incrementalCfg !== undefined ? [CHAT_TURN_END_HOOK] : []),
+        CHAT_START_HOOK,
+        CHAT_TURN_END_HOOK,
         'agents:deleted',
       ],
     },
@@ -1821,6 +1829,21 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       });
 
       // ---------------------------------------------------------------
+      // chat:start and chat:turn-end — whether a person answered what the
+      // agent asked them (`ask-first.ts`). Heard with the extraction off too:
+      // the agent can still note and fix. In-memory state only, so there is
+      // nothing to wait for, and the answer leaves the event as it is.
+      // ---------------------------------------------------------------
+      bus.subscribe<unknown>(CHAT_START_HOOK, PLUGIN_NAME, async (ctx) => {
+        askFirst.message(ctx);
+        return undefined;
+      });
+      bus.subscribe<{ role?: unknown } | undefined>(CHAT_TURN_END_HOOK, PLUGIN_NAME, async (ctx, payload) => {
+        if (payload?.role === 'assistant') askFirst.replied(ctx);
+        return undefined;
+      });
+
+      // ---------------------------------------------------------------
       // chat:turn-end — incremental extraction triggers (TASK-625).
       // ---------------------------------------------------------------
       //
@@ -1919,15 +1942,18 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       await registerMemoryUse(bus);
       const allRows = (ctx: AgentContext, access: MemoryAccess): Promise<ExportFact[]> =>
         readAllRows(bus, ctx, access);
+      const notes = (ctx: AgentContext, access: MemoryAccess): Promise<Forgotten | undefined> =>
+        readForgottenNotes(bus, ctx, access);
       await registerMemoryNote(
         bus,
         onFactsChanged,
         (ctx, access, query) => readPriorRows(bus, ctx, access, query),
         allRows,
-        (ctx, access) => readForgottenNotes(bus, ctx, access),
+        notes,
+        askFirst,
       );
       await registerMemoryForget(bus, allRows);
-      await registerMemoryFix(bus, allRows, correct);
+      await registerMemoryFix(bus, allRows, correct, notes, askFirst);
 
       bus.subscribe<unknown>('agents:deleted', PLUGIN_NAME, async (ctx, payload) => {
         await forgetDeletedAgent(bus, ctx, payload, exporter);

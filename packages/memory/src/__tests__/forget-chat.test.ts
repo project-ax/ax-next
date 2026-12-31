@@ -18,6 +18,7 @@ import {
   engineRecord,
   eventsNamed,
   makeMemoryHarness,
+  nextMessage,
   type MemoryHarness,
   type MemoryHarnessOptions,
 } from './harness.js';
@@ -430,6 +431,20 @@ describe("what is said after it can't bring it back", () => {
     expect(await env.open()).toEqual(['hometown: Seattle']);
   });
 
+  // The tools ask about this one. A pass can't, so there the label still counts.
+  it.each(['Quorrabury', 'Quorrabury, England'])('another chat learns under another label the same start: "%s"', async (now) => {
+    const env = await setup();
+    await save(env, 'Quorrabury, Norfolk', 'location');
+    await env.exchange('Forget where I live.', 'Forgotten.', () => env.forget('Quorrabury, Norfolk'));
+    env.learns(['lives_in', now], ['location', 'Quorrabury']);
+    await env.say('user', `I live in ${now}.`, 'conv-other');
+    await env.say('assistant', 'I see.', 'conv-other');
+
+    await env.pass(env.ctx({ conversationId: 'conv-other' }));
+
+    expect(await env.open()).toEqual([`lives_in: ${now}`]);
+  });
+
   // The ban on any order holds in the chat that forgot it. Between chats a line in
   // another order can be news: Boston to Denver, then Denver to Boston.
   it('another chat learns its words in another order', async () => {
@@ -512,7 +527,12 @@ describe('it can be learned again once it is remembered again', () => {
     const env = await setup();
     await save(env, 'Seattle');
     await forgetSeattle(env);
-    await env.exchange('Remember it after all.', 'Saved.', () => note(env, relation, value, true));
+    await env.exchange('Remember it after all.', 'Shall I remember that you live in Seattle again?', async () => {
+      const input = { about: 'user', relation, value, asked: true };
+      expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input })).toMatchObject({ ok: false });
+    });
+    await nextMessage(env.h.bus, env.ctx());
+    await env.exchange('Yes, remember it.', 'Saved.', () => note(env, relation, value, true));
 
     await saidAgain(env);
 
