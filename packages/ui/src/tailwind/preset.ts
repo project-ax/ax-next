@@ -238,10 +238,13 @@ const searchUtilities: { handler: PluginHandler } = {
 };
 
 // What floats over the page is lighter than the page in the dark theme, nearly the colour of the page's own hairlines. A
-// panel with this draws every hairline inside it (a Divider, a framed picture) in the shade made for it.
+// panel with this draws every hairline inside it (a Divider, a framed picture, the quote mark and the rule in Markdown)
+// in the shade made for it.
 const overlayLineUtilities: { handler: PluginHandler } = {
   handler: ({ addUtilities }) => {
-    addUtilities({ '.overlay-lines': { '--ax-line-border': 'var(--ax-line-overlay)' } });
+    addUtilities({
+      '.overlay-lines': { '--ax-line-border': 'var(--ax-line-overlay)', '--ax-line-soft': 'var(--ax-line-overlay)' },
+    });
   },
 };
 

@@ -6,12 +6,15 @@ import type { AgentDetail } from '@/lib/workspace-api';
 import type {
   AgentAbilitiesRead,
   AgentConnectorsRead,
+  AgentConnectorTool,
+  AgentConnectorToolsRead,
   AgentRailData,
   FactMemoryPage,
   FactMemoryStatement,
 } from '@/lib/workspace-types';
 import type { Answers } from '../lib/answers';
 import { ago, DAY, HOUR } from '../lib/clock';
+import { connectorAnswers } from './admin';
 import { HAZEL, JUNIPER, PEOPLE, quietAgent } from './base';
 
 const juniper: AdminAgent = {
@@ -150,6 +153,41 @@ export const connectorsAnswers: Answers = {
     counters: { status: 'ok', rows: [], windowDays: 7 },
   } satisfies AgentRailData,
 };
+
+const calendarTool = (
+  name: string,
+  title: string,
+  readOnly: boolean,
+  verdict: AgentConnectorTool['verdict'],
+): AgentConnectorTool => ({
+  toolKey: `mcp.calendar.${name}`,
+  title,
+  description: '',
+  readOnly,
+  outward: !readOnly,
+  verdict,
+  ceiling: 'allow',
+});
+
+/** One connector, opened from the list. */
+export const connectorDetailsAnswers: Answers = {
+  ...connectorsAnswers,
+  [`GET /api/workspace/agents/${JUNIPER}/connectors/calendar/tools`]: {
+    connector: { id: 'calendar', name: 'Calendar', access: 'personal' },
+    status: 'ok',
+    checkedAt: ago(1 * HOUR),
+    possiblyIncomplete: false,
+    tools: [
+      calendarTool('list_events', 'List events', true, 'allow'),
+      calendarTool('find_time', 'Find a time that works for everyone, across time zones and working hours', true, 'allow'),
+      calendarTool('create_event', 'Create an event', false, 'hold'),
+      calendarTool('delete_event', 'Delete an event', false, 'deny'),
+    ],
+  } satisfies AgentConnectorToolsRead,
+};
+
+/** What the workspace offers, less what the agent has. */
+export const addConnectorAnswers: Answers = { ...connectorsAnswers, ...connectorAnswers };
 
 export const appsAnswers: Answers = {
   [`GET /settings/apps/${JUNIPER}`]: {

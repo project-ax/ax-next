@@ -2032,19 +2032,25 @@ for (const story of [
 
 // ---- A line has to show on what it is drawn on: dialogs are lighter than the page in the dark theme. ----
 
-test('components-formdialog--with-divider: a line in a dialog can be seen, in both themes', async ({ page }) => {
-  for (const theme of ['light', 'dark']) {
-    await page.goto(`/iframe.html?id=components-formdialog--with-divider&viewMode=story&globals=theme:${theme}`);
-    const line = page.getByRole('dialog').getByRole('separator');
-    const [drawn, behind] = await line.evaluate((hr) => {
+test('a line in a dialog can be seen, in both themes', async ({ page }) => {
+  // How far a line's lightness is from the dialog's own: 0 is the same colour, 1 is black on white.
+  const contrast = (line: Locator, side: 'borderTopColor' | 'borderLeftColor') =>
+    line.evaluate((el, at) => {
       const lightness = (colour: string) => {
         const [r, g, b] = colour.match(/[\d.]+/g)!.map(Number);
         return (Math.max(r!, g!, b!) + Math.min(r!, g!, b!)) / 510;
       };
-      return [getComputedStyle(hr).borderTopColor, getComputedStyle(hr.closest('[role="dialog"]')!).backgroundColor].map(lightness);
-    });
+      return Math.abs(lightness(getComputedStyle(el)[at]) - lightness(getComputedStyle(el.closest('[role="dialog"]')!).backgroundColor));
+    }, side);
+  for (const theme of ['light', 'dark']) {
+    const open = (story: string) => page.goto(`/iframe.html?id=components-formdialog--${story}&viewMode=story&globals=theme:${theme}`);
+    const dialog = page.getByRole('dialog');
     // The page's own line is 9 points off the page in the dark theme, and 10 in the light one.
-    expect(Math.abs(drawn! - behind!), theme).toBeGreaterThan(0.05);
+    await open('with-divider');
+    expect.soft(await contrast(dialog.getByRole('separator'), 'borderTopColor'), `a divider, ${theme}`).toBeGreaterThan(0.05);
+    await open('with-markdown');
+    expect.soft(await contrast(dialog.getByRole('separator'), 'borderTopColor'), `a rule, ${theme}`).toBeGreaterThan(0.05);
+    expect.soft(await contrast(dialog.locator('blockquote'), 'borderLeftColor'), `a quote's mark, ${theme}`).toBeGreaterThan(0.05);
   }
 });
 

@@ -40,6 +40,23 @@ export const WithDescriptionAndAction: Story = {
   ),
 };
 
+// One thing opened from a list, in the list's place on the same page: the way back sits over the title.
+export const WithBack: Story = {
+  render: () => (
+    <Section
+      title="Calendar"
+      back={{ label: 'Connectors', onBack: () => {} }}
+      action={
+        <Button intent="quiet" size="sm">
+          Remove
+        </Button>
+      }
+    >
+      <Text role="body">Connected as sam@example.com.</Text>
+    </Section>
+  ),
+};
+
 export const HiddenTitle: Story = {
   name: 'Hidden title',
   render: () => (

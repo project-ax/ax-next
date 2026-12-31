@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { createRef } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { Fieldset, Grid, Section, Stack, StatusMark } from '../index.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BasePage, Fieldset, FocusPage, Grid, Section, Stack, StatusMark } from '../index.js';
 
 afterEach(cleanup);
 
@@ -148,6 +148,20 @@ describe('Section', () => {
     expect(room('Inner')).toBe('not-first:ax-mt-md');
   });
 
+  // The two full-screen pages leave 16px between their blocks.
+  it.each([
+    ['BasePage', BasePage],
+    ['FocusPage', FocusPage],
+  ] as const)('in the body of a %s it adds the room its title is short of', (_name, Page) => {
+    render(
+      <Page title="Quarterly review">
+        <p>before</p>
+        <Section title="Under it">x</Section>
+      </Page>,
+    );
+    expect(screen.getByRole('region', { name: 'Under it' }).getAttribute('class')).toBe('not-first:ax-mt-sm');
+  });
+
   it('a hidden title needs no room', () => {
     render(
       <Stack gap="sm">
@@ -175,6 +189,58 @@ describe('Section', () => {
     );
     const heading = screen.getByRole('heading', { name: 'Needs you' });
     expect(heading.className.split(' ')).toEqual(expect.arrayContaining(['own-icons:ax-inline-block', 'own-icons:ax-mr-sm']));
+  });
+
+  // A section that takes a list's place leads back to it. A page's own back says "Back to …"; this one is its words.
+  it('back is a button above the title, named by its words alone', () => {
+    const onBack = vi.fn();
+    render(
+      <Section title="Calendar" back={{ label: 'Connectors', onBack }} description="Read and change events.">
+        x
+      </Section>,
+    );
+    const region = screen.getByRole('region', { name: 'Calendar' });
+    const back = within(region).getByRole('button', { name: 'Connectors' });
+    expect(back.compareDocumentPosition(screen.getByRole('heading', { name: 'Calendar' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(back.getAttribute('type')).toBe('button');
+    fireEvent.click(back);
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('back is a real link when it is given an address', () => {
+    const onNavigate = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
+    render(
+      <Section title="Calendar" back={{ label: 'Connectors', href: '/connectors', onNavigate }}>
+        x
+      </Section>,
+    );
+    const back = screen.getByRole('link', { name: 'Connectors' });
+    expect(back.getAttribute('href')).toBe('/connectors');
+    fireEvent(back, createEvent.click(back));
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands the caller its back control, to move focus to', () => {
+    const ref = createRef<HTMLElement>();
+    render(
+      <Section title="Calendar" back={{ label: 'Connectors', onBack: () => {} }} backRef={ref}>
+        x
+      </Section>,
+    );
+    ref.current!.focus();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Connectors' }));
+  });
+
+  it('back over a hidden title leaves no empty row between it and the body', () => {
+    render(
+      <Section title="Calendar" titleHidden back={{ label: 'Connectors', onBack: () => {} }}>
+        <p>body</p>
+      </Section>,
+    );
+    // Out of the flow, the heading takes no gap of its own; a box around it alone would.
+    const heading = screen.getByRole('heading', { name: 'Calendar' });
+    expect(heading.className).toBe('ax-sr-only');
+    expect(heading.parentElement!.contains(screen.getByRole('button', { name: 'Connectors' }))).toBe(true);
   });
 
   it('hands the caller a focusable title', () => {

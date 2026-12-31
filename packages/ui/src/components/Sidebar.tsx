@@ -7,23 +7,32 @@ import { ShellContext } from '../internal/shell.js';
 import { SidebarContext, type SidebarState } from '../internal/sidebar.js';
 import { IconButton } from './IconButton.js';
 
-export interface SidebarProps {
-  // Names the nav landmark: "Workspace", "Settings". The aside around it is always "Sidebar".
+export type SidebarProps = {
+  /** Names the nav landmark: "Workspace", "Settings". The aside around it is always "Sidebar". */
   label: string;
-  // Above the nav, outside it: a brand mark. Not rendered while collapsed.
-  header?: ReactNode;
-  // Where this menu leads back to ("Workspace", from Settings): a back control in place of `header`, its arrow lined up
-  // with the words of the items below.
-  back?: PageBack | undefined;
-  // Below the nav, outside it: the account menu. Still rendered while collapsed, so pass its compact form then.
+  /** Below the nav, outside it: the account menu. Still rendered while collapsed, so pass its compact form then. */
   footer?: ReactNode;
-  // The icon rail: 56px wide, header hidden, nav content centred. Ignored in AppShell's drawer.
+  /** The icon rail: 56px wide, header hidden, nav content centred. Ignored in AppShell's drawer. */
   collapsed?: boolean;
-  // Renders the Hide/Show sidebar toggle in the header row; called with the next state. Not rendered in the drawer.
+  /** Renders the Hide/Show sidebar toggle in the header row; called with the next state. Not rendered in the drawer. */
   onCollapsedChange?: ((collapsed: boolean) => void) | undefined;
-  // The nav content.
+  /** The nav content. */
   children: ReactNode;
-}
+} & (
+  | {
+      /** Above the nav, outside it: a brand mark. Not rendered while collapsed. */
+      header?: ReactNode;
+      back?: never;
+    }
+  | {
+      /**
+       * Where this menu leads back to ("Workspace", from Settings). It takes the header's place, so pass one or the
+       * other; its arrow lines up with the words of the items below.
+       */
+      back: PageBack;
+      header?: never;
+    }
+);
 
 // The rail: a flat tint beside the page. Full height of its parent; the column never shrinks.
 const PANEL =

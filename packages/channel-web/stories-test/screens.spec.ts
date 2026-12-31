@@ -120,6 +120,7 @@ test('things on the task page line up', async ({ page }) => {
     // The icon and the count are one line of words.
     const title = steps.getByRole('heading');
     expect.soft((await title.boundingBox())!.height, `the steps' title at ${width}`).toBeLessThan(30);
+    await expect(steps.getByRole('listitem')).toHaveCount(5);
     for (const step of await steps.getByRole('listitem').all()) {
       const [box, menu] = [await middle(step.getByRole('checkbox')), await middle(step.getByRole('button'))];
       expect.soft(Math.abs(box - menu), `a step's box and its menu at ${width}`).toBeLessThanOrEqual(3);
@@ -132,6 +133,32 @@ test('things on the task page line up', async ({ page }) => {
     const icon = (await sidebar.getByRole('button', { name: 'Skills' }).locator('svg').boundingBox())!;
     const person = (await sidebar.getByRole('button', { name: /Sam Rivera/ }).locator('> *').first().boundingBox())!;
     expect.soft(Math.abs(icon.x - person.x), 'the person and the icons above').toBeLessThanOrEqual(1);
+  }
+});
+
+// A screen that takes a list's place has its own way back, over its title.
+test("a way back's arrow starts where the title under it does", async ({ page }) => {
+  const screens = [
+    { id: 'agent-settings--connector-details', back: 'Connectors', title: 'Calendar' },
+    { id: 'agent-settings--add-connector', back: 'Connectors', title: 'Add a connector' },
+    { id: 'workspace-files--one-file', back: 'Back', title: 'email-draft.md' },
+  ];
+  for (const { id, back, title } of screens) {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+      await settled(page);
+      // The settings menu beside the screen has a row of the same name, before it.
+      const button = page.getByRole('button', { name: back, exact: true }).last();
+      // An icon's box is wider than what is drawn in it.
+      const arrow = await button
+        .locator('svg')
+        .evaluate((svg) => Math.min(...[...svg.children].map((shape) => shape.getBoundingClientRect().left)));
+      const words = (await page.getByRole('heading', { name: title }).boundingBox())!;
+      expect.soft(Math.abs(arrow - words.x), `${id} at ${width}`).toBeLessThanOrEqual(4);
+      const above = (await button.boundingBox())!;
+      expect.soft(words.y - (above.y + above.height), `${id} at ${width}: the title under it`).toBeGreaterThanOrEqual(0);
+    }
   }
 });
 

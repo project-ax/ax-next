@@ -297,13 +297,16 @@ describe('shell props', () => {
     const sb3: P<typeof Sidebar> = { children: 'x' };
     // @ts-expect-error as is not a prop
     const sb4: P<typeof Sidebar> = { label: 'Workspace', children: 'x', as: 'div' };
+    // @ts-expect-error `back` takes the header's place: never both
+    const sb5: P<typeof Sidebar> = { label: 'Settings', header: 'h', back: { label: 'Workspace', onBack: () => {} }, children: 'x' };
     const sbOk: P<typeof Sidebar>[] = [
       { label: 'Workspace', children: 'x' },
       { label: 'Workspace', header: 'h', footer: 'f', collapsed: true, onCollapsedChange: (c: boolean) => void c, children: 'x' },
       // A caller may compute the handler: undefined means no toggle.
       { label: 'Settings', onCollapsedChange: undefined, children: 'x' },
+      { label: 'Settings', back: { label: 'Workspace', onBack: () => {} }, children: 'x' },
     ];
-    void [sb1, sb2, sb3, sb4, sbOk];
+    void [sb1, sb2, sb3, sb4, sb5, sbOk];
   });
 
   it('AppShell and NavTrigger take no className or style; navLabel and label are required', () => {

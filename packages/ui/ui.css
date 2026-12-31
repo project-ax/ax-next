@@ -1100,7 +1100,8 @@
     filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
 }
 .ax-overlay-lines {
-    --ax-line-border: var(--ax-line-overlay)
+    --ax-line-border: var(--ax-line-overlay);
+    --ax-line-soft: var(--ax-line-overlay)
 }
 .ax-field-sizing-content {
     field-sizing: content
@@ -1730,6 +1731,9 @@
 @media (forced-colors: active) {
     .forced-colors\:ax-border-l {
         border-left-width: 1px
+    }
+    .forced-colors\:ax-border-r {
+        border-right-width: 1px
     }
     .forced-colors\:ax-border-system-canvas {
         border-color: Canvas

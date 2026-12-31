@@ -118,6 +118,16 @@ describe('what is behind a dialog, a drawer or a sheet', () => {
     return screen.findByRole('dialog', { name: 'Files panel' });
   };
 
+  // High contrast drops the scrim, the fill and the shadow, so what slides in from an edge draws the edge it ends at.
+  it.each([
+    ['the drawer', openDrawer, 'forced-colors:ax-border-r'],
+    ['a sheet', openSheet, 'forced-colors:ax-border-l'],
+  ])('%s has a line on the side the page shows, only in high contrast', async (_name, open, edge) => {
+    const cls = classes(await open());
+    expect(cls.filter((c) => /ax-border-[tblr]$/.test(c))).toEqual([edge]);
+    expect(cls).toEqual(expect.arrayContaining(['ax-border-0', 'ax-border-solid', 'ax-box-border']));
+  });
+
   it.each([
     ['a dialog', async () => (await openDialog()).parentElement!],
     ['the drawer', async () => (await openDrawer()).previousElementSibling!],

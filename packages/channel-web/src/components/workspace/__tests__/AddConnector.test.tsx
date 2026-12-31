@@ -147,6 +147,11 @@ describe('what it shows', () => {
       screen.getByText(/Pick one your workspace offers\. If it needs a sign-in or a key, we add it to Quill once that’s done\./),
     ).toBeTruthy();
     expect(screen.getByRole('heading', { name: /^Available/ }).textContent).toBe('Available 4');
+    // A block of its own, one level under this screen's title, with the way back above both.
+    const adding = screen.getByRole('region', { name: 'Add a connector' });
+    const offered = within(adding).getByRole('region', { name: 'Available 4' });
+    expect(within(offered).getByRole('list', { name: 'Connectors Quill can add' })).toBeTruthy();
+    expect(within(adding).getByRole('button', { name: 'Connectors' })).toBeTruthy();
     expect(screen.queryByText('Linear')).toBeNull();
     // Name only: no subtitles like "Needs a sign-in".
     expect(screen.queryByText(/Needs a/)).toBeNull();

@@ -536,7 +536,7 @@ stay open quietly because a field already shows the error. While it is pending t
 overlay and Cancel do nothing. Enter in a single-line field submits. Focus starts on the first control that isn't a link, and on close
 returns to the opener before `onClosed` runs. Put the fields straight in the body: it is already the form.
 
-Source: `src/components/FormDialog.tsx`. Stories (`Components/FormDialog`): Form, BusyAndError, ViewOnly, WithDivider, LongBody, Trigger.
+Source: `src/components/FormDialog.tsx`. Stories (`Components/FormDialog`): Form, BusyAndError, ViewOnly, WithDivider, WithMarkdown, LongBody, Trigger.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
@@ -680,7 +680,7 @@ Source: `src/components/Card.tsx`. Stories (`Components/Card`): Default, Flush, 
 
 A titled region. Its heading sits at the level the context gives; everything inside sees the next level down.
 
-Source: `src/components/Section.tsx`. Stories (`Components/Section`): Plain, WithDescriptionAndAction, HiddenTitle, Nested, Scoped, WithMark, RoomAbove.
+Source: `src/components/Section.tsx`. Stories (`Components/Section`): Plain, WithDescriptionAndAction, WithBack, HiddenTitle, Nested, Scoped, WithMark, RoomAbove.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
@@ -688,6 +688,8 @@ Source: `src/components/Section.tsx`. Stories (`Components/Section`): Plain, Wit
 | `description` | optional | `ReactNode` |  |
 | `action` | optional | `ReactNode` | Secondary or quiet controls, to the right of the title. |
 | `scope` | optional | `"workspace"` |  |
+| `back` | optional | `PageBack` | For a section that takes the place of another on the same page, like one connector opened from the list: the way back, above the title. A page's own `back` is named "Back to {label}"; this one is named by its words alone. |
+| `backRef` | optional | `Ref<HTMLElement>` | A caller that moves focus to `back`. Section never focuses itself. |
 | `titleHidden` | optional | `boolean` | Keep the heading for screen readers only. |
 | `titleRef` | optional | `Ref<HTMLHeadingElement>` | A caller that moves focus to the title (a removal fallback). The heading takes `tabIndex={-1}` only when this is given; Section never focuses itself. |
 | `children` | required | `ReactNode` |  |
@@ -943,13 +945,13 @@ Source: `src/components/Sidebar.tsx`. Stories (`Components/Sidebar`): Default, C
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
-| `label` | required | `string` |  |
-| `header` | optional | `ReactNode` |  |
-| `back` | optional | `PageBack` |  |
-| `footer` | optional | `ReactNode` |  |
-| `collapsed` | optional | `boolean` |  |
-| `onCollapsedChange` | optional | `((collapsed: boolean) => void)` |  |
-| `children` | required | `ReactNode` |  |
+| `label` | required | `string` | Names the nav landmark: "Workspace", "Settings". The aside around it is always "Sidebar". |
+| `footer` | optional | `ReactNode` | Below the nav, outside it: the account menu. Still rendered while collapsed, so pass its compact form then. |
+| `collapsed` | optional | `boolean` | The icon rail: 56px wide, header hidden, nav content centred. Ignored in AppShell's drawer. |
+| `onCollapsedChange` | optional | `((collapsed: boolean) => void)` | Renders the Hide/Show sidebar toggle in the header row; called with the next state. Not rendered in the drawer. |
+| `children` | required | `ReactNode` | The nav content. |
+| `header` | optional (some forms) | `ReactNode` | Above the nav, outside it: a brand mark. Not rendered while collapsed. |
+| `back` | required (some forms) | `PageBack` | Where this menu leads back to ("Workspace", from Settings). It takes the header's place, so pass one or the other; its arrow lines up with the words of the items below. |
 
 ### AppShell
 

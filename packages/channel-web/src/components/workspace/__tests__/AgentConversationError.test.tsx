@@ -97,11 +97,14 @@ describe('a replayed turn failure', () => {
     expect(within(thread()).getByRole('alert')).toBeInTheDocument();
     expect(thread().textContent).not.toContain('Quill said:');
     unmount();
-    renderThread([ask, { kind: 'status', id: 's1', text: 'Thinking…' }]);
+    const waiting = renderThread([ask, { kind: 'status', id: 's1', text: 'Thinking…' }]);
     expect(within(thread()).getByText('Thinking…')).toBeInTheDocument();
     expect(thread().textContent).not.toContain('Quill said:');
-    // A turn that is the agent's still says so.
-    expect(within(thread()).getByText('You said:')).toBeInTheDocument();
+    waiting.unmount();
+    // A reply that is the agent's own says so, once, with a failure after it.
+    renderThread([ask, { kind: 'agent', id: 't2', text: 'Nothing urgent today.', at: '2026-09-20T16:10:00.000Z' }, errorRow()]);
+    expect(within(thread()).getByText('Nothing urgent today.')).toBeInTheDocument();
+    expect(thread().textContent!.split('Quill said:')).toHaveLength(2);
   });
 
   it('says the sentence, never the reason code', () => {

@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Menu } from 'lucide-react';
 import { useContext, useMemo, useRef, type ReactNode } from 'react';
 import { ButtonBase } from '../internal/ButtonBase.js';
+import { cx } from '../internal/cx.js';
 import { OVERLAY } from '../internal/overlay.js';
 import { ShellContext, type ShellState } from '../internal/shell.js';
 
@@ -36,9 +37,12 @@ const FRAME = {
 // The page. Pages own their scrolling, so main only clips (min-w-none lets the flex child shrink below its content).
 const MAIN = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-overflow-hidden ax-bg-surface';
 
-// The drawer: the left edge, full height, the sidebar's width (never wider than the viewport).
-const DRAWER =
-  'ax-fixed ax-inset-y-none ax-left-none ax-z-50 ax-w-sidebar ax-max-w-full ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
+// The drawer: the left edge, full height, the sidebar's width (never wider than the viewport). High contrast drops the
+// shadow and the fills, which is all that marks its edge, so it gets a line there only, as a side panel does.
+const DRAWER = cx(
+  'ax-fixed ax-inset-y-none ax-left-none ax-z-50 ax-box-border ax-w-sidebar ax-max-w-full ax-bg-surface ax-shadow-overlay focus:ax-outline-none',
+  'ax-border-0 ax-border-solid forced-colors:ax-border-r',
+);
 
 // Shown, as far as the box tree knows: neither it nor an ancestor is display:none (a `hidden` page). checkVisibility where
 // the browser has it; otherwise (jsdom) the same walk by hand.

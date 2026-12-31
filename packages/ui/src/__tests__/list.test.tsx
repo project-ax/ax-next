@@ -421,8 +421,6 @@ describe('ListRow', () => {
     expect(fireEvent.click(screen.getByRole('link', { name: 'Docs' }))).toBe(true);
   });
 
-  // Expand-only rows behave like a disclosure: the title is the one toggle, stretched over the row (row-body click in
-  // stories.spec.ts), and the chevron is a decorative indicator, not a second Tab stop.
   // The row above it is highlighted or outlined, so what opens under it needs room from that edge.
   it.each(['comfortable', 'compact'] as const)('what opens under a %s row starts 8px below it', (density) => {
     render(
@@ -433,6 +431,8 @@ describe('ListRow', () => {
     expect(classes(screen.getByText('Details'))).toContain('ax-pt-sm');
   });
 
+  // Expand-only rows behave like a disclosure: the title is the one toggle, stretched over the row (row-body click in
+  // stories.spec.ts), and the chevron is a decorative indicator, not a second Tab stop.
   it('expand-only: the title is the toggle (aria-expanded, aria-controls) and shows content below the row', () => {
     const { container } = render(
       <List label="L">

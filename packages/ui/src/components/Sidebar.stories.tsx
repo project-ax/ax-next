@@ -1,7 +1,9 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
-import { CalendarCheck, ListTodo, MessageSquarePlus } from 'lucide-react';
+import { CalendarCheck, CircleUser, ListTodo, MessageSquarePlus } from 'lucide-react';
 import { useState } from 'react';
 import { AppShell } from './AppShell.js';
+import { IconButton } from './IconButton.js';
+import { Menu, MenuItem } from './Menu.js';
 import { NavItem, NavSection } from './Nav.js';
 import { Sidebar } from './Sidebar.js';
 import { Text } from './Text.js';
@@ -39,14 +41,21 @@ const items = (
 
 const header = <Text role="body-strong">Acme</Text>;
 
-// The toggle is live: the story keeps its own collapsed state. In the rail the footer takes its compact form.
+// The account menu. An icon alone fits the rail as it is, and lines up with the icons above.
+const account = (
+  <Menu trigger={<IconButton icon={CircleUser} label="Uma, account menu" intent="quiet" />}>
+    <MenuItem onSelect={() => {}}>Sign out</MenuItem>
+  </Menu>
+);
+
+// The toggle is live: the story keeps its own collapsed state.
 function Toggling({ initiallyCollapsed = false }: { initiallyCollapsed?: boolean }) {
   const [collapsed, setCollapsed] = useState(initiallyCollapsed);
   return (
     <Sidebar
       label="Workspace"
       header={header}
-      footer={<Text role="meta">{collapsed ? 'U' : 'Uma · Admin'}</Text>}
+      footer={account}
       collapsed={collapsed}
       onCollapsedChange={setCollapsed}
     >
@@ -59,7 +68,7 @@ export const Default: Story = {
   render: () => <Toggling />,
 };
 
-// The icon rail: no header, the toggle centred, the footer in its compact form.
+// The icon rail: no header, the toggle and the footer centred.
 export const Collapsed: Story = {
   render: () => <Toggling initiallyCollapsed />,
 };
@@ -67,7 +76,7 @@ export const Collapsed: Story = {
 // Settings' sidebar: a way back and no collapse toggle. Settings rows show no icons.
 export const NoToggle: Story = {
   render: () => (
-    <Sidebar label="Settings" back={{ label: 'Workspace', onBack: () => {} }} footer={<Text role="meta">Uma · Admin</Text>}>
+    <Sidebar label="Settings" back={{ label: 'Workspace', onBack: () => {} }} footer={account}>
       <NavSection label="Your settings" hideLabel>
         <NavItem label="Skills" current onSelect={() => {}} />
         <NavItem label="Sites" onSelect={() => {}} />
