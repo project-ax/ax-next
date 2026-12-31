@@ -810,6 +810,24 @@ describe('notes the model refuses', () => {
     }
   });
 
+  const FINE = checkedAs(CUSTOMER);
+  it.each<[why: string, said: object[], place: string, checks: number[]]>([
+    ['is asked about again when one of two can’t be read', [{ ...FINE, private: false }, FINE], 'Fellside', [3, 1]],
+    ['is private when one of two is a plain yes', [{ ...FINE, private: true }, FINE], 'Fellside: aside', [3]],
+    ['is private when one of two says so, whatever the other is', [{ topic: CUSTOMER }, checkedAs('private')], 'Fellside: aside', [3]],
+  ])('one with two answers %s', async (_, said, place, checks) => {
+    const w = await world([...FELLSIDE, ['fellside | wants | a table by the door', CUSTOMER, 'Fellside']]);
+    let calls = 0;
+    // Asked again, the model says that nothing in it is private.
+    w.say = ({ step, values }) =>
+      step === 'check' && (calls += 1) === 1
+        ? JSON.stringify({ notes: values.flatMap((value, at) => (value === 'a table by the door' ? said : [FINE]).map((one) => ({ n: at + 1, ...one }))) })
+        : undefined;
+    expect(await w.sort()).toMatchObject({ more: false, filed: 3 });
+    expect((await w.places())['a table by the door']).toBe(place);
+    expect(w.asked().flatMap(({ step, values }) => (step === 'check' ? [values.length] : []))).toEqual(checks);
+  });
+
   it('one that never gets more than a topic is for search only, after four calls and for good', async () => {
     const w = await world([...FELLSIDE, ['fellside | wants | a table by the door', CUSTOMER, 'Fellside']]);
     w.say = topicOnly('a table by the door');
@@ -1629,7 +1647,11 @@ describe('what a person typed', () => {
     expect(alone.steps(before)).toEqual(['check']);
   });
 
-  it('is one note when it was saved as two: both wait for both answers, and one is enough to hide them', async () => {
+  it.each<[first: string, second: string[], checks: number]>([
+    [PERSON, ['private', PERSON], 2],
+    // Asked again, nobody would know that it was private.
+    ['private', [PERSON, PERSON], 1],
+  ])('is one note when it was saved as two: both wait for both answers, and one is enough to hide them (first %s)', async (first, second, checks) => {
     const w = await world([
       ['priya | role | designer', PERSON, 'Priya', { slot: 'role' }],
       ['priya | lives_in | Leeds', PERSON, 'Priya', { slot: 'lives_in' }],
@@ -1644,17 +1666,15 @@ describe('what a person typed', () => {
     w.know(text, { page: PERSON, thing: 'Priya' });
     expect((await w.correct(['designer', 'Leeds'], text)).saved).toHaveLength(2);
 
-    // The first time there is an answer about only one of them, which is that it is private.
+    // The first time there is an answer about only one of them.
     const calls = w.calls();
-    let checks = 0;
-    w.say = ({ step, values }) => {
-      if (step !== 'check') return undefined;
-      checks += 1;
-      const notes = values.map((_, at) => ({ n: at + 1, ...checkedAs(at === 0 ? 'private' : PERSON) }));
-      return JSON.stringify({ notes: checks === 1 ? notes.slice(0, 1) : notes });
-    };
+    let answers = 0;
+    w.say = ({ step }) =>
+      step === 'check'
+        ? JSON.stringify({ notes: ((answers += 1) === 1 ? [first] : second).map((page, at) => ({ n: at + 1, ...checkedAs(page) })) })
+        : undefined;
     expect(await w.sort()).toMatchObject({ more: false });
-    expect(w.asked(calls).map(({ values }) => values)).toEqual([[text, text], [text, text]]);
+    expect(w.asked(calls).map(({ values }) => values)).toEqual(Array.from({ length: checks }, () => [text, text]));
     expect((await w.doc())!.things[0]!.aside).toHaveLength(2);
     expect((await w.page()).Priya).toEqual(['About tea.']);
   });

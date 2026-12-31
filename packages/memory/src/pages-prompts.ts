@@ -353,18 +353,27 @@ function topicNamed(name: unknown, who: Reader): TopicId | undefined {
 
 // Each answers [position in the list its prompt was made from, what it says].
 
+/** Any word for what is private, or a plain yes in another form. */
+function isYes(secret: unknown): boolean {
+  if (typeof secret === 'string') return secret.trim() !== '';
+  return secret === true || (typeof secret === 'object' && secret !== null && Object.keys(secret).length > 0);
+}
+
 /**
  * It was asked two things, because one answer can't hold both: a wish for a
- * restaurant with somebody's hearing aid in it is about the restaurant. Any word
- * for what is private keeps the note off the page. Without an answer that can be
- * read to either question the note has none, and `askEach` asks again.
+ * restaurant with somebody's hearing aid in it is about the restaurant. A yes to
+ * "private" keeps the note off the page, whatever else is said about it. Else a
+ * note has no answer when anything said about it can't be read, and `askEach`
+ * asks again: that could have been a yes.
  */
 export function readCheck(reply: string, who: Reader): [number, TopicId | 'private' | 'daily' | 'nowhere'][] {
-  return numberedAnswers(listIn(answerIn(reply), 'notes'), 1, ({ private: secret, topic }) => {
-    if (typeof secret === 'string' && secret.trim() !== '') return 'private';
-    if (secret !== null) return undefined;
-    return topic === 'private' || topic === 'daily' || topic === 'nowhere' ? topic : topicNamed(topic, who);
+  const said = numberedAnswers(listIn(answerIn(reply), 'notes'), 1, ({ private: secret, topic }) => {
+    if (isYes(secret) || topic === 'private') return 'private';
+    if (secret !== null) return 'unreadable';
+    return topic === 'daily' || topic === 'nowhere' ? topic : (topicNamed(topic, who) ?? 'unreadable');
   });
+  const unclear = new Set(said.flatMap(([at, what]) => (what === 'unreadable' ? [at] : [])));
+  return said.flatMap(([at, what]) => (what === 'private' || (what !== 'unreadable' && !unclear.has(at)) ? [[at, what]] : []));
 }
 
 /** For {@link homePrompt} and {@link asidePrompt}. `null`: about none of the things. */

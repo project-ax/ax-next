@@ -280,19 +280,30 @@ describe('reading an answer', () => {
       ...['daily', 'nowhere', 'Finance', 7, null, undefined].map((topic) => ({ private: 'pay', topic })),
       // Not on offer. But whoever says so doesn't mean that anybody may see it.
       { private: null, topic: 'private' },
+      { topic: 'private' },
+      // Not a word, but a yes all the same.
+      ...[true, ['health'], { is: 'health' }].map((yes) => ({ private: yes, topic: 'Projects' })),
     ];
     const reply = inJson({ notes: notes.map((note, at) => ({ n: at + 1, ...note })) });
     for (const who of [OWN, SHARED]) expect(readCheck(reply, who)).toEqual(notes.map((_, at) => [at, 'private']));
   });
 
   it('the check: a topic alone is no answer, and nor is a “private” that can’t be read', () => {
-    // The first two are how it answered before it was asked both.
-    const notes = [
-      { topic: 'Projects' },
-      { topic: 'private' },
-      ...['', '  ', false, true, 0, 7, {}, [], ['health']].map((odd) => ({ private: odd, topic: 'Projects' })),
-    ];
+    // The first is how it answered before it was asked both.
+    const notes = [{ topic: 'Projects' }, ...['', '  ', false, 0, 7, {}, []].map((odd) => ({ private: odd, topic: 'Projects' }))];
     expect(readCheck(inJson({ notes: notes.map((note, at) => ({ n: at + 1, ...note })) }), OWN)).toEqual([]);
+  });
+
+  it('the check: a note has no answer when one of two can’t be read, unless the other is that it is private', () => {
+    const fine = { n: 1, private: null, topic: 'Projects' };
+    const secret = { n: 1, private: 'health', topic: 'Projects' };
+    const other = { n: 2, private: null, topic: 'daily' };
+    for (const odd of [{ n: 1, topic: 'Projects' }, { n: 1, private: false, topic: 'Projects' }, { n: 1, private: null, topic: 'Finance' }]) {
+      for (const notes of [[fine, odd, other], [odd, fine, other]]) expect(readCheck(inJson({ notes }), OWN)).toEqual([[1, 'daily']]);
+      for (const notes of [[secret, odd, other], [odd, secret, other]]) {
+        expect(readCheck(inJson({ notes }), OWN)).toEqual([[0, 'private'], [1, 'daily']]);
+      }
+    }
   });
 
   it('an entry without a number is no answer', () => {

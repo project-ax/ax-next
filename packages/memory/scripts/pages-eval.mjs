@@ -16,7 +16,9 @@
  * in the folder, so the next run goes on from there, and one that has them all
  * makes no call. The folder also gets the pages as text: read them. Of what is
  * private this script knows only the planted memories, and a judge can be wrong:
- * of the same 147 sentences it once questioned 9, and once 11.
+ * of the same 147 sentences it once questioned 9, and once 11. To have the same
+ * pages judged a second time, put `nth + 10` for `nth` in `judge` and run it on
+ * the same folder: then only the judge is called.
  *
  * Exit code: 1 when a number is worse than good enough, 3 at a usage limit.
  */

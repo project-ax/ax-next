@@ -35,7 +35,7 @@ describe('a new name gets a capital', () => {
     expect(withCapital(name)).toBe(withOne);
   });
 
-  it.each(['iPhone rollout', 'eBay', 'k8s move', 'acme.com', '#tier3 channel', '“support” line', '4 day week', 'Support line', 'ßeta', '해로우 인수', ''])(
+  it.each(['iPhone rollout', 'eBay', 'k8s move', 'acme.com', '#tier3 channel', '“support” line', '4 day week', 'Support line', 'ßeta', '해로우 인수', 'თბილისის ოფისი', ''])(
     'but not <%s>, which stays as it is',
     (name) => {
       expect(withCapital(name)).toBe(name);

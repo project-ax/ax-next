@@ -195,7 +195,8 @@ async function check(pass: Pass, fresh: readonly string[], typed: readonly strin
       const isAnswered = item.notes.every((note) => said.some((one) => one.note === note));
       // All that was said, also when that is two things about one note: then nobody is sure.
       const topics = said.filter((one) => item.notes.some((note) => note === one.note)).map(({ topic }) => topic);
-      return isAnswered ? [[at, mayShow(item, topics)]] : [];
+      // One "private" is enough. Asked again, the model could say no, and nobody would know of the yes.
+      return isAnswered || topics.includes('private') ? [[at, mayShow(item, topics)]] : [];
     });
   };
 
