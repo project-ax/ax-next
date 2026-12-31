@@ -296,7 +296,7 @@ export const axPreset: Config = {
     },
     fontFamily: { sans: v('font-sans'), mono: v('font-mono') },
     borderRadius: keyed(radius, (k) => v(`radius-${k}`)),
-    boxShadow: { flat: v('elevation-flat'), raised: v('elevation-raised'), overlay: v('elevation-overlay') },
+    boxShadow: { flat: v('elevation-flat'), overlay: v('elevation-overlay') },
     maxWidth: keyed(width, (k) => v(`width-${k}`)),
     transitionDuration: keyed(motion, (k) => v(`motion-${k}`)),
     scale: { press: '0.95' },

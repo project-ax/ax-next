@@ -15,7 +15,6 @@
   --ax-fg-link: 164 62% 23%;
   --ax-accent: 164 62% 23%;
   --ax-accent-soft: 155 18% 91.5%;
-  --ax-accent-hover: 164 66% 16%;
   --ax-accent-fg: 0 0% 100%;
   --ax-action: 164 62% 21%;
   --ax-action-hover: 164 66% 16%;
@@ -46,7 +45,6 @@
   --ax-fill: 0.06;
   --ax-fill-hover: 0.11;
   --ax-elevation-flat: none;
-  --ax-elevation-raised: none;
   --ax-elevation-overlay: 0 4px 20px hsl(165 22% 6% / 0.18);
   --ax-space-none: 0;
   --ax-space-xs: 4px;
@@ -126,7 +124,6 @@
     --ax-fg-link: 158 46% 70%;
     --ax-accent: 158 46% 70%;
     --ax-accent-soft: 160 12% 15.5%;
-    --ax-accent-hover: 158 48% 76%;
     --ax-accent-fg: 165 40% 8%;
     --ax-action: 158 42% 68%;
     --ax-action-hover: 158 48% 76%;
@@ -157,7 +154,6 @@
     --ax-fill: 0.09;
     --ax-fill-hover: 0.15;
     --ax-elevation-flat: none;
-    --ax-elevation-raised: none;
     --ax-elevation-overlay: 0 4px 20px hsl(0 0% 0% / 0.5);
   }
 }
@@ -178,7 +174,6 @@
   --ax-fg-link: 158 46% 70%;
   --ax-accent: 158 46% 70%;
   --ax-accent-soft: 160 12% 15.5%;
-  --ax-accent-hover: 158 48% 76%;
   --ax-accent-fg: 165 40% 8%;
   --ax-action: 158 42% 68%;
   --ax-action-hover: 158 48% 76%;
@@ -209,7 +204,6 @@
   --ax-fill: 0.09;
   --ax-fill-hover: 0.15;
   --ax-elevation-flat: none;
-  --ax-elevation-raised: none;
   --ax-elevation-overlay: 0 4px 20px hsl(0 0% 0% / 0.5);
 }
 

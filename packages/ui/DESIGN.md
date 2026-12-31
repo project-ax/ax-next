@@ -111,7 +111,7 @@ Text reaches 4.5 to 1 on every background it can sit on, and a text field's outl
 
 ## Typography
 
-Libre Franklin, one variable font we serve ourselves, in Latin, extended Latin, Vietnamese and Cyrillic. Anything it lacks falls back to the system font. Code asks for IBM Plex Mono, which we don't ship, so most people see their system's mono.
+Libre Franklin, one variable font we serve ourselves, in Latin, extended Latin, Vietnamese and Cyrillic. Anything it lacks falls back to the system font. It has no equal-width digits, so asking for them does nothing. Code is IBM Plex Mono, the one font we don't serve ourselves: the app's page loads it from Google Fonts. Where that is blocked, and in charts agents draw, code is in the system's mono.
 
 Sizes come from roles, listed above. Phones (below 768px) read most of them a size up. What you type or pick in a field is 16px on phones, the message box included, or iPhones zoom in.
 
@@ -125,7 +125,7 @@ Below 768px the page fills the screen and navigation moves into a drawer. On pho
 
 ## Elevation & Depth
 
-Pages and panels are flat. Only what floats over them has a shadow: menus, popovers, tooltips, dialogs, drawers, sheets and toasts. That is `overlay`; `raised` and `flat` draw nothing. High contrast drops fills and shadows, so parts carry transparent borders or outlines that show up there.
+Pages and panels are flat. Only what floats over them has a shadow: menus, popovers, tooltips, dialogs, drawers, sheets and toasts. That is `overlay`; `flat` draws nothing. High contrast drops fills and shadows, so parts carry transparent borders or outlines that show up there.
 
 ## Shapes
 
@@ -180,4 +180,4 @@ Pages and panels are flat. Only what floats over them has a shadow: menus, popov
 - Don't draw a line, box or shadow to separate things that space already separates.
 - Don't use a state colour as decoration.
 - Don't hand-build a page header, an `h1` or a page `max-w`.
-- Don't load fonts from somewhere else, or redraw the mark and orb.
+- Don't load any more fonts from somewhere else, or redraw the mark and orb.

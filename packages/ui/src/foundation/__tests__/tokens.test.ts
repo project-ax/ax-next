@@ -54,7 +54,7 @@ describe('tokens', () => {
     >();
     expectTypeOf<StatusTone>().toEqualTypeOf<'neutral' | 'info' | 'success' | 'warning' | 'danger'>();
     expectTypeOf<RadiusToken>().toEqualTypeOf<'none' | 'sm' | 'md' | 'lg' | 'full'>();
-    expectTypeOf<ElevationToken>().toEqualTypeOf<'flat' | 'raised' | 'overlay'>();
+    expectTypeOf<ElevationToken>().toEqualTypeOf<'flat' | 'overlay'>();
     expectTypeOf<MotionToken>().toEqualTypeOf<'instant' | 'fast' | 'base'>();
     expectTypeOf<WidthToken>().toEqualTypeOf<'narrow' | 'form' | 'content' | 'wide'>();
     expectTypeOf<BgToken>().toEqualTypeOf<'canvas' | 'surface' | 'surface-raised' | 'overlay' | 'muted' | 'hover' | 'selected'>();
@@ -94,8 +94,8 @@ describe('tokens', () => {
       inverse: '165 40% 8%',
       link: '158 46% 70%',
     });
-    expect(accent.light).toEqual({ base: '164 62% 23%', soft: '155 18% 91.5%', hover: '164 66% 16%', fg: '0 0% 100%' });
-    expect(accent.dark).toEqual({ base: '158 46% 70%', soft: '160 12% 15.5%', hover: '158 48% 76%', fg: '165 40% 8%' });
+    expect(accent.light).toEqual({ base: '164 62% 23%', soft: '155 18% 91.5%', fg: '0 0% 100%' });
+    expect(accent.dark).toEqual({ base: '158 46% 70%', soft: '160 12% 15.5%', fg: '165 40% 8%' });
     expect(action.light).toEqual({ base: '164 62% 21%', hover: '164 66% 16%' });
     expect(action.dark).toEqual({ base: '158 42% 68%', hover: '158 48% 76%' });
     // The product's name is plain text beside its logo, whatever colours the logo has.
@@ -127,10 +127,9 @@ describe('tokens', () => {
     expect(fill).toEqual({ light: { base: '0.06', hover: '0.11' }, dark: { base: '0.09', hover: '0.15' } });
     // What darkens the page behind a dialog, dark in both themes: its opacity is part of it.
     expect(scrim).toEqual({ light: { base: '165 22% 10% / 0.32' }, dark: { base: '165 30% 3% / 0.6' } });
-    expect(elevation.light.raised).toBe('none');
-    expect(elevation.dark.raised).toBe('none');
-    expect(elevation.light.overlay).toBe('0 4px 20px hsl(165 22% 6% / 0.18)');
-    expect(elevation.dark.overlay).toBe('0 4px 20px hsl(0 0% 0% / 0.5)');
+    // One shadow, for what floats over the page.
+    expect(elevation.light).toEqual({ flat: 'none', overlay: '0 4px 20px hsl(165 22% 6% / 0.18)' });
+    expect(elevation.dark).toEqual({ flat: 'none', overlay: '0 4px 20px hsl(0 0% 0% / 0.5)' });
   });
 
   it('corners and the sans font', () => {

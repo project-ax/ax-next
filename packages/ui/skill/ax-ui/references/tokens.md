@@ -40,7 +40,6 @@ No type in tokens.ts names these keys.
 |---|---|---|---|---|
 | `base` | `164 62% 23%` | `158 46% 70%` | `--ax-accent` | `ax-{bg,text,border,outline}-accent` |
 | `soft` | `155 18% 91.5%` | `160 12% 15.5%` | `--ax-accent-soft` | `ax-{bg,text,border,outline}-accent-soft` |
-| `hover` | `164 66% 16%` | `158 48% 76%` | `--ax-accent-hover` | `ax-{bg,text,border,outline}-accent-hover` |
 | `fg` | `0 0% 100%` | `165 40% 8%` | `--ax-accent-fg` | `ax-{bg,text,border,outline}-accent-fg` |
 
 ## action
@@ -151,14 +150,13 @@ Prop type: `RadiusToken`.
 
 ## elevation
 
-Only menus and dialogs have a shadow (`overlay`); `raised` draws nothing.
+Only menus and dialogs have a shadow (`overlay`).
 
 Prop type: `ElevationToken`.
 
 | Key | Light | Dark | CSS custom property | Composite classes |
 |---|---|---|---|---|
 | `flat` | `none` | `none` | `--ax-elevation-flat` | `ax-shadow-flat` |
-| `raised` | `none` | `none` | `--ax-elevation-raised` | `ax-shadow-raised` |
 | `overlay` | `0 4px 20px hsl(165 22% 6% / 0.18)` | `0 4px 20px hsl(0 0% 0% / 0.5)` | `--ax-elevation-overlay` | `ax-shadow-overlay` |
 
 ## motion

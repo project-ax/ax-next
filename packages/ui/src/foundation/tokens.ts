@@ -44,13 +44,11 @@ export const accent = {
   light: {
     base: '164 62% 23%',
     soft: '155 18% 91.5%',
-    hover: '164 66% 16%',
     fg: '0 0% 100%',
   },
   dark: {
     base: '158 46% 70%',
     soft: '160 12% 15.5%',
-    hover: '158 48% 76%',
     fg: '165 40% 8%',
   },
 } as const;
@@ -141,16 +139,14 @@ export const radius = {
   full: '9999px',
 } as const;
 
-// Only menus and dialogs have a shadow (`overlay`); `raised` draws nothing.
+// Only menus and dialogs have a shadow (`overlay`).
 export const elevation = {
   light: {
     flat: 'none',
-    raised: 'none',
     overlay: '0 4px 20px hsl(165 22% 6% / 0.18)',
   },
   dark: {
     flat: 'none',
-    raised: 'none',
     overlay: '0 4px 20px hsl(0 0% 0% / 0.5)',
   },
 } as const;
