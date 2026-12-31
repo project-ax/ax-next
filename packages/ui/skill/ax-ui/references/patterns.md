@@ -196,7 +196,7 @@ Source: `src/components/Composer.tsx`. Stories (`Components/Composer`): Default,
 | `onStop` | optional | `(() => void)` | Given: the action is Stop instead of Send, on the same button, so focus stays on it. |
 | `stopping` | optional | `boolean` | A stop is on its way: Stop is `aria-busy`, keeps its name and its focus, and ignores another press. |
 | `attach` | optional | `ComposerAttach` | An Attach button, a plus named "Attach a file". It comes first, before the text. |
-| `tools` | optional | `ReactNode` | More controls before the text, after Attach (an add menu, an agent picker). When they leave the text too little room it takes the next line, and a button wider than the box is cut off with an ellipsis. |
+| `tools` | optional | `ReactNode` | More controls before the text, after Attach (an add menu, an agent picker). When they leave the text too little room it takes the next line. A button wider than the box is cut off, with an ellipsis only when its name is plain text. |
 | `fieldRef` | optional | `Ref<HTMLTextAreaElement>` |  |
 | `actionRef` | optional | `Ref<HTMLButtonElement>` |  |
 | `label` | required | `string` | Names the control. Always required: `hideLabel` keeps it for screen readers only. |

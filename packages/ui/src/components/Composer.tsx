@@ -40,7 +40,7 @@ export interface ComposerProps extends FieldBaseProps {
   attach?: ComposerAttach | undefined;
   /**
    * More controls before the text, after Attach (an add menu, an agent picker). When they leave the text too little room it
-   * takes the next line, and a button wider than the box is cut off with an ellipsis.
+   * takes the next line. A button wider than the box is cut off, with an ellipsis only when its name is plain text.
    */
   tools?: ReactNode;
   fieldRef?: Ref<HTMLTextAreaElement> | undefined;

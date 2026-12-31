@@ -22,6 +22,14 @@ Every screen in ax-next is built from `@project-ax/ui` (`packages/ui`). The pack
 3. **Compose parts** (patterns.md): `Stack`, `Inline`, `Grid` for layout; `Text` by role for words; `List` + `ListRow` for rows; `Notice` for a message; `AsyncState` for loading, empty and error; `Form` and the field parts for input; `ConfirmAction` for a confirm; `FormDialog` for any other small dialog; `Menu` for row actions; `Icon` for an icon in words.
 4. **Tokens come only through props** (tokens.md).
 
+## The look
+Quiet, few lines, room to breathe (`packages/ui/DESIGN.md`). The parts draw it. These are the choices a page or composite still makes.
+
+- **Space first.** No lines between rows, under headings or around a block. No boxes to group things.
+- **A line is still right** between groups in a menu (`Menu` draws it), above a save bar (`SaveBar` draws it) and beside an agent's own quote (`Markdown` draws it).
+- **A list's titles line up with the heading above**, and its highlight reaches 12px past on both sides. Don't pad a `List` to "fix" that, and give anything that clips or scrolls it those 12px.
+- **Words on `fill`** take the default text colour, never the muted one.
+
 ## The rules (spec §6.3)
 1. One title per page, from the page type; heading levels from `Section` nesting.
 2. One primary action, in the page header. Section actions are secondary or quiet; row actions go in the row's menu.
