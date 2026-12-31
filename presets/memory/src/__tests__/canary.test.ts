@@ -16,9 +16,11 @@ import {
   bootstrap,
   makeAgentContext,
   type AgentContext,
+  type LlmCallInput,
   type Plugin,
 } from '@ax/core';
 import { createHttpListener } from '@ax/ipc-http';
+import type { MemoryPagesOutput } from '@ax/memory';
 import { createSandboxK8sPlugin, type K8sCoreApi } from '@ax/sandbox-k8s';
 import {
   startFakeOidcIssuer,
@@ -160,6 +162,60 @@ function llmStub(): Plugin {
   };
 }
 
+/** The one agent whose Memory pages get sorted here. For every other there is no key, as on an install without one. */
+let sortedAgentId = '';
+/** Who each call that sorts was for, and so who paid for it. */
+const sortedFor: string[] = [];
+
+/**
+ * What a model would say to the prompts that sort the Memory pages. To this
+ * one everything is a customer, and is called what its memories are about. A
+ * prompt it doesn't know stops the pass, and the page says so.
+ */
+function sortAnswer(system: string, user: string): unknown {
+  const topic = 'Customers and partners';
+  const notes = [...user.matchAll(/^\[\d+\] \d{4}-\d\d-\d\d (.+?): (.+)$/gm)].map(([, about, says]) => ({ about: about!, says: says! }));
+  const things = [...user.matchAll(/^<thing /gm)];
+  if (system.includes('File each note under one topic')) return { notes: notes.map((_, i) => ({ n: i + 1, topic })) };
+  if (system.includes('Group them by thing')) {
+    return {
+      things: [...new Set(notes.map(({ about }) => about))].map((name) => ({
+        name,
+        what: 'a customer',
+        notes: notes.flatMap(({ about }, i) => (about === name ? [i + 1] : [])),
+      })),
+    };
+  }
+  if (system.includes('File each thing under one topic')) return { things: things.map((_, n) => ({ n, topic })) };
+  if (system.includes('You write what the page says about one thing')) {
+    return { sentences: notes.map(({ about, says }, i) => ({ text: `${about}: ${says}.`, notes: [i + 1] })), left: [], over: false };
+  }
+  if (system.includes('You check what a memory page says')) return { things: things.map((_, n) => ({ n, is: 'fine' })) };
+  throw new Error('no such prompt');
+}
+
+/** In place of the real plugin, which would use the key in `ANTHROPIC_API_KEY`, and money, wherever one is set. */
+function pagesModelStub(): Plugin {
+  const name = '@ax/canary/pages-model-stub';
+  const hookName = 'llm:call:anthropic';
+  return {
+    manifest: { name, version: '0.0.0', registers: [hookName], calls: [], subscribes: [] },
+    init({ bus }) {
+      bus.registerService<LlmCallInput, unknown>(hookName, name, async (ctx, { system, messages }) => {
+        if (sortedAgentId === '' || ctx.agentId !== sortedAgentId) {
+          throw new PluginError({ code: 'no-anthropic-credential', plugin: name, hookName, message: 'no credential' });
+        }
+        sortedFor.push(ctx.userId);
+        return {
+          text: JSON.stringify(sortAnswer(system ?? '', messages[0]!.content)),
+          stopReason: 'end_turn',
+          usage: { inputTokens: 10, outputTokens: 5 },
+        };
+      });
+    },
+  };
+}
+
 const createdPods: Array<Record<string, unknown>> = [];
 
 function fakeK8sApi(): K8sCoreApi {
@@ -272,7 +328,7 @@ function ctxFor(agentId: string, userId: string, extra: Partial<AgentContext> = 
   });
 }
 
-const DROPPED = new Set(['@ax/sandbox-k8s', '@ax/auth-better', '@ax/llm-openrouter']);
+const DROPPED = new Set(['@ax/sandbox-k8s', '@ax/auth-better', '@ax/llm-openrouter', '@ax/llm-anthropic']);
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -387,7 +443,7 @@ async function boot(opts: { withVolume: boolean } = { withVolume: true }): Promi
     image: 'ax-next/agent:stub',
     userFilesHostReadRoot: userFilesRoot,
   });
-  const all = [...plugins, fakeSandbox, authStub(), llmStub()];
+  const all = [...plugins, fakeSandbox, authStub(), llmStub(), pagesModelStub()];
 
   const names = all.map((p) => p.manifest.name);
   expect(new Set(names).size).toBe(names.length);
@@ -716,16 +772,30 @@ async function storedForMemory(): Promise<Array<{ key: string; text: string }>> 
   return entries.map(({ key, value }) => ({ key, text: Buffer.from(value).toString('utf-8') }));
 }
 
-/** Every row the facts store keeps for an agent, forgotten and replaced ones too. */
-async function factRows(agentId: string): Promise<string> {
-  const page = await bus.call<{ limit: number }, { statements: unknown[]; nextAfter?: string }>(
+interface FactRow {
+  id: string;
+  relation: string;
+  value: string;
+  /** Closed: replaced when it says by what, else forgotten. */
+  until?: string;
+  closedBy?: string;
+}
+
+/** Every row the facts store keeps for an agent, forgotten and replaced ones too. No route shows those. */
+async function scanRows(agentId: string): Promise<FactRow[]> {
+  const page = await bus.call<{ limit: number }, { statements: FactRow[]; nextAfter?: string }>(
     'memory:facts:scan',
     ctxFor(agentId, ALICE),
     { limit: 200 },
   );
   // One page is all of them here, or a value could hide in the next one.
   expect(page.nextAfter).toBeUndefined();
-  return JSON.stringify(page.statements);
+  return page.statements;
+}
+
+/** The same, as text to search. */
+async function factRows(agentId: string): Promise<string> {
+  return JSON.stringify(await scanRows(agentId));
 }
 
 /** The facts database's own files, its `-wal` too, as text to search. */
@@ -777,6 +847,8 @@ describe('@ax/preset-memory canary', () => {
     expect(bus.hasService('memory:unforget')).toBe(true);
     expect(bus.hasService('memory:facts:revert')).toBe(true);
     expect(bus.hasService('memory:uncorrect')).toBe(true);
+    expect(bus.hasService('memory:pages')).toBe(true);
+    expect(bus.hasService('memory:forget-thing')).toBe(true);
     expect(bus.hasService('memory:facts:clear')).toBe(true);
     // Rules left @ax/memory (TASK-989); the Instructions live in @ax/agents.
     expect(bus.hasService('memory:rules:read')).toBe(false);
@@ -863,7 +935,7 @@ describe('@ax/preset-memory canary', () => {
     expect(stored.instructions).toContain('Be brief.');
   });
 
-  it('remember → recall → history → forget over the real routes', async () => {
+  it('remember → recall → forget over the real routes', async () => {
     const paris = await apiJson(
       'POST',
       `/api/workspace/agents/${aliceAgentId}/memory/remember`,
@@ -900,22 +972,9 @@ describe('@ax/preset-memory canary', () => {
     expect(activeStmts.some((s) => s.value === 'Rome')).toBe(true);
     expect(activeStmts.some((s) => s.value === 'Paris')).toBe(false);
 
-    const history = await apiJson(
-      'POST',
-      `/api/workspace/agents/${aliceAgentId}/memory/recall`,
-      ALICE,
-      { query: 'where does the user live', history: true },
-    );
-    const histStmts = history.json.statements as Array<{
-      id: string;
-      value: string;
-      closure?: string;
-      closedBy?: string;
-    }>;
-    const parisRow = histStmts.find((s) => s.value === 'Paris');
-    const romeRow = histStmts.find((s) => s.value === 'Rome');
-    expect(parisRow?.closure).toBe('replaced');
-    expect(parisRow?.closedBy).toBe(romeRow?.id);
+    const rows = await scanRows(aliceAgentId);
+    expect(rows.find((row) => row.id === paris.json.id)).toMatchObject({ until: expect.any(String), closedBy: romeId });
+    expect(rows.find((row) => row.id === romeId)?.until).toBeUndefined();
 
     const forgotten = await apiJson(
       'POST',
@@ -932,17 +991,9 @@ describe('@ax/preset-memory canary', () => {
     );
     const afterStmts = afterActive.json.statements as Array<{ value: string }>;
     expect(afterStmts.some((s) => s.value === 'Rome')).toBe(false);
-    const afterHistory = await apiJson(
-      'POST',
-      `/api/workspace/agents/${aliceAgentId}/memory/recall`,
-      ALICE,
-      { query: 'where does the user live', history: true },
-    );
-    const romeAfter = (afterHistory.json.statements as Array<{
-      value: string;
-      closure?: string;
-    }>).find((s) => s.value === 'Rome');
-    expect(romeAfter?.closure).toBe('forgotten');
+    const romeAfter = (await scanRows(aliceAgentId)).find((row) => row.id === romeId);
+    expect(romeAfter?.until).toBeDefined();
+    expect(romeAfter?.closedBy).toBeUndefined();
   });
 
   it('a correction over the real route takes the place of the memory it is about (TASK-624)', async () => {
@@ -970,34 +1021,84 @@ describe('@ax/preset-memory canary', () => {
     });
     const initechId = (fixed.json.saved as Array<{ id: string }>)[0]!.id;
 
-    const history = await apiJson(
-      'POST',
-      `/api/workspace/agents/${aliceAgentId}/memory/recall`,
-      ALICE,
-      { query: 'where does the user work', history: true },
-    );
-    expect(history.status).toBe(200);
-    const rows = history.json.statements as Array<{
-      id: string;
-      value: string;
-      until?: string;
-      closure?: string;
-      closedBy?: string;
-    }>;
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    expect(byId.get(globex.json.id as string)).toMatchObject({
-      closure: 'replaced',
-      closedBy: initechId,
-    });
+    const byId = new Map((await scanRows(aliceAgentId)).map((row) => [row.id, row]));
+    expect(byId.get(globex.json.id as string)).toMatchObject({ until: expect.any(String), closedBy: initechId });
     // The one before it is still what it was before it.
-    expect(byId.get(acme.json.id as string)).toMatchObject({
-      closure: 'replaced',
-      closedBy: globex.json.id,
-    });
-    const initech = byId.get(initechId);
-    expect(initech?.value).toBe('Initech');
-    expect(initech?.until).toBeUndefined();
-    expect(initech?.closure).toBeUndefined();
+    expect(byId.get(acme.json.id as string)).toMatchObject({ until: expect.any(String), closedBy: globex.json.id });
+    expect(byId.get(initechId)?.value).toBe('Initech');
+    expect(byId.get(initechId)?.until).toBeUndefined();
+  });
+
+  it('the Memory pages over the real routes: sorted for whoever looks, and everything about one thing forgotten and brought back', async () => {
+    const agentId = await newAgent('Fern');
+    sortedAgentId = agentId;
+    const { memory } = chatsWith(agentId);
+    const pages = (user: string | null = ALICE) => apiJson('GET', `/api/workspace/agents/${agentId}/memory/pages`, user);
+    const save = async (about: string, relation: string, value: string): Promise<string> => {
+      const saved = await memory('remember', { about, relation, value });
+      expect(saved.status).toBe(200);
+      return saved.json.id as string;
+    };
+    const renewal = await save('Fellside', 'renewal', 'in March');
+    const contact = await save('Fellside', 'contact', 'Maria');
+    const harrow = await save('Harrow', 'contact', 'Priya');
+
+    // Who can't read it gets nothing, and nobody pays for a sort.
+    expect((await pages(null)).status).toBe(401);
+    expect((await pages(BOB)).status).toBe(404);
+    expect(sortedFor).toEqual([]);
+
+    // Looking starts it.
+    expect(await pages()).toMatchObject({ status: 200, json: { sorting: 'working', total: 3, unsorted: 3, topics: [] } });
+    const read = async (): Promise<MemoryPagesOutput> => {
+      const { status, json } = await pages();
+      expect(status).toBe(200);
+      return json as unknown as MemoryPagesOutput;
+    };
+    const sorted = await vi.waitFor(
+      async () => {
+        const now = await read();
+        expect(now.sorting).toBe('idle');
+        return now;
+      },
+      { timeout: 30_000, interval: 50 },
+    );
+    expect(new Set(sortedFor)).toEqual(new Set([ALICE]));
+    const idsIn = (now: MemoryPagesOutput) =>
+      now.topics.map(({ name, things }) => [
+        name,
+        things.map((thing) => [thing.name, thing.sentences.flatMap(({ memories }) => memories.map(({ id }) => id)).sort()]),
+      ]);
+    expect(idsIn(sorted)).toEqual([
+      ['Customers and partners', [['Fellside', [renewal, contact].sort()], ['Harrow', [harrow]]]],
+    ]);
+    expect(sorted).toMatchObject({ shared: false, canChange: true, total: 3, unsorted: 0, forgotten: [] });
+    const [fellside, other] = sorted.topics[0]!.things;
+    expect(other!.sentences).toEqual([
+      {
+        text: 'Harrow: contact: Priya.',
+        memories: [{ id: harrow, aboutText: expect.any(String), relation: 'contact', value: 'Priya', when: expect.any(String), savedBy: 'person' }],
+      },
+    ]);
+
+    // Everything about one thing: off the page, out of the search, and one entry in Recently forgotten.
+    expect(await memory('forget-thing', { thing: 'no-such-thing' })).toEqual({ status: 400, json: { error: 'invalid-memory-request' } });
+    const forgot = await memory('forget-thing', { thing: fellside!.id });
+    expect(forgot.status).toBe(200);
+    const ids = forgot.json.ids as string[];
+    expect([...ids].sort()).toEqual([renewal, contact].sort());
+    const after = await read();
+    expect(idsIn(after)).toEqual([['Customers and partners', [['Harrow', [harrow]]]]]);
+    expect(after.total).toBe(1);
+    expect(after.forgotten).toEqual([{ at: expect.any(String), ids: expect.any(Array), thing: 'Fellside' }]);
+    expect([...after.forgotten[0]!.ids].sort()).toEqual([...ids].sort());
+    expect(JSON.stringify((await memory('recall', { query: 'Fellside' })).json)).not.toMatch(/Fellside|March|Maria/i);
+    // It isn't on the page any more.
+    expect((await memory('forget-thing', { thing: fellside!.id })).status).toBe(400);
+
+    // One Undo with those ids, and the page is what it was.
+    expect((await memory('unforget', { ids })).status).toBe(200);
+    expect(await read()).toEqual(sorted);
   });
 
   it('unauthenticated and foreign callers are denied; CSRF and authority payloads enforced', async () => {
@@ -2034,21 +2135,8 @@ describe('@ax/preset-memory canary', () => {
       expect(llmCalls.length).toBeGreaterThan(before);
       expect(String(llmCalls.at(-1)?.model)).toBe('meta/muse-ember-1.1:nitro');
     };
-    const historyFor = async () => {
-      const r = await apiJson(
-        'POST',
-        `/api/workspace/agents/${aliceAgentId}/memory/recall`,
-        ALICE,
-        { query: 'where does the user live', history: true },
-      );
-      return r.json.statements as Array<{
-        id: string;
-        value: string;
-        until?: string;
-        closedBy?: string;
-        closure?: string;
-      }>;
-    };
+    /** The rows that say where Alice lives. */
+    const livesIn = async () => (await scanRows(aliceAgentId)).filter((row) => row.relation.replace('_', ' ') === 'lives in');
 
     llmFacts = [
       {
@@ -2070,7 +2158,7 @@ describe('@ax/preset-memory canary', () => {
     ];
     await fireTurn('conv-coimbra', 'In March I moved to Coimbra');
 
-    let hist = await historyFor();
+    let hist = await livesIn();
     const lisbon = hist.find((s) => s.value === 'Lisbon');
     const coimbra = hist.find((s) => s.value === 'Coimbra');
     expect(lisbon?.closedBy).toBe(coimbra?.id);
@@ -2107,21 +2195,14 @@ describe('@ax/preset-memory canary', () => {
     ];
     await fireTurn('conv-faro', 'I spent late May in Faro');
 
-    hist = await historyFor();
+    hist = await livesIn();
     const porto = hist.find((s) => s.value === 'Porto');
     const faro = hist.find((s) => s.value === 'Faro');
     expect(porto, 'human Porto row exists').toBeDefined();
     expect(porto?.until, 'extracted Faro must not close the human Porto row').toBeUndefined();
     expect(faro, 'the fresh extracted fact is stored, not swallowed').toBeDefined();
 
-    const profile = await apiJson(
-      'POST',
-      `/api/workspace/agents/${aliceAgentId}/memory/recall`,
-      ALICE,
-      { profile: true },
-    );
-    expect(profile.status).toBe(200);
-    const profileBody = JSON.stringify(profile.json);
+    const profileBody = JSON.stringify(await bus.call('memory:recall', ctxFor(aliceAgentId, ALICE), { profile: true }));
     expect(profileBody).toContain('Porto');
     expect(profileBody).not.toContain('Faro');
   });
@@ -3051,7 +3132,7 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
 
   it('erases it from every copy, keeps the others, and only asking brings it back', async () => {
     const agentId = await newAgent('Sorrel');
-    const { newChat, memory, exportedFiles, givenToANewChat, talkIn } = chatsWith(agentId);
+    const { newChat, exportedFiles, givenToANewChat, talkIn } = chatsWith(agentId);
     const quillfern = await remember(agentId, 'lives in', 'Quillfern');
     const marrowgate = await remember(agentId, 'works at', 'Marrowgate');
 
@@ -3082,11 +3163,6 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
 
     const used = (replies: Reply[]) => replies[0]!.memoryUsed?.statements.map((s) => s.id).sort();
     const forgot = (replies: Reply[]) => replies[1]!.memoryChanged;
-    const history = async () => {
-      const out = await memory('recall', { query: 'where does the user live', history: true });
-      expect(out.status).toBe(200);
-      return (out.json.statements as Array<{ value: string }>).map((s) => s.value);
-    };
 
     expect(await sweepOn(0)).toMatchObject({ erased: 0, failed: 0 });
     expect(await sweepOn(29)).toMatchObject({ erased: 0, failed: 0 });
@@ -3095,7 +3171,7 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
     expect(forgot(await chat.replies())).toEqual([
       { id: expect.any(String), kind: 'forgot', before: [expect.objectContaining({ id: quillfern })] },
     ]);
-    expect(await history()).toContain('Quillfern');
+    expect(await factRows(agentId)).toContain('Quillfern');
     expect(await factsDatabaseBytes()).toContain('quillfern');
     // The three that hold it now, so the search below can find it in each.
     expect(await tablesWith('quillfern')).toEqual([CHAT, SESSIONS, 'storage_postgres_v1_kv']);
@@ -3115,8 +3191,6 @@ describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', (
     expect(await factRows(agentId)).toContain('Marrowgate');
     expect((await storedForMemory()).some(({ text }) => text.includes('Marrowgate'))).toBe(true);
     expect(await factsDatabaseBytes()).toContain('marrowgate');
-    expect(await history()).not.toContain('Quillfern');
-    expect(await history()).toContain('Marrowgate');
     expect(used(await chat.replies())).toEqual([marrowgate]);
     expect(forgot(await chat.replies())).toBeUndefined();
     const given = await givenToANewChat();

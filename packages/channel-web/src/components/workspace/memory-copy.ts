@@ -20,10 +20,6 @@
  *     an approval gets, so the app has one idea of "just happened". A change
  *     the AGENT made because it was asked to is the exception: its reply stays
  *     in the chat, and so does its Undo, for as long as it can be undone.
- *   - History says **Replaced / Forgotten / Overridden / Retracted**. A fixed
- *     memory is Replaced: something that used to be true. Retracted marks a
- *     mistake, and only a person telling the agent in the chat that it was
- *     never right does that (TASK-624).
  *
  * Every string is a constant or a function of the row, never a sentence built
  * by string surgery out of another sentence. A test renders the Memory tab and
@@ -135,34 +131,6 @@ export function memoryUndoSecondsLeft(since: number, now: number = Date.now()): 
   const left = Math.min(UNDO_WINDOW_MS, UNDO_WINDOW_MS - (now - since));
   return left <= 0 ? 0 : Math.ceil(left / 1000);
 }
-
-// ── History ──────────────────────────────────────────────────────────────────
-
-/**
- * Every way a memory stops being the one in effect, as a History badge.
- *
- * `retracted` is a memory someone told the agent was never right: History
- * shows it struck through, because it was a mistake rather than something
- * that used to be true. Fix on a page leaves the old row `replaced`.
- */
-export type MemoryClosureKind = NonNullable<FactMemoryStatement['closure']>;
-
-export const MEMORY_CLOSURE_BADGE: Readonly<Record<MemoryClosureKind, string>> = {
-  replaced: 'Replaced',
-  forgotten: 'Forgotten',
-  overridden: 'Overridden',
-  retracted: 'Retracted',
-};
-
-export const MEMORY_OVERRIDDEN_NOTE = ' — another memory is used instead';
-export const MEMORY_REPLACED_BY_UNKNOWN = ' — Replaced by a newer memory';
-export function memoryReplacedBy(value: string): string {
-  return ` — Replaced by: ${value}`;
-}
-
-export const MEMORY_HISTORY_TOGGLE = 'Show history';
-export const MEMORY_HISTORY_TOGGLE_HELPER =
-  'Include memories that were replaced or forgotten.';
 
 // ── Who can correct ──────────────────────────────────────────────────────────
 

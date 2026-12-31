@@ -169,18 +169,11 @@ describe('MemorySurface', () => {
     }
   });
 
-  it('counts only current memories in history and hides the footer while searching', async () => {
-    const current = fact({ id: 'current' });
-    recallMock.mockImplementation(async (_id, options) => ({ statements: options?.history ? [current,
-      fact({ id: 'replaced', until: '2026-10-01T00:00:00Z', closure: 'replaced' }),
-      fact({ id: 'overridden', closure: 'overridden' }),
-    ] : [current], degraded: [] }));
+  it('hides the footer while searching', async () => {
+    recallMock.mockResolvedValue({ statements: [fact({ id: 'm1' })], degraded: [] });
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     const footer = "1 memory · Fix and Forget live in each row's menu.";
     await screen.findByText(footer);
-    fireEvent.click(screen.getByRole('switch', { name: 'Show replaced memories' }));
-    await screen.findByText('Replaced');
-    expect(screen.getByText(footer)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Search memories'), { target: { value: 'Boston' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await screen.findByText('Best matches first.');
@@ -213,16 +206,16 @@ describe('MemorySurface', () => {
     }
   });
 
-  it('lists memories from earlier chats without a profile or conversation filter', async () => {
+  it('lists memories from earlier chats without a conversation filter', async () => {
     const earlierNote = fact({ id: 'from-earlier-chat', about: 'project:canopy',
       aboutText: 'Canopy project', relation: 'launch_date', value: 'October 15' });
     recallMock.mockImplementation(async (_agentId, options) => ({
-      statements: options?.profile || options?.conversationId ? [] : [earlierNote],
+      statements: options?.conversationId ? [] : [earlierNote],
       degraded: [],
     }));
     const { rerender } = render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     expect(await screen.findByText('October 15')).toBeInTheDocument();
-    expect(recallMock).toHaveBeenCalledWith('a1', { history: false });
+    expect(recallMock).toHaveBeenCalledWith('a1', {});
     expect(screen.getByText('Canopy project — launch date:')).toBeInTheDocument();
     // Starting a new chat re-renders the same agent's memory surface.
     rerender(<MemorySurface agentId="a1" agentName="Quill" memory={{ ...read(true) }} />);
@@ -247,7 +240,7 @@ describe('MemorySurface', () => {
     expect(screen.getByRole('region', { name: 'Memories' })).toBeInTheDocument();
     expect(screen.getAllByText('Search memories')).not.toHaveLength(0);
     await waitFor(() =>
-      expect(recallMock).toHaveBeenCalledWith('a1', { history: false }),
+      expect(recallMock).toHaveBeenCalledWith('a1', {}),
     );
   });
 
@@ -425,129 +418,6 @@ describe('MemorySurface', () => {
     expect(screen.getByText('Boston')).toBeInTheDocument();
   });
 
-  it('shows closed rows in history with their closure, and no fix or forget on them', async () => {
-    recallMock.mockImplementation(async (_id, input) => {
-      if (input?.history === true) {
-        return {
-          statements: [
-            fact({ id: 'm1', value: 'Cambridge' }),
-            fact({
-              id: 'm0',
-              value: 'Boston',
-              until: '2026-09-10T00:00:00.000Z',
-              closure: 'replaced',
-              closedBy: 'm1',
-            }),
-            fact({
-              id: 'm-1',
-              value: 'Worcester',
-              until: '2026-08-01T00:00:00.000Z',
-              closure: 'forgotten',
-            }),
-          ],
-          degraded: [],
-        };
-      }
-      return { statements: [fact({ id: 'm1', value: 'Cambridge' })], degraded: [] };
-    });
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
-    expect(await screen.findByText('Cambridge')).toBeInTheDocument();
-    expect(screen.queryByText('Boston')).toBeNull();
-
-    fireEvent.click(screen.getAllByRole('switch', { name: 'Show replaced memories' })[0]!);
-    await waitFor(() =>
-      expect(recallMock).toHaveBeenCalledWith('a1', { history: true }),
-    );
-    expect(await screen.findByText(/Boston/)).toBeInTheDocument();
-    expect(screen.getByText('Replaced')).toBeInTheDocument();
-    expect(screen.getByText(/Replaced by: Cambridge/)).toBeInTheDocument();
-    expect(screen.getByText('Forgotten')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Memory actions: Worcester' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Memory actions: Worcester' })).toBeNull();
-  });
-
-  it('strikes through a retracted value and badges it Retracted; a replaced row stays Replaced', async () => {
-    recallMock.mockImplementation(async (_id, input) => {
-      if (input?.history === true) {
-        return {
-          statements: [
-            fact({ id: 'm2', value: 'Denver' }),
-            fact({
-              id: 'm0',
-              value: 'Boston',
-              until: '2026-09-20T00:00:00.000Z',
-              closure: 'replaced',
-              closedBy: 'm2',
-            }),
-            fact({
-              id: 'm1',
-              value: 'Seattle',
-              until: '2026-09-27T00:00:00.000Z',
-              closure: 'retracted',
-            }),
-          ],
-          degraded: [],
-        };
-      }
-      return { statements: [fact({ id: 'm2', value: 'Denver' })], degraded: [] };
-    });
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
-    expect(await screen.findByText('Denver')).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole('switch', { name: 'Show replaced memories' })[0]!);
-
-    const seattle = await screen.findByText('Seattle');
-    expect(seattle.tagName).toBe('S');
-    const seattleRow = seattle.closest('tr, li')!;
-    expect(seattleRow.textContent).toContain('Retracted');
-    expect(seattleRow.textContent).toContain('2026-09-27');
-    expect(seattleRow.textContent).not.toContain('Replaced');
-    expect(screen.queryByRole('button', { name: 'Memory actions: Seattle' })).toBeNull();
-
-    const boston = screen.getByText('Boston');
-    expect(boston.closest('s')).toBeNull();
-    expect(boston.closest('tr, li')!.textContent).toContain('Replaced by: Denver');
-    expect(screen.getByText('Denver').closest('s')).toBeNull();
-  });
-
-  it('shows an overridden row as closed history with a badge, even though it has no until', async () => {
-    recallMock.mockImplementation(async (_id, input) => {
-      if (input?.history === true) {
-        return {
-          statements: [
-            fact({ id: 'm1', value: 'Cambridge' }),
-            fact({ id: 'm0', value: 'Outranked', closure: 'overridden' }),
-          ],
-          degraded: [],
-        };
-      }
-      return { statements: [fact({ id: 'm1', value: 'Cambridge' })], degraded: [] };
-    });
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
-    expect(await screen.findByText('Cambridge')).toBeInTheDocument();
-    expect(screen.queryByText('Outranked')).toBeNull();
-
-    fireEvent.click(screen.getAllByRole('switch', { name: 'Show replaced memories' })[0]!);
-    expect(await screen.findByText('Outranked')).toBeInTheDocument();
-    expect(screen.getByText('Overridden')).toBeInTheDocument();
-    expect(screen.getByText(/another memory is used instead/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Memory actions: Outranked' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Memory actions: Outranked' })).toBeNull();
-  });
-
-  it('never shows Forget on an overridden row in search results', async () => {
-    render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
-    await screen.findByText(/No memories yet/);
-    recallMock.mockResolvedValue({
-      statements: [fact({ id: 'm1', value: 'Outranked', closure: 'overridden' })],
-      degraded: [],
-    });
-    fireEvent.change(screen.getByLabelText('Search memories'), { target: { value: 'x' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    expect(await screen.findByText(/Outranked/)).toBeInTheDocument();
-    expect(screen.getByText('Overridden')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Memory actions:/ })).toBeNull();
-  });
-
   it('searches on submit and maps kinds to friendly type labels', async () => {
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     expect(
@@ -566,7 +436,7 @@ describe('MemorySurface', () => {
     fireEvent.change(screen.getByLabelText('Search memories'), { target: { value: 'tea' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() =>
-      expect(recallMock).toHaveBeenCalledWith('a1', { query: 'tea', history: false }),
+      expect(recallMock).toHaveBeenCalledWith('a1', { query: 'tea' }),
     );
     expect(await screen.findByText(/Tea/)).toBeInTheDocument();
     expect(screen.getAllByText('Fact')).not.toHaveLength(0);
@@ -619,7 +489,7 @@ describe('MemorySurface', () => {
     );
     fireEvent.change(screen.getByLabelText('Search memories'), { target: { value: 'old' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    await waitFor(() => expect(recallMock).toHaveBeenCalledWith('a1', { query: 'old', history: false }));
+    await waitFor(() => expect(recallMock).toHaveBeenCalledWith('a1', { query: 'old' }));
 
     recallMock.mockResolvedValue({
       statements: [fact({ id: 'new1', value: 'Newest' })],
@@ -648,7 +518,7 @@ describe('MemorySurface', () => {
     rerender(<MemorySurface agentId="a2" agentName="Quill" memory={read(true)} />);
     await waitFor(() => expect(screen.queryByText(/AliceSecret/)).toBeNull());
     await waitFor(() =>
-      expect(recallMock).toHaveBeenCalledWith('a2', { history: false }),
+      expect(recallMock).toHaveBeenCalledWith('a2', {}),
     );
     expect(await screen.findByText(/No memories yet/)).toBeInTheDocument();
   });
@@ -707,7 +577,7 @@ describe('MemorySurface', () => {
     fireEvent.change(input, { target: { value: 'tea' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() =>
-      expect(recallMock).toHaveBeenCalledWith('a1', { query: 'tea', history: false }),
+      expect(recallMock).toHaveBeenCalledWith('a1', { query: 'tea' }),
     );
     const searches = () =>
       recallMock.mock.calls.filter(([, i]) => i.query === 'tea').length;
@@ -1169,7 +1039,8 @@ describe('MemorySurface — settings manager (TASK-890)', () => {
       'Kind', 'What Quill remembers', 'Noted', 'Actions',
     ]);
     expect(screen.getAllByRole('searchbox', { name: 'Search memories' })).toHaveLength(1);
-    expect(screen.getAllByRole('switch', { name: 'Show replaced memories' })).toHaveLength(1);
+    // What was replaced or forgotten isn't here any more.
+    expect(screen.queryByRole('switch')).toBeNull();
     const date = table.querySelector('time')!;
     expect(date.dateTime).toBe(when);
     expect(visibleText(date)).toBe(new Date(when).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }));
@@ -1189,18 +1060,17 @@ describe('MemorySurface — settings manager (TASK-890)', () => {
     expect(await screen.findByRole('dialog', { name: 'Fix this memory' })).toBeInTheDocument();
   });
 
-  it('shares history with search and restores the full list when search is cleared', async () => {
+  it('restores the full list when search is cleared', async () => {
     recallMock.mockImplementation(async (_agentId, options) => ({ statements: [fact({ id: 'm1', value: options.query ? 'Tea' : 'Boston' })], degraded: [] }));
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     await screen.findByText('Boston');
-    fireEvent.click(screen.getByRole('switch', { name: 'Show replaced memories' }));
     fireEvent.change(screen.getByLabelText('Search memories'), { target: { value: 'tea' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    await waitFor(() => expect(recallMock).toHaveBeenCalledWith('a1', { query: 'tea', history: true }));
+    await waitFor(() => expect(recallMock).toHaveBeenCalledWith('a1', { query: 'tea' }));
     expect(await screen.findByText(/Tea/)).toBeInTheDocument();
     expect(screen.queryByText('Boston')).toBeNull();
     fireEvent.change(screen.getByLabelText('Search memories'), { target: { value: '' } });
-    await waitFor(() => expect(recallMock).toHaveBeenLastCalledWith('a1', { history: true }));
+    await waitFor(() => expect(recallMock).toHaveBeenLastCalledWith('a1', {}));
     expect(await screen.findByText('Boston')).toBeInTheDocument();
   });
 

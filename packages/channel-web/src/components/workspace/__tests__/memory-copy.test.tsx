@@ -23,7 +23,6 @@ import { savedAs } from '@/test-utils/memory';
 import { MemorySurface } from '../FactsMemory';
 import * as copy from '../memory-copy';
 import {
-  MEMORY_CLOSURE_BADGE,
   MEMORY_FIX,
   MEMORY_FIX_FIELD_LABEL,
   MEMORY_FIX_HELPER,
@@ -359,15 +358,6 @@ describe('memory-copy — the module itself', () => {
     expect(memoryUndoSecondsLeft(61_000, 0)).toBe(UNDO_WINDOW_MS / 1000);
   });
 
-  it('keeps the history vocabulary, Retracted included', () => {
-    expect(MEMORY_CLOSURE_BADGE).toEqual({
-      replaced: 'Replaced',
-      forgotten: 'Forgotten',
-      overridden: 'Overridden',
-      retracted: 'Retracted',
-    });
-  });
-
   it('shows the time left in short, and says it in full', () => {
     expect(memoryUndoTime(7)).toEqual({ shown: '7s', spoken: '7 seconds left' });
     expect(memoryUndoTime(1)).toEqual({ shown: '1s', spoken: '1 second left' });
@@ -404,10 +394,6 @@ describe('memory-copy — no correction string stays inline', () => {
       .map((line) => ({ name, value: String(line).trim() }))
       .filter((line) => line.value.includes(' '));
   });
-  const badges = Object.values(MEMORY_CLOSURE_BADGE).map((value) => ({
-    name: `MEMORY_CLOSURE_BADGE:${value}`,
-    value,
-  }));
 
   /** The phrasing TASK-623 retired. None of it may come back. */
   const RETIRED = [
@@ -418,7 +404,6 @@ describe('memory-copy — no correction string stays inline', () => {
     /can correct or forget/,
     // The module's templates, rebuilt inline — a constant scan cannot see these.
     /`(Fix|Forget|Undo)\b[^`$]*\$\{/,
-    /`[^`]*— Replaced by/,
   ];
 
   function escape(s: string): string {
@@ -442,7 +427,7 @@ describe('memory-copy — no correction string stays inline', () => {
   ]) {
     it(`${file} imports its memory-correction words`, () => {
       const src = code(file);
-      const offenders = [...constants, ...badges]
+      const offenders = constants
         .filter(({ value }) => !(file === 'AgentInstructions.tsx' && GENERIC.has(value)))
         .filter(({ value }) => inlineUses(src, value))
         .map(({ name }) => name);

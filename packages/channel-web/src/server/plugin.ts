@@ -746,6 +746,14 @@ export function createChannelWebServerPlugin(
           degradation: 'POST …/memory/uncorrect answers 503 memory-unavailable',
         },
         {
+          hook: 'memory:pages',
+          degradation: 'GET …/memory/pages answers 503 memory-unavailable',
+        },
+        {
+          hook: 'memory:forget-thing',
+          degradation: 'POST …/memory/forget-thing answers 503 memory-unavailable',
+        },
+        {
           // TASK-989 — an agent's identity, soul and Instructions are
           // @ax/agents rows. Read by the admin identity editor (GET
           // /admin/agents/:id/identity) and the settings page's Instructions

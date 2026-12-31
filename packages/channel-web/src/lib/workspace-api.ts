@@ -116,6 +116,8 @@ CounterRow,
   GrantRef,
   GrantRow,
   MemoryDoc,
+  MemoryPages,
+  PageMemory,
   PastConversation,
   PermissionRow,
   RailActivity,
@@ -151,6 +153,8 @@ export type {
   GrantRef,
   GrantRow,
   MemoryDoc,
+  MemoryPages,
+  PageMemory,
   PastConversation,
   PermissionRow,
   RailActivity,
@@ -894,12 +898,10 @@ function taskReq<T>(path: string, init?: { method?: string; body?: unknown }): P
 
 export interface FactRecallQuery {
   query?: string;
-  profile?: boolean;
-  history?: boolean;
   /**
    * Only the rows extracted from this conversation (TASK-626) — the feed
    * behind the rail's "What I learned in this chat". Stands alone: the
-   * server refuses it combined with `query` or `profile`.
+   * server refuses it combined with `query`.
    */
   conversationId?: string;
 }
@@ -947,6 +949,56 @@ function isFactMemoryPage(b: unknown): b is FactMemoryPage {
     Array.isArray(b.degraded) &&
     b.degraded.every((d) => typeof d === 'string') &&
     (b.visibility === undefined || b.visibility === 'personal' || b.visibility === 'team')
+  );
+}
+
+function isListOf(v: unknown, isOne: (one: unknown) => boolean): v is unknown[] {
+  return Array.isArray(v) && v.every(isOne);
+}
+
+function isPageMemory(v: unknown): v is PageMemory {
+  return (
+    isRecord(v) &&
+    isListOf([v.id, v.aboutText, v.relation, v.value, v.when], isString) &&
+    (v.savedBy === undefined || v.savedBy === 'person' || v.savedBy === 'agent')
+  );
+}
+
+/**
+ * Every field, before a page sees any of it: this is what a model wrote about
+ * what people said. A sentence without a memory couldn't be corrected or
+ * forgotten, and something forgotten without ids couldn't be brought back.
+ */
+function isMemoryPages(b: unknown): b is MemoryPages {
+  const isTextOrNone = (v: unknown): boolean => v === undefined || isString(v);
+  const isSentence = (v: unknown): boolean =>
+    isRecord(v) && isTextOrNone(v.text) && isListOf(v.memories, isPageMemory) && v.memories.length > 0;
+  const isThing = (v: unknown): boolean =>
+    isRecord(v) &&
+    isString(v.id) &&
+    isString(v.name) &&
+    typeof v.over === 'boolean' &&
+    isListOf(v.sentences, isSentence) &&
+    isListOf(v.more, isPageMemory);
+  const isTopic = (v: unknown): boolean =>
+    isRecord(v) && isString(v.id) && isString(v.name) && isListOf(v.things, isThing) && isListOf(v.told, isPageMemory);
+  const isForgotten = (v: unknown): boolean =>
+    isRecord(v) &&
+    isString(v.at) &&
+    isListOf(v.ids, isString) &&
+    v.ids.length > 0 &&
+    isTextOrNone(v.thing) &&
+    isTextOrNone(v.text) &&
+    (v.memory === undefined || isPageMemory(v.memory));
+  return (
+    isRecord(b) &&
+    typeof b.shared === 'boolean' &&
+    typeof b.canChange === 'boolean' &&
+    (b.sorting === 'idle' || b.sorting === 'working' || b.sorting === 'stopped') &&
+    isCount(b.total) &&
+    isCount(b.unsorted) &&
+    isListOf(b.topics, isTopic) &&
+    isListOf(b.forgotten, isForgotten)
   );
 }
 
@@ -2131,9 +2183,32 @@ export const workspaceApi = {
     ),
 
   /**
-   * The Forget receipt's Undo (TASK-630). Brings the forgotten memories back
-   * as they were — same row, same "saved by" — instead of re-saving them as
-   * the person. `restored` names the ids that are in effect again.
+   * What this agent knows, by topic and by thing. Only for a page that is
+   * open: reading can start a sort, which the person who asks pays for.
+   * `sorting: 'working'` means more to come, so ask again.
+   */
+  readMemoryPages: (agentId: string) => {
+    const path = `/agents/${encodeURIComponent(agentId)}/memory/pages`;
+    return req<unknown>(path).then((body) => checkedRead<MemoryPages>(path, body, isMemoryPages));
+  },
+
+  /**
+   * Forgets everything about one thing on the pages, by its id there. `ids` is
+   * all it closed, for `unforgetMemory`. A 400 also means that the thing isn't
+   * on the page any more.
+   */
+  forgetMemoryThing: (agentId: string, thing: string) => {
+    const path = `/agents/${encodeURIComponent(agentId)}/memory/forget-thing`;
+    return req<unknown>(path, { method: 'POST', body: { thing } }).then((body) =>
+      checkedRead<{ ids: string[] }>(path, body, (v) => isRecord(v) && isListOf(v.ids, isString)),
+    );
+  },
+
+  /**
+   * The Forget receipt's Undo (TASK-630), and of `forgetMemoryThing`: up to
+   * 1000 ids. Brings the forgotten memories back as they were — same row, same
+   * "saved by" — instead of re-saving them as the person. `restored` names the
+   * ids that are in effect again.
    */
   unforgetMemory: (agentId: string, ids: string[]) =>
     req<unknown>(`/agents/${encodeURIComponent(agentId)}/memory/unforget`, {

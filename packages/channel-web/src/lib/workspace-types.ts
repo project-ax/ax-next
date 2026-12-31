@@ -1041,6 +1041,55 @@ export interface FactMemoryPage {
   visibility?: 'personal' | 'team';
 }
 
+/** One memory on the Memory pages, as `memory:pages` sends it. */
+export interface PageMemory {
+  id: string;
+  /** Who or what it is about, as one reads it. */
+  aboutText: string;
+  relation: string;
+  value: string;
+  when: string;
+  savedBy?: 'person' | 'agent';
+}
+
+/**
+ * What an agent knows, by topic and by thing (`GET …/memory/pages`).
+ *
+ * The names and the sentences are a model's words about what people said:
+ * text to show, never markup, an address or a line in a log.
+ */
+export interface MemoryPages {
+  /** More than one person can read this memory. */
+  shared: boolean;
+  canChange: boolean;
+  sorting: 'idle' | 'working' | 'stopped';
+  /** How many memories there are, and how many of them are still to be sorted: not those that a pass leaves out. */
+  total: number;
+  unsorted: number;
+  topics: {
+    id: string;
+    name: string;
+    things: {
+      id: string;
+      name: string;
+      /** Finished. These come last. */
+      over: boolean;
+      /** At least one memory each. Without a `text`: a memory shown as it is. */
+      sentences: { text?: string; memories: PageMemory[] }[];
+      more: PageMemory[];
+    }[];
+    /** What the agent said itself, about any thing in this topic, listed or not. */
+    told: PageMemory[];
+  }[];
+  /**
+   * What was forgotten in the last 30 days, newest first. Empty when the person
+   * can't change this memory. `thing`: all of it. `text`: a sentence. `memory`:
+   * one that was on a page. None of them: one that never was. `ids`, at least
+   * one, is what `unforgetMemory` takes.
+   */
+  forgotten: { at: string; ids: string[]; thing?: string; text?: string; memory?: PageMemory }[];
+}
+
 /**
  * One child of a directory in the agent's files — its cwd and HOME, where a
  * deliverable lands when nobody said where.

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type RefCallback, type RefObject } from 'react';
-import { AsyncState, Card, CustomSection, DataTable, EmptyState, Form, formatTimestamp, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, Switch, Text, TextField, Timestamp, type DataTableColumn } from '@project-ax/ui';
+import { AsyncState, Card, CustomSection, DataTable, EmptyState, Form, formatTimestamp, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, Text, TextField, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { MoreHorizontal, Search } from 'lucide-react';
 import { MemoryFixesContext } from '@/lib/use-conversation-memory';
 import { useIsCompact } from '@/lib/use-compact';
@@ -13,19 +13,15 @@ import {
 import { MemoryFixDialog, MemoryForgetDialog, useMemoryReceipt } from './MemoryCorrection';
 import {
   LEARNED_STATUS_PAUSED,
-  MEMORY_CLOSURE_BADGE,
   MEMORY_FIX,
   MEMORY_FORGET,
-  MEMORY_OVERRIDDEN_NOTE,
   MEMORY_PERSONAL_NOTICE,
-  MEMORY_REPLACED_BY_UNKNOWN,
   MEMORY_TEAM_NOTICE,
   MEMORY_KIND_FACT,
   MEMORY_SHARED_BADGE,
   MEMORY_SHARED_BADGE_HINT,
   MEMORY_KIND_PREFERENCE,
   memoryListFooter,
-  memoryReplacedBy,
   memorySubjectText,
   memorySlotText,
 } from './memory-copy';
@@ -92,16 +88,6 @@ function RowBadges({ row }: { row: FactMemoryStatement }) {
   return <Inline gap="xs" wrap><KindBadge row={row} /><SharedBadge row={row} /></Inline>;
 }
 
-/**
- * A row is CURRENT — active, editable, forgettable — iff it has no `until`
- * AND a higher-provenance row does not outrank it. `overridden` marks the
- * second case: an active row a history read still returns, but the engine's
- * own active read would hide (TASK-526, card item 8).
- */
-function isCurrent(row: FactMemoryStatement): boolean {
-  return row.until === undefined && row.closure !== 'overridden';
-}
-
 function DegradedNotice() {
   return <Notice tone="info">Some search features are unavailable. Results may be incomplete.</Notice>;
 }
@@ -114,45 +100,6 @@ function ExtractionPausedNotice() {
       Admin → AI model keys, and memory starts again with the next conversation.
       Anything already saved here still works.
     </Notice>
-  );
-}
-
-function ClosureNote({
-  row,
-  page,
-}: {
-  row: FactMemoryStatement;
-  page: FactMemoryPage;
-}) {
-  if (row.closure === 'overridden') {
-    // No `until` on this row — it is still active. Must render anyway: the
-    // badge is the only thing on screen that says this row is not the one in
-    // effect (TASK-526, card item 8).
-    return (
-      <Text role="meta" inline>
-        <StatusBadge tone="neutral">{MEMORY_CLOSURE_BADGE.overridden}</StatusBadge>
-        {MEMORY_OVERRIDDEN_NOTE}
-      </Text>
-    );
-  }
-  if (row.until === undefined) return null;
-  const replacement =
-    row.closure === 'replaced' && row.closedBy !== undefined
-      ? page.statements.find((s) => s.id === row.closedBy)
-      : undefined;
-  return (
-    <Text role="meta" inline>
-      <StatusBadge tone="neutral">
-        {row.closure === 'forgotten' || row.closure === 'retracted'
-          ? MEMORY_CLOSURE_BADGE[row.closure]
-          : MEMORY_CLOSURE_BADGE.replaced}
-      </StatusBadge>{' '}
-      {row.until.slice(0, 10)}
-      {row.closure === 'replaced' &&
-        (replacement !== undefined
-          ? memoryReplacedBy(replacement.value)
-          : MEMORY_REPLACED_BY_UNKNOWN)}
-    </Text>
   );
 }
 
@@ -273,7 +220,7 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
   onForget: (row: FactMemoryStatement) => void;
   /** The "Memories" heading: where focus waits after an Undo while the list re-reads (TASK-651). */
   titleRef: RefObject<HTMLHeadingElement | null>;
-  /** `useMemoryReceipt().rowRef`: a current row's words, where focus lands after an Undo. */
+  /** `useMemoryReceipt().rowRef`: a row's words, where focus lands after an Undo. */
   rowRef: (id: string) => RefCallback<HTMLElement>;
   onCount?: (count: number | null) => void;
 }) {
@@ -281,7 +228,6 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
   const shared = useContext(MemoryFixesContext);
   const [draft, setDraft] = useState('');
   const [query, setQuery] = useState('');
-  const [history, setHistory] = useState(false);
   const [tick, setTick] = useState(0);
   const [state, setState] = useState<ReadState>({ status: 'loading' });
   const request = useRef(0);
@@ -292,7 +238,7 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
     let cancelled = false;
     const sequence = ++request.current;
     setState({ status: 'loading' });
-    workspaceApi.recallMemory(agentId, { ...(query ? { query } : {}), history }).then(
+    workspaceApi.recallMemory(agentId, query ? { query } : {}).then(
       (data) => {
         if (!cancelled && sequence === request.current) setState({ status: 'ready', data });
       },
@@ -301,28 +247,20 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
       },
     );
     return () => { cancelled = true; };
-  }, [agentId, query, history, refresh, tick, fixes, forgotten]);
+  }, [agentId, query, refresh, tick, fixes, forgotten]);
 
   // Keep the engine's ordering, particularly its relevance ranking in search.
   const rows = state.status === 'ready' ? state.data.statements : [];
-  const count = state.status === 'ready' && query === '' ? rows.filter(isCurrent).length : null;
+  const count = state.status === 'ready' && query === '' ? rows.length : null;
   useEffect(() => { if (query === '') onCount?.(count); }, [count, onCount, query]);
 
   function statement(row: FactMemoryStatement) {
-    const current = isCurrent(row);
     return (
-      <Stack gap="xs">
-        {/* No `wrap`: the table's grow column wraps anywhere, inherited. */}
-        <Text {...(current ? { landing: true, ref: rowRef(row.id) } : {})}>
-          <Text role="meta" inline>{`${memorySubjectText(row)} — ${memorySlotText(row)}:`}</Text>{' '}
-          {/*
-            A memory that was never right reads struck through: it was a mistake, not something that used to be true.
-            The Retracted badge beside it is what a screen reader hears.
-          */}
-          {row.closure === 'retracted' ? <s>{row.value}</s> : <Text inline>{row.value}</Text>}
-        </Text>
-        {!current && state.status === 'ready' && <ClosureNote row={row} page={state.data} />}
-      </Stack>
+      // No `wrap`: the table's grow column wraps anywhere, inherited.
+      <Text landing ref={rowRef(row.id)}>
+        <Text role="meta" inline>{`${memorySubjectText(row)} — ${memorySlotText(row)}:`}</Text>{' '}
+        <Text inline>{row.value}</Text>
+      </Text>
     );
   }
 
@@ -334,7 +272,7 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
       key: 'actions',
       header: 'Actions',
       hideHeader: true,
-      cell: (row) => isCurrent(row) && <MemoryActions row={row} onFix={onFix} onForget={onForget} />,
+      cell: (row) => <MemoryActions row={row} onFix={onFix} onForget={onForget} />,
     },
   ];
 
@@ -350,7 +288,6 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
             setDraft(value);
             if (value.trim() === '') setQuery('');
           }} />
-        <Switch label="Show replaced memories" checked={history} onChange={setHistory} />
       </Form>
       {state.status === 'loading' && <AsyncState status="loading" skeleton="rows" loadingLabel="Loading memories" />}
       {state.status === 'failed' && (
@@ -380,16 +317,10 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
               <ListRow
                 key={row.id}
                 title={`${memorySubjectText(row)} — ${memorySlotText(row)}: ${row.value}`}
-                {...(isCurrent(row)
-                  ? { titleRef: rowRef(row.id), trailing: <MemoryActions row={row} onFix={onFix} onForget={onForget} /> }
-                  : {})}
+                titleRef={rowRef(row.id)}
+                trailing={<MemoryActions row={row} onFix={onFix} onForget={onForget} />}
                 meta={<>Noted <NotedDate when={row.when} /></>}
-                below={
-                  <Stack gap="xs">
-                    <RowBadges row={row} />
-                    {!isCurrent(row) && state.status === 'ready' && <ClosureNote row={row} page={state.data} />}
-                  </Stack>
-                }
+                below={<RowBadges row={row} />}
               />
             ))}
           </List>

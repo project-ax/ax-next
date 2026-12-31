@@ -34,6 +34,12 @@
  * PUT  /api/workspace/agents/:agentId/memory/rules
  *                                      — save the agent's Instructions (an
  *                                        @ax/agents row; TASK-989)
+ * GET  /api/workspace/agents/:agentId/memory/pages
+ *                                      — what the agent knows, by topic and by
+ *                                        thing. Can start a sort, which the
+ *                                        person who asks pays for
+ * POST /api/workspace/agents/:agentId/memory/forget-thing
+ *                                      — forget everything about one of them
  * GET  /api/workspace/decisions        — THE Today queue (one collection)
  * POST /api/workspace/decisions/:decisionId/approve
  * POST /api/workspace/decisions/:decisionId/dismiss
@@ -268,6 +274,7 @@ import type {
   AgentToolVerdictSaved,
   AgentMemoryRead,
   FactMemoryPage,
+  MemoryPages,
   AgentRailData,
   AgentRunState,
   CapabilityEffect,
@@ -2492,10 +2499,13 @@ function onlyFields(value: unknown, fields: readonly string[]): Record<string, u
   return Object.keys(value).every((key) => fields.includes(key)) ? (value as Record<string, unknown>) : undefined;
 }
 
-/** The body of Forget and of its Undo: exactly `{ ids }`, 1 to 100 of them. */
-function readForgetIds(body: unknown): string[] | undefined {
-  return memoryIds(onlyFields(body, ['ids'])?.ids, 100);
+/** The body of Forget, and of its Undo: exactly `{ ids }`, 1 to `max` of them. */
+function readForgetIds(body: unknown, max = 100): string[] | undefined {
+  return memoryIds(onlyFields(body, ['ids'])?.ids, max);
 }
+
+/** "Forget everything about" closes many memories at once, and one Undo brings them back. */
+const MAX_UNFORGOTTEN_MEMORIES = 1000;
 
 /** How many memories one correction takes, and its Undo. `@ax/memory` has the same limit. */
 const MAX_CORRECTED_MEMORIES = 20;
@@ -10307,6 +10317,37 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       }
     },
 
+    /**
+     * GET /api/workspace/agents/:agentId/memory/pages — what the agent knows,
+     * by topic and by thing. Reading can start a sort by a paid model, in the
+     * name of the person who asks. So nothing else on the server may read it:
+     * not for someone else, and not ahead of time.
+     */
+    async memoryPages(req: RouteRequest, res: RouteResponse): Promise<void> {
+      const userId = await authOr401(bus, initCtx, req, res);
+      if (userId === null) return;
+      const agentId = req.params.agentId ?? '';
+      if (agentId.length === 0) {
+        res.status(400).json({ error: 'missing-agent-id' });
+        return;
+      }
+      const agent = await resolveAgentOr404(bus, initCtx, agentId, userId, res);
+      if (agent === null) return;
+
+      if (!bus.hasService('memory:pages')) {
+        res.status(503).json({ error: 'memory-unavailable' });
+        return;
+      }
+
+      try {
+        const pages = await bus.call<unknown, MemoryPages>('memory:pages', agentWorkspaceCtx(agentId, userId), {});
+        res.status(200).json(pages);
+      } catch (err) {
+        if (memoryCallRefused(res, err)) return;
+        throw err;
+      }
+    },
+
     async recallFacts(req: RouteRequest, res: RouteResponse): Promise<void> {
       const userId = await authOr401(bus, initCtx, req, res);
       if (userId === null) return;
@@ -10335,24 +10376,19 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         return;
       }
       const body = parsed as Record<string, unknown>;
-      if (
-        Object.keys(body).some(
-          (k) => k !== 'query' && k !== 'profile' && k !== 'history' && k !== 'conversationId',
-        )
-      ) {
+      if (Object.keys(body).some((k) => k !== 'query' && k !== 'conversationId')) {
         res.status(400).json({ error: 'invalid-memory-request' });
         return;
       }
       // TASK-626 — "what did this conversation teach it". A conversation id is
       // a lookup key, not a search, so it stands alone: combined with a query
-      // or the profile view the question stops meaning one thing.
+      // the question stops meaning one thing.
       if (body.conversationId !== undefined) {
         if (
           typeof body.conversationId !== 'string' ||
           body.conversationId.length === 0 ||
           body.conversationId.length > 256 ||
-          body.query !== undefined ||
-          body.profile !== undefined
+          body.query !== undefined
         ) {
           res.status(400).json({ error: 'invalid-memory-request' });
           return;
@@ -10362,31 +10398,14 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         res.status(400).json({ error: 'invalid-memory-request' });
         return;
       }
-      if (body.profile !== undefined && typeof body.profile !== 'boolean') {
-        res.status(400).json({ error: 'invalid-memory-request' });
-        return;
-      }
-      if (body.history !== undefined && typeof body.history !== 'boolean') {
-        res.status(400).json({ error: 'invalid-memory-request' });
-        return;
-      }
 
       try {
         const out = await bus.call<unknown, FactMemoryPage>(
           'memory:recall',
           agentWorkspaceCtx(agentId, userId),
           typeof body.conversationId === 'string'
-            ? {
-                conversationId: body.conversationId,
-                activeOnly: body.history !== true,
-                limit: 100,
-              }
-            : {
-                ...(body.query !== undefined ? { query: body.query } : {}),
-                ...(body.profile === true ? { profile: true } : {}),
-                activeOnly: body.history !== true,
-                limit: body.profile === true ? 100 : 40,
-              },
+            ? { conversationId: body.conversationId, activeOnly: true, limit: 100 }
+            : { ...(body.query !== undefined ? { query: body.query } : {}), activeOnly: true, limit: 40 },
         );
         res.status(200).json(out);
       } catch (err) {
@@ -10484,15 +10503,38 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
     },
 
     /**
+     * POST /api/workspace/agents/:agentId/memory/forget-thing — "Forget
+     * everything about" a thing on the pages, by its id there. The answer
+     * names all it closed: that is what `unforget` takes. A 400 also means
+     * that the thing isn't on the page any more.
+     */
+    async forgetThing(req: RouteRequest, res: RouteResponse): Promise<void> {
+      const read = (body: unknown) => {
+        const thing = onlyFields(body, ['thing'])?.thing;
+        return typeof thing === 'string' && thing.trim() !== '' && thing.length <= 100 ? { thing } : undefined;
+      };
+      await changeFactsRoute(req, res, 'memory:forget-thing', read, async (ctx, input) => {
+        const out = await bus.call<unknown, { ids?: unknown } | null>('memory:forget-thing', ctx, input);
+        const ids = out?.ids;
+        if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) {
+          throw new Error('memory:forget-thing did not say what it forgot');
+        }
+        return { ids: ids as string[] };
+      });
+    },
+
+    /**
      * POST /api/workspace/agents/:agentId/memory/unforget — the Forget
      * receipt's Undo (TASK-630). Puts the forgotten rows back as they were,
      * with the provenance they had: `memory:unforget` re-opens the SAME row
      * rather than re-saving it as the person who pressed Undo. The body shape
      * and the scope are `forget`'s, so whoever could forget a memory here can
-     * bring it back and nobody else.
+     * bring it back and nobody else. It takes more ids: it is also the Undo of
+     * `forget-thing`.
      */
     async unforgetFacts(req: RouteRequest, res: RouteResponse): Promise<void> {
-      await changeFactsRoute(req, res, 'memory:unforget', readForgetIds, async (ctx, ids) => {
+      const read = (body: unknown) => readForgetIds(body, MAX_UNFORGOTTEN_MEMORIES);
+      await changeFactsRoute(req, res, 'memory:unforget', read, async (ctx, ids) => {
         const out = await bus.call<unknown, { restored?: unknown } | null>(
           'memory:unforget',
           ctx,
@@ -10910,6 +10952,11 @@ export async function registerWorkspaceRoutes(
       handler: handlers.saveRules as unknown as RouteHandler,
     },
     {
+      method: 'GET',
+      path: '/api/workspace/agents/:agentId/memory/pages',
+      handler: handlers.memoryPages as unknown as RouteHandler,
+    },
+    {
       method: 'POST',
       path: '/api/workspace/agents/:agentId/memory/recall',
       handler: handlers.recallFacts as unknown as RouteHandler,
@@ -10923,6 +10970,11 @@ export async function registerWorkspaceRoutes(
       method: 'POST',
       path: '/api/workspace/agents/:agentId/memory/forget',
       handler: handlers.forgetFacts as unknown as RouteHandler,
+    },
+    {
+      method: 'POST',
+      path: '/api/workspace/agents/:agentId/memory/forget-thing',
+      handler: handlers.forgetThing as unknown as RouteHandler,
     },
     {
       method: 'POST',

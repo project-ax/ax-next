@@ -422,6 +422,8 @@ function memoryMockPlugin(state: {
               'memory:unforget',
               'memory:correct',
               'memory:uncorrect',
+              'memory:pages',
+              'memory:forget-thing',
             ]),
       ],
       calls: [],
@@ -483,6 +485,24 @@ function memoryMockPlugin(state: {
             input,
           });
           return { undone: true };
+        });
+        bus.registerService('memory:pages', 'mock-memory', async (ctx, input) => {
+          facts.calls.push({
+            hook: 'pages',
+            agentId: ctx.agentId,
+            userId: ctx.userId ?? '',
+            input,
+          });
+          return { topics: [], forgotten: [] };
+        });
+        bus.registerService('memory:forget-thing', 'mock-memory', async (ctx, input) => {
+          facts.calls.push({
+            hook: 'forget-thing',
+            agentId: ctx.agentId,
+            userId: ctx.userId ?? '',
+            input,
+          });
+          return { ids: ['mem-1'] };
         });
       }
     },
@@ -1065,6 +1085,14 @@ describe('@ax/channel-web server plugin (integration)', () => {
           degradation: 'POST …/memory/uncorrect answers 503 memory-unavailable',
         },
         {
+          hook: 'memory:pages',
+          degradation: 'GET …/memory/pages answers 503 memory-unavailable',
+        },
+        {
+          hook: 'memory:forget-thing',
+          degradation: 'POST …/memory/forget-thing answers 503 memory-unavailable',
+        },
+        {
           hook: 'agents:identity:get',
           degradation:
             'the admin identity editor answers 503 and the Instructions section reads as unavailable',
@@ -1615,6 +1643,25 @@ describe('@ax/channel-web server plugin (integration)', () => {
         userId: 'userA',
         input: uncorrectBody,
       });
+
+      // The Memory pages, and "Forget everything about" on them.
+      const pages = await fetch(`${base}/pages`);
+      expect(pages.status).toBe(200);
+      expect(await pages.json()).toEqual({ topics: [], forgotten: [] });
+      expect(memory.facts.calls[6]).toEqual({ hook: 'pages', agentId: 'agt_test', userId: 'userA', input: {} });
+      const forgetThing = (headers: Record<string, string>) =>
+        fetch(`${base}/forget-thing`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ thing: 'thing-1' }),
+        });
+      expect((await forgetThing({})).status).toBe(403);
+      const forgot = await forgetThing({ 'x-requested-with': 'ax-admin' });
+      expect(forgot.status).toBe(200);
+      expect(await forgot.json()).toEqual({ ids: ['mem-1'] });
+      expect(memory.facts.calls.slice(7)).toEqual([
+        { hook: 'forget-thing', agentId: 'agt_test', userId: 'userA', input: { thing: 'thing-1' } },
+      ]);
     });
 
     it('mounts the Files routes and the rest of the surface with no flag passed', async () => {

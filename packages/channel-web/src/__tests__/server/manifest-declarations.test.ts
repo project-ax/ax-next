@@ -221,6 +221,7 @@ describe('channel-web manifest declarations (TASK-770)', () => {
     expect(found).toContain('http:register-route'); // generic-heavy call site
     expect(found).toContain('storage:delete'); // grant-declines.ts
     expect(found).toContain('memory:unforget'); // only via changeFactsRoute
+    expect(found).toContain('memory:pages');
     expect(found.length).toBeGreaterThan(60);
   });
 
