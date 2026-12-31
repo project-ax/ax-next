@@ -2036,19 +2036,18 @@ describe('the Memory pages', () => {
       expect(says(await env.page())).toEqual({ Fellside: ['(Priya)'], Quill: ['About wary of the takeover.'] });
     });
 
-    // It is stored there still, and goes when that one is erased.
-    it('stays when one there that is for search only has it', async () => {
+    // No page may repeat what is for search only, so that is no reason for a word to stay on one.
+    it('goes, though one there that is for search only has it', async () => {
       const env = await borrowed([TAKEOVER, PRIYA, ['fellside | mood | sick of the takeover', 'Fellside', 'private']]);
       expect((await env.doc())!.things).toMatchObject([{ name: 'Fellside', aside: [expect.any(String)] }]);
       await env.forgetValue('a takeover in spring');
-      today(10);
-      await env.forgetValue('sick of the takeover');
       today(31);
+
       expect((await env.sweep(31)).erased).toBe(1);
-      expect(says(await env.page())).toEqual({ Fellside: [BORROWED] });
-      today(41);
-      expect((await env.sweep(41)).erased).toBe(1);
-      expect(await found(env, /takeover/)).toEqual([]);
+
+      expect(await found(env, /priya handles/)).toEqual([]);
+      expect(await env.values()).toEqual(['Priya', 'sick of the takeover']);
+      expect(says(await env.page())).toEqual({ Fellside: ['(Priya)'] });
     });
 
     it('goes with the last memory there that has it', async () => {

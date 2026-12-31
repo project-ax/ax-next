@@ -633,8 +633,9 @@ export function without(doc: PagesDoc, ids: ReadonlySet<string>, rows: PageRows)
  * "Priya handles the takeover" can be on Priya's memory alone.
  *
  * So in a thing that loses a memory, a sentence goes too when it has a word of
- * that memory that no other one there has. What else it says is written again. A
- * name needs no look of its own: one that still stands has only words of those.
+ * that memory that no other one there has. One for search only doesn't count, as
+ * for names (`nameStands`). What else it says is written again. A name needs no
+ * look of its own: one that still stands has only words of those.
  *
  * Once for each erase. A thing that has already let go of the memory loses
  * nothing, so its writer may come to the same word by itself.
@@ -644,7 +645,7 @@ function withoutTheirWords(doc: PagesDoc, erased: readonly ExportFact[], next: P
   const things = next.things.map((thing) => {
     const lost = new Set(erased.filter(({ id }) => before.get(thing.id)!.has(id)).flatMap(wordsOf));
     // An id can be there without a row: an older version, which doesn't know the document, erased it.
-    const others = allIn(thing).flatMap((id) => rows.all.get(id) ?? []);
+    const others = [...ownIn(thing), ...thing.told].flatMap((id) => rows.all.get(id) ?? []);
     for (const word of others.flatMap(wordsOf)) lost.delete(word);
     const borrowed = thing.sentences.filter(({ text }) => [...tellingWords(text)].some((word) => lost.has(word)));
     return {
