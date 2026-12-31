@@ -760,6 +760,269 @@ describe('what it says it is doing', () => {
   });
 });
 
+describe('someone who may not use the agent any more', () => {
+  const settle = async (): Promise<void> => {
+    for (let n = 0; n < 5; n += 1) await aTurn();
+  };
+
+  it.each(['now', 'visit'] as const)('their %s leaves the state as it was before', async (start) => {
+    const o = office();
+    o.members.delete(BOB);
+    o.worker[start](o.from(BOB));
+    expect(o.worker.state('a')).toBe('working');
+    await settle();
+    expect(o.worker.state('a')).toBe('idle');
+
+    // In line, too.
+    o.worker.now(o.from(ALICE, 'b'));
+    o.worker.now(o.from(CAROL, 'c'));
+    const first = await o.pass(2).then(() => o.passes[0]!);
+    o.worker[start](o.from(BOB));
+    expect(o.worker.state('a')).toBe('working');
+    first.end();
+    await settle();
+    expect(o.worker.state('a')).toBe('idle');
+
+    // And after a stop it is still stopped.
+    o.worker.now(o.from(ALICE));
+    (await o.pass(3)).fail(DOWN);
+    await until(() => o.worker.state('a') === 'stopped');
+    o.clock.ahead += MINUTE;
+    o.worker[start](o.from(BOB));
+    await settle();
+    expect(o.worker.state('a')).toBe('stopped');
+    expect(o.passes).toHaveLength(3);
+  });
+
+  it('can look as often as they like: no pass, no call, and nothing goes on by itself', async () => {
+    vi.useFakeTimers();
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const o = office();
+    o.members.delete(BOB);
+    o.worker.now(o.from(BOB));
+    for (let n = 0; n < 50; n += 1) {
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(o.worker.state('a')).toBe('idle');
+      o.worker.visit(o.from(BOB));
+    }
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(o.resolveCalls).toHaveLength(51);
+    expect(o.passes).toHaveLength(0);
+    expect(o.calls).toHaveLength(0);
+    // The bus has some of its own. An endless one would go off at once.
+    expect(timers.mock.calls.map(([, ms]) => ms)).not.toContain(Number.POSITIVE_INFINITY);
+    expect(vi.getTimerCount()).toBe(0);
+    timers.mockRestore();
+  });
+
+  it("someone else's change still gets its pass, and when it was due", async () => {
+    vi.useFakeTimers();
+    const o = office();
+    o.members.delete(BOB);
+    o.worker.soon(o.from(ALICE));
+    for (let ms = 5000; ms < 5 * MINUTE; ms += 5000) {
+      await vi.advanceTimersByTimeAsync(5000);
+      o.worker.visit(o.from(BOB));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(o.worker.state('a')).toBe('idle');
+    }
+    expect(o.passes).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(o.passes.map(({ user }) => user)).toEqual([ALICE]);
+  });
+
+  it('with several of them after her, too', async () => {
+    const o = office({ quietMs: 5 });
+    o.members.delete(BOB);
+    o.members.delete(CAROL);
+    for (const user of [ALICE, BOB, CAROL]) o.worker.soon(o.from(user));
+    expect((await o.pass(1)).user).toBe(ALICE);
+    expect(o.resolveCalls).toEqual([CAROL, BOB, ALICE]);
+  });
+
+  it('someone who waits in line keeps the place', async () => {
+    const o = office();
+    o.members.delete(BOB);
+    o.worker.now(o.from(ALICE, 'first'));
+    const first = await o.pass(1);
+    o.worker.now(o.from(ALICE, 'a'));
+    o.worker.now(o.from(ALICE, 'behind'));
+    o.worker.now(o.from(CAROL, 'other'));
+    const other = await o.pass(2);
+    o.worker.visit(o.from(BOB, 'a'));
+    first.end();
+    const third = await o.pass(3);
+    expect([third.agent, third.user]).toEqual(['a', ALICE]);
+    third.end();
+    expect((await o.pass(4)).agent).toBe('behind');
+    other.end();
+  });
+
+  it('nor does a second change in line cost the place, when they look after it', async () => {
+    vi.useFakeTimers();
+    const o = office();
+    o.members.delete(BOB);
+    o.worker.now(o.from(ALICE, 'first'));
+    o.worker.now(o.from(CAROL, 'other'));
+    o.worker.soon(o.from(ALICE));
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    o.worker.now(o.from(ALICE, 'behind'));
+    o.worker.soon(o.from(ALICE));
+    o.worker.visit(o.from(BOB));
+    o.passes[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(o.passes.map(({ agent }) => agent)).toEqual(['first', 'other', 'a']);
+  });
+
+  it('a change that comes while they wait in line still waits until it is quiet', async () => {
+    vi.useFakeTimers();
+    const o = office();
+    // An earlier change has had its pass. Its time doesn't count for this one.
+    o.worker.soon(o.from(ALICE));
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    o.passes[0]!.end();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    o.worker.now(o.from(ALICE, 'first'));
+    o.worker.now(o.from(CAROL, 'other'));
+    await vi.advanceTimersByTimeAsync(0);
+    o.members.delete(BOB);
+    o.worker.visit(o.from(BOB));
+    o.worker.soon(o.from(ALICE));
+    o.worker.visit(o.from(BOB));
+    for (const pass of [...o.passes]) pass.end();
+    await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+    expect(o.passes).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(o.passes).toHaveLength(4);
+  });
+
+  it('their change is not counted as quiet time for the next one', async () => {
+    vi.useFakeTimers();
+    const o = office();
+    o.members.delete(BOB);
+    o.worker.soon(o.from(BOB));
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(o.resolveCalls).toEqual([BOB]);
+    o.worker.soon(o.from(ALICE));
+    await vi.advanceTimersByTimeAsync(5 * MINUTE - 1);
+    expect(o.passes).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(o.passes).toHaveLength(1);
+  });
+
+  it('changes nothing about what a visit by someone else would do', async () => {
+    const o = office({ restMs: HOUR });
+    await o.sorted();
+    o.clock.ahead += HOUR;
+    o.members.delete(BOB);
+    o.worker.visit(o.from(BOB));
+    await settle();
+    // Within the rest again: there is nothing to do.
+    o.clock.ahead -= HOUR;
+    o.worker.visit(o.from(ALICE));
+    expect(o.worker.state('a')).toBe('idle');
+  });
+
+  it('what is asked for while they are being refused is not lost', async () => {
+    const o = office();
+    o.members.delete(BOB);
+    o.worker.now(o.from(BOB));
+    // Not answered yet.
+    o.worker.now(o.from(ALICE));
+    expect((await o.pass(1)).user).toBe(ALICE);
+  });
+});
+
+describe('several who ask for the same agent', () => {
+  it('never get two passes at a time, whatever else is asked for', async () => {
+    const o = office();
+    o.worker.now(o.from(BOB));
+    // Nobody has said yet whether Bob may use it.
+    o.worker.now(o.from(ALICE));
+    o.worker.now(o.from(CAROL, 'c'));
+    await o.pass(2);
+    expect(o.passes.map(({ agent, user }) => [agent, user])).toEqual([
+      ['a', BOB],
+      ['c', CAROL],
+    ]);
+  });
+
+  it('go to the end of the line when it has just had a pass', async () => {
+    const o = office();
+    o.worker.now(o.from(ALICE));
+    const first = await o.pass(1);
+    o.worker.now(o.from(ALICE));
+    o.worker.now(o.from(ALICE, 'b'));
+    first.end();
+    expect((await o.pass(2)).agent).toBe('b');
+  });
+
+  it('it has to be quiet after the last change, also when they come during a pass', async () => {
+    vi.useFakeTimers();
+    const o = office({ quietMs: 1000, restMs: 1 });
+    o.worker.now(o.from(ALICE));
+    await vi.advanceTimersByTimeAsync(0);
+    o.worker.soon(o.from(ALICE));
+    await vi.advanceTimersByTimeAsync(1000);
+    o.worker.soon(o.from(ALICE));
+    o.passes[0]!.end();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(o.passes).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(o.passes).toHaveLength(2);
+  });
+
+  it('whoever is free takes it out of the line', async () => {
+    const o = office();
+    o.worker.now(o.from(ALICE, 'first'));
+    await o.pass(1);
+    o.worker.now(o.from(ALICE));
+    expect(o.passes).toHaveLength(1);
+    o.worker.visit(o.from(BOB));
+    expect((await o.pass(2)).user).toBe(BOB);
+  });
+
+  it('one pass is for all who asked before it, and there is no other after it', async () => {
+    vi.useFakeTimers();
+    const o = office();
+    o.worker.soon(o.from(ALICE));
+    o.worker.soon(o.from(BOB));
+    o.worker.now(o.from(CAROL));
+    await vi.advanceTimersByTimeAsync(0);
+    o.passes[0]!.end();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(o.passes.map(({ user }) => user)).toEqual([CAROL]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('when nobody can say who may use it, the others get their turn after the minute', async () => {
+    vi.useFakeTimers();
+    const o = office();
+    const resolve = vi.spyOn(o.bus, 'call').mockRejectedValueOnce(DOWN);
+    o.worker.soon(o.from(ALICE));
+    // It starts at once, and is the one that fails.
+    o.worker.now(o.from(CAROL));
+    o.worker.now(o.from(BOB));
+    await vi.advanceTimersByTimeAsync(0);
+    resolve.mockRestore();
+    expect(o.worker.state('a')).toBe('stopped');
+    await vi.advanceTimersByTimeAsync(MINUTE - 1);
+    expect(o.passes).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(o.passes.map(({ user }) => user)).toEqual([BOB]);
+  });
+
+  it('more to do goes on at once, also when the same person has only chatted since', async () => {
+    const o = office();
+    o.worker.now(o.from(ALICE));
+    const first = await o.pass(1);
+    o.worker.soon(o.from(BOB));
+    o.worker.soon(o.from(ALICE));
+    first.end(true);
+    expect((await o.pass(2)).user).toBe(ALICE);
+  });
+});
+
 describe('when the model does not work', () => {
   it('no key', async () => {
     const c = await company();
@@ -1020,6 +1283,51 @@ describe('what a day allows', () => {
       expect(o.worker.state('a')).toBe('idle');
     }
     expect(o.resolveCalls).toEqual([BOB]);
+  });
+
+  it('on the next day they can start one again, and take one over, without a new change', async () => {
+    const o = office({ callsPerDay: 100, quietMs: 5 });
+    for (const [at, user] of [ALICE, BOB].entries()) {
+      o.worker.now(o.from(user, `of ${user}`));
+      const pass = await o.pass(at + 1);
+      await ask(pass, 100);
+      pass.end();
+    }
+    await o.isOver(2);
+    // Its time comes today, and there is nobody to pay for it.
+    o.worker.soon(o.from(ALICE, 'a'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    o.worker.visit(o.from(ALICE, 'a'));
+    expect(o.worker.state('a')).toBe('idle');
+    expect(o.passes).toHaveLength(2);
+    // Carol has a pass, and one in line that Bob can't take over today.
+    o.worker.now(o.from(CAROL, 'c'));
+    await o.pass(3);
+    o.worker.now(o.from(CAROL, 'b'));
+    o.worker.visit(o.from(BOB, 'b'));
+    expect(o.passes).toHaveLength(3);
+
+    o.clock.ahead += 24 * HOUR;
+    o.worker.visit(o.from(ALICE, 'a'));
+    expect((await o.pass(4)).user).toBe(ALICE);
+    o.worker.visit(o.from(BOB, 'b'));
+    o.passes[3]!.end();
+    const last = await o.pass(5);
+    expect([last.agent, last.user]).toEqual(['b', BOB]);
+  });
+
+  it('a pass in line goes to whoever asked before, when the last one has used up the day', async () => {
+    const o = office({ callsPerDay: 100 });
+    o.worker.now(o.from(ALICE, 'first'));
+    const first = await o.pass(1);
+    o.worker.now(o.from(CAROL, 'other'));
+    await o.pass(2);
+    o.worker.now(o.from(BOB, 'a'));
+    o.worker.now(o.from(ALICE, 'a'));
+    await ask(first, 100);
+    first.end();
+    const third = await o.pass(3);
+    expect([third.agent, third.user]).toEqual(['a', BOB]);
   });
 
   it('a change just before midnight is sorted by whoever made it, when its time has come', async () => {
