@@ -7,7 +7,6 @@ import type {
   AgentAbilitiesRead,
   AgentConnectorsRead,
   AgentRailData,
-  MemoryPages,
 } from '@/lib/workspace-types';
 import type { Answers } from '../lib/answers';
 import { ago, DAY, HOUR } from '../lib/clock';
@@ -181,51 +180,6 @@ export const appsAnswers: Answers = {
     approvals: [],
   } satisfies AgentAppsRead,
   [`GET /api/workspace/agents/${JUNIPER}/connectors`]: connectorsAnswers[`GET /api/workspace/agents/${JUNIPER}/connectors`]!,
-};
-
-const known = (id: string, name: string, days: number, value: string, text?: string): MemoryPages['topics'][number]['things'][number] => ({
-  id: `thing-${id}`,
-  name,
-  over: false,
-  sentences: [{ ...(text !== undefined ? { text } : {}), memories: [{ id: `memory-${id}`, aboutText: name, relation: 'note', value, when: ago(days * DAY), savedBy: 'agent' }] }],
-  more: [],
-});
-
-export const memoryAnswers: Answers = {
-  [`GET /api/workspace/agents/${JUNIPER}/memory/pages`]: {
-    shared: true,
-    canChange: true,
-    sorting: 'idle',
-    total: 5,
-    unsorted: 0,
-    topics: [
-      {
-        id: 'projects',
-        name: 'Projects',
-        things: [
-          known('launch', 'Scheduling page', 3, 'launches on December 18', 'The scheduling page goes live on December 18.'),
-          known('price', 'Price of the scheduling page', 5, 'not final until Ines signs it off', 'The price isn’t final until Ines signs it off.'),
-          known(
-            'offsite',
-            'Offsite',
-            9,
-            'needs a room for forty people, step-free access, a kitchen we can use ourselves, and a train station within a twenty-minute walk',
-          ),
-        ],
-        told: [],
-      },
-      {
-        id: 'people',
-        name: 'People',
-        things: [
-          known('support', 'Support inbox', 21, 'Theo in the morning and Noor in the afternoon', 'Theo answers support in the morning, and Noor in the afternoon.'),
-          known('tone', 'Emails', 2, 'short, with no exclamation marks', 'Sam likes short emails with no exclamation marks.'),
-        ],
-        told: [],
-      },
-    ],
-    forgotten: [],
-  } satisfies MemoryPages,
 };
 
 const provided = (defaultRoutineId: string, name: string, state: Partial<AgentDefaultState> = {}): AgentDefaultState => ({
