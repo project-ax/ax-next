@@ -407,6 +407,13 @@ describe('search', () => {
     expect(listed('Found').map((one) => one.textContent)).toEqual(['Fellside note: renews in MarchCustomers and partners']);
   });
 
+  it('so does a day to come: that is what it is about, not when it was noted', async () => {
+    finds({ ...renewal, when: '2027-02-26T00:00:00.000Z' }, row('x1', 'has a sore back', { aboutText: 'you', when: '2027-02-26T00:00:00.000Z' }));
+    await show();
+    await search('March');
+    expect(listed('Found').map((one) => one.textContent)).toEqual(['Fellside note: renews in MarchCustomers and partners', 'Note: has a sore back']);
+  });
+
   it('what the agent said itself has its topic, and no thing to forget', async () => {
     finds(advice);
     await show();

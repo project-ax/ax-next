@@ -7,8 +7,9 @@
  * A memory came out of a conversation, so it is only ever drawn as text.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type RefObject } from 'react';
-import { Button, formatTimestamp, FormDialog, Inline, List, ListRow, Notice, Stack, Text, TextArea, Timestamp } from '@project-ax/ui';
+import { Button, FormDialog, Inline, List, ListRow, Notice, Stack, Text, TextArea } from '@project-ax/ui';
 import { HttpError } from '@/lib/http';
+import { memoryDate } from '@/lib/memory-date';
 import { useLandOnOutcome } from './MemoryCorrection';
 import {
   MEMORY_BASED_ON,
@@ -27,6 +28,7 @@ import {
   memoryOrigin,
 } from './memory-copy';
 import { clip, memoryText } from './memory-text';
+import { MemoryDay } from './MemoryDay';
 
 export interface MemoryTarget {
   /** What is there now: the field starts with it. */
@@ -204,13 +206,14 @@ function Origins({ target: { text, memories } }: { target: MemoryTarget }) {
   const [first] = memories;
   if (first === undefined) return null;
   if (memories.length === 1 && memoryText(first) === text) {
+    const date = memoryDate(first.when);
     return (
       <Text role="meta">
         {memoryOrigin(first)}
-        {formatTimestamp(first.when) !== null && (
+        {date !== null && (
           <>
             {' · '}
-            <Timestamp value={first.when} />
+            <MemoryDay date={date} />
           </>
         )}
       </Text>
@@ -220,9 +223,10 @@ function Origins({ target: { text, memories } }: { target: MemoryTarget }) {
     <Stack gap="xs">
       <Text role="meta">{MEMORY_BASED_ON}</Text>
       <List label={MEMORY_BASED_ON}>
-        {memories.map((row) => (
-          <ListRow key={row.id} title={clip(memoryText(row), 200)} meta={<Timestamp value={row.when} />} />
-        ))}
+        {memories.map((row) => {
+          const date = memoryDate(row.when);
+          return <ListRow key={row.id} title={clip(memoryText(row), 200)} {...(date !== null && { meta: <MemoryDay date={date} /> })} />;
+        })}
       </List>
     </Stack>
   );

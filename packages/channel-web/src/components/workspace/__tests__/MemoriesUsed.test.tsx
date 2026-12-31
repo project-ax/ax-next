@@ -204,6 +204,12 @@ describe('MemoriesUsed', () => {
     expect(await screen.findByText('From a chat')).toBeInTheDocument();
   });
 
+  it('a day to come leaves just the source: that is what it is about, not when it was noted', async () => {
+    render(<Memories used={used([{ ...tea, when: '2999-02-26T00:00:00.000Z' }])} />);
+    open();
+    expect(await screen.findByText('From a chat')).toBeInTheDocument();
+  });
+
   it('a memory closed since the answer says so, and can’t be pressed', async () => {
     render(
       <Memories used={used([{ ...boston, closedSince: 'replaced' }, { ...tea, closedSince: 'retracted' }])} />,

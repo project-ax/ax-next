@@ -24,6 +24,7 @@ import { ReplyIcon } from '@/composites/ReplyIcon';
 import { canManageAgent } from '@/lib/agent-sharing';
 import { returnFocusToConsentRegion, takeResolutionFocus } from '@/lib/consent-focus';
 import { useKeepsChat } from '@/lib/kept-chat';
+import { memoryDateText } from '@/lib/memory-date';
 import { PageCovered } from '@/lib/page-covered';
 import { MemoryFixesContext, saveFix, useFixLedger } from '@/lib/use-conversation-memory';
 import { workspaceApi } from '@/lib/workspace-api';
@@ -33,7 +34,7 @@ import { MemoryReceipt, useMemoryReceipt, useSayUndoFailed, type MemoryReceiptSt
 import { MemoryDialog } from './MemoryDialog';
 import { MEMORIES_USED, MEMORY_USED_SINCE, memoryUsedDetail, REPLY_MEMORY_LABEL, replyMemoryWord, type MemoryUsedSinceKind } from './memory-copy';
 import { memoryText } from './memory-text';
-import { formatTimestamp, List, ListRow, Popover, Stack, StatusBadge, Text } from '@project-ax/ui';
+import { List, ListRow, Popover, Stack, StatusBadge, Text } from '@project-ax/ui';
 
 // Nothing under this list has to be read again after an undo: it is what the answer USED, which nothing done later
 // rewrites.
@@ -184,7 +185,7 @@ export function MemoriesUsed({
                       wrapTitle
                       // The landing for focus after an Undo (TASK-651).
                       titleRef={receipt.rowRef(row.id)}
-                      meta={memoryUsedDetail(row, formatTimestamp(row.when) ?? '')}
+                      meta={memoryUsedDetail(row, memoryDateText(row.when))}
                       // The receipt under a row says the same, and more.
                       trailing={since !== undefined && i !== about && <StatusBadge tone="neutral">{MEMORY_USED_SINCE[since]}</StatusBadge>}
                       below={i === about ? said : undefined}

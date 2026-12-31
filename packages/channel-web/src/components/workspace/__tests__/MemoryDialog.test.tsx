@@ -461,6 +461,21 @@ describe('what it came from', () => {
     expect(within(dialog()).getByText('From a chat')).toBeInTheDocument();
   });
 
+  it('a day to come is what it is about, not when it was noted', () => {
+    show({ ...one, memories: [{ ...boston, when: '2999-02-26T00:00:00.000Z' }] });
+    expect(within(dialog()).getByText('From a chat')).toBeInTheDocument();
+  });
+  it('a day without a time is that day, wherever one is', () => {
+    show({ ...one, memories: [{ ...boston, when: '2020-02-26T00:00:00.000Z' }] });
+    expect(within(dialog()).getByText('From a chat · Feb 26, 2020')).toBeInTheDocument();
+  });
+  it('several, one of them about a day to come: nothing under that one', () => {
+    show({ ...two, memories: [boston, { ...move, when: '2999-02-26T00:00:00.000Z' }] });
+    const [first, second] = within(within(dialog()).getByRole('list')).getAllByRole('listitem');
+    expect(first).toHaveTextContent('Sep 1');
+    expect(second!.textContent).toBe('You want to move to Denver');
+  });
+
   it('several: each with its date', () => {
     show(two);
     const list = within(dialog()).getByRole('list', { name: 'What this is based on' });

@@ -5,11 +5,12 @@
  * What a line says came out of a conversation, or is a model's words about one, so it is only ever drawn as text.
  */
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
-import { AsyncState, Button, Disclosure, formatTimestamp, List, ListRow, Notice, Section, Stack, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button, Disclosure, List, ListRow, Notice, Section, Stack } from '@project-ax/ui';
 import { takeResolutionFocus } from '@/lib/consent-focus';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { keyboardIsClaimed } from '@/lib/focus-when-ready';
 import { HttpError } from '@/lib/http';
+import { memoryDate, type MemoryDate } from '@/lib/memory-date';
 import { lineKey, type MemoryRow } from '@/lib/memory-pages';
 import type { MemoryPagesRead, MemoryRowChange } from '@/lib/use-memory-pages';
 import type { MemoryPages, PageMemory } from '@/lib/workspace-types';
@@ -27,6 +28,7 @@ import {
   memoryUndoLabel,
 } from './memory-copy';
 import { clip, memoryText } from './memory-text';
+import { MemoryDay } from './MemoryDay';
 
 type Thing = MemoryPages['topics'][number]['things'][number];
 
@@ -36,8 +38,8 @@ export interface Line {
   memories: readonly MemoryRow[];
   /** What can be forgotten together with it, and the row that says so then. */
   whole?: { id: string; name: string; key: string } | undefined;
-  /** Under a memory shown as it is: where it is, and when it was noted. */
-  under?: { topic?: string | undefined; when: string } | undefined;
+  /** Under a memory shown as it is: where it is, and its date. */
+  under?: { topic: string | undefined; date: MemoryDate | null } | undefined;
 }
 
 export const sentenceLine = ({ text, memories }: Thing['sentences'][number], whole?: Line['whole']): Line => ({
@@ -49,7 +51,7 @@ export const memoryLine = (memory: MemoryRow, over?: { topic?: string | undefine
   text: memoryText(memory),
   memories: [memory],
   whole: over?.whole,
-  under: { topic: over?.topic, when: memory.when },
+  under: { topic: over?.topic, date: memoryDate(memory.when) },
 });
 
 interface Lines {
@@ -177,18 +179,20 @@ function LineRow({ line }: { line: Line }) {
       title={text}
       wrapTitle
       {...(canChange && { titleRef: change?.canUndo ? outcome : words, onOpen: () => open(key, shown) })}
-      {...(line.under !== undefined && change === undefined && { meta: <Under {...line.under} /> })}
+      {...(line.under !== undefined && change === undefined && { meta: whatIsUnder(line.under) })}
       {...(change?.canUndo && undoParts(memoryUndoFixLabel(text), change, undo))}
     />
   );
 }
 
-function Under({ topic, when }: NonNullable<Line['under']>) {
+/** Nothing at all when there is nothing to say: a row with an empty line under it is taller. */
+function whatIsUnder({ topic, date }: NonNullable<Line['under']>): ReactNode {
+  if (date === null) return topic;
   return (
     <>
       {topic}
-      {topic !== undefined && formatTimestamp(when) !== null && ' · '}
-      <Timestamp value={when} />
+      {topic !== undefined && ' · '}
+      <MemoryDay date={date} />
     </>
   );
 }
