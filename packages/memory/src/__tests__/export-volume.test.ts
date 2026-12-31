@@ -5,8 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MEMORY_FACTS_EXPORT_ROOT } from '@ax/sandbox-protocol';
 
 import { factsPath, type FactsPath } from '../export-paths.js';
+import { asExported, holdsAny, searchExport, SEARCH_WORK_LIMIT } from '../export-render.js';
+import { escapeStatementText } from '../render.js';
 import {
   memoryMountSpec,
+  removeAgentFiles,
+  removeFilesHolding,
   syncFactsVolume,
   validateVolumeConfig,
   volumeAgentKey,
@@ -239,5 +243,201 @@ describe('syncFactsVolume', () => {
     await syncFactsVolume(volume, 'agent-2', desired);
     expect(agentFactsDir('agent-1')).not.toBe(agentFactsDir('agent-2'));
     await expect(stat(join(agentFactsDir('agent-2'), 'profile.md'))).resolves.toBeDefined();
+  });
+});
+
+/** The search as it was, one value at a time: the answers must not have changed. */
+function heldOneByOne(text: string, value: string): boolean {
+  const written = escapeStatementText(value, Number.POSITIVE_INFINITY);
+  if (written === '') return false;
+  return text.split('\n').some((line) =>
+    ['· ', ': '].some((before) => {
+      const start = `${before}${written}`;
+      for (let at = line.indexOf(start); at >= 0; at = line.indexOf(start, at + 1)) {
+        const rest = line.slice(at + start.length);
+        if (rest === '' || rest.startsWith(' (')) return true;
+      }
+      return false;
+    }),
+  );
+}
+
+// Words that cut a line into as many pieces as it can be cut into. They can come from any memory.
+const manyCuts = `- a · b · ${': ('.repeat(2730)}`;
+/** One value of each length from a third of a value's most to all of it, none of them in a file. */
+const manyLengths = Array.from({ length: 5000 }, (_, i) => 'q'.repeat(3000 + i));
+
+describe('holdsAny', () => {
+  const holds = (text: string, ...values: string[]): boolean => holdsAny(text, asExported(values));
+
+  it.each([
+    ['a journal line', '- 1 Jun 2026 · lives in · Seattle'],
+    ['a closed one', '- 1 Jun 2026 · lives in · Seattle (until 2 Jun 2026)'],
+    ['a profile line', '- lives_in: Seattle (noted June 2026)'],
+    ['a bare profile line', '- lives_in: Seattle'],
+    ['one among others', '# x\n\n- a · b · Tacoma\n- a · b · Seattle\n'],
+  ])('finds the value in %s', (_what, text) => {
+    expect(holds(text, 'Seattle')).toBe(true);
+    expect(holds(text, 'Spokane', 'Seattle')).toBe(true);
+  });
+
+  it.each([
+    ['a longer value', '- 1 Jun 2026 · likes · Seattle Mariners', 'Seattle'],
+    ['a number inside another', '- 1 Jun 2026 · has · 15 people', '5'],
+    ['a word in the label', '- 1 Jun 2026 · Seattle · Mariners', 'Seattle'],
+    ['a heading', '## Seattle', 'Seattle'],
+    ['a value that escapes to nothing', '- a · b · ', '\u0000'],
+  ])('not in %s', (_what, text, value) => {
+    expect(holds(text, value)).toBe(false);
+  });
+
+  it('finds it as the export writes it', () => {
+    expect(holds('- a · b · two lines', 'two\nlines')).toBe(true);
+  });
+
+  it('answers as the search for one value at a time did', () => {
+    // A fixed seed, so a failure shows again. The pieces are what the line forms are made of.
+    let seed = 1;
+    const random = (n: number): number => (seed = (seed * 48271) % 2147483647) % n;
+    const pieces = ['a', 'b', '5', ' ', ' ', '· ', ': ', ' (', ')', '(', '·', ':', '\n', '\t', '|', '\\', '\u0000'];
+    const some = (most: number): string => Array.from({ length: random(most + 1) }, () => pieces[random(pieces.length)]).join('');
+    let found = 0;
+    for (let round = 0; round < 3000; round += 1) {
+      const text = some(30);
+      const values = Array.from({ length: 1 + random(3) }, () => some(5));
+      // Half of them made to be there, or nearly all answers would be no.
+      const line = round % 2 === 0 ? `\n- x · ${escapeStatementText(values[0]!, Number.POSITIVE_INFINITY)}${some(3)}` : '';
+      const expected = values.some((value) => heldOneByOne(text + line, value));
+      expect(searchExport(text + line, asExported(values)).work).toBeLessThan(SEARCH_WORK_LIMIT);
+      if (expected) found += 1;
+      expect({ text: text + line, values, held: holds(text + line, ...values) }).toEqual({
+        text: text + line,
+        values,
+        held: expected,
+      });
+    }
+    expect(found).toBeGreaterThan(300);
+    expect(found).toBeLessThan(2700);
+  });
+
+  it('finds a value that only shares its length with the others in the file', () => {
+    const text = '- a · b · Renton (noted June 2026)\n- a · b · Tacoma';
+    expect(holds(text, 'Tacoma')).toBe(true);
+    expect(holds(text, 'Yakima')).toBe(false);
+  });
+
+  it('cuts out only the pieces that are as long as an erased value', () => {
+    // 2,731 places a piece can start at and 3.7 million it can end at, and one value of the longest kind.
+    const found = searchExport(manyCuts, asExported(['q'.repeat(8192)]));
+    expect(found.held).toBe(false);
+    // What is left is the looking: cutting each piece out would be thousands of times this.
+    expect(found.work).toBeLessThan(5_000_000);
+  });
+
+  it('gives up at a fixed amount of work, and answers that the file holds one', () => {
+    const found = searchExport(manyCuts, asExported(manyLengths));
+    expect(found.held).toBe(true);
+    // It stops at the piece that went over.
+    expect(found.work).toBeGreaterThan(SEARCH_WORK_LIMIT);
+    expect(found.work).toBeLessThan(SEARCH_WORK_LIMIT + 10_000);
+  });
+
+  it('counts the places a piece starts at too, or a line of nothing else would cost nothing', () => {
+    expect(searchExport('· '.repeat(1000), asExported(['q'])).work).toBeGreaterThanOrEqual(1000);
+    const found = searchExport(': '.repeat(SEARCH_WORK_LIMIT + 1000), asExported(['q']));
+    expect(found).toEqual({ held: true, work: SEARCH_WORK_LIMIT + 1 });
+  });
+
+  it('counts the work of the whole file, not of each line', () => {
+    const one = searchExport(manyCuts, asExported(['q'.repeat(8192)])).work;
+    const lines = Array.from({ length: Math.ceil(SEARCH_WORK_LIMIT / one) + 1 }, () => manyCuts).join('\n');
+    expect(searchExport(lines, asExported(['q'.repeat(8192)])).held).toBe(true);
+  });
+
+  it('stays far from that for a large ordinary file and many values it does not hold', () => {
+    // Exports have no cap on rows. This is 2 MB, far more than a month's journal
+    // holds, and 3,000 erased values of 300 lengths.
+    const text = Array.from(
+      { length: 25_000 },
+      (_, i) => `- 1 Jun 2026 · likes · Tinderbox number ${i} and a few words (until 2 Jun 2026)`,
+    ).join('\n');
+    expect(text.length).toBeGreaterThan(2_000_000);
+    const values = Array.from({ length: 3000 }, (_, i) => `Quillfern ${'x'.repeat(i % 300)}`);
+    const found = searchExport(text, asExported(values));
+    expect(found.held).toBe(false);
+    expect(found.work).toBeLessThan(SEARCH_WORK_LIMIT / 2);
+  });
+});
+
+describe('removing what is exported', () => {
+  const line = (value: string): string => `- 1 Jun 2026 · likes · ${value}\n`;
+  const put = async (agentId: string, name: string, text: string): Promise<string> => {
+    const path = join(agentFactsDir(agentId), name);
+    await mkdir(join(path, '..'), { recursive: true });
+    await writeFile(path, text);
+    return path;
+  };
+  const there = (path: string): Promise<boolean> =>
+    stat(path).then(
+      () => true,
+      () => false,
+    );
+
+  it('deletes each file that holds one of the values, a leftover too, and no other', async () => {
+    const gone = [
+      await put('agent-1', 'profile.md', line('Quillfern')),
+      await put('agent-1', 'user/2026-06.md', line('Marrowgate')),
+      await put('agent-1', '.export-abc.tmp', line('Quillfern')),
+    ];
+    const kept = [await put('agent-1', 'recent.md', line('Tinderbox')), await put('agent-2', 'profile.md', line('Quillfern'))];
+    await removeFilesHolding(volume, 'agent-1', ['Quillfern', 'Marrowgate']);
+    for (const path of gone) expect(await there(path)).toBe(false);
+    for (const path of kept) expect(await there(path)).toBe(true);
+  });
+
+  it('deletes a file that would take too long to search', async () => {
+    const path = await put('agent-1', 'user/2026-06.md', manyCuts);
+    await removeFilesHolding(volume, 'agent-1', manyLengths);
+    expect(await there(path)).toBe(false);
+  });
+
+  it('makes nothing for an agent, or a volume, with no files', async () => {
+    await removeFilesHolding(volume, 'agent-1', ['x']);
+    await removeAgentFiles(volume, 'agent-1');
+    await removeFilesHolding({ ...volume, hostRoot: join(dir, 'absent') }, 'agent-1', ['x']);
+    await removeAgentFiles({ ...volume, hostRoot: join(dir, 'absent') }, 'agent-1');
+    expect(await there(join(dir, volumeAgentKey('agent-1')))).toBe(false);
+    expect(await there(join(dir, 'absent'))).toBe(false);
+  });
+
+  it.each([
+    ['removeFilesHolding', () => removeFilesHolding(volume, 'agent-1', ['Quillfern'])],
+    ['removeAgentFiles', () => removeAgentFiles(volume, 'agent-1')],
+  ])('%s refuses a symlink, and follows none', async (_name, remove) => {
+    const outside = join(dir, 'outside.md');
+    await writeFile(outside, line('Quillfern'));
+    const kept = await put('agent-1', 'profile.md', line('Quillfern'));
+    await symlink(outside, join(agentFactsDir('agent-1'), 'recent.md'));
+    await expect(remove()).rejects.toThrow(/symlink|refuses/);
+    expect(await there(outside)).toBe(true);
+    expect(await there(kept)).toBe(true);
+  });
+
+  it.each([
+    ['removeFilesHolding', () => removeFilesHolding(volume, 'agent-1', ['Quillfern'])],
+    ['removeAgentFiles', () => removeAgentFiles(volume, 'agent-1')],
+  ])("%s refuses an agent folder that is another's", async (_name, remove) => {
+    const theirs = await put('agent-2', 'profile.md', line('Quillfern'));
+    await symlink(join(dir, volumeAgentKey('agent-2')), join(dir, volumeAgentKey('agent-1')));
+    await expect(remove()).rejects.toThrow(/refuses/);
+    expect(await there(theirs)).toBe(true);
+  });
+
+  it("removes a deleted agent's folder whole, and no other", async () => {
+    await put('agent-1', 'about/v-x.md', line('Quillfern'));
+    const theirs = await put('agent-2', 'profile.md', line('Quillfern'));
+    await removeAgentFiles(volume, 'agent-1');
+    expect(await there(join(dir, volumeAgentKey('agent-1')))).toBe(false);
+    expect(await there(theirs)).toBe(true);
   });
 });

@@ -39,6 +39,12 @@ export interface ExportFact {
    * Anything but `'user'` counts as not the person.
    */
   sourceRole?: string;
+  /**
+   * Whose the row is and who could see it, as a scan says it. For the notes
+   * kept of an erased row (`forgotten-notes.ts`): never rendered.
+   */
+  ownerUserId?: string;
+  audience?: string;
 }
 
 const PROVENANCES = new Set(['extracted', 'agent', 'human']);
@@ -105,6 +111,82 @@ export function validateExportRows(scanned: readonly ExportFact[]): void {
  */
 function subjectText(about: string, labels: ReadonlyMap<string, string>): string {
   return escapeStatementText(labels.get(about) ?? about, UNBOUNDED);
+}
+
+/** Values as the export writes them, prepared once for any number of files. */
+export interface ExportedValues {
+  written: ReadonlySet<string>;
+  /** How long they are: nothing of another length is worth cutting out of a line. */
+  lengths: ReadonlySet<number>;
+  longest: number;
+}
+
+export function asExported(values: readonly string[]): ExportedValues {
+  const written = new Set<string>();
+  const lengths = new Set<number>();
+  let longest = 0;
+  for (const value of values) {
+    const text = escapeStatementText(value, UNBOUNDED);
+    if (text === '') continue;
+    written.add(text);
+    lengths.add(text.length);
+    longest = Math.max(longest, text.length);
+  }
+  return { written, lengths, longest };
+}
+
+/** What one file may cost to search: about 1 for a place a piece starts at, 1 for a piece looked at and 1 for a character cut out. */
+export const SEARCH_WORK_LIMIT = 16_000_000;
+
+/**
+ * Whether an exported file holds one of these values: a line has it as written,
+ * after `· ` or `: ` and up to the end of the line or ` (`. So "5" is not found
+ * in "15 people". The erase goes by this to delete a file (`export-volume.ts`).
+ *
+ * The line is cut at those places and each piece looked up, so that the time
+ * doesn't grow with the number of values: every memory forgotten before the
+ * first sweep comes due at once.
+ *
+ * The words come from memories, and some make a line that cuts into millions of
+ * pieces, which would hold the host up. So one file gets a fixed amount of work.
+ * Past it the answer is yes: the file is then deleted and written again at the
+ * next change or session, while a no could leave an erased value in it.
+ *
+ * The line forms are {@link statementLine}'s and the profile's in
+ * {@link buildProfile}. Change one of them and this has to change with it, or
+ * an erased value stays in the files.
+ */
+export function searchExport(text: string, values: ExportedValues): { held: boolean; work: number } {
+  let work = 0;
+  if (values.written.size === 0) return { held: false, work };
+  for (const line of text.split('\n')) {
+    // Where a piece may end. Found once: looking again from each start would be uncounted work.
+    const ends: number[] = [];
+    for (let at = line.indexOf(' ('); at >= 0; at = line.indexOf(' (', at + 1)) ends.push(at);
+    ends.push(line.length);
+    for (const before of ['· ', ': ']) {
+      let first = 0;
+      for (let at = line.indexOf(before); at >= 0; at = line.indexOf(before, at + 1)) {
+        work += 1;
+        if (work > SEARCH_WORK_LIMIT) return { held: true, work };
+        const start = at + before.length;
+        while (ends[first]! < start) first += 1;
+        for (let i = first; i < ends.length; i += 1) {
+          const length = ends[i]! - start;
+          if (length > values.longest) break;
+          const cut = values.lengths.has(length);
+          work += cut ? 1 + length : 1;
+          if (work > SEARCH_WORK_LIMIT) return { held: true, work };
+          if (cut && values.written.has(line.slice(start, ends[i]))) return { held: true, work };
+        }
+      }
+    }
+  }
+  return { held: false, work };
+}
+
+export function holdsAny(text: string, values: ExportedValues): boolean {
+  return searchExport(text, values).held;
 }
 
 function statementLine(

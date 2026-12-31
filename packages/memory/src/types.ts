@@ -286,7 +286,8 @@ export interface MemoryCorrectOutput {
  *   `withoutRetractedTwins`). Undo brings them back, and so does a note the
  *   person asks the agent to save.
  *
- * The rows stay in the store as `closure: 'forgotten'`, for Undo and History.
+ * The rows stay in the store as `closure: 'forgotten'`, for Undo and History,
+ * until the daily sweep erases them after 30 days (`erase.ts`).
  */
 export interface MemoryForgetInput {
   ids: string[];
@@ -333,7 +334,7 @@ export interface MemoryUnforgetOutput {
  * memory the Fix saved (what `memory:correct` returned); `restore` is the
  * memory that was fixed (what `memory:correct` was given as `id`).
  *
- * Undo takes the new memory back (it stays in History as forgotten) and puts
+ * Undo takes the new memory back (it is then forgotten like any other) and puts
  * the fixed one back exactly as it was: same id, same "who saved it", and not
  * "replaced" or "never right" any more — whichever answer the Fix gave. It is
  * not `memory:unforget`: a memory an "It changed" Fix replaced was never
@@ -350,7 +351,8 @@ export interface MemoryUncorrectInput {
 /**
  * `undone` is true when this call took the Fix back. False means there was
  * nothing to undo — the new memory is no longer in effect (a second Undo, a
- * retry after a lost response, a second tab) or the caller may not touch it.
+ * retry after a lost response, a second tab), the fixed one has been erased
+ * (then the new one stays in effect), or the caller may not touch it.
  * No oracle: an out-of-scope id and a missing one both read `false`.
  */
 export interface MemoryUncorrectOutput {

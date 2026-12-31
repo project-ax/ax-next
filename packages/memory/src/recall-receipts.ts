@@ -1,8 +1,10 @@
 import { PluginError, type AgentContext, type HookBus } from '@ax/core';
 
 import { PLUGIN_NAME } from './plugin-name.js';
+import { inWriteOrder } from './write-order.js';
 import { conversationOf } from './conversation.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
+import { eachSnapshot, isRecord, newSnapshotSweep, type Snapshot, type SnapshotSweep } from './snapshots.js';
 import type {
   MemoryRecallInput,
   MemoryRecallOutput,
@@ -19,6 +21,8 @@ import type {
  * Version 1 receipts represented retrieval, so they cannot establish usage.
  */
 
+export { inWriteOrder };
+
 export const MEMORY_RECALL_RECEIPTS_HOOK = 'memory:recall-receipts';
 
 /** Emitted (warn) when recording or annotating a receipt fails. Never carries statement text. */
@@ -32,6 +36,11 @@ export const MAX_STATUS_SUBJECTS = 10;
 export const MAX_CONVERSATION_ID_CHARS = 256;
 
 const STORED_VERSION = 2;
+
+/** Version 1 is never shown, and still holds the words of what it recorded. */
+const ERASABLE_VERSIONS = [1, STORED_VERSION];
+
+const RECEIPTS_PREFIX = 'memory:recall-receipts:';
 
 interface StoredReceipt extends MemoryRecallReceipt {
   recallId?: string;
@@ -47,7 +56,45 @@ interface StoredReceipts {
 }
 
 export function recallReceiptsKey(conversationId: string): string {
-  return `memory:recall-receipts:${conversationId}`;
+  return `${RECEIPTS_PREFIX}${conversationId}`;
+}
+
+/** `snapshot` without the statements with these ids, or `undefined` when it has none. */
+function withoutStatements(snapshot: Snapshot, ids: ReadonlySet<string>): Snapshot | undefined {
+  let changed = false;
+  const receipts = (snapshot.receipts as unknown[]).flatMap((receipt) => {
+    if (!isRecord(receipt) || !Array.isArray(receipt.statements)) return [receipt];
+    const statements = (receipt.statements as unknown[]).filter(
+      (s) => !(isRecord(s) && isString(s.id) && ids.has(s.id)),
+    );
+    if (statements.length === receipt.statements.length) return [receipt];
+    changed = true;
+    return statements.length > 0 ? [{ ...receipt, statements }] : [];
+  });
+  return changed ? { ...snapshot, receipts } : undefined;
+}
+
+/** Take erased rows out of this agent's receipts, in every conversation. */
+export async function dropFromReceipts(
+  bus: HookBus,
+  ctx: AgentContext,
+  agentId: string,
+  ids: ReadonlySet<string>,
+  sweep: SnapshotSweep = newSnapshotSweep(),
+): Promise<void> {
+  const kind = { prefix: RECEIPTS_PREFIX, versions: ERASABLE_VERSIONS, list: 'receipts', agentId };
+  await eachSnapshot(bus, ctx, kind, (snapshot) => withoutStatements(snapshot, ids), sweep);
+}
+
+/** Delete every receipt of an agent that is gone. */
+export async function deleteReceipts(
+  bus: HookBus,
+  ctx: AgentContext,
+  agentId: string,
+  sweep: SnapshotSweep = newSnapshotSweep(),
+): Promise<void> {
+  const kind = { prefix: RECEIPTS_PREFIX, versions: ERASABLE_VERSIONS, list: 'receipts', agentId };
+  await eachSnapshot(bus, ctx, kind, () => null, sweep);
 }
 
 export function hasStorage(bus: HookBus): boolean {
@@ -137,31 +184,6 @@ export function warn(ctx: AgentContext, stage: 'record' | 'status' | 'changes', 
     stage,
     errorName: err instanceof Error ? err.name : typeof err,
   });
-}
-
-const writeQueues = new WeakMap<HookBus, Map<string, Promise<unknown>>>();
-
-/**
- * Run `action` after every earlier write of `key` on this bus, so two
- * read-modify-writes never read the same old value. One queue per bus, so two
- * hosts in one process never wait on each other.
- */
-export async function inWriteOrder<T>(
-  bus: HookBus,
-  key: string,
-  action: () => Promise<T>,
-): Promise<T> {
-  let tails = writeQueues.get(bus);
-  if (tails === undefined) {
-    tails = new Map();
-    writeQueues.set(bus, tails);
-  }
-  const previous = tails.get(key) ?? Promise.resolve();
-  const work = previous.catch(() => {}).then(action);
-  tails.set(key, work);
-  try { return await work; } finally {
-    if (tails.get(key) === work) tails.delete(key);
-  }
 }
 
 interface RecallReceiptRecorder {

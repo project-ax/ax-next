@@ -1,5 +1,6 @@
 import { PluginError } from '@ax/core';
-import { TABLE } from './schema.js';
+import { sql } from 'kysely';
+import { TABLE, INFINITY_SENTINEL } from './schema.js';
 import { agentScopeKeyForAgentId } from './agent-scope-key.js';
 import type { FactsDatabase } from './closure.js';
 
@@ -26,6 +27,41 @@ const PLUGIN_NAME = '@ax/memory-facts-postgres';
 export async function deleteFactsForKey(store: FactsDatabase, agentKey: string): Promise<number> {
   const out = await store.deleteFrom(TABLE).where('agent_key', '=', agentKey).executeTakeFirst();
   return Number(out.numDeletedRows);
+}
+
+/**
+ * `memory:facts:erase`: delete these rows of one partition for good, open ones
+ * excepted, and change no other row. Returns the ids erased, in the caller's
+ * order, each once.
+ *
+ * Nothing is re-settled, on purpose. A row an erased one had closed keeps its
+ * `valid_end` and its `closed_by`, which now names no row, and
+ * `resettleSlotGroups` reads that as an end it must not lift. Re-deriving here
+ * would open an old value on its own, weeks after anybody did anything.
+ *
+ * One statement is one transaction, and the open-row check is part of it, so an
+ * Undo that committed after the caller chose its ids is respected. `RETURNING`
+ * is the authority on what went.
+ *
+ * Postgres keeps a deleted row's bytes in its page, and in its write-ahead log,
+ * until vacuum and later writes overwrite them. There is no per-statement
+ * overwrite to ask for: here the row is gone from every query at once, and the
+ * bytes follow.
+ */
+export async function eraseFactsById(
+  db: FactsDatabase,
+  agentKey: string,
+  ids: readonly string[],
+): Promise<string[]> {
+  const deleted = await db
+    .deleteFrom(TABLE)
+    .where('agent_key', '=', agentKey)
+    .where('valid_end', '<>', sql.lit(INFINITY_SENTINEL))
+    .where('id', 'in', [...ids])
+    .returning('id')
+    .execute();
+  const gone = new Set(deleted.map((row) => row.id));
+  return [...new Set(ids)].filter((id) => gone.has(id));
 }
 
 /**

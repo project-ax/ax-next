@@ -838,7 +838,7 @@ describe('MemorySurface', () => {
     expect(
       // The dialog now names the memory first ("“Boston” — …"), so the disclosure is a substring of its description.
       await screen.findByText(
-        /This memory will be removed from active results for the team\. It stays in History, and past conversations do not change\./,
+        /This memory will be removed from active results for the team\. It stays in History for 30 days, then it's erased for good\. Past conversations do not change\./,
       ),
     ).toBeInTheDocument();
   });
@@ -862,7 +862,7 @@ describe('MemorySurface', () => {
     fireEvent.click(await memoryAction('Forget: Boston'));
     expect(
       await screen.findByText(
-        /This memory will be removed from active results\. It stays in History, and past conversations do not change\./,
+        /This memory will be removed from active results\. It stays in History for 30 days, then it's erased for good\. Past conversations do not change\./,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/for the team/)).toBeNull();
@@ -878,7 +878,7 @@ describe('MemorySurface', () => {
     fireEvent.click(await memoryAction('Forget: Boston'));
     expect(
       await screen.findByText(
-        /This memory will be removed from active results\. It stays in History, and past conversations do not change\./,
+        /This memory will be removed from active results\. It stays in History for 30 days, then it's erased for good\. Past conversations do not change\./,
       ),
     ).toBeInTheDocument();
   });

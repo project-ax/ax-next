@@ -63,7 +63,16 @@
 import { isPersonSubject } from './audience.js';
 import { statesNegation } from './negation.js';
 import { isClaim } from './outside-text.js';
-import { isForgotten, isRetracted, sameValue } from './profile.js';
+import {
+  PROVENANCE_RANK,
+  isForgotten,
+  isRetracted,
+  rementionedSlotRows,
+  retractedRementionRows,
+  sameValue,
+  selectProfileRows,
+  type ProfileRow,
+} from './profile.js';
 import { PENDING_SLOT, deriveSlot } from './slots.js';
 
 /** Provenance tiers that suppress an extracted twin. */
@@ -100,6 +109,11 @@ export interface PriorRow extends TwinCandidate {
   closedBy?: string;
   /** Closed by a person's "it was never right" (TASK-624) — see {@link hasRetractedTwin}. */
   neverTrue?: boolean;
+  // What else decides whether memory shows a row. Read by `goneForGood` only.
+  id?: string;
+  sourceRole?: string;
+  audience?: string;
+  ownerUserId?: string;
 }
 
 /**
@@ -113,11 +127,11 @@ function words(text: string): string[] {
   return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
-/** The identity-bearing words of a value, minus the given ones. */
-function valueWords(value: string, exclude: ReadonlySet<string>): Set<string> {
+/** The identity-bearing words of a value. */
+function valueWords(value: string): Set<string> {
   const out = new Set<string>();
   for (const w of words(value)) {
-    if (STOPWORDS.has(w) || exclude.has(w)) continue;
+    if (STOPWORDS.has(w)) continue;
     if (w.length < 2 && !/^\p{N}$/u.test(w)) continue;
     out.add(w);
   }
@@ -127,7 +141,7 @@ function valueWords(value: string, exclude: ReadonlySet<string>): Set<string> {
 /** An extracted statement restating an agent- or human-saved `prior` row. */
 export function isTwin(statement: TwinCandidate, prior: PriorRow): boolean {
   if (typeof prior.provenance !== 'string' || !HIGHER_TIERS.has(prior.provenance)) return false;
-  return sameFact(statement, prior);
+  return sameFact(wordsOf(statement), wordsOf(prior));
 }
 
 /**
@@ -147,14 +161,26 @@ export function findActiveExtractedTwin<T extends PriorRow>(
   note: TwinCandidate,
   prior: readonly T[],
 ): T | undefined {
-  return prior.find((p) => p.provenance === 'extracted' && p.until === undefined && sameFact(note, p));
+  const said = wordsOf(note);
+  return prior.find((p) => p.provenance === 'extracted' && p.until === undefined && sameFact(said, wordsOf(p)));
+}
+
+/** What the twin rule compares of a row. `valueWords` still has the words the label carries. */
+type Words = Pick<ForgottenNote, 'about' | 'relation' | 'label'> & { valueWords: string[] };
+
+function wordsOf(row: TwinCandidate, hide: Hide = plain): Words {
+  return {
+    about: hide('about', row.about),
+    relation: relationOf(row, hide),
+    label: hideAll(contextWords(row), hide),
+    valueWords: hideAll(valueWords(saidIn(row)), hide),
+  };
 }
 
 /** Same subject, same relation key, shared value words — the tier-blind core. */
-function sameFact(statement: TwinCandidate, prior: TwinCandidate): boolean {
+function sameFact(statement: Words, prior: Words): boolean {
   if (statement.about !== prior.about) return false;
-  const key = relationKey(statement.relation);
-  if (key === '' || key !== relationKey(prior.relation)) return false;
+  if (statement.relation === '' || statement.relation !== prior.relation) return false;
   return sharesValue(statement, prior);
 }
 
@@ -185,10 +211,10 @@ function saidIn(row: TwinCandidate, app: RegExp = APP_MESSAGE): string {
 }
 
 /** The shared-value-words half of the rule, for two rows about one subject. */
-function sharesValue(statement: TwinCandidate, prior: TwinCandidate): boolean {
-  const exclude = new Set([...contextWords(statement), ...contextWords(prior)]);
-  const mine = valueWords(saidIn(statement), exclude);
-  const theirs = valueWords(saidIn(prior), exclude);
+function sharesValue(statement: Words, prior: Words): boolean {
+  const label = new Set([...statement.label, ...prior.label]);
+  const mine = new Set(statement.valueWords.filter((w) => !label.has(w)));
+  const theirs = new Set(prior.valueWords.filter((w) => !label.has(w)));
   let shared = 0;
   for (const w of theirs) if (mine.has(w)) shared += 1;
   // Two shared words — or, when either value has only one, that one. A single
@@ -221,11 +247,16 @@ export function hasActiveTwin(statement: TwinCandidate, prior: readonly PriorRow
  * everything above and `profile.ts`'s `isRetracted` as the one retraction
  * rule. Tier-blind: an extracted row Fixed as never right is as retracted as
  * an agent note. One that only says what is over also counts under another
- * label for its slot ({@link foldInItsSlot}).
+ * label for its slot ({@link inItsSlot}). And one that is `erased` counts like
+ * one that is there.
  */
-export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorRow[]): boolean {
-  const said = foldInItsSlot(statement);
-  return rows.some((row) => isRetracted(row) && (sameFact(statement, row) || sameWithDetail(said, foldInItsSlot(row))));
+export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorRow[], erased?: Forgotten): boolean {
+  return matchesAny(statement, rows.filter(isRetracted), erased, (said, gone) => {
+    const { valueWords } = gone;
+    if (valueWords === undefined) return false; // Forgotten, not never right.
+    if (sameFact(said, { ...gone, valueWords })) return true;
+    return sameWithDetail(inItsSlot(said), inItsSlot(gone), said.commaAddsDetail);
+  });
 }
 
 /*
@@ -237,7 +268,48 @@ export function hasRetractedTwin(statement: TwinCandidate, rows: readonly PriorR
  * the old job title. So those compare the values themselves. Only a
  * slot-less statement about to be LEARNED is matched on words, because its
  * next mention is usually a paraphrase.
+ *
+ * A forgotten row is erased after a while, and what is left is a note: the
+ * parts these rules compare, each one hidden. So the rules never look at text.
+ * They compare two notes, and a row that is still there is one with nothing
+ * hidden. Whatever takes text apart does it before that, in `noteOf`.
  */
+
+/** Turns one piece of text into what a note holds. `kind` keeps a word's hash from matching a value's. */
+export type Hide = (kind: 'about' | 'relation' | 'slot' | 'value' | 'word', text: string) => string;
+
+/** For rows that are still there: they are compared as they are. */
+const plain: Hide = (_kind, text) => text;
+
+/** What a forgotten row leaves behind: enough to know it when it is said again, and no text. */
+export interface ForgottenNote {
+  about: string;
+  /** Empty when the label is nothing but spaces, `_` and `-`. */
+  relation: string;
+  /** The single-valued slot it is in. */
+  slot?: string;
+  /** The slot its label has, when it is in none and its value only says what is over ({@link overSlotOf}). */
+  overSlot?: string;
+  value: string;
+  /** Every part of the value that stands before a detail. `comma`: only where a comma can open one. */
+  fronts: { value: string; comma: boolean }[];
+  /** The value's words and numbers, in order. */
+  words: string[];
+  /** The words its relation and subject already carry. */
+  label: string[];
+  /** What {@link claimsWhatIsGone} compares. No `about` when that is a person who uses the agent. */
+  claim: { words: string[]; about?: string[] };
+  /** Marked never right, not forgotten: {@link hasForgottenTwin} skips it, as it did the row. */
+  neverRight?: true;
+  /** On a never-right one only: the words {@link hasRetractedTwin} compares, those of the label still in. */
+  valueWords?: string[];
+}
+
+/** Forgotten things to compare with, and how their text was hidden. */
+export interface Forgotten {
+  hide: Hide;
+  notes: readonly ForgottenNote[];
+}
 
 /** Slots whose value can't be a list, so what follows a comma is detail. */
 const COMMA_ADDS_DETAIL: ReadonlySet<string> = new Set(['lives_in', 'birthday']);
@@ -247,31 +319,114 @@ function slotOf(row: TwinCandidate): string | undefined {
   return row.slot === PENDING_SLOT ? undefined : row.slot;
 }
 
-/** A row as the Forget rules compare it, worked out once per row. */
-interface Folded {
-  about: string;
-  slot: string | undefined;
-  relation: string;
-  value: string;
+/**
+ * The slot its label has, for a row without one whose value only says what is
+ * over: the observer stores some of those that way (`closingWhatTheyName`), and
+ * decides which only after it has compared them with what was forgotten.
+ */
+function overSlotOf(row: TwinCandidate): string | undefined {
+  if (row.slot !== undefined || !statesNegation(row.value)) return undefined;
+  return deriveSlot(row.relation) ?? undefined;
 }
 
-function fold(row: TwinCandidate): Folded {
+/** Where a detail starts. The punctuation makes it one: "Google" doesn't open "Google DeepMind", nor "$1" "$1,000". */
+const DETAIL = /[,;]\s|\s?\(/;
+const BEFORE_DETAIL = new RegExp(`(?=${DETAIL.source})`, 'g');
+const STARTS_WITH_DETAIL = new RegExp(`^(?:${DETAIL.source})`);
+const STARTS_WITH_BRACKET = /^\s?\(/;
+
+/** The longest value a store takes. A longer front opens nothing, and each one costs a hash of all of it. */
+const LONGEST_VALUE = 8192;
+
+function relationOf(row: TwinCandidate, hide: Hide): string {
+  const key = relationKey(row.relation);
+  return key === '' ? '' : hide('relation', key);
+}
+
+function hideAll(all: Iterable<string>, hide: Hide): string[] {
+  return [...all].map((word) => hide('word', word));
+}
+
+/**
+ * The part of a note that says whether two rows have the same value. Of a row
+ * that is still there, `fronts` is empty: {@link isFrontOf} reads its value.
+ */
+type Folded = Pick<ForgottenNote, 'about' | 'relation' | 'slot' | 'value' | 'fronts'>;
+
+function fold(row: TwinCandidate, hide: Hide = plain): Folded {
+  const slot = slotOf(row);
+  const value = sameValue(row.value);
   return {
-    about: row.about,
-    slot: slotOf(row),
-    relation: relationKey(row.relation),
-    value: sameValue(row.value),
+    about: hide('about', row.about),
+    relation: relationOf(row, hide),
+    ...(slot === undefined ? {} : { slot: hide('slot', slot) }),
+    value: hide('value', value),
+    fronts:
+      hide === plain
+        ? []
+        : [...value.matchAll(BEFORE_DETAIL)]
+            .filter(({ index }) => index > 0 && index <= LONGEST_VALUE)
+            .map(({ index }) => ({
+              value: hide('value', value.slice(0, index)),
+              comma: value[index] === ',' || value[index] === ';',
+            })),
   };
 }
 
 /**
- * The same, with the slot its label has when the value only says what is over:
- * the observer stores some of those without one (`closingWhatTheyName`), and
- * decides which only after it has compared them with what was forgotten.
+ * A row, as the Forget rules compare it. What is said now is made into one too.
+ *
+ * Only for a row that was forgotten or marked never right, and the whole row:
+ * of any other one, or without its `until` and `neverTrue`, the note would
+ * count as forgotten.
+ *
+ * A note outlives its row, and can't be made again. So a change to how text is
+ * taken apart here makes the notes already kept miss what they should know.
  */
-function foldInItsSlot(row: TwinCandidate): Folded {
-  const slot = row.slot === undefined && statesNegation(row.value) ? deriveSlot(row.relation) : null;
-  return fold(slot === null ? row : { ...row, slot });
+export function noteOf(row: PriorRow, hide: Hide): ForgottenNote {
+  const overSlot = overSlotOf(row);
+  return {
+    ...fold(row, hide),
+    ...(overSlot === undefined ? {} : { overSlot: hide('slot', overSlot) }),
+    words: hideAll(parts(row.value), hide),
+    label: hideAll(contextWords(row), hide),
+    claim: {
+      words: hideAll(parts(saidIn(row, APP)), hide),
+      ...(isPersonSubject(row.about) ? {} : { about: hideAll(words(relationKey(row.about)), hide) }),
+    },
+    ...(isRetracted(row) ? { neverRight: true, valueWords: wordsOf(row, hide).valueWords } : {}),
+  };
+}
+
+/** The same, in the slot its label has when the value only says what is over. */
+function inItsSlot(note: ForgottenNote): Folded {
+  return note.overSlot === undefined ? note : { ...note, slot: note.overSlot };
+}
+
+/** A statement, as it compares with notes whose text was hidden the same way. */
+interface Said extends ForgottenNote {
+  valueWords: string[];
+  /** {@link COMMA_ADDS_DETAIL}, hidden. A note doesn't say this about its slot: it would give away which one it is. */
+  commaAddsDetail: ReadonlySet<string>;
+}
+
+/** Whether a statement `matches` one of these rows, or one of the notes left of others. */
+function matchesAny(
+  statement: TwinCandidate,
+  rows: readonly PriorRow[],
+  erased: Forgotten | undefined,
+  matches: (said: Said, gone: ForgottenNote) => boolean,
+): boolean {
+  const saidWith = (hide: Hide): Said => ({
+    ...noteOf(statement, hide),
+    valueWords: wordsOf(statement, hide).valueWords,
+    commaAddsDetail: new Set([...COMMA_ADDS_DETAIL].map((slot) => hide('slot', slot))),
+  });
+  const said = saidWith(plain);
+  if (rows.some((row) => matches(said, noteOf(row, plain)))) return true;
+  if (erased === undefined) return false;
+  const hidden = saidWith(erased.hide);
+  return erased.notes.some((note) => matches(hidden, note));
 }
 
 /** The same slot, or the same relation: `lives in` and `resides_in` are both `lives_in`. */
@@ -282,24 +437,26 @@ function sameQuestion(a: Folded, b: Folded): boolean {
 }
 
 /**
- * Whether `long` is `short` and then some detail: "Seattle" opens "Seattle,
- * Washington" and "Seattle (WA)". The punctuation is what makes it detail:
- * "Google" doesn't open "Google DeepMind", nor "$1" "$1,000".
+ * Whether `short` is one of `long`'s fronts. In a row there is one place to
+ * look, right behind `short`. Going through all of them takes thousands of
+ * steps for some values, and each forgotten row is compared with each closed one.
  */
-function opens(short: string, long: string, detail: RegExp): boolean {
-  return short !== '' && long.startsWith(short) && detail.test(long.slice(short.length));
+function isFrontOf(short: Folded, long: Folded, comma: boolean): boolean {
+  const detail = comma ? STARTS_WITH_DETAIL : STARTS_WITH_BRACKET;
+  if (short.value.length <= LONGEST_VALUE && opens(short.value, long.value, detail)) return true;
+  return long.fronts.some((front) => front.value === short.value && (comma || !front.comma));
 }
 
 /**
- * The same value, give or take the detail after it. In a slot that can hold a
- * list a comma isn't detail: "English" is not "English, Spanish".
+ * The same value, give or take the detail after it: "Seattle" opens "Seattle,
+ * Washington" and "Seattle (WA)". In a slot that can hold a list a comma isn't
+ * detail: "English" is not "English, Spanish".
  */
-function sameWithDetail(a: Folded, b: Folded): boolean {
+function sameWithDetail(a: Folded, b: Folded, commaAddsDetail = COMMA_ADDS_DETAIL): boolean {
   if (!sameQuestion(a, b)) return false;
   const slot = a.slot ?? b.slot;
-  const detail =
-    slot === undefined || COMMA_ADDS_DETAIL.has(slot) ? /^(?:[,;]\s|\s?\()/ : /^\s?\(/;
-  return a.value === b.value || opens(a.value, b.value, detail) || opens(b.value, a.value, detail);
+  const comma = slot === undefined || commaAddsDetail.has(slot);
+  return a.value === b.value || isFrontOf(a, b, comma) || isFrontOf(b, a, comma);
 }
 
 /**
@@ -316,27 +473,328 @@ export function isCopyOf(row: TwinCandidate, named: TwinCandidate): boolean {
   return a.slot !== undefined ? sameWithDetail(a, b) : sameQuestion(a, b) && a.value === b.value;
 }
 
+function addTo<T>(groups: Map<string, T[]>, key: string, one: T): void {
+  const group = groups.get(key);
+  if (group === undefined) groups.set(key, [one]);
+  else group.push(one);
+}
+
+function groupBy<T>(all: readonly T[], keysOf: (one: T) => readonly string[]): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const one of all) for (const key of keysOf(one)) addTo(groups, key, one);
+  return groups;
+}
+
+/** Two rows are about the {@link sameQuestion} when they have one of these in common. */
+function questionsOf({ about, slot, relation }: Folded): string[] {
+  return [
+    ...(slot === undefined ? [] : [JSON.stringify([about, 'slot', slot])]),
+    ...(relation === '' ? [] : [JSON.stringify([about, 'relation', relation])]),
+  ];
+}
+
+/** What says whether one row of a slot ends another there. One marked never right, or forgotten, ends nothing from `upTo` on. */
+interface InSlot {
+  saved: number;
+  when: number;
+  rank: number;
+  upTo: number;
+  forgotten: boolean;
+}
+
+function inSlot(row: PriorRow & { recordedAt: string }): InSlot {
+  return {
+    saved: Date.parse(row.recordedAt),
+    when: Date.parse(row.when ?? ''),
+    rank: PROVENANCE_RANK.get(row.provenance ?? 'extracted') ?? NaN,
+    upTo: row.until === undefined || row.closedBy !== undefined ? Infinity : Date.parse(row.until),
+    forgotten: isForgotten(row),
+  };
+}
+
+/**
+ * Whether `one` ends `row`, by the rules the facts stores settle a slot with
+ * (`settleArrival`): the one saved later is dated the same or later and ranks
+ * the same or higher, or it is the one that ends, at a row dated later that
+ * ranks the same or lower. Nobody can say which of two saved in the same moment
+ * came first, so then both have to hold. A date nobody can read ends nothing.
+ *
+ * Two that one chat pass learned often share their date and rank too. The store
+ * leaves one of them open, and a row is open when it is marked never right. So
+ * that one had ended the other, if the other was replaced.
+ */
+function ends(one: InSlot, row: InSlot): boolean {
+  if (one.saved === row.saved && one.when === row.when && one.rank === row.rank) {
+    const isNeverRight = one.upTo !== Infinity && !one.forgotten;
+    return isNeverRight && row.upTo === Infinity;
+  }
+  return (
+    (one.saved < row.saved || (one.when >= row.when && one.rank >= row.rank)) &&
+    (one.saved > row.saved || (one.when > row.when && one.rank <= row.rank))
+  );
+}
+
+/** From one time up to another. */
+type Span = [from: number, to: number];
+
+/** The same time in all, in order and in as few pieces as it takes. */
+function joined(spans: readonly Span[]): Span[] {
+  const out: Span[] = [];
+  for (const [from, to] of spans.filter(([from, to]) => from < to).sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last === undefined || last[1] < from) out.push([from, to]);
+    else last[1] = Math.max(last[1], to);
+  }
+  return out;
+}
+
+/** Whether one of these holds `at`. They are {@link joined}, so it is the last one that starts by then or none. */
+function holdsTime(spans: readonly Span[], at: number): boolean {
+  let [low, high] = [0, spans.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (spans[middle]![0] <= at) low = middle + 1;
+    else high = middle;
+  }
+  return low > 0 && at < spans[low - 1]![1];
+}
+
+/**
+ * Says of a closed row whether it was already over at some time: from when what
+ * closed it was saved, or from its own `until` if that one is gone. In a slot
+ * the store can link it to a newer row later, so there any other row that ends
+ * it counts as well. One in force has ended it ever since it was saved. One
+ * marked never right did so until then. Its correction then closes the row, but
+ * not if it ranks lower: the row is in use again, and this doesn't see that. One
+ * forgotten did so until then, and counts only if what closes the row now was
+ * saved before that. If not, the row was in use again in between.
+ */
+function overIn<T extends PriorRow & { recordedAt: string }>(whole: readonly T[]): (row: T, at: number) => boolean {
+  const savedAt = new Map(whole.map((row) => [row.id, Date.parse(row.recordedAt)]));
+  const slotKeys = (row: T): string[] => (slotOf(row) === undefined ? [] : [JSON.stringify([row.about, row.slot])]);
+  const slots = new Map([...groupBy(whole, slotKeys)].map(([key, rows]) => [key, rows.map(inSlot)]));
+  const spansOf = (row: T): Span[] => {
+    const since = (row.closedBy === undefined ? undefined : savedAt.get(row.closedBy)) ?? Date.parse(row.until!);
+    const itself = inSlot(row);
+    const enders = slotKeys(row)
+      .flatMap((key) => slots.get(key) ?? [])
+      .filter((one) => ends(one, itself) && (!one.forgotten || since < one.upTo));
+    return joined([[since, Infinity], ...enders.map(({ saved, upTo }): Span => [saved, upTo])]);
+  };
+  // Once per row: a slot can hold many, and each closed one is compared with each forgotten one.
+  const known = new Map<T, Span[]>();
+  return (row, at) => {
+    const spans = known.get(row) ?? spansOf(row);
+    known.set(row, spans);
+    return holdsTime(spans, at);
+  };
+}
+
+/**
+ * For each of these `forgotten` rows, the `closed` ones that hold what it does
+ * and were there, and already over, when it was forgotten. One saved after that
+ * was saved on purpose. One that was still in use is another memory, and nobody
+ * forgot it, also when it says the very same. The `hidden` go along whenever
+ * they were saved.
+ *
+ * Only the `whole` memory says when a row was over ({@link overIn}).
+ */
+function copiesOf<T extends PriorRow & { recordedAt: string }>(
+  forgotten: readonly T[],
+  closed: readonly T[],
+  whole: readonly T[],
+  hidden: ReadonlySet<T> = new Set(),
+): Map<T, T[]> {
+  const wasOver = overIn(whole);
+  const all = groupBy(
+    closed.map((row) => ({ row, value: fold(row), saved: Date.parse(row.recordedAt) })),
+    ({ value }) => questionsOf(value),
+  );
+  return new Map(
+    forgotten.map((gone) => {
+      const [value, at] = [fold(gone), Date.parse(gone.until!)];
+      const copies = new Set<T>();
+      for (const { row, saved, value: other } of questionsOf(value).flatMap((question) => all.get(question) ?? [])) {
+        if (!sameWithDetail(other, value)) continue;
+        if (hidden.has(row) || (saved <= at && wasOver(row, at))) copies.add(row);
+      }
+      return [gone, [...copies]];
+    }),
+  );
+}
+
 /**
  * The REPLACED rows that still hold a value the person forgot. The engine
  * can't close a replaced row again, so the export leaves these out
- * (`export-render.ts`), and a Forget that re-opens one closes it. A row saved
- * after the Forget was saved on purpose, and stays.
+ * (`export-render.ts`), and a Forget that re-opens one closes it.
  */
 export function replacedCopiesOfForgotten<T extends PriorRow & { recordedAt: string }>(
   rows: readonly T[],
 ): Set<T> {
-  const forgotten = rows
-    .filter(isForgotten)
-    .map((row) => ({ ...fold(row), at: Date.parse(row.until!) }));
+  const forgotten = rows.filter(isForgotten);
   if (forgotten.length === 0) return new Set();
-  return new Set(
-    rows.filter((row) => {
-      if (row.closedBy === undefined) return false;
-      const mine = fold(row);
-      const saved = Date.parse(row.recordedAt);
-      return forgotten.some((f) => saved <= f.at && sameWithDetail(mine, f));
-    }),
+  const replaced = rows.filter((row) => row.closedBy !== undefined);
+  return new Set([...copiesOf(forgotten, replaced, rows).values()].flat());
+}
+
+/**
+ * The rows an erase takes: forgotten at or before `cutoff`, and their closed
+ * copies ({@link copiesOf}). Those saved before that Forget, and of the later
+ * ones those memory hides as never right: what a person saves on purpose is
+ * never hidden that way. Never an open row, nor one forgotten later, which has
+ * its own time to run.
+ *
+ * Whose the copies are doesn't matter: on a shared agent they are other
+ * people's, and on any other such a row is one nobody can see.
+ *
+ * An erase never changes what memory shows. A copy can be all that hides an
+ * open row with its value, and no read looks at notes. Then that Forget and its
+ * copies stay for now, and it's for a later erase to look again. So it wants
+ * whole rows: `id`, `sourceRole`, `audience` and `ownerUserId` decide what is
+ * shown, and to whom.
+ */
+export function goneForGood<T extends PriorRow & { recordedAt: string }>(rows: readonly T[], cutoff: string): T[] {
+  const latest = Date.parse(cutoff);
+  const due = rows.filter((row) => isForgotten(row) && Date.parse(row.until!) <= latest);
+  const closed = rows.filter((row) => row.until !== undefined && !isForgotten(row));
+  const copies = copiesOf(due, closed, rows, retractedRementionRows(rows, rows));
+  // A Forget, its copies and what they hide are all about one subject.
+  const subjects = groupBy(rows, (row) => [row.about]);
+  const gone = new Set<T>();
+  for (const [about, forgotten] of groupBy(due, (row) => [row.about])) {
+    for (const row of goneTogether(forgotten, copies, readsOf(subjects.get(about)!))) gone.add(row);
+  }
+  return rows.filter((row) => gone.has(row));
+}
+
+/** The `due` Forgets of one subject that can go, with their copies: all of them, or else as many as change nothing. */
+function goneTogether<T extends PriorRow>(
+  due: readonly T[],
+  copies: ReadonlyMap<T, readonly T[]>,
+  reads: ReadonlyMap<T, ReadonlySet<Read<T>>>,
+): Set<T> {
+  const staying = new Set<T>();
+  for (;;) {
+    // A copy of one that stays does too, also when another one could take it.
+    const kept = new Set([...staying].flatMap((row) => copies.get(row)!));
+    const going = due
+      .filter((row) => !staying.has(row))
+      .map((row) => ({ row, takes: [row, ...copies.get(row)!.filter((copy) => !kept.has(copy))] }));
+    const all = new Set(going.flatMap(({ takes }) => takes));
+    if (showsTheSame(reads, all, all)) return all;
+    // One at a time then, each on top of those before it. One that stays keeps
+    // copies the others counted on, so after that they are all looked at again.
+    const taken = new Set<T>();
+    const before = staying.size;
+    for (const { row, takes } of going) {
+      const more = new Set(takes.filter((one) => !taken.has(one)));
+      for (const one of more) taken.add(one);
+      if (showsTheSame(reads, taken, more)) continue;
+      for (const one of more) taken.delete(one);
+      staying.add(row);
+    }
+    if (staying.size === before) return taken;
+  }
+}
+
+/** One slot, as one reader gets it: what `profile.ts` shows is decided slot by slot, from the rows that were read. */
+interface Read<T> {
+  rows: T[];
+  byValue: Map<string, T[]>;
+  /** By the row it closed: the one that said the same again. That doesn't make it a value of the past. */
+  saidAgain: Map<T, T>;
+  /** What it shows while all of them are there, once that was asked. */
+  shows?: ReadonlySet<PriorRow>[];
+}
+
+/** Who gets to read a row: whoever reads all of them, or its owner's only. In a shared channel either gets the shared ones. */
+function readersOf(row: PriorRow): string[] {
+  const readers = row.ownerUserId === undefined ? ['all'] : ['all', `owner ${row.ownerUserId}`];
+  return row.audience === 'shared' ? readers.flatMap((reader) => [reader, `shared, ${reader}`]) : readers;
+}
+
+/** For each of a subject's `rows`, the reads where it decides what is shown. In no slot, that is only by having closed another. */
+function readsOf<T extends PriorRow>(rows: readonly T[]): Map<T, Set<Read<T>>> {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const reads = new Map<string, Read<T>>();
+  const decidesIn = new Map(rows.map((row) => [row, new Set<Read<T>>()]));
+  for (const row of rows) {
+    if (row.slot === undefined) continue;
+    const value = sameValue(row.value);
+    const closer = row.closedBy === undefined ? undefined : byId.get(row.closedBy);
+    const again = closer !== undefined && sameValue(closer.value) === value ? closer : undefined;
+    for (const reader of readersOf(row)) {
+      const key: string = JSON.stringify([row.slot, reader]);
+      const read: Read<T> = reads.get(key) ?? { rows: [], byValue: new Map(), saidAgain: new Map() };
+      reads.set(key, read);
+      read.rows.push(row);
+      addTo(read.byValue, value, row);
+      decidesIn.get(row)!.add(read);
+      if (again === undefined || !readersOf(again).includes(reader)) continue;
+      read.saidAgain.set(row, again);
+      decidesIn.get(again)!.add(read);
+    }
+  }
+  return decidesIn;
+}
+
+/**
+ * Whether memory shows the same without the rows that are `gone`, given that
+ * it does with the last ones, `more`, still there.
+ *
+ * Working out what a slot shows takes all of its rows, and there can be
+ * thousands of Forgets to try. So that is only for when something is no longer
+ * said of a value: as long as another row says it too, nothing changes.
+ */
+function showsTheSame<T extends PriorRow>(
+  reads: ReadonlyMap<T, ReadonlySet<Read<T>>>,
+  gone: ReadonlySet<T>,
+  more: ReadonlySet<T>,
+): boolean {
+  const changed = new Map<Read<T>, Set<string>>();
+  for (const row of more) {
+    for (const read of reads.get(row) ?? []) {
+      changed.set(read, (changed.get(read) ?? new Set()).add(sameValue(row.value)));
+    }
+  }
+  return [...changed].every(
+    ([read, values]) =>
+      [...values].every(
+        (value) => saidOf(value, read, (row) => gone.has(row)) === saidOf(value, read, (row) => gone.has(row) && !more.has(row)),
+      ) || readsTheSame(read, gone),
   );
+}
+
+/**
+ * All that closed rows say of a value, as far as `profile.ts` goes by it: never
+ * right, replaced, or only said again. A rule there that goes by anything else
+ * of a closed row needs it here too.
+ */
+function saidOf<T extends PriorRow>(value: string, read: Read<T>, isGone: (row: T) => boolean): string {
+  const said = new Set<string>();
+  for (const row of read.byValue.get(value) ?? []) {
+    if (row.until === undefined || isForgotten(row) || isGone(row)) continue;
+    const again = read.saidAgain.get(row);
+    const closed = row.closedBy === undefined ? '' : again !== undefined && !isGone(again) ? 'said again' : 'replaced';
+    said.add(isRetracted(row) ? `never right ${closed}` : closed);
+  }
+  return [...said].sort().join();
+}
+
+/** Whether this read hides the same rows without the ones that are `gone`, open and closed, and picks the same one. */
+function readsTheSame<T extends PriorRow>(read: Read<T>, gone: ReadonlySet<T>): boolean {
+  const showing = (isLeft: (row: T) => boolean): ReadonlySet<PriorRow>[] => {
+    const rows = read.rows.filter(isLeft);
+    const history = [...rows, ...[...read.saidAgain.values()].filter(isLeft)];
+    return [
+      rementionedSlotRows(rows, history),
+      retractedRementionRows(rows, history),
+      new Set(selectProfileRows(rows as readonly (T & ProfileRow)[], 1, history)),
+    ];
+  };
+  read.shows ??= showing(() => true);
+  const after = showing((row) => !gone.has(row));
+  return read.rows.every((row) => gone.has(row) || read.shows!.every((some, i) => some.has(row) === after[i]!.has(row)));
 }
 
 /** A number, or a word with the sign it ends in. A dash after a longer word is punctuation. */
@@ -350,13 +808,12 @@ const WORD =
  * can be the point: a last word ("alerts on", "Hepatitis A") and one in
  * capitals ("Series A round", "IT department").
  */
-function parts(value: string, exclude: ReadonlySet<string>): string[] {
+function parts(value: string): string[] {
   const plain = value.replace(/(?<=\p{N})(?:,(?=\p{N})|(?:st|nd|rd|th)\b)/giu, '');
   const all = plain.match(WORD) ?? [];
   return all
     .filter((w, i) => i === all.length - 1 || /^\p{Lu}+$/u.test(w) || !STOPWORDS.has(w.toLowerCase()))
-    .map((w) => w.toLowerCase())
-    .filter((w) => !exclude.has(w));
+    .map((w) => w.toLowerCase());
 }
 
 /** Whether `long` has every one of `short`'s words, in the same order. */
@@ -373,7 +830,7 @@ function holds(long: readonly string[], short: readonly string[]): boolean {
  * one of them. Anywhere else another order can be news, so `holds` goes by it.
  */
 export function oneWithinTheOther(a: string, b: string): boolean {
-  const [x, y] = [new Set(parts(a, new Set())), new Set(parts(b, new Set()))];
+  const [x, y] = [new Set(parts(a)), new Set(parts(b))];
   const [few, many] = x.size <= y.size ? [x, y] : [y, x];
   return few.size > 0 && [...few].every((word) => many.has(word));
 }
@@ -388,9 +845,9 @@ export function oneWithinTheOther(a: string, b: string): boolean {
  * Stricter than the twin rule above, because nothing said in chat overrules
  * it. What it misses is a rewording, and the person can forget that too.
  */
-function oneHoldsTheOther(a: TwinCandidate, b: TwinCandidate): boolean {
-  const context = new Set([...contextWords(a), ...contextWords(b)]);
-  const [x, y] = [parts(a.value, context), parts(b.value, context)];
+function oneHoldsTheOther(a: ForgottenNote, b: ForgottenNote): boolean {
+  const context = new Set([...a.label, ...b.label]);
+  const [x, y] = [a.words.filter((w) => !context.has(w)), b.words.filter((w) => !context.has(w))];
   return holds(x, y) || holds(y, x);
 }
 
@@ -404,30 +861,52 @@ const SAME_SENTENCE_WORDS = 4;
  * benchmark's chats brought 49 in 100 forgotten memories back, and this makes
  * it 21. So one must hold the other, and the shorter be most of the longer.
  */
-function sameSentence(a: TwinCandidate, b: TwinCandidate): boolean {
+function sameSentence(a: ForgottenNote, b: ForgottenNote): boolean {
   if (a.about !== b.about) return false;
-  const [x, y] = [parts(a.value, new Set()), parts(b.value, new Set())];
-  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  const [short, long] = a.words.length <= b.words.length ? [a.words, b.words] : [b.words, a.words];
   if (short.length < SAME_SENTENCE_WORDS || short.length < 0.6 * long.length) return false;
   return holds(long, short);
 }
 
+/** Whether what is `said` now is this forgotten thing again. */
+function saysAgain(said: Said, forgotten: ForgottenNote): boolean {
+  if (sameWithDetail(said, forgotten, said.commaAddsDetail)) return true;
+  if (sameWithDetail(inItsSlot(said), inItsSlot(forgotten), said.commaAddsDetail)) return true;
+  if (said.slot !== undefined || forgotten.slot !== undefined) return false;
+  if (sameSentence(said, forgotten)) return true;
+  return sameQuestion(said, forgotten) && oneHoldsTheOther(said, forgotten);
+}
+
 /**
- * Whether `statement` restates a row the person FORGOT, in any conversation
- * the caller read. The observer drops such a statement whoever said it: see
+ * Whether `statement` restates something the person FORGOT, in any
+ * conversation the caller read: a row that is still there, or one that is
+ * `erased`. The observer drops such a statement whoever said it: see
  * `observer.ts`'s `withoutRetractedTwins`.
  */
-export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorRow[]): boolean {
-  const said = fold(statement);
-  const saidInItsSlot = foldInItsSlot(statement);
-  return rows.some((row) => {
-    if (!isForgotten(row)) return false;
-    const forgotten = fold(row);
-    if (sameWithDetail(said, forgotten) || sameWithDetail(saidInItsSlot, foldInItsSlot(row))) return true;
-    if (said.slot !== undefined || forgotten.slot !== undefined) return false;
-    if (sameSentence(statement, row)) return true;
-    return sameQuestion(said, forgotten) && oneHoldsTheOther(statement, row);
-  });
+export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorRow[], erased?: Forgotten): boolean {
+  return matchesAny(
+    statement,
+    rows.filter(isForgotten),
+    erased,
+    (said, gone) => gone.neverRight !== true && saysAgain(said, gone),
+  );
+}
+
+/**
+ * Whether `statement` is a value in a slot that was marked NEVER right and is
+ * erased since. Its row hid what repeated it, on every read. No read looks at
+ * notes, so whoever writes has to ask.
+ */
+export function wasNeverRight(statement: TwinCandidate, erased: Forgotten | undefined): boolean {
+  if (erased === undefined) return false;
+  const said = fold(statement, erased.hide);
+  return (
+    said.slot !== undefined &&
+    erased.notes.some(
+      (note) =>
+        note.neverRight === true && note.about === said.about && note.slot === said.slot && note.value === said.value,
+    )
+  );
 }
 
 /**
@@ -444,23 +923,26 @@ export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorR
  * what somebody else said.
  *
  * The rows are read once, not once per claim: an agent can have thousands.
- * What app a forgotten claim came from is no part of what it said.
+ * What app a forgotten claim came from is no part of what it said. Those that
+ * are `erased` count like the ones still there.
  */
-export function claimsWhatIsGone(rows: readonly PriorRow[]): (claim: TwinCandidate) => boolean {
-  const none: ReadonlySet<string> = new Set();
-  const gone = rows
-    .filter((row) => isForgotten(row) || isRetracted(row))
-    .map((row) => ({
-      value: parts(saidIn(row, APP), none),
-      about: isPersonSubject(row.about) ? undefined : words(relationKey(row.about)),
-    }))
-    .filter(({ value }) => value.length > 0);
+export function claimsWhatIsGone(rows: readonly PriorRow[], erased?: Forgotten): (claim: TwinCandidate) => boolean {
+  const stored: Forgotten = {
+    hide: plain,
+    notes: rows.filter((row) => isForgotten(row) || isRetracted(row)).map((row) => noteOf(row, plain)),
+  };
+  const gone = erased === undefined ? [stored] : [stored, erased];
   return (claim) => {
-    const said = new Set([...parts(saidIn(claim), none), ...words(claim.about)]);
-    return gone.some(
-      ({ value, about }) =>
-        value.every((word) => said.has(word)) && (about === undefined || about.some((word) => said.has(word))),
-    );
+    const all = [...parts(saidIn(claim)), ...words(claim.about)];
+    return gone.some(({ hide, notes }) => {
+      const said = new Set(all.map((word) => hide('word', word)));
+      return notes.some(
+        ({ claim: { words: value, about } }) =>
+          value.length > 0 &&
+          value.every((word) => said.has(word)) &&
+          (about === undefined || about.some((word) => said.has(word))),
+      );
+    });
   };
 }
 
@@ -468,7 +950,16 @@ export function claimsWhatIsGone(rows: readonly PriorRow[]): (claim: TwinCandida
 const FIRST_WORDS_NAME_IT: ReadonlySet<string> = new Set(['works_at', 'name']);
 
 /** What can follow a name without making it another one: "Denver since May", "Denver but visits often". */
-const GOES_ON = /^(?:[,;]\s|\s?\(|\s(?:since|as of|after|because|due|area|with|for|and|or|but)\b)/;
+const GOES_ON = new RegExp(`^(?:${DETAIL.source}|\\s(?:since|as of|after|because|due|area|with|for|and|or|but)\\b)`);
+
+/**
+ * Whether `long` is `short` and then something that fits `after`. The cheap part
+ * first, and `===` rather than `startsWith`, which is slow on two long values
+ * with thousands of characters in common.
+ */
+function opens(short: string, long: string, after: RegExp): boolean {
+  return short !== '' && after.test(long.slice(short.length)) && long.slice(0, short.length) === short;
+}
 
 /**
  * Whether what a statement says is over (`negation.ts`'s `whatIsOver`) is this
@@ -483,7 +974,7 @@ export function namesValue(named: string, value: string, slot: string): boolean 
   const stored = sameValue(value).replace(/^(?:an?|the) /, '');
   if (named === stored || opens(stored, named, GOES_ON)) return true;
   if (!COMMA_ADDS_DETAIL.has(slot) && /[,;/&]|\s(?:and|or)\s/.test(stored)) return false;
-  return opens(named, stored, FIRST_WORDS_NAME_IT.has(slot) ? /^\s/ : /^(?:[,;]\s|\s?\()/);
+  return opens(named, stored, FIRST_WORDS_NAME_IT.has(slot) ? /^\s/ : STARTS_WITH_DETAIL);
 }
 
 /**

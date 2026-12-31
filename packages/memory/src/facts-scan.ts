@@ -22,21 +22,22 @@ function invalidReturn(message: string): PluginError {
 }
 
 /**
- * Every row in `scope`, open and closed, page by page. All or nothing: a
- * page that can't be read throws, so nobody acts on half a store.
+ * Every row in `scope`, open and closed, page by page. With `retracted`, only
+ * those somebody took back. All or nothing: a page that can't be read throws,
+ * so nobody acts on half a store.
  *
  * The rows are the engine's word: each reader checks the fields it uses.
  */
 export async function scanFacts(
   bus: HookBus,
   ctx: AgentContext,
-  scope: { ownerUserId?: string },
+  scope: { ownerUserId?: string; retracted?: true },
 ): Promise<ExportFact[]> {
   const rows: ExportFact[] = [];
   const seen = new Set<string>();
   let after: string | undefined;
   for (;;) {
-    const input: { ownerUserId?: string; after?: string; limit: number } = {
+    const input: { ownerUserId?: string; retracted?: true; after?: string; limit: number } = {
       ...scope,
       limit: SCAN_PAGE_LIMIT,
     };

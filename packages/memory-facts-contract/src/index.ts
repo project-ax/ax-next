@@ -26,10 +26,10 @@
 // This file imports `@ax/core` types only — no plugin imports — so the
 // contract itself stays storage-agnostic (Invariant 1).
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import type { TestContext } from 'vitest';
 import { HookBus, makeAgentContext } from '@ax/core';
-import type { Plugin } from '@ax/core';
+import type { AgentContext, Plugin } from '@ax/core';
 
 /**
  * What a backend claims it can do, so ONE contract can hold engines that are
@@ -196,6 +196,11 @@ export interface FactRecord {
    * ("forgotten") apart from a rule-closure ("superseded by that row").
    * A `supersede` with {@link SupersedeInput.by} is a replacement, not a
    * retraction, and sets it to `by`.
+   *
+   * It can name a row that is no longer there: `memory:facts:erase` deletes a
+   * row and leaves the ones it had closed as they were. Such a row still reads
+   * as replaced, and a later replay of its chain may end it earlier than
+   * `until`, never later.
    */
   closedBy?: string;
   /**
@@ -481,15 +486,45 @@ export interface FactScanInput {
   ownerUserId?: string;
   after?: string;
   limit?: number;
+  /** Only rows somebody took back: closed, with no row that replaced them. */
+  retracted?: true;
 }
 
 export interface ScannedFactRecord extends FactRecord {
   recordedAt: string;
+  /**
+   * Whose the row is, as recorded. A scan says it because the daily sweep acts
+   * as no person, and what it keeps of an erased row must count exactly where
+   * the row did. It stays inside the host: nothing that answers a page or an
+   * agent passes it on.
+   */
+  ownerUserId?: string;
 }
 
 export interface FactScanOutput {
   statements: ScannedFactRecord[];
   nextAfter?: string;
+}
+
+/**
+ * `memory:facts:erase`: delete closed rows for good. There is no undo.
+ *
+ * An open row is never deleted, and each backend checks that inside its own
+ * transaction. No other row changes: nothing is re-derived, so a row that an
+ * erased one had closed stays closed, then and when its chain is replayed
+ * later. A replay may end it earlier, under a row that is still there, and then
+ * the erased row's end is forgotten: should that newer closer be retracted, the
+ * row can open again. That takes a later, back-dated arrival first, and is the
+ * one exception. "For good" means the text itself is gone from the store, not merely
+ * unreachable through the hooks.
+ */
+export interface EraseInput {
+  ids: string[];
+}
+
+/** The ids that are gone. An open row, an unknown id and another agent's id are left out. */
+export interface EraseOutput {
+  erased: string[];
 }
 
 export interface SupersedeInput {
@@ -720,6 +755,8 @@ export interface ReinstateOutput extends ResettleOutcome {
  *    includes "already reverted"), or `id` equals `restore`, nothing else is
  *    touched and every list in the answer is empty. That is what makes a
  *    second revert a no-op and a foreign `id` a refusal with no oracle.
+ *    The same when `restore` names no row in that scope. O can have been
+ *    erased, 30 days after a Forget, and without it N is all that is left.
  * 2. O is re-opened, as the same row with its own provenance, iff N closed it
  *    (`closedBy: N`) or it is a never-true retraction. A plain Forget of O
  *    (retracted without `neverTrue`) is NOT re-opened: that is not something
@@ -5032,6 +5069,98 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         spy.mockRestore();
       });
 
+      it('says whose a row is, as recorded, and nothing for a row with no owner', async () => {
+        const owned = await recordOne({
+          about: 'user:u',
+          relation: 'noted',
+          value: 'owned',
+          when: JAN,
+          ownerUserId: 'owner-alice',
+        });
+        const free = await recordOne({ about: 'user:u', relation: 'noted', value: 'free', when: JAN });
+        const rows = new Map((await scanAll()).map((r) => [r.id, r]));
+        expect(rows.get(owned.id)!.ownerUserId).toBe('owner-alice');
+        expect('ownerUserId' in rows.get(free.id)!).toBe(false);
+      });
+
+      // Forgotten and never right are "taken back". Open rows and rows that
+      // another row replaced (slot rule or `by`) are not.
+      async function takenBackFixture(ownerUserId?: string) {
+        const own = ownerUserId === undefined ? {} : { ownerUserId };
+        const statement = (value: string, slot?: string, when = JAN): FactStatementInput => ({
+          about: 'user:u',
+          relation: slot ?? 'noted',
+          value,
+          when,
+          ...(slot !== undefined ? { slot } : {}),
+          ...own,
+        });
+        const forgotten = await recordOne(statement('forgotten'));
+        const neverRight = await recordOne(statement('never-right'));
+        const open = await recordOne(statement('open'));
+        const ruled = await recordOne(statement('Austin', 'lives_in'));
+        const winner = await recordOne(statement('Boston', 'lives_in', JUN));
+        const replaced = await recordOne(statement('tea'));
+        const by = await recordOne(statement('coffee'));
+        await supersede([forgotten.id]);
+        await supersedeNeverTrue([neverRight.id]);
+        await bus.call('memory:facts:supersede', makeCtx(), { ids: [replaced.id], by: by.id });
+        return {
+          takenBack: [forgotten.id, neverRight.id].sort(),
+          kept: [open.id, ruled.id, winner.id, replaced.id, by.id],
+        };
+      }
+
+      it('scan({ retracted: true }) returns forgotten and never-right rows, and no open or replaced one', async () => {
+        const { takenBack, kept } = await takenBackFixture();
+        const page = await scan({ retracted: true });
+        expect(page.statements.map((r) => r.id)).toEqual(takenBack);
+        expect(page.nextAfter).toBeUndefined();
+        expect((await scanAll()).map((r) => r.id).sort()).toEqual([...takenBack, ...kept].sort());
+      });
+
+      it('scan({ retracted: true }) pages through them', async () => {
+        const recorded = await record({
+          statements: Array.from({ length: 7 }, (_, i) => ({
+            about: 'user:u',
+            relation: 'noted',
+            value: `fact-${i}`,
+            when: JAN,
+          })),
+        });
+        const gone = recorded.records.slice(0, 5).map((r) => r.id);
+        await supersede(gone);
+
+        const first = await scan({ retracted: true, limit: 2 });
+        expect(first.statements).toHaveLength(2);
+        expect(first.nextAfter).toBe(first.statements[1]!.id);
+        const all = await scanAll({ retracted: true, limit: 2 });
+        expect(all.map((r) => r.id)).toEqual([...gone].sort());
+      });
+
+      it('scan({ retracted: true }) keeps the owner scope', async () => {
+        const mine = await takenBackFixture('u');
+        const theirs = await recordOne({
+          about: 'user:v',
+          relation: 'noted',
+          value: 'theirs',
+          when: JAN,
+          ownerUserId: 'other-owner',
+        });
+        await supersede([theirs.id]);
+        const page = await scan({ retracted: true, ownerUserId: 'u' });
+        expect(page.statements.map((r) => r.id)).toEqual(mine.takenBack);
+      });
+
+      it.each([false, null, 'true'])(
+        'scan({ retracted: true }) refuses false, null and "true": %j',
+        async (retracted) => {
+          await expectCode('invalid-payload', () =>
+            scan({ retracted } as unknown as FactScanInput),
+          );
+        },
+      );
+
       describe('invalid-payload rejection', () => {
         it.each([
           ['ownerUserId empty', { ownerUserId: '' }],
@@ -5706,6 +5835,299 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
     });
 
     // -----------------------------------------------------------------------
+    // memory:facts:erase — closed rows deleted for good. There is no undo.
+    // -----------------------------------------------------------------------
+    describe('memory:facts:erase', () => {
+      async function erase(ids: string[], ctx = makeCtx()): Promise<EraseOutput> {
+        return bus.call<EraseInput, EraseOutput>('memory:facts:erase', ctx, { ids });
+      }
+
+      async function history(ctx = makeCtx()): Promise<FactRecord[]> {
+        return (await recall({ limit: 200, activeOnly: false }, ctx)).statements;
+      }
+
+      function noted(value: string, when = JAN): FactStatementInput {
+        return { about: 'user', relation: 'noted', value, when };
+      }
+
+      function livesIn(value: string, when: string): FactStatementInput {
+        return { about: 'user', relation: 'lives_in', value, when, slot: 'lives_in' };
+      }
+
+      it('erase removes a forgotten row', async () => {
+        const statements = [noted('secret'), noted('kept')];
+        const [secret, kept] = (await record({ batchKey: 'b', statements })).records as [
+          RecordedStatement,
+          RecordedStatement,
+        ];
+        await supersede([secret.id]);
+
+        expect(await erase([secret.id])).toEqual({ erased: [secret.id] });
+
+        expect((await history()).map((r) => r.id)).toEqual([kept.id]);
+        expect((await scan()).statements.map((r) => r.id)).toEqual([kept.id]);
+        expect((await scan({ retracted: true })).statements).toEqual([]);
+        expect((await reread('b', statements)).map((r) => r.id)).toEqual([kept.id]);
+      });
+
+      it('erase refuses an open row', async () => {
+        const open = await recordOne(noted('still true'));
+        expect(await erase([open.id])).toEqual({ erased: [] });
+        expect((await recall({ limit: 10 })).statements.map((r) => r.id)).toEqual([open.id]);
+      });
+
+      it("erase refuses another agent's row", async () => {
+        const theirs = await recordOne(noted('theirs'), makeCtx('agent-b'));
+        await supersede([theirs.id], makeCtx('agent-b'));
+        expect(await erase([theirs.id], makeCtx('agent-a'))).toEqual({ erased: [] });
+        expect((await history(makeCtx('agent-b'))).map((r) => r.id)).toEqual([theirs.id]);
+      });
+
+      it('erase refuses an unknown id', async () => {
+        const open = await recordOne(noted('here'));
+        expect(await erase(['no-such-row'])).toEqual({ erased: [] });
+        expect((await history()).map((r) => r.id)).toEqual([open.id]);
+      });
+
+      it('erase removes a replaced row and leaves its neighbours as they were', async () => {
+        const austin = await recordOne(livesIn('Austin', '2018-01-01T00:00:00.000Z'));
+        const seattle = await recordOne(livesIn('Seattle', '2020-01-01T00:00:00.000Z'));
+        const boston = await recordOne(livesIn('Boston', '2023-01-01T00:00:00.000Z'));
+        const before = await history();
+
+        expect(await erase([seattle.id])).toEqual({ erased: [seattle.id] });
+
+        const after = await history();
+        expect(after).toEqual(before.filter((r) => r.id !== seattle.id));
+        const rows = new Map(after.map((r) => [r.id, r]));
+        expect(rows.get(austin.id)!.until).toBe(seattle.when);
+        expect(rows.get(austin.id)!.closedBy).toBe(seattle.id);
+        expect('until' in rows.get(boston.id)!).toBe(false);
+      });
+
+      // A later change to the chain replays it from the rows that are left. The
+      // erased row is not one of them, so only the end it left behind keeps the
+      // row it had closed from coming back.
+      async function row(id: string): Promise<FactRecord> {
+        return (await history()).find((r) => r.id === id)!;
+      }
+
+      it("a later change to the chain doesn't open what an erased row had ended", async () => {
+        const seattle = await recordOne(livesIn('Seattle', '2020-01-01T00:00:00.000Z'));
+        const boston = await recordOne({
+          ...livesIn('Boston', '2023-01-01T00:00:00.000Z'),
+          provenance: 'human',
+        });
+        const austin = await recordOne(livesIn('Austin', '2018-01-01T00:00:00.000Z'));
+        await erase([seattle.id]);
+        const ended = await row(austin.id);
+        expect(ended.until).toBe(seattle.when);
+
+        await supersede([boston.id]);
+        expect(await row(austin.id)).toEqual(ended);
+        await bus.call('memory:facts:reinstate', makeCtx(), { ids: [boston.id] });
+        expect(await row(austin.id)).toEqual(ended);
+        const pending = await recordOne({
+          ...livesIn('Denver', '2021-01-01T00:00:00.000Z'),
+          slot: PENDING_SLOT,
+        });
+        await reindex({ slots: [{ id: pending.id, slot: 'lives_in' }] });
+        expect(await row(austin.id)).toEqual(ended);
+      });
+
+      it("a person's value stays ended when the erased row was a weaker one", async () => {
+        const seattle = await recordOne(livesIn('Seattle', '2020-01-01T00:00:00.000Z'));
+        const austin = await recordOne({
+          ...livesIn('Austin', '2018-01-01T00:00:00.000Z'),
+          provenance: 'human',
+        });
+        const boston = await recordOne({
+          ...livesIn('Boston', '2023-01-01T00:00:00.000Z'),
+          provenance: 'agent',
+        });
+        await erase([seattle.id]);
+        const ended = await row(austin.id);
+        expect(ended.until).toBe(seattle.when);
+
+        await supersede([boston.id]);
+        await bus.call('memory:facts:reinstate', makeCtx(), { ids: [boston.id] });
+        expect(await row(austin.id)).toEqual(ended);
+      });
+
+      it('a value whose closer was forgotten, not erased, still comes back', async () => {
+        const seattle = await recordOne(livesIn('Seattle', '2020-01-01T00:00:00.000Z'));
+        const boston = await recordOne(livesIn('Boston', '2023-01-01T00:00:00.000Z'));
+        expect((await supersede([boston.id])).resettled).toEqual([seattle.id]);
+        expect('until' in (await row(seattle.id))).toBe(false);
+      });
+
+      it('erase lists each id once, in the order asked', async () => {
+        const recorded = await record({ statements: ['a', 'b', 'c'].map((v) => noted(v)) });
+        const [a, b, c] = recorded.records.map((r) => r.id) as [string, string, string];
+        await supersede([a, b, c]);
+        expect(await erase([c, 'no-such-row', a, c, b, a])).toEqual({ erased: [c, a, b] });
+      });
+
+      it('erase of no ids does nothing', async () => {
+        const row = await recordOne(noted('a'));
+        await supersede([row.id]);
+        expect(await erase([])).toEqual({ erased: [] });
+        expect((await history()).map((r) => r.id)).toEqual([row.id]);
+      });
+
+      it.each([
+        ['ids missing', {}],
+        ['ids not an array', { ids: 'a' }],
+        ['an empty id', { ids: ['a', ''] }],
+        ['an id that is not a string', { ids: [7] }],
+        ['input is null', null],
+      ])('erase rejects %s', async (_label, input) => {
+        await expectCode('invalid-payload', () =>
+          bus.call('memory:facts:erase', makeCtx(), input),
+        );
+      });
+
+      it('erase rejects with store-unavailable once the store is closed', async () => {
+        const close = teardown;
+        teardown = async () => {};
+        await close();
+        await expectCode('store-unavailable', () => erase(['a']));
+      });
+
+      /**
+       * Random histories of record, supersede, replace, revert and reinstate,
+       * from a fixed seed. `step` does one more of those to a history.
+       */
+      function randomHistories() {
+        // Fixed seed (mulberry32): a failure names the history that broke.
+        let state = 0x5eed;
+        const random = (): number => {
+          state = (state + 0x6d2b79f5) | 0;
+          let t = Math.imul(state ^ (state >>> 15), 1 | state);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+        const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
+        const years = ['2018', '2019', '2020', '2021', '2022', '2023'];
+        const provenances: Provenance[] = ['extracted', 'agent', 'human'];
+        // A chain replays in `transaction_time` order. Two records in one
+        // millisecond would replay in random-id order, so give each its own
+        // and the seed builds the same histories every time.
+        vi.useFakeTimers({ toFake: ['Date'] });
+        onTestFinished(() => void vi.useRealTimers());
+        let clock = Date.parse('2024-01-01T00:00:00.000Z');
+
+        /** `second` keeps `when` unique, so no closure turns on an id tie-break. */
+        async function step(ctx: AgentContext, ids: string[], second: number): Promise<void> {
+          const roll = random();
+          if (ids.length < 2 || roll < 0.55) {
+            const slot = pick(['lives_in', 'works_at', undefined]);
+            vi.setSystemTime((clock += 1000));
+            const row = await recordOne(
+              {
+                about: 'user',
+                relation: slot ?? 'noted',
+                value: `v${second}`,
+                when: `${pick(years)}-01-01T00:00:${String(second).padStart(2, '0')}.000Z`,
+                provenance: pick(provenances),
+                ...(slot !== undefined ? { slot } : {}),
+              },
+              ctx,
+            );
+            ids.push(row.id);
+          } else if (roll < 0.7) {
+            await supersede([pick(ids)], ctx);
+          } else if (roll < 0.8) {
+            await bus.call('memory:facts:supersede', ctx, { ids: [pick(ids)], by: pick(ids) });
+          } else if (roll < 0.9) {
+            await bus.call('memory:facts:revert', ctx, { id: pick(ids), restore: pick(ids) });
+          } else {
+            await bus.call('memory:facts:reinstate', ctx, { ids: [pick(ids)] });
+          }
+        }
+
+        async function build(h: number): Promise<{ ctx: AgentContext; ids: string[] }> {
+          const ctx = makeCtx(`history-${h}`);
+          const ids: string[] = [];
+          const steps = 4 + Math.floor(random() * 6);
+          for (let s = 0; s < steps; s++) await step(ctx, ids, s);
+          return { ctx, ids };
+        }
+
+        /** A retracted or replaced row (every row with an end), or none. */
+        function pickClosed(ids: string[], rows: FactRecord[]): string | undefined {
+          // Picked in record order, not recall order, so the seed replays.
+          const closed = ids.filter((id) => rows.some((r) => r.id === id && r.until !== undefined));
+          return closed.length === 0 ? undefined : pick(closed);
+        }
+
+        return { step, build, pickClosed };
+      }
+
+      it('erase changes no other row', { timeout: 300_000 }, async () => {
+        const { build, pickClosed } = randomHistories();
+        for (let h = 0; h < 300; h++) {
+          const { ctx, ids } = await build(h);
+          // One at a time, until no row has an end.
+          for (;;) {
+            const before = await history(ctx);
+            const victim = pickClosed(ids, before);
+            if (victim === undefined) break;
+            expect(await erase([victim], ctx)).toEqual({ erased: [victim] });
+            expect(await history(ctx), `history ${h}`).toEqual(before.filter((r) => r.id !== victim));
+          }
+        }
+      });
+
+      it('what an erased row had ended stays ended as the history goes on', { timeout: 300_000 }, async () => {
+        const { step, build, pickClosed } = randomHistories();
+        let checked = 0;
+        let replaced = 0;
+        for (let h = 0; h < 300; h++) {
+          const { ctx, ids } = await build(h);
+          // Erase rows that closed another, which is what leaves an end behind.
+          const erased = new Set<string>();
+          for (;;) {
+            const rows = await history(ctx);
+            const closers = new Set(rows.map((r) => r.closedBy));
+            const victim = pickClosed(ids.filter((id) => closers.has(id)), rows);
+            if (victim === undefined) break;
+            await erase([victim], ctx);
+            erased.add(victim);
+          }
+
+          // Rows whose `closedBy` names an erased row, as they stand.
+          const held = new Map(
+            (await history(ctx))
+              .filter((r) => r.closedBy !== undefined && erased.has(r.closedBy))
+              .map((r) => [r.id, r]),
+          );
+          for (let s = 0; s < 8; s++) {
+            await step(ctx, ids, 10 + s);
+            const rows = new Map((await history(ctx)).map((r) => [r.id, r]));
+            for (const [id, was] of held) {
+              const now = rows.get(id)!;
+              checked++;
+              if (now.closedBy === was.closedBy) {
+                expect(now.until, `history ${h}`).toBe(was.until);
+                continue;
+              }
+              // A row still there closed it, and earlier. From here the erased
+              // row's end is gone, and retracting that closer can open it: the
+              // contract's one exception. So stop holding this row.
+              expect(now.until !== undefined && now.until < was.until!, `history ${h}`).toBe(true);
+              held.delete(id);
+              replaced++;
+            }
+          }
+        }
+        // Proof the histories produce what this is about.
+        expect(checked).toBeGreaterThan(300);
+        expect(replaced).toBeGreaterThan(0);
+      });
+    });
+
+    // -----------------------------------------------------------------------
     // memory:facts:reinstate — undoing a retraction (TASK-630)
     //
     // The row comes back as the SAME row: same id, same provenance, same
@@ -6334,6 +6756,36 @@ export function runFactsContract(label: string, factory: FactsBackendFactory): v
         expect(after.get(o.id)).toEqual(oBefore);
         expect(after.get(n.id)!.until).toBeDefined();
         expect(await activeIds()).toEqual([]);
+      });
+
+      it.each<[string, (o: string) => Promise<string>]>([
+        [
+          'it was erased',
+          async (o) => {
+            const out = await bus.call<EraseInput, EraseOutput>('memory:facts:erase', makeCtx(), { ids: [o] });
+            expect(out).toEqual({ erased: [o] });
+            return o;
+          },
+        ],
+        ['it never existed', async () => 'no-such-row'],
+        [
+          "it is another owner's",
+          async () => (await recordOne({ ...DENVER, about: 'nina', ownerUserId: 'owner-bob' })).id,
+        ],
+      ])('changes nothing when there is no row to restore: %s', async (_label, restoreFor) => {
+        const artist = { about: 'user', relation: 'likes_artist', ownerUserId: 'owner-alice' };
+        const o = await recordOne({ ...artist, value: 'Khalid', when: JUN });
+        const n = await fixChanged(o.id, { ...artist, value: 'Sade', when: SEP });
+        const restore = await restoreFor(o.id);
+        const before = await rows();
+
+        expect(await revert({ id: n, restore, ownerUserId: 'owner-alice' })).toEqual({
+          reverted: [],
+          restored: [],
+          resettled: [],
+        });
+        expect(await rows()).toEqual(before);
+        expect(await activeIds()).toEqual([n]);
       });
 
       it.each(['extracted', 'agent'] as const)(

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PluginError, type AgentContext, type HookBus, type Plugin } from '@ax/core';
+import { makeAgentContext, PluginError, type AgentContext, type HookBus, type Plugin } from '@ax/core';
 import type {
   RecordInput,
   RecordOutput,
@@ -22,6 +22,8 @@ import type {
   Provenance,
   ReindexInput,
   ReindexOutput,
+  EraseInput,
+  EraseOutput,
   ResolvedSlot,
 } from '@ax/memory-facts-contract';
 import {
@@ -33,6 +35,8 @@ import {
   FTS_TABLE,
   VEC_TABLE,
   INFINITY_SENTINEL,
+  RETRACTED_PREDICATE,
+  rewriteFile,
   type FactRow,
 } from './schema.js';
 import {
@@ -59,7 +63,7 @@ import {
 } from './recall.js';
 import { embedTexts, rerankDocuments, type ProducerRef } from './producers.js';
 import { agentScopeKey } from './agent-scope-key.js';
-import { deleteFactsForKey, purgeFactsForAgentId } from './purge.js';
+import { deleteFactsForKey, eraseFactsById, purgeFactsForAgentId } from './purge.js';
 import type { Database as BetterSqliteDb } from 'better-sqlite3';
 
 const PLUGIN_NAME = '@ax/memory-facts-sqlite';
@@ -68,6 +72,9 @@ const PLUGIN_NAME = '@ax/memory-facts-sqlite';
 // `@ax/memory-strata-index-sqlite`'s MAX_TOP_K — a non-positive limit is a real risk to clamp/reject rather
 // than let through to `LIMIT -1` (unbounded in SQLite).
 const MAX_LIMIT = 200;
+
+/** How long the rewrite after a delete waits for another connection. */
+const REWRITE_BUSY_TIMEOUT_MS = 100;
 
 const PROVENANCES: readonly Provenance[] = ['extracted', 'agent', 'human'];
 
@@ -539,6 +546,7 @@ function validateScanInput(input: FactScanInput): {
   ownerUserId?: string;
   after?: string;
   limit: number;
+  retracted?: true;
 } {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
     throw new PluginError({
@@ -574,9 +582,19 @@ function validateScanInput(input: FactScanInput): {
       message: 'limit must be a positive integer when set',
     });
   }
+  // `true` or absent. Reading `false` or `null` as "no filter" would hand a
+  // caller who sends them the whole memory.
+  if (input.retracted !== undefined && input.retracted !== true) {
+    throw new PluginError({
+      code: 'invalid-payload',
+      plugin: PLUGIN_NAME,
+      message: 'retracted must be true when set',
+    });
+  }
   return {
     ...(input.ownerUserId !== undefined ? { ownerUserId: input.ownerUserId } : {}),
     ...(input.after !== undefined ? { after: input.after } : {}),
+    ...(input.retracted === true ? { retracted: true as const } : {}),
     limit: Math.min(input.limit ?? MAX_LIMIT, MAX_LIMIT),
   };
 }
@@ -786,6 +804,32 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
   // once at init and threaded everywhere instead of being re-derived — or,
   // as it was before, discovered by letting a write fail.
   let vectorExtensionLoaded = false;
+
+  /**
+   * Rewrite the file after rows were deleted, so no older copy of them stays.
+   * Best effort: the rows are already gone, so a busy or full disk must not
+   * report the delete as failed. The file stays unmarked, and the next delete
+   * that removes something, or the next open, rewrites it. A short wait only,
+   * because this call blocks the host.
+   */
+  function rewriteAfterDelete(ctx: AgentContext): void {
+    const failed = rewriteFile(requireDriver(), REWRITE_BUSY_TIMEOUT_MS);
+    if (failed !== undefined) {
+      ctx.logger.warn('memory_facts_rewrite_failed', { reason: failed });
+    }
+  }
+
+  /**
+   * On a host without `sqlite-vec`, a file that has the vector table keeps the
+   * erased rows' vectors, and nothing removes them later: say how many.
+   */
+  function warnIfVectorsKept(ctx: AgentContext, count: number): void {
+    if (vectorExtensionLoaded) return;
+    const table = requireDriver()
+      .prepare(`SELECT 1 FROM sqlite_master WHERE name = ?`)
+      .get(VEC_TABLE);
+    if (table !== undefined) ctx.logger.warn('memory_facts_erase_vectors_kept', { count });
+  }
 
   /**
    * The one legal way to reach the driver from a handler.
@@ -1220,6 +1264,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
         'memory:facts:supersede',
         'memory:facts:reinstate',
         'memory:facts:revert',
+        'memory:facts:erase',
         'memory:facts:clear',
         'memory:facts:reindex',
       ],
@@ -1232,6 +1277,13 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
       const opened = openDatabase(config.databasePath);
       driver = opened.driver;
       vectorExtensionLoaded = opened.vectorExtensionLoaded;
+      if (opened.cleanupFailed !== undefined) {
+        makeAgentContext({
+          sessionId: 'init',
+          agentId: PLUGIN_NAME,
+          userId: 'system',
+        }).logger.warn('memory_facts_old_deletes_not_cleaned', { reason: opened.cleanupFailed });
+      }
 
       // TASK-523 decision 4: one embedding model per `vec0` table. Skipped
       // entirely — nothing read, nothing written — in two cases:
@@ -1538,7 +1590,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
         'memory:facts:scan',
         PLUGIN_NAME,
         async (ctx, input) => {
-          const { ownerUserId, after, limit } = validateScanInput(input);
+          const { ownerUserId, after, limit, retracted } = validateScanInput(input);
           const agentKey = agentScopeKey(ctx);
 
           const rows = inStore('memory:facts:scan', () => {
@@ -1549,6 +1601,9 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
               conditions.push('owner_user_id = ?');
               params.push(ownerUserId);
             }
+            // The sentinel is spliced, not bound: SQLite only uses the partial
+            // index `idx_facts_retracted` when it can see the same predicate.
+            if (retracted === true) conditions.push(RETRACTED_PREDICATE);
             if (after !== undefined) {
               conditions.push('id > ?');
               params.push(after);
@@ -1568,6 +1623,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
             statements: page.map((row) => ({
               ...rowToFactRecord(row),
               recordedAt: row.transaction_time,
+              ...(row.owner_user_id !== null ? { ownerUserId: row.owner_user_id } : {}),
             })),
             ...(rows.length > limit ? { nextAfter: page[page.length - 1]!.id } : {}),
           };
@@ -1726,6 +1782,32 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
         },
       );
 
+      bus.registerService<EraseInput, EraseOutput>(
+        'memory:facts:erase',
+        PLUGIN_NAME,
+        async (ctx, input) => {
+          // Validation before the store region — see `record`.
+          const ids: unknown = input?.ids;
+          if (!Array.isArray(ids) || !ids.every(isNonEmptyString)) {
+            throw new PluginError({
+              code: 'invalid-payload',
+              plugin: PLUGIN_NAME,
+              message: 'ids must be an array of non-empty strings',
+            });
+          }
+          if (ids.length === 0) return { erased: [] };
+          const agentKey = agentScopeKey(ctx);
+          const erased = inStore('memory:facts:erase', () =>
+            eraseFactsById(requireDriver(), agentKey, ids, vectorExtensionLoaded),
+          );
+          if (erased.length > 0) {
+            warnIfVectorsKept(ctx, erased.length);
+            rewriteAfterDelete(ctx);
+          }
+          return { erased };
+        },
+      );
+
       bus.registerService<ClearInput, void>(
         'memory:facts:clear',
         PLUGIN_NAME,
@@ -1734,12 +1816,13 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
           // `clear` returns void, so a swallowed failure would report success
           // for a tenant whose data is still there — the worst possible lie
           // for a "forget this" operation.
-          inStore('memory:facts:clear', () => {
+          const deleted = inStore('memory:facts:clear', () =>
             // The derived FTS5/vec0 rows go too, in the same transaction — see
             // `deleteFactsForKey` for why that is a retention question rather
             // than a ranking one.
-            deleteFactsForKey(requireDriver(), agentKey, vectorExtensionLoaded);
-          });
+            deleteFactsForKey(requireDriver(), agentKey, vectorExtensionLoaded),
+          );
+          if (deleted > 0) rewriteAfterDelete(ctx);
         },
       );
 
@@ -1765,6 +1848,7 @@ export function createMemoryFactsSqlitePlugin(config: MemoryFactsSqliteConfig): 
         try {
           const purged = purgeFactsForAgentId(requireDriver(), agentId, vectorExtensionLoaded);
           ctx.logger.info('memory_facts_purged_for_deleted_agent', { agentId, purged });
+          if (purged > 0) rewriteAfterDelete(ctx);
         } catch (err) {
           ctx.logger.error('memory_facts_purge_for_deleted_agent_failed', { agentId, err });
         }

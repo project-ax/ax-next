@@ -51,6 +51,8 @@ import {
   findActiveExtractedTwin,
   hasForgottenTwin,
   isCopyOf,
+  wasNeverRight,
+  type Forgotten,
   type PriorRow,
   type TwinCandidate,
 } from './twins.js';
@@ -342,6 +344,7 @@ export async function registerMemoryNote(
   onFactsChanged: (ctx: AgentContext) => void,
   priorRows: NotePriorRowsFn,
   allRows: (ctx: AgentContext, access: MemoryAccess) => Promise<readonly ExportFact[]>,
+  notes: (ctx: AgentContext, access: MemoryAccess) => Promise<Forgotten | undefined>,
 ): Promise<void> {
   bus.registerService<{ input?: unknown }, MemoryNoteResult>(
     MEMORY_NOTE_TOOL_HOOK,
@@ -434,11 +437,14 @@ export async function registerMemoryNote(
         const mayChange = mayChangeMemory(ctx, access);
         const asked = input.asked === true && mayChange;
         const rows = await allRows(ctx, access);
+        // What is left of the forgotten ones that are erased. The same rule.
+        // Asked for, the note doesn't go by them, so a lost key doesn't stop it.
+        const erased = asked ? undefined : await notes(ctx, access);
         // What memory shows: a row it hides doesn't say anything already.
         const hidden = retractedRementionRows(rows, rows);
         const open = rows.filter((row) => row.until === undefined && !hidden.has(row));
         const saysIt = open.some((row) => isCopyOf(row, note) || isCopyOf(note, row));
-        if (!asked && hasForgottenTwin(note, rows)) {
+        if (!asked && hasForgottenTwin(note, rows, erased)) {
           // An open row that says it too means they had it remembered again.
           if (!saysIt) {
             throw new NoteInputError(mayChange ? FORGOTTEN_MESSAGE : FORGOTTEN_FOR_GOOD_MESSAGE, 'forbidden');
@@ -461,6 +467,12 @@ export async function registerMemoryNote(
             !mayChange ? NEVER_RIGHT_FOR_GOOD_MESSAGE : canComeBack ? SAID_NEVER_RIGHT_MESSAGE : NEVER_RIGHT_MESSAGE,
             'forbidden',
           );
+        }
+        // Once such a row is erased nothing hides the value, and nothing says
+        // whose word it was. Asked for, it is an ordinary note.
+        if (wasNeverRight(note, erased)) {
+          if (saysIt) return { ok: true };
+          throw new NoteInputError(mayChange ? SAID_NEVER_RIGHT_MESSAGE : NEVER_RIGHT_FOR_GOOD_MESSAGE, 'forbidden');
         }
         const inSlot = slot === null ? [] : open.filter((row) => row.about === about && row.slot === slot);
         const others = inSlot.filter((row) => !isCopyOf(row, note));

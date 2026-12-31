@@ -286,6 +286,8 @@ interface GroupRow {
   valid_end: string;
   provenance: Provenance | null;
   closed_by: string | null;
+  /** Its `closed_by` names no row in the table: that row was erased. */
+  closer_erased: number | boolean;
 }
 
 /** A row's closure state during the replay — the two columns the rules decide. */
@@ -349,6 +351,14 @@ interface ReplayState extends ClosurePeer {
  * why {@link supersedeIds} calls this in the same transaction as the
  * retraction: the re-open is CAUSED by the retraction, so any gap between them
  * is a window in which `recall` returns neither A (closed) nor B (retracted).
+ *
+ * ## An end left behind by an erased row
+ *
+ * `memory:facts:erase` deletes a row and leaves the ones it had closed as they
+ * were, so their `closed_by` names no row. The replay cannot re-derive such a
+ * closure from rows that are left, so the stored end is a ceiling: the replay
+ * may end the row earlier, never later. A `closed_by` naming a row that is
+ * still in the table, retracted included, is re-derived as usual.
  */
 export async function resettleSlotGroups(
   trx: FactsTransaction,
@@ -363,6 +373,14 @@ export async function resettleSlotGroups(
   const rows = (await trx
     .selectFrom(TABLE)
     .select(['id', 'about', 'slot', 'valid_start', 'valid_end', 'provenance', 'closed_by'])
+    // Looked up across the whole partition, not only the chains being replayed.
+    .select(
+      sql<boolean>`closed_by IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM memory_facts_v1 AS closer
+         WHERE closer.id = memory_facts_v1.closed_by
+           AND closer.agent_key = memory_facts_v1.agent_key
+      )`.as('closer_erased'),
+    )
     .where('agent_key', '=', agentKey)
     .where('slot', '<>', PENDING_SLOT)
     .where((eb) =>
@@ -423,6 +441,12 @@ export async function resettleSlotGroups(
       if (outcome.bound !== null) {
         state.valid_end = outcome.bound.valid_start;
         state.closed_by = outcome.bound.id;
+      }
+      // The end an erased row had set. Applied before later rows arrive, so
+      // they can still shorten it.
+      if (row.closer_erased && state.valid_end > row.valid_end) {
+        state.valid_end = row.valid_end;
+        state.closed_by = row.closed_by;
       }
       live.push({ stored: row, state });
     }
@@ -773,10 +797,11 @@ export interface RevertResult {
  * Undo a person's Fix (TASK-634) — the twin of the sqlite engine's
  * `revertIds`; see that docstring for the full rationale. In short, one
  * transaction: retract `id` (N) like a plain supersede, only if ACTIVE in
- * this tenant and owner scope (else — or when `id === restore` — return
- * all-empty, touching nothing); re-open `restore` (O) iff N closed it or it is
- * a never-true retraction, clearing `never_true`; replay the chains of N and
- * O. `RETURNING` is the authority on what each UPDATE did.
+ * this tenant and owner scope and only while `restore` (O) is a row there (else
+ * — or when `id === restore` — return all-empty, touching nothing); re-open O
+ * iff N closed it or it is a never-true retraction, clearing `never_true`;
+ * replay the chains of N and O. `RETURNING` is the authority on what each
+ * UPDATE did.
  */
 export async function revertIds(
   db: FactsDatabase,
@@ -790,6 +815,20 @@ export async function revertIds(
   if (id === restore) return nothing();
 
   return db.transaction().execute(async (trx) => {
+    // Locked until this commits, so an erase of O running now is over first or
+    // waits for this. N before O, the order in which a Forget of N writes them:
+    // the other way round the two could deadlock.
+    let lock = trx
+      .selectFrom(TABLE)
+      .select(['id', 'about', 'slot'])
+      .where('id', 'in', [id, restore])
+      .where('agent_key', '=', agentKey)
+      .orderBy((eb) => eb('id', '=', restore))
+      .forUpdate();
+    if (ownerUserId !== undefined) lock = lock.where('owner_user_id', '=', ownerUserId);
+    const restoreRow = (await lock.execute()).find((row) => row.id === restore);
+    if (restoreRow === undefined) return nothing();
+
     let retract = trx
       .updateTable(TABLE)
       .set({ valid_end: at })
@@ -819,22 +858,12 @@ export async function revertIds(
     const reopened = await reopen.returning(['id']).execute();
     const restored = reopened.length > 0 ? [restore] : [];
 
-    // O's chain is read even when O did not move, matching the sqlite twin;
-    // the replay writes only what changes, so an untouched chain is a read.
-    let readRestore = trx
-      .selectFrom(TABLE)
-      .select(['about', 'slot'])
-      .where('id', '=', restore)
-      .where('agent_key', '=', agentKey);
-    if (ownerUserId !== undefined) {
-      readRestore = readRestore.where('owner_user_id', '=', ownerUserId);
-    }
-    const restoreRow = await readRestore.executeTakeFirst();
-
     // Keyed structurally for the same reason as in `supersedeIds`.
     const groups = new Map<string, SlotGroup>();
+    // Both chains, whether or not O moved, like the sqlite twin: the replay
+    // writes only what changes.
     for (const row of [retracted[0]!, restoreRow]) {
-      if (row === undefined || row.slot === null || row.slot === PENDING_SLOT) continue;
+      if (row.slot === null || row.slot === PENDING_SLOT) continue;
       groups.set(JSON.stringify([row.about, row.slot]), { about: row.about, slot: row.slot });
     }
 

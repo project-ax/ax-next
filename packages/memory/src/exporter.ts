@@ -2,10 +2,11 @@ import { PluginError, type AgentContext, type HookBus } from '@ax/core';
 
 import { memoryReadScope, resolveMemoryAccess } from './access.js';
 import { buildFactsExport, validateExportRows } from './export-render.js';
-import { syncFactsVolume, type MemoryVolumeConfig } from './export-volume.js';
+import { removeAgentFiles, removeFilesHolding, syncFactsVolume, type MemoryVolumeConfig } from './export-volume.js';
 import { scanFacts } from './facts-scan.js';
 import { memberLabels } from './member-names.js';
 import { PLUGIN_NAME } from './plugin-name.js';
+import { inWriteOrder } from './write-order.js';
 
 export const MEMORY_EXPORT_FLUSH_HOOK = 'memory:export:flush';
 export const MEMORY_EXPORT_FAILED_EVENT = 'memory_export_failed';
@@ -43,6 +44,10 @@ export function createMemoryExporter(bus: HookBus, config: MemoryExportConfig) {
 
   const states = new Map<string, AgentExportState>();
   let stopped = false;
+
+  /** One agent's files are written or removed by one at a time. */
+  const inTurn = <T>(agentId: string, work: () => Promise<T>): Promise<T> =>
+    inWriteOrder(bus, JSON.stringify(['memory:export-files', agentId]), work);
 
   function stateFor(ctx: AgentContext): AgentExportState {
     const key = JSON.stringify([ctx.agentId]);
@@ -114,7 +119,7 @@ export function createMemoryExporter(bus: HookBus, config: MemoryExportConfig) {
           state.dirty = false;
           const passCtx = state.ctx;
           try {
-            const result = await runPass(passCtx);
+            const result = await inTurn(passCtx.agentId, () => runPass(passCtx));
             anyChanged = anyChanged || result.changed;
             state.lastError = undefined;
           } catch (err) {
@@ -139,6 +144,31 @@ export function createMemoryExporter(bus: HookBus, config: MemoryExportConfig) {
   }
 
   return {
+    /**
+     * Delete the agent's files that still hold one of these values, then run
+     * `then` before anything else may write them. An export that read the memory
+     * while the rows were being erased could write an older copy back.
+     * `then` must not wait for an export: it would wait for itself.
+     */
+    clearing<T>(agentId: string, values: readonly string[], then: () => Promise<T>): Promise<T> {
+      return inTurn(agentId, async () => {
+        await removeFilesHolding(config.volume, agentId, values);
+        return then();
+      });
+    },
+
+    /** Delete the files of an agent that is gone, and drop an export that is waiting for it. */
+    removeAgent(agentId: string): Promise<void> {
+      const state = states.get(JSON.stringify([agentId]));
+      if (state !== undefined) {
+        clearTimeout(state.timer);
+        state.timer = undefined;
+        state.dirty = false;
+        maybeDrop(state);
+      }
+      return inTurn(agentId, () => removeAgentFiles(config.volume, agentId));
+    },
+
     schedule(ctx: AgentContext): void {
       if (stopped) {
         fail(

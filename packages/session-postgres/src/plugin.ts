@@ -95,6 +95,10 @@ const DEFAULT_CHECKOUT_TIMEOUT_MS = 5_000;
 // socket options), so a dead peer shows up in about 20 s. Not configurable.
 const KEEPALIVE_INITIAL_DELAY_MS = 10_000;
 const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
+// The text sessions were started with is emptied after 7 days (see
+// `emptyStartTexts` in store.ts): three minutes after boot, out of its way, then daily.
+const EMPTY_START_TEXTS_FIRST_MS = 3 * 60_000;
+const EMPTY_START_TEXTS_EVERY_MS = 24 * 60 * 60 * 1000;
 // Node turns a longer timer into 1 ms, and Postgres refuses a longer
 // statement_timeout (which would fail every connect).
 const MAX_TIMEOUT_MS = 2_147_483_647;
@@ -130,9 +134,12 @@ export interface SessionPostgresConfig {
    * a checked-out one does (TASK-1058), `session_postgres_listen_client_error`
    * (every 'error' event) when the LISTEN connection does, and
    * `session_postgres_listen_connect_failed` (warn) for each of its connect
-   * attempts that fails, boot's included (TASK-1061). All four carry codes
-   * only (`faultLogFields`). Defaults to a stdout JSON logger tagged
-   * `reqId=session-postgres-bg`. Tests can pass a noop or recording logger.
+   * attempts that fails, boot's included (TASK-1061). The daily emptying of
+   * old start texts logs `session_postgres_empty_start_texts_failed`. All five
+   * carry codes only (`faultLogFields`). It also logs
+   * `session_postgres_start_texts_emptied` (info) with a count. Defaults to a
+   * stdout JSON logger tagged `reqId=session-postgres-bg`. Tests can pass a
+   * noop or recording logger.
    */
   logger?: Logger;
 }
@@ -905,6 +912,10 @@ export function createSessionPostgresPlugin(
   let kysely: Kysely<SessionDatabase> | undefined;
   let store: SessionStore | undefined;
   let inbox: Inbox | undefined;
+  let firstEmptying: ReturnType<typeof setTimeout> | undefined;
+  let dailyEmptying: ReturnType<typeof setInterval> | undefined;
+  let emptying: Promise<void> | undefined;
+  let shuttingDown = false;
 
   return {
     manifest: {
@@ -1314,9 +1325,39 @@ export function createSessionPostgresPlugin(
         },
         { returns: SessionIsAliveOutputSchema },
       );
+
+      // ----- the text sessions were started with, after 7 days -----
+      const emptyStartTexts = async (from: SessionStore): Promise<void> => {
+        try {
+          const sessions = await from.emptyStartTexts(() => shuttingDown);
+          if (sessions > 0) bgLogger.info('session_postgres_start_texts_emptied', { sessions });
+        } catch (err) {
+          // Codes only: a database's message can quote the row. The next day tries again.
+          bgLogger.error('session_postgres_empty_start_texts_failed', faultLogFields(err));
+        }
+      };
+      const runEmptying = (): void => {
+        if (shuttingDown || emptying !== undefined || store === undefined) return;
+        emptying = emptyStartTexts(store)
+          // It never throws; a logger that does must not become a crash.
+          .catch(() => {})
+          .finally(() => {
+            emptying = undefined;
+          });
+      };
+      shuttingDown = false;
+      firstEmptying = setTimeout(() => {
+        runEmptying();
+        dailyEmptying = setInterval(runEmptying, EMPTY_START_TEXTS_EVERY_MS);
+        dailyEmptying.unref();
+      }, EMPTY_START_TEXTS_FIRST_MS);
+      firstEmptying.unref();
     },
 
     async shutdown() {
+      shuttingDown = true;
+      clearTimeout(firstEmptying);
+      clearInterval(dailyEmptying);
       if (inbox !== undefined) {
         await inbox.shutdown();
         inbox = undefined;
@@ -1327,6 +1368,8 @@ export function createSessionPostgresPlugin(
         await listen.shutdown();
         listen = undefined;
       }
+      // Before the pool goes. It stops at the next 500 rows.
+      await emptying;
       if (kysely !== undefined) {
         await kysely.destroy().catch(() => {});
         kysely = undefined;

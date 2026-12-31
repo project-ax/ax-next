@@ -184,6 +184,17 @@ describe('buildFactsExport — forgotten rows', () => {
       expect(text).toContain('Seattle (until 2026-09-28)');
     });
 
+    it('an earlier version of a memory that Forget had left shows as after any other Fix', () => {
+      const allergy = (value: string, over: Partial<ExportFact> = {}) => row({ relation: 'allergic to', value, ...over });
+      const later = '2026-09-28T00:00:00.000Z';
+      const rows = [
+        allergy('peanuts, shellfish', { until: later, closedBy: 'fixed' }),
+        allergy('peanuts, shellfish, eggs', { id: 'fixed', recordedAt: later }),
+      ];
+      expect(all([allergy('peanuts', { until: FORGOT }), ...rows])).toBe(all(rows));
+      expect(all(rows)).toContain('peanuts, shellfish (until 2026-09-28)');
+    });
+
     it('a current memory stays, even next to an older forgotten copy', () => {
       // One Undo brings back one Forget. A copy forgotten earlier stays
       // forgotten, and must not take the restored memory out of the files.

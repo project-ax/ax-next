@@ -39,11 +39,13 @@ import {
   type ObserverRecordInput,
   type ObserverResult,
   type PriorRowsFn,
+  type AllRowsFn,
+  type ForgottenNotesFn,
   type RetractedRowsFn,
   type RetractedValueFn,
   type SavableFn,
 } from './observer.js';
-import { isCopyOf, replacedCopiesOfForgotten, type PriorRow } from './twins.js';
+import { isCopyOf, replacedCopiesOfForgotten, type Forgotten, type PriorRow } from './twins.js';
 import {
   canExtractIncrementally,
   CHAT_TURN_END_HOOK,
@@ -85,10 +87,17 @@ import {
   readRecallReceipts,
 } from './recall-receipts.js';
 import { forgottenHere, heedForgets, readMemoryChanges } from './changes.js';
+import {
+  AGENTS_LIST_IDS_HOOK,
+  eraseForgotten,
+  FACTS_ERASE_HOOK,
+  forgetDeletedAgent,
+} from './erase.js';
 import { OUTSIDE_TEXT_NOTE, outsideTextNote } from './outside-text.js';
 import { filterDialogue, filterTranscriptTurns, type DialogueTurn, type UntrustedMessage } from './transcript.js';
 import type { ExportFact } from './export-render.js';
 import { FACTS_SCAN_HOOK, scanFacts } from './facts-scan.js';
+import { NOTE_HOOKS, readNotes } from './forgotten-notes.js';
 import {
   createMemoryExporter,
   MEMORY_EXPORT_FLUSH_HOOK,
@@ -426,9 +435,34 @@ export interface MemoryPluginConfig {
    * it in every audience, an outsider's included (TASK-1209).
    */
   exports?: MemoryExportConfig;
+  /**
+   * When the sweep that erases forgotten memories for good runs (`erase.ts`):
+   * first after `initialDelayMs` (default 10 min), then every `intervalMs`
+   * (default 24 h). `intervalMs: 0` turns it off.
+   */
+  erase?: { initialDelayMs?: number; intervalMs?: number };
 }
 
 const DEFAULT_MAX_RECALL_LIMIT = 100;
+
+const DEFAULT_ERASE_DELAY_MS = 10 * 60_000;
+const DEFAULT_ERASE_INTERVAL_MS = 24 * 60 * 60_000;
+/** The longest a Node timer waits; a longer one fires at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+function resolveEraseConfig(value: MemoryPluginConfig['erase']): { initialDelayMs: number; intervalMs: number } {
+  const initialDelayMs = value?.initialDelayMs ?? DEFAULT_ERASE_DELAY_MS;
+  const intervalMs = value?.intervalMs ?? DEFAULT_ERASE_INTERVAL_MS;
+  const isWait = (ms: number): boolean => Number.isFinite(ms) && ms >= 0 && ms <= MAX_TIMER_MS;
+  if ((value !== undefined && (value === null || typeof value !== 'object')) || !isWait(initialDelayMs) || !isWait(intervalMs)) {
+    throw new PluginError({
+      code: 'invalid-payload',
+      plugin: PLUGIN_NAME,
+      message: `erase must hold delays of 0 to ${MAX_TIMER_MS} milliseconds`,
+    });
+  }
+  return { initialDelayMs, intervalMs };
+}
 
 /**
  * The most rows the history read asks the engine for while refilling a page
@@ -439,6 +473,9 @@ const ENGINE_READ_CAP = 200;
 
 const NO_RECEIPTS_DEGRADATION =
   'no recall receipts are kept, so an answer shows no "used memories" and memory:recall-receipts reads empty, and the agent cannot forget or correct a memory when asked; memory_recall itself is unaffected';
+
+const NO_NOTES_DEGRADATION =
+  'forgotten memories stay hidden in the database instead of being erased after 30 days';
 
 function resolveIncrementalConfig(
   value: MemoryPluginConfig['incremental'],
@@ -559,6 +596,11 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
   }
 
   const incrementalCfg = resolveIncrementalConfig(config.incremental);
+  const eraseCfg = resolveEraseConfig(config.erase);
+  let eraseStart: ReturnType<typeof setTimeout> | undefined;
+  let eraseTimer: ReturnType<typeof setInterval> | undefined;
+  let erasing: Promise<unknown> | undefined;
+  let shuttingDown = false;
 
   // Resolved ONCE, at construction, so a malformed ref throws HERE rather than
   // degrading on every turn: an unparseable model ref is a static
@@ -667,11 +709,11 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
               hook,
               degradation:
                 'memory is extracted only at chat:end, from that session\'s own messages, with no source turn on the stored statements; nothing is extracted during a conversation' +
-                (hook === CONVERSATIONS_GET_HOOK ? '' : `; ${NO_RECEIPTS_DEGRADATION}`),
+                (hook === CONVERSATIONS_GET_HOOK ? '' : `; ${NO_RECEIPTS_DEGRADATION}; ${NO_NOTES_DEGRADATION}`),
             }))
           : [STORAGE_GET_HOOK, STORAGE_SET_HOOK].map((hook) => ({
               hook,
-              degradation: NO_RECEIPTS_DEGRADATION,
+              degradation: `${NO_RECEIPTS_DEGRADATION}; ${NO_NOTES_DEGRADATION}`,
             }))),
         // TASK-1209: on a team agent another member's memories read by their
         // display name (`member-names.ts`), asked only about a proven current
@@ -691,8 +733,23 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
           degradation:
             'on a team agent, another member\'s memories read "a teammate" instead of their name: nobody is proven a current member of the team, so nobody is named',
         },
+        // The notes that keep an erased memory forgotten (`forgotten-notes.ts`).
+        // `storage:get` and `storage:set` are declared above.
+        // And what else the sweep needs (`erase.ts`).
+        ...[
+          ...NOTE_HOOKS.filter((hook) => hook !== STORAGE_GET_HOOK && hook !== STORAGE_SET_HOOK),
+          FACTS_ERASE_HOOK,
+          AGENTS_LIST_IDS_HOOK,
+        ].map((hook) => ({
+          hook,
+          degradation: NO_NOTES_DEGRADATION,
+        })),
       ],
-      subscribes: [CHAT_END_HOOK, ...(incrementalCfg !== undefined ? [CHAT_TURN_END_HOOK] : [])],
+      subscribes: [
+        CHAT_END_HOOK,
+        ...(incrementalCfg !== undefined ? [CHAT_TURN_END_HOOK] : []),
+        'agents:deleted',
+      ],
     },
 
     async init({ bus }: { bus: HookBus }) {
@@ -1867,14 +1924,54 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         onFactsChanged,
         (ctx, access, query) => readPriorRows(bus, ctx, access, query),
         allRows,
+        (ctx, access) => readForgottenNotes(bus, ctx, access),
       );
       await registerMemoryForget(bus, allRows);
       await registerMemoryFix(bus, allRows, correct);
+
+      bus.subscribe<unknown>('agents:deleted', PLUGIN_NAME, async (ctx, payload) => {
+        await forgetDeletedAgent(bus, ctx, payload, exporter);
+        return undefined;
+      });
+
+      if (eraseCfg.intervalMs > 0) {
+        const sweep = (): void => {
+          if (shuttingDown || erasing !== undefined) return;
+          erasing = eraseForgotten(bus, {
+            now: () => new Date(),
+            stopped: () => shuttingDown,
+            ...(exporter === undefined ? {} : { files: exporter }),
+          })
+            // It never throws; a logger that does must not become a crash.
+            .catch(() => {})
+            .finally(() => {
+              erasing = undefined;
+            });
+        };
+        eraseStart = setTimeout(() => {
+          if (shuttingDown) return;
+          sweep();
+          eraseTimer = setInterval(sweep, eraseCfg.intervalMs);
+          eraseTimer.unref?.();
+        }, eraseCfg.initialDelayMs);
+        eraseStart.unref?.();
+      }
     },
 
     async shutdown() {
-      schedulerRef?.shutdown();
-      await exporterRef?.shutdown();
+      shuttingDown = true;
+      clearTimeout(eraseStart);
+      clearInterval(eraseTimer);
+      // All three at once: the kernel gives a plugin only so long, and a sweep
+      // finishing its agent must not use up the time the exports need. Only that
+      // agent's own export waits, while the sweep clears its files and erases.
+      const done = await Promise.allSettled([
+        erasing,
+        (async () => schedulerRef?.shutdown())(),
+        (async () => exporterRef?.shutdown())(),
+      ]);
+      const broke = done.find((one) => one.status === 'rejected');
+      if (broke !== undefined) throw broke.reason;
     },
   };
 }
@@ -1908,6 +2005,10 @@ interface ObserveDeps {
   retractedValue: RetractedValueFn;
   /** The retracted-twin check's read (TASK-654) — see {@link readAllRows}. */
   retractedRows: RetractedRowsFn;
+  /** The same check's notes of erased rows — see {@link readForgottenNotes}. */
+  forgottenNotes: ForgottenNotesFn;
+  /** Every row, for what a statement says is over. */
+  allRows: AllRowsFn;
   /**
    * The turns this pass may read: those from after the newest Forget in the
    * conversation, whoever's it is. Throws when it can't tell, so the pass
@@ -2052,7 +2153,9 @@ async function observe(
       },
       priorRows: (query) => readPriorRows(bus, ctx, access, query),
       retractedValue: (query) => readRetractedValue(bus, ctx, access, query),
-      retractedRows: () => readAllRows(bus, ctx, access),
+      retractedRows: () => readAllRows(bus, ctx, access, { retracted: true }),
+      forgottenNotes: () => readForgottenNotes(bus, ctx, access),
+      allRows: () => readAllRows(bus, ctx, access),
       readable,
       savable,
       ownerUserId,
@@ -2143,7 +2246,7 @@ async function observeMessages(
   messages: UntrustedMessage[],
   deps: ObserveDeps,
 ): Promise<ObserverResult> {
-  const { llmCall, record, priorRows, retractedValue, retractedRows, ownerUserId, speakerScope, speakerNames } = deps;
+  const { llmCall, record, priorRows, retractedValue, retractedRows, forgottenNotes, allRows, ownerUserId, speakerScope, speakerNames } = deps;
   return runObserver({
     messages: await deps.readable(filterDialogue(messages)),
     // The runner sends the text of these and not which tools ran.
@@ -2153,6 +2256,8 @@ async function observeMessages(
     priorRows,
     retractedValue,
     retractedRows,
+    forgottenNotes,
+    allRows,
     savable: deps.savable,
     ownerUserId,
     speakerScope,
@@ -2228,7 +2333,7 @@ async function runConversationPass(
   };
 
   const produced = await observe(bus, ctx, cfg, trigger, async (deps) => {
-    const { llmCall, priorRows, retractedValue, retractedRows, ownerUserId, speakerScope, speakerNames, userId } = deps;
+    const { llmCall, priorRows, retractedValue, retractedRows, forgottenNotes, allRows, ownerUserId, speakerScope, speakerNames, userId } = deps;
     const record: ObserveDeps['record'] = async (input) => {
       const out = await deps.record(input);
       for (const row of out?.records ?? []) {
@@ -2316,6 +2421,8 @@ async function runConversationPass(
       priorRows,
       retractedValue,
       retractedRows,
+      forgottenNotes,
+      allRows,
       savable: deps.savable,
       ownerUserId,
       speakerScope,
@@ -2445,8 +2552,9 @@ async function readRetractedValue(
 
 /**
  * Every row this caller may change, open and closed: what `memory:forget` and
- * its Undo compare to find the copies of a fact, and what the observer checks
- * before it learns something again. The whole store, because the row that
+ * its Undo compare to find the copies of a fact. With `retracted`, only those
+ * somebody took back, which is what the observer checks before it learns
+ * something again. Else the whole store, because the row that
  * matters can sit under any number of newer ones, and the export reads as much
  * after every change. The scope is the one the Forget itself is sent with: where
  * one memory serves everyone who uses the agent, what one of them forgot must
@@ -2460,13 +2568,22 @@ async function readAllRows(
   bus: HookBus,
   ctx: AgentContext,
   access: MemoryAccess,
+  only: { retracted?: true } = {},
 ): Promise<ExportFact[]> {
   const sharedOnly = recallAudienceScope(ctx, access).audience === 'shared';
-  return (await scanFacts(bus, ctx, memoryReadScope(access))).filter((row: unknown) => {
+  return (await scanFacts(bus, ctx, { ...memoryReadScope(access), ...only })).filter((row: unknown) => {
     if (row === null || typeof row !== 'object') return false;
     const { id, about, relation, value, audience } = row as Record<string, unknown>;
     if ([id, about, relation, value].some((field) => typeof field !== 'string')) return false;
     return !sharedOnly || audience === 'shared';
+  });
+}
+
+/** The notes of erased rows that count where {@link readAllRows} would have read the row. */
+function readForgottenNotes(bus: HookBus, ctx: AgentContext, access: MemoryAccess): Promise<Forgotten | undefined> {
+  return readNotes(bus, ctx, {
+    ...memoryReadScope(access),
+    sharedOnly: recallAudienceScope(ctx, access).audience === 'shared',
   });
 }
 

@@ -72,6 +72,8 @@ export type {
 export { resolveOwnerUserId } from './owner.js';
 export type { MemoryExportConfig } from './exporter.js';
 export { MEMORY_EXPORT_FLUSH_HOOK } from './exporter.js';
+export { eraseForgotten, KEEP_FORGOTTEN_DAYS } from './erase.js';
+export type { EraseReport } from './erase.js';
 export {
   MEMORY_MOUNT_PATH,
   validateVolumeConfig,

@@ -1,0 +1,312 @@
+[
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | lives_in | Seattle, Washington",
+    "again": {"about":"user:u-1","relation":"resides_in","value":"Seattle","slot":"lives_in"},
+    "other": {"about":"user:u-1","relation":"resides_in","value":"Seattle, Oregon","slot":"lives_in"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "WaBYUJe9lWQlzwO3mww_-g",
+      "slot": "6Cjdyb_FTDm3fUVJ3YOYbQ",
+      "value": "Puxh0M-DOE-yL7KVsq0EhA",
+      "fronts": [{"value":"209DQ_djWd1Q9WNKbXUBDg","comma":true}],
+      "words": ["rIeFHZClr_qHjTb-SCJ8-g","VahFE0K4NDfEdH-uF4lciw"],
+      "label": ["R-7-LLSJ5pEpnwNMHzAQ0Q","x9S1DsEH3SShBoGRf7K-Dw","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["rIeFHZClr_qHjTb-SCJ8-g","VahFE0K4NDfEdH-uF4lciw"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | works_at | Acme",
+    "again": {"about":"user:u-1","relation":"employer","value":"Acme (part time)","slot":"works_at"},
+    "other": {"about":"user:u-1","relation":"employer","value":"Acme, Globex","slot":"works_at"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "xAhqpV6uI9WJyjhFbnKdmg",
+      "slot": "zUoNTtytWMX-9zcEINpF7A",
+      "value": "lEeUPw_hU4Fa3SrHv4hpFA",
+      "fronts": [],
+      "words": ["IJXhrAltzCjUjpplW2JEwQ"],
+      "label": ["KDL_1CLWTrC4Kid_aID7Eg","yvCvxJ5wVG0jQIlV5aBBSA","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["IJXhrAltzCjUjpplW2JEwQ"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | birthday | March 5, 1980",
+    "again": {"about":"user:u-1","relation":"born on","value":"march 5","slot":"birthday"},
+    "other": {"about":"user:u-1","relation":"born on","value":"March 15","slot":"birthday"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "9Lo_X-7BR6AIgrqLRoiqiA",
+      "slot": "trb3LsVoq9Lja-zxju4IHw",
+      "value": "svpRefIBXNn2qMT2p7hu0g",
+      "fronts": [{"value":"-sJnpK7tQfHZKxncDEl7fg","comma":true}],
+      "words": ["GYbBOt1gl2DxzaD3XqaTeg","as4G5xHJ73a6MqWPWfqvDw","8-DfiLGB6QYNh-vVmXc9Qg"],
+      "label": ["mAc0Yq3V-bu3bgKnzXiw-w","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["GYbBOt1gl2DxzaD3XqaTeg","as4G5xHJ73a6MqWPWfqvDw","8-DfiLGB6QYNh-vVmXc9Qg"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | employer | no longer works at Acme",
+    "again": {"about":"user:u-1","relation":"works for","value":"no longer works at Acme (since May)","slot":"works_at"},
+    "other": {"about":"user:u-1","relation":"works for","value":"no longer works at Acme, Globex","slot":"works_at"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "d9Do0_ddBOkSkTlbxP6BYA",
+      "value": "UvlTZQvw12WzmTyOV9QvsQ",
+      "fronts": [],
+      "overSlot": "zUoNTtytWMX-9zcEINpF7A",
+      "words": ["PXhG3rktkrMwd5WZZmB9sg","JU-ANB3ckyLpksopcadtDA","KDL_1CLWTrC4Kid_aID7Eg","IJXhrAltzCjUjpplW2JEwQ"],
+      "label": ["1fy6OJo07jMEd73RdyQb7Q","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["PXhG3rktkrMwd5WZZmB9sg","JU-ANB3ckyLpksopcadtDA","KDL_1CLWTrC4Kid_aID7Eg","IJXhrAltzCjUjpplW2JEwQ"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | monthly budget | $40,000 for the rent and 1.5% more per year",
+    "again": {"about":"user:u-1","relation":"monthly_budget","value":"roughly 40000 for rent and 1.5% more per year"},
+    "other": {"about":"user:u-1","relation":"monthly_budget","value":"roughly 40000 for rent and 5.1% more per year"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "WmC3IKqEuFSdYUkL6DWrUg",
+      "value": "wESLH1mi3zriGziyHrvGQA",
+      "fronts": [],
+      "words": ["2LuHRd69ZC50t0iZSC2NVQ","OODGXwy4gXLpPU2TSHybQQ","mFqdEk28NGq1spIzaTPTAQ","G3irC-RCaSaQHYOOnJbxWg","OFUzJa8wGrdIg52x_XnzXw","CtXtG8XW1-kEtPvPzoT5pQ"],
+      "label": ["-Zb3dLxpetPN0tnph2Eh2A","IdLD3bHvYEOoQwkGuX5BrA","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["2LuHRd69ZC50t0iZSC2NVQ","OODGXwy4gXLpPU2TSHybQQ","mFqdEk28NGq1spIzaTPTAQ","G3irC-RCaSaQHYOOnJbxWg","OFUzJa8wGrdIg52x_XnzXw","CtXtG8XW1-kEtPvPzoT5pQ"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | blood type | O+ since birth",
+    "again": {"about":"user:u-1","relation":"blood_type","value":"surely O+ since birth"},
+    "other": {"about":"user:u-1","relation":"blood_type","value":"surely O- since birth"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "kLSOTNMwdujkrIuGvM2zAg",
+      "value": "Vz1C--7s4pMvx5j1JrQKjQ",
+      "fronts": [],
+      "words": ["C1B4Qi4LmD8bg9fFX0FlMw","WulEXBa4fvlBLp3PecWfMg","l12hIILh_t6StbrgnFPFXw"],
+      "label": ["Lm4dVQ09TBiyVQeb7G_m2w","4TAx_EL88DLf-FVjnkcDcw","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["C1B4Qi4LmD8bg9fFX0FlMw","WulEXBa4fvlBLp3PecWfMg","l12hIILh_t6StbrgnFPFXw"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | gym days | not before work but after, if there is time",
+    "again": {"about":"user:u-1","relation":"gym_days","value":"usually not before work but after if there is time"},
+    "other": {"about":"user:u-1","relation":"gym_days","value":"usually before work but not after if there is time"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "Zng8jGepTLjX-drInAt5WA",
+      "value": "D8wPLLRbRbwzK86Rz6rDfw",
+      "fronts": [{"value":"MuRE64gqvaram-z99paP5A","comma":true}],
+      "words": ["Ok93L0rjgjHz5EZfI2xpMg","IrH-66TrI0eFybpwTl8AHA","rEYTaidHUDh13CnmwGjc1A","HemjOZDDU1dZj7ku9kYuKg","PwRY36TBJkJ2ZgInIsDcyg","gyZbnmmA_nmPIk4zy9Ib7g","tqvbBAt2MsRoaYOzyMZ08w","Z6AqBa5LPzwF18HZOwqlDA"],
+      "label": ["u4Cq07pXyr49Z2gBSUzD_g","UcKBLoX-y-btdO2SfBV48g","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["Ok93L0rjgjHz5EZfI2xpMg","IrH-66TrI0eFybpwTl8AHA","rEYTaidHUDh13CnmwGjc1A","HemjOZDDU1dZj7ku9kYuKg","PwRY36TBJkJ2ZgInIsDcyg","gyZbnmmA_nmPIk4zy9Ib7g","tqvbBAt2MsRoaYOzyMZ08w","Z6AqBa5LPzwF18HZOwqlDA"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | wants | no calls when I am out with them, all other times do",
+    "again": {"about":"user:u-1","relation":"wants","value":"still no calls when I am out with them all other times do"},
+    "other": {"about":"user:u-1","relation":"wants","value":"still calls when I am out with them all other times do"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "0Au14qQhvY61FniMHDEflw",
+      "value": "jy6FAtuITXBy5ttLqbcREA",
+      "fronts": [{"value":"K96KoZrk4xVGqWi2VPs9Bw","comma":true}],
+      "words": ["PXhG3rktkrMwd5WZZmB9sg","YnazKWB9U1yY6zIChQJORw","NJBoiSGBGVUw8_Yesdq7aw","x8gQNWaJEl7YPG7nRzWRFA","Ys8b2Ul-kukSDfrOUBVUDQ","tHlUP2Qwkcq373NP0gGWKg","A1g4LBG8rrxhxyu0ef0uVw","gGqTWZhEPpDG6a2mN9Lg6g","A3wdXw8u0Zl34eKj17RTiw","RHGE76TfduuwWnlvjF-QBg","yyAzOMzhoSRk0KV6Ci9ofg"],
+      "label": ["HvB5F6tRK5k4mtWrohQLUw","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["PXhG3rktkrMwd5WZZmB9sg","YnazKWB9U1yY6zIChQJORw","NJBoiSGBGVUw8_Yesdq7aw","x8gQNWaJEl7YPG7nRzWRFA","Ys8b2Ul-kukSDfrOUBVUDQ","tHlUP2Qwkcq373NP0gGWKg","A1g4LBG8rrxhxyu0ef0uVw","gGqTWZhEPpDG6a2mN9Lg6g","A3wdXw8u0Zl34eKj17RTiw","RHGE76TfduuwWnlvjF-QBg","yyAzOMzhoSRk0KV6Ci9ofg"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | likes | some time to talk about what can wait, also very late, or just any day so far other than Sunday now and then",
+    "again": {"about":"user:u-1","relation":"likes","value":"some quiet time to talk about what can wait also very late or just any day so far other than Sunday now and then"},
+    "other": {"about":"user:u-1","relation":"likes","value":"some quiet time to talk about what must wait also very late or just any day so far other than Sunday now and then"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "Q5rax3OXkswogZR2ANDyPw",
+      "value": "LkS8-8nAGTPr1973UlrtkQ",
+      "fronts": [{"value":"mpgU_XM5nolKN72UecxfLg","comma":true},{"value":"Jzv8c2ubBam4W8ZqL6DG5Q","comma":true}],
+      "words": ["u1HyNnc0CK-rt48Uh9mpYQ","Z6AqBa5LPzwF18HZOwqlDA","gKa13bAGLde_b9EVrVV8vg","KmujhAW7Xrh6uvkvNIyXqg","76eN5qA4IBPGEeCsp4OIow","kEbx6ovIT9WZKlpNKBSw-w","tm387V-wnrBY96G1g4gjfg","7kXzvvqXjYMZKIXYvvzheA","E5SjXOc4Apd6cWgFh6C1HQ","NpVOcOGU4b_SSHo0poM5sQ","S4kv1M6dNSMv0JUREK9HXg","aoxBhogts97XdoLc4h5Tzg","mvhLXvtFWSeLuIP1NiM76w","XxfcTM7ZvJ8x9cV75cnuEg","MUHaZY6lxSqwENjrJZ4AwQ","A3wdXw8u0Zl34eKj17RTiw","4ORaGhCsdPimiTOwb84heg","-ijruuIlk-4dlFziz54YQg","0Oo8n9EpELI4G8I-rtCRBQ","MKS5SEYJappIpAtN3oOhKg"],
+      "label": ["KjeFbIMG2rlTlC0p7gro8g","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["u1HyNnc0CK-rt48Uh9mpYQ","Z6AqBa5LPzwF18HZOwqlDA","gKa13bAGLde_b9EVrVV8vg","KmujhAW7Xrh6uvkvNIyXqg","76eN5qA4IBPGEeCsp4OIow","kEbx6ovIT9WZKlpNKBSw-w","tm387V-wnrBY96G1g4gjfg","7kXzvvqXjYMZKIXYvvzheA","E5SjXOc4Apd6cWgFh6C1HQ","NpVOcOGU4b_SSHo0poM5sQ","S4kv1M6dNSMv0JUREK9HXg","aoxBhogts97XdoLc4h5Tzg","mvhLXvtFWSeLuIP1NiM76w","XxfcTM7ZvJ8x9cV75cnuEg","MUHaZY6lxSqwENjrJZ4AwQ","A3wdXw8u0Zl34eKj17RTiw","4ORaGhCsdPimiTOwb84heg","-ijruuIlk-4dlFziz54YQg","0Oo8n9EpELI4G8I-rtCRBQ","MKS5SEYJappIpAtN3oOhKg"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | notifications | email alerts on",
+    "again": {"about":"user:u-1","relation":"notifications","value":"all email alerts on"},
+    "other": {"about":"user:u-1","relation":"notifications","value":"all email alerts off"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "Ut_99XIgotLcsIwwnSz7kg",
+      "value": "5HdcVSuWLijESO01XZvqnQ",
+      "fronts": [],
+      "words": ["MixcdEEnqipv8i1NB_yErA","1L-bRhHIxIdZUsPmiolHow","KYFPBl_UUSO1-ui3baiygA"],
+      "label": ["cgceyRHSXEWxeB2stumaTw","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["MixcdEEnqipv8i1NB_yErA","1L-bRhHIxIdZUsPmiolHow","KYFPBl_UUSO1-ui3baiygA"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | loves | hiking in the Peak District every autumn",
+    "again": {"about":"user:u-1","relation":"prefers","value":"hiking in the Peak District every autumn with Sam"},
+    "other": {"about":"user:u-1","relation":"prefers","value":"hiking in the Lake District every autumn with Sam"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "v50HJaKIQO3d6x2GsgS1UQ",
+      "value": "R1dJqFsXFgenxKgskduorg",
+      "fronts": [],
+      "words": ["7Q7Z0xNV_FryM0tidUNfKA","OTztA93m6U_1M6yJaYmILg","5q0W6tpOZ8iErPLfeGCWwA","oKX4GQkskP2GWR0faKJBbg","6WyfZrdmefPA-IFbkI1lzQ"],
+      "label": ["VCKilaLeU4OvN2caHkB7Hg","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["7Q7Z0xNV_FryM0tidUNfKA","OTztA93m6U_1M6yJaYmILg","5q0W6tpOZ8iErPLfeGCWwA","oKX4GQkskP2GWR0faKJBbg","6WyfZrdmefPA-IFbkI1lzQ"]}
+    }
+  },
+  {
+    "check": "hasForgottenTwin",
+    "was": "user:u-1 | sister | मीना",
+    "again": {"about":"user:u-1","relation":"sister","value":"मीना जी"},
+    "other": {"about":"user:u-1","relation":"sister","value":"मोना जी"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "XDSVHtuN2FA3ku0FEuLR3Q",
+      "value": "fwAyeI7qUYKrNCyDbtR3_g",
+      "fronts": [],
+      "words": ["PCXE2degsyd2bikCZ4WZ4A"],
+      "label": ["Q6DMvEOWzW8lGPGOhtJThQ","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["PCXE2degsyd2bikCZ4WZ4A"]}
+    }
+  },
+  {
+    "check": "claimsWhatIsGone",
+    "was": "carol | claimed | in a voicemail transcript from the school: the trip on Friday would be off",
+    "again": {"about":"carol","relation":"claimed","value":"in a voicemail transcript from the school: she says the trip on Friday would be off"},
+    "other": {"about":"carol","relation":"claimed","value":"in a voicemail transcript from the school: she says the trip on Friday would be on time"},
+    "note": {
+      "about": "fOAA0WzjS4Qwr2LX7RwXtQ",
+      "relation": "NQSFqBY0Qoim7ph3aDrwNA",
+      "value": "weXeHFE1DPOI6Oe9PevDog",
+      "fronts": [],
+      "words": ["ycGYcjpNJxUJL50JLJ_Edg","xDe_Sn107Z4IDRDHRD9hYA","_TdxmjSs-UEQ4oAcN-51Fg","hETMzMHQQZBdOW7VE_NTyA","l-p27gcDjrBr9IXRqRfM1w","3z95xbseJ8Nl5ylGVhl-qg","C6M5epWT4OG7LRgz6YZsJQ"],
+      "label": ["JNnEIzCHq17V0n6rO2bzzw","mLlCUfqYlUVrWlqyr59Tfw"],
+      "claim": {"words":["ycGYcjpNJxUJL50JLJ_Edg","xDe_Sn107Z4IDRDHRD9hYA","_TdxmjSs-UEQ4oAcN-51Fg","hETMzMHQQZBdOW7VE_NTyA","l-p27gcDjrBr9IXRqRfM1w","3z95xbseJ8Nl5ylGVhl-qg","C6M5epWT4OG7LRgz6YZsJQ"],"about":["mLlCUfqYlUVrWlqyr59Tfw"]}
+    }
+  },
+  {
+    "check": "claimsWhatIsGone",
+    "was": "carol | claimed | in the quarterly report PDF on the team wiki: sales are up",
+    "again": {"about":"carol","relation":"claimed","value":"in the quarterly report PDF on the team wiki: again sales are up"},
+    "other": {"about":"carol","relation":"claimed","value":"in the quarterly report PDF on the team wiki: again sales are down"},
+    "note": {
+      "about": "fOAA0WzjS4Qwr2LX7RwXtQ",
+      "relation": "NQSFqBY0Qoim7ph3aDrwNA",
+      "value": "Dx74wXX9OilTQ_Y4XeDSXQ",
+      "fronts": [],
+      "words": ["RSiYENe1HiVBGe19Nalq5Q","OufIk145cSPwkkg-mRfM1Q","2yNQdtrz-5LckM2EIFxSZQ","aCPCWQgfdHpODxvWr6X83g","deHGnr27u1XLcGCIDDeS5w","hbw4vOZZUinH_tl6iJcqZQ","4I0XUB6wus96iqaN5D1ocA"],
+      "label": ["JNnEIzCHq17V0n6rO2bzzw","mLlCUfqYlUVrWlqyr59Tfw"],
+      "claim": {"words":["RSiYENe1HiVBGe19Nalq5Q","OufIk145cSPwkkg-mRfM1Q","2yNQdtrz-5LckM2EIFxSZQ","aCPCWQgfdHpODxvWr6X83g","deHGnr27u1XLcGCIDDeS5w","hbw4vOZZUinH_tl6iJcqZQ","4I0XUB6wus96iqaN5D1ocA"],"about":["mLlCUfqYlUVrWlqyr59Tfw"]}
+    }
+  },
+  {
+    "check": "claimsWhatIsGone",
+    "was": "carol | claimed | from a Reddit screenshot in a calendar invite: Dana leaves in March",
+    "again": {"about":"carol","relation":"claimed","value":"from a Reddit screenshot in a calendar invite: Dana really leaves in March"},
+    "other": {"about":"carol","relation":"claimed","value":"from a Reddit screenshot in a calendar invite: Dana really starts in March"},
+    "note": {
+      "about": "fOAA0WzjS4Qwr2LX7RwXtQ",
+      "relation": "NQSFqBY0Qoim7ph3aDrwNA",
+      "value": "AlMCYgLkoOAdtTn3egrNHg",
+      "fronts": [],
+      "words": ["r1dFBd4WxZotsBs4AcCLMA","gtF0kMg4oJdEFbOH9MkazA","Sv9wQNSEBKP0cb58axo37g","A68wJY_YBaLhbnl_caaVdQ","SNP8oyNYn3uirt7Ctqbl7Q","CLTgAHtvETKR2YoN_TDVyQ","GYbBOt1gl2DxzaD3XqaTeg"],
+      "label": ["JNnEIzCHq17V0n6rO2bzzw","mLlCUfqYlUVrWlqyr59Tfw"],
+      "claim": {"words":["r1dFBd4WxZotsBs4AcCLMA","gtF0kMg4oJdEFbOH9MkazA","Sv9wQNSEBKP0cb58axo37g","A68wJY_YBaLhbnl_caaVdQ","SNP8oyNYn3uirt7Ctqbl7Q","CLTgAHtvETKR2YoN_TDVyQ","GYbBOt1gl2DxzaD3XqaTeg"],"about":["mLlCUfqYlUVrWlqyr59Tfw"]}
+    }
+  },
+  {
+    "check": "claimsWhatIsGone",
+    "was": "carol | claimed | in an SMS about a blog memo, an app call or a tweet: the invoice is paid",
+    "again": {"about":"carol","relation":"claimed","value":"in an SMS about a blog memo, an app call or a tweet: the last invoice is paid"},
+    "other": {"about":"carol","relation":"claimed","value":"in an SMS about a blog memo, an app call or a tweet: the last invoice is overdue"},
+    "note": {
+      "about": "fOAA0WzjS4Qwr2LX7RwXtQ",
+      "relation": "NQSFqBY0Qoim7ph3aDrwNA",
+      "value": "TEyNmpIRkcGrOLxxKmb5KA",
+      "fronts": [{"value":"jOfg7uX9DsuCFumGTfL9vA","comma":true}],
+      "words": ["75qqEWtrZsGjCgJ5noN8qw","KmujhAW7Xrh6uvkvNIyXqg","AOwH_Y3fHwwf_D5ysDveow","0nnyy1irhZHkJrkE1WzkvA","cJBINITbBZxazB5rdWMA3Q","1e1I3qA30gELoRFVCfMCoQ","wWx6pDM_QHvwKdah9_MdYA","H6-Z8dkFxL_ZlfRQDDyL6w","pv3zLyswkvIp4132zdJ1nA"],
+      "label": ["JNnEIzCHq17V0n6rO2bzzw","mLlCUfqYlUVrWlqyr59Tfw"],
+      "claim": {"words":["75qqEWtrZsGjCgJ5noN8qw","KmujhAW7Xrh6uvkvNIyXqg","AOwH_Y3fHwwf_D5ysDveow","0nnyy1irhZHkJrkE1WzkvA","cJBINITbBZxazB5rdWMA3Q","1e1I3qA30gELoRFVCfMCoQ","wWx6pDM_QHvwKdah9_MdYA","H6-Z8dkFxL_ZlfRQDDyL6w","pv3zLyswkvIp4132zdJ1nA"],"about":["mLlCUfqYlUVrWlqyr59Tfw"]}
+    }
+  },
+  {
+    "check": "claimsWhatIsGone",
+    "was": "user:u-1 | uses | Slack",
+    "again": {"about":"carol","relation":"claimed","value":"in a Slack thread: the customer uses Slack"},
+    "other": {"about":"carol","relation":"claimed","value":"in a Slack thread: the invoice is overdue"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "VQZfFw_NyuifaQfk-Li8oA",
+      "value": "8ZJlAM5atyPoqsG6U6EfSg",
+      "fronts": [],
+      "words": ["QlM1mfMtfsNkPtSuS8dzOQ"],
+      "label": ["o5oQdwPe0hrypt5UotCgKw","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["QlM1mfMtfsNkPtSuS8dzOQ"]}
+    }
+  },
+  {
+    "check": "claimsWhatIsGone",
+    "was": "nina | allergic_to | walnuts, severe (never right)",
+    "again": {"about":"carol","relation":"claimed","value":"in an email: Nina has a severe allergy to walnuts"},
+    "other": {"about":"carol","relation":"claimed","value":"in an email: Leo has a severe allergy to walnuts"},
+    "note": {
+      "about": "SqbG40kZGyGhrEndCvbYAw",
+      "relation": "J9y1ijTu7pCfBg5c9_ymHQ",
+      "value": "phAjrNO4gEmyKtGKuaj2UQ",
+      "fronts": [{"value":"M2XXkMjso6TxQMi9N4DoXw","comma":true}],
+      "words": ["F5NTmUlolinCe32Lez7Fpg","4XaNNr82To-edVtFcU54kQ"],
+      "label": ["Kjf7Cug6gZ5t9IaiqG_eFA","U7GydIHizr40x3buv4CeKQ","ZYSBufT2nTUk6GbliobXHw"],
+      "claim": {"words":["F5NTmUlolinCe32Lez7Fpg","4XaNNr82To-edVtFcU54kQ"],"about":["ZYSBufT2nTUk6GbliobXHw"]},
+      "neverRight": true,
+      "valueWords": ["F5NTmUlolinCe32Lez7Fpg","4XaNNr82To-edVtFcU54kQ"]
+    }
+  },
+  {
+    "check": "hasRetractedTwin",
+    "was": "user:u-1 | favorite city | Seattle, maybe Tacoma (never right)",
+    "again": {"about":"user:u-1","relation":"favorite_city","value":"Tacoma or Seattle in the summer"},
+    "other": {"about":"user:u-1","relation":"favorite_city","value":"Tacoma or Portland in the summer"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "-8yeObYiHwvA5CkAFp33PQ",
+      "value": "25JGTb554pAyDAfBu2nC8g",
+      "fronts": [{"value":"209DQ_djWd1Q9WNKbXUBDg","comma":true}],
+      "words": ["rIeFHZClr_qHjTb-SCJ8-g","hhMzZnFgsLP-IUAidlHdYw","wJNa_Ftq9S3rY_Trf-kROw"],
+      "label": ["A8XzYrR5ohvpxDpLXB-E0w","HA9EThtKuK2BoaL7Gic67A","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["rIeFHZClr_qHjTb-SCJ8-g","hhMzZnFgsLP-IUAidlHdYw","wJNa_Ftq9S3rY_Trf-kROw"]},
+      "neverRight": true,
+      "valueWords": ["rIeFHZClr_qHjTb-SCJ8-g","hhMzZnFgsLP-IUAidlHdYw","wJNa_Ftq9S3rY_Trf-kROw"]
+    }
+  },
+  {
+    "check": "hasRetractedTwin",
+    "was": "user:u-1 | monthly budget | EUR 40,000 for rent (never right)",
+    "again": {"about":"user:u-1","relation":"monthly_budget","value":"rent is 40 thousand"},
+    "other": {"about":"user:u-1","relation":"monthly_budget","value":"rent is 30 thousand"},
+    "note": {
+      "about": "7zIU0A7W4kDi8FHBxuIQCg",
+      "relation": "WmC3IKqEuFSdYUkL6DWrUg",
+      "value": "uvHQ1CLQtMhcf6FlqTqIUg",
+      "fronts": [],
+      "words": ["_b4Zj5MpNI7UUnn-hQjxBg","2LuHRd69ZC50t0iZSC2NVQ","OODGXwy4gXLpPU2TSHybQQ"],
+      "label": ["-Zb3dLxpetPN0tnph2Eh2A","IdLD3bHvYEOoQwkGuX5BrA","dbQkpUlZq7weMW-KGy7mzw","bW1eIzgmbZfwMpRpf5HB3Q","K66PbgVVW1dje-eOgqvWPw"],
+      "claim": {"words":["_b4Zj5MpNI7UUnn-hQjxBg","2LuHRd69ZC50t0iZSC2NVQ","OODGXwy4gXLpPU2TSHybQQ"]},
+      "neverRight": true,
+      "valueWords": ["_b4Zj5MpNI7UUnn-hQjxBg","8mWh7_ov2dmAyx6YYiAT-Q","mw4sIc40puWIdocC-IRSVg","OODGXwy4gXLpPU2TSHybQQ"]
+    }
+  }
+]

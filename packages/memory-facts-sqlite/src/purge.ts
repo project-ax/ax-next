@@ -1,6 +1,6 @@
 import type { Database as BetterSqliteDb } from 'better-sqlite3';
 import { PluginError } from '@ax/core';
-import { TABLE, deleteIndexedFactRows } from './schema.js';
+import { TABLE, INFINITY_SENTINEL, deleteIndexedFactRows, unmarkCleaned } from './schema.js';
 import { agentScopeKeyForAgentId } from './agent-scope-key.js';
 
 const PLUGIN_NAME = '@ax/memory-facts-sqlite';
@@ -9,6 +9,10 @@ const PLUGIN_NAME = '@ax/memory-facts-sqlite';
  * Delete EVERY row this engine holds for one scope key — the base rows (closed
  * history included) AND the derived FTS5/vec0 rows built from their text — in
  * ONE transaction, and say how many base rows went.
+ *
+ * When any did, that transaction also takes the file's "cleaned" mark away:
+ * older copies of the rows can survive the delete, as after an erase, and the
+ * caller rewrites the file (`rewriteFile`), or else the next open does.
  *
  * The one place "forget this partition" is spelled, shared by
  * `memory:facts:clear` (the calling agent forgets) and the `agents:deleted`
@@ -40,9 +44,50 @@ export function deleteFactsForKey(
       }>
     ).map((row) => row.id);
     deleteIndexedFactRows(db, ids, vectorExtensionLoaded);
-    return db.prepare(`DELETE FROM ${TABLE} WHERE agent_key = ?`).run(agentKey).changes;
+    const deleted = db.prepare(`DELETE FROM ${TABLE} WHERE agent_key = ?`).run(agentKey).changes;
+    if (deleted > 0) unmarkCleaned(db);
+    return deleted;
   });
   return forget();
+}
+
+/**
+ * `memory:facts:erase`: delete these rows of one partition for good, open ones
+ * excepted, and change no other row. Returns the ids erased, in the caller's
+ * order, each once.
+ *
+ * Nothing is re-settled, on purpose. A row an erased one had closed keeps its
+ * `valid_end` and its `closed_by`, which now names no row, and
+ * `resettleSlotGroups` reads that as an end it must not lift. Re-deriving here
+ * would open an old value on its own, weeks after anybody did anything.
+ *
+ * The open-row check is made here, inside the transaction, so an Undo that
+ * landed after the caller chose its ids is respected. The derived rows are
+ * keyed by id alone, so only ids the check passed are handed to their delete.
+ *
+ * Deleting is not the whole job: older copies of a row can survive in the file.
+ * So the same transaction takes the file's "cleaned" mark away, and the caller
+ * rewrites the file (`rewriteFile`). If that never happens, the next open does.
+ */
+export function eraseFactsById(
+  db: BetterSqliteDb,
+  agentKey: string,
+  ids: readonly string[],
+  vectorExtensionLoaded: boolean,
+): string[] {
+  const erase = db.transaction((): string[] => {
+    const closedRow = `FROM ${TABLE} WHERE id = ? AND agent_key = ? AND valid_end <> ?`;
+    const find = db.prepare(`SELECT 1 ${closedRow}`);
+    const drop = db.prepare(`DELETE ${closedRow}`);
+    const erased = [...new Set(ids)].filter(
+      (id) => find.get(id, agentKey, INFINITY_SENTINEL) !== undefined,
+    );
+    deleteIndexedFactRows(db, erased, vectorExtensionLoaded);
+    for (const id of erased) drop.run(id, agentKey, INFINITY_SENTINEL);
+    if (erased.length > 0) unmarkCleaned(db);
+    return erased;
+  });
+  return erase();
 }
 
 /**

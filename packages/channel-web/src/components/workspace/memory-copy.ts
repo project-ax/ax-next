@@ -90,9 +90,9 @@ export const MEMORY_UPDATED = 'Updated.';
 
 export const MEMORY_FORGET_TITLE = 'Forget this memory?';
 export const MEMORY_FORGET_HELPER =
-  'This memory will be removed from active results. It stays in History, and past conversations do not change.';
+  "This memory will be removed from active results. It stays in History for 30 days, then it's erased for good. Past conversations do not change.";
 export const MEMORY_FORGET_HELPER_TEAM =
-  'This memory will be removed from active results for the team. It stays in History, and past conversations do not change.';
+  "This memory will be removed from active results for the team. It stays in History for 30 days, then it's erased for good. Past conversations do not change.";
 export const MEMORY_FORGET_FAILED = 'We could not forget this memory. Try again.';
 
 export function memoryForgetHelper(visibility: MemoryVisibility): string {

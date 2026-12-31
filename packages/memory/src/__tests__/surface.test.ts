@@ -60,8 +60,8 @@ describe('@ax/memory — manifest', () => {
     // TASK-625 adds `chat:turn-end`, the incremental-extraction trigger,
     // driven end to end in `incremental.test.ts`; `incremental: false`
     // removes it again.
-    expect(manifest.subscribes).toEqual(['chat:end', 'chat:turn-end']);
-    expect(createMemoryPlugin({ incremental: false }).manifest.subscribes).toEqual(['chat:end']);
+    expect(manifest.subscribes).toEqual(['chat:end', 'chat:turn-end', 'agents:deleted']);
+    expect(createMemoryPlugin({ incremental: false }).manifest.subscribes).toEqual(['chat:end', 'agents:deleted']);
   });
 
   it('actually puts exactly those on the bus and no sixth', async () => {
@@ -120,6 +120,12 @@ describe('@ax/memory — manifest', () => {
       'storage:set',
       'auth:get-user',
       'teams:is-member',
+      'storage:list-prefix',
+      'storage:delete',
+      'credentials:envelope-encrypt',
+      'credentials:envelope-decrypt',
+      'memory:facts:erase',
+      'agents:list-ids',
     ]);
     expect(manifest.optionalCalls?.[0]?.degradation).toContain('chat:end');
   });
@@ -155,8 +161,14 @@ describe('@ax/memory — manifest', () => {
       'storage:set',
       'auth:get-user',
       'teams:is-member',
+      'storage:list-prefix',
+      'storage:delete',
+      'credentials:envelope-encrypt',
+      'credentials:envelope-decrypt',
+      'memory:facts:erase',
+      'agents:list-ids',
     ]);
-    for (const entry of off!.filter((oc) => oc.hook.startsWith('storage:'))) {
+    for (const entry of off!.filter((oc) => oc.hook === 'storage:get' || oc.hook === 'storage:set')) {
       expect(entry.degradation).not.toMatch(/chat:end/);
       expect(entry.degradation).toMatch(/recall receipts/);
     }

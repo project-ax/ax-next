@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
@@ -168,7 +168,14 @@ function fakeK8sApi(): K8sCoreApi {
       createdPods.push((args as { body: Record<string, unknown> }).body);
       return { metadata: { name: 'fake-runner' } };
     },
-    async readNamespacedPod() {
+    async readNamespacedPod({ name }: { name: string }) {
+      // The pod that removes a deleted agent's files runs once and exits. The delete waits for that.
+      if (name.startsWith('ax-userfiles-rm-')) {
+        return {
+          metadata: { name },
+          status: { phase: 'Succeeded', containerStatuses: [{ state: { terminated: { exitCode: 0 } } }] },
+        };
+      }
       return {
         metadata: { name: 'fake-runner' },
         status: {
@@ -266,6 +273,18 @@ function ctxFor(agentId: string, userId: string, extra: Partial<AgentContext> = 
 }
 
 const DROPPED = new Set(['@ax/sandbox-k8s', '@ax/auth-better', '@ax/llm-openrouter']);
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+/**
+ * The timers of the plugin's own sweep that erases forgotten memories: the one
+ * for its first run, caught while the preset boots, and the daily one that the
+ * first run sets.
+ */
+let sweepTimer: { first: () => void; daily?: () => void };
+/** The session plugin's own first run, that empties the text old sessions were started with. */
+let emptyStartTexts: () => void;
 
 async function boot(opts: { withVolume: boolean } = { withVolume: true }): Promise<void> {
   createdPods.length = 0;
@@ -379,7 +398,17 @@ async function boot(opts: { withVolume: boolean } = { withVolume: true }): Promi
     | undefined;
 
   bus = new HookBus();
+  const timeouts = vi.spyOn(globalThis, 'setTimeout');
   const handle = await bootstrap({ bus, plugins: all, config: {} });
+  /** What was set to run this long after the boot, by one plugin only. */
+  const setFor = (delay: number): (() => void) => {
+    const runs = timeouts.mock.calls.filter(([, ms]) => ms === delay).map(([run]) => run as () => void);
+    expect(runs).toHaveLength(1);
+    return runs[0]!;
+  };
+  sweepTimer = { first: setFor(10 * MINUTE) };
+  emptyStartTexts = setFor(3 * MINUTE);
+  timeouts.mockRestore();
   shutdown = () => handle.shutdown();
   httpPort = httpPlugin?.boundPort?.() ?? 0;
   const appsBridge = all.find((p) => p.manifest.name === '@ax/apps-bridge') as
@@ -506,6 +535,218 @@ async function apiJson(
 async function settleObserver(): Promise<void> {
   const pending = detached.splice(0);
   await Promise.all(pending);
+}
+
+async function newAgent(displayName: string): Promise<string> {
+  const { agent } = await bus.call<unknown, { agent: { id: string } }>('agents:create', ctxFor('seed', ALICE), {
+    actor: { userId: ALICE, isAdmin: false },
+    input: {
+      displayName,
+      allowedTools: [],
+      mcpConfigIds: [],
+      model: 'anthropic/claude-sonnet-4-6',
+      visibility: 'personal',
+    },
+  });
+  return agent.id;
+}
+
+interface Reply {
+  kind: string;
+  text?: string;
+  memoryUsed?: { statements: Array<{ id: string; value: string; closedSince?: string }> };
+  memoryChanged?: Array<Record<string, unknown>>;
+}
+
+/** Alice's chats with one of her agents, over the real routes and hooks. */
+function chatsWith(agentId: string) {
+  const newChat = async () => {
+    const { conversationId } = await bus.call<unknown, { conversationId: string }>(
+      'conversations:create',
+      ctxFor(agentId, ALICE),
+      { userId: ALICE, agentId },
+    );
+    return { conversationId, ctx: ctxFor(agentId, ALICE, { conversationId }) };
+  };
+  const memory = (route: string, body: unknown) =>
+    apiJson('POST', `/api/workspace/agents/${agentId}/memory/${route}`, ALICE, body);
+
+  const exportedDir = async () => {
+    const { volumeAgentKey } = await import('@ax/memory');
+    return path.join(exportHostRoot, volumeAgentKey(agentId), 'permanent/memory/facts');
+  };
+  /** The `/memory` files as they are on the volume now, by path. */
+  const exportedFiles = async () => {
+    const dir = await exportedDir();
+    const files = (await fsp.readdir(dir, { recursive: true, withFileTypes: true })).filter((f) => f.isFile());
+    return new Map(
+      await Promise.all(
+        files.map(async (f) => {
+          const file = path.join(f.parentPath, f.name);
+          return [file, await fsp.readFile(file, 'utf-8')] as const;
+        }),
+      ),
+    );
+  };
+
+  /** Everything a chat that starts now is given, or can look up. */
+  const givenToANewChat = async () => {
+    const { ctx } = await newChat();
+    await bus.call('memory:export:flush', ctx, {});
+    return {
+      block: JSON.stringify(await bus.call('system-prompt:augment:optional:memory', ctx, {})),
+      search: await bus.call<unknown, string>('tool:execute:memory_recall', ctx, {
+        input: { query: 'where does the user live' },
+      }),
+      files: [...(await exportedFiles()).values()].join('\n'),
+    };
+  };
+
+  /** Say things in one chat, and read its replies as the page gets them. */
+  const talkIn = ({ conversationId, ctx }: { conversationId: string; ctx: AgentContext }) => {
+    /*
+      The database stamps a message and this process a Forget, and both the pass and the page go by which came first.
+      The two clocks can be some milliseconds apart, so wait that long between the steps.
+    */
+    let apart = 0;
+    const aMoment = () => new Promise((resolve) => setTimeout(resolve, apart + 10));
+    const say = async (role: 'user' | 'assistant', text: string) => {
+      const from = Date.now();
+      await bus.call('conversations:append-event', ctx, {
+        conversationId,
+        kind: 'turn',
+        role,
+        payload: { blocks: [{ type: 'text', text }] },
+      });
+      const { turns } = await bus.call<unknown, { turns: Array<{ createdAt: string }> }>('conversations:get', ctx, {
+        conversationId,
+        userId: ALICE,
+      });
+      const at = Date.parse(turns.at(-1)!.createdAt);
+      apart = Math.max(apart, from - at, at - from);
+      await aMoment();
+    };
+    const replies = async () => {
+      const read = await apiJson('GET', `/api/workspace/agents/${agentId}?conversationId=${conversationId}`, ALICE);
+      expect(read.status).toBe(200);
+      return (read.json.thread as Reply[]).filter((m) => m.kind === 'agent');
+    };
+    const recall = async (query: string) => {
+      const table = await bus.call<unknown, string>('tool:execute:memory_recall', ctx, { input: { query } });
+      return table.match(/Recall ID: ([a-f0-9-]+)/)![1]!;
+    };
+    /** A reply that answers from these memories. */
+    const answerFrom = async (ids: string[], question: string, answer: string) => {
+      await say('user', question);
+      await bus.call('tool:execute:memory_use', ctx, { input: { recallId: await recall(question), ids } });
+      await aMoment();
+      await say('assistant', answer);
+    };
+    /** The person asks for one memory to be forgotten, and the agent does it. */
+    const forgetOnRequest = async (id: string, request: string) => {
+      await say('user', request);
+      const forgot = await bus.call('tool:execute:memory_forget', ctx, {
+        input: { recallId: await recall(request), ids: [id] },
+      });
+      expect(forgot).toMatchObject({ ok: true });
+      await aMoment();
+      await say('assistant', 'Done, I have forgotten it.');
+    };
+    return { say, aMoment, replies, answerFrom, forgetOnRequest };
+  };
+
+  return { newChat, memory, exportedDir, exportedFiles, givenToANewChat, talkIn };
+}
+
+/** Save a memory over the real route, as the person, and answer its id. */
+async function remember(agentId: string, relation: string, value: string): Promise<string> {
+  const saved = await chatsWith(agentId).memory('remember', { about: 'user', relation, value });
+  expect(saved.status).toBe(200);
+  return saved.json.id as string;
+}
+
+/**
+ * Run the plugin's own sweep as if it were `day` days from now, and answer what
+ * it reported. Only `Date` is faked, and only for as long as the sweep runs.
+ */
+async function sweepOn(day: number): Promise<Record<string, unknown>> {
+  const lines: string[] = [];
+  const stdout = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  const report = () => lines.find((line) => line.includes('"memory_erase_sweep"'));
+  try {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + day * DAY });
+    if (sweepTimer.daily === undefined) {
+      const intervals = vi.spyOn(globalThis, 'setInterval');
+      sweepTimer.first();
+      sweepTimer.daily = intervals.mock.calls.find(([, ms]) => ms === DAY)![0] as () => void;
+      intervals.mockRestore();
+    } else {
+      sweepTimer.daily();
+    }
+    await vi.waitFor(() => expect(report()).toBeDefined(), { timeout: 30_000 });
+  } finally {
+    vi.useRealTimers();
+    stdout.mockRestore();
+  }
+  // Counts and ids only: no line holds a memory's words.
+  expect(lines.join('')).not.toMatch(/quillfern|marrowgate|kayaking/i);
+  return JSON.parse(report()!) as Record<string, unknown>;
+}
+
+/** Every key and value the plugins have stored for memory. */
+async function storedForMemory(): Promise<Array<{ key: string; text: string }>> {
+  const { entries } = await bus.call<{ prefix: string }, { entries: Array<{ key: string; value: Uint8Array }> }>(
+    'storage:list-prefix',
+    ctxFor('canary-read', ALICE),
+    { prefix: 'memory:' },
+  );
+  return entries.map(({ key, value }) => ({ key, text: Buffer.from(value).toString('utf-8') }));
+}
+
+/** Every row the facts store keeps for an agent, forgotten and replaced ones too. */
+async function factRows(agentId: string): Promise<string> {
+  const page = await bus.call<{ limit: number }, { statements: unknown[]; nextAfter?: string }>(
+    'memory:facts:scan',
+    ctxFor(agentId, ALICE),
+    { limit: 200 },
+  );
+  // One page is all of them here, or a value could hide in the next one.
+  expect(page.nextAfter).toBeUndefined();
+  return JSON.stringify(page.statements);
+}
+
+/** The facts database's own files, its `-wal` too, as text to search. */
+async function factsDatabaseBytes(): Promise<string> {
+  const dir = path.join(tmp, 'facts');
+  const names = await fsp.readdir(dir);
+  expect(names).toEqual(expect.arrayContaining(['facts.db', 'facts.db-wal']));
+  const files = await Promise.all(names.map((name) => fsp.readFile(path.join(dir, name))));
+  return files.map((bytes) => bytes.toString('latin1')).join('\n').toLowerCase();
+}
+
+/** Run SQL on the test database, and answer the lines it prints. */
+async function psql(query: string): Promise<string[]> {
+  const { output, exitCode } = await container!.exec([
+    'psql', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', container!.getUsername(), '-d', container!.getDatabase(), '-c', query,
+  ]);
+  expect(exitCode, output).toBe(0);
+  return output.split('\n').filter((line) => line !== '');
+}
+
+/** Every table of the database with a row that holds the word, in any column and whatever its case. */
+async function tablesWith(word: string): Promise<string[]> {
+  // `escape`: bytes print as the text they are.
+  return psql(`
+    SET bytea_output = 'escape';
+    SELECT table_name FROM information_schema.tables
+     WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')
+       AND query_to_xml(
+             format('SELECT 1 FROM %I.%I AS whole_row WHERE whole_row::text ILIKE %L', table_schema, table_name, '%${word}%'),
+             false, true, '')::text <> ''
+     ORDER BY table_name`);
 }
 
 describe('@ax/preset-memory canary', () => {
@@ -1697,42 +1938,7 @@ describe('@ax/preset-memory canary', () => {
   });
 
   it('"forget that" in a chat: the next chat, a search and the files hold nothing of it, the reply shows it, and Undo brings it back', async () => {
-    const { agent } = await bus.call<unknown, { agent: { id: string } }>('agents:create', ctxFor('seed', ALICE), {
-      actor: { userId: ALICE, isAdmin: false },
-      input: {
-        displayName: 'Quill',
-        allowedTools: [],
-        mcpConfigIds: [],
-        model: 'anthropic/claude-sonnet-4-6',
-        visibility: 'personal',
-      },
-    });
-    const newChat = async () => {
-      const { conversationId } = await bus.call<unknown, { conversationId: string }>(
-        'conversations:create',
-        ctxFor(agent.id, ALICE),
-        { userId: ALICE, agentId: agent.id },
-      );
-      return { conversationId, ctx: ctxFor(agent.id, ALICE, { conversationId }) };
-    };
-    const memory = (path: string, body: unknown) =>
-      apiJson('POST', `/api/workspace/agents/${agent.id}/memory/${path}`, ALICE, body);
-
-    /** Everything a chat that starts now is given, or can look up. */
-    const givenToANewChat = async () => {
-      const { ctx } = await newChat();
-      await bus.call('memory:export:flush', ctx, {});
-      const { volumeAgentKey } = await import('@ax/memory');
-      const dir = path.join(exportHostRoot, volumeAgentKey(agent.id), 'permanent/memory/facts');
-      const files = (await fsp.readdir(dir, { recursive: true, withFileTypes: true })).filter((f) => f.isFile());
-      return {
-        block: JSON.stringify(await bus.call('system-prompt:augment:optional:memory', ctx, {})),
-        search: await bus.call<unknown, string>('tool:execute:memory_recall', ctx, {
-          input: { query: 'where does the user live' },
-        }),
-        files: (await Promise.all(files.map((f) => fsp.readFile(path.join(f.parentPath, f.name), 'utf-8')))).join('\n'),
-      };
-    };
+    const { newChat, memory, givenToANewChat, talkIn } = chatsWith(await newAgent('Quill'));
     const GHENT = expect.stringContaining('Ghent') as unknown as string;
     const NO_GHENT = expect.not.stringContaining('Ghent') as unknown as string;
 
@@ -1743,35 +1949,8 @@ describe('@ax/preset-memory canary', () => {
     expect(await givenToANewChat()).toEqual({ block: GHENT, search: GHENT, files: GHENT });
 
     const { conversationId, ctx } = await newChat();
-    /*
-      The database stamps a message and this process a Forget, and both the pass and the page go by which came first.
-      The two clocks can be some milliseconds apart, so wait that long between the steps.
-    */
-    let apart = 0;
-    const aMoment = () => new Promise((resolve) => setTimeout(resolve, apart + 10));
-    const say = async (role: 'user' | 'assistant', text: string) => {
-      const from = Date.now();
-      await bus.call('conversations:append-event', ctx, {
-        conversationId,
-        kind: 'turn',
-        role,
-        payload: { blocks: [{ type: 'text', text }] },
-      });
-      const { turns } = await bus.call<unknown, { turns: Array<{ createdAt: string }> }>('conversations:get', ctx, {
-        conversationId,
-        userId: ALICE,
-      });
-      const at = Date.parse(turns.at(-1)!.createdAt);
-      apart = Math.max(apart, from - at, at - from);
-      await aMoment();
-    };
-    /** The replies of the chat, as the page gets them. */
-    const replies = async () => {
-      const read = await apiJson('GET', `/api/workspace/agents/${agent.id}?conversationId=${conversationId}`, ALICE);
-      expect(read.status).toBe(200);
-      const thread = read.json.thread as Array<{ kind: string; text?: string; memoryChanged?: unknown }>;
-      return thread.filter((m) => m.kind === 'agent').map((m) => [m.text, m.memoryChanged]);
-    };
+    const { say, aMoment, replies: messages } = talkIn({ conversationId, ctx });
+    const replies = async () => (await messages()).map((m) => [m.text, m.memoryChanged]);
 
     await say('user', 'Good morning.');
     await say('assistant', 'Good morning!');
@@ -2768,6 +2947,202 @@ describe('@ax/preset-memory canary', () => {
   });
 });
 
+describe('@ax/preset-memory canary: a forgotten memory is gone after 30 days', () => {
+  beforeAll(async () => {
+    await boot();
+  }, 120_000);
+
+  afterAll(async () => {
+    await teardown();
+  }, 120_000);
+
+  /** No row, stored key, byte of the facts database, or file holds the word, whatever its case. */
+  async function expectNowhere(agentId: string, word: string): Promise<void> {
+    const value = new RegExp(word, 'i');
+    expect(await factRows(agentId)).not.toMatch(value);
+    expect(JSON.stringify(await storedForMemory())).not.toMatch(value);
+    expect(await factsDatabaseBytes()).not.toMatch(value);
+    expect([...(await chatsWith(agentId).exportedFiles()).values()].join('\n')).not.toMatch(value);
+  }
+
+  const SESSIONS = 'session_postgres_v2_session_agent';
+  const CHAT = 'conversations_v1_events';
+
+  it('erases it from every copy, keeps the others, and only asking brings it back', async () => {
+    const agentId = await newAgent('Sorrel');
+    const { newChat, memory, exportedFiles, givenToANewChat, talkIn } = chatsWith(agentId);
+    const quillfern = await remember(agentId, 'lives in', 'Quillfern');
+    const marrowgate = await remember(agentId, 'works at', 'Marrowgate');
+
+    const chat = talkIn(await newChat());
+    await chat.answerFrom([quillfern, marrowgate], 'Where do I live, and where do I work?', 'Quillfern, and Marrowgate.');
+    const { block } = await givenToANewChat();
+    // A session is started with that, 31 days before the day it is searched.
+    await bus.call('session:create', ctxFor(agentId, ALICE), {
+      sessionId: 's-erase',
+      workspaceRoot: '/tmp/ws',
+      owner: {
+        userId: ALICE,
+        agentId,
+        agentConfig: {
+          displayName: 'Sorrel',
+          systemPromptAugment: block,
+          allowedTools: [],
+          mcpConfigIds: [],
+          model: 'anthropic/claude-sonnet-4-6',
+          runner: 'claude-sdk',
+        },
+      },
+    });
+    const before = await exportedFiles();
+    expect([...before.values()].join('\n')).toContain('Quillfern');
+    await chat.forgetOnRequest(quillfern, 'Forget that I live in Quillfern.');
+    await givenToANewChat();
+
+    const used = (replies: Reply[]) => replies[0]!.memoryUsed?.statements.map((s) => s.id).sort();
+    const forgot = (replies: Reply[]) => replies[1]!.memoryChanged;
+    const history = async () => {
+      const out = await memory('recall', { query: 'where does the user live', history: true });
+      expect(out.status).toBe(200);
+      return (out.json.statements as Array<{ value: string }>).map((s) => s.value);
+    };
+
+    expect(await sweepOn(0)).toMatchObject({ erased: 0, failed: 0 });
+    expect(await sweepOn(29)).toMatchObject({ erased: 0, failed: 0 });
+    expect(used(await chat.replies())).toEqual([quillfern, marrowgate].sort());
+    // Neither `undone` nor `final`: the page still offers Undo.
+    expect(forgot(await chat.replies())).toEqual([
+      { id: expect.any(String), kind: 'forgot', before: [expect.objectContaining({ id: quillfern })] },
+    ]);
+    expect(await history()).toContain('Quillfern');
+    expect(await factsDatabaseBytes()).toContain('quillfern');
+    // The three that hold it now, so the search below can find it in each.
+    expect(await tablesWith('quillfern')).toEqual([CHAT, SESSIONS, 'storage_postgres_v1_kv']);
+
+    // A host that died before the export after the Forget leaves the words in the files.
+    await Promise.all([...before].map(([file, text]) => fsp.writeFile(file, text)));
+
+    expect(await sweepOn(31)).toMatchObject({ erased: 1, failed: 0 });
+
+    await psql(`UPDATE ${SESSIONS} SET created_at = NOW() - INTERVAL '31 days' WHERE session_id = 's-erase'`);
+    emptyStartTexts();
+    await vi.waitFor(async () => expect(await tablesWith('quillfern')).not.toContain(SESSIONS), { timeout: 30_000 });
+    // The chat keeps what was said in it. No other table may.
+    expect(await tablesWith('quillfern')).toEqual([CHAT]);
+
+    await expectNowhere(agentId, 'Quillfern');
+    expect(await factRows(agentId)).toContain('Marrowgate');
+    expect((await storedForMemory()).some(({ text }) => text.includes('Marrowgate'))).toBe(true);
+    expect(await factsDatabaseBytes()).toContain('marrowgate');
+    expect(await history()).not.toContain('Quillfern');
+    expect(await history()).toContain('Marrowgate');
+    expect(used(await chat.replies())).toEqual([marrowgate]);
+    expect(forgot(await chat.replies())).toBeUndefined();
+    const given = await givenToANewChat();
+    for (const part of [given.block, given.search, given.files]) {
+      expect(part).not.toContain('Quillfern');
+      expect(part).toContain('Marrowgate');
+    }
+
+    // A later chat says it again, and is learned from.
+    const later = await newChat();
+    const said = talkIn(later);
+    await said.say('user', 'I live in Quillfern, and I have a dog named Rex.');
+    await said.say('assistant', 'Noted.');
+    const usual = llmFacts;
+    llmFacts = [
+      { subject: 'user', predicate: 'lives in', object: 'Quillfern', validStart: '2023-01-15T00:00:00Z' },
+      { subject: 'user', predicate: 'has pet', object: 'a dog named Rex', validStart: '2023-01-15T00:00:00Z' },
+    ];
+    try {
+      await bus.fire('chat:end', later.ctx, { outcome: { kind: 'complete', messages: [] } });
+      await settleObserver();
+    } finally {
+      llmFacts = usual;
+    }
+    expect(await factRows(agentId)).toContain('a dog named Rex');
+    expect(await factRows(agentId)).not.toContain('Quillfern');
+
+    await said.say('user', 'Remember that I live in Quillfern.');
+    const noted = await bus.call('tool:execute:memory_note', later.ctx, {
+      input: { about: 'user', relation: 'lives in', value: 'Quillfern', asked: true },
+    });
+    expect(noted).toMatchObject({ ok: true });
+    expect(await factRows(agentId)).toContain('Quillfern');
+  });
+
+  it('keeps a memory whose Forget was undone inside the 30 days', async () => {
+    const agentId = await newAgent('Tansy');
+    const { memory, givenToANewChat } = chatsWith(agentId);
+    const quillfern = await remember(agentId, 'lives in', 'Quillfern');
+    const marrowgate = await remember(agentId, 'works at', 'Marrowgate');
+    await sweepOn(0);
+
+    expect((await memory('forget', { ids: [quillfern, marrowgate] })).status).toBe(200);
+    expect(await memory('unforget', { ids: [quillfern] })).toEqual({ status: 200, json: { restored: [quillfern] } });
+
+    // The one left forgotten goes, so the sweep did its work.
+    expect(await sweepOn(40)).toMatchObject({ erased: 1, failed: 0 });
+
+    expect(await factRows(agentId)).toContain('Quillfern');
+    expect(await factRows(agentId)).not.toContain('Marrowgate');
+    expect((await givenToANewChat()).files).toContain('Quillfern');
+    // One note, of the one that was erased.
+    const notes = (await storedForMemory()).filter(({ key }) => key.startsWith(`memory:forgotten:${agentId}:`));
+    expect(notes.map(({ key }) => key.split(':').at(-1))).toEqual([marrowgate]);
+  });
+
+  it('leaves nothing of a deleted agent, and everything of another', async () => {
+    const gone = await newAgent('Burdock');
+    const stays = await newAgent('Yarrow');
+    /** Chat once, and forget one memory there. */
+    const begin = async (agentId: string) => {
+      const { newChat, talkIn } = chatsWith(agentId);
+      const quillfern = await remember(agentId, 'lives in', 'Quillfern');
+      const marrowgate = await remember(agentId, 'works at', 'Marrowgate');
+      const kayaking = await remember(agentId, 'likes', 'kayaking');
+      const chat = talkIn(await newChat());
+      await chat.answerFrom([kayaking], 'What do I like?', 'Kayaking.');
+      await chat.forgetOnRequest(quillfern, 'Forget that I live in Quillfern.');
+      return () => chat.forgetOnRequest(marrowgate, 'Forget where I work.');
+    };
+    await sweepOn(0);
+    const thenForgetMore = [await begin(gone), await begin(stays)];
+    // The first sweep that erases gives each of them a note and a key.
+    expect(await sweepOn(31)).toMatchObject({ erased: 2, failed: 0 });
+    // And a second Forget, still inside its 30 days, a list of changes that holds words.
+    for (const forgetMore of thenForgetMore) await forgetMore();
+    for (const agentId of [gone, stays]) await chatsWith(agentId).givenToANewChat();
+    /** The keys that are one agent's, by name or by what they hold. */
+    const keysOf = async (agentId: string) =>
+      (await storedForMemory())
+        .filter(({ key, text }) => key.includes(agentId) || text.includes(`"agentId":"${agentId}"`))
+        .map(({ key }) => key)
+        .sort();
+    const kinds = ['memory:forgotten:', 'memory:forgotten-key:', 'memory:recall-receipts:', 'memory:changes:'];
+    for (const agentId of [gone, stays]) {
+      const keys = await keysOf(agentId);
+      for (const kind of kinds) expect(keys.some((key) => key.startsWith(kind))).toBe(true);
+    }
+    const theirKeys = await keysOf(stays);
+    const theirRows = await factRows(stays);
+    const theirFiles = await chatsWith(stays).exportedFiles();
+    expect(theirRows).toContain('kayaking');
+    expect([...theirFiles.values()].join('\n')).toContain('kayaking');
+    const folder = path.dirname(path.dirname(path.dirname(await chatsWith(gone).exportedDir())));
+    expect(fs.existsSync(folder)).toBe(true);
+
+    await bus.call('agents:delete', ctxFor(gone, ALICE), { actor: { userId: ALICE, isAdmin: false }, agentId: gone });
+
+    expect(await keysOf(gone)).toEqual([]);
+    expect(await factRows(gone)).not.toMatch(/kayaking|Marrowgate|Quillfern/);
+    expect(fs.existsSync(folder)).toBe(false);
+    expect(await keysOf(stays)).toEqual(theirKeys);
+    expect(await factRows(stays)).toEqual(theirRows);
+    expect(await chatsWith(stays).exportedFiles()).toEqual(theirFiles);
+  });
+});
+
 // TASK-576/TASK-991: the NFS export volume is optional. Without it the assembly still
 // boots and recall works, but there is no file view of facts anywhere: no export
 // hooks, nothing in the workspace, no /memory mount.
@@ -2780,6 +3155,19 @@ describe('@ax/preset-memory canary without the export volume', () => {
   afterAll(async () => {
     await teardown();
   }, 120_000);
+
+  it('erases what was forgotten after 30 days here too', async () => {
+    const agentId = await newAgent('Sorrel');
+    const quillfern = await remember(agentId, 'favourite bakery', 'Quillfern');
+    await sweepOn(0);
+    expect((await chatsWith(agentId).memory('forget', { ids: [quillfern] })).status).toBe(200);
+
+    expect(await sweepOn(31)).toMatchObject({ erased: 1, failed: 0 });
+
+    expect(await factRows(agentId)).not.toContain('Quillfern');
+    expect(await factsDatabaseBytes()).not.toContain('quillfern');
+    expect(fs.existsSync(exportHostRoot)).toBe(false);
+  });
 
   it('boots with no export hooks; remember and recall work; no facts file anywhere; no /memory on the pod', async () => {
     expect(bus.hasService('sandbox:memory-mounts')).toBe(false);

@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
+import { sameValue } from '../profile.js';
 import {
   dropTwins,
   findActiveExtractedTwin,
+  goneForGood,
   hasActiveTwin,
-  hasForgottenTwin,
-  hasRetractedTwin,
   isCopyOf,
   isTwin,
   namesValue,
   relationKey,
+  replacedCopiesOfForgotten,
   type PriorRow,
 } from '../twins.js';
+import { randomBelow, WAYS } from './forgotten-pairs.js';
 
 /**
  * TASK-641 — an extracted statement that restates what the agent (or the
@@ -244,7 +246,8 @@ describe('findActiveExtractedTwin — the reverse order (TASK-649)', () => {
   });
 });
 
-describe('hasRetractedTwin — a value the person said was never right (TASK-654)', () => {
+// The cases of the three checks below run twice: while the row is there, and when only a note of it is left.
+describe.each(WAYS)('hasRetractedTwin — a value the person said was never right (TASK-654), when $way', ({ hasRetractedTwin }) => {
   const CLOSED = '2026-09-28T00:00:00Z';
   const retracted = (relation: string, value: string, provenance = 'agent'): PriorRow => ({
     about: ME,
@@ -289,9 +292,21 @@ describe('hasRetractedTwin — a value the person said was never right (TASK-654
     expect(hasRetractedTwin(said, [{ ...row, slot: 'lives_in' }])).toBe(true);
     expect(hasRetractedTwin(said, [retracted('lives in', 'no longer lives in Boston')])).toBe(false);
   });
+
+  // It goes by other words than the Forget rules do: no signs, no last word that is a small one.
+  it.each([
+    ['favorite city', 'Seattle', 'Seattle in the summer', true],
+    ['favorite city', 'Seattle', 'Portland in the summer', false],
+    ['monthly budget', 'EUR 40,000 for rent', 'rent is 40 thousand', true],
+    ['blood type', 'O+ since birth', 'O- since 1980', false],
+    ['likes', 'User likes Bjork', 'User likes Radiohead', false],
+    ['_', 'Seattle', 'Seattle', false],
+  ])('%s: "%s" was never right, now "%s": %s', (relation, wrong, value, expected) => {
+    expect(hasRetractedTwin({ about: ME, relation, value }, [retracted(relation, wrong)])).toBe(expected);
+  });
 });
 
-describe('hasForgottenTwin: a value the person forgot', () => {
+describe.each(WAYS)('hasForgottenTwin: a value the person forgot, when $way', ({ hasForgottenTwin }) => {
   const CLOSED = '2026-09-28T00:00:00Z';
   const s = { about: ME, relation: 'relocating_to', value: 'Relocating to Denver in November' };
   const denver = agent('relocating to', 'Denver, in November 2026');
@@ -381,6 +396,9 @@ describe('hasForgottenTwin: a value the person forgot', () => {
     ['notifications', 'email alerts on', 'email alerts off', false],
     ['reaction', '\u{1F44D}', '\u{1F44E}', false],
     ['weekly report', 'weekly report', 'cancelled', false],
+    // A value with nothing in it opens no other one, and a label with no words is no label.
+    ['phone number', '(555) 123-4567', '.', false],
+    ['_', 'Boston', 'Boston', false],
   ])('%s: forgot "%s", now "%s": %s', (relation, forgot, value, expected) => {
     const row: PriorRow = { ...agent(relation, forgot), until: CLOSED };
     expect(hasForgottenTwin({ about: ME, relation, value }, [row])).toBe(expected);
@@ -409,10 +427,60 @@ describe('hasForgottenTwin: a value the person forgot', () => {
     expect(hasForgottenTwin(title('software engineer'), [row])).toBe(true);
   });
 
+  // Whichever of the two has the slot says whether a comma starts a detail or the next one of a list.
+  it.each([
+    ['works at', 'works_at', 'Acme, Globex', 'Acme', false],
+    ['works at', 'works_at', 'Acme (part time)', 'Acme', true],
+    ['works at', 'works_at', 'no longer works at Acme, Globex', 'no longer works at Acme', false],
+    ['lives in', 'lives_in', 'Portland, Oregon', 'Portland', true],
+    ['lives in', 'lives_in', 'Portland, Oregon (downtown)', 'Portland, Oregon', true],
+    ['lives in', 'lives_in', 'Portland - Seattle', 'Portland', false],
+  ])('%s, with %s on either side or both: "%s" and "%s": %s', (relation, slot, long, short, expected) => {
+    const [without, within] = [{ about: ME, relation }, { about: ME, relation, slot }];
+    for (const [now, before] of [[without, within], [within, without], [within, within]] as const) {
+      expect(hasForgottenTwin({ ...now, value: short }, [{ ...before, value: long, until: CLOSED }])).toBe(expected);
+      expect(hasForgottenTwin({ ...now, value: long }, [{ ...before, value: short, until: CLOSED }])).toBe(expected);
+    }
+  });
+
   it('two relations still waiting for a slot are not one slot', () => {
     const waiting = { slot: 'pending' };
     const row: PriorRow = { ...agent('mentor', 'Sam Lee'), ...waiting, until: CLOSED };
     expect(hasForgottenTwin({ about: ME, relation: 'landlord', value: 'Sam Lee', ...waiting }, [row])).toBe(false);
+  });
+});
+
+describe.each(WAYS)('claimsWhatIsGone: a claim that says what is gone, when $way', ({ claimsWhatIsGone }) => {
+  const CLOSED = '2026-09-28T00:00:00Z';
+  const FRIDAY = 'the project deadline moved to Friday';
+  const nina = (value: string) => ({ about: 'nina', relation: 'allergic_to', value });
+  const mine = (relation: string, value: string) => ({ about: ME, relation, value });
+  const claimed = (value: string, about = 'carol') => ({ about, relation: 'claimed', value });
+
+  it.each([
+    [nina('walnuts, severe'), claimed('in an email: Nina has a severe allergy to walnuts'), true],
+    [nina('walnuts, severe'), claimed('in a message: a severe walnuts allergy', 'nina'), true],
+    [nina('walnuts, severe'), claimed('in an email about the severe walnuts allergy Nina has: she can eat them'), true],
+    [nina('walnuts, severe'), claimed('in an email: Nina found walnuts at the market'), false],
+    [nina('walnuts, severe'), claimed('in an email: Leo has a severe allergy to walnuts'), false],
+    [nina('walnuts, severe'), claimed('in an email: Nina brings the wine'), false],
+    // A text calls the person anything.
+    [mine('lives_in', 'Leeds'), claimed('in a letter: the customer moved to Leeds', 'council'), true],
+    // Where it was said is not what was said, unless that is what was forgotten.
+    [mine('prefers_contact_by', 'email'), claimed('in an email the user pasted: the invoice is overdue'), false],
+    [mine('uses', 'Slack'), claimed('in a Slack thread: the invoice is overdue'), false],
+    [mine('uses', 'Slack'), claimed('in a Slack thread: the customer uses Slack'), true],
+    [{ about: 'carol', relation: 'works_at', value: 'Notion' }, claimed('in an email from Notion: her contract was extended'), true],
+    [claimed(`in a Gmail message: ${FRIDAY}`), claimed(`in an email the user pasted: ${FRIDAY}`), true],
+    [claimed(`in a message from LinkedIn: ${FRIDAY}`), claimed(`in a LinkedIn message: ${FRIDAY}`), true],
+    [claimed(`in an email the user pasted: ${FRIDAY}`), claimed('in an email the user pasted: the project deadline is now 12 January'), false],
+    // Nothing to go by: no word in the value, or none in the subject.
+    [mine('reaction', '\u{1F44D}'), claimed('in a message: \u{1F44D}'), false],
+    [{ about: '???', relation: 'likes', value: 'tea' }, claimed('in a message: ??? likes tea'), false],
+  ])('gone: %o, now %o: %s', (gone, now, expected) => {
+    expect(claimsWhatIsGone([{ ...gone, until: CLOSED }])(now)).toBe(expected);
+    expect(claimsWhatIsGone([{ ...gone, until: CLOSED, neverTrue: true }])(now)).toBe(expected);
+    expect(claimsWhatIsGone([gone, { ...gone, until: CLOSED, closedBy: 'x' }])(now)).toBe(false);
   });
 });
 
@@ -452,6 +520,70 @@ describe('isCopyOf — a stored row that goes when another is forgotten', () => 
     expect(isCopyOf(fact('Thai'), fact('thai.'))).toBe(true);
     expect(isCopyOf(fact('Thai'), fact('Thai, spicy'))).toBe(false);
     expect(isCopyOf(fact('Thai, spicy'), fact('Thai'))).toBe(false);
+  });
+
+  it('finds the same details as a look at every place where one can start', () => {
+    const fronts = (value: string) =>
+      [...value.matchAll(/(?=[,;]\s|\s?\()/g)]
+        .filter(({ index }) => index > 0 && index <= 8192)
+        .map(({ index }) => ({ value: value.slice(0, index), comma: value[index] === ',' || value[index] === ';' }));
+    const opens = (short: string, long: string, comma: boolean): boolean =>
+      fronts(long).some((front) => front.value === short && (comma || !front.comma));
+
+    const below = randomBelow(6);
+    const pieces = ['a', 'b', 'a', 'B', ',', ', ', ';', '; ', ' ', '(', ' (', ')', '. ', '\n', 'é', '\u{1F44D}'];
+    const text = (size: number): string => Array.from({ length: size }, () => pieces[below(pieces.length)]!).join('');
+    const count = { equal: 0, opens: 0, onlyWithComma: 0, none: 0 };
+    for (let i = 0; i < 40_000; i += 1) {
+      const long = text(1 + below(12));
+      const short = below(3) === 0 ? text(1 + below(4)) : long.slice(0, below(long.length + 1));
+      const [a, b] = [sameValue(short), sameValue(long)];
+      const same = (comma: boolean): boolean => a === b || opens(a, b, comma) || opens(b, a, comma);
+      for (const [slot, comma] of [['lives_in', true], ['language', false]] as const) {
+        expect(isCopyOf(fact(short, slot), fact(long, slot)), JSON.stringify([short, long])).toBe(same(comma));
+        expect(isCopyOf(fact(long, slot), fact(short, slot)), JSON.stringify([long, short])).toBe(same(comma));
+      }
+      count[a === b ? 'equal' : same(false) ? 'opens' : same(true) ? 'onlyWithComma' : 'none'] += 1;
+    }
+    for (const [kind, times] of Object.entries(count)) expect(times, kind).toBeGreaterThan(500);
+    // Nothing that long is stored, and no note says it.
+    const long = 'a'.repeat(8_193);
+    expect(isCopyOf(fact(long, 'lives_in'), fact(`${long}, b`, 'lives_in'))).toBe(opens(long, `${long}, b`, true));
+  });
+
+  it('a value of thousands of details takes no longer to compare than another one', () => {
+    // Every export and every sweep compares each forgotten row with each closed one. This took half a minute.
+    const long = (i: string) => ({ ...fact(`${i}${', a'.repeat(2_700)}`.slice(0, 8_192)), recordedAt: '2026-01-01T00:00:00.000Z' });
+    const rows = Array.from({ length: 800 }, (_, i) => [
+      { ...long(`f${i}`), id: `f${i}`, until: '2026-02-01T00:00:00.000Z' },
+      { ...long(`r${i}`), id: `r${i}`, until: '2026-01-15T00:00:00.000Z', closedBy: 'other' },
+    ]).flat();
+    const start = performance.now();
+    expect(replacedCopiesOfForgotten(rows).size).toBe(0);
+    expect(goneForGood(rows, '2026-06-01T00:00:00.000Z')).toHaveLength(800);
+    expect(performance.now() - start).toBeLessThan(2_500);
+  });
+
+  // For each pair, what ended the closed one can be any row of the slot. Asked once per pair, the first took 8 seconds and the second minutes.
+  it.each([
+    ['no row ends another', 0],
+    ['hundreds had ended them all, each until it was marked never right', 800],
+  ])('nor do hundreds of them in one slot: %s', (_label, wrong) => {
+    const at = (minute: number) => new Date(Date.parse('2026-02-01T00:00:00.000Z') + minute * 60_000).toISOString();
+    const home = { ...fact('Seattle', 'lives_in'), recordedAt: at(0), when: at(0), provenance: 'agent' };
+    const rows = Array.from({ length: 800 }, (_, i) => [
+      { ...home, id: `f${i}`, recordedAt: at(2 * i + 1), until: at(2 * i + 2), provenance: 'extracted' },
+      { ...home, id: `r${i}`, until: at(5_000), closedBy: 'boston' },
+    ]).flat();
+    const boston = { ...home, value: 'Boston', provenance: 'human' };
+    const neverRight = Array.from({ length: wrong }, (_, i) => (
+      { ...boston, id: `n${i}`, recordedAt: at(2 * i + 1), when: at(2 * i + 1), until: at(2 * i + 2), neverTrue: true }
+    ));
+    const all = [...rows, ...neverRight, { ...boston, id: 'boston', recordedAt: at(5_000), when: at(5_000) }];
+    const start = performance.now();
+    expect(replacedCopiesOfForgotten(all).size).toBe(0);
+    expect(goneForGood(all, '2026-06-01T00:00:00.000Z')).toHaveLength(800);
+    expect(performance.now() - start).toBeLessThan(2_000);
   });
 
   it('needs the same subject, and the same relation or slot', () => {

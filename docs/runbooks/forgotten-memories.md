@@ -1,0 +1,126 @@
+# Forgotten memories
+
+When someone forgets a memory, it is hidden at once and Undo works. After 30
+days we erase it for good. There is no undo after that.
+
+## What is erased, and when
+
+A daily sweep in the host does it. The first one runs about 10 minutes after
+the host starts, then every 24 hours.
+
+It erases:
+
+- the forgotten memory;
+- its older copies: earlier rows that said the same thing, give or take some
+  detail, and were already replaced or marked wrong when it was forgotten. One
+  that was still in use then is another memory and stays, also when it is
+  replaced later;
+- what "memories used" and the lines under a reply kept of those rows;
+- the agent's `/memory` files that still hold the words. The next change or new
+  session writes them again, without them. A file that would take too long to
+  search counts as holding them.
+
+What an agent is told when a session starts holds its memory too, and we keep it
+with the session. That text goes after 7 days, whether anything was forgotten or
+not. The host looks about 3 minutes after it starts, then every 24 hours.
+
+Memories forgotten before this release get their 30 days from the first sweep,
+not from the day they were forgotten.
+
+Now and then a memory waits longer. If erasing it would change what memory
+shows today, the sweep leaves it and looks again the next day. In rare cases it
+stays for good, hidden.
+
+An Undo during a sweep wins. We leave that agent for the next one.
+
+Deleting an agent removes its notes, their key, its snapshots and its `/memory`
+folder right away.
+
+## If cleaning up after a deleted agent fails
+
+The next sweep tries again, until it works. The host only remembers this while
+it is running. **A restart forgets it**, and nothing tries again. So look for
+`memory_erase_failed` with a `stage` starting `deleted-`. It names the agent.
+Remove by hand whatever that agent still has:
+
+| Stage | What to remove |
+| --- | --- |
+| `deleted-notes` | the stored keys starting `memory:forgotten:<agent id>:`, and `memory:forgotten-key:<agent id>` |
+| `deleted-receipts` | the stored keys starting `memory:recall-receipts:` whose value has that `agentId` |
+| `deleted-changes` | the stored keys starting `memory:changes:` whose value has that `agentId` |
+| `deleted-files` | the agent's folder in the memory export volume |
+
+An agent deleted before this release keeps its folder and its snapshots, and
+nothing looks at them again. A host that dies in the middle of the clean-up logs
+nothing.
+
+In the two keys with `<agent id>` in them, the id is URL-encoded. The folder
+is named by a hash of the agent id. This prints it:
+
+```bash
+node -e 'console.log(require("crypto").createHash("sha256").update(JSON.stringify([process.argv[1]])).digest("hex"))' AGENT_ID
+```
+
+## What stays
+
+- **The chats.** The messages in past conversations don't change, including
+  what the agent looked up in them.
+- **Database backups**, until they expire.
+- **Notes.** For each erased memory we keep a note: whose it was (an account
+  id), and keyed hashes of who it was about and of its words. The words
+  themselves are not kept. The note stops us learning the same thing again from
+  a later chat.
+
+A hash is not magic. Someone who has both the database and
+`AX_CREDENTIALS_KEY` could still guess common words and check their guesses.
+
+## If `AX_CREDENTIALS_KEY` is lost or changed
+
+Each agent with notes has its own key for them, sealed with
+`AX_CREDENTIALS_KEY`. If we can't open that key, then for that agent:
+
+- the pass that learns after a chat can learn forgotten things again;
+- the agent saves no notes of its own;
+- nothing more is erased.
+
+What a person asks for still works: saving, fixing, forgetting and Undo.
+
+So whoever changes `AX_CREDENTIALS_KEY` also encrypts the values stored under
+`memory:forgotten-key:` again with the new key.
+
+If the old key is gone, those values can't be opened by anyone. Delete them,
+and delete the values under `memory:forgotten:` as well. The notes are lost
+with them, so those agents can learn old forgotten things again.
+
+## Going back to the release before this one
+
+The older version works with the same data, but it knows nothing of the erase:
+
+- nothing more is erased, and what is forgotten stays hidden in the database;
+- it doesn't read the notes, so an agent can learn an erased thing again from a
+  later chat;
+- an older value can come back. If the row that ended it was erased, and the one
+  after that is then forgotten, the older version opens it again. It stays open
+  when this release returns;
+- the text sessions were started with is kept again until the agent is deleted.
+
+What was erased stays erased.
+
+## Log lines to look for
+
+| Event | Level | Meaning |
+| --- | --- | --- |
+| `memory_erase_sweep` | info | One sweep finished: `agents`, `erased`, `failed`. |
+| `memory_forgotten_erased` | info | One agent had something due: `erased`, `notes`, and `waiting` (due, and staying for now). |
+| `memory_erase_failed` | error | Something stopped: `stage` and the error's name. The next sweep tries again (for a deleted agent, see above). |
+| `memory_erase_unavailable` | warn | This host can't erase: `missing` names what it lacks. Forgotten memories stay hidden in the database. Logged at every sweep. |
+| `memory_erase_agent_deleted_ignored` | warn | We were told an agent was deleted, but not which one. Nothing was removed. |
+| `memory_forgotten_note_unreadable` | warn | A stored note could not be read and was skipped. |
+| `session_postgres_start_texts_emptied` | info | The text that old sessions were started with is gone: `sessions` says how many. |
+| `session_postgres_empty_start_texts_failed` | error | That stopped, with the error's code. The next day tries again. |
+
+`memory_erase_failed` with `stage: snapshot` means a stored "memories used" or
+changes list could not be read. We leave it alone, and it may still hold the
+words of an erased memory.
+
+No line holds the text of a memory or a key.
