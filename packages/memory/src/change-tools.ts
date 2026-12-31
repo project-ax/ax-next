@@ -512,8 +512,9 @@ export async function registerMemoryFix(
       }
     }
     const provenance = row.provenance === 'human' || neverRight ? 'human' : 'agent';
-    // True from now, or from just after a memory dated ahead, to take its place.
-    const when = new Date(Math.max(Date.now(), Date.parse(row.when) + 1)).toISOString();
+    // True from now. In a slot, or from just after a memory dated ahead, to take its place.
+    const after = slot === null ? 0 : Date.parse(row.when) + 1;
+    const when = new Date(Math.max(Date.now(), after)).toISOString();
 
     if (change === undefined) {
       change = { id: randomUUID(), at: new Date().toISOString(), kind: 'fixed', before: [old] };

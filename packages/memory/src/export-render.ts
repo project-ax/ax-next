@@ -201,7 +201,11 @@ function statementLine(
     escapeStatementText(row.value, UNBOUNDED),
   );
   let line = `- ${parts.join(' · ')}`;
-  if (row.until !== undefined) line += ` (until ${formatDay(row.until)!})`;
+  if (row.until !== undefined) {
+    // Dated ahead, and corrected before that day: it never held. "Until" a day to come would say that it still does.
+    const hasHeld = Date.parse(row.until) > Date.parse(row.when);
+    line += hasHeld ? ` (until ${formatDay(row.until)!})` : ' (replaced)';
+  }
   return line;
 }
 

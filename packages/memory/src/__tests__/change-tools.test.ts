@@ -831,6 +831,20 @@ describe('memory_fix, once the write says it worked', () => {
     expect(change).not.toHaveProperty('final');
   });
 
+  it.each(['changed', 'never-right'] as const)('in no slot nothing has to be later, so it is dated now (%s)', async (reason) => {
+    const env = await setup();
+    const id = await row(env, 'February 26', 'agent', { relation: 'due_date', when: '2099-03-01T00:00:00.000Z' });
+    const before = Date.now();
+
+    expect(await env.fix({ recallId: await search(env, 'February 26'), id, value: 'March 5', reason })).toMatchObject({ ok: true });
+
+    expect(await shown(env)).toEqual(['March 5']);
+    const [change] = await env.changes();
+    const when = Date.parse((change as { after: { when: string } }).after.when);
+    expect(when).toBeGreaterThanOrEqual(before);
+    expect(when).toBeLessThanOrEqual(Date.now());
+  });
+
   it('says so when the old memory still stands', async () => {
     const env = await setup();
     // In a slot its relation doesn't lead to, so the new row can't replace it.

@@ -263,10 +263,11 @@ export function registerMemoryCorrection(
       // job someone has now, and a new wording must not either.
       const { about, relation, slot } = newestOf(group);
       const closes = i === 0 && inSlot.size > 0 ? [...group, ...loose] : group;
-      // Later than all that is open in that slot, hidden or not named too:
-      // one dated ahead would end the new one as it arrives.
+      // In a slot it is later than all that is open there, hidden or not named
+      // too: one dated ahead would end the new one as it arrives. In no slot it is
+      // from now. The old date is often of what the memory said ("due February 26").
       const there = open.filter((row) => slot !== undefined && row.about === about && row.slot === slot);
-      const after = Date.parse(newestOf([...closes, ...there]).when) + 1;
+      const after = there.length === 0 ? now : Date.parse(newestOf(there).when) + 1;
       return {
         statement: {
           about,

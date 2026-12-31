@@ -188,22 +188,39 @@ describe('memory:correct', () => {
   });
 
   describe('a memory dated ahead', () => {
-    it('one dated next week is still replaced', async () => {
+    it('in a slot is replaced by one that is later', async () => {
       const h = (harness = await makeMemoryHarness());
       const ahead = nextWeek();
-      const olds = await store(
+      const [old] = await store(h, row('lives_in', 'Seattle', { slot: 'lives_in', when: ahead }));
+      const out = await h.correct({ ids: [old!], value: 'something else' });
+      const rows = await all(h);
+      const saved = rows.get(ids(out)[0]!)!;
+      expect(rows.get(old!)!.closedBy).toBe(saved.id);
+      expect(saved.until).toBeUndefined();
+      expect(Date.parse(saved.when)).toBe(Date.parse(ahead) + 1);
+    });
+
+    it.each([false, true])('in no slot is replaced by one from now (with one in a slot: %s)', async (withOther) => {
+      const h = (harness = await makeMemoryHarness());
+      const ahead = nextWeek();
+      const [due, ...others] = await store(
         h,
-        row('lives_in', 'Seattle', { slot: 'lives_in', when: ahead }),
-        row('drives', 'a Civic', { when: ahead }),
+        row('due_date', 'February 26', { when: ahead }),
+        ...(withOther ? [row('lives_in', 'Seattle', { slot: 'lives_in' })] : []),
       );
-      for (const old of olds) {
-        const out = await h.correct({ ids: [old], value: 'something else' });
-        const rows = await all(h);
-        const saved = rows.get(ids(out)[0]!)!;
-        expect(rows.get(old)!.closedBy).toBe(saved.id);
-        expect(saved.until).toBeUndefined();
-        expect(Date.parse(saved.when)).toBe(Date.parse(ahead) + 1);
-      }
+      const before = Date.now();
+      const out = await h.correct({ ids: [due!, ...others], value: 'due on March 5' });
+      const rows = await all(h);
+      const saved = rows.get(ids(out)[0]!)!;
+      expect(Date.parse(saved.when)).toBeGreaterThanOrEqual(before);
+      expect(Date.parse(saved.when)).toBeLessThanOrEqual(Date.now());
+      expect(await open(h)).toEqual([saved.id]);
+      // It never held: it ends where it began, and not before.
+      expect(rows.get(due!)).toMatchObject({ closedBy: saved.id, when: ahead, until: ahead });
+      // With Undo it is as it was, and so is its date.
+      expect(await h.uncorrect(undoOf(out))).toEqual({ undone: true });
+      expect((await all(h)).get(due!)).toMatchObject({ when: ahead });
+      expect(await open(h)).toEqual([due!, ...others].sort());
     });
 
     it('one in the same slot that was not named does not end the new one', async () => {
