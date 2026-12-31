@@ -58,6 +58,9 @@ async function agentNoteThenExtracted(h: MemoryHarness): Promise<{ seattle: stri
   const [a] = (
     await engineRecord(h.bus, h.ctx(), [row('Seattle', '2026-09-25T00:00:00.000Z', 'agent')])
   ).records;
+  // The store orders two saves in one millisecond by id, which is random. Then Tacoma could be the older one.
+  const saved = Date.now();
+  await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(saved), { interval: 1 });
   const [b] = (
     await engineRecord(h.bus, h.ctx(), [row('Tacoma', '2026-09-26T00:00:00.000Z', 'extracted')])
   ).records;

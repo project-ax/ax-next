@@ -11,7 +11,7 @@
 
 An agent's Memory page is now organised by topic and by thing, in plain sentences, instead of one long list. Whoever may change an agent's memory can press a line to correct or forget it, forget everything about one thing, and bring back what was forgotten in the last 30 days. In a chat, "Memories used" and "Learned in this chat" open the same dialog. Drafts, reminders and personal details like health or pay aren't listed on the page, though search still finds them.
 
-One change to who may do what: on a personal agent that's shared with you, only its owners can now change or forget what it remembers, on the page or by asking in a chat. On a team agent, anyone who uses it still can. Everyone can still read and search.
+One change to who may do what: on a personal agent that's shared with you, only its owners can now change or forget what it remembers on the page too. Asking in a chat already worked that way. On a team agent, anyone who uses it still can. Everyone can still read and search.
 
 Also: a row in a list can show its whole title. Calls to current Claude models no longer send a `temperature`, and a call that asks for reasoning effort sends an effort level instead of a thinking budget.
 

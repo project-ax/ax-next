@@ -20,7 +20,9 @@ export const DEFAULT_MAX_TOKENS = 4096;
  * Claude 3.x, and Opus, Sonnet and Haiku 4, 4.0, 4.1 and 4.5.
  *
  * A closed list on purpose. A model that is not on it is treated as current,
- * so the next release works without a change here.
+ * so the next release works without a change here. From 4.7 on, a model
+ * refuses both. 4.6 would still take them, and is treated as current anyway:
+ * it takes an effort too, and its budget is deprecated.
  */
 const THINKING_BUDGET_MODELS = /^claude-(?:3-.+|(?:opus|sonnet|haiku)-4(?:-[015])?(?:-\d{8})?)$/;
 
@@ -38,7 +40,7 @@ export function takesThinkingBudget(model: string): boolean {
  * `'minimal'` sends nothing there: thinking is off unless asked for, and
  * `thinking: {type:'disabled'}` would 400 on a model that has no thinking.
  *
- * A current model refuses a budget. It takes `output_config.effort`, whose
+ * A current model gets no budget. It takes `output_config.effort`, whose
  * floor is `'low'`, so `'minimal'` is sent as that.
  */
 const THINKING_TOKENS: Readonly<Record<ReasoningEffort, number>> = Object.freeze({
@@ -67,7 +69,7 @@ export function toAnthropicRequest(
     messages: input.messages.map((m) => ({ role: m.role, content: m.content })),
   };
   if (input.system !== undefined) req.system = input.system;
-  // Current models answer 400 to a temperature, so only older ones get it.
+  // Models from 4.7 on answer 400 to a temperature, so only older ones than 4.6 get it.
   if (older && input.temperature !== undefined) req.temperature = input.temperature;
 
   const effort = input.reasoningEffort;

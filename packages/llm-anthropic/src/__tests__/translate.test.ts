@@ -323,8 +323,9 @@ describe('toAnthropicRequest — reasoningEffort', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Claude 4.6 and newer refuse a thinking budget and a temperature. They take
-// adaptive thinking and `output_config.effort` instead.
+// Claude 4.7 and newer refuse a thinking budget and a temperature. They take
+// adaptive thinking and `output_config.effort` instead. 4.6 takes either, and
+// is treated like them on purpose.
 // ---------------------------------------------------------------------------
 describe('takesThinkingBudget', () => {
   it.each([
