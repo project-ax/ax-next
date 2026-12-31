@@ -499,6 +499,120 @@ describe('forgetting on the page', () => {
       expect(await w.pages()).toEqual(first);
     });
 
+    describe('what is about it and not sorted yet goes with it', () => {
+      const BUDGET: Memory = ['fellside | budget | forty thousand', CUSTOMER, 'Fellside'];
+      /** Everything is forgotten, as one thing. */
+      const GONE = { total: 0, unsorted: 0, topics: [], forgotten: [{ thing: 'Fellside' }] };
+
+      it('before a pass, and it stays gone after it', async () => {
+        const w = await agent(FELLSIDE);
+        await w.sorted();
+        const [budget] = await w.learn(BUDGET);
+        const release = hold();
+        const first = await w.pages();
+        expect(first).toMatchObject({ sorting: 'working', total: 3, unsorted: 1 });
+        const ids = await w.forgetThing('Fellside');
+        expect(ids).toHaveLength(3);
+        expect(ids).toContain(budget);
+        expect(await w.pages()).toMatchObject(GONE);
+        release();
+        expect(await w.sorted()).toMatchObject({ ...GONE, sorting: 'idle' });
+
+        hold();
+        await w.h.unforget({ ids });
+        expect(await w.pages()).toEqual(first);
+      });
+
+      it('during a pass', async () => {
+        const w = await agent(FELLSIDE);
+        await w.sorted();
+        await w.learn(BUDGET);
+        let ids: string[] = [];
+        w.say = async ({ step }) => {
+          if (step === 'check' && ids.length === 0) ids = await w.forgetThing('Fellside');
+          return undefined;
+        };
+        const after = await w.sorted();
+        expect(ids).toHaveLength(3);
+        expect(after).toMatchObject(GONE);
+        await w.h.unforget({ ids });
+        expect(says(await w.sorted())).toEqual({ Fellside: ['About March.', 'About Maria.', 'About forty thousand.'] });
+      });
+
+      it('when no pass can run', async () => {
+        const w = await agent(FELLSIDE);
+        await w.sorted();
+        await w.learn(BUDGET);
+        w.say = () => {
+          throw new Error('down');
+        };
+        expect(await w.sorted()).toMatchObject({ sorting: 'stopped', unsorted: 1 });
+        await w.forgetThing('Fellside');
+        expect((await w.h.recall({ query: 'fellside budget forty thousand' })).statements).toEqual([]);
+        expect(await w.pages()).toMatchObject(GONE);
+      });
+
+      it('with what it replaced', async () => {
+        const w = await agent([...FELLSIDE, ['fellside | role | a prospect', CUSTOMER, 'Fellside', { slot: 'role' }]]);
+        await w.sorted();
+        hold();
+        await w.learn(['fellside | role | a client', CUSTOMER, 'Fellside', { slot: 'role' }]);
+        const ids = await w.forgetThing('Fellside');
+        expect(ids).toHaveLength(4);
+        expect(await w.pages()).toMatchObject(GONE);
+      });
+
+      it('also when one is for search only here, or a name that went left something behind', async () => {
+        const w = await agent([...HARROW, ['harrow | health | a bad back', 'private', 'Harrow takeover'], ['harrow | seats | nine', CUSTOMER, 'Harrow takeover']]);
+        await w.sorted();
+        for (const [value, page] of [['Priya', CUSTOMER], ['nine', CUSTOMER], ['a bad back', 'private']] as const) w.know(value, { page, thing: 'Harrow' });
+        const [takeover] = await w.forget('a takeover');
+        await w.sorted();
+        expect((await w.doc())!.things).toMatchObject([{ name: '' }, { name: 'Harrow', aside: [await w.idOf('a bad back')] }]);
+        hold();
+        const [budget] = await w.learn(['harrow | budget | forty thousand', CUSTOMER, 'Harrow']);
+        const ids = await w.forgetThing('Harrow');
+        expect(ids).toContain(budget);
+        expect((await w.pages()).total).toBe(0);
+        // What was left behind is to be sorted, too, once it is back.
+        await w.h.unforget({ ids: [...ids, takeover!] });
+        expect((await w.pages()).unsorted).toBe(2);
+        expect(await w.forgetThing('Harrow')).toEqual(expect.arrayContaining([budget, takeover]));
+        expect((await w.pages()).total).toBe(0);
+      });
+
+      it('also about a subject that only its search-only memories have', async () => {
+        const w = await agent([...FELLSIDE, ['maria | health | a bad back', 'private', 'Fellside']]);
+        await w.sorted();
+        hold();
+        const [desk] = await w.learn(['maria | desk | by the door', PERSON, 'Maria']);
+        expect(await w.forgetThing('Fellside')).toContain(desk);
+      });
+
+      // What stays: "about | relation | value" that is new, and what else there is.
+      const STAYS: [why: string, others: Memory[], more: string][] = [
+        ['its subject is under another thing too', [['fellside | hired | Birch', PROJECT, 'Birch']], 'fellside | budget | forty thousand'],
+        ['or was, and can come back', [['fellside | hired | Birch', PROJECT, 'Birch']], 'fellside | budget | forty thousand'],
+        ['its subject is for search only under another thing', [...HARROW, ['fellside | health | a bad back', 'private', 'Harrow takeover']], 'fellside | budget | forty thousand'],
+        ['its subject is for search only under none', [['fellside | booked | a table', 'daily']], 'fellside | budget | forty thousand'],
+        ['another subject', [], 'harrow | budget | forty thousand'],
+        ['a person', [[`user:${ALICE} | runs | the renewal`, CUSTOMER, 'Fellside']], `user:${ALICE} | drinks | tea`],
+        ['the agent', [['assistant | told_user | Fellside pays late', CUSTOMER, 'Fellside']], 'assistant | told_user | the printer is slow'],
+      ];
+      for (const [why, others, more] of STAYS) {
+        it(`but not: ${why}`, async () => {
+          const w = await agent([...FELLSIDE, ...others]);
+          await w.sorted();
+          hold();
+          if (why.startsWith('or was')) await w.forget('Birch');
+          const [id] = await w.learn([more, CUSTOMER, 'Fellside']);
+          expect(await w.forgetThing('Fellside')).not.toContain(id);
+          expect((await w.pages()).unsorted).toBe(1);
+          expect((await w.rows()).find((row) => row.id === id)!.until).toBeUndefined();
+        });
+      }
+    });
+
     it('a thing that lost a memory for good before, and a pass between', async () => {
       const w = await agent([...FELLSIDE, ['fellside | seats | twelve', CUSTOMER, 'Fellside']]);
       await w.sorted();

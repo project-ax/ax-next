@@ -1,7 +1,7 @@
 import { faultLogFields, PluginError, type AgentContext, type HookBus } from '@ax/core';
 
 import { assertMayChangeMemory, mayChangeMemory, resolveMemoryAccess, type MemoryAccess } from './access.js';
-import { recallAudienceScope } from './audience.js';
+import { isPersonSubject, recallAudienceScope } from './audience.js';
 import { invalid, rejectPrivilegeFields, requireNonEmptyString } from './checks.js';
 import { KEEP_FORGOTTEN_DAYS } from './erase.js';
 import type { ExportFact } from './export-render.js';
@@ -15,6 +15,7 @@ import {
   newestFirst,
   pageRows,
   pagesFor,
+  placesIn,
   readPagesDoc,
   shown,
   takenBack,
@@ -31,6 +32,7 @@ import { pagesAudience, topicsFor } from './pages-topics.js';
 import type { PagesWorker } from './pages-worker.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, isRetracted } from './profile.js';
+import { isAgentSubject } from './self-report.js';
 import { isCopyOf } from './twins.js';
 import type {
   MemoryForgetThingInput,
@@ -185,7 +187,7 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     if (thing === undefined || shown(thing, rows) === undefined) {
       throw invalid('thing must be one that is on the page', MEMORY_FORGET_THING_HOOK);
     }
-    const open = openIn(thing, rows);
+    const open = openIn(doc, thing, rows);
     const ids = await forgetRows(ctx, access, [...open], replacedBy(open, rows));
     if (ids.length > 0) await changes.forgotThing(ctx, id, ids);
     return { ids };
@@ -234,10 +236,28 @@ function topicsOf(doc: PagesDoc, rows: PageRows): TopicOnPage[] {
 
 const slotKey = ({ about, slot }: ExportFact): string => JSON.stringify([about, slot]);
 
-/** What is open in a thing. Also what another value in its slot only hides: with that one gone, it would show. */
-function openIn(thing: PageThing, rows: PageRows): Set<string> {
+/**
+ * What is live, about a subject that only this thing has. That is also what is
+ * still to be sorted: the next pass would put the thing back on the page with it.
+ * A person or the agent is never such a subject. Most of what is about them
+ * belongs elsewhere.
+ */
+function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
+  const subjects = (ids: readonly string[]): Set<string> => new Set(ids.flatMap((id) => rows.all.get(id)?.about ?? []));
+  const here = subjects(allIn(thing));
+  // Without a name a thing only keeps what was forgotten. Nothing is sorted into it.
+  const others = doc.things.filter((one) => one !== thing && one.name !== '');
+  const elsewhere = subjects(placesIn({ ...doc, things: others }));
+  return [...rows.live].filter((id) => {
+    const { about } = rows.all.get(id)!;
+    return here.has(about) && !elsewhere.has(about) && !isPersonSubject(about) && !isAgentSubject(about);
+  });
+}
+
+/** What is open in a thing, or would be sorted into it. Also what another value in its slot only hides: with that one gone, it would show. */
+function openIn(doc: PagesDoc, thing: PageThing, rows: PageRows): Set<string> {
   const open = [...rows.all.values()].filter((row) => row.until === undefined);
-  const all = new Set(allIn(thing));
+  const all = new Set([...allIn(thing), ...onlyAbout(thing, doc, rows)]);
   const here = open.filter((row) => all.has(row.id));
   const slots = new Set(here.map(slotKey));
   const hidden = open.filter((row) => !rows.live.has(row.id) && slots.has(slotKey(row)));
