@@ -26,7 +26,7 @@ import {
   type MemoryHarnessOptions,
 } from './harness.js';
 import type { MemoryPluginConfig } from '../plugin.js';
-import { registerNoteStorage, type NoteStore } from './notes-harness.js';
+import { eraseForGood, registerNoteStorage, type NoteStore } from './notes-harness.js';
 import { pagesModel, type Asked, type Placed } from './pages-model.js';
 
 /**
@@ -1960,6 +1960,183 @@ describe('the Memory pages', () => {
     });
   });
 
+  // The writer reads all memories of a thing, and may put an ordinary word of one into a sentence on another.
+  describe('a word of it in a sentence on another memory', () => {
+    const TAKEOVER: Learned = ['fellside | plan | a takeover in spring', 'Fellside'];
+    const PRIYA: Learned = ['fellside | contact | Priya', 'Fellside'];
+    const SEATS: Learned = ['fellside | seats | twelve', 'Fellside'];
+    const BORROWED = 'Priya handles the takeover.';
+    /** What the writer says about each value; else "About <value>.". */
+    const write = (env: PagesEnv, texts: Record<string, string>): void => {
+      env.model.say = ({ step, values }) =>
+        step === 'write'
+          ? JSON.stringify({
+              sentences: values.map((value, at) => ({ text: texts[value] ?? `About ${value}.`, notes: [at + 1] })),
+              left: [],
+              over: false,
+            })
+          : undefined;
+    };
+    /** Each memory with its own sentence, and the takeover also in Priya's. */
+    async function borrowed(memories: Learned[], texts: Record<string, string> = {}): Promise<PagesEnv> {
+      const env = await withPages([]);
+      write(env, { Priya: BORROWED, ...texts });
+      await env.learn(...memories);
+      expect(Object.values(says(await env.sorted())).flat()).toContain(BORROWED);
+      return env;
+    }
+
+    it('goes with it, and the next pass writes that one again', async () => {
+      const env = await borrowed([TAKEOVER, PRIYA, SEATS]);
+      await env.forgetValue('a takeover in spring');
+      await env.sorted();
+      today(31);
+      expect(await found(env, /priya handles the takeover/)).not.toEqual([]);
+
+      expect((await env.sweep(31)).erased).toBe(1);
+
+      expect(await found(env, /takeover|spring/)).toEqual([]);
+      expect(says(await env.page())).toEqual({ Fellside: ['About twelve.', '+ Priya'] });
+      write(env, {});
+      expect(says(await env.sorted())).toEqual({ Fellside: ['About Priya.', 'About twelve.'] });
+      expect(JSON.stringify(env.h.logs)).not.toMatch(/takeover|Priya|Fellside/);
+    });
+
+    it.each<[string, Learned[]]>([
+      ['a memory that stays there has it too', [TAKEOVER, PRIYA, ['fellside | mood | glad of the takeover', 'Fellside']]],
+      [
+        'it is in the name that stays',
+        [
+          ['fellside | plan | a takeover in spring', 'Fellside takeover'],
+          ['fellside | contact | Priya', 'Fellside takeover'],
+          ['fellside | mood | glad of the takeover', 'Fellside takeover'],
+        ],
+      ],
+    ])('stays when %s', async (_what, memories) => {
+      const env = await borrowed(memories);
+      const name = memories[0]![1];
+      await env.forgetValue('a takeover in spring');
+      today(31);
+
+      expect((await env.sweep(31)).erased).toBe(1);
+
+      expect(says(await env.page())).toEqual({ [name]: [BORROWED, 'About glad of the takeover.'] });
+      expect(await found(env, /spring/)).toEqual([]);
+    });
+
+    it('goes, though a memory of another thing has it', async () => {
+      const env = await borrowed([TAKEOVER, PRIYA, ['quill | mood | wary of the takeover', 'Quill']]);
+      await env.forgetValue('a takeover in spring');
+      today(31);
+
+      expect((await env.sweep(31)).erased).toBe(1);
+
+      // Before anybody looks: that starts a pass, and this writer says it again.
+      expect(await found(env, /priya handles/)).toEqual([]);
+      expect(says(await env.page())).toEqual({ Fellside: ['(Priya)'], Quill: ['About wary of the takeover.'] });
+    });
+
+    // It is stored there still, and goes when that one is erased.
+    it('stays when one there that is for search only has it', async () => {
+      const env = await borrowed([TAKEOVER, PRIYA, ['fellside | mood | sick of the takeover', 'Fellside', 'private']]);
+      expect((await env.doc())!.things).toMatchObject([{ name: 'Fellside', aside: [expect.any(String)] }]);
+      await env.forgetValue('a takeover in spring');
+      today(10);
+      await env.forgetValue('sick of the takeover');
+      today(31);
+      expect((await env.sweep(31)).erased).toBe(1);
+      expect(says(await env.page())).toEqual({ Fellside: [BORROWED] });
+      today(41);
+      expect((await env.sweep(41)).erased).toBe(1);
+      expect(await found(env, /takeover/)).toEqual([]);
+    });
+
+    it('goes with the last memory there that has it', async () => {
+      const env = await borrowed([TAKEOVER, PRIYA, ['fellside | mood | glad of the takeover', 'Fellside']]);
+      await env.forgetValue('a takeover in spring');
+      today(10);
+      await env.forgetValue('glad of the takeover');
+      today(31);
+      expect((await env.sweep(31)).erased).toBe(1);
+      expect(says(await env.page())).toEqual({ Fellside: [BORROWED] });
+      today(41);
+      expect((await env.sweep(41)).erased).toBe(1);
+      expect(await found(env, /takeover/)).toEqual([]);
+    });
+
+    it('goes too when only a name that goes has it', async () => {
+      const env = await borrowed([
+        ['harrow | plan | a takeover', 'Harrow takeover'],
+        ['harrow | contact | Priya', 'Harrow takeover'],
+      ]);
+      await env.forgetValue('a takeover');
+      today(10);
+      // It keeps its place and its sentence, for the Undo.
+      const priya = await env.forgetValue('Priya');
+      today(31);
+
+      expect((await env.sweep(31)).erased).toBe(1);
+
+      expect(await found(env, /takeover/)).toEqual([]);
+      expect(JSON.stringify(await env.doc())).toContain(priya);
+    });
+
+    // An older version, which doesn't know the document, has erased it while it ran.
+    it('goes too when the document still has an id without a row', async () => {
+      const env = await borrowed([TAKEOVER, PRIYA, SEATS]);
+      const seats = await env.forgetValue('twelve');
+      await env.forgetValue('a takeover in spring');
+      await eraseForGood(env.h.bus, env.ctx(), [seats]);
+      expect(JSON.stringify(await env.doc())).toContain(seats);
+      today(31);
+
+      expect(await env.sweep(31)).toEqual({ agents: 1, erased: 1, failed: 0 });
+
+      expect(await found(env, /takeover|spring/)).toEqual([]);
+      expect(says(await env.sorted())).toEqual({ Fellside: [BORROWED] });
+    });
+
+    it('stays in another thing', async () => {
+      const env = await borrowed([TAKEOVER, PRIYA, ['quill | launch | in May', 'Quill']], { 'in May': 'It waits for the takeover.' });
+      await env.forgetValue('a takeover in spring');
+      today(31);
+
+      await env.sweep(31);
+
+      expect(says(await env.page())).toEqual({ Fellside: ['(Priya)'], Quill: ['It waits for the takeover.'] });
+    });
+
+    it.each([
+      ['the erase worked', false],
+      // The document has let go of it, and the memory is still there.
+      ['the erase failed, and the next sweep does it', true],
+    ])('once only, when %s: then the writer may use the word', async (_what, fails) => {
+      const env = await borrowed([TAKEOVER, PRIYA, SEATS, ['quill | launch | in May', 'Quill']]);
+      await env.forgetValue('a takeover in spring');
+      today(5);
+      await env.forgetValue('in May');
+      today(6);
+      await env.forgetValue('twelve');
+      today(31);
+      if (fails) breakCall(env.h, 'memory:facts:erase');
+      expect((await env.sweep(31)).erased).toBe(fails ? 0 : 1);
+      vi.restoreAllMocks();
+      expect(await found(env, /priya handles the takeover/)).toEqual([]);
+
+      // By itself: nothing it reads has the word.
+      expect(says(await env.sorted())).toEqual({ Fellside: [BORROWED] });
+      const calls = env.h.anthropicCalls.length;
+      // Another thing loses a memory, and then this one does.
+      for (const n of [32, 35, 36]) {
+        today(n);
+        await env.sweep(n);
+        expect(says(await env.sorted()), `day ${n}`).toEqual({ Fellside: [BORROWED] });
+      }
+      expect(await env.values()).toEqual(['Priya']);
+      expect(env.h.anthropicCalls).toHaveLength(calls);
+    });
+  });
+
   it('Undo on day 29 still brings back the sentence', async () => {
     const env = await onTwo();
     const id = await env.forgetValue('moving to Marrowgate');
@@ -2015,6 +2192,21 @@ describe('the Memory pages', () => {
     expect(JSON.stringify(env.h.logs)).not.toMatch(/Marrowgate|Priya/);
   });
 
+  // The agent was shared, or no longer is, and nobody has looked since.
+  it('a document made for other readers is cleaned too', async () => {
+    const env = await onTwo();
+    await env.forgetValue('moving to Marrowgate');
+    today(31);
+    const json = new TextDecoder().decode(env.store.values.get(PAGES));
+    env.store.values.set(PAGES, new TextEncoder().encode(JSON.stringify({ ...(JSON.parse(json) as object), audience: 'shared' })));
+
+    expect((await env.sweep(31)).erased).toBe(1);
+
+    expect(await found(env, /marrowgate|priya plans/)).toEqual([]);
+    expect(await env.doc()).toMatchObject({ audience: 'shared', things: [{ name: 'Fellside', sentences: [{ text: 'It has twelve seats.' }] }] });
+    expect(eventsNamed(env.h.logs, 'memory_pages_unreadable')).toEqual([]);
+  });
+
   describe('a document that nobody can read', () => {
     /** What was stored, made unreadable, with the forgotten memory's sentence still in it. */
     async function unreadable(change: (json: string) => string): Promise<PagesEnv> {
@@ -2039,6 +2231,9 @@ describe('the Memory pages', () => {
 
       expect(env.store.values.has(PAGES)).toBe(false);
       expect(await found(env, /marrowgate|priya plans/)).toEqual([]);
+      expect(eventsNamed(env.h.logs, 'memory_pages_unreadable')).toMatchObject([
+        { level: 'warn', bindings: { agentId: AGENT, code: 'pages-unreadable' } },
+      ]);
       expect(says(await env.sorted())).toEqual({ Fellside: ['About Priya.', 'About twelve.'] });
       expect(JSON.stringify(env.h.logs)).not.toMatch(/Marrowgate|Priya|Fellside/);
     });
@@ -2056,6 +2251,7 @@ describe('the Memory pages', () => {
       expect(broke.hit()).toBe(1);
       expect(env.store.values.get(PAGES)).toBe(stored);
       expect(await env.values()).toContain('moving to Marrowgate');
+      expect(eventsNamed(env.h.logs, 'memory_pages_unreadable')).toEqual([]);
       vi.restoreAllMocks();
 
       expect(await env.sweep(32)).toEqual({ agents: 1, erased: 1, failed: 0 });

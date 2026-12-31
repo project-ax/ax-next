@@ -5,7 +5,7 @@ import type { AgentContext, HookBus } from '@ax/core';
 import type { ExportFact } from './export-render.js';
 import { scanFacts } from './facts-scan.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
-import { allIn, nameStands, ownIn } from './pages-names.js';
+import { allIn, nameStands, ownIn, tellingWords, wordsOf } from './pages-names.js';
 import { topicsFor, type PagesAudience, type TopicId } from './pages-topics.js';
 import { isForgotten, rementionedSlotRows } from './profile.js';
 import { isString } from './recall-receipts.js';
@@ -184,6 +184,9 @@ export async function changePagesDoc(
   });
 }
 
+/** The daily erase deleted a document that nobody could read. */
+const UNREADABLE_EVENT = 'memory_pages_unreadable';
+
 // These two only in the document's turn (`inWriteOrder`).
 
 async function store(bus: HookBus, ctx: AgentContext, agentId: string, doc: PagesDoc): Promise<void> {
@@ -217,10 +220,13 @@ export async function dropFromPages(
     if (stored === undefined) return;
     if (stored.doc === undefined) {
       await remove(bus, ctx, agentId);
+      ctx.logger.warn(UNREADABLE_EVENT, { agentId, code: 'pages-unreadable' });
       return;
     }
-    const staying = (await scanFacts(bus, ctx, {})).filter(({ id }) => !ids.has(id));
-    await store(bus, ctx, agentId, without(stored.doc, ids, pageRows(staying)));
+    const rows = await scanFacts(bus, ctx, {});
+    const erased = rows.filter(({ id }) => ids.has(id));
+    const staying = pageRows(rows.filter(({ id }) => !ids.has(id)));
+    await store(bus, ctx, agentId, withoutTheirWords(stored.doc, erased, without(stored.doc, ids, staying), staying));
   });
 }
 
@@ -618,4 +624,34 @@ export function without(doc: PagesDoc, ids: ReadonlySet<string>, rows: PageRows)
     forgotten: doc.forgotten.filter((entry) => entry.ids.every(stays)),
   });
   return partThings(next, workIn(next, rows).toPart, rows);
+}
+
+/**
+ * `next` is `doc` without the `erased` memories, by their ids. But the writer
+ * reads all memories of a thing, and can put a word of one into a sentence on
+ * another. The check for that (`readWritten`) sees only numbers and names, so
+ * "Priya handles the takeover" can be on Priya's memory alone.
+ *
+ * So in a thing that loses a memory, a sentence goes too when it has a word of
+ * that memory that no other one there has. What else it says is written again. A
+ * name needs no look of its own: one that still stands has only words of those.
+ *
+ * Once for each erase. A thing that has already let go of the memory loses
+ * nothing, so its writer may come to the same word by itself.
+ */
+function withoutTheirWords(doc: PagesDoc, erased: readonly ExportFact[], next: PagesDoc, rows: PageRows): PagesDoc {
+  const before = new Map(doc.things.map((thing) => [thing.id, new Set(allIn(thing))]));
+  const things = next.things.map((thing) => {
+    const lost = new Set(erased.filter(({ id }) => before.get(thing.id)!.has(id)).flatMap(wordsOf));
+    // An id can be there without a row: an older version, which doesn't know the document, erased it.
+    const others = allIn(thing).flatMap((id) => rows.all.get(id) ?? []);
+    for (const word of others.flatMap(wordsOf)) lost.delete(word);
+    const borrowed = thing.sentences.filter(({ text }) => [...tellingWords(text)].some((word) => lost.has(word)));
+    return {
+      ...thing,
+      sentences: thing.sentences.filter((sentence) => !borrowed.includes(sentence)),
+      unseen: [...thing.unseen, ...borrowed.flatMap(({ ids }) => ids)],
+    };
+  });
+  return { ...next, things };
 }

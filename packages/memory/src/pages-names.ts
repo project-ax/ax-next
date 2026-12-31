@@ -1,3 +1,4 @@
+import type { ExportFact } from './export-render.js';
 import type { PageRows, PageThing } from './pages-doc.js';
 import { isForgotten, isRetracted } from './profile.js';
 
@@ -36,7 +37,7 @@ export function withPlainNumbers(text: string): string {
  * two that only begin alike say different things, and in a script without
  * spaces a word can be a whole name. Other endings stay, or "Sam" is "same".
  */
-function tellingWords(text: string): Set<string> {
+export function tellingWords(text: string): Set<string> {
   // One spelling of an accented letter: a name and a memory can come with different ones.
   const plain = withPlainNumbers(text.normalize('NFKC').replace(/(?<=[\p{L}\p{N}])['’]s(?![\p{L}\p{N}])/giu, ''));
   const words = new Set<string>();
@@ -55,6 +56,11 @@ function tellingWords(text: string): Set<string> {
     before = small;
   }
   return words;
+}
+
+/** Those of a memory: of whom or what it is, and what it says. */
+export function wordsOf({ about, relation, value }: ExportFact): string[] {
+  return [about, relation, value].flatMap((text) => [...tellingWords(text)]);
 }
 
 /**
@@ -117,7 +123,7 @@ export function nameStands(thing: PageThing, rows: PageRows): boolean {
     [...ownIn(thing), ...thing.told].flatMap((id) => {
       const row = rows.all.get(id);
       if (row === undefined || !(isLive(id) || (isHidden && isForgotten(row)))) return [];
-      return [row.about, row.relation, row.value].flatMap((text) => [...tellingWords(text)]);
+      return wordsOf(row);
     }),
   );
   return [...tellingWords(thing.name)].every((word) => said.has(word));

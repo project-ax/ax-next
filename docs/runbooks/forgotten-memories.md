@@ -18,8 +18,10 @@ It erases:
 - what "memories used" and the lines under a reply kept of those rows;
 - every sentence on the Memory page that was written from it, and the name of a
   thing there when no other memory explains it. The next time the page is sorted,
-  they are written again from what is left. If the stored page can't be read, we
-  delete all of it, and it is made again;
+  they are written again from what is left. The same goes for a sentence about
+  something else under that heading, when it has a word that only the erased
+  memory had there. If the stored page can't be read, we delete all of it, and it
+  is made again;
 - the agent's `/memory` files that still hold the words. The next change or new
   session writes them again, without them. A file that would take too long to
   search counts as holding them.
@@ -121,11 +123,12 @@ cases, also after this release returns:
   them again. Delete the key by hand.
 - **A memory erased meanwhile** leaves its sentence in the key. No page shows the
   sentence, but a heading made from that memory can still show. Our daily sweep
-  doesn't find either of them, because the memory is already gone. They go a few
-  minutes after that agent's memory next changes. Looking at the page isn't
-  always enough. To be sure, delete the key by hand. The page is made again the
-  next time someone looks at it. `memory_forgotten_erased` names the agents. An
-  older version without the daily erase leaves nothing of this kind.
+  doesn't find either of them, because the memory is already gone. They go within
+  half an hour or so after that agent's memory next changes. Looking at the page
+  isn't always enough. And a word of that memory can stay in a sentence about
+  something else, even then. To be sure, delete the key by hand. The page is made
+  again the next time someone looks at it. `memory_forgotten_erased` names the
+  agents. An older version without the daily erase leaves nothing of this kind.
 
 ## Log lines to look for
 
@@ -137,6 +140,7 @@ cases, also after this release returns:
 | `memory_erase_unavailable` | warn | This host can't erase: `missing` names what it lacks. Forgotten memories stay hidden in the database. Logged at every sweep. |
 | `memory_erase_agent_deleted_ignored` | warn | We were told an agent was deleted, but not which one. Nothing was removed. |
 | `memory_forgotten_note_unreadable` | warn | A stored note could not be read and was skipped. |
+| `memory_pages_unreadable` | warn | Nobody could read an agent's stored Memory pages, so the sweep deleted them: `agentId` and `code`. They are made again. After a release that stores them differently, expect one for each agent that had something to erase. |
 | `session_postgres_start_texts_emptied` | info | The text that old sessions were started with is gone: `sessions` says how many. |
 | `session_postgres_empty_start_texts_failed` | error | That stopped, with the error's code. The next day tries again. |
 
