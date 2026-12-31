@@ -390,4 +390,4 @@ it('after each step just that is in use which should be, and each Forget is one 
   }
   // Every kind of thing did happen, and not once or twice.
   for (const [what, times] of Object.entries(count)) expect(times, what).toBeGreaterThan(10);
-}, 180_000);
+}, 120_000);
