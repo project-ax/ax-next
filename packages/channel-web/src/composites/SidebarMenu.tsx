@@ -46,12 +46,12 @@ const FOCUS =
   'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-inset focus-visible:ax-outline-line-ring';
 const BUTTON =
   'ax-box-border ax-flex ax-items-center ax-border-none ax-rounded-md enabled:ax-bg-transparent ax-font-sans ax-text-fg ' +
-  'ax-cursor-pointer motion-safe:ax-transition-colors motion-safe:ax-duration-fast enabled:hover:ax-bg-muted enabled:aria-expanded:ax-bg-accent-soft ' +
+  'ax-cursor-pointer motion-safe:ax-transition-colors motion-safe:ax-duration-fast enabled:hover:ax-bg-hover enabled:aria-expanded:ax-bg-selected ' +
   FOCUS;
 // Fills the sidebar's width: in a block footer (the account menu) through w-full, and beside the caller's other
 // controls in a flex row (the agent switcher) through flex-1. `Menu width="trigger"` sizes the popover to it, so a
-// trigger that shrank to a short name would squeeze the menu. Grows with a wrapped name; 40px at md+, 44px below.
-const ROW = 'ax-w-full ax-min-w-none ax-flex-1 ax-gap-sm ax-px-sm ax-py-xs ax-text-start max-md:ax-min-h-touch md:ax-min-h-control-md';
+// trigger that shrank to a short name would squeeze the menu. Grows with a wrapped name; at least 34px at md+, 44px below.
+const ROW = 'ax-w-full ax-min-w-none ax-flex-1 ax-gap-sm ax-px-sm ax-py-xs ax-text-start max-md:ax-min-h-touch md:ax-min-h-row';
 // The rail's square, IconButton's md size, positioned for the mark.
 const RAIL = 'ax-relative ax-shrink-0 ax-justify-center ax-p-none ax-h-control-md ax-w-control-md max-md:ax-min-h-touch max-md:ax-min-w-touch';
 const LINES = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col';

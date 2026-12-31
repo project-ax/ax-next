@@ -950,9 +950,9 @@ Source: `src/components/Sidebar.tsx`. Stories (`Components/Sidebar`): Default, C
 
 ### AppShell
 
-The app frame: the canvas, the sidebar column and the one `<main>` around the page.
+The app frame: the sidebar column and the one `<main>` around the page.
 
-- Desktop: `sidebar` beside a `main` panel.
+- Desktop: `sidebar` beside `main`, both edge to edge.
 - `compact` (below md): `main` is full-bleed and the sidebar leaves the page for a modal drawer at the left edge,
   named by `navLabel`, that a `NavTrigger` in the page opens. A Sidebar in the drawer has no aside and no collapse
   toggle; its header row holds Close instead.

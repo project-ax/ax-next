@@ -37,8 +37,8 @@ export interface PageHeaderProps {
 // The column's padding is the frame's; the header owns its vertical rhythm and paints the surface so the body scrolls
 // under it when sticky.
 const HEADER = 'ax-flex ax-flex-col ax-gap-sm ax-pt-xl ax-pb-lg ax-bg-surface';
-// Compact: one bar, a rule under it, the vertical padding at `sm`.
-const HEADER_COMPACT = 'ax-flex ax-flex-col ax-gap-sm ax-py-sm ax-bg-surface ax-border-0 ax-border-b ax-border-solid ax-border-line-border';
+// Compact: one bar, no line under it, the vertical padding at `sm`.
+const HEADER_COMPACT = 'ax-flex ax-flex-col ax-gap-sm ax-py-sm ax-bg-surface';
 const STICKY = 'ax-sticky ax-top-none ax-z-10';
 // Heading's title role on a raw h1: it takes a ref and tabIndex, which Heading doesn't. Focus is programmatic only, so
 // no outline (the caller moves focus here to announce the page, not to start keyboard work from it). `break-anywhere`,

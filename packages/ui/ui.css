@@ -179,6 +179,9 @@
 .ax-h-md {
     height: var(--ax-space-md)
 }
+.ax-h-row {
+    height: 34px
+}
 .ax-h-skeleton-block {
     height: 160px
 }
@@ -643,6 +646,10 @@
 .ax-bg-overlay {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-bg-overlay) / var(--tw-bg-opacity, 1))
+}
+.ax-bg-selected {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-bg-selected) / var(--tw-bg-opacity, 1))
 }
 .ax-bg-status-danger {
     --tw-bg-opacity: 1;
@@ -1185,6 +1192,10 @@
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-action-hover) / var(--tw-bg-opacity, 1))
 }
+.hover\:ax-bg-hover:hover {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-bg-hover) / var(--tw-bg-opacity, 1))
+}
 .hover\:ax-bg-muted:hover {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-bg-muted) / var(--tw-bg-opacity, 1))
@@ -1332,9 +1343,9 @@
     --tw-text-opacity: 1;
     color: hsl(var(--ax-accent) / var(--tw-text-opacity, 1))
 }
-.aria-selected\:ax-border-action[aria-selected="true"] {
+.aria-selected\:ax-border-fg[aria-selected="true"] {
     --tw-border-opacity: 1;
-    border-color: hsl(var(--ax-action) / var(--tw-border-opacity, 1))
+    border-color: hsl(var(--ax-fg-default) / var(--tw-border-opacity, 1))
 }
 .aria-selected\:ax-bg-fill[aria-selected="true"] {
     background-color: hsl(var(--ax-fg-default) / var(--ax-fill))
@@ -1637,6 +1648,21 @@
     }
 }
 @media (forced-colors: active) {
+    .forced-colors\:ax-border-l {
+        border-left-width: 1px
+    }
+    .forced-colors\:ax-outline {
+        outline-style: solid
+    }
+    .forced-colors\:ax-outline-2 {
+        outline-width: 2px
+    }
+    .forced-colors\:ax-outline-offset-inset {
+        outline-offset: -2px
+    }
+    .forced-colors\:ax-outline-system-text {
+        outline-color: CanvasText
+    }
     .forced-colors\:before\:ax-border-system-canvas::before {
         content: var(--tw-content);
         border-color: Canvas

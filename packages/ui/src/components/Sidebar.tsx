@@ -21,11 +21,11 @@ export interface SidebarProps {
   children: ReactNode;
 }
 
-// A panel like Card's, on the page's surface fill. Full height of its parent; the column never shrinks.
+// The rail: a flat tint beside the page. Full height of its parent; the column never shrinks.
 const PANEL =
-  'ax-box-border ax-flex ax-h-full ax-shrink-0 ax-flex-col ax-overflow-hidden ax-bg-surface ax-rounded-lg ax-shadow-raised ax-text-fg ax-font-sans';
+  'ax-box-border ax-flex ax-h-full ax-shrink-0 ax-flex-col ax-overflow-hidden ax-bg-canvas ax-text-fg ax-font-sans';
 
-// In AppShell's drawer: the dialog is the panel, so no aside, radius or shadow; the sidebar fills the drawer.
+// In AppShell's drawer: the dialog is the panel, so no aside and no fill of its own; the sidebar fills the drawer.
 const IN_DRAWER = 'ax-box-border ax-flex ax-h-full ax-w-full ax-flex-col ax-overflow-hidden ax-text-fg ax-font-sans';
 
 const WIDTH = {

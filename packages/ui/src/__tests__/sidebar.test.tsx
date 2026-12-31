@@ -168,3 +168,17 @@ describe('Sidebar', () => {
     }
   });
 });
+
+describe('Sidebar: the flat rail', () => {
+  it.each([false, true])('collapsed=%s: the rail tint, no corners and no shadow', (collapsed) => {
+    render(
+      <Sidebar label="Main" collapsed={collapsed}>
+        x
+      </Sidebar>,
+    );
+    const aside = screen.getByRole('complementary', { name: 'Sidebar' });
+    expect(classes(aside)).toContain('ax-bg-canvas');
+    expect(classes(aside)).not.toContain('ax-bg-surface');
+    expect(aside.className).not.toMatch(/ax-(rounded|shadow)-/);
+  });
+});

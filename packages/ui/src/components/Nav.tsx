@@ -61,7 +61,7 @@ const SECTION: Record<Size, string> = {
 };
 
 // role="list" because Safari/VoiceOver drops list semantics from a ul with list-style none (as List does). No dividers:
-// this isn't a List. Rows sit flush, on a steady 40px (36px compact) pitch.
+// this isn't a List. Rows sit flush, on a steady 34px (28px compact) pitch at md+.
 const LIST: Record<Size, string> = {
   plain: 'ax-m-none ax-p-none ax-list-none ax-flex ax-flex-col',
   fill: 'ax-m-none ax-p-none ax-list-none ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-overflow-y-auto',
@@ -74,19 +74,22 @@ const CAPTION = 'ax-px-sm ax-pb-xs';
 const FOCUS =
   'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-inset focus-visible:ax-outline-line-ring';
 
-// A collapsible section's label is its toggle: the caption's type on a row's height (36px at md+, 44px below).
+// A collapsible section's label is its toggle: the caption's type on a compact row's height (28px at md+, 44px below).
 const TOGGLE = cx(
   'ax-box-border ax-flex ax-w-full ax-items-center ax-justify-between ax-gap-sm ax-m-none ax-border-0 ax-rounded-md ax-bg-transparent ax-px-sm ax-py-none',
-  'ax-h-control-sm ax-min-h-touch md:ax-min-h-none ax-cursor-pointer ax-font-sans ax-text-fg-muted ax-transition-colors ax-duration-fast hover:ax-bg-muted',
+  'ax-h-control-sm ax-min-h-touch md:ax-min-h-none ax-cursor-pointer ax-font-sans ax-text-fg-muted ax-transition-colors ax-duration-fast hover:ax-bg-hover',
   FOCUS,
 );
 
-// The one active-row style, the same map for the expanded row and the rail's square. Current: accent text on the
-// accent-soft fill, in medium weight (DESIGN.md: selected rows use medium weight). Otherwise fg text, a muted fill on
-// hover. The icon inherits the text colour.
+// The one active-row style, the same map for the expanded row and the rail's square. Current: the selected fill and
+// medium weight. Otherwise a hover fill when pointed at. Words and icon keep the text colour either way.
+// High contrast drops fills, so the current row also gets an outline there, in the system's text colour. Not its
+// highlight colour: Chromium draws the focus ring in that one, and focus on the current row would look like nothing.
 const STATE = {
-  current: 'ax-bg-accent-soft ax-text-accent ax-text-body-strong',
-  idle: 'ax-bg-transparent ax-text-fg ax-text-body hover:ax-bg-muted',
+  current:
+    'ax-bg-selected ax-text-fg ax-text-body-strong ' +
+    'forced-colors:ax-outline forced-colors:ax-outline-2 forced-colors:ax-outline-offset-inset forced-colors:ax-outline-system-text',
+  idle: 'ax-bg-transparent ax-text-fg ax-text-body hover:ax-bg-hover',
 } as const;
 
 const BUTTON = cx(
@@ -95,9 +98,9 @@ const BUTTON = cx(
 );
 
 // The expanded row takes the free width beside its trailing control (min-w-none: it shrinks, so the label truncates
-// and the control keeps its size). 40px comfortable, 36px compact at md+; 44px below md either way.
+// and the control keeps its size). 34px comfortable, 28px compact at md+; 44px below md either way.
 const ROW: Record<ListDensity, string> = {
-  comfortable: 'ax-min-w-none ax-flex-1 ax-gap-sm ax-px-sm ax-py-none ax-text-left ax-h-control-md ax-min-h-touch md:ax-min-h-none',
+  comfortable: 'ax-min-w-none ax-flex-1 ax-gap-sm ax-px-sm ax-py-none ax-text-left ax-h-row ax-min-h-touch md:ax-min-h-none',
   compact: 'ax-min-w-none ax-flex-1 ax-gap-sm ax-px-sm ax-py-none ax-text-left ax-h-control-sm ax-min-h-touch md:ax-min-h-none',
 };
 

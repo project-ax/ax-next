@@ -116,3 +116,18 @@ describe('one active-row style', () => {
     }
   });
 });
+
+// The one sidebar row the package doesn't draw. It follows NavItem's fills: pointed at, and the open one.
+describe('SidebarMenu looks like a nav item', () => {
+  const src = () => sources().find((s) => s.file === join('composites', 'SidebarMenu.tsx'))?.src ?? '';
+
+  it('pointed at is the hover fill, and the fill stays selected while its menu is open', () => {
+    expect(src()).toContain('enabled:hover:ax-bg-hover');
+    expect(src()).toContain('enabled:aria-expanded:ax-bg-selected');
+    expect(src()).not.toMatch(/ax-bg-(muted|accent)/);
+  });
+
+  it('is a row tall at md and up', () => {
+    expect(src()).toContain('md:ax-min-h-row');
+  });
+});

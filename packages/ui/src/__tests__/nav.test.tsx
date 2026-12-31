@@ -171,16 +171,16 @@ describe('NavSection', () => {
     expect(classes(within(nav).getByRole('list'))).not.toContain('ax-overflow-y-auto');
   });
 
-  // jsdom can't measure, so the heights are pinned as classes (the S4 precedent): 40px comfortable and 36px compact at
+  // jsdom can't measure, so the heights are pinned as classes (the S4 precedent): 34px comfortable and 28px compact at
   // md+, and the 44px touch floor below md in both.
-  it('density: 40px comfortable and 36px compact rows at md+, 44px below md', () => {
+  it('density: 34px comfortable and 28px compact rows at md+, 44px below md', () => {
     render(<Workspace />);
     const today = classes(screen.getByRole('button', { name: 'Today 2 waiting on you' }));
     const chat = classes(screen.getByRole('button', { name: 'Quarterly planning' }));
-    expect(today).toEqual(expect.arrayContaining(['ax-h-control-md', 'ax-min-h-touch', 'md:ax-min-h-none']));
+    expect(today).toEqual(expect.arrayContaining(['ax-h-row', 'ax-min-h-touch', 'md:ax-min-h-none']));
     expect(chat).toEqual(expect.arrayContaining(['ax-h-control-sm', 'ax-min-h-touch', 'md:ax-min-h-none']));
     expect(today).not.toContain('ax-h-control-sm');
-    expect(chat).not.toContain('ax-h-control-md');
+    expect(chat).not.toContain('ax-h-row');
   });
 
   it('rows have no dividers', () => {
@@ -219,16 +219,33 @@ describe('NavItem', () => {
     for (const collapsed of [false, true]) {
       const view = render(<Workspace collapsed={collapsed} current="Tasks" />);
       const tasks = screen.getByRole('button', { name: 'Tasks' });
-      expect(classes(tasks)).toEqual(expect.arrayContaining(['ax-bg-accent-soft', 'ax-text-accent', 'ax-text-body-strong']));
+      expect(classes(tasks)).toEqual(expect.arrayContaining(['ax-bg-selected', 'ax-text-fg', 'ax-text-body-strong']));
+      expect(tasks.className).not.toMatch(/accent|action/);
       for (const other of [screen.getByRole('button', { name: 'Today 2 waiting on you' })]) {
-        expect(classes(other)).not.toContain('ax-bg-accent-soft');
-        expect(classes(other)).not.toContain('ax-text-accent');
-        expect(classes(other)).toEqual(expect.arrayContaining(['ax-text-fg', 'ax-text-body', 'hover:ax-bg-muted']));
+        expect(classes(other)).not.toContain('ax-bg-selected');
+        expect(other.className).not.toMatch(/accent|forced-colors/);
+        expect(classes(other)).toEqual(expect.arrayContaining(['ax-text-fg', 'ax-text-body', 'hover:ax-bg-hover']));
       }
       // The focus ring is drawn inside the row, so a scrolling section can't clip it.
       expect(classes(tasks)).toContain('focus-visible:ax-outline-offset-inset');
       view.unmount();
     }
+  });
+
+  // High contrast drops backgrounds, so the current row needs a mark that isn't one. Not in the highlight colour: that
+  // is what the focus ring is drawn in there, so the two would be the same.
+  it.each([false, true])('collapsed=%s: high contrast outlines the current item, and keeps its focus ring', (collapsed) => {
+    render(<Workspace collapsed={collapsed} current="Tasks" />);
+    const current = screen.getByRole('button', { name: 'Tasks' });
+    expect(current.getAttribute('aria-current')).toBe('page');
+    expect(classes(current)).toEqual(
+      expect.arrayContaining([
+        'forced-colors:ax-outline',
+        'forced-colors:ax-outline-system-text',
+        'focus-visible:ax-outline-line-ring',
+      ]),
+    );
+    expect(classes(current)).not.toContain('forced-colors:ax-outline-system-highlight');
   });
 
   it('onSelect receives the click event; disabled blocks it; ref reaches the button', () => {
@@ -495,5 +512,18 @@ describe('Nav SSR', () => {
       expect(html).toMatch(/<ul[^>]*\srole="list"/);
       expect(html).not.toContain('style=');
     }
+  });
+});
+
+describe('NavSection toggle', () => {
+  it('pointed at, it takes the same fill as a row', () => {
+    render(
+      <NavSection label="Chats" collapsible={{ open: true, onOpenChange: noop }}>
+        <NavItem label="One" onSelect={noop} />
+      </NavSection>,
+    );
+    const toggle = screen.getByRole('button', { name: 'Chats' });
+    expect(classes(toggle)).toContain('hover:ax-bg-hover');
+    expect(classes(toggle)).not.toContain('hover:ax-bg-muted');
   });
 });

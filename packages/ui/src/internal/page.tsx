@@ -192,15 +192,19 @@ export interface WorkspaceFrameProps extends PageHeaderProps {
 // content (a long code line), pushing the header's controls and the footer's right edge off a phone screen.
 const WORKSPACE = 'ax-flex ax-flex-1 ax-min-h-none ax-min-w-none';
 const WORKSPACE_COLUMN = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none ax-min-w-none';
-// A bounded flex column with a left border (border-l, as the vertical Divider) that never shrinks; its content scrolls itself.
-const ASIDE = 'ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-border-0 ax-border-l ax-border-solid ax-border-line-border';
+// High contrast drops fills and shadows, which is all that marks a side panel's edge, so it gets a line there only.
+const ASIDE_EDGE = 'ax-border-0 ax-border-solid forced-colors:ax-border-l';
+// A bounded flex column on the rail's tint that never shrinks; its content scrolls itself.
+const ASIDE = cx('ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-bg-canvas', ASIDE_EDGE);
 const ASIDE_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-1/2 ax-min-w-form' } as const;
 // The sheet: the right edge, full height, a bounded flex column (as the column aside) whose content scrolls itself.
 // `max-w-sheet-wide`: neither width is ever wider than the viewport less xl, so a strip of the page always shows beside
 // the sheet to tap outside it (the narrow width alone would cover a 360px phone).
-const SHEET =
-  'ax-fixed ax-inset-y-none ax-right-none ax-z-50 ax-flex ax-flex-col ax-max-w-sheet-wide ax-overflow-hidden ax-box-border ' +
-  'ax-border-0 ax-border-l ax-border-solid ax-border-line-border ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
+const SHEET = cx(
+  'ax-fixed ax-inset-y-none ax-right-none ax-z-50 ax-flex ax-flex-col ax-max-w-sheet-wide ax-overflow-hidden ax-box-border',
+  'ax-bg-surface ax-shadow-overlay focus:ax-outline-none',
+  ASIDE_EDGE,
+);
 const SHEET_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-sheet-wide' } as const;
 // Close sits over the content's top-right corner, after it in the DOM: focus on open lands in the content, not on
 // Close (whose tooltip would pop and take the first Escape). A titled aside's heading row leaves that corner free; an
