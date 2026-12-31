@@ -1,6 +1,6 @@
 # Decisions: the Memory pages (memory-pages, 2026-12-29)
 
-Step 4 of `docs/superpowers/specs/2026-12-26-simpler-memory-design.md`. The plan is `docs/superpowers/plans/2026-12-29-memory-pages.md`. All made while planning, before any code. Measured on the made-up company only, with Claude Sonnet 5.6 at low effort, unless a row says otherwise.
+Step 4 of the simpler memory design (`2026-12-26-simpler-memory-design.md`, which is on a design branch and not on main). The plan is `docs/superpowers/plans/2026-12-29-memory-pages.md`. All made while planning, before any code. Measured on the made-up company only, with Claude Sonnet 5.6 at low effort, unless a row says otherwise.
 
 **What shows**
 
@@ -184,3 +184,5 @@ Step 4 of `docs/superpowers/specs/2026-12-26-simpler-memory-design.md`. The plan
 70. Limit: in Safari a dialog opened with the mouse and cancelled leaves the keyboard at the top of the document. The package's dialog gives it back to what had it before, and there a click gives it to nothing. Every dialog of the app does that.
 71. One correction can close several memories of one chat. In the list of what a chat taught (`use-conversation-memory.ts`) each of them keeps its row, holding what it was, and only the first is shown. Whoever records a fix still does it once for each memory.
 72. The agent asks before something forgotten comes back (`2026-12-30-ask-before-remembering.md`). That goes by the memories, so it holds for what is forgotten on these pages too: one memory, or a whole thing with what was hidden in it. A corrected memory counts as replaced, and nobody is asked about it. What the Undo of a correction took back counts as forgotten (9), as after the Undo of a fix in the chat. Limits: after the Undo in 56 the agent still asks, because nothing came back. And only a Forget made in a chat, by the agent, keeps the pass after that chat from reading what was said before it. After a Forget on a page the pass leaves out the forgotten memory itself, and can still learn it from an open chat under another label. That is so for every Forget outside a chat's own reply.
+
+- Deleted in STEP-4: `scripts/check-agent-memory-layout.mjs`. That is step 4 of the design above; the work has no card. The script measured the old list of memories, and nothing ran it.
