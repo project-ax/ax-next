@@ -5378,7 +5378,6 @@ describe('channel-web agent-workspace BFF', () => {
     it.each([
       ['no ids', { value: 'Denver' }],
       ['an empty ids', { ...goodCorrect, ids: [] }],
-      ['21 ids', { ...goodCorrect, ids: Array.from({ length: 21 }, (_, i) => `m${i}`) }],
       ['ids that is one id', { ...goodCorrect, ids: 'm1' }],
       ['a blank id', { ...goodCorrect, ids: ['m1', ' '] }],
       ['a non-string id', { ...goodCorrect, ids: ['m1', 7] }],
@@ -5415,6 +5414,22 @@ describe('channel-web agent-workspace BFF', () => {
       expect(captured.statusCode).toBe(200);
       expect(captured.body).toEqual({ saved });
       expect(state.calls).toEqual([{ hook: 'correct', agentId: 'a1', userId: 'u1', input: goodCorrect }]);
+    });
+
+    it('takes a sentence on sixty memories, and its Undo', async () => {
+      registerAuth({ id: 'u1', isAdmin: false });
+      const ids = Array.from({ length: 60 }, (_, i) => `m${i}`);
+      const state = {
+        calls: [] as Array<{ hook: string; agentId: string; userId: string; input: unknown }>,
+        correctReturns: { saved: ids.map((id) => ({ id: `n-${id}`, value: 'Denver', replaced: [id] })) },
+        uncorrectReturns: { undone: true },
+      };
+      registerFacts(state as never);
+      const h = makeWorkspaceHandlers({ bus, initCtx });
+      const [corrected, undone] = [mkRes(), mkRes()];
+      await h.correctFact(mkReq({ agentId: 'a1' }, { ids, value: 'Denver' }), corrected.res);
+      await h.uncorrectFact(mkReq({ agentId: 'a1' }, { saved: ids.map((id) => ({ id: `n-${id}`, replaced: [id] })) }), undone.res);
+      expect([corrected.captured.statusCode, undone.captured.statusCode]).toEqual([200, 200]);
     });
 
     // Without the ids there would be no Undo.
@@ -5606,14 +5621,12 @@ describe('channel-web agent-workspace BFF', () => {
       ['an array', [goodUncorrect]],
       ['no saved', {}],
       ['an empty saved', { saved: [] }],
-      ['21 saved', { saved: Array.from({ length: 21 }, (_, i) => ({ id: `n${i}`, replaced: ['m1'] })) }],
       ['a saved that is no object', { saved: ['m2'] }],
       ['a missing id', { saved: [{ replaced: ['m1'] }] }],
       ['a blank id', { saved: [{ id: '  ', replaced: ['m1'] }] }],
       ['a non-string id', { saved: [{ id: 7, replaced: ['m1'] }] }],
       ['no replaced', { saved: [{ id: 'm2' }] }],
       ['an empty replaced', { saved: [{ id: 'm2', replaced: [] }] }],
-      ['21 replaced', { saved: [{ id: 'm2', replaced: Array.from({ length: 21 }, (_, i) => `m${i}`) }] }],
       ['a blank replaced', { saved: [{ id: 'm2', replaced: [''] }] }],
       ['a value', { saved: [{ id: 'm2', value: 'Denver', replaced: ['m1'] }] }],
       ['one good and one bad', { saved: [...goodUncorrect.saved, { id: 'm4' }] }],

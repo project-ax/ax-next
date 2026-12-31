@@ -2493,8 +2493,8 @@ function memoryCallRefused(res: RouteResponse, err: unknown): boolean {
   return false;
 }
 
-/** `value` as 1 to `max` ids, or nothing when it is anything else. */
-function memoryIds(value: unknown, max: number): string[] | undefined {
+/** `value` as 1 to `max` ids, or nothing when it is anything else. Without `max`, how many is for the hook to say. */
+function memoryIds(value: unknown, max = Infinity): string[] | undefined {
   if (!Array.isArray(value) || value.length === 0 || value.length > max) return undefined;
   return value.every((id): id is string => typeof id === 'string' && id.trim() !== '') ? value : undefined;
 }
@@ -2516,9 +2516,6 @@ function readForget(body: unknown): { ids: string[]; correctedToo?: true } | und
 
 /** "Forget everything about" closes many memories at once, and one Undo brings them back. */
 const MAX_UNFORGOTTEN_MEMORIES = 1000;
-
-/** How many memories one correction takes, and its Undo. `@ax/memory` has the same limit. */
-const MAX_CORRECTED_MEMORIES = 20;
 
 /**
  * Resolve the agent for ACL. `not-found` / `forbidden` → 404 (do not leak
@@ -10496,7 +10493,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
     async correctFact(req: RouteRequest, res: RouteResponse): Promise<void> {
       const read = (body: unknown) => {
         const { ids: list, value } = onlyFields(body, ['ids', 'value']) ?? {};
-        const ids = memoryIds(list, MAX_CORRECTED_MEMORIES);
+        const ids = memoryIds(list);
         return ids !== undefined && typeof value === 'string' && value.trim() !== '' ? { ids, value } : undefined;
       };
       await changeFactsRoute(req, res, 'memory:correct', read, async (ctx, input) => {
@@ -10573,10 +10570,10 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
     async uncorrectFact(req: RouteRequest, res: RouteResponse): Promise<void> {
       const read = (body: unknown) => {
         const list = onlyFields(body, ['saved'])?.saved;
-        if (!Array.isArray(list) || list.length === 0 || list.length > MAX_CORRECTED_MEMORIES) return undefined;
+        if (!Array.isArray(list) || list.length === 0) return undefined;
         const saved = list.flatMap((one: unknown) => {
           const { id, replaced: old } = onlyFields(one, ['id', 'replaced']) ?? {};
-          const replaced = memoryIds(old, MAX_CORRECTED_MEMORIES);
+          const replaced = memoryIds(old);
           return typeof id === 'string' && id.trim() !== '' && replaced !== undefined ? [{ id, replaced }] : [];
         });
         return saved.length === list.length ? { saved } : undefined;

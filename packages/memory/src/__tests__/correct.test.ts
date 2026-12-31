@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ExportFact } from '../export-render.js';
 import { scanFacts } from '../facts-scan.js';
 import { FACTS_RECORD_HOOK, FACTS_REVERT_HOOK, FACTS_SUPERSEDE_HOOK, MEMORY_CORRECT_HOOK } from '../plugin.js';
-import type { MemoryCorrectOutput } from '../types.js';
+import { MEMORIES_IN_A_SENTENCE_MAX, type MemoryCorrectOutput } from '../types.js';
 import { ALICE, aMoment, BOB, engineRecord, makeMemoryHarness, undoOf, type MemoryHarness } from './harness.js';
 
 /**
@@ -442,7 +442,7 @@ describe('memory:correct', () => {
       ['ids that are no list', (id) => ({ ids: id, value: 'Denver' })],
       ['a blank id', (id) => ({ ids: [id, ' '], value: 'Denver' })],
       ['an id that is no text', (id) => ({ ids: [id, 7], value: 'Denver' })],
-      ['more than 20 ids', (id) => ({ ids: Array.from({ length: 21 }, () => id), value: 'Denver' })],
+      ['more ids than a sentence can stand on', (id) => ({ ids: Array.from({ length: MEMORIES_IN_A_SENTENCE_MAX + 1 }, () => id), value: 'Denver' })],
       ['no value', (id) => ({ ids: [id] })],
       ['an empty value', (id) => ({ ids: [id], value: ' \n ' })],
       ['a value that is no text', (id) => ({ ids: [id], value: 7 })],

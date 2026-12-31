@@ -234,8 +234,17 @@ export interface MemoryRememberOutput {
 }
 
 /**
+ * The most memories that one sentence on a page can stand on, and so the most
+ * that one correction replaces and that its Undo brings back. One number for
+ * whoever writes the sentence and whoever corrects it: a sentence that one
+ * allows and the other refuses could be read, but never corrected.
+ */
+export const MEMORIES_IN_A_SENTENCE_MAX = 60;
+
+/**
  * `memory:correct` input: a person says what is right instead of what memory
- * says. 1 to 20 live memories that say one thing, and the new value.
+ * says. 1 to `MEMORIES_IN_A_SENTENCE_MAX` live memories that say one thing, and
+ * the new value.
  *
  * What the new ones are about, and their relation, come from the old ones. It
  * is the person's word because of the hook, as for `memory:remember`, and true

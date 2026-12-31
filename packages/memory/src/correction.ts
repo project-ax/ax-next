@@ -10,11 +10,12 @@ import type { PagesChanges } from './pages-hooks.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { rementionedSlotRows } from './profile.js';
 import { recordAll, recordOne } from './record.js';
-import type {
-  MemoryCorrectInput,
-  MemoryCorrectOutput,
-  MemoryUncorrectInput,
-  MemoryUncorrectOutput,
+import {
+  MEMORIES_IN_A_SENTENCE_MAX,
+  type MemoryCorrectInput,
+  type MemoryCorrectOutput,
+  type MemoryUncorrectInput,
+  type MemoryUncorrectOutput,
 } from './types.js';
 import { inCorrectionOrder } from './write-order.js';
 
@@ -32,9 +33,6 @@ export const MEMORY_CORRECT_HOOK = 'memory:correct';
  */
 export const MEMORY_UNCORRECT_HOOK = 'memory:uncorrect';
 
-/** How many memories one correction takes, and its Undo. */
-const MAX_CORRECTED = 20;
-
 /** Exactly these fields. An older caller is refused, not half understood. */
 function requireFields(input: unknown, fields: readonly string[], hookName: string): Record<string, unknown> {
   if (
@@ -49,8 +47,8 @@ function requireFields(input: unknown, fields: readonly string[], hookName: stri
 }
 
 function requireSome(value: unknown, field: string, hookName: string): unknown[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_CORRECTED) {
-    throw invalid(`${field} must be a list of 1 to ${MAX_CORRECTED}`, hookName);
+  if (!Array.isArray(value) || value.length < 1 || value.length > MEMORIES_IN_A_SENTENCE_MAX) {
+    throw invalid(`${field} must be a list of 1 to ${MEMORIES_IN_A_SENTENCE_MAX}`, hookName);
   }
   // `Array.from` fills a hole, which a check of each would skip.
   return Array.from(value as unknown[]);

@@ -9,7 +9,7 @@ import { changePagesDoc, pageRows, readPagesDoc, without, type PagesDoc } from '
 import { sortPages } from '../pages-sort.js';
 import type { PagesConfig } from '../pages-worker.js';
 import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
-import type { MemoryCorrectOutput, MemoryForgetThingOutput, MemoryPagesOutput } from '../types.js';
+import { MEMORIES_IN_A_SENTENCE_MAX, type MemoryCorrectOutput, type MemoryForgetThingOutput, type MemoryPagesOutput } from '../types.js';
 import {
   ALICE,
   aMoment,
@@ -1085,6 +1085,23 @@ describe('recently forgotten', () => {
 });
 
 describe('correcting on the page', () => {
+  it('a sentence on as many memories as it can stand on is corrected like any other, and Undo brings it back', async () => {
+    const values = Array.from({ length: MEMORIES_IN_A_SENTENCE_MAX }, (_, n) => `clause ${n + 1}`);
+    const w = await agent(values.map((value, n): Memory => [`fellside | clause_${n + 1} | ${value}`, CUSTOMER, 'Fellside']));
+    // As many as the writer is ever shown of one thing.
+    w.say = ({ step }) =>
+      step === 'write' ? JSON.stringify({ sentences: [{ text: 'The contract is long.', notes: values.map((_, n) => n + 1) }], left: [] }) : undefined;
+    const before = await w.sorted();
+    expect(says(before)).toEqual({ Fellside: ['The contract is long.'] });
+    const { memories } = thingsIn(before)[0]!.sentences[0]!;
+    expect(memories).toHaveLength(values.length);
+
+    const out = await w.h.correct({ ids: memories.map(({ id }) => id), value: 'It is short.' });
+    expect(new Set(await open(w))).toEqual(new Set(['It is short.']));
+    expect(await w.h.uncorrect(undoOf(out))).toEqual({ undone: true });
+    expect(await open(w)).toEqual([...values].sort());
+  });
+
   it('a correction shows at once, and its Undo leaves nothing', async () => {
     const w = await agent([...FELLSIDE, ['fellside | seats | twelve', CUSTOMER, 'Fellside']]);
     const first = await w.sorted();

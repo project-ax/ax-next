@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FACTS_RECORD_HOOK, FACTS_REVERT_HOOK, MEMORY_UNCORRECT_HOOK } from '../plugin.js';
-import type { MemoryStatement, MemoryUncorrectInput } from '../types.js';
+import { MEMORIES_IN_A_SENTENCE_MAX, type MemoryStatement, type MemoryUncorrectInput } from '../types.js';
 import {
   ALICE,
   aMoment,
@@ -220,8 +220,8 @@ describe('memory:uncorrect', () => {
     ['a replaced that is no list', { saved: [{ id: 'x', replaced: 'y' }] }],
     ['a blank one among the replaced', { saved: [{ id: 'x', replaced: ['y', ''] }] }],
     ['a second entry that is no good', { saved: [{ id: 'x', replaced: ['y'] }, { id: 'z', replaced: [7] }] }],
-    ['more than 20 entries', { saved: Array.from({ length: 21 }, (_, i) => ({ id: `x${i}`, replaced: ['y'] })) }],
-    ['more than 20 replaced', { saved: [{ id: 'x', replaced: Array.from({ length: 21 }, (_, i) => `y${i}`) }] }],
+    ['too many entries', { saved: Array.from({ length: MEMORIES_IN_A_SENTENCE_MAX + 1 }, (_, i) => ({ id: `x${i}`, replaced: ['y'] })) }],
+    ['too many replaced', { saved: [{ id: 'x', replaced: Array.from({ length: MEMORIES_IN_A_SENTENCE_MAX + 1 }, (_, i) => `y${i}`) }] }],
     ['the old shape', { id: 'x', restore: 'y' }],
     ['a field too many', { saved: [{ id: 'x', replaced: ['y'] }], restore: 'y' }],
     ['a privilege field', { saved: [{ id: 'x', replaced: ['y'] }], ownerUserId: ALICE }],

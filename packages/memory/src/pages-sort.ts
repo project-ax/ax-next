@@ -38,6 +38,7 @@ import {
   writePrompt,
   type ListedThing,
 } from './pages-prompts.js';
+import { MEMORIES_IN_A_SENTENCE_MAX } from './types.js';
 
 export type { PassDeps } from './pages-pass.js';
 
@@ -60,8 +61,8 @@ export type { PassDeps } from './pages-pass.js';
 
 /** The new memories of one pass. The others wait for the next. */
 const MOST_NEW = 400;
-/** What a model is shown of one thing. */
-const MOST_NOTES = 60;
+/** What a model is shown of one thing, so also the most that one sentence can stand on. */
+const MOST_NOTES = MEMORIES_IN_A_SENTENCE_MAX;
 
 // What one call asks about. The spec's numbers were measured with these.
 const NOTES_TO_CHECK = 38;
