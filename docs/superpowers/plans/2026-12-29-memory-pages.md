@@ -824,7 +824,7 @@ Wire it up in `plugin.ts`: `onFactsChanged` also calls `worker.soon`. `memory:co
 
 ### Task 11: Erased means erased here too [tier: sensitive]
 
-Needs step 3 (`feat/erase-forgotten`) on this branch: `packages/memory/src/erase.ts` with its list of functions that clean what quotes a memory, and the `agents:deleted` handler. Not there yet: do Tasks 12 to 16 first.
+Step 3 is on this branch: `packages/memory/src/erase.ts` with `SNAPSHOT_DROPPERS`, its list of functions that clean what quotes a memory, and `forgetAgent` behind the `agents:deleted` handler. This task has to be in before the branch merges: without it an erased memory stays in the document.
 
 **Files:**
 - Modify: `packages/memory/src/{erase,pages-doc,plugin}.ts`
@@ -833,7 +833,7 @@ Needs step 3 (`feat/erase-forgotten`) on this branch: `packages/memory/src/erase
 **Interfaces**
 - Consumes: step 3's list. Its members have the shape `(bus: HookBus, ctx: AgentContext, agentId: string, ids: ReadonlySet<string>) => Promise<void>` and run **before** the rows are erased, under `{ agentId, userId: 'system' }`.
 - Produces: `dropFromPages(bus, ctx, agentId, ids): Promise<void>` in `pages-doc.ts`, third in that list: reads all rows (`scanFacts(bus, ctx, {})`) and applies `without`, with those that stay (all without `ids`). That is the whole job, and takes no model: an erased word leaves storage in the sweep itself, though nobody visits. Rows that can't be read count like a document that can't be written: nothing is erased this time. The ids can be replaced and never-right rows too. No document: nothing. It starts no pass: that would be charged to `system`.
-- `agents:deleted` also calls `worker.drop(agentId)`, then `await deletePagesDoc(…)`. It doesn't wait for a call that is out: whoever deletes the agent would wait too.
+- `agents:deleted` calls `worker.drop(agentId)` with the checked id, before it awaits anything. `deletePagesDoc` is one more part of `forgetAgent`, next to the notes, the key, the snapshots and the files: so a delete that fails is one the next sweep does again, and an agent deleted during its own sweep is cleaned after it. It doesn't wait for a call that is out: whoever deletes the agent would wait too.
 - Recently forgotten takes its 30 days from step 3's `KEEP_FORGOTTEN_DAYS`. A memory step 3 keeps longer isn't in `ids`, so its hidden sentence stays in the document as long as it does.
 
 - [ ] **Step 1: Write the failing tests**
@@ -841,7 +841,7 @@ Needs step 3 (`feat/erase-forgotten`) on this branch: `packages/memory/src/erase
   - `a thing forgotten whole`: its name, its sentences and its entry in `forgotten` are gone.
   - `a name only the erased memory explains goes with it`: right after the sweep, before any pass, the old name is nowhere in the stored bytes. Also when only search-only, never-right, replaced or forgotten memories are left in the thing, when a search-only one has the word, and in the entry of a thing forgotten whole of which step 3 keeps one memory longer.
   - `Undo on day 29 still brings back the sentence`.
-  - `an agent deleted during a pass leaves no document`.
+  - `an agent deleted during a pass leaves no document`. And `a document that can't be deleted goes with the next sweep`.
   - `the document can't be written`, or the rows can't be read for it: the rows aren't erased this time, and the next sweep does both.
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
