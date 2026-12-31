@@ -93,11 +93,6 @@ export function createPagesChanges(bus: HookBus, worker: PagesWorker): PagesChan
   };
 }
 
-/** The subject first: taking values apart costs far more, and here each one is compared with each. */
-function saysTheSame(row: ExportFact, named: ExportFact): boolean {
-  return row.about === named.about && isCopyOf(row, named);
-}
-
 /**
  * Whether the Undo of `named` brings `row` back with it: one that says the same,
  * went with it or later, and was there by then. One forgotten before, or saved
@@ -105,7 +100,7 @@ function saysTheSame(row: ExportFact, named: ExportFact): boolean {
  */
 export function comesBackWith(row: ExportFact, named: ExportFact): boolean {
   const at = Date.parse(named.until!);
-  return Date.parse(row.until!) >= at && Date.parse(row.recordedAt) <= at && saysTheSame(row, named);
+  return Date.parse(row.until!) >= at && Date.parse(row.recordedAt) <= at && isCopyOf(row, named);
 }
 
 /** Closes these memories and those that say the same, and each of `alsoIfReopened` that this opens again. Answers all it closed. */
@@ -335,7 +330,7 @@ function recentlyForgotten(doc: PagesDoc, rows: PageRows, now: number): Forgotte
   const onPage = new Set(doc.things.flatMap((thing) => [...ownIn(thing), ...thing.told]).filter((id) => !typed.has(id)));
   // The newest first: of the same thing forgotten twice, that is the one to list.
   for (const group of groups.reverse()) {
-    if (group.some((row) => listed.some((other) => saysTheSame(row, other)))) continue;
+    if (group.some((row) => listed.some((other) => isCopyOf(row, other)))) continue;
     const memory = group.find(({ id }) => onPage.has(id))?.id;
     add(group.map(({ id }) => id), memory === undefined ? {} : { memory });
   }

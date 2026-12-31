@@ -795,6 +795,20 @@ describe('isCopyOf — a stored row that goes when another is forgotten', () => 
     ...(slot !== undefined ? { slot } : {}),
   });
 
+  // A Forget compares each row of the store with each one named, and a big thing has a thousand of those.
+  it("doesn't take a row about another subject apart", () => {
+    const read: string[] = [];
+    const watched = (about: string) => {
+      const row = fact('Seattle');
+      return new Proxy({ ...row, about }, { get: (of, key) => (read.push(String(key)), Reflect.get(of, key)) });
+    };
+    expect(isCopyOf(watched('user:bob'), watched(ME))).toBe(false);
+    expect(new Set(read)).toEqual(new Set(['about']));
+    // The same subject is.
+    expect(isCopyOf(watched(ME), watched(ME))).toBe(true);
+    expect(read).toContain('value');
+  });
+
   it.each([
     ['Seattle', 'seattle.', true],
     ['Seattle, Washington', 'Seattle', true],

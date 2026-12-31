@@ -506,8 +506,12 @@ export function saysTheSame(a: TwinCandidate, b: TwinCandidate): boolean {
  * Outside a slot only an equal value goes. A relation there can hold a list,
  * and forgetting a wrong "Emma, Liam" must not take "Emma" with it. The
  * person sees the row that stays, and can forget it too.
+ *
+ * The subject first: taking values apart costs far more, and callers compare
+ * each row with each other one.
  */
 export function isCopyOf(row: TwinCandidate, named: TwinCandidate): boolean {
+  if (row.about !== named.about) return false;
   const [a, b] = [fold(row), fold(named)];
   return a.slot !== undefined ? sameWithDetail(a, b) : sameQuestion(a, b) && a.value === b.value;
 }
