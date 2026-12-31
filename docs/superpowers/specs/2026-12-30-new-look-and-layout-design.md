@@ -64,11 +64,13 @@ Don't copy the stylesheets: they become token values and part changes in `packag
 | Focus ring | `164 55% 34%` | `158 45% 58%` |
 | Outline of a text field | `160 8% 54%` | `160 8% 40%` |
 
-- Dark green means press this. Red-brown words mean something is wrong. Nothing else has a colour of its own.
+- Dark green means press this. Red words mean something is wrong. Nothing else has a colour of its own
+  (changed 12-31, Vinay's pick).
 - We measured the text colours on every background in the table: at least 4.5 to 1, light and dark. The text field outline
   is **darker than in the stories**, which had 1.65 to 1. Vinay asked for at least 3 to 1 on 2026-12-24. The message box
   is the exception, as before: it keeps the faint outline.
-- Success and warning colours aren't in the stories. Keep today's if they still pass on the new backgrounds.
+- Success and warning colours aren't in the stories. Keep today's success colour if it still passes on the new backgrounds.
+  The warning colour is amber (changed 12-31, Vinay's pick).
 
 **Type.** Libre Franklin instead of Inter, one variable file served by us. Wide windows: 13px text on 18 to 20px lines,
 18px page titles, 15px list titles, 12px for times and labels. Phones: 14px text, 16px in anything you type into, or
