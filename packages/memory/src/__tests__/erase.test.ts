@@ -1996,12 +1996,14 @@ describe('the Memory pages', () => {
     const env = await onTwo();
     await env.forgetValue('moving to Marrowgate');
     today(31);
+    const stored = env.store.values.get(PAGES);
     let seen = 0;
     const broke = breakCall(env.h, hook, { when: (input, ctx) => ctx.sessionId === 'memory-erase' && isIt(input) && (seen += 1) === nth });
 
     expect(await env.sweep(31)).toEqual({ agents: 1, erased: 0, failed: 1 });
 
     expect(broke.hit()).toBe(1);
+    expect(env.store.values.get(PAGES)).toBe(stored);
     expect(await env.values()).toEqual(['Priya', 'moving to Marrowgate', 'twelve']);
     expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
       { agentId: AGENT, stage: 'snapshots', errorName: 'Error' },
@@ -2011,6 +2013,54 @@ describe('the Memory pages', () => {
     expect(await env.sweep(32)).toEqual({ agents: 1, erased: 1, failed: 0 });
     expect(await found(env, /marrowgate/)).toEqual([]);
     expect(JSON.stringify(env.h.logs)).not.toMatch(/Marrowgate|Priya/);
+  });
+
+  describe('a document that nobody can read', () => {
+    /** What was stored, made unreadable, with the forgotten memory's sentence still in it. */
+    async function unreadable(change: (json: string) => string): Promise<PagesEnv> {
+      const env = await onTwo();
+      await env.forgetValue('moving to Marrowgate');
+      today(31);
+      const json = new TextDecoder().decode(env.store.values.get(PAGES));
+      env.store.values.set(PAGES, new TextEncoder().encode(change(json)));
+      expect(await env.doc()).toBeUndefined();
+      expect(await found(env, /priya plans the move/)).not.toEqual([]);
+      return env;
+    }
+    const ofAnotherVersion = (json: string): string => JSON.stringify({ ...(JSON.parse(json) as object), v: 0 });
+
+    it.each<[string, (json: string) => string]>([
+      ['of another version', ofAnotherVersion],
+      ['cut off', (json) => json.slice(0, -1)],
+    ])('%s: it goes, and the next pass makes a new one', async (_what, change) => {
+      const env = await unreadable(change);
+
+      expect(await env.sweep(31)).toEqual({ agents: 1, erased: 1, failed: 0 });
+
+      expect(env.store.values.has(PAGES)).toBe(false);
+      expect(await found(env, /marrowgate|priya plans/)).toEqual([]);
+      expect(says(await env.sorted())).toEqual({ Fellside: ['About Priya.', 'About twelve.'] });
+      expect(JSON.stringify(env.h.logs)).not.toMatch(/Marrowgate|Priya|Fellside/);
+    });
+
+    it.each([
+      ['the store cannot read it', 'storage:get'],
+      ['it cannot be deleted', 'storage:delete'],
+    ])('%s: it stays, nothing is erased this time, and the next sweep does both', async (_what, hook) => {
+      const env = await unreadable(ofAnotherVersion);
+      const stored = env.store.values.get(PAGES);
+      const broke = breakCall(env.h, hook, { when: (input, ctx) => ctx.sessionId === 'memory-erase' && keyStartsWith(PAGES)(input) });
+
+      expect(await env.sweep(31)).toEqual({ agents: 1, erased: 0, failed: 1 });
+
+      expect(broke.hit()).toBe(1);
+      expect(env.store.values.get(PAGES)).toBe(stored);
+      expect(await env.values()).toContain('moving to Marrowgate');
+      vi.restoreAllMocks();
+
+      expect(await env.sweep(32)).toEqual({ agents: 1, erased: 1, failed: 0 });
+      expect(await found(env, /marrowgate|priya plans/)).toEqual([]);
+    });
   });
 
   // Whoever comes second, at whatever moment, and also between two saves of the pass.
@@ -2117,6 +2167,29 @@ describe('the Memory pages', () => {
       await gone(env);
       expect(env.store.values.has(PAGES)).toBe(false);
       expect(env.store.values.get(`memory:pages:${OTHER}`)).toBe(theirs);
+    });
+
+    // The Undo may still change memory when it begins, and says what it took back once the agent is gone.
+    it('an Undo that was under way writes no document', async () => {
+      const env = await withPages(FELLSIDE);
+      const { id } = (await env.rows()).find((row) => row.value === 'Priya')!;
+      const fix = undoOf(await env.h.correct({ ids: [id], value: 'Sam' }, env.ctx()));
+      const real = env.h.bus.call.bind(env.h.bus);
+      let left: boolean | undefined;
+      vi.spyOn(env.h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+        const answer = await real(name, ctx, input);
+        if (name === 'memory:facts:revert') {
+          await gone(env);
+          left = env.store.values.has(PAGES);
+        }
+        return answer;
+      });
+
+      await env.h.uncorrect(fix, env.ctx());
+
+      expect(left).toBe(false);
+      expect(env.store.values.has(PAGES)).toBe(false);
+      expect(eventsNamed(env.h.logs, 'memory_pages_write_failed')).toEqual([]);
     });
 
     it("a document that can't be deleted goes with the next sweep", async () => {

@@ -64,6 +64,8 @@ export interface PagesWorker {
   state(agentId: string): Sorting;
   /** The agent is gone: abort its pass, and plan nothing more for it. */
   drop(agentId: string): void;
+  /** It was dropped: whoever writes its document now writes one that nothing cleans up. */
+  isGone(agentId: string): boolean;
   shutdown(): Promise<void>;
 }
 
@@ -388,6 +390,8 @@ export function createPagesWorker(bus: HookBus, config: PagesConfig & { clock?: 
       line.delete(agent);
       agent.pass?.abort.abort();
     },
+
+    isGone: (agentId) => gone.has(agentId),
 
     async shutdown() {
       isShutDown = true;

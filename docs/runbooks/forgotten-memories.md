@@ -18,7 +18,8 @@ It erases:
 - what "memories used" and the lines under a reply kept of those rows;
 - every sentence on the Memory page that was written from it, and the name of a
   thing there when no other memory explains it. The next time the page is sorted,
-  they are written again from what is left;
+  they are written again from what is left. If the stored page can't be read, we
+  delete all of it, and it is made again;
 - the agent's `/memory` files that still hold the words. The next change or new
   session writes them again, without them. A file that would take too long to
   search counts as holding them.

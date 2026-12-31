@@ -142,6 +142,20 @@ function toDoc(raw: unknown): PagesDoc | undefined {
   return new Set(places).size === places.length ? doc : undefined;
 }
 
+/** Undefined when nothing is stored, and without a `doc` when what is stored can't be read. */
+async function storedPages(bus: HookBus, ctx: AgentContext, agentId: string): Promise<{ doc?: PagesDoc | undefined } | undefined> {
+  const out = await bus.call<{ key: string }, { value?: Uint8Array } | null | undefined>(STORAGE_GET_HOOK, ctx, {
+    key: pagesKey(agentId),
+  });
+  const value = out?.value;
+  if (value === undefined || value === null) return undefined;
+  try {
+    return { doc: toDoc(JSON.parse(new TextDecoder().decode(value))) };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Undefined when there is none, it can't be read, or it was made for another
  * audience. A store that fails throws: whoever took that for "none" would save
@@ -153,18 +167,7 @@ export async function readPagesDoc(
   agentId: string,
   audience?: PagesAudience,
 ): Promise<PagesDoc | undefined> {
-  const out = await bus.call<{ key: string }, { value?: Uint8Array } | null | undefined>(STORAGE_GET_HOOK, ctx, {
-    key: pagesKey(agentId),
-  });
-  const value = out?.value;
-  if (value === undefined || value === null) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(new TextDecoder().decode(value));
-  } catch {
-    return undefined;
-  }
-  const doc = toDoc(parsed);
+  const doc = (await storedPages(bus, ctx, agentId))?.doc;
   return audience === undefined || doc?.audience === audience ? doc : undefined;
 }
 
@@ -173,17 +176,25 @@ export async function changePagesDoc(
   bus: HookBus,
   ctx: AgentContext,
   agentId: string,
-  change: (doc: PagesDoc | undefined) => PagesDoc | undefined | Promise<PagesDoc | undefined>,
+  change: (doc: PagesDoc | undefined) => PagesDoc | undefined,
 ): Promise<void> {
-  const key = pagesKey(agentId);
-  await inWriteOrder(bus, key, async () => {
-    const next = await change(await readPagesDoc(bus, ctx, agentId));
-    if (next === undefined) return;
-    await bus.call<{ key: string; value: Uint8Array }, unknown>(STORAGE_SET_HOOK, ctx, {
-      key,
-      value: new TextEncoder().encode(JSON.stringify(next)),
-    });
+  await inWriteOrder(bus, pagesKey(agentId), async () => {
+    const next = change(await readPagesDoc(bus, ctx, agentId));
+    if (next !== undefined) await store(bus, ctx, agentId, next);
   });
+}
+
+// These two only in the document's turn (`inWriteOrder`).
+
+async function store(bus: HookBus, ctx: AgentContext, agentId: string, doc: PagesDoc): Promise<void> {
+  await bus.call<{ key: string; value: Uint8Array }, unknown>(STORAGE_SET_HOOK, ctx, {
+    key: pagesKey(agentId),
+    value: new TextEncoder().encode(JSON.stringify(doc)),
+  });
+}
+
+async function remove(bus: HookBus, ctx: AgentContext, agentId: string): Promise<void> {
+  await bus.call<{ key: string }, unknown>(STORAGE_DELETE_HOOK, ctx, { key: pagesKey(agentId) });
 }
 
 /**
@@ -191,6 +202,9 @@ export async function changePagesDoc(
  *
  * It reads the others after the document, and no change comes in between: a
  * memory that was filed meanwhile would have no row here, and count as gone.
+ *
+ * One that can't be read may hold their words too, so it goes. To everyone else
+ * it is none already, and the next pass makes a new one.
  */
 export async function dropFromPages(
   bus: HookBus,
@@ -198,16 +212,20 @@ export async function dropFromPages(
   agentId: string,
   ids: ReadonlySet<string>,
 ): Promise<void> {
-  await changePagesDoc(bus, ctx, agentId, async (doc) => {
-    if (doc === undefined) return undefined;
+  await inWriteOrder(bus, pagesKey(agentId), async () => {
+    const stored = await storedPages(bus, ctx, agentId);
+    if (stored === undefined) return;
+    if (stored.doc === undefined) {
+      await remove(bus, ctx, agentId);
+      return;
+    }
     const staying = (await scanFacts(bus, ctx, {})).filter(({ id }) => !ids.has(id));
-    return without(doc, ids, pageRows(staying));
+    await store(bus, ctx, agentId, without(stored.doc, ids, pageRows(staying)));
   });
 }
 
 export async function deletePagesDoc(bus: HookBus, ctx: AgentContext, agentId: string): Promise<void> {
-  const key = pagesKey(agentId);
-  await inWriteOrder(bus, key, () => bus.call<{ key: string }, unknown>(STORAGE_DELETE_HOOK, ctx, { key }));
+  await inWriteOrder(bus, pagesKey(agentId), () => remove(bus, ctx, agentId));
 }
 
 // The memories it is compared with.

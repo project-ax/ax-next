@@ -73,7 +73,8 @@ export function createPagesChanges(bus: HookBus, worker: PagesWorker): PagesChan
   const change = async (ctx: AgentContext, to: (doc: PagesDoc | undefined) => PagesDoc | undefined): Promise<void> => {
     if (![STORAGE_GET_HOOK, STORAGE_SET_HOOK].every((hook) => bus.hasService(hook))) return;
     try {
-      await changePagesDoc(bus, ctx, ctx.agentId, to);
+      // An Undo can be under way while its agent is deleted, and it makes a document where there is none.
+      await changePagesDoc(bus, ctx, ctx.agentId, (doc) => (worker.isGone(ctx.agentId) ? undefined : to(doc)));
     } catch (error) {
       // Codes only: a message can quote what was to be written.
       ctx.logger.warn('memory_pages_write_failed', { agentId: ctx.agentId, ...faultLogFields(error) });
