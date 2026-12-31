@@ -38,11 +38,17 @@ function toYou(value: string): string {
   return yours === undefined ? value : `You ${yours}${rest.slice(1 + verb!.length)}`;
 }
 
+const NEEDS_OBJECT = /\b(?:about|as|at|by|for|from|in|of|on|to|with)$/i;
+const SAYS_NO =
+  /\b(?:(?:can)?not|no|never|against|allergic|quit|lost)\b|\b(?:dislik|hate|avoid|refus|reject|declin|veto|cancel|stop|oppos|block|exclud|remov|miss|doubt)/i;
+
 /**
- * Whether a value says it all without its relation. Most don't: "public-facing dashboards" is what Neil vetoed, and
- * "Northwestern Memorial Hospital of Greater Chicago" is where you no longer work.
+ * Whether a value says it all without its relation. Only a sentence does: "public-facing dashboards" is what Neil vetoed.
+ * And not even that when the relation needs what follows it ("answers to"), or says no: without "dislikes" the line would
+ * say the opposite. A label that wasn't needed only reads a little stiff, so these go by the words alone.
  */
-function isSentence(value: string): boolean {
+function isSentence(value: string, relation: string): boolean {
+  if (NEEDS_OBJECT.test(relation) || SAYS_NO.test(relation)) return false;
   const all = value.trim().split(/\s+/);
   return all.length >= 5 && /^\p{Lu}/u.test(all[0]!) && all.filter((word) => /^\p{Ll}/u.test(word)).length >= 3;
 }
@@ -65,12 +71,12 @@ export function memoryText(row: { aboutText?: string; relation: string; value: s
   if (subject === '') return `${upper(relation)}: ${value}`;
   if (subject === 'you') {
     const text = toYou(value);
-    const isWhole = text !== value || YOU.test(text) || ME.test(text) || isSentence(text);
+    const isWhole = text !== value || YOU.test(text) || ME.test(text) || isSentence(text, relation);
     return isWhole ? upper(text) : `${upper(relation)}: ${text}`;
   }
   if (startsWith(value, subject)) return upper(value);
   // In "You live in Denver." about Bob, "you" is Bob, so that name stays before it. It is a sentence, however short.
-  const isWhole = YOU.test(value) || isSentence(value);
+  const isWhole = YOU.test(value) || isSentence(value, relation);
   return `${upper(subject)}${isWhole ? '' : ` ${relation}`}: ${value}`;
 }
 

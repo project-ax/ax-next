@@ -476,7 +476,7 @@ describe('what it came from', () => {
   });
   it('one that reads otherwise is listed, up to 200 characters', () => {
     const value = `Moved ${'and moved '.repeat(30)}`.trim();
-    show({ text: 'You moved a lot.', memories: [{ ...boston, value }] });
+    show({ text: 'You moved a lot.', memories: [{ ...move, value }] });
     const [row] = within(within(dialog()).getByRole('list')).getAllByRole('listitem');
     const text = within(row!).getByText(/^Moved/).textContent!;
     expect(text).toHaveLength(200);

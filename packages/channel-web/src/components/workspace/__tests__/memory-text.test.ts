@@ -99,6 +99,42 @@ describe('memoryText', () => {
     });
   });
 
+  // "Neil: Tarnhow personally if ClinicDesk falls over" is about whom he answers to, and nobody likes the stools.
+  describe('nor before a sentence, when the relation needs what follows or says no', () => {
+    const value = 'The stools by the dishwasher upstairs';
+    it.each(['about', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'to', 'with'])('ends in "%s"', (last) => {
+      expect(read('you', `goes_${last}`, value)).toBe(`Goes ${last}: ${value}`);
+      expect(read('neil', `goes_${last}`, value)).toBe(`Neil goes ${last}: ${value}`);
+      // Its object is there already.
+      expect(read('you', `goes_${last}_monday`, value)).toBe(value);
+    });
+    it.each([
+      'not', 'cannot', 'no', 'never', 'against', 'allergic', 'quit', 'lost', 'dislikes', 'disliking', 'hates', 'avoids', 'refuses',
+      'refusing', 'refused', 'rejected', 'declined', 'declining', 'vetoed', 'cancelled', 'canceled', 'stopped', 'opposes', 'opposing',
+      'blocked', 'blocking', 'excludes', 'excluding', 'removed', 'removing', 'missed', 'missing', 'doubted',
+    ])('says "%s"', (word) => {
+      for (const relation of [word, `${word}_seats`, `really_${word}`, `Really-${word}-seats`]) {
+        const label = relation.replace(/_/g, ' ');
+        expect(read('neil', relation, value)).toBe(`Neil ${label}: ${value}`);
+        expect(read('you', relation, value)).toBe(`${label.charAt(0).toUpperCase()}${label.slice(1)}: ${value}`);
+      }
+    });
+    it('in capitals too', () => {
+      expect(read('you', 'Works At', value)).toBe(`Works At: ${value}`);
+      expect(read('you', 'Dislikes', value)).toBe(`Dislikes: ${value}`);
+    });
+    it.each(['noted', 'notes', 'nominated', 'told_user', 'login', 'basis', 'photo', 'glossary', 'quite_likes', 'nonstop', 'dismissed'])('not "%s"', (relation) => {
+      expect(read('you', relation, value)).toBe(value);
+    });
+    it('but what names the one it is about says it all', () => {
+      expect(read('you', 'lives_in', 'You live in Denver.')).toBe('You live in Denver.');
+      expect(read('you', 'lives_in', 'I live in Denver')).toBe('I live in Denver');
+      expect(read('you', 'avoids_jira', 'The user goes without Jira')).toBe('You go without Jira');
+      expect(read('Theo', 'avoids_jira', 'Theo won’t touch Jira')).toBe('Theo won’t touch Jira');
+      expect(read('Theo', 'works_at', 'You work at Acme.')).toBe('Theo: You work at Acme.');
+    });
+  });
+
   // It is what somebody typed over the label that stood there: "Works at: Acme" became "Worked at: Acme".
   describe('no label before one that a person wrote', () => {
     const saved = (aboutText: string | undefined, relation: string, value: string, savedBy?: 'person' | 'agent') =>
@@ -164,7 +200,7 @@ describe('memoryText', () => {
   it('the longest values take no time', () => {
     const long = ['a'.repeat(8192), ' '.repeat(8192), 'User '.repeat(1638), 'The user'.repeat(1024), 'A '.repeat(4096), ':'.repeat(8192), `User's${' '.repeat(8186)}`, 'I '.repeat(4096), `I${' '.repeat(8191)}`];
     const start = performance.now();
-    for (let i = 0; i < 50; i++) for (const value of long) for (const aboutText of ['you', 'Harrow', 'assistant']) memoryText({ aboutText, relation: 'noted', value, savedBy: 'person' });
+    for (let i = 0; i < 50; i++) for (const value of long) for (const aboutText of ['you', 'Harrow', 'assistant']) for (const relation of ['noted', value]) memoryText({ aboutText, relation, value, savedBy: 'person' });
     expect(performance.now() - start).toBeLessThan(500);
   });
 });
