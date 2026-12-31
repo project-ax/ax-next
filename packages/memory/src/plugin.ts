@@ -1216,8 +1216,10 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
         const rows = read ?? (await readAllRows(bus, ctx, access));
         const named = rows.filter((row) => ids.includes(row.id));
         const copies = rows.filter((row) => named.some((n) => isCopyOf(row, n)));
+        // Not under a copy that was forgotten or never right before: what was under that is gone, or has been in use again.
+        const covers = copies.filter((row) => row.until === undefined || row.closedBy !== undefined);
         const mustGo = new Set([
-          ...[...copies, ...copies.flatMap((row) => stillUnder(row, rows)), ...replacedCopiesOfForgotten(rows)].map((row) => row.id),
+          ...[...copies, ...covers.flatMap((row) => stillUnder(row, rows)), ...replacedCopiesOfForgotten(rows)].map((row) => row.id),
           ...along,
         ]);
         const gone: string[] = [];

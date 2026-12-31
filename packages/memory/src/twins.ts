@@ -67,8 +67,10 @@ import {
   PROVENANCE_RANK,
   isForgotten,
   isRetracted,
+  isRetractedValue,
   rementionedSlotRows,
   retractedRementionRows,
+  saidInPersonsTurn,
   sameValue,
   selectProfileRows,
   type ProfileRow,
@@ -641,11 +643,18 @@ function overIn<T extends PriorRow & { recordedAt: string }>(whole: readonly T[]
  * would be in use again, and what says one of those again, which only their word
  * hides. In no slot nothing ends by itself.
  *
+ * One of these can have been in use for a while, when `theirs` was forgotten and
+ * then brought back. So what is {@link stillUnder} them goes too.
+ *
  * None when `theirs` isn't a person's. What a chat had learned over an older
  * value can be what was wrong, and then the older one is right.
  */
 export function goesWith<T extends PriorRow & { recordedAt: string }>(theirs: T, rows: readonly T[]): T[] {
-  return theirs.provenance === 'human' ? replacedBy([theirs], slotMates(theirs, rows)) : [];
+  if (theirs.provenance !== 'human') return [];
+  const mates = slotMates(theirs, rows);
+  const gone = replacedBy([theirs], mates);
+  const covers = gone.filter((row) => !isRetracted(row) && !wasForgottenBefore(row, theirs));
+  return [...new Set([...gone, ...covers.flatMap((row) => stillUnder(row, mates))])];
 }
 
 /**
@@ -667,12 +676,27 @@ function slotMates<T extends PriorRow>(row: T, rows: readonly T[]): T[] {
   return slotOf(row) === undefined ? [] : rows.filter((one) => one.about === row.about && one.slot === row.slot);
 }
 
-/** What these words of a person ended in their slot, and what says one of those again, which only their word hides. */
+/** What these words of a person ended in their slot, and what only they hide since: a chat has said one of those again. */
 function replacedBy<T extends PriorRow & { recordedAt: string }>(words: readonly T[], mates: readonly T[]): T[] {
-  const older = new Set(words.map(inSlot).flatMap((word) => mates.filter((row) => ends(word, inSlot(row)))));
-  // No word of a person: that one isn't hidden. Closed ones too, because one of these can have closed another.
-  const isAgain = (row: T): boolean => row.provenance !== 'human' && [...older].some((one) => isCopyOf(row, one));
-  return mates.filter((row) => older.has(row) || isAgain(row));
+  const older = new Set(
+    words.flatMap((word) => {
+      const itself = inSlot(word);
+      return mates.filter((row) => ends(itself, inSlot(row)) && !wasForgottenBefore(row, word));
+    }),
+  );
+  const values = new Set([...older].map((row) => sameValue(row.value)));
+  // By the rules of `rementionedSlotRows`: only the very same value is hidden, so anything else is a memory in use, and so is
+  // what the person said themselves. Closed ones too, because one of these can have closed another.
+  const isHidden = (row: T): boolean =>
+    row.provenance !== 'human' &&
+    values.has(sameValue(row.value)) &&
+    !(saidInPersonsTurn(row) && isRetractedValue(mates, row.about, row.slot!, row.value));
+  return mates.filter((row) => older.has(row) || isHidden(row));
+}
+
+/** Whether `row` was forgotten for itself while `word` was in use. So `word` replaced nothing there, and saved again since, it is in use. */
+function wasForgottenBefore(row: PriorRow, word: PriorRow): boolean {
+  return isForgotten(row) && (word.until === undefined || Date.parse(row.until!) < Date.parse(word.until));
 }
 
 /**

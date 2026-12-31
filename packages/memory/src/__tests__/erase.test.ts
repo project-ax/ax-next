@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import type { AgentContext, LlmCallInput } from '@ax/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { MEMORY_FORGET_TOOL_HOOK } from '../change-tools.js';
 import { forgottenHere, readMemoryChanges, recordMemoryChange } from '../changes.js';
 import { eraseForgotten, KEEP_FORGOTTEN_DAYS, type EraseReport } from '../erase.js';
 import { buildFactsExport } from '../export-render.js';
@@ -14,6 +15,7 @@ import { readNotes } from '../forgotten-notes.js';
 import { MEMORY_NOTE_TOOL_HOOK } from '../note-tool.js';
 import { readPagesDoc, type PagesDoc } from '../pages-doc.js';
 import { recordRecallReceipt } from '../recall-receipts.js';
+import { MEMORY_RECALL_TOOL_HOOK } from '../recall-tool.js';
 import type { MemoryForgetThingOutput, MemoryPagesOutput, MemoryStatement } from '../types.js';
 import {
   ALICE,
@@ -881,6 +883,36 @@ describe('eraseForgotten', () => {
       today(31);
       expect(await asks(env, 'Marrowgate')).toBe(true);
       expect(await asks(env, 'Quillfern')).toBe(false);
+    });
+
+    it.each([
+      ['Quillfern', 'Quillfern, Norfolk'],
+      ['Quillfern, Norfolk', 'Quillfern'],
+    ])('but %s was corrected and %s is another memory: the agent forgets it in the same call, and asks about it too', async (old, later) => {
+      const env = await setup();
+      const first = await env.save(old, AGENT, 'lives_in');
+      today(1);
+      const theirs = (await env.h.correct({ ids: [first], value: 'Marrowgate' }, env.ctx())).saved[0]!.id;
+      today(2);
+      const { records } = await engineRecord(env.h.bus, env.ctx(), [
+        { about: `user:${ALICE}`, relation: 'lives_in', slot: 'lives_in', value: later, when: day(2).toISOString(), ownerUserId: ALICE },
+      ]);
+      const ids = [theirs, records[0]!.id];
+      today(3);
+      const tool = <T>(hook: string, input: unknown): Promise<T> => env.h.bus.call(hook, env.ctx(), { input });
+      const table = await tool<string>(MEMORY_RECALL_TOOL_HOOK, { query: 'Marrowgate Quillfern' });
+      const recallId = table.match(/Recall ID: ([a-f0-9-]+)/)![1]!;
+      expect(await tool(MEMORY_FORGET_TOOL_HOOK, { recallId, ids })).toMatchObject({ ok: true });
+
+      const { forgotten } = await env.h.bus.call<unknown, MemoryPagesOutput>('memory:pages', env.ctx(), {});
+      expect(forgotten.flatMap((line) => line.ids).sort()).toEqual([...ids].sort());
+      expect(forgotten).toHaveLength(2);
+      for (const value of ['Marrowgate', later]) expect(await asks(env, value)).toBe(true);
+      // The one that was corrected says the same as the later one, and goes with it.
+      expect(await env.sweep(34)).toMatchObject({ erased: 3 });
+      expect(env.notes()).toBe(2);
+      today(34);
+      for (const value of ['Marrowgate', later]) expect(await asks(env, value)).toBe(true);
     });
 
     it('Undo during the sweep wins for both', async () => {
