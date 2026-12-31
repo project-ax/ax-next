@@ -1271,8 +1271,8 @@ function ThreadRow({
   if (m.kind === 'status') {
     return (
       // The words sit in the agent's turn, where the activity title lands once
-      // a step does; Message spaces them.
-      <Message from="agent" author={agent.name}>
+      // a step does; Message spaces them. They're ours, so no author.
+      <Message from="agent" author={null}>
         <Text role="meta" working>
           {m.text}
         </Text>
@@ -1312,6 +1312,9 @@ function ThreadRow({
       markup. The live failure (`AgentView`) draws the same sentence the same
       way.
 
+      NO AUTHOR: the sentence is ours. A screen reader would otherwise hear the
+      agent say it.
+
       IT KEEPS ITS CLOCK, like the agent turn it stands in for (it is one: the
       package `Message`, `from="agent"`) — and for the same reason the row is
       not hoisted: WHEN a turn failed is most of what makes it legible as
@@ -1320,7 +1323,7 @@ function ThreadRow({
       time to show".
     */
     return (
-      <Message from="agent" author={agent.name} time={m.at}>
+      <Message from="agent" author={null} time={m.at}>
         <Notice tone="danger">
           <Text role="meta" wrap="lines">
             {canManageAgent(agent)

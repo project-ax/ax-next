@@ -44,6 +44,18 @@ describe('who is speaking', () => {
     expect(said!.compareDocumentPosition(screen.getByText('Two things.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("puts no words in the agent's mouth: with no author, nobody is said to be speaking", () => {
+    const { container } = render(
+      <Message from="agent" author={null} time="2026-09-20T16:12:00.000Z">
+        Thinking…
+      </Message>,
+    );
+    expect(container.querySelector('.ax-sr-only')).toBeNull();
+    expect(container.textContent).not.toContain('said');
+    // The rest of the turn is drawn as ever.
+    expect(container.querySelector('time')).not.toBeNull();
+  });
+
   it('says it before the files too, and never for a turn with nothing in it', () => {
     const { rerender } = render(<Message from="person" text="" attachments={<span data-testid="chip">notes.txt</span>} />);
     const you = screen.getByText('You said:');

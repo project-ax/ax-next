@@ -242,7 +242,8 @@ One turn of a conversation, inside a `Thread`.
 - `from="agent"`: `children` from the start of the thread, with no picture and no box (the content is a slot; the caller
   renders the agent's words through `Markdown`), then the turn's clock.
 
-The side is all there is to see, so each turn begins with hidden words: "You said:", or the agent's name and "said:".
+The side is all there is to see, so each turn begins with hidden words: "You said:", or the agent's name and "said:"
+(not with `author={null}`, where the words are the app's own).
 
 No role and no name: a turn is flow content in the thread region. Ids a caller needs on a turn (a jump target) go on a
 wrapper the caller owns. An agent turn's `ref` reaches its root.
@@ -254,7 +255,7 @@ Source: `src/components/Message.tsx`. Stories (`Components/Message`): Person, Pe
 | `from` | required | `"person" \| "agent"` |  |
 | `text` | required (some forms) | `string` | What the person wrote, drawn as one text node: never parsed, never markup. Their own line breaks show. Empty for a turn that only carried files: then no bubble is drawn. |
 | `attachments` | optional (some forms) | `ReactNode` | The files they sent with it (chips), above the words, aligned to the end. Only a nullish value or a flat list (an empty array, or one holding only nulls and booleans) counts as empty and draws no strip. A fragment, or a component that renders nothing, is one child: the strip is drawn, empty. Flatten before passing. |
-| `author` | required (some forms) | `string` | The agent's name. It isn't drawn: a screen reader hears "Fern said:" before the turn, since the only thing to see is which side it is on. |
+| `author` | required (some forms) | `string \| null` | The agent's name. It isn't drawn: a screen reader hears "Fern said:" before the turn, since the only thing to see is which side it is on. `null` when the words are the app's own ("Thinking…", a turn that failed): then nobody is said to be speaking. |
 | `time` | optional (some forms) | `string` | When the turn was committed (an ISO instant). Drawn as a clock under the content. A missing, empty (a reply still streaming) or unparseable value draws no clock row at all. |
 | `children` | required (some forms) | `ReactNode` | The turn's content, as the caller renders it (`Markdown` for the agent's words, cards, files, a notice). |
 | `ref` | optional (some forms) | `Ref<HTMLDivElement>` | Reaches the turn's root, which holds the content and the clock. For a caller that has to know whether focus is inside the turn: an approval in the thread, which hands focus back when it goes. |

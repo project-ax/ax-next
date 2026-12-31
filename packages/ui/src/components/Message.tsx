@@ -22,9 +22,10 @@ export type MessageProps =
       from: 'agent';
       /**
        * The agent's name. It isn't drawn: a screen reader hears "Fern said:" before the turn, since the only thing to see
-       * is which side it is on.
+       * is which side it is on. `null` when the words are the app's own ("Thinking…", a turn that failed): then nobody is
+       * said to be speaking.
        */
-      author: string;
+      author: string | null;
       /**
        * When the turn was committed (an ISO instant). Drawn as a clock under the content. A missing, empty (a reply still
        * streaming) or unparseable value draws no clock row at all.
@@ -67,7 +68,8 @@ const BODY = 'ax-flex ax-min-w-none ax-flex-col ax-gap-md';
  * - `from="agent"`: `children` from the start of the thread, with no picture and no box (the content is a slot; the caller
  *   renders the agent's words through `Markdown`), then the turn's clock.
  *
- * The side is all there is to see, so each turn begins with hidden words: "You said:", or the agent's name and "said:".
+ * The side is all there is to see, so each turn begins with hidden words: "You said:", or the agent's name and "said:"
+ * (not with `author={null}`, where the words are the app's own).
  *
  * No role and no name: a turn is flow content in the thread region. Ids a caller needs on a turn (a jump target) go on a
  * wrapper the caller owns. An agent turn's `ref` reaches its root.
@@ -96,9 +98,11 @@ export function Message(props: MessageProps): ReactElement {
   const hasClock = time !== undefined && toDate(time) !== null;
   return (
     <div ref={ref} className={AGENT}>
-      <span className={SPEAKER}>
-        <bdi>{author}</bdi> said:
-      </span>
+      {author !== null && (
+        <span className={SPEAKER}>
+          <bdi>{author}</bdi> said:
+        </span>
+      )}
       <div className={BODY}>{children}</div>
       {hasClock && (
         <Text role="caption">

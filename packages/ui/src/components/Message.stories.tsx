@@ -82,8 +82,9 @@ export const AgentWithClock: Story = {
         <Markdown text={'Three things:\n\n1. The build passes.\n2. Every page answers.\n3. The forms still send.\n\nThe runbook is [here](https://example.com/runbook).'} />
         <FileTile variant="chip" name="checks.md" kind="text/markdown" size={1_204} />
       </Message>
-      {/* A turn that failed keeps its clock: when it failed is what makes it history. */}
-      <Message from="agent" author="Quill" time={AT}>
+      {/* A turn that failed: the words are the app's, so nobody is said to speak them. It keeps its clock: when it failed is
+          what makes it history. */}
+      <Message from="agent" author={null} time={AT}>
         <Notice tone="danger" announce={false}>
           That reply didn’t finish. Send your message again to retry.
         </Notice>

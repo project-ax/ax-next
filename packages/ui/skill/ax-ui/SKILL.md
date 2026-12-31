@@ -25,7 +25,7 @@ Every screen in ax-next is built from `@project-ax/ui` (`packages/ui`). The pack
 ## The look
 Quiet, few lines, room to breathe. What a page or composite still decides:
 
-- **Space before lines.** `Divider` is a page's only line.
+- **Space before lines.** A page draws one only with `Divider`, or with `framed` around a picture.
 - **In a composite, never put muted words on a fill.**
 
 The rest is in `packages/ui/DESIGN.md`.

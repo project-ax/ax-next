@@ -5,24 +5,9 @@
   "extensions": {
     "shadows": [
       {
-        "name": "shadow-panel",
-        "value": "0 7px 18px hsl(222 18% 72% / 0.08)",
-        "purpose": "Light theme; dark counterpart in index.css."
-      },
-      {
-        "name": "shadow-key",
-        "value": "0 -1px 2px hsl(0 0% 100% / 0.85), 0 3px 7px hsl(220 18% 59% / 0.14)",
-        "purpose": "Light theme; dark counterpart in index.css."
-      },
-      {
-        "name": "shadow-action",
-        "value": "inset 0 1px 2px hsl(0 0% 100% / 0.23), 0 3px 7px hsl(200 12% 10% / 0.18)",
-        "purpose": "Light theme; dark counterpart in index.css."
-      },
-      {
-        "name": "shadow-popover",
-        "value": "0 12px 40px -8px hsl(220 18% 40% / 0.18), 0 2px 6px hsl(220 18% 40% / 0.04)",
-        "purpose": "Light theme; dark counterpart in index.css."
+        "name": "overlay",
+        "value": "0 4px 20px hsl(165 22% 6% / 0.18)",
+        "purpose": "Light theme, on what floats over the page: menus, popovers, tooltips, dialogs, drawers, sheets and toasts. Dark: 0 4px 20px hsl(0 0% 0% / 0.5). Pages and cards have none."
       }
     ],
     "breakpoints": [
@@ -42,22 +27,22 @@
   "components": [],
   "narrative": {
     "northStar": "AX \u2014 A different kind of workspace",
-    "overview": "Cool floating panels, Inter typography, restrained violet emphasis, and subtly raised controls from the supplied Figma study.",
+    "overview": "Quiet and flat: a white page beside a faint tinted sidebar, Libre Franklin, few lines, room to breathe, and one deep green that means \"press this\". Written down in packages/ui/DESIGN.md.",
     "keyCharacteristics": [
-      "Layered cool surfaces",
-      "Violet selection",
-      "Monochrome primary actions",
+      "Space and type do the sorting, not lines or boxes",
+      "One green, for actions and what is on",
+      "Shadows only on what floats over the page",
       "Original AX mark and pearl orb"
     ],
     "rules": [],
     "dos": [
-      "Compose shared shadcn primitives.",
-      "Use semantic tokens.",
+      "Compose @project-ax/ui parts.",
+      "Take every colour from a token.",
       "Preserve existing product behavior."
     ],
     "donts": [
-      "Do not substitute brand colors for operational states.",
-      "Do not add mock Figma navigation."
+      "Do not use a state colour as decoration.",
+      "Do not draw a line, box or shadow where space already separates."
     ]
   }
 }

@@ -89,6 +89,21 @@ describe('a replayed turn failure', () => {
     );
   });
 
+  // A screen reader hears who speaks before each turn. This sentence is ours: "Quill said: Something went wrong" is untrue.
+  it('is not said to be the agent speaking, and neither is a reply still on its way', () => {
+    const { unmount } = renderThread([ask, errorRow()]);
+    expect(screen.getByText('You said:')).toBeInTheDocument();
+    const thread = () => screen.getByRole('region', { name: 'Conversation with Quill' });
+    expect(within(thread()).getByRole('alert')).toBeInTheDocument();
+    expect(thread().textContent).not.toContain('Quill said:');
+    unmount();
+    renderThread([ask, { kind: 'status', id: 's1', text: 'Thinking…' }]);
+    expect(within(thread()).getByText('Thinking…')).toBeInTheDocument();
+    expect(thread().textContent).not.toContain('Quill said:');
+    // A turn that is the agent's still says so.
+    expect(within(thread()).getByText('You said:')).toBeInTheDocument();
+  });
+
   it('says the sentence, never the reason code', () => {
     // `chat-run-timeout` is host vocabulary. A reader meeting it on screen is
     // the defect TASK-296 spent a card removing from this surface.

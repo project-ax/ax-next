@@ -133,7 +133,7 @@ export function Composer({
   // Busy wins over sendDisabled: a disabled attribute would drop a keyboard user's focus to <body> mid-send.
   const sendBlocked = !sending && sendDisabled === true;
   const canSend = !stopShown && !sending && !sendBlocked;
-  const hasTools = attach !== undefined || present(tools);
+  const hasLeading = attach !== undefined || present(tools);
 
   const area = useRef<HTMLTextAreaElement | null>(null);
   // The composer needs its own handle on the textarea as well as the caller's.
@@ -209,7 +209,7 @@ export function Composer({
     >
       {(a11y) => (
         <div role="group" aria-label={label} className={cx(BOX, a11y['aria-invalid'] ? OUTLINE_INVALID : OUTLINE)}>
-          {hasTools ? (
+          {hasLeading ? (
             <div className={TOOLS}>
               <TightRowContext.Provider value={true}>
                 {attach !== undefined ? (
