@@ -347,6 +347,22 @@ function hideAll(all: Iterable<string>, hide: Hide): string[] {
   return [...all].map((word) => hide('word', word));
 }
 
+/** Where the details in a value start. */
+function detailsIn(value: string): number[] {
+  return [...value.matchAll(BEFORE_DETAIL)].map(({ index }) => index).filter((at) => at > 0 && at <= LONGEST_VALUE);
+}
+
+/**
+ * What a value says before each of its details, and then all of it. A comma
+ * counts in any slot here, also where it can part a list: the first of a list
+ * is one of the things in it.
+ */
+function startsIn(value: string, hide: Hide): string[] {
+  // A bracket is found twice, with the space before it and without.
+  const before = detailsIn(value).map((at) => value.slice(0, at).trimEnd());
+  return [...before, value].map((start) => hide('value', start));
+}
+
 /**
  * The part of a note that says whether two rows have the same value. Of a row
  * that is still there, `fronts` is empty: {@link isFrontOf} reads its value.
@@ -364,17 +380,16 @@ function fold(row: TwinCandidate, hide: Hide = plain): Folded {
     fronts:
       hide === plain
         ? []
-        : [...value.matchAll(BEFORE_DETAIL)]
-            .filter(({ index }) => index > 0 && index <= LONGEST_VALUE)
-            .map(({ index }) => ({
-              value: hide('value', value.slice(0, index)),
-              comma: value[index] === ',' || value[index] === ';',
-            })),
+        : detailsIn(value).map((at) => ({
+            value: hide('value', value.slice(0, at)),
+            comma: value[at] === ',' || value[at] === ';',
+          })),
   };
 }
 
 /**
- * A row, as the Forget rules compare it. What is said now is made into one too.
+ * A row, as the Forget rules compare it. What is said now is made into one too,
+ * and what is in use.
  *
  * Only for a row that was forgotten or marked never right, and the whole row:
  * of any other one, or without its `until` and `neverTrue`, the note would
@@ -406,8 +421,17 @@ function inItsSlot(note: ForgottenNote): Folded {
 /** A statement, as it compares with notes whose text was hidden the same way. */
 interface Said extends ForgottenNote {
   valueWords: string[];
+  /** Its label's words, in order ({@link labelWords}). */
+  ownLabel: string[];
+  /** {@link startsIn} its value. */
+  starts: string[];
   /** {@link COMMA_ADDS_DETAIL}, hidden. A note doesn't say this about its slot: it would give away which one it is. */
   commaAddsDetail: ReadonlySet<string>;
+}
+
+/** The words of a label, in order. A stored note has none: only what is said now, or in use, is read with them. */
+function labelWords(row: TwinCandidate, hide: Hide): string[] {
+  return hideAll(parts(row.relation), hide);
 }
 
 /** Whether a statement `matches` one of these rows, or one of the notes left of others. */
@@ -415,18 +439,20 @@ function matchesAny(
   statement: TwinCandidate,
   rows: readonly PriorRow[],
   erased: Forgotten | undefined,
-  matches: (said: Said, gone: ForgottenNote) => boolean,
+  matches: (said: Said, gone: ForgottenNote, hide: Hide) => boolean,
 ): boolean {
   const saidWith = (hide: Hide): Said => ({
     ...noteOf(statement, hide),
     valueWords: wordsOf(statement, hide).valueWords,
+    ownLabel: labelWords(statement, hide),
+    starts: startsIn(sameValue(statement.value), hide),
     commaAddsDetail: new Set([...COMMA_ADDS_DETAIL].map((slot) => hide('slot', slot))),
   });
   const said = saidWith(plain);
-  if (rows.some((row) => matches(said, noteOf(row, plain)))) return true;
+  if (rows.some((row) => matches(said, noteOf(row, plain), plain))) return true;
   if (erased === undefined) return false;
   const hidden = saidWith(erased.hide);
-  return erased.notes.some((note) => matches(hidden, note));
+  return erased.notes.some((note) => matches(hidden, note, erased.hide));
 }
 
 /** The same slot, or the same relation: `lives in` and `resides_in` are both `lives_in`. */
@@ -453,10 +479,23 @@ function isFrontOf(short: Folded, long: Folded, comma: boolean): boolean {
  * detail: "English" is not "English, Spanish".
  */
 function sameWithDetail(a: Folded, b: Folded, commaAddsDetail = COMMA_ADDS_DETAIL): boolean {
-  if (!sameQuestion(a, b)) return false;
-  const slot = a.slot ?? b.slot;
-  const comma = slot === undefined || commaAddsDetail.has(slot);
-  return a.value === b.value || isFrontOf(a, b, comma) || isFrontOf(b, a, comma);
+  return isSameOrMore(a, b, commaAddsDetail) || isSameOrMore(b, a, commaAddsDetail);
+}
+
+/** The same value, or it is `one` that has the detail. */
+function isSameOrMore(one: Folded, other: Folded, commaAddsDetail: ReadonlySet<string>): boolean {
+  if (!sameQuestion(one, other)) return false;
+  const slot = one.slot ?? other.slot;
+  return one.value === other.value || isFrontOf(other, one, slot === undefined || commaAddsDetail.has(slot));
+}
+
+function isTheSame(one: Folded, other: Folded): boolean {
+  return sameQuestion(one, other) && one.value === other.value;
+}
+
+/** Whether two say the very same about one thing, however it is spelled. */
+export function saysTheSame(a: TwinCandidate, b: TwinCandidate): boolean {
+  return isTheSame(fold(a), fold(b));
 }
 
 /**
@@ -836,7 +875,7 @@ export function oneWithinTheOther(a: string, b: string): boolean {
 }
 
 /**
- * Whether one of two slot-less values holds everything the other says:
+ * Whether one slot-less value holds everything another one says:
  * "Relocating to Denver in November" for "Denver, in November 2026". Each
  * having something the other lacks makes two facts: the summary on Friday is
  * not the one on Monday. So does another order: Boston to Denver is not
@@ -845,10 +884,10 @@ export function oneWithinTheOther(a: string, b: string): boolean {
  * Stricter than the twin rule above, because nothing said in chat overrules
  * it. What it misses is a rewording, and the person can forget that too.
  */
-function oneHoldsTheOther(a: ForgottenNote, b: ForgottenNote): boolean {
-  const context = new Set([...a.label, ...b.label]);
-  const [x, y] = [a.words.filter((w) => !context.has(w)), b.words.filter((w) => !context.has(w))];
-  return holds(x, y) || holds(y, x);
+function holdsTheOther(one: ForgottenNote, other: ForgottenNote): boolean {
+  const context = new Set([...one.label, ...other.label]);
+  const own = (note: ForgottenNote): string[] => note.words.filter((w) => !context.has(w));
+  return holds(own(one), own(other));
 }
 
 /** Below this many words, the label is too much of what a memory says to ignore. */
@@ -859,22 +898,26 @@ const SAME_SENTENCE_WORDS = 4;
  * The label is the extracting model's own choice, and it often picks another
  * one the next time: "loves" today, "prefers" tomorrow. Read twice, the
  * benchmark's chats brought 49 in 100 forgotten memories back, and this makes
- * it 21. So one must hold the other, and the shorter be most of the longer.
+ * it 21. So the `long` one must hold the other, and that be most of it.
  */
-function sameSentence(a: ForgottenNote, b: ForgottenNote): boolean {
-  if (a.about !== b.about) return false;
-  const [short, long] = a.words.length <= b.words.length ? [a.words, b.words] : [b.words, a.words];
-  if (short.length < SAME_SENTENCE_WORDS || short.length < 0.6 * long.length) return false;
-  return holds(long, short);
+function sameSentence(long: ForgottenNote, short: ForgottenNote): boolean {
+  if (long.about !== short.about) return false;
+  if (short.words.length < SAME_SENTENCE_WORDS || short.words.length < 0.6 * long.words.length) return false;
+  return holds(long.words, short.words);
 }
 
-/** Whether what is `said` now is this forgotten thing again. */
-function saysAgain(said: Said, forgotten: ForgottenNote): boolean {
-  if (sameWithDetail(said, forgotten, said.commaAddsDetail)) return true;
-  if (sameWithDetail(inItsSlot(said), inItsSlot(forgotten), said.commaAddsDetail)) return true;
-  if (said.slot !== undefined || forgotten.slot !== undefined) return false;
-  if (sameSentence(said, forgotten)) return true;
-  return sameQuestion(said, forgotten) && oneHoldsTheOther(said, forgotten);
+/** Whether `one` says all that `other` does: the same, or that and more. */
+function saysAllOf(one: ForgottenNote, other: ForgottenNote, commaAddsDetail: ReadonlySet<string>): boolean {
+  if (isSameOrMore(one, other, commaAddsDetail)) return true;
+  if (isSameOrMore(inItsSlot(one), inItsSlot(other), commaAddsDetail)) return true;
+  if (one.slot !== undefined || other.slot !== undefined) return false;
+  if (sameSentence(one, other)) return true;
+  return sameQuestion(one, other) && holdsTheOther(one, other);
+}
+
+/** Whether what is `said` now is this forgotten thing again: one of the two says all of the other. */
+function saysAgain(said: Said, gone: ForgottenNote): boolean {
+  return saysAllOf(said, gone, said.commaAddsDetail) || saysAllOf(gone, said, said.commaAddsDetail);
 }
 
 /**
@@ -884,12 +927,134 @@ function saysAgain(said: Said, forgotten: ForgottenNote): boolean {
  * `observer.ts`'s `withoutRetractedTwins`.
  */
 export function hasForgottenTwin(statement: TwinCandidate, rows: readonly PriorRow[], erased?: Forgotten): boolean {
-  return matchesAny(
-    statement,
-    rows.filter(isForgotten),
-    erased,
-    (said, gone) => gone.neverRight !== true && saysAgain(said, gone),
-  );
+  const isAgain = (said: Said, gone: ForgottenNote): boolean => gone.neverRight !== true && saysAgain(said, gone);
+  return matchesAny(statement, rows.filter(isForgotten), erased, isAgain);
+}
+
+/** What answers for a thing that is gone ({@link saysGoneAgain}). */
+export interface InUse {
+  /** The rows memory shows. */
+  shown: readonly TwinCandidate[];
+  /** What this person was asked about, and wrote back to. */
+  answered: readonly TwinCandidate[];
+}
+
+/** Whether `one` has every word of the value of `other`, in the words of its `label` and then its own value. */
+function hasAllWordsOf(one: ForgottenNote, label: readonly string[], other: ForgottenNote): boolean {
+  return one.about === other.about && holds([...label, ...one.words], other.words);
+}
+
+/** {@link startsIn}, of a row or a note. Hidden text has no punctuation left, only its `fronts`. */
+function startsOf({ value, fronts }: Folded): string[] {
+  return [...fronts.map((front) => front.value), ...startsIn(value, plain)];
+}
+
+/** Whether two say the same before any detail: "Seattle, WA", "Seattle (Washington)" and "Seattle". */
+function haveSameStart(said: Said, gone: ForgottenNote): boolean {
+  return said.about === gone.about && said.starts[0] === startsOf(gone)[0];
+}
+
+/**
+ * For the tools, which can ask the person: whether `note` says again something
+ * they forgot, or marked never right, and nothing that is in use answers for it.
+ *
+ * Whatever the two labels, when it has every word of what is gone. A model
+ * picks another label easily: "allergy" after "allergic to". Its own label's
+ * words count with its value: "anniversary with Rosa: tenth" says "partner:
+ * Rosa" again, unless something in use has that label already. So does a note
+ * that is the same up to a detail ({@link haveSameStart}): a home is said with
+ * its state, its country or neither. A note that is any other part goes by the
+ * label too, or "day off: Thursdays" would be "tennis on Thursdays". The
+ * observer goes by the label both ways: it can't ask, so there a wrong match
+ * loses something for good.
+ *
+ * Each gone thing goes by itself, so with "Seattle" in use "Seattle, 98 Pine
+ * Street" doesn't come back along with it. One that memory shows again, under
+ * its own label and with its own value, isn't gone any more: with "partner:
+ * Rosa" back, "gift idea: earrings for Rosa" needs no question.
+ *
+ * Something else in use answers for a thing when it says all of it, and for
+ * everything in the note's value when it says all of that. What memory shows
+ * does so only under the note's own label: "brother: Sam" is no reason to let
+ * "wife: Sam" back. What they said yes to does so under any, except for a note
+ * with the gone thing's own label: a yes to "likes: peanuts" is none to
+ * "allergic to: peanuts".
+ *
+ * A note that is only the same up to a detail needs less. Nothing comes back
+ * with it when memory shows as much of the gone thing under the note's own
+ * label, or under that thing's: with "lives in: Seattle" shown, only the street
+ * of "Seattle, 98 Pine Street" is gone, and "home_city: Seattle, WA" is no news.
+ *
+ * By its value alone, or outside a slot, it counts only when the note says all
+ * of that too. Words around a value can turn it round: "tree nuts, not peanuts"
+ * is no reason to let "peanuts" back.
+ */
+export function saysGoneAgain(
+  why: 'forgotten' | 'neverRight',
+  note: TwinCandidate,
+  rows: readonly PriorRow[],
+  erased: Forgotten | undefined,
+  { shown, answered }: InUse,
+): boolean {
+  const gone = rows.filter(why === 'forgotten' ? isForgotten : isRetracted);
+  const isAll = (said: Said, one: ForgottenNote, label = said.ownLabel): boolean =>
+    saysAgain(said, one) || hasAllWordsOf(said, label, one);
+  const isAgain = (said: Said, one: ForgottenNote): boolean => {
+    if ((one.neverRight === true) !== (why === 'neverRight')) return false;
+    // In its own slot never right is only the very value: `wasNeverRight`.
+    if (one.neverRight === true && one.slot !== undefined && one.slot === said.slot) return false;
+    return isAll(said, one) || haveSameStart(said, one);
+  };
+  if (!matchesAny(note, gone, erased, isAgain)) return false;
+
+  // Only now, since most notes never get here, and labels first: an agent can
+  // have thousands in use.
+  const now = noteOf(note, plain);
+  const nowLabel = labelWords(note, plain);
+  let isLabelInUse = false;
+  const near = [...shown, ...answered].flatMap((one, at) => {
+    const isSameQuestion = sameQuestion(now, fold(one));
+    if (!isSameQuestion && at < shown.length) return [];
+    isLabelInUse ||= isSameQuestion;
+    const used = noteOf(one, plain);
+    const isAllSaid = saysAllOf(now, used, COMMA_ADDS_DETAIL) || hasAllWordsOf(now, nowLabel, used);
+    return isAllSaid || (isSameQuestion && now.slot !== undefined) ? [{ one, isAllSaid, isSameQuestion }] : [];
+  });
+  const answers = (by: typeof near, other: ForgottenNote, hide: Hide, commaAddsDetail: ReadonlySet<string>): boolean =>
+    by.some(({ one, isAllSaid }) => {
+      const used = noteOf(one, hide);
+      return saysAllOf(used, other, commaAddsDetail) || (isAllSaid && hasAllWordsOf(used, labelWords(one, hide), other));
+    });
+  const answering = (by: typeof near) => ({ by, isValueInUse: answers(by, now, plain, COMMA_ADDS_DETAIL) });
+  const underAny = answering(near);
+  const underItsOwn = answering(near.filter(({ isSameQuestion }) => isSameQuestion));
+  // Read once, not once for each gone thing: a long note can say many again.
+  const shownAs = new Map<Hide, Folded[]>();
+  const foldShown = (hide: Hide): Folded[] => {
+    const all = shownAs.get(hide) ?? shown.map((row) => fold(row, hide));
+    shownAs.set(hide, all);
+    return all;
+  };
+  const isStartInUse = (by: typeof near, said: Said, one: ForgottenNote, hide: Hide): boolean => {
+    const ofGone = startsOf(one);
+    const shared = said.starts.filter((start) => ofGone.includes(start));
+    return [
+      ...foldShown(hide).filter((row) => sameQuestion(row, said) || sameQuestion(row, one)),
+      ...by.map((used) => fold(used.one, hide)),
+    ].some((row) => {
+      const starts = startsOf(row);
+      return shared.every((start) => starts.includes(start));
+    });
+  };
+  return matchesAny(note, gone, erased, (said, one, hide) => {
+    if (!isAgain(said, one)) return false;
+    const isOnlyStart = !isAll(said, one);
+    const { by, isValueInUse } = sameQuestion(said, one) ? underItsOwn : underAny;
+    if (isValueInUse && (isOnlyStart || isAll(said, one, []))) return false;
+    if (isLabelInUse && holds(said.ownLabel, one.words)) return false;
+    if (isOnlyStart && isStartInUse(by, said, one, hide)) return false;
+    return !answers(by, one, hide, said.commaAddsDetail) && !foldShown(hide).some((row) => isTheSame(row, one));
+  });
 }
 
 /**
