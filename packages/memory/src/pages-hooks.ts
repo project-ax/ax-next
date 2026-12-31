@@ -26,7 +26,7 @@ import {
   type PageThing,
   type ShownThing,
 } from './pages-doc.js';
-import { allIn, ownIn } from './pages-names.js';
+import { allIn, isCalledBy, ownIn } from './pages-names.js';
 import { liveLabels, withNames } from './pages-pass.js';
 import { pagesAudience, topicsFor } from './pages-topics.js';
 import type { PagesWorker } from './pages-worker.js';
@@ -237,21 +237,24 @@ function topicsOf(doc: PagesDoc, rows: PageRows): TopicOnPage[] {
 const slotKey = ({ about, slot }: ExportFact): string => JSON.stringify([about, slot]);
 
 /**
- * What is live, about a subject that only this thing has. That is also what is
- * still to be sorted: the next pass would put the thing back on the page with it.
- * A person or the agent is never such a subject. Most of what is about them
- * belongs elsewhere.
+ * What is live, about a subject that this thing is called by and no other has.
+ * That is also what is still to be sorted: the next pass would put the thing
+ * back on the page with it. Only what the name says counts. A thing knows
+ * something about its contacts too, and what else is known about them isn't
+ * its own: nobody would notice that it went. For the same reason a person or
+ * the agent is never such a subject.
  */
 function onlyAbout(thing: PageThing, doc: PagesDoc, rows: PageRows): string[] {
   const subjects = (ids: readonly string[]): Set<string> => new Set(ids.flatMap((id) => rows.all.get(id)?.about ?? []));
-  const here = subjects(allIn(thing));
   // Without a name a thing only keeps what was forgotten. Nothing is sorted into it.
   const others = doc.things.filter((one) => one !== thing && one.name !== '');
   const elsewhere = subjects(placesIn({ ...doc, things: others }));
-  return [...rows.live].filter((id) => {
-    const { about } = rows.all.get(id)!;
-    return here.has(about) && !elsewhere.has(about) && !isPersonSubject(about) && !isAgentSubject(about);
-  });
+  const its = new Set(
+    [...subjects(allIn(thing))].filter(
+      (about) => isCalledBy(thing.name, about) && !elsewhere.has(about) && !isPersonSubject(about) && !isAgentSubject(about),
+    ),
+  );
+  return [...rows.live].filter((id) => its.has(rows.all.get(id)!.about));
 }
 
 /** What is open in a thing, or would be sorted into it. Also what another value in its slot only hides: with that one gone, it would show. */

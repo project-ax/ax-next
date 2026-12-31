@@ -581,32 +581,109 @@ describe('forgetting on the page', () => {
         expect((await w.pages()).total).toBe(0);
       });
 
-      it('also about a subject that only its search-only memories have', async () => {
-        const w = await agent([...FELLSIDE, ['maria | health | a bad back', 'private', 'Fellside']]);
+      it('about any subject whose words are all in its name, also one that only a memory for search has', async () => {
+        const w = await agent([
+          ['harrow | plan | a takeover', CUSTOMER, 'Harrow deal'],
+          ['harrow_deal | signed_by | Priya', CUSTOMER, 'Harrow deal'],
+          ['deal | worries | the board', 'private', 'Harrow deal'],
+        ]);
         await w.sorted();
+        expect((await w.doc())!.things).toMatchObject([{ name: 'Harrow deal', aside: [await w.idOf('the board')] }]);
         hold();
-        const [desk] = await w.learn(['maria | desk | by the door', PERSON, 'Maria']);
-        expect(await w.forgetThing('Fellside')).toContain(desk);
+        const more = await w.learn(
+          ['harrow | budget | forty thousand', CUSTOMER, 'Harrow deal'],
+          ['harrow_deal | due | in June', CUSTOMER, 'Harrow deal'],
+          ['deal | closes | in July', CUSTOMER, 'Harrow deal'],
+        );
+        expect(await w.forgetThing('Harrow deal')).toEqual(expect.arrayContaining(more));
+        expect(await w.pages()).toMatchObject({ total: 0, unsorted: 0 });
       });
 
-      // What stays: "about | relation | value" that is new, and what else there is.
-      const STAYS: [why: string, others: Memory[], more: string][] = [
+      // Maria is a contact. One memory about them is Fellside's, and the others are not.
+      const RUNS: Memory = ['maria | runs | the Fellside renewal', CUSTOMER, 'Fellside'];
+      const MARIA: Memory[] = [
+        ['maria | leads | the Quill launch', PROJECT, 'Quill'],
+        ['maria | moved_to | the Leeds office', PERSON, 'Maria'],
+      ];
+      const NOT_FELLSIDE = { Quill: ['About the Quill launch.'], Maria: ['About the Leeds office.'] };
+
+      it.each(['before', 'after'])('but not what else is known about a contact, %s the pass', async (when) => {
+        const w = await agent([...FELLSIDE, RUNS]);
+        await w.sorted();
+        const its = (await w.rows()).map(({ id }) => id);
+        const release = hold();
+        await w.learn(...MARIA);
+        if (when === 'after') {
+          release();
+          await w.sorted();
+        }
+        // What is filed here goes, whatever it is about.
+        expect((await w.forgetThing('Fellside')).sort()).toEqual(its.sort());
+        expect(await w.pages()).toMatchObject({ total: 2, unsorted: when === 'after' ? 0 : 2 });
+        release();
+        expect(says(await w.sorted())).toEqual(NOT_FELLSIDE);
+      });
+
+      it('nor what a first sort of many has not got to', async () => {
+        const waiting = ['Alder', 'Birch', 'Quill'].map((name): Memory => [`canopy | builds | the ${name} site`, PROJECT, name]);
+        const others = Array.from({ length: 397 }, (_, n): Memory => [`lunch ${n} | booked_for | day ${n}`, 'daily']);
+        const w = await agent([...waiting, ...others, ...FELLSIDE, ['canopy | sells | seats to Fellside', CUSTOMER, 'Fellside']]);
+        // The first pass is a real one, and the next doesn't start.
+        const release = hold();
+        vi.mocked(sortPages).mockImplementationOnce(realPass);
+        while (w.passes() === 0) {
+          await w.pages();
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        expect(await w.pages()).toMatchObject({ sorting: 'working', unsorted: 3 });
+        expect(await w.forgetThing('Fellside')).toHaveLength(3);
+        expect((await w.pages()).unsorted).toBe(3);
+        release();
+        expect(Object.keys(says(await w.sorted())).sort()).toEqual(['Alder', 'Birch', 'Quill']);
+      });
+
+      it('nor about a subject that only one for search here has, or one that was never right', async () => {
+        const w = await agent([...FELLSIDE, ['maria | health | a bad back', 'private', 'Fellside'], ['quill | launch | in May', CUSTOMER, 'Fellside']]);
+        await w.sorted();
+        expect((await w.doc())!.things).toMatchObject([{ name: 'Fellside', aside: [await w.idOf('a bad back')] }]);
+        await w.h.bus.call('memory:facts:supersede', w.alice, { ids: [await w.idOf('in May')], neverTrue: true });
+        hold();
+        const more = await w.learn(['maria | desk | by the door', PERSON, 'Maria'], ['quill | owner | Priya', PROJECT, 'Quill']);
+        const ids = await w.forgetThing('Fellside');
+        expect(ids).toHaveLength(3);
+        for (const id of more) expect(ids).not.toContain(id);
+        expect((await w.pages()).unsorted).toBe(2);
+      });
+
+      // What stays: "about | relation | value" that is new, what else there is, and the thing if it isn't Fellside.
+      const STAYS: [why: string, others: Memory[], more: string, thing?: string][] = [
         ['its subject is under another thing too', [['fellside | hired | Birch', PROJECT, 'Birch']], 'fellside | budget | forty thousand'],
         ['or was, and can come back', [['fellside | hired | Birch', PROJECT, 'Birch']], 'fellside | budget | forty thousand'],
         ['its subject is for search only under another thing', [...HARROW, ['fellside | health | a bad back', 'private', 'Harrow takeover']], 'fellside | budget | forty thousand'],
         ['its subject is for search only under none', [['fellside | booked | a table', 'daily']], 'fellside | budget | forty thousand'],
         ['another subject', [], 'harrow | budget | forty thousand'],
-        ['a person', [[`user:${ALICE} | runs | the renewal`, CUSTOMER, 'Fellside']], `user:${ALICE} | drinks | tea`],
-        ['the agent', [['assistant | told_user | Fellside pays late', CUSTOMER, 'Fellside']], 'assistant | told_user | the printer is slow'],
+        ['only one word of its subject is in the name', [['fellside party | planned_for | May', CUSTOMER, 'Fellside']], 'fellside party | costs | ninety'],
+        ['its subject has small words only', [['it | needs | a signature', CUSTOMER, 'Fellside']], 'it | costs | ninety'],
+        ['nothing in it is about that', [['fellside | rent | ninety', CUSTOMER, 'Fellside office']], 'office | heating | broken', 'Fellside office'],
+        ['a person', [[`user:${ALICE} | runs | the renewal`, CUSTOMER, 'User Alice']], `user:${ALICE} | drinks | tea`, 'User Alice'],
+        [
+          'the agent',
+          [
+            ['trial | started | in May', PROJECT, 'Assistant trial'],
+            ['assistant | told_user | the trial is short', PROJECT, 'Assistant trial'],
+          ],
+          'assistant | told_user | the printer is slow',
+          'Assistant trial',
+        ],
       ];
-      for (const [why, others, more] of STAYS) {
+      for (const [why, others, more, thing = 'Fellside'] of STAYS) {
         it(`but not: ${why}`, async () => {
           const w = await agent([...FELLSIDE, ...others]);
           await w.sorted();
           hold();
           if (why.startsWith('or was')) await w.forget('Birch');
-          const [id] = await w.learn([more, CUSTOMER, 'Fellside']);
-          expect(await w.forgetThing('Fellside')).not.toContain(id);
+          const [id] = await w.learn([more, CUSTOMER, thing]);
+          expect(await w.forgetThing(thing)).not.toContain(id);
           expect((await w.pages()).unsorted).toBe(1);
           expect((await w.rows()).find((row) => row.id === id)!.until).toBeUndefined();
         });

@@ -58,6 +58,17 @@ function tellingWords(text: string): Set<string> {
 }
 
 /**
+ * Whether a thing's name says this subject: "harrow" is in "Harrow deal", and
+ * "maria" isn't in "Fellside", however much Fellside knows about Maria.
+ */
+export function isCalledBy(name: string, subject: string): boolean {
+  const named = tellingWords(name);
+  const words = [...tellingWords(subject)];
+  // "It" or "our" would be in every name.
+  return words.length > 0 && words.every((word) => named.has(word));
+}
+
+/**
  * Forgotten or never right, or replaced by one that is. A successor that is gone
  * was erased. A copy of a forgotten one counts too, as in the agent's files.
  */
