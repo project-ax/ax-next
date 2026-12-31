@@ -23,6 +23,8 @@ beforeAll(() => {
 
 const classes = (el: Element | null): string[] => (el?.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
 const noop = () => {};
+// What carries a row's fill: the whole row, or in the rail its square button.
+const lit = (button: HTMLElement, collapsed: boolean): HTMLElement => (collapsed ? button : button.closest('li')!);
 // 80 characters, as in the LongLabel story.
 const LONG = 'Quarterly finance export for the leadership offsite, final version three, signed';
 const WAITING = { count: 2, label: 'waiting on you' };
@@ -219,15 +221,43 @@ describe('NavItem', () => {
     for (const collapsed of [false, true]) {
       const view = render(<Workspace collapsed={collapsed} current="Tasks" />);
       const tasks = screen.getByRole('button', { name: 'Tasks' });
-      expect(classes(tasks)).toEqual(expect.arrayContaining(['ax-bg-selected', 'ax-text-fg', 'ax-text-body-strong']));
+      expect(classes(tasks)).toEqual(expect.arrayContaining(['ax-text-fg', 'ax-text-body-strong']));
+      expect(classes(lit(tasks, collapsed))).toContain('ax-bg-selected');
       expect(tasks.className).not.toMatch(/accent|action/);
-      for (const other of [screen.getByRole('button', { name: 'Today 2 waiting on you' })]) {
-        expect(classes(other)).not.toContain('ax-bg-selected');
-        expect(other.className).not.toMatch(/accent|forced-colors/);
-        expect(classes(other)).toEqual(expect.arrayContaining(['ax-text-fg', 'ax-text-body', 'hover:ax-bg-hover']));
-      }
+      const other = screen.getByRole('button', { name: 'Today 2 waiting on you' });
+      expect(classes(lit(other, collapsed))).not.toContain('ax-bg-selected');
+      expect(`${other.className} ${lit(other, collapsed).className}`).not.toMatch(/accent|outline-system-text/);
+      expect(classes(other)).toEqual(expect.arrayContaining(['ax-text-fg', 'ax-text-body']));
+      expect(classes(lit(other, collapsed))).toContain('hover:ax-bg-hover');
       // The focus ring is drawn inside the row, so a scrolling section can't clip it.
-      expect(classes(tasks)).toContain('focus-visible:ax-outline-offset-inset');
+      expect(classes(tasks)).toContain(collapsed ? 'focus-visible:ax-outline-offset-inset' : 'focus-visible:after:ax-outline-offset-inset');
+      view.unmount();
+    }
+  });
+
+  // The row is what is lit and what is pressed, up to its end; the control there is on top of it.
+  it('a row with a trailing control is lit and pressed as a whole, under the control', () => {
+    render(<Workspace current="Quarterly planning" />);
+    const chat = screen.getByRole('button', { name: 'Quarterly planning' });
+    const row = chat.closest('li')!;
+    expect(classes(row)).toEqual(expect.arrayContaining(['ax-bg-selected', 'ax-relative', 'ax-isolate']));
+    expect(classes(chat)).toEqual(expect.arrayContaining(['ax-bg-transparent', 'after:ax-absolute', 'after:ax-inset-none']));
+    expect(classes(chat)).not.toContain('ax-relative');
+    const slot = screen.getByRole('button', { name: 'Options for Quarterly planning' }).parentElement;
+    expect(classes(slot)).toEqual(expect.arrayContaining(['ax-relative', 'ax-z-10']));
+  });
+
+  it('a disabled row is not lit when pointed at', () => {
+    for (const collapsed of [false, true]) {
+      const view = render(
+        <Sidebar label="Workspace" collapsed={collapsed}>
+          <NavSection label="All agents" hideLabel>
+            <NavItem label="Tasks" icon={ListTodo} onSelect={noop} disabled />
+          </NavSection>
+        </Sidebar>,
+      );
+      const tasks = screen.getByRole('button', { name: 'Tasks' });
+      expect(`${tasks.className} ${tasks.closest('li')!.className}`).not.toContain('hover:');
       view.unmount();
     }
   });
@@ -238,14 +268,20 @@ describe('NavItem', () => {
     render(<Workspace collapsed={collapsed} current="Tasks" />);
     const current = screen.getByRole('button', { name: 'Tasks' });
     expect(current.getAttribute('aria-current')).toBe('page');
+    // Both on one box, so the ring takes the outline's place: the square in the rail, the click layer in the column.
     expect(classes(current)).toEqual(
-      expect.arrayContaining([
-        'forced-colors:ax-outline',
-        'forced-colors:ax-outline-system-text',
-        'focus-visible:ax-outline-line-ring',
-      ]),
+      expect.arrayContaining(
+        collapsed
+          ? ['forced-colors:ax-outline', 'forced-colors:ax-outline-system-text', 'focus-visible:ax-outline-line-ring']
+          : [
+              'forced-colors:after:ax-outline',
+              'forced-colors:after:ax-outline-system-text',
+              'focus-visible:after:ax-outline-line-ring',
+              'forced-colors:focus-visible:after:ax-outline-system-highlight',
+            ],
+      ),
     );
-    expect(classes(current)).not.toContain('forced-colors:ax-outline-system-highlight');
+    expect(classes(current)).not.toContain(`forced-colors:${collapsed ? '' : 'after:'}ax-outline-system-highlight`);
   });
 
   it('onSelect receives the click event; disabled blocks it; ref reaches the button', () => {

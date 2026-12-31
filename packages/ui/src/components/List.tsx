@@ -139,8 +139,13 @@ const CONTENT: Record<ListDensity, string> = {
 
 // Shared by the button, the link and the expand-only toggle: the click layer (internal/click-layer.ts) covers the whole
 // row. High contrast drops the row's highlight, so there a pointed-at title is underlined instead. The title's
-// overflow-hidden (truncate) doesn't clip the layer: its containing block is an ancestor of the title.
-const ACTION = cx(CLICK_LAYER, 'ax-truncate ax-no-underline forced-colors:hover:ax-underline after:ax-rounded-md');
+// overflow-hidden (truncate) doesn't clip the layer: its containing block is an ancestor of the title. The layer is raised
+// because META is positioned and comes after it; the row's own controls come later still, so they stay on top.
+const ACTION = cx(CLICK_LAYER, 'ax-truncate ax-no-underline forced-colors:hover:ax-underline after:ax-rounded-md after:ax-z-10');
+
+// The line under the title is cut to the row, so it is also the box its hidden words hang off (a Timestamp's full date, a
+// Text's `spoken`). They are positioned: hung off the row instead, they aren't cut, and make a narrow page scroll sideways.
+const META = 'ax-relative ax-truncate ax-text-meta ax-text-fg-muted';
 
 // The row's own controls sit above the stretched layer. Their z-index only competes inside the row: the row box is
 // isolated (its own stacking context), so a sticky header or overlay elsewhere on the page still paints over them.
@@ -246,7 +251,7 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
           <div className={WORDS}>
             {titleNode}
             {meta ? (
-              <div id={metaId} data-part="meta" className="ax-truncate ax-text-meta ax-text-fg-muted">
+              <div id={metaId} data-part="meta" className={META}>
                 {meta}
               </div>
             ) : null}

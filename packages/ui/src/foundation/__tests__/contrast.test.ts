@@ -87,11 +87,18 @@ describe.each(themes)('contrast (%s)', (t) => {
     check('danger.fg on danger.hover (Button danger hover)', status.danger[t].fg, status.danger[t].hover, 4.5);
   });
 
-  // NavItem's one active style: accent text on the accent-soft fill. Checked as its own pair, so it doesn't rest on
-  // status.info happening to alias accent. A current rail square can also carry the waiting diamond (3:1 non-text).
-  it('NavItem current: accent and the warning mark on accent.soft', () => {
-    check('accent.base on accent.soft (NavItem current)', accent[t].base, accent[t].soft, 4.5);
-    check('warning.base on accent.soft (NavItem current, attention)', status.warning[t].base, accent[t].soft, 3.0);
+  // NavItem's one active style: the text colour on the selected fill. A current row's count is an orange badge with its
+  // own fill, and a current rail square carries the waiting diamond (3:1 non-text).
+  it('NavItem current: its words, and the warning mark, on bg.selected', () => {
+    check('fg.default on bg.selected (NavItem current)', fg[t].default, bg[t].selected, 4.5);
+    check('warning.base on bg.selected (NavItem current, attention)', status.warning[t].base, bg[t].selected, 3.0);
+  });
+
+  // No part draws accent.soft. Agents' charts read it as --accent, beside --primary and --accent-foreground
+  // (channel-web's index.css), so what they may write on it is checked here.
+  it("words on the soft accent of agents' charts", () => {
+    check('fg.default on accent.soft (--accent-foreground on --accent)', fg[t].default, accent[t].soft, 4.5);
+    check('accent.base on accent.soft (--primary on --accent)', accent[t].base, accent[t].soft, 4.5);
   });
 
   // Switch: the track (fg.subtle off, action on) against every surface it sits on, and the raised-surface thumb against
@@ -136,6 +143,19 @@ describe.each(themes)('contrast (%s)', (t) => {
   });
 });
 
+// The grey bars shown while something loads. They are the only sign that a panel isn't empty, so they must show on every
+// background something loads on: the side panel is `canvas`, a page is `surface`, a dialog `overlay`. Bars in the `muted`
+// colour were 1.02 to 1 on the side panel, and nobody could see them. The class is read from the component itself.
+describe('the bars shown while something loads (Skeleton)', () => {
+  const bar = /const BAR = '[^']*\bax-bg-([\w-]+)/.exec(readFileSync(new URL('../../internal/Skeleton.tsx', import.meta.url), 'utf8'))?.[1];
+  const MIN_BAR = 1.1;
+
+  it.each(themes.flatMap((t) => (['canvas', 'surface', 'overlay'] as const).map((s) => [t, s] as const)))('%s: can be seen on bg.%s', (t, s) => {
+    const r = contrastRatio(colorOf(t, bar!, bg[t][s]), bg[t][s]);
+    expect(r, `ax-bg-${bar} on bg.${s} = ${r.toFixed(3)} (< ${MIN_BAR})`).toBeGreaterThanOrEqual(MIN_BAR);
+  });
+});
+
 // The highlighted item in an overlay (Menu's focused item and open submenu trigger, Combobox's active option) is the only
 // sign of where the keyboard is, so its fill must be a different colour from the overlay in both themes. The highlight is
 // `fill`, the text colour laid lightly over the overlay. A menu once used a fill that was the overlay's own colour in
@@ -157,9 +177,9 @@ const distance = (x: string, y: string): number => {
 const RING_CLASS = /\b(?:focus|aria-selected):ax-outline-((?:accent|line|fg|action|status)[\w-]*)/g;
 
 // A bg-* color key (the preset's naming) to its token, per theme.
-function colorOf(theme: 'light' | 'dark', key: string): string {
-  // `fill` is see-through: what you see is the text colour mixed into the overlay behind it.
-  if (key === 'fill') return blend(fg[theme].default, fill[theme].base, bg[theme].overlay);
+function colorOf(theme: 'light' | 'dark', key: string, behind: string = bg[theme].overlay): string {
+  // `fill` is see-through: what you see is the text colour mixed into what is behind it.
+  if (key === 'fill') return blend(fg[theme].default, fill[theme].base, behind);
   if (key in bg[theme]) return bg[theme][key as keyof (typeof bg)['light']];
   const lineKey = /^line-(.+)$/.exec(key)?.[1];
   if (lineKey && lineKey in line[theme]) return line[theme][lineKey as keyof (typeof line)['light']];

@@ -218,6 +218,9 @@ function simpleOf(selector: string): { cls: string; suffix: string } | null {
   return { cls: (m[1] ?? '').replace(/\\(.)/g, '$1'), suffix: m[2] ?? '' };
 }
 
+/** The box a selector styles: '' for the element itself, or its pseudo-element (`::after`), a box of its own. */
+const boxOf = (selector: string): string => /::[\w-]+/.exec(selector)?.[0] ?? '';
+
 /**
  * Whether two state suffixes add the same specificity: each plain pseudo-class or attribute counts once. A suffix with
  * an argument (`:has(...)`, `:not(...)`) isn't worked out here, so it counts as a possible tie.
@@ -244,7 +247,8 @@ function sameRank(a: string, b: string): boolean {
  * content. That can only add overlaps, never hide one.
  *
  * Specificity: across at-rule contexts, order only decides between selectors of the same specificity. A re-emitted
- * `.x:focus-visible` beats `@media … { .y }` wherever it sits, and always did, so that is no hazard.
+ * `.x:focus-visible` beats `@media … { .y }` wherever it sits, and always did, so that is no hazard. And a rule for an
+ * element never meets one for a pseudo-element: `.x { outline-color }` and `@media … { .y::after { outline-color } }`.
  *
  * Variants: a pseudo-class or attribute variant (`hover:`, `aria-selected:`, `focus-control:`) pairs only
  * with a rule that has the same suffix, since a different suffix means a different specificity and the
@@ -268,6 +272,7 @@ function cascadeHazards(ui: postcss.Root, composites: postcss.Root, pairs: Set<s
     const cProps = expandProps(c.prop);
     const cSel = simpleOf(c.selector);
     for (const u of uiDecls) {
+      if (boxOf(u.selector) !== boxOf(c.selector)) continue;
       if (u.index <= at || u.value === c.value || !intersects(expandProps(u.prop), cProps)) continue;
       // A container query is DataTable's own: its classes count only against what the same element carries.
       if (u.context === c.context || u.context.startsWith('@container')) {
@@ -394,6 +399,18 @@ describe('composites.css', () => {
       '.a { outline-color: red } @media (forced-colors: active) { .b:focus-visible { outline-color: blue } }',
     );
     expect(cascadeHazards(laterThanPlain, plain, new Set())).toEqual([]);
+  });
+
+  it('the cascade guard minds order only between rules for the same box: an element, or its ::after', () => {
+    const composites = postcss.parse('.a:focus-visible { outline-color: red } .a:focus-visible::after { outline-width: 2px }');
+    const later = (decls: string) =>
+      postcss.parse(
+        `.a:focus-visible { outline-color: red } .a:focus-visible::after { outline-width: 2px } @media (forced-colors: active) { ${decls} }`,
+      );
+    expect(cascadeHazards(later('.b:focus-visible::after { outline-color: blue }'), composites, new Set())).toEqual([]);
+    expect(cascadeHazards(later('.b:focus-visible { outline-width: 0 }'), composites, new Set())).toEqual([]);
+    expect(cascadeHazards(later('.b:focus-visible { outline-color: blue }'), composites, new Set())).toHaveLength(1);
+    expect(cascadeHazards(later('.b:focus-visible::after { outline-width: 0 }'), composites, new Set())).toHaveLength(1);
   });
 
   it('the cascade guard catches a same-level shorthand or logical override on a package element', async () => {

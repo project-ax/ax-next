@@ -67,6 +67,12 @@ async function ends(row: Locator): Promise<[left: Point, right: Point]> {
   ];
 }
 
+/** The points where the row is what you see and click: not off the screen, and not under a sheet or a bar. */
+async function onTop(row: Locator, points: Point[]): Promise<Point[]> {
+  const on = await row.evaluate((el, at) => at.map(({ x, y }) => el.contains(document.elementFromPoint(x, y))), points);
+  return points.filter((_, i) => on[i]);
+}
+
 const ROWS: { what: string; id: string; row: string; opened: (page: Page) => Locator }[] = [
   // The sample data has no answer for this one task, so its page says it couldn't load. It did open.
   { what: 'a task', id: 'workspace-tasks--list', row: 'Launch the new scheduling page', opened: (p) => p.getByRole('link', { name: 'Back to Tasks' }) },
@@ -96,11 +102,11 @@ for (const size of WIDTHS) {
         .poll(async () => (await painted(page, [left, right])).map((c) => near(c, hover)), { message: 'both ends of the row' })
         .toEqual([hover, hover]);
 
-      // The other rows that are on screen.
+      // The other rows, where they can be seen. A covered one would pass whatever it did.
       const others: Point[] = [];
       for (const other of await rows.all()) {
         const at = await ends(other);
-        if (at[1].y !== right.y && at[1].y > 0 && at[1].y < size.height) others.push(...at);
+        if (at[1].y !== right.y) others.push(...(await onTop(other, at)));
       }
       expect(others.length, 'other rows to look at').toBeGreaterThan(0);
       expect((await painted(page, others)).map((c) => near(c, hover)), 'the other rows').not.toContain(hover);
@@ -111,9 +117,64 @@ for (const size of WIDTHS) {
   }
 }
 
+// The hidden words of the line under a title hang off that line, which must not lift it over the row's own click.
+for (const size of [WIDTHS[0]!, { width: 320, height: 568 }]) {
+  test(`a task opens from the line under its title, at ${size.width}`, async ({ page }) => {
+    await open(page, 'workspace-tasks--list', size);
+    const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Launch the new scheduling page', exact: true }) });
+    const kind = (await row.getByText('Get something done', { exact: true }).boundingBox())!;
+    await page.mouse.click(kind.x + 4, kind.y + kind.height / 2);
+    await expect(page.getByRole('link', { name: 'Back to Tasks' })).toBeVisible();
+  });
+}
+
+// The chat you're in, against a page's row above it: one highlight, one width, and the chat's own menu on top of it.
+for (const size of WIDTHS) {
+  test(`the current chat is marked the whole width of the sidebar, its menu included, at ${size.width}`, async ({ page }) => {
+    await open(page, 'workspace-chat--conversation', size);
+    // On a phone the sidebar is behind a button.
+    if (size.width < 768) await page.getByRole('button', { name: 'Open navigation' }).click();
+    const rowOf = (name: string) => page.getByRole('listitem').filter({ has: page.getByRole('button', { name, exact: true }) });
+    const [chat, tasks] = [rowOf('Launch email draft'), rowOf('Tasks')];
+    const [selected, hover] = [await colour(page, 'hsl(--ax-bg-selected)'), await colour(page, 'hsl(--ax-bg-hover)')];
+    const chatEnds = async () => (await painted(page, await ends(chat))).map((c) => near(near(c, selected), hover));
+    await expect.poll(chatEnds, { message: 'both ends of the current chat' }).toEqual([selected, selected]);
+
+    await tasks.hover();
+    const at = await ends(tasks);
+    await expect.poll(async () => (await painted(page, at)).map((c) => near(c, hover)), { message: 'both ends of Tasks' }).toEqual([hover, hover]);
+    const [a, b] = [(await chat.boundingBox())!, (await tasks.boundingBox())!];
+    expect([a.x, a.width], 'where the two highlights start, and how wide they are').toEqual([b.x, b.width]);
+
+    // Its menu is still a button of its own.
+    await chat.getByRole('button', { name: 'Options for Launch email draft' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
+    // On a phone, going to a chat would have closed the sidebar.
+    await expect(chat).toBeVisible();
+  });
+}
+
+test('selecting a stretch of chat takes the words you see, and a screen reader still hears who said them', async ({ page }) => {
+  await open(page, 'workspace-chat--conversation', WIDTHS[0]!);
+  const [from, to] = [page.getByText('send it to the first group today'), page.getByText('Wants to send the launch email to 214 customers')];
+  const [start, end] = [(await from.boundingBox())!, (await to.boundingBox())!];
+  await page.mouse.move(start.x + 1, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 200, end.y + end.height / 2, { steps: 8 });
+  await page.mouse.up();
+  // What Copy puts on the clipboard. The clipboard itself is left alone: outside CI it is somebody's.
+  const taken = await page.evaluate(() => getSelection()!.toString());
+  expect(taken).toContain('Looks good. Send it to the first group.');
+  expect(taken).toContain('Wants to send');
+  expect(taken).not.toContain('said:');
+  expect(await page.getByRole('main').ariaSnapshot()).toMatch(/You said:[^]*Looks good\. Send it to the first group\.[^]*Juniper said:/);
+});
+
 /**
  * Where a row on screen is cut off at a side, or something around it scrolls sideways. Looks at everything around the row
  * that clips (`around` counts them), and last at the window. A `clip-path` counts as its element's whole box.
+ *
+ * It measures the row and its direct children, no deeper: something further in that sticks out of them isn't noticed.
  */
 function cutOff(rows: Locator): Promise<{ row: string; around: number; problems: string[] }[]> {
   return rows.evaluateAll((all) =>
@@ -149,7 +210,8 @@ const PLACES: { where: string; id: string; list: string; press?: string }[] = [
   { where: 'the side panel', id: 'workspace-chat--memory-panel', list: 'Learned in this chat' },
 ];
 
-for (const size of WIDTHS) {
+// Also the narrowest phone, which is what a page zoomed in a lot gets too.
+for (const size of [...WIDTHS, { width: 320, height: 568 }]) {
   for (const { where, id, list, press } of PLACES) {
     test(`no row is cut off in ${where}, at ${size.width}`, async ({ page }) => {
       await open(page, id, size);

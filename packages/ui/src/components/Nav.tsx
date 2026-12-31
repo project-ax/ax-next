@@ -1,6 +1,7 @@
 import * as Collapsible from '@radix-ui/react-collapsible';
 import { ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, type MouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
+import { LAYER } from '../internal/click-layer.js';
 import { cx } from '../internal/cx.js';
 import { SidebarContext } from '../internal/sidebar.js';
 import type { ListDensity } from './List.js';
@@ -81,24 +82,27 @@ const TOGGLE = cx(
   FOCUS,
 );
 
-// The one active-row style, the same map for the expanded row and the rail's square. Current: the selected fill and
-// medium weight. Otherwise a hover fill when pointed at. Words and icon keep the text colour either way.
+// The one active-row style, the same for the expanded row and the rail's square. Current: the selected fill and medium
+// weight. Otherwise a hover fill when pointed at. Words and icon keep the text colour either way.
+// The fill is on the whole row, so a row with a control at its end is lit as wide as one without; in the rail the square
+// is the row. A disabled row isn't lit when pointed at.
+const FILL = { current: 'ax-bg-selected', idle: 'ax-bg-transparent hover:ax-bg-hover', disabled: 'ax-bg-transparent' } as const;
+const WORDS = { current: 'ax-text-fg ax-text-body-strong', idle: 'ax-text-fg ax-text-body' } as const;
+const FILL_FADE = 'ax-rounded-md ax-transition-colors ax-duration-fast';
 // High contrast drops fills, so the current row also gets an outline there, in the system's text colour. Not its
-// highlight colour: Chromium draws the focus ring in that one, and focus on the current row would look like nothing.
-const STATE = {
-  current:
-    'ax-bg-selected ax-text-fg ax-text-body-strong ' +
-    'forced-colors:ax-outline forced-colors:ax-outline-2 forced-colors:ax-outline-offset-inset forced-colors:ax-outline-system-text',
-  idle: 'ax-bg-transparent ax-text-fg ax-text-body hover:ax-bg-hover',
-} as const;
+// highlight colour: the focus ring is in that one, and focus on the current row would look like nothing. Outline and ring
+// are one outline of one box (the square, or the expanded row's click layer), so the ring takes the outline's place.
+const CURRENT_SQUARE =
+  'forced-colors:ax-outline forced-colors:ax-outline-2 forced-colors:ax-outline-offset-inset forced-colors:ax-outline-system-text';
+const CURRENT_LAYER =
+  'forced-colors:after:ax-outline forced-colors:after:ax-outline-2 forced-colors:after:ax-outline-offset-inset forced-colors:after:ax-outline-system-text';
 
-const BUTTON = cx(
-  'ax-box-border ax-flex ax-items-center ax-m-none ax-border-0 ax-rounded-md ax-font-sans ax-cursor-pointer ax-transition-colors ax-duration-fast disabled:ax-pointer-events-none',
-  FOCUS,
-);
+const BUTTON =
+  'ax-box-border ax-flex ax-items-center ax-m-none ax-border-0 ax-font-sans ax-cursor-pointer disabled:ax-pointer-events-none';
 
-// The expanded row takes the free width beside its trailing control (min-w-none: it shrinks, so the label truncates
-// and the control keeps its size). 34px comfortable, 28px compact at md+; 44px below md either way.
+// The expanded row's button takes the free width beside its trailing control (min-w-none: it shrinks, so the label
+// truncates and the control keeps its size), and its click layer covers the whole row. 34px comfortable, 28px compact at
+// md+; 44px below md either way.
 const ROW: Record<ListDensity, string> = {
   comfortable: 'ax-min-w-none ax-flex-1 ax-gap-sm ax-px-sm ax-py-none ax-text-left ax-h-row ax-min-h-touch md:ax-min-h-none',
   compact: 'ax-min-w-none ax-flex-1 ax-gap-sm ax-px-sm ax-py-none ax-text-left ax-h-control-sm ax-min-h-touch md:ax-min-h-none',
@@ -109,8 +113,12 @@ const RAIL =
   'ax-relative ax-shrink-0 ax-justify-center ax-p-none ax-h-control-md ax-w-control-md ax-min-h-touch ax-min-w-touch md:ax-min-h-none md:ax-min-w-none';
 
 const LI = 'ax-group ax-flex ax-items-center ax-gap-xs ax-m-none ax-p-none';
+// The box the click layer covers. Isolated: what is raised above the layer stays inside the row.
+const LIT_ROW = 'ax-relative ax-isolate';
 const GLYPH = 'ax-h-lg ax-w-lg ax-shrink-0';
-const LABEL = 'ax-min-w-none ax-flex-1 ax-truncate';
+// Raised over the click layer, or pointing at a cut label wouldn't show its full text. It is inside the button, so it
+// is still pressed as part of the row.
+const LABEL = 'ax-relative ax-z-10 ax-min-w-none ax-flex-1 ax-truncate';
 // The count keeps its size beside a long label.
 const BADGE = 'ax-flex ax-shrink-0';
 // The rail's attention diamond, at the square's top-right corner.
@@ -118,8 +126,9 @@ const CORNER = 'ax-absolute ax-right-xs ax-top-xs ax-flex';
 // The row control is always shown below md (touch has no hover). At md+ it is transparent until the row is hovered,
 // focus is within the row, or the control holds an open menu: the menu is portaled out of the row, so neither hover
 // nor focus-within holds while it is open (open-within: the preset's variant for data-state="open" inside).
+// It sits above the row's click layer.
 const TRAILING =
-  'ax-flex ax-shrink-0 ax-items-center md:ax-opacity-0 md:group-hover:ax-opacity-100 md:group-focus-within:ax-opacity-100 md:open-within:ax-opacity-100';
+  'ax-relative ax-z-10 ax-flex ax-shrink-0 ax-items-center md:ax-opacity-0 md:group-hover:ax-opacity-100 md:group-focus-within:ax-opacity-100 md:open-within:ax-opacity-100';
 
 /**
  * A group of NavItems.
@@ -206,7 +215,8 @@ function useRailIconGuard(missing: boolean, label: string): void {
  * A nav destination or action row: one `<li>` holding a `<button type="button">`, then `trailing` outside the button.
  * Tab goes the row, its trailing control, then the next row.
  *
- * - `current` is the one active style (`aria-current="page"`), the same in the column, the rail and the drawer.
+ * - `current` is the one active style (`aria-current="page"`), the same in the column, the rail and the drawer. It marks
+ *   the whole row, `trailing` included, and a click anywhere on the row but on `trailing` selects it.
  * - The label is one line, truncated, with its full text in `title`.
  * - `attention` (count > 0): a warning badge with the count after the label, and the name "Today 2 waiting on you".
  * - In a collapsed Sidebar: an icon-only square with the label in a tooltip on the right, named as above; attention is
@@ -219,7 +229,8 @@ export function NavItem({ label, icon: Icon, current = false, attention, trailin
   const count = attention !== undefined && attention.count > 0 ? attention.count : 0;
   // The visible "Today 2" starts the name (WCAG 2.5.3).
   const name = attention !== undefined && count > 0 ? `${label} ${count} ${attention.label}` : label;
-  const state = STATE[current ? 'current' : 'idle'];
+  const fill = FILL[current ? 'current' : disabled ? 'disabled' : 'idle'];
+  const words = WORDS[current ? 'current' : 'idle'];
   const glyph = Icon ? <Icon aria-hidden="true" className={GLYPH} /> : null;
 
   if (rail) {
@@ -234,7 +245,7 @@ export function NavItem({ label, icon: Icon, current = false, attention, trailin
             aria-current={current ? 'page' : undefined}
             disabled={disabled}
             onClick={onSelect}
-            className={cx(BUTTON, state, RAIL, disabled && 'ax-opacity-50')}
+            className={cx(BUTTON, FILL_FADE, FOCUS, fill, words, RAIL, current && CURRENT_SQUARE, disabled && 'ax-opacity-50')}
           >
             {glyph}
             {count > 0 ? (
@@ -249,7 +260,7 @@ export function NavItem({ label, icon: Icon, current = false, attention, trailin
   }
 
   return (
-    <li className={LI}>
+    <li className={cx(LI, LIT_ROW, FILL_FADE, fill)}>
       <button
         ref={ref}
         type="button"
@@ -257,7 +268,7 @@ export function NavItem({ label, icon: Icon, current = false, attention, trailin
         aria-current={current ? 'page' : undefined}
         disabled={disabled}
         onClick={onSelect}
-        className={cx(BUTTON, state, ROW[density], disabled && 'ax-opacity-50')}
+        className={cx(BUTTON, LAYER, 'ax-bg-transparent after:ax-rounded-md', words, current && CURRENT_LAYER, ROW[density], disabled && 'ax-opacity-50')}
       >
         {glyph}
         <span className={LABEL} title={label}>

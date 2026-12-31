@@ -33,7 +33,8 @@ describe('who is speaking', () => {
       </>,
     );
     const you = screen.getByText('You said:');
-    expect(classes(you)).toEqual(['ax-sr-only']);
+    // Heard, not seen, and not taken along when someone copies a stretch of chat.
+    expect(classes(you)).toEqual(['ax-sr-only', 'ax-select-none']);
     const fern = screen.getByText('Fern');
     // A name someone wrote, inside a sentence: isolated, and a text node.
     expect(fern.tagName).toBe('BDI');

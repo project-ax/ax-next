@@ -7,7 +7,7 @@ import { Trash2 } from 'lucide-react';
 import { createRef, type MouseEvent } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { FileTile, IconButton, List, ListRow } from '../index.js';
+import { FileTile, IconButton, List, ListRow, Text } from '../index.js';
 
 afterEach(cleanup);
 
@@ -519,6 +519,19 @@ describe('ListRow', () => {
     expect(classes(container.querySelector('[data-part="description"]'))).toEqual(
       expect.arrayContaining(['ax-line-clamp-2', 'ax-break-words']),
     );
+  });
+
+  // Hidden words are positioned, so they're cut only by a box they hang off. The layer that takes the row's clicks is
+  // raised over that box. The browser checks measure the page's width and click the line.
+  it('hidden words under the title hang off the line that is cut, which stays under the click layer', () => {
+    render(
+      <List label="L">
+        <ListRow title="Launch" meta={<Text role="meta" spoken="Checked Wed 5:00 AM">Checked Wed</Text>} onOpen={() => {}} />
+      </List>,
+    );
+    const line = screen.getByText('Checked Wed 5:00 AM').closest('[data-part="meta"]');
+    expect(classes(line)).toEqual(expect.arrayContaining(['ax-relative', 'ax-truncate']));
+    expect(classes(screen.getByRole('button', { name: 'Launch' }))).toContain('after:ax-z-10');
   });
 
   it('SSR', () => {

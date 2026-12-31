@@ -1018,7 +1018,8 @@ Source: `src/components/Nav.tsx`. Stories (`Components/Nav`): InSidebar, Collaps
 A nav destination or action row: one `<li>` holding a `<button type="button">`, then `trailing` outside the button.
 Tab goes the row, its trailing control, then the next row.
 
-- `current` is the one active style (`aria-current="page"`), the same in the column, the rail and the drawer.
+- `current` is the one active style (`aria-current="page"`), the same in the column, the rail and the drawer. It marks
+  the whole row, `trailing` included, and a click anywhere on the row but on `trailing` selects it.
 - The label is one line, truncated, with its full text in `title`.
 - `attention` (count > 0): a warning badge with the count after the label, and the name "Today 2 waiting on you".
 - In a collapsed Sidebar: an icon-only square with the label in a tooltip on the right, named as above; attention is

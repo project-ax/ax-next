@@ -420,6 +420,13 @@ test('components-nav--long-label stays inside the sidebar', async ({ page }) => 
     expect(await el.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
   }
   expect(await aside.getByTitle(LONG_NAV).evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
+  // The browser shows a title for what is under the pointer, so nothing may lie over the words that carry it.
+  const words = (await aside.getByTitle(LONG_NAV).boundingBox())!;
+  const pointed = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x!, y!)?.closest('[title]')?.getAttribute('title'),
+    [words.x + words.width / 2, words.y + words.height / 2],
+  );
+  expect(pointed, 'the full name, on pointing at the cut one').toBe(LONG_NAV);
   const menu = (await aside.getByRole('button', { name: `Options for ${LONG_NAV}` }).boundingBox())!;
   expect(menu.width).toBeGreaterThanOrEqual(28);
 });
@@ -762,6 +769,33 @@ test.describe('forced colors', () => {
     expect(s.treated).toBe(true);
     expect(s.fill).not.toBe(TRANSPARENT);
     expect(s.backgroundImage).toBe('none');
+  });
+
+  // The current row has an outline in the text colour here. Focus on it puts one ring in the highlight colour in that
+  // outline's place, round the whole row, and none round the words.
+  test('focus on the current NavItem is one ring, in place of the mark for current', async ({ page }) => {
+    await page.goto('/iframe.html?id=components-nav--in-sidebar&viewMode=story');
+    const today = page.getByRole('button', { name: 'Today 2 waiting on you' });
+    const rings = () => today.evaluate((button) => {
+      const ring = (el: Element, pseudo?: string) => {
+        const s = getComputedStyle(el, pseudo);
+        return s.outlineStyle === 'none' || s.outlineWidth === '0px' ? 'none' : `${s.outlineWidth} ${s.outlineColor} ${s.outlineOffset}`;
+      };
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.cssText = 'forced-color-adjust: none; color: Highlight';
+      const highlight = getComputedStyle(probe).color;
+      probe.style.color = 'CanvasText';
+      const text = getComputedStyle(probe).color;
+      probe.remove();
+      return { highlight, text, row: ring(button.closest('li')!), layer: ring(button, '::after'), words: ring(button) };
+    });
+    await page.getByRole('button', { name: 'Tasks', exact: true }).focus();
+    const { highlight, text, ...current } = await rings();
+    expect(highlight).not.toBe(text);
+    expect(current).toEqual({ row: 'none', layer: `2px ${text} -2px`, words: 'none' });
+    await page.keyboard.press('Shift+Tab');
+    await expect(today).toBeFocused();
+    expect(await rings()).toMatchObject({ row: 'none', layer: `2px ${highlight} -2px`, words: 'none' });
   });
 
   test('a Switch keeps an outlined track and a visible thumb, and on and off differ', async ({ page }) => {

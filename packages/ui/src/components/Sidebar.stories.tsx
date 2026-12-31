@@ -41,7 +41,8 @@ const items = (
 
 const header = <Text role="body-strong">Acme</Text>;
 
-// The account menu. An icon alone fits the rail as it is, and lines up with the icons above.
+// The account menu. An icon alone fits the rail as it is. From `md` up it lines up with the icons above; below that its
+// touch size is wider than a row's icon, so it doesn't.
 const account = (
   <Menu trigger={<IconButton icon={CircleUser} label="Uma, account menu" intent="quiet" />}>
     <MenuItem onSelect={() => {}}>Sign out</MenuItem>

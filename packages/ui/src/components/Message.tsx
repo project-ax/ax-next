@@ -42,8 +42,8 @@ export type MessageProps =
 
 // Who is speaking, for someone who can't see which side a turn is on. Hidden words are positioned, so each turn is the box
 // they hang off: with none, they'd hang off one outside the thread's scroller, which would then not clip them, and a long
-// chat would make the page itself scroll.
-const SPEAKER = 'ax-sr-only';
+// chat would make the page itself scroll. They can't be selected: copying a stretch of chat takes what is on screen.
+const SPEAKER = 'ax-sr-only ax-select-none';
 // The person's side: one column at the end of the thread, the files and then the words, each capped at 80% of it.
 const PERSON = 'ax-relative ax-flex ax-flex-col ax-items-end ax-gap-xs';
 const ATTACHMENTS = 'ax-box-border ax-flex ax-min-w-none ax-max-w-bubble ax-flex-col ax-items-end ax-gap-xs';

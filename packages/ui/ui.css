@@ -1185,6 +1185,10 @@
     content: var(--tw-content);
     inset: var(--ax-space-none)
 }
+.after\:ax-z-10::after {
+    content: var(--tw-content);
+    z-index: 10
+}
 .after\:ax-rounded-lg::after {
     content: var(--tw-content);
     border-radius: var(--ax-radius-lg)
@@ -1283,6 +1287,9 @@
 }
 .focus-visible\:ax-outline:focus-visible {
     outline-style: solid
+}
+.focus-visible\:ax-outline-0:focus-visible {
+    outline-width: 0px
 }
 .focus-visible\:ax-outline-2:focus-visible {
     outline-width: 2px
@@ -1758,6 +1765,22 @@
         content: var(--tw-content);
         background-color: CanvasText
     }
+    .forced-colors\:after\:ax-outline::after {
+        content: var(--tw-content);
+        outline-style: solid
+    }
+    .forced-colors\:after\:ax-outline-2::after {
+        content: var(--tw-content);
+        outline-width: 2px
+    }
+    .forced-colors\:after\:ax-outline-offset-inset::after {
+        content: var(--tw-content);
+        outline-offset: -2px
+    }
+    .forced-colors\:after\:ax-outline-system-text::after {
+        content: var(--tw-content);
+        outline-color: CanvasText
+    }
     .forced-colors\:checked\:ax-bg-system-highlight:checked {
         background-color: Highlight
     }
@@ -1771,6 +1794,10 @@
     }
     .forced-colors\:hover\:ax-underline:hover {
         text-decoration-line: underline
+    }
+    .forced-colors\:focus-visible\:after\:ax-outline-system-highlight:focus-visible::after {
+        content: var(--tw-content);
+        outline-color: Highlight
     }
     .ax-peer:checked ~ .forced-colors\:peer-checked\:ax-border-2 {
         border-width: 2px
