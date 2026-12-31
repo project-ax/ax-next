@@ -917,7 +917,105 @@ test('components-composer--default grows with its lines, caps, scrolls, and shri
   expect(await height()).toBeGreaterThan(one);
 });
 
-// At phone width the composer, its action row and a long unbroken line all stay inside the 390px viewport, and the
+// The message box in a real browser. What sits before the text shares its line while the text keeps 144px; with less, the
+// text takes the next line. Send is beside the text on either, never alone on a line, and nothing is wider than the box.
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+const messageBox = async (page: Page, name: string): Promise<{ group: Box; text: Box; send: Box; tools: Box[] }> => {
+  const group = page.getByRole('group', { name });
+  const buttons = await group.getByRole('button').all();
+  const tools = await Promise.all(buttons.slice(0, -1).map(async (b) => (await b.boundingBox())!));
+  return {
+    group: (await group.boundingBox())!,
+    text: (await group.getByRole('textbox').boundingBox())!,
+    send: (await group.getByRole('button', { name: 'Send' }).boundingBox())!,
+    tools,
+  };
+};
+const end = (b: Box): number => b.x + b.width;
+const foot = (b: Box): number => b.y + b.height;
+
+test('components-composer--long-agent-name at 320px: the text keeps its room and nothing sticks out', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.goto('/iframe.html?id=components-composer--long-agent-name&viewMode=story');
+  await page.getByRole('group', { name: 'Message an agent' }).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const { group, text, send, tools } = await messageBox(page, 'Message an agent');
+  expect(text.width).toBeGreaterThanOrEqual(144);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  for (const b of [text, send, ...tools]) {
+    expect(b.x).toBeGreaterThanOrEqual(group.x);
+    expect(end(b)).toBeLessThanOrEqual(end(group));
+  }
+  // The picker and the plus share the first line, the plus whole; the text and Send share the second.
+  const [plus, picker] = tools as [Box, Box];
+  expect(plus.width).toBe(44);
+  expect(picker.y).toBe(plus.y);
+  expect(text.y).toBeGreaterThanOrEqual(foot(picker));
+  expect(foot(send)).toBe(foot(text));
+  expect(send.x).toBeGreaterThanOrEqual(end(text));
+  // The name is cut, the arrow after it isn't, and a screen reader still gets the whole name.
+  const button = page.getByRole('button', { name: 'Customer onboarding and renewals assistant' });
+  const words = button.getByText('Customer onboarding and renewals assistant');
+  expect(await words.evaluate((n) => n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow)).toBe('ellipsis');
+  const arrow = (await button.locator('svg').boundingBox())!;
+  expect(arrow.width).toBe(11);
+  expect(end(arrow)).toBeLessThanOrEqual(end(picker));
+  // An empty box is one line, however long its hint is.
+  expect(text.height).toBe(44);
+});
+
+test('components-composer--with-attach-and-tools: Send is beside the text at every width', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-composer--with-attach-and-tools&viewMode=story');
+  await page.getByRole('group', { name: 'Message an agent' }).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  let oneLine = 0;
+  let twoLines = 0;
+  for (let width = 260; width <= 440; width += 4) {
+    await page.setViewportSize({ width, height: 600 });
+    const { group, text, send, tools } = await messageBox(page, 'Message an agent');
+    expect(text.width, `${width}px`).toBeGreaterThanOrEqual(144);
+    expect(foot(send), `${width}px`).toBe(foot(text));
+    expect(send.x - end(text), `${width}px`).toBeCloseTo(4, 1);
+    // Send ends at the box's own padding and outline, so the text has all the room there is.
+    expect(end(group) - end(send), `${width}px`).toBeCloseTo(5, 1);
+    if (foot(tools[0]!) === foot(text)) oneLine += 1;
+    else twoLines += 1;
+  }
+  // The sweep passed over the width where the text moves down.
+  expect(oneLine).toBeGreaterThan(5);
+  expect(twoLines).toBeGreaterThan(5);
+});
+
+for (const [width, control] of [
+  [800, 30],
+  [390, 44],
+] as const) {
+  test(`components-composer--with-attach-and-tools at ${width}px: one line of text is as tall as the buttons, which stay at the bottom as it grows`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto('/iframe.html?id=components-composer--with-attach-and-tools&viewMode=story');
+    await page.getByRole('group', { name: 'Message an agent' }).waitFor();
+    const { group, text, send } = await messageBox(page, 'Message an agent');
+    expect(text.height).toBe(control);
+    expect(send.height).toBe(control);
+    // The box is that line and its own padding and outline.
+    expect(group.height).toBe(control + 10);
+    await page.getByRole('textbox', { name: 'Message an agent' }).click();
+    for (const line of ['one', 'two', 'three']) {
+      await page.keyboard.type(line);
+      await page.keyboard.press('Shift+Enter');
+    }
+    const grown = await messageBox(page, 'Message an agent');
+    expect(grown.text.height).toBe(control + 60);
+    for (const b of [grown.send, ...grown.tools]) expect(Math.abs(foot(b) - foot(grown.text))).toBeLessThanOrEqual(1);
+  });
+}
+
+// At phone width the composer, its buttons and a long unbroken line all stay inside the 390px viewport, and the
 // textarea caps lower (200px or a quarter of the viewport, here 175px) so the keyboard and the thread keep their room.
 test('components-composer--phone stays inside a 390px viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });
@@ -980,6 +1078,19 @@ test('components-thread--long-thread opens at its newest line, and keeps it once
   const picture = (await chart.boundingBox())!;
   expect(picture.height).toBeGreaterThan(100);
   expect(picture.y + picture.height).toBeLessThanOrEqual(region.y + region.height + 1);
+});
+
+// Each turn says who is speaking in hidden words. They are positioned, so without a positioned turn around them they would
+// escape the thread's scroller, and the page would scroll as far as the conversation is long.
+test('components-thread--long-thread: only the thread scrolls, never the page', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-thread--long-thread&viewMode=story');
+  const thread = conversation(page);
+  await thread.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(thread.getByText('You said:').first()).toBeAttached();
+  const s = await scrollOf(thread);
+  expect(s.height).toBeGreaterThan(s.client);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
 });
 
 test('components-thread--streaming follows a streaming reply, stays put while the reader reads back, and follows again from the end', async ({ page }) => {

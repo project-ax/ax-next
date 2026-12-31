@@ -71,7 +71,6 @@ import {
 import { ArtifactCard } from './ArtifactCard';
 import { isFileDownloadLink } from '@/lib/file-download-links';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
-import { AxDesignMark } from '@/components/AxDesignMark';
 import pearlOrb from '@/assets/design/pearl-orb.svg';
 import { AttachmentChip } from '@/components/AttachmentChip';
 import { GeneratedFileChip } from './GeneratedFileChip';
@@ -766,7 +765,6 @@ export function AgentConversation({
           */}
           <Announcer {...announced} />
           <Composer
-            spacious={welcome}
             label={`Message ${agent.name}`}
             hideLabel
             fieldRef={fieldRef}
@@ -780,7 +778,6 @@ export function AgentConversation({
             disabled={held}
             aria-describedby={composerNote !== undefined ? composerNoteId : undefined}
             tools={<AddToMessage place={place} fieldRef={fieldRef} disabled={busy || held} onFiles={add} />}
-            leading={<AxDesignMark small />}
             onSend={send}
             sendDisabled={held || sendHeld || attachBlock !== null}
             sendDisabledReason={otherChat ?? undefined}
@@ -1040,9 +1037,9 @@ function withOffers(items: ThreadItem[], offers: readonly Offer[]): Array<{ item
  * leaves (TASK-536).
  *
  * The row is an agent turn (`Message`): the agent is the one asking. Its root,
- * which holds the avatar and the card, is what `Message`'s `ref` reaches, and
- * its column lets the card narrow to the thread, so a long tool name in the
- * card wraps instead of widening the transcript.
+ * which holds the card, is what `Message`'s `ref` reaches, and it is a column,
+ * so the card narrows to the thread: a long tool name in it wraps instead of
+ * widening the transcript.
  *
  * A receipt does retire: once its row is no longer just-resolved, the next
  * thread read stops carrying it (`keepAnsweredApprovals`), and a keyboard user
@@ -1472,10 +1469,11 @@ function AgentReply({
       id here the rail's link to it found nothing and did nothing. Same
       anchor and highlight as the person's bubble above.
 
-      The turn is the package `Message` (`from="agent"`): the agent's avatar,
-      then what is below, each part on the turn's own rhythm. It isn't given the
-      turn's `time`, which `Message` would draw on a line of its own: the time
-      ends the row of icons under the reply (`ReplyActions`).
+      The turn is the package `Message` (`from="agent"`): what is below, each
+      part on the turn's own rhythm, after the agent's name in words only a
+      screen reader hears. It isn't given the turn's `time`, which `Message`
+      would draw on a line of its own: the time ends the row of icons under the
+      reply (`ReplyActions`).
     */
     <CustomSection reason="No pattern marks a conversation turn as a jump target that flashes when a memory points at it.">
       <TurnAnchor turnId={r.id} turnIds={r.turnIds.join(' ')}>

@@ -20,11 +20,9 @@ describe('AxDesignMark', () => {
     expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
   });
 
-  it('is the md size by default and the sm size when small', () => {
-    const { container, rerender } = render(<AxDesignMark />);
+  it('is the md size', () => {
+    const { container } = render(<AxDesignMark />);
     expect(classes(container.querySelector('img'))).toContain('ax-h-avatar-md');
-    rerender(<AxDesignMark small />);
-    expect(classes(container.querySelector('img'))).toContain('ax-h-avatar-sm');
   });
 
   it('picks the artwork for the resolved theme', () => {

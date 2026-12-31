@@ -1105,6 +1105,10 @@ describe('field props', () => {
     const c9: P = { ...base, attach: { accept: 'image/*' } };
     // @ts-expect-error the field ref is a textarea's
     const c10: P = { ...base, fieldRef: createRef<HTMLInputElement>() };
+    // @ts-expect-error one message box: there is no taller one
+    const c11: P = { ...base, spacious: true };
+    // @ts-expect-error nothing goes before the buttons: no mark in the box
+    const c12: P = { ...base, leading: createElement('span', null, '*') };
     const cOk: P[] = [
       base,
       {
@@ -1129,11 +1133,9 @@ describe('field props', () => {
         stopping: true,
         attach: { accept: 'image/*', multiple: true, disabled: true, onFiles: (files: File[]) => void files },
         tools: createElement('span', null, 'Auto'),
-        leading: createElement('span', null, '*'),
-        spacious: true,
       },
     ];
-    void [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, cOk];
+    void [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, cOk];
   });
   it('Thread has no styling knobs or ref, needs a label, both keys and its children, and takes an id and a footer', () => {
     type P = Parameters<typeof Thread>[0];

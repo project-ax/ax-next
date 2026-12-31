@@ -209,7 +209,6 @@ function Welcome() {
           onChange={setDraft}
           onSend={() => setDraft('')}
           attach={{ accept: 'image/*,.pdf,.txt', multiple: true, onFiles: () => {} }}
-          spacious
         />
       }
     >
@@ -240,7 +239,7 @@ export const Centered: Story = {
 export const CenteredPhone: Story = {
   tags: ['phone'],
   render: () => (
-    <Pane height={400}>
+    <Pane height={320}>
       <Welcome />
     </Pane>
   ),

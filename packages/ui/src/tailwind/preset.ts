@@ -41,6 +41,12 @@ const SYSTEM = {
 // Control sizes: not part of the spacing scale, so they get their own keys (md control 30px, sm 28px, touch target 44px).
 const CONTROL = { 'control-sm': '28px', 'control-md': '30px', touch: '44px' };
 
+// Composer's box holds the height of its buttons (composerButton, below), and its text is measured by it. The room the
+// action takes beside the text is the button and the gap before it. The room above and below one line of text makes that
+// line as tall as the buttons.
+const COMPOSER_ACTION = { 'composer-action': `calc(${v('composer-button')} + ${v('space-xs')})` };
+const COMPOSER_LINE = { 'composer-line': `calc((${v('composer-button')} - ${v('text-body-line')}) / 2)` };
+
 // A list row's height, with a pointer and with a finger.
 const ROW_HEIGHT = { row: '34px', 'row-touch': '48px' };
 
@@ -60,6 +66,26 @@ const progressVariants: { handler: PluginHandler } = {
   handler: ({ addVariant }) => {
     addVariant('progress-track', '&::-webkit-progress-bar');
     addVariant('progress-fill', ['&::-webkit-progress-value', '&::-moz-progress-bar']);
+  },
+};
+
+// own-icons: the icons drawn straight in an element. A button whose words are cut off (ButtonBase, in a tight row) keeps
+// them whole: an SVG clips what it draws, so a row gives it no smallest width and squashes it along with the words.
+const ownIconsVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('own-icons', '& > svg');
+  },
+};
+
+// The height of Composer's buttons as one value: the touch target, then the md control from md. The text's margin and
+// padding are worked out from it instead of having an md form of their own, because an app compiles its own few classes
+// after ui.css, and a plain margin or padding among them would beat the md one here.
+const composerButton: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({
+      '.composer-button': { '--ax-composer-button': CONTROL.touch },
+      [`@media (min-width: ${breakpoint.md})`]: { '.composer-button': { '--ax-composer-button': CONTROL['control-md'] } },
+    });
   },
 };
 
@@ -276,11 +302,11 @@ export const axPreset: Config = {
     // height at half the viewport or the room Radix measured, whichever is smaller; Menu width="trigger" and Combobox are
     // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys. A url Frame (an
     // artifact preview) is never shorter than 480px. The large Image is 128px square. A Composer grows to 40% of the viewport
-    // or 320px, whichever is smaller (below md, where the keyboard takes half the screen, 25% or 200px), then scrolls;
-    // the spacious (welcome) one is at least 164px tall. A bounded CodeBlock (a request's input, a diff) grows to 20rem,
-    // then scrolls. A dialog (ConfirmAction, FormDialog) is at most the viewport's height less the overlay's md padding
-    // above and below; its body scrolls inside it. A wide sheet aside (WorkspacePage, an artifact being read on a phone)
-    // is the viewport less xl, so a strip of the page still shows beside it.
+    // or 320px, whichever is smaller (below md, where the keyboard takes half the screen, 25% or 200px), then scrolls.
+    // A bounded CodeBlock (a request's input, a diff) grows to 20rem, then scrolls. A dialog (ConfirmAction, FormDialog) is
+    // at most the viewport's height less the overlay's md padding above and below; its body scrolls inside it. A wide
+    // sheet aside (WorkspacePage, an artifact being read on a phone) is the viewport less xl, so a strip of the page still
+    // shows beside it.
     extend: {
       // The text colour at the theme's fill opacity. A background only: there is no such text or border colour.
       backgroundColor: {
@@ -299,7 +325,7 @@ export const axPreset: Config = {
         'sidebar-collapsed': '56px',
         'sheet-wide': `calc(100vw - ${v('space-xl')})`,
       },
-      minHeight: { ...CONTROL, ...ROW_HEIGHT, frame: '480px', 'composer-roomy': '164px' },
+      minHeight: { ...CONTROL, ...ROW_HEIGHT, frame: '480px' },
       minWidth: {
         ...CONTROL,
         ...ROW_ROOM,
@@ -308,6 +334,7 @@ export const axPreset: Config = {
         'popover-trigger': 'var(--radix-popover-trigger-width)',
       },
       flexBasis: { ...ROW_ROOM },
+      margin: { ...COMPOSER_ACTION },
       maxHeight: {
         menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))',
         popover: 'min(50vh, var(--radix-popover-content-available-height))',
@@ -343,7 +370,7 @@ export const axPreset: Config = {
       // so the marker sits in the gutter and every later line starts at the text. A changed row's 2px rail
       // (ax-border-s-2) takes room an unchanged row doesn't have, so an unchanged row pads 2px more and every row's text
       // starts in one column.
-      padding: { 'diff-row': `calc(${v('space-xs')} + 2ch)`, 'diff-row-same': `calc(${v('space-xs')} + 2ch + 2px)` },
+      padding: { ...COMPOSER_LINE, 'diff-row': `calc(${v('space-xs')} + 2ch)`, 'diff-row-same': `calc(${v('space-xs')} + 2ch + 2px)` },
       textIndent: { 'diff-row': '-2ch' },
     },
   },
@@ -353,6 +380,8 @@ export const axPreset: Config = {
     // A plain { handler } object, not `tailwindcss/plugin`: the preset is a published export and must not import
     // tailwindcss at runtime.
     progressVariants,
+    ownIconsVariant,
+    composerButton,
     openWithinVariant,
     tableVariants,
     filledVariant,

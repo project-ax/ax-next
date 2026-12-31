@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Form, FormDialog, TextArea, TextField, type DialogFailure, type FormDialogProps } from '../index.js';
+import { Button, Composer, Form, FormDialog, TextArea, TextField, type DialogFailure, type FormDialogProps } from '../index.js';
 import { useDialogRequest } from '../internal/DialogShell.js';
 
 afterEach(cleanup);
@@ -702,5 +702,30 @@ describe('FormDialog', () => {
     openFromRow();
     const buttons = screen.getAllByRole('button').filter((b) => dialog().contains(b));
     expect(buttons.map((b) => b.textContent)).toEqual(['Cancel', 'Save']);
+  });
+
+  // A message box cuts off a button that is too long for it. That is about its own row, not a dialog opened from there.
+  it('opened from a message box, its buttons keep their whole words', () => {
+    render(
+      <Composer
+        label="Message Quill"
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        tools={
+          <FormDialog title="Skills" trigger={{ label: 'Use a skill' }} submitLabel="Use it" onSubmit={() => {}} size="sm">
+            <Button>Look again</Button>
+          </FormDialog>
+        }
+      />,
+    );
+    const opener = screen.getByRole('button', { name: 'Use a skill' });
+    expect(Array.from(opener.classList)).not.toContain('ax-shrink-0');
+    fireEvent.click(opener);
+    for (const name of ['Look again', 'Cancel', 'Use it']) {
+      const button = screen.getByRole('button', { name });
+      expect(Array.from(button.classList), name).toContain('ax-shrink-0');
+      expect(button.children, name).toHaveLength(0);
+    }
   });
 });

@@ -12,6 +12,7 @@ import { FOCUSABLE } from './focusable.js';
 import { captureOpener, restoreOpener } from './opener.js';
 import { useTabStopWhileScrolling } from './scroll-stop.js';
 import { OVERLAY_PANEL } from './overlay.js';
+import { TightRowContext } from './tight-row.js';
 
 /** What a failed request shows: a string is a danger Notice (role alert); `{ tone: 'info' }` is a quiet one (role status). */
 export type DialogFailure = string | { message: string; tone: 'info' };
@@ -342,7 +343,7 @@ export function DialogShell({
       </div>
     );
   const lower = (
-    <>
+    <TightRowContext.Provider value={false}>
       {description || children ? (
         <ScrollRegion>
           {description ? (
@@ -363,7 +364,7 @@ export function DialogShell({
       <div ref={parts.footer} className="ax-px-lg">
         {footer}
       </div>
-    </>
+    </TightRowContext.Provider>
   );
 
   return (

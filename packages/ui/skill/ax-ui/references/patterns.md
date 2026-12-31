@@ -176,11 +176,12 @@ Source: `src/components/FilePicker.tsx`. Stories (`Components/FilePicker`): Defa
 
 ### Composer
 
-A message composer: a textarea that grows with its text, an optional Attach and tools, and one action button that is
-Send, or Stop while `onStop` is given. Send and Stop are the same element, so focus stays on it when one turns into
-the other. `label` names the group and the textarea; the description and the error sit below the box.
+A message box: one line with an optional Attach and tools, the text, and one action button. The text grows as you type,
+and the buttons stay at the bottom. The action is Send, or Stop while `onStop` is given. They are the same element, so
+focus stays on it when one turns into the other. `label` names the group and the textarea; the description and the error
+sit below the box.
 
-Source: `src/components/Composer.tsx`. Stories (`Components/Composer`): Default, WithAttachAndTools, Spacious, Busy, Stop, Stopping, SendDisabledWithReason, WithError, Phone.
+Source: `src/components/Composer.tsx`. Stories (`Components/Composer`): Default, WithAttachAndTools, SeveralLines, Busy, Stop, Stopping, SendDisabledWithReason, WithError, Phone, LongAgentName.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
@@ -194,10 +195,8 @@ Source: `src/components/Composer.tsx`. Stories (`Components/Composer`): Default,
 | `disabled` | optional | `boolean` | Disables the textarea and Attach. Send follows `sendDisabled`; Stop is never disabled. |
 | `onStop` | optional | `(() => void)` | Given: the action is Stop instead of Send, on the same button, so focus stays on it. |
 | `stopping` | optional | `boolean` | A stop is on its way: Stop is `aria-busy`, keeps its name and its focus, and ignores another press. |
-| `attach` | optional | `ComposerAttach` | An Attach button ("Attach a file") after the textarea. |
-| `tools` | optional | `ReactNode` | More controls after Attach in the action row (an agent picker). |
-| `leading` | optional | `ReactNode` | A decorative mark before the textarea. Hidden from assistive technology: nothing interactive. |
-| `spacious` | optional | `boolean` | The welcome composer: taller. |
+| `attach` | optional | `ComposerAttach` | An Attach button, a plus named "Attach a file". It comes first, before the text. |
+| `tools` | optional | `ReactNode` | More controls before the text, after Attach (an add menu, an agent picker). When they leave the text too little room it takes the next line, and a button wider than the box is cut off with an ellipsis. |
 | `fieldRef` | optional | `Ref<HTMLTextAreaElement>` |  |
 | `actionRef` | optional | `Ref<HTMLButtonElement>` |  |
 | `label` | required | `string` | Names the control. Always required: `hideLabel` keeps it for screen readers only. |
@@ -240,8 +239,10 @@ One turn of a conversation, inside a `Thread`.
 - `from="person"`: the files they sent, then their words in a bubble at the end of the thread. The words are a text node
   in a `dir="auto"` box (a right-to-left message reads right to left), with their line breaks kept. They are never
   markup: `**b**` and `<img>` show as typed.
-- `from="agent"`: the agent's avatar (decorative: its name is the page's), then `children` (the content is a slot; the
-  caller renders the agent's words through `Markdown`), then the turn's clock.
+- `from="agent"`: `children` from the start of the thread, with no picture and no box (the content is a slot; the caller
+  renders the agent's words through `Markdown`), then the turn's clock.
+
+The side is all there is to see, so each turn begins with hidden words: "You said:", or the agent's name and "said:".
 
 No role and no name: a turn is flow content in the thread region. Ids a caller needs on a turn (a jump target) go on a
 wrapper the caller owns. An agent turn's `ref` reaches its root.
@@ -253,10 +254,10 @@ Source: `src/components/Message.tsx`. Stories (`Components/Message`): Person, Pe
 | `from` | required | `"person" \| "agent"` |  |
 | `text` | required (some forms) | `string` | What the person wrote, drawn as one text node: never parsed, never markup. Their own line breaks show. Empty for a turn that only carried files: then no bubble is drawn. |
 | `attachments` | optional (some forms) | `ReactNode` | The files they sent with it (chips), above the words, aligned to the end. Only a nullish value or a flat list (an empty array, or one holding only nulls and booleans) counts as empty and draws no strip. A fragment, or a component that renders nothing, is one child: the strip is drawn, empty. Flatten before passing. |
-| `author` | required (some forms) | `string` | The agent's name. Visual only: it feeds the decorative avatar's initials and is not announced (the page's heading and the thread's label name the agent). |
+| `author` | required (some forms) | `string` | The agent's name. It isn't drawn: a screen reader hears "Fern said:" before the turn, since the only thing to see is which side it is on. |
 | `time` | optional (some forms) | `string` | When the turn was committed (an ISO instant). Drawn as a clock under the content. A missing, empty (a reply still streaming) or unparseable value draws no clock row at all. |
 | `children` | required (some forms) | `ReactNode` | The turn's content, as the caller renders it (`Markdown` for the agent's words, cards, files, a notice). |
-| `ref` | optional (some forms) | `Ref<HTMLDivElement>` | Reaches the turn's root, which holds the avatar and the content. For a caller that has to know whether focus is inside the turn: an approval in the thread, which hands focus back when it goes. |
+| `ref` | optional (some forms) | `Ref<HTMLDivElement>` | Reaches the turn's root, which holds the content and the clock. For a caller that has to know whether focus is inside the turn: an approval in the thread, which hands focus back when it goes. |
 
 ### Progress
 

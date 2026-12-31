@@ -103,7 +103,8 @@ it('shares the composer with the chat, with agent selection only on Today', () =
   for (const frame of [todayFrame, agentFrame]) {
     const input = within(frame).getByRole('textbox');
     const add = within(frame).getByRole('button', { name: 'Add to your message' });
-    expect(input.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The plus comes first, before the text.
+    expect(add.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
   expect(within(todayFrame).getByText('Scheduler')).toBeInTheDocument();
   expect(within(agentFrame).queryByText('Scheduler')).not.toBeInTheDocument();

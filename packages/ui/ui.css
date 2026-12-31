@@ -97,6 +97,9 @@
     margin-top: var(--ax-space-xs);
     margin-bottom: var(--ax-space-xs)
 }
+.-ax-ms-composer-action {
+    margin-inline-start: calc(calc(var(--ax-composer-button) + var(--ax-space-xs)) * -1)
+}
 .ax-mb-auto {
     margin-bottom: auto
 }
@@ -109,11 +112,14 @@
 .ax-mb-xs {
     margin-bottom: var(--ax-space-xs)
 }
+.ax-me-composer-action {
+    margin-inline-end: calc(var(--ax-composer-button) + var(--ax-space-xs))
+}
 .ax-me-xs {
     margin-inline-end: var(--ax-space-xs)
 }
-.ax-ms-auto {
-    margin-inline-start: auto
+.ax-ms-none {
+    margin-inline-start: var(--ax-space-none)
 }
 .ax-mt-auto {
     margin-top: auto
@@ -222,9 +228,6 @@
 }
 .ax-max-h-popover {
     max-height: min(50vh, var(--radix-popover-content-available-height))
-}
-.ax-min-h-composer-roomy {
-    min-height: 164px
 }
 .ax-min-h-dvh {
     min-height: 100dvh
@@ -367,9 +370,6 @@
 .ax-grow {
     flex-grow: 1
 }
-.ax-basis-full {
-    flex-basis: 100%
-}
 .ax-basis-row-led {
     flex-basis: 192px
 }
@@ -458,9 +458,6 @@
 .ax-flex-wrap {
     flex-wrap: wrap
 }
-.ax-content-between {
-    align-content: space-between
-}
 .ax-items-start {
     align-items: flex-start
 }
@@ -541,6 +538,9 @@
     text-overflow: ellipsis;
     white-space: nowrap
 }
+.ax-text-ellipsis {
+    text-overflow: ellipsis
+}
 .ax-whitespace-nowrap {
     white-space: nowrap
 }
@@ -603,6 +603,10 @@
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-line-input) / var(--tw-border-opacity, 1))
 }
+.ax-border-line-message {
+    --tw-border-opacity: 1;
+    border-color: hsl(var(--ax-line-message) / var(--tw-border-opacity, 1))
+}
 .ax-border-line-overlay {
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-line-overlay) / var(--tw-border-opacity, 1))
@@ -625,10 +629,6 @@
 .ax-bg-accent {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-accent) / var(--tw-bg-opacity, 1))
-}
-.ax-bg-accent-soft {
-    --tw-bg-opacity: 1;
-    background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
 }
 .ax-bg-action {
     --tw-bg-opacity: 1;
@@ -732,6 +732,10 @@
     padding-left: var(--ax-space-xs);
     padding-right: var(--ax-space-xs)
 }
+.ax-py-composer-line {
+    padding-top: calc((var(--ax-composer-button) - var(--ax-text-body-line)) / 2);
+    padding-bottom: calc((var(--ax-composer-button) - var(--ax-text-body-line)) / 2)
+}
 .ax-py-lg {
     padding-top: var(--ax-space-lg);
     padding-bottom: var(--ax-space-lg)
@@ -810,9 +814,6 @@
 }
 .ax-ps-xl {
     padding-inline-start: var(--ax-space-xl)
-}
-.ax-ps-xs {
-    padding-inline-start: var(--ax-space-xs)
 }
 .ax-pt-sm {
     padding-top: var(--ax-space-sm)
@@ -1025,6 +1026,14 @@
 .ax-duration-fast {
     transition-duration: var(--ax-motion-fast)
 }
+.ax-composer-button {
+    --ax-composer-button: 44px
+}
+@media (min-width: 768px) {
+    .ax-composer-button {
+        --ax-composer-button: 30px
+    }
+}
 .ax-room-narrow {
     container-type: inline-size;
     container-name: ax-room-narrow
@@ -1072,6 +1081,11 @@
 }
 .ax-field-sizing-content {
     field-sizing: content
+}
+.placeholder\:ax-truncate::placeholder {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap
 }
 .placeholder\:ax-text-fg-muted::placeholder {
     --tw-text-opacity: 1;
@@ -1385,6 +1399,9 @@
 .progress-fill\:ax-bg-accent::-moz-progress-bar {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-accent) / var(--tw-bg-opacity, 1))
+}
+.own-icons\:ax-shrink-0 > svg {
+    flex-shrink: 0
 }
 @container ax-room-narrow (max-width: 559.98px) {
     .stacked\:ax-sr-only {

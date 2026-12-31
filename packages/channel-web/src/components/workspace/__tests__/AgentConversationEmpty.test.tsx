@@ -85,9 +85,8 @@ function renderConversation(
   );
 }
 
-// The welcome's orb: the one large (128px) decorative image in the conversation, there only for the welcome. The composer's
-// small mark is a decorative image too, so the large package Image size is what tells them apart. It was found by its
-// `.ax-pearl` box once.
+// The welcome's orb: the one large (128px) decorative image in the conversation, there only for the welcome. Its size is
+// what tells it from any other decorative image. It was found by its `.ax-pearl` box once.
 function welcomeOrb(): Element | null {
   return document.querySelector('img[alt=""][aria-hidden="true"].ax-h-image-lg');
 }

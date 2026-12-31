@@ -3,6 +3,7 @@ import { useId, useRef, type ReactElement, type ReactNode, type RefObject } from
 import { cx } from '../internal/cx.js';
 import { FOCUS_RING } from '../internal/focus.js';
 import { OVERLAY_PANEL } from '../internal/overlay.js';
+import { TightRowContext } from '../internal/tight-row.js';
 
 export type PopoverProps = SummaryPopoverProps | AnchoredPopoverProps;
 
@@ -134,7 +135,7 @@ function SummaryPopover({ summary, 'aria-label': ariaLabel, children }: SummaryP
       </RadixPopover.Trigger>
       <RadixPopover.Portal>
         <RadixPopover.Content align="start" sideOffset={4} aria-labelledby={triggerId} className={CONTENT}>
-          {children}
+          <TightRowContext.Provider value={false}>{children}</TightRowContext.Provider>
         </RadixPopover.Content>
       </RadixPopover.Portal>
     </RadixPopover.Root>
@@ -194,7 +195,7 @@ function AnchoredPopover({
             else note('outside');
           }}
         >
-          {children}
+          <TightRowContext.Provider value={false}>{children}</TightRowContext.Provider>
         </RadixPopover.Content>
       </RadixPopover.Portal>
     </RadixPopover.Root>
