@@ -169,14 +169,18 @@ const sortedFor: string[] = [];
 
 /**
  * What a model would say to the prompts that sort the Memory pages. To this
- * one everything is a customer, and is called what its memories are about. A
- * prompt it doesn't know stops the pass, and the page says so.
+ * one everything is a customer, and is called what its memories are about. Only
+ * a doctor is private, and has to do with none of them. A prompt it doesn't know
+ * stops the pass, and the page says so.
  */
 function sortAnswer(system: string, user: string): unknown {
   const topic = 'Customers and partners';
   const notes = [...user.matchAll(/^\[\d+\] \d{4}-\d\d-\d\d (.+?): (.+)$/gm)].map(([, about, says]) => ({ about: about!, says: says! }));
   const things = [...user.matchAll(/^<thing /gm)];
-  if (system.includes('File each note under one topic')) return { notes: notes.map((_, i) => ({ n: i + 1, private: null, topic })) };
+  if (system.includes('File each note under one topic')) {
+    return { notes: notes.map(({ about }, i) => ({ n: i + 1, private: about === 'doctor' ? 'health' : null, topic })) };
+  }
+  if (system.includes('some leftover notes that no page shows')) return { notes: notes.map((_, i) => ({ n: i + 1, thing: null })) };
   if (system.includes('Group them by thing')) {
     return {
       things: [...new Set(notes.map(({ about }) => about))].map((name) => ({
@@ -1041,10 +1045,10 @@ describe('@ax/preset-memory canary', () => {
     expect(await correct(initechId, 'x'.repeat(8193))).toEqual({ status: 400, json: { error: 'invalid-memory-request' } });
   });
 
-  it('the Memory pages over the real routes: sorted for whoever looks, and everything about one thing forgotten and brought back', async () => {
+  it('the Memory pages over the real routes: sorted for whoever looks, without what is private, and everything about one thing forgotten and brought back', async () => {
     const agentId = await newAgent('Fern');
     sortedAgentId = agentId;
-    const { memory } = chatsWith(agentId);
+    const { memory, givenToANewChat } = chatsWith(agentId);
     const pages = (user: string | null = ALICE) => apiJson('GET', `/api/workspace/agents/${agentId}/memory/pages`, user);
     const save = async (about: string, relation: string, value: string): Promise<string> => {
       const saved = await memory('remember', { about, relation, value });
@@ -1054,6 +1058,12 @@ describe('@ax/preset-memory canary', () => {
     const renewal = await save('Fellside', 'renewal', 'in March');
     const contact = await save('Fellside', 'contact', 'Maria');
     const harrow = await save('Harrow', 'contact', 'Priya');
+    await save('user', 'doctor', 'Larkspur');
+    /** What the search on the page answers, and the files. */
+    const found = async () => ({
+      search: JSON.stringify((await memory('recall', { query: 'Fellside' })).json),
+      files: (await givenToANewChat()).files,
+    });
 
     // Who can't read it gets nothing, and nobody pays for a sort.
     expect((await pages(null)).status).toBe(401);
@@ -1061,7 +1071,7 @@ describe('@ax/preset-memory canary', () => {
     expect(sortedFor).toEqual([]);
 
     // Looking starts it.
-    expect(await pages()).toMatchObject({ status: 200, json: { sorting: 'working', total: 3, unsorted: 3, topics: [] } });
+    expect(await pages()).toMatchObject({ status: 200, json: { sorting: 'working', total: 4, unsorted: 4, topics: [] } });
     const read = async (): Promise<MemoryPagesOutput> => {
       const { status, json } = await pages();
       expect(status).toBe(200);
@@ -1084,7 +1094,13 @@ describe('@ax/preset-memory canary', () => {
     expect(idsIn(sorted)).toEqual([
       ['Customers and partners', [['Fellside', [renewal, contact].sort()], ['Harrow', [harrow]]]],
     ]);
-    expect(sorted).toMatchObject({ shared: false, canChange: true, total: 3, unsorted: 0, forgotten: [] });
+    expect(sorted).toMatchObject({ shared: false, canChange: true, total: 4, unsorted: 0, forgotten: [] });
+    // The private one is counted and in no topic. The search and the files have all four.
+    expect(JSON.stringify(sorted)).not.toMatch(/doctor|Larkspur/i);
+    const before = await found();
+    for (const text of [before.search, before.files]) {
+      for (const value of ['in March', 'Maria', 'Priya', 'Larkspur']) expect(text).toContain(value);
+    }
     const [fellside, other] = sorted.topics[0]!.things;
     expect(other!.sentences).toEqual([
       {
@@ -1093,7 +1109,7 @@ describe('@ax/preset-memory canary', () => {
       },
     ]);
 
-    // Everything about one thing: off the page, out of the search, and one entry in Recently forgotten.
+    // Everything about one thing: off the page, out of the search and the files, and one entry in Recently forgotten.
     const notOnThePage = { status: 409, json: { error: 'memory-changed' } };
     expect(await memory('forget-thing', { thing: 'no-such-thing' })).toEqual(notOnThePage);
     const forgot = await memory('forget-thing', { thing: fellside!.id });
@@ -1102,16 +1118,21 @@ describe('@ax/preset-memory canary', () => {
     expect([...ids].sort()).toEqual([renewal, contact].sort());
     const after = await read();
     expect(idsIn(after)).toEqual([['Customers and partners', [['Harrow', [harrow]]]]]);
-    expect(after.total).toBe(1);
+    expect(after.total).toBe(2);
     expect(after.forgotten).toEqual([{ at: expect.any(String), ids: expect.any(Array), thing: 'Fellside' }]);
     expect([...after.forgotten[0]!.ids].sort()).toEqual([...ids].sort());
-    expect(JSON.stringify((await memory('recall', { query: 'Fellside' })).json)).not.toMatch(/Fellside|March|Maria/i);
+    const left = await found();
+    for (const text of [left.search, left.files]) {
+      expect(text).not.toMatch(/Fellside|March|Maria/i);
+      for (const value of ['Priya', 'Larkspur']) expect(text).toContain(value);
+    }
     // It isn't on the page any more.
     expect(await memory('forget-thing', { thing: fellside!.id })).toEqual(notOnThePage);
 
-    // One Undo with those ids, and the page is what it was.
+    // One Undo with those ids, and the page is what it was. So are the search and the files.
     expect((await memory('unforget', { ids })).status).toBe(200);
     expect(await read()).toEqual(sorted);
+    expect(await found()).toEqual(before);
   });
 
   it('unauthenticated and foreign callers are denied; CSRF and authority payloads enforced', async () => {
