@@ -51,7 +51,6 @@ export function UserMenu({
         secondary={user.role === 'admin' ? 'Admin' : 'Member'}
         label={collapsed ? `${user.name}, account menu` : undefined}
         tooltip={{ label: `${user.name}, account menu`, repeatsName: collapsed }}
-        avatarTone="neutral"
         collapsed={collapsed}
         // TASK-443 — where focus comes back to when Settings closes.
         //
@@ -72,7 +71,7 @@ export function UserMenu({
           // The avatar sits above the name, so the name and the email can truncate in the menu's width (an Inline's
           // children don't shrink; S8-2's ask banner made the same call).
           <Stack gap="sm">
-            <Avatar name={user.name} size="lg" shape="round" tone="neutral" />
+            <Avatar name={user.name} size="lg" shape="round" />
             <Stack gap="none">
               <Text role="body-strong" truncate>{user.name}</Text>
               <Text role="caption" truncate>{user.email}</Text>

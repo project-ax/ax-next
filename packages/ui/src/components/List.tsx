@@ -17,15 +17,17 @@ export interface ListProps {
 
 const DensityContext = createContext<ListDensity>('comfortable');
 
-// List owns the dividers: divide-y is a sibling selector (`> * ~ *`), so rows 2..n get a top border and the last row
-// never has one after it. role="list" because Safari/VoiceOver drops list semantics from a ul with list-style none.
+// No lines between rows. The list reaches 12px past its column on both sides and each row pads as much, so a row's words
+// line up with the heading above and its highlight starts before them and ends after them. Whatever clips or scrolls a
+// list needs those 12px inside it. role="list" because Safari/VoiceOver drops list semantics from a ul with list-style
+// none.
 export function List({ label, density = 'comfortable', children }: ListProps) {
   return (
     <DensityContext.Provider value={density}>
       <ul
         role="list"
         aria-label={label}
-        className="ax-m-none ax-p-none ax-list-none ax-font-sans ax-divide-y ax-divide-solid ax-divide-line-soft"
+        className="-ax-mx-md ax-my-none ax-p-none ax-list-none ax-font-sans"
       >
         {children}
       </ul>
@@ -45,8 +47,7 @@ interface ListRowCommon {
   // under the title by itself when it would leave it too little room.
   trailing?: ReactNode;
   // Content under the row box, in the same li and outside the click layer, so it may hold interactive content: a Notice
-  // with an action, a panel. It has no toggle (use `expandable` for that). The list's divider stays between li's, never
-  // between a row and its own `below`.
+  // with an action, a panel. It has no toggle (use `expandable` for that).
   below?: ReactNode;
   // Forwarded to the title control (the button, the link or the expand toggle), so a caller can focus it. On a
   // plain-text title it makes the title a focus landing: `tabIndex=-1`, focusable by code and never a Tab stop, with the
@@ -78,7 +79,8 @@ type ListRowAction =
 
 /**
  * A row in a `List`. The title is the row's only primary control: a button (`onOpen`), a link (`href`, optionally
- * `onNavigate`), or, for a row with only `expandable`, the expand toggle. Its click layer covers the whole row box.
+ * `onNavigate`), or, for a row with only `expandable`, the expand toggle. Its click layer covers the whole row box, which
+ * is highlighted while the pointer is anywhere on it. A row with none of these never is.
  *
  * - `meta`, `description` and `leading` sit under that layer on actionable rows: give them no interactive content
  *   (a link there can't be clicked, and a `Timestamp`'s hover title is covered). Controls go in `trailing`.
@@ -98,10 +100,11 @@ type ListRowAction =
  */
 export type ListRowProps = ListRowCommon & ListRowAction;
 
-const ROW: Record<ListDensity, string> = {
-  comfortable: 'ax-min-h-touch ax-gap-md ax-py-md',
-  compact: 'ax-min-h-touch md:ax-min-h-none ax-gap-sm ax-py-xs',
-};
+// 34px at least, and 48px on a phone. A row that is only a title needs no more; under-lines get air above and below.
+const ROW = 'ax-relative ax-isolate ax-box-border ax-flex ax-items-center ax-rounded-md ax-px-md ax-min-h-row-touch md:ax-min-h-row';
+const ROW_GAP: Record<ListDensity, string> = { comfortable: 'ax-gap-md', compact: 'ax-gap-sm' };
+// The highlight is on the row's own box: the title's click layer covers it, and the trailing controls sit inside it.
+const ROW_OPENS = 'ax-transition-colors ax-duration-fast hover:ax-bg-hover';
 
 // The words and the trailing controls share a line while the words can have their 144px (`row-words`), and grow into
 // what is left. Otherwise the controls wrap to a line of their own, at the end. It is the flex line that breaks, so it
@@ -129,14 +132,14 @@ const TITLE_TEXT: Record<ListDensity, string> = {
 const UNDER: Record<ListDensity, string> = { comfortable: 'filled:ax-pb-md', compact: 'filled:ax-pb-sm' };
 
 const CONTENT: Record<ListDensity, string> = {
-  comfortable: 'ax-px-sm ax-pb-md',
-  compact: 'ax-px-sm ax-pb-sm',
+  comfortable: 'ax-px-md ax-pb-md',
+  compact: 'ax-px-md ax-pb-sm',
 };
 
 // Shared by the button, the link and the expand-only toggle: the click layer (internal/click-layer.ts) covers the whole
-// row, so the row hover underlines the title. The title's overflow-hidden (truncate) doesn't clip the layer: its
-// containing block is an ancestor of the title.
-const ACTION = cx(CLICK_LAYER, 'ax-truncate ax-no-underline hover:ax-underline after:ax-rounded-md');
+// row. High contrast drops the row's highlight, so there a pointed-at title is underlined instead. The title's
+// overflow-hidden (truncate) doesn't clip the layer: its containing block is an ancestor of the title.
+const ACTION = cx(CLICK_LAYER, 'ax-truncate ax-no-underline forced-colors:hover:ax-underline after:ax-rounded-md');
 
 // The row's own controls sit above the stretched layer. Their z-index only competes inside the row: the row box is
 // isolated (its own stacking context), so a sticky header or overlay elsewhere on the page still paints over them.
@@ -232,8 +235,10 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
     );
   }
 
+  const opens = Boolean(onOpen) || href !== undefined || expandable !== undefined;
+  const roomy = density === 'comfortable' && Boolean(meta || description);
   const row = (
-    <div className={cx('ax-relative ax-isolate ax-box-border ax-flex ax-items-center ax-px-sm', ROW[density])}>
+    <div className={cx(ROW, ROW_GAP[density], roomy ? 'ax-py-sm' : 'ax-py-xs', opens && ROW_OPENS)}>
       <div className={LINES[density]}>
         <div className={cx(HEAD[density], leading ? 'ax-min-w-row-led ax-basis-row-led' : 'ax-min-w-row-words ax-basis-row-words')}>
           {leading ? <div className="ax-flex ax-shrink-0 ax-items-center">{leading}</div> : null}
@@ -264,7 +269,7 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
   const LI = 'ax-m-none ax-p-none ax-border-0';
   // Lined up with the title of a row that has no `leading`. A row may pass one that draws nothing (a closed dialog, a live region with nothing to
   // say), so the space under it comes only with something to see.
-  const under = below ? <div className={cx('ax-px-sm', UNDER[density])}>{below}</div> : null;
+  const under = below ? <div className={cx('ax-px-md', UNDER[density])}>{below}</div> : null;
   if (!expandable) {
     return (
       <li className={LI}>

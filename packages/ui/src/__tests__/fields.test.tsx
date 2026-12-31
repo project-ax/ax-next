@@ -193,6 +193,12 @@ describe('TextField', () => {
     expect(box.className).not.toContain('focus-within:');
   });
 
+  it('has an outline that says you can type here, and md corners', () => {
+    render(<TextField label="Good" />);
+    const box = input('Good').parentElement!.className.split(' ');
+    expect(box).toEqual(expect.arrayContaining(['ax-rounded-md', 'ax-border', 'ax-border-solid', 'ax-border-line-input']));
+  });
+
   it('an invalid field shows a danger border', () => {
     render(
       <>
@@ -208,6 +214,11 @@ describe('TextField', () => {
 });
 
 describe('TextArea', () => {
+  it('has the same outline and corners as a TextField', () => {
+    render(<TextArea label="Notes" value="" onChange={() => {}} />);
+    expect(textarea('Notes').className.split(' ')).toEqual(expect.arrayContaining(['ax-rounded-md', 'ax-border-line-input']));
+  });
+
   it('rows defaults to 3', () => {
     render(
       <>

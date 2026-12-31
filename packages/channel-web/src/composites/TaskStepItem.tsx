@@ -46,7 +46,8 @@ export interface TaskStepItemProps {
 
 // Dimmed while `aria-busy`: the dim follows the state. The bare half-opacity class would be re-emitted after ui.css and
 // beat the package's responsive opacity classes (composites-css.test.ts), so it rides on the aria-busy variant.
-const ROW = 'ax-flex ax-min-w-none ax-items-start ax-gap-sm aria-busy:ax-opacity-50';
+// It sits straight in a package `List`, which reaches past its column by what a row pads.
+const ROW = 'ax-flex ax-min-w-none ax-items-start ax-gap-sm ax-px-md aria-busy:ax-opacity-50';
 // As tall as the first line of words (24px plus the words' 4px above), so the box sits on it. A picture in it takes the
 // muted colour; a checkbox draws in its own.
 const BOX = 'ax-flex ax-h-xl ax-shrink-0 ax-items-center ax-box-content ax-py-xs ax-text-fg-muted';

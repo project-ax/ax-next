@@ -27,6 +27,13 @@ const phoneWidth: Decorator = (Story) => (
   </div>
 );
 
+// Rows sit in a List, whose highlight needs 12px of room on both sides.
+const phoneWidthWithRoom: Decorator = (Story) => (
+  <div style={{ boxSizing: 'border-box', width: 390, padding: '0 12px' }}>
+    <Story />
+  </div>
+);
+
 // A small inline picture, so the preview story needs no network.
 const PREVIEW =
   'data:image/svg+xml;utf8,' +
@@ -64,7 +71,7 @@ export const Row: Story = {
 };
 
 export const RowLongName: Story = {
-  decorators: [phoneWidth],
+  decorators: [phoneWidthWithRoom],
   render: () => (
     <List label="Long artifacts">
       <FileTile variant="row" name={LONG} detail="Spreadsheet · CSV" onOpen={() => {}} />

@@ -86,9 +86,7 @@ describe('AgentConversation — turn ids the rail can jump to', () => {
     ]);
     for (const id of ['t1', 't2']) {
       const classes = byTurn(container, id)?.className.split(/\s+/) ?? [];
-      for (const c of ['highlight:ax-bg-status-warning-soft', 'highlight:ax-ring-1', 'highlight:ax-ring-status-warning']) {
-        expect(classes, `${id}: ${c}`).toContain(c);
-      }
+      expect(classes, id).toContain('highlight:ax-bg-selected');
     }
   });
 });

@@ -3,6 +3,7 @@ import { Check, ChevronRight, type LucideIcon } from 'lucide-react';
 import { Children, cloneElement, createContext, Fragment, isValidElement, useContext, useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { cx } from '../internal/cx.js';
+import { OVERLAY_PANEL } from '../internal/overlay.js';
 import { ScrollLock } from '../internal/scroll-lock.js';
 
 export interface MenuProps {
@@ -56,15 +57,16 @@ export interface MenuSubProps {
 }
 
 // Content caps its height (preset maxHeight.menu) and scrolls; max-w-narrow keeps it inside a 390px phone.
-const CONTENT =
-  'ax-z-50 ax-box-border ax-max-h-menu ax-max-w-narrow ax-overflow-y-auto ax-overflow-x-hidden ax-rounded-md ax-border ax-border-solid ax-border-line-border ' +
-  'ax-bg-overlay ax-p-xs ax-shadow-overlay ax-font-sans ax-text-fg focus:ax-outline-none';
+const CONTENT = cx(
+  OVERLAY_PANEL,
+  'ax-z-50 ax-box-border ax-max-h-menu ax-max-w-narrow ax-overflow-y-auto ax-overflow-x-hidden ax-p-xs ax-font-sans ax-text-fg focus:ax-outline-none',
+);
 // Radix moves focus to the highlighted item, so focus: is the highlight. aria-expanded: is an open submenu's trigger.
 // `fill` is the text colour laid lightly over the menu, so it differs from the menu in both themes (contrast.test
 // checks). It is faint, and forced colours repaint it away, so the highlighted item also carries an
 // inset ring (no other item has an outline: outline-none's transparent outline is drawn under forced colours).
 const ITEM =
-  'ax-group ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-sm ax-px-sm ax-py-xs ' +
+  'ax-group ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-md ax-px-sm ax-py-xs ' +
   'ax-min-h-touch md:ax-min-h-control-sm ax-text-body focus:ax-bg-fill aria-expanded:ax-bg-fill ' +
   'focus:ax-outline focus:ax-outline-2 focus:ax-outline-offset-inset focus:ax-outline-line-ring ' +
   'aria-disabled:ax-pointer-events-none aria-disabled:ax-opacity-50';

@@ -27,6 +27,39 @@ describe('Button', () => {
     expect(b.getAttribute('type')).toBe('button');
   });
 
+  it('a secondary button keeps a border that only high contrast shows', () => {
+    render(<Button intent="secondary">Edit</Button>);
+    const cls = screen.getByRole('button').className.split(' ');
+    expect(cls).toEqual(expect.arrayContaining(['ax-border', 'ax-border-solid', 'ax-border-transparent']));
+    expect(cls).toEqual(expect.arrayContaining(['ax-bg-fill', 'hover:ax-bg-fill-hover', 'ax-text-fg']));
+  });
+
+  // Muted words on the fill are under 4.5:1 on a dark menu or dialog.
+  it('a quiet button is muted words, which are not muted on the fill it gets when pointed at', () => {
+    render(<Button intent="quiet">Cancel</Button>);
+    const cls = screen.getByRole('button').className.split(' ');
+    expect(cls).toEqual(expect.arrayContaining(['ax-text-fg-muted', 'ax-bg-transparent', 'hover:ax-bg-fill', 'hover:ax-text-fg']));
+    expect(cls).not.toContain('ax-text-fg');
+  });
+
+  it('a button gives a little when pressed, unless the person asked for less motion or it can\'t be pressed', () => {
+    const PRESS = 'motion-safe:active:ax-scale-press';
+    render(
+      <>
+        <Button intent="primary">Go</Button>
+        <IconButton label="Add" icon={Plus} />
+        <Button href="/x">Open</Button>
+        <Button busy>Saving</Button>
+        <Button disabled>Off</Button>
+        <IconButton label="Blocked" icon={Plus} disabled disabledReason="Not yet." />
+      </>,
+    );
+    const pressed = (el: HTMLElement) => el.className.split(' ').filter((c) => c.includes('scale'));
+    for (const name of ['Go', 'Add']) expect(pressed(screen.getByRole('button', { name })), name).toEqual([PRESS]);
+    expect(pressed(screen.getByRole('link', { name: 'Open' }))).toEqual([PRESS]);
+    for (const name of ['Saving', 'Off', 'Blocked']) expect(pressed(screen.getByRole('button', { name })), name).toEqual([]);
+  });
+
   it('forwards aria-expanded and aria-controls to the button', () => {
     render(
       <Button aria-expanded={false} aria-controls="x">
@@ -93,6 +126,9 @@ describe('Button', () => {
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  // A busy button also drops the press effect: a press does nothing to it.
+  const PRESSED = 'motion-safe:active:ax-scale-press';
+
   it('busy without an icon differs from idle only in padding and gap classes (width stays identical)', () => {
     const PAD = /^ax-(gap|px|pl|pr)-/;
     for (const size of ['sm', 'md'] as const) {
@@ -102,7 +138,7 @@ describe('Button', () => {
       const busy = render(<Button size={size} busy>Save</Button>);
       const busyCls = busy.container.firstElementChild!.getAttribute('class')!.split(' ');
       busy.unmount();
-      const removed = idleCls.filter((c) => !busyCls.includes(c)).sort();
+      const removed = idleCls.filter((c) => !busyCls.includes(c) && c !== PRESSED).sort();
       const added = busyCls.filter((c) => !idleCls.includes(c)).sort();
       expect(removed, size).toEqual(['ax-gap-sm', 'ax-px-lg']);
       expect(added, size).toEqual(['ax-gap-xs', 'ax-pl-sm', 'ax-pr-sm']);
@@ -112,10 +148,10 @@ describe('Button', () => {
 
   it('busy with an icon keeps the idle spacing classes', () => {
     const a = render(<Button icon={Plus}>Add</Button>);
-    const idle = a.container.firstElementChild!.getAttribute('class');
+    const idle = a.container.firstElementChild!.getAttribute('class')!.split(' ');
     a.unmount();
     const b = render(<Button icon={Plus} busy>Add</Button>);
-    expect(b.container.firstElementChild!.getAttribute('class')).toBe(idle);
+    expect(b.container.firstElementChild!.getAttribute('class')!.split(' ')).toEqual(idle.filter((c) => c !== PRESSED));
   });
 
   it('is not aria-busy when idle, and clicks fire', () => {

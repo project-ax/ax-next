@@ -51,14 +51,13 @@ const TEXT = 'ax-min-w-none ax-break-words';
 // there instead of widening the table. Other columns keep their words whole (a short date or ID is never split) and the
 // container scrolls sideways if they cannot fit.
 const GROW = 'tabular:ax-w-full ax-break-anywhere';
-const HEAD =
-  'ax-break-words ax-align-top ax-px-sm ax-py-sm ax-border-0 ax-border-b ax-border-solid ax-border-line-border ' +
-  'ax-text-meta ax-font-normal ax-text-fg-muted';
-// The row draws the divider while it is a block, the cells once they are cells.
-const ROW = 'stacked:ax-block stacked:ax-py-sm stacked:ax-border-0 stacked:ax-border-b ax-border-solid ax-border-line-border tabular:ax-border-0';
+const HEAD = 'ax-break-words ax-align-top ax-px-sm ax-py-sm ax-text-meta ax-font-normal ax-text-fg-muted';
+// No lines: columns and rows are told apart by space, and stacked rows by 24px between them.
+const BODY = 'stacked:ax-flex stacked:ax-flex-col stacked:ax-gap-xl';
+const ROW = 'stacked:ax-block';
 const CELL =
-  'ax-break-words ax-align-top ax-px-sm ax-border-solid ax-border-line-border ' +
-  'stacked:ax-flex stacked:ax-items-baseline stacked:ax-gap-sm stacked:ax-py-xs stacked:ax-border-0 tabular:ax-py-sm tabular:ax-border-0 tabular:ax-border-b';
+  'ax-break-words ax-align-top ax-px-sm ' +
+  'stacked:ax-flex stacked:ax-items-baseline stacked:ax-gap-sm stacked:ax-py-xs tabular:ax-py-sm';
 
 const labelled = <R,>(c: DataTableColumn<R>, i: number): boolean => i > 0 && !c.hideHeader && !c.grow;
 
@@ -92,7 +91,7 @@ export function DataTable<R>({ caption, hideCaption, stack = 'narrow', columns, 
               ))}
             </tr>
           </thead>
-          <tbody role="rowgroup" className="stacked:ax-block">
+          <tbody role="rowgroup" className={BODY}>
             {rows.map((row) => (
               <tr key={rowKey(row)} role="row" className={ROW}>
                 {columns.map((c, i) => (

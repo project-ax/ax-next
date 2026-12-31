@@ -639,20 +639,18 @@ Source: `src/components/Timestamp.tsx`. Stories (`Components/Timestamp`): Defaul
 
 Decorative by default (the name is almost always printed next to it); label makes it an image named by `name`.
 
-Source: `src/components/Avatar.tsx`. Stories (`Components/Avatar`): Default, Sizes, ShapesAndTones, LongName.
+Source: `src/components/Avatar.tsx`. Stories (`Components/Avatar`): Default, Sizes, Shapes, LongName.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
 | `name` | required | `string` |  |
 | `size` | optional | `"xs" \| "sm" \| "md" \| "lg"` |  |
 | `shape` | optional | `"square" \| "round"` |  |
-| `tone` | optional | `"neutral" \| "brand"` |  |
 | `label` | optional | `boolean` |  |
 
 ### KeyValueList
 
 The dt keeps its min-content (longest word) but wraps between words and shrinks; the dd may break anywhere.
-ax-border-0 first: preflight is off, so a style without a reset width would draw a 3px box on every side.
 A <dl> of label/value pairs. Each pair is wrapped in a div (valid inside dl). Long values wrap instead of overflowing.
 
 Source: `src/components/KeyValueList.tsx`. Stories (`Components/KeyValueList`): Rows, Stacked, LongValue.
@@ -664,8 +662,8 @@ Source: `src/components/KeyValueList.tsx`. Stories (`Components/KeyValueList`): 
 
 ### Card
 
-One look: raised surface, panel radius, panel elevation. flush drops the padding so a List can run edge to edge
-(overflow-hidden then clips the rows to the rounded corners).
+A group of things, told apart from its neighbours by space alone: it draws no box. flush drops the space above and
+below too. It never clips, so a list's highlight may stick out of it on both sides.
 
 Source: `src/components/Card.tsx`. Stories (`Components/Card`): Default, Flush, WithInsetBlock.
 
@@ -705,8 +703,10 @@ Source: `src/components/InsetBlock.tsx`. Stories (`Components/InsetBlock`): Quot
 
 ### List
 
-List owns the dividers: divide-y is a sibling selector (`> * ~ *`), so rows 2..n get a top border and the last row
-never has one after it. role="list" because Safari/VoiceOver drops list semantics from a ul with list-style none.
+No lines between rows. The list reaches 12px past its column on both sides and each row pads as much, so a row's words
+line up with the heading above and its highlight starts before them and ends after them. Whatever clips or scrolls a
+list needs those 12px inside it. role="list" because Safari/VoiceOver drops list semantics from a ul with list-style
+none.
 
 Source: `src/components/List.tsx`. Stories (`Components/List`): Basic, WithLeadingAvatar, WithStatusMark, Openable, OpenableWithTrailingSwitch, Expandable, Compact, LongTitle, LongTitleWideTrailing, LongTitleSmallTrailing, ContentSized, WithBelowNotice.
 

@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
+import { cx } from '../internal/cx.js';
 import { NoticeView } from '../internal/NoticeView.js';
+import { OVERLAY_PANEL } from '../internal/overlay.js';
 import type { NoticeTone } from './Notice.js';
 
 export type ToastTone = NoticeTone;
@@ -102,8 +104,8 @@ export function ToastRegion() {
         className="ax-pointer-events-none ax-fixed ax-right-lg ax-top-lg ax-z-50 ax-flex ax-w-full ax-max-w-narrow ax-flex-col ax-gap-md"
       >
         {list.map((t) => (
-          <div key={t.id} className="ax-pointer-events-auto ax-rounded-md ax-bg-canvas ax-shadow-overlay">
-            <NoticeView tone={t.tone} title={t.title} onDismiss={() => dismiss(t.id)}>
+          <div key={t.id} className={cx('ax-pointer-events-auto', OVERLAY_PANEL)}>
+            <NoticeView bare tone={t.tone} title={t.title} onDismiss={() => dismiss(t.id)}>
               {t.description}
             </NoticeView>
           </div>

@@ -33,7 +33,6 @@ export interface SidebarMenuProps {
   tooltip?: { label: string; repeatsName: boolean } | undefined;
   /** The return-focus data attribute's name, set (empty) on the trigger. */
   openerAttr?: string | undefined;
-  avatarTone?: 'brand' | 'neutral' | undefined;
   /** The sidebar's icon rail: the avatar alone. */
   collapsed: boolean;
   /** Shown above the items. */
@@ -63,12 +62,12 @@ const GLYPH = 'ax-h-lg ax-w-lg ax-shrink-0 ax-text-fg-muted';
 export const SidebarMenu = defineComposite({
   name: 'SidebarMenu',
   purpose: 'A sidebar menu with an avatar-led trigger: avatar, wrapping name, optional second line and mark; the avatar alone in the rail.',
-  render: ({ name, secondary, mark, label, tooltip, openerAttr, avatarTone, collapsed, header, children }: SidebarMenuProps) => {
+  render: ({ name, secondary, mark, label, tooltip, openerAttr, collapsed, header, children }: SidebarMenuProps) => {
     const attrs = {
       ...(label !== undefined ? { 'aria-label': label } : {}),
       ...(openerAttr !== undefined ? { [openerAttr]: '' } : {}),
     };
-    const avatar = <Avatar name={name} size="md" {...(avatarTone ? { tone: avatarTone } : {})} />;
+    const avatar = <Avatar name={name} size="md" />;
     const nameSpan = <span className={NAME}>{name}</span>;
     const button = collapsed ? (
       <button type="button" className={`${BUTTON} ${RAIL}`} {...attrs}>

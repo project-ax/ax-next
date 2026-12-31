@@ -28,7 +28,7 @@ export interface SkillTagsProps {
 }
 
 const LIST = '-ax-m-xs ax-relative ax-flex ax-max-h-composer ax-min-w-none ax-flex-wrap ax-gap-sm ax-overflow-y-auto ax-p-xs';
-const TAG = 'ax-flex ax-min-w-none ax-max-w-full ax-items-center ax-gap-sm ax-rounded-md ax-ring-1 ax-ring-line-border ax-ps-sm ax-font-sans ax-text-subheading ax-text-fg';
+const TAG = 'ax-flex ax-min-w-none ax-max-w-full ax-items-center ax-gap-sm ax-rounded-md ax-bg-muted/90 ax-ps-sm ax-font-sans ax-text-subheading ax-text-fg';
 
 export const SkillTags = defineComposite({
   name: 'SkillTags',

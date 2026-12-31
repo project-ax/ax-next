@@ -103,10 +103,13 @@ describe('MemorySurface', () => {
     render(<CompactSurfaceContext.Provider value={compact}>
       <MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />
     </CompactSurfaceContext.Provider>);
-    // The kind badge keeps its distinction: a preference is the info tone, a fact the plain one.
-    expect((await screen.findByText('Preference')).parentElement).toHaveClass('ax-bg-status-info-soft');
+    // The word alone tells the kinds apart: neither needs anybody, so both badges are muted words with no fill.
+    await screen.findByText('Preference');
     expect(screen.getAllByText('Fact')).toHaveLength(3);
-    for (const fact of screen.getAllByText('Fact')) expect(fact.parentElement).toHaveClass('ax-bg-surface-raised');
+    for (const kind of [screen.getByText('Preference'), ...screen.getAllByText('Fact')]) {
+      expect(kind.parentElement).toHaveClass('ax-text-fg-muted');
+      expect(kind.parentElement!.className).not.toMatch(/ax-bg-/);
+    }
     expect(screen.getByText('Saved by a person')).toBeInTheDocument();
     expect(screen.getByText('Agent note')).toBeInTheDocument();
     expect(screen.getByText('Older memory')).toBeInTheDocument();

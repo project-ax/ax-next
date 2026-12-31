@@ -5,16 +5,16 @@
  * one hangs out of its drawing and word evenly, so the first icon starts where the reply's text does at every width, and
  * the row is no taller than its icons.
  *
- * QUIET. The package's `IconButton` draws a quiet button's icon in the colour of text, takes no word beside it, and is
- * wider than these can be when they stand close together. So the button is drawn here: grey, the word in the same grey,
- * and with a background while the pointer is on it or while what it opens is open. On a phone it is as tall as any
- * other target. The tooltip is the package's.
+ * QUIET. The package's `IconButton` takes no word beside its icon, and is wider than these can be when they stand close
+ * together. So the button is drawn here, in that one's look: grey, the word in the same grey, and with a background
+ * while the pointer is on it or while what it opens is open. Grey is too faint on that background, so the two go to the
+ * colour of text then. On a phone it is as tall as any other target. The tooltip is the package's.
  *
  * It can be a popover's trigger: whatever else it is given goes to its button.
  */
 import type { Ref } from 'react';
 import { Brain, Check, Copy, type LucideIcon } from 'lucide-react';
-import { defineComposite, Text, Tooltip } from '@project-ax/ui';
+import { defineComposite, Tooltip } from '@project-ax/ui';
 
 const ICONS = { copy: Copy, copied: Check, memories: Brain } satisfies Record<string, LucideIcon>;
 
@@ -22,8 +22,8 @@ const ICONS = { copy: Copy, copied: Check, memories: Brain } satisfies Record<st
 const BUTTON =
   'ax-box-border ax-flex ax-shrink-0 ax-items-center ax-gap-xs ax-whitespace-nowrap ax-rounded-md ax-border-none enabled:ax-bg-transparent ' +
   '-ax-mx-sm ax-px-sm ax-py-sm max-md:-ax-mx-md max-md:ax-min-h-touch max-md:ax-px-md ' +
-  'ax-text-fg-muted ax-cursor-pointer motion-safe:ax-transition-colors motion-safe:ax-duration-fast ' +
-  'enabled:hover:ax-bg-muted enabled:aria-expanded:ax-bg-muted ' +
+  'ax-text-fg-muted ax-font-sans ax-text-caption ax-cursor-pointer motion-safe:ax-transition motion-safe:ax-duration-fast motion-safe:active:ax-scale-press ' +
+  'enabled:hover:ax-bg-fill enabled:hover:ax-text-fg enabled:aria-expanded:ax-bg-fill enabled:aria-expanded:ax-text-fg ' +
   'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
 
 export interface ReplyIconProps {
@@ -47,11 +47,7 @@ export const ReplyIcon = defineComposite({
         <Tooltip label={label} repeatsName>
           <button type="button" {...button} aria-label={label} className={BUTTON}>
             <Drawing aria-hidden="true" className="ax-h-lg ax-w-lg ax-shrink-0" />
-            {word !== undefined && (
-              <Text role="meta" inline>
-                {word}
-              </Text>
-            )}
+            {word !== undefined && <span>{word}</span>}
           </button>
         </Tooltip>
       </span>

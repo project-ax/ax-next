@@ -12,7 +12,7 @@ export interface FileTileProps {
   // Untrusted text (a filename off someone's disk, an artifact title): only ever a text child and the title attribute.
   // Clamp a pathological length before it gets here: CSS truncation doesn't shorten what a screen reader reads.
   name: string;
-  // card: a full-width bordered tile. row: borderless, renders its own `li`, so it goes straight inside a `List`.
+  // card: a full-width filled tile. row: no fill, renders its own `li`, so it goes straight inside a `List`.
   // chip: inline, two lines, capped at 280px (or its container).
   variant: FileTileVariant;
   // Bytes, shown first on the second line ("1.2 KB · detail").
@@ -42,18 +42,28 @@ export interface FileTileProps {
 }
 
 const BOX: Record<FileTileVariant, string> = {
-  card: 'ax-flex ax-w-full ax-gap-md ax-rounded-lg ax-border ax-border-solid ax-bg-surface-raised ax-p-md',
-  row: 'ax-flex ax-min-h-touch ax-gap-md ax-rounded-md ax-px-sm ax-py-sm',
-  chip: 'ax-inline-flex ax-max-w-file-chip ax-min-h-touch ax-gap-sm ax-rounded-md ax-border ax-border-solid ax-bg-surface-raised ax-px-sm ax-py-xs ax-align-middle',
+  card: 'ax-flex ax-w-full ax-gap-md ax-rounded-lg ax-border ax-border-solid ax-bg-muted ax-p-md',
+  row: 'ax-flex ax-min-h-touch ax-gap-md ax-rounded-md ax-px-md ax-py-sm',
+  chip: 'ax-inline-flex ax-max-w-file-chip ax-min-h-touch ax-gap-sm ax-rounded-md ax-border ax-border-solid ax-bg-muted ax-px-sm ax-py-xs ax-align-middle',
 };
 
 // A card with a preview stacks the image over the name, and caps its width so a picture doesn't fill a wide column.
 const PREVIEW_BOX =
-  'ax-flex ax-flex-col ax-w-full ax-max-w-file-preview ax-gap-sm ax-rounded-lg ax-border ax-border-solid ax-bg-surface-raised ax-p-sm';
+  'ax-flex ax-flex-col ax-w-full ax-max-w-file-preview ax-gap-sm ax-rounded-lg ax-border ax-border-solid ax-bg-muted ax-p-sm';
 
+// Transparent: high contrast, which drops the fill, shows it.
 const BORDER: Record<'idle' | 'failed', string> = {
-  idle: 'ax-border-line-border',
+  idle: 'ax-border-transparent',
   failed: 'ax-border-status-danger',
+};
+
+// Pointed at, a tile that opens gets a fill, and its second line (a `group-hover` below) takes the text colour: muted
+// words are too faint on one. So are the danger words of a failed tile, which gets their own tint instead. A row takes
+// its list's highlight, on which neither is.
+const OPENS: Record<'idle' | 'failed' | 'row', string> = {
+  idle: 'ax-group ax-transition-colors ax-duration-fast hover:ax-bg-fill-hover',
+  failed: 'ax-transition-colors ax-duration-fast hover:ax-bg-status-danger-soft',
+  row: 'ax-transition-colors ax-duration-fast hover:ax-bg-hover',
 };
 
 const ICON_BOX: Record<FileTileVariant, string> = {
@@ -139,6 +149,7 @@ export function FileTile({
   const working = status === 'working';
   const meta = [size === undefined ? null : formatFileSize(size), detail].filter(Boolean).join(' · ');
   const preview = variant === 'card' && previewUrl !== undefined;
+  const opens = onOpen !== undefined && !working;
 
   const image = (fit: 'cover' | 'contain') => (
     <img
@@ -193,7 +204,7 @@ export function FileTile({
         id={metaId}
         data-part="meta"
         {...(status !== undefined ? { role: 'status' } : {})}
-        className={cx('ax-block', META_TEXT[variant], META_TONE[tone])}
+        className={cx('ax-block', META_TEXT[variant], META_TONE[tone], opens && variant !== 'row' && tone === 'idle' && 'group-hover:ax-text-fg')}
       >
         {meta}
       </span>
@@ -218,7 +229,7 @@ export function FileTile({
   const frame = cx(
     'ax-relative ax-isolate ax-box-border ax-font-sans',
     variant !== 'row' && BORDER[tone],
-    onOpen && !working && 'hover:ax-bg-muted',
+    opens && OPENS[variant === 'row' ? 'row' : tone],
   );
 
   const box = preview ? (

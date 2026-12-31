@@ -27,7 +27,7 @@ export interface SelectProps extends FieldBaseProps {
 // TextField's box, drawn on the select itself, with room at the end for the chevron. Native appearance off, so the
 // chevron is ours and looks the same in every browser; the native picker (and a phone's wheel) still opens.
 const SELECT =
-  'ax-box-border ax-m-none ax-block ax-w-full ax-min-w-none ax-appearance-none ax-rounded-sm ax-border ax-border-solid ' +
+  'ax-box-border ax-m-none ax-block ax-w-full ax-min-w-none ax-appearance-none ax-rounded-md ax-border ax-border-solid ' +
   'ax-bg-surface-raised ax-pl-md ax-pr-section ax-min-h-touch md:ax-min-h-control-md ax-text-body ax-text-fg ax-font-sans ' +
   `${FOCUS_RING} ` +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';

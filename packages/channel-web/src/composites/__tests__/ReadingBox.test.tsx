@@ -24,6 +24,12 @@ describe('ReadingBox', () => {
     expect(screen.queryByText('Scroll to read all of it.')).toBeNull();
   });
 
+  it('has the background of the package\u2019s quoted words', () => {
+    draw();
+    const box = screen.getByRole('group', { name: 'How to do it' }).parentElement!;
+    expect(box.className).toMatch(/(^| )ax-bg-muted/);
+  });
+
   it('is reached by Tab, to scroll it, and says there is more when there is', () => {
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(320);

@@ -28,7 +28,7 @@ export interface TextAreaProps extends FieldBaseProps {
 // TextField's box, drawn on the textarea itself: nothing else sits inside it. Resizes vertically only, so it never
 // pushes the page sideways.
 const AREA =
-  'ax-box-border ax-m-none ax-block ax-w-full ax-min-w-none ax-resize-y ax-rounded-sm ax-border ax-border-solid ' +
+  'ax-box-border ax-m-none ax-block ax-w-full ax-min-w-none ax-resize-y ax-rounded-md ax-border ax-border-solid ' +
   'ax-bg-surface-raised ax-px-md ax-py-sm ax-text-body ax-text-fg placeholder:ax-text-fg-muted ' +
   `${FOCUS_RING} ` +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';

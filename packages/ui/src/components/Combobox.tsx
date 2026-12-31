@@ -6,6 +6,7 @@ import type { ReactNode, Ref } from 'react';
 import { cx } from '../internal/cx.js';
 import { controlBorder, FieldFrame } from '../internal/FieldFrame.js';
 import type { FieldBaseProps } from '../internal/FieldFrame.js';
+import { OVERLAY_PANEL } from '../internal/overlay.js';
 import { ScrollLock } from '../internal/scroll-lock.js';
 import { FOCUS_RING } from '../internal/focus.js';
 
@@ -55,17 +56,18 @@ export interface ComboboxProps extends FieldBaseProps {
 // Select's box, as a button: the chosen label (or the placeholder), then the chevron at the end.
 const TRIGGER =
   'ax-box-border ax-m-none ax-flex ax-w-full ax-min-w-none ax-cursor-pointer ax-items-center ax-justify-between ax-gap-sm ' +
-  'ax-rounded-sm ax-border ax-border-solid ax-bg-surface-raised ax-px-md ax-py-xs ax-min-h-touch md:ax-min-h-control-md ' +
+  'ax-rounded-md ax-border ax-border-solid ax-bg-surface-raised ax-px-md ax-py-xs ax-min-h-touch md:ax-min-h-control-md ' +
   'ax-text-left ax-text-body ax-font-sans ' +
   `${FOCUS_RING} ` +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 const CHEVRON = 'ax-h-lg ax-w-lg ax-shrink-0 ax-text-fg-muted';
 // At least the trigger's width, never wider than a phone allows; capped in height, with the list scrolling under the
 // search box (preset maxHeight.popover).
-const CONTENT =
+const CONTENT = cx(
+  OVERLAY_PANEL,
   'ax-z-50 ax-box-border ax-flex ax-max-h-popover ax-min-w-popover-trigger ax-max-w-narrow ax-flex-col ax-overflow-hidden ' +
-  'ax-rounded-md ax-border ax-border-solid ax-border-line-border ax-bg-overlay ax-shadow-overlay ax-font-sans ax-text-fg ' +
-  'focus:ax-outline-none';
+    'ax-font-sans ax-text-fg focus:ax-outline-none',
+);
 // relative: holds cmdk's visually hidden label.
 const ROOT = 'ax-relative ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-outline-none';
 const SEARCH_ROW =
@@ -81,7 +83,7 @@ const LIST = 'ax-min-h-none ax-flex-1 ax-overflow-y-auto ax-overflow-x-hidden ax
 // stays in the search box, so the highlight is the only sign of what Enter picks: `fill`, as Menu's, plus an inset ring
 // (the fill is faint, and repainted away under forced colours).
 const ITEM =
-  'ax-group ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-sm ax-px-sm ax-py-xs ' +
+  'ax-group ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-md ax-px-sm ax-py-xs ' +
   'ax-min-h-touch md:ax-min-h-control-sm ax-text-body ax-text-fg aria-selected:ax-bg-fill ' +
   'aria-selected:ax-outline aria-selected:ax-outline-2 aria-selected:ax-outline-offset-inset aria-selected:ax-outline-line-ring';
 // Every package-rendered string: isolated (bdi) and allowed to wrap. Labels carry untrusted text (people's names,

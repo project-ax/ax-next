@@ -78,7 +78,7 @@ test('components-list--long-title stays inside its 390px box', async ({ page }) 
   const title = page.getByRole('button', { name: /^Quarterly finance export/ });
   expect(await title.evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
   const remove = (await page.getByRole('button', { name: /^Remove Quarterly/ }).boundingBox())!;
-  expect(remove.width).toBeGreaterThanOrEqual(36);
+  expect(remove.width).toBeGreaterThanOrEqual(30);
 });
 
 // The switch follows the row's own width: the window stays at 1200px and only the box around the list changes.
@@ -103,7 +103,7 @@ test('components-list: controls that leave the name no room go under it, small o
           return {
             place: t.top >= words.bottom ? 'below' : t.left >= words.right ? 'beside' : 'overlapping',
             // How far the last control ends from the row's own end padding (or its chevron), and how much width the words have.
-            fromEnd: Math.round((chevron ? chevron.getBoundingClientRect().left - 12 : li.getBoundingClientRect().right - 8) - button.right),
+            fromEnd: Math.round((chevron ? chevron.getBoundingClientRect().left - 12 : li.getBoundingClientRect().right - 12) - button.right),
             words: Math.round(words.width),
             // The leading part is level with the words, not with the words and the controls under them.
             drift: leading ? Math.abs(Math.round(leading.top + leading.height / 2 - (words.top + words.height / 2))) : null,
@@ -112,7 +112,7 @@ test('components-list: controls that leave the name no room go under it, small o
       };
     }, width);
   };
-  // At 400px the name would get about 136px: not enough for a long one, as in the Apps list on a 440px phone.
+  // At 400px the name would get about 128px: not enough for a long one.
   for (const width of [280, 320, 390, 400]) {
     const { sideways, rows } = await look('long-title-wide-trailing', 'Wide controls', width);
     expect.soft(sideways, `wide controls at ${width}`).toBeLessThanOrEqual(0);
@@ -131,10 +131,10 @@ test('components-list: controls that leave the name no room go under it, small o
     expect.soft(rows.map((r) => r.place), `small controls at ${width}`).toEqual(['beside', 'beside', 'beside']);
     for (const r of rows) expect.soft(r.words, `small controls at ${width}`).toBeGreaterThanOrEqual(144);
   }
-  // A card on a 390px phone: an avatar and a badge together no longer leave the name its room.
-  const card = await look('long-title-small-trailing', 'Small controls', 326);
-  expect.soft(card.sideways).toBeLessThanOrEqual(0);
-  expect.soft(card.rows.map((r) => r.place)).toEqual(['beside', 'below', 'beside']);
+  // In a narrower place, an avatar and a badge together no longer leave the name its room.
+  const narrow = await look('long-title-small-trailing', 'Small controls', 326);
+  expect.soft(narrow.sideways).toBeLessThanOrEqual(0);
+  expect.soft(narrow.rows.map((r) => r.place)).toEqual(['beside', 'below', 'beside']);
 });
 
 // A box sized by its content ignores a flex-basis, so it could give a short name no room and send its controls below.
@@ -168,8 +168,8 @@ test('components-list--with-below-notice lines `below` up with the title', async
   expect(empty).toBe(0);
 });
 
-// List owns the dividers: a top border on rows 2..n only, nothing on the first row's top or the last row's bottom.
-test('components-list--basic draws dividers between rows only', async ({ page }) => {
+// Rows are told apart by space, not lines.
+test('components-list--basic draws no line on any row', async ({ page }) => {
   await page.goto('/iframe.html?id=components-list--basic&viewMode=story');
   await page.getByRole('list', { name: 'Connectors' }).waitFor();
   const widths = await page.locator('#storybook-root li').evaluateAll((lis) =>
@@ -178,7 +178,7 @@ test('components-list--basic draws dividers between rows only', async ({ page })
       return [s.borderTopWidth, s.borderBottomWidth, s.borderLeftWidth, s.borderRightWidth].join(' ');
     }),
   );
-  expect(widths).toEqual(['0px 0px 0px 0px', '1px 0px 0px 0px', '1px 0px 0px 0px']);
+  expect(widths).toEqual(['0px 0px 0px 0px', '0px 0px 0px 0px', '0px 0px 0px 0px']);
 });
 
 // Review Focus 3: the row opens from anywhere on it, but never from its own trailing controls.
@@ -401,7 +401,7 @@ test('components-nav--long-label stays inside the sidebar', async ({ page }) => 
   }
   expect(await aside.getByTitle(LONG_NAV).evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
   const menu = (await aside.getByRole('button', { name: `Options for ${LONG_NAV}` }).boundingBox())!;
-  expect(menu.width).toBeGreaterThanOrEqual(36);
+  expect(menu.width).toBeGreaterThanOrEqual(28);
 });
 
 // A click on a row's trailing menu never selects the row; a click on the row itself does.
@@ -417,7 +417,7 @@ test('components-nav--in-sidebar: a trailing click never selects', async ({ page
 });
 
 // At md+ a row's menu is transparent until its row is hovered, focus is inside the row, or the menu is open (Radix
-// marks an open trigger data-state="open"). Rows are 40px, compact rows 36px.
+// marks an open trigger data-state="open"). Rows are 34px, compact rows 28px.
 test('components-nav--in-sidebar: the row menu shows on hover, focus within or an open menu', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await page.goto('/iframe.html?id=components-nav--in-sidebar&viewMode=story');
@@ -442,8 +442,8 @@ test('components-nav--in-sidebar: the row menu shows on hover, focus within or a
   await release.evaluate((n) => n.setAttribute('data-state', 'open'));
   expect(await opacity(release)).toBe('1');
 
-  expect((await page.getByRole('button', { name: 'Tasks', exact: true }).boundingBox())!.height).toBe(40);
-  expect((await page.getByRole('button', { name: 'Quarterly planning', exact: true }).boundingBox())!.height).toBe(36);
+  expect((await page.getByRole('button', { name: 'Tasks', exact: true }).boundingBox())!.height).toBe(34);
+  expect((await page.getByRole('button', { name: 'Quarterly planning', exact: true }).boundingBox())!.height).toBe(28);
 });
 
 // Below md the rows are 44px touch targets (here in AppShell's drawer at phone width).
@@ -838,9 +838,8 @@ for (const [story, viewport] of [
   });
 }
 
-// The highlighted item in an overlay is the keyboard's place. Its fill differs from the overlay by hue alone in dark
-// (accent-soft on the overlay, ratio ~1.01) and is repainted away under forced colours, so it also carries an inset ring;
-// no other item does.
+// The highlighted item in an overlay is the keyboard's place. Its fill is close to the overlay's own colour and is
+// repainted away under forced colours, so it also carries an inset ring; no other item does.
 for (const forcedColors of ['none', 'active'] as const) {
   test(`the highlighted Menu item and Combobox option carry a ring (forced colours ${forcedColors})`, async ({ page }) => {
     await page.emulateMedia({ forcedColors, colorScheme: 'dark' });

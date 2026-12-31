@@ -271,6 +271,34 @@ describe('RadioGroup', () => {
     expect(description(radio('Once'))).toBe('Runs one time.');
   });
 
+  // As ToggleGroup: the fill, the weight and, in high contrast, which drops the fill, the outline.
+  it('segmented: the picked option is a stronger fill and medium weight, the others plain words', () => {
+    render(<RadioGroup label="Kind of task" value="once" onChange={() => {}} options={KINDS} appearance="segmented" />);
+    const cls = radio('Once').nextElementSibling!.className.split(' ');
+    expect(cls).toEqual(
+      expect.arrayContaining([
+        ...['ax-bg-transparent', 'ax-text-fg', 'hover:ax-bg-fill', 'ax-border-solid', 'ax-border-transparent'],
+        ...['peer-checked:ax-bg-fill-hover', 'peer-checked:ax-text-body-strong'],
+        ...['forced-colors:ax-border-system-canvas', 'forced-colors:peer-checked:ax-border-2', 'forced-colors:peer-checked:ax-border-system-text'],
+      ]),
+    );
+    expect(cls.filter((c) => /accent|ax-border-line/.test(c))).toEqual([]);
+  });
+
+  // Muted words on a fill are under 4.5:1 in dark, so they are muted only while there is none behind them.
+  it('segmented: a description is not muted on a fill', () => {
+    const options = [
+      { value: 'a', label: 'A', description: 'The first.' },
+      { value: 'b', label: 'B', description: 'The second.' },
+    ] as const;
+    render(<RadioGroup label="Which" value="a" onChange={() => {}} options={options} appearance="segmented" />);
+    const cls = (words: string) => screen.getByText(words).parentElement!.className.split(' ');
+    expect(cls('The first.')).toContain('ax-text-fg');
+    expect(cls('The first.')).not.toContain('ax-text-fg-muted');
+    expect(cls('The second.')).toEqual(expect.arrayContaining(['ax-text-fg-muted', 'group-hover:ax-text-fg']));
+    expect(radio('B').closest('label')!.className.split(' ')).toContain('ax-group');
+  });
+
   it('option labels are inert, isolated text, and descriptions describe their radio (Review Focus 4)', () => {
     const hostile = '<img src=x onerror=alert(1)>';
     const rlo = '‮gnp.exe';

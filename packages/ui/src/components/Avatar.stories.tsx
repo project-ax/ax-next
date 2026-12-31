@@ -1,6 +1,5 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
 import { Inline } from '../layout/Inline.js';
-import { Stack } from '../layout/Stack.js';
 import { Avatar } from './Avatar.js';
 
 const meta = {
@@ -25,18 +24,12 @@ export const Sizes: Story = {
   ),
 };
 
-export const ShapesAndTones: Story = {
+export const Shapes: Story = {
   render: () => (
-    <Stack gap="md" align="start">
-      <Inline gap="md" align="center">
-        <Avatar name="Quill Bot" shape="square" tone="brand" size="lg" />
-        <Avatar name="Quill Bot" shape="round" tone="brand" size="lg" />
-      </Inline>
-      <Inline gap="md" align="center">
-        <Avatar name="Vinay Pulim" shape="square" tone="neutral" size="lg" />
-        <Avatar name="Vinay Pulim" shape="round" tone="neutral" size="lg" />
-      </Inline>
-    </Stack>
+    <Inline gap="md" align="center">
+      <Avatar name="Quill Bot" shape="square" size="lg" />
+      <Avatar name="Quill Bot" shape="round" size="lg" />
+    </Inline>
   ),
 };
 

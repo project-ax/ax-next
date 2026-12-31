@@ -333,7 +333,7 @@ export const axPreset: Config = {
       },
       // ListRow's stretched primary action needs an empty ::after: Tailwind's after: variant reads --tw-content, which
       // only the base layer sets, and this package emits utilities only. Its focus ring is drawn inside that layer
-      // (negative offset) so a flush Card's overflow-hidden can't clip it.
+      // (negative offset) so a scroller around the row can't clip it.
       content: { empty: "''" },
       outlineOffset: { inset: '-2px' },
       // A CodeBlock diff row hangs its wrapped lines under its text. Its start padding holds the xs gutter plus the

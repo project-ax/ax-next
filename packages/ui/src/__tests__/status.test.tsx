@@ -41,12 +41,18 @@ describe('StatusBadge', () => {
     return f;
   };
 
-  it('tone classes follow the ladder: success fill === neutral fill, warning fill !== success fill', () => {
-    expect(badgeFill('success')).toBeTruthy();
-    expect(badgeFill('success')).toBe(badgeFill('neutral'));
-    expect(badgeFill('warning')).not.toBe(badgeFill('success'));
-    expect(badgeFill('danger')).not.toBe(badgeFill('warning'));
-    expect(badgeFill('info')).not.toBe(badgeFill('success'));
+  it('only warning and danger have a fill, each its own', () => {
+    for (const tone of ['neutral', 'info', 'success'] as const) expect(badgeFill(tone), tone).toBeUndefined();
+    expect(badgeFill('warning')).toBe('ax-bg-status-warning-soft');
+    expect(badgeFill('danger')).toBe('ax-bg-status-danger-soft');
+  });
+
+  it('a quiet badge is muted words', () => {
+    for (const tone of ['neutral', 'info', 'success'] as const) {
+      const { container, unmount } = render(<StatusBadge tone={tone}>x</StatusBadge>);
+      expect(container.firstElementChild!.className.split(' '), tone).toContain('ax-text-fg-muted');
+      unmount();
+    }
   });
 
   it('dot renders a StatusMark of the same tone, and none by default', () => {

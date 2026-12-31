@@ -297,7 +297,7 @@ describe('ConfirmAction', () => {
   it('trigger: a Button by default (secondary), an IconButton with label and icon when iconOnly (quiet)', () => {
     renderTrigger();
     expect(trigger().textContent).toBe('Remove');
-    expect(trigger().className).toContain('ax-bg-surface-raised');
+    expect(trigger().className.split(' ')).toContain('ax-bg-fill');
     expect(trigger().getAttribute('aria-haspopup')).toBe('dialog');
     cleanup();
     renderTrigger({ trigger: { label: 'Remove', icon: Trash2, iconOnly: true } });

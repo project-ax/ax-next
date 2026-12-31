@@ -34,19 +34,23 @@ export interface ButtonBaseProps
 
 const BASE =
   'ax-relative ax-inline-flex ax-items-center ax-justify-center ax-shrink-0 ax-whitespace-nowrap ax-rounded-md ax-border ax-border-solid ax-text-subheading ax-font-sans ' +
-  'ax-min-h-touch ax-min-w-touch md:ax-min-h-none md:ax-min-w-none ax-transition-colors ax-duration-fast ' +
+  'ax-min-h-touch ax-min-w-touch md:ax-min-h-none md:ax-min-w-none ax-transition ax-duration-fast ' +
   `${FOCUS_RING} ` +
   'disabled:ax-pointer-events-none';
+// Gives a little under the finger. Only a button a press would do something to, and never when less motion is asked for.
+const PRESS = 'motion-safe:active:ax-scale-press';
 
+// Every border is there and transparent: high contrast, which drops the fills, shows it. Words are muted only while there
+// is no fill behind them, where they would be too faint.
 const INTENT: Record<ButtonBaseIntent, string> = {
   primary: 'ax-border-transparent ax-bg-action ax-text-fg-inverse hover:ax-bg-action-hover',
-  secondary: 'ax-border-line-border ax-bg-surface-raised ax-text-fg hover:ax-bg-muted',
-  quiet: 'ax-border-transparent ax-bg-transparent ax-text-fg hover:ax-bg-muted',
+  secondary: 'ax-border-transparent ax-bg-fill ax-text-fg hover:ax-bg-fill-hover',
+  quiet: 'ax-border-transparent ax-bg-transparent ax-text-fg-muted hover:ax-bg-fill hover:ax-text-fg',
 };
 
 const DANGER: Record<ButtonBaseIntent, string> = {
   primary: 'ax-border-transparent ax-bg-status-danger ax-text-status-danger-fg hover:ax-bg-status-danger-hover',
-  secondary: 'ax-border-line-border ax-bg-surface-raised ax-text-status-danger hover:ax-bg-status-danger-soft',
+  secondary: 'ax-border-transparent ax-bg-fill ax-text-status-danger hover:ax-bg-status-danger-soft',
   quiet: 'ax-border-transparent ax-bg-transparent ax-text-status-danger hover:ax-bg-status-danger-soft',
 };
 
@@ -69,7 +73,7 @@ const GLYPH = 'ax-h-lg ax-w-lg ax-shrink-0';
 // Internal: the idle look of a button, for a link or other element that must look like one (PageHeader's link back).
 // The glyph class goes on its icon.
 export function buttonLookClass(intent: ButtonBaseIntent, size: ButtonBaseSize): string {
-  return cx(BASE, INTENT[intent], SIZE[size], SPACING_IDLE);
+  return cx(BASE, PRESS, INTENT[intent], SIZE[size], SPACING_IDLE);
 }
 export const BUTTON_GLYPH = GLYPH;
 
@@ -107,6 +111,7 @@ export function ButtonBase({
     iconOnly ? ICON_ONLY_SIZE[size] : SIZE[size],
     iconOnly ? 'ax-gap-sm' : busy && !spinnerInIconSlot ? SPACING_BUSY_NO_ICON : SPACING_IDLE,
     (disabled || softDisabled) && 'ax-opacity-50',
+    !(busy || disabled || softDisabled) && PRESS,
     href !== undefined && LINK,
   );
   // With an icon the spinner takes the icon's slot; without one it sits in flow with tighter padding (SPACING_BUSY_NO_ICON).

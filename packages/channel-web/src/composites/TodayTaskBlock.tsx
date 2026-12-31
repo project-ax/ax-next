@@ -4,8 +4,8 @@
  * "Task · {agent}". Under the heading: the claim, the body line and the held ask, then the caller's actions, then the
  * approvals raised during its check-ins, indented under the name.
  *
- * A labelled group, not a `<section>`: a labelled section is a region landmark, and Today can hold many blocks. The
- * row's divider is still the list's (no border here). The group is where `returnFocusToConsentRegion` starts walking up
+ * A labelled group, not a `<section>`: a labelled section is a region landmark, and Today can hold many blocks. It pads
+ * its sides as the list's other rows do. The group is where `returnFocusToConsentRegion` starts walking up
  * from, so it takes the caller's ref.
  *
  * AGENT-WRITTEN TEXT IS DRAWN AS TEXT. The name, the body and the held ask were written by a model or a person; the
@@ -104,7 +104,12 @@ export const TodayTaskBlock = defineComposite({
           )}
           {children}
         </div>
-        {approvals !== undefined && <div className="ax-min-w-none ax-pl-xl">{approvals}</div>}
+        {/* The block's own side padding, then the indent: a List reaches past its column, into the padding. */}
+        {approvals !== undefined && (
+          <div className="ax-min-w-none ax-px-md">
+            <div className="ax-pl-xl">{approvals}</div>
+          </div>
+        )}
       </div>
     </li>
   ),

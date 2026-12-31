@@ -388,6 +388,12 @@ describe('composites.css', () => {
     expect(cascadeHazards(later('.b'), composites, new Set())).toEqual([]);
     expect(cascadeHazards(later('.b:focus-visible'), composites, new Set())).toHaveLength(1);
     expect(cascadeHazards(later('.b:has(:checked)'), composites, new Set())).toHaveLength(1);
+    // The other way round: a plain rule repeated later still loses to a more specific one, wherever that sits.
+    const plain = postcss.parse('.a { outline-color: red }');
+    const laterThanPlain = postcss.parse(
+      '.a { outline-color: red } @media (forced-colors: active) { .b:focus-visible { outline-color: blue } }',
+    );
+    expect(cascadeHazards(laterThanPlain, plain, new Set())).toEqual([]);
   });
 
   it('the cascade guard catches a same-level shorthand or logical override on a package element', async () => {

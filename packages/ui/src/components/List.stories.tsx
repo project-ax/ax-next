@@ -35,7 +35,7 @@ export const WithLeadingAvatar: Story = {
     <List label="Agents">
       <ListRow leading={<Avatar name="Quill Bot" size="lg" />} title="Quill Bot" meta="Writes the weekly report" />
       <ListRow leading={<Avatar name="Juniper" size="lg" />} title="Juniper" meta="Triage for support tickets" />
-      <ListRow leading={<Avatar name="Fern" size="lg" tone="neutral" />} title="Fern" meta="Paused" />
+      <ListRow leading={<Avatar name="Fern" size="lg" />} title="Fern" meta="Paused" />
     </List>
   ),
 };
@@ -129,9 +129,10 @@ export const Compact: Story = {
   ),
 };
 
-// stories.spec.ts runs at 800px wide, so a decorator pins this story to the 390px phone width.
+// stories.spec.ts runs at 800px wide, so a decorator pins this story to the 390px phone width. The side padding is the
+// room a list's highlight needs on both sides, as every place that holds one gives it.
 const phoneWidth: Decorator = (Story) => (
-  <div style={{ width: 390 }}>
+  <div style={{ boxSizing: 'border-box', width: 390, padding: '0 12px' }}>
     <Story />
   </div>
 );

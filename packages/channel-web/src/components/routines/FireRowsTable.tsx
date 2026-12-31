@@ -1,6 +1,5 @@
 /**
- * FireRowsTable — last N fires for a routine, as a compact `List` (the list
- * owns the dividers).
+ * FireRowsTable — last N fires for a routine, as a compact `List`.
  *
  * Each row shows: timestamp · status chip · rendered prompt (mono,
  * truncated at 120 chars with show-more) · warning (if the run went without a

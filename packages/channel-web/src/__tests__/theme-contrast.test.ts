@@ -399,11 +399,11 @@ describe('stripComments', () => {
  * ------------------------------------------------------------------------- */
 
 /**
- * The card is the package `Card`, and its words are the package's text
- * colours, but the card can sit on either of two app surfaces, so the pixel a
- * reader sees is the card's surface composited over what is behind it. The
- * surface (and its alpha) is read out of the components, not written down here,
- * so the rows re-measure whatever ships.
+ * The card is the package `Card`, which paints no surface, and its words are the
+ * package's text colours, so what a reader sees is those words on whatever is
+ * behind the card. That it paints none is read out of the component, not
+ * written down here: give it a surface and the rows measure the words on that,
+ * composited over what is behind it.
  *
  * TWO BACKDROPS, because the card does not carry one. The approval stack in
  * `Composer.tsx` and the thread row in `AgentConversation.tsx` both paint no
@@ -414,7 +414,7 @@ describe('stripComments', () => {
  */
 const APPROVAL_CARD = 'components/workspace/ApprovalCard.tsx';
 
-/** The surface `ApprovalCard` actually paints, read from the components. */
+/** A surface the card paints, read from the component. */
 interface Tint {
   /** The custom property behind the class, e.g. `--ax-bg-surface-raised`. */
   token: string;
@@ -425,21 +425,22 @@ interface Tint {
 }
 
 /**
- * The card is now `@project-ax/ui`'s `Card` (one look: `ax-bg-surface-raised`), so its surface
- * is read out of that component and ApprovalCard must still draw it. The surface class is an
- * `ax-bg-*` token of the ui theme, not a channel-web one, so the row looks it up there.
+ * The card is `@project-ax/ui`'s `Card`, so its surface, or that it has none, is read out of
+ * that component, and ApprovalCard must still draw it. A surface class would be an `ax-bg-*`
+ * token of the ui theme, not a channel-web one, so the row looks it up there.
  */
 const UI_CARD = join(SRC_ROOT, '..', '..', 'ui', 'src', 'components', 'Card.tsx');
 
-function approvalCardTint(): Tint {
+function approvalCardTint(): Tint | null {
   const approval = stripComments(readFileSync(join(SRC_ROOT, APPROVAL_CARD), 'utf8'));
   if (!/import \{[^}]*\bCard\b[^}]*\} from '@project-ax\/ui'/.test(approval) || !/<Card[\s>]/.test(approval)) {
     throw new Error(`${APPROVAL_CARD} no longer draws the @project-ax/ui Card; give its new surface its own rows.`);
   }
   const hits = [...stripComments(readFileSync(UI_CARD, 'utf8')).matchAll(/(?<![\w-])ax-bg-([a-z][\w-]*)(?![\w-])/g)];
-  if (hits.length !== 1) {
-    throw new Error(`ui Card paints ${hits.length} ax-bg-* surfaces; this section measures exactly one.`);
+  if (hits.length > 1) {
+    throw new Error(`ui Card paints ${hits.length} ax-bg-* surfaces; this section measures at most one.`);
   }
+  if (hits.length === 0) return null;
   return { token: `--ax-bg-${hits[0]![1]!}`, alpha: 1, cls: hits[0]![0] };
 }
 
@@ -449,13 +450,13 @@ function themeToken(selector: string, token: string): string | undefined {
 }
 
 /**
- * The opaque surfaces the tinted card can sit on. See the two-backdrops note
+ * The opaque surfaces the card can sit on. See the two-backdrops note
  * above for why `--card` is here when nothing paints it behind the card today.
  */
 const TINT_BACKDROPS = ['--background', '--card'] as const;
 
 /**
- * Every token the card paints as readable text on that tint. Since S7b-3 its words are the package `Text` roles and
+ * Every token the card paints as readable text on them. Since S7b-3 its words are the package `Text` roles and
  * its secondary and quiet buttons, in the ui theme's two text colours: `--ax-fg-default` (body text, the question,
  * those buttons) and `--ax-fg-muted` (meta and caption: the detail, where it was held, the expiry). Words on a fill
  * of their own (the inset blocks holding the preview, the brief and the held call; the danger `Notice`s; the badge;
@@ -471,12 +472,8 @@ const TINTED_TEXT = ['--ax-fg-default', '--ax-fg-muted'] as const;
 const tintCasesRegistered: string[] = [];
 
 describe("ApprovalCard's surface", () => {
-  it('paints exactly one opaque card surface', () => {
-    const tint = approvalCardTint();
-    expect(tint.token).toBe('--ax-bg-surface-raised');
-    expect(tint.alpha).toBe(1);
-    // The warning belongs to the badge; the card uses an opaque neutral surface.
-    expect(tint.cls).toBe('ax-bg-surface-raised');
+  it('paints none: its words sit on what is behind it', () => {
+    expect(approvalCardTint()).toBeNull();
   });
 
   for (const [name, selector] of THEMES) {
@@ -486,18 +483,18 @@ describe("ApprovalCard's surface", () => {
         it(`${name}: ${text} on the card's surface over ${under} clears AA`, () => {
           const tokens = tokensAfter(selector);
           const tint = approvalCardTint();
-          const tintV = tint.token.startsWith('--ax-') ? themeToken(selector, tint.token) : tokens.get(tint.token);
           const underV = tokens.get(under);
           const textV = text.startsWith('--ax-') ? themeToken(selector, text) : tokens.get(text);
-          expect(tintV, `${tint.token} missing from ${selector}`).toBeDefined();
           expect(underV, `${under} missing from ${selector}`).toBeDefined();
           expect(textV, `${text} missing from ${selector}`).toBeDefined();
 
-          const surface = composite(tintV!, tint.alpha, underV!);
+          const tintV = tint === null ? undefined : themeToken(selector, tint.token);
+          if (tint !== null) expect(tintV, `${tint.token} missing from ${selector}`).toBeDefined();
+          const surface = tint === null ? underV! : composite(tintV!, tint.alpha, underV!);
           const ratio = contrast(textV!, surface);
           expect(
             ratio,
-            `${text} on ${tint.cls} over ${under} is ${ratio.toFixed(2)}:1 in ${name} — ` +
+            `${text} on ${tint === null ? 'no surface' : tint.cls} over ${under} is ${ratio.toFixed(2)}:1 in ${name} — ` +
               `AA needs ${AA_NORMAL}:1. This is ${APPROVAL_CARD}'s body copy.`,
           ).toBeGreaterThanOrEqual(AA_NORMAL);
         });

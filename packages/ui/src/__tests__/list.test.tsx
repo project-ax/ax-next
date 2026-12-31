@@ -7,7 +7,7 @@ import { Trash2 } from 'lucide-react';
 import { createRef, type MouseEvent } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { IconButton, List, ListRow } from '../index.js';
+import { FileTile, IconButton, List, ListRow } from '../index.js';
 
 afterEach(cleanup);
 
@@ -47,30 +47,50 @@ describe('List', () => {
     expect(items.map((li) => li.textContent)).toEqual(['GitHub', 'Linear', 'Slack']);
   });
 
-  // Pinned mechanism: List draws dividers with a sibling selector on the ul (Tailwind divide-y = `> * ~ *`, so rows
-  // 2..n get a top border and nothing follows the last row); rows only reset the UA border widths (preflight is off).
-  it('no divider after the last row', () => {
+  // Preflight is off, so a row resets the browser's own border widths; neither it nor the list draws a line.
+  it('draws no line between rows', () => {
     render(
       <List label="Rows">
         <ListRow title="One" />
-        <ListRow title="Two" />
-        <ListRow title="Three" />
+        <ListRow title="Two" below={<p>Under two</p>} />
+        <ListRow title="Three" expandable={{ content: 'Details', defaultOpen: true }} />
       </List>,
     );
     const list = screen.getByRole('list', { name: 'Rows' });
-    expect(classes(list)).toEqual(expect.arrayContaining(['ax-divide-y', 'ax-divide-solid', 'ax-divide-line-soft']));
-    for (const li of within(list).getAllByRole('listitem')) {
-      const own = classes(li);
-      expect(own).toContain('ax-border-0');
-      expect(own.filter((c) => /^ax-border-[tblrxy]$|^ax-divide-/.test(c))).toEqual([]);
+    for (const el of [list, ...list.querySelectorAll('*')]) {
+      expect(classes(el).filter((c) => /(^|:)ax-(divide|border)-/.test(c) && c !== 'ax-border-0')).toEqual([]);
     }
-    const rule = /\.ax-divide-y > :not\(\[hidden\]\) ~ :not\(\[hidden\]\) \{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).toMatch(/border-top-width: calc\(1px \* calc\(1 - var\(--tw-divide-y-reverse\)\)\)/);
-    expect(rule).toMatch(/border-bottom-width: calc\(1px \* var\(--tw-divide-y-reverse\)\)/);
-    expect(rule).toMatch(/--tw-divide-y-reverse: 0/);
+    for (const li of within(list).getAllByRole('listitem')) expect(classes(li)).toContain('ax-border-0');
   });
 
-  it('density changes the row classes; comfortable keeps the touch-height floor', () => {
+  // The highlight starts before the words and ends after them; the words themselves line up with the heading above.
+  it('reaches 12px past its column on both sides, and everything in a row starts 12px in', () => {
+    render(
+      <List label="Rows">
+        <ListRow title="One" below={<p>Under one</p>} />
+        <ListRow title="Two" expandable={{ content: 'Details', defaultOpen: true }} />
+        <FileTile variant="row" name="report.pdf" />
+      </List>,
+    );
+    const list = screen.getByRole('list', { name: 'Rows' });
+    expect(classes(list)).toContain('-ax-mx-md');
+    expect(css).toMatch(/\.-ax-mx-md \{[^}]*margin-left: calc\(var\(--ax-space-md\) \* -1\)/);
+    const [one, two, file] = within(list).getAllByRole('listitem');
+    for (const box of [...one!.children, ...two!.children, ...file!.children]) expect(classes(box)).toContain('ax-px-md');
+    expect([one!.children.length, two!.children.length]).toEqual([2, 2]);
+  });
+
+  it.each(['comfortable', 'compact'] as const)('a %s row is at least 34px tall, 48px on a phone, with rounded corners', (density) => {
+    render(
+      <List label="Rows" density={density}>
+        <ListRow title="One" />
+      </List>,
+    );
+    const row = classes(screen.getByRole('listitem').firstElementChild);
+    expect(row).toEqual(expect.arrayContaining(['ax-min-h-row-touch', 'md:ax-min-h-row', 'ax-rounded-md', 'ax-box-border']));
+  });
+
+  it('density changes the row classes', () => {
     const rowClass = (density?: 'comfortable' | 'compact') => {
       const { container, unmount } = render(
         <List label="L" {...(density ? { density } : {})}>
@@ -86,13 +106,41 @@ describe('List', () => {
     expect(rowClass('comfortable')).toEqual(comfortable);
     const compact = rowClass('compact');
     expect(compact).not.toEqual(comfortable);
-    expect(comfortable).toContain('ax-min-h-touch');
-    expect(compact).toContain('ax-min-h-touch');
-    expect(compact).toContain('md:ax-min-h-none');
   });
 });
 
 describe('ListRow', () => {
+  it('a row that opens something is highlighted wherever it is pointed at; a plain row never is', () => {
+    render(
+      <List label="Skills">
+        <ListRow title="Write a brief" onOpen={() => {}} />
+        <ListRow title="Read the guide" href="/guide" />
+        <ListRow title="Last run" expandable={{ content: 'Details' }} />
+        <ListRow title="Just words" />
+        <ListRow title="Words to land on" titleRef={() => {}} trailing={<button type="button">Edit</button>} />
+      </List>,
+    );
+    const [opens, links, expands, plain, landing] = screen.getAllByRole('listitem').map((li) => classes(li.firstElementChild));
+    for (const row of [opens, links, expands]) {
+      // On the row's own box, which also holds the trailing controls, and not on the click layer over it.
+      expect(row).toContain('hover:ax-bg-hover');
+      expect(row).toEqual(expect.arrayContaining(['ax-transition-colors', 'ax-duration-fast']));
+    }
+    for (const row of [plain, landing]) expect(row!.filter((c) => c.includes('hover:'))).toEqual([]);
+  });
+
+  // The highlight says a row opens, so its title needs no underline. High contrast drops fills: there it does.
+  it('a pointed-at title is underlined only in high contrast', () => {
+    render(
+      <List label="L">
+        <ListRow title="GitHub" onOpen={() => {}} />
+      </List>,
+    );
+    const title = classes(screen.getByRole('button', { name: 'GitHub' }));
+    expect(title).toContain('forced-colors:hover:ax-underline');
+    expect(title).not.toContain('hover:ax-underline');
+  });
+
   it('without onOpen or href the title is plain text', () => {
     const { container } = render(
       <List label="L">

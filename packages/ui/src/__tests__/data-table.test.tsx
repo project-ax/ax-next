@@ -46,6 +46,21 @@ describe('DataTable', () => {
     expect(within(rowEls[1]!).getAllByRole('cell').map((c) => c.textContent)).toEqual(['Alpha', 'first', 'Edit']);
   });
 
+  it('draws no lines, as a table or as stacked rows', () => {
+    table();
+    for (const el of [document.querySelector('table')!, ...document.querySelectorAll('table *')]) {
+      expect((el.getAttribute('class') ?? '').split(/\s+/).filter((c) => /(^|:)ax-(border|divide)-(?!collapse)/.test(c))).toEqual([]);
+    }
+  });
+
+  it('stacked rows are 24px apart', () => {
+    table();
+    const body = document.querySelector('tbody')!.className.split(/\s+/);
+    expect(body).toEqual(expect.arrayContaining(['stacked:ax-flex', 'stacked:ax-flex-col', 'stacked:ax-gap-xl']));
+    // The gap is all there is between two rows: neither pads itself.
+    for (const row of screen.getAllByRole('row').slice(1)) expect(row.className).not.toMatch(/ax-p[ytb]?-/);
+  });
+
   it('hideCaption keeps the name; hideHeader keeps the header for screen readers', () => {
     table({ hideCaption: true });
     expect(screen.getByRole('table', { name: 'Facts' })).toBeTruthy();

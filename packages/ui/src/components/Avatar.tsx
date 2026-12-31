@@ -4,7 +4,6 @@ export interface AvatarProps {
   name: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   shape?: 'square' | 'round';
-  tone?: 'brand' | 'neutral';
   label?: boolean;
 }
 
@@ -20,11 +19,6 @@ const SHAPE: Record<NonNullable<AvatarProps['shape']>, string> = {
   round: 'ax-rounded-full',
 };
 
-const TONE: Record<NonNullable<AvatarProps['tone']>, string> = {
-  brand: 'ax-bg-accent-soft ax-text-accent',
-  neutral: 'ax-bg-muted ax-text-fg ax-border ax-border-solid ax-border-line-border',
-};
-
 // First letters of the first two words (one for a single word), uppercase.
 export function initials(name: string): string {
   const letters = name
@@ -36,15 +30,14 @@ export function initials(name: string): string {
 }
 
 // Decorative by default (the name is almost always printed next to it); label makes it an image named by `name`.
-export function Avatar({ name, size = 'md', shape = 'square', tone = 'brand', label }: AvatarProps) {
+export function Avatar({ name, size = 'md', shape = 'square', label }: AvatarProps) {
   return (
     <span
       {...(label ? { role: 'img', 'aria-label': name } : { 'aria-hidden': true })}
       className={cx(
-        'ax-box-border ax-inline-flex ax-shrink-0 ax-items-center ax-justify-center ax-select-none ax-font-sans',
+        'ax-box-border ax-inline-flex ax-shrink-0 ax-items-center ax-justify-center ax-select-none ax-bg-fill ax-text-fg ax-font-sans',
         SIZE[size],
         SHAPE[shape],
-        TONE[tone],
       )}
     >
       {initials(name)}
