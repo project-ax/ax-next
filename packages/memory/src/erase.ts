@@ -12,6 +12,8 @@ import {
   removeNote,
 } from './forgotten-notes.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
+import { deletePagesDoc, dropFromPages } from './pages-doc.js';
+import type { PagesWorker } from './pages-worker.js';
 import { PLUGIN_NAME } from './plugin-name.js';
 import { isForgotten, isRetracted } from './profile.js';
 import { deleteReceipts, dropFromReceipts } from './recall-receipts.js';
@@ -24,9 +26,10 @@ import { goneForGood, type Hide } from './twins.js';
  * It deletes people's data and there is no undo, so it fails closed: whatever
  * can't be read stops that agent's turn before anything of theirs is erased.
  * The order is what makes a stop at any point safe: the note first, then the
- * snapshots and the files, then the row. No row is gone without its note.
- * (That holds for one sweep at a time, on one host.) From the files to the row
- * it holds that agent's turn at them, so no export writes them in between.
+ * snapshots, the Memory pages and the files, then the row. No row is gone
+ * without its note. (That holds for one sweep at a time, on one host.) From the
+ * files to the row it holds that agent's turn at them, so no export writes them
+ * in between.
  *
  * It acts as no person and asks `agents:resolve` nothing. Nothing here logs a
  * memory's text, a key, or an error's message, which may quote one.
@@ -60,10 +63,10 @@ export interface ExportFiles {
   removeAgent(agentId: string): Promise<void>;
 }
 
-/** Each takes erased rows out of one kind of snapshot. */
+/** Each takes erased rows out of one kind of snapshot, or out of the Memory pages. */
 const SNAPSHOT_DROPPERS: ReadonlyArray<
   (bus: HookBus, ctx: AgentContext, agentId: string, ids: ReadonlySet<string>, sweep: SnapshotSweep) => Promise<void>
-> = [dropFromReceipts, dropFromChanges];
+> = [dropFromReceipts, dropFromChanges, dropFromPages];
 
 /** For each running sweep, the agents deleted since it began. */
 const running = new WeakMap<HookBus, Set<Set<string>>>();
@@ -244,6 +247,7 @@ async function forgetAgent(
       ['deleted-notes', () => deleteNotes(bus, ctx, agentId)],
       ['deleted-receipts', () => deleteReceipts(bus, ctx, agentId, fresh)],
       ['deleted-changes', () => deleteChanges(bus, ctx, agentId, fresh)],
+      ['deleted-pages', () => deletePagesDoc(bus, ctx, agentId)],
     );
   }
   if (files !== undefined) parts.push(['deleted-files', () => files.removeAgent(agentId)]);
@@ -278,6 +282,7 @@ export async function forgetDeletedAgent(
   bus: HookBus,
   ctx: AgentContext,
   payload: unknown,
+  worker: Pick<PagesWorker, 'drop'>,
   files?: ExportFiles,
 ): Promise<void> {
   const agentId = (payload as { agentId?: unknown } | null | undefined)?.agentId;
@@ -289,6 +294,8 @@ export async function forgetDeletedAgent(
   // with this agent. The delete doesn't wait for that turn, only for its last
   // part: removing the files waits while the sweep clears them and erases.
   for (const deleted of running.get(bus) ?? []) deleted.add(agentId);
+  // As early: a pass that began after the document is deleted would write a new one.
+  worker.drop(agentId);
   const snapshots = newSnapshotSweep();
   const own = contextFor(agentId, ctx.logger);
   await forgetAgent(bus, own, agentId, files, snapshots);

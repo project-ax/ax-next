@@ -11,8 +11,9 @@ import { createMemoryExporter, MEMORY_EXPORT_FLUSH_HOOK } from '../exporter.js';
 import { volumeAgentKey } from '../export-volume.js';
 import { scanFacts } from '../facts-scan.js';
 import { readNotes } from '../forgotten-notes.js';
+import { readPagesDoc, type PagesDoc } from '../pages-doc.js';
 import { recordRecallReceipt } from '../recall-receipts.js';
-import type { MemoryStatement } from '../types.js';
+import type { MemoryForgetThingOutput, MemoryPagesOutput, MemoryStatement } from '../types.js';
 import {
   ALICE,
   capturingLogger,
@@ -26,6 +27,7 @@ import {
 } from './harness.js';
 import type { MemoryPluginConfig } from '../plugin.js';
 import { registerNoteStorage, type NoteStore } from './notes-harness.js';
+import { pagesModel, type Asked, type Placed } from './pages-model.js';
 
 /**
  * The daily sweep that erases forgotten memories for good. Over the REAL sqlite
@@ -207,6 +209,106 @@ async function pass(env: Env, value: string): Promise<void> {
     outcome: { kind: 'complete', messages: [{ role: 'user', content: `My favourite bakery is ${value}.` }] },
   });
   await env.h.settleObserver();
+}
+
+/** What it says ("about | relation | value"), and the name that the model gives its thing. */
+type Learned = [says: string, thing: string, page?: 'private'];
+
+interface PagesEnv extends Env {
+  learn: (...memories: Learned[]) => Promise<string[]>;
+  /** The model's table, by value. */
+  table: Record<string, Placed>;
+  /** What the model says instead of the table's answer. */
+  model: { say?: ((asked: Asked) => string | undefined | Promise<string | undefined>) | undefined };
+  page: (agentId?: string) => Promise<MemoryPagesOutput>;
+  /** Looks at the page until nothing is sorted any more. */
+  sorted: (agentId?: string) => Promise<MemoryPagesOutput>;
+  forgetValue: (value: string) => Promise<string>;
+  forgetThing: (name: string) => Promise<string[]>;
+  doc: (agentId?: string) => Promise<PagesDoc | undefined>;
+}
+
+/** An agent whose Memory pages are written from these. A pass can follow another at once. */
+async function withPages(memories: readonly Learned[], agentIds: readonly string[] = [AGENT]): Promise<PagesEnv> {
+  const table: Record<string, Placed> = {};
+  const model: PagesEnv['model'] = {};
+  const env = await setup({
+    config: { pages: { restMs: 1 } },
+    anthropic: pagesModel(table, (asked) => model.say?.(asked)),
+  });
+  let minutes = 0;
+  const learnFor = async (agentId: string, learned: readonly Learned[]): Promise<string[]> => {
+    const statements = learned.map(([says, thing, page = 'Customers and partners']) => {
+      const [about, relation, value] = says.split(' | ') as [string, string, string];
+      table[value] = { page, thing };
+      const when = new Date(Date.now() - DAY + (minutes += 1) * 60_000).toISOString();
+      return { about, relation, value, when, ownerUserId: ALICE };
+    });
+    return (await engineRecord(env.h.bus, env.ctx(agentId), statements)).records.map(({ id }) => id);
+  };
+  const page: PagesEnv['page'] = (agentId) =>
+    env.h.bus.call<Record<string, never>, MemoryPagesOutput>('memory:pages', env.ctx(agentId), {});
+  const sorted: PagesEnv['sorted'] = async (agentId) => {
+    for (;;) {
+      const now = await page(agentId);
+      if (now.sorting !== 'working') return now;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  for (const agentId of agentIds) {
+    await learnFor(agentId, memories);
+    await sorted(agentId);
+  }
+  return Object.assign(env, {
+    learn: (...learned: Learned[]) => learnFor(AGENT, learned),
+    table,
+    model,
+    page,
+    sorted,
+    forgetValue: async (value: string) => {
+      const { id } = (await env.rows()).find((row) => row.value === value && row.until === undefined)!;
+      await env.forget([id]);
+      return id;
+    },
+    forgetThing: async (name: string) => {
+      const { id: thing } = (await page()).topics.flatMap(({ things }) => things).find((one) => one.name === name)!;
+      return (await env.h.bus.call<unknown, MemoryForgetThingOutput>('memory:forget-thing', env.ctx(), { thing })).ids;
+    },
+    doc: (agentId = AGENT) => readPagesDoc(env.h.bus, env.ctx(agentId), agentId),
+  });
+}
+
+/** What each thing says: its sentences, a memory shown as it is in brackets, and "more" behind a plus. */
+const says = ({ topics }: MemoryPagesOutput): Record<string, string[]> =>
+  Object.fromEntries(
+    topics.flatMap(({ things }) =>
+      things.map(({ name, sentences, more }) => [
+        name,
+        [...sentences.map(({ text, memories }) => text ?? `(${memories.map(({ value }) => value).join()})`), ...more.map(({ value }) => `+ ${value}`)],
+      ]),
+    ),
+  );
+
+/**
+ * Run `work` at the nth call that a pass (`memory-pages`) or a sweep (`memory-erase`)
+ * makes, to its end if it can: some of it may have to wait for the one it came
+ * into. Answers whether there was such a call, once `work` is over.
+ */
+function atCall(h: MemoryHarness, session: string, nth: number, work: () => Promise<unknown>): () => Promise<boolean> {
+  const real = h.bus.call.bind(h.bus);
+  let calls = 0;
+  let working: Promise<unknown> | undefined;
+  vi.spyOn(h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+    if (ctx.sessionId === session && (calls += 1) === nth) {
+      working = work();
+      await Promise.race([working, new Promise((resolve) => setTimeout(resolve, 25))]);
+    }
+    return real(name, ctx, input);
+  });
+  return async () => {
+    await working;
+    return working !== undefined;
+  };
 }
 
 describe('eraseForgotten', () => {
@@ -1705,5 +1807,351 @@ describe('a clean-up after a deleted agent that failed', () => {
     expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
       { stage: 'snapshot', errorName: 'UnreadableSnapshot' },
     ]);
+  });
+});
+
+describe('the Memory pages', () => {
+  const PAGES = `memory:pages:${AGENT}`;
+  /** These words, wherever they are stored: in small letters. */
+  const found = async (env: Env, words: RegExp): Promise<string[]> => [
+    ...((await env.everything()).match(new RegExp(words.source, 'g')) ?? []),
+  ];
+  const FELLSIDE: Learned[] = [
+    ['fellside | plan | moving to Marrowgate', 'Fellside'],
+    ['fellside | contact | Priya', 'Fellside'],
+    ['fellside | seats | twelve', 'Fellside'],
+  ];
+  /** A sentence on the first two, and one on the third. */
+  const ON_TWO: PagesEnv['model']['say'] = ({ step }) =>
+    step === 'write'
+      ? JSON.stringify({
+          sentences: [
+            { text: 'Priya plans the move to Marrowgate.', notes: [1, 2] },
+            { text: 'It has twelve seats.', notes: [3] },
+          ],
+          left: [],
+          over: false,
+        })
+      : undefined;
+  /** Fellside, written like that. */
+  async function onTwo(): Promise<PagesEnv> {
+    const env = await withPages([]);
+    env.model.say = ON_TWO;
+    await env.learn(...FELLSIDE);
+    expect(says(await env.sorted())).toEqual({ Fellside: ['Priya plans the move to Marrowgate.', 'It has twelve seats.'] });
+    env.model.say = undefined;
+    return env;
+  }
+
+  it('after 30 days nothing is left of it', async () => {
+    const env = await onTwo();
+    await env.forgetValue('moving to Marrowgate');
+    today(31);
+    // On no page any more, and still in the document.
+    expect(await found(env, /priya plans the move/)).not.toEqual([]);
+
+    expect(await env.sweep(31)).toEqual({ agents: 1, erased: 1, failed: 0 });
+
+    expect(await found(env, /marrowgate|priya plans/)).toEqual([]);
+    expect(await found(env, /it has twelve seats/)).not.toEqual([]);
+    expect(says(await env.page())).toEqual({ Fellside: ['It has twelve seats.', '+ Priya'] });
+    expect(says(await env.sorted())).toEqual({ Fellside: ['About Priya.', 'About twelve.'] });
+    expect(JSON.stringify(env.h.logs)).not.toMatch(/Marrowgate|Priya|Fellside/);
+  });
+
+  it('a thing forgotten whole', async () => {
+    const env = await withPages([
+      ['harrow | plan | a takeover', 'Harrow deal'],
+      ['harrow | contact | Priya', 'Harrow deal'],
+      ['harrow | mood | a bad back', 'Harrow deal', 'private'],
+      ['quill | launch | in May', 'Quill'],
+    ]);
+    expect(await env.forgetThing('Harrow deal')).toHaveLength(3);
+    today(31);
+    expect(await found(env, /harrow deal/)).not.toEqual([]);
+
+    expect((await env.sweep(31)).erased).toBe(3);
+
+    expect(await found(env, /harrow|takeover|priya|bad back/)).toEqual([]);
+    expect(await env.doc()).toMatchObject({ things: [{ name: 'Quill' }], loose: [], forgotten: [] });
+    expect(says(await env.sorted())).toEqual({ Quill: ['About in May.'] });
+  });
+
+  // Right after the sweep: nobody has looked at the page, so no pass has seen it.
+  describe('a name only the erased memory explains goes with it', () => {
+    const TAKEOVER: Learned = ['harrow | plan | a takeover', 'Harrow takeover'];
+    const PRIYA: Learned = ['harrow | contact | Priya', 'Harrow takeover'];
+    const close = (env: PagesEnv, id: string, how: object): Promise<unknown> =>
+      env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [id], ...how });
+    const idOf = async (env: PagesEnv, value: string): Promise<string> => (await env.rows()).find((row) => row.value === value)!.id;
+
+    it.each<[string, Learned, (env: PagesEnv) => Promise<unknown>]>([
+      ['one in use is left', PRIYA, async () => undefined],
+      ['one for search only is left', ['harrow | mood | a bad back', 'Harrow takeover', 'private'], async () => undefined],
+      ['one for search only is left, and has the word', ['harrow | mood | glad of the takeover', 'Harrow takeover', 'private'], async () => undefined],
+      ['one that was never right is left', PRIYA, async (env) => close(env, await idOf(env, 'Priya'), { neverTrue: true })],
+      ['one that was replaced is left', PRIYA, async (env) => close(env, await idOf(env, 'Priya'), { by: await idOf(env, 'in May') })],
+      ['one that was forgotten later is left', PRIYA, async (env) => env.forgetValue('Priya')],
+    ])('%s', async (_what, other, then) => {
+      const env = await withPages([TAKEOVER, other, ['quill | launch | in May', 'Quill']]);
+      await env.forgetValue('a takeover');
+      today(2);
+      await then(env);
+      today(31);
+      expect(await found(env, /harrow takeover/)).not.toEqual([]);
+
+      expect((await env.sweep(31)).erased).toBe(1);
+
+      expect(await found(env, /harrow takeover/)).toEqual([]);
+      expect(JSON.stringify(await env.doc())).not.toContain('takeover');
+      expect((await env.doc())!.things.map(({ name }) => name)).toContain('Quill');
+    });
+
+    // Nobody can tell any more whether what ended it was right, so the page wouldn't show the name either.
+    it('also when the memory it came from is there, and what replaced that is erased', async () => {
+      const env = await withPages([]);
+      const plan = { about: 'harrow', relation: 'plan', slot: 'plan', ownerUserId: ALICE };
+      const record = async (value: string, more: { provenance: 'human' | 'extracted'; sourceRole?: 'assistant' }): Promise<string> =>
+        (await engineRecord(env.h.bus, env.ctx(), [{ ...plan, value, when: new Date().toISOString(), ...more }])).records[0]!.id;
+      env.table['a takeover'] = { page: 'Customers and partners', thing: 'Harrow takeover' };
+      await close(env, await record('a merger', { provenance: 'extracted' }), { neverTrue: true });
+      today(1);
+      const from = await record('a takeover', { provenance: 'extracted' });
+      await env.learn(PRIYA);
+      await env.sorted();
+      today(2);
+      await env.forget([await record('a merger', { provenance: 'human' })]);
+      today(3);
+      // Never shown: it was never right.
+      const by = await record('a merger', { provenance: 'extracted', sourceRole: 'assistant' });
+      today(4);
+      await record('on its own', { provenance: 'human' });
+      expect((await env.rows()).find(({ id }) => id === from)).toMatchObject({ closedBy: by });
+      today(33);
+
+      expect((await env.sweep(33)).erased).toBe(3);
+
+      expect(await env.values()).toEqual(['Priya', 'a takeover', 'on its own']);
+      expect(await found(env, /harrow takeover/)).toEqual([]);
+    });
+
+    it('also from its entry when it was forgotten whole, and one of its memories has to stay longer', async () => {
+      const env = await withPages([]);
+      const role = { about: 'harrow', relation: 'role', slot: 'role', value: 'a client', ownerUserId: ALICE };
+      const record = async (more: { when: string; provenance?: 'human'; sourceRole?: 'assistant' }): Promise<string> =>
+        (await engineRecord(env.h.bus, env.ctx(), [{ ...role, ...more }])).records[0]!.id;
+      env.table['a client'] = { page: 'Customers and partners', thing: 'Harrow takeover' };
+      await close(env, await record({ when: '2026-01-01T00:00:00Z' }), { neverTrue: true });
+      const client = await record({ when: '2026-02-01T00:00:00Z', provenance: 'human' });
+      const [takeover] = await env.learn(TAKEOVER);
+      await env.sorted();
+      expect((await env.forgetThing('Harrow takeover')).sort()).toEqual([takeover!, client].sort());
+      expect((await env.doc())!.forgotten).toMatchObject([{ thing: 'Harrow takeover' }]);
+      // Only the never-right one hides this, and that would go with the Forget. So the Forget waits.
+      await record({ when: '2026-04-01T00:00:00Z', sourceRole: 'assistant' });
+      today(31);
+
+      await env.sweep(31);
+
+      expect((await env.rows()).map(({ id }) => id)).toContain(client);
+      expect(await env.values()).not.toContain('a takeover');
+      expect(await found(env, /takeover/)).toEqual([]);
+      expect((await env.doc())!.forgotten).toEqual([]);
+    });
+  });
+
+  it('Undo on day 29 still brings back the sentence', async () => {
+    const env = await onTwo();
+    const id = await env.forgetValue('moving to Marrowgate');
+    await env.sweep(29);
+    today(29);
+    expect(await env.unforget([id])).toEqual([id]);
+    expect(says(await env.page())).toEqual({ Fellside: ['Priya plans the move to Marrowgate.', 'It has twelve seats.'] });
+  });
+
+  it('Undo during the sweep wins: the memory stays, and is sorted again', async () => {
+    const env = await onTwo();
+    const id = await env.forgetValue('moving to Marrowgate');
+    today(31);
+    let doc: PagesDoc | undefined;
+    duringCall(env.h, 'memory:facts:erase', async () => {
+      doc = await env.doc();
+      await env.unforget([id]);
+    });
+
+    expect((await env.sweep(31)).erased).toBe(0);
+
+    expect(doc!.things).toMatchObject([{ name: 'Fellside', sentences: [{ text: 'It has twelve seats.' }] }]);
+
+    expect(says(await env.sorted())).toEqual({ Fellside: ['About moving to Marrowgate.', 'About Priya.', 'About twelve.'] });
+    expect(await env.sorted()).toMatchObject({ sorting: 'idle', unsorted: 0 });
+  });
+
+  it.each<[string, string, (input: unknown) => boolean, number]>([
+    ['the document cannot be written', 'storage:set', keyStartsWith(PAGES), 1],
+    ['the document cannot be read', 'storage:get', keyStartsWith(PAGES), 1],
+    // The sweep reads the whole memory once before.
+    ['the memories cannot be read for it', 'memory:facts:scan', (input) => (input as { retracted?: true }).retracted === undefined, 2],
+  ])('%s: nothing is erased this time, and the next sweep does both', async (_what, hook, isIt, nth) => {
+    const env = await onTwo();
+    await env.forgetValue('moving to Marrowgate');
+    today(31);
+    let seen = 0;
+    const broke = breakCall(env.h, hook, { when: (input, ctx) => ctx.sessionId === 'memory-erase' && isIt(input) && (seen += 1) === nth });
+
+    expect(await env.sweep(31)).toEqual({ agents: 1, erased: 0, failed: 1 });
+
+    expect(broke.hit()).toBe(1);
+    expect(await env.values()).toEqual(['Priya', 'moving to Marrowgate', 'twelve']);
+    expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+      { agentId: AGENT, stage: 'snapshots', errorName: 'Error' },
+    ]);
+    vi.restoreAllMocks();
+
+    expect(await env.sweep(32)).toEqual({ agents: 1, erased: 1, failed: 0 });
+    expect(await found(env, /marrowgate/)).toEqual([]);
+    expect(JSON.stringify(env.h.logs)).not.toMatch(/Marrowgate|Priya/);
+  });
+
+  // Whoever comes second, at whatever moment, and also between two saves of the pass.
+  it.each([
+    ['a sweep at any call of a pass', 'memory-pages'],
+    ['a pass at any call of a sweep', 'memory-erase'],
+  ])('%s: nothing erased comes back', async (_what, first) => {
+    let nth = 1;
+    for (; ; nth += 1) {
+      today(0);
+      const env = await onTwo();
+      const id = await env.forgetValue('moving to Marrowgate');
+      today(31);
+      await env.learn(['fellside | office | Leeds', 'Fellside'], ['quill | launch | in May', 'Quill']);
+      const [sweep, look] = [() => env.sweep(31), () => env.sorted()];
+      const second = atCall(env.h, first, nth, first === 'memory-pages' ? sweep : look);
+
+      await (first === 'memory-pages' ? look : sweep)();
+      const wasThere = await second();
+      vi.restoreAllMocks();
+      if (!wasThere) break;
+
+      expect(await env.values(), `call ${nth}`).toEqual(['Leeds', 'Priya', 'in May', 'twelve']);
+      expect(await found(env, /marrowgate|priya plans/), `call ${nth}`).toEqual([]);
+      const page = await env.sorted();
+      expect(says(page), `call ${nth}`).toEqual({
+        Fellside: ['About Priya.', 'About twelve.', 'About Leeds.'],
+        Quill: ['About in May.'],
+      });
+      expect(await found(env, /marrowgate|priya plans/), `call ${nth}`).toEqual([]);
+      expect(JSON.stringify(await env.doc()), `call ${nth}`).not.toContain(id);
+      expect(eventsNamed(env.h.logs, 'memory_erase_failed')).toEqual([]);
+      await env.h.teardown();
+    }
+    expect(nth).toBeGreaterThan(8);
+  });
+
+  it("a sweep leaves an agent's document alone when nothing of it is due, and makes none", async () => {
+    const env = await withPages(FELLSIDE, [AGENT, OTHER]);
+    env.agentIds.push(OTHER, 'agent-3');
+    const theirs = env.store.values.get(`memory:pages:${OTHER}`);
+    await env.forgetValue('moving to Marrowgate');
+    await env.forget([await env.save('Quillfern', 'agent-3')], 'agent-3');
+
+    expect((await env.sweep(31)).erased).toBe(2);
+
+    expect(env.store.values.get(`memory:pages:${OTHER}`)).toBe(theirs);
+    expect(env.store.values.has('memory:pages:agent-3')).toBe(false);
+  });
+
+  describe('of a deleted agent', () => {
+    const gone = (env: PagesEnv, agentId: unknown = AGENT): Promise<unknown> =>
+      env.h.bus.fire('agents:deleted', env.h.ctx({ agentId: 'whoever-asked' }), { agentId });
+    const turns = async (): Promise<void> => {
+      for (let n = 0; n < 5; n += 1) await new Promise((resolve) => setImmediate(resolve));
+    };
+    /** A pass whose first call has no answer until `answer` is called. */
+    async function during(): Promise<{ env: PagesEnv; calls: number; answer: () => void }> {
+      const env = await onTwo();
+      today(1);
+      await env.learn(['fellside | office | Leeds', 'Fellside']);
+      let answer = (): void => undefined;
+      env.model.say = () => new Promise((resolve) => (answer = () => resolve(undefined)));
+      const before = env.h.anthropicCalls.length;
+      await env.page();
+      await vi.waitFor(() => expect(env.h.anthropicCalls).toHaveLength(before + 1));
+      return { env, calls: before + 1, answer: () => answer() };
+    }
+
+    it('an agent deleted during a pass leaves no document', async () => {
+      const { env, calls, answer } = await during();
+      expect(env.store.values.has(PAGES)).toBe(true);
+
+      // It doesn't wait for the call that is out.
+      await gone(env);
+      expect(env.store.values.has(PAGES)).toBe(false);
+
+      answer();
+      await turns();
+      expect((await env.page()).sorting).toBe('idle');
+      expect(env.h.anthropicCalls).toHaveLength(calls);
+      expect(env.store.values.has(PAGES)).toBe(false);
+    });
+
+    it('its pass ends before anything is cleaned up', async () => {
+      const { env, calls, answer } = await during();
+      let release = (): void => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      duringCall(env.h, 'storage:list-prefix', () => held);
+      const cleaning = gone(env);
+      answer();
+      await turns();
+      expect(env.h.anthropicCalls).toHaveLength(calls);
+      release();
+      await cleaning;
+      expect(env.store.values.has(PAGES)).toBe(false);
+    });
+
+    it('only that one, and nobody when it does not say which', async () => {
+      const env = await withPages(FELLSIDE, [AGENT, OTHER]);
+      const theirs = env.store.values.get(`memory:pages:${OTHER}`);
+      await gone(env, 7);
+      expect(env.store.values.has(PAGES)).toBe(true);
+      await gone(env);
+      expect(env.store.values.has(PAGES)).toBe(false);
+      expect(env.store.values.get(`memory:pages:${OTHER}`)).toBe(theirs);
+    });
+
+    it("a document that can't be deleted goes with the next sweep", async () => {
+      const env = await withPages(FELLSIDE);
+      env.agentIds.length = 0;
+      breakCall(env.h, 'storage:delete', { when: keyStartsWith(PAGES) });
+      await gone(env);
+      expect(env.store.values.has(PAGES)).toBe(true);
+      expect(eventsNamed(env.h.logs, 'memory_erase_failed').map((e) => e.bindings)).toEqual([
+        { agentId: AGENT, stage: 'deleted-pages', errorName: 'Error' },
+      ]);
+      vi.restoreAllMocks();
+
+      expect(await env.sweep(1)).toEqual({ agents: 0, erased: 0, failed: 0 });
+
+      expect(env.store.values.has(PAGES)).toBe(false);
+      expect(JSON.stringify(env.h.logs)).not.toMatch(/Marrowgate|Priya|Fellside/);
+    });
+
+    it('deleted at any call of a sweep', async () => {
+      let nth = 1;
+      for (; ; nth += 1) {
+        today(0);
+        const env = await onTwo();
+        await env.forgetValue('moving to Marrowgate');
+        today(31);
+        const second = atCall(env.h, 'memory-erase', nth, () => gone(env));
+        await env.sweep(31);
+        const wasThere = await second();
+        vi.restoreAllMocks();
+        if (!wasThere) break;
+        expect(env.store.values.has(PAGES), `call ${nth}`).toBe(false);
+        await env.h.teardown();
+      }
+      expect(nth).toBeGreaterThan(8);
+    });
   });
 });

@@ -1593,7 +1593,7 @@ export function createMemoryPlugin(config: MemoryPluginConfig = {}): Plugin {
       await registerMemoryFix(bus, allRows, agentFix(bus, onFactsChanged), notes, askFirst);
 
       bus.subscribe<unknown>('agents:deleted', PLUGIN_NAME, async (ctx, payload) => {
-        await forgetDeletedAgent(bus, ctx, payload, exporter);
+        await forgetDeletedAgent(bus, ctx, payload, worker, exporter);
         return undefined;
       });
 

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentContext, HookBus } from '@ax/core';
 
 import type { ExportFact } from './export-render.js';
+import { scanFacts } from './facts-scan.js';
 import { STORAGE_GET_HOOK, STORAGE_SET_HOOK } from './incremental.js';
 import { allIn, nameStands, ownIn } from './pages-names.js';
 import { topicsFor, type PagesAudience, type TopicId } from './pages-topics.js';
@@ -172,16 +173,35 @@ export async function changePagesDoc(
   bus: HookBus,
   ctx: AgentContext,
   agentId: string,
-  change: (doc: PagesDoc | undefined) => PagesDoc | undefined,
+  change: (doc: PagesDoc | undefined) => PagesDoc | undefined | Promise<PagesDoc | undefined>,
 ): Promise<void> {
   const key = pagesKey(agentId);
   await inWriteOrder(bus, key, async () => {
-    const next = change(await readPagesDoc(bus, ctx, agentId));
+    const next = await change(await readPagesDoc(bus, ctx, agentId));
     if (next === undefined) return;
     await bus.call<{ key: string; value: Uint8Array }, unknown>(STORAGE_SET_HOOK, ctx, {
       key,
       value: new TextEncoder().encode(JSON.stringify(next)),
     });
+  });
+}
+
+/**
+ * These memories are about to be erased, so the document lets go of them first.
+ *
+ * It reads the others after the document, and no change comes in between: a
+ * memory that was filed meanwhile would have no row here, and count as gone.
+ */
+export async function dropFromPages(
+  bus: HookBus,
+  ctx: AgentContext,
+  agentId: string,
+  ids: ReadonlySet<string>,
+): Promise<void> {
+  await changePagesDoc(bus, ctx, agentId, async (doc) => {
+    if (doc === undefined) return undefined;
+    const staying = (await scanFacts(bus, ctx, {})).filter(({ id }) => !ids.has(id));
+    return without(doc, ids, pageRows(staying));
   });
 }
 
