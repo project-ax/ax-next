@@ -1950,6 +1950,8 @@ describe('a note and what the person asked for', () => {
       it.each(
         [
           { gone: TOWN, label: 'lives_in', now: 'Quorrabury' },
+          { gone: TOWN, label: 'lives_in', now: 'Quorrabury, England' },
+          { gone: { relation: 'location', value: 'Quorrabury (Norfolk)' }, label: 'lives_in', now: 'Quorrabury (GB)' },
           { gone: { relation: 'workplace', value: 'Pellworth Labs (Denver)' }, label: 'works_at', now: 'Pellworth Labs' },
         ].flatMap((one) =>
           [false, true].flatMap((neverTrue) => [false, true].map((erased) => ({ ...one, neverTrue, erased }))),
@@ -1977,6 +1979,7 @@ describe('a note and what the person asked for', () => {
       it('is no question for the detail alone, nor for what only has it in it', async () => {
         const { say } = await isGone(TOWN);
         expect(await say('county', 'Norfolk')).toEqual({ ok: true });
+        expect(await say('home county', 'Norfolk, England')).toEqual({ ok: true });
         expect(await say('bin day', 'Tuesdays in Quorrabury')).toEqual({ ok: true });
       });
 
@@ -1985,6 +1988,7 @@ describe('a note and what the person asked for', () => {
         await h.remember({ about: 'user', relation: "brother's town", value: 'Quorrabury' });
         await aMoment();
         expect(await say('lives_in', 'Quorrabury', { asked: true })).toEqual(refusal(FORGOTTEN));
+        expect(await say('lives_in', 'Quorrabury, England', { asked: true })).toEqual(refusal(FORGOTTEN));
       });
 
       it.each([false, true])('needs none while memory shows it, and only a detail is gone (erased: %s)', async (erased) => {
@@ -1992,7 +1996,18 @@ describe('a note and what the person asked for', () => {
         await h.remember({ about: 'user', relation: 'lives in', value: 'Seattle' });
         await aMoment();
         expect(await say('home_city', 'Seattle')).toEqual({ ok: true });
+        expect(await say('home town', 'Seattle, WA')).toEqual({ ok: true });
         expect(await say('home_city', 'Seattle, 98 Pine Street')).toEqual(refusal(FORGOTTEN));
+      });
+
+      // "Seattle" is no news, but the street is.
+      it.each([false, true])('needs one for more of it than memory shows (erased: %s)', async (erased) => {
+        const { h, say } = await isGone({ relation: 'lives in', value: 'Seattle, 98 Pine Street (flat 4)', erased });
+        await h.remember({ about: 'user', relation: 'lives in', value: 'Seattle' });
+        await aMoment();
+        for (const value of ['Seattle, 98 Pine Street', 'Seattle, 98 Pine Street (back door)']) {
+          expect(await say('home_city', value)).toEqual(refusal(FORGOTTEN));
+        }
       });
 
       it.each([false, true])('needs none for what came back whole under another label (erased: %s)', async (erased) => {
@@ -2004,6 +2019,16 @@ describe('a note and what the person asked for', () => {
         expect(await say('town', 'Quorrabury')).toEqual({ ok: true });
         // But only under that one, like a whole value.
         expect(await say('hometown', 'Quorrabury')).toEqual(refusal(FORGOTTEN));
+      });
+
+      it.each([false, true])('a yes to it is one to it with another detail (erased: %s)', async (erased) => {
+        const { h, ctx, say } = await isGone({ ...TOWN, erased });
+        expect(await say('lives_in', 'Quorrabury')).toEqual(refusal(FORGOTTEN));
+        await nextMessage(h.bus, ctx);
+        // But not to the detail that is gone.
+        expect(await say('lives_in', 'Quorrabury, Norfolk', { asked: true })).toEqual(refusal(FORGOTTEN));
+        expect(await say('lives_in', 'Quorrabury, England', { asked: true })).toEqual({ ok: true });
+        expect(await openValues(h)).toEqual(['Quorrabury, England']);
       });
 
       it.each([false, true])('a yes to the same value as something else is none to it (erased: %s)', async (erased) => {

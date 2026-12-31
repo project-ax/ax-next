@@ -418,7 +418,7 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     [['has pet', 'a cat named Miso'], ['has cat', 'Miso'], false],
     [['hobby', 'tennis on Thursdays'], ['day off', 'Thursdays'], false],
     [['lives_in', 'Seattle, Washington'], ['home_city', 'Washington'], false],
-    // Except what stands before a detail, when that is all the note says.
+    // Except when both say the same before a detail, or one says no more than that.
     [['location', 'Quorrabury, Norfolk'], ['lives_in', 'Quorrabury'], true],
     [['lives_in', 'Seattle, Washington'], ['home_city', 'seattle'], true],
     [['location', 'Quorrabury, Norfolk, England'], ['town', 'Quorrabury, Norfolk'], true],
@@ -426,8 +426,16 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     // Also in a slot that can hold a list.
     [['workplace', 'Pellworth Labs, Denver'], ['works_at', 'Pellworth Labs'], true],
     [['works at', 'Pellworth Labs, Denver'], ['workplace', 'Pellworth Labs'], true],
+    [['location', 'Seattle, Washington'], ['home_city', 'Seattle, WA'], true],
+    [['location', 'Seattle, Washington'], ['lives_in', 'Seattle (WA)'], true],
+    [['workplace', 'Pellworth Labs (Denver)'], ['works_at', 'Pellworth Labs; Boulder'], true],
+    // It is only the first one that counts: these are two families.
+    [['children', 'Emma, Liam (twins)'], ['godchildren', 'Emma, Noah'], true],
+    [['children', 'Liam, Emma'], ['godchildren', 'Noah, Emma'], false],
     [['location', 'Quorrabury, Norfolk'], ['county', 'Norfolk'], false],
-    [['location', 'Quorrabury, Norfolk'], ['lives_in', 'Quorrabury, England'], false],
+    [['location', 'Quorrabury, Norfolk'], ['county', 'Norfolk, England'], false],
+    [['location', 'Quorrabury, Norfolk'], ['lives_in', 'Quorrabury Road, Leeds'], false],
+    [['location', 'Quorrabury, Norfolk'], ['lives_in', 'near Quorrabury, England'], false],
     [['location', 'Quorrabury, Norfolk'], ['bin day', 'Tuesdays in Quorrabury'], false],
     [['location', 'Quorrabury, Norfolk'], ['Quorrabury bin day', 'Tuesdays'], false],
     [['employer', 'Google DeepMind'], ['search engine', 'Google'], false],
@@ -507,7 +515,7 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     expect(hasForgottenTwin(say(now), [forgotten(was)])).toBe(false);
   });
 
-  // `was` is gone, and the note only says what stands before its detail.
+  // `was` is gone, and the note says the same before a detail, or no more than that.
   it.each<[was: Memory, inUse: Memory, now: Memory, shown: boolean, answered: boolean]>([
     // Somebody else's is no reason, and neither is a third label.
     [['location', 'Quorrabury, Norfolk'], ["brother's town", 'Quorrabury'], ['lives_in', 'Quorrabury'], true, false],
@@ -522,7 +530,21 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     [['location', 'Quorrabury, Norfolk'], ['lives_in', 'Quorrabury, Suffolk'], ['lives_in', 'Quorrabury'], false, false],
     [['location', 'Quorrabury, Norfolk'], ['lives_in', 'Denver, not Quorrabury'], ['lives_in', 'Quorrabury'], true, true],
     [['location', 'Quorrabury, Norfolk'], ['lives_in', 'Quorrabury Road, Leeds'], ['lives_in', 'Quorrabury'], true, true],
-    // Not when it shows less than the note says.
+    // With another detail it is the same.
+    [['location', 'Seattle, Washington'], ["brother's town", 'Seattle'], ['home_city', 'Seattle, WA'], true, false],
+    [['allergic to', 'peanuts (severe)'], ['likes', 'peanuts'], ['allergic to', 'peanuts (mild)'], true, true],
+    [['lives in', 'Seattle, 98 Pine Street'], ['lives in', 'Seattle'], ['home_city', 'Seattle, WA'], false, false],
+    [['location', 'Seattle, Washington'], ['home_city', 'Seattle'], ['home_city', 'Seattle, WA'], false, false],
+    [['location', 'Seattle, Washington'], ['home_city', 'Seattle (WA)'], ['home_city', 'Seattle, WA'], false, false],
+    [['allergic to', 'peanuts (severe)'], ['food allergy', 'peanuts'], ['food allergy', 'peanuts (mild)'], false, false],
+    [['location', 'Seattle, Washington'], ['home_city', 'Seattle, WA'], ['home_city', 'Seattle, WA'], false, false],
+    [['location', 'Seattle, Washington'], ['home_city', 'Seattle WA'], ['home_city', 'Seattle, WA'], false, false],
+    [['location', 'Seattle, Washington'], ['home_city', 'Denver, not Seattle'], ['home_city', 'Seattle, WA'], true, true],
+    [['allergy', 'peanuts (severe)'], ['allergy', 'peanuts (outgrown)'], ['allergy', 'peanuts (mild)'], false, true],
+    // Not when it shows less than the note says of what is gone.
+    [['lives in', 'Seattle, 98 Pine Street (flat 4)'], ['lives in', 'Seattle'], ['home_city', 'Seattle, 98 Pine Street'], true, true],
+    [['lives in', 'Seattle, 98 Pine Street (flat 4)'], ['lives in', 'Seattle, WA'], ['home_city', 'Seattle, 98 Pine Street (back door)'], true, true],
+    [['lives in', 'Seattle, 98 Pine Street (flat 4)'], ['lives in', 'Seattle, 98 Pine Street'], ['home_city', 'Seattle, 98 Pine Street (back door)'], false, false],
     [['location', 'Quorrabury, Norfolk, England'], ['location', 'Quorrabury'], ['town', 'Quorrabury, Norfolk'], true, true],
     [['location', 'Quorrabury, Norfolk'], ['location', 'Quorrabury'], ['home in Quorrabury Norfolk', 'Quorrabury'], true, true],
     // Nor for a note that says all of what is gone, or has its label: a detail can turn it round.
@@ -534,12 +556,21 @@ describe.each(WAYS)('saysGoneAgain, under any label, when $way', ({ saysGoneAgai
     [['allergic to', 'peanuts (severe)'], ['likes', 'peanuts'], ['allergic to', 'peanuts (severe)'], true, true],
     [['allergic to', 'peanuts (severe)'], ['likes', 'peanuts'], ['allergic to', 'peanuts'], true, true],
     [['allergic to', 'peanuts (severe)'], ['likes', 'peanuts'], ['allergy', 'peanuts (severe)'], true, true],
-  ])('%j is gone, %j in use, then its front %j: shown %s, answered %s', (was, inUse, now, shown, answered) => {
+  ])('%j is gone, %j in use, then its start in %j: shown %s, answered %s', (was, inUse, now, shown, answered) => {
     for (const [why, row] of [['forgotten', forgotten(was)], ['neverRight', wrong(was)]] as const) {
       if (why === 'neverRight' && row.slot !== undefined && row.slot === say(now).slot) continue;
       expect(saysGoneAgain(why, say(now), [row], { shown: [say(inUse)] })).toBe(shown);
       expect(saysGoneAgain(why, say(now), [row], { answered: [say(inUse)] })).toBe(answered);
     }
+  });
+
+  it('the same start asks under its own label too, in a slot and outside one', () => {
+    const asks = (why: 'forgotten' | 'neverRight', was: PriorRow, now: Memory) => saysGoneAgain(why, say(now), [was]);
+    expect(asks('forgotten', forgotten(['lives in', 'Quorrabury, Norfolk']), ['lives in', 'Quorrabury, England'])).toBe(true);
+    expect(asks('forgotten', forgotten(['allergy', 'peanuts (severe)']), ['allergy', 'peanuts (mild)'])).toBe(true);
+    expect(asks('neverRight', wrong(['allergy', 'peanuts (severe)']), ['allergy', 'peanuts (mild)'])).toBe(true);
+    // In its own slot never right is only the very value.
+    expect(asks('neverRight', wrong(['lives in', 'Quorrabury, Norfolk']), ['lives in', 'Quorrabury, England'])).toBe(false);
   });
 
   it('one front in use says nothing for another gone thing the note is all of', () => {

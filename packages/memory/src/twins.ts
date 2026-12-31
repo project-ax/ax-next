@@ -347,6 +347,22 @@ function hideAll(all: Iterable<string>, hide: Hide): string[] {
   return [...all].map((word) => hide('word', word));
 }
 
+/** Where the details in a value start. */
+function detailsIn(value: string): number[] {
+  return [...value.matchAll(BEFORE_DETAIL)].map(({ index }) => index).filter((at) => at > 0 && at <= LONGEST_VALUE);
+}
+
+/**
+ * What a value says before each of its details, and then all of it. A comma
+ * counts in any slot here, also where it can part a list: the first of a list
+ * is one of the things in it.
+ */
+function startsIn(value: string, hide: Hide): string[] {
+  // A bracket is found twice, with the space before it and without.
+  const before = detailsIn(value).map((at) => value.slice(0, at).trimEnd());
+  return [...before, value].map((start) => hide('value', start));
+}
+
 /**
  * The part of a note that says whether two rows have the same value. Of a row
  * that is still there, `fronts` is empty: {@link isFrontOf} reads its value.
@@ -364,12 +380,10 @@ function fold(row: TwinCandidate, hide: Hide = plain): Folded {
     fronts:
       hide === plain
         ? []
-        : [...value.matchAll(BEFORE_DETAIL)]
-            .filter(({ index }) => index > 0 && index <= LONGEST_VALUE)
-            .map(({ index }) => ({
-              value: hide('value', value.slice(0, index)),
-              comma: value[index] === ',' || value[index] === ';',
-            })),
+        : detailsIn(value).map((at) => ({
+            value: hide('value', value.slice(0, at)),
+            comma: value[at] === ',' || value[at] === ';',
+          })),
   };
 }
 
@@ -409,6 +423,8 @@ interface Said extends ForgottenNote {
   valueWords: string[];
   /** Its label's words, in order ({@link labelWords}). */
   ownLabel: string[];
+  /** {@link startsIn} its value. */
+  starts: string[];
   /** {@link COMMA_ADDS_DETAIL}, hidden. A note doesn't say this about its slot: it would give away which one it is. */
   commaAddsDetail: ReadonlySet<string>;
 }
@@ -429,6 +445,7 @@ function matchesAny(
     ...noteOf(statement, hide),
     valueWords: wordsOf(statement, hide).valueWords,
     ownLabel: labelWords(statement, hide),
+    starts: startsIn(sameValue(statement.value), hide),
     commaAddsDetail: new Set([...COMMA_ADDS_DETAIL].map((slot) => hide('slot', slot))),
   });
   const said = saidWith(plain);
@@ -927,13 +944,14 @@ function hasAllWordsOf(one: ForgottenNote, label: readonly string[], other: Forg
   return one.about === other.about && holds([...label, ...one.words], other.words);
 }
 
-/**
- * Whether the whole value of `said` is what `gone` says before a detail:
- * "Quorrabury" of "Quorrabury, Norfolk". A comma counts in any slot here, also
- * where it can part a list: the first of a list is one of the things in it.
- */
-function isStartOf(said: Folded, gone: Folded): boolean {
-  return said.about === gone.about && isFrontOf(said, gone, true);
+/** {@link startsIn}, of a row or a note. Hidden text has no punctuation left, only its `fronts`. */
+function startsOf({ value, fronts }: Folded): string[] {
+  return [...fronts.map((front) => front.value), ...startsIn(value, plain)];
+}
+
+/** Whether two say the same before any detail: "Seattle, WA", "Seattle (Washington)" and "Seattle". */
+function haveSameStart(said: Said, gone: ForgottenNote): boolean {
+  return said.about === gone.about && said.starts[0] === startsOf(gone)[0];
 }
 
 /**
@@ -944,11 +962,11 @@ function isStartOf(said: Folded, gone: Folded): boolean {
  * picks another label easily: "allergy" after "allergic to". Its own label's
  * words count with its value: "anniversary with Rosa: tenth" says "partner:
  * Rosa" again, unless something in use has that label already. So does a note
- * that is all of what is gone but a detail ({@link isStartOf}): a home is often
- * stored with its region, and said without it. A note that is any other part
- * goes by the label too, or "day off: Thursdays" would be "tennis on
- * Thursdays". The observer goes by the label both ways: it can't ask, so there
- * a wrong match loses something for good.
+ * that is the same up to a detail ({@link haveSameStart}): a home is said with
+ * its state, its country or neither. A note that is any other part goes by the
+ * label too, or "day off: Thursdays" would be "tennis on Thursdays". The
+ * observer goes by the label both ways: it can't ask, so there a wrong match
+ * loses something for good.
  *
  * Each gone thing goes by itself, so with "Seattle" in use "Seattle, 98 Pine
  * Street" doesn't come back along with it. One that memory shows again, under
@@ -962,10 +980,10 @@ function isStartOf(said: Folded, gone: Folded): boolean {
  * with the gone thing's own label: a yes to "likes: peanuts" is none to
  * "allergic to: peanuts".
  *
- * A note that only leaves the detail out needs less. Nothing comes back with it
- * when memory shows as much under its own label, or under the gone thing's:
- * with "lives in: Seattle" shown, only the street of "Seattle, 98 Pine Street"
- * is gone, and "home_city: Seattle" is no news.
+ * A note that is only the same up to a detail needs less. Nothing comes back
+ * with it when memory shows as much of the gone thing under the note's own
+ * label, or under that thing's: with "lives in: Seattle" shown, only the street
+ * of "Seattle, 98 Pine Street" is gone, and "home_city: Seattle, WA" is no news.
  *
  * By its value alone, or outside a slot, it counts only when the note says all
  * of that too. Words around a value can turn it round: "tree nuts, not peanuts"
@@ -985,7 +1003,7 @@ export function saysGoneAgain(
     if ((one.neverRight === true) !== (why === 'neverRight')) return false;
     // In its own slot never right is only the very value: `wasNeverRight`.
     if (one.neverRight === true && one.slot !== undefined && one.slot === said.slot) return false;
-    return isAll(said, one) || isStartOf(said, one);
+    return isAll(said, one) || haveSameStart(said, one);
   };
   if (!matchesAny(note, gone, erased, isAgain)) return false;
 
@@ -1017,18 +1035,24 @@ export function saysGoneAgain(
     shownAs.set(hide, all);
     return all;
   };
-  const isStartShown = (said: Said, one: ForgottenNote, hide: Hide): boolean =>
-    foldShown(hide).some(
-      (row) =>
-        (sameQuestion(row, said) || sameQuestion(row, one)) && (row.value === said.value || isStartOf(said, row)),
-    );
+  const isStartInUse = (by: typeof near, said: Said, one: ForgottenNote, hide: Hide): boolean => {
+    const ofGone = startsOf(one);
+    const shared = said.starts.filter((start) => ofGone.includes(start));
+    return [
+      ...foldShown(hide).filter((row) => sameQuestion(row, said) || sameQuestion(row, one)),
+      ...by.map((used) => fold(used.one, hide)),
+    ].some((row) => {
+      const starts = startsOf(row);
+      return shared.every((start) => starts.includes(start));
+    });
+  };
   return matchesAny(note, gone, erased, (said, one, hide) => {
     if (!isAgain(said, one)) return false;
     const isOnlyStart = !isAll(said, one);
     const { by, isValueInUse } = sameQuestion(said, one) ? underItsOwn : underAny;
     if (isValueInUse && (isOnlyStart || isAll(said, one, []))) return false;
     if (isLabelInUse && holds(said.ownLabel, one.words)) return false;
-    if (isOnlyStart && isStartShown(said, one, hide)) return false;
+    if (isOnlyStart && isStartInUse(by, said, one, hide)) return false;
     return !answers(by, one, hide, said.commaAddsDetail) && !foldShown(hide).some((row) => isTheSame(row, one));
   });
 }

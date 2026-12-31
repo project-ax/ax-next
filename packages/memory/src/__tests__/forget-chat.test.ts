@@ -432,17 +432,17 @@ describe("what is said after it can't bring it back", () => {
   });
 
   // The tools ask about this one. A pass can't, so there the label still counts.
-  it('another chat learns under another label what stood before a detail', async () => {
+  it.each(['Quorrabury', 'Quorrabury, England'])('another chat learns under another label the same start: "%s"', async (now) => {
     const env = await setup();
     await save(env, 'Quorrabury, Norfolk', 'location');
     await env.exchange('Forget where I live.', 'Forgotten.', () => env.forget('Quorrabury, Norfolk'));
-    env.learns(['lives_in', 'Quorrabury'], ['location', 'Quorrabury']);
-    await env.say('user', 'I live in Quorrabury.', 'conv-other');
+    env.learns(['lives_in', now], ['location', 'Quorrabury']);
+    await env.say('user', `I live in ${now}.`, 'conv-other');
     await env.say('assistant', 'I see.', 'conv-other');
 
     await env.pass(env.ctx({ conversationId: 'conv-other' }));
 
-    expect(await env.open()).toEqual(['lives_in: Quorrabury']);
+    expect(await env.open()).toEqual([`lives_in: ${now}`]);
   });
 
   // The ban on any order holds in the chat that forgot it. Between chats a line in

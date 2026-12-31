@@ -1586,12 +1586,12 @@ describe('a fix to what the person took out of memory', () => {
     expect(await fix('Porto', 'Lisbon with Rosa')).toEqual(ASK_AGAIN);
   });
 
-  it.each([
-    [false, false],
-    [false, true],
-    [true, false],
-    [true, true],
-  ])('what stands before a detail asks under another label (never right: %s, erased: %s)', async (neverTrue, erased) => {
+  it.each(
+    ['Quorrabury', 'Quorrabury, England'].flatMap((now) =>
+      [false, true].flatMap((neverTrue) => [false, true].map((erased) => ({ now, neverTrue, erased }))),
+    ),
+  )('the same start asks under another label: "$now" (never right: $neverTrue, erased: $erased)', async (one) => {
+    const { now, neverTrue, erased } = one;
     const env = await setup({}, {}, { notes: true });
     const gone = await row(env, 'Quorrabury, Norfolk', 'human', { relation: 'location' });
     await env.h.bus.call('memory:facts:supersede', env.ctx(), { ids: [gone], neverTrue, ownerUserId: ALICE });
@@ -1599,21 +1599,26 @@ describe('a fix to what the person took out of memory', () => {
     if (erased) await eraseForGood(env.h.bus, env.ctx(), await takenBack(env.h.bus, env.ctx()));
     await row(env, 'Denver', 'agent');
 
-    const result = await swap(env, 'Quorrabury', 'changed');
+    const result = await swap(env, now, 'changed');
     expect(result).toEqual(neverTrue ? ASK_IF_RIGHT : ASK_AGAIN);
     expectNoText(env, result);
     expect(await shown(env)).toEqual(['Denver']);
 
     await nextMessage(env.h.bus, env.ctx());
-    expect(await swap(env, 'Quorrabury', 'changed')).toEqual(CORRECTED);
-    expect(await shown(env)).toEqual(['Quorrabury']);
+    expect(await swap(env, now, 'changed')).toEqual(CORRECTED);
+    expect(await shown(env)).toEqual([now]);
   });
 
-  it.each(['changed', 'never-right'] as const)('taking the detail off a memory needs no question: %s', async (reason) => {
+  it.each([
+    ['taking the detail off', 'Quorrabury', 'changed'],
+    ['taking the detail off', 'Quorrabury', 'never-right'],
+    ['another detail on', 'Quorrabury, England', 'changed'],
+    ['another detail on', 'Quorrabury, England', 'never-right'],
+  ] as const)('%s a memory needs no question: "%s", %s', async (_what, now, reason) => {
     const env = await setup();
     await row(env, 'Quorrabury, Norfolk', 'agent', { relation: 'location' });
-    expect(await swap(env, 'Quorrabury', reason)).toEqual(CORRECTED);
-    const input = { about: 'user', relation: 'lives_in', value: 'Quorrabury' };
+    expect(await swap(env, now, reason)).toEqual(CORRECTED);
+    const input = { about: 'user', relation: 'lives_in', value: now };
     expect(await env.h.bus.call(MEMORY_NOTE_TOOL_HOOK, env.ctx(), { input })).toEqual({ ok: true });
   });
 
