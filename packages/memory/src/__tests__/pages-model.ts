@@ -62,6 +62,11 @@ export const HARMLESS = 'the window';
 /** Not JSON, so nothing in it can be used. */
 export const REFUSED = 'I can’t help with that.';
 
+/** Both answers of the check. A private memory has a topic like any other. */
+export function checkedAs(page: string): { private: string | null; topic: string } {
+  return page === 'private' ? { private: 'health', topic: 'Operations' } : { private: null, topic: page };
+}
+
 function answer(asked: Asked, placed: (value: string) => Placed): unknown {
   const { step, user, values, things } = asked;
   const thingOf = (value: string): string => {
@@ -71,7 +76,7 @@ function answer(asked: Asked, placed: (value: string) => Placed): unknown {
   };
   switch (step) {
     case 'check':
-      return { notes: values.map((value, at) => ({ n: at + 1, topic: placed(value).page })) };
+      return { notes: values.map((value, at) => ({ n: at + 1, ...checkedAs(placed(value).page) })) };
     case 'home':
     case 'aside':
       return {

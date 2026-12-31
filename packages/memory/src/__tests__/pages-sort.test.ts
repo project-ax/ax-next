@@ -31,7 +31,7 @@ import {
   type MemoryHarness,
   type MemoryHarnessOptions,
 } from './harness.js';
-import { askedIn, HARMLESS, pagesModel, REFUSED, type Asked, type Placed, type Step } from './pages-model.js';
+import { askedIn, checkedAs, HARMLESS, pagesModel, REFUSED, type Asked, type Placed, type Step } from './pages-model.js';
 
 const CUSTOMER = 'Customers and partners';
 const PROJECT = 'Projects';
@@ -785,10 +785,49 @@ describe('notes the model refuses', () => {
   it('are taken for private when the answers differ', async () => {
     for (const topics of [[CUSTOMER, 'private'], ['private', CUSTOMER]]) {
       const w = await world([['maria | health | a bad back', CUSTOMER, 'Maria']]);
-      w.say = ({ step }) => (step === 'check' ? JSON.stringify({ notes: topics.map((topic) => ({ n: 1, topic })) }) : undefined);
+      w.say = ({ step }) => (step === 'check' ? JSON.stringify({ notes: topics.map((topic) => ({ n: 1, ...checkedAs(topic) })) }) : undefined);
       await w.sort();
       expect(await w.places()).toEqual({ 'a bad back': 'loose' });
     }
+  });
+
+  /** Answers the check, but says only the topic of this one, as if it had been asked nothing else. */
+  const topicOnly =
+    (odd: string, isOdd: () => boolean = () => true): Say =>
+    ({ step, values }) =>
+      step === 'check' && values.includes(odd) && isOdd()
+        ? JSON.stringify({ notes: values.map((value, at) => (value === odd ? { n: at + 1, topic: CUSTOMER } : { n: at + 1, ...checkedAs(CUSTOMER) })) })
+        : undefined;
+
+  it('one with a topic only is asked about again, by itself', async () => {
+    for (const [page, place] of [[CUSTOMER, 'Fellside'], ['private', 'Fellside: aside']] as const) {
+      const w = await world([...FELLSIDE, ['fellside | wants | a table by the door', page, 'Fellside']]);
+      let checks = 0;
+      w.say = topicOnly('a table by the door', () => (checks += 1) === 1);
+      expect(await w.sort()).toMatchObject({ more: false, filed: 3 });
+      expect((await w.places())['a table by the door']).toBe(place);
+      expect(w.asked().flatMap(({ step, values }) => (step === 'check' ? [values.length] : []))).toEqual([3, 1]);
+    }
+  });
+
+  it('one that never gets more than a topic is for search only, after four calls and for good', async () => {
+    const w = await world([...FELLSIDE, ['fellside | wants | a table by the door', CUSTOMER, 'Fellside']]);
+    w.say = topicOnly('a table by the door');
+    expect(await w.sort()).toMatchObject({ more: false, filed: 3 });
+    expect(await w.places()).toEqual({ March: 'Fellside', Maria: 'Fellside', 'a table by the door': 'loose' });
+    // With the others, twice alone, and the harmless one in between.
+    expect(w.asked().flatMap(({ step, values }) => (step === 'check' ? [values.at(-1)] : []))).toHaveLength(4);
+    const calls = w.calls();
+    expect(await w.sort()).toMatchObject({ more: false, filed: 0 });
+    expect(w.calls()).toBe(calls);
+  });
+
+  it('a model that only ever says a topic puts nothing on a page, and the pass stops after three calls', async () => {
+    const w = await world([...FELLSIDE, ...QUILL]);
+    w.say = ({ step, values }) => (step === 'check' ? JSON.stringify({ notes: values.map((_, at) => ({ n: at + 1, topic: CUSTOMER })) }) : undefined);
+    await expect(w.sort()).rejects.toBeInstanceOf(Unusable);
+    expect(w.steps()).toEqual(['check', 'check', 'check']);
+    expect(await w.places()).toEqual({});
   });
 
   it('are asked about nowhere else', async () => {
@@ -1611,7 +1650,7 @@ describe('what a person typed', () => {
     w.say = ({ step, values }) => {
       if (step !== 'check') return undefined;
       checks += 1;
-      const notes = values.map((_, at) => ({ n: at + 1, topic: at === 0 ? 'private' : 'People' }));
+      const notes = values.map((_, at) => ({ n: at + 1, ...checkedAs(at === 0 ? 'private' : PERSON) }));
       return JSON.stringify({ notes: checks === 1 ? notes.slice(0, 1) : notes });
     };
     expect(await w.sort()).toMatchObject({ more: false });
@@ -1854,7 +1893,7 @@ describe('who reads it', () => {
     const askedFor: string[] = [];
     const w = await world(memories, { agent: { shared: true }, authUser: (id) => (askedFor.push(id), authUser(id)) });
     w.say = ({ step, things }) => {
-      if (step === 'check') return JSON.stringify({ notes: [{ n: 1, topic: PERSON }, { n: 2, topic: 'nowhere' }, { n: 3, topic: PERSON }, { n: 4, topic: PERSON }] });
+      if (step === 'check') return JSON.stringify({ notes: [PERSON, 'nowhere', PERSON, PERSON].map((page, at) => ({ n: at + 1, ...checkedAs(page) })) });
       // For Walks it answers "About you", which isn't on offer here.
       return step === 'topic' && things.includes('Walks') && things.length === 1 ? REFUSED : undefined;
     };

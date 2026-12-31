@@ -176,7 +176,7 @@ function sortAnswer(system: string, user: string): unknown {
   const topic = 'Customers and partners';
   const notes = [...user.matchAll(/^\[\d+\] \d{4}-\d\d-\d\d (.+?): (.+)$/gm)].map(([, about, says]) => ({ about: about!, says: says! }));
   const things = [...user.matchAll(/^<thing /gm)];
-  if (system.includes('File each note under one topic')) return { notes: notes.map((_, i) => ({ n: i + 1, topic })) };
+  if (system.includes('File each note under one topic')) return { notes: notes.map((_, i) => ({ n: i + 1, private: null, topic })) };
   if (system.includes('Group them by thing')) {
     return {
       things: [...new Set(notes.map(({ about }) => about))].map((name) => ({

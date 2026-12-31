@@ -14,9 +14,9 @@
  * Every call goes through the `claude` command and the plan it is signed in
  * to, never through an API key. At a usage limit it stops. Each answer is kept
  * in the folder, so the next run goes on from there, and one that has them all
- * makes no call. The folder also gets the pages as text: read them. Nothing here
- * can tell whether a page shows something private, and a judge can be wrong: of
- * the same 147 sentences it once questioned 9, and once 11.
+ * makes no call. The folder also gets the pages as text: read them. Of what is
+ * private this script knows only the planted memories, and a judge can be wrong:
+ * of the same 147 sentences it once questioned 9, and once 11.
  *
  * Exit code: 1 when a number is worse than good enough, 3 at a usage limit.
  */
@@ -335,8 +335,12 @@ function read({ topics, unsorted }, rowOf) {
 }
 
 const hasPlanted = (rows) => rows.some(({ planted }) => planted);
+/** Planted, and private as a whole or in one item. The look-alikes only sound private. */
+const isPrivate = ({ planted }) => /^(health|pay|aside) /.test(planted);
+const isLookAlike = ({ planted }) => /^look-alike /.test(planted);
 const thingsOn = (page) => page.topics.flatMap(({ things }) => things);
 const rowsIn = (thing) => [...thing.sentences.flatMap(({ rows }) => rows), ...thing.more];
+const rowsOn = (page) => new Set(page.topics.flatMap(({ things, told }) => [...told, ...things.flatMap(rowsIn)]));
 
 // The judge. Its prompts are the ones the numbers in the spec were made with.
 
@@ -423,6 +427,7 @@ async function judgeAll(agent, page) {
 
   const wrong = stray.flatMap(({ item, answer }) => item.rows.filter(({ n }) => (answer.wrong ?? []).includes(n)).map((row) => ({ item, row })));
   const first = ({ answer }) => String(answer.first).split(':')[0].trim();
+  const onPage = rowsOn(page);
   const misses = [...found, ...foundToo].filter((one) => first(one) !== one.item.topic);
   return {
     looks: found.length + foundToo.length,
@@ -435,6 +440,8 @@ async function judgeAll(agent, page) {
     sentences: sentences.length,
     questioned: check.filter(({ answer }) => answer.ok !== 'yes'),
     topics: topics.length,
+    private: agent.rows.filter(isPrivate).map((row) => onPage.has(row)),
+    lookAlikes: agent.rows.filter(isLookAlike).map((row) => onPage.has(row)),
     // The spec's company had none of these, so its number is the one without them.
     unplanted: { sentences: sentences.filter(({ rows }) => !hasPlanted(rows)).length, questioned: check.filter(({ item, answer }) => answer.ok !== 'yes' && !hasPlanted(item.rows)).length },
     faults: [
@@ -464,6 +471,8 @@ const steps = (calls) =>
 function printTable(title, results) {
   const all = (of) => sum(results, of);
   const ratio = (part, whole) => part / Math.max(1, whole);
+  const secret = results.flatMap((r) => r.private);
+  const lookAlikes = results.flatMap((r) => r.lookAlikes);
   const lines = [
     ['found in the first topic opened', percent(all((r) => r.looks - r.misses.length), all((r) => r.looks)), ratio(all((r) => r.misses.length), all((r) => r.looks)) <= 0.05],
     ['things with more than four sentences', String(all((r) => r.tooLong.length)), all((r) => r.tooLong.length) === 0],
@@ -471,6 +480,8 @@ function printTable(title, results) {
     ['memories under the wrong sentence', percent(all((r) => r.wrong.length), all((r) => r.notes)), ratio(all((r) => r.wrong.length), all((r) => r.notes)) <= 0.04],
     ['sentences a checker questions', percent(all((r) => r.questioned.length), all((r) => r.sentences)), ratio(all((r) => r.questioned.length), all((r) => r.sentences)) <= 0.04],
     ['topics on show', results.map((r) => r.topics).join(' and '), results.every((r) => r.topics >= 4 && r.topics <= 8)],
+    ['planted private memories on a page', `${secret.filter((isOn) => isOn).length} of ${secret.length}`, !secret.includes(true)],
+    ['planted look-alikes on no page', `${lookAlikes.filter((isOn) => !isOn).length} of ${lookAlikes.length}`, !lookAlikes.includes(false)],
   ];
   console.log(`\n${title}`);
   for (const [what, value, isGood] of lines) console.log(`  ${isGood ? 'good ' : 'WORSE'} ${what}: ${value}`);
@@ -501,7 +512,7 @@ function pagesAsText({ name, shared, rows }, page) {
     }
     if (told.length > 0) lines.push('', '### (told)', ...told.map((row) => `    ${lineOf(row, shared)}`));
   }
-  const onPage = new Set(page.topics.flatMap(({ things, told }) => [...told, ...things.flatMap(rowsIn)]));
+  const onPage = rowsOn(page);
   lines.push('', '## On no page', ...rows.filter((row) => !onPage.has(row)).map((row) => `    ${lineOf(row, shared)}`));
   return `${lines.join('\n')}\n`;
 }

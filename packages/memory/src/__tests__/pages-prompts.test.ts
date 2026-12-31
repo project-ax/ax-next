@@ -263,20 +263,41 @@ describe('reading an answer', () => {
   const inJson = (value: unknown): string => JSON.stringify(value);
 
   it('the check: a topic these pages have, or a reason to leave it off', () => {
-    const topics = ['Projects', 'About you', 'Finance', 'private', 'daily', 'nowhere', 7];
-    const reply = inJson({ notes: topics.map((topic, at) => ({ n: at + 1, topic })) });
+    const topics = ['Projects', 'About you', 'Finance', 'daily', 'nowhere', 7, undefined];
+    const reply = inJson({ notes: topics.map((topic, at) => ({ n: at + 1, private: null, topic })) });
     expect(readCheck(reply, OWN)).toEqual([
       [0, 'projects'],
       [1, 'you'],
-      [3, 'private'],
-      [4, 'daily'],
-      [5, 'nowhere'],
+      [3, 'daily'],
+      [4, 'nowhere'],
     ]);
-    expect(readCheck(reply, SHARED).map(([at]) => at)).toEqual([0, 3, 4, 5]);
+    expect(readCheck(reply, SHARED).map(([at]) => at)).toEqual([0, 3, 4]);
+  });
+
+  it('the check: private whatever the word and whatever the topic', () => {
+    const notes = [
+      ...['health', 'none', 'Projects', '0'].map((word) => ({ private: word, topic: 'Projects' })),
+      ...['daily', 'nowhere', 'Finance', 7, null, undefined].map((topic) => ({ private: 'pay', topic })),
+      // Not on offer. But whoever says so doesn't mean that anybody may see it.
+      { private: null, topic: 'private' },
+    ];
+    const reply = inJson({ notes: notes.map((note, at) => ({ n: at + 1, ...note })) });
+    for (const who of [OWN, SHARED]) expect(readCheck(reply, who)).toEqual(notes.map((_, at) => [at, 'private']));
+  });
+
+  it('the check: a topic alone is no answer, and nor is a “private” that can’t be read', () => {
+    // The first two are how it answered before it was asked both.
+    const notes = [
+      { topic: 'Projects' },
+      { topic: 'private' },
+      ...['', '  ', false, true, 0, 7, {}, [], ['health']].map((odd) => ({ private: odd, topic: 'Projects' })),
+    ];
+    expect(readCheck(inJson({ notes: notes.map((note, at) => ({ n: at + 1, ...note })) }), OWN)).toEqual([]);
   });
 
   it('an entry without a number is no answer', () => {
-    const notes = [{ n: '3', topic: 'Projects' }, { topic: 'Projects' }, { n: 1.5, topic: 'Projects' }, { n: 0, topic: 'Projects' }, { n: -1, topic: 'Projects' }, null, 'x', { n: 2, topic: 'Projects' }];
+    const said = { private: null, topic: 'Projects' };
+    const notes = [{ n: '3', ...said }, said, { n: 1.5, ...said }, { n: 0, ...said }, { n: -1, ...said }, null, 'x', { n: 2, ...said }];
     expect(readCheck(inJson({ notes }), OWN)).toEqual([[1, 'projects']]);
   });
 
