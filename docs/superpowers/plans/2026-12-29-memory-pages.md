@@ -1094,13 +1094,15 @@ A topic: a `Section` for each thing with its lines, then a fold `${n} more`. At 
 - Create: `packages/channel-web/stories/Memory.stories.tsx`, `packages/channel-web/stories/data/memory.ts`
 - Modify: `packages/channel-web/stories/AgentSettings.stories.tsx:30`, `stories/data/agent-settings.ts:187-215`, `packages/channel-web/stories-test/screens.spec.ts:81-84` (Memory is no table any more), `deploy/README.md:355-357`, `deploy/GKE.md:2862-2868`, `deploy/kind/memory-nfs/README.md:87,117-122`, `deploy/charts/ax-next/values.yaml:863-869`, `deploy/MANUAL-ACCEPTANCE.md:1111`
 
-- [ ] **Step 1:** Twelve stories with the prototype's names and made-up data: `TheMemoryPage`, `Customers`, `AboutYou`, `IsThisRight` (dialog open), `Forgotten` (with Undo), `SharedAgent`, `SomeoneElsesAgent`, `OnlyAFew`, `NothingYet`, `Sorting`, `CannotSort`, `CouldNotLoad`. A long name and a long sentence are in the first two.
+- [ ] **Step 1:** Fourteen stories with made-up data: `TheMemoryPage`, `Customers`, `AboutYou`, `IsThisRight` (dialog open), `Forgotten` (with Undo), `Found`, `RecentlyForgotten`, `SharedAgent`, `SomeoneElsesAgent`, `OnlyAFew`, `NothingYet`, `Sorting`, `CannotSort`, `CouldNotLoad`. A long name and a long sentence are in the data of the first two.
 - [ ] **Step 2:** `pnpm --filter @ax/channel-web stories:update` (needs `DOCKER_HOST`), remove the four `agent-settings--memory-*.png`, and look at every new screenshot: phone, tablet, desktop, dark.
 - [ ] **Step 3:** The docs, only where something isn't true any more, and "Memory page" for "Memory tab" in the lines you touch.
   - `deploy/README.md`: what a chat taught is on the Memory page once it has been sorted, which opening the page starts. Rules are re-entered under **Instructions** (that line was wrong before).
   - `GKE.md`, `memory-nfs/README.md`, `values.yaml`: without the OpenRouter key the page says the agent isn't remembering anything new, not "Memory is paused". And a second key is optional: `provider:anthropic` sorts the page; without it the page says so, and search and everything else work.
   - `memory-nfs/README.md:87`: "correct a memory on its Memory page" instead of "edit a row on its Memory tab".
   - `MANUAL-ACCEPTANCE.md`: press a memory under **Memories used** instead of **Fix**.
+  - The two log texts in `server/plugin.ts` (and `plugin.test.ts`) say "Memory page", and what happens today.
+  - One changeset for the branch.
 - [ ] **Step 4: Commit** `docs: the Memory page, its stories and what an install needs for it`
 
 ### Task 16: Does the real code sort as well as the prototype did? [tier: integration]

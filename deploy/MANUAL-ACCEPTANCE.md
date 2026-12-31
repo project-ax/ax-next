@@ -1108,7 +1108,8 @@ talk yourself into it.
     - Opened, each skill has a row, and its name opens its page.
     - Under the reply are two small icons. The first copies the reply (**Copy**, then
       **Copied**): paste it somewhere, and it's the reply, without the line above it. The
-      brain opens **Memories used**, and **Fix** works in there.
+      brain opens **Memories used**, and pressing a memory in there opens **Is this
+      right?**, where it can be corrected or forgotten.
     - Reload. It all reads the same.
 12. **The Skills page itself.** As Dana, with "Harbour note" shared since walk 6.
     - **Skills** lists hers first, and the company's under **From your team**. (While

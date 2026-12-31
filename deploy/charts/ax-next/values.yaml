@@ -55,7 +55,7 @@ host:
   # values: the facts database lives on its own PVC (`memory.facts`).
   # `memory.exports` (an NFS export) is OPTIONAL — set it to give runner
   # pods a read-only `/memory` view of each agent's facts, the only file
-  # view of them; leave it empty and recall and the Memory tab still work.
+  # view of them; leave it empty and recall and the Memory page still work.
   #
   # "k8s" (the legacy Strata memory) was removed in TASK-608 and now fails
   # `helm template` on purpose, with a message pointing here. If you're
@@ -863,10 +863,15 @@ memory:
   # host.preset=memory needs ONE provider credential: `provider:openrouter`,
   # stored through Admin → AI model keys. It drives the observer's extraction
   # model, embeddings (google/gemini-embedding-001) and reranking
-  # (voyageai/rerank-2.5). Without it nothing new is remembered (the Memory tab
-  # says "Memory is paused") and recall still answers, lexically, and says so:
-  # degraded ["semantic", "ranking"]. There is nothing to set here for it, and
-  # nothing validatePreset can check: the key lives in the credential store.
+  # (voyageai/rerank-2.5). Without it nothing new is learned from chats (the
+  # Memory page says the agent isn't remembering anything new) and recall still
+  # answers, lexically, and says so: degraded ["semantic", "ranking"]. There is
+  # nothing to set here for it, and nothing validatePreset can check: the key
+  # lives in the credential store.
+  # A SECOND credential is optional: `provider:anthropic` (the same screen, or
+  # `anthropic.apiKey` above). It sorts what an agent remembers into the topics
+  # on its Memory page. Without it the page says it can't sort, and search and
+  # everything else still work.
   facts:
     storage: 10Gi
     storageClassName: ''
@@ -876,7 +881,7 @@ memory:
   # Both-or-neither: set `server` AND `exportPath`, or leave both empty —
   # `helm template` fails if exactly one is set. Empty means no file view of
   # facts anywhere: runners get no `/memory` mount and nothing is written
-  # into agents' workspaces; recall and the Memory tab still work. On GKE,
+  # into agents' workspaces; recall and the Memory page still work. On GKE,
   # provision a DEDICATED Filestore share for this — see `deploy/GKE.md`.
   # When set, it must NOT be the same server+exportPath as
   # `sandbox.filestore.exportPath` (the separate durable per-agent user-files

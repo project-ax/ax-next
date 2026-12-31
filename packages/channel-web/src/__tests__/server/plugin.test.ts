@@ -1053,7 +1053,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
         {
           hook: 'memory:recall',
           degradation:
-            'the Memory tab shows facts as unavailable and POST …/memory/recall answers 503 memory-unavailable',
+            'the Memory page says memory is not switched on and POST …/memory/recall answers 503 memory-unavailable',
         },
         {
           hook: 'memory:recall-receipts',
@@ -1063,7 +1063,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
         {
           hook: 'memory:status',
           degradation:
-            'the Memory tab never says extraction is paused; the memory activity stream answers 503 memory-unavailable',
+            'the Memory page never says nothing new is being remembered; the memory activity stream answers 503 memory-unavailable',
         },
         {
           hook: 'memory:remember',

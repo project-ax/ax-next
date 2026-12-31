@@ -83,8 +83,8 @@ kubectl --context kind-ax-next-dev -n ax-next exec deploy/ax-next-host -c host -
   database on the host's PVC is the source of truth, and `/files` is on its
   own PVC. But the exporter only rewrites an agent's memory export when that
   agent's memory next changes (TASK-529), so `/memory` stays empty for
-  everyone until then. Say something memorable to the agent, or edit a row on
-  its Memory tab, to bring it back.
+  everyone until then. Say something memorable to the agent, or correct a memory on
+  its Memory page, to bring it back.
 - **Wiping every agent's files on kind** takes the PVC, not the pod. Scale the
   server to zero, delete the PVC, then bring the server back (step 2 recreates
   the PVC empty):
@@ -118,8 +118,12 @@ kubectl --context kind-ax-next-dev -n ax-next exec deploy/ax-next-host -c host -
   `provider:openrouter`, stored through Admin → AI model keys, drives the
   observer's extraction model, embeddings and reranking. Without it,
   nothing is extracted from conversations (the host logs
-  `memory_no_llm_credential`, and the Memory tab says "Memory is paused") and
-  recall answers lexically with `degraded: ["semantic", "ranking"]`.
+  `memory_no_llm_credential`, and the Memory page says the agent isn't
+  remembering anything new) and recall answers lexically with
+  `degraded: ["semantic", "ranking"]`. A second credential,
+  `provider:anthropic`, is optional: it sorts the Memory page into topics.
+  Without it the page says the agent can't sort what it remembers, and search
+  and everything else still work.
 - **Changing the embedding model wipes the stored vectors.** The fact store
   remembers which model made its vectors; on a mismatch it drops them all
   rather than compare two incompatible vector spaces, and re-embeds each
@@ -127,8 +131,9 @@ kubectl --context kind-ax-next-dev -n ax-next exec deploy/ax-next-host -c host -
   write OR search (TASK-598 — an agent that only reads recovers too). The
   search that notices still answers lexical-plus-recency, and says so with
   `degraded: ["semantic"]`; the re-embed runs detached (up to 200 facts per
-  pass), so a search a moment later is back to full strength. The Memory tab
-  shows no notice for this: it heals itself, and there is nothing to fix.
+  pass), so a search a moment later is back to full strength. A search on the
+  Memory page in that moment says some search features are unavailable. It
+  heals itself, and there is nothing to fix.
   The same happens once, on the first boot after an upgrade that changes how
   vectors are made with the same model (TASK-590: stored facts are now embedded
   as documents rather than as queries). A walk after that upgrade should expect

@@ -709,10 +709,10 @@ export function createChannelWebServerPlugin(
             'never reached without decisions:get (the route 404s first); same producer',
         },
         {
-          // The Memory tab's facts read and the thread's "used memory" receipts.
+          // The Memory page's search and the thread's "used memory" receipts.
           hook: 'memory:recall',
           degradation:
-            'the Memory tab shows facts as unavailable and POST …/memory/recall answers 503 memory-unavailable',
+            'the Memory page says memory is not switched on and POST …/memory/recall answers 503 memory-unavailable',
         },
         {
           hook: 'memory:recall-receipts',
@@ -720,10 +720,10 @@ export function createChannelWebServerPlugin(
             'thread messages carry no "used memory" receipts',
         },
         {
-          // The Memory tab's "paused" flag and the memory activity stream.
+          // The Memory page's "not remembering" notice and the memory activity stream.
           hook: 'memory:status',
           degradation:
-            'the Memory tab never says extraction is paused; the memory activity stream answers 503 memory-unavailable',
+            'the Memory page never says nothing new is being remembered; the memory activity stream answers 503 memory-unavailable',
         },
         {
           hook: 'memory:remember',
