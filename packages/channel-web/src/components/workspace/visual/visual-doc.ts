@@ -143,12 +143,12 @@ export function sanitizeTokens(tokens: Readonly<Record<string, string>>): Record
 const MUTED_LIFT = 5;
 const HSL_PARTS = /^(\S+)\s+(\S+%)\s+(\d+(?:\.\d+)?)%$/;
 
-// In the app's dark theme --muted is the same color as --card, so a muted
-// panel inside a visual (which already sits on the card) disappears. For
-// visuals only, a --muted equal to --card is lifted 5 points of lightness
-// (clamped to 100). The app's own tokens are untouched, and so is
-// --muted-foreground. Every token value a frame sees, at build time and in
-// live theme messages, comes through sanitizeTokens, so this is the one place.
+// If a theme gives --muted the same color as --card, a muted panel inside a
+// visual (which already sits on the card) disappears. So for visuals only, a
+// --muted equal to --card is lifted 5 points of lightness (clamped to 100).
+// The app's own tokens are untouched, and so is --muted-foreground. Every
+// token value a frame sees, at build time and in live theme messages, comes
+// through sanitizeTokens, so this is the one place.
 function separateMuted(tokens: Record<string, string>): void {
   const card = tokens['--card'];
   const muted = tokens['--muted'];
@@ -186,7 +186,7 @@ const BASE_CSS =
   "body{margin:0;padding:12px 16px 16px;background:transparent;color:hsl(var(--card-foreground));font:14px/1.5 'Libre Franklin',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;-webkit-font-smoothing:antialiased}" +
   'h1,h2,h3{margin:0 0 8px;font-weight:600;line-height:1.3}h1{font-size:20px}h2{font-size:16px}h3{font-size:14px}' +
   'p{margin:0 0 8px}small,.muted{color:hsl(var(--muted-foreground))}' +
-  'table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;text-align:left;border-bottom:1px solid hsl(var(--border))}th{font-weight:500;color:hsl(var(--muted-foreground))}' +
+  'table{border-collapse:collapse;width:100%}th,td{padding:6px 8px;text-align:left;border-bottom:1px solid hsl(var(--border))}th{font-weight:500;color:hsl(var(--muted-foreground))}' +
   'code,pre,kbd{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;font-size:12.5px}' +
   'canvas,svg,img{max-width:100%}';
 

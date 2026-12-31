@@ -17,8 +17,9 @@
  * a page that mixes the two draws nothing (black bars) with no error.
  *
  * Nothing here comes from the request, the artifact or the agent: two fixed
- * tables of values, copied from channel-web's `index.css` (a test keeps them
- * in step), so there is nothing to sanitize and nothing to inject through.
+ * tables of values, copied from channel-web's `index.css` and the `theme.css`
+ * it reads (a test keeps them in step), so there is nothing to sanitize and
+ * nothing to inject through.
  */
 
 export type ArtifactTheme = 'light' | 'dark';
@@ -28,40 +29,40 @@ export const ARTIFACT_THEMES: readonly ArtifactTheme[] = ['light', 'dark'];
 /** Token name (without `--`) to a bare HSL triplet, as the app's stylesheet writes them. */
 export const ARTIFACT_PALETTE: Readonly<Record<ArtifactTheme, Readonly<Record<string, string>>>> = {
   light: {
-    background: '220.00 42.86% 98.63%',
-    foreground: '201.82 8.27% 26.08%',
-    card: '0.00 0.00% 100.00%',
-    muted: '216.00 17.24% 94.31%',
-    'muted-foreground': '201.18 8% 41%',
-    border: '220.00 18.37% 90.39%',
-    primary: '242.71 63.03% 58.63%',
-    'primary-foreground': '0.00 0.00% 100.00%',
-    accent: '243.75 100.00% 96.86%',
-    destructive: '0 60% 49%',
+    background: '0 0% 100%',
+    foreground: '165 22% 10%',
+    card: '0 0% 100%',
+    muted: '155 16% 96.5%',
+    'muted-foreground': '165 7% 38%',
+    border: '160 10% 90%',
+    primary: '164 62% 23%',
+    'primary-foreground': '0 0% 100%',
+    accent: '155 18% 91.5%',
+    destructive: '8 68% 42%',
     warning: '15 85% 36%',
-    'chart-1': '242.71 63.03% 58.63%',
-    'chart-2': '173 80% 29%',
-    'chart-3': '28 90% 42%',
+    'chart-1': '164 70% 31%',
+    'chart-2': '28 90% 42%',
+    'chart-3': '201 90% 37%',
     'chart-4': '340 70% 47%',
-    'chart-5': '201 90% 37%',
+    'chart-5': '262 50% 58%',
   },
   dark: {
-    background: '226.67 15.25% 11.57%',
-    foreground: '220.00 13.04% 90.98%',
-    card: '226.15 14.94% 17.06%',
-    muted: '226.15 14.94% 17.06%',
-    'muted-foreground': '219.00 11.90% 67.06%',
-    border: '225.00 13.11% 23.92%',
-    primary: '245.33 100.00% 82.35%',
-    'primary-foreground': '200.00 11.54% 10.20%',
-    accent: '246.92 25.49% 20.00%',
-    destructive: '4 86% 66%',
+    background: '165 12% 8%',
+    foreground: '150 10% 90%',
+    card: '165 12% 8%',
+    muted: '160 10% 11.5%',
+    'muted-foreground': '155 6% 62%',
+    border: '160 8% 17%',
+    primary: '158 46% 70%',
+    'primary-foreground': '165 40% 8%',
+    accent: '160 12% 15.5%',
+    destructive: '10 78% 70%',
     warning: '15 100% 70%',
-    'chart-1': '245.33 100% 82.35%',
-    'chart-2': '168 60% 50%',
-    'chart-3': '38 92% 60%',
-    'chart-4': '340 85% 72%',
-    'chart-5': '199 88% 62%',
+    'chart-1': '160 60% 42%',
+    'chart-2': '28 76% 49%',
+    'chart-3': '205 75% 53%',
+    'chart-4': '340 70% 62%',
+    'chart-5': '262 65% 70%',
   },
 };
 
