@@ -388,6 +388,18 @@ describe('forgetting all of one thing', () => {
     show({ ...one, thing: { id: 'h', name } }, { onForgetThing });
     expect(button(`Forget all of “${name}”`)).toHaveTextContent(/^Forget all of “Harbor Dental and…”$/);
   });
+
+  // These characters are twice as wide.
+  it.each([
+    ['Han and Hiragana', '港歯科医院とその提携先の北海岸の町々', '港歯科医院とその提携…'],
+    ['Katakana, with its long vowels', 'ハーバーデンタルクリニック', 'ハーバーデンタルクリ…'],
+    ['Hangul, at a word', '하버 치과와 북쪽 해안 마을의 협력 병원', '하버 치과와 북쪽…'],
+    ['ten of them, all there is', '港歯科医院予約受付係', '港歯科医院予約受付係'],
+    ['with Latin after them', '港歯科 booking and more', '港歯科 booking and…'],
+  ])('a long name in a wide script is cut sooner: %s', (_script, name, shown) => {
+    show({ ...one, thing: { id: 'h', name } }, { onForgetThing });
+    expect(button(`Forget all of “${name}”`).textContent).toBe(`Forget all of “${shown}”`);
+  });
 });
 
 describe('what it came from', () => {

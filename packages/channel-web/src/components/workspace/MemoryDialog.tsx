@@ -38,6 +38,19 @@ export interface MemoryTarget {
 
 /** A button doesn't wrap, and this one has 302 px on a phone. 30 characters took 340. */
 const NAME_ON_BUTTON = 20;
+/** Twice as wide as a Latin letter. By `scx`, which has the marks these scripts share too, such as the long vowel "ー". */
+const WIDE = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
+
+function nameOnButton(name: string): string {
+  let room = NAME_ON_BUTTON;
+  let end = 0;
+  for (const char of name) {
+    room -= WIDE.test(char) ? 2 : char.length;
+    if (room < 0) break;
+    end += char.length;
+  }
+  return clip(name, end);
+}
 
 const statusOf = (err: unknown): number | undefined => (err instanceof HttpError ? err.status : undefined);
 
@@ -166,7 +179,7 @@ export function MemoryDialog({
               disabled={forgetting === 'this'}
               onClick={() => void forget('thing', onForgetThing)}
             >
-              {memoryForgetThing(clip(thing.name, NAME_ON_BUTTON))}
+              {memoryForgetThing(nameOnButton(thing.name))}
             </Button>
           )}
         </Inline>
