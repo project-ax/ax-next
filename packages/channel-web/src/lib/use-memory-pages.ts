@@ -347,9 +347,10 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
         }),
       undo: async () => {
         // What it was pressed on. By its turn, one before it may have ended that change, and it still has to go back.
-        const { last, undo } = now.current;
+        const { last, undo, pages } = now.current;
         if (last?.takeBack === undefined || undo === 'working') return;
         const { made: undone, takeBack } = last;
+        const from = left.current;
         put({ ...now.current, undo: 'working' });
         await inTurn(async () => {
           const [fresh, worked] = await takeBack().then(
@@ -359,9 +360,14 @@ export function useMemoryPages(agentId: string, page: string | null, chat: Memor
           if (!isOpen.current) return;
           if (now.current.last !== last) {
             // Its page was left before the answer, or another change came first. What was read since doesn't have it.
-            if (!worked) return;
-            put({ ...now.current, earlier: now.current.earlier.filter(({ made }) => made !== undone), isOld: true });
-            void read();
+            const without = (shown: Shown): Shown => ({ ...shown, earlier: shown.earlier.filter(({ made }) => made !== undone), isOld: true });
+            if (worked) {
+              put(without(now.current));
+              void read();
+            } else if (from === left.current && (!isHeld.current || now.current.pages === pages)) {
+              // Its line is back to say so, unless nobody is on that page any more, or it would move a line that somebody has in their hand.
+              put({ ...without(over(now.current)), pages, last, undo: 'failed' });
+            }
             return;
           }
           if (!worked) {

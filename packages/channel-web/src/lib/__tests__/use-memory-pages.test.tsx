@@ -532,6 +532,88 @@ describe('a change', () => {
     expect([...view.result.current.ledger.forgotten!]).toEqual([]);
   });
 
+  describe('and when that Undo then fails, its line is back and says so', () => {
+    const forgetM3 = (view: View) => forget(view, [m3]);
+    const forgetLine = async (view: View) => {
+      await view.result.current.read.forget(LINE, [m1, m2]);
+    };
+    const bringBack = async (view: View) => {
+      await view.result.current.read.bringBack(['m9']);
+    };
+    /** Without m3: it is forgotten, or says something else. */
+    const since = pagesOf([thing('t1', 'Fellside', [{ memories: [m1, m2] }], [row('n-m3')])]);
+
+    it.each([
+      ['a Forget, after another one', forgetM3, forgetLine, 'gone'],
+      ['a Forget, after something was brought back', forgetM3, bringBack, undefined],
+      ['a correction, after a Forget', (view: View) => save(view, [m3], 'Fellside signed.'), forgetLine, 'gone'],
+    ] as const)('%s', async (_which, make, other, line) => {
+      const view = await opened();
+      await make(view);
+      const slow = later<{ forgotten: true }>();
+      const slowToo = later<{ restored: string[] }>();
+      api.forgetMemory.mockReturnValueOnce(slow.promise);
+      api.readMemoryPages.mockResolvedValue(since);
+      if (other === bringBack) api.unforgetMemory.mockReturnValueOnce(slowToo.promise);
+      let both!: Promise<unknown>;
+      await act(async () => {
+        both = Promise.all([other(view), view.result.current.read.undo()]);
+      });
+      expect(at(view, 'm3')).toMatchObject({ undoing: true });
+      api.unforgetMemory.mockRejectedValueOnce(status(503));
+      api.uncorrectMemory.mockRejectedValueOnce(status(503));
+      slow.give({ forgotten: true });
+      slowToo.give({ restored: ['m9'] });
+      await act(() => both);
+
+      // On the page it was pressed on, which has that line.
+      expect(view.result.current.read.pages).toEqual(PAGES);
+      expect(at(view, 'm3')).toMatchObject({ canUndo: true, undoing: false, undoFailed: true });
+      expect(at(view, LINE)).toBe(line);
+      // Try again.
+      api.unforgetMemory.mockResolvedValue({ restored: ['m3'] });
+      api.uncorrectMemory.mockResolvedValue({ undone: true });
+      await undo(view);
+      expect(at(view, 'm3')).toBeUndefined();
+      expect(at(view, LINE)).toBe(line);
+    });
+
+    it('also under a dialog that was opened meanwhile', async () => {
+      const view = await opened();
+      await forgetM3(view);
+      const slow = later<{ restored: string[] }>();
+      api.unforgetMemory.mockReturnValueOnce(slow.promise).mockRejectedValueOnce(status(503));
+      api.readMemoryPages.mockResolvedValue(since);
+      let both!: Promise<unknown>;
+      await act(async () => {
+        both = Promise.all([bringBack(view), view.result.current.read.undo()]);
+      });
+      act(() => void view.result.current.read.hold());
+      slow.give({ restored: ['m9'] });
+      await act(() => both);
+      expect(view.result.current.read.pages).toEqual(PAGES);
+      expect(at(view, 'm3')).toMatchObject({ canUndo: true, undoing: false, undoFailed: true });
+    });
+
+    it('not on a page that was left meanwhile', async () => {
+      const view = await opened();
+      await forgetM3(view);
+      const slow = later<{ restored: string[] }>();
+      api.unforgetMemory.mockReturnValueOnce(slow.promise);
+      let done!: Promise<void>;
+      await act(async () => {
+        done = view.result.current.read.undo();
+      });
+      api.readMemoryPages.mockResolvedValue(since);
+      view.rerender({ page: 'memory/customers' });
+      await settle();
+      slow.fail(status(503));
+      await act(() => done);
+      expect(view.result.current.read.pages).toEqual(since);
+      expect(at(view, 'm3')).toBe('gone');
+    });
+  });
+
   it('one at a time: the next one waits for the one before', async () => {
     const view = await opened();
     const slow = later<{ forgotten: true }>();
