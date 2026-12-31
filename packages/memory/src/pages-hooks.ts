@@ -11,10 +11,10 @@ import { subjectTexts } from './member-names.js';
 import {
   changePagesDoc,
   corrected,
-  emptyPages,
   forgotThing,
   newestFirst,
   pageRows,
+  pagesFor,
   readPagesDoc,
   shown,
   takenBack,
@@ -84,10 +84,7 @@ export function createPagesChanges(bus: HookBus, worker: PagesWorker): PagesChan
     },
     // Also when there is no document for these readers yet, or Recently forgotten would list what nobody forgot.
     takenBack: (ctx, access, saved) =>
-      change(ctx, (doc) => {
-        const audience = pagesAudience(access);
-        return takenBack(doc?.audience === audience ? doc : emptyPages(audience), saved);
-      }),
+      change(ctx, (doc) => takenBack(pagesFor(pagesAudience(access), doc), saved)),
     unforgot: (ctx, ids) => change(ctx, (doc) => doc && unforgot(doc, ids)),
     forgotThing: (ctx, thing, ids) => change(ctx, (doc) => doc && forgotThing(doc, thing, ids, new Date().toISOString())),
   };
@@ -118,29 +115,33 @@ export type ForgetRows = (
 
 export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: PagesChanges, forgetRows: ForgetRows): void {
   /** The memories first. The other way round, a correction saved between the two would be off the page, and its old one too. */
-  const read = async (ctx: AgentContext, access: MemoryAccess): Promise<{ rows: PageRows; doc: PagesDoc | undefined }> => {
+  const read = async (ctx: AgentContext, access: MemoryAccess): Promise<{ rows: PageRows; doc: PagesDoc; isNew: boolean }> => {
     const rows = pageRows(await readAllRows(bus, ctx, access));
-    const hasStore = bus.hasService(STORAGE_GET_HOOK);
-    return { rows, doc: hasStore ? await readPagesDoc(bus, ctx, ctx.agentId, pagesAudience(access)) : undefined };
+    const stored = bus.hasService(STORAGE_GET_HOOK) ? await readPagesDoc(bus, ctx, ctx.agentId) : undefined;
+    const audience = pagesAudience(access);
+    return { rows, doc: pagesFor(audience, stored), isNew: stored?.audience !== audience };
   };
 
   bus.registerService<Record<string, never>, MemoryPagesOutput>(MEMORY_PAGES_HOOK, PLUGIN_NAME, async (ctx, input) => {
     rejectPrivilegeFields(input, MEMORY_PAGES_HOOK);
     const access = await resolveMemoryAccess(bus, ctx);
     assertReadsAll(ctx, access, MEMORY_PAGES_HOOK);
-    const { rows, doc: stored } = await read(ctx, access);
-    const audience = pagesAudience(access);
-    const doc = stored ?? emptyPages(audience);
+    const isSorting = (): boolean => worker.state(ctx.agentId) === 'working';
+    const wasSorting = isSorting();
+    const { rows, doc, isNew } = await read(ctx, access);
     const canChange = mayChangeMemory(ctx, access);
 
     const { fresh, typed, toPart, toWrite } = workIn(doc, rows);
     // One that a pass leaves out isn't still to be sorted, or the page would say so for good, and start one pass after the other.
     const unsorted = fresh.length === 0 ? [] : withNames(fresh, rows, await liveLabels(bus, ctx, access, rows));
-    if ([unsorted, typed, toPart, toWrite].some((work) => work.length > 0)) {
+    const hasWork = [unsorted, typed, toPart, toWrite].some((work) => work.length > 0);
+    if (hasWork) {
       // Without a document the last pass was for other readers, so its rest doesn't count.
-      if (stored === undefined && worker.state(ctx.agentId) !== 'working') worker.now(ctx);
+      if (isNew && !wasSorting && !isSorting()) worker.now(ctx);
       else worker.visit(ctx);
     }
+    // A pass can end while we wait for names. This answer is from before that, so they have to ask once more.
+    const isOld = hasWork && (wasSorting || isSorting());
 
     const topics = topicsOf(doc, canChange ? rows : withoutUnchecked(doc, rows));
     const forgotten = canChange ? recentlyForgotten(doc, rows, Date.now()) : [];
@@ -152,9 +153,9 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
       return { id, aboutText: aboutText(about), relation, value, when, ...(savedBy === undefined ? {} : { savedBy }) };
     };
     return {
-      shared: audience === 'shared',
+      shared: doc.audience === 'shared',
       canChange,
-      sorting: worker.state(ctx.agentId),
+      sorting: isOld ? 'working' : worker.state(ctx.agentId),
       total: rows.live.size,
       unsorted: unsorted.length,
       topics: topics.map(({ id, name, things, told }) => ({
@@ -180,7 +181,7 @@ export function registerMemoryPages(bus: HookBus, worker: PagesWorker, changes: 
     assertReadsAll(ctx, access, MEMORY_FORGET_THING_HOOK);
     const id = requireNonEmptyString(input?.thing, 'thing', MEMORY_FORGET_THING_HOOK);
     const { rows, doc } = await read(ctx, access);
-    const thing = doc?.things.find((one) => one.id === id);
+    const thing = doc.things.find((one) => one.id === id);
     if (thing === undefined || shown(thing, rows) === undefined) {
       throw invalid('thing must be one that is on the page', MEMORY_FORGET_THING_HOOK);
     }

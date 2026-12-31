@@ -79,6 +79,16 @@ export function emptyPages(audience: PagesAudience): PagesDoc {
   return { v: VERSION, audience, things: [], loose: [], typed: [], undone: [], forgotten: [] };
 }
 
+/**
+ * The document for these readers: a new one when it was made for others. That
+ * has no more of the old one than which memories were taken back, or Recently
+ * forgotten would list those as forgotten.
+ */
+export function pagesFor(audience: PagesAudience, doc: PagesDoc | undefined): PagesDoc {
+  if (doc?.audience === audience) return doc;
+  return { ...emptyPages(audience), undone: [...(doc?.undone ?? [])] };
+}
+
 // Reading and writing it.
 
 function pagesKey(agentId: string): string {

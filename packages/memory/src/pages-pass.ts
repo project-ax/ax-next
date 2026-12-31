@@ -6,7 +6,7 @@ import { readAllRows } from './facts-scan.js';
 import { AUTH_GET_USER_HOOK, memberLabels, memberName, TEAMMATE_TEXT } from './member-names.js';
 import {
   changePagesDoc,
-  emptyPages,
+  pagesFor,
   pageRows,
   placesIn,
   readPagesDoc,
@@ -92,7 +92,7 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
     await changePagesDoc(bus, ctx, ctx.agentId, (now) => {
       // Here too, or a pass could bring back the document of an agent that was just deleted.
       deps.signal.throwIfAborted();
-      saved.doc = change(now?.audience === audience ? now : undefined);
+      saved.doc = change(now);
       return saved.doc;
     });
     return saved.doc;
@@ -106,8 +106,8 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
   // Also when nothing was erased: a name that doesn't stand goes. And before any call: what is
   // forgotten after these rows were read would leave its thing, and lose its words with it.
   const doc = await save((now) => {
-    const known = now ?? (before === undefined ? emptyPages(audience) : undefined);
-    return known && without(known, erased, rows);
+    const isGone = before !== undefined && now?.audience !== audience;
+    return isGone ? undefined : without(pagesFor(audience, now), erased, rows);
   });
   if (doc === undefined) return undefined;
 
@@ -129,7 +129,7 @@ export async function startPass(bus: HookBus, ctx: AgentContext, access: MemoryA
       return deps.ask(prompt);
     },
     save: async (change) => {
-      const saved = await save((now) => now && change(now));
+      const saved = await save((now) => (now?.audience === audience ? change(now) : undefined));
       if (saved === undefined) throw PAGES_GONE;
       pass.doc = saved;
     },

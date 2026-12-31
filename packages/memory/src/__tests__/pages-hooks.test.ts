@@ -279,6 +279,74 @@ describe('what the page says', () => {
     expect(w.passes()).toBe(passes);
   });
 
+  describe('an answer from before a pass ended says so, once', () => {
+    const NEW: Memory[] = [...FELLSIDE, [`user:${BOB} | covers | support`, PERSON, 'Bob']];
+    /** While the page is read, the pass gets to its end at the nth of these calls. Names: Bob's only. */
+    const endsAt = (w: Awaited<ReturnType<typeof agent>>, hook: string, nth: number, release: () => void): (() => number) => {
+      const real = w.h.bus.call.bind(w.h.bus);
+      let calls = 0;
+      vi.spyOn(w.h.bus, 'call').mockImplementation(async (name, ctx, input) => {
+        const isIt = name === hook && (hook !== 'auth:get-user' || (input as { userId: string }).userId === BOB);
+        // Not the pass's own.
+        if (isIt && ctx.sessionId !== 'memory-pages' && (calls += 1) === nth) {
+          const passes = vi.mocked(sortPages).mock.results;
+          release();
+          await vi.waitFor(() => expect(passes).toHaveLength(1));
+          await Promise.allSettled(passes.map(({ value }) => value as Promise<unknown>));
+          await aMoment();
+        }
+        return real(name, ctx, input);
+      });
+      return () => calls;
+    };
+
+    // Each read asks for his name once for what is unsorted, and once for the answer.
+    for (const [when, nth] of [['before it looks for work', 1], ['after it', 2]] as const) {
+      it(`that was under way, ${when}`, async () => {
+        const w = await agent(NEW, { ...SHARED, pages: { restMs: 30 * 60_000 } });
+        const release = hold();
+        await w.pages();
+        const calls = endsAt(w, 'auth:get-user', nth, release);
+        expect(await w.pages()).toMatchObject({ sorting: 'working', unsorted: 3, topics: [] });
+        expect(calls()).toBe(2);
+        const truth = await w.pages();
+        expect(truth).toMatchObject({ sorting: 'idle', unsorted: 0, topics: [{ id: 'customers' }, { id: 'people' }] });
+        expect(await w.pages()).toEqual(truth);
+        expect(w.passes()).toBe(1);
+      });
+    }
+
+    it('that this read began', async () => {
+      const w = await agent(NEW, { ...SHARED, pages: { restMs: 30 * 60_000 } });
+      const release = hold();
+      endsAt(w, 'auth:get-user', 2, release);
+      expect(await w.pages()).toMatchObject({ sorting: 'working', unsorted: 3, topics: [] });
+      expect(await w.pages()).toMatchObject({ sorting: 'idle', unsorted: 0 });
+    });
+
+    it('that failed', async () => {
+      const w = await agent(NEW, {
+        ...SHARED,
+        anthropic: () => {
+          throw new PluginError({ code: 'no-anthropic-credential', plugin: 'llm', message: 'no key' });
+        },
+      });
+      const release = hold();
+      await w.pages();
+      endsAt(w, 'auth:get-user', 1, release);
+      expect(await w.pages()).toMatchObject({ sorting: 'working', unsorted: 3 });
+      for (let n = 0; n < 3; n += 1) expect(await w.pages()).toMatchObject({ sorting: 'stopped', unsorted: 3 });
+    });
+
+    it('but not when it has all of it', async () => {
+      const w = await agent(NEW, { ...SHARED, pages: { restMs: 30 * 60_000 } });
+      const release = hold();
+      await w.pages();
+      endsAt(w, 'memory:facts:scan', 1, release);
+      expect(await w.pages()).toMatchObject({ sorting: 'idle', unsorted: 0, topics: [{ id: 'customers' }, { id: 'people' }] });
+    });
+  });
+
   it('looking again while the first pass runs asks for no other', async () => {
     const w = await agent(FELLSIDE);
     const release = hold();
@@ -288,6 +356,11 @@ describe('what the page says', () => {
     release();
     await w.sorted();
     expect(w.passes()).toBe(1);
+
+    const other = await agent(FELLSIDE, SHARED);
+    await Promise.all([other.pages(), other.pages(other.bob)]);
+    await other.sorted();
+    expect(other.passes()).toBe(1);
   });
 
   it('a name never stands alone', async () => {
@@ -714,6 +787,52 @@ describe('correcting on the page', () => {
     await w.h.uncorrect(undoOf(await w.correct('Maria', 'Priya runs it.')));
     expect(await w.pages()).toEqual(first);
   });
+
+  for (const isShared of [false, true]) {
+    it(`what was taken back stays that when the agent is ${isShared ? 'no longer shared' : 'shared'}`, async () => {
+      const w = await agent(
+        [...FELLSIDE, ['fellside | role | a client', CUSTOMER, 'Fellside', { slot: 'role' }]],
+        { ...SHARED, agent: { shared: isShared, members: new Set([ALICE, BOB]) } },
+      );
+      const takeBack = async (value: string, said: string): Promise<void> => {
+        w.know(said, { page: CUSTOMER, thing: 'Fellside' });
+        await w.h.uncorrect(undoOf(await w.correct(value, said)));
+      };
+      await w.sorted();
+      await takeBack('a client', 'a partner');
+      await w.sorted();
+      expect((await w.pages()).forgotten).toEqual([]);
+
+      const release = hold();
+      w.h.setShared(!isShared);
+      expect(await w.pages()).toMatchObject({ shared: !isShared, topics: [], unsorted: 3, forgotten: [] });
+      // Now there is a document for the new readers, and no pass has made it.
+      await takeBack('March', 'in May');
+      expect(await w.pages()).toMatchObject({ topics: [], unsorted: 3, forgotten: [] });
+      release();
+      expect(await w.sorted()).toMatchObject({ sorting: 'idle', total: 3, unsorted: 0, forgotten: [] });
+    });
+
+    it(`a pass keeps it too, when the agent is ${isShared ? 'no longer shared' : 'shared'}`, async () => {
+      const w = await agent([...HARROW, ['quill | launch | soon', PROJECT, 'Quill']], {
+        ...SHARED,
+        agent: { shared: isShared, members: new Set([ALICE, BOB]) },
+      });
+      await w.sorted();
+      const quill = await w.forgetThing('Quill');
+      w.know('Sam', { page: CUSTOMER, thing: 'Harrow takeover' });
+      const out = await w.correct('Priya', 'Sam');
+      await w.h.uncorrect(undoOf(out));
+      await w.sorted();
+      const ids = await w.forget('a takeover');
+      w.know('Priya', { page: CUSTOMER, thing: 'Harrow' });
+      w.h.setShared(!isShared);
+      // Nothing else of the old document: what was forgotten has no words for the new readers.
+      expect((await w.sorted()).forgotten).toEqual([{ at: ANY_TIME, ids }, { at: ANY_TIME, ids: quill }]);
+      expect(await w.doc()).toMatchObject({ undone: [out.saved[0]!.id], forgotten: [], things: [{ name: 'Harrow' }] });
+      expect(text(await w.doc())).not.toMatch(/takeover|Quill/);
+    });
+  }
 
   it('a correction is sorted at once, and any other change when it has been quiet for a while', async () => {
     const w = await agent(FELLSIDE, { pages: { quietMs: 5 * 60_000 } });
