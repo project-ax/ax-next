@@ -602,6 +602,9 @@ function holdsTime(spans: readonly Span[], at: number): boolean {
   return low > 0 && at < spans[low - 1]![1];
 }
 
+/** For {@link groupBy}: its slot, or none. */
+const slotKeys = (row: PriorRow): string[] => (slotOf(row) === undefined ? [] : [JSON.stringify([row.about, row.slot])]);
+
 /**
  * Says of a closed row whether it was already over at some time: from when what
  * closed it was saved, or from its own `until` if that one is gone. In a slot
@@ -614,7 +617,6 @@ function holdsTime(spans: readonly Span[], at: number): boolean {
  */
 function overIn<T extends PriorRow & { recordedAt: string }>(whole: readonly T[]): (row: T, at: number) => boolean {
   const savedAt = new Map(whole.map((row) => [row.id, Date.parse(row.recordedAt)]));
-  const slotKeys = (row: T): string[] => (slotOf(row) === undefined ? [] : [JSON.stringify([row.about, row.slot])]);
   const slots = new Map([...groupBy(whole, slotKeys)].map(([key, rows]) => [key, rows.map(inSlot)]));
   const spansOf = (row: T): Span[] => {
     const since = (row.closedBy === undefined ? undefined : savedAt.get(row.closedBy)) ?? Date.parse(row.until!);
@@ -697,7 +699,8 @@ export function goneWith<T extends PriorRow & { recordedAt: string }>(gone: T, r
 
 /** All that is {@link goneWith} another one. It was replaced, and nobody forgot it for itself. */
 export function goneAlong<T extends PriorRow & { recordedAt: string }>(rows: readonly T[]): Set<T> {
-  return new Set(rows.flatMap((row) => goneWith(row, rows)));
+  // Slot by slot: with thousands of memories, looking through all of them for each forgotten one takes long.
+  return new Set([...groupBy(rows, slotKeys).values()].flatMap((mates) => mates.flatMap((row) => goneWith(row, mates))));
 }
 
 /**
