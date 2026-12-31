@@ -112,6 +112,21 @@ The older version works with the same data, but it knows nothing of the erase:
 
 What was erased stays erased.
 
+### If the older version doesn't know the Memory pages
+
+It leaves the stored key `memory:pages:<agent id>` as it is. That matters in two
+cases, also after this release returns:
+
+- **An agent deleted meanwhile** leaves its Memory pages behind. Nothing looks at
+  them again. Delete the key by hand.
+- **A memory erased meanwhile** leaves its sentence in the key. No page shows the
+  sentence, but a heading made from that memory can still show. Our daily sweep
+  doesn't find either of them, because the memory is already gone. They go a few
+  minutes after that agent's memory next changes. Looking at the page isn't
+  always enough. To be sure, delete the key by hand. The page is made again the
+  next time someone looks at it. `memory_forgotten_erased` names the agents. An
+  older version without the daily erase leaves nothing of this kind.
+
 ## Log lines to look for
 
 | Event | Level | Meaning |
