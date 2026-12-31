@@ -6,6 +6,7 @@
 '@ax/memory-facts-sqlite': minor
 '@project-ax/ui': minor
 '@ax/llm-anthropic': patch
+'@ax/cli': patch
 ---
 
 An agent's Memory page is now organised by topic and by thing, in plain sentences, instead of one long list. We can press any line to correct or forget it, forget everything about one thing, search all of it, and bring back what was forgotten in the last 30 days. In a chat, "Memories used" and "Learned in this chat" open the same dialog. Drafts, reminders and personal details like health or pay aren't listed on the page, though search still finds them. Also: a row in a list can show its whole title, and calls to current Claude models ask for an effort level instead of a thinking budget.

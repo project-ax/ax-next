@@ -70,7 +70,7 @@ env (optional, 'memory' preset — set all three or none):
   AX_MEMORY_EXPORT_NFS_PATH   export backing NFS path
 
   Without them runners get no read-only /memory mount; recall and the
-  Memory tab still work. Setting only some of them is a boot error.
+  Memory page still work. Setting only some of them is a boot error.
 
   Switching an existing deployment to facts memory: see deploy/README.md
   'Switching an existing deployment to facts memory'.
