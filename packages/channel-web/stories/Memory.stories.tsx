@@ -28,6 +28,8 @@ export const Found = memory(juniper, {
     const body = within(document.body);
     await userEvent.type(await body.findByRole('searchbox'), 'Fellside{Enter}');
     await body.findByRole('list', { name: 'Found' });
+    // What was looked for may be there too.
+    await body.findByRole('button', { name: 'Recently forgotten' });
   },
 });
 export const RecentlyForgotten = memory(juniper, { play: press(['Recently forgotten'], /They’re deleted for good after 30 days/) });

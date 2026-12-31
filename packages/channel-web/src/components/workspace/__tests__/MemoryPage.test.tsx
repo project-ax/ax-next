@@ -1,8 +1,8 @@
 /** The Memory page: what an agent knows, by topic, and the search over all of it. */
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
-import type { MemoryPages } from '@/lib/workspace-types';
+import type { FactMemoryPage, MemoryPages } from '@/lib/workspace-types';
 import { savedAs } from '@/test-utils/memory';
 import { freezeClock, thawClock } from '@/test-utils/time';
 import {
@@ -694,26 +694,57 @@ describe('recently forgotten', () => {
     expect(screen.queryByRole('list', { name: 'Topics' })).toBeNull();
     await press('Recently forgotten');
     finds(row('f3', 'renews in May', { aboutText: 'Harbor' }));
+    answers({ ...COMPANY, forgotten: FORGOTTEN.slice(0, 1) });
     await press('Undo forgetting: Harbor renews in May.');
     expect(api.unforgetMemory.mock.calls).toEqual([['a1', ['f3']]]);
     expect(api.recallMemory.mock.calls).toEqual([['a1', { query: 'Harbor' }], ['a1', { query: 'Harbor' }]]);
     expect(listed('Found')).toHaveLength(1);
     expect(times('doesn’t remember anything')).toBe(0);
-    await waitFor(() => expect(searchField()).toHaveFocus());
+    await waitFor(() => expect(button('Recently forgotten')).toHaveFocus());
   });
 
-  it('but not under one that found something, and never for who isn’t told of it', async () => {
+  it('is there below what a search found, and stays open while what it brings back is searched for', async () => {
     finds(seats);
     answers({ ...COMPANY, forgotten: FORGOTTEN });
     await show();
+    await search('Harbor');
+    expect(list('Found').compareDocumentPosition(button('Recently forgotten'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await press('Recently forgotten');
+    let answer = (_page: FactMemoryPage) => {};
+    api.recallMemory.mockReturnValue(new Promise((done) => (answer = done)));
+    answers({ ...COMPANY, forgotten: FORGOTTEN.slice(1) });
+    await press('Undo forgetting: Everything about “Harbor Dental”');
+    expect(api.recallMemory.mock.calls).toEqual([['a1', { query: 'Harbor' }], ['a1', { query: 'Harbor' }]]);
+    expect(screen.queryByRole('list', { name: 'Found' })).toBeNull();
+    expect(listed('Recently forgotten')).toHaveLength(3);
+    await waitFor(() => expect(button('Recently forgotten')).toHaveFocus());
+    await act(async () => answer({ statements: [seats, row('f1', 'signed')].map(found), degraded: [] }));
+    expect(listed('Found')).toHaveLength(2);
+    expect(listed('Recently forgotten')).toHaveLength(3);
+    expect(button('Recently forgotten')).toHaveFocus();
+  });
+
+  it('the last one brought back under a search: the keyboard goes to the search', async () => {
+    finds(seats);
+    answers({ ...COMPANY, forgotten: FORGOTTEN.slice(3) });
+    await show();
     await search('seats');
+    await press('Recently forgotten');
+    answers(COMPANY);
+    await press(/^Undo/);
     expect(screen.queryByRole('button', { name: 'Recently forgotten' })).toBeNull();
-    cleanup();
-    finds();
-    answers({ ...COMPANY, shared: true, canChange: false });
-    await show({ own: true });
-    await search('Porto');
-    expect(screen.queryByRole('button', { name: 'Recently forgotten' })).toBeNull();
+    await waitFor(() => expect(searchField()).toHaveFocus());
+  });
+
+  it('never for who isn’t told of it, whatever the search found', async () => {
+    for (const memories of [[seats], []]) {
+      finds(...memories);
+      answers({ ...COMPANY, shared: true, canChange: false });
+      await show({ own: true });
+      await search('Porto');
+      expect(screen.queryByRole('button', { name: 'Recently forgotten' })).toBeNull();
+      cleanup();
+    }
   });
 
   it('the last one takes the fold with it, and the keyboard goes to the search', async () => {

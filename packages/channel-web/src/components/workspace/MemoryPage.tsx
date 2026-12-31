@@ -192,6 +192,18 @@ function MemorySearch({ agent, read, pages, canForgetThings, field, children }: 
 
   const label = memorySearchLabel(agent.name);
   const answer = asked === null || typeof asked.answer === 'string' ? null : asked.answer;
+  // What was looked for may be there, and a search nearly always finds something. It stays while a search runs: so does the
+  // keyboard, and the fold is still open for the next one.
+  const forgotten = asked !== null && (
+    <RecentlyForgotten
+      agentName={agent.name}
+      read={read}
+      forgotten={pages.forgotten}
+      search={field}
+      // Not when something else is looked for by now, or nothing.
+      onBack={() => asked.nth === latest.current && find(asked.query)}
+    />
+  );
   return (
     <>
       <Form onSubmit={() => find(typed.trim())}>
@@ -220,32 +232,22 @@ function MemorySearch({ agent, read, pages, canForgetThings, field, children }: 
           error={{ message: MEMORY_NOT_READ, onRetry: () => find(asked.query) }}
         />
       ) : (
-        <Found agentName={agent.name} query={asked.query} answer={answer} read={read} pages={pages} canForgetThings={canForgetThings}>
-          <RecentlyForgotten
-            agentName={agent.name}
-            read={read}
-            forgotten={pages.forgotten}
-            search={field}
-            // It may be what was looked for. Not when something else is by now, or nothing.
-            onBack={() => asked.nth === latest.current && find(asked.query)}
-          />
-        </Found>
+        <Found agentName={agent.name} query={asked.query} answer={answer} read={read} pages={pages} canForgetThings={canForgetThings} />
       )}
+      {forgotten}
     </>
   );
 }
 
 const shownOf = ({ statements }: FactMemoryPage) => statements.slice(0, MOST_FOUND);
 
-/** What was found. When there is nothing, `children`: it may be there. */
-function Found({ agentName, query, answer, read, pages, canForgetThings, children }: {
+function Found({ agentName, query, answer, read, pages, canForgetThings }: {
   agentName: string;
   query: string;
   answer: FactMemoryPage;
   read: MemoryPagesRead;
   pages: MemoryPages;
   canForgetThings: boolean;
-  children: ReactNode;
 }) {
   const places = placesIn(pages);
   const lines = shownOf(answer).map((memory) => {
@@ -257,14 +259,7 @@ function Found({ agentName, query, answer, read, pages, canForgetThings, childre
   return (
     <>
       {answer.degraded.length > 0 && <Notice tone="info">{MEMORY_SEARCH_DEGRADED}</Notice>}
-      {hasNone ? (
-        <>
-          <Text role="meta">{memoryNotFound(agentName, query)}</Text>
-          {children}
-        </>
-      ) : (
-        <LineList label={MEMORY_FOUND} lines={lines} />
-      )}
+      {hasNone ? <Text role="meta">{memoryNotFound(agentName, query)}</Text> : <LineList label={MEMORY_FOUND} lines={lines} />}
     </>
   );
 }
